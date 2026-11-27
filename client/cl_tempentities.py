@@ -471,7 +471,7 @@ def CL_ParseParticles(): #
 	movemsg.MSG_ReadDir(netchan.net_message, dir)
 	color = movemsg.MSG_ReadByte(netchan.net_message)
 	count = movemsg.MSG_ReadByte(netchan.net_message)
-	cl_particles.CL_ParticleEffect(pos, dir, color, count)
+	cl_particles.particle_effect(pos, dir, color, count)
 
 """
 =================
@@ -797,7 +797,7 @@ def CL_ParseTEnt(): #
 		# bullet hitting flesh
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.CL_ParticleEffect(pos, dir, 0xe8, 60)
+		cl_particles.particle_effect(pos, dir, 0xe8, 60)
 
 	elif type_ == shared.temp_event_t.TE_GUNSHOT.value or type_ == shared.temp_event_t.TE_SPARKS.value or type_ == shared.temp_event_t.TE_BULLET_SPARKS.value:
 
@@ -805,11 +805,11 @@ def CL_ParseTEnt(): #
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
 		if type_ == shared.temp_event_t.TE_GUNSHOT.value:
 
-			cl_particles.CL_ParticleEffect(pos, dir, 0, 40)
+			cl_particles.particle_effect(pos, dir, 0, 40)
 
 		else:
 
-			cl_particles.CL_ParticleEffect(pos, dir, 0xe0, 6)
+			cl_particles.particle_effect(pos, dir, 0xe0, 6)
 
 
 		if type_ != shared.temp_event_t.TE_SPARKS.value:
@@ -835,11 +835,11 @@ def CL_ParseTEnt(): #
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
 		if type_ == shared.temp_event_t.TE_SCREEN_SPARKS.value:
 
-			cl_particles.CL_ParticleEffect(pos, dir, 0xd0, 40)
+			cl_particles.particle_effect(pos, dir, 0xd0, 40)
 
 		else:
 
-			cl_particles.CL_ParticleEffect(pos, dir, 0xb0, 40)
+			cl_particles.particle_effect(pos, dir, 0xb0, 40)
 
 
 		if cl_main.cl_limitsparksounds.value:
@@ -875,7 +875,7 @@ def CL_ParseTEnt(): #
 		# bullet hitting wall
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.CL_ParticleEffect(pos, dir, 0, 20)
+		cl_particles.particle_effect(pos, dir, 0, 20)
 		CL_SmokeAndFlash(pos)
 
 	elif type_ == shared.temp_event_t.TE_SPLASH.value:
@@ -894,7 +894,7 @@ def CL_ParseTEnt(): #
 			color = splash_color[r]
 
 
-		cl_particles.CL_ParticleEffect(pos, dir, color, cnt)
+		cl_particles.particle_effect(pos, dir, color, cnt)
 		if r == shared.SPLASH_SPARKS:
 
 			if rand.randk() & 3 == 0:
@@ -916,7 +916,7 @@ def CL_ParseTEnt(): #
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
 		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.CL_ParticleEffect2(pos, dir, color, cnt)
+		cl_particles.particle_effect2(pos, dir, color, cnt)
 
 	elif type_ == shared.temp_event_t.TE_BLUEHYPERBLASTER.value:
 
@@ -1089,7 +1089,7 @@ def CL_ParseTEnt(): #
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
 		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.CL_ParticleEffect2(pos, dir, color, cnt)
+		cl_particles.particle_effect2(pos, dir, color, cnt)
 		ex = CL_AllocExplosion()
 		shared.VectorCopy(pos, ex.ent.origin)
 		ex.type = exptype_t.ex_flash
@@ -1106,7 +1106,7 @@ def CL_ParseTEnt(): #
 
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.CL_ParticleEffect2(pos, dir, 0xdf, 30)
+		cl_particles.particle_effect2(pos, dir, 0xdf, 30)
 
 	elif type_ == shared.temp_event_t.TE_TUNNEL_SPARKS.value:
 
@@ -1114,7 +1114,7 @@ def CL_ParseTEnt(): #
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
 		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.CL_ParticleEffect3(pos, dir, color, cnt)
+		cl_particles.particle_effect3(pos, dir, color, cnt)
 
 	elif type_ == shared.temp_event_t.TE_BLASTER2.value or type_ == shared.temp_event_t.TE_FLECHETTE.value:
 
@@ -1269,7 +1269,7 @@ def CL_ParseTEnt(): #
 
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.CL_ParticleEffect(pos, dir, 0xe8, 250)
+		cl_particles.particle_effect(pos, dir, 0xe8, 250)
 
 	elif type_ == shared.temp_event_t.TE_CHAINFIST_SMOKE.value:
 
@@ -1283,7 +1283,7 @@ def CL_ParseTEnt(): #
 
 		movemsg.MSG_ReadPos(netchan.net_message, pos)
 		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.CL_ParticleEffect(pos, dir, 0x75, 40)
+		cl_particles.particle_effect(pos, dir, 0x75, 40)
 		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
 
 	elif type_ == shared.temp_event_t.TE_TRACKER_EXPLOSION.value:

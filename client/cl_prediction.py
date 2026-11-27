@@ -1,342 +1,189 @@
+"""Client-side movement prediction (Yamagi's cl_prediction.c).
+
+The client runs the player's movement itself (``predict_movement``), from
+the last player state the server sent and the commands it hasn't
+acknowledged yet, so the view moves at once instead of a round trip
+later. When the server's answer arrives, ``check_prediction_error`` keeps
+the difference, which the view then smooths away.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
-
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements interpolation between two frames. This is used
-to smooth down network play
-
-=======================================================================
-"""
-from __future__ import annotations
 
 import copy
+from collections.abc import Iterator
 
 import numpy as np
 
-from common.header import shared
-from common.shared import shared as shared_c
-from common import clientserver
-from common import collision
-from common import pmove
 from client import cl_main
 from client.header import client as client_h
-
-"""
-#include "header/client.h"
-"""
-
-def CL_CheckPredictionError(): #void
-
-	"""
-	int frame;
-	int delta[3];
-	int i;
-	int len;
-	"""
-	delta = [0, 0, 0]
-
-	if (not cl_main.cl_predict.value or
-		(cl_main.cl.frame.playerstate.pmove.pm_flags & shared.PMF_NO_PREDICTION)):
-
-		return
-
-
-	# calculate the last usercmd_t we sent that the server has processed
-	frame = cl_main.cls.netchan.incoming_acknowledged
-	frame &= (client_h.CMD_BACKUP - 1)
-
-	# compare what the server returned with what we had predicted it to be
-	for i in range(3): # VectorSubtract(cl.frame.playerstate.pmove.origin, cl.predicted_origins[frame], delta); (ints)
-		delta[i] = int(cl_main.cl.frame.playerstate.pmove.origin[i]) - int(cl_main.cl.predicted_origins[frame][i])
-
-	# save the prediction error for interpolation
-	len_ = abs(delta[0]) + abs(delta[1]) + abs(delta[2])
-
-	# 80 world units
-	if len_ > 640:
-
-		# a teleport or something
-		shared.VectorClear(cl_main.cl.prediction_error)
-
-	else:
-
-		if cl_main.cl_showmiss.value and (delta[0] or delta[1] or delta[2]):
-
-			clientserver.Com_Printf("prediction miss on %i: %i\n", cl_main.cl.frame.serverframe,
-					delta[0] + delta[1] + delta[2])
-
-
-		shared.VectorCopy(cl_main.cl.frame.playerstate.pmove.origin,
-				cl_main.cl.predicted_origins[frame])
-
-		# save for error itnerpolation
-		for i in range(3):
-
-			cl_main.cl.prediction_error[i] = delta[i] * 0.125
-
-def _trace_assign(tr: shared.trace_t, trace: shared.trace_t): # Q2PORT: *tr = trace;, tr is the caller's trace_t
-
-	t = trace.copy()
-	tr.allsolid = t.allsolid
-	tr.startsolid = t.startsolid
-	tr.fraction = t.fraction
-	tr.endpos = t.endpos
-	tr.plane = t.plane
-	tr.surface = t.surface
-	tr.contents = t.contents
-	tr.ent = t.ent
-
-def CL_ClipMoveToEntities(start, mins, maxs, end, tr: shared.trace_t):
-	#vec3_t, vec3_t, vec3_t, vec3_t, trace_t * (static)
-
-	"""
-	int i, x, zd, zu;
-	trace_t trace;
-	int headnode;
-	float *angles;
-	entity_state_t *ent;
-	int num;
-	cmodel_t *cmodel;
-	vec3_t bmins, bmaxs;
-	"""
-	bmins = np.zeros((3,), dtype=np.float32)
-	bmaxs = np.zeros((3,), dtype=np.float32)
-
-	for i in range(cl_main.cl.frame.num_entities):
-
-		num = (cl_main.cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-		ent = cl_main.cl_parse_entities[num]
-
-		if not ent.solid:
-
-			continue
-
-
-		if ent.number == cl_main.cl.playernum + 1:
-
-			continue
-
-
-		if ent.solid == 31:
-
-			# special value for bmodel
-			cmodel = cl_main.cl.model_clip[ent.modelindex]
-
-			if not cmodel:
-
-				continue
-
-
-			headnode = cmodel.headnode
-			angles = ent.angles
-
-		else:
-
-			# encoded bbox
-			x = 8 * (ent.solid & 31)
-			zd = 8 * ((ent.solid >> 5) & 31)
-			zu = 8 * ((ent.solid >> 10) & 63) - 32
-
-			bmins[0] = bmins[1] = -float(x)
-			bmaxs[0] = bmaxs[1] = float(x)
-			bmins[2] = -float(zd)
-			bmaxs[2] = float(zu)
-
-			headnode = collision.CM_HeadnodeForBox(bmins, bmaxs)
-			angles = shared_c.vec3_origin # boxes don't rotate
-
-
-		if tr.allsolid:
-
-			return
-
-
-		trace = collision.CM_TransformedBoxTrace(start, end,
-				mins, maxs, headnode, shared.MASK_PLAYERSOLID,
-				ent.origin, angles)
-
-		if (trace.allsolid or trace.startsolid or
-			(trace.fraction < tr.fraction)):
-
-			trace.ent = ent # (struct edict_s *)ent
-
-			if tr.startsolid:
-
-				_trace_assign(tr, trace) # *tr = trace;
-				tr.startsolid = True
-
-			else:
-
-				_trace_assign(tr, trace) # *tr = trace;
-
-def CL_PMTrace(start, mins, maxs, end)->shared.trace_t: #vec3_t, vec3_t, vec3_t, vec3_t (returns trace_t)
-
-	"""
-	trace_t t;
-	"""
-
-	# check against world
-	t = collision.CM_BoxTrace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
-
-	if t.fraction < 1.0:
-
-		t.ent = 1 # (struct edict_s *)1
-
-
-	# check all other solid models
-	CL_ClipMoveToEntities(start, mins, maxs, end, t)
-
-	return t
-
-def CL_PMpointcontents(point)->int: #const vec3_t (returns int)
-
-	"""
-	int i;
-	entity_state_t *ent;
-	int num;
-	cmodel_t *cmodel;
-	int contents;
-	"""
-
-	contents = collision.CM_PointContents(point, 0)
-
-	for i in range(cl_main.cl.frame.num_entities):
-
-		num = (cl_main.cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-		ent = cl_main.cl_parse_entities[num]
-
-		if ent.solid != 31: # special value for bmodel
-
-			continue
-
-
-		cmodel = cl_main.cl.model_clip[ent.modelindex]
-
-		if not cmodel:
-
-			continue
-
-
-		contents |= collision.CM_TransformedPointContents(point, cmodel.headnode,
-				ent.origin, ent.angles)
-
-
-	return contents
-
-"""
- * Sets cl.predicted_origin and cl.predicted_angles
-"""
-def CL_PredictMovement(): #void
-
-	"""
-	int ack, current;
-	int frame;
-	usercmd_t *cmd;
-	pmove_t pm;
-	int i;
-	int step;
-	vec3_t tmp;
-	"""
-	tmp = np.zeros((3,), dtype=np.float32)
-
-	if cl_main.cls.state != client_h.connstate_t.ca_active:
-
-		return
-
-
-	if cl_main.cl_paused.value:
-
-		return
-
-
-	if (not cl_main.cl_predict.value or
-		(cl_main.cl.frame.playerstate.pmove.pm_flags & shared.PMF_NO_PREDICTION)):
-
-		# just set angles
-		for i in range(3):
-
-			cl_main.cl.predicted_angles[i] = cl_main.cl.viewangles[i] + shared.SHORT2ANGLE(
-					cl_main.cl.frame.playerstate.pmove.delta_angles[i])
-
-
-		return
-
-
-	ack = cl_main.cls.netchan.incoming_acknowledged
-	current = cl_main.cls.netchan.outgoing_sequence
-
-	# if we are too far out of date, just freeze
-	if current - ack >= client_h.CMD_BACKUP:
-
-		if cl_main.cl_showmiss.value:
-
-			clientserver.Com_Printf("exceeded CMD_BACKUP\n")
-
-
-		return
-
-
-	# copy current state to pmove
-	pm = shared.pmove_t() # memset (&pm, 0, sizeof(pm));
-	pm.trace = CL_PMTrace
-	pm.pointcontents = CL_PMpointcontents
-	pmove.pm_airaccelerate = shared_c.atof(cl_main.cl.configstrings[shared.CS_AIRACCEL])
-	pm.s = copy.deepcopy(cl_main.cl.frame.playerstate.pmove) # pm.s = cl.frame.playerstate.pmove;
-
-	# run frames
-	ack += 1
-	while ack <= current: # while (++ack <= current)
-
-		frame = ack & (client_h.CMD_BACKUP - 1)
-		cmd = cl_main.cl.cmds[frame]
-		ack += 1
-
-		# Ignore null entries
-		if not cmd.msec:
-
-			continue
-
-
-		pm.cmd = copy.deepcopy(cmd) # pm.cmd = *cmd;
-		pmove.Pmove(pm)
-
-		# save for debug checking
-		shared.VectorCopy(pm.s.origin, cl_main.cl.predicted_origins[frame])
-
-
-	# step is used for movement prediction on stairs
-	# (so moving up/down stairs is smooth)
-	step = int(pm.s.origin[2]) - int(cl_main.cl.predicted_origin[2] * 8)
-	shared.VectorCopy(pm.s.velocity, tmp)
-
-	if (((step > 62 and step < 66) or (step > 94 and step < 98) or (step > 126 and step < 130))
-		and not shared_c.VectorCompare(tmp, shared_c.vec3_origin)
-		and (pm.s.pm_flags & shared.PMF_ON_GROUND)):
-
-		cl_main.cl.predicted_step = step * 0.125
-		cl_main.cl.predicted_step_time = cl_main.cls.realtime - int(cl_main.cls.nframetime * 500)
-
-
-	# copy results out for rendering
-	cl_main.cl.predicted_origin[0] = pm.s.origin[0] * 0.125
-	cl_main.cl.predicted_origin[1] = pm.s.origin[1] * 0.125
-	cl_main.cl.predicted_origin[2] = pm.s.origin[2] * 0.125
-
-	shared.VectorCopy(pm.viewangles, cl_main.cl.predicted_angles)
+from common import clientserver, collision, pmove
+from common.header import shared
+from common.shared import shared as shared_c
+
+# an entity's `solid` value for a brush model; others encode a bounding box
+SOLID_BMODEL = 31
+# a prediction this far off (80 units, in 1/8 units) is a teleport, not an error
+TELEPORT_DISTANCE = 640
+# the step heights (in 1/8 units) smoothed when walking up or down stairs
+STAIR_STEPS = ((62, 66), (94, 98), (126, 130))
+
+
+def entity_bbox(solid: int) -> tuple[np.ndarray, np.ndarray]:
+    """The bounding box the server packed into an entity's ``solid``.
+
+    Bits 0-4 are the half width, 5-9 the depth below the origin, and 10-15
+    the height above it plus 32, all in units of 8.
+    """
+    x = 8 * (solid & 31)
+    zd = 8 * ((solid >> 5) & 31)
+    zu = 8 * ((solid >> 10) & 63) - 32
+    mins = np.array((-x, -x, -zd), dtype=np.float32)
+    maxs = np.array((x, x, zu), dtype=np.float32)
+    return mins, maxs
+
+
+def prediction_error(server_origin: np.ndarray, predicted_origin: np.ndarray) -> np.ndarray:
+    """How far the server's origin is from the predicted one, in 1/8 units."""
+    return server_origin.astype(np.int32) - predicted_origin.astype(np.int32)
+
+
+def is_stair_step(step: int) -> bool:
+    """Whether a change in height (in 1/8 units) is a stair, to smooth the view over."""
+    return any(low < step < high for low, high in STAIR_STEPS)
+
+
+def check_prediction_error() -> None:
+    """Keeps how far the last acknowledged prediction was from the server's origin."""
+    cl = cl_main.cl
+    pmove_state = cl.frame.playerstate.pmove
+    if not cl_main.cl_predict.value or pmove_state.pm_flags & shared.PMF_NO_PREDICTION:
+        return
+
+    # the last command we sent that the server has processed
+    frame = cl_main.cls.netchan.incoming_acknowledged & (client_h.CMD_BACKUP - 1)
+    delta = prediction_error(pmove_state.origin, cl.predicted_origins[frame])
+
+    if np.abs(delta).sum() > TELEPORT_DISTANCE:
+        cl.prediction_error[:] = 0
+        return
+
+    if cl_main.cl_showmiss.value and delta.any():
+        clientserver.Com_Printf("prediction miss on %i: %i\n", cl.frame.serverframe,
+                                int(delta.sum()))
+    cl.predicted_origins[frame][:] = pmove_state.origin
+    # kept for interpolating the error away
+    cl.prediction_error[:] = delta * 0.125
+
+
+def _frame_entities() -> Iterator[shared.entity_state_t]:
+    """The entities in the current frame."""
+    frame = cl_main.cl.frame
+    entities = cl_main.cl_parse_entities
+    mask = client_h.MAX_PARSE_ENTITIES - 1
+    for i in range(frame.num_entities):
+        yield entities[(frame.parse_entities + i) & mask]
+
+
+def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
+                      end: np.ndarray, tr: shared.trace_t) -> shared.trace_t:
+    """Clips a world trace against the solid entities of the frame, but the player."""
+    player = cl_main.cl.playernum + 1
+    for ent in _frame_entities():
+        if not ent.solid or ent.number == player:
+            continue
+        if ent.solid == SOLID_BMODEL:
+            cmodel = cl_main.cl.model_clip[ent.modelindex]
+            if not cmodel:
+                continue
+            headnode = cmodel.headnode
+            angles = ent.angles
+        else:
+            headnode = collision.CM_HeadnodeForBox(*entity_bbox(ent.solid))
+            angles = shared_c.vec3_origin  # boxes don't rotate
+
+        if tr.allsolid:
+            return tr
+
+        hit = collision.CM_TransformedBoxTrace(start, end, mins, maxs, headnode,
+                                               shared.MASK_PLAYERSOLID, ent.origin, angles)
+        if hit.allsolid or hit.startsolid or hit.fraction < tr.fraction:
+            # the entity's state stands in for the server's edict
+            hit.ent = ent
+            # once the trace started in something solid it stays so
+            hit.startsolid = hit.startsolid or tr.startsolid
+            tr = hit
+    return tr
+
+
+def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
+          end: np.ndarray) -> shared.trace_t:
+    """Traces a box through the world and the frame's solid entities, as the player moves."""
+    tr = collision.CM_BoxTrace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+    if tr.fraction < 1.0:
+        # the world; pmove only checks that something was hit
+        tr.ent = 1
+    return _clip_to_entities(start, mins, maxs, end, tr)
+
+
+def point_contents(point: np.ndarray) -> int:
+    """The contents at a point, in the world and in the frame's brush models."""
+    contents = collision.CM_PointContents(point, 0)
+    for ent in _frame_entities():
+        if ent.solid != SOLID_BMODEL:
+            continue
+        cmodel = cl_main.cl.model_clip[ent.modelindex]
+        if cmodel:
+            contents |= collision.CM_TransformedPointContents(point, cmodel.headnode,
+                                                              ent.origin, ent.angles)
+    return contents
+
+
+def predict_movement() -> None:
+    """Sets ``cl.predicted_origin`` and ``cl.predicted_angles``."""
+    cl = cl_main.cl
+    cls = cl_main.cls
+    if cls.state != client_h.connstate_t.ca_active or cl_main.cl_paused.value:
+        return
+
+    server_state = cl.frame.playerstate.pmove
+    if not cl_main.cl_predict.value or server_state.pm_flags & shared.PMF_NO_PREDICTION:
+        # just the angles
+        for i in range(3):
+            cl.predicted_angles[i] = (cl.viewangles[i]
+                                      + shared.SHORT2ANGLE(server_state.delta_angles[i]))
+        return
+
+    ack = cls.netchan.incoming_acknowledged
+    current = cls.netchan.outgoing_sequence
+    # too far out of date: freeze
+    if current - ack >= client_h.CMD_BACKUP:
+        if cl_main.cl_showmiss.value:
+            clientserver.Com_Printf("exceeded CMD_BACKUP\n")
+        return
+
+    pm = shared.pmove_t()
+    pm.trace = trace
+    pm.pointcontents = point_contents
+    pmove.pm_airaccelerate = shared_c.atof(cl.configstrings[shared.CS_AIRACCEL])
+    pm.s = copy.deepcopy(server_state)
+
+    # run the commands the server hasn't acknowledged
+    for sequence in range(ack + 1, current + 1):
+        frame = sequence & (client_h.CMD_BACKUP - 1)
+        cmd = cl.cmds[frame]
+        if not cmd.msec:
+            continue
+        pm.cmd = copy.deepcopy(cmd)
+        pmove.Pmove(pm)
+        # kept for check_prediction_error
+        cl.predicted_origins[frame][:] = pm.s.origin
+
+    # smooth the view up and down stairs
+    step = int(pm.s.origin[2]) - int(cl.predicted_origin[2] * 8)
+    if is_stair_step(step) and pm.s.velocity.any() and pm.s.pm_flags & shared.PMF_ON_GROUND:
+        cl.predicted_step = step * 0.125
+        cl.predicted_step_time = cls.realtime - int(cls.nframetime * 500)
+
+    # the results, for rendering
+    cl.predicted_origin[:] = pm.s.origin * 0.125
+    cl.predicted_angles[:] = pm.viewangles

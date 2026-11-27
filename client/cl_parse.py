@@ -331,7 +331,7 @@ def parse_frame() -> None:
     _fire_entity_events(frame)
     if cl_main.cl_predict.value and not (frame.playerstate.pmove.pm_flags
                                          & shared.PMF_NO_PREDICTION):
-        cl_prediction.CL_CheckPredictionError()
+        cl_prediction.check_prediction_error()
 
 
 def parse_server_data() -> None:
@@ -479,7 +479,7 @@ def parse_configstring() -> None:
     cl.configstrings[index] = text
 
     if _in_range(index, shared.CS_LIGHTS, shared.MAX_LIGHTSTYLES):
-        cl_lights.CL_SetLightstyle(index - shared.CS_LIGHTS)
+        cl_lights.light_styles.set(index - shared.CS_LIGHTS, text)
     elif index == shared.CS_CDTRACK:
         if cl.refresh_prepped:
             ogg.OGG_PlayTrack(text, True, True)

@@ -1,234 +1,123 @@
+"""The client's lights (Yamagi's cl_lights.c): light styles and dynamic lights.
+
+A light style is a string from the server (``CS_LIGHTS``) of brightnesses,
+``a`` for dark to ``m`` for normal and on to ``z``, stepped through ten
+times a second; the map's lightmaps are scaled by them. Dynamic lights
+are the short flashes of muzzles, explosions and glowing entities.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements all client side lighting
-
-=======================================================================
-"""
-from __future__ import annotations
+from dataclasses import dataclass, field
 
 import numpy as np
 
-from common.header import shared
-from client import cl_main
-from client import cl_view
-from client import ref
-from client.header import client as client_h
-
-"""
-#include "header/client.h"
-"""
-
-class clightstyle_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self): # Q2PORT: memset(ls, 0, sizeof(*ls))
-
-		self.length = 0 #int
-		self.value = np.zeros((3,), dtype=np.float32) #float[3]
-		self.map = np.zeros((shared.MAX_QPATH,), dtype=np.float32) #float[MAX_QPATH]
-
-cl_lightstyle = [] #clightstyle_t[MAX_LIGHTSTYLES]
-for i in range(ref.MAX_LIGHTSTYLES):
-	cl_lightstyle.append(clightstyle_t())
-lastofs = 0 #int
-
-def CL_ClearLightStyles(): #void
-
-	global lastofs
-
-	for ls in cl_lightstyle: # memset(cl_lightstyle, 0, sizeof(cl_lightstyle));
-		ls.clear()
-	lastofs = -1
-
-def CL_RunLightStyles(): #void
-
-	"""
-	int ofs;
-	int i;
-	clightstyle_t *ls;
-	"""
-	global lastofs
-
-	ofs = int(cl_main.cl.time / 100)
-
-	if ofs == lastofs:
-
-		return
-
-
-	lastofs = ofs
-
-	for i in range(ref.MAX_LIGHTSTYLES):
-
-		ls = cl_lightstyle[i]
-		if not ls.length:
-
-			ls.value[0] = ls.value[1] = ls.value[2] = 1.0
-			continue
-
-
-		if ls.length == 1:
-
-			ls.value[0] = ls.value[1] = ls.value[2] = ls.map[0]
-
-
-		else:
-
-			ls.value[0] = ls.value[1] = ls.value[2] = ls.map[ofs % ls.length]
-
-def CL_SetLightstyle(i: int): #int
-
-	"""
-	char *s;
-	int j, k;
-	"""
-
-	s = cl_main.cl.configstrings[i + shared.CS_LIGHTS]
-
-	j = len(s) # (int)strlen(s)
-	cl_lightstyle[i].length = j
-
-	for k in range(j):
-
-		cl_lightstyle[i].map[k] = float(ord(s[k]) - ord('a')) / float(ord('m') - ord('a'))
-
-def CL_AddLightStyles(): #void
-
-	"""
-	int i;
-	clightstyle_t *ls;
-	"""
-
-	for i in range(ref.MAX_LIGHTSTYLES):
-
-		ls = cl_lightstyle[i]
-		cl_view.V_AddLightStyle(i, ls.value[0], ls.value[1], ls.value[2])
-
-cl_dlights = [] #cdlight_t[MAX_DLIGHTS]
-for i in range(ref.MAX_DLIGHTS):
-	cl_dlights.append(client_h.cdlight_t())
-
-def CL_ClearDlights(): #void
-
-	for dl in cl_dlights: # memset(cl_dlights, 0, sizeof(cl_dlights));
-		dl.clear()
-
-def CL_AllocDlight(key: int)->client_h.cdlight_t: #int (returns cdlight_t *)
-
-	"""
-	int i;
-	cdlight_t *dl;
-	"""
-
-	# first look for an exact key match
-	if key:
-
-		for i in range(ref.MAX_DLIGHTS):
-
-			dl = cl_dlights[i]
-			if dl.key == key:
-
-				return dl
-
-
-
-
-	# then look for anything else
-	for i in range(ref.MAX_DLIGHTS):
-
-		dl = cl_dlights[i]
-		if dl.die < cl_main.cl.time:
-
-			dl.key = key
-			return dl
-
-
-
-	dl = cl_dlights[0]
-	dl.key = key
-	return dl
-
-def CL_NewDlight(key: int, x: float, y: float, z: float, radius: float, time: float): #int, float, float, float, float, float
-
-	"""
-	cdlight_t *dl;
-	"""
-
-	dl = CL_AllocDlight(key)
-	dl.origin[0] = x
-	dl.origin[1] = y
-	dl.origin[2] = z
-	dl.radius = radius
-	dl.die = cl_main.cl.time + time
-
-def CL_RunDLights(): #void
-
-	"""
-	int i;
-	cdlight_t *dl;
-	"""
-
-	for i in range(ref.MAX_DLIGHTS):
-
-		dl = cl_dlights[i]
-		if not dl.radius:
-
-			continue
-
-
-		# Vanilla Quake II had just cl.time. This worked in 1997
-		# when computers were slow and the game reached ~30 FPS
-		# on beefy hardware. Nowadays with 1000 FPS the dlights
-		# are often rendered just a fraction of a frame. Work
-		# around that by adding 32 ms, e.g. each dlight is shown
-		# for at least 32 ms.
-		if dl.die < cl_main.cl.time - 32:
-
-			dl.radius = 0
-			continue
-
-
-		dl.radius -= cl_main.cls.rframetime * dl.decay
-
-		if dl.radius < 0:
-
-			dl.radius = 0
-
-def CL_AddDLights(): #void
-
-	"""
-	int i;
-	cdlight_t *dl;
-	"""
-
-	for i in range(ref.MAX_DLIGHTS):
-
-		dl = cl_dlights[i]
-		if not dl.radius:
-
-			continue
-
-
-		cl_view.V_AddLight(dl.origin, dl.radius, dl.color[0], dl.color[1], dl.color[2])
+from client import cl_view, ref
+
+NORMAL = np.float32(1.0)
+
+
+def style_brightness(pattern: str) -> np.ndarray:
+    """The brightness of each step of a light style: ``a`` 0, ``m`` 1, ``z`` about 2."""
+    steps = np.frombuffer(pattern.encode("latin-1"), dtype=np.uint8).astype(np.float64)
+    return ((steps - ord("a")) / (ord("m") - ord("a"))).astype(np.float32)
+
+
+@dataclass(slots=True)
+class LightStyle:
+    brightness: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.float32))
+    value: np.float32 = NORMAL  # this tick's brightness
+
+
+class LightStyles:
+    """The level's light styles, stepped by ``run``."""
+
+    def __init__(self) -> None:
+        self.styles = [LightStyle() for _ in range(ref.MAX_LIGHTSTYLES)]
+        self.last_tick = 0
+
+    def clear(self) -> None:
+        for style in self.styles:
+            style.brightness = np.zeros(0, dtype=np.float32)
+            style.value = NORMAL
+        self.last_tick = -1
+
+    def set(self, index: int, pattern: str) -> None:
+        self.styles[index].brightness = style_brightness(pattern)
+
+    def run(self, time: float) -> None:
+        """Steps the styles to their brightness at ``time`` (ms), ten steps a second."""
+        tick = int(time / 100)
+        if tick == self.last_tick:
+            return
+        self.last_tick = tick
+        for style in self.styles:
+            steps = style.brightness
+            style.value = steps[tick % len(steps)] if len(steps) else NORMAL
+
+    def add_to_view(self) -> None:
+        for index, style in enumerate(self.styles):
+            cl_view.V_AddLightStyle(index, style.value, style.value, style.value)
+
+
+def _vector() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+@dataclass(slots=True, eq=False)
+class DynamicLight:
+    key: int = 0  # the entity it belongs to; 0 for none
+    color: np.ndarray = field(default_factory=_vector)
+    origin: np.ndarray = field(default_factory=_vector)
+    radius: float = 0.0
+    die: float = 0.0  # when it goes out (ms)
+    decay: float = 0.0  # radius lost a second
+    minlight: float = 0.0
+
+
+class DynamicLights:
+    """The fixed set of dynamic lights."""
+
+    def __init__(self, count: int = ref.MAX_DLIGHTS) -> None:
+        self.lights = [DynamicLight() for _ in range(count)]
+
+    def clear(self) -> None:
+        for i in range(len(self.lights)):
+            self.lights[i] = DynamicLight()
+
+    def alloc(self, key: int, time: float) -> DynamicLight:
+        """The light for ``key``: its own, else one gone out by ``time``, else the first.
+
+        A reused light keeps the fields its last use left, as in the C: the
+        callers set what they use.
+        """
+        if key:
+            for light in self.lights:
+                if light.key == key:
+                    return light
+        light = next((light for light in self.lights if light.die < time), self.lights[0])
+        light.key = key
+        return light
+
+    def run(self, time: float, frametime: float) -> None:
+        """Shrinks the lights by their decay, and puts out those past their time."""
+        for light in self.lights:
+            if not light.radius:
+                continue
+            # Vanilla Quake II put lights out at cl.time; at today's frame
+            # rates that showed many for a fraction of a frame, so Yamagi
+            # keeps each one for at least 32 ms
+            if light.die < time - 32:
+                light.radius = 0
+                continue
+            light.radius = max(light.radius - frametime * light.decay, 0)
+
+    def add_to_view(self) -> None:
+        for light in self.lights:
+            if light.radius:
+                cl_view.V_AddLight(light.origin, light.radius, *light.color)
+
+
+# the client's lights (one client per process)
+light_styles = LightStyles()
+dynamic_lights = DynamicLights()

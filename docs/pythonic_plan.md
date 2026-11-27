@@ -717,6 +717,46 @@ should land together.
       the configstrings, and every sound started): identical over all 697
       messages and 375 sounds, and the log repeats exactly between runs.
       Two clients with different models in a deathmatch saw each other.
+  - **Done, movement prediction:** `client/cl_prediction.py` in PEP 8.
+    - **What it has:** `predict_movement`, `check_prediction_error`, and
+      pmove's `trace` and `point_contents` against the world and the
+      frame's entities (`trace` is also the 3D crosshair's); the pure
+      parts `entity_bbox` (the box packed in `solid`), `prediction_error`
+      and `is_stair_step`.
+    - **A trace is returned**, not copied into the caller's trace field
+      by field (the C's `*tr = trace`).
+    - **Checked against the old code:** both ran side by side on the same
+      state every frame on base1 and base2, walking at random (about
+      2,450 predicted frames, 790 error checks, and 19,700 each of traces
+      and point contents, 4,750 of them hitting entities): no
+      differences. `timedemo` is unchanged (about 38 fps on both); the
+      test suite and harnesses pass; 4 unit tests.
+  - **Done, particles and lights:** `client/cl_particles.py` and
+    `client/cl_lights.py` in PEP 8 (the first part of the effects).
+    - **Particles:** a `Particle` dataclass and `ParticleSystem`, the
+      fixed pool (`particles`): `new()` takes a free particle or gives
+      None, `full()`, `clear()`, and `add_to_view(time)`, which frees the
+      faded ones. The four puffs (`particle_effect`, `particle_effect2`,
+      `particle_effect3`, `generic_particle_effect`) are one helper with
+      their differences as arguments.
+    - **Lights:** `LightStyles` (`light_styles`: `set`, `run`,
+      `add_to_view`, and `style_brightness` for a style's string) and
+      `DynamicLights` (`dynamic_lights`: `alloc`, `run`, `add_to_view`)
+      with `DynamicLight` dataclasses. Times are passed in, not read
+      from `cl`.
+    - **Callers:** `cl_effects`, `cl_tempentities`, `cl_entities`,
+      `cl_main` and `cl_parse`; the 40 particle allocations in
+      `cl_effects` use `particles.new()`. The header's `cparticle_t`,
+      `cdlight_t` and the unused `CL_NewDlight` are gone.
+    - **Until the `Client` object:** `particles`, `light_styles` and
+      `dynamic_lights` are module instances, as `context.server` is.
+    - **Checked against the old code:** `demo1.dm2` with `timedemo`,
+      hashing every particle, light and light style handed to the view
+      each frame (247,000 particles, 513 lights): identical on 685 of
+      688 frames; the other 3, around one level event, differ between
+      two runs of the old code too (they depend on the wall clock).
+      `timedemo` is unchanged (about 35.5 fps on both); the test suite
+      and harnesses pass; 8 unit tests.
 - [ ] 8. Game
 - [ ] 9. Final layout and packaging
 

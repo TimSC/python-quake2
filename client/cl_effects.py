@@ -92,7 +92,7 @@ def CL_AddMuzzleFlash(): #
 		return
 
 
-	dl = cl_lights.CL_AllocDlight(i)
+	dl = cl_lights.dynamic_lights.alloc(i, cl_main.cl.time)
 	shared.VectorCopy(pl.current.origin, dl.origin)
 	shared_c.AngleVectors(pl.current.angles, fv, rv, None)
 	shared_c.VectorMA(dl.origin, 18, fv, dl.origin)
@@ -373,7 +373,7 @@ def CL_AddMuzzleFlash2(): #
 	origin[0] = ent.current.origin[0] + forward[0] * flash.monster_flash_offset[flash_number][0] + right[0] * flash.monster_flash_offset[flash_number][1]
 	origin[1] = ent.current.origin[1] + forward[1] * flash.monster_flash_offset[flash_number][0] + right[1] * flash.monster_flash_offset[flash_number][1]
 	origin[2] = ent.current.origin[2] + forward[2] * flash.monster_flash_offset[flash_number][0] + right[2] * flash.monster_flash_offset[flash_number][1] + flash.monster_flash_offset[flash_number][2]
-	dl = cl_lights.CL_AllocDlight(entnum)
+	dl = cl_lights.dynamic_lights.alloc(entnum, cl_main.cl.time)
 	shared.VectorCopy(origin, dl.origin)
 	dl.radius = 200.0 + (rand.randk() & 31)
 	dl.minlight = 32
@@ -383,7 +383,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("infantry/infatck1.wav"), 1, shared.ATTN_NORM, 0)
 
@@ -392,7 +392,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("soldier/solatck3.wav"), 1, shared.ATTN_NORM, 0)
 
@@ -401,7 +401,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("gunner/gunatck2.wav"), 1, shared.ATTN_NORM, 0)
 
@@ -410,7 +410,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("infantry/infatck1.wav"), 1, shared.ATTN_NORM, 0)
 
@@ -419,7 +419,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("infantry/infatck1.wav"), 1, shared.ATTN_NONE, 0)
 
@@ -478,7 +478,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		soundname = "tank/tnkatk2%c.wav" % (97 + (rand.randk() % 5),) # Com_sprintf
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound(soundname), 1, shared.ATTN_NORM, 0)
@@ -535,7 +535,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 		sound_c.S_StartSound(None, entnum, shared.CHAN_WEAPON, sound_c.S_RegisterSound("boss3/xfire.wav"), 1, shared.ATTN_NORM, 0)
 
@@ -544,7 +544,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 
 	elif flash_number == shared.MZ2_JORG_BFG_1:
@@ -558,7 +558,7 @@ def CL_AddMuzzleFlash2(): #
 		dl.color[0] = 1
 		dl.color[1] = 1
 		dl.color[2] = 0
-		cl_particles.CL_ParticleEffect(origin, shared_c.vec3_origin, 0, 40)
+		cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
 		cl_tempentities.CL_SmokeAndFlash(origin)
 
 	elif flash_number == shared.MZ2_STALKER_BLASTER or flash_number == shared.MZ2_DAEDALUS_BLASTER or flash_number == shared.MZ2_MEDIC_BLASTER_2 or flash_number == shared.MZ2_WIDOW_BLASTER or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP1 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP2 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP3 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP4 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP5 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP6 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP7 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP8 or flash_number == shared.MZ2_WIDOW_BLASTER_SWEEP9 or flash_number == shared.MZ2_WIDOW_BLASTER_100 or flash_number == shared.MZ2_WIDOW_BLASTER_90 or flash_number == shared.MZ2_WIDOW_BLASTER_80 or flash_number == shared.MZ2_WIDOW_BLASTER_70 or flash_number == shared.MZ2_WIDOW_BLASTER_60 or flash_number == shared.MZ2_WIDOW_BLASTER_50 or flash_number == shared.MZ2_WIDOW_BLASTER_40 or flash_number == shared.MZ2_WIDOW_BLASTER_30 or flash_number == shared.MZ2_WIDOW_BLASTER_20 or flash_number == shared.MZ2_WIDOW_BLASTER_10 or flash_number == shared.MZ2_WIDOW_BLASTER_0 or flash_number == shared.MZ2_WIDOW_BLASTER_10L or flash_number == shared.MZ2_WIDOW_BLASTER_20L or flash_number == shared.MZ2_WIDOW_BLASTER_30L or flash_number == shared.MZ2_WIDOW_BLASTER_40L or flash_number == shared.MZ2_WIDOW_BLASTER_50L or flash_number == shared.MZ2_WIDOW_BLASTER_60L or flash_number == shared.MZ2_WIDOW_BLASTER_70L or flash_number == shared.MZ2_WIDOW_RUN_1 or flash_number == shared.MZ2_WIDOW_RUN_2 or flash_number == shared.MZ2_WIDOW_RUN_3 or flash_number == shared.MZ2_WIDOW_RUN_4 or flash_number == shared.MZ2_WIDOW_RUN_5 or flash_number == shared.MZ2_WIDOW_RUN_6 or flash_number == shared.MZ2_WIDOW_RUN_7 or flash_number == shared.MZ2_WIDOW_RUN_8:
@@ -599,13 +599,10 @@ def CL_TeleporterParticles(ent): #entity_state_t *
 	time = cl_main.cl.time
 	for i in range(8):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = 0xdb
 		for j in range(2):
@@ -724,13 +721,10 @@ def CL_LogoutEffect(org, type_): #vec3_t, int
 	time = cl_main.cl.time
 	for i in range(500):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		if type_ == shared.MZ_LOGIN:
 
@@ -776,13 +770,10 @@ def CL_ItemRespawnParticles(org): #vec3_t
 	time = cl_main.cl.time
 	for i in range(64):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = 0xd4 + (rand.randk() & 3)
 		p.org[0] = org[0] + rand.crandk() * 8
@@ -810,13 +801,10 @@ def CL_ExplosionParticles(org): #vec3_t
 	time = cl_main.cl.time
 	for i in range(256):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = 0xe0 + (rand.randk() & 7)
 		for j in range(3):
@@ -842,13 +830,10 @@ def CL_BigTeleportParticles(org): #vec3_t
 	time = cl_main.cl.time
 	for i in range(4096):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = colortable[rand.randk() & 3]
 		angle = math.pi * 2 * (rand.randk() & 1023) / 1023.0
@@ -884,13 +869,10 @@ def CL_BlasterParticles(org, dir): #vec3_t, vec3_t
 	count = 40
 	for i in range(count):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = 0xe0 + (rand.randk() & 7)
 		d = rand.randk() & 15
@@ -933,13 +915,10 @@ def CL_BlasterTrail(start, end): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -984,13 +963,10 @@ def CL_QuadTrail(start, end): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -1035,13 +1011,10 @@ def CL_FlagTrail(start, end, color): #vec3_t, vec3_t, int
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -1104,7 +1077,7 @@ def CL_DiminishingTrail(start, end, old, flags): #vec3_t, vec3_t, centity_t *, i
 	while len_ > 0:
 
 		len_ = int(len_ - dec) # int len -= float dec
-		if not cl_particles.free_particles:
+		if cl_particles.particles.full():
 
 			return
 
@@ -1112,8 +1085,7 @@ def CL_DiminishingTrail(start, end, old, flags): #vec3_t, vec3_t, centity_t *, i
 		# drop less particles as it flies
 		if (rand.randk() & 1023) < old.trailcount:
 
-			p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-			cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
+			p = cl_particles.particles.new()
 			shared.VectorClear(p.accel)
 			p.time = time
 			if flags & shared.EF_GIB:
@@ -1215,15 +1187,14 @@ def CL_RocketTrail(start, end, old): #vec3_t, vec3_t, centity_t *
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
+		if cl_particles.particles.full():
 
 			return
 
 
 		if (rand.randk() & 7) == 0:
 
-			p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-			cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
+			p = cl_particles.particles.new()
 			shared.VectorClear(p.accel)
 			p.time = time
 			p.alpha = 1.0
@@ -1277,13 +1248,10 @@ def CL_RailTrail(start, end): #vec3_t, vec3_t
 	MakeNormalVectors(vec, right, up)
 	for i in range(len_):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		shared.VectorClear(p.accel)
 		d = i * 0.1
@@ -1309,13 +1277,10 @@ def CL_RailTrail(start, end): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		shared.VectorClear(p.accel)
 		p.alpha = 1.0
@@ -1362,13 +1327,10 @@ def CL_IonripperTrail(start, ent): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 0.5
@@ -1424,13 +1386,10 @@ def CL_BubbleTrail(start, end): #vec3_t, vec3_t
 	shared_c.VectorScale(vec, dec, vec)
 	for i in range(0, len_, 32):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -1489,13 +1448,10 @@ def CL_FlyParticles(origin, count): #vec3_t, int
 		forward[0] = cp * cy
 		forward[1] = cp * sy
 		forward[2] = -sp
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		dist = math.sin(ltime + i) * 64
 		p.org[0] = origin[0] + movemsg.bytedirs[i][0] * dist + forward[0] * 16
@@ -1591,13 +1547,10 @@ def CL_BfgParticles(ent): #entity_t *
 		forward[0] = cp * cy
 		forward[1] = cp * sy
 		forward[2] = -sp
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		dist = math.sin(ltime + i) * 64
 		p.org[0] = ent.origin[0] + movemsg.bytedirs[i][0] * dist + forward[0] * 16
@@ -1657,13 +1610,10 @@ def CL_TrapParticles(ent): #entity_t *
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -1688,13 +1638,10 @@ def CL_TrapParticles(ent): #entity_t *
 
 			for k in range(-2, 4 + 1, 4):
 
-				if not cl_particles.free_particles:
-
+				p = cl_particles.particles.new()
+				if p is None:
 					return
 
-
-				p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-				cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 				p.time = time
 				p.color = 0xe0 + (rand.randk() & 3)
 				p.alpha = 1.0
@@ -1729,13 +1676,10 @@ def CL_BFGExplosionParticles(org): #vec3_t
 	time = cl_main.cl.time
 	for i in range(256):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = 0xd0 + (rand.randk() & 7)
 		for j in range(3):
@@ -1774,13 +1718,10 @@ def CL_TeleportParticles(org): #vec3_t
 
 			for k in range(-16, 32 + 1, 4):
 
-				if not cl_particles.free_particles:
-
+				p = cl_particles.particles.new()
+				if p is None:
 					return
 
-
-				p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-				cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 				p.time = time
 				p.color = 7 + (rand.randk() & 7)
 				p.alpha = 1.0
@@ -1848,9 +1789,9 @@ def CL_EntityEvent(ent): #entity_state_t *
 # ==============
 def CL_ClearEffects ():
 
-	cl_particles.CL_ClearParticles ()
-	cl_lights.CL_ClearDlights ()
-	cl_lights.CL_ClearLightStyles ()
+	cl_particles.particles.clear()
+	cl_lights.dynamic_lights.clear()
+	cl_lights.light_styles.clear()
 
 import math
 import random
@@ -1876,7 +1817,7 @@ def CL_Flashlight (ent, pos): #int, vec3_t
 
 	#cdlight_t	*dl;
 
-	dl = cl_lights.CL_AllocDlight (ent)
+	dl = cl_lights.dynamic_lights.alloc(ent, cl_main.cl.time)
 	shared.VectorCopy (pos,  dl.origin)
 	dl.radius = 400
 	dl.minlight = 250
@@ -1896,7 +1837,7 @@ def CL_ColorFlash(pos, ent, intensity, r, g, b): #vec3_t, int, float, float, flo
 	cdlight_t *dl;
 	"""
 
-	dl = cl_lights.CL_AllocDlight(ent)
+	dl = cl_lights.dynamic_lights.alloc(ent, cl_main.cl.time)
 	shared.VectorCopy(pos, dl.origin)
 	dl.radius = intensity
 	dl.minlight = 250
@@ -1936,13 +1877,10 @@ def CL_DebugTrail(start, end): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = cl_main.cl.time
 		shared.VectorClear(p.accel)
 		shared.VectorClear(p.vel)
@@ -1978,13 +1916,10 @@ def CL_SmokeTrail(start, end, colorStart, colorRun, spacing): #vec3_t, vec3_t, i
 	while len_ > 0:
 
 		len_ -= spacing
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2020,15 +1955,14 @@ def CL_ForceWall(start, end, color8): #vec3_t, vec3_t, int
 	while len_ > 0:
 
 		len_ -= 4
-		if not cl_particles.free_particles:
+		if cl_particles.particles.full():
 
 			return
 
 
 		if rand.frandk() > 0.3:
 
-			p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-			cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
+			p = cl_particles.particles.new()
 			shared.VectorClear(p.accel)
 			p.time = time
 			p.alpha = 1.0
@@ -2078,13 +2012,10 @@ def CL_BubbleTrail2(start, end, dist): #vec3_t, vec3_t, int
 	shared_c.VectorScale(vec, dist, vec)
 	for i in range(0, math.ceil(len_), dist): # for (i = 0; i < len; i += dist), int i, float len
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2160,13 +2091,10 @@ def CL_Heatbeam(start, forward): #vec3_t, vec3_t
 		rot = 0
 		while rot < math.pi * 2: # for (rot = 0; rot < M_PI * 2; rot += rstep)
 
-			if not cl_particles.free_particles:
-
+			p = cl_particles.particles.new()
+			if p is None:
 				return
 
-
-			p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-			cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 			p.time = time
 			shared.VectorClear(p.accel)
 			variance = 0.5
@@ -2214,13 +2142,10 @@ def CL_ParticleSteamEffect(org, dir, color, count, magnitude): #vec3_t, vec3_t, 
 	MakeNormalVectors(dir, r, u)
 	for i in range(count):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = color + (rand.randk() & 7)
 		for j in range(3):
@@ -2256,13 +2181,10 @@ def CL_ParticleSteamEffect2(self): #cl_sustain_t *
 	MakeNormalVectors(dir, r, u)
 	for i in range(self.count):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = cl_main.cl.time
 		p.color = self.color + (rand.randk() & 7)
 		for j in range(3):
@@ -2320,13 +2242,10 @@ def CL_TrackerTrail(start, end, particleColor): #vec3_t, vec3_t, int
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2357,13 +2276,10 @@ def CL_Tracker_Shell(origin): #vec3_t
 	time = cl_main.cl.time
 	for i in range(300):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2389,13 +2305,10 @@ def CL_MonsterPlasma_Shell(origin): #vec3_t
 	time = cl_main.cl.time
 	for i in range(40):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2427,13 +2340,10 @@ def CL_Widowbeamout(self): #cl_sustain_t *
 	time = cl_main.cl.time
 	for i in range(300):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2465,13 +2375,10 @@ def CL_Nukeblast(self): #cl_sustain_t *
 	time = cl_main.cl.time
 	for i in range(700):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2501,13 +2408,10 @@ def CL_WidowSplash(org): #vec3_t
 	time = cl_main.cl.time
 	for i in range(256):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = colortable[rand.randk() & 3]
 		dir[0] = rand.crandk()
@@ -2536,13 +2440,10 @@ def CL_Tracker_Explode(origin): #vec3_t
 	time = cl_main.cl.time
 	for i in range(300):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2586,13 +2487,10 @@ def CL_TagTrail(start, end, color): #vec3_t, vec3_t, int
 	while len_ >= 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0
@@ -2625,13 +2523,10 @@ def CL_ColorExplosionParticles(org, color, run): #vec3_t, int, int
 	time = cl_main.cl.time
 	for i in range(128):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = color + (rand.randk() % run)
 		for j in range(3):
@@ -2667,13 +2562,10 @@ def CL_ParticleSmokeEffect(org, dir, color, count, magnitude): #vec3_t, vec3_t, 
 	MakeNormalVectors(dir, r, u)
 	for i in range(count):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = color + (rand.randk() & 7)
 		for j in range(3):
@@ -2712,13 +2604,10 @@ def CL_BlasterParticles2(org, dir, color): #vec3_t, vec3_t, unsigned int
 	count = 40
 	for i in range(count):
 
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		p.time = time
 		p.color = color + (rand.randk() & 7)
 		d = (rand.randk() & 15)
@@ -2764,13 +2653,10 @@ def CL_BlasterTrail2(start, end): #vec3_t, vec3_t
 	while len_ > 0:
 
 		len_ -= dec
-		if not cl_particles.free_particles:
-
+		p = cl_particles.particles.new()
+		if p is None:
 			return
 
-
-		p = cl_particles.free_particles.pop() # p = free_particles; free_particles = p->next;
-		cl_particles.active_particles.append(p) # p->next = active_particles; active_particles = p;
 		shared.VectorClear(p.accel)
 		p.time = time
 		p.alpha = 1.0

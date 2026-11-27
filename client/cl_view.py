@@ -510,7 +510,7 @@ def V_Render3dCrosshair(): # (static)
 
 	if crosshair_3d.value or crosshair_3d_glow.value:
 		shared_c.VectorMA(cl_main.cl.refdef.vieworg, 8192, cl_main.cl.v_forward, end)
-		crosshair_trace = cl_prediction.CL_PMTrace(cl_main.cl.refdef.vieworg, shared_c.vec3_origin, shared_c.vec3_origin, end)
+		crosshair_trace = cl_prediction.trace(cl_main.cl.refdef.vieworg, shared_c.vec3_origin, shared_c.vec3_origin, end)
 
 		if crosshair_3d_glow.value:
 			crosshair_3d_glow_r = cvar.Cvar_Get("crosshair_3d_glow_r", "5", shared.CVAR_ARCHIVE)

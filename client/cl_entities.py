@@ -907,9 +907,9 @@ def CL_AddEntities(): #
 	CL_CalcViewValues()
 	CL_AddPacketEntities(cl_main.cl.frame)
 	cl_tempentities.CL_AddTEnts()
-	cl_particles.CL_AddParticles()
-	cl_lights.CL_AddDLights()
-	cl_lights.CL_AddLightStyles()
+	cl_particles.particles.add_to_view(cl_main.cl.time)
+	cl_lights.dynamic_lights.add_to_view()
+	cl_lights.light_styles.add_to_view()
 """
  * Called to get the sound spatialization
 

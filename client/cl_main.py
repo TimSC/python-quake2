@@ -999,7 +999,7 @@ def CL_Frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: bo
 	if renderframe:
 
 		vid.VID_CheckChanges()
-		cl_prediction.CL_PredictMovement()
+		cl_prediction.predict_movement()
 
 		if not cl.refresh_prepped and (cls.state == client_h.connstate_t.ca_active):
 
@@ -1023,8 +1023,8 @@ def CL_Frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: bo
 		sound_c.S_Update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
 
 		# advance local effects for next frame
-		cl_lights.CL_RunDLights()
-		cl_lights.CL_RunLightStyles()
+		cl_lights.dynamic_lights.run(cl.time, cls.rframetime)
+		cl_lights.light_styles.run(cl.time)
 		cl_cin.SCR_RunCinematic()
 		cl_screen.SCR_RunConsole()
 

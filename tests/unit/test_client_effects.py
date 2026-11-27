@@ -1,0 +1,103 @@
+"""The client's particle pool, light styles and dynamic lights."""
+
+import numpy as np
+
+# imported the way the game imports the client (through the platform layer)
+import backends.unix.system  # noqa: F401
+from client import cl_lights, cl_particles, cl_view
+
+
+def capture(monkeypatch, name):
+    calls = []
+    monkeypatch.setattr(cl_view, name, lambda *args: calls.append(args))
+    return calls
+
+
+def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
+    added = capture(monkeypatch, "V_AddParticle")
+    system = cl_particles.ParticleSystem(count=3)
+    made = [system.new() for _ in range(3)]
+    assert system.full() and system.new() is None
+    for i, p in enumerate(made):
+        p.time, p.alpha, p.alphavel, p.color = 0, 1.0, -1.0 / (i + 1), i
+    system.add_to_view(1500)  # the first has faded out
+    assert [args[1] for args in added] == [2, 1]  # newest first, as the C's list
+    assert system.active == made[1:] and system.free == [made[0]]
+    assert system.new() is made[0]
+
+
+def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
+    added = capture(monkeypatch, "V_AddParticle")
+    system = cl_particles.ParticleSystem(count=1)
+    p = system.new()
+    p.time, p.alpha, p.alphavel = 1000, 2.0, -0.5
+    p.org[:] = (1, 2, 3)
+    p.vel[:] = (10, 0, 0)
+    p.accel[:] = (0, 0, -40)
+    system.add_to_view(3000)  # two seconds on
+    org, _, alpha = added[0]
+    assert org.tolist() == [21, 2, -157]
+    assert alpha == 1.0  # clamped
+
+
+def test_instant_particle_is_drawn_once(monkeypatch):
+    added = capture(monkeypatch, "V_AddParticle")
+    system = cl_particles.ParticleSystem(count=1)
+    p = system.new()
+    p.alpha, p.alphavel = 1.0, cl_particles.INSTANT
+    system.add_to_view(0)
+    system.add_to_view(10)
+    assert len(added) == 1 and system.free == [p]
+
+
+def test_clear_frees_every_particle_in_order():
+    system = cl_particles.ParticleSystem(count=4)
+    for _ in range(4):
+        system.new()
+    system.clear()
+    assert system.active == [] and system.new() is system.pool[0]
+
+
+def test_light_style_brightness():
+    assert cl_lights.style_brightness("amz").tolist() == [0.0, 1.0, np.float32(25 / 12)]
+
+
+def test_light_styles_step_ten_times_a_second():
+    styles = cl_lights.LightStyles()
+    styles.clear()
+    styles.set(0, "am")
+    styles.run(0)
+    assert styles.styles[0].value == 0.0 and styles.styles[1].value == 1.0
+    styles.run(150)
+    assert styles.styles[0].value == 1.0
+    styles.set(0, "a")
+    styles.run(199)  # the same tick: unchanged
+    assert styles.styles[0].value == 1.0
+
+
+def test_dynamic_light_alloc_prefers_its_key_then_an_expired_light():
+    lights = cl_lights.DynamicLights(count=3)
+    first = lights.alloc(5, time=0)
+    first.die = 100
+    assert lights.alloc(5, time=50) is first
+    second = lights.alloc(6, time=50)
+    assert second is not first and second.key == 6
+    for light in lights.lights:
+        light.die = 1000
+    assert lights.alloc(7, time=50) is lights.lights[0]  # none free: the first
+
+
+def test_dynamic_lights_decay_and_go_out(monkeypatch):
+    added = capture(monkeypatch, "V_AddLight")
+    lights = cl_lights.DynamicLights(count=2)
+    light = lights.alloc(1, time=0)
+    light.radius, light.decay, light.die = 100.0, 200.0, 1000
+    lights.run(time=500, frametime=0.1)
+    assert light.radius == 80.0
+    lights.run(time=500, frametime=1.0)
+    assert light.radius == 0
+    light.radius = 50.0
+    lights.run(time=1033, frametime=0.0)  # kept 32 ms past its time
+    assert light.radius == 0
+    lights.add_to_view()
+    assert added == []
