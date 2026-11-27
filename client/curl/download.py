@@ -504,7 +504,7 @@ def CL_CheckAndQueueDownload(path: str): #char * (static)
 	else:
 
 		# Check if the file is already there and download it if not.
-		cl_download.CL_CheckOrDownloadFile(path)
+		cl_download.check_or_download(path)
 
 """
  * Parses a filelist referenced in the memory
@@ -819,7 +819,7 @@ def CL_FinishHTTPDownload(): #void (static)
 	# or downloaded a BSP that references other assets.
 	if cl_main.cls.state == client_h.connstate_t.ca_connected and not CL_PendingHTTPDownloads():
 
-		cl_download.CL_RequestNextDownload()
+		cl_download.request_next_download()
 
 """
  * Returns a free download handle.
@@ -1015,7 +1015,7 @@ def CL_CancelHTTPDownloads(permKill: bool): #qboolean
 
 	if permKill:
 
-		cl_main.CL_ResetPrecacheCheck()
+		cl_download.precacher.reset()
 		abortDownloads = http_abort_t.HTTPDL_ABORT_HARD.value
 
 	else:

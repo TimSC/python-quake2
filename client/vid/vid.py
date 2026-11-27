@@ -369,7 +369,7 @@ def VID_ShutdownRenderer(): #void
 		reflib_handle = None
 		re = None
 
-		cl_tempentities.CL_ClearTEntModels()
+		cl_tempentities.temp_entities.clear_models()
 
 	# declare the refresher as inactive
 	ref_active = False
@@ -476,7 +476,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 		return False
 
 	# ensure that all key states are cleared
-	cl_keyboard.Key_MarkAllUp()
+	cl_keyboard.keys.mark_all_up()
 
 	clientserver.Com_Printf("Successfully loaded {} as rendering backend.\n".format(reflib_name))
 	clientserver.Com_Printf("------------------------------------\n\n")

@@ -69,7 +69,7 @@ def _msg() -> common_h.sizebuf_t:
 
 
 def _shownet(text: str) -> None:
-    if cl_main.cl_shownet.value >= 2:
+    if cl_main.cvars.shownet.value >= 2:
         clientserver.Com_Printf(f"{_msg().readcount - 1:3d}:{text}\n")
 
 
@@ -78,7 +78,7 @@ def _show_net_command(cmd: int) -> None:
         clientserver.Com_Error(shared.ERR_DROP, "%3i: unexpected message end",
                                _msg().readcount - 1)
         return
-    if cl_main.cl_shownet.value >= 2:
+    if cl_main.cvars.shownet.value >= 2:
         if cmd >= len(SVC_NAMES):
             clientserver.Com_Printf("%3i:BAD CMD %i\n", _msg().readcount - 1, cmd)
             return
@@ -88,7 +88,7 @@ def _show_net_command(cmd: int) -> None:
 def register_sounds() -> None:
     """Registers the level's sounds (configstrings CS_SOUNDS on)."""
     sound_c.S_BeginRegistration()
-    cl_tempentities.CL_RegisterTEntSounds()
+    cl_tempentities.temp_entities.register_sounds()
     cl = cl_main.cl
     for i in range(1, shared.MAX_SOUNDS):
         name = cl.configstrings[shared.CS_SOUNDS + i]
@@ -113,9 +113,9 @@ def _no_lerp(state: shared.entity_state_t, current: shared.entity_state_t) -> bo
 def delta_entity(frame, newnum: int, old, bits: int) -> None:
     """Reads an entity's delta from old and adds the result to frame."""
     cl = cl_main.cl
-    ent = cl_main.CL_AllocEntity(newnum) or client_h.centity_t()
+    ent = cl_main.alloc_entity(newnum) or client_h.centity_t()
 
-    state = cl_main.cl_parse_entities[cl.parse_entities & PARSE_MASK]
+    state = cl_main.parse_entities[cl.parse_entities & PARSE_MASK]
     cl.parse_entities += 1
     frame.num_entities += 1
     entity_delta.read_delta(old, state, newnum, bits, _msg())
@@ -156,13 +156,13 @@ class _OldEntities:
         if self.index >= self.frame.num_entities:
             self.number = NO_ENTITY
             return
-        self.state = cl_main.cl_parse_entities[(self.frame.parse_entities + self.index)
+        self.state = cl_main.parse_entities[(self.frame.parse_entities + self.index)
                                                & PARSE_MASK]
         self.number = self.state.number
 
 
 def _shownet3(text: str) -> None:
-    if cl_main.cl_shownet.value == 3:
+    if cl_main.cvars.shownet.value == 3:
         clientserver.Com_Printf(text)
 
 
@@ -211,7 +211,7 @@ def parse_packet_entities(oldframe, newframe) -> None:
 
         # old.number > newnum: a new entity, from its baseline
         _shownet3(f"   baseline: {newnum}\n")
-        ent = cl_main.CL_AllocEntity(newnum)
+        ent = cl_main.alloc_entity(newnum)
         delta_entity(newframe, newnum, ent.baseline if ent else None, bits)
 
     # the rest of the old frame's entities, unchanged
@@ -235,11 +235,11 @@ def parse_playerstate(oldframe, newframe) -> None:
 
 def _fire_entity_events(frame) -> None:
     for i in range(frame.num_entities):
-        state = cl_main.cl_parse_entities[(frame.parse_entities + i) & PARSE_MASK]
+        state = cl_main.parse_entities[(frame.parse_entities + i) & PARSE_MASK]
         if state.event:
-            cl_effects.CL_EntityEvent(state)
+            cl_effects.entity_event(state)
         if state.effects & shared.EF_TELEPORTER:
-            cl_effects.CL_TeleporterParticles(state)
+            cl_effects.teleporter_particles(state)
 
 
 def _delta_source(frame):
@@ -282,11 +282,11 @@ def _enter_game() -> None:
         cl.predicted_origin[i] = cl.frame.playerstate.pmove.origin[i] * 0.125
     shared.VectorCopy(cl.frame.playerstate.viewangles, cl.predicted_angles)
     if cls.disable_servercount != cl.servercount and cl.refresh_prepped:
-        cl_screen.SCR_EndLoadingPlaque()
+        cl_screen.end_loading_plaque()
     cl.sound_prepped = True
 
     if cl_main.paused_at_load:
-        if cl_main.cl_loadpaused.value == 1:
+        if cl_main.cvars.loadpaused.value == 1:
             cvar.Cvar_Set("paused", "0")
         cl_main.paused_at_load = False
 
@@ -329,7 +329,7 @@ def parse_frame() -> None:
     if cl_main.cls.state != CA.ca_active:
         _enter_game()
     _fire_entity_events(frame)
-    if cl_main.cl_predict.value and not (frame.playerstate.pmove.pm_flags
+    if cl_main.cvars.predict.value and not (frame.playerstate.pmove.pm_flags
                                          & shared.PMF_NO_PREDICTION):
         cl_prediction.check_prediction_error()
 
@@ -343,7 +343,7 @@ def parse_server_data() -> None:
     sdl2.In_FlushQueue()  # clear the key states
     clientserver.Com_DPrintf("Serverdata packet received.\n")
 
-    cl_main.CL_ClearState()
+    cl_main.clear_state()
     cls.state = CA.ca_connected
 
     protocol = movemsg.MSG_ReadLong(msg)
@@ -367,7 +367,7 @@ def parse_server_data() -> None:
     levelname = movemsg.MSG_ReadString(msg)
 
     if cl.playernum == -1:
-        cl_cin.SCR_PlayCinematic(levelname)  # a cinematic or a picture, not a level
+        cl_cin.cinematic.play(levelname)  # a cinematic or a picture, not a level
     else:
         # two prints, so the level name can have its colour
         clientserver.Com_Printf("\n\n\35" + "\36" * 35 + "\37\n\n")
@@ -377,7 +377,7 @@ def parse_server_data() -> None:
 
 def parse_baseline() -> None:
     newnum, bits = entity_delta.read_bits(_msg())
-    ent = cl_main.CL_AllocEntity(newnum)
+    ent = cl_main.alloc_entity(newnum)
     entity_delta.read_delta(None, ent.baseline if ent else None, newnum, bits, _msg())
 
 
@@ -400,7 +400,7 @@ def load_clientinfo(ci, text: str) -> None:
     if not sep:
         skin_text = text  # no '\': the whole string is both
 
-    if cl_main.cl_noskins.value or not skin_text:
+    if cl_main.cvars.noskins.value or not skin_text:
         _register_default_clientinfo(ci)
     else:
         # the model name ends at the first '/' (or '\'); none leaves it empty
@@ -426,12 +426,11 @@ def load_clientinfo(ci, text: str) -> None:
         if not ci.skin:
             ci.skin = vid.R_RegisterSkin(f"players/{model_name}/grunt.pcx")
 
-        for i in range(cl_view.num_cl_weaponmodels):
-            weapon = cl_view.cl_weaponmodels[i]
+        for i, weapon in enumerate(cl_view.view.weapon_models):
             ci.weaponmodel[i] = vid.R_RegisterModel(f"players/{model_name}/{weapon}")
             if not ci.weaponmodel[i] and model_name == "cyborg":
                 ci.weaponmodel[i] = vid.R_RegisterModel(f"players/male/{weapon}")
-            if not cl_main.cl_vwep.value:
+            if not cl_main.cvars.vwep.value:
                 break  # only the first without view weapons
 
         ci.iconname = f"/players/{model_name}/{skin_name}_i.pcx"
@@ -563,13 +562,13 @@ def _print() -> None:
         return
     if level == shared.PRINT_CHAT:
         sound_c.S_StartLocalSound("misc/talk.wav")
-        cl_console.con.ormask = 128  # chat in the other colour
+        cl_console.console.ormask = 128  # chat in the other colour
     clientserver.Com_Printf("%s", movemsg.MSG_ReadString(_msg()))
-    cl_console.con.ormask = 0
+    cl_console.console.ormask = 0
 
 
 def _centerprint() -> None:
-    cl_screen.SCR_CenterPrint(movemsg.MSG_ReadString(_msg()))
+    cl_screen.center_print(movemsg.MSG_ReadString(_msg()))
 
 
 def _stufftext() -> None:
@@ -602,12 +601,12 @@ SERVER_COMMANDS: dict[int, Callable[[], None]] = {
     SVC.svc_configstring.value: parse_configstring,
     SVC.svc_sound.value: parse_start_sound,
     SVC.svc_spawnbaseline.value: parse_baseline,
-    SVC.svc_temp_entity.value: lambda: cl_tempentities.CL_ParseTEnt(),
-    SVC.svc_muzzleflash.value: lambda: cl_effects.CL_AddMuzzleFlash(),
-    SVC.svc_muzzleflash2.value: lambda: cl_effects.CL_AddMuzzleFlash2(),
-    SVC.svc_download.value: lambda: cl_download.CL_ParseDownload(),
+    SVC.svc_temp_entity.value: lambda: cl_tempentities.temp_entities.parse(),
+    SVC.svc_muzzleflash.value: lambda: cl_effects.add_muzzle_flash(),
+    SVC.svc_muzzleflash2.value: lambda: cl_effects.add_monster_muzzle_flash(),
+    SVC.svc_download.value: lambda: cl_download.parse_download(),
     SVC.svc_frame.value: parse_frame,
-    SVC.svc_inventory.value: lambda: cl_inventory.CL_ParseInventory(),
+    SVC.svc_inventory.value: lambda: cl_inventory.parse_inventory(),
     SVC.svc_layout.value: _layout,
     # the frame command reads these
     SVC.svc_playerinfo.value: _out_of_place,
@@ -619,9 +618,9 @@ SERVER_COMMANDS: dict[int, Callable[[], None]] = {
 def parse_server_message() -> None:
     """Reads the message from the server in net_message."""
     msg = _msg()
-    if cl_main.cl_shownet.value == 1:
+    if cl_main.cvars.shownet.value == 1:
         clientserver.Com_Printf("%i ", msg.cursize)
-    elif cl_main.cl_shownet.value >= 2:
+    elif cl_main.cvars.shownet.value >= 2:
         clientserver.Com_Printf("------------------\n")
 
     while True:
@@ -643,8 +642,8 @@ def parse_server_message() -> None:
             return
         handler()
 
-    cl_screen.CL_AddNetgraph()
+    cl_screen.add_netgraph()
 
     # a demo message can be saved only after its frame is parsed
     if cl_main.cls.demorecording and not cl_main.cls.demowaiting:
-        cl_main.CL_WriteDemoMessage()
+        cl_main.write_demo_message()

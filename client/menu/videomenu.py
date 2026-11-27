@@ -35,7 +35,6 @@ from common.shared import shared as shared_c
 from common import cmdparser
 from common import cvar
 from client import cl_screen
-from client.menu.header import qmenu as qmenu_h
 from client.menu import menu
 from client.menu import qmenu
 from client.vid import vid
@@ -67,33 +66,33 @@ gl4_colorlight = None #static cvar_t *
 gl4_bloom = None #static cvar_t *
 vk_dynamic = None #static cvar_t *
 
-s_opengl_menu = qmenu_h.menuframework_s() #static menuframework_s
+s_opengl_menu = qmenu.MenuFramework() #static menuframework_s
 
-s_renderer_list = qmenu_h.menulist_s() #static menulist_s
-s_mode_list = qmenu_h.menulist_s() #static menulist_s
-s_uiscale_list = qmenu_h.menulist_s() #static menulist_s
-s_brightness_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_fov_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl1_intensity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl3_intensity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl4_intensity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_vk_intensity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl1_overbrightbits_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl3_overbrightbits_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl4_overbrightbits_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_vk_overbrightbits_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl1_minlight_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gl3_colorlight_list = qmenu_h.menulist_s() #static menulist_s
-s_gl4_colorlight_list = qmenu_h.menulist_s() #static menulist_s
-s_gl4_bloom_list = qmenu_h.menulist_s() #static menulist_s
-s_vk_dynamic_list = qmenu_h.menulist_s() #static menulist_s
-s_fs_box = qmenu_h.menulist_s() #static menulist_s
-s_vsync_list = qmenu_h.menulist_s() #static menulist_s
-s_af_list = qmenu_h.menulist_s() #static menulist_s
-s_msaa_list = qmenu_h.menulist_s() #static menulist_s
-s_filter_list = qmenu_h.menulist_s() #static menulist_s
-s_defaults_action = qmenu_h.menuaction_s() #static menuaction_s
-s_apply_action = qmenu_h.menuaction_s() #static menuaction_s
+s_renderer_list = qmenu.ListItem() #static menulist_s
+s_mode_list = qmenu.ListItem() #static menulist_s
+s_uiscale_list = qmenu.ListItem() #static menulist_s
+s_brightness_slider = qmenu.Slider() #static menuslider_s
+s_fov_slider = qmenu.Slider() #static menuslider_s
+s_gl1_intensity_slider = qmenu.Slider() #static menuslider_s
+s_gl3_intensity_slider = qmenu.Slider() #static menuslider_s
+s_gl4_intensity_slider = qmenu.Slider() #static menuslider_s
+s_vk_intensity_slider = qmenu.Slider() #static menuslider_s
+s_gl1_overbrightbits_slider = qmenu.Slider() #static menuslider_s
+s_gl3_overbrightbits_slider = qmenu.Slider() #static menuslider_s
+s_gl4_overbrightbits_slider = qmenu.Slider() #static menuslider_s
+s_vk_overbrightbits_slider = qmenu.Slider() #static menuslider_s
+s_gl1_minlight_slider = qmenu.Slider() #static menuslider_s
+s_gl3_colorlight_list = qmenu.ListItem() #static menulist_s
+s_gl4_colorlight_list = qmenu.ListItem() #static menulist_s
+s_gl4_bloom_list = qmenu.ListItem() #static menulist_s
+s_vk_dynamic_list = qmenu.ListItem() #static menulist_s
+s_fs_box = qmenu.ListItem() #static menulist_s
+s_vsync_list = qmenu.ListItem() #static menulist_s
+s_af_list = qmenu.ListItem() #static menulist_s
+s_msaa_list = qmenu.ListItem() #static menulist_s
+s_filter_list = qmenu.ListItem() #static menulist_s
+s_defaults_action = qmenu.Action() #static menuaction_s
+s_apply_action = qmenu.Action() #static menuaction_s
 
 # --------
 
@@ -233,7 +232,7 @@ def GetModePos(modenum: int)->int: #int (returns static int)
 GetCustomValue_last = None #static menulist_s *, in GetCustomValue
 GetCustomValue_i = 0 #static int, in GetCustomValue
 
-def GetCustomValue(list_: qmenu_h.menulist_s)->int: #menulist_s * (returns static int)
+def GetCustomValue(list_: qmenu.ListItem)->int: #menulist_s * (returns static int)
 
 	global GetCustomValue_last, GetCustomValue_i
 
@@ -454,11 +453,11 @@ def RestartNeededSDL3Msg(unused): #void * (static)
 		# #endif
 		shared_c.Q_stricmp(vid.vid_renderer.string, "gles1") == 0 ):
 
-		qmenu.Menu_SetStatusBar(s_opengl_menu, "apply required")
+		qmenu.set_status_bar(s_opengl_menu, "apply required")
 
 def RestartNeededForAllMsg(unused): #void * (static)
 
-	qmenu.Menu_SetStatusBar(s_opengl_menu, "apply required")
+	qmenu.set_status_bar(s_opengl_menu, "apply required")
 
 # Renderer selection box.
 # MAXRENDERERS + Custom + NULL.
@@ -604,20 +603,20 @@ def VID_MenuInit(): #void
 
 
 	s_opengl_menu.x = int(vid.viddef.width * 0.50) # int x
-	s_opengl_menu.nitems = 0
+	s_opengl_menu.items.clear()
 	s_opengl_menu.banner = "m_banner_video"
 
-	s_renderer_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_renderer_list.generic.name = "renderer"
-	s_renderer_list.generic.x = 0
-	s_renderer_list.generic.y = y
+	s_renderer_list.type = qmenu.ItemType.SPINCONTROL
+	s_renderer_list.name = "renderer"
+	s_renderer_list.x = 0
+	s_renderer_list.y = y
 	s_renderer_list.itemnames = renderers
 	s_renderer_list.curvalue = Renderer_GetRenderer()
 
-	s_mode_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_mode_list.generic.name = "video mode"
-	s_mode_list.generic.x = 0
-	y += 10; s_mode_list.generic.y = y
+	s_mode_list.type = qmenu.ItemType.SPINCONTROL
+	s_mode_list.name = "video mode"
+	s_mode_list.x = 0
+	y += 10; s_mode_list.y = y
 	s_mode_list.itemnames = resolutions
 
 	if r_mode.value >= 0:
@@ -635,19 +634,19 @@ def VID_MenuInit(): #void
 		s_mode_list.curvalue = GetCustomValue(s_mode_list)
 
 
-	s_brightness_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_brightness_slider.generic.name = "brightness"
-	s_brightness_slider.generic.x = 0
-	y += 10; s_brightness_slider.generic.y = y
-	s_brightness_slider.generic.callback = RestartNeededSDL3Msg
+	s_brightness_slider.type = qmenu.ItemType.SLIDER
+	s_brightness_slider.name = "brightness"
+	s_brightness_slider.x = 0
+	y += 10; s_brightness_slider.y = y
+	s_brightness_slider.callback = RestartNeededSDL3Msg
 	s_brightness_slider.cvar = "vid_gamma"
 	s_brightness_slider.minvalue = 0.1
 	s_brightness_slider.maxvalue = 2.0
 
-	s_fov_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_fov_slider.generic.name = "field of view"
-	s_fov_slider.generic.x = 0
-	y += 10; s_fov_slider.generic.y = y
+	s_fov_slider.type = qmenu.ItemType.SLIDER
+	s_fov_slider.name = "field of view"
+	s_fov_slider.x = 0
+	y += 10; s_fov_slider.y = y
 	s_fov_slider.cvar = "fov"
 	s_fov_slider.minvalue = 60
 	s_fov_slider.maxvalue = 120
@@ -656,119 +655,119 @@ def VID_MenuInit(): #void
 
 	if current_renderer == renderer_type.ref_gl3:
 
-		s_gl3_intensity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl3_intensity_slider.generic.name = "color intensity"
-		s_gl3_intensity_slider.generic.x = 0
-		y += 10; s_gl3_intensity_slider.generic.y = y
+		s_gl3_intensity_slider.type = qmenu.ItemType.SLIDER
+		s_gl3_intensity_slider.name = "color intensity"
+		s_gl3_intensity_slider.x = 0
+		y += 10; s_gl3_intensity_slider.y = y
 		s_gl3_intensity_slider.cvar = "gl3_intensity"
 		s_gl3_intensity_slider.minvalue = 0.1
 		s_gl3_intensity_slider.maxvalue = 5.0
 
-		s_gl3_overbrightbits_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl3_overbrightbits_slider.generic.name = "overbrights"
-		s_gl3_overbrightbits_slider.generic.x = 0
-		y += 10; s_gl3_overbrightbits_slider.generic.y = y
+		s_gl3_overbrightbits_slider.type = qmenu.ItemType.SLIDER
+		s_gl3_overbrightbits_slider.name = "overbrights"
+		s_gl3_overbrightbits_slider.x = 0
+		y += 10; s_gl3_overbrightbits_slider.y = y
 		s_gl3_overbrightbits_slider.cvar = "gl3_overbrightbits"
 		s_gl3_overbrightbits_slider.minvalue = 0.1
 		s_gl3_overbrightbits_slider.maxvalue = 5.0
 
 		gl3_colorlight = cvar.Cvar_Get("gl3_colorlight", "1", shared.CVAR_ARCHIVE)
-		s_gl3_colorlight_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_gl3_colorlight_list.generic.name = "color light"
-		s_gl3_colorlight_list.generic.x = 0
-		y += 10; s_gl3_colorlight_list.generic.y = y
+		s_gl3_colorlight_list.type = qmenu.ItemType.SPINCONTROL
+		s_gl3_colorlight_list.name = "color light"
+		s_gl3_colorlight_list.x = 0
+		y += 10; s_gl3_colorlight_list.y = y
 		s_gl3_colorlight_list.itemnames = yesno_names
 		s_gl3_colorlight_list.curvalue = int(gl3_colorlight.value != 0)
 
 	elif current_renderer == renderer_type.ref_gl4:
 
-		s_gl4_intensity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl4_intensity_slider.generic.name = "color intensity"
-		s_gl4_intensity_slider.generic.x = 0
-		y += 10; s_gl4_intensity_slider.generic.y = y
+		s_gl4_intensity_slider.type = qmenu.ItemType.SLIDER
+		s_gl4_intensity_slider.name = "color intensity"
+		s_gl4_intensity_slider.x = 0
+		y += 10; s_gl4_intensity_slider.y = y
 		s_gl4_intensity_slider.cvar = "gl4_intensity"
 		s_gl4_intensity_slider.minvalue = 0.1
 		s_gl4_intensity_slider.maxvalue = 5.0
 
-		s_gl4_overbrightbits_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl4_overbrightbits_slider.generic.name = "overbrights"
-		s_gl4_overbrightbits_slider.generic.x = 0
-		y += 10; s_gl4_overbrightbits_slider.generic.y = y
+		s_gl4_overbrightbits_slider.type = qmenu.ItemType.SLIDER
+		s_gl4_overbrightbits_slider.name = "overbrights"
+		s_gl4_overbrightbits_slider.x = 0
+		y += 10; s_gl4_overbrightbits_slider.y = y
 		s_gl4_overbrightbits_slider.cvar = "gl4_overbrightbits"
 		s_gl4_overbrightbits_slider.minvalue = 0.1
 		s_gl4_overbrightbits_slider.maxvalue = 5.0
 
 		gl4_colorlight = cvar.Cvar_Get("gl4_colorlight", "1", shared.CVAR_ARCHIVE)
-		s_gl4_colorlight_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_gl4_colorlight_list.generic.name = "color light"
-		s_gl4_colorlight_list.generic.x = 0
-		y += 10; s_gl4_colorlight_list.generic.y = y
+		s_gl4_colorlight_list.type = qmenu.ItemType.SPINCONTROL
+		s_gl4_colorlight_list.name = "color light"
+		s_gl4_colorlight_list.x = 0
+		y += 10; s_gl4_colorlight_list.y = y
 		s_gl4_colorlight_list.itemnames = yesno_names
 		s_gl4_colorlight_list.curvalue = int(gl4_colorlight.value != 0)
 
 		gl4_bloom = cvar.Cvar_Get("r_bloom", "1", shared.CVAR_ARCHIVE)
-		s_gl4_bloom_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_gl4_bloom_list.generic.name = "bloom"
-		s_gl4_bloom_list.generic.x = 0
-		y += 10; s_gl4_bloom_list.generic.y = y
+		s_gl4_bloom_list.type = qmenu.ItemType.SPINCONTROL
+		s_gl4_bloom_list.name = "bloom"
+		s_gl4_bloom_list.x = 0
+		y += 10; s_gl4_bloom_list.y = y
 		s_gl4_bloom_list.itemnames = yesno_names
 		s_gl4_bloom_list.curvalue = int(gl4_bloom.value != 0)
 
 	elif current_renderer == renderer_type.ref_vk:
 
-		s_vk_intensity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_vk_intensity_slider.generic.name = "color intensity"
-		s_vk_intensity_slider.generic.x = 0
-		y += 10; s_vk_intensity_slider.generic.y = y
+		s_vk_intensity_slider.type = qmenu.ItemType.SLIDER
+		s_vk_intensity_slider.name = "color intensity"
+		s_vk_intensity_slider.x = 0
+		y += 10; s_vk_intensity_slider.y = y
 		s_vk_intensity_slider.cvar = "vk_intensity"
 		s_vk_intensity_slider.minvalue = 0
 		s_vk_intensity_slider.maxvalue = 5
 		s_vk_intensity_slider.slidestep = 1
 		s_vk_intensity_slider.printformat = "%.0f"
 
-		s_vk_overbrightbits_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_vk_overbrightbits_slider.generic.name = "overbrights"
-		s_vk_overbrightbits_slider.generic.x = 0
-		y += 10; s_vk_overbrightbits_slider.generic.y = y
+		s_vk_overbrightbits_slider.type = qmenu.ItemType.SLIDER
+		s_vk_overbrightbits_slider.name = "overbrights"
+		s_vk_overbrightbits_slider.x = 0
+		y += 10; s_vk_overbrightbits_slider.y = y
 		s_vk_overbrightbits_slider.cvar = "vk_overbrightbits"
 		s_vk_overbrightbits_slider.minvalue = 0.1
 		s_vk_overbrightbits_slider.maxvalue = 5.0
 
 		vk_dynamic = cvar.Cvar_Get("vk_dynamic", "1", shared.CVAR_ARCHIVE)
-		s_vk_dynamic_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_vk_dynamic_list.generic.name = "dynamic light"
-		s_vk_dynamic_list.generic.x = 0
-		y += 10; s_vk_dynamic_list.generic.y = y
+		s_vk_dynamic_list.type = qmenu.ItemType.SPINCONTROL
+		s_vk_dynamic_list.name = "dynamic light"
+		s_vk_dynamic_list.x = 0
+		y += 10; s_vk_dynamic_list.y = y
 		s_vk_dynamic_list.itemnames = yesno_names
 		s_vk_dynamic_list.curvalue = int(vk_dynamic.value != 0)
 
 	elif current_renderer == renderer_type.ref_gl1:
 
 		gl3_colorlight = None
-		s_gl1_intensity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl1_intensity_slider.generic.name = "color intensity"
-		s_gl1_intensity_slider.generic.x = 0
-		y += 10; s_gl1_intensity_slider.generic.y = y
-		s_gl1_intensity_slider.generic.callback = RestartNeededForAllMsg
+		s_gl1_intensity_slider.type = qmenu.ItemType.SLIDER
+		s_gl1_intensity_slider.name = "color intensity"
+		s_gl1_intensity_slider.x = 0
+		y += 10; s_gl1_intensity_slider.y = y
+		s_gl1_intensity_slider.callback = RestartNeededForAllMsg
 		s_gl1_intensity_slider.cvar = "gl1_intensity"
 		s_gl1_intensity_slider.minvalue = 1.0
 		s_gl1_intensity_slider.maxvalue = 10.0
 
-		s_gl1_overbrightbits_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl1_overbrightbits_slider.generic.name = "overbrights"
-		s_gl1_overbrightbits_slider.generic.x = 0
-		y += 10; s_gl1_overbrightbits_slider.generic.y = y
+		s_gl1_overbrightbits_slider.type = qmenu.ItemType.SLIDER
+		s_gl1_overbrightbits_slider.name = "overbrights"
+		s_gl1_overbrightbits_slider.x = 0
+		y += 10; s_gl1_overbrightbits_slider.y = y
 		s_gl1_overbrightbits_slider.cvar = "gl1_overbrightbits"
 		s_gl1_overbrightbits_slider.minvalue = 0
 		s_gl1_overbrightbits_slider.maxvalue = 2
 		s_gl1_overbrightbits_slider.slidestep = 1
 		s_gl1_overbrightbits_slider.printformat = "%.0f"
 
-		s_gl1_minlight_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gl1_minlight_slider.generic.name = "min. light level"
-		s_gl1_minlight_slider.generic.x = 0
-		y += 10; s_gl1_minlight_slider.generic.y = y
-		s_gl1_minlight_slider.generic.callback = RestartNeededForAllMsg
+		s_gl1_minlight_slider.type = qmenu.ItemType.SLIDER
+		s_gl1_minlight_slider.name = "min. light level"
+		s_gl1_minlight_slider.x = 0
+		y += 10; s_gl1_minlight_slider.y = y
+		s_gl1_minlight_slider.callback = RestartNeededForAllMsg
 		s_gl1_minlight_slider.cvar = "gl1_minlight"
 		s_gl1_minlight_slider.minvalue = 0
 		s_gl1_minlight_slider.maxvalue = 32
@@ -780,10 +779,10 @@ def VID_MenuInit(): #void
 		pass
 
 
-	s_uiscale_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_uiscale_list.generic.name = "ui scale"
-	s_uiscale_list.generic.x = 0
-	y += 10; s_uiscale_list.generic.y = y
+	s_uiscale_list.type = qmenu.ItemType.SPINCONTROL
+	s_uiscale_list.name = "ui scale"
+	s_uiscale_list.x = 0
+	y += 10; s_uiscale_list.y = y
 	s_uiscale_list.itemnames = uiscale_names
 	if (r_hudscale.value != r_consolescale.value or
 		r_hudscale.value != r_menuscale.value or
@@ -806,24 +805,24 @@ def VID_MenuInit(): #void
 		s_uiscale_list.curvalue = int(GetCustomValue(s_uiscale_list)) # int curvalue
 
 
-	s_fs_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_fs_box.generic.name = "fullscreen"
-	s_fs_box.generic.x = 0
-	y += 10; s_fs_box.generic.y = y
+	s_fs_box.type = qmenu.ItemType.SPINCONTROL
+	s_fs_box.name = "fullscreen"
+	s_fs_box.x = 0
+	y += 10; s_fs_box.y = y
 	s_fs_box.itemnames = fullscreen_names
 	s_fs_box.curvalue = int(vid.vid_fullscreen.value)
 
-	s_vsync_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_vsync_list.generic.name = "vertical sync"
-	s_vsync_list.generic.x = 0
-	y += 10; s_vsync_list.generic.y = y
+	s_vsync_list.type = qmenu.ItemType.SPINCONTROL
+	s_vsync_list.name = "vertical sync"
+	s_vsync_list.x = 0
+	y += 10; s_vsync_list.y = y
 	s_vsync_list.itemnames = yesno_names
 	s_vsync_list.curvalue = int(r_vsync.value != 0)
 
-	s_af_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_af_list.generic.name = "aniso filtering"
-	s_af_list.generic.x = 0
-	y += 10; s_af_list.generic.y = y
+	s_af_list.type = qmenu.ItemType.SPINCONTROL
+	s_af_list.name = "aniso filtering"
+	s_af_list.x = 0
+	y += 10; s_af_list.y = y
 	s_af_list.itemnames = pow2_names
 	s_af_list.curvalue = 0
 	if gl_anisotropic.value:
@@ -838,10 +837,10 @@ def VID_MenuInit(): #void
 		s_af_list.curvalue -= 1
 
 
-	s_msaa_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_msaa_list.generic.name = "multisampling"
-	s_msaa_list.generic.x = 0
-	y += 10; s_msaa_list.generic.y = y
+	s_msaa_list.type = qmenu.ItemType.SPINCONTROL
+	s_msaa_list.name = "multisampling"
+	s_msaa_list.x = 0
+	y += 10; s_msaa_list.y = y
 	s_msaa_list.itemnames = pow2_names
 	s_msaa_list.curvalue = 0
 	if gl_msaa_samples.value:
@@ -856,18 +855,18 @@ def VID_MenuInit(): #void
 		s_msaa_list.curvalue -= 1
 
 
-	s_filter_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_filter_list.generic.name = "texture filter"
+	s_filter_list.type = qmenu.ItemType.SPINCONTROL
+	s_filter_list.name = "texture filter"
 	s_filter_list.curvalue = 0
-	s_filter_list.generic.callback = ApplyFilter
-	s_filter_list.generic.x = 0
+	s_filter_list.callback = ApplyFilter
+	s_filter_list.x = 0
 
 	filter_ = None #const char*
 	mode_ = 0
 
 	if current_renderer in (renderer_type.ref_gl3, renderer_type.ref_gl1):
 
-		y += 10; s_filter_list.generic.y = y
+		y += 10; s_filter_list.y = y
 		s_filter_list.itemnames = filter_names
 
 		filter_ = cvar.Cvar_VariableString("gl_texturemode")
@@ -884,7 +883,7 @@ def VID_MenuInit(): #void
 
 	elif current_renderer == renderer_type.ref_soft:
 
-		y += 10; s_filter_list.generic.y = y
+		y += 10; s_filter_list.y = y
 		s_filter_list.itemnames = onoff_names
 
 		filter_ = cvar.Cvar_VariableString("sw_texture_filtering")
@@ -902,66 +901,66 @@ def VID_MenuInit(): #void
 
 	s_filter_list.curvalue = mode_
 
-	s_defaults_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_defaults_action.generic.name = "reset to default"
-	s_defaults_action.generic.x = 0
-	y += 20; s_defaults_action.generic.y = y
-	s_defaults_action.generic.callback = ResetDefaults
+	s_defaults_action.type = qmenu.ItemType.ACTION
+	s_defaults_action.name = "reset to default"
+	s_defaults_action.x = 0
+	y += 20; s_defaults_action.y = y
+	s_defaults_action.callback = ResetDefaults
 
-	s_apply_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_apply_action.generic.name = "apply"
-	s_apply_action.generic.x = 0
-	y += 10; s_apply_action.generic.y = y
-	s_apply_action.generic.callback = ApplyChanges
+	s_apply_action.type = qmenu.ItemType.ACTION
+	s_apply_action.name = "apply"
+	s_apply_action.x = 0
+	y += 10; s_apply_action.y = y
+	s_apply_action.callback = ApplyChanges
 
-	qmenu.Menu_AddItem(s_opengl_menu, s_renderer_list)
-	qmenu.Menu_AddItem(s_opengl_menu, s_mode_list)
+	qmenu.add_item(s_opengl_menu, s_renderer_list)
+	qmenu.add_item(s_opengl_menu, s_mode_list)
 
-	qmenu.Menu_AddItem(s_opengl_menu, s_brightness_slider)
-	qmenu.Menu_AddItem(s_opengl_menu, s_fov_slider)
+	qmenu.add_item(s_opengl_menu, s_brightness_slider)
+	qmenu.add_item(s_opengl_menu, s_fov_slider)
 	if current_renderer == renderer_type.ref_gl3:
 
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl3_intensity_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl3_overbrightbits_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl3_colorlight_list)
+		qmenu.add_item(s_opengl_menu, s_gl3_intensity_slider)
+		qmenu.add_item(s_opengl_menu, s_gl3_overbrightbits_slider)
+		qmenu.add_item(s_opengl_menu, s_gl3_colorlight_list)
 
 	elif current_renderer == renderer_type.ref_gl4:
 
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl4_intensity_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl4_overbrightbits_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl4_colorlight_list)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl4_bloom_list)
+		qmenu.add_item(s_opengl_menu, s_gl4_intensity_slider)
+		qmenu.add_item(s_opengl_menu, s_gl4_overbrightbits_slider)
+		qmenu.add_item(s_opengl_menu, s_gl4_colorlight_list)
+		qmenu.add_item(s_opengl_menu, s_gl4_bloom_list)
 
 	elif current_renderer == renderer_type.ref_vk:
 
-		qmenu.Menu_AddItem(s_opengl_menu, s_vk_intensity_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_vk_overbrightbits_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_vk_dynamic_list)
+		qmenu.add_item(s_opengl_menu, s_vk_intensity_slider)
+		qmenu.add_item(s_opengl_menu, s_vk_overbrightbits_slider)
+		qmenu.add_item(s_opengl_menu, s_vk_dynamic_list)
 
 	elif current_renderer == renderer_type.ref_gl1:
 
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl1_intensity_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl1_overbrightbits_slider)
-		qmenu.Menu_AddItem(s_opengl_menu, s_gl1_minlight_slider)
+		qmenu.add_item(s_opengl_menu, s_gl1_intensity_slider)
+		qmenu.add_item(s_opengl_menu, s_gl1_overbrightbits_slider)
+		qmenu.add_item(s_opengl_menu, s_gl1_minlight_slider)
 
 	else:
 
 		pass
 
-	qmenu.Menu_AddItem(s_opengl_menu, s_uiscale_list)
-	qmenu.Menu_AddItem(s_opengl_menu, s_fs_box)
-	qmenu.Menu_AddItem(s_opengl_menu, s_vsync_list)
-	qmenu.Menu_AddItem(s_opengl_menu, s_af_list)
-	qmenu.Menu_AddItem(s_opengl_menu, s_msaa_list)
+	qmenu.add_item(s_opengl_menu, s_uiscale_list)
+	qmenu.add_item(s_opengl_menu, s_fs_box)
+	qmenu.add_item(s_opengl_menu, s_vsync_list)
+	qmenu.add_item(s_opengl_menu, s_af_list)
+	qmenu.add_item(s_opengl_menu, s_msaa_list)
 	if current_renderer == renderer_type.ref_gl3 or current_renderer == renderer_type.ref_gl1 or current_renderer == renderer_type.ref_soft:
 
-		qmenu.Menu_AddItem(s_opengl_menu, s_filter_list)
+		qmenu.add_item(s_opengl_menu, s_filter_list)
 
-	qmenu.Menu_AddItem(s_opengl_menu, s_defaults_action)
-	qmenu.Menu_AddItem(s_opengl_menu, s_apply_action)
+	qmenu.add_item(s_opengl_menu, s_defaults_action)
+	qmenu.add_item(s_opengl_menu, s_apply_action)
 
-	qmenu.Menu_SetStatusBar(s_opengl_menu, None)
-	qmenu.Menu_Center(s_opengl_menu)
+	qmenu.set_status_bar(s_opengl_menu, None)
+	qmenu.center_menu(s_opengl_menu)
 	s_opengl_menu.x -= 8
 
 """

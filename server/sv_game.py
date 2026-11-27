@@ -231,7 +231,7 @@ def _game_imports() -> game_h.game_import_t:
         "argv": cmdparser.Cmd_Argv,
         "args": cmdparser.Cmd_Args,
         "AddCommandString": cmdparser.Cbuf_AddText,
-        "DebugGraph": cl_screen.SCR_DebugGraph,
+        "DebugGraph": cl_screen.debug_graph,
         "SetAreaPortalState": collision.CM_SetAreaPortalState,
         "AreasConnected": collision.CM_AreasConnected,
     }.items():

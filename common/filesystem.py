@@ -1545,7 +1545,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	#ifndef DEDICATED_ONLY
 	# Write the config. Otherwise changes made by the
 	# current mod are lost.
-	cl_main.CL_WriteConfiguration()
+	cl_main.write_configuration()
 	#endif
 
 	# empty string means baseq2

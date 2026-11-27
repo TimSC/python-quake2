@@ -44,7 +44,7 @@ def guard(label, fn, *a):
 def mons():
 	return [(e, c) for e, c in st["ents"] if e.inuse and e.classname == c]	# a freed edict may be reused by another entity
 
-o = cl_main.CL_Frame
+o = cl_main.run_frame
 def CL_Frame(*args):
 	o(*args)
 	if cl_main.cls.state.name != "ca_active": return
@@ -132,7 +132,7 @@ def CL_Frame(*args):
 	elif st["phase"] == 6 and t - st["dt"] > 4:
 		print("mon: finished calls %d errors %d" % (st["calls"], st["errors"]))
 		sys.stdout.flush(); os._exit(0)
-cl_main.CL_Frame = CL_Frame
+cl_main.run_frame = CL_Frame
 import ast as _ast
 FILES = ["game/monster/%s/%s.py" % (m, m) for m in ("brain","chick","flipper","float","gladiator","hover","insane","medic","mutant","parasite","supertank","tank")]
 called = set()

@@ -27,7 +27,7 @@ def test_main_always_shuts_down_on_frame_thread(monkeypatch, failure) -> None:
 
     monkeypatch.setattr(system.frame, "Qcommon_Mainloop", frame)
     monkeypatch.setattr(
-        system.cl_main, "CL_Shutdown", lambda: events.append(("client", threading.get_ident()))
+        system.cl_main, "shutdown", lambda: events.append(("client", threading.get_ident()))
     )
     monkeypatch.setattr(
         system.frame, "Qcommon_Shutdown", lambda: events.append(("common", threading.get_ident()))

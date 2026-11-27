@@ -1,1792 +1,901 @@
+"""Temporary entities (Yamagi's cl_tempentities.c).
+
+The server sends ``svc_temp_entity`` for short-lived effects that aren't
+entities of their own: impacts, explosions, beams, lasers and the
+"sustained" effects (steam, the widow's beam, the nuke) that run for a
+while. ``TempEntities.parse`` reads one, through the ``TEMP_ENTITIES``
+table of handlers; ``add_to_view`` adds what is still running to the
+frame.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
-
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements all temporary (dynamic created) entities
-
-=======================================================================
-"""
-from __future__ import annotations
-
-from common.shared import rand
-from client.vid import vid
 
 import math
-import random
-import numpy as np
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import Enum
-from client import ref, cl_main, cl_view
+from typing import Any
+
+import numpy as np
+
+from client import cl_effects, cl_main, cl_particles, cl_view, ref
 from client.sound import sound as sound_c
 from client.vid import vid
+from common import clientserver, movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
+from common.shared import rand
 from common.shared import shared as shared_c
-from common import clientserver
-from common import frame
-from common import movemsg
-from common import netchan
-from client import cl_main
-from client import cl_view
-from client.header import client as client_h
-from client import cl_effects
-from client import cl_particles
-
-"""
-#include "header/client.h"
-#include "sound/header/local.h"
-"""
-
-class exptype_t(Enum):
-
-	ex_free = 0
-	ex_explosion = 1
-	ex_misc = 2
-	ex_flash = 3
-	ex_mflash = 4
-	ex_poly = 5
-	ex_poly2 = 6
-
-class explosion_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self): # Q2PORT: memset(ex, 0, sizeof(*ex))
-
-		self.type = exptype_t.ex_free #exptype_t
-		self.ent = ref.entity_t() #entity_t
-		self.frames = 0 #int
-		self.light = 0.0 #float
-		self.lightcolor = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.start = 0.0 #float
-		self.baseframe = 0 #int
-
-MAX_EXPLOSIONS	= 64
-MAX_BEAMS	= 64
-MAX_LASERS	= 64
-
-cl_explosions = [] #static explosion_t[MAX_EXPLOSIONS]
-for i in range(MAX_EXPLOSIONS):
-	cl_explosions.append(explosion_t())
-
-class beam_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self): # Q2PORT: memset(b, 0, sizeof(*b))
-
-		self.entity = 0 #int
-		self.dest_entity = 0 #int
-		self.model = None #struct model_s *
-		self.endtime = 0 #int
-		self.offset = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.start = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.end = np.zeros((3,), dtype=np.float32) #vec3_t
 
-cl_beams = [beam_t() for i in range(MAX_BEAMS)] #static beam_t[MAX_BEAMS]
-cl_heatbeams = [beam_t() for i in range(MAX_BEAMS)] #static beam_t[MAX_BEAMS]
-
-class laser_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self): # Q2PORT: memset(l, 0, sizeof(*l))
-
-		self.ent = ref.entity_t() #entity_t
-		self.endtime = 0 #int
-
-cl_lasers = [laser_t() for i in range(MAX_LASERS)] #static laser_t[MAX_LASERS]
-cl_sustains = [client_h.cl_sustain_t() for i in range(client_h.MAX_SUSTAINS)] #static cl_sustain_t[MAX_SUSTAINS]
-
-"""
-extern void CL_TeleportParticles(vec3_t org);
-void CL_BlasterParticles(vec3_t org, vec3_t dir);
-void CL_BFGExplosionParticles(vec3_t org);
-void CL_BlueBlasterParticles(vec3_t org, vec3_t dir);
-void CL_ExplosionParticles(vec3_t org);
-void CL_Explosion_Particle(vec3_t org, float size,
-		qboolean large, qboolean rocket);
-
-extern cvar_t *hand;
-"""
-
-def EXPLOSION_PARTICLES(x): cl_effects.CL_ExplosionParticles((x)) #define EXPLOSION_PARTICLES(x)
-
-NUM_FOOTSTEP_SFX	= 4
-
-# sounds
-cl_sfx_ric1 = None #static struct sfx_s *
-cl_sfx_ric2 = None #static struct sfx_s *
-cl_sfx_ric3 = None #static struct sfx_s *
-cl_sfx_lashit = None #static struct sfx_s *
-cl_sfx_spark5 = None #static struct sfx_s *
-cl_sfx_spark6 = None #static struct sfx_s *
-cl_sfx_spark7 = None #static struct sfx_s *
-cl_sfx_railg = None #static struct sfx_s *
-cl_sfx_rockexp = None #static struct sfx_s *
-cl_sfx_grenexp = None #static struct sfx_s *
-cl_sfx_watrexp = None #static struct sfx_s *
-cl_sfx_footsteps = [None] * NUM_FOOTSTEP_SFX #static struct sfx_s *[NUM_FOOTSTEP_SFX]
-cl_sfx_lightning = None #static struct sfx_s *
-cl_sfx_disrexp = None #static struct sfx_s *
-
-# models
-cl_mod_explode = None #static struct model_s *
-cl_mod_smoke = None #static struct model_s *
-cl_mod_flash = None #static struct model_s *
-cl_mod_parasite_segment = None #static struct model_s *
-cl_mod_grapple_cable = None #static struct model_s *
-cl_mod_parasite_tip = None #static struct model_s *
-cl_mod_explo4 = None #static struct model_s *
-cl_mod_bfg_explo = None #static struct model_s *
-cl_mod_powerscreen = None #static struct model_s *
-cl_mod_plasmaexplo = None #static struct model_s *
-cl_mod_lightning = None #static struct model_s *
-cl_mod_heatbeam = None #static struct model_s *
-cl_mod_explo4_big = None #static struct model_s *
-
-"""
- * Utility functions
-"""
-def CL_Beams_NextFree(list_: list): #const beam_t * (returns static beam_t *)
-
-	"""
-	const beam_t *b;
-	"""
-
-	for b in list_[:MAX_BEAMS]: # for (b = list; b < &list[MAX_BEAMS]; b++)
-
-		if not b.model or (b.endtime < cl_main.cl.time):
-			return b # (beam_t *)b
-
-
-	return None
-
-def CL_Beams_SameEnt(list_: list, src: int, dest: int): #const beam_t *, int, int (returns static beam_t *)
-
-	"""
-	const beam_t *b;
-	"""
-
-	for b in list_[:MAX_BEAMS]: # for (b = list; b < &list[MAX_BEAMS]; b++)
-
-		if ((src < 0 or b.entity == src) and
-			(dest < 0 or b.dest_entity == dest)):
-
-			return b # (beam_t *)b
-
-
-
-	return None
-
-
-def CL_Beams_Set(b, src, dest, model, start, end, ofs, tm): #beam_t *, int, int, struct model_s *, const vec3_t, const vec3_t, const vec3_t, int (static)
-
-	b.entity = src
-	b.dest_entity = dest
-	b.model = model
-	shared.VectorCopy(start, b.start)
-	shared.VectorCopy(end, b.end)
-	if ofs is not None: # if (ofs), a pointer test
-
-		shared.VectorCopy(ofs, b.offset)
-
-	else:
-
-		shared.VectorClear(b.offset)
-
-
-	b.endtime = cl_main.cl.time + tm
-
-def CL_NextFreeSustain(): # (returns static cl_sustain_t *)
-
-	"""
-	cl_sustain_t *s;
-	"""
-
-	for s in cl_sustains[:client_h.MAX_SUSTAINS]: # for (s = cl_sustains; s < &cl_sustains[MAX_SUSTAINS]; s++)
-
-		if s.id == 0:
-
-			return s
-
-
-	return None
-
-"""
-=================
-CL_AllocExplosion
-=================
-"""
-def CL_AllocExplosion(): # (returns static explosion_t *)
-
-	"""
-	int i;
-	float time;
-	int index;
-	"""
-
-	for i in range(MAX_EXPLOSIONS):
-
-		if cl_explosions[i].type == exptype_t.ex_free:
-
-			cl_explosions[i].clear() # memset(&cl_explosions[i], 0, sizeof(cl_explosions[i]));
-			return cl_explosions[i]
-
-
-	# find the oldest explosion
-	time = cl_main.cl.time
-	index = 0
-	for i in range(MAX_EXPLOSIONS):
-
-		if cl_explosions[i].start < time:
-
-			time = cl_explosions[i].start
-			index = i
-
-
-	cl_explosions[index].clear() # memset(&cl_explosions[index], 0, sizeof(cl_explosions[index]));
-	return cl_explosions[index]
-
-"""
-// cl_tent.c -- client side temporary entities
-
-#include "client.h"
-"""
-"""
-=================
-CL_RegisterTEntSounds
-=================
-"""
-def CL_RegisterTEntSounds(): #
-
-	global cl_sfx_disrexp, cl_sfx_grenexp, cl_sfx_lashit, cl_sfx_lightning, cl_sfx_railg, cl_sfx_ric1, cl_sfx_ric2, cl_sfx_ric3, cl_sfx_rockexp, cl_sfx_spark5, cl_sfx_spark6, cl_sfx_spark7, cl_sfx_watrexp
-
-	"""
-	int i;
-	char name[MAX_QPATH];
-	"""
-	name = [None] * shared.MAX_QPATH
-
-	cl_sfx_ric1 = sound_c.S_RegisterSound("world/ric1.wav")
-	cl_sfx_ric2 = sound_c.S_RegisterSound("world/ric2.wav")
-	cl_sfx_ric3 = sound_c.S_RegisterSound("world/ric3.wav")
-	cl_sfx_lashit = sound_c.S_RegisterSound("weapons/lashit.wav")
-	cl_sfx_spark5 = sound_c.S_RegisterSound("world/spark5.wav")
-	cl_sfx_spark6 = sound_c.S_RegisterSound("world/spark6.wav")
-	cl_sfx_spark7 = sound_c.S_RegisterSound("world/spark7.wav")
-	cl_sfx_railg = sound_c.S_RegisterSound("weapons/railgf1a.wav")
-	cl_sfx_rockexp = sound_c.S_RegisterSound("weapons/rocklx1a.wav")
-	cl_sfx_grenexp = sound_c.S_RegisterSound("weapons/grenlx1a.wav")
-	cl_sfx_watrexp = sound_c.S_RegisterSound("weapons/xpld_wat.wav")
-	sound_c.S_RegisterSound("player/land1.wav")
-	sound_c.S_RegisterSound("player/fall2.wav")
-	sound_c.S_RegisterSound("player/fall1.wav")
-	for i in range(NUM_FOOTSTEP_SFX):
-
-		name = "player/step%i.wav" % (i + 1,) # Com_sprintf
-		cl_sfx_footsteps[i] = sound_c.S_RegisterSound(name)
-
-
-	cl_sfx_lightning = sound_c.S_RegisterSound("weapons/tesla.wav")
-	cl_sfx_disrexp = sound_c.S_RegisterSound("weapons/disrupthit.wav")
-	# version stuff
-#	sprintf (name, "weapons/sound%d.wav", ROGUE_VERSION_ID);
-#	if (name[0] == 'w')
-#		name[0] = 'W';
-#PGM
-	
-
-"""
-=================
-CL_RegisterTEntModels
-=================
-"""
-def CL_RegisterTEntModels(): #
-
-	global cl_mod_bfg_explo, cl_mod_explo4, cl_mod_explo4_big, cl_mod_explode, cl_mod_flash, cl_mod_grapple_cable, cl_mod_heatbeam, cl_mod_lightning, cl_mod_parasite_segment, cl_mod_parasite_tip, cl_mod_powerscreen, cl_mod_smoke
-
-	cl_mod_explode = vid.R_RegisterModel("models/objects/explode/tris.md2")
-	cl_mod_smoke = vid.R_RegisterModel("models/objects/smoke/tris.md2")
-	cl_mod_flash = vid.R_RegisterModel("models/objects/flash/tris.md2")
-	cl_mod_parasite_segment = vid.R_RegisterModel("models/monsters/parasite/segment/tris.md2")
-	cl_mod_grapple_cable = vid.R_RegisterModel("models/ctf/segment/tris.md2")
-	cl_mod_parasite_tip = vid.R_RegisterModel("models/monsters/parasite/tip/tris.md2")
-	cl_mod_explo4 = vid.R_RegisterModel("models/objects/r_explode/tris.md2")
-	cl_mod_bfg_explo = vid.R_RegisterModel("sprites/s_bfg2.sp2")
-	cl_mod_powerscreen = vid.R_RegisterModel("models/items/armor/effect/tris.md2")
-	vid.R_RegisterModel("models/objects/laser/tris.md2")
-	vid.R_RegisterModel("models/objects/grenade2/tris.md2")
-	vid.R_RegisterModel("models/weapons/v_machn/tris.md2")
-	vid.R_RegisterModel("models/weapons/v_handgr/tris.md2")
-	vid.R_RegisterModel("models/weapons/v_shotg2/tris.md2")
-	vid.R_RegisterModel("models/objects/gibs/bone/tris.md2")
-	vid.R_RegisterModel("models/objects/gibs/sm_meat/tris.md2")
-	vid.R_RegisterModel("models/objects/gibs/bone2/tris.md2")
-	vid.Draw_FindPic("w_machinegun")
-	vid.Draw_FindPic("a_bullets")
-	vid.Draw_FindPic("i_health")
-	vid.Draw_FindPic("a_grenades")
-	cl_mod_explo4_big = vid.R_RegisterModel("models/objects/r_explode2/tris.md2")
-	cl_mod_lightning = vid.R_RegisterModel("models/proj/lightning/tris.md2")
-	cl_mod_heatbeam = vid.R_RegisterModel("models/proj/beam/tris.md2")
-#ROGUE
-	
-
-"""
- * Clear temp entity state
-
-"""
-def CL_ClearTEntSoundVars(): # (static)
-
-	global cl_sfx_disrexp, cl_sfx_grenexp, cl_sfx_lashit, cl_sfx_lightning, cl_sfx_railg, cl_sfx_ric1, cl_sfx_ric2, cl_sfx_ric3, cl_sfx_rockexp, cl_sfx_spark5, cl_sfx_spark6, cl_sfx_spark7, cl_sfx_watrexp
-
-	"""
-	int i;
-	"""
-
-	cl_sfx_ric1 = None
-	cl_sfx_ric2 = None
-	cl_sfx_ric3 = None
-	cl_sfx_lashit = None
-	cl_sfx_spark5 = None
-	cl_sfx_spark6 = None
-	cl_sfx_spark7 = None
-	cl_sfx_railg = None
-	cl_sfx_rockexp = None
-	cl_sfx_grenexp = None
-	cl_sfx_watrexp = None
-	for i in range(NUM_FOOTSTEP_SFX):
-
-		cl_sfx_footsteps[i] = None
-
-
-	cl_sfx_lightning = None
-	cl_sfx_disrexp = None
-
-def CL_ClearTEntModelVars(): # (static)
-
-	global cl_mod_bfg_explo, cl_mod_explo4, cl_mod_explo4_big, cl_mod_explode, cl_mod_flash, cl_mod_grapple_cable, cl_mod_heatbeam, cl_mod_lightning, cl_mod_parasite_segment, cl_mod_parasite_tip, cl_mod_plasmaexplo, cl_mod_powerscreen, cl_mod_smoke
-
-	cl_mod_explode = None
-	cl_mod_smoke = None
-	cl_mod_flash = None
-	cl_mod_parasite_segment = None
-	cl_mod_grapple_cable = None
-	cl_mod_parasite_tip = None
-	cl_mod_explo4 = None
-	cl_mod_bfg_explo = None
-	cl_mod_powerscreen = None
-	cl_mod_plasmaexplo = None
-	cl_mod_lightning = None
-	cl_mod_heatbeam = None
-	cl_mod_explo4_big = None
-
-"""
-=================
-CL_ClearTEnts
-=================
-"""
-def CL_ClearTEnts(): #
-
-	for x in cl_beams: x.clear() # memset(cl_beams, 0, sizeof(cl_beams));
-	for x in cl_explosions: x.clear() # memset(cl_explosions, 0, sizeof(cl_explosions));
-	for x in cl_lasers: x.clear() # memset(cl_lasers, 0, sizeof(cl_lasers));
-	for x in cl_heatbeams: x.clear() # memset(cl_heatbeams, 0, sizeof(cl_heatbeams));
-	for x in cl_sustains: x.clear() # memset(cl_sustains, 0, sizeof(cl_sustains));
-	CL_ClearTEntModelVars()
-	CL_ClearTEntSoundVars()
-#ROGUE
-
-def CL_ClearTEntModels(): #
-
-	for x in cl_explosions: x.clear() # memset(cl_explosions, 0, sizeof(cl_explosions));
-	for x in cl_beams: x.clear() # memset(cl_beams, 0, sizeof(cl_beams));
-	for x in cl_heatbeams: x.clear() # memset(cl_heatbeams, 0, sizeof(cl_heatbeams));
-	CL_ClearTEntModelVars()
-
-"""
-=================
-CL_SmokeAndFlash
-=================
-"""
-def CL_SmokeAndFlash(origin): #vec3_t
-
-	"""
-	explosion_t *ex;
-	"""
-
-	ex = CL_AllocExplosion()
-	shared.VectorCopy(origin, ex.ent.origin)
-	ex.type = exptype_t.ex_misc
-	ex.frames = 4
-	ex.ent.flags = shared.RF_TRANSLUCENT
-	ex.start = cl_main.cl.frame.servertime - 100.0
-	ex.ent.model = cl_mod_smoke
-	ex = CL_AllocExplosion()
-	shared.VectorCopy(origin, ex.ent.origin)
-	ex.type = exptype_t.ex_flash
-	ex.ent.flags = shared.RF_FULLBRIGHT
-	ex.frames = 2
-	ex.start = cl_main.cl.frame.servertime - 100.0
-	ex.ent.model = cl_mod_flash
-
-"""
-=================
-CL_ParseParticles
-=================
-"""
-def CL_ParseParticles(): #
-
-	"""
-	int color, count;
-	vec3_t pos, dir;
-	"""
-	pos = np.zeros((3,), dtype=np.float32)
-	dir = np.zeros((3,), dtype=np.float32)
-
-	movemsg.MSG_ReadPos(netchan.net_message, pos)
-	movemsg.MSG_ReadDir(netchan.net_message, dir)
-	color = movemsg.MSG_ReadByte(netchan.net_message)
-	count = movemsg.MSG_ReadByte(netchan.net_message)
-	cl_particles.particle_effect(pos, dir, color, count)
-
-"""
-=================
-CL_ParseBeam
-=================
-"""
-def CL_ParseBeam(model, with_offset): #struct model_s *, qboolean (static)
-
-	"""
-	int ent;
-	vec3_t start, end, ofs;
-	beam_t *b;
-	"""
-	start = np.zeros((3,), dtype=np.float32)
-	end = np.zeros((3,), dtype=np.float32)
-	ofs = np.zeros((3,), dtype=np.float32)
-
-	ent = movemsg.MSG_ReadShort(netchan.net_message)
-	movemsg.MSG_ReadPos(netchan.net_message, start)
-	movemsg.MSG_ReadPos(netchan.net_message, end)
-	if with_offset:
-
-		movemsg.MSG_ReadPos(netchan.net_message, ofs)
-
-	else:
-
-		shared.VectorClear(ofs)
-
-
-	if not model:
-
-		return
-
-
-	# override any beam with the same entity
-	b = CL_Beams_SameEnt(cl_beams, ent, -1)
-	if not b:
-
-		b = CL_Beams_NextFree(cl_beams)
-		if not b:
-
-			clientserver.Com_Printf("beam list overflow!\n")
-			return
-
-
-	CL_Beams_Set(b, ent, 0, model, start, end, ofs, 200)
-
-
-# ROGUE
-
-#rogue
-
-"""
- * adds to the cl_playerbeam array instead of the cl_beams array
-
-"""
-plofs = np.array([2, 7, -3], dtype=np.float32) #static const vec3_t, in CL_ParseHeatBeam
-
-def CL_ParseHeatBeam(is_monster): #qboolean (static)
-
-	"""
-	static const vec3_t plofs = {2, 7, -3};
-	const vec_t *ofs;
-	int ent;
-	vec3_t start, end;
-	beam_t *b;
-	int tm;
-	"""
-	start = np.zeros((3,), dtype=np.float32)
-	end = np.zeros((3,), dtype=np.float32)
-
-	ent = movemsg.MSG_ReadShort(netchan.net_message)
-	movemsg.MSG_ReadPos(netchan.net_message, start)
-	movemsg.MSG_ReadPos(netchan.net_message, end)
-	if not cl_mod_heatbeam:
-
-		return
-
-
-	ofs = (plofs if (not is_monster) else shared_c.vec3_origin)
-	tm = 200
-	# Override any beam with the same entity
-	# For player beams, we only want one per
-	# player (entity) so...
-	b = CL_Beams_SameEnt(cl_heatbeams, ent, -1)
-	if not b:
-
-		b = CL_Beams_NextFree(cl_heatbeams)
-		if not b:
-
-			clientserver.Com_Printf("beam list overflow!\n")
-			return
-
-
-		# this needs to be 100 to
-		# prevent multiple heatbeams
-		tm = 100
-
-
-	CL_Beams_Set(b, ent, 0, cl_mod_heatbeam, start, end, ofs, tm)
-
-"""
-=================
-CL_ParseLightning
-=================
-"""
-def CL_ParseLightning(model): #struct model_s * (returns static unsigned)
-
-	"""
-	int srcEnt, destEnt;
-	vec3_t start, end;
-	beam_t *b;
-	"""
-	start = np.zeros((3,), dtype=np.float32)
-	end = np.zeros((3,), dtype=np.float32)
-
-	srcEnt = movemsg.MSG_ReadShort(netchan.net_message)
-	if srcEnt < 0:
-
-		clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end", "CL_ParseLightning")
-		return 0
-
-
-	destEnt = movemsg.MSG_ReadShort(netchan.net_message)
-	if destEnt < 0:
-
-		clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end", "CL_ParseLightning")
-		return 0
-
-
-	movemsg.MSG_ReadPos(netchan.net_message, start)
-	movemsg.MSG_ReadPos(netchan.net_message, end)
-	if not model:
-
-		return srcEnt
-
-
-	# override any beam with the same
-	# source AND destination entities
-	b = CL_Beams_SameEnt(cl_beams, srcEnt, destEnt)
-	if not b:
-
-		b = CL_Beams_NextFree(cl_beams)
-		if not b:
-
-			clientserver.Com_Printf("beam list overflow!\n")
-			return srcEnt
-
-
-	CL_Beams_Set(b, srcEnt, destEnt, model, start, end, None, 200)
-	return srcEnt
-
-"""
-=================
-CL_ParseLaser
-=================
-"""
-def CL_ParseLaser(colors: int): #int (static)
-
-	"""
-	vec3_t start;
-	vec3_t end;
-	laser_t *l;
-	int i;
-	"""
-	start = np.zeros((3,), dtype=np.float32)
-	end = np.zeros((3,), dtype=np.float32)
-
-	movemsg.MSG_ReadPos(netchan.net_message, start)
-	movemsg.MSG_ReadPos(netchan.net_message, end)
-
-	for i in range(MAX_LASERS):
-
-		l = cl_lasers[i]
-		if l.endtime < cl_main.cl.time:
-
-			alpha = cl_main.cl_laseralpha.value
-			if alpha < 0.0:
-
-				alpha = 0.0
-
-			elif alpha > 1.0:
-
-				alpha = 1.0
-
-
-			l.ent.flags = shared.RF_TRANSLUCENT | shared.RF_BEAM
-			shared.VectorCopy(start, l.ent.origin)
-			shared.VectorCopy(end, l.ent.oldorigin)
-			l.ent.alpha = alpha
-			l.ent.skinnum = (colors >> ((rand.randk() % 4) * 8)) & 0xff
-			l.ent.model = None
-			l.ent.frame = 4
-			l.endtime = cl_main.cl.time + 100
-			return
-
-		
-
-#=============
-#ROGUE
-def CL_ParseSteam(): # (static)
-
-	"""
-	vec3_t pos, dir;
-	int id;
-	int r;
-	int cnt;
-	int color;
-	int magnitude;
-	cl_sustain_t *s, dummy;
-	"""
-	pos = np.zeros((3,), dtype=np.float32)
-	dir = np.zeros((3,), dtype=np.float32)
-
-	id_ = movemsg.MSG_ReadShort(netchan.net_message)
-	# an id of -1 is an instant effect
-	if id_ == -1:
-
-		# instant
-		# instant
-		cnt = movemsg.MSG_ReadByte(netchan.net_message)
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		r = movemsg.MSG_ReadByte(netchan.net_message)
-		magnitude = movemsg.MSG_ReadShort(netchan.net_message)
-		color = r & 0xff
-		cl_effects.CL_ParticleSteamEffect(pos, dir, color, cnt, magnitude)
-		return
-
-
-	s = CL_NextFreeSustain()
-	if not s:
-
-		s = client_h.cl_sustain_t() # s = &dummy;
-
-
-	s.id = id_
-	s.count = movemsg.MSG_ReadByte(netchan.net_message)
-	movemsg.MSG_ReadPos(netchan.net_message, s.org)
-	movemsg.MSG_ReadDir(netchan.net_message, s.dir)
-	r = movemsg.MSG_ReadByte(netchan.net_message)
-	s.color = r & 0xff
-	s.magnitude = movemsg.MSG_ReadShort(netchan.net_message)
-	s.endtime = cl_main.cl.time + movemsg.MSG_ReadLong(netchan.net_message)
-	s.think = cl_effects.CL_ParticleSteamEffect2
-	s.thinkinterval = 100
-	s.nextthink = cl_main.cl.time
-#		S_StartSound (pos,  0, 0, cl_sfx_lashit, 1, ATTN_NORM, 0);
-	
-
-def CL_ParseWidow(): # (static)
-
-	"""
-	int id;
-	cl_sustain_t *s, dummy;
-	"""
-
-	id_ = movemsg.MSG_ReadShort(netchan.net_message)
-	s = CL_NextFreeSustain()
-	if not s:
-
-		s = client_h.cl_sustain_t() # s = &dummy;
-
-
-	s.id = id_
-	movemsg.MSG_ReadPos(netchan.net_message, s.org)
-	s.endtime = cl_main.cl.time + 2100
-	s.think = cl_effects.CL_Widowbeamout
-	s.thinkinterval = 1
-	s.nextthink = cl_main.cl.time
-	
-
-def CL_ParseNuke(): # (static)
-
-	"""
-	cl_sustain_t *s, dummy;
-	"""
-
-	s = CL_NextFreeSustain()
-	if not s:
-
-		s = client_h.cl_sustain_t() # s = &dummy;
-
-
-	s.id = 21000
-	movemsg.MSG_ReadPos(netchan.net_message, s.org)
-	s.endtime = cl_main.cl.time + 1000
-	s.think = cl_effects.CL_Nukeblast
-	s.thinkinterval = 1
-	s.nextthink = cl_main.cl.time
-	
-
-#ROGUE
-#=============
-
-
-"""
-=================
-CL_ParseTEnt
-=================
-"""
-splash_color = [0x00, 0xe0, 0xb0, 0x50, 0xd0, 0xe0, 0xe8] #static byte[]
-
-def CL_ParseTEnt(): #
-
-	"""
-	int type;
-	vec3_t pos, pos2, dir;
-	explosion_t *ex;
-	int cnt;
-	int color;
-	int r;
-	int ent;
-	int magnitude;
-	"""
-	pos = np.zeros((3,), dtype=np.float32)
-	pos2 = np.zeros((3,), dtype=np.float32)
-	dir = np.zeros((3,), dtype=np.float32)
-
-	type_ = movemsg.MSG_ReadByte(netchan.net_message)
-	if type_ == shared.temp_event_t.TE_BLOOD.value:
-
-		# bullet hitting flesh
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.particle_effect(pos, dir, 0xe8, 60)
-
-	elif type_ == shared.temp_event_t.TE_GUNSHOT.value or type_ == shared.temp_event_t.TE_SPARKS.value or type_ == shared.temp_event_t.TE_BULLET_SPARKS.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		if type_ == shared.temp_event_t.TE_GUNSHOT.value:
-
-			cl_particles.particle_effect(pos, dir, 0, 40)
-
-		else:
-
-			cl_particles.particle_effect(pos, dir, 0xe0, 6)
-
-
-		if type_ != shared.temp_event_t.TE_SPARKS.value:
-
-			CL_SmokeAndFlash(pos)
-			# impact sound
-			if rand.randk() & 15 == 1:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_ric1, 1, shared.ATTN_NORM, 0)
-
-			elif rand.randk() & 15 == 2:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_ric2, 1, shared.ATTN_NORM, 0)
-
-			elif rand.randk() & 15 == 3:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_ric3, 1, shared.ATTN_NORM, 0)
-
-
-	elif type_ == shared.temp_event_t.TE_SCREEN_SPARKS.value or type_ == shared.temp_event_t.TE_SHIELD_SPARKS.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		if type_ == shared.temp_event_t.TE_SCREEN_SPARKS.value:
-
-			cl_particles.particle_effect(pos, dir, 0xd0, 40)
-
-		else:
-
-			cl_particles.particle_effect(pos, dir, 0xb0, 40)
-
-
-		if cl_main.cl_limitsparksounds.value:
-
-			cl_main.num_power_sounds += 1
-			# If too many of these sounds are started in one frame
-			# (for example if the player shoots with the super
-			# shotgun into the power screen of a Brain) things get
-			# too loud and OpenAL is forced to scale the volume of
-			# several other sounds and the background music down.
-			# That leads to a noticable and annoying drop in the
-			# overall volume.
-			# Work around that by limiting the number of sounds
-			# started.
-			# 16 was choosen by empirical testing.
-			# This was fixed in openal-soft 0.19.0. We're keeping
-			# the work around hidden behind a cvar and no longer
-			# limited to OpenAL because a) some Linux distros may
-			# still ship older openal-soft versions and b) some
-			# player may like the changed behavior.
-			if cl_main.num_power_sounds < 16:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-
-		else:
-
-			sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-
-	elif type_ == shared.temp_event_t.TE_SHOTGUN.value:
-
-		# bullet hitting wall
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.particle_effect(pos, dir, 0, 20)
-		CL_SmokeAndFlash(pos)
-
-	elif type_ == shared.temp_event_t.TE_SPLASH.value:
-
-		# bullet hitting water
-		cnt = movemsg.MSG_ReadByte(netchan.net_message)
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		r = movemsg.MSG_ReadByte(netchan.net_message)
-		if r > 6 or r < 0:
-
-			color = 0x00
-
-		else:
-
-			color = splash_color[r]
-
-
-		cl_particles.particle_effect(pos, dir, color, cnt)
-		if r == shared.SPLASH_SPARKS:
-
-			if rand.randk() & 3 == 0:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_spark5, 1, shared.ATTN_STATIC, 0)
-
-			elif rand.randk() & 3 == 1:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_spark6, 1, shared.ATTN_STATIC, 0)
-
-			else:
-
-				sound_c.S_StartSound(pos, 0, 0, cl_sfx_spark7, 1, shared.ATTN_STATIC, 0)
-
-
-	elif type_ == shared.temp_event_t.TE_LASER_SPARKS.value:
-
-		cnt = movemsg.MSG_ReadByte(netchan.net_message)
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.particle_effect2(pos, dir, color, cnt)
-
-	elif type_ == shared.temp_event_t.TE_BLUEHYPERBLASTER.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, dir)
-		cl_effects.CL_BlasterParticles(pos, dir)
-
-	elif type_ == shared.temp_event_t.TE_BLASTER.value:
-
-		# blaster hitting wall
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_effects.CL_BlasterParticles(pos, dir)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.ent.angles[0] = math.acos(dir[2]) / math.pi * 180
-		if dir[0]:
-
-			ex.ent.angles[1] = math.atan2(dir[1], dir[0]) / math.pi * 180
-
-		elif dir[1] > 0:
-
-			ex.ent.angles[1] = 90
-
-		elif dir[1] < 0:
-
-			ex.ent.angles[1] = 270
-
-		else:
-
-			ex.ent.angles[1] = 0
-
-
-		ex.type = exptype_t.ex_misc
-		ex.ent.flags = 0
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 150
-		ex.lightcolor[0] = 1
-		ex.lightcolor[1] = 1
-		ex.ent.model = cl_mod_explode
-		ex.frames = 4
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_RAILTRAIL.value:
-
-		# railgun effect
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, pos2)
-		cl_effects.CL_RailTrail(pos, pos2)
-		sound_c.S_StartSound(pos2, 0, 0, cl_sfx_railg, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_EXPLOSION2.value or type_ == shared.temp_event_t.TE_GRENADE_EXPLOSION.value or type_ == shared.temp_event_t.TE_GRENADE_EXPLOSION_WATER.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.type = exptype_t.ex_poly
-		ex.ent.flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 350
-		ex.lightcolor[0] = 1.0
-		ex.lightcolor[1] = 0.5
-		ex.lightcolor[2] = 0.5
-		ex.ent.model = cl_mod_explo4
-		ex.frames = 19
-		ex.baseframe = 30
-		ex.ent.angles[1] = (rand.randk() % 360)
-		EXPLOSION_PARTICLES(pos)
-		if type_ == shared.temp_event_t.TE_GRENADE_EXPLOSION_WATER.value:
-
-			sound_c.S_StartSound(pos, 0, 0, cl_sfx_watrexp, 1, shared.ATTN_NORM, 0)
-
-		else:
-
-			sound_c.S_StartSound(pos, 0, 0, cl_sfx_grenexp, 1, shared.ATTN_NORM, 0)
-
-
-	elif type_ == shared.temp_event_t.TE_EXPLOSION1_BIG.value or type_ == shared.temp_event_t.TE_EXPLOSION1_NP.value or type_ == shared.temp_event_t.TE_EXPLOSION1.value or type_ == shared.temp_event_t.TE_ROCKET_EXPLOSION.value or type_ == shared.temp_event_t.TE_ROCKET_EXPLOSION_WATER.value or type_ == shared.temp_event_t.TE_PLASMA_EXPLOSION.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.type = exptype_t.ex_poly
-		ex.ent.flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 350
-		ex.lightcolor[0] = 1.0
-		ex.lightcolor[1] = 0.5
-		ex.lightcolor[2] = 0.5
-		ex.ent.angles[1] = (rand.randk() % 360)
-		if type_ != shared.temp_event_t.TE_EXPLOSION1_BIG.value:
-
-			ex.ent.model = cl_mod_explo4
-
-		else:
-
-			ex.ent.model = cl_mod_explo4_big
-
-
-		if rand.frandk() < 0.5:
-
-			ex.baseframe = 15
-
-
-		ex.frames = 15
-		if (type_ != shared.temp_event_t.TE_EXPLOSION1_BIG.value) and (type_ != shared.temp_event_t.TE_EXPLOSION1_NP.value):
-
-			EXPLOSION_PARTICLES(pos)
-
-
-		if type_ == shared.temp_event_t.TE_ROCKET_EXPLOSION_WATER.value:
-
-			sound_c.S_StartSound(pos, 0, 0, cl_sfx_watrexp, 1, shared.ATTN_NORM, 0)
-
-		else:
-
-			sound_c.S_StartSound(pos, 0, 0, cl_sfx_rockexp, 1, shared.ATTN_NORM, 0)
-
-
-	elif type_ == shared.temp_event_t.TE_BFG_EXPLOSION.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.type = exptype_t.ex_poly
-		ex.ent.flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 350
-		ex.lightcolor[0] = 0.0
-		ex.lightcolor[1] = 1.0
-		ex.lightcolor[2] = 0.0
-		ex.ent.model = cl_mod_bfg_explo
-		ex.ent.flags |= shared.RF_TRANSLUCENT
-		ex.ent.alpha = 0.30
-		ex.frames = 4
-
-	elif type_ == shared.temp_event_t.TE_BFG_BIGEXPLOSION.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_BFGExplosionParticles(pos)
-
-	elif type_ == shared.temp_event_t.TE_BFG_LASER.value:
-
-		CL_ParseLaser(0xd0d1d2d3)
-
-	elif type_ == shared.temp_event_t.TE_BUBBLETRAIL.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, pos2)
-		cl_effects.CL_BubbleTrail(pos, pos2)
-
-	elif type_ == shared.temp_event_t.TE_PARASITE_ATTACK.value or type_ == shared.temp_event_t.TE_MEDIC_CABLE_ATTACK.value:
-
-		CL_ParseBeam(cl_mod_parasite_segment, False)
-
-	elif type_ == shared.temp_event_t.TE_BOSSTPORT.value:
-
-		# boss teleporting to station
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_BigTeleportParticles(pos)
-		sound_c.S_StartSound(pos, 0, 0, sound_c.S_RegisterSound("misc/bigtele.wav"), 1, shared.ATTN_NONE, 0)
-
-	elif type_ == shared.temp_event_t.TE_GRAPPLE_CABLE.value:
-
-		CL_ParseBeam(cl_mod_grapple_cable, True)
-
-	elif type_ == shared.temp_event_t.TE_WELDING_SPARKS.value:
-
-		cnt = movemsg.MSG_ReadByte(netchan.net_message)
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.particle_effect2(pos, dir, color, cnt)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.type = exptype_t.ex_flash
-		ex.ent.flags = shared.RF_BEAM
-		ex.start = cl_main.cl.frame.servertime - 0.1
-		ex.light = 100 + (rand.randk() % 75)
-		ex.lightcolor[0] = 1.0
-		ex.lightcolor[1] = 1.0
-		ex.lightcolor[2] = 0.3
-		ex.ent.model = cl_mod_flash
-		ex.frames = 2
-
-	elif type_ == shared.temp_event_t.TE_GREENBLOOD.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.particle_effect2(pos, dir, 0xdf, 30)
-
-	elif type_ == shared.temp_event_t.TE_TUNNEL_SPARKS.value:
-
-		cnt = movemsg.MSG_ReadByte(netchan.net_message)
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_particles.particle_effect3(pos, dir, color, cnt)
-
-	elif type_ == shared.temp_event_t.TE_BLASTER2.value or type_ == shared.temp_event_t.TE_FLECHETTE.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		if type_ == shared.temp_event_t.TE_BLASTER2.value:
-
-			cl_effects.CL_BlasterParticles2(pos, dir, 0xd0)
-
-		else:
-
-			cl_effects.CL_BlasterParticles2(pos, dir, 0x6)
-
-
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.ent.angles[0] = math.acos(dir[2]) / math.pi * 180
-		if dir[0]:
-
-			ex.ent.angles[1] = math.atan2(dir[1], dir[0]) / math.pi * 180
-
-		elif dir[1] > 0:
-
-			ex.ent.angles[1] = 90
-
-		elif dir[1] < 0:
-
-			ex.ent.angles[1] = 270
-
-		else:
-
-			ex.ent.angles[1] = 0
-
-
-		ex.type = exptype_t.ex_misc
-		ex.ent.flags = shared.RF_FULLBRIGHT | shared.RF_TRANSLUCENT
-		if type_ == shared.temp_event_t.TE_BLASTER2.value:
-
-			ex.ent.skinnum = 1
-
-		else:
-
-			# flechette
-			ex.ent.skinnum = 2
-
-
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 150
-		if type_ == shared.temp_event_t.TE_BLASTER2.value:
-
-			ex.lightcolor[1] = 1
-
-		else:
-
-			# flechette
-			ex.lightcolor[0] = 0.19
-			ex.lightcolor[1] = 0.41
-			ex.lightcolor[2] = 0.75
-
-
-		ex.ent.model = cl_mod_explode
-		ex.frames = 4
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_LIGHTNING.value:
-
-		ent = CL_ParseLightning(cl_mod_lightning)
-		sound_c.S_StartSound(None, ent, shared.CHAN_WEAPON, cl_sfx_lightning, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_DEBUGTRAIL.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, pos2)
-		cl_effects.CL_DebugTrail(pos, pos2)
-
-	elif type_ == shared.temp_event_t.TE_PLAIN_EXPLOSION.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		ex = CL_AllocExplosion()
-		shared.VectorCopy(pos, ex.ent.origin)
-		ex.type = exptype_t.ex_poly
-		ex.ent.flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
-		ex.start = cl_main.cl.frame.servertime - 100.0
-		ex.light = 350
-		ex.lightcolor[0] = 1.0
-		ex.lightcolor[1] = 0.5
-		ex.lightcolor[2] = 0.5
-		ex.ent.angles[1] = rand.randk() % 360
-		ex.ent.model = cl_mod_explo4
-		if rand.frandk() < 0.5:
-
-			ex.baseframe = 15
-
-
-		ex.frames = 15
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_rockexp, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_FLASHLIGHT.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		ent = movemsg.MSG_ReadShort(netchan.net_message)
-		cl_effects.CL_Flashlight(ent, pos)
-
-	elif type_ == shared.temp_event_t.TE_FORCEWALL.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, pos2)
-		color = movemsg.MSG_ReadByte(netchan.net_message)
-		cl_effects.CL_ForceWall(pos, pos2, color)
-
-	elif type_ == shared.temp_event_t.TE_HEATBEAM.value:
-
-		CL_ParseHeatBeam(False)
-
-	elif type_ == shared.temp_event_t.TE_MONSTER_HEATBEAM.value:
-
-		CL_ParseHeatBeam(True)
-
-	elif type_ == shared.temp_event_t.TE_HEATBEAM_SPARKS.value:
-
-		cnt = 50
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		r = 8
-		magnitude = 60
-		color = r & 0xff
-		cl_effects.CL_ParticleSteamEffect(pos, dir, color, cnt, magnitude)
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_HEATBEAM_STEAM.value:
-
-		cnt = 20
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		color = 0xe0
-		magnitude = 60
-		cl_effects.CL_ParticleSteamEffect(pos, dir, color, cnt, magnitude)
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_STEAM.value:
-
-		CL_ParseSteam()
-
-	elif type_ == shared.temp_event_t.TE_BUBBLETRAIL2.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadPos(netchan.net_message, pos2)
-		cl_effects.CL_BubbleTrail2(pos, pos2, 8)
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_MOREBLOOD.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.particle_effect(pos, dir, 0xe8, 250)
-
-	elif type_ == shared.temp_event_t.TE_CHAINFIST_SMOKE.value:
-
-		dir[0] = 0
-		dir[1] = 0
-		dir[2] = 1
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_ParticleSmokeEffect(pos, dir, 0, 20, 20)
-
-	elif type_ == shared.temp_event_t.TE_ELECTRIC_SPARKS.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		movemsg.MSG_ReadDir(netchan.net_message, dir)
-		cl_particles.particle_effect(pos, dir, 0x75, 40)
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_lashit, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_TRACKER_EXPLOSION.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_ColorFlash(pos, 0, 150, -1, -1, -1)
-		cl_effects.CL_ColorExplosionParticles(pos, 0, 1)
-		sound_c.S_StartSound(pos, 0, 0, cl_sfx_disrexp, 1, shared.ATTN_NORM, 0)
-
-	elif type_ == shared.temp_event_t.TE_TELEPORT_EFFECT.value or type_ == shared.temp_event_t.TE_DBALL_GOAL.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_TeleportParticles(pos)
-
-	elif type_ == shared.temp_event_t.TE_WIDOWBEAMOUT.value:
-
-		CL_ParseWidow()
-
-	elif type_ == shared.temp_event_t.TE_NUKEBLAST.value:
-
-		CL_ParseNuke()
-
-	elif type_ == shared.temp_event_t.TE_WIDOWSPLASH.value:
-
-		movemsg.MSG_ReadPos(netchan.net_message, pos)
-		cl_effects.CL_WidowSplash(pos)
-
-	else:
-
-		clientserver.Com_Error(common_h.ERR_DROP, "CL_ParseTEnt: bad type")
-	
-
-def CalculatePitchYaw(dir_): #const vec3_t, float *, float * (static)
-
-	# Q2PORT: returns (pitch, yaw) instead of filling *pitch and *yaw
-
-	"""
-	float forward;
-	float p, y;
-	"""
-
-	if (dir_[1] == 0) and (dir_[0] == 0):
-
-		y = 0
-
-		if dir_[2] > 0:
-
-			p = 90
-
-		else:
-
-			p = 270
-
-
-	else:
-
-		if dir_[0]:
-
-			y = (float(math.atan2(dir_[1], dir_[0])) * 180 / math.pi)
-
-		elif dir_[1] > 0:
-
-			y = 90
-
-		else:
-
-			y = 270
-
-
-		if y < 0:
-
-			y += 360
-
-
-		forward = math.sqrt(dir_[0] * dir_[0] + dir_[1] * dir_[1])
-		p = (float(math.atan2(dir_[2], forward)) * -180.0 / math.pi)
-
-		if p < 0:
-
-			p += 360
-
-
-
-	return p, y # *pitch = p; *yaw = y;
-
-
-"""
-=================
-CL_AddBeams
-=================
-"""
-def CL_AddBeams(): # (static)
-
-	"""
-	const beam_t *b;
-	vec3_t dist, org;
-	float d;
-	entity_t ent;
-	float yaw, pitch;
-	float len, steps;
-	float model_length;
-	"""
-	dist = np.zeros((3,), dtype=np.float32)
-	org = np.zeros((3,), dtype=np.float32)
-
-	for b in cl_beams[:MAX_BEAMS]: # for (b = cl_beams; b < &cl_beams[MAX_BEAMS]; b++)
-
-		if not b.model or (b.endtime < cl_main.cl.time):
-
-			continue
-
-
-		# if coming from the player, update the start position
-		if b.entity == cl_main.cl.playernum + 1:
-
-			# entity 0 is the world
-			shared.VectorCopy(cl_main.cl.refdef.vieworg, org)
-			org[2] -= 22
-			# adjust for view height
-			shared.VectorAdd(org, b.offset, org)
-
-		else:
-
-			shared.VectorAdd(b.start, b.offset, org)
-
-
-		# calculate pitch and yaw
-		shared.VectorSubtract(b.end, org, dist)
-		pitch, yaw = CalculatePitchYaw(dist)
-		# add new entities for the beams
-		d = shared_c.VectorNormalize(dist)
-		if b.model == cl_mod_lightning:
-
-			model_length = 35.0
-			d -= 20.0
-			# correction so it doesn't end in middle of tesla
-
-		else:
-
-			model_length = 30.0
-
-
-		steps = math.ceil(d / model_length)
-		# Q2PORT: with one step the C divides by zero; its result only moves org
-		# after the last segment is drawn, so 0 does the same here
-		len_ = (d - model_length) / (steps - 1) if steps != 1 else 0.0
-		ent = ref.entity_t() # memset(&ent, 0, sizeof(ent));
-		# special case for lightning model .. if the real length
-		# is shorter than the model, flip it around & draw it
-		# from the end to the start. This prevents the model from
-		# going through the tesla mine (instead it goes through
-		# the target)
-		if (b.model == cl_mod_lightning) and (d <= model_length):
-
-			shared.VectorCopy(b.end, ent.origin)
-			ent.model = b.model
-			ent.flags = shared.RF_FULLBRIGHT
-			ent.angles[0] = pitch
-			ent.angles[1] = yaw
-			ent.angles[2] = (rand.randk() % 360)
-			cl_view.V_AddEntity(ent)
-			continue
-
-
-		while d > 0:
-
-			shared.VectorCopy(org, ent.origin)
-			ent.model = b.model
-			if b.model == cl_mod_lightning:
-
-				ent.angles[0] = -pitch
-				ent.angles[1] = yaw + 180.0
-
-			else:
-
-				ent.angles[0] = pitch
-				ent.angles[1] = yaw
-
-
-			ent.angles[2] = (rand.randk() % 360)
-			cl_view.V_AddEntity(ent)
-			shared_c.VectorMA(org, len_, dist, org)
-			d -= model_length
-		
-"""
-//				Com_Printf ("Endpoint:  %f %f %f\n", b->end[0], b->end[1], b->end[2]);
-//				Com_Printf ("Pred View Angles:  %f %f %f\n", cl.predicted_angles[0], cl.predicted_angles[1], cl.predicted_angles[2]);
-//				Com_Printf ("Act View Angles: %f %f %f\n", cl.refdef.viewangles[0], cl.refdef.viewangles[1], cl.refdef.viewangles[2]);
-//				VectorCopy (cl.predicted_origin, b->start);
-//				b->start[2] += 22;	// adjust for view height
-//				if (fabs(cl.refdef.vieworg[2] - b->start[2]) >= 10) {
-//					b->start[2] = cl.refdef.vieworg[2];
-//				}
-
-//				Com_Printf ("Time:  %d %d %f\n", cl.time, cls.realtime, cls.frametime);
-
-extern cvar_t *hand;
-"""
-
-		
-
-def HandMul(): # (returns static float)
-
-	if not cl_main.hand:
-
-		return 1.0
-
-
-	if cl_main.hand.value == 1:
-
-		return -1.0
-
-	elif cl_main.hand.value == 2:
-
-		return 0.0
-
-	else:
-
-		return 1.0
-
-def ApplyBeamOffset(ofs, hand_mul, out): #const vec3_t, float, vec3_t (static)
-
-	shared_c.VectorMA(out, hand_mul * ofs[0], cl_main.cl.v_right, out)
-	shared_c.VectorMA(out, ofs[1], cl_main.cl.v_forward, out)
-	shared_c.VectorMA(out, ofs[2], cl_main.cl.v_up, out)
-	if hand_mul == 0.0:
-
-		shared_c.VectorMA(out, -1, cl_main.cl.v_up, out)
-
-def AdjustToWeapon(ofs, hand_mul, out): #const vec3_t, float, vec3_t (static)
-
-	"""
-	int i;
-	frame_t *oldframe;
-	player_state_t *ps, *ops;
-	"""
-
-	# set up gun position
-	ps = cl_main.cl.frame.playerstate
-	i = (cl_main.cl.frame.serverframe - 1) & common_h.UPDATE_MASK
-	oldframe = cl_main.cl.frames[i]
-	if (oldframe.serverframe != cl_main.cl.frame.serverframe - 1) or not oldframe.valid:
-
-		oldframe = cl_main.cl.frame
-		# previous frame was dropped or invalid
-
-
-	ops = oldframe.playerstate
-	for i in range(3):
-
-		out[i] = cl_main.cl.refdef.vieworg[i] + ops.gunoffset[i] + cl_main.cl.lerpfrac * (ps.gunoffset[i] - ops.gunoffset[i])
-
-
-	ApplyBeamOffset(ofs, hand_mul, out)
-
-def CL_AddHeatBeams(): # (static)
-
-	"""
-	const beam_t *b;
-	vec3_t dist, org;
-	float d;
-	entity_t ent;
-	float yaw, pitch;
-	float len, steps;
-	int framenum;
-	float model_length;
-	int by_us;
-	float hand_mul;
-	"""
-	dist = np.zeros((3,), dtype=np.float32)
-	org = np.zeros((3,), dtype=np.float32)
-
-	hand_mul = HandMul()
-	for b in cl_heatbeams[:MAX_BEAMS]: # for (b = cl_heatbeams; b < &cl_heatbeams[MAX_BEAMS]; b++)
-
-		if not b.model or (b.endtime < cl_main.cl.time):
-
-			continue
-
-
-		by_us = (b.entity == cl_main.cl.playernum + 1)
-		if by_us:
-
-			AdjustToWeapon(b.offset, hand_mul, org)
-
-		else:
-
-			shared.VectorCopy(b.start, org)
-
-
-		# calculate pitch and yaw
-		shared.VectorSubtract(b.end, org, dist)
-		if by_us:
-
-			len_ = shared_c.VectorLength(dist)
-			shared_c.VectorScale(cl_main.cl.v_forward, len_, dist)
-			ApplyBeamOffset(b.offset, hand_mul, dist)
-
-
-		pitch, yaw = CalculatePitchYaw(dist)
-		if by_us:
-
-			framenum = 1
-			# add the rings
-			cl_effects.CL_Heatbeam(org, dist)
-
-		else:
-
-			framenum = 2
-			cl_effects.CL_MonsterPlasma_Shell(org)
-
-
-		# hack for left-handed weapon
-		# RF_WEAPONMODEL will mirror the beam start pos
-		# so put the start pos to the right
-		# that way the renderer mirrors it to the left
-		if by_us and hand_mul == -1.0:
-
-			AdjustToWeapon(b.offset, 1.0, org)
-			shared.VectorSubtract(b.end, org, dist)
-			len_ = shared_c.VectorLength(dist)
-			shared_c.VectorScale(cl_main.cl.v_forward, len_, dist)
-			ApplyBeamOffset(b.offset, 1.0, dist)
-			pitch, yaw = CalculatePitchYaw(dist)
-
-
-		# add new entities for the beams
-		d = shared_c.VectorNormalize(dist)
-		model_length = 32.0
-		steps = math.ceil(d / model_length)
-		# Q2PORT: with one step the C divides by zero; its result only moves org
-		# after the last segment is drawn, so 0 does the same here
-		len_ = (d - model_length) / (steps - 1) if steps != 1 else 0.0
-		ent = ref.entity_t() # memset(&ent, 0, sizeof(ent));
-		ent.model = b.model
-		ent.flags = shared.RF_FULLBRIGHT
-		# DG: fix rogue heatbeam high FOV rendering
-		if by_us and hand_mul != 0.0:
-
-			ent.flags |= shared.RF_WEAPONMODEL
-
-
-		ent.angles[0] = -pitch
-		ent.angles[1] = yaw + 180.0
-		ent.angles[2] = ((cl_main.cl.time) % 360)
-		ent.frame = framenum
-		while d > 0:
-
-			shared.VectorCopy(org, ent.origin)
-			cl_view.V_AddEntity(ent)
-			shared_c.VectorMA(org, len_, dist, org)
-			d -= model_length
-
-"""
-=================
-CL_AddExplosions
-=================
-"""
-def CL_AddExplosions ():
-
-	"""
-	entity_t	*ent;
-	int			i;
-	explosion_t	*ex;
-	float		frac;
-	int			f;
-	"""
-	cl = cl_main.cl
-
-	for ex in cl_explosions:
-	
-		if ex.type == exptype_t.ex_free:
-			continue
-		frac = (cl.time - ex.start)/100.0
-		f = math.floor(frac)
-
-		ent = ex.ent
-
-		#switch (ex->type)
-		if ex.type == exptype_t.ex_mflash:
-			if f >= ex.frames-1:
-				ex.type = exptype_t.ex_free
-			
-		elif ex.type == exptype_t.ex_misc:
-			if f >= ex.frames-1:
-			
-				ex.type = exptype_t.ex_free
-			
-			else:
-				ent.alpha = 1.0 - frac/(ex.frames-1)
-			
-		elif ex.type == exptype_t.ex_flash:
-			if f >= 1:
-			
-				ex.type = exptype_t.ex_free
-			
-			else:
-				ent.alpha = 1.0
-			
-		elif ex.type == exptype_t.ex_poly:
-			if f >= ex.frames-1:
-			
-				ex.type = exptype_t.ex_free
-			
-			else:
-
-				ent.alpha = (16.0 - float(f))/16.0
-
-				if f < 10:
-				
-					ent.skinnum = (f>>1)
-					if ent.skinnum < 0:
-						ent.skinnum = 0
-				
-				else:
-				
-					ent.flags |= shared.RF_TRANSLUCENT
-					if f < 13:
-						ent.skinnum = 5
-					else:
-						ent.skinnum = 6
-				
-		elif ex.type == exptype_t.ex_poly2:
-			if f >= ex.frames-1:
-			
-				ex.type = exptype_t.ex_free
-			
-			else:
-
-				ent.alpha = (5.0 - float(f))/5.0
-				ent.skinnum = 0
-				ent.flags |= shared.RF_TRANSLUCENT
-			
-		if ex.type == exptype_t.ex_free:
-			continue
-		if ex.light:
-		
-			cl_view.V_AddLight (ent.origin, ex.light*ent.alpha,
-				ex.lightcolor[0], ex.lightcolor[1], ex.lightcolor[2])
-		
-		shared.VectorCopy (ent.origin, ent.oldorigin)
-
-		if f < 0:
-			f = 0
-		ent.frame = ex.baseframe + f + 1
-		ent.oldframe = ex.baseframe + f
-		ent.backlerp = 1.0 - cl.lerpfrac
-
-		cl_view.V_AddEntity (ent)
-	
-
-
-"""
-=================
-CL_AddLasers
-=================
-"""
-def CL_AddLasers ():
-
-	#laser_t		*l;
-	#int			i;
-
-	for l in cl_lasers:
-	
-		if l.endtime >= cl_main.cl.time:
-			cl_view.V_AddEntity (l.ent)
-	
-
-# PMM - CL_Sustains
-def CL_ProcessSustain ():
-
-	#cl_sustain_t	*s;
-	#int				i;
-
-	for s in cl_sustains:
-	
-		if s.id:
-			if (s.endtime >= cl_main.cl.time) and (cl_main.cl.time >= s.nextthink):
-			
-#				Com_Printf ("think %d %d %d\n", cl.time, s->nextthink, s->thinkinterval);
-				s.think (s)
-			
-			elif s.endtime < cl_main.cl.time:
-				s.id = 0
-	
-
-"""
-=================
-CL_AddTEnts
-=================
-"""
-def CL_AddTEnts(): #
-
-	CL_AddBeams()
-	CL_AddHeatBeams()
-	CL_AddExplosions()
-	CL_AddLasers()
-	CL_ProcessSustain()
-
-def CL_RandomFootstepSfx(): # (returns struct sfx_s *)
-
-	return cl_sfx_footsteps[rand.randk() % NUM_FOOTSTEP_SFX]
-
-def CL_PowerScreenModel(): # (returns struct model_s *)
-
-	return cl_mod_powerscreen
+TE = shared.temp_event_t
+MAX_EXPLOSIONS = 64
+MAX_BEAMS = 64
+MAX_LASERS = 64
+MAX_SUSTAINS = 32
+NUM_FOOTSTEPS = 4
+
+# the sounds the effects play, by name
+SOUNDS = {
+    "ric1": "world/ric1.wav",
+    "ric2": "world/ric2.wav",
+    "ric3": "world/ric3.wav",
+    "lashit": "weapons/lashit.wav",
+    "spark5": "world/spark5.wav",
+    "spark6": "world/spark6.wav",
+    "spark7": "world/spark7.wav",
+    "railg": "weapons/railgf1a.wav",
+    "rockexp": "weapons/rocklx1a.wav",
+    "grenexp": "weapons/grenlx1a.wav",
+    "watrexp": "weapons/xpld_wat.wav",
+    "lightning": "weapons/tesla.wav",
+    "disrexp": "weapons/disrupthit.wav",
+}
+# sounds only loaded ahead, for the player
+PRECACHED_SOUNDS = ("player/land1.wav", "player/fall2.wav", "player/fall1.wav")
+FOOTSTEP_SOUNDS = tuple(f"player/step{i + 1}.wav" for i in range(NUM_FOOTSTEPS))
+
+# the models the effects draw, by name
+MODELS = {
+    "explode": "models/objects/explode/tris.md2",
+    "smoke": "models/objects/smoke/tris.md2",
+    "flash": "models/objects/flash/tris.md2",
+    "parasite_segment": "models/monsters/parasite/segment/tris.md2",
+    "grapple_cable": "models/ctf/segment/tris.md2",
+    "parasite_tip": "models/monsters/parasite/tip/tris.md2",
+    "explo4": "models/objects/r_explode/tris.md2",
+    "bfg_explo": "sprites/s_bfg2.sp2",
+    "powerscreen": "models/items/armor/effect/tris.md2",
+    "explo4_big": "models/objects/r_explode2/tris.md2",
+    "lightning": "models/proj/lightning/tris.md2",
+    "heatbeam": "models/proj/beam/tris.md2",
+}
+# models and pictures only loaded ahead, registered in this order after
+# `powerscreen` (the order models are registered in is kept)
+PRECACHED_MODELS = (
+    "models/objects/laser/tris.md2",
+    "models/objects/grenade2/tris.md2",
+    "models/weapons/v_machn/tris.md2",
+    "models/weapons/v_handgr/tris.md2",
+    "models/weapons/v_shotg2/tris.md2",
+    "models/objects/gibs/bone/tris.md2",
+    "models/objects/gibs/sm_meat/tris.md2",
+    "models/objects/gibs/bone2/tris.md2",
+)
+PRECACHED_PICS = ("w_machinegun", "a_bullets", "i_health", "a_grenades")
+
+# TE_SPLASH's colors, by the kind of splash
+SPLASH_COLORS = (0x00, 0xE0, 0xB0, 0x50, 0xD0, 0xE0, 0xE8)
+# the offset of the player's heat beam from the gun
+PLAYER_HEATBEAM_OFFSET = np.array([2, 7, -3], dtype=np.float32)
+
+
+class ExplosionType(Enum):
+    FREE = 0
+    EXPLOSION = 1
+    MISC = 2  # fades out over its frames
+    FLASH = 3  # lasts one frame
+    MFLASH = 4
+    POLY = 5  # the rocket and grenade fireballs
+    POLY2 = 6
+
+
+def _vector() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+@dataclass(slots=True, eq=False)
+class Explosion:
+    type: ExplosionType = ExplosionType.FREE
+    ent: ref.entity_t = field(default_factory=ref.entity_t)
+    frames: int = 0
+    light: float = 0.0
+    lightcolor: np.ndarray = field(default_factory=_vector)
+    start: float = 0.0  # server time (ms)
+    baseframe: int = 0
+
+
+@dataclass(slots=True, eq=False)
+class Beam:
+    entity: int = 0
+    dest_entity: int = 0
+    model: Any = None
+    endtime: int = 0
+    offset: np.ndarray = field(default_factory=_vector)
+    start: np.ndarray = field(default_factory=_vector)
+    end: np.ndarray = field(default_factory=_vector)
+
+
+@dataclass(slots=True, eq=False)
+class Laser:
+    ent: ref.entity_t = field(default_factory=ref.entity_t)
+    endtime: int = 0
+
+
+@dataclass(slots=True, eq=False)
+class Sustain:
+    """An effect that runs ``think`` every ``thinkinterval`` ms until ``endtime``."""
+
+    id: int = 0  # 0 for a free slot
+    type: int = 0
+    endtime: int = 0
+    nextthink: int = 0
+    thinkinterval: int = 0
+    org: np.ndarray = field(default_factory=_vector)
+    dir: np.ndarray = field(default_factory=_vector)
+    color: int = 0
+    count: int = 0
+    magnitude: int = 0
+    think: Callable[["Sustain"], None] | None = None
+
+
+def pitch_yaw(direction: np.ndarray) -> tuple[float, float]:
+    """The pitch and yaw (degrees, 0 to 360) a beam along ``direction`` is drawn at."""
+    if direction[1] == 0 and direction[0] == 0:
+        return (90 if direction[2] > 0 else 270), 0
+    if direction[0]:
+        yaw = float(math.atan2(direction[1], direction[0])) * 180 / math.pi
+    else:
+        yaw = 90 if direction[1] > 0 else 270
+    if yaw < 0:
+        yaw += 360
+    forward = math.sqrt(direction[0] * direction[0] + direction[1] * direction[1])
+    pitch = float(math.atan2(direction[2], forward)) * -180.0 / math.pi
+    if pitch < 0:
+        pitch += 360
+    return pitch, yaw
+
+
+def impact_angles(direction: np.ndarray) -> tuple[float, float]:
+    """The pitch and yaw of a blaster impact's model, facing out of the wall."""
+    pitch = math.acos(direction[2]) / math.pi * 180
+    if direction[0]:
+        yaw = math.atan2(direction[1], direction[0]) / math.pi * 180
+    elif direction[1] > 0:
+        yaw = 90
+    elif direction[1] < 0:
+        yaw = 270
+    else:
+        yaw = 0
+    return pitch, yaw
+
+
+def beam_segments(length: float, model_length: float) -> tuple[int, float]:
+    """How many models a beam of ``length`` is drawn with, and the step between them."""
+    steps = math.ceil(length / model_length)
+    # with one step the C divides by zero; the step only moves the origin
+    # after the last segment is drawn, so 0 does the same
+    step = (length - model_length) / (steps - 1) if steps != 1 else 0.0
+    return steps, step
+
+
+def _hand_multiplier() -> float:
+    """1 for a right-handed gun, -1 left-handed, 0 centred."""
+    hand = cl_main.cvars.hand
+    if not hand:
+        return 1.0
+    return {1: -1.0, 2: 0.0}.get(hand.value, 1.0)
+
+
+def _apply_beam_offset(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
+    cl = cl_main.cl
+    shared_c.VectorMA(out, hand * offset[0], cl.v_right, out)
+    shared_c.VectorMA(out, offset[1], cl.v_forward, out)
+    shared_c.VectorMA(out, offset[2], cl.v_up, out)
+    if hand == 0.0:
+        shared_c.VectorMA(out, -1, cl.v_up, out)
+
+
+def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
+    """Where the player's gun is, lerped as the view is, plus a beam's offset."""
+    cl = cl_main.cl
+    ps = cl.frame.playerstate
+    oldframe = cl.frames[(cl.frame.serverframe - 1) & common_h.UPDATE_MASK]
+    if oldframe.serverframe != cl.frame.serverframe - 1 or not oldframe.valid:
+        # the previous frame was dropped or invalid
+        oldframe = cl.frame
+    ops = oldframe.playerstate
+    for i in range(3):
+        out[i] = (cl.refdef.vieworg[i] + ops.gunoffset[i]
+                  + cl.lerpfrac * (ps.gunoffset[i] - ops.gunoffset[i]))
+    _apply_beam_offset(offset, hand, out)
+
+
+def _read_pos(msg: common_h.sizebuf_t) -> np.ndarray:
+    pos = _vector()
+    movemsg.MSG_ReadPos(msg, pos)
+    return pos
+
+
+def _read_dir(msg: common_h.sizebuf_t) -> np.ndarray:
+    direction = _vector()
+    movemsg.MSG_ReadDir(msg, direction)
+    return direction
+
+
+def _start_sound(pos: np.ndarray, sfx: Any, attenuation: float = shared.ATTN_NORM) -> None:
+    sound_c.S_StartSound(pos, 0, 0, sfx, 1, attenuation, 0)
+
+
+class TempEntities:
+    """The running temporary effects, and the sounds and models they use."""
+
+    def __init__(self) -> None:
+        self.explosions = [Explosion() for _ in range(MAX_EXPLOSIONS)]
+        self.beams = [Beam() for _ in range(MAX_BEAMS)]
+        self.heat_beams = [Beam() for _ in range(MAX_BEAMS)]
+        self.lasers = [Laser() for _ in range(MAX_LASERS)]
+        self.sustains = [Sustain() for _ in range(MAX_SUSTAINS)]
+        self.sounds: dict[str, Any] = dict.fromkeys(SOUNDS)
+        self.footsteps: list[Any] = [None] * NUM_FOOTSTEPS
+        self.models: dict[str, Any] = dict.fromkeys(MODELS)
+
+    # --- loading and clearing
+
+    def register_sounds(self) -> None:
+        sounds = iter(SOUNDS.items())
+        # the C's order: lightning and disrexp after the player's sounds
+        for name, path in sounds:
+            self.sounds[name] = sound_c.S_RegisterSound(path)
+            if name == "watrexp":
+                break
+        for path in PRECACHED_SOUNDS:
+            sound_c.S_RegisterSound(path)
+        self.footsteps = [sound_c.S_RegisterSound(path) for path in FOOTSTEP_SOUNDS]
+        for name, path in sounds:
+            self.sounds[name] = sound_c.S_RegisterSound(path)
+
+    def register_models(self) -> None:
+        models = iter(MODELS.items())
+        # the C's order: the precached models and pictures after powerscreen
+        for name, path in models:
+            self.models[name] = vid.R_RegisterModel(path)
+            if name == "powerscreen":
+                break
+        for path in PRECACHED_MODELS:
+            vid.R_RegisterModel(path)
+        for pic in PRECACHED_PICS:
+            vid.Draw_FindPic(pic)
+        for name, path in models:
+            self.models[name] = vid.R_RegisterModel(path)
+
+    def clear_models(self) -> None:
+        """Forgets the models (the renderer is restarting) and what draws them."""
+        self.explosions[:] = [Explosion() for _ in range(MAX_EXPLOSIONS)]
+        self.beams[:] = [Beam() for _ in range(MAX_BEAMS)]
+        self.heat_beams[:] = [Beam() for _ in range(MAX_BEAMS)]
+        self.models = dict.fromkeys(MODELS)
+
+    def clear(self) -> None:
+        self.clear_models()
+        self.lasers[:] = [Laser() for _ in range(MAX_LASERS)]
+        self.sustains[:] = [Sustain() for _ in range(MAX_SUSTAINS)]
+        self.sounds = dict.fromkeys(SOUNDS)
+        self.footsteps = [None] * NUM_FOOTSTEPS
+
+    def random_footstep(self) -> Any:
+        return self.footsteps[rand.randk() % NUM_FOOTSTEPS]
+
+    # --- making effects
+
+    def alloc_explosion(self) -> Explosion:
+        """A cleared explosion: a free one, else the one that started first."""
+        index = next((i for i, ex in enumerate(self.explosions)
+                      if ex.type == ExplosionType.FREE), None)
+        if index is None:
+            time = cl_main.cl.time
+            index = 0
+            for i, ex in enumerate(self.explosions):
+                if ex.start < time:
+                    time = ex.start
+                    index = i
+        explosion = self.explosions[index] = Explosion()
+        return explosion
+
+    def _explosion(self, pos: np.ndarray, kind: ExplosionType, flags: int, model: str,
+                   frames: int, light: float = 0.0, color: tuple[float, float, float] = (0, 0, 0),
+                   age: float = 100.0) -> Explosion:
+        ex = self.alloc_explosion()
+        ex.ent.origin[:] = pos
+        ex.type = kind
+        ex.ent.flags = flags
+        # drawn from its second frame
+        ex.start = cl_main.cl.frame.servertime - age
+        ex.light = light
+        ex.lightcolor[:] = color
+        ex.ent.model = self.models[model]
+        ex.frames = frames
+        return ex
+
+    def smoke_and_flash(self, origin: np.ndarray) -> None:
+        self._explosion(origin, ExplosionType.MISC, shared.RF_TRANSLUCENT, "smoke", 4)
+        self._explosion(origin, ExplosionType.FLASH, shared.RF_FULLBRIGHT, "flash", 2)
+
+    def _fireball(self, pos: np.ndarray, model: str) -> Explosion:
+        """A rocket or grenade explosion's fireball (``frames`` and ``baseframe`` to set)."""
+        return self._explosion(pos, ExplosionType.POLY, shared.RF_FULLBRIGHT | shared.RF_NOSHADOW,
+                               model, 0, 350, (1.0, 0.5, 0.5))
+
+    def _beam_slot(self, beams: list[Beam], src: int, dest: int) -> tuple[Beam | None, bool]:
+        """The beam between the same entities (and True), else a free one, else None."""
+        for beam in beams:
+            if (src < 0 or beam.entity == src) and (dest < 0 or beam.dest_entity == dest):
+                return beam, True
+        time = cl_main.cl.time
+        for beam in beams:
+            if not beam.model or beam.endtime < time:
+                return beam, False
+        clientserver.Com_Printf("beam list overflow!\n")
+        return None, False
+
+    @staticmethod
+    def _set_beam(beam: Beam, src: int, dest: int, model: Any, start: np.ndarray,
+                  end: np.ndarray, offset: np.ndarray | None, duration: int) -> None:
+        beam.entity = src
+        beam.dest_entity = dest
+        beam.model = model
+        beam.start[:] = start
+        beam.end[:] = end
+        beam.offset[:] = 0 if offset is None else offset
+        beam.endtime = cl_main.cl.time + duration
+
+    def _free_sustain(self) -> Sustain:
+        """A free sustain slot, or a throwaway one when all are in use."""
+        return next((s for s in self.sustains if s.id == 0), None) or Sustain()
+
+    # --- parsing
+
+    def parse(self) -> None:
+        """Reads one svc_temp_entity from the message."""
+        msg = netchan.net_message
+        kind = movemsg.MSG_ReadByte(msg)
+        handler = TEMP_ENTITIES.get(kind)
+        if handler is None:
+            clientserver.Com_Error(common_h.ERR_DROP, "CL_ParseTEnt: bad type")
+            return
+        handler(self, msg, kind)
+
+    def _gunshot(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        if kind == TE.TE_GUNSHOT.value:
+            cl_particles.particle_effect(pos, direction, 0, 40)
+        else:
+            cl_particles.particle_effect(pos, direction, 0xE0, 6)
+        if kind == TE.TE_SPARKS.value:
+            return
+        self.smoke_and_flash(pos)
+        # a ricochet now and then; each test rolls again, as the C does
+        for i, name in enumerate(("ric1", "ric2", "ric3"), 1):
+            if rand.randk() & 15 == i:
+                _start_sound(pos, self.sounds[name])
+                break
+
+    def _power_sparks(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        color = 0xD0 if kind == TE.TE_SCREEN_SPARKS.value else 0xB0
+        cl_particles.particle_effect(pos, direction, color, 40)
+        if cl_main.cvars.limitsparksounds.value:
+            # Many of these sounds in one frame (the super shotgun into a
+            # brain's power screen) made OpenAL Soft before 0.19 turn every
+            # other sound and the music down. Yamagi keeps its limit of 16
+            # a frame behind this cvar, for old OpenALs and for players who
+            # like it.
+            cl_main.num_power_sounds += 1
+            if cl_main.num_power_sounds >= 16:
+                return
+        _start_sound(pos, self.sounds["lashit"])
+
+    def _shotgun(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        cl_particles.particle_effect(pos, direction, 0, 20)
+        self.smoke_and_flash(pos)
+
+    def _splash(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        count = movemsg.MSG_ReadByte(msg)
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        splash = movemsg.MSG_ReadByte(msg)
+        color = SPLASH_COLORS[splash] if 0 <= splash < len(SPLASH_COLORS) else 0x00
+        cl_particles.particle_effect(pos, direction, color, count)
+        if splash != shared.SPLASH_SPARKS:
+            return
+        if rand.randk() & 3 == 0:
+            sound = "spark5"
+        elif rand.randk() & 3 == 1:
+            sound = "spark6"
+        else:
+            sound = "spark7"
+        _start_sound(pos, self.sounds[sound], shared.ATTN_STATIC)
+
+    def _counted_sparks(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        """Laser, welding and tunnel sparks: a count and color from the server."""
+        count = movemsg.MSG_ReadByte(msg)
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        color = movemsg.MSG_ReadByte(msg)
+        if kind == TE.TE_TUNNEL_SPARKS.value:
+            cl_particles.particle_effect3(pos, direction, color, count)
+            return
+        cl_particles.particle_effect2(pos, direction, color, count)
+        if kind == TE.TE_WELDING_SPARKS.value:
+            # the C's start is 0.1 ms back, not 100
+            self._explosion(pos, ExplosionType.FLASH, shared.RF_BEAM, "flash", 2,
+                            100 + (rand.randk() % 75), (1.0, 1.0, 0.3), age=0.1)
+
+    def _blaster(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        cl_effects.blaster_particles(pos, direction)
+        ex = self._explosion(pos, ExplosionType.MISC, 0, "explode", 4, 150, (1, 1, 0))
+        ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
+        _start_sound(pos, self.sounds["lashit"])
+
+    def _blaster2(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        """The green blaster, and the flechette's impact."""
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        blaster2 = kind == TE.TE_BLASTER2.value
+        cl_effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
+        color = (0, 1, 0) if blaster2 else (0.19, 0.41, 0.75)
+        ex = self._explosion(pos, ExplosionType.MISC, shared.RF_FULLBRIGHT | shared.RF_TRANSLUCENT,
+                             "explode", 4, 150, color)
+        ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
+        ex.ent.skinnum = 1 if blaster2 else 2
+        _start_sound(pos, self.sounds["lashit"])
+
+    def _blue_hyperblaster(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        # the direction is sent as a position
+        pos, direction = _read_pos(msg), _read_pos(msg)
+        cl_effects.blaster_particles(pos, direction)
+
+    def _railtrail(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        start, end = _read_pos(msg), _read_pos(msg)
+        cl_effects.rail_trail(start, end)
+        _start_sound(end, self.sounds["railg"])
+
+    def _grenade_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos = _read_pos(msg)
+        ex = self._fireball(pos, "explo4")
+        ex.frames = 19
+        ex.baseframe = 30
+        ex.ent.angles[1] = rand.randk() % 360
+        cl_effects.explosion_particles(pos)
+        water = kind == TE.TE_GRENADE_EXPLOSION_WATER.value
+        _start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
+
+    def _rocket_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos = _read_pos(msg)
+        big = kind == TE.TE_EXPLOSION1_BIG.value
+        ex = self._fireball(pos, "explo4")
+        ex.ent.angles[1] = rand.randk() % 360
+        if big:
+            ex.ent.model = self.models["explo4_big"]
+        if rand.frandk() < 0.5:
+            ex.baseframe = 15
+        ex.frames = 15
+        if not big and kind != TE.TE_EXPLOSION1_NP.value:
+            cl_effects.explosion_particles(pos)
+        water = kind == TE.TE_ROCKET_EXPLOSION_WATER.value
+        _start_sound(pos, self.sounds["watrexp" if water else "rockexp"])
+
+    def _plain_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos = _read_pos(msg)
+        ex = self._fireball(pos, "explo4")
+        ex.ent.angles[1] = rand.randk() % 360
+        if rand.frandk() < 0.5:
+            ex.baseframe = 15
+        ex.frames = 15
+        _start_sound(pos, self.sounds["rockexp"])
+
+    def _bfg_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos = _read_pos(msg)
+        flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW | shared.RF_TRANSLUCENT
+        ex = self._explosion(pos, ExplosionType.POLY, flags, "bfg_explo", 4, 350, (0.0, 1.0, 0.0))
+        ex.ent.alpha = 0.30
+
+    def _bfg_laser(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        self._laser(msg, 0xD0D1D2D3)
+
+    def _laser(self, msg: common_h.sizebuf_t, colors: int) -> None:
+        """A laser beam for 100 ms, in one of the four colors packed in ``colors``."""
+        start, end = _read_pos(msg), _read_pos(msg)
+        time = cl_main.cl.time
+        laser = next((laser for laser in self.lasers if laser.endtime < time), None)
+        if laser is None:
+            return
+        laser.ent.flags = shared.RF_TRANSLUCENT | shared.RF_BEAM
+        laser.ent.origin[:] = start
+        laser.ent.oldorigin[:] = end
+        laser.ent.alpha = min(max(cl_main.cvars.laseralpha.value, 0.0), 1.0)
+        laser.ent.skinnum = (colors >> ((rand.randk() % 4) * 8)) & 0xFF
+        laser.ent.model = None
+        laser.ent.frame = 4  # the beam's width
+        laser.endtime = time + 100
+
+    def _beam(self, msg: common_h.sizebuf_t, model: str, with_offset: bool) -> None:
+        ent = movemsg.MSG_ReadShort(msg)
+        start, end = _read_pos(msg), _read_pos(msg)
+        offset = _read_pos(msg) if with_offset else _vector()
+        if not self.models[model]:
+            return
+        # replaces any beam from the same entity
+        beam, _ = self._beam_slot(self.beams, ent, -1)
+        if beam:
+            self._set_beam(beam, ent, 0, self.models[model], start, end, offset, 200)
+
+    def _parasite_beam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        self._beam(msg, "parasite_segment", False)
+
+    def _grapple_cable(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        self._beam(msg, "grapple_cable", True)
+
+    def _heat_beam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        ent = movemsg.MSG_ReadShort(msg)
+        start, end = _read_pos(msg), _read_pos(msg)
+        model = self.models["heatbeam"]
+        if not model:
+            return
+        monster = kind == TE.TE_MONSTER_HEATBEAM.value
+        offset = shared_c.vec3_origin if monster else PLAYER_HEATBEAM_OFFSET
+        # one beam per entity; a new one lasts 100 ms, not 200, so a
+        # player's beams don't pile up
+        beam, reused = self._beam_slot(self.heat_beams, ent, -1)
+        if beam:
+            self._set_beam(beam, ent, 0, model, start, end, offset, 200 if reused else 100)
+
+    def _lightning(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        src = movemsg.MSG_ReadShort(msg)
+        if src < 0:
+            clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
+                                   "CL_ParseLightning")
+        dest = movemsg.MSG_ReadShort(msg)
+        if dest < 0:
+            clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
+                                   "CL_ParseLightning")
+        start, end = _read_pos(msg), _read_pos(msg)
+        model = self.models["lightning"]
+        if model:
+            # replaces any beam between the same two entities
+            beam, _ = self._beam_slot(self.beams, src, dest)
+            if beam:
+                self._set_beam(beam, src, dest, model, start, end, None, 200)
+        sound_c.S_StartSound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
+                             shared.ATTN_NORM, 0)
+
+    def _puff(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        """The impacts that are only a puff of particles (and maybe a sound)."""
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        effect, color, count, sound = PUFFS[kind]
+        effect(pos, direction, color, count)
+        if sound:
+            _start_sound(pos, self.sounds[sound])
+
+    def _trail(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        start, end = _read_pos(msg), _read_pos(msg)
+        if kind == TE.TE_BUBBLETRAIL.value:
+            cl_effects.bubble_trail(start, end)
+        elif kind == TE.TE_DEBUGTRAIL.value:
+            cl_effects.debug_trail(start, end)
+        else:
+            cl_effects.bubble_trail2(start, end, 8)
+            _start_sound(start, self.sounds["lashit"])
+
+    def _at_position(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        """The effects that only need a position."""
+        pos = _read_pos(msg)
+        if kind == TE.TE_BFG_BIGEXPLOSION.value:
+            cl_effects.bfg_explosion_particles(pos)
+        elif kind == TE.TE_BOSSTPORT.value:
+            # the boss teleporting to the station
+            cl_effects.big_teleport_particles(pos)
+            _start_sound(pos, sound_c.S_RegisterSound("misc/bigtele.wav"), shared.ATTN_NONE)
+        elif kind == TE.TE_TRACKER_EXPLOSION.value:
+            cl_effects.color_flash(pos, 0, 150, -1, -1, -1)
+            cl_effects.color_explosion_particles(pos, 0, 1)
+            _start_sound(pos, self.sounds["disrexp"])
+        elif kind == TE.TE_WIDOWSPLASH.value:
+            cl_effects.widow_splash(pos)
+        else:  # TE_TELEPORT_EFFECT, TE_DBALL_GOAL
+            cl_effects.teleport_particles(pos)
+
+    def _flashlight(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos = _read_pos(msg)
+        cl_effects.flashlight(movemsg.MSG_ReadShort(msg), pos)
+
+    def _forcewall(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        start, end = _read_pos(msg), _read_pos(msg)
+        cl_effects.force_wall(start, end, movemsg.MSG_ReadByte(msg))
+
+    def _heatbeam_steam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        pos, direction = _read_pos(msg), _read_dir(msg)
+        if kind == TE.TE_HEATBEAM_SPARKS.value:
+            cl_effects.particle_steam_effect(pos, direction, 8, 50, 60)
+        else:
+            cl_effects.particle_steam_effect(pos, direction, 0xE0, 20, 60)
+        _start_sound(pos, self.sounds["lashit"])
+
+    def _chainfist_smoke(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        up = np.array([0, 0, 1], dtype=np.float32)
+        cl_effects.particle_smoke_effect(_read_pos(msg), up, 0, 20, 20)
+
+    def _steam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        sustain_id = movemsg.MSG_ReadShort(msg)
+        if sustain_id == -1:
+            # an instant effect
+            count = movemsg.MSG_ReadByte(msg)
+            pos, direction = _read_pos(msg), _read_dir(msg)
+            color = movemsg.MSG_ReadByte(msg) & 0xFF
+            magnitude = movemsg.MSG_ReadShort(msg)
+            cl_effects.particle_steam_effect(pos, direction, color, count, magnitude)
+            return
+        s = self._free_sustain()
+        s.id = sustain_id
+        s.count = movemsg.MSG_ReadByte(msg)
+        movemsg.MSG_ReadPos(msg, s.org)
+        movemsg.MSG_ReadDir(msg, s.dir)
+        s.color = movemsg.MSG_ReadByte(msg) & 0xFF
+        s.magnitude = movemsg.MSG_ReadShort(msg)
+        s.endtime = cl_main.cl.time + movemsg.MSG_ReadLong(msg)
+        s.think = cl_effects.steam_sustain
+        s.thinkinterval = 100
+        s.nextthink = cl_main.cl.time
+
+    def _widow_beam_out(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        sustain_id = movemsg.MSG_ReadShort(msg)
+        s = self._free_sustain()
+        s.id = sustain_id
+        movemsg.MSG_ReadPos(msg, s.org)
+        self._start_sustain(s, 2100, cl_effects.widow_beam_out)
+
+    def _nuke_blast(self, msg: common_h.sizebuf_t, kind: int) -> None:
+        s = self._free_sustain()
+        s.id = 21000
+        movemsg.MSG_ReadPos(msg, s.org)
+        self._start_sustain(s, 1000, cl_effects.nuke_blast)
+
+    @staticmethod
+    def _start_sustain(s: Sustain, duration: int,
+                       think: Callable[[Sustain], None]) -> None:
+        """Starts a sustain that thinks every frame for ``duration`` ms."""
+        s.endtime = cl_main.cl.time + duration
+        s.think = think
+        s.thinkinterval = 1
+        s.nextthink = cl_main.cl.time
+
+    # --- adding to the view
+
+    def add_to_view(self) -> None:
+        self._add_beams()
+        self._add_heat_beams()
+        self._add_explosions()
+        self._add_lasers()
+        self._run_sustains()
+
+    def _add_beams(self) -> None:
+        cl = cl_main.cl
+        lightning = self.models["lightning"]
+        dist = _vector()
+        org = _vector()
+        for b in self.beams:
+            if not b.model or b.endtime < cl.time:
+                continue
+            if b.entity == cl.playernum + 1:
+                # from the player: starts from the view, less its height
+                org[:] = cl.refdef.vieworg
+                org[2] -= 22
+                shared.VectorAdd(org, b.offset, org)
+            else:
+                shared.VectorAdd(b.start, b.offset, org)
+
+            shared.VectorSubtract(b.end, org, dist)
+            pitch, yaw = pitch_yaw(dist)
+            d = shared_c.VectorNormalize(dist)
+            if b.model is lightning:
+                model_length = 35.0
+                d -= 20.0  # so it doesn't end in the middle of the tesla
+            else:
+                model_length = 30.0
+            _, step = beam_segments(d, model_length)
+
+            ent = ref.entity_t()
+            if b.model is lightning and d <= model_length:
+                # lightning shorter than its model is drawn from the end
+                # back, so it goes through the target, not the tesla mine
+                ent.origin[:] = b.end
+                ent.model = b.model
+                ent.flags = shared.RF_FULLBRIGHT
+                ent.angles[0] = pitch
+                ent.angles[1] = yaw
+                ent.angles[2] = rand.randk() % 360
+                cl_view.scene.add_entity(ent)
+                continue
+
+            while d > 0:
+                ent.origin[:] = org
+                ent.model = b.model
+                if b.model is lightning:
+                    ent.angles[0] = -pitch
+                    ent.angles[1] = yaw + 180.0
+                else:
+                    ent.angles[0] = pitch
+                    ent.angles[1] = yaw
+                ent.angles[2] = rand.randk() % 360
+                cl_view.scene.add_entity(ent)
+                shared_c.VectorMA(org, step, dist, org)
+                d -= model_length
+
+    def _add_heat_beams(self) -> None:
+        cl = cl_main.cl
+        dist = _vector()
+        org = _vector()
+        hand = _hand_multiplier()
+        for b in self.heat_beams:
+            if not b.model or b.endtime < cl.time:
+                continue
+            by_us = b.entity == cl.playernum + 1
+            if by_us:
+                _gun_position(b.offset, hand, org)
+            else:
+                org[:] = b.start
+
+            shared.VectorSubtract(b.end, org, dist)
+            if by_us:
+                length = shared_c.VectorLength(dist)
+                shared_c.VectorScale(cl.v_forward, length, dist)
+                _apply_beam_offset(b.offset, hand, dist)
+            pitch, yaw = pitch_yaw(dist)
+
+            if by_us:
+                frame = 1
+                cl_effects.heatbeam(org, dist)  # the rings
+            else:
+                frame = 2
+                cl_effects.monster_plasma_shell(org)
+
+            # left-handed: RF_WEAPONMODEL mirrors the beam's start, so
+            # start it on the right for the renderer to mirror to the left
+            if by_us and hand == -1.0:
+                _gun_position(b.offset, 1.0, org)
+                shared.VectorSubtract(b.end, org, dist)
+                length = shared_c.VectorLength(dist)
+                shared_c.VectorScale(cl.v_forward, length, dist)
+                _apply_beam_offset(b.offset, 1.0, dist)
+                pitch, yaw = pitch_yaw(dist)
+
+            d = shared_c.VectorNormalize(dist)
+            model_length = 32.0
+            _, step = beam_segments(d, model_length)
+            ent = ref.entity_t()
+            ent.model = b.model
+            ent.flags = shared.RF_FULLBRIGHT
+            # DG: fix rogue heatbeam high FOV rendering
+            if by_us and hand != 0.0:
+                ent.flags |= shared.RF_WEAPONMODEL
+            ent.angles[0] = -pitch
+            ent.angles[1] = yaw + 180.0
+            ent.angles[2] = cl.time % 360
+            ent.frame = frame
+            while d > 0:
+                ent.origin[:] = org
+                cl_view.scene.add_entity(ent)
+                shared_c.VectorMA(org, step, dist, org)
+                d -= model_length
+
+    def _add_explosions(self) -> None:
+        cl = cl_main.cl
+        for ex in self.explosions:
+            if ex.type == ExplosionType.FREE:
+                continue
+            frac = (cl.time - ex.start) / 100.0
+            f = math.floor(frac)
+            ent = ex.ent
+            last = 1 if ex.type == ExplosionType.FLASH else ex.frames - 1
+            # the C has no case for EXPLOSION, so it is never freed here
+            if f >= last and ex.type != ExplosionType.EXPLOSION:
+                ex.type = ExplosionType.FREE
+                continue
+            if ex.type == ExplosionType.MISC:
+                ent.alpha = 1.0 - frac / (ex.frames - 1)
+            elif ex.type == ExplosionType.FLASH:
+                ent.alpha = 1.0
+            elif ex.type == ExplosionType.POLY:
+                ent.alpha = (16.0 - float(f)) / 16.0
+                if f < 10:
+                    ent.skinnum = max(f >> 1, 0)
+                else:
+                    ent.flags |= shared.RF_TRANSLUCENT
+                    ent.skinnum = 5 if f < 13 else 6
+            elif ex.type == ExplosionType.POLY2:
+                ent.alpha = (5.0 - float(f)) / 5.0
+                ent.skinnum = 0
+                ent.flags |= shared.RF_TRANSLUCENT
+
+            if ex.light:
+                cl_view.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
+            ent.oldorigin[:] = ent.origin
+            f = max(f, 0)
+            ent.frame = ex.baseframe + f + 1
+            ent.oldframe = ex.baseframe + f
+            ent.backlerp = 1.0 - cl.lerpfrac
+            cl_view.scene.add_entity(ent)
+
+    def _add_lasers(self) -> None:
+        for laser in self.lasers:
+            if laser.endtime >= cl_main.cl.time:
+                cl_view.scene.add_entity(laser.ent)
+
+    def _run_sustains(self) -> None:
+        time = cl_main.cl.time
+        for s in self.sustains:
+            if not s.id:
+                continue
+            if s.endtime >= time and time >= s.nextthink:
+                s.think(s)
+            elif s.endtime < time:
+                s.id = 0
+
+
+# the puffs of TE_* that need only a position and direction:
+# (effect, color, count, sound)
+PUFFS: dict[int, tuple[Callable[..., None], int, int, str | None]] = {
+    TE.TE_BLOOD.value: (cl_particles.particle_effect, 0xE8, 60, None),  # bullet hitting flesh
+    TE.TE_GREENBLOOD.value: (cl_particles.particle_effect2, 0xDF, 30, None),
+    TE.TE_MOREBLOOD.value: (cl_particles.particle_effect, 0xE8, 250, None),
+    TE.TE_ELECTRIC_SPARKS.value: (cl_particles.particle_effect, 0x75, 40, "lashit"),
+}
+
+# each TE_* the server sends, and its handler
+TEMP_ENTITIES: dict[int, Callable[[TempEntities, common_h.sizebuf_t, int], None]] = {
+    **{kind: TempEntities._puff for kind in PUFFS},
+    **{kind.value: handler for kinds, handler in (
+        ((TE.TE_GUNSHOT, TE.TE_SPARKS, TE.TE_BULLET_SPARKS), TempEntities._gunshot),
+        ((TE.TE_SCREEN_SPARKS, TE.TE_SHIELD_SPARKS), TempEntities._power_sparks),
+        ((TE.TE_SHOTGUN,), TempEntities._shotgun),
+        ((TE.TE_SPLASH,), TempEntities._splash),
+        ((TE.TE_LASER_SPARKS, TE.TE_WELDING_SPARKS, TE.TE_TUNNEL_SPARKS),
+         TempEntities._counted_sparks),
+        ((TE.TE_BLUEHYPERBLASTER,), TempEntities._blue_hyperblaster),
+        ((TE.TE_BLASTER,), TempEntities._blaster),
+        ((TE.TE_BLASTER2, TE.TE_FLECHETTE), TempEntities._blaster2),
+        ((TE.TE_RAILTRAIL,), TempEntities._railtrail),
+        ((TE.TE_EXPLOSION2, TE.TE_GRENADE_EXPLOSION, TE.TE_GRENADE_EXPLOSION_WATER),
+         TempEntities._grenade_explosion),
+        ((TE.TE_EXPLOSION1_BIG, TE.TE_EXPLOSION1_NP, TE.TE_EXPLOSION1, TE.TE_ROCKET_EXPLOSION,
+          TE.TE_ROCKET_EXPLOSION_WATER, TE.TE_PLASMA_EXPLOSION), TempEntities._rocket_explosion),
+        ((TE.TE_PLAIN_EXPLOSION,), TempEntities._plain_explosion),
+        ((TE.TE_BFG_EXPLOSION,), TempEntities._bfg_explosion),
+        ((TE.TE_BFG_LASER,), TempEntities._bfg_laser),
+        ((TE.TE_PARASITE_ATTACK, TE.TE_MEDIC_CABLE_ATTACK), TempEntities._parasite_beam),
+        ((TE.TE_GRAPPLE_CABLE,), TempEntities._grapple_cable),
+        ((TE.TE_HEATBEAM, TE.TE_MONSTER_HEATBEAM), TempEntities._heat_beam),
+        ((TE.TE_LIGHTNING,), TempEntities._lightning),
+        ((TE.TE_BUBBLETRAIL, TE.TE_DEBUGTRAIL, TE.TE_BUBBLETRAIL2), TempEntities._trail),
+        ((TE.TE_BFG_BIGEXPLOSION, TE.TE_BOSSTPORT, TE.TE_TRACKER_EXPLOSION, TE.TE_WIDOWSPLASH,
+          TE.TE_TELEPORT_EFFECT, TE.TE_DBALL_GOAL), TempEntities._at_position),
+        ((TE.TE_FLASHLIGHT,), TempEntities._flashlight),
+        ((TE.TE_FORCEWALL,), TempEntities._forcewall),
+        ((TE.TE_HEATBEAM_SPARKS, TE.TE_HEATBEAM_STEAM), TempEntities._heatbeam_steam),
+        ((TE.TE_CHAINFIST_SMOKE,), TempEntities._chainfist_smoke),
+        ((TE.TE_STEAM,), TempEntities._steam),
+        ((TE.TE_WIDOWBEAMOUT,), TempEntities._widow_beam_out),
+        ((TE.TE_NUKEBLAST,), TempEntities._nuke_blast),
+    ) for kind in kinds},
+}
+
+# the client's temporary entities (one client per process)
+temp_entities = TempEntities()

@@ -93,7 +93,7 @@ def drop() -> None:
     disconnect()
     # drop the loading plaque, unless this is the game's first start
     if cls.disable_servercount != -1:
-        cl_screen.SCR_EndLoadingPlaque()
+        cl_screen.end_loading_plaque()
 
 
 def _send_connect_packet() -> None:
@@ -156,7 +156,7 @@ def _connect_command() -> None:
 
 def _rcon_command() -> None:
     """``rcon ...``: sends the rest of the line to a server, with rcon_password."""
-    password = cl_main.rcon_client_password.string
+    password = cl_main.cvars.rcon_password.string
     if password is None:
         clientserver.Com_Printf("You must set 'rcon_password' before\n"
                                 "issuing an rcon command.\n")
@@ -172,13 +172,13 @@ def _rcon_command() -> None:
     if cls.state.value >= CA.ca_connected.value:
         to = cls.netchan.remote_address
     else:
-        if not cl_main.rcon_address.string:
+        if not cl_main.cvars.rcon_address.string:
             clientserver.Com_Printf("You must either be connected,\n"
                                     "or set the 'rcon_address' cvar\n"
                                     "to issue rcon commands\n")
             return
         # the C sends to an empty address when the name doesn't resolve
-        to = _address(cl_main.rcon_address.string) or common_h.netadr_t()
+        to = _address(cl_main.cvars.rcon_address.string) or common_h.netadr_t()
         if to.port == 0:
             to.port = DEFAULT_PORT
 
@@ -206,18 +206,18 @@ def disconnect() -> None:
     vid.R_SetPalette(None)
     menu.M_ForceMenuOff()
     cls.connect_time = 0
-    cl_cin.SCR_StopCinematic()
+    cl_cin.cinematic.stop()
     ogg.OGG_Stop()
 
     if cls.demorecording:
-        cl_main.CL_Stop_f()
+        cl_main.stop_recording()
 
     # three times, in case packets are lost
     final = bytes([STRINGCMD]) + b"disconnect"
     for _ in range(3):
         netchan.Netchan_Transmit(cls.netchan, final)
 
-    cl_main.CL_ClearState()
+    cl_main.clear_state()
 
     if cls.download:  # stop a download
         cls.download.close()
@@ -230,7 +230,7 @@ def disconnect() -> None:
     cls.state = CA.ca_disconnected
     sound_c.snd_is_underwater = False
 
-    cl_main.CL_WriteConfiguration()  # for the game or mod being left
+    cl_main.write_configuration()  # for the game or mod being left
     # back to the game the player chose (a server may have used another mod)
     cvar.Cvar_Set("game", frame.userGivenGame)
 
@@ -264,10 +264,10 @@ def _changing_command() -> None:
     if cls.download:
         return  # not in the middle of downloading a map
 
-    cl_screen.SCR_BeginLoadingPlaque()
+    cl_screen.begin_loading_plaque()
     cls.state = CA.ca_connected  # not active, but not disconnected
     # reset in case it didn't settle (a problem with the faster reconnects)
-    cl_keyboard.anykeydown = 0
+    cl_keyboard.keys.any_down = 0
     clientserver.Com_Printf("\nChanging map...\n")
     if cls.downloadServerRetry != "":
         download.CL_SetHTTPServer(cls.downloadServerRetry)
@@ -349,7 +349,7 @@ def _client_connect() -> None:
     # game that is not a demo or cinematic. The game is unpaused once we
     # join, unless it was paused already; cl_loadpaused 0 turns this off.
     if clientserver.Com_ServerState() == 2 and cvar.Cvar_VariableValue("maxclients") <= 1:
-        if cl_main.cl_loadpaused.value and not cl_main.cl_paused.value:
+        if cl_main.cvars.loadpaused.value and not cl_main.cvars.paused.value:
             cl_main.paused_at_load = True
             cvar.Cvar_Set("paused", "1")
 
@@ -385,7 +385,7 @@ def _echo() -> None:
 
 CONNECTIONLESS: dict[str, Callable[[], None]] = {
     "client_connect": _client_connect,  # the server accepted us
-    "info": lambda: cl_main.CL_ParseStatusMessage(),  # a server answered pingservers
+    "info": lambda: cl_main.parse_status_message(),  # a server answered pingservers
     "cmd": _gui_command,
     "print": _print,
     "ping": _ping,
@@ -473,7 +473,7 @@ def read_packets() -> None:
     cls = _cls()
     cl = cl_main.cl
     if (cls.state.value >= CA.ca_connected.value
-            and cls.realtime - cls.netchan.last_received > cl_main.cl_timeout.value * 1000):
+            and cls.realtime - cls.netchan.last_received > cl_main.cvars.timeout.value * 1000):
         cl.timeoutcount += 1
         if cl.timeoutcount > 5:  # five frames' grace, for debuggers
             clientserver.Com_Printf("\nServer connection timed out.\n")

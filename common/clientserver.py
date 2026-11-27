@@ -135,7 +135,7 @@ def Com_VPrintf(print_level: int, fmt: str, argptr: tuple): #int, const char *, 
 
 
 		#ifndef DEDICATED_ONLY
-		cl_console.Con_Print(msg)
+		cl_console.console_print(msg)
 		#endif
 
 		if (msg[:1] == '\x01' or msg[:1] == '\x02') and \
@@ -282,7 +282,7 @@ def Com_Error(code: int, fmt: str, *args): #int, const char *, ...
 
 		sv_main.SV_Shutdown("Server fatal crashed: {}\n".format(msg), False)
 		#ifndef DEDICATED_ONLY
-		cl_main.CL_Shutdown()
+		cl_main.shutdown()
 		#endif
 
 

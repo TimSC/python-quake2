@@ -1,678 +1,407 @@
+"""The player's movement commands (Yamagi's cl_input.c).
+
+The movement keys are console commands in pairs (``+forward``,
+``-forward``, ...), bound to keys; each pair drives a ``Button``, which
+keeps how long it was held this frame. Each frame ``refresh_cmd`` builds
+the frame's ``usercmd_t`` from the buttons and the mouse, and
+``send_cmd`` sends it to the server with the two before it (so one lost
+packet loses nothing).
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
-
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements the input handling like mouse events and
-keyboard strokes.
-
-=======================================================================
-"""
-from __future__ import annotations
 
 import copy
+from dataclasses import dataclass, field
+from typing import Any
 
+from client import cl_cin, cl_keyboard, cl_main
+from client.header import client as client_h
 from client.input import sdl2
+from common import (
+    clientserver,
+    cmdparser,
+    crc,
+    cvar,
+    frame,
+    movemsg,
+    netchan,
+    szone,
+    usercmd_delta,
+)
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
-from common import clientserver
-from common import frame
-from common import cmdparser
-from common import crc
-from common import cvar
-from common import movemsg
-from common import usercmd_delta
-from common import szone
-from common import netchan
-from client import cl_cin
-from client import cl_keyboard
-from client import cl_main
-from client.header import client as client_h
 
-"""
-#include "header/client.h"
-#include "input/header/input.h"
-"""
-
-cl_nodelta = None #cvar_t *
-old_sys_frame_time = 0
-frame_msec = 0
-
-
-in_klook = client_h.kbutton_t()
-in_left = client_h.kbutton_t()
-in_right = client_h.kbutton_t()
-in_forward = client_h.kbutton_t()
-in_back = client_h.kbutton_t()
-in_lookup = client_h.kbutton_t()
-in_lookdown = client_h.kbutton_t()
-in_moveleft = client_h.kbutton_t()
-in_moveright = client_h.kbutton_t()
-in_strafe = client_h.kbutton_t()
-in_speed = client_h.kbutton_t()
-in_use = client_h.kbutton_t()
-in_attack = client_h.kbutton_t()
-in_up = client_h.kbutton_t()
-in_down = client_h.kbutton_t()
-
-in_impulse = 0
-
-cl_upspeed = None
-cl_forwardspeed = None
-cl_sidespeed = None
-cl_yawspeed = None
-cl_pitchspeed = None
-cl_run = None
-cl_anglespeedkey = None
-
-
-"""
-// cl_main.cl.input.c  -- builds an intended movement command to send to the server
-
-#include "client.h"
-"""
-center_target = 0 #static float
-center_progress = 1.0 #static float, from 0.0 to 1.0
-center_start = 0 #static int
-cl_centertime = None #cvar_t *
-
-"""
-extern	unsigned	sys_frame_time;
-"""
-def KeyDown(b: client_h.kbutton_t): #kbutton_t * (static)
-
-	"""
-	int k;
-	char *c;
-	"""
-
-	c = cmdparser.Cmd_Argv(1)
-
-	if c: # c[0]
-
-		k = shared_c.atoi(c) # (int)strtol(c, (char **)NULL, 10)
-
-	else:
-
-		k = -1 # typed manually at the console for continuous down
-
-
-	if (k == b.down[0]) or (k == b.down[1]):
-
-		return # repeating key
-
-
-	if not b.down[0]:
-
-		b.down[0] = k
-
-	elif not b.down[1]:
-
-		b.down[1] = k
-
-	else:
-
-		clientserver.Com_Printf("Three keys down for a button!\n")
-		return
-
-
-	if b.state & 1:
-
-		return # still down
-
-
-	# save timestamp
-	c = cmdparser.Cmd_Argv(2)
-	b.downtime = shared_c.atoi(c) # (int)strtol(c, (char **)NULL, 10)
-
-	if not b.downtime:
-
-		b.downtime = sdl2.sys_frame_time - 100
-
-
-	b.state |= 1 + 2 # down + impulse down
-
-
-
-def KeyUp(b: client_h.kbutton_t): #kbutton_t * (static)
-
-	"""
-	int k;
-	char *c;
-	unsigned uptime;
-	"""
-
-	c = cmdparser.Cmd_Argv(1)
-
-	if c: # c[0]
-
-		k = shared_c.atoi(c) # (int)strtol(c, (char **)NULL, 10)
-
-	else:
-
-		# typed manually at the console, assume for unsticking, so clear all
-		b.down[0] = b.down[1] = 0
-		b.state = 4 # impulse up
-		return
-
-
-	if b.down[0] == k:
-
-		b.down[0] = 0
-
-	elif b.down[1] == k:
-
-		b.down[1] = 0
-
-	else:
-
-		return # key up without coresponding down (menu pass through)
-
-
-	if b.down[0] or b.down[1]:
-
-		return # some other key is still holding it down
-
-
-	if not (b.state & 1):
-
-		return # still up (this should not happen)
-
-
-	# save timestamp
-	c = cmdparser.Cmd_Argv(2)
-	uptime = shared_c.atoi(c) # (int)strtol(c, (char **)NULL, 10)
-
-	if uptime:
-
-		b.msec += uptime - b.downtime
-
-	else:
-
-		b.msec += 10
-
-
-	b.state &= ~1 # now up
-	b.state |= 4 # impulse up
-
-
-
-def IN_KLookDown(): KeyDown(in_klook)
-def IN_KLookUp(): KeyUp(in_klook)
-def IN_UpDown(): KeyDown(in_up)
-def IN_UpUp(): KeyUp(in_up)
-def IN_DownDown(): KeyDown(in_down)
-def IN_DownUp(): KeyUp(in_down)
-def IN_LeftDown(): KeyDown(in_left)
-def IN_LeftUp(): KeyUp(in_left)
-def IN_RightDown(): KeyDown(in_right)
-def IN_RightUp(): KeyUp(in_right)
-def IN_ForwardDown(): KeyDown(in_forward)
-def IN_ForwardUp(): KeyUp(in_forward)
-def IN_BackDown(): KeyDown(in_back)
-def IN_BackUp(): KeyUp(in_back)
-def IN_LookupDown(): KeyDown(in_lookup)
-def IN_LookupUp(): KeyUp(in_lookup)
-def IN_LookdownDown(): KeyDown(in_lookdown)
-def IN_LookdownUp(): KeyUp(in_lookdown)
-def IN_MoveleftDown(): KeyDown(in_moveleft)
-def IN_MoveleftUp(): KeyUp(in_moveleft)
-def IN_MoverightDown(): KeyDown(in_moveright)
-def IN_MoverightUp(): KeyUp(in_moveright)
-def IN_SpeedDown(): KeyDown(in_speed)
-def IN_SpeedUp(): KeyUp(in_speed)
-def IN_StrafeDown(): KeyDown(in_strafe)
-def IN_StrafeUp(): KeyUp(in_strafe)
-def IN_AttackDown(): KeyDown(in_attack)
-def IN_AttackUp(): KeyUp(in_attack)
-def IN_UseDown(): KeyDown(in_use)
-def IN_UseUp(): KeyUp(in_use)
-
-
-def IN_Impulse(): # (static)
-
-	global in_impulse
-
-	in_impulse = shared_c.atoi(cmdparser.Cmd_Argv(1)) # (int)strtol(Cmd_Argv(1), (char **)NULL, 10)
-
-
-
-"""
-===============
-CL_KeyState
-
-Returns the fraction of the frame that the key was down
-===============
-"""
-def CL_KeyState(key): #kbutton_t * (returns static float)
-
-	"""
-	float val;
-	int msec;
-	"""
-
-	key.state &= 1
-	# clear impulses
-	msec = key.msec
-	key.msec = 0
-	if key.state:
-
-		# still down
-		msec += sdl2.sys_frame_time - key.downtime
-		key.downtime = sdl2.sys_frame_time
-
-
-	val = msec / frame_msec
-	if val < 0:
-
-		val = 0
-
-
-	if val > 1:
-
-		val = 1
-
-
-	return val
-
-
-"""
-================
-CL_AdjustAngles
-
-Moves the local angle positions
-================
-"""
-def CL_AdjustAngles(): # (static)
-	global center_progress
-
-	"""
-	float speed;
-	float up, down;
-	"""
-
-	if in_speed.state & 1:
-
-		speed = cl_main.cls.nframetime * cl_anglespeedkey.value
-
-	else:
-
-		speed = cl_main.cls.nframetime
-
-
-	if not (in_strafe.state & 1):
-
-		cl_main.cl.viewangles[shared.YAW] -= speed * cl_yawspeed.value * CL_KeyState(in_right)
-		cl_main.cl.viewangles[shared.YAW] += speed * cl_yawspeed.value * CL_KeyState(in_left)
-
-
-	if in_klook.state & 1:
-
-		cl_main.cl.viewangles[shared.PITCH] -= speed * cl_pitchspeed.value * CL_KeyState(in_forward)
-		cl_main.cl.viewangles[shared.PITCH] += speed * cl_pitchspeed.value * CL_KeyState(in_back)
-
-
-	up = CL_KeyState(in_lookup)
-	down = CL_KeyState(in_lookdown)
-	cl_main.cl.viewangles[shared.PITCH] -= speed * cl_pitchspeed.value * up
-	cl_main.cl.viewangles[shared.PITCH] += speed * cl_pitchspeed.value * down
-	# centerview progression
-	if center_progress < 1.0 and cl_centertime.value > 0:
-
-		#float cur_progress = (float)(sys_frame_time - center_start) / cl_centertime->value;
-		cur_progress = (sdl2.sys_frame_time - center_start) / cl_centertime.value
-		if cur_progress >= 1.0:
-
-			cur_progress = 1.0
-
-		else:
-
-			# "Ease out" processing: f(x) = 1-(1-x)^2 , 0 <= x <= 1
-			cur_progress = 1.0 - cur_progress
-			cur_progress *= cur_progress
-			cur_progress = 1.0 - cur_progress
-
-
-		cl_main.cl.viewangles[shared.PITCH] -= (cur_progress - center_progress) * center_target
-		center_progress = cur_progress
-
-def CL_BaseMove (cmd): #usercmd_t *
-
-	CL_AdjustAngles ()
-
-	cmd.reset()
-	cmd.angles = [cl_main.cl.viewangles[0], cl_main.cl.viewangles[1], cl_main.cl.viewangles[2]]
-
-	if in_strafe.state & 1:
-		cmd.sidemove += cl_sidespeed.value * CL_KeyState(in_right)
-		cmd.sidemove -= cl_sidespeed.value * CL_KeyState(in_left)
-
-	cmd.sidemove += cl_sidespeed.value * CL_KeyState(in_moveright)
-	cmd.sidemove -= cl_sidespeed.value * CL_KeyState(in_moveleft)
-
-	cmd.upmove += cl_upspeed.value * CL_KeyState(in_up)
-	cmd.upmove -= cl_upspeed.value * CL_KeyState(in_down)
-
-	if not (in_klook.state & 1):
-		cmd.forwardmove += cl_forwardspeed.value * CL_KeyState(in_forward)
-		cmd.forwardmove -= cl_forwardspeed.value * CL_KeyState(in_back)
-
-	if (in_speed.state & 1) ^ (int(cl_run.value)):
-		cmd.forwardmove *= 2
-		cmd.sidemove *= 2
-		cmd.upmove *= 2
-
-def CL_ClampPitch ():
-	pitch = shared.SHORT2ANGLE(cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
-	if pitch > 180:
-		pitch -= 360
-
-	if cl_main.cl.viewangles[shared.PITCH] + pitch < -360:
-		cl_main.cl.viewangles[shared.PITCH] += 360
-	if cl_main.cl.viewangles[shared.PITCH] + pitch > 360:
-		cl_main.cl.viewangles[shared.PITCH] -= 360
-
-	if cl_main.cl.viewangles[shared.PITCH] + pitch > 89:
-		cl_main.cl.viewangles[shared.PITCH] = 89 - pitch
-	if cl_main.cl.viewangles[shared.PITCH] + pitch < -89:
-		cl_main.cl.viewangles[shared.PITCH] = -89 - pitch
-
-
-def IN_CenterView(): #
-	global center_progress, center_start, center_target
-
-	if cl_centertime.value <= 0:
-
-		# vanilla
-		cl_main.cl.viewangles[shared.PITCH] = -shared.SHORT2ANGLE(cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
-
-	else:
-
-		# start centering the view
-		center_target = cl_main.cl.viewangles[shared.PITCH] - shared.SHORT2ANGLE(cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
-		center_progress = 0.0
-		center_start = sdl2.sys_frame_time
-
-"""
- * Centers the view
-
-"""
-def IN_ForceCenterView(): # (static)
-
-	cl_main.cl.viewangles[shared.PITCH] = 0
-
-def CL_InitInput(): #
-	global cl_centertime, cl_nodelta
-
-	cmdparser.Cmd_AddCommand("centerview", IN_CenterView)
-	cmdparser.Cmd_AddCommand("force_centerview", IN_ForceCenterView)
-	cmdparser.Cmd_AddCommand("+moveup", IN_UpDown)
-	cmdparser.Cmd_AddCommand("-moveup", IN_UpUp)
-	cmdparser.Cmd_AddCommand("+movedown", IN_DownDown)
-	cmdparser.Cmd_AddCommand("-movedown", IN_DownUp)
-	cmdparser.Cmd_AddCommand("+left", IN_LeftDown)
-	cmdparser.Cmd_AddCommand("-left", IN_LeftUp)
-	cmdparser.Cmd_AddCommand("+right", IN_RightDown)
-	cmdparser.Cmd_AddCommand("-right", IN_RightUp)
-	cmdparser.Cmd_AddCommand("+forward", IN_ForwardDown)
-	cmdparser.Cmd_AddCommand("-forward", IN_ForwardUp)
-	cmdparser.Cmd_AddCommand("+back", IN_BackDown)
-	cmdparser.Cmd_AddCommand("-back", IN_BackUp)
-	cmdparser.Cmd_AddCommand("+lookup", IN_LookupDown)
-	cmdparser.Cmd_AddCommand("-lookup", IN_LookupUp)
-	cmdparser.Cmd_AddCommand("+lookdown", IN_LookdownDown)
-	cmdparser.Cmd_AddCommand("-lookdown", IN_LookdownUp)
-	cmdparser.Cmd_AddCommand("+strafe", IN_StrafeDown)
-	cmdparser.Cmd_AddCommand("-strafe", IN_StrafeUp)
-	cmdparser.Cmd_AddCommand("+moveleft", IN_MoveleftDown)
-	cmdparser.Cmd_AddCommand("-moveleft", IN_MoveleftUp)
-	cmdparser.Cmd_AddCommand("+moveright", IN_MoverightDown)
-	cmdparser.Cmd_AddCommand("-moveright", IN_MoverightUp)
-	cmdparser.Cmd_AddCommand("+speed", IN_SpeedDown)
-	cmdparser.Cmd_AddCommand("-speed", IN_SpeedUp)
-	cmdparser.Cmd_AddCommand("+attack", IN_AttackDown)
-	cmdparser.Cmd_AddCommand("-attack", IN_AttackUp)
-	cmdparser.Cmd_AddCommand("+use", IN_UseDown)
-	cmdparser.Cmd_AddCommand("-use", IN_UseUp)
-	cmdparser.Cmd_AddCommand("impulse", IN_Impulse)
-	cmdparser.Cmd_AddCommand("+klook", IN_KLookDown)
-	cmdparser.Cmd_AddCommand("-klook", IN_KLookUp)
-	cl_nodelta = cvar.Cvar_Get("cl_nodelta", "0", 0)
-	cl_centertime = cvar.Cvar_Get("cl_centertime", "180", shared.CVAR_ARCHIVE)
-
-
-def CL_RefreshCmd(): #
-
-	global frame_msec, old_sys_frame_time
-
-	"""
-	int ms;
-	usercmd_t *cmd;
-	"""
-
-	# CMD to fill
-	cmd = cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
-	# Calculate delta
-	frame_msec = sdl2.sys_frame_time - old_sys_frame_time
-	# Check bounds
-	if frame_msec < 1:
-
-		return
-
-	elif frame_msec > 200:
-
-		frame_msec = 200
-
-
-	# Add movement
-	CL_BaseMove(cmd)
-	sdl2.IN_Move(cmd)
-	# Clamp angels for prediction
-	CL_ClampPitch()
-	cmd.angles[0] = ((shared.ANGLE2SHORT(cl_main.cl.viewangles[0]) + 0x8000) & 0xffff) - 0x8000 # short
-	cmd.angles[1] = ((shared.ANGLE2SHORT(cl_main.cl.viewangles[1]) + 0x8000) & 0xffff) - 0x8000 # short
-	cmd.angles[2] = ((shared.ANGLE2SHORT(cl_main.cl.viewangles[2]) + 0x8000) & 0xffff) - 0x8000 # short
-	# Update time for prediction
-	ms = int(cl_main.cls.nframetime * 1000.0)
-	if ms > 250:
-
-		ms = 100
-
-
-	cmd.msec = ms
-	# Update frame time for the next call
-	old_sys_frame_time = sdl2.sys_frame_time
-	# Important events are send immediately
-	if ((in_attack.state & 2)) or (in_use.state & 2):
-
-		cl_main.cls.forcePacket = True
-
-def CL_RefreshMove(): #
-
-	global frame_msec, old_sys_frame_time
-
-	"""
-	usercmd_t *cmd;
-	"""
-
-	# CMD to fill
-	cmd = cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
-	# Calculate delta
-	frame_msec = sdl2.sys_frame_time - old_sys_frame_time
-	# Check bounds
-	if frame_msec < 1:
-
-		return
-
-	elif frame_msec > 200:
-
-		frame_msec = 200
-
-
-	# Add movement
-	CL_BaseMove(cmd)
-	sdl2.IN_Move(cmd)
-	old_sys_frame_time = sdl2.sys_frame_time
-
-def CL_FinalizeCmd(): # (static)
-	global in_impulse
-
-	"""
-	usercmd_t *cmd;
-	"""
-
-	# CMD to fill
-	cmd = cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
-	# Mouse button events
-	if in_attack.state & 3:
-
-		cmd.buttons |= shared.BUTTON_ATTACK
-
-
-	in_attack.state &= ~2
-	if in_use.state & 3:
-
-		cmd.buttons |= shared.BUTTON_USE
-
-
-	in_use.state &= ~2
-	# Keyboard events
-	if cl_keyboard.anykeydown and cl_main.cls.key_dest == client_h.keydest_t.key_game:
-
-		cmd.buttons |= shared.BUTTON_ANY
-
-
-	cmd.impulse = in_impulse
-	in_impulse = 0
-	# Set light level for muzzle flash
-	cmd.lightlevel = int(cl_main.cl_lightlevel.value) & 0xff # byte
-
-"""
-=================
-CL_SendCmd
-=================
-"""
-def CL_SendCmd(): #void
-
-	"""
-	sizebuf_t buf;
-	byte data[128];
-	int i;
-	usercmd_t *cmd, *oldcmd;
-	usercmd_t nullcmd;
-	int checksumIndex;
-	"""
-
-	buf = common_h.sizebuf_t() # memset(&buf, 0, sizeof(buf));
-
-	# save this command off for prediction
-	i = cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)
-	cmd = cl_main.cl.cmds[i]
-	cl_main.cl.cmd_time[i] = cl_main.cls.realtime # for netgraph ping calculation
-
-	CL_FinalizeCmd()
-
-	cl_main.cl.cmd = copy.copy(cmd) # cl.cmd = *cmd;
-	cl_main.cl.cmd.angles = list(cmd.angles)
-
-	if (cl_main.cls.state == client_h.connstate_t.ca_disconnected) or (cl_main.cls.state == client_h.connstate_t.ca_connecting):
-
-		return
-
-
-	if cl_main.cls.state == client_h.connstate_t.ca_connected:
-
-		if cl_main.cls.netchan.message.cursize or (frame.curtime - cl_main.cls.netchan.last_sent > 1000):
-
-			netchan.Netchan_Transmit(cl_main.cls.netchan, b"") # Netchan_Transmit(&cls.netchan, 0, buf.data);
-
-
-		return
-
-
-	# send a userinfo update if needed
-	if cvar.registry.userinfo_modified:
-
-		cl_main.CL_FixUpGender()
-		cvar.registry.userinfo_modified = False
-		movemsg.MSG_WriteByte(cl_main.cls.netchan.message, common_h.clc_ops_e.clc_userinfo.value)
-		movemsg.MSG_WriteString(cl_main.cls.netchan.message, cvar.Cvar_Userinfo().encode('ascii'))
-
-
-	szone.SZ_Init(buf, 128) # SZ_Init(&buf, data, sizeof(data));
-
-	if ((cl_main.cls.realtime > cl_cin.abort_cinematic) and (cl_main.cl.cinematictime > 0) and
-			not cl_main.cl.attractloop and (cl_main.cls.realtime - cl_main.cl.cinematictime > 1000) and
-			(cl_main.cls.key_dest == client_h.keydest_t.key_game)):
-
-		# skip the rest of the cinematic
-		cl_cin.SCR_FinishCinematic()
-
-
-	# begin a client move command
-	movemsg.MSG_WriteByte(buf, common_h.clc_ops_e.clc_move.value)
-
-	# save the position for a checksum byte
-	checksumIndex = buf.cursize
-	movemsg.MSG_WriteByte(buf, 0)
-
-	# let the server know what the last frame we
-	# got was, so the next message can be delta
-	# compressed
-	if cl_nodelta.value or not cl_main.cl.frame.valid or cl_main.cls.demowaiting:
-
-		movemsg.MSG_WriteLong(buf, -1) # no compression
-
-	else:
-
-		movemsg.MSG_WriteLong(buf, cl_main.cl.frame.serverframe)
-
-
-	# send this and the previous cmds in the message, so
-	# if the last packet was dropped, it can be recovered
-	i = (cl_main.cls.netchan.outgoing_sequence - 2) & (client_h.CMD_BACKUP - 1)
-	cmd = cl_main.cl.cmds[i]
-	nullcmd = shared.usercmd_t() # memset(&nullcmd, 0, sizeof(nullcmd));
-	usercmd_delta.write_delta(buf, nullcmd, cmd)
-	oldcmd = cmd
-
-	i = (cl_main.cls.netchan.outgoing_sequence - 1) & (client_h.CMD_BACKUP - 1)
-	cmd = cl_main.cl.cmds[i]
-	usercmd_delta.write_delta(buf, oldcmd, cmd)
-	oldcmd = cmd
-
-	i = (cl_main.cls.netchan.outgoing_sequence) & (client_h.CMD_BACKUP - 1)
-	cmd = cl_main.cl.cmds[i]
-	usercmd_delta.write_delta(buf, oldcmd, cmd)
-
-	# calculate a checksum over the move commands
-	buf.data[checksumIndex] = crc.COM_BlockSequenceCRCByte(
-			buf, checksumIndex + 1, buf.cursize - checksumIndex - 1,
-			cl_main.cls.netchan.outgoing_sequence)[0]
-
-	# deliver the message
-	netchan.Netchan_Transmit(cl_main.cls.netchan, buf.data[:buf.cursize])
-
-	# Reinit the current cmd buffer
-	cmd = cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
-	cmd.reset() # memset(cmd, 0, sizeof(*cmd));
-
-
-cl_run, freelook, lookspring, lookstrafe, sensitivity = None, None, None, None, None
+# a button's state bits
+DOWN = 1
+IMPULSE_DOWN = 2  # pressed this frame
+IMPULSE_UP = 4  # released this frame
+# the most a frame's command covers (ms)
+MAX_FRAME_MSEC = 200
+
+
+def to_short(value: float) -> int:
+    """A value stored in one of the C's ``short`` fields: cut toward zero, to 16 bits."""
+    return ((int(value) + 0x8000) & 0xFFFF) - 0x8000
+
+
+@dataclass(slots=True)
+class Button:
+    """A movement key, which up to two keys can hold down."""
+
+    down: list[int] = field(default_factory=lambda: [0, 0])  # the keys holding it
+    downtime: int = 0  # when it went down (ms)
+    msec: int = 0  # how long it was down this frame
+    state: int = 0  # DOWN, IMPULSE_DOWN, IMPULSE_UP
+
+    def press(self, key: int, time: int, now: int) -> None:
+        """``key`` (-1 typed at the console: down until released) went down at ``time``."""
+        if key in self.down:
+            return  # a repeating key
+        if not self.down[0]:
+            self.down[0] = key
+        elif not self.down[1]:
+            self.down[1] = key
+        else:
+            clientserver.Com_Printf("Three keys down for a button!\n")
+            return
+        if self.state & DOWN:
+            return  # still down
+        self.downtime = time or now - 100
+        self.state |= DOWN | IMPULSE_DOWN
+
+    def release(self, key: int | None, time: int) -> None:
+        """``key`` went up at ``time``; None (typed at the console) releases every key."""
+        if key is None:
+            # to unstick it
+            self.down[:] = [0, 0]
+            self.state = IMPULSE_UP
+            return
+        if self.down[0] == key:
+            self.down[0] = 0
+        elif self.down[1] == key:
+            self.down[1] = 0
+        else:
+            return  # up without a down (a key passed on from the menu)
+        if self.down[0] or self.down[1]:
+            return  # another key still holds it
+        if not self.state & DOWN:
+            return  # already up (shouldn't happen)
+        self.msec += time - self.downtime if time else 10
+        self.state &= ~DOWN
+        self.state |= IMPULSE_UP
+
+    def fraction(self, now: int, frame_msec: int) -> float:
+        """How much of the frame it was down for, from 0 to 1; clears the impulses."""
+        self.state &= DOWN
+        msec = self.msec
+        self.msec = 0
+        if self.state:
+            # still down
+            msec += now - self.downtime
+            self.downtime = now
+        return min(max(msec / frame_msec, 0), 1)
+
+
+# the buttons, by their console command (+name and -name)
+BUTTON_COMMANDS = {
+    "moveup": "up", "movedown": "down", "left": "left", "right": "right",
+    "forward": "forward", "back": "back", "lookup": "lookup", "lookdown": "lookdown",
+    "strafe": "strafe", "moveleft": "moveleft", "moveright": "moveright", "speed": "speed",
+    "attack": "attack", "use": "use", "klook": "klook",
+}
+
+
+@dataclass(slots=True)
+class InputCvars:
+    """The movement cvars: ``nodelta`` and ``centertime`` are made by ``init``, the speeds
+    and ``run`` by cl_main."""
+
+    nodelta: Any = None
+    centertime: Any = None
+    upspeed: Any = None
+    forwardspeed: Any = None
+    sidespeed: Any = None
+    yawspeed: Any = None
+    pitchspeed: Any = None
+    anglespeedkey: Any = None
+    run: Any = None
+
+
+class Controls:
+    """The movement buttons and what goes with building a command from them."""
+
+    def __init__(self) -> None:
+        self.buttons = {name: Button() for name in BUTTON_COMMANDS.values()}
+        self.impulse = 0
+        self.frame_msec = 0  # the time the command being built covers
+        self.old_frame_time = 0
+        # centerview easing back to level over cl_centertime ms
+        self.center_target = 0.0
+        self.center_progress = 1.0  # 0 to 1
+        self.center_start = 0
+        self.cvars = InputCvars()
+
+    def held(self, name: str) -> bool:
+        return bool(self.buttons[name].state & DOWN)
+
+    def fraction(self, name: str) -> float:
+        return self.buttons[name].fraction(sdl2.sys_frame_time, self.frame_msec)
+
+
+# the client's controls (one client per process)
+controls = Controls()
+
+
+def center_progress(elapsed: float, duration: float) -> float:
+    """How far centering the view has got: ``1 - (1 - x)^2`` (eased out), up to 1."""
+    progress = elapsed / duration
+    if progress >= 1.0:
+        return 1.0
+    progress = 1.0 - progress
+    return 1.0 - progress * progress
+
+
+def _adjust_angles() -> None:
+    """Turns the view with the turning keys, and eases a centerview along."""
+    cvars = controls.cvars
+    viewangles = cl_main.cl.viewangles
+    speed = cl_main.cls.nframetime
+    if controls.held("speed"):
+        speed *= cvars.anglespeedkey.value
+    if not controls.held("strafe"):
+        viewangles[shared.YAW] -= speed * cvars.yawspeed.value * controls.fraction("right")
+        viewangles[shared.YAW] += speed * cvars.yawspeed.value * controls.fraction("left")
+    if controls.held("klook"):
+        viewangles[shared.PITCH] -= speed * cvars.pitchspeed.value * controls.fraction("forward")
+        viewangles[shared.PITCH] += speed * cvars.pitchspeed.value * controls.fraction("back")
+    up = controls.fraction("lookup")
+    down = controls.fraction("lookdown")
+    viewangles[shared.PITCH] -= speed * cvars.pitchspeed.value * up
+    viewangles[shared.PITCH] += speed * cvars.pitchspeed.value * down
+
+    if controls.center_progress < 1.0 and cvars.centertime.value > 0:
+        progress = center_progress(sdl2.sys_frame_time - controls.center_start,
+                                   cvars.centertime.value)
+        viewangles[shared.PITCH] -= (progress - controls.center_progress) * controls.center_target
+        controls.center_progress = progress
+
+
+def _move(cmd: shared.usercmd_t, attr: str, amount: float) -> None:
+    """Adds to one of the command's moves, a short in the C, cut after each step."""
+    setattr(cmd, attr, to_short(getattr(cmd, attr) + amount))
+
+
+def base_move(cmd: shared.usercmd_t) -> None:
+    """Fills a fresh command from the movement keys."""
+    _adjust_angles()
+    cvars = controls.cvars
+    cmd.reset()
+    # the C copies the float angles into the short fields
+    cmd.angles = [to_short(angle) for angle in cl_main.cl.viewangles]
+    if controls.held("strafe"):
+        _move(cmd, "sidemove", cvars.sidespeed.value * controls.fraction("right"))
+        _move(cmd, "sidemove", -cvars.sidespeed.value * controls.fraction("left"))
+    _move(cmd, "sidemove", cvars.sidespeed.value * controls.fraction("moveright"))
+    _move(cmd, "sidemove", -cvars.sidespeed.value * controls.fraction("moveleft"))
+    _move(cmd, "upmove", cvars.upspeed.value * controls.fraction("up"))
+    _move(cmd, "upmove", -cvars.upspeed.value * controls.fraction("down"))
+    if not controls.held("klook"):
+        _move(cmd, "forwardmove", cvars.forwardspeed.value * controls.fraction("forward"))
+        _move(cmd, "forwardmove", -cvars.forwardspeed.value * controls.fraction("back"))
+    # the speed key, or always run
+    if (controls.buttons["speed"].state & DOWN) ^ int(cvars.run.value):
+        cmd.forwardmove = to_short(cmd.forwardmove * 2)
+        cmd.sidemove = to_short(cmd.sidemove * 2)
+        cmd.upmove = to_short(cmd.upmove * 2)
+
+
+def clamp_pitch(pitch: float, delta_pitch: float) -> float:
+    """The view's pitch, kept within 89 degrees up and down of level.
+
+    ``delta_pitch`` is the server's offset to the view (from spawns and
+    teleporters).
+    """
+    if delta_pitch > 180:
+        delta_pitch -= 360
+    if pitch + delta_pitch < -360:
+        pitch += 360
+    if pitch + delta_pitch > 360:
+        pitch -= 360
+    if pitch + delta_pitch > 89:
+        pitch = 89 - delta_pitch
+    if pitch + delta_pitch < -89:
+        pitch = -89 - delta_pitch
+    return pitch
+
+
+def _current_cmd() -> shared.usercmd_t:
+    return cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
+
+
+def _start_frame() -> bool:
+    """Sets the time the command covers; False when less than 1 ms has passed."""
+    controls.frame_msec = sdl2.sys_frame_time - controls.old_frame_time
+    if controls.frame_msec < 1:
+        return False
+    controls.frame_msec = min(controls.frame_msec, MAX_FRAME_MSEC)
+    return True
+
+
+def refresh_cmd() -> None:
+    """Builds the command to send this packet frame."""
+    cmd = _current_cmd()
+    if not _start_frame():
+        return
+    base_move(cmd)
+    sdl2.IN_Move(cmd)
+    # the angles, clamped for prediction
+    viewangles = cl_main.cl.viewangles
+    delta_pitch = shared.SHORT2ANGLE(
+        cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
+    viewangles[shared.PITCH] = clamp_pitch(viewangles[shared.PITCH], delta_pitch)
+    cmd.angles = [to_short(shared.ANGLE2SHORT(angle)) for angle in viewangles]
+    # the time, for prediction
+    ms = int(cl_main.cls.nframetime * 1000.0)
+    cmd.msec = 100 if ms > 250 else ms
+    controls.old_frame_time = sdl2.sys_frame_time
+    # firing and using are sent at once
+    if controls.buttons["attack"].state & IMPULSE_DOWN or (
+            controls.buttons["use"].state & IMPULSE_DOWN):
+        cl_main.cls.forcePacket = True
+
+
+def refresh_move() -> None:
+    """Adds this render frame's movement to the command being built."""
+    cmd = _current_cmd()
+    if not _start_frame():
+        return
+    base_move(cmd)
+    sdl2.IN_Move(cmd)
+    controls.old_frame_time = sdl2.sys_frame_time
+
+
+def _finalize_cmd() -> None:
+    """The buttons, impulse and light level, just before the command is sent."""
+    cmd = _current_cmd()
+    for name, bit in (("attack", shared.BUTTON_ATTACK), ("use", shared.BUTTON_USE)):
+        button = controls.buttons[name]
+        if button.state & (DOWN | IMPULSE_DOWN):
+            cmd.buttons |= bit
+        button.state &= ~IMPULSE_DOWN
+    if cl_keyboard.keys.any_down and cl_main.cls.key_dest == client_h.keydest_t.key_game:
+        cmd.buttons |= shared.BUTTON_ANY
+    cmd.impulse = controls.impulse
+    controls.impulse = 0
+    # the light level, for the muzzle flash
+    cmd.lightlevel = int(cl_main.cvars.lightlevel.value) & 0xFF
+
+
+def send_cmd() -> None:
+    """Sends the command (and the two before it) to the server."""
+    cl = cl_main.cl
+    cls = cl_main.cls
+    index = cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)
+    cmd = cl.cmds[index]
+    cl.cmd_time[index] = cls.realtime  # for the netgraph's ping
+    _finalize_cmd()
+    cl.cmd = copy.copy(cmd)
+    cl.cmd.angles = list(cmd.angles)
+
+    if cls.state in (client_h.connstate_t.ca_disconnected, client_h.connstate_t.ca_connecting):
+        return
+    if cls.state == client_h.connstate_t.ca_connected:
+        if cls.netchan.message.cursize or frame.curtime - cls.netchan.last_sent > 1000:
+            netchan.Netchan_Transmit(cls.netchan, b"")
+        return
+
+    # the userinfo, when it has changed
+    if cvar.registry.userinfo_modified:
+        cl_main.fix_up_gender()
+        cvar.registry.userinfo_modified = False
+        movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_userinfo.value)
+        movemsg.MSG_WriteString(cls.netchan.message, cvar.Cvar_Userinfo().encode("ascii"))
+
+    if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematictime > 0 and not cl.attractloop
+            and cls.realtime - cl.cinematictime > 1000
+            and cls.key_dest == client_h.keydest_t.key_game):
+        # skip the rest of the cinematic
+        cl_cin.cinematic.finish()
+
+    buf = common_h.sizebuf_t()
+    szone.SZ_Init(buf, 128)
+    movemsg.MSG_WriteByte(buf, common_h.clc_ops_e.clc_move.value)
+    checksum_index = buf.cursize
+    movemsg.MSG_WriteByte(buf, 0)  # the checksum, filled in below
+    # the last frame received, for the server to delta the next one from
+    if controls.cvars.nodelta.value or not cl.frame.valid or cls.demowaiting:
+        movemsg.MSG_WriteLong(buf, -1)
+    else:
+        movemsg.MSG_WriteLong(buf, cl.frame.serverframe)
+
+    # this command and the two before it, each a delta from the last
+    previous = shared.usercmd_t()
+    for back in (2, 1, 0):
+        cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (client_h.CMD_BACKUP - 1)]
+        usercmd_delta.write_delta(buf, previous, cmd)
+        previous = cmd
+    buf.data[checksum_index] = crc.COM_BlockSequenceCRCByte(
+        buf, checksum_index + 1, buf.cursize - checksum_index - 1,
+        cls.netchan.outgoing_sequence)[0]
+    netchan.Netchan_Transmit(cls.netchan, buf.data[:buf.cursize])
+
+    # a fresh command for the next frame
+    _current_cmd().reset()
+
+
+def center_view() -> None:
+    """centerview: levels the view, at once or eased over cl_centertime ms."""
+    viewangles = cl_main.cl.viewangles
+    delta_pitch = shared.SHORT2ANGLE(
+        cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
+    if controls.cvars.centertime.value <= 0:
+        # vanilla
+        viewangles[shared.PITCH] = -delta_pitch
+    else:
+        controls.center_target = viewangles[shared.PITCH] - delta_pitch
+        controls.center_progress = 0.0
+        controls.center_start = sdl2.sys_frame_time
+
+
+def _force_center_view() -> None:
+    cl_main.cl.viewangles[shared.PITCH] = 0
+
+
+def _button_command(name: str, down: bool) -> Any:
+    """The +name or -name command: the key number and time are its arguments."""
+    button = controls.buttons[name]
+
+    def command() -> None:
+        key = cmdparser.Cmd_Argv(1)
+        time = shared_c.atoi(cmdparser.Cmd_Argv(2))
+        if down:
+            # no key: typed at the console, down until released
+            button.press(shared_c.atoi(key) if key else -1, time, sdl2.sys_frame_time)
+        else:
+            button.release(shared_c.atoi(key) if key else None, time)
+    return command
+
+
+def _impulse() -> None:
+    controls.impulse = shared_c.atoi(cmdparser.Cmd_Argv(1))
+
+
+def init() -> None:
+    commands = {"centerview": center_view, "force_centerview": _force_center_view}
+    for command, name in BUTTON_COMMANDS.items():
+        if command == "klook":
+            continue  # registered last, after impulse, as the C does
+        commands[f"+{command}"] = _button_command(name, True)
+        commands[f"-{command}"] = _button_command(name, False)
+    commands["impulse"] = _impulse
+    commands["+klook"] = _button_command("klook", True)
+    commands["-klook"] = _button_command("klook", False)
+    for command, function in commands.items():
+        cmdparser.Cmd_AddCommand(command, function)
+    controls.cvars.nodelta = cvar.Cvar_Get("cl_nodelta", "0", 0)
+    controls.cvars.centertime = cvar.Cvar_Get("cl_centertime", "180", shared.CVAR_ARCHIVE)

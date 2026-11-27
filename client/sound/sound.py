@@ -648,7 +648,7 @@ def S_RegisterSexedSound(entnum: int, base: str)->sound_local.sfx_t: #int, const
 	#char *cs;
 
 	# determine what model the client is using
-	if entnum > 0 and entnum <= cl_main.CL_MaxClients():
+	if entnum > 0 and entnum <= cl_main.max_clients():
 
 		cs = cl_main.cl.configstrings[shared.CS_PLAYERSKINS + entnum - 1]
 
@@ -939,7 +939,7 @@ def S_StartSound(origin, entnum: int, entchannel: int, sfx: sound_local.sfx_t,
 		return
 
 	# -1 means localized (menu sounds, etc.)
-	if (entnum < -1) or (entnum >= cl_main.cl_numentities):
+	if (entnum < -1) or (entnum >= len(cl_main.entities)):
 
 		return
 
@@ -1112,7 +1112,7 @@ def S_BuildSoundList(sounds: list): #int *
 		#entity_state_t *ent;
 
 		num = (cl_main.cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-		ent = cl_main.cl_parse_entities[num]
+		ent = cl_main.parse_entities[num]
 
 		if (ambient == 2) and not ent.modelindex:
 
@@ -1442,11 +1442,11 @@ def GetBSPEntitySoundOrigin(ent: int, listener_org, org)->bool: #int, const vec3
 	amax = np.zeros((3,), dtype=np.float32) #vec3_t
 	#int mi;
 
-	if (ent < 0) or (ent >= cl_main.cl_numentities):
+	if (ent < 0) or (ent >= len(cl_main.entities)):
 
 		return False
 
-	old = cl_main.cl_entities[ent]
+	old = cl_main.entities[ent]
 
 	mi = old.current.modelindex
 	cm = cl_main.cl.model_clip[mi] if (mi > 0 and mi < shared.MAX_MODELS) else None
@@ -1491,6 +1491,6 @@ def GetEntitySoundOrigin(ent: int, listener_org, org): #int, const vec3_t, vec3_
 
 	if not GetBSPEntitySoundOrigin(ent, listener_org, org):
 
-		lerp_origin = cl_main.cl_entities[ent].lerp_origin if ((ent >= 0) and (ent < cl_main.cl_numentities)) else shared_c.vec3_origin
+		lerp_origin = cl_main.entities[ent].lerp_origin if ((ent >= 0) and (ent < len(cl_main.entities))) else shared_c.vec3_origin
 
 		shared.VectorCopy(lerp_origin, org)

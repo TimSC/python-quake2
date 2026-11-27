@@ -536,8 +536,7 @@ class OpenALBackend:
         ch.voice.position = al_vector(origin)
 
         if sound_c.s_doppler.value:
-            velocity = np.zeros((3,), dtype=np.float32)
-            cl_entities.CL_GetEntitySoundVelocity(ch.entnum, velocity)
+            velocity = cl_entities.entity_sound_velocity(ch.entnum)
             shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
             source.velocity = al_vector(velocity)
 
@@ -631,7 +630,7 @@ class OpenALBackend:
         """Keeps the entities' looping sounds playing, one channel each."""
         cl = cl_main.cl
         if (cl_main.cls.state != client_h.connstate_t.ca_active
-                or (cl_main.cl_paused.value and cl_main.cl_audiopaused.value)
+                or (cl_main.cvars.paused.value and cl_main.cvars.audiopaused.value)
                 or not sound_c.s_ambient.value):
             return
 
@@ -647,7 +646,7 @@ class OpenALBackend:
             sc = sfx.cache
 
             num = (cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-            ent = cl_main.cl_parse_entities[num]
+            ent = cl_main.parse_entities[num]
 
             ch = self._find_looping_sound(ent.number, sfx)
             if ch:
@@ -741,8 +740,7 @@ class OpenALBackend:
             self.set_reverb(int(sound_c.s_reverb_preset.value))
 
         if sound_c.s_doppler.value:
-            velocity = np.zeros((3,), dtype=np.float32)
-            cl_entities.CL_GetViewVelocity(velocity)
+            velocity = cl_entities.view_velocity()
             shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
             listener.velocity = al_vector(velocity)
 

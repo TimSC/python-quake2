@@ -285,7 +285,7 @@ def new_game() -> None:
         sv_main.SV_Shutdown("Server restarted\n", True)  # the clients reconnect
     else:
         cl_network.drop()  # the local client is down
-        cl_screen.SCR_BeginLoadingPlaque()
+        cl_screen.begin_loading_plaque()
 
     cvar.Cvar_GetLatchedVars()  # maxclients and the like
     svs.initialized = True
@@ -358,7 +358,7 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
 
     state = _MEDIA_STATES.get(level[-4:]) if len(level) > 4 else None
 
-    cl_screen.SCR_BeginLoadingPlaque()  # for the local client
+    cl_screen.begin_loading_plaque()  # for the local client
     sv_send.broadcast_command("changing\n")
     if state is not None:
         spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)

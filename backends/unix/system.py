@@ -80,7 +80,7 @@ def Sys_Error (error):
 // change stdin to non blocking
     fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
 """
-	cl_main.CL_Shutdown ()
+	cl_main.shutdown ()
 
 	frame.Qcommon_Shutdown ()
 	""" 
@@ -131,7 +131,7 @@ void floating_point_exception_handler(int whatever)
 
 def Sys_Quit ():
 
-	cl_main.CL_Shutdown ()
+	cl_main.shutdown ()
 	frame.Qcommon_Shutdown ()
 	#fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
 	sys.stdout.flush() # Q2PORT: _exit does not flush python's buffered stdout
@@ -721,7 +721,7 @@ def main (): #int argc, char **argv
 		frame.Qcommon_Mainloop()
 	finally:
 		try:
-			cl_main.CL_Shutdown()
+			cl_main.shutdown()
 		finally:
 			frame.Qcommon_Shutdown()
 

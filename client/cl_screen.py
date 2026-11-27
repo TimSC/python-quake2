@@ -1,2035 +1,998 @@
+"""The 2D screen over the view (Yamagi's cl_screen.c).
+
+``update_screen`` draws each frame: the loading plaque, a cinematic, or
+the 3D view with the status bar and layouts (the server's little layout
+language, run by ``execute_layout``), the center print, the graphs, the
+pause picture, the console and the menu. The screen's state between
+frames is a ``Screen`` (``screen``).
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
-
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements the 2D stuff. For example the HUD and the
-networkgraph.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-import numpy as np
-from common import pmove
-from common.shared import shared as shared_c
-from backends.unix import system
 
 import math
-
-from client.sound import ogg
-from client.sound.header import vorbis
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
-from client.vid import vid
 
-import copy
-from client import cl_main, cl_cin, cl_view
-from client.sound import sound as sound_c
 from backends.unix import system
-from client.vid import vid
-from common.header import shared
-from common import clientserver
-from common import cmdparser
-from common import cvar
-from common import frame as common_frame
-from common import movemsg
-from client import cl_console
-from client import cl_inventory
-from client import cl_main
-from client import cl_view
+from client import cl_cin, cl_console, cl_inventory, cl_main, cl_view
 from client.header import client as client_h
-from client.vid.header import vid as vid_h
 from client.menu import menu
-
-"""
-#include "header/client.h"
-"""
-
-scr_con_current = 0.0 #float, aproaches scr_conlines at scr_conspeed
-scr_conlines = 0.0 #float, 0.0 to 1.0 lines of console to display
-
-scr_initialized = False # qboolean, ready to draw
-scr_draw_loading = 0 #int
-
-scr_vrect = vid_h.vrect_t() #position of render window on screen
-
-scr_viewsize = None #cvar_t		*
-scr_conspeed = None #cvar_t		*
-scr_centertime = None #cvar_t		*
-scr_showturtle = None #cvar_t		*
-scr_showpause = None #cvar_t		*
-scr_printspeed = None #cvar_t		*
-
-scr_netgraph = None #cvar_t		*
-scr_timegraph = None #cvar_t		*
-scr_debuggraph = None #cvar_t		*
-scr_graphheight = None #cvar_t		*
-scr_graphscale = None #cvar_t		*
-scr_graphshift = None #cvar_t		*
-scr_drawall = None #cvar_t		*
-
-
-STAT_MINUS = 10
-CHAR_SIZE = 8
-CHARACTER_WIDTH = 16
-CHAR_WIDTH = 16
-
-sb_nums = [
-	["num_0","num_1","num_2","num_3","num_4","num_5","num_6","num_7","num_8","num_9","num_minus"],
-	["anum_0","anum_1","anum_2","anum_3","anum_4","anum_5","anum_6","anum_7","anum_8","anum_9","anum_minus"],
-]
-
-
-scr_centerstring = ""
-scr_centertime_start = 0.0
-scr_centertime_off = 0.0
-scr_center_lines = 0
-scr_erase_center = 0
-
-crosshair_pic = ""
-crosshair_width = 0
-crosshair_height = 0
-
-
-STAT_LAYOUTS = 13
-class graphsamp_t(object):
-
-	def __init__(self):
-
-		self.value = 0.0 #float
-		self.color = 0 #int
-
-current = 0 #static int
-values = [] #static graphsamp_t [2024]
-for i in range(2024):
-	values.append(graphsamp_t())
-r_hudscale = None #cvar_t *
-r_consolescale = None #cvar_t *
-r_menuscale = None #cvar_t *
-
-class dirty_t(object):
-
-	def __init__(self):
-		self.x1 = 0
-		self.y1 = 0
-		self.x2 = 0
-		self.y2 = 0
-
-
-scr_dirty = dirty_t()
-scr_old_dirty = [dirty_t(), dirty_t()]
-"""
-/*
-===============================================================================
-
-BAR GRAPHS
-
-===============================================================================
-*/
-"""
-"""
-/*
-==============
-CL_AddNetgraph
-
-A new packet was just parsed
-==============
-"""
-"""
-char		crosshair_pic[MAX_QPATH];
-int			crosshair_width, crosshair_height;
-
-"""
-def CL_AddNetgraph(): #
-
-	"""
-	int i;
-	int in;
-	int ping;
-	"""
-
-	# if using the debuggraph for something
-	# else, don't add the net lines
-	if scr_debuggraph.value or scr_timegraph.value:
-
-		return
-
-
-	for i in range(cl_main.cls.netchan.dropped):
-
-		SCR_DebugGraph(30, 0x40)
-
-
-	for i in range(cl_main.cl.surpressCount):
-
-		SCR_DebugGraph(30, 0xdf)
-
-
-	# see what the latency was on this packet
-	in_ = cl_main.cls.netchan.incoming_acknowledged & (client_h.CMD_BACKUP - 1)
-	ping = cl_main.cls.realtime - cl_main.cl.cmd_time[in_]
-	ping = int(ping / 30) # C int
-	if ping > 30:
-
-		ping = 30
-
-
-	SCR_DebugGraph(ping, 0xd0)
-
-
-def SCR_DebugGraph(value, color): #float, int
-	global current
-
-	values[current & 2023].value = value
-	values[current & 2023].color = color
-	current += 1
-
-
-def SCR_DrawDebugGraph(): # (static)
-
-	"""
-	int a, x, y, w, i, h;
-	float v;
-	int color;
-	"""
-
-	# draw the graph
-	w = scr_vrect.width
-	x = scr_vrect.x
-	y = scr_vrect.y + scr_vrect.height
-	vid.Draw_Fill(x, y - scr_graphheight.value, w, scr_graphheight.value, 8)
-	for a in range(w):
-
-		i = (current - 1 - a + 1024) & 1023
-		v = values[i].value
-		color = values[i].color
-		v = v * scr_graphscale.value + scr_graphshift.value
-		if v < 0:
-
-			v += scr_graphheight.value * \
-				 (1 + int(-v / scr_graphheight.value))
-
-
-		h = int(math.fmod(int(v), int(scr_graphheight.value))) # (int)v % (int)scr_graphheight->value
-		vid.Draw_Fill(x + w - 1 - a, y - h, 1, h, color)
-
-
-def SCR_CenterPrint(str_: str): #char *
-
-	global scr_centerstring, scr_centertime_off, scr_centertime_start, scr_center_lines
-
-	"""
-	char *s;
-	"""
-
-	scr_centerstring = str_[:1024 - 1] # Q_strlcpy(scr_centerstring, str, sizeof(scr_centerstring));
-	scr_centertime_off = scr_centertime.value
-	scr_centertime_start = cl_main.cl.time
-
-	# count the number of lines for centering
-	scr_center_lines = 1 + str_.count("\n")
-
-	# echo it to the console
-	clientserver.Com_Printf("\n\n\35\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\37\n\n")
-
-	s = 0 # Q2PORT: an offset into str
-
-	while True:
-
-		#char line[64];
-		#int i, j, l;
-
-		# scan the width of the line
-		l = 0
-		while l < 40:
-
-			if (s + l >= len(str_)) or (str_[s + l] == '\n'):
-
-				break
-
-
-			l += 1
-
-
-		line = " " * ((40 - l) // 2)
-		line += str_[s:s + l]
-		line += "\n"
-
-		clientserver.Com_Printf("%s", line)
-
-		while s < len(str_) and str_[s] != '\n':
-
-			s += 1
-
-
-		if s >= len(str_):
-
-			break
-
-
-		s += 1 # skip the \n
-
-
-	clientserver.Com_Printf("\n\n\35\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\36\37\n\n")
-	cl_console.Con_ClearNotify()
-
-
-
-def SCR_DrawCenterString(): #void (static)
-
-	global scr_erase_center
-
-	"""
-	char *start;
-	int l;
-	int j;
-	int x, y;
-	int remaining;
-	float scale;
-	const int char_unscaled_width  = 8;
-	const int char_unscaled_height = 8;
-	"""
-	char_unscaled_width = 8
-	char_unscaled_height = 8
-
-	# the finale prints the characters one at a time
-	remaining = 9999
-
-	scr_erase_center = 0
-	start = 0 # Q2PORT: an offset into scr_centerstring
-	scale = SCR_GetConsoleScale()
-
-	if scr_center_lines <= 4:
-
-		y = int((vid.viddef.height * 0.35) / scale)
-
-	else:
-
-		y = int(48 / scale)
-
-
-	while True:
-
-		# scan the width of the line
-		l = 0
-		while l < 40:
-
-			if (start + l >= len(scr_centerstring)) or (scr_centerstring[start + l] == '\n'):
-
-				break
-
-
-			l += 1
-
-
-		x = int(((vid.viddef.width / scale) - (l * char_unscaled_width)) / 2)
-		SCR_AddDirtyPoint(x, y)
-
-		for j in range(l):
-
-			vid.Draw_CharScaled(x * scale, y * scale, ord(scr_centerstring[start + j]), scale)
-
-			if not remaining:
-
-				return
-
-
-			remaining -= 1
-			x += char_unscaled_width
-
-
-		SCR_AddDirtyPoint(x, y + char_unscaled_height)
-
-		y += char_unscaled_height
-
-		while start < len(scr_centerstring) and scr_centerstring[start] != '\n':
-
-			start += 1
-
-
-		if start >= len(scr_centerstring):
-
-			break
-
-
-		start += 1 # skip the \n
-
-
-
-def SCR_CheckDrawCenterString(): # (static)
-	global scr_centertime_off
-
-	scr_centertime_off -= cl_main.cls.rframetime
-	if scr_centertime_off <= 0:
-
-		return
-
-
-	SCR_DrawCenterString()
-
-
-"""
-=================
-SCR_CalcVrect
-
-Sets scr_vrect, the coordinates of the rendered window
-=================
-"""
-def SCR_CalcVrect(): # (static)
-
-	"""
-	int size;
-	"""
-
-	# bound viewsize
-	if scr_viewsize.value < 40:
-
-		cvar.Cvar_Set("viewsize", "40")
-
-
-	if scr_viewsize.value > 100:
-
-		cvar.Cvar_Set("viewsize", "100")
-
-
-	size = scr_viewsize.value
-	scr_vrect.width = vid.viddef.width * size / 100
-	scr_vrect.height = vid.viddef.height * size / 100
-	scr_vrect.x = (vid.viddef.width - scr_vrect.width) / 2
-	scr_vrect.y = (vid.viddef.height - scr_vrect.height) / 2
-
-
-"""
-=================
-SCR_SizeUp_f
-
-Keybinding command
-=================
-"""
-def SCR_SizeUp_f(): # (static)
-
-	cvar.Cvar_SetValue("viewsize", scr_viewsize.value + 10)
-
-
-"""
-=================
-SCR_SizeDown_f
-
-Keybinding command
-=================
-"""
-def SCR_SizeDown_f(): # (static)
-
-	cvar.Cvar_SetValue("viewsize", scr_viewsize.value - 10)
-
-
-"""
-=================
-SCR_Sky_f
-
-Set a specific sky and rotation speed
-=================
-"""
-def SCR_Sky_f(): #void (static)
-
-	"""
-	float rotate = 0;
-	vec3_t axis;
-	"""
-	rotate = 0
-	axis = np.zeros((3,), dtype=np.float32)
-
-	if cmdparser.Cmd_Argc() < 2:
-
-		clientserver.Com_Printf("Usage: sky <basename> <rotate> <axis x y z>\n")
-		return
-
-
-	if cmdparser.Cmd_Argc() > 2:
-
-		rotate = float(shared_c.atof(cmdparser.Cmd_Argv(2)))
-
-	else:
-
-		rotate = 0
-
-
-	if cmdparser.Cmd_Argc() == 6:
-
-		axis[0] = float(shared_c.atof(cmdparser.Cmd_Argv(3)))
-		axis[1] = float(shared_c.atof(cmdparser.Cmd_Argv(4)))
-		axis[2] = float(shared_c.atof(cmdparser.Cmd_Argv(5)))
-
-	else:
-
-		axis[0] = 0
-		axis[1] = 0
-		axis[2] = 1
-
-
-	vid.R_SetSky(cmdparser.Cmd_Argv(1), rotate, axis)
-
-
-# ================================================================================
-
-"""
-==================
-SCR_Init
-==================
-"""
-def SCR_Init(): #
-	global r_consolescale, r_hudscale, r_menuscale, scr_centertime, scr_conspeed, scr_debuggraph, scr_drawall, scr_graphheight, scr_graphscale, scr_graphshift, scr_initialized, scr_netgraph, scr_showpause, scr_showturtle, scr_timegraph, scr_viewsize
-
-	scr_viewsize = cvar.Cvar_Get("viewsize", "100", shared.CVAR_ARCHIVE)
-	scr_conspeed = cvar.Cvar_Get("scr_conspeed", "3", 0)
-	scr_centertime = cvar.Cvar_Get("scr_centertime", "2.5", 0)
-	scr_showturtle = cvar.Cvar_Get("scr_showturtle", "0", 0)
-	scr_showpause = cvar.Cvar_Get("scr_showpause", "1", 0)
-	scr_netgraph = cvar.Cvar_Get("netgraph", "0", 0)
-	scr_timegraph = cvar.Cvar_Get("timegraph", "0", 0)
-	scr_debuggraph = cvar.Cvar_Get("debuggraph", "0", 0)
-	scr_graphheight = cvar.Cvar_Get("graphheight", "32", 0)
-	scr_graphscale = cvar.Cvar_Get("graphscale", "1", 0)
-	scr_graphshift = cvar.Cvar_Get("graphshift", "0", 0)
-	scr_drawall = cvar.Cvar_Get("scr_drawall", "0", 0)
-	r_hudscale = cvar.Cvar_Get("r_hudscale", "-1", shared.CVAR_ARCHIVE)
-	r_consolescale = cvar.Cvar_Get("r_consolescale", "-1", shared.CVAR_ARCHIVE)
-	r_menuscale = cvar.Cvar_Get("r_menuscale", "-1", shared.CVAR_ARCHIVE)
-	# register our commands
-	cmdparser.Cmd_AddCommand("timerefresh", SCR_TimeRefresh_f)
-	cmdparser.Cmd_AddCommand("loading", SCR_Loading_f)
-	cmdparser.Cmd_AddCommand("sizeup", SCR_SizeUp_f)
-	cmdparser.Cmd_AddCommand("sizedown", SCR_SizeDown_f)
-	cmdparser.Cmd_AddCommand("sky", SCR_Sky_f)
-	scr_initialized = True
-
-"""
-==============
-SCR_DrawNet
-==============
-"""
-def SCR_DrawNet(): # (static)
-
-	"""
-	float scale = SCR_GetMenuScale();
-	"""
-	scale = SCR_GetMenuScale()
-
-	if cl_main.cls.netchan.outgoing_sequence - cl_main.cls.netchan.incoming_acknowledged < client_h.CMD_BACKUP - 1:
-
-		return
-
-
-	vid.Draw_PicScaled(scr_vrect.x + 64 * scale, scr_vrect.y, "net", scale)
-
-"""
-==============
-SCR_DrawPause
-==============
-"""
-def SCR_DrawPause(): # (static)
-
-	"""
-	int w, h;
-	float scale = SCR_GetMenuScale();
-	"""
-	scale = SCR_GetMenuScale()
-
-	if not scr_showpause.value:
-
-		# turn off for screenshots
-		return
-
-
-	if not cl_main.cl_paused.value:
-
-		return
-
-
-	w, h = vid.Draw_GetPicSize("pause")
-	vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, vid.viddef.height / 2 + 8 * scale, "pause", scale)
-
-"""
-==============
-SCR_DrawLoading
-==============
-"""
-def SCR_DrawLoading(): # (static)
-
-	"""
-	int w, h;
-	float scale = SCR_GetMenuScale();
-	"""
-	scale = SCR_GetMenuScale()
-
-	if not scr_draw_loading:
-
-		return
-
-
-	w, h = vid.Draw_GetPicSize("loading")
-	vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, (vid.viddef.height - h * scale) / 2, "loading", scale)
-
-
-# ================================================================================
-
-"""
-==================
-SCR_RunConsole
-
-Scroll it up or down
-==================
-"""
-def SCR_RunConsole(): #
-	global scr_con_current, scr_conlines
-
-	# src_conspeed must be a positiv integer,
-	# otherwise things go wrong. Clamp it.
-	if scr_conspeed.value < 0.1:
-
-		cvar.Cvar_Set("scr_conspeed", "0.1")
-
-
-	# decide on the height of the console
-	if cl_main.cls.key_dest == client_h.keydest_t.key_console:
-
-		scr_conlines = 0.5
-		# half screen
-
-	else:
-
-		scr_conlines = 0
-		# none visible
-
-
-	if scr_conlines < scr_con_current:
-
-		scr_con_current -= scr_conspeed.value * cl_main.cls.rframetime
-		if scr_conlines > scr_con_current:
-
-			scr_con_current = scr_conlines
-
-
-	elif scr_conlines > scr_con_current:
-
-		scr_con_current += scr_conspeed.value * cl_main.cls.rframetime
-		if scr_conlines < scr_con_current:
-
-			scr_con_current = scr_conlines
-	
-
-"""
-==================
-SCR_DrawConsole
-==================
-"""
-def SCR_DrawConsole(): # (static)
-
-	cl_console.Con_CheckResize()
-	if (cl_main.cls.state == client_h.connstate_t.ca_disconnected) or (cl_main.cls.state == client_h.connstate_t.ca_connecting):
-
-		# forced full screen console
-		cl_console.Con_DrawConsole(1.0)
-		return
-
-
-	if (cl_main.cls.state != client_h.connstate_t.ca_active) or not cl_main.cl.refresh_prepped:
-
-		# connected, but can't render
-		cl_console.Con_DrawConsole(0.5)
-		vid.Draw_Fill(0, vid.viddef.height / 2, vid.viddef.width, vid.viddef.height / 2, 0)
-		return
-
-
-	if scr_con_current:
-
-		cl_console.Con_DrawConsole(scr_con_current)
-
-	else:
-
-		if (cl_main.cls.key_dest == client_h.keydest_t.key_game) or (cl_main.cls.key_dest == client_h.keydest_t.key_message):
-
-			cl_console.Con_DrawNotify()
-			# only draw notify in game
-	
-
-
-"""
-# ================================================================================
-
-================
-SCR_BeginLoadingPlaque
-================
-"""
-def SCR_BeginLoadingPlaque(): #
-	global scr_draw_loading
-
-	sound_c.S_StopAllSounds()
-	cl_main.cl.sound_prepped = False
-	# don't play ambients
-	ogg.OGG_Stop()
-	if cl_main.cls.disable_screen:
-
-		return
-
-
-	if common_frame.developer.value:
-
-		# Hack: When we are returning here (not drawing
-		# the loading plaque) we don't reset the palette
-		# later on. We might end up with the cinematic
-		# palette applied to the world. Enforce the world
-		# palette.
-		if cl_main.cl.cinematictime > 0:
-
-			vid.R_SetPalette(None)
-
-
-		return
-
-
-	if cl_main.cls.state == client_h.connstate_t.ca_disconnected:
-
-		# if at console, don't bring up the plaque
-		return
-
-
-	if cl_main.cls.key_dest == client_h.keydest_t.key_console:
-
-		return
-
-
-	if cl_main.cl.cinematictime > 0:
-
-		scr_draw_loading = 2
-		# clear to balack first
-
-	else:
-
-		scr_draw_loading = 1
-
-
-	SCR_UpdateScreen()
-	scr_draw_loading = False
-	cl_cin.SCR_StopCinematic()
-	cl_main.cls.disable_screen = system.Sys_Milliseconds()
-	cl_main.cls.disable_servercount = cl_main.cl.servercount
-	#cl_main.cls.disable_servercount = cl_main.cl.servercount;
-
-
-"""
-================
-SCR_EndLoadingPlaque
-================
-"""
-def SCR_EndLoadingPlaque(): #
-
-	cl_main.cls.disable_screen = 0
-	cl_console.Con_ClearNotify()
-
-"""
-================
-SCR_Loading_f
-================
-"""
-def SCR_Loading_f ():
-
-	SCR_BeginLoadingPlaque ()
-
-def SCR_TimeRefresh_f(): # (static)
-
-	"""
-	int i;
-	int start, stop;
-	float time;
-	"""
-
-	if cl_main.cls.state != client_h.connstate_t.ca_active:
-
-		return
-
-
-	start = system.Sys_Milliseconds()
-	if cmdparser.Cmd_Argc() == 2:
-
-		# run without page flipping
-		#int j;
-		for j in range(1000):
-
-			vid.R_BeginFrame(0)
-			for i in range(128):
-
-				cl_main.cl.refdef.viewangles[1] = i / 128.0 * 360.0
-				vid.R_RenderFrame(cl_main.cl.refdef)
-
-
-			vid.R_EndFrame()
-
-
-	else:
-
-		for i in range(128):
-
-			cl_main.cl.refdef.viewangles[1] = i / 128.0 * 360.0
-			vid.R_BeginFrame(0)
-			vid.R_RenderFrame(cl_main.cl.refdef)
-			vid.R_EndFrame()
-
-
-	stop = system.Sys_Milliseconds()
-	time = (stop - start) / 1000.0
-	clientserver.Com_Printf("%f seconds (%f fps)\n", time, 128 / time)
-
-"""
-=================
-SCR_AddDirtyPoint
-=================
-"""
-def SCR_AddDirtyPoint (x, y):
-
-	global scr_dirty
-	
-	if x < scr_dirty.x1:
-		scr_dirty.x1 = x
-	if x > scr_dirty.x2:
-		scr_dirty.x2 = x
-	if y < scr_dirty.y1:
-		scr_dirty.y1 = y
-	if y > scr_dirty.y2:
-		scr_dirty.y2 = y
-
-def SCR_DirtyScreen ():
-
-	SCR_AddDirtyPoint (0, 0)
-	SCR_AddDirtyPoint (vid.viddef.width-1, vid.viddef.height-1)
-
-
-"""
-==============
-SCR_TileClear
-
-Clear any parts of the tiled background that were drawn on last frame
-==============
-"""
-def SCR_TileClear(): # (static)
-
-	"""
-	int i;
-	int top, bottom, left, right;
-	dirty_t clear;
-	"""
-
-	if scr_con_current == 1.0:
-
-		return
-		# full screen console
-
-
-	if scr_viewsize.value == 100:
-
-		return
-		# full screen rendering
-
-
-	if cl_main.cl.cinematictime > 0:
-
-		return
-		# full screen cinematic
-
-
-	# This highly complicated pseudo damage tracking is very effective
-	# with the soft render, it gives about 10% speedup. On the GL
-	# renderers the speedup is negligible, but in introduce a bug:
-	# OpenGL requires to redraw the borders after every glClear(),
-	# which the damage tracking doesn't take into account. Fix this
-	# by not using the damage tracking when running somethinge else
-	# than the soft renderer. Just redraw the borders every frame.
-	if (vid.vid_renderer.string != "soft"):
-
-		# Top
-		vid.Draw_TileClear(scr_vrect.x, 0, scr_vrect.width, scr_vrect.y, "backtile")
-		# Bottom
-		vid.Draw_TileClear(scr_vrect.x, scr_vrect.y + scr_vrect.height, scr_vrect.width, vid.viddef.height, "backtile")
-		# Left
-		vid.Draw_TileClear(0, 0, scr_vrect.x, vid.viddef.height, "backtile")
-		# Right
-		vid.Draw_TileClear(scr_vrect.x + scr_vrect.width, 0, vid.viddef.width, vid.viddef.height, "backtile")
-
-	else:
-
-		# erase rect will be the union of the past three
-		# frames so tripple buffering works properly
-		clear = scr_dirty
-		for i in range(2):
-
-			if scr_old_dirty[i].x1 < clear.x1:
-
-				clear.x1 = scr_old_dirty[i].x1
-
-
-			if scr_old_dirty[i].x2 > clear.x2:
-
-				clear.x2 = scr_old_dirty[i].x2
-
-
-			if scr_old_dirty[i].y1 < clear.y1:
-
-				clear.y1 = scr_old_dirty[i].y1
-
-
-			if scr_old_dirty[i].y2 > clear.y2:
-
-				clear.y2 = scr_old_dirty[i].y2
-
-
-		scr_old_dirty[1] = scr_old_dirty[0]
-		scr_old_dirty[0] = scr_dirty
-		scr_dirty.x1 = 9999
-		scr_dirty.x2 = -9999
-		scr_dirty.y1 = 9999
-		scr_dirty.y2 = -9999
-		# don't bother with anything convered by the console
-		top = (scr_con_current * vid.viddef.height)
-		if top >= clear.y1:
-
-			clear.y1 = top
-
-
-		if clear.y2 <= clear.y1:
-
-			return
-			# nothing disturbed
-
-
-		top = scr_vrect.y
-		bottom = top + scr_vrect.height - 1
-		left = scr_vrect.x
-		right = left + scr_vrect.width - 1
-		if clear.y1 < top:
-
-			# clear above view screen
-			i = (clear.y2 if clear.y2 < top - 1 else top - 1)
-			vid.Draw_TileClear(clear.x1, clear.y1, clear.x2 - clear.x1 + 1, i - clear.y1 + 1, "backtile")
-			clear.y1 = top
-
-
-		if clear.y2 > bottom:
-
-			# clear below view screen
-			i = (clear.y1 if clear.y1 > bottom + 1 else bottom + 1)
-			vid.Draw_TileClear(clear.x1, i, clear.x2 - clear.x1 + 1, clear.y2 - i + 1, "backtile")
-			clear.y2 = bottom
-
-
-		if clear.x1 < left:
-
-			# clear left of view screen
-			i = (clear.x2 if clear.x2 < left - 1 else left - 1)
-			vid.Draw_TileClear(clear.x1, clear.y1, i - clear.x1 + 1, clear.y2 - clear.y1 + 1, "backtile")
-			clear.x1 = left
-
-
-		if clear.x2 > right:
-
-			# clear left of view screen
-			i = (clear.x1 if clear.x1 > right + 1 else right + 1)
-			vid.Draw_TileClear(i, clear.y1, clear.x2 - i + 1, clear.y2 - clear.y1 + 1, "backtile")
-			clear.x2 = right
-	
-
-
-"""
-#===============================================================
-
-# C layout constants used by the status bar logic are defined earlier (see STAT_MINUS/CHAR_WIDTH).
-"""
-
-"""
-================
-SizeHUDString
-
-Allow embedded \n in the string
-================
-"""
-def SizeHUDString (string):
-
-	lines = string.split('\n') if string else ['']
-	width = 0
-	for line in lines:
-		if len(line) > width:
-			width = len(line)
-	return width * 8, len(lines) * 8
-
-
-def DrawHUDStringScaled(string: str, x: int, y: int, centerwidth: int, xor: int, factor: float): #const char *, int, int, int, int, float
-
-	"""
-	int margin;
-	int i;
-	"""
-
-	margin = x
-
-	p = 0 # Q2PORT: an offset into string
-	while p < len(string):
-
-		# scan out one line of text from the string
-		#int width;
-		#char line[1024];
-
-		width = 0
-		line = ""
-
-		while p < len(string) and string[p] != '\n':
-
-			line += string[p]
-			p += 1
-			width += 1
-
-
-		if centerwidth:
-
-			x = int(margin + (centerwidth - width * 8)*factor / 2)
-
-		else:
-
-			x = margin
-
-
-		for i in range(width):
-
-			vid.Draw_CharScaled(x, y, ord(line[i]) ^ xor, factor)
-			x += 8*factor
-
-
-		if p < len(string):
-
-			p += 1 # skip the \n
-			y += CHAR_SIZE * factor
-
-
-def DrawHUDString(string, x, y, centerwidth, xor): #char *, int, int, int, int
-
-	DrawHUDStringScaled(string, x, y, centerwidth, xor, 1.0)
-
-
-def DrawString (x, y, string):
-	DrawHUDString (string, x, y, 0, 0)
-
-
-def DrawAltString (x, y, string):
-	DrawHUDString (string, x, y, 0, 0x80)
-
-
-def SCR_DrawFieldScaled(x: int, y: int, color: int, width: int, value: int, factor: float): #int, int, int, int, int, float
-
-	"""
-	char num[16], *ptr;
-	int l;
-	int frame;
-	"""
-
-	if width < 1:
-
-		return
-
-
-	# draw number string
-	if width > 5:
-
-		width = 5
-
-
-	SCR_AddDirtyPoint(x, y)
-	SCR_AddDirtyPoint(x + (width * CHARACTER_WIDTH + 2) * factor, y + factor * 24)
-
-	num = ("%i" % value)[:16 - 1]
-	l = len(num)
-
-	if l > width:
-
-		l = width
-
-
-	x += (2 + CHARACTER_WIDTH * (width - l)) * factor
-
-	for ch in num: # ptr = num; while (*ptr && l)
-
-		if not l:
-
-			break
-
-
-		if ch == '-':
-
-			frame = STAT_MINUS
-
-		else:
-
-			frame = ord(ch) - ord('0')
-
-
-		vid.Draw_PicScaled(x, y, sb_nums[color][frame], factor)
-		x += CHARACTER_WIDTH * factor
-		l -= 1
-
-
-"""
-==============
-SCR_DrawField
-==============
-"""
-def SCR_DrawField(x: int, y: int, color: int, width: int, value: int): #int, int, int, int, int
-
-	SCR_DrawFieldScaled(x, y, color, width, value, 1.0)
-
-	
-
-def SCR_TouchPics(): #
-
-	global crosshair_pic, crosshair_width, crosshair_height
-
-	"""
-	int i, j;
-	"""
-
-	for i in range(2):
-
-		for j in range(11):
-
-			vid.Draw_FindPic(sb_nums[i][j])
-
-
-	if cl_view.crosshair.value:
-
-		if (cl_view.crosshair.value > 3) or (cl_view.crosshair.value < 0):
-
-			cl_view.crosshair.value = 3
-
-
-		crosshair_pic = "ch%i" % (int(cl_view.crosshair.value),) # Com_sprintf
-		crosshair_width, crosshair_height = vid.Draw_GetPicSize(crosshair_pic)
-		if not crosshair_width:
-
-			crosshair_pic = "" # crosshair_pic[0] = 0
-	
-
-
-"""
-================
-SCR_ExecuteLayoutString 
-
-================
-"""
-def SCR_ExecuteLayoutString(s: str): #char * (static)
-
-	"""
-	int x, y;
-	float scale;
-	"""
-
-	cl = cl_main.cl
-	viddef = vid.viddef
-	atoi = shared_c.atoi # (int)strtol(token, (char **)NULL, 10)
-
-	scale = SCR_GetHUDScale()
-
-	if (cl_main.cls.state != client_h.connstate_t.ca_active) or not cl.refresh_prepped:
-
-		return
-
-
-	if not s:
-
-		return
-
-
-	x = 0
-	y = 0
-
-	cursor = 0 # Q2PORT: s is the text and an offset into it (None for NULL)
-	while cursor is not None:
-
-		#const char *token;
-
-		token, cursor = shared_c.COM_Parse(s, cursor)
-
-		if token == "xl":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			x = int(scale * atoi(token))
-			continue
-
-
-		if token == "xr":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			x = int(viddef.width + scale * atoi(token))
-			continue
-
-
-		if token == "xv":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			x = int(viddef.width / 2 - scale * 160 + scale * atoi(token))
-			continue
-
-
-		if token == "yt":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			y = int(scale * atoi(token))
-			continue
-
-
-		if token == "yb":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			y = int(viddef.height + scale * atoi(token))
-			continue
-
-
-		if token == "yv":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			y = int(viddef.height / 2 - scale * 120 + scale * atoi(token))
-			continue
-
-
-		if token == "pic":
-
-			#int index, value;
-
-			# draw a pic from a stat number
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			index = atoi(token)
-
-			if (index < 0) or (index >= shared.MAX_STATS):
-
-				clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in pic\n",
-					"SCR_ExecuteLayoutString", index, index)
-				continue
-
-
-			value = cl.frame.playerstate.stats[index]
-
-			if value >= shared.MAX_IMAGES:
-
-				clientserver.Com_DPrintf("%s: Pic %d >= MAX_IMAGES in pic\n",
-					"SCR_ExecuteLayoutString", value)
-				continue
-
-
-			if cl.configstrings[shared.CS_IMAGES + value]:
-
-				#const char *text;
-				#int w, h;
-
-				text = cl.configstrings[shared.CS_IMAGES + value]
-				w, h = vid.Draw_GetPicSize(text)
-				SCR_AddDirtyPoint(x, y)
-				SCR_AddDirtyPoint(x + (w - 1) * scale, y + (h - 1) * scale)
-				vid.Draw_PicScaled(x, y, text, scale)
-
-
-			continue
-
-
-		if token == "client":
-
-			# draw a deathmatch client block
-			#int score, ping, time, value;
-			#clientinfo_t *ci;
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			x = int(viddef.width / 2 - scale * 160 + scale * atoi(token))
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			y = int(viddef.height / 2 - scale * 120 + scale * atoi(token))
-			SCR_AddDirtyPoint(x, y)
-			SCR_AddDirtyPoint(x + scale * 159, y + scale * 31)
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			value = atoi(token)
-
-			if (value >= shared.MAX_CLIENTS) or (value < 0):
-
-				clientserver.Com_DPrintf("%s: client >= MAX_CLIENTS in client\n", "SCR_ExecuteLayoutString")
-				continue
-
-
-			ci = cl.clientinfo[value]
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			score = atoi(token)
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			ping = atoi(token)
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			time = atoi(token)
-
-			cl_console.DrawAltStringScaled(x + scale * 32, y, ci.name, scale)
-			cl_console.DrawAltStringScaled(x + scale * 32, y + scale * CHAR_SIZE, "Score: ", scale)
-			cl_console.DrawAltStringScaled(x + scale * (32 + 7 * CHAR_SIZE), y + scale * CHAR_SIZE, "%i" % score, scale)
-			cl_console.DrawStringScaled(x + scale * 32, y + scale * 16, "Ping:  %i" % ping, scale)
-			cl_console.DrawStringScaled(x + scale * 32, y + scale * 24, "Time:  %i" % time, scale)
-
-			if not ci.icon:
-
-				ci = cl.baseclientinfo
-
-
-			vid.Draw_PicScaled(x, y, ci.iconname, scale)
-			continue
-
-
-		if token == "ctf":
-
-			# draw a ctf client block
-			#int score, ping, value;
-			#clientinfo_t *ci;
-			#char block[80];
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			x = int(viddef.width / 2 - scale * 160 + scale*atoi(token))
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			y = int(viddef.height / 2 - scale * 120 + scale*atoi(token))
-			SCR_AddDirtyPoint(x, y)
-			SCR_AddDirtyPoint(x + scale * 159, y + scale * 31)
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			value = atoi(token)
-
-			if (value >= shared.MAX_CLIENTS) or (value < 0):
-
-				clientserver.Com_DPrintf("%s: client >= MAX_CLIENTS in client\n", "SCR_ExecuteLayoutString")
-				continue
-
-
-			ci = cl.clientinfo[value]
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			score = atoi(token)
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			ping = atoi(token)
-
-			if ping > 999:
-
-				ping = 999
-
-
-			block = "%3d %3d %-12.12s" % (score, ping, ci.name)
-
-			if value == cl.playernum:
-
-				cl_console.DrawAltStringScaled(x, y, block, scale)
-
-			else:
-
-				cl_console.DrawStringScaled(x, y, block, scale)
-
-
-			continue
-
-
-		if token == "picn":
-
-			#int w, h;
-
-			# draw a pic from a name
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			w, h = vid.Draw_GetPicSize(token)
-			SCR_AddDirtyPoint(x, y)
-			SCR_AddDirtyPoint(x + scale * (w - 1), y + scale * (h - 1))
-			vid.Draw_PicScaled(x, y, token, scale)
-			continue
-
-
-		if token == "num":
-
-			#int value, width;
-
-			# draw a number
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			width = atoi(token)
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			value = cl.frame.playerstate.stats[atoi(token)]
-			SCR_DrawFieldScaled(x, y, 0, width, value, scale)
-			continue
-
-
-		if token == "hnum":
-
-			# health number
-			#int color, value, width;
-
-			width = 3
-			value = cl.frame.playerstate.stats[shared.STAT_HEALTH]
-
-			if value > 25:
-
-				color = 0 # green
-
-			elif value > 0:
-
-				color = (cl.frame.serverframe >> 2) & 1 # flash
-
-			else:
-
-				color = 1
-
-
-			if cl.frame.playerstate.stats[shared.STAT_FLASHES] & 1:
-
-				vid.Draw_PicScaled(x, y, "field_3", scale)
-
-
-			SCR_DrawFieldScaled(x, y, color, width, value, scale)
-			continue
-
-
-		if token == "anum":
-
-			# ammo number
-			#int color, value, width;
-
-			width = 3
-			value = cl.frame.playerstate.stats[shared.STAT_AMMO]
-
-			if value > 5:
-
-				color = 0 # green
-
-			elif value >= 0:
-
-				color = (cl.frame.serverframe >> 2) & 1 # flash
-
-			else:
-
-				continue # negative number = don't show
-
-
-			if cl.frame.playerstate.stats[shared.STAT_FLASHES] & 4:
-
-				vid.Draw_PicScaled(x, y, "field_3", scale)
-
-
-			SCR_DrawFieldScaled(x, y, color, width, value, scale)
-			continue
-
-
-		if token == "rnum":
-
-			# armor number
-			#int color, value, width;
-
-			width = 3
-			value = cl.frame.playerstate.stats[shared.STAT_ARMOR]
-
-			if value < 1:
-
-				continue
-
-
-			color = 0 # green
-
-			if cl.frame.playerstate.stats[shared.STAT_FLASHES] & 2:
-
-				vid.Draw_PicScaled(x, y, "field_3", scale)
-
-
-			SCR_DrawFieldScaled(x, y, color, width, value, scale)
-			continue
-
-
-		if token == "stat_string":
-
-			#int index;
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			index = atoi(token)
-
-			if (index < 0) or (index >= shared.MAX_STATS):
-
-				clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in stat_string\n",
-					"SCR_ExecuteLayoutString", index, index)
-				continue
-
-
-			index = cl.frame.playerstate.stats[index]
-
-			if (index < 0) or (index >= shared.MAX_CONFIGSTRINGS):
-
-				clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in stat_string\n",
-					"SCR_ExecuteLayoutString", index, index)
-				continue
-
-
-			cl_console.DrawStringScaled(x, y, cl.configstrings[index], scale)
-			continue
-
-
-		if token == "cstring":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			DrawHUDStringScaled(token, x, y, 320, 0, scale) # FIXME: or scale 320 here?
-			continue
-
-
-		if token == "string":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			cl_console.DrawStringScaled(x, y, token, scale)
-			continue
-
-
-		if token == "cstring2":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			DrawHUDStringScaled(token, x, y, 320, 0x80, scale) # FIXME: or scale 320 here?
-			continue
-
-
-		if token == "string2":
-
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			cl_console.DrawAltStringScaled(x, y, token, scale)
-			continue
-
-
-		if token == "if":
-
-			#int index, value;
-
-			# draw a number
-			token, cursor = shared_c.COM_Parse(s, cursor)
-			index = atoi(token)
-
-			if (index < 0) or (index >= shared.MAX_STATS):
-
-				clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in if\n",
-					"SCR_ExecuteLayoutString", index, index)
-				value = 0
-
-			else:
-
-				value = cl.frame.playerstate.stats[index]
-
-
-			if not value:
-
-				# skip to endif
-				while cursor is not None and token != "endif":
-
-					token, cursor = shared_c.COM_Parse(s, cursor)
-
-
-
-			continue
-
-
-		if token == "endif" or not token:
-
-			# just skip endif and empty line
-			continue
-
-
-		clientserver.Com_DPrintf("%s: Unknown token: %s\n", "SCR_ExecuteLayoutString", token)
-
-		
-
-# =============================================================================== # End layout parsing
-
-def SCR_DrawStats ():
-
-	SCR_ExecuteLayoutString (cl_main.cl.configstrings[shared.CS_STATUSBAR])
-
-
-def SCR_DrawLayout ():
-	if not cl_main.cl.frame.playerstate.stats[shared.STAT_LAYOUTS]:
-		return
-	SCR_ExecuteLayoutString (cl_main.cl.layout)
-# ================================================================================
-
-def SCR_DrawSpeed(): #void (static)
-
-	if cl_main.cl_showspeed.value < 1: # Disabled, do nothing
-
-		return
-
-
-	#char spd_str[32];
-	#float speed, speedxy;
-	#float scale = SCR_GetConsoleScale();
-	#int str_len, xPos, yPos = 0;
-	scale = SCR_GetConsoleScale()
-	yPos = 0
-
-	speed, speedxy = pmove.GetPlayerSpeed()
-	spd_str = "%6.2f (%6.2f) QU/s" % (speed, speedxy)
-	str_len = int(scale * (len(spd_str) * CHAR_SIZE + 2))
-
-	if cl_main.cl_showspeed.value == 1: # Draw speed and xy speed at top right
-
-		xPos = vid.viddef.width - str_len
-
-		if cl_main.cl_showfps.value == 1 or cl_main.cl_showfps.value == 2: # If showfps is enabled, draw it underneath
-
-			yPos = int(scale * 10)
-
-		elif cl_main.cl_showfps.value > 2:
-
-			yPos = int(scale * 20)
-
-
-		cl_console.DrawStringScaled(xPos, yPos, spd_str, scale)
-		SCR_AddDirtyPoint(xPos, yPos)
-		SCR_AddDirtyPoint(vid.viddef.width, yPos)
-
-	elif cl_main.cl_showspeed.value > 1: # Draw only xy speed under the crosshair
-
-		if scale != 1: # Check if low resolution
-
-			scale -= 1
-
-
-		spd_str = "%6.2f" % speedxy
-		str_len = int(scale * (len(spd_str) * CHAR_SIZE + 2))
-		yPos = int(scr_vrect.y + (scr_vrect.height / 2) + (scale * 10))
-		xPos = int(scr_vrect.x + (scr_vrect.width / 2) - (str_len / 2))
-
-		cl_console.DrawStringScaled(xPos, yPos, spd_str, scale)
-		SCR_AddDirtyPoint(xPos, yPos)
-		SCR_AddDirtyPoint(xPos + str_len, yPos)
-
-
-SCR_Framecounter_frame = 0 #static int frame
-SCR_Framecounter_frametimes = [0] * 60 #static int frametimes[60]
-SCR_Framecounter_oldtime = 0 #static long long oldtime
-
-def SCR_Framecounter(): #void (static)
-
-	global SCR_Framecounter_frame, SCR_Framecounter_oldtime
-
-	"""
-	long long newtime;
-	static int frame;
-	static int frametimes[60] = {0};
-	static long long oldtime;
-	"""
-	frametimes = SCR_Framecounter_frametimes
-
-	# skip statistics without show fps
-	if cl_main.cl_showfps.value < 1:
-
-		return
-
-
-	newtime = system.Sys_Microseconds()
-	frametimes[SCR_Framecounter_frame] = int(newtime - SCR_Framecounter_oldtime)
-
-	SCR_Framecounter_oldtime = newtime
-	SCR_Framecounter_frame += 1
-	if SCR_Framecounter_frame > 59:
-
-		SCR_Framecounter_frame = 0
-
-
-	scale = SCR_GetConsoleScale()
-
-	if cl_main.cl_showfps.value == 1:
-
-		# Calculate average of frames.
-		#char str[10];
-		avg = 0
-		num = 0
-
-		for i in range(60):
-
-			if frametimes[i] != 0:
-
-				avg += frametimes[i]
-				num += 1
-
-
-
-		str_ = ("%3.2ffps" % ((1000.0 * 1000.0) / (avg // num)))[:10 - 1]
-		cl_console.DrawStringScaled(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), 0, str_, scale)
-		SCR_AddDirtyPoint(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), 0)
-		SCR_AddDirtyPoint(vid.viddef.width, 0)
-
-	elif cl_main.cl_showfps.value >= 2:
-
-		# Calculate average of frames.
-		avg = 0
-		num = 0
-		#char str[64];
-
-		for i in range(60):
-
-			if frametimes[i] != 0:
-
-				avg += frametimes[i]
-				num += 1
-
-
-
-		# Find lowest and highest
-		min_ = frametimes[0]
-		max_ = frametimes[1]
-
-		for i in range(1, 60):
-
-			if (frametimes[i] > 0) and (min_ < frametimes[i]):
-
-				min_ = frametimes[i]
-
-
-			if (frametimes[i] > 0) and (max_ > frametimes[i]):
-
-				max_ = frametimes[i]
-
-
-
-		str_ = ("Min: %7.2ffps, Max: %7.2ffps, Avg: %7.2ffps" %
-		         ((1000.0 * 1000.0) / min_, (1000.0 * 1000.0) / max_, (1000.0 * 1000.0) / (avg // num)))[:64 - 1]
-		cl_console.DrawStringScaled(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), 0, str_, scale)
-		SCR_AddDirtyPoint(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), 0)
-		SCR_AddDirtyPoint(vid.viddef.width, 0)
-
-		if cl_main.cl_showfps.value > 2:
-
-			str_ = ("Max: %5.2fms, Min: %5.2fms, Avg: %5.2fms" %
-			         (0.001 * min_, 0.001 * max_, 0.001 * (avg / num)))[:64 - 1]
-			cl_console.DrawStringScaled(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), scale * 10, str_, scale)
-			SCR_AddDirtyPoint(vid.viddef.width - scale * (len(str_) * CHAR_SIZE + 2), scale * 10)
-			SCR_AddDirtyPoint(vid.viddef.width, scale + 10)
-
-
-"""
-==================
-SCR_UpdateScreen
-
-This is called every frame, and can also be called explicitly to flush
-text to the screen.
-==================
-"""
-def SCR_UpdateScreen(): #
-	global scr_draw_loading
-
-	"""
-	int numframes;
-	int i;
-	float separation[2] = {0, 0};
-	float scale = SCR_GetMenuScale();
-	"""
-	separation = [0.0, 0.0]
-	scale = SCR_GetMenuScale()
-
-	# if the screen is disabled (loading plaque is
-	# up, or vid mode changing) do nothing at all
-	if cl_main.cls.disable_screen:
-
-		if system.Sys_Milliseconds() - cl_main.cls.disable_screen > 120000:
-
-			cl_main.cls.disable_screen = 0
-			clientserver.Com_Printf("Loading plaque timed out.\n")
-
-
-		return
-
-
-	if not scr_initialized or not cl_console.con.initialized:
-
-		return
-		# not initialized yet
-
-
-	if cl_main.gl1_stereo.value:
-
-		numframes = 2
-		separation[0] = -cl_main.gl1_stereo_separation.value / 2
-		separation[1] = +cl_main.gl1_stereo_separation.value / 2
-
-	else:
-
-		separation[0] = 0
-		separation[1] = 0
-		numframes = 1
-
-
-	for i in range(numframes):
-
-		vid.R_BeginFrame(separation[i])
-		if scr_draw_loading == 2:
-
-			# loading plaque over black screen
-			#int w, h;
-			vid.R_EndWorldRenderpass()
-			if i == 0:
-
-				vid.R_SetPalette(None)
-
-
-			if i == numframes - 1:
-
-				scr_draw_loading = False
-
-
-			w, h = vid.Draw_GetPicSize("loading")
-			vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, (vid.viddef.height - h * scale) / 2, "loading", scale)
-
-		elif cl_main.cl.cinematictime > 0:
-
-			if cl_main.cls.key_dest == client_h.keydest_t.key_menu:
-
-				if cl_main.cl.cinematicpalette_active:
-
-					vid.R_SetPalette(None)
-					cl_main.cl.cinematicpalette_active = False
-
-
-				vid.R_EndWorldRenderpass()
-				menu.M_Draw()
-
-			elif cl_main.cls.key_dest == client_h.keydest_t.key_console:
-
-				if cl_main.cl.cinematicpalette_active:
-
-					vid.R_SetPalette(None)
-					cl_main.cl.cinematicpalette_active = False
-
-
-				vid.R_EndWorldRenderpass()
-				SCR_DrawConsole()
-
-			else:
-
-				vid.R_EndWorldRenderpass()
-				cl_cin.SCR_DrawCinematic()
-
-
-		else:
-
-			# make sure the game palette is active
-			if cl_main.cl.cinematicpalette_active:
-
-				vid.R_SetPalette(None)
-				cl_main.cl.cinematicpalette_active = False
-
-
-			# do 3D refresh drawing, and then update the screen
-			SCR_CalcVrect()
-			# clear any dirty part of the background
-			SCR_TileClear()
-			cl_view.V_RenderView(separation[i])
-			SCR_DrawStats()
-			SCR_DrawSpeed()
-			if cl_main.cl.frame.playerstate.stats[STAT_LAYOUTS] & 1:
-
-				SCR_DrawLayout()
-
-
-			if cl_main.cl.frame.playerstate.stats[STAT_LAYOUTS] & 2:
-
-				cl_inventory.CL_DrawInventory()
-
-
-			SCR_DrawNet()
-			SCR_CheckDrawCenterString()
-			if scr_timegraph.value:
-
-				SCR_DebugGraph(cl_main.cls.rframetime * 300, 0)
-
-
-			if scr_debuggraph.value or scr_timegraph.value or scr_netgraph.value:
-
-				SCR_DrawDebugGraph()
-
-
-			SCR_DrawPause()
-			SCR_DrawConsole()
-			menu.M_Draw()
-			SCR_DrawLoading()
-
-
-	SCR_Framecounter()
-	vid.R_EndFrame()
-
-def SCR_ClampScale(scale): #float (returns static float)
-
-	"""
-	float f;
-	"""
-
-	f = vid.viddef.width / 320.0
-	if scale > f:
-
-		scale = f
-
-
-	f = vid.viddef.height / 240.0
-	if scale > f:
-
-		scale = f
-
-
-	if scale < 1:
-
-		scale = 1
-
-
-	return scale
-
-def SCR_GetDefaultScale(): # (returns static float)
-
-	"""
-	int i = viddef.width / 640;
-	int j = viddef.height / 240;
-	"""
-	i = int(vid.viddef.width / 640) # C int
-	j = int(vid.viddef.height / 240) # C int
-
-	if i > j:
-
-		i = j
-
-
-	if i < 1:
-
-		i = 1
-
-
-	return i
-
+from client.sound import ogg
+from client.sound import sound as sound_c
 from client.vid import vid
-from client import cl_view
+from client.vid.header import vid as vid_h
+from common import clientserver, cmdparser, cvar, pmove
+from common import frame as common_frame
+from common.header import shared
+from common.shared import shared as shared_c
 
-	# C implementation is still unported.
-
-# =============================================================================
-# SCR_DrawCrosshair
-# =============================================================================
-def SCR_DrawCrosshair(): #
-
-	"""
-	float scale;
-	float color[3];
-	"""
-	color = np.zeros((3,), dtype=np.float32)
-
-	if not cl_view.crosshair.value:
-
-		return
-
-
-	if cl_view.crosshair.modified:
-
-		cl_view.crosshair.modified = False
-		SCR_TouchPics()
+STAT_MINUS = 10  # the minus sign's picture in NUMBER_PICS
+CHAR_SIZE = 8
+CHARACTER_WIDTH = 16  # a status bar digit
+STAT_LAYOUTS = 13
+# the status bar's digits and minus, in green and in red (the "alt" ones)
+NUMBER_PICS = (
+    tuple(f"num_{i}" for i in range(10)) + ("num_minus",),
+    tuple(f"anum_{i}" for i in range(10)) + ("anum_minus",),
+)
+GRAPH_SAMPLES = 2024
+# the line drawn around a center print echoed to the console
+CENTER_PRINT_RULE = "\n\n\35" + "\36" * 35 + "\37\n\n"
+CENTER_LINE = 40  # the characters of a center print line
 
 
-	if not crosshair_pic: # !crosshair_pic[0]
+@dataclass(slots=True)
+class ScreenCvars:
+    """The screen's cvars (made by ``init``)."""
 
-		return
-
-
-	if cl_view.crosshair_scale.value < 0:
-
-		scale = SCR_GetDefaultScale()
-
-	else:
-
-		scale = SCR_ClampScale(cl_view.crosshair_scale.value)
-
-
-	color[0] = cl_view.crosshair_color_r.value
-	color[1] = cl_view.crosshair_color_g.value
-	color[2] = cl_view.crosshair_color_b.value
-	vid.Draw_PicScaledCol(scr_vrect.x + (scr_vrect.width - crosshair_width * scale) / 2, scr_vrect.y + (scr_vrect.height - crosshair_height * scale) / 2, crosshair_pic, scale, color)
-def SCR_GetHUDScale(): # (returns float)
-
-	"""
-	float scale;
-	"""
-
-	if not scr_initialized:
-
-		scale = 1
-
-	elif r_hudscale.value < 0:
-
-		scale = SCR_GetDefaultScale()
-
-	elif r_hudscale.value == 0:
-
-		# HACK: allow scale 0 to hide the HUD
-		scale = 0
-
-	else:
-
-		scale = SCR_ClampScale(r_hudscale.value)
+    viewsize: Any
+    conspeed: Any
+    centertime: Any
+    showturtle: Any
+    showpause: Any
+    netgraph: Any
+    timegraph: Any
+    debuggraph: Any
+    graphheight: Any
+    graphscale: Any
+    graphshift: Any
+    drawall: Any
+    hudscale: Any
+    consolescale: Any
+    menuscale: Any
 
 
-	return scale
+@dataclass(slots=True)
+class DirtyRect:
+    """The part of the screen drawn on, for the software renderer's tile clearing."""
 
-def SCR_GetConsoleScale(): # (returns float)
+    x1: float = 0
+    y1: float = 0
+    x2: float = 0
+    y2: float = 0
 
-	"""
-	float scale;
-	"""
-
-	if not scr_initialized:
-
-		scale = 1
-
-	elif r_consolescale.value < 0:
-
-		scale = SCR_GetDefaultScale()
-
-	else:
-
-		scale = SCR_ClampScale(r_consolescale.value)
+    def copy(self) -> "DirtyRect":
+        return DirtyRect(self.x1, self.y1, self.x2, self.y2)
 
 
-	return scale
-
-def SCR_GetMenuScale(): # (returns float)
-
-	"""
-	float scale;
-	"""
-
-	if not scr_initialized:
-
-		scale = 1
-
-	elif r_menuscale.value < 0:
-
-		scale = SCR_GetDefaultScale()
-
-	else:
-
-		scale = SCR_ClampScale(r_menuscale.value)
+@dataclass(slots=True)
+class CenterPrint:
+    text: str = ""
+    time_start: float = 0.0
+    time_left: float = 0.0  # seconds still to show it
+    lines: int = 0
 
 
-	return scale
+class Screen:
+    """The screen's state between frames."""
 
+    def __init__(self) -> None:
+        self.initialized = False  # ready to draw
+        self.cvars: ScreenCvars | None = None
+        # 0 none, 1 the loading plaque, 2 the plaque over black
+        self.draw_loading = 0
+        self.con_current = 0.0  # how far down the console is, moving to conlines
+        self.conlines = 0.0  # 0 to 1: how far down it should be
+        self.vrect = vid_h.vrect_t()  # where the 3D view goes
+        self.center = CenterPrint()
+        self.crosshair_pic = ""
+        self.crosshair_width = 0
+        self.crosshair_height = 0
+        # the debug graph's samples: value and color
+        self.graph_values = [0.0] * GRAPH_SAMPLES
+        self.graph_colors = [0] * GRAPH_SAMPLES
+        self.graph_current = 0
+        self.dirty = DirtyRect()
+        self.old_dirty = [DirtyRect(), DirtyRect()]
+        # the frame counter (cl_showfps): the last 60 frame times (us)
+        self.frame_times = [0] * 60
+        self.frame_index = 0
+        self.frame_time = 0
+
+
+# the client's screen (one client per process)
+screen = Screen()
+
+
+# --- scales
+
+
+def clamp_scale(scale: float) -> float:
+    """A 2D scale, kept between 1 and what still fits 320x240 on the screen."""
+    scale = min(scale, vid.viddef.width / 320.0, vid.viddef.height / 240.0)
+    return max(scale, 1)
+
+
+def default_scale() -> int:
+    """The scale for a scale cvar of -1: whole numbers, 1 per 640x240."""
+    return max(min(int(vid.viddef.width / 640), int(vid.viddef.height / 240)), 1)
+
+
+def _scale(value: float) -> float:
+    if not screen.initialized:
+        return 1
+    if value < 0:
+        return default_scale()
+    return clamp_scale(value)
+
+
+def hud_scale() -> float:
+    if screen.initialized and screen.cvars.hudscale.value == 0:
+        return 0  # a scale of 0 hides the HUD
+    return _scale(screen.cvars.hudscale.value if screen.initialized else 0)
+
+
+def console_scale() -> float:
+    return _scale(screen.cvars.consolescale.value if screen.initialized else 0)
+
+
+def menu_scale() -> float:
+    return _scale(screen.cvars.menuscale.value if screen.initialized else 0)
+
+
+# --- graphs
+
+
+def debug_graph(value: float, color: int) -> None:
+    """Adds a sample to the graph (netgraph, timegraph, debuggraph)."""
+    index = screen.graph_current & (GRAPH_SAMPLES - 1)
+    screen.graph_values[index] = value
+    screen.graph_colors[index] = color
+    screen.graph_current += 1
+
+
+def add_netgraph() -> None:
+    """A packet was just read: its drops, suppressions and ping on the graph."""
+    cvars = screen.cvars
+    if cvars.debuggraph.value or cvars.timegraph.value:
+        return  # the graph is in use
+    cls = cl_main.cls
+    for _ in range(cls.netchan.dropped):
+        debug_graph(30, 0x40)
+    for _ in range(cl_main.cl.surpressCount):
+        debug_graph(30, 0xDF)
+    # this packet's latency
+    acknowledged = cls.netchan.incoming_acknowledged & (client_h.CMD_BACKUP - 1)
+    ping = int((cls.realtime - cl_main.cl.cmd_time[acknowledged]) / 30)
+    debug_graph(min(ping, 30), 0xD0)
+
+
+def _draw_debug_graph() -> None:
+    cvars = screen.cvars
+    vrect = screen.vrect
+    width = vrect.width
+    x = vrect.x
+    y = vrect.y + vrect.height
+    height = cvars.graphheight.value
+    vid.Draw_Fill(x, y - height, width, height, 8)
+    for a in range(width):
+        # the C reads a 1024 sample ring of its 2024 samples
+        i = (screen.graph_current - 1 - a + 1024) & 1023
+        v = screen.graph_values[i] * cvars.graphscale.value + cvars.graphshift.value
+        if v < 0:
+            v += height * (1 + int(-v / height))
+        h = int(math.fmod(int(v), int(height)))
+        vid.Draw_Fill(x + width - 1 - a, y - h, 1, h, screen.graph_colors[i])
+
+
+# --- the center print
+
+
+def _line_width(text: str, start: int) -> int:
+    """The length of the line at ``start``, up to CENTER_LINE characters."""
+    end = text.find("\n", start)
+    end = len(text) if end == -1 else end
+    return min(end - start, CENTER_LINE)
+
+
+def _next_line(text: str, start: int) -> int | None:
+    """Where the line after the one at ``start`` begins, or None."""
+    end = text.find("\n", start)
+    return None if end == -1 else end + 1
+
+
+def center_print(text: str) -> None:
+    """Shows ``text`` in the middle of the screen for scr_centertime, and on the console."""
+    center = screen.center
+    center.text = text[:1024 - 1]
+    center.time_left = screen.cvars.centertime.value
+    center.time_start = cl_main.cl.time
+    center.lines = 1 + text.count("\n")
+
+    clientserver.Com_Printf(CENTER_PRINT_RULE)
+    start: int | None = 0
+    while start is not None:
+        width = _line_width(text, start)
+        line = " " * ((CENTER_LINE - width) // 2) + text[start:start + width] + "\n"
+        clientserver.Com_Printf("%s", line)
+        start = _next_line(text, start)
+    clientserver.Com_Printf(CENTER_PRINT_RULE)
+    cl_console.console.clear_notify()
+
+
+def _draw_center_string() -> None:
+    text = screen.center.text
+    scale = console_scale()
+    char_width = char_height = 8
+    if screen.center.lines <= 4:
+        y = int((vid.viddef.height * 0.35) / scale)
+    else:
+        y = int(48 / scale)
+    start: int | None = 0
+    while start is not None:
+        width = _line_width(text, start)
+        x = int(((vid.viddef.width / scale) - (width * char_width)) / 2)
+        add_dirty_point(x, y)
+        for j in range(width):
+            vid.Draw_CharScaled(x * scale, y * scale, ord(text[start + j]), scale)
+            x += char_width
+        add_dirty_point(x, y + char_height)
+        y += char_height
+        start = _next_line(text, start)
+
+
+def _check_draw_center_string() -> None:
+    screen.center.time_left -= cl_main.cls.rframetime
+    if screen.center.time_left > 0:
+        _draw_center_string()
+
+
+# --- the view's size, the console and the plaques
+
+
+def calc_vrect(width: int, height: int, viewsize: float) -> tuple[int, int, int, int]:
+    """The 3D view's rectangle for a viewsize percentage: x, y, width, height.
+
+    In whole pixels, as the C's ints.
+    """
+    size = int(viewsize)
+    view_width = width * size // 100
+    view_height = height * size // 100
+    return (width - view_width) // 2, (height - view_height) // 2, view_width, view_height
+
+
+def _calc_vrect() -> None:
+    viewsize = screen.cvars.viewsize
+    if viewsize.value < 40:
+        cvar.Cvar_Set("viewsize", "40")
+    if viewsize.value > 100:
+        cvar.Cvar_Set("viewsize", "100")
+    vrect = screen.vrect
+    vrect.x, vrect.y, vrect.width, vrect.height = calc_vrect(
+        vid.viddef.width, vid.viddef.height, viewsize.value)
+
+
+def _draw_net() -> None:
+    """The "net" picture when the connection is behind."""
+    cls = cl_main.cls
+    if cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged < client_h.CMD_BACKUP - 1:
+        return
+    scale = menu_scale()
+    vid.Draw_PicScaled(screen.vrect.x + 64 * scale, screen.vrect.y, "net", scale)
+
+
+def _draw_pause() -> None:
+    # scr_showpause 0: off, for screenshots
+    if not screen.cvars.showpause.value or not cl_main.cvars.paused.value:
+        return
+    scale = menu_scale()
+    w, _ = vid.Draw_GetPicSize("pause")
+    vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, vid.viddef.height / 2 + 8 * scale,
+                       "pause", scale)
+
+
+def _draw_loading_plaque() -> None:
+    scale = menu_scale()
+    w, h = vid.Draw_GetPicSize("loading")
+    vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, (vid.viddef.height - h * scale) / 2,
+                       "loading", scale)
+
+
+def run_console() -> None:
+    """Slides the console up or down."""
+    conspeed = screen.cvars.conspeed
+    # it must be positive
+    if conspeed.value < 0.1:
+        cvar.Cvar_Set("scr_conspeed", "0.1")
+    # half the screen when it's open
+    screen.conlines = 0.5 if cl_main.cls.key_dest == client_h.keydest_t.key_console else 0
+    step = conspeed.value * cl_main.cls.rframetime
+    if screen.conlines < screen.con_current:
+        screen.con_current = max(screen.con_current - step, screen.conlines)
+    elif screen.conlines > screen.con_current:
+        screen.con_current = min(screen.con_current + step, screen.conlines)
+
+
+def _draw_console() -> None:
+    cl_console.check_resize()
+    state = cl_main.cls.state
+    if state in (client_h.connstate_t.ca_disconnected, client_h.connstate_t.ca_connecting):
+        # the console fills the screen
+        cl_console.draw_console(1.0)
+        return
+    if state != client_h.connstate_t.ca_active or not cl_main.cl.refresh_prepped:
+        # connected, but nothing to draw yet
+        cl_console.draw_console(0.5)
+        vid.Draw_Fill(0, vid.viddef.height / 2, vid.viddef.width, vid.viddef.height / 2, 0)
+        return
+    if screen.con_current:
+        cl_console.draw_console(screen.con_current)
+    elif cl_main.cls.key_dest in (client_h.keydest_t.key_game, client_h.keydest_t.key_message):
+        # only the notify lines in the game
+        cl_console.draw_notify()
+
+
+def begin_loading_plaque() -> None:
+    """Shows the loading plaque, and stops drawing until the level is in."""
+    cls = cl_main.cls
+    cl = cl_main.cl
+    sound_c.S_StopAllSounds()
+    cl.sound_prepped = False  # no ambient sounds
+    ogg.OGG_Stop()
+    if cls.disable_screen:
+        return
+    if common_frame.developer.value:
+        # No plaque, so the palette isn't reset later on: make sure the
+        # cinematic's isn't left on the world.
+        if cl.cinematictime > 0:
+            vid.R_SetPalette(None)
+        return
+    # not at the console
+    if cls.state == client_h.connstate_t.ca_disconnected:
+        return
+    if cls.key_dest == client_h.keydest_t.key_console:
+        return
+    # over black after a cinematic
+    screen.draw_loading = 2 if cl.cinematictime > 0 else 1
+    update_screen()
+    screen.draw_loading = 0
+    cl_cin.cinematic.stop()
+    cls.disable_screen = system.Sys_Milliseconds()
+    cls.disable_servercount = cl.servercount
+
+
+def end_loading_plaque() -> None:
+    cl_main.cls.disable_screen = 0
+    cl_console.console.clear_notify()
+
+
+def _timerefresh() -> None:
+    """timerefresh [anything]: renders the view turning a full circle, and times it."""
+    cl = cl_main.cl
+    if cl_main.cls.state != client_h.connstate_t.ca_active:
+        return
+    start = system.Sys_Milliseconds()
+    if cmdparser.Cmd_Argc() == 2:
+        # without page flipping
+        for _ in range(1000):
+            vid.R_BeginFrame(0)
+            for i in range(128):
+                cl.refdef.viewangles[1] = i / 128.0 * 360.0
+                vid.R_RenderFrame(cl.refdef)
+            vid.R_EndFrame()
+    else:
+        for i in range(128):
+            cl.refdef.viewangles[1] = i / 128.0 * 360.0
+            vid.R_BeginFrame(0)
+            vid.R_RenderFrame(cl.refdef)
+            vid.R_EndFrame()
+    time = (system.Sys_Milliseconds() - start) / 1000.0
+    clientserver.Com_Printf("%f seconds (%f fps)\n", time, 128 / time)
+
+
+# --- the software renderer's tile clearing
+
+
+def add_dirty_point(x: float, y: float) -> None:
+    dirty = screen.dirty
+    dirty.x1 = min(dirty.x1, x)
+    dirty.x2 = max(dirty.x2, x)
+    dirty.y1 = min(dirty.y1, y)
+    dirty.y2 = max(dirty.y2, y)
+
+
+def dirty_screen() -> None:
+    add_dirty_point(0, 0)
+    add_dirty_point(vid.viddef.width - 1, vid.viddef.height - 1)
+
+
+def _tile_clear() -> None:
+    """Redraws the tiled background around a smaller view."""
+    vrect = screen.vrect
+    if screen.con_current == 1.0:
+        return  # a full screen console
+    if screen.cvars.viewsize.value == 100:
+        return  # a full screen view
+    if cl_main.cl.cinematictime > 0:
+        return  # a full screen cinematic
+    width, height = vid.viddef.width, vid.viddef.height
+    # The damage tracking below saves the software renderer about 10%;
+    # OpenGL has to redraw the borders after each glClear, so the other
+    # renderers draw them every frame.
+    if vid.vid_renderer.string != "soft":
+        vid.Draw_TileClear(vrect.x, 0, vrect.width, vrect.y, "backtile")  # top
+        vid.Draw_TileClear(vrect.x, vrect.y + vrect.height, vrect.width, height,
+                           "backtile")  # bottom
+        vid.Draw_TileClear(0, 0, vrect.x, height, "backtile")  # left
+        vid.Draw_TileClear(vrect.x + vrect.width, 0, width, height, "backtile")  # right
+        return
+
+    # what to clear: the last three frames' drawing, for triple buffering
+    clear = screen.dirty.copy()
+    for old in screen.old_dirty:
+        clear.x1 = min(clear.x1, old.x1)
+        clear.x2 = max(clear.x2, old.x2)
+        clear.y1 = min(clear.y1, old.y1)
+        clear.y2 = max(clear.y2, old.y2)
+    screen.old_dirty = [screen.dirty.copy(), screen.old_dirty[0]]
+    screen.dirty = DirtyRect(9999, 9999, -9999, -9999)
+    # nothing under the console
+    clear.y1 = max(clear.y1, screen.con_current * height)
+    if clear.y2 <= clear.y1:
+        return  # nothing disturbed
+    top = vrect.y
+    bottom = top + vrect.height - 1
+    left = vrect.x
+    right = left + vrect.width - 1
+    if clear.y1 < top:
+        # above the view
+        i = min(clear.y2, top - 1)
+        vid.Draw_TileClear(clear.x1, clear.y1, clear.x2 - clear.x1 + 1, i - clear.y1 + 1,
+                           "backtile")
+        clear.y1 = top
+    if clear.y2 > bottom:
+        # below
+        i = max(clear.y1, bottom + 1)
+        vid.Draw_TileClear(clear.x1, i, clear.x2 - clear.x1 + 1, clear.y2 - i + 1, "backtile")
+        clear.y2 = bottom
+    if clear.x1 < left:
+        # left
+        i = min(clear.x2, left - 1)
+        vid.Draw_TileClear(clear.x1, clear.y1, i - clear.x1 + 1, clear.y2 - clear.y1 + 1,
+                           "backtile")
+        clear.x1 = left
+    if clear.x2 > right:
+        # right
+        i = max(clear.x1, right + 1)
+        vid.Draw_TileClear(i, clear.y1, clear.x2 - i + 1, clear.y2 - clear.y1 + 1, "backtile")
+        clear.x2 = right
+
+
+# --- the status bar and layouts
+
+
+def draw_hud_string(text: str, x: float, y: float, centerwidth: int, xor: int,
+                    scale: float) -> None:
+    """Text with embedded newlines, each line centred in ``centerwidth`` if given."""
+    margin = x
+    for line in text.split("\n"):
+        x = int(margin + (centerwidth - len(line) * 8) * scale / 2) if centerwidth else margin
+        for ch in line:
+            vid.Draw_CharScaled(x, y, ord(ch) ^ xor, scale)
+            x += 8 * scale
+        y += CHAR_SIZE * scale
+
+
+def draw_field(x: float, y: float, color: int, width: int, value: int, scale: float) -> None:
+    """A number in the status bar's big digits, right-aligned in ``width`` (up to 5)."""
+    if width < 1:
+        return
+    width = min(width, 5)
+    add_dirty_point(x, y)
+    add_dirty_point(x + (width * CHARACTER_WIDTH + 2) * scale, y + scale * 24)
+    digits = str(int(value))[:15]
+    shown = min(len(digits), width)
+    x += (2 + CHARACTER_WIDTH * (width - shown)) * scale
+    for ch in digits[:shown]:
+        pic = STAT_MINUS if ch == "-" else ord(ch) - ord("0")
+        vid.Draw_PicScaled(x, y, NUMBER_PICS[color][pic], scale)
+        x += CHARACTER_WIDTH * scale
+
+
+def touch_pics() -> None:
+    """Loads the status bar's digits and the crosshair."""
+    for pics in NUMBER_PICS:
+        for pic in pics:
+            vid.Draw_FindPic(pic)
+    crosshair = cl_view.view.cvars.crosshair
+    if not crosshair.value:
+        return
+    if crosshair.value > 3 or crosshair.value < 0:
+        crosshair.value = 3
+    screen.crosshair_pic = f"ch{int(crosshair.value)}"
+    screen.crosshair_width, screen.crosshair_height = vid.Draw_GetPicSize(screen.crosshair_pic)
+    if not screen.crosshair_width:
+        screen.crosshair_pic = ""
+
+
+class _Layout:
+    """A layout string being run: its tokens, and where drawing is."""
+
+    def __init__(self, text: str, scale: float) -> None:
+        self.text = text
+        self.cursor: int | None = 0
+        self.scale = scale
+        self.x = 0
+        self.y = 0
+
+    def next(self) -> str:
+        token, self.cursor = shared_c.COM_Parse(self.text, self.cursor)
+        return token
+
+    def number(self) -> int:
+        return shared_c.atoi(self.next())
+
+
+def _stat(layout: _Layout, what: str) -> int | None:
+    """The stat whose index is the next token, or None (and a message) for a bad index."""
+    index = layout.number()
+    if index < 0 or index >= shared.MAX_STATS:
+        clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in %s\n",
+                                 "SCR_ExecuteLayoutString", index, index, what)
+        return None
+    return cl_main.cl.frame.playerstate.stats[index]
+
+
+def _draw_pic(layout: _Layout, name: str, w: int, h: int) -> None:
+    add_dirty_point(layout.x, layout.y)
+    add_dirty_point(layout.x + (w - 1) * layout.scale, layout.y + (h - 1) * layout.scale)
+    vid.Draw_PicScaled(layout.x, layout.y, name, layout.scale)
+
+
+def _layout_position(axis: str,
+                     base: Callable[[_Layout], float]) -> Callable[[_Layout], None]:
+    """xl, xr, xv, yt, yb, yv: a position from a screen edge or the 320x240 middle."""
+    def handler(layout: _Layout) -> None:
+        setattr(layout, axis, int(base(layout) + layout.scale * layout.number()))
+    return handler
+
+
+def _layout_pic(layout: _Layout) -> None:
+    """pic <stat>: the image whose index is in the stat."""
+    value = _stat(layout, "pic")
+    if value is None:
+        return
+    if value >= shared.MAX_IMAGES:
+        clientserver.Com_DPrintf("%s: Pic %d >= MAX_IMAGES in pic\n",
+                                 "SCR_ExecuteLayoutString", value)
+        return
+    name = cl_main.cl.configstrings[shared.CS_IMAGES + value]
+    if name:
+        _draw_pic(layout, name, *vid.Draw_GetPicSize(name))
+
+
+def _client_block(layout: _Layout) -> Any:
+    """The position and client of a scoreboard block; None for a bad client."""
+    scale = layout.scale
+    layout.x = int(vid.viddef.width / 2 - scale * 160 + scale * layout.number())
+    layout.y = int(vid.viddef.height / 2 - scale * 120 + scale * layout.number())
+    add_dirty_point(layout.x, layout.y)
+    add_dirty_point(layout.x + scale * 159, layout.y + scale * 31)
+    value = layout.number()
+    if value >= shared.MAX_CLIENTS or value < 0:
+        clientserver.Com_DPrintf("%s: client >= MAX_CLIENTS in client\n",
+                                 "SCR_ExecuteLayoutString")
+        return None
+    return value
+
+
+def _layout_client(layout: _Layout) -> None:
+    """client <x> <y> <client> <score> <ping> <time>: a deathmatch scoreboard block."""
+    value = _client_block(layout)
+    if value is None:
+        return
+    cl = cl_main.cl
+    ci = cl.clientinfo[value]
+    score, ping, time = layout.number(), layout.number(), layout.number()
+    x, y, scale = layout.x, layout.y, layout.scale
+    cl_console.draw_alt_string(x + scale * 32, y, ci.name, scale)
+    cl_console.draw_alt_string(x + scale * 32, y + scale * CHAR_SIZE, "Score: ", scale)
+    cl_console.draw_alt_string(x + scale * (32 + 7 * CHAR_SIZE), y + scale * CHAR_SIZE,
+                                   str(score), scale)
+    cl_console.draw_string(x + scale * 32, y + scale * 16, f"Ping:  {ping}", scale)
+    cl_console.draw_string(x + scale * 32, y + scale * 24, f"Time:  {time}", scale)
+    if not ci.icon:
+        ci = cl.baseclientinfo
+    vid.Draw_PicScaled(x, y, ci.iconname, scale)
+
+
+def _layout_ctf(layout: _Layout) -> None:
+    """ctf <x> <y> <client> <score> <ping>: a CTF scoreboard line."""
+    value = _client_block(layout)
+    if value is None:
+        return
+    cl = cl_main.cl
+    score, ping = layout.number(), layout.number()
+    block = f"{score:3d} {min(ping, 999):3d} {cl.clientinfo[value].name[:12]:<12}"
+    draw = cl_console.draw_alt_string if value == cl.playernum else cl_console.draw_string
+    draw(layout.x, layout.y, block, layout.scale)
+
+
+def _layout_picn(layout: _Layout) -> None:
+    """picn <name>: an image by name."""
+    name = layout.next()
+    _draw_pic(layout, name, *vid.Draw_GetPicSize(name))
+
+
+def _layout_num(layout: _Layout) -> None:
+    """num <width> <stat>: a stat in big digits."""
+    width = layout.number()
+    value = cl_main.cl.frame.playerstate.stats[layout.number()]
+    draw_field(layout.x, layout.y, 0, width, value, layout.scale)
+
+
+def _flashing(serverframe: int) -> int:
+    """Green or red, alternating every 4 frames."""
+    return (serverframe >> 2) & 1
+
+
+def _layout_health(layout: _Layout) -> None:
+    """hnum: the health, red and flashing when low."""
+    stats = cl_main.cl.frame.playerstate.stats
+    value = stats[shared.STAT_HEALTH]
+    if value > 25:
+        color = 0
+    elif value > 0:
+        color = _flashing(cl_main.cl.frame.serverframe)
+    else:
+        color = 1
+    if stats[shared.STAT_FLASHES] & 1:
+        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+    draw_field(layout.x, layout.y, color, 3, value, layout.scale)
+
+
+def _layout_ammo(layout: _Layout) -> None:
+    """anum: the ammo, flashing when low; hidden when negative."""
+    stats = cl_main.cl.frame.playerstate.stats
+    value = stats[shared.STAT_AMMO]
+    if value > 5:
+        color = 0
+    elif value >= 0:
+        color = _flashing(cl_main.cl.frame.serverframe)
+    else:
+        return
+    if stats[shared.STAT_FLASHES] & 4:
+        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+    draw_field(layout.x, layout.y, color, 3, value, layout.scale)
+
+
+def _layout_armor(layout: _Layout) -> None:
+    """rnum: the armor, if any."""
+    stats = cl_main.cl.frame.playerstate.stats
+    value = stats[shared.STAT_ARMOR]
+    if value < 1:
+        return
+    if stats[shared.STAT_FLASHES] & 2:
+        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+    draw_field(layout.x, layout.y, 0, 3, value, layout.scale)
+
+
+def _layout_stat_string(layout: _Layout) -> None:
+    """stat_string <stat>: the configstring whose index is in the stat."""
+    index = _stat(layout, "stat_string")
+    if index is None:
+        return
+    if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
+        clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in stat_string\n",
+                                 "SCR_ExecuteLayoutString", index, index)
+        return
+    cl_console.draw_string(layout.x, layout.y, cl_main.cl.configstrings[index],
+                                layout.scale)
+
+
+def _layout_string(draw: Callable[..., None]) -> Callable[[_Layout], None]:
+    def handler(layout: _Layout) -> None:
+        draw(layout.x, layout.y, layout.next(), layout.scale)
+    return handler
+
+
+def _layout_centered(xor: int) -> Callable[[_Layout], None]:
+    """cstring, cstring2: text centred in 320 (cstring2 in the other color)."""
+    def handler(layout: _Layout) -> None:
+        draw_hud_string(layout.next(), layout.x, layout.y, 320, xor, layout.scale)
+    return handler
+
+
+def _layout_if(layout: _Layout) -> None:
+    """if <stat> ... endif: what's between, only when the stat isn't 0."""
+    value = _stat(layout, "if") or 0
+    if not value:
+        token = ""
+        while layout.cursor is not None and token != "endif":
+            token = layout.next()
+
+
+LAYOUT_COMMANDS: dict[str, Callable[[_Layout], None]] = {
+    "xl": _layout_position("x", lambda layout: 0),
+    "xr": _layout_position("x", lambda layout: vid.viddef.width),
+    "xv": _layout_position("x", lambda layout: vid.viddef.width / 2 - layout.scale * 160),
+    "yt": _layout_position("y", lambda layout: 0),
+    "yb": _layout_position("y", lambda layout: vid.viddef.height),
+    "yv": _layout_position("y", lambda layout: vid.viddef.height / 2 - layout.scale * 120),
+    "pic": _layout_pic,
+    "client": _layout_client,
+    "ctf": _layout_ctf,
+    "picn": _layout_picn,
+    "num": _layout_num,
+    "hnum": _layout_health,
+    "anum": _layout_ammo,
+    "rnum": _layout_armor,
+    "stat_string": _layout_stat_string,
+    "cstring": _layout_centered(0),
+    "string": _layout_string(lambda x, y, text, scale:
+                             cl_console.draw_string(x, y, text, scale)),
+    "cstring2": _layout_centered(0x80),
+    "string2": _layout_string(lambda x, y, text, scale:
+                              cl_console.draw_alt_string(x, y, text, scale)),
+    "if": _layout_if,
+}
+
+
+def execute_layout(text: str) -> None:
+    """Runs a layout string: the status bar, or a layout the server sent."""
+    if cl_main.cls.state != client_h.connstate_t.ca_active or not cl_main.cl.refresh_prepped:
+        return
+    if not text:
+        return
+    layout = _Layout(text, hud_scale())
+    while layout.cursor is not None:
+        token = layout.next()
+        command = LAYOUT_COMMANDS.get(token)
+        if command is not None:
+            command(layout)
+        elif token and token != "endif":
+            clientserver.Com_DPrintf("%s: Unknown token: %s\n", "SCR_ExecuteLayoutString", token)
+
+
+def _draw_speed() -> None:
+    """cl_showspeed: the player's speed, top right (1), or under the crosshair (2)."""
+    showspeed = cl_main.cvars.showspeed.value
+    if showspeed < 1:
+        return
+    scale = console_scale()
+    speed, speedxy = pmove.GetPlayerSpeed()
+    if showspeed == 1:
+        text = f"{speed:6.2f} ({speedxy:6.2f}) QU/s"
+        x = vid.viddef.width - int(scale * (len(text) * CHAR_SIZE + 2))
+        y = 0
+        showfps = cl_main.cvars.showfps.value
+        if showfps == 1 or showfps == 2:
+            # under the frame rate
+            y = int(scale * 10)
+        elif showfps > 2:
+            y = int(scale * 20)
+        cl_console.draw_string(x, y, text, scale)
+        add_dirty_point(x, y)
+        add_dirty_point(vid.viddef.width, y)
+        return
+    if scale != 1:
+        scale -= 1  # smaller, at low resolutions
+    text = f"{speedxy:6.2f}"
+    length = int(scale * (len(text) * CHAR_SIZE + 2))
+    vrect = screen.vrect
+    y = int(vrect.y + (vrect.height / 2) + (scale * 10))
+    x = int(vrect.x + (vrect.width / 2) - (length / 2))
+    cl_console.draw_string(x, y, text, scale)
+    add_dirty_point(x, y)
+    add_dirty_point(x + length, y)
+
+
+def _draw_right(text: str, y: float, scale: float) -> None:
+    x = vid.viddef.width - scale * (len(text) * CHAR_SIZE + 2)
+    cl_console.draw_string(x, y, text, scale)
+    add_dirty_point(x, y)
+
+
+def _frame_counter() -> None:
+    """cl_showfps: the frame rate (1), with the lowest and highest (2), and times (3)."""
+    showfps = cl_main.cvars.showfps.value
+    if showfps < 1:
+        return
+    now = system.Sys_Microseconds()
+    times = screen.frame_times
+    times[screen.frame_index] = int(now - screen.frame_time)
+    screen.frame_time = now
+    screen.frame_index = (screen.frame_index + 1) % 60
+    scale = console_scale()
+    counted = [t for t in times if t != 0]
+    average = sum(counted) // len(counted)
+    if showfps == 1:
+        _draw_right(f"{1e6 / average:3.2f}fps"[:9], 0, scale)
+        add_dirty_point(vid.viddef.width, 0)
+        return
+    # the C's names: "lowest" is the longest frame time
+    lowest, highest = times[0], times[1]
+    for t in times[1:]:
+        if t > 0 and lowest < t:
+            lowest = t
+        if t > 0 and highest > t:
+            highest = t
+    _draw_right(f"Min: {1e6 / lowest:7.2f}fps, Max: {1e6 / highest:7.2f}fps, "
+                f"Avg: {1e6 / average:7.2f}fps"[:63], 0, scale)
+    add_dirty_point(vid.viddef.width, 0)
+    if showfps > 2:
+        mean = sum(counted) / len(counted)
+        _draw_right(f"Max: {0.001 * lowest:5.2f}ms, Min: {0.001 * highest:5.2f}ms, "
+                    f"Avg: {0.001 * mean:5.2f}ms"[:63], scale * 10, scale)
+        add_dirty_point(vid.viddef.width, scale + 10)  # the C's slip: scale + 10
+
+
+def draw_crosshair() -> None:
+    cvars = cl_view.view.cvars
+    if not cvars.crosshair.value:
+        return
+    if cvars.crosshair.modified:
+        cvars.crosshair.modified = False
+        touch_pics()
+    if not screen.crosshair_pic:
+        return
+    if cvars.crosshair_scale.value < 0:
+        scale = default_scale()
+    else:
+        scale = clamp_scale(cvars.crosshair_scale.value)
+    color = np.array([cvars.crosshair_color_r.value, cvars.crosshair_color_g.value,
+                      cvars.crosshair_color_b.value], dtype=np.float32)
+    vrect = screen.vrect
+    vid.Draw_PicScaledCol(vrect.x + (vrect.width - screen.crosshair_width * scale) / 2,
+                          vrect.y + (vrect.height - screen.crosshair_height * scale) / 2,
+                          screen.crosshair_pic, scale, color)
+
+
+def _reset_palette() -> None:
+    """Back to the game's palette, if a cinematic's is on."""
+    if cl_main.cl.cinematicpalette_active:
+        vid.R_SetPalette(None)
+        cl_main.cl.cinematicpalette_active = False
+
+
+def _draw_view(separation: float) -> None:
+    """The 3D view and everything over it."""
+    cl = cl_main.cl
+    cvars = screen.cvars
+    _reset_palette()
+    _calc_vrect()
+    _tile_clear()
+    cl_view.render_view(separation)
+    execute_layout(cl.configstrings[shared.CS_STATUSBAR])
+    _draw_speed()
+    layouts = cl.frame.playerstate.stats[STAT_LAYOUTS]
+    if layouts & 1:
+        execute_layout(cl.layout)
+    if layouts & 2:
+        cl_inventory.draw_inventory()
+    _draw_net()
+    _check_draw_center_string()
+    if cvars.timegraph.value:
+        debug_graph(cl_main.cls.rframetime * 300, 0)
+    if cvars.debuggraph.value or cvars.timegraph.value or cvars.netgraph.value:
+        _draw_debug_graph()
+    _draw_pause()
+    _draw_console()
+    menu.M_Draw()
+    if screen.draw_loading:
+        _draw_loading_plaque()
+
+
+def update_screen() -> None:
+    """Draws the frame; also called to show text at once (while loading)."""
+    cls = cl_main.cls
+    cl = cl_main.cl
+    # nothing while the loading plaque is up or the video mode changes
+    if cls.disable_screen:
+        if system.Sys_Milliseconds() - cls.disable_screen > 120000:
+            cls.disable_screen = 0
+            clientserver.Com_Printf("Loading plaque timed out.\n")
+        return
+    if not screen.initialized or not cl_console.console.initialized:
+        return
+    if cl_main.cvars.gl1_stereo.value:
+        separations = [-cl_main.cvars.gl1_stereo_separation.value / 2,
+                       +cl_main.cvars.gl1_stereo_separation.value / 2]
+    else:
+        separations = [0.0]
+
+    for i, separation in enumerate(separations):
+        vid.R_BeginFrame(separation)
+        if screen.draw_loading == 2:
+            # the loading plaque over black
+            vid.R_EndWorldRenderpass()
+            if i == 0:
+                vid.R_SetPalette(None)
+            if i == len(separations) - 1:
+                screen.draw_loading = 0
+            _draw_loading_plaque()
+        elif cl.cinematictime > 0:
+            if cls.key_dest == client_h.keydest_t.key_menu:
+                _reset_palette()
+                vid.R_EndWorldRenderpass()
+                menu.M_Draw()
+            elif cls.key_dest == client_h.keydest_t.key_console:
+                _reset_palette()
+                vid.R_EndWorldRenderpass()
+                _draw_console()
+            else:
+                vid.R_EndWorldRenderpass()
+                cl_cin.cinematic.draw()
+        else:
+            _draw_view(separation)
+    _frame_counter()
+    vid.R_EndFrame()
+
+
+def _sky() -> None:
+    """sky <name> [rotate [axis x y z]]: changes the sky."""
+    argc = cmdparser.Cmd_Argc()
+    if argc < 2:
+        clientserver.Com_Printf("Usage: sky <basename> <rotate> <axis x y z>\n")
+        return
+    rotate = float(shared_c.atof(cmdparser.Cmd_Argv(2))) if argc > 2 else 0
+    axis = np.array([0, 0, 1], dtype=np.float32)
+    if argc == 6:
+        for i in range(3):
+            axis[i] = float(shared_c.atof(cmdparser.Cmd_Argv(3 + i)))
+    vid.R_SetSky(cmdparser.Cmd_Argv(1), rotate, axis)
+
+
+def _resize_view(step: int) -> Callable[[], None]:
+    """sizeup, sizedown: the view 10% bigger or smaller."""
+    def command() -> None:
+        cvar.Cvar_SetValue("viewsize", screen.cvars.viewsize.value + step)
+    return command
+
+
+COMMANDS = {
+    "timerefresh": _timerefresh,
+    "loading": begin_loading_plaque,
+    "sizeup": _resize_view(10),
+    "sizedown": _resize_view(-10),
+    "sky": _sky,
+}
+
+
+def init() -> None:
+    def get(name: str, default: str, flags: int = 0) -> Any:
+        return cvar.Cvar_Get(name, default, flags)
+
+    screen.cvars = ScreenCvars(
+        viewsize=get("viewsize", "100", shared.CVAR_ARCHIVE),
+        conspeed=get("scr_conspeed", "3"),
+        centertime=get("scr_centertime", "2.5"),
+        showturtle=get("scr_showturtle", "0"),
+        showpause=get("scr_showpause", "1"),
+        netgraph=get("netgraph", "0"),
+        timegraph=get("timegraph", "0"),
+        debuggraph=get("debuggraph", "0"),
+        graphheight=get("graphheight", "32"),
+        graphscale=get("graphscale", "1"),
+        graphshift=get("graphshift", "0"),
+        drawall=get("scr_drawall", "0"),
+        hudscale=get("r_hudscale", "-1", shared.CVAR_ARCHIVE),
+        consolescale=get("r_consolescale", "-1", shared.CVAR_ARCHIVE),
+        menuscale=get("r_menuscale", "-1", shared.CVAR_ARCHIVE),
+    )
+    for name, command in COMMANDS.items():
+        cmdparser.Cmd_AddCommand(name, command)
+    screen.initialized = True

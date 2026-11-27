@@ -433,25 +433,6 @@ void CL_AddNetgraph (void);
 
 //ROGUE
 """
-class cl_sustain_t(object):
-
-	def __init__(self):
-		self.clear()
-
-	def clear(self): # memset to 0
-		self.id = 0 #int
-		self.type = 0 #int
-		self.endtime = 0 #int
-		self.nextthink = 0 #int
-		self.thinkinterval = 0 #int
-		self.org = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.dir = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.color = 0 #int
-		self.count = 0 #int
-		self.magnitude = 0 #int
-		self.think = None #void (*think)(struct cl_sustain *self);
-
-MAX_SUSTAINS = 32
 """
 void CL_ParticleSteamEffect2(cl_sustain_t *self);
 

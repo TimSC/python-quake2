@@ -327,7 +327,7 @@ def Qcommon_Init(): #int argc, char **argv
 	cvar.Cvar_Init()
 
 	#ifndef DEDICATED_ONLY
-	cl_keyboard.Key_Init()
+	cl_keyboard.init()
 	#endif
 
 	# we need to add the early commands twice, because
@@ -398,7 +398,7 @@ def Qcommon_Init(): #int argc, char **argv
 	netchan.Netchan_Init()
 	sv_main.SV_Init()
 	#ifndef DEDICATED_ONLY
-	cl_main.CL_Init()
+	cl_main.init()
 	#endif
 
 	# Everythings up, let's add + cmds from command line.
@@ -422,7 +422,7 @@ def Qcommon_Init(): #int argc, char **argv
 
 		# the user asked for something explicit
 		# so drop the loading plaque
-		cl_screen.SCR_EndLoadingPlaque()
+		cl_screen.end_loading_plaque()
 
 	#endif
 
@@ -588,7 +588,7 @@ def Qcommon_Frame(usec: int): #int (static)
 
 		# Run the client frame.
 		if packetframe or renderframe:
-			cl_main.CL_Frame(clock.packet_delta, clock.render_delta, clock.client_delta, packetframe, renderframe)
+			cl_main.run_frame(clock.packet_delta, clock.render_delta, clock.client_delta, packetframe, renderframe)
 			clock.client_ran()
 
 

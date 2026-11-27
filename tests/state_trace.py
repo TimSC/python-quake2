@@ -11,7 +11,7 @@ from client import cl_main
 seen = {"state": None, "n": 0}
 msgs = collections.Counter()
 calls = collections.Counter()
-orig_frame = cl_main.CL_Frame
+orig_frame = cl_main.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	seen["n"] += 1
@@ -26,7 +26,7 @@ def CL_Frame(*args):
 		print("state_trace: %ds frame %d calls %s" % (seen["next"]-10, seen["n"], dict(calls)))
 	if time.time() - seen["t0"] > 40:
 		sys.stdout.flush(); os._exit(0)
-cl_main.CL_Frame = CL_Frame
+cl_main.run_frame = CL_Frame
 orig_rb = movemsg.MSG_ReadByte
 for name in ("parse_frame",):
 	o = getattr(cl_parse, name)

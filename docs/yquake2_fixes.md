@@ -63,3 +63,68 @@ Found later:
 - [ ] **Copying a save crashes on a missing file** (`CopyFile`):
   `open(src, "rb")` raises where the C's `fopen` returns NULL and the copy
   is skipped.
+- [ ] **The nuke blast has the teleport's colors** (`client/cl_effects.py`,
+  `CL_Nukeblast`): it reads the module's `colortable` (the teleport and
+  widow colors) where the C's has its own `static int colortable[4] =
+  {110, 112, 114, 116}`; `nukeblast_colortable` is defined but unused. Use
+  it.
+- [ ] **Some trails count their steps in floats** (`client/cl_effects.py`):
+  the C's `int len` is cut to a whole number, and `len -= dec` cuts it
+  again every step. The port keeps a float in `CL_BlasterTrail`,
+  `CL_FlagTrail`, `CL_RocketTrail`, `CL_IonripperTrail` and
+  `CL_TrapParticles` (so about one trail in five gets an extra
+  particle), and in the second loop of `CL_RailTrail`, where
+  `len -= 0.75` takes away 1 a step in the C: the port's rail core has a
+  third more particles and runs the whole length, where Yamagi's covers
+  three quarters of it. Truncate `len` to an int after each step there.
+- [ ] **The inventory screen lists no items** (`client/cl_inventory.py`,
+  `CL_DrawInventory`): `for i in range(top, num and i < top +
+  DISPLAY_ITEMS)` turns the C's `i < num && i < top + DISPLAY_ITEMS`
+  into a stop of `False` (with `i` left from the loop before), so the
+  range is empty. Use `range(top, min(num, top + DISPLAY_ITEMS))`. Also,
+  `SetStringHighBit(string)` returns the changed string, which is thrown
+  away: assign it, so the items not selected are drawn green.
+- [ ] **The movement command keeps fractions** (`client/cl_input.py`,
+  `CL_BaseMove`, and `client/input/sdl2.py`, `IN_Move`): the C's
+  `usercmd_t` moves and angles are `short`s, so each
+  `cmd->sidemove += speed * fraction` is cut toward zero as it goes, and
+  `VectorCopy(cl.viewangles, cmd->angles)` cuts the angles. The port
+  adds floats, which `MSG_WriteShort` cuts only once at the end: a key
+  held for part of a frame can send a different move (67.4 - 30.6 = 36.8,
+  doubled 73, where the C has 67 - 30.6 = 36, doubled 72), and the
+  client predicts with the fractions the server never gets. Cut to a
+  short after each step.
+- [ ] **The view rectangle is fractional below viewsize 100**
+  (`client/cl_screen.py`, `SCR_CalcVrect`): the C's `vrect_t` fields and
+  `size` are `int`s (`viddef.width * size / 100` is integer division);
+  the port's `/` gives floats, so at viewsize 90 on 1366x768 the view
+  is 1229.4 pixels wide at x 68.3, not 1229 at 68. Use `int(...)` and
+  `//`.
+- [ ] **condump writes a NUL for a coloured space-like character**
+  (`client/cl_console.py`, `Con_Dump_f`): the C masks each character
+  with `& 0x7f` in a loop that stops at the first 0, so a coloured
+  `\x80` ends the line there (the C string stops at it). The port masks
+  every character, writing a `\0` and the rest of the line. Cut the line
+  at the first character that masks to 0.
+- [ ] **An unknown console command drops the player** (`common/szone.py`,
+  `SZ_Print`): appending over the previous string's 0 took `length-2`
+  bytes and assigned a slice one byte short, which grows `buf.data` past
+  `cursize`. A forwarded command (`xecho hello`: the name, `" "`, then
+  the arguments) left a stray 0 that went out with the packet, and the
+  server dropped the client ("SV_ReadClientMessage: unknown command
+  char"). Take `length-1` bytes and write `data + b"\0"` from one byte
+  before them, as the C's `memcpy(SZ_GetSpace(buf, len - 1) - 1, data,
+  len)`.
+- [ ] **`setenv <name> <value>` crashes the game** (`client/cl_main.py`,
+  `CL_Setenv_f`): `os.putenv(buffer)` takes two arguments, so it raises
+  `TypeError`. Split the C's `name=v1 v2 ` buffer (each word with a space
+  after it, cut at 999 characters) at the first `=`, and set
+  `os.environ[name] = value`.
+- [ ] **A menu list stops at an empty name** (`client/menu/qmenu.py`,
+  `NumItemNames`, `SpinControl_DoSlide`, `GetSelectedItem`,
+  `MenuList_Draw`): the C's lists end at a NULL pointer, and an empty
+  string `""` is a name; the port's `while items[i]` and `not
+  s.itemnames[0]` stop at `""` too. The joystick menu's preset control
+  (`custom_names = ["", "custom", "", None]`, shown when the settings
+  match no preset) shows "(empty)" and doesn't slide, where the C shows
+  "custom". Test for `is None`.

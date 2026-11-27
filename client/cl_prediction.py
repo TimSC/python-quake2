@@ -56,7 +56,7 @@ def check_prediction_error() -> None:
     """Keeps how far the last acknowledged prediction was from the server's origin."""
     cl = cl_main.cl
     pmove_state = cl.frame.playerstate.pmove
-    if not cl_main.cl_predict.value or pmove_state.pm_flags & shared.PMF_NO_PREDICTION:
+    if not cl_main.cvars.predict.value or pmove_state.pm_flags & shared.PMF_NO_PREDICTION:
         return
 
     # the last command we sent that the server has processed
@@ -67,7 +67,7 @@ def check_prediction_error() -> None:
         cl.prediction_error[:] = 0
         return
 
-    if cl_main.cl_showmiss.value and delta.any():
+    if cl_main.cvars.showmiss.value and delta.any():
         clientserver.Com_Printf("prediction miss on %i: %i\n", cl.frame.serverframe,
                                 int(delta.sum()))
     cl.predicted_origins[frame][:] = pmove_state.origin
@@ -78,7 +78,7 @@ def check_prediction_error() -> None:
 def _frame_entities() -> Iterator[shared.entity_state_t]:
     """The entities in the current frame."""
     frame = cl_main.cl.frame
-    entities = cl_main.cl_parse_entities
+    entities = cl_main.parse_entities
     mask = client_h.MAX_PARSE_ENTITIES - 1
     for i in range(frame.num_entities):
         yield entities[(frame.parse_entities + i) & mask]
@@ -142,11 +142,11 @@ def predict_movement() -> None:
     """Sets ``cl.predicted_origin`` and ``cl.predicted_angles``."""
     cl = cl_main.cl
     cls = cl_main.cls
-    if cls.state != client_h.connstate_t.ca_active or cl_main.cl_paused.value:
+    if cls.state != client_h.connstate_t.ca_active or cl_main.cvars.paused.value:
         return
 
     server_state = cl.frame.playerstate.pmove
-    if not cl_main.cl_predict.value or server_state.pm_flags & shared.PMF_NO_PREDICTION:
+    if not cl_main.cvars.predict.value or server_state.pm_flags & shared.PMF_NO_PREDICTION:
         # just the angles
         for i in range(3):
             cl.predicted_angles[i] = (cl.viewangles[i]
@@ -157,7 +157,7 @@ def predict_movement() -> None:
     current = cls.netchan.outgoing_sequence
     # too far out of date: freeze
     if current - ack >= client_h.CMD_BACKUP:
-        if cl_main.cl_showmiss.value:
+        if cl_main.cvars.showmiss.value:
             clientserver.Com_Printf("exceeded CMD_BACKUP\n")
         return
 

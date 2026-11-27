@@ -79,6 +79,7 @@ import pytest
         backend.shutdown()
     """,
     """
+    import numpy as np
     backend = OpenALBackend.start()
     try:
         ch = local.channel_t()
@@ -91,8 +92,8 @@ import pytest
             out[:] = origin
         with patch.object(sound, 'GetEntitySoundOrigin',
                           side_effect=get_origin), \
-             patch('client.sound.openal.cl_entities.CL_GetEntitySoundVelocity',
-                   side_effect=lambda ent, out: out.__setitem__(slice(None), velocity)):
+             patch('client.sound.openal.cl_entities.entity_sound_velocity',
+                   side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
             backend._spatialize(ch)
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))

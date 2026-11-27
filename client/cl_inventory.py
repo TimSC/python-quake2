@@ -1,159 +1,88 @@
+"""The inventory screen (Yamagi's cl_inventory.c).
+
+The server sends the player's item counts (``svc_inventory``); the screen
+lists the items held, with the key bound to ``use <item>`` and the
+selected item marked by a blinking cursor.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements the inventory screen
-
-=======================================================================
-"""
-from __future__ import annotations
-
+from client import cl_keyboard, cl_main, cl_screen
 from client.header import keyboard as keyboard_h
-
 from client.vid import vid
-
-from client import cl_main
-from client.vid import vid
+from common import movemsg, netchan
 from common.header import shared
 from common.shared import shared as shared_c
-from common import movemsg
-from common import netchan
-from client import cl_keyboard
-from client import cl_main
-from client import cl_screen
 
-"""
-#include "header/client.h"
-"""
-
-def CL_ParseInventory ():
-
-	#int		i;
-
-	for i in range(shared.MAX_ITEMS):
-		cl_main.cl.inventory[i] = movemsg.MSG_ReadShort (netchan.net_message)
-
-
-def Inv_DrawStringScaled(x: int, y: int, string: str, factor: float): #int, int, char *, float (static)
-
-	for ch in string: # while (*string)
-
-		vid.Draw_CharScaled(x, y, ord(ch), factor)
-		x += factor*8
-
-
-def SetStringHighBit (s): #char * (returns the changed string)
-
-	return "".join(chr(ord(ch) | 128) for ch in s) # while (*s) *s++ |= 128;
-
-
-"""
-================
-CL_DrawInventory
-================
-"""
 DISPLAY_ITEMS = 17
 
-def CL_DrawInventory(): #
 
-	"""
-	int i, j;
-	int num, selected_num, item;
-	char string[1024];
-	int x, y;
-	char binding[1024];
-	const char *bind;
-	int selected;
-	int top;
-	int index[MAX_ITEMS] = {0};
-	float scale = cl_screen.SCR_GetHUDScale();
-	"""
-	string = [None] * 1024
-	binding = [None] * 1024
-	index = [0] * shared.MAX_ITEMS
-	scale = cl_screen.SCR_GetHUDScale()
-
-	selected = cl_main.cl.frame.playerstate.stats[shared.STAT_SELECTED_ITEM]
-	num = 0
-	selected_num = 0
-	for i in range(shared.MAX_ITEMS):
-
-		if i == selected:
-
-			selected_num = num
+def parse_inventory() -> None:
+    """Reads svc_inventory: how many of each item the player has."""
+    for i in range(shared.MAX_ITEMS):
+        cl_main.cl.inventory[i] = movemsg.MSG_ReadShort(netchan.net_message)
 
 
-		if cl_main.cl.inventory[i]:
-
-			index[num] = i
-			num += 1
-
-
-	# determine scroll point
-	top = int(selected_num - DISPLAY_ITEMS / 2) # C int
-	if num - top < DISPLAY_ITEMS:
-
-		top = num - DISPLAY_ITEMS
+def high_bit(text: str) -> str:
+    """The text in the console font's other color (each character with bit 7 set)."""
+    return "".join(chr(ord(ch) | 128) for ch in text)
 
 
-	if top < 0:
-
-		top = 0
-
-
-	x = int((vid.viddef.width - scale*256) / 2) # C int
-	y = int((vid.viddef.height - scale*240) / 2) # C int
-	# repaint everything next frame
-	cl_screen.SCR_DirtyScreen()
-	vid.Draw_PicScaled(x, y + scale*8, "inventory", scale)
-	y += scale*24
-	x += scale*24
-	Inv_DrawStringScaled(x, y, "hotkey ### item", scale)
-	Inv_DrawStringScaled(x, y + scale*8, "------ --- ----", scale)
-	y += scale*16
-	for i in range(top, num and i < top + DISPLAY_ITEMS):
-
-		item = index[i]
-		# search for a binding
-		binding = "use %s" % (cl_main.cl.configstrings[shared.CS_ITEMS + item],) # Com_sprintf
-		bind = ""
-		for j in range(keyboard_h.K_LAST):
-
-			if cl_keyboard.keybindings[j] and not shared_c.Q_stricmp(cl_keyboard.keybindings[j], binding):
-
-				bind = cl_keyboard.Key_KeynumToString(j)
-				break
+def _draw_string(x: int, y: int, text: str, scale: float) -> None:
+    for ch in text:
+        vid.Draw_CharScaled(x, y, ord(ch), scale)
+        x = int(x + scale * 8)  # the C's int x
 
 
-		string = "%6.6s %3i %s" % (bind, cl_main.cl.inventory[item], cl_main.cl.configstrings[shared.CS_ITEMS + item],) # Com_sprintf
-		if item != selected:
-
-			SetStringHighBit(string)
-
-		else:
-
-			# draw a blinky cursor by the selected item
-			if (cl_main.cls.realtime * 10) & 1:
-
-				vid.Draw_CharScaled(x - scale*8, y, 15, scale)
+def held_items(inventory: list[int], selected: int) -> tuple[list[int], int]:
+    """The items held, in order, and where the selected one is among them."""
+    held = [item for item in range(shared.MAX_ITEMS) if inventory[item]]
+    if not 0 <= selected < shared.MAX_ITEMS:
+        return held, 0
+    return held, sum(1 for item in held if item < selected)
 
 
-		Inv_DrawStringScaled(x, y, string, scale)
-		y += scale*8
+def first_shown(count: int, selected_index: int) -> int:
+    """The first of ``count`` held items to show, so the selected one is in view."""
+    top = int(selected_index - DISPLAY_ITEMS / 2)
+    if count - top < DISPLAY_ITEMS:
+        top = count - DISPLAY_ITEMS
+    return max(top, 0)
+
+
+def _binding(command: str) -> str:
+    """The name of the first key bound to ``command``, or ""."""
+    for key in range(keyboard_h.K_LAST):
+        bound = cl_keyboard.keys.bindings[key]
+        if bound and not shared_c.Q_stricmp(bound, command):
+            return cl_keyboard.key_name(key)
+    return ""
+
+
+def draw_inventory() -> None:
+    cl = cl_main.cl
+    scale = cl_screen.hud_scale()
+    selected = cl.frame.playerstate.stats[shared.STAT_SELECTED_ITEM]
+    held, selected_index = held_items(cl.inventory, selected)
+    top = first_shown(len(held), selected_index)
+
+    x = int((vid.viddef.width - scale * 256) / 2)
+    y = int((vid.viddef.height - scale * 240) / 2)
+    # repaint everything next frame
+    cl_screen.dirty_screen()
+    vid.Draw_PicScaled(x, int(y + scale * 8), "inventory", scale)
+    y = int(y + scale * 24)
+    x = int(x + scale * 24)
+    _draw_string(x, y, "hotkey ### item", scale)
+    _draw_string(x, int(y + scale * 8), "------ --- ----", scale)
+    y = int(y + scale * 16)
+    for item in held[top:top + DISPLAY_ITEMS]:
+        name = cl.configstrings[shared.CS_ITEMS + item]
+        line = f"{_binding(f'use {name}')[:6]:>6} {cl.inventory[item]:3d} {name}"
+        if item != selected:
+            line = high_bit(line)
+        elif (cl_main.cls.realtime * 10) & 1:
+            # a blinking cursor by the selected item
+            vid.Draw_CharScaled(int(x - scale * 8), y, 15, scale)
+        _draw_string(x, y, line, scale)
+        y = int(y + scale * 8)

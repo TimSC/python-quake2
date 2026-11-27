@@ -57,7 +57,7 @@ class LightStyles:
 
     def add_to_view(self) -> None:
         for index, style in enumerate(self.styles):
-            cl_view.V_AddLightStyle(index, style.value, style.value, style.value)
+            cl_view.scene.add_light_style(index, style.value, style.value, style.value)
 
 
 def _vector() -> np.ndarray:
@@ -115,7 +115,7 @@ class DynamicLights:
     def add_to_view(self) -> None:
         for light in self.lights:
             if light.radius:
-                cl_view.V_AddLight(light.origin, light.radius, *light.color)
+                cl_view.scene.add_light(light.origin, light.radius, *light.color)
 
 
 # the client's lights (one client per process)

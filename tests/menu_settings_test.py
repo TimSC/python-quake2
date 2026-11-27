@@ -13,7 +13,6 @@ from client.refresh.gl1 import gl1_sdl, gl1_buffer # the gl1 frame swap (Yamagi'
 from client import cl_main
 from client.header import keyboard as keyboard_h
 from client.menu import menu, qmenu, videomenu
-from client.menu.header import qmenu as qmenu_h
 from common import cvar
 OUT = os.environ.get("OUT", "/tmp/q2tests")
 st = {"t0": None, "step": 0, "menus": None, "frames": 0}
@@ -32,10 +31,10 @@ def shot(name):
 	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
 
 def slide(item, dir_):
-	cv = item.cvar if item.type == qmenu_h.MTYPE_SLIDER else None
+	cv = item.cvar if item.type == qmenu.ItemType.SLIDER else None
 	before = cvar.Cvar_VariableValue(cv) if cv else item.curvalue
-	if item.type == qmenu_h.MTYPE_SLIDER: qmenu.Slider_DoSlide(item, dir_)
-	else: qmenu.SpinControl_DoSlide(item, dir_)
+	if item.type == qmenu.ItemType.SLIDER: qmenu.slide_slider(item, dir_)
+	else: qmenu.slide_list(item, dir_)
 	return before, (cvar.Cvar_VariableValue(cv) if cv else item.curvalue)
 
 oe = gl1_sdl.RI_EndFrame
@@ -53,7 +52,7 @@ def EF():
 				menu.M_ForceMenuOff()
 				getattr(menu, name)()
 				top = menu.M_GetActiveMenu()
-				print("ms: opened %-30s items %d" % (name, top.nitems if top else -1))
+				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
 				if name == "M_Menu_Options_f": shot("options.png")
 			else:
 				menu.M_ForceMenuOff()

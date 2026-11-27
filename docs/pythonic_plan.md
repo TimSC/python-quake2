@@ -757,6 +757,324 @@ should land together.
       two runs of the old code too (they depend on the wall clock).
       `timedemo` is unchanged (about 35.5 fps on both); the test suite
       and harnesses pass; 8 unit tests.
+  - **Done, temporary entities:** `client/cl_tempentities.py` in PEP 8.
+    - **What it has:** `TempEntities` (`temp_entities`), with the
+      explosions, beams, heat beams, lasers and sustains as dataclasses
+      (`Explosion`, `Beam`, `Laser`, `Sustain`, and `ExplosionType`), and
+      the sounds and models as tables by name (`SOUNDS`, `MODELS`), kept
+      in the C's registration order.
+    - **Parsing:** `parse` reads `svc_temp_entity` through
+      `TEMP_ENTITIES`, a table of handlers by `TE_*` (the C's switch);
+      the plain puffs are the `PUFFS` table; explosions share one
+      helper.
+    - **Pure parts:** `pitch_yaw`, `impact_angles` and `beam_segments`.
+    - **Callers:** `cl_effects`, `cl_entities`, `cl_main`, `cl_parse`,
+      `cl_view` and `vid`. The header's `cl_sustain_t` is gone.
+    - **Checked against the old code:** `demo1.dm2` with `timedemo` and
+      `fixedtime 16000` (so the client's clock doesn't follow the wall
+      clock), feeding a quarter of every `TE_*` type each frame with
+      seeded random contents, and hashing every particle, light, light
+      style, entity and sound handed out each frame (2.86 million calls):
+      identical on every frame, and repeatable. `timedemo` is unchanged
+      (about 33 fps on both); the test suite and harnesses pass; 15 unit
+      tests.
+  - **Done, effects:** `client/cl_effects.py` in PEP 8. With particles,
+    lights and temporary entities, the effects are all reworked.
+    - **Muzzle flashes:** two tables, `PLAYER_FLASHES` (`MZ_*`, as
+      `PlayerFlash`) and `MONSTER_FLASHES` (the 203 `MZ2_*` numbers, by
+      name, as `MonsterFlash`), drive `add_muzzle_flash` and
+      `add_monster_muzzle_flash` (the C's two 250-line switches).
+    - **Particle effects:** snake_case functions; the shared shapes are
+      helpers (`_explosion_burst`, `_shell`, `_plume`, `_orbit`); trails
+      start with `_trail_start` and step with `_countdown`, which counts
+      as the C's `while (len > 0) len -= step;` does, for an `int` or a
+      float `len`. `normal_vectors` returns its two vectors.
+    - **Removed:** `CL_QuadTrail`, `CL_SmokeTrail` and
+      `CL_Tracker_Explode`, which nothing calls here or in Yamagi.
+    - **Fixed, two port bugs** (also on the `yquake2` branch, in
+      `docs/yquake2_fixes.md`):
+      - the nuke blast used the teleport's colors, not its own
+        (110–116);
+      - six trails counted their steps with a float where the C's `len`
+        is an `int`: about one in five blaster, flag, rocket, ionripper
+        and trap trails had an extra particle, and the rail core had a
+        third more particles and ran the whole length, where Yamagi's
+        covers three quarters of it. `_countdown` matches a C build of
+        the loop on 16,000 lengths and steps.
+    - **Checked against the old code:** `demo1.dm2` as for the
+      temporary entities, also sending every player and monster muzzle
+      flash and calling every trail and entity effect each frame with
+      seeded random arguments (2.5 million calls, 18 frames with the
+      particle pool full): identical on every frame once the old nuke
+      colors and float trail counts were put back in for the
+      comparison; and repeatable. `timedemo` is unchanged (about 33 fps
+      on both); the test suite and harnesses pass; 14 unit tests.
+  - **Done, the inventory screen:** `client/cl_inventory.py` in PEP 8:
+    `parse_inventory`, `draw_inventory`, and the pure parts
+    `held_items`, `first_shown` and `high_bit`.
+    - **Fixed, two port bugs** (also on the `yquake2` branch): the screen
+      listed no items (the C's `for` condition had become an empty
+      `range`), and the items not selected weren't drawn green (the
+      high-bit string was thrown away). The coordinates are whole
+      numbers after each step, as the C's `int x, y`.
+    - **Checked:** a screenshot with `give all` and `inven` on base1
+      shows the list as Quake II does (before: an empty box); 3 unit
+      tests.
+  - **Done, entities in the view:** `client/cl_entities.py` in PEP 8.
+    - **What it has:** `add_entities` (the time clamp, then everything
+      the frame shows), `calc_view_values` (the view's origin, angles,
+      field of view and gun) and `add_packet_entities`, split into
+      helpers for the origin, model and skin, angles, linked models and
+      trails; tables for the powerup shells, the player's carried lights
+      and the disguise models; and the pure parts `animation_frame`,
+      `powerup_shells`, `rogue_shell_colors` and `adapt_fov`.
+    - **Return values:** `entity_sound_velocity` and `view_velocity`
+      return the velocity, where the C fills one in; the OpenAL backend
+      uses them.
+    - **Small change:** the teleport test compares the two origins as
+      ints, as the C promotes its shorts; the port subtracted int16s,
+      which could wrap for a jump across a whole map.
+    - **Checked against the old code:** the effects run above, with the
+      old `cl_entities.py` swapped into the same tree and the view's
+      origin, angles, field of view and blend also hashed each frame:
+      identical. `timedemo` is unchanged (about 33 fps); the test suite
+      and harnesses pass; 13 unit tests.
+  - **Done, the view:** `client/cl_view.py` in PEP 8.
+    - **The scene:** `Scene` (`scene`) holds what the renderer draws
+      this frame, its fixed-size entity, particle, light and light style
+      lists and their counts, with `add_entity`, `add_particle`,
+      `add_light`, `add_light_style`, `clear` and `sort_entities` (a key
+      sort, the C's qsort by model then skin). The `V_Add*` functions
+      and `r_*` globals are gone; the effects, lights, particles and
+      entities add to `scene`.
+    - **The view's state:** `View` (`view`) has the cvars (`ViewCvars`,
+      made by `init`), the weapon model names (a list, for the C's array
+      and count; empty until a level loads, as before) and the gun
+      development tools (`gun_next`, `gun_prev`, `gun_model`).
+    - **Functions:** `render_view`, `prep_refresh`, `calc_fov`, `init`,
+      and the pure `sky_axis`; the console commands are one table.
+    - **Callers:** `cl_screen` (the crosshair cvars, `render_view`),
+      `menu` (`calc_fov`, the weapon models, the crosshair), `cl_parse`,
+      `cl_main` and `cl_download`.
+    - **Checked against the old code:** the effects run above, with the
+      old `cl_view.py` (behind a small adapter) swapped into the same
+      tree, now hashing everything handed to `R_RenderFrame` (the
+      refdef with its sorted entities, particles, lights and light
+      styles): identical on every frame. `timedemo` is unchanged (about
+      34 fps on both over five runs each); the test suite and harnesses
+      pass; 5 unit tests.
+  - **Done, movement input:** `client/cl_input.py` in PEP 8.
+    - **What it has:** `Button` (the C's `kbutton_t`, with `press`,
+      `release` and `fraction`), `Controls` (`controls`: the buttons by
+      name, the impulse, the centerview easing and `InputCvars`),
+      `base_move`, `refresh_cmd`, `refresh_move`, `send_cmd` (the three
+      command deltas are one loop) and `center_view`; the pure
+      `to_short`, `clamp_pitch` and `center_progress`. The 30 `+`/`-`
+      button commands come from one table, registered in the C's order.
+    - **Fixed, a port bug** (also on the `yquake2` branch): the C's
+      command moves and angles are `short`s, cut toward zero after each
+      step; the port added floats and cut them once, when written. A
+      key held for part of a frame could send a different move, and the
+      client predicted with fractions the server never got. `base_move`
+      and the mouse in `sdl2.IN_Move` now cut each step (`to_short`).
+    - **Checked:** holding `+forward`, turning, strafing and running on
+      base1 for 25 seconds, the client's prediction misses were 1 (2 and
+      3 before); `timedemo` is unchanged (about 34 fps); the test suite
+      and harnesses pass; 7 unit tests.
+  - **Done, downloads:** `client/cl_download.py` in PEP 8.
+    - **What it has:** `Precacher` (`precacher`), which holds where the
+      checks for a level's files have got to (the C's `precache_*`
+      globals, moved here from `cl_main`) and the HTTP-to-UDP fallback
+      quirks; `request_next_download`, split into a function per stage
+      (the configstrings: map, models and their skins, sounds, images,
+      player files; then the sky and textures); `check_or_download`,
+      `parse_download`, `download_command`, and the pure `refused` and
+      `download_path`. The player files are one table.
+    - **Fixed:** the `download` command encoded its request as ASCII,
+      so a name with a character like `é` raised; it is Latin-1 now, as
+      the precache's requests (`yquake2` has this already).
+    - **Small change:** an MD2 with the wrong version is skipped and
+      let go; the C (and the port) kept it, and read the next model's
+      skins from it.
+    - **New test:** `tests/download_test.py` (in `run_all.sh`) runs a
+      dedicated server from a game directory it builds (the unit tests'
+      box room and a generated sound, never the game data), and the
+      client downloads the map and sound over UDP, skips a sound the
+      server lacks after asking twice, and enters the level. The code
+      before this step gives the same requests and messages.
+    - **Checked:** the test suite and harnesses pass; 10 unit tests.
+  - **Done, cinematics:** `client/cl_cin.py` in PEP 8, with what was
+    `client/cl_image.py` folded in (only the cinematics used it).
+    - **What it has:** `Cinematic` (`cinematic`): `play` (a `.cin` from
+      `video/`, or a still picture from `pics/`, trying the high color
+      versions first), `run`, `draw`, `stop`, `finish` and
+      `decompress`; its `abort_time` (the C's `abort_cinematic`) and
+      `force43` cvar. `load_still` returns a `StillImage`; `letterbox`
+      is the `cin_force43` placement.
+    - **The client's `cl.cinematic*` fields stay** on `cl` until the
+      `Client` object: the input and screen code read them.
+    - **To do:** `client/cl_image.py` is unused now; delete it (with
+      git).
+    - **Checked against the old code:** `idlog.cin` (all 82 frames: each
+      raw sound block, each distinct picture drawn and each palette) and
+      `victory.pcx`: identical. The test suite and harnesses pass;
+      `cin_play` decodes the 82 frames; 5 unit tests.
+  - **Done, the screen:**
+    `client/cl_screen.py` in PEP 8.
+    - **What it has:** `Screen` (`screen`: the console's slide, the
+      loading plaque, the view rectangle, the center print, the
+      crosshair picture, the graph, the dirty rectangles and the frame
+      counter) with `ScreenCvars`; `update_screen`, `execute_layout`
+      (the layout language as `LAYOUT_COMMANDS`, a table of token
+      handlers, for the C's 400-line chain), `center_print`,
+      `begin_loading_plaque`, `end_loading_plaque`, `run_console`,
+      `draw_crosshair`, `draw_field`, `draw_hud_string`, the scales
+      (`hud_scale`, `console_scale`, `menu_scale`, `clamp_scale`,
+      `default_scale`), the graph (`debug_graph`, `add_netgraph`) and
+      the pure `calc_vrect`.
+    - **Fixed:** the view rectangle is whole pixels below viewsize 100,
+      as the C's ints (also on the `yquake2` branch); the software
+      renderer's tile clearing copied, not aliased, its dirty rectangle
+      (the port's aliasing reset the area to clear; the port has no
+      software renderer, so nothing showed).
+    - **Callers:** every module that used the `SCR_*` names and `scr_*`
+      globals, and `tests/_refshot.py` and `tests/vidrestart_shot.py`.
+    - **Checked against the old code:** the old `cl_screen.py` behind an
+      adapter, hashing every 2D draw call, the view and the sounds each
+      frame of `demo1.dm2` (timedemo, `fixedtime`): the 688 game frames
+      are identical. The loading frames differ only in the console's
+      clock (each run of either version differs there). The test suite
+      and harnesses pass; 11 unit tests. `timedemo`, with the console
+      below: 41.2 fps, the old code 41.5.
+  - **Done, the console:** `client/cl_console.py` in PEP 8, with
+    `client/header/console.py` folded in.
+    - **What it has:** `Console` (`console`): the scrollback as a ring of
+      lines, with `write` (word wrap, colour, `\r`), `resize`,
+      `linefeed`, `clear`, `clear_notify`, and the pure `notify_lines`
+      and `dump_lines`. `console_print` is what `Com_Printf` calls.
+      The drawing (`draw_console`, `draw_notify`, `draw_string`,
+      `draw_alt_string`, the pure `download_bar`) and the commands, as
+      the `COMMANDS` table (`toggleconsole`, `togglechat`,
+      `messagemode`, `messagemode2`, `clear`, `condump`).
+    - **Kept from the C:** a word is counted again at each character, so
+      a word longer than a line breaks a character early.
+    - **Fixed:** condump ends a line at a character that is 0 without its
+      colour, as the C's string does (the port wrote a `\0`; also on
+      the `yquake2` branch).
+    - **To do:** `client/header/console.py` is unused now; delete it
+      (with git), with `client/cl_image.py`.
+    - **Checked against the old code:** a run of base1 on a fake clock
+      that pulls the console down, prints long, coloured and `\r`
+      lines and `cvarlist`, scrolls back, types a short and a 300
+      character line, rescales the console, shows notify lines and both
+      chat prompts: every 2D draw call of the 440 frames, and the
+      condump, are identical (but for the dump's file name and the
+      random qport). The test suite and harnesses pass; 8 unit tests.
+  - **Done, the keys:** `client/cl_keyboard.py` in PEP 8.
+    - **What it has:** `Keys` (`keys`: the bindings, the keys down, the
+      autorepeat counts and `any_down`, the intermission's
+      BUTTON_ANY), `CommandLine` (`command_line`: the console's typed
+      line and its ring of 32 lines of history, with the editing and
+      `previous`/`next`/`submit`), `Chat` (`chat`: the chat line, its
+      cursor and `team`). `key_event` and `char_event` from the input
+      backend; `key_name`, `key_number` and `gamepad_key_name` (the
+      pad's labels); `write_bindings`, `read_history`, `write_history`;
+      the `bind`, `unbind`, `unbindall` and `bindlist` commands as
+      `COMMANDS`.
+    - **Tables:** the key names (`KEY_NAMES`, with the scancode keys
+      generated), the gamepad buttons and their labels per pad, and the
+      key sets (`CONSOLE_KEYS`, `MENU_KEYS`, `KEYPAD_KEYS`,
+      `REPEATING_KEYS`, `UNBINDABLE_KEYS`) for the C's flag arrays; the
+      console's editing keys are a dispatch table.
+    - **Moved:** the console's `clear_typing` is `command_line.clear()`;
+      `chat_bufferlen` is the chat text's length. `Key_Shutdown` (never
+      called) is gone.
+    - **Kept from the C:** up past the oldest history line gives an empty
+      line, and down goes on round the ring; a bind's command is cut to
+      1023 characters, as the C's buffer (the port didn't cut it).
+    - **Fixed, a player drop:** an unknown console command (forwarded to
+      the server) dropped the player with "SV_ReadClientMessage: unknown
+      command char". `SZ_Print` (`common/szone.py`), writing over the
+      previous string's 0, took a byte too few and grew `buf.data` past
+      `cursize`; the stray 0 went out with the packet. It also encodes
+      Latin-1 now, not ASCII. Also on the `yquake2` branch; 2 unit tests.
+    - **Checked against the old code:** the key names both ways, the
+      gamepad labels in each style and the key sets: identical. A run of
+      base1 on a fake clock pressing keys at fixed frames (bound buttons,
+      autorepeat, unbound keys, binds, the console's editing, completion,
+      clipboard, history and scrollback, the chat, escape to the help
+      computer and the menu): every frame's 2D drawing, the command text
+      the keys added and the scrollback, and `config.cfg` and
+      `console_history.txt`, are identical. The test suite and
+      harnesses pass; 31 unit tests.
+  - **Done, the client's main loop:** `client/cl_main.py` in PEP 8.
+    - **What it has:** `run_frame` (the C's `CL_Frame`), `init`,
+      `shutdown`, `clear_state`, `write_configuration`, `max_clients`,
+      `fix_up_gender` (a table of the models' genders), `snd_restart`,
+      `parse_status_message`, `write_demo_message`, `stop_recording`,
+      `quit_game`; the cvars as `ClientCvars` (`cvars`, each field named
+      for its cvar without the `cl_` prefix); `entities` (a list,
+      grown to powers of 2 by `alloc_entity`; its length is the C's
+      `cl_numentities`) and `parse_entities`.
+    - **Tables:** the client's commands (`COMMANDS`, in the C's order,
+      which `cmdlist` shows), the server commands added for completion
+      (`SERVER_COMMANDS`) and the cheat cvars (`CHEAT_CVARS`).
+    - **`cls` and `cl` stay** module instances until the `Client`
+      object.
+    - **Fixed:** `setenv <name> <value>` crashed the game
+      (`os.putenv` with one argument); it sets the variable as the C's
+      `putenv("name=v1 v2 ")` (also on the `yquake2` branch). Shutdown
+      frees the menu's caches (`M_Free`), as the C, and reports a
+      recursive shutdown on the console, not with `print`.
+    - **Import order:** `client.input.sdl2` is imported first (marked
+      `isort: skip`): the client's modules import each other in a cycle
+      that only resolves that way.
+    - **Checked against the old code:** `demo1.dm2` (timedemo,
+      `fixedtime`), hashing the view, sounds and 2D drawing each frame:
+      the 688 game frames are identical (in 2 of 3 runs of the new code;
+      one run differed in a few frames with the same item counts, which
+      nothing in the change explains). A run of base1 on a fake clock
+      recording a demo, with `record` twice, `currentmap`, `userinfo`,
+      `pause` on and off, `skins`, userinfo and HUD cvars, a timescale
+      cheat, `stop` twice, `snd_restart`, `cmdlist`, writing the config
+      and `disconnect`: the demo files, `config.cfg`, the console output
+      and every frame's 2D drawing are identical (but for the demo's
+      name). The test suite and harnesses pass; 12 unit tests.
+      `timedemo`: 41.2 fps, as before (41.2).
+  - **Done, the menu framework:** `client/menu/qmenu.py` in PEP 8, with
+    `client/menu/header/qmenu.py` folded in.
+    - **What it has:** `MenuFramework` and the items as dataclasses
+      (`MenuItem`, with `Action`, `Bitmap`, `Field`, `ListItem` for
+      lists and spin controls, `Separator`, `Slider`), and `Popup`;
+      `ItemType`, `ItemFlags` and `KeyFilter` enums. `draw_menu` (the
+      items' drawing as the `DRAW_ITEM` table), `add_item`,
+      `adjust_cursor`, `center_menu`, `item_at_cursor`, `select_item`,
+      `slide_item`, `slide_slider`, `slide_list`, `selected_name`;
+      `init_field`, `field_key`, `reset_field_cursor`; the text drawing
+      (`draw_string` and its dark and right to left forms,
+      `draw_character`, `draw_text`, `draw_text_box`, `text_size`) and
+      the popups (`start_popup`, `draw_popup`, `popup_active`,
+      `close_popup`).
+    - **Changed for the menus:** an item is its own `generic` (the
+      menus' `x.generic.name` is `x.name`); a menu's `items` is a list,
+      with `len(menu.items)` for `nitems` and `items.clear()` to build it
+      again. The items compare by identity (`eq=False`): they and their
+      menu point at each other. `menu.py` and `videomenu.py` are
+      otherwise unchanged (their own step); their lists of names still
+      end with a `None`, which `item_names` stops at.
+    - **Fixed:** a list's names end at `None` only, as the C's NULL; the
+      port also stopped at an empty name, so the joystick menu's preset
+      control (`"", "custom", ""`) showed "(empty)" instead of "custom"
+      and didn't slide (also on the `yquake2` branch).
+    - **To do:** `client/menu/header/qmenu.py` is unused now; delete it
+      (with git), with `client/header/console.py` and
+      `client/cl_image.py`.
+    - **Checked against the old code:** a run of base1 on a fake clock
+      opening each of the 22 menus with a command, then moving through
+      it, sliding both ways, typing in fields, paging, escaping, and the
+      quit menu: every frame's 2D drawing, the command text and every
+      cvar after (but the random qport) are identical. The test suite
+      (with `menu_settings_test`) and harnesses pass; 13 unit tests.
 - [ ] 8. Game
 - [ ] 9. Final layout and packaging
 

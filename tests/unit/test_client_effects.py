@@ -9,12 +9,12 @@ from client import cl_lights, cl_particles, cl_view
 
 def capture(monkeypatch, name):
     calls = []
-    monkeypatch.setattr(cl_view, name, lambda *args: calls.append(args))
+    monkeypatch.setattr(cl_view.scene, name, lambda *args: calls.append(args))
     return calls
 
 
 def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
-    added = capture(monkeypatch, "V_AddParticle")
+    added = capture(monkeypatch, "add_particle")
     system = cl_particles.ParticleSystem(count=3)
     made = [system.new() for _ in range(3)]
     assert system.full() and system.new() is None
@@ -27,7 +27,7 @@ def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
 
 
 def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
-    added = capture(monkeypatch, "V_AddParticle")
+    added = capture(monkeypatch, "add_particle")
     system = cl_particles.ParticleSystem(count=1)
     p = system.new()
     p.time, p.alpha, p.alphavel = 1000, 2.0, -0.5
@@ -41,7 +41,7 @@ def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
 
 
 def test_instant_particle_is_drawn_once(monkeypatch):
-    added = capture(monkeypatch, "V_AddParticle")
+    added = capture(monkeypatch, "add_particle")
     system = cl_particles.ParticleSystem(count=1)
     p = system.new()
     p.alpha, p.alphavel = 1.0, cl_particles.INSTANT
@@ -88,7 +88,7 @@ def test_dynamic_light_alloc_prefers_its_key_then_an_expired_light():
 
 
 def test_dynamic_lights_decay_and_go_out(monkeypatch):
-    added = capture(monkeypatch, "V_AddLight")
+    added = capture(monkeypatch, "add_light")
     lights = cl_lights.DynamicLights(count=2)
     light = lights.alloc(1, time=0)
     light.radius, light.decay, light.die = 100.0, 200.0, 1000

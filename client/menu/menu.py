@@ -63,7 +63,6 @@ from client.input.header import gyro as gyro_h
 from client.sound.header import vorbis
 from server import sv_main
 from client import ref
-from client.menu.header import qmenu as qmenu_h
 from client.menu import qmenu
 from client.menu import videomenu
 from client.vid import vid
@@ -100,7 +99,7 @@ menu_startdemoloop = False #qboolean
 m_entersound = False #qboolean
 m_layers = [None] * MAX_MENU_DEPTH #static menuframework_s *[MAX_MENU_DEPTH]
 m_menudepth = 0 #static int
-m_popup = qmenu_h.menupopup_s() #static menupopup_s
+m_popup = qmenu.Popup() #static menupopup_s
 
 """
 #include <ctype.h>
@@ -160,7 +159,7 @@ def M_Banner(name): #const char * (static)
 		return
 
 
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 	w, h = vid.Draw_GetPicSize(name)
 	vid.Draw_PicScaled(vid.viddef.width / 2 - (w * scale) / 2, vid.viddef.height / 2 - (110 * scale), name, scale)
 
@@ -180,14 +179,14 @@ def M_ForceMenuOff(): #
 			menu.close(menu)
 
 
-	if qmenu_h.Menu_PopupActive(m_popup):
+	if qmenu.popup_active(m_popup):
 
-		qmenu_h.Menu_ClosePopup(m_popup)
+		qmenu.close_popup(m_popup)
 
 
 	m_menudepth = 0
 	cl_main.cls.key_dest = client_h.keydest_t.key_game
-	cl_keyboard.Key_MarkAllUp()
+	cl_keyboard.keys.mark_all_up()
 	cvar.Cvar_Set("paused", "0")
 
 def M_PopMenu(silent): #qboolean (static)
@@ -215,7 +214,7 @@ def M_PopMenu(silent): #qboolean (static)
 		return
 
 
-	sound_c.S_StartLocalSound(qmenu.menu_out_sound)
+	sound_c.S_StartLocalSound(qmenu.MENU_OUT_SOUND)
 	if not m_menudepth:
 
 		M_ForceMenuOff()
@@ -371,17 +370,17 @@ def Default_MenuKey(m, key): #menuframework_s *, int (returns const char *)
 	int menu_key;
 	"""
 
-	if qmenu_h.Menu_PopupActive(m_popup):
+	if qmenu.popup_active(m_popup):
 
-		qmenu_h.Menu_ClosePopup(m_popup)
+		qmenu.close_popup(m_popup)
 		return None
 
 
 	menu_key = Key_GetMenuKey(key)
-	item = qmenu.Menu_ItemAtCursor(m)
-	if item and item.type == qmenu_h.MTYPE_FIELD:
+	item = qmenu.item_at_cursor(m)
+	if item and item.type == qmenu.ItemType.FIELD:
 
-		if qmenu.Field_Key(item, key):
+		if qmenu.field_key(item, key):
 
 			return None
 
@@ -389,42 +388,42 @@ def Default_MenuKey(m, key): #menuframework_s *, int (returns const char *)
 	sound = None
 	if menu_key == keyboard_h.K_ESCAPE:
 
-		qmenu.Field_ResetCursor(m)
+		qmenu.reset_field_cursor(m)
 		M_PopMenu(False)
 
 	elif menu_key == keyboard_h.K_UPARROW:
 
-		qmenu.Field_ResetCursor(m)
+		qmenu.reset_field_cursor(m)
 		m.cursor -= 1
-		qmenu.Menu_AdjustCursor(m, -1)
-		sound = qmenu.menu_move_sound
+		qmenu.adjust_cursor(m, -1)
+		sound = qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_DOWNARROW:
 
-		qmenu.Field_ResetCursor(m)
+		qmenu.reset_field_cursor(m)
 		m.cursor += 1
-		qmenu.Menu_AdjustCursor(m, 1)
-		sound = qmenu.menu_move_sound
+		qmenu.adjust_cursor(m, 1)
+		sound = qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_LEFTARROW:
 
-		if qmenu.Menu_SlideItem(m, -1):
+		if qmenu.slide_item(m, -1):
 
-			sound = qmenu.menu_move_sound
+			sound = qmenu.MENU_MOVE_SOUND
 
 
 	elif menu_key == keyboard_h.K_RIGHTARROW:
 
-		if qmenu.Menu_SlideItem(m, 1):
+		if qmenu.slide_item(m, 1):
 
-			sound = qmenu.menu_move_sound
+			sound = qmenu.MENU_MOVE_SOUND
 
 
 	elif menu_key == keyboard_h.K_ENTER:
 
-		if qmenu.Menu_SelectItem(m):
+		if qmenu.select_item(m):
 
-			sound = qmenu.menu_move_sound
+			sound = qmenu.MENU_MOVE_SOUND
 
 
 	return sound
@@ -432,8 +431,8 @@ def Default_MenuKey(m, key): #menuframework_s *, int (returns const char *)
 def Default_MenuDraw(m): #menuframework_s *
 
 	M_Banner(m.banner)
-	qmenu.Menu_Draw(m)
-	qmenu.Menu_DrawPopup(320, 240, m_popup)
+	qmenu.draw_menu(m)
+	qmenu.draw_popup(320, 240, m_popup)
 
 """
  Unsused, left for backward compability
@@ -443,7 +442,7 @@ def M_DrawPic(x, y, pic): #int, int, char *
 	"""
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	vid.Draw_PicScaled((x + ((vid.viddef.width - 320) >> 1)) * scale, (y + ((vid.viddef.height - 240) >> 1)) * scale, pic, scale)
 
@@ -462,7 +461,7 @@ def M_DrawCursor(x, y, f): #int, int, int (static)
 	float scale = SCR_GetMenuScale();
 	"""
 	cursorname = [None] * 80
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	if not cached:
 
@@ -486,55 +485,55 @@ def M_DrawTextBox(x, y, width, lines): #int, int, int, int (static)
 	int n;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	# draw left side
 	cx = x
 	cy = y
-	qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 1)
+	qmenu.draw_character(cx * scale, cy * scale, 1)
 	for n in range(lines):
 
 		cy += 8
-		qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 4)
+		qmenu.draw_character(cx * scale, cy * scale, 4)
 
 
-	qmenu.Menu_DrawCharacter(cx * scale, cy * scale + 8 * scale, 7)
+	qmenu.draw_character(cx * scale, cy * scale + 8 * scale, 7)
 	# draw middle
 	cx += 8
 	while width > 0:
 
 		cy = y
-		qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 2)
+		qmenu.draw_character(cx * scale, cy * scale, 2)
 		for n in range(lines):
 
 			cy += 8
-			qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 5)
+			qmenu.draw_character(cx * scale, cy * scale, 5)
 
 
-		qmenu.Menu_DrawCharacter(cx * scale, cy *scale + 8 * scale, 8)
+		qmenu.draw_character(cx * scale, cy *scale + 8 * scale, 8)
 		width -= 1
 		cx += 8
 
 
 	# draw right side
 	cy = y
-	qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 3)
+	qmenu.draw_character(cx * scale, cy * scale, 3)
 	for n in range(lines):
 
 		cy += 8
-		qmenu.Menu_DrawCharacter(cx * scale, cy * scale, 6)
+		qmenu.draw_character(cx * scale, cy * scale, 6)
 
 
-	qmenu.Menu_DrawCharacter(cx * scale, cy * scale + 8 * scale, 9)
+	qmenu.draw_character(cx * scale, cy * scale + 8 * scale, 9)
 
-s_main = qmenu_h.menuframework_s() #static menuframework_s
-s_plaque = qmenu_h.menubitmap_s() #static menubitmap_s
-s_logo = qmenu_h.menubitmap_s() #static menubitmap_s
-s_game = qmenu_h.menubitmap_s() #static menubitmap_s
-s_multiplayer = qmenu_h.menubitmap_s() #static menubitmap_s
-s_options = qmenu_h.menubitmap_s() #static menubitmap_s
-s_video = qmenu_h.menubitmap_s() #static menubitmap_s
-s_quit = qmenu_h.menubitmap_s() #static menubitmap_s
+s_main = qmenu.MenuFramework() #static menuframework_s
+s_plaque = qmenu.Bitmap() #static menubitmap_s
+s_logo = qmenu.Bitmap() #static menubitmap_s
+s_game = qmenu.Bitmap() #static menubitmap_s
+s_multiplayer = qmenu.Bitmap() #static menubitmap_s
+s_options = qmenu.Bitmap() #static menubitmap_s
+s_video = qmenu.Bitmap() #static menubitmap_s
+s_quit = qmenu.Bitmap() #static menubitmap_s
 
 def GameFunc(unused): #void * (static)
 
@@ -569,7 +568,7 @@ def InitMainMenu(): # (static)
 	char * names[] = { "m_main_game", "m_main_multiplayer", "m_main_options", "m_main_video", "m_main_quit", NULL };
 	int tmp = s_main.cursor;
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 	i = 0
 	x = 0
 	y = 0
@@ -596,72 +595,72 @@ def InitMainMenu(): # (static)
 	s_main.clear() # memset(&s_main, 0, sizeof( menuframework_s ))
 	s_main.cursor = tmp
 	w, h = vid.Draw_GetPicSize("m_main_plaque")
-	s_plaque.generic.type = qmenu_h.MTYPE_BITMAP
-	s_plaque.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_INACTIVE
-	s_plaque.generic.x = (x - (m_cursor_width + 5) - w)
-	s_plaque.generic.y = y
-	s_plaque.generic.name = "m_main_plaque"
-	s_plaque.generic.callback = None
+	s_plaque.type = qmenu.ItemType.BITMAP
+	s_plaque.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.INACTIVE
+	s_plaque.x = (x - (m_cursor_width + 5) - w)
+	s_plaque.y = y
+	s_plaque.name = "m_main_plaque"
+	s_plaque.callback = None
 	s_plaque.focuspic = 0
-	s_logo.generic.type = qmenu_h.MTYPE_BITMAP
-	s_logo.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_INACTIVE
-	s_logo.generic.x = (x - (m_cursor_width + 5) - w)
-	s_logo.generic.y = y + h + 5
-	s_logo.generic.name = "m_main_logo"
-	s_logo.generic.callback = None
+	s_logo.type = qmenu.ItemType.BITMAP
+	s_logo.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.INACTIVE
+	s_logo.x = (x - (m_cursor_width + 5) - w)
+	s_logo.y = y + h + 5
+	s_logo.name = "m_main_logo"
+	s_logo.callback = None
 	s_logo.focuspic = 0
 	y += 10
-	s_game.generic.type = qmenu_h.MTYPE_BITMAP
-	s_game.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_HIGHLIGHT_IF_FOCUS
-	s_game.generic.x = x
-	s_game.generic.y = y
-	s_game.generic.name = "m_main_game"
-	s_game.generic.callback = GameFunc
+	s_game.type = qmenu.ItemType.BITMAP
+	s_game.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.HIGHLIGHT_IF_FOCUS
+	s_game.x = x
+	s_game.y = y
+	s_game.name = "m_main_game"
+	s_game.callback = GameFunc
 	s_game.focuspic = "m_main_game_sel"
-	w, h = vid.Draw_GetPicSize(s_game.generic.name)
+	w, h = vid.Draw_GetPicSize(s_game.name)
 	y += h + 8
-	s_multiplayer.generic.type = qmenu_h.MTYPE_BITMAP
-	s_multiplayer.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_HIGHLIGHT_IF_FOCUS
-	s_multiplayer.generic.x = x
-	s_multiplayer.generic.y = y
-	s_multiplayer.generic.name = "m_main_multiplayer"
-	s_multiplayer.generic.callback = MultiplayerFunc
+	s_multiplayer.type = qmenu.ItemType.BITMAP
+	s_multiplayer.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.HIGHLIGHT_IF_FOCUS
+	s_multiplayer.x = x
+	s_multiplayer.y = y
+	s_multiplayer.name = "m_main_multiplayer"
+	s_multiplayer.callback = MultiplayerFunc
 	s_multiplayer.focuspic = "m_main_multiplayer_sel"
-	w, h = vid.Draw_GetPicSize(s_multiplayer.generic.name)
+	w, h = vid.Draw_GetPicSize(s_multiplayer.name)
 	y += h + 8
-	s_options.generic.type = qmenu_h.MTYPE_BITMAP
-	s_options.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_HIGHLIGHT_IF_FOCUS
-	s_options.generic.x = x
-	s_options.generic.y = y
-	s_options.generic.name = "m_main_options"
-	s_options.generic.callback = OptionsFunc
+	s_options.type = qmenu.ItemType.BITMAP
+	s_options.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.HIGHLIGHT_IF_FOCUS
+	s_options.x = x
+	s_options.y = y
+	s_options.name = "m_main_options"
+	s_options.callback = OptionsFunc
 	s_options.focuspic = "m_main_options_sel"
-	w, h = vid.Draw_GetPicSize(s_options.generic.name)
+	w, h = vid.Draw_GetPicSize(s_options.name)
 	y += h + 8
-	s_video.generic.type = qmenu_h.MTYPE_BITMAP
-	s_video.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_HIGHLIGHT_IF_FOCUS
-	s_video.generic.x = x
-	s_video.generic.y = y
-	s_video.generic.name = "m_main_video"
-	s_video.generic.callback = VideoFunc
+	s_video.type = qmenu.ItemType.BITMAP
+	s_video.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.HIGHLIGHT_IF_FOCUS
+	s_video.x = x
+	s_video.y = y
+	s_video.name = "m_main_video"
+	s_video.callback = VideoFunc
 	s_video.focuspic = "m_main_video_sel"
-	w, h = vid.Draw_GetPicSize(s_video.generic.name)
+	w, h = vid.Draw_GetPicSize(s_video.name)
 	y += h + 8
-	s_quit.generic.type = qmenu_h.MTYPE_BITMAP
-	s_quit.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY | qmenu_h.QMF_HIGHLIGHT_IF_FOCUS
-	s_quit.generic.x = x
-	s_quit.generic.y = y
-	s_quit.generic.name = "m_main_quit"
-	s_quit.generic.callback = QuitFunc
+	s_quit.type = qmenu.ItemType.BITMAP
+	s_quit.flags = qmenu.ItemFlags.LEFT_JUSTIFY | qmenu.ItemFlags.HIGHLIGHT_IF_FOCUS
+	s_quit.x = x
+	s_quit.y = y
+	s_quit.name = "m_main_quit"
+	s_quit.callback = QuitFunc
 	s_quit.focuspic = "m_main_quit_sel"
-	qmenu.Menu_AddItem(s_main, s_plaque)
-	qmenu.Menu_AddItem(s_main, s_logo)
-	qmenu.Menu_AddItem(s_main, s_game)
-	qmenu.Menu_AddItem(s_main, s_multiplayer)
-	qmenu.Menu_AddItem(s_main, s_options)
-	qmenu.Menu_AddItem(s_main, s_video)
-	qmenu.Menu_AddItem(s_main, s_quit)
-	qmenu.Menu_Center(s_main)
+	qmenu.add_item(s_main, s_plaque)
+	qmenu.add_item(s_main, s_logo)
+	qmenu.add_item(s_main, s_game)
+	qmenu.add_item(s_main, s_multiplayer)
+	qmenu.add_item(s_main, s_options)
+	qmenu.add_item(s_main, s_video)
+	qmenu.add_item(s_main, s_quit)
+	qmenu.center_menu(s_main)
 
 def M_Main_Draw(m): #menuframework_s * (static)
 
@@ -669,8 +668,8 @@ def M_Main_Draw(m): #menuframework_s * (static)
 	const menucommon_s *item;
 	"""
 
-	qmenu.Menu_Draw(m)
-	item = qmenu.Menu_ItemAtCursor(m)
+	qmenu.draw_menu(m)
+	item = qmenu.item_at_cursor(m)
 	if item:
 
 		M_DrawCursor(item.x - m_cursor_width, item.y, (cl_main.cls.realtime / 100) % NUM_CURSOR_FRAMES)
@@ -680,14 +679,14 @@ def M_Menu_Main_f(): #
 	InitMainMenu()
 	s_main.draw = M_Main_Draw
 	s_main.key = Default_MenuKey
-	qmenu.Menu_AdjustCursor(s_main, 1)
+	qmenu.adjust_cursor(s_main, 1)
 	M_PushMenu(s_main)
 
-s_multiplayer_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_join_network_server_action = qmenu_h.menuaction_s() #static menuaction_s
-s_start_network_server_action = qmenu_h.menuaction_s() #static menuaction_s
-s_player_setup_action = qmenu_h.menuaction_s() #static menuaction_s
-s_customize_options_action = qmenu_h.menuaction_s() #static menuaction_s
+s_multiplayer_menu = qmenu.MenuFramework() #static menuframework_s
+s_join_network_server_action = qmenu.Action() #static menuaction_s
+s_start_network_server_action = qmenu.Action() #static menuaction_s
+s_player_setup_action = qmenu.Action() #static menuaction_s
+s_customize_options_action = qmenu.Action() #static menuaction_s
 
 def PlayerSetupFunc(unused): #void * (static)
 
@@ -710,41 +709,41 @@ def Multiplayer_MenuInit(): # (static)
 	"""
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_multiplayer_menu.x = int(int(vid.viddef.width * 0.50) - 64 * scale) # int x
-	s_multiplayer_menu.nitems = 0
+	s_multiplayer_menu.items.clear()
 	s_multiplayer_menu.banner = "m_banner_multiplayer"
-	s_join_network_server_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_join_network_server_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_join_network_server_action.generic.x = 0
-	s_join_network_server_action.generic.y = 0
-	s_join_network_server_action.generic.name = " join network server"
-	s_join_network_server_action.generic.callback = JoinNetworkServerFunc
-	s_start_network_server_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_start_network_server_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_start_network_server_action.generic.x = 0
-	s_start_network_server_action.generic.y = 10
-	s_start_network_server_action.generic.name = " start network server"
-	s_start_network_server_action.generic.callback = StartNetworkServerFunc
-	s_player_setup_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_player_setup_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_player_setup_action.generic.x = 0
-	s_player_setup_action.generic.y = 20
-	s_player_setup_action.generic.name = " player setup"
-	s_player_setup_action.generic.callback = PlayerSetupFunc
-	s_customize_options_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_customize_options_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_customize_options_action.generic.x = 0
-	s_customize_options_action.generic.y = 30
-	s_customize_options_action.generic.name = " customize controls"
-	s_customize_options_action.generic.callback = MultplayerCustomizeControlsFunc
-	qmenu.Menu_AddItem(s_multiplayer_menu, s_join_network_server_action)
-	qmenu.Menu_AddItem(s_multiplayer_menu, s_start_network_server_action)
-	qmenu.Menu_AddItem(s_multiplayer_menu, s_player_setup_action)
-	qmenu.Menu_AddItem(s_multiplayer_menu, s_customize_options_action)
-	qmenu.Menu_SetStatusBar(s_multiplayer_menu, None)
-	qmenu.Menu_Center(s_multiplayer_menu)
+	s_join_network_server_action.type = qmenu.ItemType.ACTION
+	s_join_network_server_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_join_network_server_action.x = 0
+	s_join_network_server_action.y = 0
+	s_join_network_server_action.name = " join network server"
+	s_join_network_server_action.callback = JoinNetworkServerFunc
+	s_start_network_server_action.type = qmenu.ItemType.ACTION
+	s_start_network_server_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_start_network_server_action.x = 0
+	s_start_network_server_action.y = 10
+	s_start_network_server_action.name = " start network server"
+	s_start_network_server_action.callback = StartNetworkServerFunc
+	s_player_setup_action.type = qmenu.ItemType.ACTION
+	s_player_setup_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_player_setup_action.x = 0
+	s_player_setup_action.y = 20
+	s_player_setup_action.name = " player setup"
+	s_player_setup_action.callback = PlayerSetupFunc
+	s_customize_options_action.type = qmenu.ItemType.ACTION
+	s_customize_options_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_customize_options_action.x = 0
+	s_customize_options_action.y = 30
+	s_customize_options_action.name = " customize controls"
+	s_customize_options_action.callback = MultplayerCustomizeControlsFunc
+	qmenu.add_item(s_multiplayer_menu, s_join_network_server_action)
+	qmenu.add_item(s_multiplayer_menu, s_start_network_server_action)
+	qmenu.add_item(s_multiplayer_menu, s_player_setup_action)
+	qmenu.add_item(s_multiplayer_menu, s_customize_options_action)
+	qmenu.set_status_bar(s_multiplayer_menu, None)
+	qmenu.center_menu(s_multiplayer_menu)
 
 def M_Menu_Multiplayer_f(): # (static)
 
@@ -756,9 +755,9 @@ def M_Menu_Multiplayer_f(): # (static)
 bindnames = [["+attack", "attack"], ["weapnext", "next weapon"], ["weapprev", "previous weapon"], ["+forward", "walk forward"], ["+back", "backpedal"], ["+left", "turn left"], ["+right", "turn right"], ["+speed", "run"], ["+moveleft", "step left"], ["+moveright", "step right"], ["+strafe", "sidestep"], ["+lookup", "look up"], ["+lookdown", "look down"], ["centerview", "center view"], ["+mlook", "mouse look"], ["+klook", "keyboard look"], ["+moveup", "up / jump"], ["+movedown", "down / crouch"], ["inven", "inventory"], ["invuse", "use item"], ["invdrop", "drop item"], ["invprev", "prev item"], ["invnext", "next item"], ["cmd help", "help computer"]] #char *[][2]
 keys_cursor = 0 #int
 menukeyitem_bind = 0 #static int
-s_keys_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_joy_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_keys_actions = [qmenu_h.menuaction_s() for i in range(len(bindnames))] #static menuaction_s[ARRLEN(bindnames)]
+s_keys_menu = qmenu.MenuFramework() #static menuframework_s
+s_joy_menu = qmenu.MenuFramework() #static menuframework_s
+s_keys_actions = [qmenu.Action() for i in range(len(bindnames))] #static menuaction_s[ARRLEN(bindnames)]
 
 def M_UnbindCommand(command, scope): #char *, int (static)
 
@@ -769,16 +768,16 @@ def M_UnbindCommand(command, scope): #char *, int (static)
 	begin = 0
 	end = keyboard_h.K_LAST
 
-	if scope == qmenu_h.KEYS_KEYBOARD_MOUSE:
+	if scope == qmenu.KeyFilter.KEYBOARD_MOUSE:
 
 		end = keyboard_h.K_JOY_FIRST_BTN
 
-	elif scope == qmenu_h.KEYS_CONTROLLER:
+	elif scope == qmenu.KeyFilter.CONTROLLER:
 
 		begin = keyboard_h.K_JOY_FIRST_BTN
 		end = keyboard_h.K_JOY_FIRST_BTN_ALT
 
-	elif scope == qmenu_h.KEYS_CONTROLLER_ALT:
+	elif scope == qmenu.KeyFilter.CONTROLLER_ALT:
 
 		begin = keyboard_h.K_JOY_FIRST_BTN_ALT
 
@@ -786,7 +785,7 @@ def M_UnbindCommand(command, scope): #char *, int (static)
 	for j in range(begin, end):
 
 		#const char *b;
-		b = cl_keyboard.keybindings[j]
+		b = cl_keyboard.keys.bindings[j]
 		if not b:
 
 			continue
@@ -794,7 +793,7 @@ def M_UnbindCommand(command, scope): #char *, int (static)
 
 		if (b == command):
 
-			cl_keyboard.Key_SetBinding(j, "")
+			cl_keyboard.keys.bind(j, "")
 
 def M_FindKeysForCommand(command, twokeys, scope): #char *, int *, int (static)
 
@@ -806,16 +805,16 @@ def M_FindKeysForCommand(command, twokeys, scope): #char *, int *, int (static)
 	begin = 0
 	end = keyboard_h.K_LAST
 
-	if scope == qmenu_h.KEYS_KEYBOARD_MOUSE:
+	if scope == qmenu.KeyFilter.KEYBOARD_MOUSE:
 
 		end = keyboard_h.K_JOY_FIRST_BTN
 
-	elif scope == qmenu_h.KEYS_CONTROLLER:
+	elif scope == qmenu.KeyFilter.CONTROLLER:
 
 		begin = keyboard_h.K_JOY_FIRST_BTN
 		end = keyboard_h.K_JOY_FIRST_BTN_ALT
 
-	elif scope == qmenu_h.KEYS_CONTROLLER_ALT:
+	elif scope == qmenu.KeyFilter.CONTROLLER_ALT:
 
 		begin = keyboard_h.K_JOY_FIRST_BTN_ALT
 
@@ -825,7 +824,7 @@ def M_FindKeysForCommand(command, twokeys, scope): #char *, int *, int (static)
 	for j in range(begin, end):
 
 		#const char *b;
-		b = cl_keyboard.keybindings[j]
+		b = cl_keyboard.keys.bindings[j]
 		if not b:
 
 			continue
@@ -846,7 +845,7 @@ def KeyCursorDrawFunc(menu): #menuframework_s * (static)
 	int c;
 	"""
 
-	if not qmenu.Menu_ItemAtCursor(menu):
+	if not qmenu.item_at_cursor(menu):
 
 		return
 
@@ -860,7 +859,7 @@ def KeyCursorDrawFunc(menu): #menuframework_s * (static)
 		c = int(12 + (int(system.Sys_Milliseconds() / 250) & 1)) # C int
 
 
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 	vid.Draw_CharScaled(menu.x, (menu.y + menu.cursor * 9) * scale, c, scale)
 
 def DrawKeyBindingFunc(self): #void * (static)
@@ -872,24 +871,24 @@ def DrawKeyBindingFunc(self): #void * (static)
 	"""
 	keys = [0] * 2
 	a = self
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
-	M_FindKeysForCommand(bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_KEYBOARD_MOUSE)
+	M_FindKeysForCommand(bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.KEYBOARD_MOUSE)
 	if keys[0] == -1:
 
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, "???")
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, "???")
 
 	else:
 
 		#int x;
 		#const char *name;
-		name = cl_keyboard.Key_KeynumToString(keys[0])
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, name)
+		name = cl_keyboard.key_name(keys[0])
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, name)
 		x = len(name) * 8
 		if keys[1] != -1:
 
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 24 * scale + (x * scale), a.generic.y + a.generic.parent.y, "or")
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 48 * scale + (x * scale), a.generic.y + a.generic.parent.y, cl_keyboard.Key_KeynumToString(keys[1]))
+			qmenu.draw_string(a.x + a.parent.x + 24 * scale + (x * scale), a.y + a.parent.y, "or")
+			qmenu.draw_string(a.x + a.parent.x + 48 * scale + (x * scale), a.y + a.parent.y, cl_keyboard.key_name(keys[1]))
 
 def KeyBindingFunc(self): #void * (static)
 	global menukeyitem_bind
@@ -901,14 +900,14 @@ def KeyBindingFunc(self): #void * (static)
 	a = self
 	keys = [0] * 2
 
-	M_FindKeysForCommand(bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_KEYBOARD_MOUSE)
+	M_FindKeysForCommand(bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.KEYBOARD_MOUSE)
 	if keys[1] != -1:
 
-		M_UnbindCommand(bindnames[a.generic.localdata[0]][0], qmenu_h.KEYS_KEYBOARD_MOUSE)
+		M_UnbindCommand(bindnames[a.localdata[0]][0], qmenu.KeyFilter.KEYBOARD_MOUSE)
 
 
 	menukeyitem_bind = True
-	qmenu.Menu_SetStatusBar(s_keys_menu, "press a key or button for this action")
+	qmenu.set_status_bar(s_keys_menu, "press a key or button for this action")
 
 def Keys_MenuInit(): # (static)
 
@@ -917,22 +916,22 @@ def Keys_MenuInit(): # (static)
 	"""
 
 	s_keys_menu.x = int(vid.viddef.width * 0.50)
-	s_keys_menu.nitems = 0
+	s_keys_menu.items.clear()
 	s_keys_menu.cursordraw = KeyCursorDrawFunc
 	for i in range(len(bindnames)):
 
-		s_keys_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_keys_actions[i].generic.flags = qmenu_h.QMF_GRAYED
-		s_keys_actions[i].generic.x = 0
-		s_keys_actions[i].generic.y = (i * 9)
-		s_keys_actions[i].generic.ownerdraw = DrawKeyBindingFunc
-		s_keys_actions[i].generic.localdata[0] = i
-		s_keys_actions[i].generic.name = bindnames[s_keys_actions[i].generic.localdata[0]][1]
-		qmenu.Menu_AddItem(s_keys_menu, s_keys_actions[i])
+		s_keys_actions[i].type = qmenu.ItemType.ACTION
+		s_keys_actions[i].flags = qmenu.ItemFlags.GRAYED
+		s_keys_actions[i].x = 0
+		s_keys_actions[i].y = (i * 9)
+		s_keys_actions[i].ownerdraw = DrawKeyBindingFunc
+		s_keys_actions[i].localdata[0] = i
+		s_keys_actions[i].name = bindnames[s_keys_actions[i].localdata[0]][1]
+		qmenu.add_item(s_keys_menu, s_keys_actions[i])
 
 
-	qmenu.Menu_SetStatusBar(s_keys_menu, "ENTER to change, BACKSPACE to clear")
-	qmenu.Menu_Center(s_keys_menu)
+	qmenu.set_status_bar(s_keys_menu, "ENTER to change, BACKSPACE to clear")
+	qmenu.center_menu(s_keys_menu)
 
 def Keys_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 	global menukeyitem_bind
@@ -940,7 +939,7 @@ def Keys_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 	"""
 	menuaction_s *item = (menuaction_s *)Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
 	if menukeyitem_bind:
 
@@ -949,26 +948,26 @@ def Keys_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 
 			#char cmd[1024];
 			cmd = [None] * 1024
-			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.Key_KeynumToString(key), bindnames[item.generic.localdata[0]][0],) # Com_sprintf
+			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.key_name(key), bindnames[item.localdata[0]][0],) # Com_sprintf
 			cmdparser.Cbuf_InsertText(cmd)
 
 
-		qmenu.Menu_SetStatusBar(m, "ENTER to change, BACKSPACE to clear")
+		qmenu.set_status_bar(m, "ENTER to change, BACKSPACE to clear")
 		menukeyitem_bind = False
-		return qmenu.menu_out_sound
+		return qmenu.MENU_OUT_SOUND
 
 
 	key = Key_GetMenuKey(key)
 	if key == keyboard_h.K_ENTER:
 
 		KeyBindingFunc(item)
-		return qmenu.menu_in_sound
+		return qmenu.MENU_IN_SOUND
 
 	elif key == keyboard_h.K_DEL or key == keyboard_h.K_BACKSPACE:
 
 		# delete bindings
-		M_UnbindCommand(bindnames[item.generic.localdata[0]][0], qmenu_h.KEYS_KEYBOARD_MOUSE)
-		return qmenu.menu_out_sound
+		M_UnbindCommand(bindnames[item.localdata[0]][0], qmenu.KeyFilter.KEYBOARD_MOUSE)
+		return qmenu.MENU_OUT_SOUND
 
 	else:
 
@@ -982,8 +981,8 @@ def M_Menu_Keys_f(): # (static)
 	M_PushMenu(s_keys_menu)
 
 multiplayer_key_bindnames = [["score", "score"], ["messagemode", "chat"], ["messagemode2", "team chat"], ["wave 1", "wave 1"], ["wave 2", "wave 2"], ["wave 3", "wave 3"], ["wave 4", "wave 4"]] #char *[][2]
-s_multiplayer_keys_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_multiplayer_keys_actions = [qmenu_h.menuaction_s() for i in range(len(multiplayer_key_bindnames))] #static menuaction_s[ARRLEN(multiplayer_key_bindnames)]
+s_multiplayer_keys_menu = qmenu.MenuFramework() #static menuframework_s
+s_multiplayer_keys_actions = [qmenu.Action() for i in range(len(multiplayer_key_bindnames))] #static menuaction_s[ARRLEN(multiplayer_key_bindnames)]
 
 def MultiplayerDrawKeyBindingFunc(self): #void * (static)
 
@@ -994,24 +993,24 @@ def MultiplayerDrawKeyBindingFunc(self): #void * (static)
 	"""
 	keys = [0] * 2
 	a = self
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
-	M_FindKeysForCommand(multiplayer_key_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_ALL)
+	M_FindKeysForCommand(multiplayer_key_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.ALL)
 	if keys[0] == -1:
 
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, "???")
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, "???")
 
 	else:
 
 		#int x;
 		#const char *name;
-		name = cl_keyboard.Key_KeynumToString(keys[0])
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, name)
+		name = cl_keyboard.key_name(keys[0])
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, name)
 		x = len(name) * 8
 		if keys[1] != -1:
 
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 24 * scale + (x * scale), a.generic.y + a.generic.parent.y, "or")
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 48 * scale + (x * scale), a.generic.y + a.generic.parent.y, cl_keyboard.Key_KeynumToString(keys[1]))
+			qmenu.draw_string(a.x + a.parent.x + 24 * scale + (x * scale), a.y + a.parent.y, "or")
+			qmenu.draw_string(a.x + a.parent.x + 48 * scale + (x * scale), a.y + a.parent.y, cl_keyboard.key_name(keys[1]))
 
 def MultiplayerKeyBindingFunc(self): #void * (static)
 	global menukeyitem_bind
@@ -1023,14 +1022,14 @@ def MultiplayerKeyBindingFunc(self): #void * (static)
 	a = self
 	keys = [0] * 2
 
-	M_FindKeysForCommand(multiplayer_key_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_ALL)
+	M_FindKeysForCommand(multiplayer_key_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.ALL)
 	if keys[1] != -1:
 
-		M_UnbindCommand(multiplayer_key_bindnames[a.generic.localdata[0]][0], qmenu_h.KEYS_ALL)
+		M_UnbindCommand(multiplayer_key_bindnames[a.localdata[0]][0], qmenu.KeyFilter.ALL)
 
 
 	menukeyitem_bind = True
-	qmenu.Menu_SetStatusBar(s_multiplayer_keys_menu, "press a key or button for this action")
+	qmenu.set_status_bar(s_multiplayer_keys_menu, "press a key or button for this action")
 
 def MultiplayerKeys_MenuInit(): # (static)
 
@@ -1039,22 +1038,22 @@ def MultiplayerKeys_MenuInit(): # (static)
 	"""
 
 	s_multiplayer_keys_menu.x = int(vid.viddef.width * 0.50)
-	s_multiplayer_keys_menu.nitems = 0
+	s_multiplayer_keys_menu.items.clear()
 	s_multiplayer_keys_menu.cursordraw = KeyCursorDrawFunc
 	for i in range(len(multiplayer_key_bindnames)):
 
-		s_multiplayer_keys_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_multiplayer_keys_actions[i].generic.flags = qmenu_h.QMF_GRAYED
-		s_multiplayer_keys_actions[i].generic.x = 0
-		s_multiplayer_keys_actions[i].generic.y = (i * 9)
-		s_multiplayer_keys_actions[i].generic.ownerdraw = MultiplayerDrawKeyBindingFunc
-		s_multiplayer_keys_actions[i].generic.localdata[0] = i
-		s_multiplayer_keys_actions[i].generic.name = multiplayer_key_bindnames[s_multiplayer_keys_actions[i].generic.localdata[0]][1]
-		qmenu.Menu_AddItem(s_multiplayer_keys_menu, s_multiplayer_keys_actions[i])
+		s_multiplayer_keys_actions[i].type = qmenu.ItemType.ACTION
+		s_multiplayer_keys_actions[i].flags = qmenu.ItemFlags.GRAYED
+		s_multiplayer_keys_actions[i].x = 0
+		s_multiplayer_keys_actions[i].y = (i * 9)
+		s_multiplayer_keys_actions[i].ownerdraw = MultiplayerDrawKeyBindingFunc
+		s_multiplayer_keys_actions[i].localdata[0] = i
+		s_multiplayer_keys_actions[i].name = multiplayer_key_bindnames[s_multiplayer_keys_actions[i].localdata[0]][1]
+		qmenu.add_item(s_multiplayer_keys_menu, s_multiplayer_keys_actions[i])
 
 
-	qmenu.Menu_SetStatusBar(s_multiplayer_keys_menu, "ENTER to change, BACKSPACE to clear")
-	qmenu.Menu_Center(s_multiplayer_keys_menu)
+	qmenu.set_status_bar(s_multiplayer_keys_menu, "ENTER to change, BACKSPACE to clear")
+	qmenu.center_menu(s_multiplayer_keys_menu)
 
 def MultiplayerKeys_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 	global menukeyitem_bind
@@ -1062,7 +1061,7 @@ def MultiplayerKeys_MenuKey(m, key): #menuframework_s *, int (returns static con
 	"""
 	menuaction_s *item = (menuaction_s *)Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
 	if menukeyitem_bind:
 
@@ -1071,26 +1070,26 @@ def MultiplayerKeys_MenuKey(m, key): #menuframework_s *, int (returns static con
 
 			#char cmd[1024];
 			cmd = [None] * 1024
-			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.Key_KeynumToString(key), multiplayer_key_bindnames[item.generic.localdata[0]][0],) # Com_sprintf
+			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.key_name(key), multiplayer_key_bindnames[item.localdata[0]][0],) # Com_sprintf
 			cmdparser.Cbuf_InsertText(cmd)
 
 
-		qmenu.Menu_SetStatusBar(m, "ENTER to change, BACKSPACE to clear")
+		qmenu.set_status_bar(m, "ENTER to change, BACKSPACE to clear")
 		menukeyitem_bind = False
-		return qmenu.menu_out_sound
+		return qmenu.MENU_OUT_SOUND
 
 
 	key = Key_GetMenuKey(key)
 	if key == keyboard_h.K_ENTER:
 
 		MultiplayerKeyBindingFunc(item)
-		return qmenu.menu_in_sound
+		return qmenu.MENU_IN_SOUND
 
 	elif key == keyboard_h.K_DEL or key == keyboard_h.K_BACKSPACE:
 
 		# delete bindings
-		M_UnbindCommand(multiplayer_key_bindnames[item.generic.localdata[0]][0], qmenu_h.KEYS_ALL)
-		return qmenu.menu_out_sound
+		M_UnbindCommand(multiplayer_key_bindnames[item.localdata[0]][0], qmenu.KeyFilter.ALL)
+		return qmenu.MENU_OUT_SOUND
 
 	else:
 
@@ -1123,12 +1122,12 @@ def GamepadMenu_StatusPrompt(m): #menuframework_s * (static)
 		btn_cancel = keyboard_h.K_BTN_EAST
 
 
-	m_gamepadbind_statusbar = ("%s assigns, %s clears, %s exits" % (cl_keyboard.Key_KeynumToString_Joy(btn_confirm), cl_keyboard.Key_KeynumToString_Joy(keyboard_h.K_BTN_NORTH), cl_keyboard.Key_KeynumToString_Joy(btn_cancel),))[:64 - 1] # snprintf
-	qmenu.Menu_SetStatusBar(m, m_gamepadbind_statusbar)
+	m_gamepadbind_statusbar = ("%s assigns, %s clears, %s exits" % (cl_keyboard.gamepad_key_name(btn_confirm), cl_keyboard.gamepad_key_name(keyboard_h.K_BTN_NORTH), cl_keyboard.gamepad_key_name(btn_cancel),))[:64 - 1] # snprintf
+	qmenu.set_status_bar(m, m_gamepadbind_statusbar)
 
 controller_bindnames = [["+attack", "attack"], ["+moveup", "up / jump"], ["+movedown", "down / crouch"], ["weapnext", "next weapon"], ["weapprev", "previous weapon"], ["cycleweap weapon_plasmabeam weapon_boomer weapon_chaingun weapon_etf_rifle weapon_machinegun weapon_blaster", "long range: quickswitch 1"], ["cycleweap weapon_supershotgun weapon_shotgun weapon_chainfist", "close range: quickswitch 2"], ["cycleweap weapon_phalanx weapon_rocketlauncher weapon_proxlauncher weapon_grenadelauncher ammo_grenades", "explosives: quickswitch 3"], ["cycleweap weapon_bfg weapon_disintegrator weapon_railgun weapon_hyperblaster ammo_tesla ammo_trap", "special: quickswitch 4"], ["prefweap weapon_railgun weapon_plasmabeam weapon_boomer weapon_hyperblaster weapon_chaingun weapon_supershotgun weapon_etf_rifle weapon_machinegun weapon_shotgun weapon_blaster", "best safe weapon"], ["prefweap weapon_bfg weapon_disintegrator weapon_phalanx weapon_railgun weapon_rocketlauncher weapon_plasmabeam weapon_boomer weapon_hyperblaster weapon_grenadelauncher weapon_chaingun weapon_proxlauncher ammo_grenades weapon_supershotgun", "best unsafe weapon"], ["centerview", "center view"], ["inven", "inventory"], ["invuse", "use item"], ["invdrop", "drop item"], ["invprev", "prev item"], ["invnext", "next item"], ["cmd help", "help computer"], ["+gyroaction", "gyro off / on"], ["+joyaltselector", "alt buttons modifier"]] #char *[][2]
-s_controller_buttons_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_controller_buttons_actions = [qmenu_h.menuaction_s() for i in range(len(controller_bindnames))] #static menuaction_s[ARRLEN(controller_bindnames)]
+s_controller_buttons_menu = qmenu.MenuFramework() #static menuframework_s
+s_controller_buttons_actions = [qmenu.Action() for i in range(len(controller_bindnames))] #static menuaction_s[ARRLEN(controller_bindnames)]
 
 def DrawControllerButtonBindingFunc(self): #void * (static)
 
@@ -1139,24 +1138,24 @@ def DrawControllerButtonBindingFunc(self): #void * (static)
 	"""
 	keys = [0] * 2
 	a = self
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
-	M_FindKeysForCommand(controller_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_CONTROLLER)
+	M_FindKeysForCommand(controller_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.CONTROLLER)
 	if keys[0] == -1:
 
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, "???")
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, "???")
 
 	else:
 
 		#int x;
 		#const char *name;
-		name = cl_keyboard.Key_KeynumToString_Joy(keys[0])
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, name)
+		name = cl_keyboard.gamepad_key_name(keys[0])
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, name)
 		x = len(name) * 8
 		if keys[1] != -1:
 
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 24 * scale + (x * scale), a.generic.y + a.generic.parent.y, "or")
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 48 * scale + (x * scale), a.generic.y + a.generic.parent.y, cl_keyboard.Key_KeynumToString_Joy(keys[1]))
+			qmenu.draw_string(a.x + a.parent.x + 24 * scale + (x * scale), a.y + a.parent.y, "or")
+			qmenu.draw_string(a.x + a.parent.x + 48 * scale + (x * scale), a.y + a.parent.y, cl_keyboard.gamepad_key_name(keys[1]))
 
 def ControllerButtonBindingFunc(self): #void * (static)
 	global menukeyitem_bind
@@ -1168,14 +1167,14 @@ def ControllerButtonBindingFunc(self): #void * (static)
 	a = self
 	keys = [0] * 2
 
-	M_FindKeysForCommand(controller_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_CONTROLLER)
+	M_FindKeysForCommand(controller_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.CONTROLLER)
 	if keys[1] != -1:
 
-		M_UnbindCommand(controller_bindnames[a.generic.localdata[0]][0], qmenu_h.KEYS_CONTROLLER)
+		M_UnbindCommand(controller_bindnames[a.localdata[0]][0], qmenu.KeyFilter.CONTROLLER)
 
 
 	menukeyitem_bind = True
-	qmenu.Menu_SetStatusBar(s_controller_buttons_menu, "press a button for this action")
+	qmenu.set_status_bar(s_controller_buttons_menu, "press a button for this action")
 
 def ControllerButtons_MenuInit(): # (static)
 
@@ -1184,22 +1183,22 @@ def ControllerButtons_MenuInit(): # (static)
 	"""
 
 	s_controller_buttons_menu.x = int(vid.viddef.width * 0.50)
-	s_controller_buttons_menu.nitems = 0
+	s_controller_buttons_menu.items.clear()
 	s_controller_buttons_menu.cursordraw = KeyCursorDrawFunc
 	for i in range(len(controller_bindnames)):
 
-		s_controller_buttons_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_controller_buttons_actions[i].generic.flags = qmenu_h.QMF_GRAYED
-		s_controller_buttons_actions[i].generic.x = 0
-		s_controller_buttons_actions[i].generic.y = (i * 9)
-		s_controller_buttons_actions[i].generic.ownerdraw = DrawControllerButtonBindingFunc
-		s_controller_buttons_actions[i].generic.localdata[0] = i
-		s_controller_buttons_actions[i].generic.name = controller_bindnames[s_controller_buttons_actions[i].generic.localdata[0]][1]
-		qmenu.Menu_AddItem(s_controller_buttons_menu, s_controller_buttons_actions[i])
+		s_controller_buttons_actions[i].type = qmenu.ItemType.ACTION
+		s_controller_buttons_actions[i].flags = qmenu.ItemFlags.GRAYED
+		s_controller_buttons_actions[i].x = 0
+		s_controller_buttons_actions[i].y = (i * 9)
+		s_controller_buttons_actions[i].ownerdraw = DrawControllerButtonBindingFunc
+		s_controller_buttons_actions[i].localdata[0] = i
+		s_controller_buttons_actions[i].name = controller_bindnames[s_controller_buttons_actions[i].localdata[0]][1]
+		qmenu.add_item(s_controller_buttons_menu, s_controller_buttons_actions[i])
 
 
 	GamepadMenu_StatusPrompt(s_controller_buttons_menu)
-	qmenu.Menu_Center(s_controller_buttons_menu)
+	qmenu.center_menu(s_controller_buttons_menu)
 
 def ControllerButtons_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 	global menukeyitem_bind
@@ -1207,7 +1206,7 @@ def ControllerButtons_MenuKey(m, key): #menuframework_s *, int (returns static c
 	"""
 	menuaction_s *item = (menuaction_s *)Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
 	if menukeyitem_bind:
 
@@ -1216,25 +1215,25 @@ def ControllerButtons_MenuKey(m, key): #menuframework_s *, int (returns static c
 
 			#char cmd[1024];
 			cmd = [None] * 1024
-			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.Key_KeynumToString(key), controller_bindnames[item.generic.localdata[0]][0],) # Com_sprintf
+			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.key_name(key), controller_bindnames[item.localdata[0]][0],) # Com_sprintf
 			cmdparser.Cbuf_InsertText(cmd)
 
 
 		GamepadMenu_StatusPrompt(m)
 		menukeyitem_bind = False
-		return qmenu.menu_out_sound
+		return qmenu.MENU_OUT_SOUND
 
 
 	key = Key_GetMenuKey(key)
 	if key == keyboard_h.K_ENTER:
 
 		ControllerButtonBindingFunc(item)
-		return qmenu.menu_in_sound
+		return qmenu.MENU_IN_SOUND
 
 	elif key == keyboard_h.K_DEL or key == keyboard_h.K_BACKSPACE:
 
-		M_UnbindCommand(controller_bindnames[item.generic.localdata[0]][0], qmenu_h.KEYS_CONTROLLER)
-		return qmenu.menu_out_sound
+		M_UnbindCommand(controller_bindnames[item.localdata[0]][0], qmenu.KeyFilter.CONTROLLER)
+		return qmenu.MENU_OUT_SOUND
 
 	else:
 
@@ -1248,8 +1247,8 @@ def M_Menu_ControllerButtons_f(): # (static)
 	M_PushMenu(s_controller_buttons_menu)
 
 controller_alt_bindnames = [["weapnext", "next weapon"], ["weapprev", "previous weapon"], ["cycleweap weapon_plasmabeam weapon_boomer weapon_chaingun weapon_etf_rifle weapon_machinegun weapon_blaster", "long range: quickswitch 1"], ["cycleweap weapon_supershotgun weapon_shotgun weapon_chainfist", "close range: quickswitch 2"], ["cycleweap weapon_phalanx weapon_rocketlauncher weapon_proxlauncher weapon_grenadelauncher ammo_grenades", "explosives: quickswitch 3"], ["cycleweap weapon_bfg weapon_disintegrator weapon_railgun weapon_hyperblaster ammo_tesla ammo_trap", "special: quickswitch 4"], ["prefweap weapon_railgun weapon_plasmabeam weapon_boomer weapon_hyperblaster weapon_chaingun weapon_supershotgun weapon_etf_rifle weapon_machinegun weapon_shotgun weapon_blaster", "best safe weapon"], ["prefweap weapon_bfg weapon_disintegrator weapon_phalanx weapon_railgun weapon_rocketlauncher weapon_plasmabeam weapon_boomer weapon_hyperblaster weapon_grenadelauncher weapon_chaingun weapon_proxlauncher ammo_grenades weapon_supershotgun", "best unsafe weapon"], ["centerview", "center view"], ["inven", "inventory"], ["invuse", "use item"], ["invdrop", "drop item"], ["invprev", "prev item"], ["invnext", "next item"], ["use invulnerability", "use invulnerability"], ["use rebreather", "use rebreather"], ["use environment suit", "use environment suit"], ["use power shield", "use power shield"], ["use quad damage", "use quad damage"], ["cmd help", "help computer"]] #char *[][2]
-s_controller_alt_buttons_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_controller_alt_buttons_actions = [qmenu_h.menuaction_s() for i in range(len(controller_alt_bindnames))] #static menuaction_s[ARRLEN(controller_alt_bindnames)]
+s_controller_alt_buttons_menu = qmenu.MenuFramework() #static menuframework_s
+s_controller_alt_buttons_actions = [qmenu.Action() for i in range(len(controller_alt_bindnames))] #static menuaction_s[ARRLEN(controller_alt_bindnames)]
 
 def DrawControllerAltButtonBindingFunc(self): #void * (static)
 
@@ -1260,24 +1259,24 @@ def DrawControllerAltButtonBindingFunc(self): #void * (static)
 	"""
 	keys = [0] * 2
 	a = self
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
-	M_FindKeysForCommand(controller_alt_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_CONTROLLER_ALT)
+	M_FindKeysForCommand(controller_alt_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.CONTROLLER_ALT)
 	if keys[0] == -1:
 
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, "???")
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, "???")
 
 	else:
 
 		#size_t x;
 		#const char *name;
-		name = cl_keyboard.Key_KeynumToString_Joy(keys[0])
-		qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + qmenu_h.RCOLUMN_OFFSET * scale, a.generic.y + a.generic.parent.y, name)
+		name = cl_keyboard.gamepad_key_name(keys[0])
+		qmenu.draw_string(a.x + a.parent.x + qmenu.RCOLUMN_OFFSET * scale, a.y + a.parent.y, name)
 		x = len(name) * 8
 		if keys[1] != -1:
 
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 24 * scale + (x * scale), a.generic.y + a.generic.parent.y, "or")
-			qmenu.Menu_DrawString(a.generic.x + a.generic.parent.x + 48 * scale + (x * scale), a.generic.y + a.generic.parent.y, cl_keyboard.Key_KeynumToString_Joy(keys[1]))
+			qmenu.draw_string(a.x + a.parent.x + 24 * scale + (x * scale), a.y + a.parent.y, "or")
+			qmenu.draw_string(a.x + a.parent.x + 48 * scale + (x * scale), a.y + a.parent.y, cl_keyboard.gamepad_key_name(keys[1]))
 
 def ControllerAltButtonBindingFunc(self): #void * (static)
 	global menukeyitem_bind
@@ -1289,14 +1288,14 @@ def ControllerAltButtonBindingFunc(self): #void * (static)
 	a = self
 	keys = [0] * 2
 
-	M_FindKeysForCommand(controller_alt_bindnames[a.generic.localdata[0]][0], keys, qmenu_h.KEYS_CONTROLLER_ALT)
+	M_FindKeysForCommand(controller_alt_bindnames[a.localdata[0]][0], keys, qmenu.KeyFilter.CONTROLLER_ALT)
 	if keys[1] != -1:
 
-		M_UnbindCommand(controller_alt_bindnames[a.generic.localdata[0]][0], qmenu_h.KEYS_CONTROLLER_ALT)
+		M_UnbindCommand(controller_alt_bindnames[a.localdata[0]][0], qmenu.KeyFilter.CONTROLLER_ALT)
 
 
 	menukeyitem_bind = True
-	qmenu.Menu_SetStatusBar(s_controller_alt_buttons_menu, "press a button for this action")
+	qmenu.set_status_bar(s_controller_alt_buttons_menu, "press a button for this action")
 
 def ControllerAltButtons_MenuInit(): # (static)
 
@@ -1305,22 +1304,22 @@ def ControllerAltButtons_MenuInit(): # (static)
 	"""
 
 	s_controller_alt_buttons_menu.x = int(vid.viddef.width * 0.50)
-	s_controller_alt_buttons_menu.nitems = 0
+	s_controller_alt_buttons_menu.items.clear()
 	s_controller_alt_buttons_menu.cursordraw = KeyCursorDrawFunc
 	for i in range(len(controller_alt_bindnames)):
 
-		s_controller_alt_buttons_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_controller_alt_buttons_actions[i].generic.flags = qmenu_h.QMF_GRAYED
-		s_controller_alt_buttons_actions[i].generic.x = 0
-		s_controller_alt_buttons_actions[i].generic.y = (i * 9)
-		s_controller_alt_buttons_actions[i].generic.ownerdraw = DrawControllerAltButtonBindingFunc
-		s_controller_alt_buttons_actions[i].generic.localdata[0] = i
-		s_controller_alt_buttons_actions[i].generic.name = controller_alt_bindnames[s_controller_alt_buttons_actions[i].generic.localdata[0]][1]
-		qmenu.Menu_AddItem(s_controller_alt_buttons_menu, s_controller_alt_buttons_actions[i])
+		s_controller_alt_buttons_actions[i].type = qmenu.ItemType.ACTION
+		s_controller_alt_buttons_actions[i].flags = qmenu.ItemFlags.GRAYED
+		s_controller_alt_buttons_actions[i].x = 0
+		s_controller_alt_buttons_actions[i].y = (i * 9)
+		s_controller_alt_buttons_actions[i].ownerdraw = DrawControllerAltButtonBindingFunc
+		s_controller_alt_buttons_actions[i].localdata[0] = i
+		s_controller_alt_buttons_actions[i].name = controller_alt_bindnames[s_controller_alt_buttons_actions[i].localdata[0]][1]
+		qmenu.add_item(s_controller_alt_buttons_menu, s_controller_alt_buttons_actions[i])
 
 
 	GamepadMenu_StatusPrompt(s_controller_alt_buttons_menu)
-	qmenu.Menu_Center(s_controller_alt_buttons_menu)
+	qmenu.center_menu(s_controller_alt_buttons_menu)
 
 def ControllerAltButtons_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 	global menukeyitem_bind
@@ -1328,36 +1327,36 @@ def ControllerAltButtons_MenuKey(m, key): #menuframework_s *, int (returns stati
 	"""
 	menuaction_s *item = (menuaction_s *)Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
 	if menukeyitem_bind:
 
 		# Only controller buttons allowed, different from the alt buttons modifier
-		if key >= keyboard_h.K_JOY_FIRST_BTN and (cl_keyboard.keybindings[key] == None or (cl_keyboard.keybindings[key] != "+joyaltselector")):
+		if key >= keyboard_h.K_JOY_FIRST_BTN and (cl_keyboard.keys.bindings[key] == None or (cl_keyboard.keys.bindings[key] != "+joyaltselector")):
 
 			#char cmd[1024];
 			cmd = [None] * 1024
 			key = key + (keyboard_h.K_JOY_FIRST_BTN_ALT - keyboard_h.K_JOY_FIRST_BTN)
 			# change input to its ALT mode
-			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.Key_KeynumToString(key), controller_alt_bindnames[item.generic.localdata[0]][0],) # Com_sprintf
+			cmd = "bind \"%s\" \"%s\"\n" % (cl_keyboard.key_name(key), controller_alt_bindnames[item.localdata[0]][0],) # Com_sprintf
 			cmdparser.Cbuf_InsertText(cmd)
 
 
 		GamepadMenu_StatusPrompt(m)
 		menukeyitem_bind = False
-		return qmenu.menu_out_sound
+		return qmenu.MENU_OUT_SOUND
 
 
 	key = Key_GetMenuKey(key)
 	if key == keyboard_h.K_ENTER:
 
 		ControllerAltButtonBindingFunc(item)
-		return qmenu.menu_in_sound
+		return qmenu.MENU_IN_SOUND
 
 	elif key == keyboard_h.K_DEL or key == keyboard_h.K_BACKSPACE:
 
-		M_UnbindCommand(controller_alt_bindnames[item.generic.localdata[0]][0], qmenu_h.KEYS_CONTROLLER_ALT)
-		return qmenu.menu_out_sound
+		M_UnbindCommand(controller_alt_bindnames[item.localdata[0]][0], qmenu.KeyFilter.CONTROLLER_ALT)
+		return qmenu.MENU_OUT_SOUND
 
 	else:
 
@@ -1374,12 +1373,12 @@ def M_Menu_ControllerAltButtons_f(): # (static)
 extern qboolean show_gyro;
 """
 
-s_sticks_config_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_stk_layout_box = qmenu_h.menulist_s() #static menulist_s
-s_stk_title_text = [qmenu_h.menuseparator_s() for i in range(3)] #static menuseparator_s[3]
-s_stk_expo_slider = [qmenu_h.menuslider_s() for i in range(2)] #static menuslider_s[2]
-s_stk_deadzone_slider = [qmenu_h.menuslider_s() for i in range(4)] #static menuslider_s[4]
-s_stk_threshold_slider = qmenu_h.menuslider_s() #static menuslider_s
+s_sticks_config_menu = qmenu.MenuFramework() #static menuframework_s
+s_stk_layout_box = qmenu.ListItem() #static menulist_s
+s_stk_title_text = [qmenu.Separator() for i in range(3)] #static menuseparator_s[3]
+s_stk_expo_slider = [qmenu.Slider() for i in range(2)] #static menuslider_s[2]
+s_stk_deadzone_slider = [qmenu.Slider() for i in range(4)] #static menuslider_s[4]
+s_stk_threshold_slider = qmenu.Slider() #static menuslider_s
 
 def StickLayoutFunc(unused): #void * (static)
 
@@ -1394,92 +1393,92 @@ def Stick_MenuInit(): # (static)
 	float scale = SCR_GetMenuScale();
 	"""
 	y = 0
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_sticks_config_menu.x = int(vid.viddef.width * 0.50)
-	s_sticks_config_menu.nitems = 0
-	s_stk_layout_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_stk_layout_box.generic.x = 0
-	s_stk_layout_box.generic.y = y
-	s_stk_layout_box.generic.name = "layout"
-	s_stk_layout_box.generic.callback = StickLayoutFunc
+	s_sticks_config_menu.items.clear()
+	s_stk_layout_box.type = qmenu.ItemType.SPINCONTROL
+	s_stk_layout_box.x = 0
+	s_stk_layout_box.y = y
+	s_stk_layout_box.name = "layout"
+	s_stk_layout_box.callback = StickLayoutFunc
 	if sdl2.show_gyro or sdl2.joy_layout.value > 3:
 
 		s_stk_layout_box.itemnames = stick_layouts_fs
-		s_stk_layout_box.curvalue = int(qmenu.ClampCvar(0, 5, sdl2.joy_layout.value)) # int curvalue
+		s_stk_layout_box.curvalue = int(qmenu.clamp_cvar(0, 5, sdl2.joy_layout.value)) # int curvalue
 
 	else:
 
 		s_stk_layout_box.itemnames = stick_layouts
-		s_stk_layout_box.curvalue = int(qmenu.ClampCvar(0, 3, sdl2.joy_layout.value)) # int curvalue
+		s_stk_layout_box.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.joy_layout.value)) # int curvalue
 
 
-	s_stk_title_text[0].generic.name = "left stick"
-	y += 22; s_stk_title_text[0].generic.y = y
-	s_stk_expo_slider[0].generic.name = "expo"
-	y += 14; s_stk_expo_slider[0].generic.y = y
+	s_stk_title_text[0].name = "left stick"
+	y += 22; s_stk_title_text[0].y = y
+	s_stk_expo_slider[0].name = "expo"
+	y += 14; s_stk_expo_slider[0].y = y
 	s_stk_expo_slider[0].cvar = "joy_left_expo"
-	s_stk_deadzone_slider[0].generic.name = "snap to axis"
-	y += 10; s_stk_deadzone_slider[0].generic.y = y
+	s_stk_deadzone_slider[0].name = "snap to axis"
+	y += 10; s_stk_deadzone_slider[0].y = y
 	s_stk_deadzone_slider[0].cvar = "joy_left_snapaxis"
-	s_stk_deadzone_slider[1].generic.name = "deadzone"
-	y += 10; s_stk_deadzone_slider[1].generic.y = y
+	s_stk_deadzone_slider[1].name = "deadzone"
+	y += 10; s_stk_deadzone_slider[1].y = y
 	s_stk_deadzone_slider[1].cvar = "joy_left_deadzone"
-	s_stk_title_text[1].generic.name = "right stick"
-	y += 22; s_stk_title_text[1].generic.y = y
-	s_stk_expo_slider[1].generic.name = "expo"
-	y += 14; s_stk_expo_slider[1].generic.y = y
+	s_stk_title_text[1].name = "right stick"
+	y += 22; s_stk_title_text[1].y = y
+	s_stk_expo_slider[1].name = "expo"
+	y += 14; s_stk_expo_slider[1].y = y
 	s_stk_expo_slider[1].cvar = "joy_right_expo"
-	s_stk_deadzone_slider[2].generic.name = "snap to axis"
-	y += 10; s_stk_deadzone_slider[2].generic.y = y
+	s_stk_deadzone_slider[2].name = "snap to axis"
+	y += 10; s_stk_deadzone_slider[2].y = y
 	s_stk_deadzone_slider[2].cvar = "joy_right_snapaxis"
-	s_stk_deadzone_slider[3].generic.name = "deadzone"
-	y += 10; s_stk_deadzone_slider[3].generic.y = y
+	s_stk_deadzone_slider[3].name = "deadzone"
+	y += 10; s_stk_deadzone_slider[3].y = y
 	s_stk_deadzone_slider[3].cvar = "joy_right_deadzone"
 	for i in range(2):
 
-		s_stk_title_text[i].generic.type = qmenu_h.MTYPE_SEPARATOR
-		s_stk_title_text[i].generic.x = int(48 * scale) # int x
-		s_stk_expo_slider[i].generic.type = qmenu_h.MTYPE_SLIDER
-		s_stk_expo_slider[i].generic.x = 0
+		s_stk_title_text[i].type = qmenu.ItemType.SEPARATOR
+		s_stk_title_text[i].x = int(48 * scale) # int x
+		s_stk_expo_slider[i].type = qmenu.ItemType.SLIDER
+		s_stk_expo_slider[i].x = 0
 		s_stk_expo_slider[i].minvalue = 1
 		s_stk_expo_slider[i].maxvalue = 5
 
 
 	for i in range(4):
 
-		s_stk_deadzone_slider[i].generic.type = qmenu_h.MTYPE_SLIDER
-		s_stk_deadzone_slider[i].generic.x = 0
+		s_stk_deadzone_slider[i].type = qmenu.ItemType.SLIDER
+		s_stk_deadzone_slider[i].x = 0
 		s_stk_deadzone_slider[i].minvalue = 0.0
 		s_stk_deadzone_slider[i].maxvalue = 0.50
 		s_stk_deadzone_slider[i].slidestep = 0.01
 		s_stk_deadzone_slider[i].printformat = "%.2f"
 
 
-	s_stk_title_text[2].generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_stk_title_text[2].generic.x = int(48 * scale) # int x
-	y += 22; s_stk_title_text[2].generic.y = y
-	s_stk_title_text[2].generic.name = "both sticks"
-	s_stk_threshold_slider.generic.name = "outer thresh"
-	s_stk_threshold_slider.generic.x = 0
-	y += 14; s_stk_threshold_slider.generic.y = y
+	s_stk_title_text[2].type = qmenu.ItemType.SEPARATOR
+	s_stk_title_text[2].x = int(48 * scale) # int x
+	y += 22; s_stk_title_text[2].y = y
+	s_stk_title_text[2].name = "both sticks"
+	s_stk_threshold_slider.name = "outer thresh"
+	s_stk_threshold_slider.x = 0
+	y += 14; s_stk_threshold_slider.y = y
 	s_stk_threshold_slider.cvar = "joy_outer_threshold"
 	s_stk_threshold_slider.minvalue = 0.0
 	s_stk_threshold_slider.maxvalue = 0.30
 	s_stk_threshold_slider.slidestep = 0.01
 	s_stk_threshold_slider.printformat = "%.2f"
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_layout_box)
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_title_text[0])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_expo_slider[0])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_deadzone_slider[0])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_deadzone_slider[1])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_title_text[1])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_expo_slider[1])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_deadzone_slider[2])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_deadzone_slider[3])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_title_text[2])
-	qmenu.Menu_AddItem(s_sticks_config_menu, s_stk_threshold_slider)
-	qmenu.Menu_Center(s_sticks_config_menu)
+	qmenu.add_item(s_sticks_config_menu, s_stk_layout_box)
+	qmenu.add_item(s_sticks_config_menu, s_stk_title_text[0])
+	qmenu.add_item(s_sticks_config_menu, s_stk_expo_slider[0])
+	qmenu.add_item(s_sticks_config_menu, s_stk_deadzone_slider[0])
+	qmenu.add_item(s_sticks_config_menu, s_stk_deadzone_slider[1])
+	qmenu.add_item(s_sticks_config_menu, s_stk_title_text[1])
+	qmenu.add_item(s_sticks_config_menu, s_stk_expo_slider[1])
+	qmenu.add_item(s_sticks_config_menu, s_stk_deadzone_slider[2])
+	qmenu.add_item(s_sticks_config_menu, s_stk_deadzone_slider[3])
+	qmenu.add_item(s_sticks_config_menu, s_stk_title_text[2])
+	qmenu.add_item(s_sticks_config_menu, s_stk_threshold_slider)
+	qmenu.center_menu(s_sticks_config_menu)
 
 def M_Menu_Stick_f(): # (static)
 
@@ -1495,20 +1494,20 @@ static void M_Menu_Joy_f(void);
 static void M_Menu_Gyro_f(void);
 """
 
-s_gyro_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_gyro_mode_box = qmenu_h.menulist_s() #static menulist_s
-s_gyro_space_box = qmenu_h.menulist_s() #static menulist_s
-s_gyro_local_roll_box = qmenu_h.menulist_s() #static menulist_s
-s_gyro_yawsensitivity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_pitchsensitivity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_tightening_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_smoothing_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_acceleration_box = qmenu_h.menulist_s() #static menulist_s
-s_gyro_accel_mult_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_accel_lower_thresh_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_gyro_accel_upper_thresh_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_calibrating_text = [qmenu_h.menuseparator_s() for i in range(2)] #static menuseparator_s[2]
-s_calibrate_gyro = qmenu_h.menuaction_s() #static menuaction_s
+s_gyro_menu = qmenu.MenuFramework() #static menuframework_s
+s_gyro_mode_box = qmenu.ListItem() #static menulist_s
+s_gyro_space_box = qmenu.ListItem() #static menulist_s
+s_gyro_local_roll_box = qmenu.ListItem() #static menulist_s
+s_gyro_yawsensitivity_slider = qmenu.Slider() #static menuslider_s
+s_gyro_pitchsensitivity_slider = qmenu.Slider() #static menuslider_s
+s_gyro_tightening_slider = qmenu.Slider() #static menuslider_s
+s_gyro_smoothing_slider = qmenu.Slider() #static menuslider_s
+s_gyro_acceleration_box = qmenu.ListItem() #static menulist_s
+s_gyro_accel_mult_slider = qmenu.Slider() #static menuslider_s
+s_gyro_accel_lower_thresh_slider = qmenu.Slider() #static menuslider_s
+s_gyro_accel_upper_thresh_slider = qmenu.Slider() #static menuslider_s
+s_calibrating_text = [qmenu.Separator() for i in range(2)] #static menuseparator_s[2]
+s_calibrate_gyro = qmenu.Action() #static menuaction_s
 
 def CalibrateGyroFunc(unused): #void * (static)
 
@@ -1517,16 +1516,16 @@ def CalibrateGyroFunc(unused): #void * (static)
 		return
 
 
-	qmenu.Menu_StartPopup(m_popup, "Calibrating, please wait...", 4650)
-	qmenu.Menu_DrawPopup(320, 240, m_popup)
+	qmenu.start_popup(m_popup, "Calibrating, please wait...", 4650)
+	qmenu.draw_popup(320, 240, m_popup)
 	vid.R_EndFrame()
 	sdl2.StartCalibration()
 
 def CalibrationFinishedCallback(): #
 
-	qmenu.Menu_SetStatusBar(s_gyro_menu, None)
-	qmenu.Menu_StartPopup(m_popup, "Calibration complete!", 1900)
-	qmenu.Menu_DrawPopup(320, 240, m_popup)
+	qmenu.set_status_bar(s_gyro_menu, None)
+	qmenu.start_popup(m_popup, "Calibration complete!", 1900)
+	qmenu.draw_popup(320, 240, m_popup)
 	vid.R_EndFrame()
 
 def GyroModeFunc(unused): #void * (static)
@@ -1562,7 +1561,7 @@ def GyroAcceThreshFunc(unused): #void * (static)
 
 	# Make sure the accel upper threshold is always greater than or equal to
 	# the accel lower threshold.
-	value = qmenu.ClampCvar(min_value, gyro_h.GYRO_MAX_ACCEL_THRESH, value)
+	value = qmenu.clamp_cvar(min_value, gyro_h.GYRO_MAX_ACCEL_THRESH, value)
 	cvar.Cvar_SetValue("gyro_accel_upper_thresh", value)
 
 def Gyro_MenuInit(): # (static)
@@ -1576,101 +1575,101 @@ def Gyro_MenuInit(): # (static)
 	float scale = SCR_GetMenuScale();
 	"""
 	y = 0
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_gyro_menu.x = int(vid.viddef.width * 0.50)
-	s_gyro_menu.nitems = 0
-	s_gyro_mode_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_gyro_mode_box.generic.x = 0
-	s_gyro_mode_box.generic.y = y
-	s_gyro_mode_box.generic.name = "gyro mode"
-	s_gyro_mode_box.generic.callback = GyroModeFunc
+	s_gyro_menu.items.clear()
+	s_gyro_mode_box.type = qmenu.ItemType.SPINCONTROL
+	s_gyro_mode_box.x = 0
+	s_gyro_mode_box.y = y
+	s_gyro_mode_box.name = "gyro mode"
+	s_gyro_mode_box.callback = GyroModeFunc
 	s_gyro_mode_box.itemnames = gyro_modes
-	s_gyro_mode_box.curvalue = int(qmenu.ClampCvar(0, 3, sdl2.gyro_mode.value)) # int curvalue
-	s_gyro_space_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_gyro_space_box.generic.x = 0
-	y += 10; s_gyro_space_box.generic.y = y
-	s_gyro_space_box.generic.name = "gyro space"
-	s_gyro_space_box.generic.callback = GyroSpaceFunc
+	s_gyro_mode_box.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.gyro_mode.value)) # int curvalue
+	s_gyro_space_box.type = qmenu.ItemType.SPINCONTROL
+	s_gyro_space_box.x = 0
+	y += 10; s_gyro_space_box.y = y
+	s_gyro_space_box.name = "gyro space"
+	s_gyro_space_box.callback = GyroSpaceFunc
 	s_gyro_space_box.itemnames = gyro_space_choices
-	s_gyro_space_box.curvalue = int(qmenu.ClampCvar(gyro_h.GYRO_SPACE_LOCAL, gyro_h.GYRO_SPACE_WORLD, cvar.Cvar_VariableValue("gyro_space"))) # int curvalue
+	s_gyro_space_box.curvalue = int(qmenu.clamp_cvar(gyro_h.GYRO_SPACE_LOCAL, gyro_h.GYRO_SPACE_WORLD, cvar.Cvar_VariableValue("gyro_space"))) # int curvalue
 	if s_gyro_space_box.curvalue == gyro_h.GYRO_SPACE_LOCAL:
 
-		s_gyro_local_roll_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_gyro_local_roll_box.generic.x = 0
-		y += 10; s_gyro_local_roll_box.generic.y = y
-		s_gyro_local_roll_box.generic.name = "local roll"
-		s_gyro_local_roll_box.generic.callback = GyroLocalRollFunc
+		s_gyro_local_roll_box.type = qmenu.ItemType.SPINCONTROL
+		s_gyro_local_roll_box.x = 0
+		y += 10; s_gyro_local_roll_box.y = y
+		s_gyro_local_roll_box.name = "local roll"
+		s_gyro_local_roll_box.callback = GyroLocalRollFunc
 		s_gyro_local_roll_box.itemnames = gyro_local_roll_choices
-		s_gyro_local_roll_box.curvalue = int(qmenu.ClampCvar(gyro_h.GYRO_LOCAL_ROLL_OFF, gyro_h.GYRO_LOCAL_ROLL_INVERT, cvar.Cvar_VariableValue("gyro_local_roll"))) # int curvalue
+		s_gyro_local_roll_box.curvalue = int(qmenu.clamp_cvar(gyro_h.GYRO_LOCAL_ROLL_OFF, gyro_h.GYRO_LOCAL_ROLL_INVERT, cvar.Cvar_VariableValue("gyro_local_roll"))) # int curvalue
 
 
-	s_gyro_yawsensitivity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_gyro_yawsensitivity_slider.generic.x = 0
-	y += 20; s_gyro_yawsensitivity_slider.generic.y = y
-	s_gyro_yawsensitivity_slider.generic.name = "yaw sensitivity"
+	s_gyro_yawsensitivity_slider.type = qmenu.ItemType.SLIDER
+	s_gyro_yawsensitivity_slider.x = 0
+	y += 20; s_gyro_yawsensitivity_slider.y = y
+	s_gyro_yawsensitivity_slider.name = "yaw sensitivity"
 	s_gyro_yawsensitivity_slider.cvar = "gyro_yawsensitivity"
 	s_gyro_yawsensitivity_slider.minvalue = gyro_h.GYRO_MIN_SENS
 	s_gyro_yawsensitivity_slider.maxvalue = gyro_h.GYRO_MAX_SENS
 	s_gyro_yawsensitivity_slider.slidestep = gyro_h.GYRO_STEP_SENS
 	s_gyro_yawsensitivity_slider.abs = True
-	s_gyro_pitchsensitivity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_gyro_pitchsensitivity_slider.generic.x = 0
-	y += 10; s_gyro_pitchsensitivity_slider.generic.y = y
-	s_gyro_pitchsensitivity_slider.generic.name = "pitch sensitivity"
+	s_gyro_pitchsensitivity_slider.type = qmenu.ItemType.SLIDER
+	s_gyro_pitchsensitivity_slider.x = 0
+	y += 10; s_gyro_pitchsensitivity_slider.y = y
+	s_gyro_pitchsensitivity_slider.name = "pitch sensitivity"
 	s_gyro_pitchsensitivity_slider.cvar = "gyro_pitchsensitivity"
 	s_gyro_pitchsensitivity_slider.minvalue = gyro_h.GYRO_MIN_SENS
 	s_gyro_pitchsensitivity_slider.maxvalue = gyro_h.GYRO_MAX_SENS
 	s_gyro_pitchsensitivity_slider.slidestep = gyro_h.GYRO_STEP_SENS
 	s_gyro_pitchsensitivity_slider.abs = True
-	s_gyro_tightening_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_gyro_tightening_slider.generic.x = 0
-	y += 20; s_gyro_tightening_slider.generic.y = y
-	s_gyro_tightening_slider.generic.name = "tightening"
+	s_gyro_tightening_slider.type = qmenu.ItemType.SLIDER
+	s_gyro_tightening_slider.x = 0
+	y += 20; s_gyro_tightening_slider.y = y
+	s_gyro_tightening_slider.name = "tightening"
 	s_gyro_tightening_slider.cvar = "gyro_tightening"
 	s_gyro_tightening_slider.minvalue = gyro_h.GYRO_MIN_TIGHT_THRESH
 	s_gyro_tightening_slider.maxvalue = gyro_h.GYRO_MAX_TIGHT_THRESH
 	s_gyro_tightening_slider.slidestep = gyro_h.GYRO_STEP_TIGHT_THRESH
-	s_gyro_smoothing_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_gyro_smoothing_slider.generic.x = 0
-	y += 10; s_gyro_smoothing_slider.generic.y = y
-	s_gyro_smoothing_slider.generic.name = "smoothing"
+	s_gyro_smoothing_slider.type = qmenu.ItemType.SLIDER
+	s_gyro_smoothing_slider.x = 0
+	y += 10; s_gyro_smoothing_slider.y = y
+	s_gyro_smoothing_slider.name = "smoothing"
 	s_gyro_smoothing_slider.cvar = "gyro_smoothing"
 	s_gyro_smoothing_slider.minvalue = gyro_h.GYRO_MIN_SMOOTH_THRESH
 	s_gyro_smoothing_slider.maxvalue = gyro_h.GYRO_MAX_SMOOTH_THRESH
 	s_gyro_smoothing_slider.slidestep = gyro_h.GYRO_STEP_SMOOTH_THRESH
-	s_gyro_acceleration_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_gyro_acceleration_box.generic.x = 0
-	y += 20; s_gyro_acceleration_box.generic.y = y
-	s_gyro_acceleration_box.generic.name = "acceleration"
-	s_gyro_acceleration_box.generic.callback = GyroAccelerationFunc
+	s_gyro_acceleration_box.type = qmenu.ItemType.SPINCONTROL
+	s_gyro_acceleration_box.x = 0
+	y += 20; s_gyro_acceleration_box.y = y
+	s_gyro_acceleration_box.name = "acceleration"
+	s_gyro_acceleration_box.callback = GyroAccelerationFunc
 	s_gyro_acceleration_box.itemnames = onoff_names
 	s_gyro_acceleration_box.curvalue = (cvar.Cvar_VariableValue("gyro_acceleration") > 0)
 	if s_gyro_acceleration_box.curvalue:
 
-		s_gyro_accel_mult_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gyro_accel_mult_slider.generic.x = 0
-		y += 10; s_gyro_accel_mult_slider.generic.y = y
-		s_gyro_accel_mult_slider.generic.name = "multiplier"
+		s_gyro_accel_mult_slider.type = qmenu.ItemType.SLIDER
+		s_gyro_accel_mult_slider.x = 0
+		y += 10; s_gyro_accel_mult_slider.y = y
+		s_gyro_accel_mult_slider.name = "multiplier"
 		s_gyro_accel_mult_slider.cvar = "gyro_accel_multiplier"
 		s_gyro_accel_mult_slider.minvalue = gyro_h.GYRO_MIN_ACCEL_MULT
 		s_gyro_accel_mult_slider.maxvalue = gyro_h.GYRO_MAX_ACCEL_MULT
 		s_gyro_accel_mult_slider.slidestep = gyro_h.GYRO_STEP_ACCEL_MULT
-		s_gyro_accel_lower_thresh_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gyro_accel_lower_thresh_slider.generic.x = 0
-		y += 10; s_gyro_accel_lower_thresh_slider.generic.y = y
-		s_gyro_accel_lower_thresh_slider.generic.name = "lower thresh"
-		s_gyro_accel_lower_thresh_slider.generic.callback = GyroAcceThreshFunc
+		s_gyro_accel_lower_thresh_slider.type = qmenu.ItemType.SLIDER
+		s_gyro_accel_lower_thresh_slider.x = 0
+		y += 10; s_gyro_accel_lower_thresh_slider.y = y
+		s_gyro_accel_lower_thresh_slider.name = "lower thresh"
+		s_gyro_accel_lower_thresh_slider.callback = GyroAcceThreshFunc
 		s_gyro_accel_lower_thresh_slider.cvar = "gyro_accel_lower_thresh"
 		s_gyro_accel_lower_thresh_slider.minvalue = gyro_h.GYRO_MIN_ACCEL_THRESH
 		s_gyro_accel_lower_thresh_slider.maxvalue = gyro_h.GYRO_MAX_ACCEL_THRESH
 		s_gyro_accel_lower_thresh_slider.slidestep = gyro_h.GYRO_STEP_ACCEL_THRESH
 		s_gyro_accel_lower_thresh_slider.printformat = "%.0f"
-		s_gyro_accel_upper_thresh_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_gyro_accel_upper_thresh_slider.generic.x = 0
-		y += 10; s_gyro_accel_upper_thresh_slider.generic.y = y
-		s_gyro_accel_upper_thresh_slider.generic.name = "upper thresh"
-		s_gyro_accel_upper_thresh_slider.generic.callback = GyroAcceThreshFunc
+		s_gyro_accel_upper_thresh_slider.type = qmenu.ItemType.SLIDER
+		s_gyro_accel_upper_thresh_slider.x = 0
+		y += 10; s_gyro_accel_upper_thresh_slider.y = y
+		s_gyro_accel_upper_thresh_slider.name = "upper thresh"
+		s_gyro_accel_upper_thresh_slider.callback = GyroAcceThreshFunc
 		s_gyro_accel_upper_thresh_slider.cvar = "gyro_accel_upper_thresh"
 		s_gyro_accel_upper_thresh_slider.minvalue = gyro_h.GYRO_MIN_ACCEL_THRESH
 		s_gyro_accel_upper_thresh_slider.maxvalue = gyro_h.GYRO_MAX_ACCEL_THRESH
@@ -1678,47 +1677,47 @@ def Gyro_MenuInit(): # (static)
 		s_gyro_accel_upper_thresh_slider.printformat = "%.0f"
 
 
-	s_calibrating_text[0].generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_calibrating_text[0].generic.x = int(48 * scale + 32) # int x
-	y += 20; s_calibrating_text[0].generic.y = y
-	s_calibrating_text[0].generic.name = "place the gamepad on a flat,"
-	s_calibrating_text[1].generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_calibrating_text[1].generic.x = int(48 * scale + 32) # int x
-	y += 10; s_calibrating_text[1].generic.y = y
-	s_calibrating_text[1].generic.name = "stable surface to..."
-	s_calibrate_gyro.generic.type = qmenu_h.MTYPE_ACTION
-	s_calibrate_gyro.generic.x = 0
-	y += 15; s_calibrate_gyro.generic.y = y
-	s_calibrate_gyro.generic.name = "calibrate"
-	s_calibrate_gyro.generic.callback = CalibrateGyroFunc
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_mode_box)
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_space_box)
+	s_calibrating_text[0].type = qmenu.ItemType.SEPARATOR
+	s_calibrating_text[0].x = int(48 * scale + 32) # int x
+	y += 20; s_calibrating_text[0].y = y
+	s_calibrating_text[0].name = "place the gamepad on a flat,"
+	s_calibrating_text[1].type = qmenu.ItemType.SEPARATOR
+	s_calibrating_text[1].x = int(48 * scale + 32) # int x
+	y += 10; s_calibrating_text[1].y = y
+	s_calibrating_text[1].name = "stable surface to..."
+	s_calibrate_gyro.type = qmenu.ItemType.ACTION
+	s_calibrate_gyro.x = 0
+	y += 15; s_calibrate_gyro.y = y
+	s_calibrate_gyro.name = "calibrate"
+	s_calibrate_gyro.callback = CalibrateGyroFunc
+	qmenu.add_item(s_gyro_menu, s_gyro_mode_box)
+	qmenu.add_item(s_gyro_menu, s_gyro_space_box)
 	if s_gyro_space_box.curvalue == gyro_h.GYRO_SPACE_LOCAL:
 
-		qmenu.Menu_AddItem(s_gyro_menu, s_gyro_local_roll_box)
+		qmenu.add_item(s_gyro_menu, s_gyro_local_roll_box)
 
 
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_yawsensitivity_slider)
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_pitchsensitivity_slider)
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_tightening_slider)
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_smoothing_slider)
-	qmenu.Menu_AddItem(s_gyro_menu, s_gyro_acceleration_box)
+	qmenu.add_item(s_gyro_menu, s_gyro_yawsensitivity_slider)
+	qmenu.add_item(s_gyro_menu, s_gyro_pitchsensitivity_slider)
+	qmenu.add_item(s_gyro_menu, s_gyro_tightening_slider)
+	qmenu.add_item(s_gyro_menu, s_gyro_smoothing_slider)
+	qmenu.add_item(s_gyro_menu, s_gyro_acceleration_box)
 	if s_gyro_acceleration_box.curvalue:
 
-		qmenu.Menu_AddItem(s_gyro_menu, s_gyro_accel_mult_slider)
-		qmenu.Menu_AddItem(s_gyro_menu, s_gyro_accel_lower_thresh_slider)
-		qmenu.Menu_AddItem(s_gyro_menu, s_gyro_accel_upper_thresh_slider)
+		qmenu.add_item(s_gyro_menu, s_gyro_accel_mult_slider)
+		qmenu.add_item(s_gyro_menu, s_gyro_accel_lower_thresh_slider)
+		qmenu.add_item(s_gyro_menu, s_gyro_accel_upper_thresh_slider)
 
 
-	qmenu.Menu_AddItem(s_gyro_menu, s_calibrating_text[0])
-	qmenu.Menu_AddItem(s_gyro_menu, s_calibrating_text[1])
-	qmenu.Menu_AddItem(s_gyro_menu, s_calibrate_gyro)
+	qmenu.add_item(s_gyro_menu, s_calibrating_text[0])
+	qmenu.add_item(s_gyro_menu, s_calibrating_text[1])
+	qmenu.add_item(s_gyro_menu, s_calibrate_gyro)
 	if sdl2.IsCalibrationZero():
 
-		qmenu.Menu_SetStatusBar(s_gyro_menu, "Calibration required")
+		qmenu.set_status_bar(s_gyro_menu, "Calibration required")
 
 
-	qmenu.Menu_Center(s_gyro_menu)
+	qmenu.center_menu(s_gyro_menu)
 
 def M_Menu_Gyro_f(): # (static)
 
@@ -1732,20 +1731,20 @@ extern void IN_ApplyJoyPreset(void);
 extern qboolean IN_MatchJoyPreset(void);
 """
 
-s_joy_preset_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_preset_box = qmenu_h.menulist_s() #static menulist_s
-s_joy_advanced_box = qmenu_h.menulist_s() #static menulist_s
-s_joy_invertpitch_box = qmenu_h.menulist_s() #static menulist_s
-s_joy_yawspeed_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_pitchspeed_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_extra_yawspeed_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_extra_pitchspeed_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_ramp_time_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_haptic_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_joy_stickcfg_action = qmenu_h.menuaction_s() #static menuaction_s
-s_joy_gyro_action = qmenu_h.menuaction_s() #static menuaction_s
-s_joy_customize_buttons_action = qmenu_h.menuaction_s() #static menuaction_s
-s_joy_customize_alt_buttons_action = qmenu_h.menuaction_s() #static menuaction_s
+s_joy_preset_slider = qmenu.Slider() #static menuslider_s
+s_joy_preset_box = qmenu.ListItem() #static menulist_s
+s_joy_advanced_box = qmenu.ListItem() #static menulist_s
+s_joy_invertpitch_box = qmenu.ListItem() #static menulist_s
+s_joy_yawspeed_slider = qmenu.Slider() #static menuslider_s
+s_joy_pitchspeed_slider = qmenu.Slider() #static menuslider_s
+s_joy_extra_yawspeed_slider = qmenu.Slider() #static menuslider_s
+s_joy_extra_pitchspeed_slider = qmenu.Slider() #static menuslider_s
+s_joy_ramp_time_slider = qmenu.Slider() #static menuslider_s
+s_joy_haptic_slider = qmenu.Slider() #static menuslider_s
+s_joy_stickcfg_action = qmenu.Action() #static menuaction_s
+s_joy_gyro_action = qmenu.Action() #static menuaction_s
+s_joy_customize_buttons_action = qmenu.Action() #static menuaction_s
+s_joy_customize_alt_buttons_action = qmenu.Action() #static menuaction_s
 
 def RefreshJoyMenuFunc(unused): #void * (static)
 
@@ -1798,151 +1797,151 @@ def Joy_MenuInit(): # (static)
 
 	#extern qboolean show_haptic;
 	s_joy_menu.x = int(vid.viddef.width * 0.50)
-	s_joy_menu.nitems = 0
+	s_joy_menu.items.clear()
 	if sdl2.IN_MatchJoyPreset():
 
-		s_joy_preset_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_preset_slider.generic.x = 0
-		s_joy_preset_slider.generic.y = y
-		s_joy_preset_slider.generic.name = "look sensitivity"
-		s_joy_preset_slider.generic.callback = JoyPresetFunc
+		s_joy_preset_slider.type = qmenu.ItemType.SLIDER
+		s_joy_preset_slider.x = 0
+		s_joy_preset_slider.y = y
+		s_joy_preset_slider.name = "look sensitivity"
+		s_joy_preset_slider.callback = JoyPresetFunc
 		s_joy_preset_slider.cvar = "joy_sensitivity"
 		s_joy_preset_slider.minvalue = 0.0
 		s_joy_preset_slider.maxvalue = 8.0
 		s_joy_preset_slider.slidestep = 1.0
 		s_joy_preset_slider.printformat = "%.0f"
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_preset_slider)
+		qmenu.add_item(s_joy_menu, s_joy_preset_slider)
 
 	else:
 
 		# Display "custom"
-		s_joy_preset_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_joy_preset_box.generic.x = 0
-		s_joy_preset_box.generic.y = y
-		s_joy_preset_box.generic.name = "look sensitivity"
-		s_joy_preset_box.generic.callback = JoyPresetFunc
+		s_joy_preset_box.type = qmenu.ItemType.SPINCONTROL
+		s_joy_preset_box.x = 0
+		s_joy_preset_box.y = y
+		s_joy_preset_box.name = "look sensitivity"
+		s_joy_preset_box.callback = JoyPresetFunc
 		s_joy_preset_box.itemnames = custom_names
 		s_joy_preset_box.curvalue = 1
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_preset_box)
+		qmenu.add_item(s_joy_menu, s_joy_preset_box)
 
 
-	s_joy_advanced_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_joy_advanced_box.generic.x = 0
-	y += 10; s_joy_advanced_box.generic.y = y
-	s_joy_advanced_box.generic.name = "show advanced"
-	s_joy_advanced_box.generic.callback = JoyAdvancedFunc
+	s_joy_advanced_box.type = qmenu.ItemType.SPINCONTROL
+	s_joy_advanced_box.x = 0
+	y += 10; s_joy_advanced_box.y = y
+	s_joy_advanced_box.name = "show advanced"
+	s_joy_advanced_box.callback = JoyAdvancedFunc
 	s_joy_advanced_box.itemnames = yesno_names
 	s_joy_advanced_box.curvalue = (cvar.Cvar_VariableValue("joy_advanced") > 0)
-	qmenu.Menu_AddItem(s_joy_menu, s_joy_advanced_box)
+	qmenu.add_item(s_joy_menu, s_joy_advanced_box)
 	if s_joy_advanced_box.curvalue:
 
-		s_joy_yawspeed_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_yawspeed_slider.generic.x = 0
-		y += 10; s_joy_yawspeed_slider.generic.y = y
-		s_joy_yawspeed_slider.generic.name = "yaw speed"
-		s_joy_yawspeed_slider.generic.callback = RefreshJoyMenuFunc
+		s_joy_yawspeed_slider.type = qmenu.ItemType.SLIDER
+		s_joy_yawspeed_slider.x = 0
+		y += 10; s_joy_yawspeed_slider.y = y
+		s_joy_yawspeed_slider.name = "yaw speed"
+		s_joy_yawspeed_slider.callback = RefreshJoyMenuFunc
 		s_joy_yawspeed_slider.cvar = "joy_yawspeed"
 		s_joy_yawspeed_slider.minvalue = 0.0
 		s_joy_yawspeed_slider.maxvalue = 720.0
 		s_joy_yawspeed_slider.slidestep = 10.0
 		s_joy_yawspeed_slider.printformat = "%.0f"
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_yawspeed_slider)
-		s_joy_pitchspeed_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_pitchspeed_slider.generic.x = 0
-		y += 10; s_joy_pitchspeed_slider.generic.y = y
-		s_joy_pitchspeed_slider.generic.name = "pitch speed"
-		s_joy_pitchspeed_slider.generic.callback = RefreshJoyMenuFunc
+		qmenu.add_item(s_joy_menu, s_joy_yawspeed_slider)
+		s_joy_pitchspeed_slider.type = qmenu.ItemType.SLIDER
+		s_joy_pitchspeed_slider.x = 0
+		y += 10; s_joy_pitchspeed_slider.y = y
+		s_joy_pitchspeed_slider.name = "pitch speed"
+		s_joy_pitchspeed_slider.callback = RefreshJoyMenuFunc
 		s_joy_pitchspeed_slider.cvar = "joy_pitchspeed"
 		s_joy_pitchspeed_slider.minvalue = 0.0
 		s_joy_pitchspeed_slider.maxvalue = 720.0
 		s_joy_pitchspeed_slider.slidestep = 10.0
 		s_joy_pitchspeed_slider.printformat = "%.0f"
 		s_joy_pitchspeed_slider.abs = True
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_pitchspeed_slider)
-		s_joy_extra_yawspeed_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_extra_yawspeed_slider.generic.x = 0
-		y += 10; s_joy_extra_yawspeed_slider.generic.y = y
-		s_joy_extra_yawspeed_slider.generic.name = "extra yaw speed"
+		qmenu.add_item(s_joy_menu, s_joy_pitchspeed_slider)
+		s_joy_extra_yawspeed_slider.type = qmenu.ItemType.SLIDER
+		s_joy_extra_yawspeed_slider.x = 0
+		y += 10; s_joy_extra_yawspeed_slider.y = y
+		s_joy_extra_yawspeed_slider.name = "extra yaw speed"
 		s_joy_extra_yawspeed_slider.cvar = "joy_extra_yawspeed"
-		s_joy_extra_yawspeed_slider.generic.callback = RefreshJoyMenuFunc
+		s_joy_extra_yawspeed_slider.callback = RefreshJoyMenuFunc
 		s_joy_extra_yawspeed_slider.minvalue = 0.0
 		s_joy_extra_yawspeed_slider.maxvalue = 720.0
 		s_joy_extra_yawspeed_slider.slidestep = 10.0
 		s_joy_extra_yawspeed_slider.printformat = "%.0f"
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_extra_yawspeed_slider)
-		s_joy_extra_pitchspeed_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_extra_pitchspeed_slider.generic.x = 0
-		y += 10; s_joy_extra_pitchspeed_slider.generic.y = y
-		s_joy_extra_pitchspeed_slider.generic.name = "extra pitch speed"
+		qmenu.add_item(s_joy_menu, s_joy_extra_yawspeed_slider)
+		s_joy_extra_pitchspeed_slider.type = qmenu.ItemType.SLIDER
+		s_joy_extra_pitchspeed_slider.x = 0
+		y += 10; s_joy_extra_pitchspeed_slider.y = y
+		s_joy_extra_pitchspeed_slider.name = "extra pitch speed"
 		s_joy_extra_pitchspeed_slider.cvar = "joy_extra_pitchspeed"
-		s_joy_extra_pitchspeed_slider.generic.callback = RefreshJoyMenuFunc
+		s_joy_extra_pitchspeed_slider.callback = RefreshJoyMenuFunc
 		s_joy_extra_pitchspeed_slider.minvalue = 0.0
 		s_joy_extra_pitchspeed_slider.maxvalue = 720.0
 		s_joy_extra_pitchspeed_slider.slidestep = 10.0
 		s_joy_extra_pitchspeed_slider.printformat = "%.0f"
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_extra_pitchspeed_slider)
-		s_joy_ramp_time_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_ramp_time_slider.generic.x = 0
-		y += 10; s_joy_ramp_time_slider.generic.y = y
-		s_joy_ramp_time_slider.generic.name = "ramp time"
+		qmenu.add_item(s_joy_menu, s_joy_extra_pitchspeed_slider)
+		s_joy_ramp_time_slider.type = qmenu.ItemType.SLIDER
+		s_joy_ramp_time_slider.x = 0
+		y += 10; s_joy_ramp_time_slider.y = y
+		s_joy_ramp_time_slider.name = "ramp time"
 		s_joy_ramp_time_slider.cvar = "joy_ramp_time"
-		s_joy_ramp_time_slider.generic.callback = RefreshJoyMenuFunc
+		s_joy_ramp_time_slider.callback = RefreshJoyMenuFunc
 		s_joy_ramp_time_slider.minvalue = 0.0
 		s_joy_ramp_time_slider.maxvalue = 1.0
 		s_joy_ramp_time_slider.slidestep = 0.05
 		s_joy_ramp_time_slider.printformat = "%.2f"
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_ramp_time_slider)
+		qmenu.add_item(s_joy_menu, s_joy_ramp_time_slider)
 
 
-	s_joy_invertpitch_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_joy_invertpitch_box.generic.x = 0
-	y += 10; s_joy_invertpitch_box.generic.y = y
-	s_joy_invertpitch_box.generic.name = "invert pitch"
-	s_joy_invertpitch_box.generic.callback = InvertJoyPitchFunc
+	s_joy_invertpitch_box.type = qmenu.ItemType.SPINCONTROL
+	s_joy_invertpitch_box.x = 0
+	y += 10; s_joy_invertpitch_box.y = y
+	s_joy_invertpitch_box.name = "invert pitch"
+	s_joy_invertpitch_box.callback = InvertJoyPitchFunc
 	s_joy_invertpitch_box.itemnames = yesno_names
 	s_joy_invertpitch_box.curvalue = (cvar.Cvar_VariableValue("joy_pitchspeed") < 0)
-	qmenu.Menu_AddItem(s_joy_menu, s_joy_invertpitch_box)
+	qmenu.add_item(s_joy_menu, s_joy_invertpitch_box)
 	if sdl2.show_haptic:
 
-		s_joy_haptic_slider.generic.type = qmenu_h.MTYPE_SLIDER
-		s_joy_haptic_slider.generic.x = 0
-		y += 20; s_joy_haptic_slider.generic.y = y
-		s_joy_haptic_slider.generic.name = "rumble intensity"
+		s_joy_haptic_slider.type = qmenu.ItemType.SLIDER
+		s_joy_haptic_slider.x = 0
+		y += 20; s_joy_haptic_slider.y = y
+		s_joy_haptic_slider.name = "rumble intensity"
 		s_joy_haptic_slider.cvar = "joy_haptic_magnitude"
 		s_joy_haptic_slider.minvalue = 0.0
 		s_joy_haptic_slider.maxvalue = 2.0
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_haptic_slider)
+		qmenu.add_item(s_joy_menu, s_joy_haptic_slider)
 
 
-	s_joy_stickcfg_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_joy_stickcfg_action.generic.x = 0
-	y += 20; s_joy_stickcfg_action.generic.y = y
-	s_joy_stickcfg_action.generic.name = "sticks config"
-	s_joy_stickcfg_action.generic.callback = ConfigStickFunc
-	qmenu.Menu_AddItem(s_joy_menu, s_joy_stickcfg_action)
+	s_joy_stickcfg_action.type = qmenu.ItemType.ACTION
+	s_joy_stickcfg_action.x = 0
+	y += 20; s_joy_stickcfg_action.y = y
+	s_joy_stickcfg_action.name = "sticks config"
+	s_joy_stickcfg_action.callback = ConfigStickFunc
+	qmenu.add_item(s_joy_menu, s_joy_stickcfg_action)
 	if sdl2.show_gyro:
 
-		s_joy_gyro_action.generic.type = qmenu_h.MTYPE_ACTION
-		s_joy_gyro_action.generic.x = 0
-		y += 10; s_joy_gyro_action.generic.y = y
-		s_joy_gyro_action.generic.name = "gyro options"
-		s_joy_gyro_action.generic.callback = ConfigGyroFunc
-		qmenu.Menu_AddItem(s_joy_menu, s_joy_gyro_action)
+		s_joy_gyro_action.type = qmenu.ItemType.ACTION
+		s_joy_gyro_action.x = 0
+		y += 10; s_joy_gyro_action.y = y
+		s_joy_gyro_action.name = "gyro options"
+		s_joy_gyro_action.callback = ConfigGyroFunc
+		qmenu.add_item(s_joy_menu, s_joy_gyro_action)
 
 
-	s_joy_customize_buttons_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_joy_customize_buttons_action.generic.x = 0
-	y += 20; s_joy_customize_buttons_action.generic.y = y
-	s_joy_customize_buttons_action.generic.name = "customize buttons"
-	s_joy_customize_buttons_action.generic.callback = CustomizeControllerButtonsFunc
-	qmenu.Menu_AddItem(s_joy_menu, s_joy_customize_buttons_action)
-	s_joy_customize_alt_buttons_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_joy_customize_alt_buttons_action.generic.x = 0
-	y += 10; s_joy_customize_alt_buttons_action.generic.y = y
-	s_joy_customize_alt_buttons_action.generic.name = "custom. alt buttons"
-	s_joy_customize_alt_buttons_action.generic.callback = CustomizeControllerAltButtonsFunc
-	qmenu.Menu_AddItem(s_joy_menu, s_joy_customize_alt_buttons_action)
-	qmenu.Menu_Center(s_joy_menu)
+	s_joy_customize_buttons_action.type = qmenu.ItemType.ACTION
+	s_joy_customize_buttons_action.x = 0
+	y += 20; s_joy_customize_buttons_action.y = y
+	s_joy_customize_buttons_action.name = "customize buttons"
+	s_joy_customize_buttons_action.callback = CustomizeControllerButtonsFunc
+	qmenu.add_item(s_joy_menu, s_joy_customize_buttons_action)
+	s_joy_customize_alt_buttons_action.type = qmenu.ItemType.ACTION
+	s_joy_customize_alt_buttons_action.x = 0
+	y += 10; s_joy_customize_alt_buttons_action.y = y
+	s_joy_customize_alt_buttons_action.name = "custom. alt buttons"
+	s_joy_customize_alt_buttons_action.callback = CustomizeControllerAltButtonsFunc
+	qmenu.add_item(s_joy_menu, s_joy_customize_alt_buttons_action)
+	qmenu.center_menu(s_joy_menu)
 
 def M_Menu_Joy_f(): # (static)
 
@@ -1951,23 +1950,23 @@ def M_Menu_Joy_f(): # (static)
 	s_joy_menu.key = Default_MenuKey
 	M_PushMenu(s_joy_menu)
 
-s_options_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_options_defaults_action = qmenu_h.menuaction_s() #static menuaction_s
-s_options_customize_options_action = qmenu_h.menuaction_s() #static menuaction_s
-s_options_customize_joy_action = qmenu_h.menuaction_s() #static menuaction_s
-s_options_sensitivity_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_options_freelook_box = qmenu_h.menulist_s() #static menulist_s
-s_options_alwaysrun_box = qmenu_h.menulist_s() #static menulist_s
-s_options_invertmouse_box = qmenu_h.menulist_s() #static menulist_s
-s_options_lookstrafe_box = qmenu_h.menulist_s() #static menulist_s
-s_options_crosshair_box = qmenu_h.menulist_s() #static menulist_s
-s_options_crosshair_color_box = qmenu_h.menulist_s() #static menulist_s
-s_options_sfxvolume_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_options_oggshuffle_box = qmenu_h.menulist_s() #static menulist_s
-s_options_oggvolume_slider = qmenu_h.menuslider_s() #static menuslider_s
-s_options_oggenable_box = qmenu_h.menulist_s() #static menulist_s
-s_options_quality_list = qmenu_h.menulist_s() #static menulist_s
-s_options_console_action = qmenu_h.menulist_s() #static menulist_s
+s_options_menu = qmenu.MenuFramework() #static menuframework_s
+s_options_defaults_action = qmenu.Action() #static menuaction_s
+s_options_customize_options_action = qmenu.Action() #static menuaction_s
+s_options_customize_joy_action = qmenu.Action() #static menuaction_s
+s_options_sensitivity_slider = qmenu.Slider() #static menuslider_s
+s_options_freelook_box = qmenu.ListItem() #static menulist_s
+s_options_alwaysrun_box = qmenu.ListItem() #static menulist_s
+s_options_invertmouse_box = qmenu.ListItem() #static menulist_s
+s_options_lookstrafe_box = qmenu.ListItem() #static menulist_s
+s_options_crosshair_box = qmenu.ListItem() #static menulist_s
+s_options_crosshair_color_box = qmenu.ListItem() #static menulist_s
+s_options_sfxvolume_slider = qmenu.Slider() #static menuslider_s
+s_options_oggshuffle_box = qmenu.ListItem() #static menulist_s
+s_options_oggvolume_slider = qmenu.Slider() #static menuslider_s
+s_options_oggenable_box = qmenu.ListItem() #static menulist_s
+s_options_quality_list = qmenu.ListItem() #static menulist_s
+s_options_console_action = qmenu.ListItem() #static menulist_s
 
 def CrosshairFunc(unused): #void * (static)
 
@@ -2021,11 +2020,11 @@ def ControlsSetMenuItemValues(): # (static)
 	s_options_oggshuffle_box.curvalue = int(cvar.Cvar_VariableValue("ogg_shuffle"))
 	s_options_oggenable_box.curvalue = int(cvar.Cvar_VariableValue("ogg_enable") != 0)
 	s_options_quality_list.curvalue = int(cvar.Cvar_VariableValue("s_openal") == 0)
-	s_options_alwaysrun_box.curvalue = int(cl_input.cl_run.value != 0)
+	s_options_alwaysrun_box.curvalue = int(cl_input.controls.cvars.run.value != 0)
 	s_options_invertmouse_box.curvalue = int(sdl2.m_pitch.value < 0)
 	s_options_lookstrafe_box.curvalue = int(sdl2.lookstrafe.value != 0)
 	s_options_freelook_box.curvalue = int(sdl2.freelook.value != 0)
-	s_options_crosshair_box.curvalue = int(qmenu.ClampCvar(0, 3, cl_view.crosshair.value))
+	s_options_crosshair_box.curvalue = int(qmenu.clamp_cvar(0, 3, cl_view.view.cvars.crosshair.value))
 
 	# Match crosshair color cvars to a preset index
 	color_values = crosshair_color_values
@@ -2100,7 +2099,7 @@ extern void Key_ClearTyping(void);
 
 def ConsoleFunc(unused): #void * (static)
 
-	cl_screen.SCR_EndLoadingPlaque()
+	cl_screen.end_loading_plaque()
 	# get rid of loading plaque
 	if cl_main.cl.attractloop:
 
@@ -2108,8 +2107,8 @@ def ConsoleFunc(unused): #void * (static)
 		return
 
 
-	cl_console.Key_ClearTyping()
-	cl_console.Con_ClearNotify()
+	cl_keyboard.command_line.clear()
+	cl_console.console.clear_notify()
 	M_ForceMenuOff()
 	cl_main.cls.key_dest = client_h.keydest_t.key_console
 	if (cvar.Cvar_VariableValue("maxclients") == 1) and clientserver.Com_ServerState():
@@ -2119,11 +2118,11 @@ def ConsoleFunc(unused): #void * (static)
 def UpdateSoundBackendFunc(unused): #void * (static)
 
 	cvar.Cvar_Set("s_openal",("1" if (s_options_quality_list.curvalue == 0) else "0"))
-	qmenu.Menu_StartPopup(m_popup, "Restarting the sound system. This\n" "could take up to a minute, so\n" "please be patient.", 2000)
-	qmenu.Menu_DrawPopup(320, 240, m_popup)
+	qmenu.start_popup(m_popup, "Restarting the sound system. This\n" "could take up to a minute, so\n" "please be patient.", 2000)
+	qmenu.draw_popup(320, 240, m_popup)
 	# the text box won't show up unless we do a buffer swap
 	vid.R_EndFrame()
-	cl_main.CL_Snd_Restart_f()
+	cl_main.snd_restart()
 
 def Options_MenuInit(): # (static)
 
@@ -2137,7 +2136,7 @@ def Options_MenuInit(): # (static)
 	float scale = SCR_GetMenuScale();
 	unsigned short int y = 0;
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 	y = 0
 
 	#extern qboolean show_gamepad;
@@ -2145,129 +2144,129 @@ def Options_MenuInit(): # (static)
 	s_options_menu.x = int(vid.viddef.width / 2) # int x
 	s_options_menu.y = int(vid.viddef.height / (2 * scale) - 58) # int y
 	s_options_menu.banner = "m_banner_options"
-	s_options_menu.nitems = 0
-	s_options_sfxvolume_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_options_sfxvolume_slider.generic.x = 0
-	s_options_sfxvolume_slider.generic.y = y
-	s_options_sfxvolume_slider.generic.name = "effects volume"
+	s_options_menu.items.clear()
+	s_options_sfxvolume_slider.type = qmenu.ItemType.SLIDER
+	s_options_sfxvolume_slider.x = 0
+	s_options_sfxvolume_slider.y = y
+	s_options_sfxvolume_slider.name = "effects volume"
 	s_options_sfxvolume_slider.cvar = "s_volume"
 	s_options_sfxvolume_slider.minvalue = 0.0
 	s_options_sfxvolume_slider.maxvalue = 1.0
-	s_options_oggvolume_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_options_oggvolume_slider.generic.x = 0
-	y += 10; s_options_oggvolume_slider.generic.y = y
-	s_options_oggvolume_slider.generic.name = "OGG volume"
+	s_options_oggvolume_slider.type = qmenu.ItemType.SLIDER
+	s_options_oggvolume_slider.x = 0
+	y += 10; s_options_oggvolume_slider.y = y
+	s_options_oggvolume_slider.name = "OGG volume"
 	s_options_oggvolume_slider.cvar = "ogg_volume"
 	s_options_oggvolume_slider.minvalue = 0.0
 	s_options_oggvolume_slider.maxvalue = 1.0
-	s_options_oggenable_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_oggenable_box.generic.x = 0
-	y += 10; s_options_oggenable_box.generic.y = y
-	s_options_oggenable_box.generic.name = "OGG music"
-	s_options_oggenable_box.generic.callback = EnableOGGMusic
+	s_options_oggenable_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_oggenable_box.x = 0
+	y += 10; s_options_oggenable_box.y = y
+	s_options_oggenable_box.name = "OGG music"
+	s_options_oggenable_box.callback = EnableOGGMusic
 	s_options_oggenable_box.itemnames = able_items
-	s_options_oggshuffle_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_oggshuffle_box.generic.x = 0
-	y += 10; s_options_oggshuffle_box.generic.y = y
-	s_options_oggshuffle_box.generic.name = "OGG playback mode"
-	s_options_oggshuffle_box.generic.callback = OGGShuffleFunc
+	s_options_oggshuffle_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_oggshuffle_box.x = 0
+	y += 10; s_options_oggshuffle_box.y = y
+	s_options_oggshuffle_box.name = "OGG playback mode"
+	s_options_oggshuffle_box.callback = OGGShuffleFunc
 	s_options_oggshuffle_box.itemnames = ogg_shuffle_items
-	s_options_quality_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_quality_list.generic.x = 0
-	y += 10; s_options_quality_list.generic.y = y
-	s_options_quality_list.generic.name = "sound backend"
-	s_options_quality_list.generic.callback = UpdateSoundBackendFunc
+	s_options_quality_list.type = qmenu.ItemType.SPINCONTROL
+	s_options_quality_list.x = 0
+	y += 10; s_options_quality_list.y = y
+	s_options_quality_list.name = "sound backend"
+	s_options_quality_list.callback = UpdateSoundBackendFunc
 	s_options_quality_list.itemnames = sound_items
-	s_options_sensitivity_slider.generic.type = qmenu_h.MTYPE_SLIDER
-	s_options_sensitivity_slider.generic.x = 0
-	y += 20; s_options_sensitivity_slider.generic.y = y
-	s_options_sensitivity_slider.generic.name = "mouse speed"
+	s_options_sensitivity_slider.type = qmenu.ItemType.SLIDER
+	s_options_sensitivity_slider.x = 0
+	y += 20; s_options_sensitivity_slider.y = y
+	s_options_sensitivity_slider.name = "mouse speed"
 	s_options_sensitivity_slider.cvar = "sensitivity"
 	s_options_sensitivity_slider.minvalue = 0
 	s_options_sensitivity_slider.maxvalue = 11
 	s_options_sensitivity_slider.slidestep = 0.5
-	s_options_alwaysrun_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_alwaysrun_box.generic.x = 0
-	y += 10; s_options_alwaysrun_box.generic.y = y
-	s_options_alwaysrun_box.generic.name = "always run"
-	s_options_alwaysrun_box.generic.callback = AlwaysRunFunc
+	s_options_alwaysrun_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_alwaysrun_box.x = 0
+	y += 10; s_options_alwaysrun_box.y = y
+	s_options_alwaysrun_box.name = "always run"
+	s_options_alwaysrun_box.callback = AlwaysRunFunc
 	s_options_alwaysrun_box.itemnames = yesno_names
-	s_options_invertmouse_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_invertmouse_box.generic.x = 0
-	y += 10; s_options_invertmouse_box.generic.y = y
-	s_options_invertmouse_box.generic.name = "invert mouse"
-	s_options_invertmouse_box.generic.callback = InvertMouseFunc
+	s_options_invertmouse_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_invertmouse_box.x = 0
+	y += 10; s_options_invertmouse_box.y = y
+	s_options_invertmouse_box.name = "invert mouse"
+	s_options_invertmouse_box.callback = InvertMouseFunc
 	s_options_invertmouse_box.itemnames = yesno_names
-	s_options_lookstrafe_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_lookstrafe_box.generic.x = 0
-	y += 10; s_options_lookstrafe_box.generic.y = y
-	s_options_lookstrafe_box.generic.name = "lookstrafe"
-	s_options_lookstrafe_box.generic.callback = LookstrafeFunc
+	s_options_lookstrafe_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_lookstrafe_box.x = 0
+	y += 10; s_options_lookstrafe_box.y = y
+	s_options_lookstrafe_box.name = "lookstrafe"
+	s_options_lookstrafe_box.callback = LookstrafeFunc
 	s_options_lookstrafe_box.itemnames = yesno_names
-	s_options_freelook_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_freelook_box.generic.x = 0
-	y += 10; s_options_freelook_box.generic.y = y
-	s_options_freelook_box.generic.name = "free look"
-	s_options_freelook_box.generic.callback = FreeLookFunc
+	s_options_freelook_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_freelook_box.x = 0
+	y += 10; s_options_freelook_box.y = y
+	s_options_freelook_box.name = "free look"
+	s_options_freelook_box.callback = FreeLookFunc
 	s_options_freelook_box.itemnames = yesno_names
-	s_options_crosshair_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_crosshair_box.generic.x = 0
-	y += 10; s_options_crosshair_box.generic.y = y
-	s_options_crosshair_box.generic.name = "crosshair"
-	s_options_crosshair_box.generic.callback = CrosshairFunc
+	s_options_crosshair_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_crosshair_box.x = 0
+	y += 10; s_options_crosshair_box.y = y
+	s_options_crosshair_box.name = "crosshair"
+	s_options_crosshair_box.callback = CrosshairFunc
 	s_options_crosshair_box.itemnames = crosshair_names
-	s_options_crosshair_color_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_options_crosshair_color_box.generic.x = 0
-	y += 10; s_options_crosshair_color_box.generic.y = y
-	s_options_crosshair_color_box.generic.name = "crosshair color"
-	s_options_crosshair_color_box.generic.callback = CrosshairColorFunc
+	s_options_crosshair_color_box.type = qmenu.ItemType.SPINCONTROL
+	s_options_crosshair_color_box.x = 0
+	y += 10; s_options_crosshair_color_box.y = y
+	s_options_crosshair_color_box.name = "crosshair color"
+	s_options_crosshair_color_box.callback = CrosshairColorFunc
 	s_options_crosshair_color_box.itemnames = crosshair_color_names
 	y += 10
 	if sdl2.show_gamepad:
 
-		s_options_customize_joy_action.generic.type = qmenu_h.MTYPE_ACTION
-		s_options_customize_joy_action.generic.x = 0
-		y += 10; s_options_customize_joy_action.generic.y = y
-		s_options_customize_joy_action.generic.name = "customize gamepad"
-		s_options_customize_joy_action.generic.callback = CustomizeJoyFunc
+		s_options_customize_joy_action.type = qmenu.ItemType.ACTION
+		s_options_customize_joy_action.x = 0
+		y += 10; s_options_customize_joy_action.y = y
+		s_options_customize_joy_action.name = "customize gamepad"
+		s_options_customize_joy_action.callback = CustomizeJoyFunc
 
 
-	s_options_customize_options_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_options_customize_options_action.generic.x = 0
-	y += 10; s_options_customize_options_action.generic.y = y
-	s_options_customize_options_action.generic.name = "customize controls"
-	s_options_customize_options_action.generic.callback = CustomizeControlsFunc
-	s_options_defaults_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_options_defaults_action.generic.x = 0
-	y += 10; s_options_defaults_action.generic.y = y
-	s_options_defaults_action.generic.name = "reset defaults"
-	s_options_defaults_action.generic.callback = ControlsResetDefaultsFunc
-	s_options_console_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_options_console_action.generic.x = 0
-	y += 10; s_options_console_action.generic.y = y
-	s_options_console_action.generic.name = "go to console"
-	s_options_console_action.generic.callback = ConsoleFunc
+	s_options_customize_options_action.type = qmenu.ItemType.ACTION
+	s_options_customize_options_action.x = 0
+	y += 10; s_options_customize_options_action.y = y
+	s_options_customize_options_action.name = "customize controls"
+	s_options_customize_options_action.callback = CustomizeControlsFunc
+	s_options_defaults_action.type = qmenu.ItemType.ACTION
+	s_options_defaults_action.x = 0
+	y += 10; s_options_defaults_action.y = y
+	s_options_defaults_action.name = "reset defaults"
+	s_options_defaults_action.callback = ControlsResetDefaultsFunc
+	s_options_console_action.type = qmenu.ItemType.ACTION
+	s_options_console_action.x = 0
+	y += 10; s_options_console_action.y = y
+	s_options_console_action.name = "go to console"
+	s_options_console_action.callback = ConsoleFunc
 	ControlsSetMenuItemValues()
-	qmenu.Menu_AddItem(s_options_menu, s_options_sfxvolume_slider)
-	qmenu.Menu_AddItem(s_options_menu, s_options_oggvolume_slider)
-	qmenu.Menu_AddItem(s_options_menu, s_options_oggenable_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_oggshuffle_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_quality_list)
-	qmenu.Menu_AddItem(s_options_menu, s_options_sensitivity_slider)
-	qmenu.Menu_AddItem(s_options_menu, s_options_alwaysrun_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_invertmouse_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_lookstrafe_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_freelook_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_crosshair_box)
-	qmenu.Menu_AddItem(s_options_menu, s_options_crosshair_color_box)
+	qmenu.add_item(s_options_menu, s_options_sfxvolume_slider)
+	qmenu.add_item(s_options_menu, s_options_oggvolume_slider)
+	qmenu.add_item(s_options_menu, s_options_oggenable_box)
+	qmenu.add_item(s_options_menu, s_options_oggshuffle_box)
+	qmenu.add_item(s_options_menu, s_options_quality_list)
+	qmenu.add_item(s_options_menu, s_options_sensitivity_slider)
+	qmenu.add_item(s_options_menu, s_options_alwaysrun_box)
+	qmenu.add_item(s_options_menu, s_options_invertmouse_box)
+	qmenu.add_item(s_options_menu, s_options_lookstrafe_box)
+	qmenu.add_item(s_options_menu, s_options_freelook_box)
+	qmenu.add_item(s_options_menu, s_options_crosshair_box)
+	qmenu.add_item(s_options_menu, s_options_crosshair_color_box)
 	if sdl2.show_gamepad:
 
-		qmenu.Menu_AddItem(s_options_menu, s_options_customize_joy_action)
+		qmenu.add_item(s_options_menu, s_options_customize_joy_action)
 
 
-	qmenu.Menu_AddItem(s_options_menu, s_options_customize_options_action)
-	qmenu.Menu_AddItem(s_options_menu, s_options_defaults_action)
-	qmenu.Menu_AddItem(s_options_menu, s_options_console_action)
+	qmenu.add_item(s_options_menu, s_options_customize_options_action)
+	qmenu.add_item(s_options_menu, s_options_defaults_action)
+	qmenu.add_item(s_options_menu, s_options_console_action)
 
 def M_Menu_Options_f(): # (static)
 
@@ -2279,7 +2278,7 @@ def M_Menu_Options_f(): # (static)
 credits = None #static const char **
 
 CREDITS_SIZE	= 256
-s_credits = qmenu_h.menuframework_s() #menuframework_s
+s_credits = qmenu.MenuFramework() #menuframework_s
 credits_start_time = 0 #static int
 creditsIndex = [None] * CREDITS_SIZE #static char *[CREDITS_SIZE]
 creditsBuffer = None #static char *
@@ -2287,14 +2286,14 @@ idcredits = ["+QUAKE II BY ID SOFTWARE", "", "+PROGRAMMING", "John Carmack", "Jo
 xatcredits = ["+QUAKE II MISSION PACK: THE RECKONING", "+BY", "+XATRIX ENTERTAINMENT, INC.", "", "+DESIGN AND DIRECTION", "Drew Markham", "", "+PRODUCED BY", "Greg Goodrich", "", "+PROGRAMMING", "Rafael Paiz", "", "+LEVEL DESIGN / ADDITIONAL GAME DESIGN", "Alex Mayberry", "", "+LEVEL DESIGN", "Mal Blackwell", "Dan Koppel", "", "+ART DIRECTION", "Michael \"Maxx\" Kaufman", "", "+COMPUTER GRAPHICS SUPERVISOR AND", "+CHARACTER ANIMATION DIRECTION", "Barry Dempsey", "", "+SENIOR ANIMATOR AND MODELER", "Jason Hoover", "", "+CHARACTER ANIMATION AND", "+MOTION CAPTURE SPECIALIST", "Amit Doron", "", "+ART", "Claire Praderie-Markham", "Viktor Antonov", "Corky Lehmkuhl", "", "+INTRODUCTION ANIMATION", "Dominique Drozdz", "", "+ADDITIONAL LEVEL DESIGN", "Aaron Barber", "Rhett Baldwin", "", "+3D CHARACTER ANIMATION TOOLS", "Gerry Tyra, SA Technology", "", "+ADDITIONAL EDITOR TOOL PROGRAMMING", "Robert Duffy", "", "+ADDITIONAL PROGRAMMING", "Ryan Feltrin", "", "+PRODUCTION COORDINATOR", "Victoria Sylvester", "", "+SOUND DESIGN", "Gary Bradfield", "", "+MUSIC BY", "Sonic Mayhem", "", "", "", "+SPECIAL THANKS", "+TO", "+OUR FRIENDS AT ID SOFTWARE", "", "John Carmack", "John Cash", "Brian Hook", "Adrian Carmack", "Kevin Cloud", "Paul Steed", "Tim Willits", "Christian Antkow", "Jennell Jaquays", "Brandon James", "Todd Hollenshead", "Barrett (Bear) Alexander", "Zoid Kirsch", "Donna Jackson", "", "", "", "+THANKS TO ACTIVISION", "+IN PARTICULAR:", "", "Marty Stratton", "Henk \"The Original Ripper\" Hartong", "Kevin Kraff", "Jamey Gottlieb", "Chris Hepburn", "", "+AND THE GAME TESTERS", "", "Tim Vanlaw", "Doug Jacobs", "Steven Rosenthal", "David Baker", "Chris Campbell", "Aaron Casillas", "Steve Elwell", "Derek Johnstone", "Igor Krinitskiy", "Samantha Lee", "Michael Spann", "Chris Toft", "Juan Valdes", "", "+THANKS TO INTERGRAPH COMPUTER SYSTEMS", "+IN PARTICULAR:", "", "Michael T. Nicolaou", "", "", "Quake II Mission Pack: The Reckoning", "(tm) (C)1998 Id Software, Inc. All", "Rights Reserved. Developed by Xatrix", "Entertainment, Inc. for Id Software,", "Inc. Distributed by Activision Inc.", "under license. Quake(R) is a", "registered trademark of Id Software,", "Inc. Quake II Mission Pack: The", "Reckoning(tm), Quake II(tm), the Id", "Software name, the \"Q II\"(tm) logo", "and id(tm) logo are trademarks of Id", "Software, Inc. Activision(R) is a", "registered trademark of Activision,", "Inc. Xatrix(R) is a registered", "trademark of Xatrix Entertainment,", "Inc. All other trademarks and trade", "names are properties of their", "respective owners.", None] #static const char *[]
 roguecredits = ["+QUAKE II MISSION PACK 2: GROUND ZERO", "+BY", "+ROGUE ENTERTAINMENT, INC.", "", "+PRODUCED BY", "Jim Molinets", "", "+PROGRAMMING", "Peter Mack", "Patrick Magruder", "", "+LEVEL DESIGN", "Jim Molinets", "Cameron Lamprecht", "Berenger Fish", "Robert Selitto", "Steve Tietze", "Steve Thoms", "", "+ART DIRECTION", "Rich Fleider", "", "+ART", "Rich Fleider", "Steve Maines", "Won Choi", "", "+ANIMATION SEQUENCES", "Creat Studios", "Steve Maines", "", "+ADDITIONAL LEVEL DESIGN", "Rich Fleider", "Steve Maines", "Peter Mack", "", "+SOUND", "James Grunke", "", "+GROUND ZERO THEME", "+AND", "+MUSIC BY", "Sonic Mayhem", "", "+VWEP MODELS", "Brent \"Hentai\" Dill", "", "", "", "+SPECIAL THANKS", "+TO", "+OUR FRIENDS AT ID SOFTWARE", "", "John Carmack", "John Cash", "Brian Hook", "Adrian Carmack", "Kevin Cloud", "Paul Steed", "Tim Willits", "Christian Antkow", "Jennell Jaquays", "Brandon James", "Todd Hollenshead", "Barrett (Bear) Alexander", "Katherine Anna Kang", "Donna Jackson", "Zoid Kirsch", "", "", "", "+THANKS TO ACTIVISION", "+IN PARTICULAR:", "", "Marty Stratton", "Henk Hartong", "Mitch Lasky", "Steve Rosenthal", "Steve Elwell", "", "+AND THE GAME TESTERS", "", "The Ranger Clan", "Zoid Kirsch", "Nihilistic Software", "Robert Duffy", "", "And Countless Others", "", "", "", "Quake II Mission Pack 2: Ground Zero", "(tm) (C)1998 Id Software, Inc. All", "Rights Reserved. Developed by Rogue", "Entertainment, Inc. for Id Software,", "Inc. Distributed by Activision Inc.", "under license. Quake(R) is a", "registered trademark of Id Software,", "Inc. Quake II Mission Pack 2: Ground", "Zero(tm), Quake II(tm), the Id", "Software name, the \"Q II\"(tm) logo", "and id(tm) logo are trademarks of Id", "Software, Inc. Activision(R) is a", "registered trademark of Activision,", "Inc. Rogue(R) is a registered", "trademark of Rogue Entertainment,", "Inc. All other trademarks and trade", "names are properties of their", "respective owners.", None] #static const char *[]
 
-def M_Credits_Draw(m: qmenu_h.menuframework_s): #menuframework_s * (static)
+def M_Credits_Draw(m: qmenu.MenuFramework): #menuframework_s * (static)
 
 	"""
 	int i, y;
 	"""
 	global credits_start_time
 
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	# draw the credits
 	i = 0
@@ -2475,9 +2474,9 @@ def M_Menu_Credits_f(): # (static)
 
 
 MODS_MAX_DISPNAMELEN	= 15
-s_mods_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_mods_list = qmenu_h.menulist_s() #static menulist_s
-s_mods_apply_action = qmenu_h.menuaction_s() #static menuaction_s
+s_mods_menu = qmenu.MenuFramework() #static menuframework_s
+s_mods_list = qmenu.ListItem() #static menulist_s
+s_mods_apply_action = qmenu.Action() #static menuaction_s
 mods_statusbar = "" #static char[64]
 modnames = shared.strlist_t() #static strlist_t
 moddispnames = shared.strlist_t() #static strlist_t
@@ -2647,32 +2646,32 @@ def Mods_MenuInit(): # (static)
 	Mods_NamesInit()
 
 	s_mods_menu.x = int(vid.viddef.width * 0.50) # int x
-	s_mods_menu.nitems = 0
+	s_mods_menu.items.clear()
 
-	s_mods_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_mods_list.generic.name = "mod"
-	s_mods_list.generic.x = x
-	s_mods_list.generic.y = y
-	s_mods_list.generic.callback = ModsListFunc
+	s_mods_list.type = qmenu.ItemType.SPINCONTROL
+	s_mods_list.name = "mod"
+	s_mods_list.x = x
+	s_mods_list.y = y
+	s_mods_list.callback = ModsListFunc
 	s_mods_list.itemnames = moddispnames.data # (const char **)
 	s_mods_list.curvalue = Mods_CurrentModIndex()
 
 	y += 20
 
-	s_mods_apply_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_mods_apply_action.generic.name = "apply"
-	s_mods_apply_action.generic.x = x
-	s_mods_apply_action.generic.y = y
-	s_mods_apply_action.generic.callback = ModsApplyActionFunc
+	s_mods_apply_action.type = qmenu.ItemType.ACTION
+	s_mods_apply_action.name = "apply"
+	s_mods_apply_action.x = x
+	s_mods_apply_action.y = y
+	s_mods_apply_action.callback = ModsApplyActionFunc
 
-	qmenu.Menu_AddItem(s_mods_menu, s_mods_list)
-	qmenu.Menu_AddItem(s_mods_menu, s_mods_apply_action)
+	qmenu.add_item(s_mods_menu, s_mods_list)
+	qmenu.add_item(s_mods_menu, s_mods_apply_action)
 
-	qmenu.Menu_Center(s_mods_menu)
+	qmenu.center_menu(s_mods_menu)
 
 	# set the original mods statusbar
 	ModsListFunc(0)
-	qmenu.Menu_SetStatusBar(s_mods_menu, mods_statusbar)
+	qmenu.set_status_bar(s_mods_menu, mods_statusbar)
 
 
 def M_Menu_Mods_f(): # (static)
@@ -2683,16 +2682,16 @@ def M_Menu_Mods_f(): # (static)
 	M_PushMenu(s_mods_menu)
 
 m_game_cursor = 0 #static int
-s_game_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_easy_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_medium_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_hard_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_hardp_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_load_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_save_game_action = qmenu_h.menuaction_s() #static menuaction_s
-s_credits_action = qmenu_h.menuaction_s() #static menuaction_s
-s_mods_action = qmenu_h.menuaction_s() #static menuaction_s
-s_blankline = qmenu_h.menuseparator_s() #static menuseparator_s
+s_game_menu = qmenu.MenuFramework() #static menuframework_s
+s_easy_game_action = qmenu.Action() #static menuaction_s
+s_medium_game_action = qmenu.Action() #static menuaction_s
+s_hard_game_action = qmenu.Action() #static menuaction_s
+s_hardp_game_action = qmenu.Action() #static menuaction_s
+s_load_game_action = qmenu.Action() #static menuaction_s
+s_save_game_action = qmenu.Action() #static menuaction_s
+s_credits_action = qmenu.Action() #static menuaction_s
+s_mods_action = qmenu.Action() #static menuaction_s
+s_blankline = qmenu.Separator() #static menuseparator_s
 
 def StartGame(): # (static)
 
@@ -2749,72 +2748,72 @@ def Game_MenuInit(): # (static)
 
 	Mods_NamesInit()
 	s_game_menu.x = int(vid.viddef.width * 0.50)
-	s_game_menu.nitems = 0
+	s_game_menu.items.clear()
 	s_game_menu.banner = "m_banner_game"
-	s_easy_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_easy_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_easy_game_action.generic.x = 0
-	s_easy_game_action.generic.y = 0
-	s_easy_game_action.generic.name = "easy"
-	s_easy_game_action.generic.callback = EasyGameFunc
-	s_medium_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_medium_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_medium_game_action.generic.x = 0
-	s_medium_game_action.generic.y = 10
-	s_medium_game_action.generic.name = "medium"
-	s_medium_game_action.generic.callback = MediumGameFunc
-	s_hard_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_hard_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_hard_game_action.generic.x = 0
-	s_hard_game_action.generic.y = 20
-	s_hard_game_action.generic.name = "hard"
-	s_hard_game_action.generic.callback = HardGameFunc
-	s_hardp_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_hardp_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_hardp_game_action.generic.x = 0
-	s_hardp_game_action.generic.y = 30
-	s_hardp_game_action.generic.name = "hard+"
-	s_hardp_game_action.generic.callback = HardpGameFunc
-	s_blankline.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_load_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_load_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_load_game_action.generic.x = 0
-	s_load_game_action.generic.y = 50
-	s_load_game_action.generic.name = "load game"
-	s_load_game_action.generic.callback = LoadGameFunc
-	s_save_game_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_save_game_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_save_game_action.generic.x = 0
-	s_save_game_action.generic.y = 60
-	s_save_game_action.generic.name = "save game"
-	s_save_game_action.generic.callback = SaveGameFunc
-	s_credits_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_credits_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_credits_action.generic.x = 0
-	s_credits_action.generic.y = 70
-	s_credits_action.generic.name = "credits"
-	s_credits_action.generic.callback = CreditsFunc
-	qmenu.Menu_AddItem(s_game_menu, s_easy_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_medium_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_hard_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_hardp_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_blankline)
-	qmenu.Menu_AddItem(s_game_menu, s_load_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_save_game_action)
-	qmenu.Menu_AddItem(s_game_menu, s_credits_action)
+	s_easy_game_action.type = qmenu.ItemType.ACTION
+	s_easy_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_easy_game_action.x = 0
+	s_easy_game_action.y = 0
+	s_easy_game_action.name = "easy"
+	s_easy_game_action.callback = EasyGameFunc
+	s_medium_game_action.type = qmenu.ItemType.ACTION
+	s_medium_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_medium_game_action.x = 0
+	s_medium_game_action.y = 10
+	s_medium_game_action.name = "medium"
+	s_medium_game_action.callback = MediumGameFunc
+	s_hard_game_action.type = qmenu.ItemType.ACTION
+	s_hard_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_hard_game_action.x = 0
+	s_hard_game_action.y = 20
+	s_hard_game_action.name = "hard"
+	s_hard_game_action.callback = HardGameFunc
+	s_hardp_game_action.type = qmenu.ItemType.ACTION
+	s_hardp_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_hardp_game_action.x = 0
+	s_hardp_game_action.y = 30
+	s_hardp_game_action.name = "hard+"
+	s_hardp_game_action.callback = HardpGameFunc
+	s_blankline.type = qmenu.ItemType.SEPARATOR
+	s_load_game_action.type = qmenu.ItemType.ACTION
+	s_load_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_load_game_action.x = 0
+	s_load_game_action.y = 50
+	s_load_game_action.name = "load game"
+	s_load_game_action.callback = LoadGameFunc
+	s_save_game_action.type = qmenu.ItemType.ACTION
+	s_save_game_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_save_game_action.x = 0
+	s_save_game_action.y = 60
+	s_save_game_action.name = "save game"
+	s_save_game_action.callback = SaveGameFunc
+	s_credits_action.type = qmenu.ItemType.ACTION
+	s_credits_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_credits_action.x = 0
+	s_credits_action.y = 70
+	s_credits_action.name = "credits"
+	s_credits_action.callback = CreditsFunc
+	qmenu.add_item(s_game_menu, s_easy_game_action)
+	qmenu.add_item(s_game_menu, s_medium_game_action)
+	qmenu.add_item(s_game_menu, s_hard_game_action)
+	qmenu.add_item(s_game_menu, s_hardp_game_action)
+	qmenu.add_item(s_game_menu, s_blankline)
+	qmenu.add_item(s_game_menu, s_load_game_action)
+	qmenu.add_item(s_game_menu, s_save_game_action)
+	qmenu.add_item(s_game_menu, s_credits_action)
 	if modnames.num > 1:
 
-		s_mods_action.generic.type = qmenu_h.MTYPE_ACTION
-		s_mods_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-		s_mods_action.generic.x = 0
-		s_mods_action.generic.y = 90
-		s_mods_action.generic.name = "mods"
-		s_mods_action.generic.callback = ModsFunc
-		qmenu.Menu_AddItem(s_game_menu, s_blankline)
-		qmenu.Menu_AddItem(s_game_menu, s_mods_action)
+		s_mods_action.type = qmenu.ItemType.ACTION
+		s_mods_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+		s_mods_action.x = 0
+		s_mods_action.y = 90
+		s_mods_action.name = "mods"
+		s_mods_action.callback = ModsFunc
+		qmenu.add_item(s_game_menu, s_blankline)
+		qmenu.add_item(s_game_menu, s_mods_action)
 
 
-	qmenu.Menu_Center(s_game_menu)
+	qmenu.center_menu(s_game_menu)
 
 def M_Menu_Game_f(): # (static)
 	global m_game_cursor
@@ -2833,10 +2832,10 @@ m_savestrings = ["" for i in range(MAX_SAVESLOTS)] #static char[MAX_SAVESLOTS][3
 m_savevalid = [False] * MAX_SAVESLOTS #static qboolean[MAX_SAVESLOTS]
 m_loadsave_page = 0 #static int
 m_loadsave_statusbar = "" #static char[32]
-s_loadgame_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_loadgame_actions = [qmenu_h.menuaction_s() for i in range(MAX_SAVESLOTS + 1)] #static menuaction_s[MAX_SAVESLOTS+1]
-s_savegame_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_savegame_actions = [qmenu_h.menuaction_s() for i in range(MAX_SAVESLOTS + 1)] #static menuaction_s[MAX_SAVESLOTS+1]
+s_loadgame_menu = qmenu.MenuFramework() #static menuframework_s
+s_loadgame_actions = [qmenu.Action() for i in range(MAX_SAVESLOTS + 1)] #static menuaction_s[MAX_SAVESLOTS+1]
+s_savegame_menu = qmenu.MenuFramework() #static menuframework_s
+s_savegame_actions = [qmenu.Action() for i in range(MAX_SAVESLOTS + 1)] #static menuaction_s[MAX_SAVESLOTS+1]
 menukeyitem_delete = False #static qboolean
 
 def PromptDeleteSaveFunc(m): #menuframework_s * (static)
@@ -2845,9 +2844,9 @@ def PromptDeleteSaveFunc(m): #menuframework_s * (static)
 	"""
 	const menucommon_s *item = Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
-	if item == None or item.type != qmenu_h.MTYPE_ACTION:
+	if item == None or item.type != qmenu.ItemType.ACTION:
 
 		return
 
@@ -2868,7 +2867,7 @@ def PromptDeleteSaveFunc(m): #menuframework_s * (static)
 
 	if menukeyitem_delete:
 
-		qmenu.Menu_SetStatusBar(m, "are you sure you want to delete? y\\n")
+		qmenu.set_status_bar(m, "are you sure you want to delete? y\\n")
 
 def ExecDeleteSaveFunc(m, menu_key): #menuframework_s *, int (returns static qboolean)
 	global menukeyitem_delete
@@ -2876,7 +2875,7 @@ def ExecDeleteSaveFunc(m, menu_key): #menuframework_s *, int (returns static qbo
 	"""
 	menucommon_s *item = Menu_ItemAtCursor(m);
 	"""
-	item = qmenu.Menu_ItemAtCursor(m)
+	item = qmenu.item_at_cursor(m)
 
 	menukeyitem_delete = False
 	if menu_key == keyboard_h.K_ENTER or menu_key == 121 or menu_key == 89:
@@ -2897,7 +2896,7 @@ def ExecDeleteSaveFunc(m, menu_key): #menuframework_s *, int (returns static qbo
 		return True
 
 
-	qmenu.Menu_SetStatusBar(m, m_loadsave_statusbar)
+	qmenu.set_status_bar(m, m_loadsave_statusbar)
 	return False
 
 def Create_Savestrings(): # (static)
@@ -3006,13 +3005,13 @@ def LoadGameCallback(self): #void * (static)
 	"""
 	a = self
 
-	if a.generic.localdata[0] == -1:
+	if a.localdata[0] == -1:
 
 		cmdparser.Cbuf_AddText("load quick\n")
 
 	else:
 
-		cmdparser.Cbuf_AddText(("load save%i\n" % (a.generic.localdata[0],)))
+		cmdparser.Cbuf_AddText(("load save%i\n" % (a.localdata[0],)))
 
 
 	M_ForceMenuOff()
@@ -3023,52 +3022,52 @@ def LoadGame_MenuInit(): # (static)
 	int i;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_loadgame_menu.x = int(vid.viddef.width / 2 - (120 * scale)) # int x
 	s_loadgame_menu.y = int(vid.viddef.height / (2 * scale) - 58) # int y
 	s_loadgame_menu.banner = "m_banner_load_game"
-	s_loadgame_menu.nitems = 0
+	s_loadgame_menu.items.clear()
 	Create_Savestrings()
 	# The quicksave slot...
-	s_loadgame_actions[0].generic.type = qmenu_h.MTYPE_ACTION
-	s_loadgame_actions[0].generic.name = m_quicksavestring
-	s_loadgame_actions[0].generic.x = 0
-	s_loadgame_actions[0].generic.y = 0
-	s_loadgame_actions[0].generic.localdata[0] = -1
-	s_loadgame_actions[0].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
+	s_loadgame_actions[0].type = qmenu.ItemType.ACTION
+	s_loadgame_actions[0].name = m_quicksavestring
+	s_loadgame_actions[0].x = 0
+	s_loadgame_actions[0].y = 0
+	s_loadgame_actions[0].localdata[0] = -1
+	s_loadgame_actions[0].flags = qmenu.ItemFlags.LEFT_JUSTIFY
 	if not m_quicksavevalid:
 
-		s_loadgame_actions[0].generic.callback = None
+		s_loadgame_actions[0].callback = None
 
 	else:
 
-		s_loadgame_actions[0].generic.callback = LoadGameCallback
+		s_loadgame_actions[0].callback = LoadGameCallback
 
 
-	qmenu.Menu_AddItem(s_loadgame_menu, s_loadgame_actions[0])
+	qmenu.add_item(s_loadgame_menu, s_loadgame_actions[0])
 	# ...and everything else.
 	for i in range(MAX_SAVESLOTS):
 
-		s_loadgame_actions[i + 1].generic.type = qmenu_h.MTYPE_ACTION
-		s_loadgame_actions[i + 1].generic.name = m_savestrings[i]
-		s_loadgame_actions[i + 1].generic.x = 0
-		s_loadgame_actions[i + 1].generic.y = i * 10 + 20
-		s_loadgame_actions[i + 1].generic.localdata[0] = i + m_loadsave_page * MAX_SAVESLOTS
-		s_loadgame_actions[i + 1].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
+		s_loadgame_actions[i + 1].type = qmenu.ItemType.ACTION
+		s_loadgame_actions[i + 1].name = m_savestrings[i]
+		s_loadgame_actions[i + 1].x = 0
+		s_loadgame_actions[i + 1].y = i * 10 + 20
+		s_loadgame_actions[i + 1].localdata[0] = i + m_loadsave_page * MAX_SAVESLOTS
+		s_loadgame_actions[i + 1].flags = qmenu.ItemFlags.LEFT_JUSTIFY
 		if not m_savevalid[i]:
 
-			s_loadgame_actions[i + 1].generic.callback = None
+			s_loadgame_actions[i + 1].callback = None
 
 		else:
 
-			s_loadgame_actions[i + 1].generic.callback = LoadGameCallback
+			s_loadgame_actions[i + 1].callback = LoadGameCallback
 
 
-		qmenu.Menu_AddItem(s_loadgame_menu, s_loadgame_actions[i + 1])
+		qmenu.add_item(s_loadgame_menu, s_loadgame_actions[i + 1])
 
 
-	qmenu.Menu_SetStatusBar(s_loadgame_menu, m_loadsave_statusbar)
+	qmenu.set_status_bar(s_loadgame_menu, m_loadsave_statusbar)
 
 def LoadGame_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 
@@ -3084,7 +3083,7 @@ def LoadGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 			LoadGame_MenuInit()
 
 
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 
 	if menu_key == keyboard_h.K_UPARROW:
@@ -3097,7 +3096,7 @@ def LoadGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 
 	elif menu_key == keyboard_h.K_DOWNARROW:
 
-		if m.cursor == m.nitems - 1:
+		if m.cursor == len(m.items) - 1:
 
 			LoadSave_AdjustPage(1)
 			LoadGame_MenuInit()
@@ -3107,18 +3106,18 @@ def LoadGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 
 		LoadSave_AdjustPage(-1)
 		LoadGame_MenuInit()
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_RIGHTARROW:
 
 		LoadSave_AdjustPage(1)
 		LoadGame_MenuInit()
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_DEL or menu_key == keyboard_h.K_BACKSPACE:
 
 		PromptDeleteSaveFunc(m)
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	else:
 
@@ -3142,21 +3141,21 @@ def SaveGameCallback(self): #void * (static)
 	"""
 	a = self
 
-	if a.generic.localdata[0] == -1:
+	if a.localdata[0] == -1:
 
-		qmenu.Menu_StartPopup(m_popup, "This slot is reserved for\n" "quicksaving, so please select\n" "another one.", 2000)
-		qmenu.Menu_DrawPopup(320, 240, m_popup)
+		qmenu.start_popup(m_popup, "This slot is reserved for\n" "quicksaving, so please select\n" "another one.", 2000)
+		qmenu.draw_popup(320, 240, m_popup)
 		return
 
 
-	if a.generic.localdata[0] == 0:
+	if a.localdata[0] == 0:
 
-		qmenu.Menu_StartPopup(m_popup, "This slot is reserved for\n" "autosaving, so please select\n" "another one.", 2000)
-		qmenu.Menu_DrawPopup(320, 240, m_popup)
+		qmenu.start_popup(m_popup, "This slot is reserved for\n" "autosaving, so please select\n" "another one.", 2000)
+		qmenu.draw_popup(320, 240, m_popup)
 		return
 
 
-	cmdparser.Cbuf_AddText(("save save%i\n" % (a.generic.localdata[0],)))
+	cmdparser.Cbuf_AddText(("save save%i\n" % (a.localdata[0],)))
 	M_ForceMenuOff()
 
 def SaveGame_MenuInit(): # (static)
@@ -3165,36 +3164,36 @@ def SaveGame_MenuInit(): # (static)
 	int i;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_savegame_menu.x = int(vid.viddef.width / 2 - (120 * scale)) # int x
 	s_savegame_menu.y = int(vid.viddef.height / (2 * scale) - 58) # int y
 	s_savegame_menu.banner = "m_banner_save_game"
-	s_savegame_menu.nitems = 0
+	s_savegame_menu.items.clear()
 	Create_Savestrings()
 	# The quicksave slot...
-	s_savegame_actions[0].generic.type = qmenu_h.MTYPE_ACTION
-	s_savegame_actions[0].generic.name = m_quicksavestring
-	s_savegame_actions[0].generic.x = 0
-	s_savegame_actions[0].generic.y = 0
-	s_savegame_actions[0].generic.localdata[0] = -1
-	s_savegame_actions[0].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_savegame_actions[0].generic.callback = SaveGameCallback
-	qmenu.Menu_AddItem(s_savegame_menu, s_savegame_actions[0])
+	s_savegame_actions[0].type = qmenu.ItemType.ACTION
+	s_savegame_actions[0].name = m_quicksavestring
+	s_savegame_actions[0].x = 0
+	s_savegame_actions[0].y = 0
+	s_savegame_actions[0].localdata[0] = -1
+	s_savegame_actions[0].flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_savegame_actions[0].callback = SaveGameCallback
+	qmenu.add_item(s_savegame_menu, s_savegame_actions[0])
 	# ...and everything else.
 	for i in range(MAX_SAVESLOTS):
 
-		s_savegame_actions[i + 1].generic.type = qmenu_h.MTYPE_ACTION
-		s_savegame_actions[i + 1].generic.name = m_savestrings[i]
-		s_savegame_actions[i + 1].generic.x = 0
-		s_savegame_actions[i + 1].generic.y = i * 10 + 20
-		s_savegame_actions[i + 1].generic.localdata[0] = i + m_loadsave_page * MAX_SAVESLOTS
-		s_savegame_actions[i + 1].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-		s_savegame_actions[i + 1].generic.callback = SaveGameCallback
-		qmenu.Menu_AddItem(s_savegame_menu, s_savegame_actions[i + 1])
+		s_savegame_actions[i + 1].type = qmenu.ItemType.ACTION
+		s_savegame_actions[i + 1].name = m_savestrings[i]
+		s_savegame_actions[i + 1].x = 0
+		s_savegame_actions[i + 1].y = i * 10 + 20
+		s_savegame_actions[i + 1].localdata[0] = i + m_loadsave_page * MAX_SAVESLOTS
+		s_savegame_actions[i + 1].flags = qmenu.ItemFlags.LEFT_JUSTIFY
+		s_savegame_actions[i + 1].callback = SaveGameCallback
+		qmenu.add_item(s_savegame_menu, s_savegame_actions[i + 1])
 
 
-	qmenu.Menu_SetStatusBar(s_savegame_menu, m_loadsave_statusbar)
+	qmenu.set_status_bar(s_savegame_menu, m_loadsave_statusbar)
 
 def SaveGame_MenuKey(m, key): #menuframework_s *, int (returns static const char *)
 
@@ -3203,9 +3202,9 @@ def SaveGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 	"""
 	menu_key = Key_GetMenuKey(key)
 
-	if qmenu_h.Menu_PopupActive(m_popup):
+	if qmenu.popup_active(m_popup):
 
-		qmenu_h.Menu_ClosePopup(m_popup)
+		qmenu.close_popup(m_popup)
 		return None
 
 
@@ -3216,7 +3215,7 @@ def SaveGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 			SaveGame_MenuInit()
 
 
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 
 	if menu_key == keyboard_h.K_UPARROW:
@@ -3229,7 +3228,7 @@ def SaveGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 
 	elif menu_key == keyboard_h.K_DOWNARROW:
 
-		if m.cursor == m.nitems - 1:
+		if m.cursor == len(m.items) - 1:
 
 			LoadSave_AdjustPage(1)
 			SaveGame_MenuInit()
@@ -3239,18 +3238,18 @@ def SaveGame_MenuKey(m, key): #menuframework_s *, int (returns static const char
 
 		LoadSave_AdjustPage(-1)
 		SaveGame_MenuInit()
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_RIGHTARROW:
 
 		LoadSave_AdjustPage(1)
 		SaveGame_MenuInit()
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	elif menu_key == keyboard_h.K_DEL or menu_key == keyboard_h.K_BACKSPACE:
 
 		PromptDeleteSaveFunc(m)
-		return qmenu.menu_move_sound
+		return qmenu.MENU_MOVE_SOUND
 
 	else:
 
@@ -3275,11 +3274,11 @@ def M_Menu_SaveGame_f(): # (static)
 
 MAX_LOCAL_SERVERS	= 8
 NO_SERVER_STRING	= "<no server>"
-s_joinserver_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_joinserver_server_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_joinserver_search_action = qmenu_h.menuaction_s() #static menuaction_s
-s_joinserver_address_book_action = qmenu_h.menuaction_s() #static menuaction_s
-s_joinserver_server_actions = [qmenu_h.menuaction_s() for i in range(MAX_LOCAL_SERVERS)] #static menuaction_s[MAX_LOCAL_SERVERS]
+s_joinserver_menu = qmenu.MenuFramework() #static menuframework_s
+s_joinserver_server_title = qmenu.Separator() #static menuseparator_s
+s_joinserver_search_action = qmenu.Action() #static menuaction_s
+s_joinserver_address_book_action = qmenu.Action() #static menuaction_s
+s_joinserver_server_actions = [qmenu.Action() for i in range(MAX_LOCAL_SERVERS)] #static menuaction_s[MAX_LOCAL_SERVERS]
 m_num_servers = 0 #int
 local_server_netadr = [common_h.netadr_t() for i in range(MAX_LOCAL_SERVERS)] #static netadr_t[MAX_LOCAL_SERVERS]
 local_server_names = ["" for i in range(MAX_LOCAL_SERVERS)] #static char[MAX_LOCAL_SERVERS][80]
@@ -3315,7 +3314,7 @@ def M_AddToServerList(adr, info: str): #netadr_t, char *
 	local_server_netadr[m_num_servers] = copy.copy(adr) # struct copy
 	local_server_names[m_num_servers] = info[:79] # Q_strlcpy
 	local_server_netadr_strings[m_num_servers] = s[:79] # Q_strlcpy
-	s_joinserver_server_actions[m_num_servers].generic.name = local_server_names[m_num_servers] # Q2PORT: the action's name points at the local_server_names buffer
+	s_joinserver_server_actions[m_num_servers].name = local_server_names[m_num_servers] # Q2PORT: the action's name points at the local_server_names buffer
 	m_num_servers += 1
 
 
@@ -3361,8 +3360,8 @@ def SearchLocalGames(): # (static)
 		local_server_netadr_strings[i] = "" # local_server_netadr_strings[i][0] = 0;
 
 
-	qmenu.Menu_StartPopup(m_popup, "Searching for local servers. This\n" "could take up to a minute, so\n" "please be patient.", 2000)
-	qmenu.Menu_DrawPopup(320, 240, m_popup)
+	qmenu.start_popup(m_popup, "Searching for local servers. This\n" "could take up to a minute, so\n" "please be patient.", 2000)
+	qmenu.draw_popup(320, 240, m_popup)
 	# the text box won't show up unless we do a buffer swap
 	vid.R_EndFrame()
 	# send out info packets
@@ -3378,48 +3377,48 @@ def JoinServer_MenuInit(): # (static)
 	int i;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_joinserver_menu.x = int(int(vid.viddef.width * 0.50) - 120 * scale) # int x
-	s_joinserver_menu.nitems = 0
+	s_joinserver_menu.items.clear()
 	s_joinserver_menu.banner = "m_banner_join_server"
-	s_joinserver_address_book_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_joinserver_address_book_action.generic.name = "address book"
-	s_joinserver_address_book_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_joinserver_address_book_action.generic.x = 0
-	s_joinserver_address_book_action.generic.y = 0
-	s_joinserver_address_book_action.generic.callback = AddressBookFunc
-	s_joinserver_search_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_joinserver_search_action.generic.name = "refresh server list"
-	s_joinserver_search_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_joinserver_search_action.generic.x = 0
-	s_joinserver_search_action.generic.y = 10
-	s_joinserver_search_action.generic.callback = SearchLocalGamesFunc
-	s_joinserver_search_action.generic.statusbar = "search for servers"
-	s_joinserver_server_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_joinserver_server_title.generic.name = "connect to..."
-	s_joinserver_server_title.generic.y = 30
-	s_joinserver_server_title.generic.x = int(80 * scale) # int x
+	s_joinserver_address_book_action.type = qmenu.ItemType.ACTION
+	s_joinserver_address_book_action.name = "address book"
+	s_joinserver_address_book_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_joinserver_address_book_action.x = 0
+	s_joinserver_address_book_action.y = 0
+	s_joinserver_address_book_action.callback = AddressBookFunc
+	s_joinserver_search_action.type = qmenu.ItemType.ACTION
+	s_joinserver_search_action.name = "refresh server list"
+	s_joinserver_search_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_joinserver_search_action.x = 0
+	s_joinserver_search_action.y = 10
+	s_joinserver_search_action.callback = SearchLocalGamesFunc
+	s_joinserver_search_action.statusbar = "search for servers"
+	s_joinserver_server_title.type = qmenu.ItemType.SEPARATOR
+	s_joinserver_server_title.name = "connect to..."
+	s_joinserver_server_title.y = 30
+	s_joinserver_server_title.x = int(80 * scale) # int x
 	for i in range(MAX_LOCAL_SERVERS):
 
-		s_joinserver_server_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_joinserver_server_actions[i].generic.name = local_server_names[i]
-		s_joinserver_server_actions[i].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-		s_joinserver_server_actions[i].generic.x = 0
-		s_joinserver_server_actions[i].generic.y = 40 + i * 10
-		s_joinserver_server_actions[i].generic.callback = JoinServerFunc
-		s_joinserver_server_actions[i].generic.statusbar = local_server_netadr_strings[i]
+		s_joinserver_server_actions[i].type = qmenu.ItemType.ACTION
+		s_joinserver_server_actions[i].name = local_server_names[i]
+		s_joinserver_server_actions[i].flags = qmenu.ItemFlags.LEFT_JUSTIFY
+		s_joinserver_server_actions[i].x = 0
+		s_joinserver_server_actions[i].y = 40 + i * 10
+		s_joinserver_server_actions[i].callback = JoinServerFunc
+		s_joinserver_server_actions[i].statusbar = local_server_netadr_strings[i]
 
 
-	qmenu.Menu_AddItem(s_joinserver_menu, s_joinserver_address_book_action)
-	qmenu.Menu_AddItem(s_joinserver_menu, s_joinserver_server_title)
-	qmenu.Menu_AddItem(s_joinserver_menu, s_joinserver_search_action)
+	qmenu.add_item(s_joinserver_menu, s_joinserver_address_book_action)
+	qmenu.add_item(s_joinserver_menu, s_joinserver_server_title)
+	qmenu.add_item(s_joinserver_menu, s_joinserver_search_action)
 	for i in range(8):
 
-		qmenu.Menu_AddItem(s_joinserver_menu, s_joinserver_server_actions[i])
+		qmenu.add_item(s_joinserver_menu, s_joinserver_server_actions[i])
 
 
-	qmenu.Menu_Center(s_joinserver_menu)
+	qmenu.center_menu(s_joinserver_menu)
 	SearchLocalGames()
 
 def M_Menu_JoinServer_f(): # (static)
@@ -3429,17 +3428,17 @@ def M_Menu_JoinServer_f(): # (static)
 	s_joinserver_menu.key = Default_MenuKey
 	M_PushMenu(s_joinserver_menu)
 
-s_startserver_menu = qmenu_h.menuframework_s() #static menuframework_s
+s_startserver_menu = qmenu.MenuFramework() #static menuframework_s
 maplist = shared.strlist_t() #static strlist_t
-s_startserver_start_action = qmenu_h.menuaction_s() #static menuaction_s
-s_startserver_dmoptions_action = qmenu_h.menuaction_s() #static menuaction_s
-s_timelimit_field = qmenu_h.menufield_s() #static menufield_s
-s_fraglimit_field = qmenu_h.menufield_s() #static menufield_s
-s_capturelimit_field = qmenu_h.menufield_s() #static menufield_s
-s_maxclients_field = qmenu_h.menufield_s() #static menufield_s
-s_hostname_field = qmenu_h.menufield_s() #static menufield_s
-s_startmap_list = qmenu_h.menulist_s() #static menulist_s
-s_rules_box = qmenu_h.menulist_s() #static menulist_s
+s_startserver_start_action = qmenu.Action() #static menuaction_s
+s_startserver_dmoptions_action = qmenu.Action() #static menuaction_s
+s_timelimit_field = qmenu.Field() #static menufield_s
+s_fraglimit_field = qmenu.Field() #static menufield_s
+s_capturelimit_field = qmenu.Field() #static menufield_s
+s_maxclients_field = qmenu.Field() #static menufield_s
+s_hostname_field = qmenu.Field() #static menufield_s
+s_startmap_list = qmenu.ListItem() #static menulist_s
+s_rules_box = qmenu.ListItem() #static menulist_s
 
 def DMOptionsFunc(self): #void * (static)
 
@@ -3450,15 +3449,15 @@ def RulesChangeFunc(self): #void * (static)
 	# Deathmatch
 	if s_rules_box.curvalue == 0:
 
-		s_maxclients_field.generic.statusbar = None
-		s_startserver_dmoptions_action.generic.statusbar = None
+		s_maxclients_field.statusbar = None
+		s_startserver_dmoptions_action.statusbar = None
 
 	elif M_IsGame("rogue"):
 
 		if s_rules_box.curvalue == 2:
 
-			s_maxclients_field.generic.statusbar = None
-			s_startserver_dmoptions_action.generic.statusbar = None
+			s_maxclients_field.statusbar = None
+			s_startserver_dmoptions_action.statusbar = None
 
 GetStartSpot_spots = [ #static const char *[], in GetStartSpot
 	"bunk1", "start",
@@ -3524,12 +3523,12 @@ def StartServerActionFunc(self): #void * (static)
 		"""
 
 		capturelimit = shared_c.atof(s_capturelimit_field.buffer)
-		cvar.Cvar_SetValue("capturelimit", qmenu.ClampCvar(0, capturelimit, capturelimit))
+		cvar.Cvar_SetValue("capturelimit", qmenu.clamp_cvar(0, capturelimit, capturelimit))
 
 
-	cvar.Cvar_SetValue("maxclients", qmenu.ClampCvar(0, maxclients, maxclients))
-	cvar.Cvar_SetValue("timelimit", qmenu.ClampCvar(0, timelimit, timelimit))
-	cvar.Cvar_SetValue("fraglimit", qmenu.ClampCvar(0, fraglimit, fraglimit))
+	cvar.Cvar_SetValue("maxclients", qmenu.clamp_cvar(0, maxclients, maxclients))
+	cvar.Cvar_SetValue("timelimit", qmenu.clamp_cvar(0, timelimit, timelimit))
+	cvar.Cvar_SetValue("fraglimit", qmenu.clamp_cvar(0, fraglimit, fraglimit))
 	cvar.Cvar_Set("hostname", s_hostname_field.buffer)
 
 	cvar.Cvar_SetValue("singleplayer", 0)
@@ -3704,7 +3703,7 @@ def StartServer_MenuInit(): # (static)
 	dm_coop_names = StartServer_MenuInit_dm_coop_names
 	dm_coop_names_rogue = StartServer_MenuInit_dm_coop_names_rogue
 
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	# initialize list of maps once, reuse it afterwards (=> it isn't freed unless the game dir is changed)
 	if not maplist.num:
@@ -3719,41 +3718,41 @@ def StartServer_MenuInit(): # (static)
 
 		if not maplist.num:
 
-			qmenu.Menu_StartPopup(m_popup, "No maps were found\nin maps.lst or folders", 2000)
+			qmenu.start_popup(m_popup, "No maps were found\nin maps.lst or folders", 2000)
 
 
 
 	# initialize the menu stuff
 	s_startserver_menu.x = int(vid.viddef.width * 0.50)
 	s_startserver_menu.banner = "m_banner_start_server"
-	s_startserver_menu.nitems = 0
+	s_startserver_menu.items.clear()
 
 	y = 18
-	s_startmap_list.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_startmap_list.generic.x = 0
-	s_startmap_list.generic.y = y
-	s_startmap_list.generic.name = "initial map"
+	s_startmap_list.type = qmenu.ItemType.SPINCONTROL
+	s_startmap_list.x = 0
+	s_startmap_list.y = y
+	s_startmap_list.name = "initial map"
 	s_startmap_list.itemnames = maplist.data # (const char **)
 
 	if M_IsGame("ctf"):
 
 		y += 26
-		s_capturelimit_field.generic.type = qmenu_h.MTYPE_FIELD
-		s_capturelimit_field.generic.name = "capture limit"
-		s_capturelimit_field.generic.flags = qmenu_h.QMF_NUMBERSONLY
-		s_capturelimit_field.generic.x = 0
-		s_capturelimit_field.generic.y = y
-		s_capturelimit_field.generic.statusbar = "0 = no limit"
-		qmenu.Field_InitState(s_capturelimit_field,
+		s_capturelimit_field.type = qmenu.ItemType.FIELD
+		s_capturelimit_field.name = "capture limit"
+		s_capturelimit_field.flags = qmenu.ItemFlags.NUMBERS_ONLY
+		s_capturelimit_field.x = 0
+		s_capturelimit_field.y = y
+		s_capturelimit_field.statusbar = "0 = no limit"
+		qmenu.init_field(s_capturelimit_field,
 			cvar.Cvar_VariableString("capturelimit"), 3, 3)
 
 	else:
 
 		y += 20
-		s_rules_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_rules_box.generic.x = 0
-		s_rules_box.generic.y = y
-		s_rules_box.generic.name = "rules"
+		s_rules_box.type = qmenu.ItemType.SPINCONTROL
+		s_rules_box.x = 0
+		s_rules_box.y = y
+		s_rules_box.name = "rules"
 
 		# Ground Zero games only available with rogue game
 		if M_IsGame("rogue"):
@@ -3774,27 +3773,27 @@ def StartServer_MenuInit(): # (static)
 			s_rules_box.curvalue = 0
 
 
-		s_rules_box.generic.callback = RulesChangeFunc
+		s_rules_box.callback = RulesChangeFunc
 
 
 	y += 18
-	s_timelimit_field.generic.type = qmenu_h.MTYPE_FIELD
-	s_timelimit_field.generic.name = "time limit"
-	s_timelimit_field.generic.flags = qmenu_h.QMF_NUMBERSONLY
-	s_timelimit_field.generic.x = 0
-	s_timelimit_field.generic.y = y
-	s_timelimit_field.generic.statusbar = "0 = no limit"
-	qmenu.Field_InitState(s_timelimit_field,
+	s_timelimit_field.type = qmenu.ItemType.FIELD
+	s_timelimit_field.name = "time limit"
+	s_timelimit_field.flags = qmenu.ItemFlags.NUMBERS_ONLY
+	s_timelimit_field.x = 0
+	s_timelimit_field.y = y
+	s_timelimit_field.statusbar = "0 = no limit"
+	qmenu.init_field(s_timelimit_field,
 		cvar.Cvar_VariableString("timelimit"), 3, 3)
 
 	y += 18
-	s_fraglimit_field.generic.type = qmenu_h.MTYPE_FIELD
-	s_fraglimit_field.generic.name = "frag limit"
-	s_fraglimit_field.generic.flags = qmenu_h.QMF_NUMBERSONLY
-	s_fraglimit_field.generic.x = 0
-	s_fraglimit_field.generic.y = y
-	s_fraglimit_field.generic.statusbar = "0 = no limit"
-	qmenu.Field_InitState(s_fraglimit_field,
+	s_fraglimit_field.type = qmenu.ItemType.FIELD
+	s_fraglimit_field.name = "frag limit"
+	s_fraglimit_field.flags = qmenu.ItemFlags.NUMBERS_ONLY
+	s_fraglimit_field.x = 0
+	s_fraglimit_field.y = y
+	s_fraglimit_field.statusbar = "0 = no limit"
+	qmenu.init_field(s_fraglimit_field,
 		cvar.Cvar_VariableString("fraglimit"), 3, 3)
 
 	# maxclients determines the maximum number of players that can join
@@ -3802,61 +3801,61 @@ def StartServer_MenuInit(): # (static)
 	# option to 8 players, otherwise use whatever its current value is.
 	# Clamping will be done when the server is actually started.
 	y += 18
-	s_maxclients_field.generic.type = qmenu_h.MTYPE_FIELD
-	s_maxclients_field.generic.name = "max players"
-	s_maxclients_field.generic.flags = qmenu_h.QMF_NUMBERSONLY
-	s_maxclients_field.generic.x = 0
-	s_maxclients_field.generic.y = y
-	s_maxclients_field.generic.statusbar = None
-	qmenu.Field_InitState(s_maxclients_field,
+	s_maxclients_field.type = qmenu.ItemType.FIELD
+	s_maxclients_field.name = "max players"
+	s_maxclients_field.flags = qmenu.ItemFlags.NUMBERS_ONLY
+	s_maxclients_field.x = 0
+	s_maxclients_field.y = y
+	s_maxclients_field.statusbar = None
+	qmenu.init_field(s_maxclients_field,
 		"8" if cvar.Cvar_VariableValue("maxclients") == 1 else cvar.Cvar_VariableString("maxclients"), 3, 3)
 
 	y += 18
-	s_hostname_field.generic.type = qmenu_h.MTYPE_FIELD
-	s_hostname_field.generic.name = "hostname"
-	s_hostname_field.generic.flags = 0
-	s_hostname_field.generic.x = 0
-	s_hostname_field.generic.y = y
-	s_hostname_field.generic.statusbar = None
-	qmenu.Field_InitState(s_hostname_field,
+	s_hostname_field.type = qmenu.ItemType.FIELD
+	s_hostname_field.name = "hostname"
+	s_hostname_field.flags = 0
+	s_hostname_field.x = 0
+	s_hostname_field.y = y
+	s_hostname_field.statusbar = None
+	qmenu.init_field(s_hostname_field,
 		cvar.Cvar_VariableString("hostname"), 12, 12)
 
 	y += 18
-	s_startserver_dmoptions_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_startserver_dmoptions_action.generic.name = " deathmatch flags"
-	s_startserver_dmoptions_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_startserver_dmoptions_action.generic.x = int(24 * scale) # int x
-	s_startserver_dmoptions_action.generic.y = y
-	s_startserver_dmoptions_action.generic.statusbar = None
-	s_startserver_dmoptions_action.generic.callback = DMOptionsFunc
+	s_startserver_dmoptions_action.type = qmenu.ItemType.ACTION
+	s_startserver_dmoptions_action.name = " deathmatch flags"
+	s_startserver_dmoptions_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_startserver_dmoptions_action.x = int(24 * scale) # int x
+	s_startserver_dmoptions_action.y = y
+	s_startserver_dmoptions_action.statusbar = None
+	s_startserver_dmoptions_action.callback = DMOptionsFunc
 
 	y += 20
-	s_startserver_start_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_startserver_start_action.generic.name = " begin"
-	s_startserver_start_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_startserver_start_action.generic.x = int(24 * scale) # int x
-	s_startserver_start_action.generic.y = y
-	s_startserver_start_action.generic.callback = StartServerActionFunc
+	s_startserver_start_action.type = qmenu.ItemType.ACTION
+	s_startserver_start_action.name = " begin"
+	s_startserver_start_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_startserver_start_action.x = int(24 * scale) # int x
+	s_startserver_start_action.y = y
+	s_startserver_start_action.callback = StartServerActionFunc
 
-	qmenu.Menu_AddItem(s_startserver_menu, s_startmap_list)
+	qmenu.add_item(s_startserver_menu, s_startmap_list)
 
 	if M_IsGame("ctf"):
 
-		qmenu.Menu_AddItem(s_startserver_menu, s_capturelimit_field)
+		qmenu.add_item(s_startserver_menu, s_capturelimit_field)
 
 	else:
 
-		qmenu.Menu_AddItem(s_startserver_menu, s_rules_box)
+		qmenu.add_item(s_startserver_menu, s_rules_box)
 
 
-	qmenu.Menu_AddItem(s_startserver_menu, s_timelimit_field)
-	qmenu.Menu_AddItem(s_startserver_menu, s_fraglimit_field)
-	qmenu.Menu_AddItem(s_startserver_menu, s_maxclients_field)
-	qmenu.Menu_AddItem(s_startserver_menu, s_hostname_field)
-	qmenu.Menu_AddItem(s_startserver_menu, s_startserver_dmoptions_action)
-	qmenu.Menu_AddItem(s_startserver_menu, s_startserver_start_action)
+	qmenu.add_item(s_startserver_menu, s_timelimit_field)
+	qmenu.add_item(s_startserver_menu, s_fraglimit_field)
+	qmenu.add_item(s_startserver_menu, s_maxclients_field)
+	qmenu.add_item(s_startserver_menu, s_hostname_field)
+	qmenu.add_item(s_startserver_menu, s_startserver_dmoptions_action)
+	qmenu.add_item(s_startserver_menu, s_startserver_start_action)
 
-	qmenu.Menu_Center(s_startserver_menu)
+	qmenu.center_menu(s_startserver_menu)
 
 	# call this now to set proper inital state
 	RulesChangeFunc(None)
@@ -3870,26 +3869,26 @@ def M_Menu_StartServer_f(): # (static)
 	M_PushMenu(s_startserver_menu)
 
 dmoptions_statusbar = "" #static char[128]
-s_dmoptions_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_friendlyfire_box = qmenu_h.menulist_s() #static menulist_s
-s_falls_box = qmenu_h.menulist_s() #static menulist_s
-s_weapons_stay_box = qmenu_h.menulist_s() #static menulist_s
-s_instant_powerups_box = qmenu_h.menulist_s() #static menulist_s
-s_powerups_box = qmenu_h.menulist_s() #static menulist_s
-s_health_box = qmenu_h.menulist_s() #static menulist_s
-s_spawn_farthest_box = qmenu_h.menulist_s() #static menulist_s
-s_teamplay_box = qmenu_h.menulist_s() #static menulist_s
-s_samelevel_box = qmenu_h.menulist_s() #static menulist_s
-s_force_respawn_box = qmenu_h.menulist_s() #static menulist_s
-s_armor_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_exit_box = qmenu_h.menulist_s() #static menulist_s
-s_infinite_ammo_box = qmenu_h.menulist_s() #static menulist_s
-s_fixed_fov_box = qmenu_h.menulist_s() #static menulist_s
-s_quad_drop_box = qmenu_h.menulist_s() #static menulist_s
-s_no_mines_box = qmenu_h.menulist_s() #static menulist_s
-s_no_nukes_box = qmenu_h.menulist_s() #static menulist_s
-s_stack_double_box = qmenu_h.menulist_s() #static menulist_s
-s_no_spheres_box = qmenu_h.menulist_s() #static menulist_s
+s_dmoptions_menu = qmenu.MenuFramework() #static menuframework_s
+s_friendlyfire_box = qmenu.ListItem() #static menulist_s
+s_falls_box = qmenu.ListItem() #static menulist_s
+s_weapons_stay_box = qmenu.ListItem() #static menulist_s
+s_instant_powerups_box = qmenu.ListItem() #static menulist_s
+s_powerups_box = qmenu.ListItem() #static menulist_s
+s_health_box = qmenu.ListItem() #static menulist_s
+s_spawn_farthest_box = qmenu.ListItem() #static menulist_s
+s_teamplay_box = qmenu.ListItem() #static menulist_s
+s_samelevel_box = qmenu.ListItem() #static menulist_s
+s_force_respawn_box = qmenu.ListItem() #static menulist_s
+s_armor_box = qmenu.ListItem() #static menulist_s
+s_allow_exit_box = qmenu.ListItem() #static menulist_s
+s_infinite_ammo_box = qmenu.ListItem() #static menulist_s
+s_fixed_fov_box = qmenu.ListItem() #static menulist_s
+s_quad_drop_box = qmenu.ListItem() #static menulist_s
+s_no_mines_box = qmenu.ListItem() #static menulist_s
+s_no_nukes_box = qmenu.ListItem() #static menulist_s
+s_stack_double_box = qmenu.ListItem() #static menulist_s
+s_no_spheres_box = qmenu.ListItem() #static menulist_s
 
 def DMFlagCallback(self): #void * (static)
 
@@ -4101,216 +4100,216 @@ def DMOptions_MenuInit(): # (static)
 	y = 0
 
 	s_dmoptions_menu.x = int(vid.viddef.width * 0.50)
-	s_dmoptions_menu.nitems = 0
-	s_falls_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_falls_box.generic.x = 0
-	s_falls_box.generic.y = y
-	s_falls_box.generic.name = "falling damage"
-	s_falls_box.generic.callback = DMFlagCallback
+	s_dmoptions_menu.items.clear()
+	s_falls_box.type = qmenu.ItemType.SPINCONTROL
+	s_falls_box.x = 0
+	s_falls_box.y = y
+	s_falls_box.name = "falling damage"
+	s_falls_box.callback = DMFlagCallback
 	s_falls_box.itemnames = yes_no_names
 	s_falls_box.curvalue = (dmflags & shared.DF_NO_FALLING) == 0
-	s_weapons_stay_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_weapons_stay_box.generic.x = 0
-	y += 10; s_weapons_stay_box.generic.y = y
-	s_weapons_stay_box.generic.name = "weapons stay"
-	s_weapons_stay_box.generic.callback = DMFlagCallback
+	s_weapons_stay_box.type = qmenu.ItemType.SPINCONTROL
+	s_weapons_stay_box.x = 0
+	y += 10; s_weapons_stay_box.y = y
+	s_weapons_stay_box.name = "weapons stay"
+	s_weapons_stay_box.callback = DMFlagCallback
 	s_weapons_stay_box.itemnames = yes_no_names
 	s_weapons_stay_box.curvalue = (dmflags & shared.DF_WEAPONS_STAY) != 0
-	s_instant_powerups_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_instant_powerups_box.generic.x = 0
-	y += 10; s_instant_powerups_box.generic.y = y
-	s_instant_powerups_box.generic.name = "instant powerups"
-	s_instant_powerups_box.generic.callback = DMFlagCallback
+	s_instant_powerups_box.type = qmenu.ItemType.SPINCONTROL
+	s_instant_powerups_box.x = 0
+	y += 10; s_instant_powerups_box.y = y
+	s_instant_powerups_box.name = "instant powerups"
+	s_instant_powerups_box.callback = DMFlagCallback
 	s_instant_powerups_box.itemnames = yes_no_names
 	s_instant_powerups_box.curvalue = (dmflags & shared.DF_INSTANT_ITEMS) != 0
-	s_powerups_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_powerups_box.generic.x = 0
-	y += 10; s_powerups_box.generic.y = y
-	s_powerups_box.generic.name = "allow powerups"
-	s_powerups_box.generic.callback = DMFlagCallback
+	s_powerups_box.type = qmenu.ItemType.SPINCONTROL
+	s_powerups_box.x = 0
+	y += 10; s_powerups_box.y = y
+	s_powerups_box.name = "allow powerups"
+	s_powerups_box.callback = DMFlagCallback
 	s_powerups_box.itemnames = yes_no_names
 	s_powerups_box.curvalue = (dmflags & shared.DF_NO_ITEMS) == 0
-	s_health_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_health_box.generic.x = 0
-	y += 10; s_health_box.generic.y = y
-	s_health_box.generic.callback = DMFlagCallback
-	s_health_box.generic.name = "allow health"
+	s_health_box.type = qmenu.ItemType.SPINCONTROL
+	s_health_box.x = 0
+	y += 10; s_health_box.y = y
+	s_health_box.callback = DMFlagCallback
+	s_health_box.name = "allow health"
 	s_health_box.itemnames = yes_no_names
 	s_health_box.curvalue = (dmflags & shared.DF_NO_HEALTH) == 0
-	s_armor_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_armor_box.generic.x = 0
-	y += 10; s_armor_box.generic.y = y
-	s_armor_box.generic.name = "allow armor"
-	s_armor_box.generic.callback = DMFlagCallback
+	s_armor_box.type = qmenu.ItemType.SPINCONTROL
+	s_armor_box.x = 0
+	y += 10; s_armor_box.y = y
+	s_armor_box.name = "allow armor"
+	s_armor_box.callback = DMFlagCallback
 	s_armor_box.itemnames = yes_no_names
 	s_armor_box.curvalue = (dmflags & shared.DF_NO_ARMOR) == 0
-	s_spawn_farthest_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_spawn_farthest_box.generic.x = 0
-	y += 10; s_spawn_farthest_box.generic.y = y
-	s_spawn_farthest_box.generic.name = "spawn farthest"
-	s_spawn_farthest_box.generic.callback = DMFlagCallback
+	s_spawn_farthest_box.type = qmenu.ItemType.SPINCONTROL
+	s_spawn_farthest_box.x = 0
+	y += 10; s_spawn_farthest_box.y = y
+	s_spawn_farthest_box.name = "spawn farthest"
+	s_spawn_farthest_box.callback = DMFlagCallback
 	s_spawn_farthest_box.itemnames = yes_no_names
 	s_spawn_farthest_box.curvalue = (dmflags & shared.DF_SPAWN_FARTHEST) != 0
-	s_samelevel_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_samelevel_box.generic.x = 0
-	y += 10; s_samelevel_box.generic.y = y
-	s_samelevel_box.generic.name = "same map"
-	s_samelevel_box.generic.callback = DMFlagCallback
+	s_samelevel_box.type = qmenu.ItemType.SPINCONTROL
+	s_samelevel_box.x = 0
+	y += 10; s_samelevel_box.y = y
+	s_samelevel_box.name = "same map"
+	s_samelevel_box.callback = DMFlagCallback
 	s_samelevel_box.itemnames = yes_no_names
 	s_samelevel_box.curvalue = (dmflags & shared.DF_SAME_LEVEL) != 0
-	s_force_respawn_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_force_respawn_box.generic.x = 0
-	y += 10; s_force_respawn_box.generic.y = y
-	s_force_respawn_box.generic.name = "force respawn"
-	s_force_respawn_box.generic.callback = DMFlagCallback
+	s_force_respawn_box.type = qmenu.ItemType.SPINCONTROL
+	s_force_respawn_box.x = 0
+	y += 10; s_force_respawn_box.y = y
+	s_force_respawn_box.name = "force respawn"
+	s_force_respawn_box.callback = DMFlagCallback
 	s_force_respawn_box.itemnames = yes_no_names
 	s_force_respawn_box.curvalue = (dmflags & shared.DF_FORCE_RESPAWN) != 0
 	if not M_IsGame("ctf"):
 
-		s_teamplay_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_teamplay_box.generic.x = 0
-		y += 10; s_teamplay_box.generic.y = y
-		s_teamplay_box.generic.name = "teamplay"
-		s_teamplay_box.generic.callback = DMFlagCallback
+		s_teamplay_box.type = qmenu.ItemType.SPINCONTROL
+		s_teamplay_box.x = 0
+		y += 10; s_teamplay_box.y = y
+		s_teamplay_box.name = "teamplay"
+		s_teamplay_box.callback = DMFlagCallback
 		s_teamplay_box.itemnames = teamplay_names
 
 
-	s_allow_exit_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_exit_box.generic.x = 0
-	y += 10; s_allow_exit_box.generic.y = y
-	s_allow_exit_box.generic.name = "allow exit"
-	s_allow_exit_box.generic.callback = DMFlagCallback
+	s_allow_exit_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_exit_box.x = 0
+	y += 10; s_allow_exit_box.y = y
+	s_allow_exit_box.name = "allow exit"
+	s_allow_exit_box.callback = DMFlagCallback
 	s_allow_exit_box.itemnames = yes_no_names
 	s_allow_exit_box.curvalue = (dmflags & shared.DF_ALLOW_EXIT) != 0
-	s_infinite_ammo_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_infinite_ammo_box.generic.x = 0
-	y += 10; s_infinite_ammo_box.generic.y = y
-	s_infinite_ammo_box.generic.name = "infinite ammo"
-	s_infinite_ammo_box.generic.callback = DMFlagCallback
+	s_infinite_ammo_box.type = qmenu.ItemType.SPINCONTROL
+	s_infinite_ammo_box.x = 0
+	y += 10; s_infinite_ammo_box.y = y
+	s_infinite_ammo_box.name = "infinite ammo"
+	s_infinite_ammo_box.callback = DMFlagCallback
 	s_infinite_ammo_box.itemnames = yes_no_names
 	s_infinite_ammo_box.curvalue = (dmflags & shared.DF_INFINITE_AMMO) != 0
-	s_fixed_fov_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_fixed_fov_box.generic.x = 0
-	y += 10; s_fixed_fov_box.generic.y = y
-	s_fixed_fov_box.generic.name = "fixed FOV"
-	s_fixed_fov_box.generic.callback = DMFlagCallback
+	s_fixed_fov_box.type = qmenu.ItemType.SPINCONTROL
+	s_fixed_fov_box.x = 0
+	y += 10; s_fixed_fov_box.y = y
+	s_fixed_fov_box.name = "fixed FOV"
+	s_fixed_fov_box.callback = DMFlagCallback
 	s_fixed_fov_box.itemnames = yes_no_names
 	s_fixed_fov_box.curvalue = (dmflags & shared.DF_FIXED_FOV) != 0
-	s_quad_drop_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_quad_drop_box.generic.x = 0
-	y += 10; s_quad_drop_box.generic.y = y
-	s_quad_drop_box.generic.name = "quad drop"
-	s_quad_drop_box.generic.callback = DMFlagCallback
+	s_quad_drop_box.type = qmenu.ItemType.SPINCONTROL
+	s_quad_drop_box.x = 0
+	y += 10; s_quad_drop_box.y = y
+	s_quad_drop_box.name = "quad drop"
+	s_quad_drop_box.callback = DMFlagCallback
 	s_quad_drop_box.itemnames = yes_no_names
 	s_quad_drop_box.curvalue = (dmflags & shared.DF_QUAD_DROP) != 0
 	if not M_IsGame("ctf"):
 
-		s_friendlyfire_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_friendlyfire_box.generic.x = 0
-		y += 10; s_friendlyfire_box.generic.y = y
-		s_friendlyfire_box.generic.name = "friendly fire"
-		s_friendlyfire_box.generic.callback = DMFlagCallback
+		s_friendlyfire_box.type = qmenu.ItemType.SPINCONTROL
+		s_friendlyfire_box.x = 0
+		y += 10; s_friendlyfire_box.y = y
+		s_friendlyfire_box.name = "friendly fire"
+		s_friendlyfire_box.callback = DMFlagCallback
 		s_friendlyfire_box.itemnames = yes_no_names
 		s_friendlyfire_box.curvalue = (dmflags & shared.DF_NO_FRIENDLY_FIRE) == 0
 
 
 	if M_IsGame("rogue"):
 
-		s_no_mines_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_no_mines_box.generic.x = 0
-		y += 10; s_no_mines_box.generic.y = y
-		s_no_mines_box.generic.name = "remove mines"
-		s_no_mines_box.generic.callback = DMFlagCallback
+		s_no_mines_box.type = qmenu.ItemType.SPINCONTROL
+		s_no_mines_box.x = 0
+		y += 10; s_no_mines_box.y = y
+		s_no_mines_box.name = "remove mines"
+		s_no_mines_box.callback = DMFlagCallback
 		s_no_mines_box.itemnames = yes_no_names
 		s_no_mines_box.curvalue = (dmflags & shared.DF_NO_MINES) != 0
-		s_no_nukes_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_no_nukes_box.generic.x = 0
-		y += 10; s_no_nukes_box.generic.y = y
-		s_no_nukes_box.generic.name = "remove nukes"
-		s_no_nukes_box.generic.callback = DMFlagCallback
+		s_no_nukes_box.type = qmenu.ItemType.SPINCONTROL
+		s_no_nukes_box.x = 0
+		y += 10; s_no_nukes_box.y = y
+		s_no_nukes_box.name = "remove nukes"
+		s_no_nukes_box.callback = DMFlagCallback
 		s_no_nukes_box.itemnames = yes_no_names
 		s_no_nukes_box.curvalue = (dmflags & shared.DF_NO_NUKES) != 0
-		s_stack_double_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_stack_double_box.generic.x = 0
-		y += 10; s_stack_double_box.generic.y = y
-		s_stack_double_box.generic.name = "2x/4x stacking off"
-		s_stack_double_box.generic.callback = DMFlagCallback
+		s_stack_double_box.type = qmenu.ItemType.SPINCONTROL
+		s_stack_double_box.x = 0
+		y += 10; s_stack_double_box.y = y
+		s_stack_double_box.name = "2x/4x stacking off"
+		s_stack_double_box.callback = DMFlagCallback
 		s_stack_double_box.itemnames = yes_no_names
 		s_stack_double_box.curvalue = (dmflags & shared.DF_NO_STACK_DOUBLE) != 0
-		s_no_spheres_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_no_spheres_box.generic.x = 0
-		y += 10; s_no_spheres_box.generic.y = y
-		s_no_spheres_box.generic.name = "remove spheres"
-		s_no_spheres_box.generic.callback = DMFlagCallback
+		s_no_spheres_box.type = qmenu.ItemType.SPINCONTROL
+		s_no_spheres_box.x = 0
+		y += 10; s_no_spheres_box.y = y
+		s_no_spheres_box.name = "remove spheres"
+		s_no_spheres_box.callback = DMFlagCallback
 		s_no_spheres_box.itemnames = yes_no_names
 		s_no_spheres_box.curvalue = (dmflags & shared.DF_NO_SPHERES) != 0
 
 	elif M_IsGame("ctf"):
 
-		s_no_mines_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_no_mines_box.generic.x = 0
-		y += 10; s_no_mines_box.generic.y = y
-		s_no_mines_box.generic.name = "force join"
-		s_no_mines_box.generic.callback = DMFlagCallback
+		s_no_mines_box.type = qmenu.ItemType.SPINCONTROL
+		s_no_mines_box.x = 0
+		y += 10; s_no_mines_box.y = y
+		s_no_mines_box.name = "force join"
+		s_no_mines_box.callback = DMFlagCallback
 		s_no_mines_box.itemnames = yes_no_names
 		s_no_mines_box.curvalue = (dmflags & shared.DF_NO_MINES) != 0
-		s_stack_double_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_stack_double_box.generic.x = 0
-		y += 10; s_stack_double_box.generic.y = y
-		s_stack_double_box.generic.name = "armor protect"
-		s_stack_double_box.generic.callback = DMFlagCallback
+		s_stack_double_box.type = qmenu.ItemType.SPINCONTROL
+		s_stack_double_box.x = 0
+		y += 10; s_stack_double_box.y = y
+		s_stack_double_box.name = "armor protect"
+		s_stack_double_box.callback = DMFlagCallback
 		s_stack_double_box.itemnames = yes_no_names
 		s_stack_double_box.curvalue = (dmflags & shared.DF_NO_STACK_DOUBLE) != 0
-		s_no_nukes_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-		s_no_nukes_box.generic.x = 0
-		y += 10; s_no_nukes_box.generic.y = y
-		s_no_nukes_box.generic.name = "techs off"
-		s_no_nukes_box.generic.callback = DMFlagCallback
+		s_no_nukes_box.type = qmenu.ItemType.SPINCONTROL
+		s_no_nukes_box.x = 0
+		y += 10; s_no_nukes_box.y = y
+		s_no_nukes_box.name = "techs off"
+		s_no_nukes_box.callback = DMFlagCallback
 		s_no_nukes_box.itemnames = yes_no_names
 		s_no_nukes_box.curvalue = (dmflags & shared.DF_NO_NUKES) != 0
 
 
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_falls_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_weapons_stay_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_instant_powerups_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_powerups_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_health_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_armor_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_spawn_farthest_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_samelevel_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_force_respawn_box)
+	qmenu.add_item(s_dmoptions_menu, s_falls_box)
+	qmenu.add_item(s_dmoptions_menu, s_weapons_stay_box)
+	qmenu.add_item(s_dmoptions_menu, s_instant_powerups_box)
+	qmenu.add_item(s_dmoptions_menu, s_powerups_box)
+	qmenu.add_item(s_dmoptions_menu, s_health_box)
+	qmenu.add_item(s_dmoptions_menu, s_armor_box)
+	qmenu.add_item(s_dmoptions_menu, s_spawn_farthest_box)
+	qmenu.add_item(s_dmoptions_menu, s_samelevel_box)
+	qmenu.add_item(s_dmoptions_menu, s_force_respawn_box)
 	if not M_IsGame("ctf"):
 
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_teamplay_box)
+		qmenu.add_item(s_dmoptions_menu, s_teamplay_box)
 
 
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_allow_exit_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_infinite_ammo_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_fixed_fov_box)
-	qmenu.Menu_AddItem(s_dmoptions_menu, s_quad_drop_box)
+	qmenu.add_item(s_dmoptions_menu, s_allow_exit_box)
+	qmenu.add_item(s_dmoptions_menu, s_infinite_ammo_box)
+	qmenu.add_item(s_dmoptions_menu, s_fixed_fov_box)
+	qmenu.add_item(s_dmoptions_menu, s_quad_drop_box)
 	if not M_IsGame("ctf"):
 
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_friendlyfire_box)
+		qmenu.add_item(s_dmoptions_menu, s_friendlyfire_box)
 
 
 	if M_IsGame("rogue"):
 
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_no_mines_box)
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_no_nukes_box)
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_stack_double_box)
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_no_spheres_box)
+		qmenu.add_item(s_dmoptions_menu, s_no_mines_box)
+		qmenu.add_item(s_dmoptions_menu, s_no_nukes_box)
+		qmenu.add_item(s_dmoptions_menu, s_stack_double_box)
+		qmenu.add_item(s_dmoptions_menu, s_no_spheres_box)
 
 	elif M_IsGame("ctf"):
 
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_no_mines_box)
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_stack_double_box)
-		qmenu.Menu_AddItem(s_dmoptions_menu, s_no_nukes_box)
+		qmenu.add_item(s_dmoptions_menu, s_no_mines_box)
+		qmenu.add_item(s_dmoptions_menu, s_stack_double_box)
+		qmenu.add_item(s_dmoptions_menu, s_no_nukes_box)
 
 
-	qmenu.Menu_Center(s_dmoptions_menu)
+	qmenu.center_menu(s_dmoptions_menu)
 	# set the original dmflags statusbar
 	DMFlagCallback(0)
-	qmenu.Menu_SetStatusBar(s_dmoptions_menu, dmoptions_statusbar)
+	qmenu.set_status_bar(s_dmoptions_menu, dmoptions_statusbar)
 
 def M_Menu_DMOptions_f(): # (static)
 
@@ -4319,14 +4318,14 @@ def M_Menu_DMOptions_f(): # (static)
 	s_dmoptions_menu.key = Default_MenuKey
 	M_PushMenu(s_dmoptions_menu)
 
-s_downloadoptions_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_download_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_allow_download_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_download_http_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_download_maps_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_download_models_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_download_players_box = qmenu_h.menulist_s() #static menulist_s
-s_allow_download_sounds_box = qmenu_h.menulist_s() #static menulist_s
+s_downloadoptions_menu = qmenu.MenuFramework() #static menuframework_s
+s_download_title = qmenu.Separator() #static menuseparator_s
+s_allow_download_box = qmenu.ListItem() #static menulist_s
+s_allow_download_http_box = qmenu.ListItem() #static menulist_s
+s_allow_download_maps_box = qmenu.ListItem() #static menulist_s
+s_allow_download_models_box = qmenu.ListItem() #static menulist_s
+s_allow_download_players_box = qmenu.ListItem() #static menulist_s
+s_allow_download_sounds_box = qmenu.ListItem() #static menulist_s
 
 def DownloadCallback(self): #void * (static)
 
@@ -4369,70 +4368,70 @@ def DownloadOptions_MenuInit(): # (static)
 	float scale = SCR_GetMenuScale();
 	"""
 	y = 0
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_downloadoptions_menu.x = int(vid.viddef.width * 0.50)
-	s_downloadoptions_menu.nitems = 0
-	s_download_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_download_title.generic.name = "Download Options"
-	s_download_title.generic.x = int(48 * scale) # int x
-	s_download_title.generic.y = y
-	s_allow_download_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_box.generic.x = 0
-	y += 20; s_allow_download_box.generic.y = y
-	s_allow_download_box.generic.name = "allow downloading"
-	s_allow_download_box.generic.callback = DownloadCallback
+	s_downloadoptions_menu.items.clear()
+	s_download_title.type = qmenu.ItemType.SEPARATOR
+	s_download_title.name = "Download Options"
+	s_download_title.x = int(48 * scale) # int x
+	s_download_title.y = y
+	s_allow_download_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_box.x = 0
+	y += 20; s_allow_download_box.y = y
+	s_allow_download_box.name = "allow downloading"
+	s_allow_download_box.callback = DownloadCallback
 	s_allow_download_box.itemnames = yes_no_names
 	s_allow_download_box.curvalue = (cvar.Cvar_VariableValue("allow_download") != 0)
 	# #ifdef USE_CURL
-	s_allow_download_http_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_http_box.generic.x = 0
-	y += 20; s_allow_download_http_box.generic.y = y
-	s_allow_download_http_box.generic.name = "http downloading"
-	s_allow_download_http_box.generic.callback = DownloadCallback
+	s_allow_download_http_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_http_box.x = 0
+	y += 20; s_allow_download_http_box.y = y
+	s_allow_download_http_box.name = "http downloading"
+	s_allow_download_http_box.callback = DownloadCallback
 	s_allow_download_http_box.itemnames = yes_no_names
 	s_allow_download_http_box.curvalue = (cvar.Cvar_VariableValue("cl_http_downloads") != 0)
 	# #else
 	#y += 10;
 	# #endif
-	s_allow_download_maps_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_maps_box.generic.x = 0
-	y += 10; s_allow_download_maps_box.generic.y = y
-	s_allow_download_maps_box.generic.name = "maps"
-	s_allow_download_maps_box.generic.callback = DownloadCallback
+	s_allow_download_maps_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_maps_box.x = 0
+	y += 10; s_allow_download_maps_box.y = y
+	s_allow_download_maps_box.name = "maps"
+	s_allow_download_maps_box.callback = DownloadCallback
 	s_allow_download_maps_box.itemnames = yes_no_names
 	s_allow_download_maps_box.curvalue = (cvar.Cvar_VariableValue("allow_download_maps") != 0)
-	s_allow_download_players_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_players_box.generic.x = 0
-	y += 10; s_allow_download_players_box.generic.y = y
-	s_allow_download_players_box.generic.name = "player models/skins"
-	s_allow_download_players_box.generic.callback = DownloadCallback
+	s_allow_download_players_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_players_box.x = 0
+	y += 10; s_allow_download_players_box.y = y
+	s_allow_download_players_box.name = "player models/skins"
+	s_allow_download_players_box.callback = DownloadCallback
 	s_allow_download_players_box.itemnames = yes_no_names
 	s_allow_download_players_box.curvalue = (cvar.Cvar_VariableValue("allow_download_players") != 0)
-	s_allow_download_models_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_models_box.generic.x = 0
-	y += 10; s_allow_download_models_box.generic.y = y
-	s_allow_download_models_box.generic.name = "models"
-	s_allow_download_models_box.generic.callback = DownloadCallback
+	s_allow_download_models_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_models_box.x = 0
+	y += 10; s_allow_download_models_box.y = y
+	s_allow_download_models_box.name = "models"
+	s_allow_download_models_box.callback = DownloadCallback
 	s_allow_download_models_box.itemnames = yes_no_names
 	s_allow_download_models_box.curvalue = (cvar.Cvar_VariableValue("allow_download_models") != 0)
-	s_allow_download_sounds_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_allow_download_sounds_box.generic.x = 0
-	y += 10; s_allow_download_sounds_box.generic.y = y
-	s_allow_download_sounds_box.generic.name = "sounds"
-	s_allow_download_sounds_box.generic.callback = DownloadCallback
+	s_allow_download_sounds_box.type = qmenu.ItemType.SPINCONTROL
+	s_allow_download_sounds_box.x = 0
+	y += 10; s_allow_download_sounds_box.y = y
+	s_allow_download_sounds_box.name = "sounds"
+	s_allow_download_sounds_box.callback = DownloadCallback
 	s_allow_download_sounds_box.itemnames = yes_no_names
 	s_allow_download_sounds_box.curvalue = (cvar.Cvar_VariableValue("allow_download_sounds") != 0)
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_download_title)
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_box)
+	qmenu.add_item(s_downloadoptions_menu, s_download_title)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_box)
 	# #ifdef USE_CURL
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_http_box)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_http_box)
 	# #endif
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_maps_box)
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_players_box)
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_models_box)
-	qmenu.Menu_AddItem(s_downloadoptions_menu, s_allow_download_sounds_box)
-	qmenu.Menu_Center(s_downloadoptions_menu)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_maps_box)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_players_box)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_models_box)
+	qmenu.add_item(s_downloadoptions_menu, s_allow_download_sounds_box)
+	qmenu.center_menu(s_downloadoptions_menu)
 	# skip over title
 	if s_downloadoptions_menu.cursor == 0:
 
@@ -4445,8 +4444,8 @@ def M_Menu_DownloadOptions_f(): # (static)
 	s_downloadoptions_menu.key = Default_MenuKey
 	M_PushMenu(s_downloadoptions_menu)
 
-s_addressbook_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_addressbook_fields = [qmenu_h.menufield_s() for i in range(client_h.NUM_ADDRESSBOOK_ENTRIES)] #static menufield_s[NUM_ADDRESSBOOK_ENTRIES]
+s_addressbook_menu = qmenu.MenuFramework() #static menuframework_s
+s_addressbook_fields = [qmenu.Field() for i in range(client_h.NUM_ADDRESSBOOK_ENTRIES)] #static menufield_s[NUM_ADDRESSBOOK_ENTRIES]
 
 def AddressBook_MenuInit(): # (static)
 
@@ -4454,12 +4453,12 @@ def AddressBook_MenuInit(): # (static)
 	int i;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	s_addressbook_menu.x = int(vid.viddef.width / 2 - (142 * scale)) # int x
 	s_addressbook_menu.y = int(vid.viddef.height / (2 * scale) - 58) # int y
 	s_addressbook_menu.banner = "m_banner_addressbook"
-	s_addressbook_menu.nitems = 0
+	s_addressbook_menu.items.clear()
 	for i in range(client_h.NUM_ADDRESSBOOK_ENTRIES):
 
 		#menufield_s *f;
@@ -4469,14 +4468,14 @@ def AddressBook_MenuInit(): # (static)
 		buffer = "adr%d" % (i,) # Com_sprintf
 		adr = cvar.Cvar_Get(buffer, "", shared.CVAR_ARCHIVE)
 		f = s_addressbook_fields[i]
-		f.generic.type = qmenu_h.MTYPE_FIELD
-		f.generic.name = None
-		f.generic.callback = None
-		f.generic.x = 0
-		f.generic.y = i * 18 + 0
-		f.generic.localdata[0] = i
-		qmenu.Field_InitState(f, adr.string, 60, 30)
-		qmenu.Menu_AddItem(s_addressbook_menu, f)
+		f.type = qmenu.ItemType.FIELD
+		f.name = None
+		f.callback = None
+		f.x = 0
+		f.y = i * 18 + 0
+		f.localdata[0] = i
+		qmenu.init_field(f, adr.string, 60, 30)
+		qmenu.add_item(s_addressbook_menu, f)
 
 def AddressBook_MenuClose(m): #menuframework_s * (static)
 
@@ -4500,18 +4499,18 @@ def M_Menu_AddressBook_f(): # (static)
 	M_PushMenu(s_addressbook_menu)
 
 MAX_PLAYERMODELS	= 1024
-s_player_config_menu = qmenu_h.menuframework_s() #static menuframework_s
-s_player_name_field = qmenu_h.menufield_s() #static menufield_s
-s_player_icon_bitmap = qmenu_h.menubitmap_s() #static menubitmap_s
-s_player_model_box = qmenu_h.menulist_s() #static menulist_s
-s_player_skin_box = qmenu_h.menulist_s() #static menulist_s
-s_player_handedness_box = qmenu_h.menulist_s() #static menulist_s
-s_player_rate_box = qmenu_h.menulist_s() #static menulist_s
-s_player_skin_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_player_model_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_player_hand_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_player_rate_title = qmenu_h.menuseparator_s() #static menuseparator_s
-s_player_download_action = qmenu_h.menuaction_s() #static menuaction_s
+s_player_config_menu = qmenu.MenuFramework() #static menuframework_s
+s_player_name_field = qmenu.Field() #static menufield_s
+s_player_icon_bitmap = qmenu.Bitmap() #static menubitmap_s
+s_player_model_box = qmenu.ListItem() #static menulist_s
+s_player_skin_box = qmenu.ListItem() #static menulist_s
+s_player_handedness_box = qmenu.ListItem() #static menulist_s
+s_player_rate_box = qmenu.ListItem() #static menulist_s
+s_player_skin_title = qmenu.Separator() #static menuseparator_s
+s_player_model_title = qmenu.Separator() #static menuseparator_s
+s_player_hand_title = qmenu.Separator() #static menuseparator_s
+s_player_rate_title = qmenu.Separator() #static menuseparator_s
+s_player_download_action = qmenu.Action() #static menuaction_s
 s_skinnames = [shared.strlist_t() for i in range(MAX_PLAYERMODELS)] #static strlist_t[MAX_PLAYERMODELS]
 s_modelname = shared.strlist_t() #static strlist_t
 player_icon_path = "" #static char[MAX_QPATH]
@@ -4581,7 +4580,7 @@ def SkinCallback(unused): #void * (static)
 
 		player_icon_path = "/players/%s/%s_i.pcx" % (mdl, img)
 
-	s_player_icon_bitmap.generic.name = player_icon_path # Q2PORT: the bitmap's name points at the player_icon_path buffer
+	s_player_icon_bitmap.name = player_icon_path # Q2PORT: the bitmap's name points at the player_icon_path buffer
 
 
 def ModelCallback(self): #void * (static)
@@ -4960,15 +4959,15 @@ def PlayerConfig_MenuInit()->bool: # (returns static qboolean)
 	"""
 	hand = cvar.Cvar_Get( "hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE )
 	handedness = PlayerConfig_MenuInit_handedness
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	if not PlayerConfig_ScanDirectories():
 
-		qmenu.Menu_StartPopup(m_popup,
+		qmenu.start_popup(m_popup,
 			"No player models\nwere found", 3000)
 
 
-	mdlname = cl_main.skin.string[:shared.MAX_QPATH - 1] # Q_strlcpy
+	mdlname = cl_main.cvars.skin.string[:shared.MAX_QPATH - 1] # Q_strlcpy
 
 	slash = shared_c.Q_strchrs(mdlname, "/\\")
 	if slash is not None:
@@ -5001,100 +5000,100 @@ def PlayerConfig_MenuInit()->bool: # (returns static qboolean)
 
 	s_player_config_menu.x = int(vid.viddef.width / 2 - 95 * scale) # int x
 	s_player_config_menu.y = int(vid.viddef.height / (2 * scale) - 97) # int y
-	s_player_config_menu.nitems = 0
+	s_player_config_menu.items.clear()
 
-	s_player_name_field.generic.type = qmenu_h.MTYPE_FIELD
-	s_player_name_field.generic.name = "name"
-	s_player_name_field.generic.callback = None
-	s_player_name_field.generic.x = 0
-	s_player_name_field.generic.y = 0
-	qmenu.Field_InitState(s_player_name_field, cl_main.name.string, 20, 20)
+	s_player_name_field.type = qmenu.ItemType.FIELD
+	s_player_name_field.name = "name"
+	s_player_name_field.callback = None
+	s_player_name_field.x = 0
+	s_player_name_field.y = 0
+	qmenu.init_field(s_player_name_field, cl_main.cvars.name.string, 20, 20)
 
-	s_player_icon_bitmap.generic.type = qmenu_h.MTYPE_BITMAP
-	s_player_icon_bitmap.generic.flags = qmenu_h.QMF_INACTIVE
-	s_player_icon_bitmap.generic.x = int(((vid.viddef.width / scale - 95) / 2) - 87) # int x
-	s_player_icon_bitmap.generic.y = int(((vid.viddef.height / (2 * scale))) - 72) # int y
-	s_player_icon_bitmap.generic.name = player_icon_path
-	s_player_icon_bitmap.generic.callback = None
+	s_player_icon_bitmap.type = qmenu.ItemType.BITMAP
+	s_player_icon_bitmap.flags = qmenu.ItemFlags.INACTIVE
+	s_player_icon_bitmap.x = int(((vid.viddef.width / scale - 95) / 2) - 87) # int x
+	s_player_icon_bitmap.y = int(((vid.viddef.height / (2 * scale))) - 72) # int y
+	s_player_icon_bitmap.name = player_icon_path
+	s_player_icon_bitmap.callback = None
 	s_player_icon_bitmap.focuspic = None # 0
 
-	s_player_model_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_player_model_title.generic.name = "model"
-	s_player_model_title.generic.x = int(-8 * scale)
-	s_player_model_title.generic.y = 60
+	s_player_model_title.type = qmenu.ItemType.SEPARATOR
+	s_player_model_title.name = "model"
+	s_player_model_title.x = int(-8 * scale)
+	s_player_model_title.y = 60
 
-	s_player_model_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_player_model_box.generic.x = int(-56 * scale)
-	s_player_model_box.generic.y = 70
-	s_player_model_box.generic.callback = ModelCallback
-	s_player_model_box.generic.cursor_offset = -48
+	s_player_model_box.type = qmenu.ItemType.SPINCONTROL
+	s_player_model_box.x = int(-56 * scale)
+	s_player_model_box.y = 70
+	s_player_model_box.callback = ModelCallback
+	s_player_model_box.cursor_offset = -48
 	s_player_model_box.curvalue = mdlindex
 	s_player_model_box.itemnames = s_modelname.data # (const char**)
 
-	s_player_skin_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_player_skin_title.generic.name = "skin"
-	s_player_skin_title.generic.x = int(-16 * scale)
-	s_player_skin_title.generic.y = 84
+	s_player_skin_title.type = qmenu.ItemType.SEPARATOR
+	s_player_skin_title.name = "skin"
+	s_player_skin_title.x = int(-16 * scale)
+	s_player_skin_title.y = 84
 
-	s_player_skin_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_player_skin_box.generic.x = int(-56 * scale)
-	s_player_skin_box.generic.y = 94
-	s_player_skin_box.generic.name = None
-	s_player_skin_box.generic.callback = SkinCallback
-	s_player_skin_box.generic.cursor_offset = -48
+	s_player_skin_box.type = qmenu.ItemType.SPINCONTROL
+	s_player_skin_box.x = int(-56 * scale)
+	s_player_skin_box.y = 94
+	s_player_skin_box.name = None
+	s_player_skin_box.callback = SkinCallback
+	s_player_skin_box.cursor_offset = -48
 	s_player_skin_box.curvalue = imgindex
 	s_player_skin_box.itemnames = s_skinnames[mdlindex].data # (const char **)
 
 	# initialize player icon
 	SkinCallback(s_player_skin_box)
 
-	s_player_hand_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_player_hand_title.generic.name = "handedness"
-	s_player_hand_title.generic.x = int(32 * scale)
-	s_player_hand_title.generic.y = 108
+	s_player_hand_title.type = qmenu.ItemType.SEPARATOR
+	s_player_hand_title.name = "handedness"
+	s_player_hand_title.x = int(32 * scale)
+	s_player_hand_title.y = 108
 
-	s_player_handedness_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_player_handedness_box.generic.x = int(-56 * scale)
-	s_player_handedness_box.generic.y = 118
-	s_player_handedness_box.generic.name = None
-	s_player_handedness_box.generic.cursor_offset = -48
-	s_player_handedness_box.generic.callback = HandednessCallback
-	s_player_handedness_box.curvalue = int(qmenu.ClampCvar(0, 2, hand.value))
+	s_player_handedness_box.type = qmenu.ItemType.SPINCONTROL
+	s_player_handedness_box.x = int(-56 * scale)
+	s_player_handedness_box.y = 118
+	s_player_handedness_box.name = None
+	s_player_handedness_box.cursor_offset = -48
+	s_player_handedness_box.callback = HandednessCallback
+	s_player_handedness_box.curvalue = int(qmenu.clamp_cvar(0, 2, hand.value))
 	s_player_handedness_box.itemnames = handedness
 
-	s_player_rate_title.generic.type = qmenu_h.MTYPE_SEPARATOR
-	s_player_rate_title.generic.name = "connect speed"
-	s_player_rate_title.generic.x = int(56 * scale)
-	s_player_rate_title.generic.y = 156
+	s_player_rate_title.type = qmenu.ItemType.SEPARATOR
+	s_player_rate_title.name = "connect speed"
+	s_player_rate_title.x = int(56 * scale)
+	s_player_rate_title.y = 156
 
-	s_player_rate_box.generic.type = qmenu_h.MTYPE_SPINCONTROL
-	s_player_rate_box.generic.x = int(-56 * scale)
-	s_player_rate_box.generic.y = 166
-	s_player_rate_box.generic.name = None
-	s_player_rate_box.generic.cursor_offset = -48
-	s_player_rate_box.generic.callback = RateCallback
+	s_player_rate_box.type = qmenu.ItemType.SPINCONTROL
+	s_player_rate_box.x = int(-56 * scale)
+	s_player_rate_box.y = 166
+	s_player_rate_box.name = None
+	s_player_rate_box.cursor_offset = -48
+	s_player_rate_box.callback = RateCallback
 	s_player_rate_box.curvalue = CurrentRateIndex()
 	s_player_rate_box.itemnames = rate_names
 
-	s_player_download_action.generic.type = qmenu_h.MTYPE_ACTION
-	s_player_download_action.generic.name = "download options"
-	s_player_download_action.generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
-	s_player_download_action.generic.x = int(-24 * scale)
-	s_player_download_action.generic.y = 186
-	s_player_download_action.generic.statusbar = None
-	s_player_download_action.generic.callback = DownloadOptionsFunc
+	s_player_download_action.type = qmenu.ItemType.ACTION
+	s_player_download_action.name = "download options"
+	s_player_download_action.flags = qmenu.ItemFlags.LEFT_JUSTIFY
+	s_player_download_action.x = int(-24 * scale)
+	s_player_download_action.y = 186
+	s_player_download_action.statusbar = None
+	s_player_download_action.callback = DownloadOptionsFunc
 
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_name_field)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_icon_bitmap)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_model_title)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_model_box)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_skin_title)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_skin_box)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_hand_title)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_handedness_box)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_rate_title)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_rate_box)
-	qmenu.Menu_AddItem(s_player_config_menu, s_player_download_action)
+	qmenu.add_item(s_player_config_menu, s_player_name_field)
+	qmenu.add_item(s_player_config_menu, s_player_icon_bitmap)
+	qmenu.add_item(s_player_config_menu, s_player_model_title)
+	qmenu.add_item(s_player_config_menu, s_player_model_box)
+	qmenu.add_item(s_player_config_menu, s_player_skin_title)
+	qmenu.add_item(s_player_config_menu, s_player_skin_box)
+	qmenu.add_item(s_player_config_menu, s_player_hand_title)
+	qmenu.add_item(s_player_config_menu, s_player_handedness_box)
+	qmenu.add_item(s_player_config_menu, s_player_rate_title)
+	qmenu.add_item(s_player_config_menu, s_player_rate_box)
+	qmenu.add_item(s_player_config_menu, s_player_download_action)
 
 	return True
 
@@ -5145,7 +5144,7 @@ def PlayerConfig_ModelDraw(): # (static)
 	int i, curTime;
 	const char *mdlname, *imgname;
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	mdlname, imgname = SelectedModelSkin()
 	if not mdlname or not imgname:
@@ -5160,7 +5159,7 @@ def PlayerConfig_ModelDraw(): # (static)
 	refdef.width = int(144 * scale)
 	refdef.height = int(168 * scale)
 	refdef.fov_x = 40
-	refdef.fov_y = cl_view.CalcFov(refdef.fov_x, float(refdef.width), float(refdef.height))
+	refdef.fov_y = cl_view.calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
 	refdef.time = cl_main.cls.realtime * 0.001
 
 	entities = [ref.entity_t(), ref.entity_t()] # memset(&entities, 0, sizeof(entities));
@@ -5175,7 +5174,7 @@ def PlayerConfig_ModelDraw(): # (static)
 	curTime = system.Sys_Milliseconds()
 
 	# multiplayer weapons loaded
-	if cl_view.num_cl_weaponmodels:
+	if cl_view.view.weapon_models:
 
 		"""
 		int weapon_id;
@@ -5184,9 +5183,9 @@ def PlayerConfig_ModelDraw(): # (static)
 		# change weapon every 3 rounds
 		weapon_id = int(curTime / 9000)
 
-		weapon_id = weapon_id % cl_view.num_cl_weaponmodels
+		weapon_id = weapon_id % len(cl_view.view.weapon_models)
 		# show weapon also
-		scratch = "players/%s/%s" % (mdlname, cl_view.cl_weaponmodels[weapon_id]) # Com_sprintf
+		scratch = "players/%s/%s" % (mdlname, cl_view.view.weapon_models[weapon_id]) # Com_sprintf
 		entities[1].model = vid.R_RegisterModel(scratch)
 
 
@@ -5234,7 +5233,7 @@ def PlayerConfig_MenuDraw(m): #menuframework_s * (static)
 	PlayerConfig_ModelDraw()
 	Default_MenuDraw(m)
 
-def PlayerConfig_MenuClose(m: qmenu_h.menuframework_s): #menuframework_s * (static)
+def PlayerConfig_MenuClose(m: qmenu.MenuFramework): #menuframework_s * (static)
 
 	"""
 	const char* name;
@@ -5269,17 +5268,17 @@ def M_Menu_PlayerConfig_f(): # (static)
 
 	if not PlayerConfig_MenuInit():
 
-		qmenu.Menu_SetStatusBar(s_multiplayer_menu, "no valid player models found")
+		qmenu.set_status_bar(s_multiplayer_menu, "no valid player models found")
 		return
 
 
-	qmenu.Menu_SetStatusBar(s_multiplayer_menu, None)
+	qmenu.set_status_bar(s_multiplayer_menu, None)
 	s_player_config_menu.draw = PlayerConfig_MenuDraw
 	s_player_config_menu.key = Default_MenuKey
 	s_player_config_menu.close = PlayerConfig_MenuClose
 	M_PushMenu(s_player_config_menu)
 
-s_quit_menu = qmenu_h.menuframework_s() #menuframework_s
+s_quit_menu = qmenu.MenuFramework() #menuframework_s
 
 def M_Quit_Key(m, key): #menuframework_s *, int (returns static const char *)
 
@@ -5295,7 +5294,7 @@ def M_Quit_Key(m, key): #menuframework_s *, int (returns static const char *)
 	elif menu_key == keyboard_h.K_ENTER or menu_key == 89 or menu_key == 121:
 
 		cl_main.cls.key_dest = client_h.keydest_t.key_console
-		cl_main.CL_Quit_f()
+		cl_main.quit_game()
 
 	else:
 
@@ -5310,7 +5309,7 @@ def M_Quit_Draw(m): #menuframework_s * (static)
 	int w, h;
 	float scale = SCR_GetMenuScale();
 	"""
-	scale = cl_screen.SCR_GetMenuScale()
+	scale = cl_screen.menu_scale()
 
 	w, h = vid.Draw_GetPicSize("quit")
 	vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, (vid.viddef.height - h * scale) / 2, "quit", scale)
@@ -5391,7 +5390,7 @@ def M_Draw(): #
 
 
 	# repaint everything next frame
-	cl_screen.SCR_DirtyScreen()
+	cl_screen.dirty_screen()
 	# dim everything behind it down
 	if cl_main.cl.cinematictime > 0:
 
@@ -5413,7 +5412,7 @@ def M_Draw(): #
 	# caching images
 	if m_entersound:
 
-		sound_c.S_StartLocalSound(qmenu.menu_in_sound)
+		sound_c.S_StartLocalSound(qmenu.MENU_IN_SOUND)
 		m_entersound = False
 
 def M_Keydown(key): #int

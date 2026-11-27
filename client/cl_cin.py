@@ -1,598 +1,328 @@
+"""Cinematics and still pictures shown full screen (Yamagi's cl_cin.c and cl_image.c).
+
+A ``.cin`` file is a run of Huffman-compressed 8-bit frames, 14 a
+second, with their palette changes and sound; ``Cinematic.play`` opens
+one (from ``video/``), or a still picture (``pics/``, a .pcx, .tga, .jpg
+or .png), and ``run`` and ``draw`` advance and show it each frame. When
+it ends, the server is told to go on (``nextserver``).
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-This file implements the .cin video codec and the corresponding .pcx
-bitmap decoder. .cin files are just a bunch of .pcx images.
-
-=======================================================================
-"""
-from __future__ import annotations
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
-from q2data import cinematic as q2cinematic
-
-from client.sound import sound as sound_c
 from backends.unix import system
+from client import cl_main, cl_screen
+from client.header import client as client_h
+from client.input import sdl2
+from client.sound import ogg
+from client.sound import sound as sound_c
 from client.vid import vid
+from common import clientserver, cvar, filesystem, movemsg, szone
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
-from common import clientserver
-from common import cvar
-from common import filesystem
-from common import movemsg
-from common import szone
-from client import cl_image
-from client import cl_main
-from client import cl_screen
-from client.input import sdl2
-from client.sound import ogg
-from client.vid import vid
-from client.header import client as client_h
-
-"""
-#include "header/client.h"
-#include "input/header/input.h"
-"""
-
-cin_force43 = None #cvar_t *
-abort_cinematic = 0 #int
-
-class cinematics_t(object):
-	def __init__(self):
-
-		self.restart_sound=False # qboolean
-		self.s_rate = None #int
-		self.s_width = None #int
-		self.s_channels = None #int
-
-		self.width = None #int
-		self.height = None #int
-		self.color_bits = None #int
-
-		self.pic = None #byte *
-		self.pic_pending = None #byte *
-
-		# order 1 huffman stuff
-		self.huffman = None # q2data.cinematic.HuffmanTables
-
-
-cin = cinematics_t()
-
-
-"""
-//=============================================================
-
-/*
-==================
-SCR_StopCinematic
-==================
-"""
-def SCR_StopCinematic(): #void
-
-	cl_main.cl.cinematictime = 0 # done
-
-	if cin.pic:
-
-		cin.pic = None # Z_Free(cin.pic);
-
-
-	if cin.pic_pending:
-
-		cin.pic_pending = None # Z_Free(cin.pic_pending);
-
-
-	if cl_main.cl.cinematicpalette_active:
-
-		vid.R_SetPalette(None)
-		cl_main.cl.cinematicpalette_active = False
-
-
-	if cl_main.cl.cinematic_file:
-
-		filesystem.FS_FCloseFile(cl_main.cl.cinematic_file)
-		cl_main.cl.cinematic_file = 0
-
-
-	cin.huffman = None
-
-
-	# switch back down to 11 khz sound if necessary
-	if cin.restart_sound:
-
-		cin.restart_sound = False
-		cl_main.CL_Snd_Restart_f()
-
-	
-
-
-"""
-====================
-SCR_FinishCinematic
-
-Called when either the cinematic completes, or it is aborted
-====================
-"""
-def SCR_FinishCinematic ():
-
-	# tell the server to advance to the next map / cinematic
-	movemsg.MSG_WriteByte (cl_main.cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value.to_bytes(1, 'big'))
-	szone.SZ_Print (cl_main.cls.netchan.message, "nextserver {}\n".format(cl_main.cl.servercount))
-
-
-"""
-==================
-Huff1TableInit
-
-Reads the 64k counts table and builds the Huffman trees (q2data.cinematic)
-==================
-"""
-def Huff1TableInit ():
-
-	counts = filesystem.FS_Read (q2cinematic.COUNTS_SIZE, cl_main.cl.cinematic_file)
-	cin.huffman = q2cinematic.HuffmanTables(np.frombuffer(bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
-
-
-"""
-==================
-Huff1Decompress
-==================
-"""
-def Huff1Decompress(in_: bytes, in_count: int)->bytes:
-
-	pixels, warnings = cin.huffman.decompress(bytes(in_[:in_count]))
-
-	for warning in warnings:
-
-		clientserver.Com_Printf(warning)
-
-	return pixels
-
-
-"""
-==================
-SCR_ReadNextFrame
-==================
-"""
-def SCR_ReadNextFrame(): # (returns static byte *)
-
-	"""
-	int r;
-	int command;
-
-	// the samples array is used as bytes or shorts, depending on bitrate (cin.s_width)
-	// so we need to make sure to align it correctly
-	YQ2_ALIGNAS_TYPE(short) byte samples[22050 / 14 * 4];
-
-	byte compressed[0x20000];
-	int size;
-	byte *pic;
-	cblock_t in, huf1;
-	int start, end, count;
-	"""
-
-	# read the next frame
-	command = filesystem.FS_FRead(4, 1, cl_main.cl.cinematic_file)
-	r = len(command)
-
-	if r == 0:
-
-		# we'll give it one more chance
-		command = filesystem.FS_FRead(4, 1, cl_main.cl.cinematic_file)
-		r = len(command)
-
-
-	if r != 4:
-
-		return None
-
-
-	command = shared_c.LittleLong(command)
-
-	if command == 2:
-
-		return None # last frame marker
-
-
-	if command == 1:
-
-		# read palette
-		cl_main.cl.cinematicpalette = filesystem.FS_Read(768, # sizeof(cl.cinematicpalette)
-				cl_main.cl.cinematic_file)
-		cl_main.cl.cinematicpalette_active = 0
-
-
-	# decompress the next frame
-	size = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	size = shared_c.LittleLong(size)
-
-	if (size > 0x20000) or (size < 1): # (size_t)size > sizeof(compressed)
-
-		clientserver.Com_Error(shared.ERR_DROP, "Bad compressed frame size")
-
-
-	compressed = filesystem.FS_Read(size, cl_main.cl.cinematic_file)
-
-	# read sound
-	start = int(cl_main.cl.cinematicframe * cin.s_rate / 14)
-	end = int((cl_main.cl.cinematicframe + 1) * cin.s_rate / 14)
-	count = end - start
-
-	samples = filesystem.FS_Read(count * cin.s_width * cin.s_channels,
-			cl_main.cl.cinematic_file)
-
-	if cin.s_width == 2:
-
-		# for (r = 0; r < count * cin.s_channels; r++)
-		#	((short *)samples)[r] = LittleShort(((short *)samples)[r]);
-		pass # Q2PORT: the samples stay little-endian bytes, which is what S_RawSamples takes
-
-
-	sound_c.S_RawSamples(count, cin.s_rate, cin.s_width, cin.s_channels,
-			samples, cvar.Cvar_VariableValue("s_volume"))
-
-	in_data = compressed # in.data = compressed;
-	in_count = size # in.count = size;
-
-	huf1 = Huff1Decompress(in_data, in_count)
-
-	pic = huf1 # huf1.data
-
-	cl_main.cl.cinematicframe += 1
-
-	return pic
-
-
-
-"""
-==================
-SCR_RunCinematic
-
-==================
-"""
-def SCR_RunCinematic ():
-
-	global cin
-	#int		frame;
-
-	if cl_main.cl.cinematictime <= 0:
-	
-		SCR_StopCinematic ()
-		return
-	
-	if cl_main.cl.cinematicframe == -1:
-		return		# static image
-
-	if cl_main.cls.key_dest != client_h.keydest_t.key_game:
-		# pause if menu or console is up
-		cl_main.cl.cinematictime = cl_main.cls.realtime - cl_main.cl.cinematicframe*1000//14
-		return
-	
-	frame = int((cl_main.cls.realtime - cl_main.cl.cinematictime)*14.0/1000)
-	if frame <= cl_main.cl.cinematicframe:
-		return
-	if frame > cl_main.cl.cinematicframe+1:
-	
-		clientserver.Com_Printf ("Dropped frame: {} > {}\n".format(frame, cl_main.cl.cinematicframe+1))
-		cl_main.cl.cinematictime = cl_main.cls.realtime - cl_main.cl.cinematicframe*1000//14
-	
-	if cin.pic is not None:
-		cin.pic = None
-	
-	cin.pic = cin.pic_pending
-	cin.pic_pending = None
-	cin.pic_pending = SCR_ReadNextFrame ()
-
-	if not cin.pic_pending:
-	
-		SCR_StopCinematic ()
-		SCR_FinishCinematic ()
-		cl_main.cl.cinematictime = 1	# hack to get the black screen behind loading
-		cl_screen.SCR_BeginLoadingPlaque ()
-		cl_main.cl.cinematictime = 0
-		return
-	
-
-
-def SCR_MinimalColor(): # (returns static int)
-
-	"""
-	int i, min_color, min_index;
-	"""
-
-	min_color = 255 * 3
-	min_index = 0
-	for i in range(255):
-
-		#int current_color = (cl.cinematicpalette[i*3+0] + cl.cinematicpalette[i*3+1] + cl.cinematicpalette[i*3+2]);
-		current_color = (cl_main.cl.cinematicpalette[i*3+0] + cl_main.cl.cinematicpalette[i*3+1] + cl_main.cl.cinematicpalette[i*3+2])
-		if min_color > current_color:
-
-			min_color = current_color
-			min_index = i
-
-
-	return min_index
-
-"""
-==================
-SCR_DrawCinematic
-
-Returns true if a cinematic is active, meaning the view rendering
-should be skipped
-==================
-"""
-def SCR_DrawCinematic(): # (returns qboolean)
-
-	"""
-	int x, y, w, h, color;
-	"""
-
-	if cl_main.cl.cinematictime <= 0:
-
-		return False
-
-
-	# blank screen and pause if menu is up
-	if cl_main.cls.key_dest == client_h.keydest_t.key_menu:
-
-		vid.R_SetPalette(None)
-		cl_main.cl.cinematicpalette_active = False
-		return True
-
-
-	if not cl_main.cl.cinematicpalette_active:
-
-		vid.R_SetPalette(cl_main.cl.cinematicpalette)
-		cl_main.cl.cinematicpalette_active = True
-
-
-	if not cin.pic:
-
-		return True
-
-
-	if cin_force43.value and cin.height and cin.width:
-
-		# Try to left original aspect ratio
-		w = int(vid.viddef.height * cin.width / cin.height) # C int
-		if w > vid.viddef.width:
-
-			w = vid.viddef.width
-
-
-		w &= ~3
-		h = int(w * cin.height / cin.width) # C int
-		x = int((vid.viddef.width - w) / 2) # C int
-		y = int((vid.viddef.height - h) / 2) # C int
-
-	else:
-
-		x = y = 0
-		w = vid.viddef.width
-		h = vid.viddef.height
-
-
-	if not vid.vid_renderer:
-
-		vid.vid_renderer = cvar.Cvar_Get("vid.vid_renderer", "gl1", shared.CVAR_ARCHIVE)
-
-
-	if shared_c.Q_stricmp(vid.vid_renderer.string, "soft") == 0:
-
-		color = SCR_MinimalColor()
-		# Soft render requires to reset palette before show RGBA image
-		if cin.color_bits == 32:
-
-			vid.R_SetPalette(None)
-
-
-	else:
-
-		color = 0
-
-
-	if x > 0:
-
-		vid.Draw_Fill(0, 0, x, vid.viddef.height, color)
-
-
-	if x + w < vid.viddef.width:
-
-		vid.Draw_Fill(x + w, 0, vid.viddef.width - (x + w), vid.viddef.height, color)
-
-
-	if y > 0:
-
-		vid.Draw_Fill(x, 0, w, y, color)
-
-
-	if y + h < vid.viddef.height:
-
-		vid.Draw_Fill(x, y + h, w, vid.viddef.height - (y + h), color)
-
-
-	vid.Draw_StretchRaw(x, y, w, h, cin.width, cin.height, cin.pic, cin.color_bits)
-	return True
-
-
-def SCR_LoadHiColor(namewe: str, ext: str, width: int, height: int, palette, bitsPerPixel: int):
-	#const char*, const char *, int *, int *, byte **, int * (returns static byte *)
-
-	# Q2PORT: width, height, palette and bitsPerPixel are passed in and returned
-	# with the result: pic, width, height, palette, bitsPerPixel
-
-	"""
-	byte *pic, *data = NULL, *palette_in = NULL;
-	char filename[256];
-	"""
-
-	filename = namewe[:255] # Q_strlcpy(filename, namewe, sizeof(filename));
-	filename = (filename + ".")[:255] # Q_strlcat
-	filename = (filename + ext)[:255] # Q_strlcat
-
-	data, palette_in, w, h, bits = cl_image.SCR_LoadImageWithPalette(filename)
-	if w is not None: width, height = w, h # SCR_LoadImageWithPalette sets them only when it gets that far
-	if bits is not None: bitsPerPixel = bits
-	if data is None:
-
-		return None, width, height, palette, bitsPerPixel
-
-
-	if palette_in:
-
-		# pcx file could have palette
-		palette = bytes(palette_in[:768]) # *palette = Z_Malloc(768); memcpy(*palette, palette_in, 768);
-		#free(palette_in);
-
-
-	# Q2PORT: the C copies cin.height * cin.width pixels; width and height point at those
-	pic = bytes(data[:height * width * bitsPerPixel // 8]) # pic = Z_Malloc(...); memcpy(pic, data, ...);
-	#free(data);
-
-	return pic, width, height, palette, bitsPerPixel
-
-
-"""
-==================
-SCR_PlayCinematic
-
-==================
-"""
-def SCR_PlayCinematic(arg: str): #char *
-
-	"""
-	int width, height;
-	byte *palette = NULL;
-	char name[MAX_OSPATH], *dot;
-	"""
-	global abort_cinematic
-
-	palette = None
-
-	sdl2.In_FlushQueue()
-	abort_cinematic = 2147483647 # INT_MAX
-
-	# make sure background music is not playing
-	ogg.OGG_Stop()
-
-	cl_main.cl.cinematicframe = 0
-	dot = arg.find(".") # strstr(arg, ".")
-	dot = arg[dot:] if dot >= 0 else None
-
-	# static pcx image
-	if dot and (dot == ".pcx" or
-				dot == ".tga" or
-				dot == ".jpg" or
-				dot == ".png"):
-
-		"""
-		cvar_t	*r_retexturing;
-		char namewe[256];
-		"""
-
-		name = "pics/{}".format(arg)[:shared.MAX_OSPATH - 1] # Com_sprintf
-		r_retexturing = cvar.Cvar_Get("r_retexturing", "1", shared.CVAR_ARCHIVE)
-
-		# Remove the extension
-		namewe = name[:len(name) - len(dot)] # memset(namewe, 0, 256); memcpy(namewe, name, strlen(name) - strlen(dot));
-
-		if r_retexturing.value:
-
-			cin.color_bits = 32
-
-			cin.pic, cin.width, cin.height, palette, cin.color_bits = SCR_LoadHiColor(namewe, "tga", cin.width, cin.height,
-				palette, cin.color_bits)
-
-			if not cin.pic:
-
-				cin.pic, cin.width, cin.height, palette, cin.color_bits = SCR_LoadHiColor(namewe, "png", cin.width, cin.height,
-				palette, cin.color_bits)
-
-
-			if not cin.pic:
-
-				cin.pic, cin.width, cin.height, palette, cin.color_bits = SCR_LoadHiColor(namewe, "jpg", cin.width, cin.height,
-				palette, cin.color_bits)
-
-
-
-		if not cin.pic:
-
-			cin.pic, cin.width, cin.height, palette, cin.color_bits = SCR_LoadHiColor(namewe, dot[1:], cin.width, cin.height,
-				palette, cin.color_bits)
-
-
-		cl_main.cl.cinematicframe = -1
-		cl_main.cl.cinematictime = 1
-		cl_screen.SCR_EndLoadingPlaque()
-
-		cl_main.cls.state = client_h.connstate_t.ca_active
-
-		if not cin.pic:
-
-			clientserver.Com_Printf("%s not found.\n", name)
-			cl_main.cl.cinematictime = 0
-
-		elif palette:
-
-			cl_main.cl.cinematicpalette = bytes(palette[:768]) # memcpy(cl.cinematicpalette, palette, sizeof(cl.cinematicpalette));
-			#Z_Free(palette);
-
-
-		return
-
-
-	name = "video/{}".format(arg)[:shared.MAX_OSPATH - 1] # Com_sprintf
-	file_length, cl_main.cl.cinematic_file = filesystem.FS_FOpenFile(name, False)
-
-	if not cl_main.cl.cinematic_file:
-
-		SCR_FinishCinematic()
-		cl_main.cl.cinematictime = 0 # done
-		return
-
-
-	cl_screen.SCR_EndLoadingPlaque()
-
-	cin.color_bits = 8
-	cl_main.cls.state = client_h.connstate_t.ca_active
-
-	width = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	height = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	cin.width = shared_c.LittleLong(width)
-	cin.height = shared_c.LittleLong(height)
-
-	cin.s_rate = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	cin.s_rate = shared_c.LittleLong(cin.s_rate)
-	cin.s_width = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	cin.s_width = shared_c.LittleLong(cin.s_width)
-	cin.s_channels = filesystem.FS_Read(4, cl_main.cl.cinematic_file)
-	cin.s_channels = shared_c.LittleLong(cin.s_channels)
-
-	Huff1TableInit()
-
-	cl_main.cl.cinematicframe = 0
-	cin.pic = SCR_ReadNextFrame()
-	cl_main.cl.cinematictime = system.Sys_Milliseconds()
-
-
+from q2data import FormatError
+from q2data import cinematic as q2cinematic
+from q2data import images as q2images
+
+FRAME_RATE = 14  # cinematic frames a second
+MAX_COMPRESSED = 0x20000
+PCX_IDENT = (0x05 << 8) + 0x0A
+STILL_EXTENSIONS = (".pcx", ".tga", ".jpg", ".png")
+# the frame commands
+PALETTE_CHANGE = 1
+LAST_FRAME = 2
+INT_MAX = 2147483647
+
+
+@dataclass(slots=True)
+class StillImage:
+    pixels: bytes
+    width: int
+    height: int
+    bits: int  # 8 (palette indices) or 32 (RGBA)
+    palette: bytes | None = None  # a PCX's own 768-byte palette
+
+
+def _decode_pcx(name: str, data: bytes) -> StillImage | None:
+    try:
+        image = q2images.load_pcx(data)
+    except FormatError as err:
+        clientserver.Com_Printf("%s: %s %s\n", "PCX_Decode", name, str(err))
+        return None
+    for warning in image.warnings:
+        if warning == "possible size issues":
+            clientserver.Com_Printf("%s: %s file has possible size issues.\n", "PCX_Decode", name)
+        else:
+            clientserver.Com_DPrintf("%s: %s %s\n", "PCX_Decode", name, warning)
+    if not image.indexed:
+        return StillImage(image.pixels.tobytes(), image.width, image.height, 32)
+    palette = image.palette.tobytes() if image.palette is not None else None
+    return StillImage(image.pixels.tobytes(), image.width, image.height, 8, palette)
+
+
+def load_still(filename: str) -> StillImage | None:
+    """A picture: an 8-bit PCX with its palette, or any image as RGBA."""
+    length, raw = filesystem.FS_LoadFile(filename)
+    if not raw or length <= 4:
+        return None
+    data = bytes(raw[:length])
+    ident = shared_c.LittleSShort(data[0:2])
+    if shared_c.COM_FileExtension(filename) == "pcx" and ident == PCX_IDENT:
+        return _decode_pcx(filename, data)
+    try:
+        image = q2images.load_rgba(data)
+    except FormatError as err:
+        clientserver.Com_DPrintf("%s couldn't load data from %s: %s!\n",
+                                 "SCR_LoadImageWithPalette", filename, str(err))
+        return None
+    return StillImage(image.pixels.tobytes(), image.width, image.height, 32)
+
+
+def _read_long(file: Any) -> int:
+    return shared_c.LittleLong(filesystem.FS_Read(4, file))
+
+
+def letterbox(screen_width: int, screen_height: int, width: int,
+              height: int) -> tuple[int, int, int, int]:
+    """Where a picture goes keeping its aspect (cin_force43): x, y, width, height.
+
+    The width is a multiple of 4, as the renderers want.
+    """
+    w = min(int(screen_height * width / height), screen_width) & ~3
+    h = int(w * height / width)
+    return int((screen_width - w) / 2), int((screen_height - h) / 2), w, h
+
+
+class Cinematic:
+    """The cinematic or still picture being shown."""
+
+    def __init__(self) -> None:
+        self.sound_rate = 0
+        self.sound_width = 0  # bytes a sample
+        self.sound_channels = 0
+        self.width = 0
+        self.height = 0
+        self.color_bits = 8
+        self.pic: bytes | None = None
+        self.pic_pending: bytes | None = None
+        self.huffman: q2cinematic.HuffmanTables | None = None
+        self.restart_sound = False
+        # when a key may skip it (keyboard input sets it; INT_MAX: not yet)
+        self.abort_time = 0
+        self.force43: Any = None  # the cin_force43 cvar (made by cl_main)
+
+    def stop(self) -> None:
+        cl = cl_main.cl
+        cl.cinematictime = 0  # done
+        self.pic = None
+        self.pic_pending = None
+        if cl.cinematicpalette_active:
+            vid.R_SetPalette(None)
+            cl.cinematicpalette_active = False
+        if cl.cinematic_file:
+            filesystem.FS_FCloseFile(cl.cinematic_file)
+            cl.cinematic_file = 0
+        self.huffman = None
+        # back down to 11 kHz sound if needed
+        if self.restart_sound:
+            self.restart_sound = False
+            cl_main.snd_restart()
+
+    @staticmethod
+    def finish() -> None:
+        """The cinematic ended or was skipped: tells the server to go on."""
+        message = cl_main.cls.netchan.message
+        movemsg.MSG_WriteByte(message, common_h.clc_ops_e.clc_stringcmd.value)
+        szone.SZ_Print(message, f"nextserver {cl_main.cl.servercount}\n")
+
+    def decompress(self, data: bytes) -> bytes:
+        """A frame's pixels, from its Huffman-compressed data."""
+        pixels, warnings = self.huffman.decompress(data)
+        for warning in warnings:
+            clientserver.Com_Printf("%s", warning)
+        return pixels
+
+    def _read_frame(self) -> bytes | None:
+        """The next frame's pixels, playing its sound; None at the end."""
+        cl = cl_main.cl
+        file = cl.cinematic_file
+        command = filesystem.FS_FRead(4, 1, file)
+        if len(command) == 0:
+            # one more chance
+            command = filesystem.FS_FRead(4, 1, file)
+        if len(command) != 4:
+            return None
+        command = shared_c.LittleLong(command)
+        if command == LAST_FRAME:
+            return None
+        if command == PALETTE_CHANGE:
+            cl.cinematicpalette = filesystem.FS_Read(768, file)
+            cl.cinematicpalette_active = 0
+
+        size = _read_long(file)
+        if size > MAX_COMPRESSED or size < 1:
+            clientserver.Com_Error(shared.ERR_DROP, "Bad compressed frame size")
+        compressed = filesystem.FS_Read(size, file)
+
+        # the frame's sound
+        start = int(cl.cinematicframe * self.sound_rate / FRAME_RATE)
+        end = int((cl.cinematicframe + 1) * self.sound_rate / FRAME_RATE)
+        count = end - start
+        samples = filesystem.FS_Read(count * self.sound_width * self.sound_channels, file)
+        # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
+        sound_c.S_RawSamples(count, self.sound_rate, self.sound_width, self.sound_channels,
+                             samples, cvar.Cvar_VariableValue("s_volume"))
+
+        pixels = self.decompress(bytes(compressed[:size]))
+        cl.cinematicframe += 1
+        return pixels
+
+    def run(self) -> None:
+        """Moves on to the frame due now."""
+        cl = cl_main.cl
+        cls = cl_main.cls
+        if cl.cinematictime <= 0:
+            self.stop()
+            return
+        if cl.cinematicframe == -1:
+            return  # a still picture
+        if cls.key_dest != client_h.keydest_t.key_game:
+            # paused while the menu or console is up
+            cl.cinematictime = cls.realtime - cl.cinematicframe * 1000 // FRAME_RATE
+            return
+        frame = int((cls.realtime - cl.cinematictime) * float(FRAME_RATE) / 1000)
+        if frame <= cl.cinematicframe:
+            return
+        if frame > cl.cinematicframe + 1:
+            clientserver.Com_Printf("Dropped frame: %i > %i\n", frame, cl.cinematicframe + 1)
+            cl.cinematictime = cls.realtime - cl.cinematicframe * 1000 // FRAME_RATE
+        self.pic = self.pic_pending
+        self.pic_pending = self._read_frame()
+        if not self.pic_pending:
+            self.stop()
+            self.finish()
+            cl.cinematictime = 1  # so the loading plaque has a black screen behind it
+            cl_screen.begin_loading_plaque()
+            cl.cinematictime = 0
+
+    @staticmethod
+    def _darkest_color() -> int:
+        """The darkest of the cinematic palette's first 255 colors."""
+        palette = np.frombuffer(bytes(cl_main.cl.cinematicpalette[:765]), dtype=np.uint8)
+        return int(np.argmin(palette.reshape(255, 3).astype(int).sum(axis=1)))
+
+    def draw(self) -> bool:
+        """Draws the cinematic; True if one is showing (so the view isn't drawn)."""
+        cl = cl_main.cl
+        if cl.cinematictime <= 0:
+            return False
+        if cl_main.cls.key_dest == client_h.keydest_t.key_menu:
+            # a blank screen while the menu is up
+            vid.R_SetPalette(None)
+            cl.cinematicpalette_active = False
+            return True
+        if not cl.cinematicpalette_active:
+            vid.R_SetPalette(cl.cinematicpalette)
+            cl.cinematicpalette_active = True
+        if not self.pic:
+            return True
+
+        screen_width, screen_height = vid.viddef.width, vid.viddef.height
+        if self.force43.value and self.height and self.width:
+            x, y, w, h = letterbox(screen_width, screen_height, self.width, self.height)
+        else:
+            x, y, w, h = 0, 0, screen_width, screen_height
+        if not vid.vid_renderer:
+            vid.vid_renderer = cvar.Cvar_Get("vid.vid_renderer", "gl1", shared.CVAR_ARCHIVE)
+        if shared_c.Q_stricmp(vid.vid_renderer.string, "soft") == 0:
+            color = self._darkest_color()
+            # the software renderer needs its palette back for an RGBA picture
+            if self.color_bits == 32:
+                vid.R_SetPalette(None)
+        else:
+            color = 0
+        # the borders
+        if x > 0:
+            vid.Draw_Fill(0, 0, x, screen_height, color)
+        if x + w < screen_width:
+            vid.Draw_Fill(x + w, 0, screen_width - (x + w), screen_height, color)
+        if y > 0:
+            vid.Draw_Fill(x, 0, w, y, color)
+        if y + h < screen_height:
+            vid.Draw_Fill(x, y + h, w, screen_height - (y + h), color)
+        vid.Draw_StretchRaw(x, y, w, h, self.width, self.height, self.pic, self.color_bits)
+        return True
+
+    def _show_still(self, name: str, extension: str) -> None:
+        """A still picture: the high color ones first (r_retexturing), then the named one."""
+        cl = cl_main.cl
+        base = name[:len(name) - len(extension)]
+        candidates = []
+        if cvar.Cvar_Get("r_retexturing", "1", shared.CVAR_ARCHIVE).value:
+            candidates = ["tga", "png", "jpg"]
+        candidates.append(extension[1:])
+        still = None
+        palette = None
+        for candidate in candidates:
+            still = load_still(f"{base}.{candidate}"[:255])
+            if still is not None:
+                palette = still.palette
+                break
+        cl.cinematicframe = -1
+        cl.cinematictime = 1
+        cl_screen.end_loading_plaque()
+        cl_main.cls.state = client_h.connstate_t.ca_active
+        if still is None:
+            self.pic = None
+            clientserver.Com_Printf("%s not found.\n", name)
+            cl.cinematictime = 0
+            return
+        self.pic = still.pixels[:still.height * still.width * still.bits // 8]
+        self.width, self.height, self.color_bits = still.width, still.height, still.bits
+        if palette:
+            cl.cinematicpalette = palette[:768]
+
+    def play(self, name: str) -> None:
+        """Starts a cinematic (``video/<name>``) or a still picture (``pics/<name>``)."""
+        cl = cl_main.cl
+        sdl2.In_FlushQueue()
+        self.abort_time = INT_MAX
+        # no background music
+        ogg.OGG_Stop()
+        cl.cinematicframe = 0
+        dot = name.find(".")
+        extension = name[dot:] if dot >= 0 else ""
+        if extension in STILL_EXTENSIONS:
+            self._show_still(f"pics/{name}"[:shared.MAX_OSPATH - 1], extension)
+            return
+
+        _, cl.cinematic_file = filesystem.FS_FOpenFile(f"video/{name}"[:shared.MAX_OSPATH - 1],
+                                                       False)
+        if not cl.cinematic_file:
+            self.finish()
+            cl.cinematictime = 0  # done
+            return
+        cl_screen.end_loading_plaque()
+        self.color_bits = 8
+        cl_main.cls.state = client_h.connstate_t.ca_active
+        file = cl.cinematic_file
+        self.width = _read_long(file)
+        self.height = _read_long(file)
+        self.sound_rate = _read_long(file)
+        self.sound_width = _read_long(file)
+        self.sound_channels = _read_long(file)
+        counts = filesystem.FS_Read(q2cinematic.COUNTS_SIZE, file)
+        self.huffman = q2cinematic.HuffmanTables(np.frombuffer(
+            bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
+        cl.cinematicframe = 0
+        self.pic = self._read_frame()
+        cl.cinematictime = system.Sys_Milliseconds()
+
+
+# the client's cinematic (one client per process)
+cinematic = Cinematic()

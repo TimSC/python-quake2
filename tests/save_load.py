@@ -19,7 +19,7 @@ def snapshot():
 	return {"ents": ents, "health": player.health, "origin": [round(float(x)) for x in player.s.origin],
 		"monsters": (g_main.level.total_monsters, g_main.level.killed_monsters)}
 
-orig_frame = cl_main.CL_Frame
+orig_frame = cl_main.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	st["n"] += 1
@@ -71,5 +71,5 @@ def CL_Frame(*args):
 	if st["t"] is not None and now - st["t"] > 60:
 		print("save_load: timed out in phase %d" % st["phase"])
 		sys.stdout.flush(); os._exit(1)
-cl_main.CL_Frame = CL_Frame
+cl_main.run_frame = CL_Frame
 system.main()

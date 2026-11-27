@@ -72,6 +72,7 @@ class ParticleSystem:
     def add_to_view(self, time: float) -> None:
         """Adds the particles to the view at ``time`` (ms), and frees the faded ones."""
         still_active = []
+        add_particle = cl_view.scene.add_particle
         for p in reversed(self.active):
             if p.alphavel != INSTANT:
                 age = (time - p.time) * 0.001
@@ -86,7 +87,7 @@ class ParticleSystem:
 
             age2 = age * age
             org = p.org + p.vel * age + p.accel * age2
-            cl_view.V_AddParticle(org, p.color, min(alpha, 1.0))
+            add_particle(org, p.color, min(alpha, 1.0))
 
             if p.alphavel == INSTANT:
                 p.alphavel = 0.0

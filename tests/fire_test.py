@@ -78,16 +78,16 @@ def SV_BuildClientFrame(cl):
 		if b["alive"] and b["num"] in nums: b["sent"] += 1
 sv_entities.build_client_frame = SV_BuildClientFrame
 
-o_cf = cl_main.CL_Frame
+o_cf = cl_main.run_frame
 def CL_Frame(*args):
 	o_cf(*args)
 	if cl_main.cls.state.name != "ca_active": return
 	fr = cl_main.cl.frame
 	nums = set()
 	for i in range(fr.num_entities):
-		s = cl_main.cl_parse_entities[(fr.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)]
+		s = cl_main.parse_entities[(fr.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["recv"] += 1
-cl_main.CL_Frame = CL_Frame
+cl_main.run_frame = CL_Frame
 system.main()
