@@ -1531,7 +1531,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	global fs_gamedir
 
 	from client import cl_main
-	from client.menu import menu	# Q2PORT: imported here, the client imports the filesystem
+	from client.menu import menu, multiplayer	# Q2PORT: imported here, the client imports the filesystem
 
 	# We may not use the va() function from shared.c
 	# since its buffersize is 1024 while most OS have
@@ -1623,7 +1623,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 
 	# ...and the current list of maps in the "start network server" menu is
 	# cleared so that it will be re-initialized when the menu is accessed
-	menu.CleanCachedMapsList()
+	multiplayer.start_server.forget_maps()
 
 	# Start the demoloop, if requested. This is kind of hacky: Normaly the
 	# demo loop would be started by the menu, after changeing the 'game'
@@ -1634,10 +1634,10 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	# here, right after the game was changed. Do it only when the game was
 	# changed though the menu, otherwise we might break into the demo loop
 	# after we've received a latched cvar from the server.
-	if menu.menu_startdemoloop:
+	if menu.stack.start_demo_loop:
 
 		cmdparser.Cbuf_AddText("d1\n")
-		menu.menu_startdemoloop = False
+		menu.stack.start_demo_loop = False
 
 	#endif
 

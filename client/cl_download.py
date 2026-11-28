@@ -156,7 +156,7 @@ def check_or_download(filename: str) -> bool:
     if _filtered(filename):
         return True
     if not precacher.force_udp:
-        if download.CL_QueueHTTPDownload(filename, precacher.gamedir_for_filelist):
+        if download.http.queue_file(filename, precacher.gamedir_for_filelist):
             # True keeps the checks feeding files: the HTTP connections
             # take many requests at once
             return True
@@ -206,7 +206,7 @@ def _check_models() -> bool:
             if not check_or_download(name):
                 return False
         # wait for the models to download before checking their skins
-        if download.CL_PendingHTTPDownloads():
+        if download.http.pending():
             return False
         if p.model is None:
             p.model = _model_skins(name)
@@ -334,11 +334,11 @@ def _set_url_style() -> None:
     gamedir = cl_main.cl.gamedir[:shared.MAX_QPATH - 1]
     if precacher.iteration == 0:
         # r1q2-style URLs
-        download.dlquirks.gamedir = gamedir
+        download.http.quirks.gamedir = gamedir
     elif precacher.iteration == 1:
         # q2pro-style URLs, and another try with the file list
-        download.dlquirks.gamedir = gamedir or common_h.BASEDIRNAME
-        download.dlquirks.filelist = True
+        download.http.quirks.gamedir = gamedir or common_h.BASEDIRNAME
+        download.http.quirks.filelist = True
         precacher.gamedir_for_filelist = True
     elif precacher.iteration == 2:
         # UDP
@@ -358,11 +358,11 @@ def request_next_download() -> None:
         p.check = ENV_CNT
     if not _check_configstrings():
         return
-    if download.CL_PendingHTTPDownloads():
+    if download.http.pending():
         return
-    if download.dlquirks.error:
+    if download.http.quirks.error:
         # there were download errors: start over, the next way
-        download.dlquirks.error = False
+        download.http.quirks.error = False
         p.iteration += 1
         p.reset()
         request_next_download()
@@ -378,11 +378,11 @@ def request_next_download() -> None:
                                "Local map version differs from server: %s != '%s'\n",
                                map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
         return
-    if not _check_map_files() or download.CL_PendingHTTPDownloads():
+    if not _check_map_files() or download.http.pending():
         return
 
     p.finish_level()
-    download.dlquirks.filelist = True
+    download.http.quirks.filelist = True
     cl_parse.register_sounds()
     cl_view.prep_refresh()
     # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on

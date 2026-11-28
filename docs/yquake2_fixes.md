@@ -128,3 +128,39 @@ Found later:
   (`custom_names = ["", "custom", "", None]`, shown when the settings
   match no preset) shows "(empty)" and doesn't slide, where the C shows
   "custom". Test for `is None`.
+- [ ] **Raising gl1's overbrights crashes the game**
+  (`client/refresh/gl1/gl1_buffer.py`, `R_ApplyGLBuffer`): it passes
+  `gl1_overbrightbits.value`, a float, to `glTexEnvi`, which raises
+  `TypeError` as soon as the cvar is non-zero (the video menu's
+  "overbrights" slider, or `gl1_overbrightbits 1`). The C converts it to
+  an int; pass `int(...)`, as `gl1_surf.py` already does.
+- [ ] **Choosing a server in the join server menu crashes the game**
+  (`client/menu/menu.py`, `JoinServerFunc`): `int(self -
+  s_joinserver_server_actions)` is the C's pointer subtraction, which raises
+  `TypeError` in Python. Keep each entry's index (in `localdata[0]`).
+- [ ] **The join server menu shows stale or blank servers**
+  (`JoinServer_MenuInit`, `M_AddToServerList`): the C's entries point at
+  `local_server_names[i]` and `local_server_netadr_strings[i]`, so they
+  show "<no server>" after a search and each server's address in the
+  status bar. The port copies the strings when the menu is built, before
+  `SearchLocalGames` resets them: the first visit shows blank entries,
+  later ones the last search's names, and the status bar never shows the
+  address. Set the entries' names and status bars when the list changes.
+- [ ] **The player setup menu lists the skins in a scrambled order**
+  (`client/menu/menu.py`, `PlayerModelList`): it sorts them with
+  `cmp_to_key(Q_sort_stricmp)`, and the port's `Q_stricmp` (as the C's
+  `Q_strncasecmp`) returns -1 for any two different strings, which orders
+  nothing (male: grunt, howitzer, nightops, major, ...). Yamagi's
+  `Q_stricmp` is `strcasecmp` on Linux: sort by the name with its ASCII
+  letters lowered.
+- [ ] **The player setup menu shows a rate it doesn't know as "T1/LAN"**
+  (`CurrentRateIndex`): the C returns the loop's end, 5 ("User defined"),
+  when no `rate_tbl` entry matches; the Python loop leaves `i` at 4. The
+  default rate (8000) shows as T1/LAN.
+- [ ] **Opening the bottom menu again hangs the game** (`client/menu/menu.py`,
+  `M_PushMenu`): with the menu found at index 0 of the stack (`menu_main`
+  while another menu is open over the main menu, from a script, stuffed
+  text or stdin), `while alreadyPresent and i <= m_menudepth: M_PopMenu()`
+  pops everything and then loops for ever, as `M_PopMenu` at depth 0 only
+  calls `M_ForceMenuOff`. Yamagi's C has the same loop. Stop when the
+  stack is empty.

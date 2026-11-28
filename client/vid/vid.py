@@ -213,7 +213,7 @@ class vidmode_t(object):
 		self.width, self.height = width, height #int
 		self.mode = mode #int
 
-# This must be the same as VID_MenuInit()->resolutions[] in videomenu.c!
+# This must be the same as videomenu.MODES!
 vid_modes = [ #vidmode_t []
 	vidmode_t("Mode  0:  320x240", 320, 240, 0),
 	vidmode_t("Mode  1:  400x300", 400, 300, 1),
@@ -429,7 +429,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	ri.Sys_Error = clientserver.Com_Error
 	ri.Vid_GetModeInfo = VID_GetModeInfo
 	from client.menu import videomenu as vid_menu # imported here, vid_menu needs client.menu fully loaded
-	ri.Vid_MenuInit = vid_menu.VID_MenuInit
+	ri.Vid_MenuInit = vid_menu.init
 	ri.Vid_WriteScreenshot = VID_WriteScreenshot
 	ri.Vid_RequestRestart = VID_RequestRestart
 	# Q2PORT: id's refimport fields, the old renderer (ref_gl) reads them

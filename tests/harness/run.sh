@@ -26,6 +26,7 @@ fi
 export BSP="$OUT/${MAP:-base1}.bsp"
 export PYGAME_HIDE_SUPPORT_PROMPT=1
 export Q2PORT_NOMOUSE=1	# no mouse capture while the tests run
+export Q2PORT_NOFOCUS=1	# the game windows don't take the focus
 fail=0
 for h in cm pm; do
 	"$OUT/${h}harness" < "$OUT/${h}_in.txt" > "$OUT/${h}_c.out"

@@ -1,0 +1,478 @@
+"""The multiplayer setup menus: joining a server, the address book, starting
+a server, the deathmatch flags and the download options."""
+
+import copy
+from dataclasses import dataclass, field
+
+from backends.unix import network
+from client import cl_network, cl_screen
+from client.header import client as client_h
+from client.menu import menu, qmenu
+from client.vid import vid
+from common import clientserver, cmdparser, cvar, filesystem
+from common.header import common as common_h
+from common.header import shared
+from common.shared import shared as shared_c
+
+T = qmenu.ItemType
+F = qmenu.ItemFlags
+
+YES_NO_NAMES = ["no", "yes"]
+
+
+def _push(framework: qmenu.MenuFramework) -> None:
+    framework.draw = menu.default_draw
+    framework.key = menu.default_key
+    menu.push_menu(framework)
+
+
+def _spin(name: str, names: list[str], callback: qmenu.Hook, curvalue: int = 0
+          ) -> qmenu.ListItem:
+    return qmenu.ListItem(type=T.SPINCONTROL, name=name, itemnames=names, callback=callback,
+                          curvalue=curvalue)
+
+
+# ---------------------------------------------------------- join server
+
+MAX_LOCAL_SERVERS = 8
+NO_SERVER_STRING = "<no server>"
+
+
+@dataclass(slots=True)
+class FoundServer:
+    address: common_h.netadr_t
+    name: str  # the server's info text
+    address_text: str
+
+
+class JoinServerMenu:
+    """The servers that answered a search, and the address book."""
+
+    def __init__(self) -> None:
+        self.menu = qmenu.MenuFramework()
+        self.servers: list[FoundServer] = []
+        self.entries = [qmenu.Action(type=T.ACTION, flags=F.LEFT_JUSTIFY, y=40 + i * 10,
+                                     name="", statusbar="", callback=self._join)
+                        for i in range(MAX_LOCAL_SERVERS)]
+        for index, entry in enumerate(self.entries):
+            entry.localdata[0] = index
+
+    def _show_servers(self) -> None:
+        # the C's entries point at the list's text, and change with it
+        for index, entry in enumerate(self.entries):
+            found = self.servers[index] if index < len(self.servers) else None
+            entry.name = found.name if found else NO_SERVER_STRING
+            entry.statusbar = found.address_text if found else ""
+
+    def add_server(self, address: common_h.netadr_t, info: str) -> None:
+        """A server answered the search (cl_main calls it)."""
+        if len(self.servers) == MAX_LOCAL_SERVERS:
+            return
+        info = info.lstrip(" ")
+        text = network.NET_AdrToString(address)
+        if any(s.name == info and s.address_text == text for s in self.servers):
+            return
+        self.servers.append(FoundServer(copy.copy(address), info[:79], text[:79]))
+        self._show_servers()
+
+    def _join(self, item: qmenu.MenuItem) -> None:
+        index = item.localdata[0]
+        # (the C also refuses a server whose info is the empty entry's text)
+        if (index >= len(self.servers)
+                or self.servers[index].name.lower() == NO_SERVER_STRING.lower()):
+            return
+        cmdparser.Cbuf_AddText(f"connect {network.NET_AdrToString(self.servers[index].address)}\n")
+        menu.force_menu_off()
+
+    def search(self, _: object = None) -> None:
+        self.servers = []
+        self._show_servers()
+        qmenu.start_popup(menu.popup, "Searching for local servers. This\n"
+                          "could take up to a minute, so\nplease be patient.", 2000)
+        qmenu.draw_popup(320, 240, menu.popup)
+        vid.R_EndFrame()  # the popup shows only after a buffer swap
+        cl_network.ping_servers()
+
+    def open(self) -> None:
+        scale = cl_screen.menu_scale()
+        self.menu.x = int(int(vid.viddef.width * 0.50) - 120 * scale)
+        self.menu.items.clear()
+        self.menu.banner = "m_banner_join_server"
+        qmenu.add_item(self.menu, qmenu.Action(
+            type=T.ACTION, flags=F.LEFT_JUSTIFY, name="address book",
+            callback=lambda _: address_book.open()))
+        qmenu.add_item(self.menu, qmenu.Separator(type=T.SEPARATOR, name="connect to...",
+                                                  x=int(80 * scale), y=30))
+        qmenu.add_item(self.menu, qmenu.Action(
+            type=T.ACTION, flags=F.LEFT_JUSTIFY, name="refresh server list", y=10,
+            statusbar="search for servers", callback=self.search))
+        for entry in self.entries:
+            qmenu.add_item(self.menu, entry)
+        qmenu.center_menu(self.menu)
+        self.search()
+        _push(self.menu)
+
+
+join_server = JoinServerMenu()
+
+
+# --------------------------------------------------------- address book
+
+address_book_menu = qmenu.MenuFramework()
+
+
+class AddressBook:
+    def __init__(self) -> None:
+        self.menu = address_book_menu
+        self.fields: list[qmenu.Field] = []
+
+    def _close(self, _: object) -> None:
+        for index, entry in enumerate(self.fields):
+            cvar.Cvar_Set(f"adr{index}", entry.buffer)
+
+    def open(self) -> None:
+        scale = cl_screen.menu_scale()
+        self.menu.x = int(vid.viddef.width / 2 - (142 * scale))
+        self.menu.y = int(vid.viddef.height / (2 * scale) - 58)
+        self.menu.banner = "m_banner_addressbook"
+        self.menu.items.clear()
+        self.fields = []
+        for index in range(client_h.NUM_ADDRESSBOOK_ENTRIES):
+            address = cvar.Cvar_Get(f"adr{index}", "", shared.CVAR_ARCHIVE)
+            entry = qmenu.Field(type=T.FIELD, y=index * 18)
+            entry.localdata[0] = index
+            qmenu.init_field(entry, address.string, 60, 30)
+            qmenu.add_item(self.menu, entry)
+            self.fields.append(entry)
+        self.menu.close = self._close
+        _push(self.menu)
+
+
+address_book = AddressBook()
+
+
+# --------------------------------------------------------- start server
+
+# The coop maps' start spots
+START_SPOTS = {
+    "bunk1": "start", "mintro": "start", "fact1": "start", "power1": "pstart",
+    "biggun": "bstart", "hangar1": "unitstart", "city1": "unitstart", "boss1": "bosstart",
+}
+
+RULES = ["deathmatch", "cooperative"]
+ROGUE_RULES = [*RULES, "tag"]  # Ground Zero's tag
+
+
+def maps_in_list() -> list[str]:
+    """maps.lst's maps, as 'Long name\\nSHORTNAME' (pairs of tokens: the map,
+    then its name)."""
+    maps: list[str] = []
+    length, data = filesystem.FS_LoadFile("maps.lst")
+    if length <= 0:
+        return maps
+    text = bytes(data[:length]).decode("latin-1")
+    position: int | None = 0
+    while position is not None:
+        token, position = shared_c.COM_Parse(text, position)
+        if not token:
+            break
+        if len(token) >= 64:
+            continue
+        short = token.upper()
+        token, position = shared_c.COM_Parse(text, position)
+        if not token:
+            break
+        entry = f"{token[:63]}\n{short}"
+        if len(entry) < 128:
+            maps.append(entry)
+    return maps
+
+
+def _short_name(entry: str) -> str | None:
+    newline = entry.find("\n")
+    return None if newline < 0 else entry[newline + 1:]
+
+
+def add_maps_in_folder(maps: list[str]) -> None:
+    """The maps/ directory's maps that maps.lst doesn't have, by file name."""
+    found = filesystem.FS_ListFiles2("maps/*.bsp", 0, 0)
+    for path in (found.data or [])[:found.num]:
+        if len(path) <= 9 or len(path) > 63 + 9:  # maps/ and .bsp
+            continue
+        name = path[5:-4]
+        # an entry without its short name matches any (the C's ls_mapeq)
+        if any(short is None or short.lower() == name.lower()
+               for short in map(_short_name, maps)):
+            continue
+        maps.append(f"{name}\n{name}")
+
+
+class StartServerMenu:
+    """The maps are found once, and kept until the game changes."""
+
+    def __init__(self) -> None:
+        self.menu = qmenu.MenuFramework()
+        self.maps: list[str] = []
+        self.map_list = qmenu.ListItem(type=T.SPINCONTROL, name="initial map", y=18)
+        self.rules = qmenu.ListItem(type=T.SPINCONTROL, name="rules", callback=self._rules_changed)
+        self.capture_limit = self._field("capture limit", "0 = no limit")
+        self.time_limit = self._field("time limit", "0 = no limit")
+        self.frag_limit = self._field("frag limit", "0 = no limit")
+        self.max_players = self._field("max players")
+        self.hostname = qmenu.Field(type=T.FIELD, name="hostname")
+        self.dm_flags = qmenu.Action(type=T.ACTION, name=" deathmatch flags",
+                                     flags=F.LEFT_JUSTIFY, callback=lambda _: dm_options.open())
+        self.begin = qmenu.Action(type=T.ACTION, name=" begin", flags=F.LEFT_JUSTIFY,
+                                  callback=self._start)
+
+    @staticmethod
+    def _field(name: str, statusbar: str | None = None) -> qmenu.Field:
+        return qmenu.Field(type=T.FIELD, name=name, flags=F.NUMBERS_ONLY, statusbar=statusbar)
+
+    def forget_maps(self) -> None:
+        """The game changed: find the maps again next time."""
+        self.maps = []
+        self.map_list.itemnames = None
+
+    def _rules_changed(self, _: object) -> None:
+        if self.rules.curvalue == 0 or (menu.is_game("rogue") and self.rules.curvalue == 2):
+            self.max_players.statusbar = None
+            self.dm_flags.statusbar = None
+
+    def _start(self, _: object) -> None:
+        if self.map_list.curvalue >= len(self.maps):
+            return
+        start_map = _short_name(self.maps[self.map_list.curvalue])
+        if start_map is None:
+            return
+        max_players = shared_c.atof(self.max_players.buffer)
+        time_limit = shared_c.atof(self.time_limit.buffer)
+        frag_limit = shared_c.atof(self.frag_limit.buffer)
+        if menu.is_game("ctf"):
+            capture_limit = shared_c.atof(self.capture_limit.buffer)
+            cvar.Cvar_SetValue("capturelimit", qmenu.clamp_cvar(0, capture_limit, capture_limit))
+        for name, value in (("maxclients", max_players), ("timelimit", time_limit),
+                            ("fraglimit", frag_limit)):
+            cvar.Cvar_SetValue(name, qmenu.clamp_cvar(0, value, value))
+        cvar.Cvar_Set("hostname", self.hostname.buffer)
+        cvar.Cvar_SetValue("singleplayer", 0)
+        rules = self.rules.curvalue
+        if rules < 2 or menu.is_game("rogue"):
+            cvar.Cvar_SetValue("deathmatch", float(not rules))
+            cvar.Cvar_SetValue("coop", float(rules))
+        else:
+            # deathmatch for the other games' tag: works for the main game and both addons
+            cvar.Cvar_SetValue("deathmatch", 1)
+            cvar.Cvar_SetValue("coop", 0)
+        spot = START_SPOTS.get(start_map.lower()) if rules == 1 else None
+        if spot:
+            if clientserver.Com_ServerState():
+                cmdparser.Cbuf_AddText("disconnect\n")
+            cmdparser.Cbuf_AddText(f'gamemap "*{start_map}${spot}"\n')
+        else:
+            cmdparser.Cbuf_AddText(f"map {start_map}\n")
+        menu.force_menu_off()
+
+    def open(self) -> None:
+        scale = cl_screen.menu_scale()
+        if not self.maps:
+            self.map_list.curvalue = 0
+            self.maps = maps_in_list()
+            add_maps_in_folder(self.maps)
+            if not self.maps:
+                qmenu.start_popup(menu.popup, "No maps were found\nin maps.lst or folders",
+                                  2000)
+        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.banner = "m_banner_start_server"
+        self.menu.items.clear()
+        self.map_list.itemnames = self.maps
+        rows: list[tuple[int, qmenu.MenuItem]] = []
+        if menu.is_game("ctf"):
+            qmenu.init_field(self.capture_limit, cvar.Cvar_VariableString("capturelimit"), 3, 3)
+            rows.append((26, self.capture_limit))
+        else:
+            self.rules.itemnames = ROGUE_RULES if menu.is_game("rogue") else RULES
+            self.rules.curvalue = 1 if cvar.Cvar_VariableValue("coop") else 0
+            rows.append((20, self.rules))
+        qmenu.init_field(self.time_limit, cvar.Cvar_VariableString("timelimit"), 3, 3)
+        qmenu.init_field(self.frag_limit, cvar.Cvar_VariableString("fraglimit"), 3, 3)
+        # one player (single player) offers 8; the server clamps it on start
+        players = cvar.Cvar_VariableString("maxclients")
+        qmenu.init_field(self.max_players,
+                         "8" if cvar.Cvar_VariableValue("maxclients") == 1 else players, 3, 3)
+        qmenu.init_field(self.hostname, cvar.Cvar_VariableString("hostname"), 12, 12)
+        self.max_players.statusbar = None
+        self.dm_flags.statusbar = None
+        self.dm_flags.x = self.begin.x = int(24 * scale)
+        rows += [(18, self.time_limit), (18, self.frag_limit), (18, self.max_players),
+                 (18, self.hostname), (18, self.dm_flags), (20, self.begin)]
+        qmenu.add_item(self.menu, self.map_list)
+        y = self.map_list.y
+        for gap, item in rows:
+            y += gap
+            item.y = y
+            qmenu.add_item(self.menu, item)
+        qmenu.center_menu(self.menu)
+        self._rules_changed(None)
+        _push(self.menu)
+
+
+start_server = StartServerMenu()
+
+
+# ------------------------------------------------------ deathmatch flags
+
+DF = shared
+
+
+@dataclass(slots=True)
+class FlagOption:
+    """A yes/no control for a dmflags bit (inverted: yes clears it)."""
+
+    name: str
+    bit: int
+    inverted: bool = False
+    item: qmenu.ListItem = field(init=False)
+
+
+def _flags(*options: tuple[str, int, bool]) -> list[FlagOption]:
+    return [FlagOption(name, bit, inverted) for name, bit, inverted in options]
+
+
+FLAG_OPTIONS = _flags(
+    ("falling damage", DF.DF_NO_FALLING, True),
+    ("weapons stay", DF.DF_WEAPONS_STAY, False),
+    ("instant powerups", DF.DF_INSTANT_ITEMS, False),
+    ("allow powerups", DF.DF_NO_ITEMS, True),
+    ("allow health", DF.DF_NO_HEALTH, True),
+    ("allow armor", DF.DF_NO_ARMOR, True),
+    ("spawn farthest", DF.DF_SPAWN_FARTHEST, False),
+    ("same map", DF.DF_SAME_LEVEL, False),
+    ("force respawn", DF.DF_FORCE_RESPAWN, False),
+)
+LATE_FLAG_OPTIONS = _flags(  # after teamplay
+    ("allow exit", DF.DF_ALLOW_EXIT, False),
+    ("infinite ammo", DF.DF_INFINITE_AMMO, False),
+    ("fixed FOV", DF.DF_FIXED_FOV, False),
+    ("quad drop", DF.DF_QUAD_DROP, False),
+)
+FRIENDLY_FIRE = FlagOption("friendly fire", DF.DF_NO_FRIENDLY_FIRE, True)
+ROGUE_FLAG_OPTIONS = _flags(
+    ("remove mines", DF.DF_NO_MINES, False),
+    ("remove nukes", DF.DF_NO_NUKES, False),
+    ("2x/4x stacking off", DF.DF_NO_STACK_DOUBLE, False),
+    ("remove spheres", DF.DF_NO_SPHERES, False),
+)
+# CTF gives the rogue bits its own meanings
+CTF_FLAG_OPTIONS = _flags(
+    ("force join", DF.DF_NO_MINES, False),
+    ("armor protect", DF.DF_NO_STACK_DOUBLE, False),
+    ("techs off", DF.DF_NO_NUKES, False),
+)
+TEAMPLAY_NAMES = ["disabled", "by skin", "by model"]
+
+
+class DMOptionsMenu:
+    def __init__(self) -> None:
+        self.menu = qmenu.MenuFramework()
+        for option in (*FLAG_OPTIONS, *LATE_FLAG_OPTIONS, FRIENDLY_FIRE, *ROGUE_FLAG_OPTIONS,
+                       *CTF_FLAG_OPTIONS):
+            option.item = _spin(option.name, YES_NO_NAMES, self._flag_changed(option))
+        # the C never sets it from dmflags: it keeps what it showed last
+        self.teamplay = _spin("teamplay", TEAMPLAY_NAMES, self._teamplay_changed)
+
+    def _set_flags(self, flags: int) -> None:
+        cvar.Cvar_SetValue("dmflags", float(flags))
+        self.menu.statusbar = f"dmflags = {flags}"
+
+    def _flag_changed(self, option: FlagOption) -> qmenu.Hook:
+        def callback(_: object) -> None:
+            flags = int(cvar.Cvar_VariableValue("dmflags"))
+            if bool(option.item.curvalue) != option.inverted:
+                flags |= option.bit
+            else:
+                flags &= ~option.bit
+            self._set_flags(flags)
+        return callback
+
+    def _teamplay_changed(self, _: object) -> None:
+        flags = int(cvar.Cvar_VariableValue("dmflags"))
+        flags &= ~(DF.DF_MODELTEAMS | DF.DF_SKINTEAMS)
+        flags |= {1: DF.DF_SKINTEAMS, 2: DF.DF_MODELTEAMS}.get(self.teamplay.curvalue, 0)
+        self._set_flags(flags)
+
+    def open(self) -> None:
+        flags = int(cvar.Cvar_VariableValue("dmflags"))
+        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.items.clear()
+        ctf = menu.is_game("ctf")
+        items: list[qmenu.MenuItem] = [option.item for option in FLAG_OPTIONS]
+        if not ctf:
+            items.append(self.teamplay)
+        options = list(LATE_FLAG_OPTIONS)
+        if not ctf:
+            options.append(FRIENDLY_FIRE)
+        if menu.is_game("rogue"):
+            options += ROGUE_FLAG_OPTIONS
+        elif ctf:
+            options += CTF_FLAG_OPTIONS
+        items += [option.item for option in options]
+        for option in (*FLAG_OPTIONS, *options):
+            option.item.curvalue = int(bool(flags & option.bit) != option.inverted)
+        for row, item in enumerate(items):
+            item.y = row * 10
+            qmenu.add_item(self.menu, item)
+        qmenu.center_menu(self.menu)
+        self._set_flags(flags)  # shows them
+        _push(self.menu)
+
+
+dm_options = DMOptionsMenu()
+
+
+# ------------------------------------------------------------ downloads
+
+# (name, cvar); a gap of 20 before the first two, 10 before the others
+DOWNLOAD_OPTIONS = [
+    ("allow downloading", "allow_download"),
+    ("http downloading", "cl_http_downloads"),
+    ("maps", "allow_download_maps"),
+    ("player models/skins", "allow_download_players"),
+    ("models", "allow_download_models"),
+    ("sounds", "allow_download_sounds"),
+]
+
+download_options = qmenu.MenuFramework()
+
+
+def _set_download(cvar_name: str) -> qmenu.Hook:
+    return lambda item: cvar.Cvar_SetValue(cvar_name, float(item.curvalue))
+
+
+def open_download_options() -> None:
+    """The menu_downloadoptions command."""
+    scale = cl_screen.menu_scale()
+    download_options.x = int(vid.viddef.width * 0.50)
+    download_options.items.clear()
+    qmenu.add_item(download_options, qmenu.Separator(type=T.SEPARATOR, name="Download Options",
+                                                     x=int(48 * scale)))
+    y = 0
+    for row, (name, cvar_name) in enumerate(DOWNLOAD_OPTIONS):
+        y += 20 if row < 2 else 10
+        item = _spin(name, YES_NO_NAMES, _set_download(cvar_name),
+                     int(cvar.Cvar_VariableValue(cvar_name) != 0))
+        item.y = y
+        qmenu.add_item(download_options, item)
+    qmenu.center_menu(download_options)
+    if download_options.cursor == 0:  # not on the title
+        download_options.cursor = 1
+    _push(download_options)
+
+
+COMMANDS = {
+    "menu_joinserver": join_server.open,
+    "menu_addressbook": address_book.open,
+    "menu_startserver": start_server.open,
+    "menu_dmoptions": dm_options.open,
+    "menu_downloadoptions": open_download_options,
+}

@@ -44,7 +44,7 @@ def test_unknown_keys():
     (2, ord("a"), "a"),
 ])
 def test_gamepad_labels(monkeypatch, style, key, label):
-    monkeypatch.setattr(cl_keyboard.sdl2, "joy_current_lbls", SimpleNamespace(value=style))
+    monkeypatch.setattr(cl_keyboard.sdl2.backend, "labels", SimpleNamespace(value=style))
     assert cl_keyboard.gamepad_key_name(key) == label
 
 
@@ -172,7 +172,7 @@ def test_chat_line(game, monkeypatch):
 
 def test_escape_opens_the_menu(game, monkeypatch):
     opened = []
-    monkeypatch.setattr(cl_keyboard.menu, "M_Menu_Main_f", lambda: opened.append(True))
+    monkeypatch.setattr(cl_keyboard.main_menu, "open_main", lambda: opened.append(True))
     cl_keyboard.key_event(kb.K_ESCAPE, True, True)
     assert opened == [True]
 

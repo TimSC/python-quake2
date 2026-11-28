@@ -19,6 +19,7 @@ Sound is not here: it is OpenAL (client/sound/openal.py).
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 
 import pyglet
@@ -635,7 +636,34 @@ def SDL_GetClosestDisplayMode(displayIndex: int, mode: SDL_DisplayMode)->SDL_Dis
 #
 # windows
 #
+# Q2PORT: with Q2PORT_NOFOCUS set (the tests set it) a new window doesn't take
+# the keyboard focus, so the tests don't get in the way of other work
+_no_focus = bool(os.environ.get("Q2PORT_NOFOCUS"))
+
+def _ask_not_to_focus(window):
+
+	# a window that takes no keyboard input (WM_HINTS) the window manager doesn't
+	# focus; _NET_WM_USER_TIME 0 asks the same of those that read it
+	if sys.platform != "linux" or not hasattr(window, "_x_display"):
+		return
+	from pyglet.libs.x11 import xlib
+	hints = xlib.XAllocWMHints()
+	hints.contents.flags = xlib.InputHint
+	hints.contents.input = False
+	xlib.XSetWMHints(window._x_display, window._window, hints)
+	xlib.XFree(hints)
+	atom = xlib.XInternAtom(window._x_display, b"_NET_WM_USER_TIME", False)
+	value = (ctypes.c_ulong * 1)(0)
+	xlib.XChangeProperty(window._x_display, window._window, atom, 6, 32, xlib.PropModeReplace,
+		ctypes.cast(value, ctypes.POINTER(ctypes.c_ubyte)), 1) # 6: XA_CARDINAL
+
 class SDL_Window(pyglet.window.Window):
+
+	def activate(self):
+
+		# pyglet focuses a window as it shows it
+		if not _no_focus:
+			super().activate()
 
 	# pyglet sets up its own shaders and projection for its drawing; the port draws
 	# with its own GL (gl1 can be a compatibility context), so none of that is done
@@ -808,7 +836,8 @@ def SDL_CreateWindow(title: str, x: int, y: int, w: int, h: int, flags: int)->SD
 		if index < len(screens):
 			screen = screens[index]
 
-	kwargs = dict(caption=title, screen=screen, config=_gl_config(), vsync=False, visible=True)
+	kwargs = dict(caption=title, screen=screen, config=_gl_config(), vsync=False,
+		visible=not _no_focus)
 
 	if (flags & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP:
 
@@ -828,6 +857,10 @@ def SDL_CreateWindow(title: str, x: int, y: int, w: int, h: int, flags: int)->SD
 	except Exception as err: # pyglet raises its own exception types for missing configs and contexts
 		SDL_SetError(str(err) or type(err).__name__)
 		return None
+
+	if _no_focus:
+		_ask_not_to_focus(window)
+		window.set_visible(True)
 
 	window.sdl_flags = flags | SDL_WINDOW_SHOWN
 	window.sdl_gamma_saved = None # the X gamma ramp to restore when the window goes

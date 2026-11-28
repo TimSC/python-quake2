@@ -290,7 +290,7 @@ class Cinematic:
     def play(self, name: str) -> None:
         """Starts a cinematic (``video/<name>``) or a still picture (``pics/<name>``)."""
         cl = cl_main.cl
-        sdl2.In_FlushQueue()
+        sdl2.flush_queue()
         self.abort_time = INT_MAX
         # no background music
         ogg.OGG_Stop()

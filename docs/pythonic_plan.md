@@ -1075,6 +1075,132 @@ should land together.
       quit menu: every frame's 2D drawing, the command text and every
       cvar after (but the random qport) are identical. The test suite
       (with `menu_settings_test`) and harnesses pass; 13 unit tests.
+  - **Done, the video menu:** `client/menu/videomenu.py` in PEP 8.
+    - **What it has:** a `VideoMenu` class (the menu and its items, kept
+      between openings as the C's statics are) with `build`,
+      `apply_changes` and the items' callbacks; the module's one `video`
+      menu, `init` (the renderers' `Vid_MenuInit`) and `open_menu` (the
+      `menu_video` command). Tables: `RENDERERS`, `RENDERER_KINDS`
+      (`RendererKind`), `MODES` and the lists' names, without the C's
+      `NULL` ends. The items' positions come from their order.
+    - **Fixed:** raising gl1's overbrights (the menu's slider, or
+      `gl1_overbrightbits 1`) crashed the game: `gl1_buffer.py` passed
+      the float cvar to `glTexEnvi` (also on the `yquake2` branch).
+    - **Checked against the old code:** base1 on a fake clock, with gl1
+      and gl3: opening the menu, sliding every item both ways, applying
+      (the renderer restart), again, then "reset to default": every
+      frame's 2D drawing, the command text and the cvars after are
+      identical (but the random qport; one gl1 run drew the restart's
+      loading frames differently, and a rerun matched). 10 unit tests.
+  - **Done, the menus:** `client/menu/menu.py` (5,400 lines of the C's
+    `menu.c`) split by what the menus are for, each module in PEP 8.
+    - **`menu.py`**, the core: a `MenuStack` (`stack`: the open menus,
+      the enter sound, the cursor's width, the demo loop flag the
+      filesystem reads) and the shared `popup`; `push_menu`, `pop_menu`,
+      `force_menu_off`, `active_menu`, `default_key`, `default_draw`,
+      `menu_key` (the `MENU_KEYS` and `NUMPAD_MENU_KEYS` tables),
+      `draw_banner`, `draw_cursor`, `is_game`; `init` (adds the modules'
+      `COMMANDS`), `draw`, `keydown`, `free`.
+    - **`main_menu.py`**: the main menu (`MAIN_ITEMS`), the multiplayer
+      menu and the quit prompt.
+    - **`controls.py`**: the options menu (`OptionsMenu`), one
+      `BindingMenu` class for the keys, multiplayer keys, buttons and alt
+      buttons menus (the tables `KEY_BINDINGS`, `CONTROLLER_BINDINGS`,
+      ...; `keys_for_command`, `unbind_command`), and the joystick, sticks
+      and gyro menus, laid out from lists of (gap, item).
+    - **`game_menu.py`**: the game menu, `SaveMenu` for loading and saving
+      (with `SaveSlots`, the pages of comments both share), the credits
+      (`credit_lines`, the built in credits as tables) and `ModsMenu`.
+    - **`multiplayer.py`**: `JoinServerMenu` (the servers found), the
+      address book, `StartServerMenu` (`maps_in_list`,
+      `add_maps_in_folder`, `START_SPOTS`), `DMOptionsMenu` (the flags as
+      `FlagOption` tables) and the download options.
+    - **`player_config.py`**: `PlayerConfigMenu` (`player_directories`,
+      `model_skins`, the turning model) and the `playermodels` command.
+    - **Fixed** (all also on the `yquake2` branch):
+      - choosing a server in the join server menu crashed the game (the
+        C's pointer subtraction for the entry's index);
+      - the join server entries were blank on the first visit and the last
+        search's afterwards, and never showed the address in the status
+        bar: the C's entries point at the list's text;
+      - the player setup menu's skins were in a scrambled order: the
+        port's `Q_stricmp` (as the C's `Q_strncasecmp`) only tells equal
+        from not, and Yamagi sorts with `strcasecmp`;
+      - a rate not in the table showed as "T1/LAN" instead of "User
+        defined" (the Python loop's last index, not the C's end);
+      - opening the bottom menu of the stack again (`menu_main` over
+        another menu, from a script) hung the game, in the C too: the pop
+        loop now stops at an empty stack. The C's popping of the menu
+        under the one found is kept.
+    - **Kept, as the C:** the teamplay control is never set from dmflags;
+      the gyro menu's status bar keeps its text unless calibration is
+      needed; a credits file ending in a lone carriage return loses its
+      last line; no menu is active with all eight open.
+    - **To do:** `client/menu/header/qmenu.py` (unused since the menu
+      framework step) is still to be deleted with git.
+    - **Checked against the old code:** base1 on a fake clock (frames
+      counted from when the client is in the game; the player's real
+      keys and mouse shut out), opening all 22 menus and moving, sliding,
+      typing and paging in each, then choosing each item of the main,
+      multiplayer, options, keys, joystick, game, save, mods, credits,
+      address book, start server (and begin), deathmatch flags, downloads
+      and player setup menus: every frame's 2D drawing, the command text
+      and the cvars after are identical, but for the fixes above (the
+      join server entries, and the skins' order, which with the old sort
+      put back is identical too). The video menu as before. The test
+      suite (with `menu_settings_test`, which now opens the menus by
+      their commands) and harnesses pass; 452 unit tests. `timedemo`:
+      51 fps (41 in the last runs: the machine was busier then; not
+      slower).
+  - **Done, the input backend:** `client/input/sdl2.py` in PEP 8.
+    - **What it has:** `InputBackend` (`backend`): the mouse's motion, mouse
+      look, the last events' time (`frame_time`, the C's `sys_frame_time`,
+      which the buttons read), and `init`, `update` (the window's events),
+      `move` (the mouse's turning and moving), `shutdown`, and the joystick
+      presets and gyro calibration the menus use. Its cvars are
+      registered from the `CVARS` table, in the C's order (the config
+      lists them in it), and read as `backend.cvar(name)`.
+    - The C's key `switch` is the `KEYCODES` table, the scancode macro
+      `SCANCODES`, the mouse buttons `MOUSE_BUTTONS`; `number_row_key`
+      (AZERTY's number row), `numpad_is_on`, `get_clipboard_text`,
+      `set_clipboard_text` (True on success) and `flush_queue` are plain
+      functions.
+    - **Kept, as the C:** an unknown mouse button ends the frame's event
+      loop (the rest wait, and the grab and frame time aren't updated);
+      with the exponential speedup, motion under the threshold isn't
+      scaled at all; the joystick presets aren't applied without the
+      controller init (no pads are ported).
+    - **Checked:** the key tables against the old functions for every SDL
+      value, and `move` against the old `IN_Move` on 20,000 random
+      motions and settings: identical. 10 unit tests.
+  - **Done, downloads over HTTP:** `client/curl/download.py` and
+    `client/curl/qcurl.py` in PEP 8.
+    - **What it has:** `HttpDownloads` (`http`): the queue (`QueuedFile`),
+      the four `DownloadHandle`s, the server, the server to retry and the
+      referer (all moved off `cls`, as only the downloads use them), the
+      abort state (`Abort`) and the `Quirks` shared with the precacher;
+      `init`, `cleanup`, `set_server`, `cancel`, `queue_file`, `pending`
+      and `run`. The cvars are `HttpCvars`, made by `cl_main` in the same
+      order. `escape_path` and `is_pak` are plain functions, the file
+      types `PAK_TYPES` and `FILE_TYPES`. A file list is read into a
+      growing buffer (the C's 256k buffer and its doubling are gone; the
+      port had already made it grow).
+    - **Kept, as the C:** the game directory's file list is asked for as
+      `/<gamedir>.filelist`, without a slash before `.filelist` (r1q2
+      and q2pro ask for `/<gamedir>/.filelist`); a file list's lines end
+      at `\n` only, so a line ending `\r` has an illegal type.
+    - **New tests:** `tests/unit/test_http_download.py` runs a local HTTP
+      server and downloads through cURL: files, the generic and map file
+      lists, a pak (added to the search path), a missing file (the UDP
+      fallback flag), a broken server (everything stops, the server kept
+      to retry), a soft cancel, and each rule for a file list's lines.
+      18 tests.
+    - **Checked against the old code:** a scenario script (a local
+      server with a game directory, lists with good and bad lines, a
+      pak, a 404, a broken server, a soft cancel, one and four
+      connections) gives identical messages, requests, files and state.
+    - **To do:** `client/curl/header/download.py` (unused now) is to be
+      deleted with git.
 - [ ] 8. Game
 - [ ] 9. Final layout and packaging
 

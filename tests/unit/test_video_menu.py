@@ -1,0 +1,104 @@
+"""The video menu: what it shows for each renderer and what applying it sets."""
+
+from types import SimpleNamespace
+
+import pytest
+
+# imported the way the game imports the client (through the platform layer)
+import backends.unix.system  # noqa: F401
+from client.menu import videomenu
+from common import cvar
+from common.cvars import CvarRegistry
+from common.header import shared
+
+
+@pytest.fixture
+def video(monkeypatch):
+    registry = CvarRegistry()
+    monkeypatch.setattr(cvar, "registry", registry)
+    vid = videomenu.vid
+    monkeypatch.setattr(vid, "vid_renderer", registry.get("vid_renderer", "gl1", 0))
+    monkeypatch.setattr(vid, "vid_fullscreen", registry.get("vid_fullscreen", "0", 0))
+    monkeypatch.setattr(vid, "viddef", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(vid, "VID_HasRenderer", lambda name: name in ("gl1", "gl3"))
+    monkeypatch.setattr(videomenu.qmenu.cl_screen, "menu_scale", lambda: 1)
+    commands = []
+    monkeypatch.setattr(videomenu.cmdparser, "Cbuf_AddText", commands.append)
+    monkeypatch.setattr(videomenu.menu, "force_menu_off", lambda: None)
+    menu = videomenu.VideoMenu()
+    return SimpleNamespace(menu=menu, registry=registry, commands=commands)
+
+
+def names(video):
+    return [item.name for item in video.menu.menu.items]
+
+
+def test_mode_and_power_of_two_positions():
+    assert videomenu.MODES[videomenu.mode_position(32)] == (32, "[1600 900  ]")
+    assert videomenu.mode_position(99) == 3
+    assert [videomenu.pow2_position(v) for v in (0, 1, 2, 3, 8, 64, -4)] == [0, 0, 1, 1, 3, 4, 0]
+
+
+def test_gl1_menu(video):
+    video.menu.build()
+    assert names(video) == [
+        "renderer", "video mode", "brightness", "field of view", "color intensity",
+        "overbrights", "min. light level", "ui scale", "fullscreen", "vertical sync",
+        "aniso filtering", "multisampling", "texture filter", "reset to default", "apply"]
+    items = video.menu.menu.items
+    assert [item.y for item in items[-3:]] == [150, 170, 180]  # a gap before the actions
+    renderer = video.menu.renderer
+    assert (renderer.itemnames, renderer.curvalue) == (
+        ["[OpenGL 1.4]", "[OpenGL 3.2]", "[Custom    ]"], 0)
+    assert video.menu.mode.curvalue == videomenu.mode_position(4)
+    assert video.menu.uiscale.curvalue == 0  # auto
+
+
+def test_gl3_menu_and_an_unknown_renderer(video):
+    video.registry.set("vid_renderer", "GL3")  # the families ignore case
+    video.registry.set("gl_texturemode", "gl_linear")
+    video.menu.build()
+    assert "color light" in names(video)
+    assert video.menu.renderer.curvalue == 2  # but the list doesn't: custom
+    assert video.menu.filter.curvalue == 1
+    video.registry.set("vid_renderer", "mine")
+    video.menu.build()
+    assert "texture filter" not in names(video) and "color intensity" not in names(video)
+
+
+@pytest.mark.parametrize(("hud", "others", "position"), [
+    ("-1", "-1", 0), ("2", "2", 2), ("2.5", "2.5", 7), ("9", "9", 7), ("2", "3", 7)])
+def test_ui_scale(video, hud, others, position):
+    video.registry.set("r_hudscale", hud)
+    for name in ("r_consolescale", "r_menuscale", "crosshair_scale"):
+        video.registry.get(name, "-1", shared.CVAR_ARCHIVE)
+        video.registry.set(name, others)
+    video.menu.build()
+    assert video.menu.uiscale.curvalue == position
+
+
+def test_apply(video):
+    video.menu.build()
+    menu = video.menu
+    menu.renderer.curvalue = 1
+    menu.mode.curvalue = videomenu.CUSTOM_MODE - 1
+    menu.uiscale.curvalue = 3
+    menu.anisotropic.curvalue = 2
+    menu.apply_changes()
+    value = video.registry.string
+    assert (value("vid_renderer"), value("r_mode"), value("r_anisotropic")) == ("gl3", "-2", "4")
+    assert {value(n) for n in ("r_hudscale", "r_consolescale", "r_menuscale",
+                               "crosshair_scale")} == {"3"}
+    assert video.commands == ["vid_restart\n"]
+
+
+def test_apply_keeps_custom_choices(video):
+    video.registry.set("r_mode", "-1")
+    video.registry.get("r_consolescale", "-1", 0)
+    video.registry.set("r_consolescale", "2")
+    video.menu.build()
+    menu = video.menu
+    menu.renderer.curvalue = len(menu.renderers)  # custom: can't be set
+    menu.apply_changes()
+    assert (video.registry.string("vid_renderer"), video.registry.string("r_mode")) == ("gl1", "-1")
+    assert video.registry.string("r_consolescale") == "2"

@@ -18,7 +18,7 @@ from client import cl_cin, cl_console, cl_main, cl_screen
 from client.header import client as client_h
 from client.header import keyboard as kb
 from client.input import sdl2
-from client.menu import menu
+from client.menu import main_menu, menu
 from common import clientserver, cmdparser, cvar, frame
 from common.header import shared
 from common.shared import shared as shared_c
@@ -138,7 +138,7 @@ def gamepad_key_name(key: int) -> str:
         return key_name(key)
     if key >= kb.K_JOY_FIRST_BTN_ALT:
         key -= kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN  # the alt buttons show as themselves
-    style = sdl2.joy_current_lbls.value - 1  # -1: SDL's names
+    style = sdl2.backend.labels.value - 1  # -1: SDL's names
     if style >= 0:
         if key < kb.K_DPAD_UP:
             return FACE_LABELS[style][key - kb.K_BTN_SOUTH]
@@ -353,12 +353,12 @@ def _console_ctrl_key(key: int) -> bool:
         cmdparser.Cbuf_AddText("clear\n")
     elif key in (ord("c"), ord("x")):
         if command_line.text:
-            if sdl2.IN_SetClipboardText(command_line.text):
+            if not sdl2.set_clipboard_text(command_line.text):
                 clientserver.Com_Printf("Copy to clipboard failed.\n")
             elif key == ord("x"):
                 command_line.clear()
     elif key == ord("v"):
-        pasted = sdl2.IN_GetClipboardText(CLIPBOARD_SIZE)
+        pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
         if pasted:
             command_line.insert(pasted)
     else:
@@ -540,7 +540,7 @@ def char_event(key: int) -> None:
     if cls.key_dest == client_h.keydest_t.key_message:
         _chat_key(key)
     elif cls.key_dest == client_h.keydest_t.key_menu:
-        menu.M_Keydown(key)
+        menu.keydown(key)
     elif in_console():
         _console_key(key)
 
@@ -567,9 +567,9 @@ def _escape() -> None:
     elif cls.key_dest == client_h.keydest_t.key_message:
         _chat_key(kb.K_ESCAPE)
     elif cls.key_dest == client_h.keydest_t.key_menu:
-        menu.M_Keydown(kb.K_ESCAPE)
+        menu.keydown(kb.K_ESCAPE)
     else:
-        menu.M_Menu_Main_f()  # pausing the game, or leaving the console
+        main_menu.open_main()  # pausing the game, or leaving the console
 
 
 def _runs_binding(key: int) -> bool:
@@ -671,6 +671,6 @@ def key_event(key: int, down: bool, special: bool) -> None:
     if cls.key_dest == client_h.keydest_t.key_message:
         _chat_key(key)
     elif cls.key_dest == client_h.keydest_t.key_menu:
-        menu.M_Keydown(key)
+        menu.keydown(key)
     elif cls.key_dest in (client_h.keydest_t.key_game, client_h.keydest_t.key_console):
         _console_key(key)

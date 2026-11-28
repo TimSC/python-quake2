@@ -95,7 +95,7 @@ def register_sounds() -> None:
         if not name:
             break
         cl.sound_precache[i] = sound_c.S_RegisterSound(name)
-        sdl2.IN_Update()  # keep the window responsive while loading
+        sdl2.backend.update()  # keep the window responsive while loading
     sound_c.S_EndRegistration()
 
 
@@ -340,7 +340,7 @@ def parse_server_data() -> None:
     cl = cl_main.cl
     cls = cl_main.cls
 
-    sdl2.In_FlushQueue()  # clear the key states
+    sdl2.flush_queue()  # clear the key states
     clientserver.Com_DPrintf("Serverdata packet received.\n")
 
     cl_main.clear_state()

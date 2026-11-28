@@ -1,0 +1,119 @@
+"""The menu stack (opening, toggling, dropping back) and the menus' keys."""
+
+from types import SimpleNamespace
+
+import pytest
+
+# imported the way the game imports the client (through the platform layer)
+import backends.unix.system  # noqa: F401
+from client.header import keyboard as kb
+from client.menu import menu, qmenu
+
+
+@pytest.fixture
+def stack(monkeypatch):
+    stack = menu.MenuStack()
+    monkeypatch.setattr(menu, "stack", stack)
+    monkeypatch.setattr(menu, "popup", qmenu.Popup())
+    values = {"maxclients": 1.0}
+    monkeypatch.setattr(menu.cvar, "Cvar_VariableValue", lambda name: values.get(name, 0.0))
+    monkeypatch.setattr(menu.cvar, "Cvar_Set", values.__setitem__)
+    monkeypatch.setattr(menu.clientserver, "Com_ServerState", lambda: 0)
+    monkeypatch.setattr(menu.cl_main, "cls", SimpleNamespace(key_dest=None, realtime=0))
+    monkeypatch.setattr(menu.cl_keyboard, "keys", SimpleNamespace(mark_all_up=lambda: None))
+    monkeypatch.setattr(menu.sound_c, "S_StartLocalSound", lambda sound: None)
+    return stack
+
+
+def frameworks(n):
+    return [qmenu.MenuFramework() for _ in range(n)]
+
+
+def test_push_and_pop(stack):
+    a, b = frameworks(2)
+    menu.push_menu(a)
+    menu.push_menu(b)
+    assert stack.layers == [a, b] and menu.active_menu() is b
+    assert menu.cl_main.cls.key_dest == menu.client_h.keydest_t.key_menu
+    menu.pop_menu()
+    assert menu.active_menu() is a
+    menu.pop_menu()
+    assert stack.layers == [] and menu.cl_main.cls.key_dest == menu.client_h.keydest_t.key_game
+
+
+def test_opening_the_active_menu_closes_it(stack):
+    a, = frameworks(1)
+    menu.push_menu(a)
+    menu.push_menu(a)
+    assert stack.layers == []
+
+
+def test_opening_a_menu_further_down_drops_back_one_below_it(stack):
+    # as the C: the menu under the one found goes too
+    a, b, c, d = frameworks(4)
+    for framework in (a, b, c, d):
+        menu.push_menu(framework)
+    menu.push_menu(c)
+    assert stack.layers == [a, c]
+
+
+def test_opening_the_bottom_menu_again_does_not_hang(stack):
+    a, b = frameworks(2)
+    menu.push_menu(a)
+    menu.push_menu(b)
+    menu.push_menu(a)  # the C loops for ever here
+    assert stack.layers == [a]
+
+
+def test_closing_calls_each_menus_close(stack):
+    closed = []
+    a, b = frameworks(2)
+    a.close, b.close = closed.append, closed.append
+    menu.push_menu(a)
+    menu.push_menu(b)
+    menu.force_menu_off()
+    assert closed == [b, a] and stack.layers == []
+
+
+def test_eight_menus_at_most(stack, monkeypatch):
+    printed = []
+    monkeypatch.setattr(menu.clientserver, "Com_Printf", printed.append)
+    for framework in frameworks(menu.MAX_MENU_DEPTH + 1):
+        menu.push_menu(framework)
+    assert len(stack.layers) == menu.MAX_MENU_DEPTH
+    assert printed == ["Too many open menus!\n"]
+    assert menu.active_menu() is None  # as the C's, at the full depth
+
+
+@pytest.mark.parametrize(("key", "numpad", "japanese", "mapped"), [
+    (kb.K_KP_UPARROW, False, False, kb.K_UPARROW),
+    (kb.K_KP_UPARROW, True, False, kb.K_KP_UPARROW),
+    (kb.K_TAB, False, False, kb.K_DOWNARROW),
+    (kb.K_TAB, True, False, kb.K_TAB),
+    (kb.K_MOUSE2, False, False, kb.K_ENTER),
+    (kb.K_BTN_NORTH, False, False, kb.K_BACKSPACE),
+    (kb.K_BTN_SOUTH, False, False, kb.K_ENTER),
+    (kb.K_BTN_SOUTH, False, True, kb.K_ESCAPE),
+    (kb.K_BTN_EAST, False, False, kb.K_ESCAPE),
+    (kb.K_BTN_EAST, False, True, kb.K_ENTER),
+    (ord("a"), False, False, ord("a")),
+])
+def test_menu_keys(monkeypatch, key, numpad, japanese, mapped):
+    monkeypatch.setattr(menu.sdl2, "numpad_is_on", lambda: numpad)
+    monkeypatch.setattr(menu.sdl2.backend, "japanese_confirm", japanese)
+    assert menu.menu_key(key) == mapped
+
+
+def test_default_keys_move_and_escape(stack, monkeypatch):
+    monkeypatch.setattr(menu.sdl2, "numpad_is_on", lambda: False)
+    framework = qmenu.MenuFramework()
+    for _ in range(3):
+        qmenu.add_item(framework, qmenu.Action(type=qmenu.ItemType.ACTION))
+    menu.push_menu(framework)
+    assert menu.default_key(framework, kb.K_DOWNARROW) == qmenu.MENU_MOVE_SOUND
+    assert framework.cursor == 1
+    menu.default_key(framework, kb.K_UPARROW)
+    menu.default_key(framework, kb.K_UPARROW)  # round to the last
+    assert framework.cursor == 2
+    assert menu.default_key(framework, kb.K_ESCAPE) is None
+    assert stack.layers == []

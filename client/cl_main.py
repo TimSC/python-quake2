@@ -36,7 +36,7 @@ from client import (
 )
 from client.curl import download
 from client.header import client as client_h
-from client.menu import menu
+from client.menu import menu, multiplayer
 from client.sound import ogg
 from client.sound import sound as sound_c
 from client.sound.header import vorbis
@@ -306,7 +306,7 @@ def parse_status_message() -> None:
     """A server's answer to a ping: printed, and added to the menu's server list."""
     status = movemsg.MSG_ReadString(netchan.net_message)
     clientserver.Com_Printf("%s\n", status)
-    menu.M_AddToServerList(netchan.net_from, status)
+    multiplayer.join_server.add_server(netchan.net_from, status)
 
 
 def _skins() -> None:
@@ -317,7 +317,7 @@ def _skins() -> None:
             continue
         clientserver.Com_Printf("client %i: %s\n", i, player)
         cl_screen.update_screen()
-        sdl2.IN_Update()  # keep the window responding
+        sdl2.backend.update()  # keep the window responding
         cl_parse.parse_clientinfo(i)
 
 
@@ -470,14 +470,15 @@ def _init_local() -> None:
         hand=hand, fov=fov, horplus=horplus, windowed_mouse=windowed_mouse, gender=gender,
         gender_auto=gender_auto)
 
-    download.cl_http_verifypeer = get("cl_http_verifypeer", "1", archive)
-    download.cl_http_proxy = get("cl_http_proxy", "", archive)
-    download.cl_http_filelists = get("cl_http_filelists", "1")
-    download.cl_http_downloads = get("cl_http_downloads", "1", archive)
-    download.cl_http_max_connections = get("cl_http_max_connections", "4")
-    download.cl_http_show_dw_progress = get("cl_http_show_dw_progress", "0")
-    download.cl_http_bw_limit_rate = get("cl_http_bw_limit_rate", "0")
-    download.cl_http_bw_limit_tmout = get("cl_http_bw_limit_tmout", "0")
+    download.http.cvars = download.HttpCvars(
+        verifypeer=get("cl_http_verifypeer", "1", archive),
+        proxy=get("cl_http_proxy", "", archive),
+        filelists=get("cl_http_filelists", "1"),
+        downloads=get("cl_http_downloads", "1", archive),
+        max_connections=get("cl_http_max_connections", "4"),
+        show_dw_progress=get("cl_http_show_dw_progress", "0"),
+        bw_limit_rate=get("cl_http_bw_limit_rate", "0"),
+        bw_limit_tmout=get("cl_http_bw_limit_tmout", "0"))
 
     for command_name, command in COMMANDS.items():
         cmdparser.Cmd_AddCommand(command_name, command)
@@ -561,12 +562,12 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     if not frame.cl_timedemo.value and cls.state == CA.ca_connected and packetdelta > 100000:
         packetframe = True
     if cls.state == CA.ca_connected:
-        download.CL_RunHTTPDownloads()  # more often while connecting
+        download.http.run()  # more often while connecting
 
     if packetframe or renderframe:
         cl_network.read_packets()
         _update_windowed_mouse()
-        sdl2.IN_Update()
+        sdl2.backend.update()
         cmdparser.Cbuf_Execute()
         _fix_cvar_cheats()
         if cls.state.value > CA.ca_connecting.value:
@@ -581,7 +582,7 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     if packetframe:
         cl_input.send_cmd()
         cl_network.check_for_resend()
-        download.CL_RunHTTPDownloads()
+        download.http.run()
 
     if renderframe:
         vid.VID_CheckChanges()
@@ -615,11 +616,11 @@ def init() -> None:
     sound_c.S_Init()
     cl_screen.init()
     vid.VID_Init()
-    sdl2.IN_Init()
+    sdl2.backend.init()
     cl_view.init()
     szone.SZ_Init(netchan.net_message, common_h.MAX_MSGLEN)
-    menu.M_Init()
-    download.CL_InitHTTPDownloads()
+    menu.init()
+    download.http.init()
     cls.disable_screen = True  # don't draw yet
     _init_local()
     cmdparser.Cbuf_Execute()
@@ -632,12 +633,12 @@ def shutdown() -> None:
         clientserver.Com_Printf("recursive shutdown\n")
         return
     _shut_down = True
-    download.CL_HTTP_Cleanup(True)
+    download.http.cleanup(True)
     write_configuration()
     cl_keyboard.write_history()
     ogg.OGG_Stop()
     sound_c.S_Shutdown()
-    sdl2.IN_Shutdown()
+    sdl2.backend.shutdown()
     vid.VID_Shutdown()
     clear_entities()
-    menu.M_Free()
+    menu.free()

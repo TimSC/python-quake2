@@ -146,7 +146,7 @@ class Controls:
         return bool(self.buttons[name].state & DOWN)
 
     def fraction(self, name: str) -> float:
-        return self.buttons[name].fraction(sdl2.sys_frame_time, self.frame_msec)
+        return self.buttons[name].fraction(sdl2.backend.frame_time, self.frame_msec)
 
 
 # the client's controls (one client per process)
@@ -181,7 +181,7 @@ def _adjust_angles() -> None:
     viewangles[shared.PITCH] += speed * cvars.pitchspeed.value * down
 
     if controls.center_progress < 1.0 and cvars.centertime.value > 0:
-        progress = center_progress(sdl2.sys_frame_time - controls.center_start,
+        progress = center_progress(sdl2.backend.frame_time - controls.center_start,
                                    cvars.centertime.value)
         viewangles[shared.PITCH] -= (progress - controls.center_progress) * controls.center_target
         controls.center_progress = progress
@@ -241,7 +241,7 @@ def _current_cmd() -> shared.usercmd_t:
 
 def _start_frame() -> bool:
     """Sets the time the command covers; False when less than 1 ms has passed."""
-    controls.frame_msec = sdl2.sys_frame_time - controls.old_frame_time
+    controls.frame_msec = sdl2.backend.frame_time - controls.old_frame_time
     if controls.frame_msec < 1:
         return False
     controls.frame_msec = min(controls.frame_msec, MAX_FRAME_MSEC)
@@ -254,7 +254,7 @@ def refresh_cmd() -> None:
     if not _start_frame():
         return
     base_move(cmd)
-    sdl2.IN_Move(cmd)
+    sdl2.backend.move(cmd)
     # the angles, clamped for prediction
     viewangles = cl_main.cl.viewangles
     delta_pitch = shared.SHORT2ANGLE(
@@ -264,7 +264,7 @@ def refresh_cmd() -> None:
     # the time, for prediction
     ms = int(cl_main.cls.nframetime * 1000.0)
     cmd.msec = 100 if ms > 250 else ms
-    controls.old_frame_time = sdl2.sys_frame_time
+    controls.old_frame_time = sdl2.backend.frame_time
     # firing and using are sent at once
     if controls.buttons["attack"].state & IMPULSE_DOWN or (
             controls.buttons["use"].state & IMPULSE_DOWN):
@@ -277,8 +277,8 @@ def refresh_move() -> None:
     if not _start_frame():
         return
     base_move(cmd)
-    sdl2.IN_Move(cmd)
-    controls.old_frame_time = sdl2.sys_frame_time
+    sdl2.backend.move(cmd)
+    controls.old_frame_time = sdl2.backend.frame_time
 
 
 def _finalize_cmd() -> None:
@@ -365,7 +365,7 @@ def center_view() -> None:
     else:
         controls.center_target = viewangles[shared.PITCH] - delta_pitch
         controls.center_progress = 0.0
-        controls.center_start = sdl2.sys_frame_time
+        controls.center_start = sdl2.backend.frame_time
 
 
 def _force_center_view() -> None:
@@ -381,7 +381,7 @@ def _button_command(name: str, down: bool) -> Any:
         time = shared_c.atoi(cmdparser.Cmd_Argv(2))
         if down:
             # no key: typed at the console, down until released
-            button.press(shared_c.atoi(key) if key else -1, time, sdl2.sys_frame_time)
+            button.press(shared_c.atoi(key) if key else -1, time, sdl2.backend.frame_time)
         else:
             button.release(shared_c.atoi(key) if key else None, time)
     return command

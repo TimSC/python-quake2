@@ -12,17 +12,18 @@ from client.vid import glimp_sdl2
 from client.refresh.gl1 import gl1_sdl, gl1_buffer # the gl1 frame swap (Yamagi's RI_EndFrame)
 from client import cl_main
 from client.header import keyboard as keyboard_h
-from client.menu import menu, qmenu, videomenu
-from common import cvar
+from client.menu import controls, menu, qmenu, videomenu
+from common import cmdparser, cvar
 OUT = os.environ.get("OUT", "/tmp/q2tests")
 st = {"t0": None, "step": 0, "menus": None, "frames": 0}
 
-MENUS = ["M_Menu_Main_f", "M_Menu_Game_f", "M_Menu_LoadGame_f", "M_Menu_SaveGame_f", "M_Menu_Multiplayer_f",
-	"M_Menu_JoinServer_f", "M_Menu_AddressBook_f", "M_Menu_StartServer_f", "M_Menu_DMOptions_f",
-	"M_Menu_PlayerConfig_f", "M_Menu_DownloadOptions_f", "M_Menu_Options_f", "M_Menu_Keys_f",
-	"M_Menu_Multiplayer_Keys_f", "M_Menu_Joy_f", "M_Menu_Stick_f", "M_Menu_Gyro_f",
-	"M_Menu_ControllerButtons_f", "M_Menu_ControllerAltButtons_f", "M_Menu_Credits_f", "M_Menu_Mods_f",
-	"M_Menu_Quit_f"]
+# the menus' console commands
+MENUS = ["menu_main", "menu_game", "menu_loadgame", "menu_savegame", "menu_multiplayer",
+	"menu_joinserver", "menu_addressbook", "menu_startserver", "menu_dmoptions",
+	"menu_playerconfig", "menu_downloadoptions", "menu_options", "menu_keys",
+	"menu_multiplayer_keys", "menu_joy", "menu_sticks", "menu_gyro",
+	"menu_buttons", "menu_altbuttons", "menu_credits", "menu_mods",
+	"menu_quit"]
 
 def shot(name):
 	vp = GL.glGetIntegerv(GL.GL_VIEWPORT); w, h = int(vp[2]), int(vp[3])
@@ -49,32 +50,32 @@ def EF():
 			# one menu per frame, so each is drawn before the next opens
 			if st["menus"]:
 				name = st["menus"].pop(0)
-				menu.M_ForceMenuOff()
-				getattr(menu, name)()
-				top = menu.M_GetActiveMenu()
+				menu.force_menu_off()
+				cmdparser.commands.functions[name]()
+				top = menu.active_menu()
 				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
-				if name == "M_Menu_Options_f": shot("options.png")
+				if name == "menu_options": shot("options.png")
 			else:
-				menu.M_ForceMenuOff()
+				menu.force_menu_off()
 				print("ms: all menus opened")
 				st["step"] = 2
 		elif s == 2:
-			menu.M_Menu_Options_f()
-			print("ms: options volume %s -> %s" % slide(menu.s_options_sfxvolume_slider, 1))
-			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(menu.s_options_alwaysrun_box, 1), cvar.Cvar_VariableValue("cl_run")))
-			slide(menu.s_options_alwaysrun_box, -1)
+			controls.options.open()
+			print("ms: options volume %s -> %s" % slide(controls.options.sfx_volume, 1))
+			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(controls.options.always_run, 1), cvar.Cvar_VariableValue("cl_run")))
+			slide(controls.options.always_run, -1)
 			# walk the menu with the keys
-			m = menu.M_GetActiveMenu(); c0 = m.cursor
-			menu.M_Keydown(keyboard_h.K_DOWNARROW); menu.M_Keydown(keyboard_h.K_DOWNARROW)
+			m = menu.active_menu(); c0 = m.cursor
+			menu.keydown(keyboard_h.K_DOWNARROW); menu.keydown(keyboard_h.K_DOWNARROW)
 			print("ms: options cursor %d -> %d after two down arrows" % (c0, m.cursor))
-			menu.M_Keydown(keyboard_h.K_ESCAPE)
-			print("ms: after escape the menu depth is %d" % menu.m_menudepth)
-			menu.M_ForceMenuOff()
-			videomenu.M_Menu_Video_f()
-			print("ms: video fov %s -> %s" % slide(videomenu.s_fov_slider, 1))
-			slide(videomenu.s_fov_slider, -1)
+			menu.keydown(keyboard_h.K_ESCAPE)
+			print("ms: after escape the menu depth is %d" % len(menu.stack.layers))
+			menu.force_menu_off()
+			videomenu.open_menu()
+			print("ms: video fov %s -> %s" % slide(videomenu.video.fov, 1))
+			slide(videomenu.video.fov, -1)
 			shot("video.png")
-			videomenu.ApplyChanges(None)
+			videomenu.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
 			print("ms: after renderer restart: r_mode %s, key_dest %s" % (cvar.Cvar_VariableValue("r_mode"), cl_main.cls.key_dest.name))

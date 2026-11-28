@@ -1,0 +1,103 @@
+"""The binding menus' key handling and the options menu's crosshair colours."""
+
+from types import SimpleNamespace
+
+import pytest
+
+# imported the way the game imports the client (through the platform layer)
+import backends.unix.system  # noqa: F401
+from client import cl_keyboard
+from client.header import keyboard as kb
+from client.menu import controls, qmenu
+
+Filter = qmenu.KeyFilter
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    keys = cl_keyboard.Keys()
+    monkeypatch.setattr(cl_keyboard, "keys", keys)
+    return keys
+
+
+def test_keys_for_command_looks_in_its_scope(keys):
+    keys.bind(ord("a"), "+attack")
+    keys.bind(kb.K_MOUSE1, "+attack")
+    keys.bind(kb.K_BTN_SOUTH, "+attack")
+    keys.bind(ord("z"), "+attack")
+    # the first two, in key order
+    assert controls.keys_for_command("+attack", Filter.KEYBOARD_MOUSE) == sorted(
+        [ord("a"), ord("z"), kb.K_MOUSE1])[:2]
+    assert controls.keys_for_command("+attack", Filter.CONTROLLER) == [kb.K_BTN_SOUTH]
+    controls.unbind_command("+attack", Filter.KEYBOARD_MOUSE)
+    assert controls.keys_for_command("+attack", Filter.ALL) == [kb.K_BTN_SOUTH]
+
+
+def test_which_keys_each_menu_binds(keys):
+    keys.bind(kb.K_BTN_WEST, "+joyaltselector")
+    assert controls.keys_menu.accepts(ord("a"))
+    assert not controls.keys_menu.accepts(ord("`"))
+    assert not controls.keys_menu.accepts(kb.K_BTN_SOUTH)
+    assert controls.multiplayer_keys_menu.accepts(kb.K_BTN_SOUTH)
+    assert not controls.buttons_menu.accepts(ord("a"))
+    assert controls.alt_buttons_menu.accepts(kb.K_BTN_SOUTH)
+    assert not controls.alt_buttons_menu.accepts(kb.K_BTN_WEST)
+
+
+@pytest.fixture
+def opened(monkeypatch, keys):
+    """The binding menus, opened without drawing."""
+    monkeypatch.setattr(controls.vid, "viddef", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
+    inserted = []
+    monkeypatch.setattr(controls.cmdparser, "Cbuf_InsertText", inserted.append)
+    monkeypatch.setattr(controls, "capture", controls.KeyCapture())
+    return inserted
+
+
+def test_binding_a_key(opened):
+    menu = controls.keys_menu
+    menu.open()
+    assert menu.menu.statusbar == controls.KEYS_STATUS
+    menu.menu.cursor = 1  # next weapon
+    assert menu._key(menu.menu, kb.K_ENTER) == qmenu.MENU_IN_SOUND
+    assert controls.capture.waiting
+    assert menu.menu.statusbar == "press a key or button for this action"
+    assert menu._key(menu.menu, ord("q")) == qmenu.MENU_OUT_SOUND
+    assert opened == ['bind "q" "weapnext"\n']
+    assert not controls.capture.waiting and menu.menu.statusbar == controls.KEYS_STATUS
+
+
+def test_escape_cancels_a_binding(opened):
+    menu = controls.keys_menu
+    menu.open()
+    controls.capture.waiting = True
+    menu._key(menu.menu, kb.K_ESCAPE)
+    assert opened == [] and not controls.capture.waiting
+
+
+def test_an_alt_button_binds_its_alt_key(opened):
+    menu = controls.alt_buttons_menu
+    menu.open()
+    assert menu.menu.statusbar.endswith("exits")
+    controls.capture.waiting = True
+    menu._key(menu.menu, kb.K_BTN_SOUTH)
+    alt = kb.K_BTN_SOUTH + kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN
+    assert opened == [f'bind "{cl_keyboard.key_name(alt)}" "weapnext"\n']
+
+
+def test_backspace_clears_the_bindings(opened, keys):
+    keys.bind(ord("a"), "+attack")
+    menu = controls.keys_menu
+    menu.open()
+    menu.menu.cursor = 0
+    menu._key(menu.menu, kb.K_BACKSPACE)
+    assert keys.bindings[ord("a")] is None or keys.bindings[ord("a")] == ""
+
+
+@pytest.mark.parametrize(("rgb", "index"), [
+    ((1.0, 1.0, 1.0), 0), ((0.9, 0.1, 0.0), 1), ((1.0, 0.4, 0.0), 7), ((0.5, 0.5, 1.0), 0),  # a tie: the first
+    ((1000.0, 0.0, 0.0), 0)])
+def test_nearest_crosshair_color(rgb, index):
+    assert controls.nearest_crosshair_color(rgb) == index

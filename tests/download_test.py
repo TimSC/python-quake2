@@ -53,7 +53,7 @@ def finish(ok, message):
 	shutil.rmtree(work, ignore_errors=True)
 	sys.stdout.flush(); os._exit(0)
 
-sys.argv = ["main.py"] + args + ["-cfgdir", ".yq2py-dltest", "+set", "s_initsound", "0",
+sys.argv = ["main.py"] + args + ["-cfgdir", ".yq2py-dltest", "+set", "s_initsound", "0", "+set", "vid_pauseonfocuslost", "1",
 	"+set", "vid_renderer", "gl1", "+connect", "127.0.0.1:%d" % port]
 from backends.unix import system
 from client import cl_main

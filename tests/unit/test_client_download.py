@@ -59,7 +59,7 @@ def test_model_skins_are_checked(requests, monkeypatch):
     monkeypatch.setattr(cl_download.filesystem, "FS_LoadFile",
                         lambda name: (len(model), model) if name == "models/a/tris.md2"
                         else (-1, None))
-    monkeypatch.setattr(cl_download.download, "CL_PendingHTTPDownloads", lambda: False)
+    monkeypatch.setattr(cl_download.download.http, "pending", lambda: False)
     monkeypatch.setattr(cl_download.context.server, "cvars",
                         type("Cvars", (), {"allow_download_models": type("C", (), {"value": 1})}))
     cl_main.cl.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"

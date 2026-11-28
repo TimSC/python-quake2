@@ -64,6 +64,7 @@ class KeyFilter(IntEnum):
 
 
 Hook = Callable[[Any], Any] | None
+KeyHook = Callable[[Any, int], Any] | None  # handles a key; returns a sound
 
 
 # eq=False: items and their menu point at each other, and are compared by
@@ -77,7 +78,7 @@ class MenuFramework:
     banner: str | None = None
     statusbar: str | None = None
     draw: Hook = None  # draws the menu (the menus' own function)
-    key: Callable[[Any, int], Any] | None = None  # handles a key; returns a sound
+    key: KeyHook = None  # handles a key; returns a sound
     close: Hook = None
     cursordraw: Hook = None
 
@@ -367,13 +368,13 @@ def field_key(item: Field, key: int) -> bool:
             item.cursor = 0
         elif key in (ord("c"), ord("x")):
             if item.buffer:
-                if sdl2.IN_SetClipboardText(item.buffer):
+                if not sdl2.set_clipboard_text(item.buffer):
                     clientserver.Com_Printf("Copying menu field to clipboard failed.\n")
                 elif key == ord("x"):
                     item.buffer = ""
                     item.cursor = 0
         elif key == ord("v"):
-            pasted = sdl2.IN_GetClipboardText(CLIPBOARD_SIZE)
+            pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
             if pasted:
                 if item.flags & ItemFlags.NUMBERS_ONLY and not shared_c.Q_strisnum(pasted):
                     return False

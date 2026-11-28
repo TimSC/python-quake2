@@ -72,7 +72,7 @@ def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
         anglespeedkey=speed(1.5), run=speed(1))
     controls.frame_msec = 1000
     monkeypatch.setattr(cl_input, "controls", controls)
-    monkeypatch.setattr(sdl2, "sys_frame_time", 10000)
+    monkeypatch.setattr(sdl2.backend, "frame_time", 10000)
     monkeypatch.setattr(cl_main.cls, "nframetime", 0.0)
     monkeypatch.setattr(cl_main.cl, "viewangles", [10.7, -20.7, 0.0])
     # forward down for 337 ms of the frame, back for 153

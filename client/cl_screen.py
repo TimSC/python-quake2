@@ -891,7 +891,7 @@ def _draw_view(separation: float) -> None:
         _draw_debug_graph()
     _draw_pause()
     _draw_console()
-    menu.M_Draw()
+    menu.draw()
     if screen.draw_loading:
         _draw_loading_plaque()
 
@@ -928,7 +928,7 @@ def update_screen() -> None:
             if cls.key_dest == client_h.keydest_t.key_menu:
                 _reset_palette()
                 vid.R_EndWorldRenderpass()
-                menu.M_Draw()
+                menu.draw()
             elif cls.key_dest == client_h.keydest_t.key_console:
                 _reset_palette()
                 vid.R_EndWorldRenderpass()

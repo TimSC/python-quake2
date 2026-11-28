@@ -215,7 +215,7 @@ def toggle_console() -> None:
     cl_keyboard.command_line.clear()
     console.clear_notify()
     was_down = cls.key_dest == client_h.keydest_t.key_console
-    menu.M_ForceMenuOff()  # (sets key_dest)
+    menu.force_menu_off()  # (sets key_dest)
     if was_down:
         cvar.Cvar_Set("paused", "0")
         _toggle_music(vorbis.PAUSE)
@@ -231,7 +231,7 @@ def toggle_chat() -> None:
     cl_keyboard.command_line.clear()
     if cls.key_dest == client_h.keydest_t.key_console:
         if cls.state == client_h.connstate_t.ca_active:
-            menu.M_ForceMenuOff()
+            menu.force_menu_off()
             cls.key_dest = client_h.keydest_t.key_game
     else:
         cls.key_dest = client_h.keydest_t.key_console

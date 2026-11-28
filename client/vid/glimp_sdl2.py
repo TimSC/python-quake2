@@ -20,6 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 """
 from __future__ import annotations
 
+import os
+
 from backends import sdl
 from common import cvar
 from common import clientserver
@@ -646,8 +648,9 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 	# Set the window icon - For SDL2, this must be done after creating the window
 	SetSDLIcon()
 
-	# No cursor
-	sdl.SDL_ShowCursor(0)
+	# No cursor; Q2PORT: but with Q2PORT_NOMOUSE (the tests), the mouse is left alone
+	if not os.environ.get("Q2PORT_NOMOUSE"):
+		sdl.SDL_ShowCursor(0)
 
 	initSuccessful = True
 

@@ -204,7 +204,7 @@ def disconnect() -> None:
 
     shared.VectorClear(cl.refdef.blend)
     vid.R_SetPalette(None)
-    menu.M_ForceMenuOff()
+    menu.force_menu_off()
     cls.connect_time = 0
     cl_cin.cinematic.stop()
     ogg.OGG_Stop()
@@ -222,8 +222,8 @@ def disconnect() -> None:
     if cls.download:  # stop a download
         cls.download.close()
         cls.download = None
-    download.CL_CancelHTTPDownloads(True)
-    cls.downloadReferer = ""
+    download.http.cancel(True)
+    download.http.referer = ""
     cls.downloadname = ""
     cls.downloadposition = 0
 
@@ -269,8 +269,8 @@ def _changing_command() -> None:
     # reset in case it didn't settle (a problem with the faster reconnects)
     cl_keyboard.keys.any_down = 0
     clientserver.Com_Printf("\nChanging map...\n")
-    if cls.downloadServerRetry != "":
-        download.CL_SetHTTPServer(cls.downloadServerRetry)
+    if download.http.server_retry != "":
+        download.http.set_server(download.http.server_retry)
 
 
 def _reconnect_command() -> None:
@@ -338,10 +338,11 @@ def _client_connect() -> None:
     for i in range(1, cmdparser.Cmd_Argc()):
         arg = cmdparser.Cmd_Argv(i)
         if arg.startswith("dlserver="):
-            cls.downloadReferer = f"quake2://{server}"[:32 - 1]
-            download.CL_SetHTTPServer(arg[len("dlserver="):])
-            if cls.downloadServer:
-                clientserver.Com_Printf("HTTP downloading enabled, URL: %s\n", cls.downloadServer)
+            download.http.referer = f"quake2://{server}"[:32 - 1]
+            download.http.set_server(arg[len("dlserver="):])
+            if download.http.server:
+                clientserver.Com_Printf("HTTP downloading enabled, URL: %s\n",
+                                        download.http.server)
 
     # A local single player game pauses while we connect and load (it lets
     # through a few frames: four of the game's, or a hundred when the level
