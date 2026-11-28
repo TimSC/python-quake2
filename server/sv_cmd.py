@@ -405,7 +405,7 @@ def _server_command() -> None:
     if not sv_init.server.game:
         clientserver.Com_Printf("No game loaded.\n")
         return
-    sv_init.server.game.ServerCommand()
+    sv_init.server.game.server_command()
 
 
 GAMEMODES = {  # (deathmatch, coop, singleplayer)

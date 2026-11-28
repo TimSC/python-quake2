@@ -96,7 +96,7 @@ def drawing(monkeypatch):
 
 def test_draw_notify_and_chat(drawing, monkeypatch):
     monkeypatch.setattr(cl_main.cls, "realtime", 1000)
-    monkeypatch.setattr(cl_main.cls, "key_dest", client_h.keydest_t.key_message)
+    monkeypatch.setattr(cl_main.cls, "key_dest", client_h.KeyDest.MESSAGE)
     monkeypatch.setattr(cl_console.cl_keyboard, "chat", cl_console.cl_keyboard.Chat("yo"))
     cl_console.console.write("hi\n", 900)
     cl_console.draw_notify()

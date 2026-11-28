@@ -229,7 +229,7 @@ def _begin(cl: server_h.client_t) -> None:
         return
 
     cl.state = CS.cs_spawned
-    sv_init.server.game.ClientBegin(sv_init.server.player)
+    sv_init.server.game.client_begin(sv_init.server.player)
     cmdparser.Cbuf_InsertFromDefer()
 
 
@@ -356,7 +356,7 @@ def execute_user_command(cl: server_h.client_t, text: str) -> None:
     if handler is not None:
         handler(cl)
     elif sv_init.sv.state == SS.ss_game:
-        sv_init.server.game.ClientCommand(sv_init.server.player)
+        sv_init.server.game.client_command(sv_init.server.player)
 
 
 def _client_think(cl: server_h.client_t, cmd: shared.usercmd_t) -> None:
@@ -364,7 +364,7 @@ def _client_think(cl: server_h.client_t, cmd: shared.usercmd_t) -> None:
     if cl.commandMsec < 0 and sv_init.server.cvars.enforcetime.value:
         clientserver.Com_DPrintf("commandMsec underflow from %s\n", cl.name)
         return
-    sv_init.server.game.ClientThink(server_h.CL_EDICT(cl), cmd)
+    sv_init.server.game.client_think(server_h.CL_EDICT(cl), cmd)
 
 
 def _read_move(cl: server_h.client_t, msg: common_h.sizebuf_t) -> bool:

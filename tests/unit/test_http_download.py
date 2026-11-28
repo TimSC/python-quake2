@@ -39,7 +39,7 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(download.cl_download, "precacher",
                         SimpleNamespace(reset=lambda: log.append("reset")))
     monkeypatch.setattr(download.cl_main, "cls", SimpleNamespace(
-        state=download.client_h.connstate_t.ca_connected))
+        state=download.client_h.ConnectionState.CONNECTED))
     printed = []
     monkeypatch.setattr(download.clientserver, "Com_Printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))

@@ -23,7 +23,7 @@ orig_frame = cl_main.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	st["n"] += 1
-	active = cl_main.cls.state.name == "ca_active"
+	active = cl_main.cls.state.name == "ACTIVE"
 	now = time.time()
 	if st["phase"] == 0 and active:
 		st["phase"] = 1; st["t"] = now
@@ -43,8 +43,8 @@ def CL_Frame(*args):
 		savegame.WriteLevel = WriteLevel
 		savegame.ReadLevel = ReadLevel
 		from server import sv_game
-		sv_init.server.game.WriteLevel = WriteLevel
-		sv_init.server.game.ReadLevel = ReadLevel	# in case the load doesn't restart the game
+		sv_init.server.game.write_level = WriteLevel
+		sv_init.server.game.read_level = ReadLevel	# in case the load doesn't restart the game
 		print("save_load: saving")
 		cmdparser.Cbuf_AddText("save porttest\n")
 		st["phase"] = 2; st["t"] = now

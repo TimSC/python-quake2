@@ -41,7 +41,6 @@ from common.header import shared
 from common.shared import shared as shared_c
 from client import ref
 from client.refresh import renderer
-from client.vid.header import ref as ref_h
 from client.refresh import ref_shared
 from client.refresh.files import pcx as files_pcx
 from client.refresh.files import models as files_models
@@ -177,7 +176,7 @@ class viddef_t(object):
 
 vid = viddef_t() #viddef_t
 
-r_newrefdef = ref.refdef_t() #refdef_t
+r_newrefdef = ref.RefDef() #refdef_t
 
 """
  Yaw-Pitch-Roll
@@ -1895,7 +1894,7 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 
 	# Tell the client that we're unsing the
 	# new renderer restart API.
-	ri.Vid_RequestRestart(ref_h.ref_restart_t.RESTART_NO)
+	ri.Vid_RequestRestart(ref.RestartKind.NO)
 
 	return renderer.Renderer(
 		init=GL3_Init,

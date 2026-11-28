@@ -326,7 +326,7 @@ def LM_BeginBuildingLightmaps (m): #model_t *
 	lightstyles = []
 	for i in range(shared.MAX_LIGHTSTYLES):
 
-		ls = ref.lightstyle_t()
+		ls = ref.LightStyle()
 		ls.rgb[0] = 1
 		ls.rgb[1] = 1
 		ls.rgb[2] = 1

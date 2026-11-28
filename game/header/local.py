@@ -24,6 +24,7 @@ Main header file for the game module.
 =======================================================================
 """
 from __future__ import annotations
+import copy
 
 from enum import Enum
 import math
@@ -793,6 +794,13 @@ class client_persistant_t(object):
 		self.game_helpchanged = 0
 		self.helpchanged = 0
 		self.spectator = False
+
+	def copy(self):
+
+		# Q2PORT: the C's struct assignment: the inventory copied, the items shared
+		out = copy.copy(self)
+		out.inventory = list(self.inventory)
+		return out
 
 
 """

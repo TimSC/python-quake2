@@ -198,19 +198,15 @@ def set_clipboard_text(text: str) -> bool:
     return sdl.SDL_SetClipboardText(text) == 0
 
 
-def _set_joy_alt_selector(down: bool) -> None:
-    kb.joy_altselector_pressed = down
-
-
 def flush_queue() -> None:
     """Drops the pending events and lets every key up."""
     sdl.SDL_FlushEvents(sdl.SDL_FIRSTEVENT, sdl.SDL_LASTEVENT)
     cl_keyboard.keys.mark_all_up()
-    _set_joy_alt_selector(False)
+    backend.joy_alt_selector = False
 
 
 def _ogg_paused_with_game() -> bool:
-    return cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and not cl_main.cl.attractloop
+    return cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and not cl_main.cl.attract_loop
 
 
 @dataclass(slots=True, frozen=True)
@@ -253,13 +249,14 @@ class InputBackend:
         self.old_mouse_x = 0.0  # for m_filter
         self.old_mouse_y = 0.0
         self.mlooking = False
+        self.joy_alt_selector = False  # held: the gamepad's buttons are their _ALT keys
         # when the last events were read (ms), so the buttons know when
         # their keys went down
         self.frame_time = 0
         # the keycode the console key last gave, not to type it as text
         self.console_keycode = 0
         # the gamepad's labels and confirm button (no pads: as SDL's)
-        self.labels = client_h.gamepad_labels_t.LBL_SDL
+        self.labels = client_h.GamepadLabels.SDL
         self.japanese_confirm = False
         # the menus' gamepad, haptic and gyro items: shown with a pad
         self.show_gamepad = False
@@ -280,8 +277,8 @@ class InputBackend:
             "Q2PORT_NOMOUSE")
         cmdparser.Cmd_AddCommand("+mlook", self._mlook_down)
         cmdparser.Cmd_AddCommand("-mlook", self._mlook_up)
-        cmdparser.Cmd_AddCommand("+joyaltselector", lambda: _set_joy_alt_selector(True))
-        cmdparser.Cmd_AddCommand("-joyaltselector", lambda: _set_joy_alt_selector(False))
+        cmdparser.Cmd_AddCommand("+joyaltselector", lambda: self._set_joy_alt_selector(True))
+        cmdparser.Cmd_AddCommand("-joyaltselector", lambda: self._set_joy_alt_selector(False))
         sdl.SDL_StartTextInput()
         clientserver.Com_Printf("------------------------------------\n\n")
 
@@ -289,6 +286,9 @@ class InputBackend:
         for name in ("+mlook", "-mlook", "+joyaltselector", "-joyaltselector"):
             cmdparser.Cmd_RemoveCommand(name)
         clientserver.Com_Printf("Shutting down input.\n")
+
+    def _set_joy_alt_selector(self, down: bool) -> None:
+        self.joy_alt_selector = down
 
     def _mlook_down(self) -> None:
         self.mlooking = True
@@ -313,8 +313,8 @@ class InputBackend:
                     return
                 cl_keyboard.key_event(key, event.type == sdl.SDL_MOUSEBUTTONDOWN, True)
             elif event.type == sdl.SDL_MOUSEMOTION:
-                if (cl_main.cls.key_dest == client_h.keydest_t.key_game
-                        and int(cl_main.cvars.paused.value) == 0):
+                if (cl_main.cls.key_dest == client_h.KeyDest.GAME
+                        and int(cl_main.client.cvars.paused.value) == 0):
                     self.mouse_x += event.motion.xrel
                     self.mouse_y += event.motion.yrel
             elif event.type == sdl.SDL_TEXTINPUT:
@@ -363,7 +363,7 @@ class InputBackend:
                                          f"SDL_Scancode {int(scancode)}.\n")
 
     def _window_event(self, kind: int) -> None:
-        paused = cl_main.cvars.paused
+        paused = cl_main.client.cvars.paused
         if kind == sdl.SDL_WINDOWEVENT_FOCUS_LOST:
             cl_keyboard.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
@@ -385,7 +385,7 @@ class InputBackend:
             # rate again
             vid.glimp_sdl2.glimp_refreshRate = -1.0
         elif kind == sdl.SDL_WINDOWEVENT_SHOWN:
-            if cl_main.cvars.unpaused_scvis.value > 0:
+            if cl_main.client.cvars.unpaused_scvis.value > 0:
                 cvar.Cvar_SetValue("paused", 0)
             if (_ogg_paused_with_game() and ogg.OGG_Status() == vorbis.PAUSE
                     and paused.value == 0):

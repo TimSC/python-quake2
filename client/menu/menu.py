@@ -69,7 +69,7 @@ def draw_banner(name: str | None) -> None:
 
 def _ogg_paused_with_game(status: int) -> bool:
     return (cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and ogg.OGG_Status() == status
-            and not cl_main.cl.attractloop)
+            and not cl_main.cl.attract_loop)
 
 
 def force_menu_off() -> None:
@@ -80,7 +80,7 @@ def force_menu_off() -> None:
     if qmenu.popup_active(popup):
         qmenu.close_popup(popup)
     stack.layers.clear()
-    cl_main.cls.key_dest = client_h.keydest_t.key_game
+    cl_main.cls.key_dest = client_h.KeyDest.GAME
     cl_keyboard.keys.mark_all_up()
     cvar.Cvar_Set("paused", "0")
 
@@ -129,7 +129,7 @@ def push_menu(framework: qmenu.MenuFramework | None) -> None:
         return
     stack.layers.append(framework)
     stack.enter_sound = True
-    cl_main.cls.key_dest = client_h.keydest_t.key_menu
+    cl_main.cls.key_dest = client_h.KeyDest.MENU
 
 
 # The keys every menu reads alike: the gamepad's, the mouse buttons and the
@@ -225,10 +225,10 @@ def init() -> None:
 
 def draw() -> None:
     """The active menu, over the dimmed game (the screen calls it)."""
-    if cl_main.cls.key_dest != client_h.keydest_t.key_menu:
+    if cl_main.cls.key_dest != client_h.KeyDest.MENU:
         return
     cl_screen.dirty_screen()
-    if cl_main.cl.cinematictime > 0:
+    if cl_main.cl.cinematic_time > 0:
         vid.Draw_Fill(0, 0, vid.viddef.width, vid.viddef.height, 0)
     else:
         vid.Draw_FadeScreen()

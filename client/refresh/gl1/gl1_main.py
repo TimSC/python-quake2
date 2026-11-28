@@ -32,7 +32,6 @@ import OpenGL.GL as GL
 from OpenGL.GL import glGetString
 from client import ref
 from client.refresh import renderer
-from client.vid.header import ref as ref_h
 from client.refresh.gl1 import gl1_draw, gl1_image, gl1_misc, gl1_model, gl1_warp, gl1_surf, gl1_mesh, gl1_light, \
 	gl1_scrap, gl1_buffer, gl1_sdl, gl1_lightmap, qgl
 from client.refresh.gl1.header import model, qgl as qgl_h
@@ -165,7 +164,7 @@ r_world_matrix = np.zeros((16,), dtype=np.float32) #float[16]
 r_base_world_matrix = np.zeros((16,), dtype=np.float32) #float[16]
 
 # screen size info
-r_newrefdef = ref.refdef_t() #refdef_t
+r_newrefdef = ref.RefDef() #refdef_t
 
 r_viewcluster, r_viewcluster2, r_oldviewcluster, r_oldviewcluster2 = -1, -1, -1, -1 #int
 r_rawpalette = [0] * 256 #unsigned [256]
@@ -255,7 +254,7 @@ gl1_tilerendering = None #static cvar_t *, this is always "forced on" in GLES1
 #endif
 
 
-ri = ref.refimport_t() #refimport_t
+ri = ref.RefImport() #refimport_t
 
 #extern void LM_FreeLightmapBuffers(void);
 #extern void R_SetDefaultState(void);
@@ -2108,7 +2107,7 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 
 	# Tell the client that we're unsing the
 	# new renderer restart API.
-	ri.Vid_RequestRestart(ref_h.ref_restart_t.RESTART_NO)
+	ri.Vid_RequestRestart(ref.RestartKind.NO)
 
 	return renderer.Renderer(
 		init=RI_Init,

@@ -1,749 +1,223 @@
+"""The client's state (Yamagi's client.h): what it keeps for one map
+(``ClientState``, ``cl_main.cl``) and for the whole session
+(``ClientStatic``, ``cl_main.cls``), and the frames and entities the server
+sends.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or
-modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation; either version 2
-of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
-
-"""
-from __future__ import annotations
+from dataclasses import dataclass, field, fields
+from enum import Enum
+from typing import Any
 
 import numpy as np
-from enum import Enum
-pass
-pass
-from client.refresh.gl1 import gl1_image as gl_image
+
 from client import ref
-from client.sound.header import local as sound_local
 from common import net_channel
 from common.header import common as common_h
 from common.header import shared
-"""
-// client.h -- primary header for client
 
-//define	PARANOID			// speed sapping error checking
-
-#include <math.h>
-#include <string.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-
-#include "ref.h"
-
-#include "vid.h"
-#include "screen.h"
-#include "sound.h"
-#include "input.h"
-#include "keys.h"
-#include "console.h"
-#include "cdaudio.h"
-
-//=============================================================================
-"""
-class frame_t(object):
-
-	def __init__(self):
-		self.clear()
-
-	def clear(self):
-		self.valid = False		# qboolean, cleared if delta parsing was invalid
-		self.serverframe = 0 	# int
-		self.servertime = 0		# int, server time the message is valid for (in msec)
-		self.deltaframe = 0 	# int
-		self.areabits = []		#byte[MAX_MAP_AREAS/8], portalarea visibility bits
-		self.playerstate = shared.player_state_t() # player_state_t
-		self.num_entities = 0 	# int
-		self.parse_entities = 0 	# int, non-masked index into cl_parse_entities array
-
-
-class centity_t(object):
-
-	def __init__(self):
-		self.clear()
-
-	def clear(self):
-		self.baseline = shared.entity_state_t() # delta from this if not from a previous frame
-		self.current = shared.entity_state_t()
-		self.prev = shared.entity_state_t()			# will always be valid, but might just be a copy of current
-
-		self.serverframe: int = 0		# if not current, this ent isn't in the frame
-		self.serverframe_created = 0 #int, set any time the client ent is initialized
-
-		self.trailcount: int = 0	# for diminishing grenade trails
-		self.lerp_origin = np.zeros((3,), dtype=np.float32) #vec3_t		;		// for trails (variable hz)
-
-		self.fly_stoptime: int = 0
-
-
-#define MAX_CLIENTWEAPONMODELS		20		// PGM -- upped from 16 to fit the chainfist vwep
-MAX_CLIENTWEAPONMODELS = 20
+MAX_CLIENTWEAPONMODELS = 20  # Rogue's: upped from 16 for the chainfist
+CMD_BACKUP = 64  # commands kept, for very fast systems
+# the entities of UPDATE_BACKUP frames, so a delta from any of them parses
+MAX_PARSE_ENTITIES = 1024
+MAX_CL_ENTNUM = 32767  # SHRT_MAX
+NUM_ADDRESSBOOK_ENTRIES = 9
 PARTICLE_GRAVITY = 40
 INSTANT_PARTICLE = -10000.0
-NUM_ADDRESSBOOK_ENTRIES = 9
-MAX_CL_ENTNUM = 32767 # SHRT_MAX
-
-class clientinfo_t(object):
-
-	def __init__(self):
-
-		self.name = ""
-		self.cinfo = ""
-		self.skin = None
-		self.icon = None
-		self.iconname = ""
-		self.model = None
-		self.weaponmodel = []
-		for _ in range(MAX_CLIENTWEAPONMODELS):
-			self.weaponmodel.append(None)
-		"""
-		char	name[MAX_QPATH];
-		char	cinfo[MAX_QPATH];
-		struct image_s	*skin;
-		struct image_s	*icon;
-		char	iconname[MAX_QPATH];
-		struct model_s	*model;
-		struct model_s	*weaponmodel[MAX_CLIENTWEAPONMODELS];
-		"""
-
-"""
-extern char cl_weaponmodels[MAX_CLIENTWEAPONMODELS][MAX_QPATH];
-extern int num_cl_weaponmodels;
-"""
-CMD_BACKUP		= 64	# allow a lot of command backups for very fast systems
-
-
-"""
-//
-// the client_state_t structure is wiped completely at every
-// server map change
-//
-"""
-class client_state_t(object):
-	def __init__(self):
-		self.viewangles = np.zeros((3,), dtype=np.float32) # vec3_t, see reset
-		self.reset()
-
-	def reset(self):
-		self.timeoutcount = 0 #int
-		self.timedemo_frames: int = 0
-		self.timedemo_start: int = 0
-		"""
-
-		int			timedemo_frames;
-		int			timedemo_start;
-		"""
-		self.refresh_prepped = False # false if on new level or new ref dll
-		self.sound_prepped = False # qboolean, ambient sounds can start
-		self.force_refdef = False #qboolean, vid has changed, so we can't use a paused refdef
-		"""
-		qboolean	force_refdef;		// vid has changed, so we can't use a paused refdef
-		"""
-		self.parse_entities: int = 0 # index (not anded off) into cl_parse_entities[]
-
-		self.cmd = shared.usercmd_t()
-		self.cmds = [shared.usercmd_t() for i in range(CMD_BACKUP)] #usercmd_t[CMD_BACKUP], each mesage will send several old cmds
-		self.cmd_time = [0 for i in range(CMD_BACKUP)] #int[CMD_BACKUP]	# time sent, for calculating pings
-		self.predicted_origins = [] #short[CMD_BACKUP][3], for debug comparing against server
-
-		for i in range(CMD_BACKUP):
-			self.predicted_origins.append(np.zeros((3,), dtype=np.int16))
-
-
-		self.predicted_step: float = None # float		;				 for stair up smoothing
-		self.predicted_step_time: int = 0 # unsigned	;
-
-		self.predicted_origin = np.zeros((3,), dtype=np.float32) # vec3_t		;	# generated by CL_PredictMovement
-		self.predicted_angles = np.zeros((3,), dtype=np.float32) # vec3_t		;
-		self.prediction_error = np.zeros((3,), dtype=np.float32) # vec3_t		;
-
-		self.frame = frame_t()		# frame_t, received from server
-
-		surpressCount: int = None		# number of messages rate supressed
-		self.frames = []
-		for i in range(common_h.UPDATE_BACKUP):
-			self.frames.append(frame_t())
-		self.surpressCount: int = 0		# number of messages rate supressed
-		"""
-		"""
-		# the client maintains its own idea of view angles, which are
-		# sent to the server each frame.  It is cleared to 0 upon entering each level.
-		# the server sends a delta each frame which is added to the locally
-		# tracked view angles to account for standing on rotating objects,
-		# and teleport direction changes
-		self.viewangles[:] = 0 # vec3_t, cleared in place as vid_so's in_state.viewangles points at it
-		self.time = 0 						#int, this is the time value that the client
-									# is rendering at.  always <= cls.realtime
-
-		self.lerpfrac: float = 0.0		# between oldframe and frame
-
-		self.refdef = ref.refdef_t()
-		self.v_forward = np.zeros((3,), dtype=np.float32) #vec3_t, set when refdef.angles is set
-		self.v_right = np.zeros((3,), dtype=np.float32) #vec3_t
-		self.v_up = np.zeros((3,), dtype=np.float32) #vec3_t
-
-		#
-		# transient data from server
-		#
-		self.layout = "" #char [1024], general 2D overlay
-		self.inventory = [0] * shared.MAX_ITEMS #int [MAX_ITEMS]
-		"""
-
-		//
-		// non-gameserver infornamtion
-		// FIXME: move this cinematic stuff into the cin_t structure
-		"""
-		self.cinematic_file = 0 # fileHandle_t 
-		self.cinematictime = 0 #int, cls.realtime for first cinematic frame
-		self.cinematicframe = None #int
-		self.cinematicpalette = None# char[768]
-		self.cinematicpalette_active = False #qboolean
-
-		#
-		# server state information
-		#
-
-		self.attractloop = False		# qboolean, running the attract loop, any key will menu
-		self.servercount = 0 #int, server identification for prespawns
-		self.gamedir = None #char[MAX_QPATH];
-
-		self.playernum = 0 #int FIXME what should the default be?
-
-		self.configstrings = [] #char[MAX_CONFIGSTRINGS][MAX_QPATH]
-		for i in range(shared.MAX_CONFIGSTRINGS):
-			self.configstrings.append("")
-
-		#
-		# locally derived information from server state
-		#
-		self.model_draw = [] #struct model_s	*[MAX_MODELS];
-		for i in range(shared.MAX_MODELS):
-			self.model_draw.append(None) # NULL until registered, index 0 is always no model
-		self.model_clip = [] #struct cmodel_s	*model_clip[MAX_MODELS];
-		for i in range(shared.MAX_MODELS):
-			self.model_clip.append(shared.cmodel_t())
-
-		self.sound_precache = [] #struct sfx_s	*sound_precache[MAX_SOUNDS];
-		for i in range(shared.MAX_SOUNDS):
-			self.sound_precache.append(None)
-		self.image_precache = [] #struct image_s	*image_precache[MAX_IMAGES];
-		for i in range(shared.MAX_IMAGES):
-			self.image_precache.append(gl_image.image_t())
-
-		self.clientinfo = [] # clientinfo_t	clientinfo[MAX_CLIENTS];
-		for i in range(shared.MAX_CLIENTS):
-			self.clientinfo.append(clientinfo_t())
-		self.baseclientinfo = clientinfo_t()
-
-
-"""
-extern	client_state_t	cl;
-
-/*
-==================================================================
-
-the client_static_t structure is persistant through an arbitrary number
-of server connections
-
-==================================================================
-*/
-"""
-class connstate_t(Enum):
-	ca_uninitialized = 0
-	ca_disconnected = 1 	# not talking to a server
-	ca_connecting = 2		# sending request packets to the server
-	ca_connected = 3		# netchan_t established, waiting for svc_serverdata
-	ca_active = 4			# game views should be displayed
-
-"""
-typedef enum {
-	dl_none,
-	dl_model,
-	dl_sound,
-	dl_skin,
-	dl_single
-} dltype_t;		// download type
-
-"""
-class keydest_t(Enum):
-	key_game = 0
-	key_console = 1
-	key_message = 2
-	key_menu = 3
-
-class client_static_t(object):
-
-	def __init__(self):
-		self.state = connstate_t(connstate_t.ca_uninitialized)
-		
-		self.key_dest = keydest_t(keydest_t.key_game)
-
-		self.framecount = 0 #int			     # int
-		self.realtime = 0			    # int, always increasing, no clamping, etc
-		self.rframetime = 0.0 #float, seconds since last render frame
-		self.nframetime = 0.0 #float, network frame time
-
-		# screen rendering information
-
-		self.disable_screen = 0.0 			# float, showing loading plaque between levels
-										# or changing rendering dlls
-										# if time gets > 30 seconds ahead, break it
-		
-		self.disable_servercount: int = 0	# when we receive a frame and cl.servercount
-										# > cls.disable_servercount, clear disable_screen
-
-		# connection information
-		self.servername = None #char		[MAX_OSPATH],  name of server from original connect
-		self.connect_time:float = 0.0 # for connection retransmits
-		
-		self.quakePort = 0 # int, a 16 bit value that allows quake servers
-										# to work around address translating routers
-
-		self.netchan = net_channel.NetChannel()
-		self.serverProtocol = 0 #int, in case we are doing some kind of version hack
-
-		self.challenge = 0 #int, from the server to use for connecting
-
-		self.forcePacket = False #qboolean, Forces a package to be send at the next frame.
-
-		self.download = None # FILE	*, file transfer from server
-		self.downloadname = ""
-		self.downloadtempname = ""
-		self.downloadnumber = 0
-		self.downloadtype = 0
-		self.downloadposition = 0 #size_t
-		self.downloadpercent = 0
-		# demo recording info must be here, so it isn't cleared on level change
-		self.demorecording = False # qboolean	
-		self.demowaiting = False # qboolean, don't record until a non-delta message is received
-		self.demofile = None
-
-		# #ifdef USE_CURL
-		# http downloading
-		# the HTTP downloads' queue, handles and server are in client.curl.download (Q2PORT)
-		# #endif
-
-
-
-"""
-extern client_static_t	cls;
-
-//=============================================================================
-
-//
-// cvars
-//
-extern	cvar_t	*cl_stereo_separation;
-extern	cvar_t	*cl_stereo;
-
-extern	cvar_t	*cl_gun;
-extern	cvar_t	*cl_add_blend;
-extern	cvar_t	*cl_add_lights;
-extern	cvar_t	*cl_add_particles;
-extern	cvar_t	*cl_add_entities;
-extern	cvar_t	*cl_predict;
-extern	cvar_t	*cl_footsteps;
-extern	cvar_t	*cl_noskins;
-extern	cvar_t	*cl_autoskins;
-
-extern	cvar_t	*cl_upspeed;
-extern	cvar_t	*cl_forwardspeed;
-extern	cvar_t	*cl_sidespeed;
-
-extern	cvar_t	*cl_yawspeed;
-extern	cvar_t	*cl_pitchspeed;
-
-extern	cvar_t	*cl_run;
-
-extern	cvar_t	*cl_anglespeedkey;
-
-extern	cvar_t	*cl_shownet;
-extern	cvar_t	*cl_showmiss;
-extern	cvar_t	*cl_showclamp;
-
-extern	cvar_t	*lookspring;
-extern	cvar_t	*lookstrafe;
-extern	cvar_t	*sensitivity;
-
-extern	cvar_t	*m_pitch;
-extern	cvar_t	*m_yaw;
-extern	cvar_t	*m_forward;
-extern	cvar_t	*m_side;
-
-extern	cvar_t	*freelook;
-
-extern	cvar_t	*cl_lightlevel;	// FIXME HACK
-
-extern	cvar_t	*cl_paused;
-extern	cvar_t	*cl_timedemo;
-
-extern	cvar_t	*cl_vwep;
-
-typedef struct
-{
-	int		key;				// so entities can reuse same entry
-	vec3_t	color;
-	vec3_t	origin;
-	float	radius;
-	float	die;				// stop lighting after this time
-	float	decay;				// drop this each second
-	float	minlight;			// don't add when contributing less
-} cdlight_t;
-
-extern	centity_t	cl_entities[MAX_EDICTS];
-extern	cdlight_t	cl_dlights[MAX_DLIGHTS];
-
-// the cl_parse_entities must be large enough to hold UPDATE_BACKUP frames of
-// entities, so that when a delta compressed message arives from the server
-// it can be un-deltad from the original 
-"""
-MAX_PARSE_ENTITIES = 1024
-MAX_CL_ENTNUM = 32767 #SHRT_MAX
-"""
-extern	entity_state_t	cl_parse_entities[MAX_PARSE_ENTITIES];
-
-//=============================================================================
-
-extern	netadr_t	net_from;
-extern	sizebuf_t	net_message;
-
-void DrawString (int x, int y, char *s);
-void DrawAltString (int x, int y, char *s);	// toggle high bit
-qboolean	CL_CheckOrDownloadFile (char *filename);
-
-void CL_AddNetgraph (void);
-
-//ROGUE
-"""
-"""
-void CL_ParticleSteamEffect2(cl_sustain_t *self);
-
-void CL_TeleporterParticles (entity_state_t *ent);
-void CL_ParticleEffect (vec3_t org, vec3_t dir, int color, int count);
-void CL_ParticleEffect2 (vec3_t org, vec3_t dir, int color, int count);
-
-// RAFAEL
-void CL_ParticleEffect3 (vec3_t org, vec3_t dir, int color, int count);
-
-
-//=================================================
-
-// ========
-// PGM
-typedef struct particle_s
-{
-	struct particle_s	*next;
-
-	float		time;
-
-	vec3_t		org;
-	vec3_t		vel;
-	vec3_t		accel;
-	float		color;
-	float		colorvel;
-	float		alpha;
-	float		alphavel;
-} cparticle_t;
-
-
-#define	PARTICLE_GRAVITY	40
-#define BLASTER_PARTICLE_COLOR		0xe0
-// PMM
-#define INSTANT_PARTICLE	-10000.0
-// PGM
-// ========
-
-void CL_ClearEffects (void);
-void CL_ClearTEnts (void);
-void CL_BlasterTrail (vec3_t start, vec3_t end);
-void CL_QuadTrail (vec3_t start, vec3_t end);
-void CL_RailTrail (vec3_t start, vec3_t end);
-void CL_BubbleTrail (vec3_t start, vec3_t end);
-void CL_FlagTrail (vec3_t start, vec3_t end, float color);
-
-// RAFAEL
-void CL_IonripperTrail (vec3_t start, vec3_t end);
-
-// ========
-// PGM
-void CL_BlasterParticles2 (vec3_t org, vec3_t dir, unsigned int color);
-void CL_BlasterTrail2 (vec3_t start, vec3_t end);
-void CL_DebugTrail (vec3_t start, vec3_t end);
-void CL_SmokeTrail (vec3_t start, vec3_t end, int colorStart, int colorRun, int spacing);
-void CL_Flashlight (int ent, vec3_t pos);
-void CL_ForceWall (vec3_t start, vec3_t end, int color);
-void CL_FlameEffects (centity_t *ent, vec3_t origin);
-void CL_GenericParticleEffect (vec3_t org, vec3_t dir, int color, int count, int numcolors, int dirspread, float alphavel);
-void CL_BubbleTrail2 (vec3_t start, vec3_t end, int dist);
-void CL_Heatbeam (vec3_t start, vec3_t end);
-void CL_ParticleSteamEffect (vec3_t org, vec3_t dir, int color, int count, int magnitude);
-void CL_TrackerTrail (vec3_t start, vec3_t end, int particleColor);
-void CL_Tracker_Explode(vec3_t origin);
-void CL_TagTrail (vec3_t start, vec3_t end, float color);
-void CL_ColorFlash (vec3_t pos, int ent, int intensity, float r, float g, float b);
-void CL_Tracker_Shell(vec3_t origin);
-void CL_MonsterPlasma_Shell(vec3_t origin);
-void CL_ColorExplosionParticles (vec3_t org, int color, int run);
-void CL_ParticleSmokeEffect (vec3_t org, vec3_t dir, int color, int count, int magnitude);
-void CL_Widowbeamout (cl_sustain_t *self);
-void CL_Nukeblast (cl_sustain_t *self);
-void CL_WidowSplash (vec3_t org);
-// PGM
-// ========
-
-int CL_ParseEntityBits (unsigned *bits);
-void CL_ParseDelta (entity_state_t *from, entity_state_t *to, int number, int bits);
-void CL_ParseFrame (void);
-
-void CL_ParseTEnt (void);
-void CL_ParseConfigString (void);
-void CL_ParseMuzzleFlash (void);
-void CL_ParseMuzzleFlash2 (void);
-void SmokeAndFlash(vec3_t origin);
-
-void CL_SetLightstyle (int i);
-
-void CL_RunParticles (void);
-void CL_RunDLights (void);
-void CL_RunLightStyles (void);
-
-void CL_AddEntities (void);
-void CL_AddDLights (void);
-void CL_AddTEnts (void);
-void CL_AddLightStyles (void);
-
-//=================================================
-
-void CL_PrepRefresh (void);
-void CL_RegisterSounds (void);
-
-void CL_Quit_f (void);
-
-void IN_Accumulate (void);
-
-void CL_ParseLayout (void);
-
-
-//
-// cl_main
-//
-extern	refexport_t	re;		// interface to refresh .dll
-
-void CL_Init (void);
-
-void CL_FixUpGender(void);
-void CL_Disconnect (void);
-void CL_Disconnect_f (void);
-void CL_GetChallengePacket (void);
-void CL_PingServers_f (void);
-void CL_Snd_Restart_f (void);
-void CL_RequestNextDownload (void);
-
-//
-// cl_input
-//
-typedef struct
-{
-	int			down[2];		// key nums holding it down
-	unsigned	downtime;		// msec timestamp
-	unsigned	msec;			// msec down this frame
-	int			state;
-} kbutton_t;
-
-extern	kbutton_t	in_mlook, in_klook;
-extern 	kbutton_t 	in_strafe;
-extern 	kbutton_t 	in_speed;
-
-void CL_InitInput (void);
-void CL_SendCmd (void);
-void CL_SendMove (usercmd_t *cmd);
-
-void CL_ClearState (void);
-
-void CL_ReadPackets (void);
-
-int  CL_ReadFromServer (void);
-void CL_WriteToServer (usercmd_t *cmd);
-void CL_BaseMove (usercmd_t *cmd);
-
-void IN_CenterView (void);
-
-float CL_KeyState (kbutton_t *key);
-char *Key_KeynumToString (int keynum);
-
-//
-// cl_demo.c
-//
-void CL_WriteDemoMessage (void);
-void CL_Stop_f (void);
-void CL_Record_f (void);
-
-//
-// cl_parse.c
-//
-extern	char *svc_strings[256];
-
-void CL_ParseServerMessage (void);
-void CL_LoadClientinfo (clientinfo_t *ci, char *s);
-void SHOWNET(char *s);
-void CL_ParseClientinfo (int player);
-void CL_Download_f (void);
-
-//
-// cl_view.c
-//
-extern	int			gun_frame;
-extern	struct model_s	*gun_model;
-
-void V_Init (void);
-void V_RenderView( float stereo_separation );
-void V_AddEntity (entity_t *ent);
-void V_AddParticle (vec3_t org, int color, float alpha);
-void V_AddLight (vec3_t org, float intensity, float r, float g, float b);
-void V_AddLightStyle (int style, float r, float g, float b);
-
-//
-// cl_tent.c
-//
-void CL_RegisterTEntSounds (void);
-void CL_RegisterTEntModels (void);
-void CL_SmokeAndFlash(vec3_t origin);
-
-
-//
-// cl_pred.c
-//
-void CL_InitPrediction (void);
-void CL_PredictMove (void);
-void CL_CheckPredictionError (void);
-
-//
-// cl_fx.c
-//
-cdlight_t *CL_AllocDlight (int key);
-void CL_BigTeleportParticles (vec3_t org);
-void CL_RocketTrail (vec3_t start, vec3_t end, centity_t *old);
-void CL_DiminishingTrail (vec3_t start, vec3_t end, centity_t *old, int flags);
-void CL_FlyEffect (centity_t *ent, vec3_t origin);
-void CL_BfgParticles (entity_t *ent);
-void CL_AddParticles (void);
-void CL_EntityEvent (entity_state_t *ent);
-// RAFAEL
-void CL_TrapParticles (entity_t *ent);
-
-//
-// menus
-//
-void M_Init (void);
-void M_Keydown (int key);
-void M_Draw (void);
-void M_Menu_Main_f (void);
-void M_ForceMenuOff (void);
-void M_AddToServerList (netadr_t adr, char *info);
-
-//
-// cl_inv.c
-//
-void CL_ParseInventory (void);
-void CL_KeyInventory (int key);
-void CL_DrawInventory (void);
-
-//
-// cl_pred.c
-//
-void CL_PredictMovement (void);
-
-#if id386
-void x86_TimerStart( void );
-void x86_TimerStop( void );
-void x86_TimerInit( unsigned long smallest, unsigned longest );
-unsigned long *x86_TimerGetHistogram( void );
-#endif
-
-"""
-
-class kbutton_t(object):
-
-	def __init__(self):
-
-		self.down = [0, 0] #int[2], key nums holding it down
-		self.downtime = 0 #unsigned, msec timestamp
-		self.msec = 0 #unsigned, msec down this frame
-		self.state = 0 #int
-
-"""
-extern 	kbutton_t 	in_strafe;
-"""
-
-class gamepad_labels_t(Enum):
-	LBL_SDL = 0
-	LBL_XBOX = 1
-	LBL_PLAYSTATION = 2
-	LBL_SWITCH = 3
-	LBL_MAX_COUNT = 4
-
-import numpy as np
-
-# ROGUE
-# ======
-# --- Xian's shit ends ---
-
-
-"""
-/*
-==============================================================
-
-PARTICLE MANAGEMENT
-
-==============================================================
-*/
-
-/*
-// THIS HAS BEEN RELOCATED TO CLIENT.H
-typedef struct particle_s
-{
-	struct particle_s	*next;
-
-	float		time;
-
-	vec3_t		org;
-	vec3_t		vel;
-	vec3_t		accel;
-	float		color;
-	float		colorvel;
-	float		alpha;
-	float		alphavel;
-} cparticle_t;
-
-
-#define	PARTICLE_GRAVITY	40
-*/
-
-cparticle_t	*active_particles, *free_particles;
-
-cparticle_t	particles[MAX_PARTICLES];
-int			cl_numparticles = MAX_PARTICLES;
-"""
-"""
-/*
-===============
-CL_ClearParticles
-===============
-"""
-"""
-===============
-CL_FlyParticles
-===============
-"""
 BEAMLENGTH = 16
+
+
+def _vec3() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+@dataclass(slots=True)
+class Frame:
+    """A frame from the server: the player and the entities in view."""
+
+    valid: bool = False  # cleared if the delta it came from was invalid
+    server_frame: int = 0
+    server_time: int = 0  # the server's time the frame is valid for (ms)
+    delta_frame: int = 0
+    area_bits: Any = field(default_factory=list)  # the visible areas, a bit each
+    player_state: shared.player_state_t = field(default_factory=shared.player_state_t)
+    num_entities: int = 0
+    parse_entities: int = 0  # unmasked index into the parse entities
+
+    def clear(self) -> None:
+        for f in fields(self):
+            setattr(self, f.name, f.default_factory() if callable(f.default_factory)
+                    else f.default)
+
+
+@dataclass(slots=True)
+class ClientEntity:
+    """An entity as the client knows it, between the server's frames."""
+
+    baseline: shared.entity_state_t = field(default_factory=shared.entity_state_t)
+    current: shared.entity_state_t = field(default_factory=shared.entity_state_t)
+    # always valid, if only a copy of current
+    prev: shared.entity_state_t = field(default_factory=shared.entity_state_t)
+    server_frame: int = 0  # not the frame's: the entity isn't in it
+    server_frame_created: int = 0  # set when the entity is made
+    trail_count: int = 0  # for the diminishing grenade trails
+    lerp_origin: np.ndarray = field(default_factory=_vec3)  # for trails
+    fly_stop_time: int = 0
+
+
+@dataclass(slots=True)
+class ClientInfo:
+    """A player's name, skin and models."""
+
+    name: str = ""
+    cinfo: str = ""  # the configstring
+    skin: Any = None
+    icon: Any = None
+    icon_name: str = ""
+    model: Any = None
+    weapon_models: list[Any] = field(default_factory=lambda: [None] * MAX_CLIENTWEAPONMODELS)
+
+
+@dataclass(slots=True)
+class ClientState:
+    """What the client keeps for one map: wiped at every map change."""
+
+    timeout_count: int = 0
+    timedemo_frames: int = 0
+    timedemo_start: int = 0
+    refresh_prepped: bool = False  # false for a new level or renderer
+    sound_prepped: bool = False  # ambient sounds can start
+    force_refdef: bool = False  # vid changed: a paused refdef won't do
+    parse_entities: int = 0  # unmasked index into the parse entities
+
+    cmd: shared.usercmd_t = field(default_factory=shared.usercmd_t)
+    # each message sends several old commands
+    cmds: list[shared.usercmd_t] = field(
+        default_factory=lambda: [shared.usercmd_t() for _ in range(CMD_BACKUP)])
+    cmd_time: list[int] = field(default_factory=lambda: [0] * CMD_BACKUP)  # for pings
+    # for debug comparing against the server
+    predicted_origins: list[np.ndarray] = field(
+        default_factory=lambda: [np.zeros(3, dtype=np.int16) for _ in range(CMD_BACKUP)])
+    predicted_step: float | None = None  # smoothing stairs up
+    predicted_step_time: int = 0
+    predicted_origin: np.ndarray = field(default_factory=_vec3)
+    predicted_angles: np.ndarray = field(default_factory=_vec3)
+    prediction_error: np.ndarray = field(default_factory=_vec3)
+
+    frame: Frame = field(default_factory=Frame)  # the server's latest
+    frames: list[Frame] = field(
+        default_factory=lambda: [Frame() for _ in range(common_h.UPDATE_BACKUP)])
+    suppress_count: int = 0  # messages the rate held back
+
+    # The client's own view angles, sent each frame; the server sends the
+    # deltas for rotating platforms and teleports
+    viewangles: np.ndarray = field(default_factory=_vec3)
+    time: int = 0  # the time being drawn, always <= cls.realtime
+    lerpfrac: float = 0.0  # between the old frame and frame
+
+    refdef: ref.RefDef = field(default_factory=ref.RefDef)
+    v_forward: np.ndarray = field(default_factory=_vec3)  # set with refdef.viewangles
+    v_right: np.ndarray = field(default_factory=_vec3)
+    v_up: np.ndarray = field(default_factory=_vec3)
+
+    # from the server
+    layout: str = ""  # the 2D overlay
+    inventory: list[int] = field(default_factory=lambda: [0] * shared.MAX_ITEMS)
+
+    cinematic_file: Any = 0
+    cinematic_time: int = 0  # cls.realtime at the first frame
+    cinematic_frame: int | None = None
+    cinematic_palette: Any = None  # 768 bytes
+    cinematic_palette_active: bool = False
+
+    attract_loop: bool = False  # a demo: any key opens the menu
+    server_count: int = 0  # the server's spawn count, for prespawns
+    gamedir: str | None = None
+    player_number: int = 0
+    configstrings: list[str] = field(
+        default_factory=lambda: [""] * shared.MAX_CONFIGSTRINGS)
+
+    # what the configstrings registered; index 0 is no model
+    model_draw: list[Any] = field(default_factory=lambda: [None] * shared.MAX_MODELS)
+    model_clip: list[Any] = field(
+        default_factory=lambda: [shared.cmodel_t() for _ in range(shared.MAX_MODELS)])
+    sound_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_SOUNDS)
+    image_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_IMAGES)
+    client_info: list[ClientInfo] = field(
+        default_factory=lambda: [ClientInfo() for _ in range(shared.MAX_CLIENTS)])
+    base_client_info: ClientInfo = field(default_factory=ClientInfo)
+
+    def reset(self) -> None:
+        """Wipes it for a new map; the view angles in place (the window
+        system's input state points at them)."""
+        fresh = ClientState()
+        for f in fields(self):
+            if f.name != "viewangles":
+                setattr(self, f.name, getattr(fresh, f.name))
+        self.viewangles[:] = 0
+
+
+class ConnectionState(Enum):
+    UNINITIALIZED = 0
+    DISCONNECTED = 1  # not talking to a server
+    CONNECTING = 2  # sending request packets to the server
+    CONNECTED = 3  # the channel is up, waiting for svc_serverdata
+    ACTIVE = 4  # the game is shown
+
+
+class KeyDest(Enum):
+    """Where the keys go."""
+
+    GAME = 0
+    CONSOLE = 1
+    MESSAGE = 2
+    MENU = 3
+
+
+class GamepadLabels(Enum):
+    """How the menus name a gamepad's buttons (joy_labels)."""
+
+    SDL = 0
+    XBOX = 1
+    PLAYSTATION = 2
+    SWITCH = 3
+
+
+@dataclass(slots=True)
+class ClientStatic:
+    """What the client keeps for the whole session, across connections."""
+
+    state: ConnectionState = ConnectionState.UNINITIALIZED
+    key_dest: KeyDest = KeyDest.GAME
+    frame_count: int = 0
+    realtime: int = 0  # always increasing, no clamping
+    render_frame_time: float = 0.0  # seconds since the last render frame
+    net_frame_time: float = 0.0  # seconds since the last packet frame
+
+    # the loading plaque between levels or renderers; broken if over 30 s
+    disable_screen: float = 0.0
+    # when a frame comes with cl.server_count above it, the plaque goes
+    disable_server_count: int = 0
+
+    server_name: str | None = None  # as connect was given it
+    connect_time: float = 0.0  # for resending the connect
+    # a 16 bit number that lets servers work through address translation
+    quake_port: int = 0
+    netchan: net_channel.NetChannel = field(default_factory=net_channel.NetChannel)
+    server_protocol: int = 0
+    challenge: int = 0  # the server's, for connecting
+    force_packet: bool = False  # send a packet next frame
+
+    # the file coming over UDP
+    download: Any = None
+    download_name: str = ""
+    download_temp_name: str = ""
+    download_number: int = 0
+    download_position: int = 0
+    download_percent: int = 0
+
+    # here so a level change doesn't stop a recording
+    demo_recording: bool = False
+    demo_waiting: bool = False  # not until a message that isn't a delta
+    demo_file: Any = None

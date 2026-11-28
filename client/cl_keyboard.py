@@ -287,10 +287,10 @@ cfg_unbindall: Any = None
 def in_console() -> bool:
     """Whether typing goes to the console: it's down, or full screen while not in a game."""
     cls = cl_main.cls
-    return cls.key_dest == client_h.keydest_t.key_console or (
-        cls.key_dest == client_h.keydest_t.key_game
-        and cls.state in (client_h.connstate_t.ca_disconnected,
-                          client_h.connstate_t.ca_connecting))
+    return cls.key_dest == client_h.KeyDest.CONSOLE or (
+        cls.key_dest == client_h.KeyDest.GAME
+        and cls.state in (client_h.ConnectionState.DISCONNECTED,
+                          client_h.ConnectionState.CONNECTING))
 
 
 def _without_slash(text: str) -> str:
@@ -323,7 +323,7 @@ def _enter_command() -> None:
     cmdparser.Cbuf_AddText("\n")
     clientserver.Com_Printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
     command_line.submit()
-    if cl_main.cls.state == client_h.connstate_t.ca_disconnected:
+    if cl_main.cls.state == client_h.ConnectionState.DISCONNECTED:
         cl_screen.update_screen()  # show it now: the command may take a while
 
 
@@ -407,10 +407,10 @@ def _chat_key(key: int) -> None:
         cmdparser.Cbuf_AddText('say_team "' if chat.team else 'say "')
         cmdparser.Cbuf_AddText(chat.text)
         cmdparser.Cbuf_AddText('"\n')
-        cls.key_dest = client_h.keydest_t.key_game
+        cls.key_dest = client_h.KeyDest.GAME
         chat.clear()
     elif key == kb.K_ESCAPE:
-        cls.key_dest = client_h.keydest_t.key_game
+        cls.key_dest = client_h.KeyDest.GAME
         chat.clear()
     elif key == kb.K_BACKSPACE:
         if chat.cursor:
@@ -537,9 +537,9 @@ def init() -> None:
 def char_event(key: int) -> None:
     """A typed character: to the chat, the menu or the console."""
     cls = cl_main.cls
-    if cls.key_dest == client_h.keydest_t.key_message:
+    if cls.key_dest == client_h.KeyDest.MESSAGE:
         _chat_key(key)
-    elif cls.key_dest == client_h.keydest_t.key_menu:
+    elif cls.key_dest == client_h.KeyDest.MENU:
         menu.keydown(key)
     elif in_console():
         _console_key(key)
@@ -550,7 +550,8 @@ def _with_alt_selector(key: int) -> int:
 
     Unless the button is the selector, or only the plain button is bound.
     """
-    if not (kb.joy_altselector_pressed and kb.K_JOY_FIRST_BTN <= key < kb.K_JOY_FIRST_BTN_ALT):
+    if not (sdl2.backend.joy_alt_selector
+            and kb.K_JOY_FIRST_BTN <= key < kb.K_JOY_FIRST_BTN_ALT):
         return key
     if keys.bindings[key] == "+joyaltselector":
         return key
@@ -561,12 +562,12 @@ def _with_alt_selector(key: int) -> int:
 def _escape() -> None:
     """Escape: puts the help computer away, drops the chat, goes up a menu, or opens it."""
     cls = cl_main.cls
-    if cl_main.cl.frame.playerstate.stats[shared.STAT_LAYOUTS] and (
-            cls.key_dest == client_h.keydest_t.key_game):
+    if cl_main.cl.frame.player_state.stats[shared.STAT_LAYOUTS] and (
+            cls.key_dest == client_h.KeyDest.GAME):
         cmdparser.Cbuf_AddText("cmd putaway\n")
-    elif cls.key_dest == client_h.keydest_t.key_message:
+    elif cls.key_dest == client_h.KeyDest.MESSAGE:
         _chat_key(kb.K_ESCAPE)
-    elif cls.key_dest == client_h.keydest_t.key_menu:
+    elif cls.key_dest == client_h.KeyDest.MENU:
         menu.keydown(kb.K_ESCAPE)
     else:
         main_menu.open_main()  # pausing the game, or leaving the console
@@ -576,12 +577,12 @@ def _runs_binding(key: int) -> bool:
     """Whether a key press runs its binding, rather than go to the menu or the console."""
     cls = cl_main.cls
     dest = cls.key_dest
-    if dest == client_h.keydest_t.key_menu:
+    if dest == client_h.KeyDest.MENU:
         return key in MENU_KEYS
-    if dest == client_h.keydest_t.key_console:
+    if dest == client_h.KeyDest.CONSOLE:
         return key not in CONSOLE_KEYS
-    if dest == client_h.keydest_t.key_game:
-        return cls.state == client_h.connstate_t.ca_active or key not in CONSOLE_KEYS
+    if dest == client_h.KeyDest.GAME:
+        return cls.state == client_h.ConnectionState.ACTIVE or key not in CONSOLE_KEYS
     return False
 
 
@@ -622,13 +623,13 @@ def key_event(key: int, down: bool, special: bool) -> None:
         return
 
     if (key >= kb.K_MOUSE1 and not keys.bindings[key]
-            and cls.key_dest != client_h.keydest_t.key_console
-            and cls.state == client_h.connstate_t.ca_active):
+            and cls.key_dest != client_h.KeyDest.CONSOLE
+            and cls.state == client_h.ConnectionState.ACTIVE):
         clientserver.Com_Printf("%s (%d) is unbound, hit F4 to set.\n", key_name(key), key)
 
     # in the attract loop every key but F1 to F12 (quick load and the like)
     # is escape
-    if (cl_main.cl.attractloop and cls.key_dest != client_h.keydest_t.key_menu
+    if (cl_main.cl.attract_loop and cls.key_dest != client_h.KeyDest.MENU
             and not kb.K_F1 <= key <= kb.K_F12):
         key = kb.K_ESCAPE
 
@@ -662,15 +663,15 @@ def key_event(key: int, down: bool, special: bool) -> None:
         return
 
     # Ctrl+letter in the console and the menu isn't sent as a character
-    if (keys.down[kb.K_CTRL] and (in_console() or cls.key_dest == client_h.keydest_t.key_menu)
+    if (keys.down[kb.K_CTRL] and (in_console() or cls.key_dest == client_h.KeyDest.MENU)
             and ord("a") <= key <= ord("z")):
         special = True
     if not special:
         return  # char_event has it
 
-    if cls.key_dest == client_h.keydest_t.key_message:
+    if cls.key_dest == client_h.KeyDest.MESSAGE:
         _chat_key(key)
-    elif cls.key_dest == client_h.keydest_t.key_menu:
+    elif cls.key_dest == client_h.KeyDest.MENU:
         menu.keydown(key)
-    elif cls.key_dest in (client_h.keydest_t.key_game, client_h.keydest_t.key_console):
+    elif cls.key_dest in (client_h.KeyDest.GAME, client_h.KeyDest.CONSOLE):
         _console_key(key)

@@ -184,7 +184,7 @@ def add_muzzle_flash() -> None:
     weapon = movemsg.MSG_ReadByte(netchan.net_message)
     silenced = weapon & shared.MZ_SILENCED
     weapon &= ~shared.MZ_SILENCED
-    player = cl_main.alloc_entity(entity)
+    player = cl_main.client.alloc_entity(entity)
     if not player:
         return
 
@@ -336,7 +336,7 @@ def add_monster_muzzle_flash() -> None:
     if flash_number > MAX_MONSTER_FLASH:
         clientserver.Com_DPrintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
         return
-    monster = cl_main.alloc_entity(entity)
+    monster = cl_main.client.alloc_entity(entity)
     if not monster:
         return
 
@@ -711,14 +711,14 @@ def _flag_trail(start: np.ndarray, end: np.ndarray, color: int, whole: bool,
         move += vec
 
 
-def diminishing_trail(start: np.ndarray, end: np.ndarray, old: client_h.centity_t,
+def diminishing_trail(start: np.ndarray, end: np.ndarray, old: client_h.ClientEntity,
                       flags: int) -> None:
     """A gib's blood, or a grenade's or rocket's smoke, thinning out as it flies."""
     move, vec, length = _trail_start(start, end, 0.5)
     time = cl_main.cl.time
-    if old.trailcount > 900:
+    if old.trail_count > 900:
         orgscale, velscale = 4, 15
-    elif old.trailcount > 800:
+    elif old.trail_count > 800:
         orgscale, velscale = 2, 10
     else:
         orgscale, velscale = 1, 5
@@ -727,7 +727,7 @@ def diminishing_trail(start: np.ndarray, end: np.ndarray, old: client_h.centity_
         if cl_particles.particles.full():
             return
         # fewer particles as it flies
-        if (rand.randk() & 1023) < old.trailcount:
+        if (rand.randk() & 1023) < old.trail_count:
             p = cl_particles.particles.new()
             p.accel[:] = 0
             p.time = time
@@ -749,11 +749,11 @@ def diminishing_trail(start: np.ndarray, end: np.ndarray, old: client_h.centity_
                     p.org[j] = move[j] + rand.crandk() * orgscale
                     p.vel[j] = rand.crandk() * velscale
                 p.accel[2] = 20
-        old.trailcount = max(old.trailcount - 5, 100)
+        old.trail_count = max(old.trail_count - 5, 100)
         move += vec
 
 
-def rocket_trail(start: np.ndarray, end: np.ndarray, old: client_h.centity_t) -> None:
+def rocket_trail(start: np.ndarray, end: np.ndarray, old: client_h.ClientEntity) -> None:
     """A rocket's smoke and fire."""
     diminishing_trail(start, end, old, shared.EF_ROCKET)
     move, vec, length = _trail_start(start, end, 1)
@@ -1073,19 +1073,19 @@ def fly_particles(origin: np.ndarray, count: int) -> None:
         p.alphavel = -100
 
 
-def fly_effect(ent: client_h.centity_t, origin: np.ndarray) -> None:
+def fly_effect(ent: client_h.ClientEntity, origin: np.ndarray) -> None:
     """The flies come in over 20 seconds, stay, and go over the last 20 of a minute."""
     time = cl_main.cl.time
-    if ent.fly_stoptime < time:
+    if ent.fly_stop_time < time:
         starttime = time
-        ent.fly_stoptime = time + 60000
+        ent.fly_stop_time = time + 60000
     else:
-        starttime = ent.fly_stoptime - 60000
+        starttime = ent.fly_stop_time - 60000
     n = time - starttime
     if n < 20000:
         count = int(n * 162 / 20000.0)
     else:
-        n = ent.fly_stoptime - time
+        n = ent.fly_stop_time - time
         count = int(n * 162 / 20000.0) if n < 20000 else 162
     fly_particles(origin, count)
 
@@ -1197,7 +1197,7 @@ def entity_event(ent: shared.entity_state_t) -> None:
         _event_sound(ent, "misc/tele1.wav", shared.CHAN_WEAPON, shared.ATTN_IDLE)
         teleport_particles(ent.origin)
     elif ent.event == event.EV_FOOTSTEP.value:
-        if cl_main.cvars.footsteps.value:
+        if cl_main.client.cvars.footsteps.value:
             sound_c.S_StartSound(None, ent.number, shared.CHAN_BODY,
                                  cl_tempentities.temp_entities.random_footstep(), 1,
                                  shared.ATTN_NORM, 0)

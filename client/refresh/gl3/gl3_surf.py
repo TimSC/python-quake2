@@ -650,7 +650,7 @@ def GL3_DrawWorld(): #void
 	shared.VectorCopy(gl3_main.r_newrefdef.vieworg, modelorg)
 
 	# auto cycle the world frame for texture animation
-	ent = ref.entity_t() # memset(&ent, 0, sizeof(ent));
+	ent = ref.Entity() # memset(&ent, 0, sizeof(ent));
 	ent.frame = int(gl3_main.r_newrefdef.time * 2)
 
 	gl3_main.gl3state.currenttexture = -1

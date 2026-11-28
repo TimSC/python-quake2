@@ -47,7 +47,7 @@ def mons():
 o = cl_main.run_frame
 def CL_Frame(*args):
 	o(*args)
-	if cl_main.cls.state.name != "ca_active": return
+	if cl_main.cls.state.name != "ACTIVE": return
 	if st["t0"] is None: st["t0"] = time.time()
 	t = time.time() - st["t0"]
 	player = g_main.g_edicts[1]

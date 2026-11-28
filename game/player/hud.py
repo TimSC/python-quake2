@@ -1,480 +1,319 @@
+"""The player's HUD (Yamagi's player/hud.c): the status bar's numbers, the
+deathmatch scoreboard, the help computer, the inventory, and moving the
+players to the intermission.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+from typing import Any
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-HUD, deathmatch scoreboard, help computer and intermission stuff.
-
-=======================================================================
-"""
-from __future__ import annotations
-from common.shared import rand
-
-from game import g_main, g_utils, g_items
-from game.header.game import solid_t
-from common.header.shared import pmtype_t
-from game.header.local import FL_POWER_ARMOR, IT_KEY, CENTER_HANDED, svc_layout, svc_inventory
-from common.header.shared import RDF_UNDERWATER, MAX_ITEMS, CHAN_ITEM, ATTN_NORM, STAT_HEALTH_ICON, STAT_HEALTH, STAT_AMMO_ICON, STAT_AMMO, STAT_ARMOR_ICON, STAT_ARMOR, STAT_PICKUP_ICON, STAT_PICKUP_STRING, STAT_TIMER_ICON, STAT_TIMER, STAT_SELECTED_ICON, STAT_SELECTED_ITEM, STAT_LAYOUTS, STAT_FRAGS, STAT_HELPICON, STAT_SPECTATOR, STAT_CHASE, CS_PLAYERSKINS
 from common.header import shared
+from common.shared import rand
 from common.shared import shared as shared_c
+from game import g_items, g_main, g_utils
 from game.header import local
+from game.header.game import solid_t
 from game.player import client as p_client
 
-"""
-#include "../header/local.h"
-"""
-
-def MoveClientToIntermission (ent): #edict_t *
-	if not ent:
-
-		return
-
-
-	if int(g_main.deathmatch.value) or int(g_main.coop.value):
-		ent.client.showscores = True
-	shared.VectorCopy (g_main.level.intermission_origin, ent.s.origin)
-	ent.client.ps.pmove.origin[0] = g_main.level.intermission_origin[0]*8
-	ent.client.ps.pmove.origin[1] = g_main.level.intermission_origin[1]*8
-	ent.client.ps.pmove.origin[2] = g_main.level.intermission_origin[2]*8
-	shared.VectorCopy (g_main.level.intermission_angle, ent.client.ps.viewangles)
-	ent.client.ps.pmove.pm_type = pmtype_t.PM_FREEZE.value
-	ent.client.ps.gunindex = 0
-	ent.client.ps.blend[3] = 0
-	ent.client.ps.rdflags &= ~RDF_UNDERWATER
-
-	# clean up powerup info
-	ent.client.quad_framenum = 0
-	ent.client.invincible_framenum = 0
-	ent.client.breather_framenum = 0
-	ent.client.enviro_framenum = 0
-	ent.client.grenade_blew_up = False
-	ent.client.grenade_time = 0
-
-	ent.viewheight = 0
-	ent.s.modelindex = 0
-	ent.s.modelindex2 = 0
-	ent.s.modelindex3 = 0
-	ent.s.modelindex = 0
-	ent.s.effects = 0
-	ent.s.sound = 0
-	ent.solid = solid_t.SOLID_NOT.value
-
-	g_main.gi.linkentity(ent)
-
-	# add the layout
-	if int(g_main.deathmatch.value) or int(g_main.coop.value):
-		DeathmatchScoreboardMessage (ent, None)
-		g_main.gi.unicast (ent, True)
-
-
-
-def BeginIntermission (targ): #edict_t *
-	if not targ:
-
-		return
-
-
-	if g_main.level.intermissiontime:
-		return		# already activated
-
-	g_main.game.autosaved = False
-
-	# respawn any dead clients
-	for i in range(int(g_main.maxclients.value)):
-		client = g_main.g_edicts[1 + i]
-		if not client.inuse:
-			continue
-		if client.health <= 0:
-			p_client.respawn(client)
-
-	g_main.level.intermissiontime = g_main.level.time
-	g_main.level.changemap = targ.map
-
-	if targ.map and "*" in targ.map:
-		if int(g_main.coop.value):
-			for i in range(int(g_main.maxclients.value)):
-				client = g_main.g_edicts[1 + i]
-				if not client.inuse:
-					continue
-				# strip players of all keys between units
-				for n in range(g_items.itemlist_len):
-					if g_items.itemlist[n].flags & IT_KEY:
-						client.client.pers.inventory[n] = 0
-
-				client.client.pers.power_cubes = 0
-	else:
-		if not int(g_main.deathmatch.value):
-			g_main.level.exitintermission = 1		# go immediately to the next level
-			return
-
-	g_main.level.exitintermission = 0
-
-	# find an intermission spot
-	ent = g_utils.G_Find (None, "classname", "info_player_intermission")
-	if not ent:
-		# the map creator forgot to put in an intermission point...
-		ent = g_utils.G_Find (None, "classname", "info_player_start")
-		if not ent:
-			ent = g_utils.G_Find (None, "classname", "info_player_deathmatch")
-	else:
-		# chose one of four spots
-		i = rand.randk() & 3
-		while i:
-			ent = g_utils.G_Find (ent, "classname", "info_player_intermission")
-			if not ent:		# wrap around the list
-				ent = g_utils.G_Find (ent, "classname", "info_player_intermission")
-			i -= 1
-
-	shared.VectorCopy (ent.s.origin, g_main.level.intermission_origin)
-	shared.VectorCopy (ent.s.angles, g_main.level.intermission_angle)
-
-	# In fact1 the intermission collides
-	# with an area portal, resulting in
-	# clutterings
-	if not shared_c.Q_stricmp(g_main.level.mapname, "fact1"):
-
-		g_main.level.intermission_origin[0] = 1037.0
-		g_main.level.intermission_origin[1] = 1100.0
-		g_main.level.intermission_origin[2] = 222.0
-
-
-	# move all clients to the intermission point
-	for i in range(int(g_main.maxclients.value)):
-		client = g_main.g_edicts[1 + i]
-		if not client.inuse:
-			continue
-		MoveClientToIntermission (client)
-
-
-
-def DeathmatchScoreboardMessage (ent, killer): #edict_t *, edict_t *
-	# sort the clients by score
-	sorted_idx = []
-	sortedscores = []
-	for i in range(g_main.game.maxclients):
-		cl_ent = g_main.g_edicts[1 + i]
-		if not cl_ent.inuse or g_main.game.clients[i].resp.spectator:
-			continue
-		score = g_main.game.clients[i].resp.score
-		j = 0
-		while j < len(sortedscores):
-			if score > sortedscores[j]:
-				break
-			j += 1
-		while len(sorted_idx) > j:
-			i2 = len(sorted_idx) - 1
-			sorted_idx.insert(j, sorted_idx[i2])
-			sortedscores.insert(j, sortedscores[i2])
-			sorted_idx.pop(i2+1)
-			sortedscores.pop(i2+1)
-		sorted_idx.insert(j, i)
-		sortedscores.insert(j, score)
-
-	total = len(sorted_idx)
-
-	# print level name and exit rules
-	string = ""
-	stringlength = 0
-
-	# add the clients in sorted order
-	if total > 12:
-		total = 12
-
-	for i in range(total):
-		cl = g_main.game.clients[sorted_idx[i]]
-		cl_ent = g_main.g_edicts[1 + sorted_idx[i]]
-
-		x = 160 if (i>=6) else 0
-		y = 32 + 32 * (i%6)
-
-		# add a dogtag
-		if cl_ent is ent:
-			tag = "tag1"
-		elif cl_ent is killer:
-			tag = "tag2"
-		else:
-			tag = None
-		if tag:
-			entry = "xv %i yv %i picn %s " % (x+32, y, tag)
-			j = len(entry)
-			if stringlength + j > 1024:
-				break
-			string += entry
-			stringlength += j
-
-		# send the layout
-		entry = "client %i %i %i %i %i %i " % (x, y, sorted_idx[i], cl.resp.score, cl.ping,
-			(g_main.level.framenum - cl.resp.enterframe)//600)
-		j = len(entry)
-		if stringlength + j > 1024:
-			break
-		string += entry
-		stringlength += j
-
-	g_main.gi.WriteByte (svc_layout)
-	g_main.gi.WriteString (string)
-
-
-
-def HelpComputerMessage(ent): #edict_t *
-
-	"""
-	char string[1024];
-	char *sk;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if g_main.skill.value == local.SKILL_EASY:
-
-		sk = "easy"
-
-	elif g_main.skill.value == local.SKILL_MEDIUM:
-
-		sk = "medium"
-
-	elif g_main.skill.value == local.SKILL_HARD:
-
-		sk = "hard"
-
-	else:
-
-		sk = "hard+"
-
-
-	# send the layout
-	string = ("xv 32 yv 8 picn help " # background
-			"xv 202 yv 12 string2 \"%s\" " # skill
-			"xv 0 yv 24 cstring2 \"%s\" " # level name
-			"xv 0 yv 54 cstring2 \"%s\" " # help 1
-			"xv 0 yv 110 cstring2 \"%s\" " # help 2
-			"xv 50 yv 164 string2 \" kills     goals    secrets\" "
-			"xv 50 yv 172 string2 \"%3i/%3i     %i/%i       %i/%i\" " %
-			(sk,
-			g_main.level.level_name,
-			g_main.game.helpmessage1,
-			g_main.game.helpmessage2,
-			g_main.level.killed_monsters, g_main.level.total_monsters,
-			g_main.level.found_goals, g_main.level.total_goals,
-			g_main.level.found_secrets, g_main.level.total_secrets))[:1024 - 1] # Com_sprintf into char string[1024]
-
-	g_main.gi.WriteByte(svc_layout)
-	g_main.gi.WriteString(string)
-
-def InventoryMessage(ent): #edict_t *
-
-	"""
-	int i;
-	"""
-
-	if not ent:
-
-		return
-
-
-	g_main.gi.WriteByte(svc_inventory)
-
-	for i in range(MAX_ITEMS):
-
-		g_main.gi.WriteShort(ent.client.pers.inventory[i])
-
-def G_SetStats_SelectedItem(cl): #gclient_t * (static)
-
-	"""
-	const gitem_t *it;
-	int si;
-	"""
-
-	si = cl.pers.selected_item
-	it = g_items.GetItemByIndex(si)
-
-	if (si <= 0) or (si >= g_items.itemlist_len):
-
-		si = -1
-
-
-	cl.ps.stats[STAT_SELECTED_ITEM] = si
-	cl.ps.stats[STAT_SELECTED_ICON] = g_main.gi.imageindex(it.icon) if (it and it.icon) else 0
-
-"""
-=======================================================================
-
-G_SetStats
-
-=======================================================================
-"""
-def G_SetStats (ent): #edict_t *
-	if not ent:
-
-		return
-
-
-	item = None
-	index = 0
-	cells = 0
-	power_armor_type = 0
-
-	# health
-	ent.client.ps.stats[STAT_HEALTH_ICON] = g_main.level.pic_health
-	ent.client.ps.stats[STAT_HEALTH] = -99 if (ent.health < -99) else ent.health
-
-	# ammo
-	if not ent.client.ammo_index:
-		ent.client.ps.stats[STAT_AMMO_ICON] = 0
-		ent.client.ps.stats[STAT_AMMO] = 0
-	else:
-		item = g_items.itemlist[ent.client.ammo_index]
-		ent.client.ps.stats[STAT_AMMO_ICON] = g_main.gi.imageindex (item.icon)
-		ent.client.ps.stats[STAT_AMMO] = ent.client.pers.inventory[ent.client.ammo_index]
-
-	# armor
-	power_armor_type = g_items.PowerArmorType (ent)
-	if power_armor_type:
-		cells = ent.client.pers.inventory[local.ITEM_INDEX(g_items.FindItem ("cells"))]
-		if cells == 0:
-			# ran out of cells for power armor
-			ent.flags &= ~FL_POWER_ARMOR
-			g_main.gi.sound(ent, CHAN_ITEM, g_main.gi.soundindex("misc/power2.wav"), 1, ATTN_NORM, 0)
-			power_armor_type = 0
-
-	index = g_items.ArmorIndex (ent)
-	if power_armor_type and (not index or (g_main.level.framenum & 8)):
-		# flash between power armor and other armor icon
-		ent.client.ps.stats[STAT_ARMOR_ICON] = g_main.gi.imageindex ("i_powershield")
-		ent.client.ps.stats[STAT_ARMOR] = cells
-	elif index:
-		item = g_items.GetItemByIndex (index)
-		ent.client.ps.stats[STAT_ARMOR_ICON] = g_main.gi.imageindex (item.icon)
-		ent.client.ps.stats[STAT_ARMOR] = ent.client.pers.inventory[index]
-	else:
-		ent.client.ps.stats[STAT_ARMOR_ICON] = 0
-		ent.client.ps.stats[STAT_ARMOR] = 0
-
-	# pickup message
-	if g_main.level.time > ent.client.pickup_msg_time:
-		ent.client.ps.stats[STAT_PICKUP_ICON] = 0
-		ent.client.ps.stats[STAT_PICKUP_STRING] = 0
-
-	# timers
-	if ent.client.quad_framenum > g_main.level.framenum:
-		ent.client.ps.stats[STAT_TIMER_ICON] = g_main.gi.imageindex ("p_quad")
-		ent.client.ps.stats[STAT_TIMER] = (ent.client.quad_framenum - g_main.level.framenum)//10
-	elif ent.client.invincible_framenum > g_main.level.framenum:
-		ent.client.ps.stats[STAT_TIMER_ICON] = g_main.gi.imageindex ("p_invulnerability")
-		ent.client.ps.stats[STAT_TIMER] = (ent.client.invincible_framenum - g_main.level.framenum)//10
-	elif ent.client.enviro_framenum > g_main.level.framenum:
-		ent.client.ps.stats[STAT_TIMER_ICON] = g_main.gi.imageindex ("p_envirosuit")
-		ent.client.ps.stats[STAT_TIMER] = (ent.client.enviro_framenum - g_main.level.framenum)//10
-	elif ent.client.breather_framenum > g_main.level.framenum:
-		ent.client.ps.stats[STAT_TIMER_ICON] = g_main.gi.imageindex ("p_rebreather")
-		ent.client.ps.stats[STAT_TIMER] = (ent.client.breather_framenum - g_main.level.framenum)//10
-	else:
-		ent.client.ps.stats[STAT_TIMER_ICON] = 0
-		ent.client.ps.stats[STAT_TIMER] = 0
-
-	# selected item
-	G_SetStats_SelectedItem(ent.client)
-
-	# layouts
-	ent.client.ps.stats[STAT_LAYOUTS] = 0
-
-	if int(g_main.deathmatch.value):
-		if ent.client.pers.health <= 0 or g_main.level.intermissiontime \
-			or ent.client.showscores:
-			ent.client.ps.stats[STAT_LAYOUTS] |= 1
-		if ent.client.showinventory and ent.client.pers.health > 0:
-			ent.client.ps.stats[STAT_LAYOUTS] |= 2
-	else:
-		if ent.client.showscores or ent.client.showhelp:
-			ent.client.ps.stats[STAT_LAYOUTS] |= 1
-		if ent.client.showinventory and ent.client.pers.health > 0:
-			ent.client.ps.stats[STAT_LAYOUTS] |= 2
-
-	# frags
-	ent.client.ps.stats[STAT_FRAGS] = ent.client.resp.score
-
-	# help icon / current weapon if not shown
-	if ent.client.pers.helpchanged and (g_main.level.framenum & 8):
-		ent.client.ps.stats[STAT_HELPICON] = g_main.gi.imageindex ("i_help")
-	elif (((ent.client.pers.hand == CENTER_HANDED) or (ent.client.ps.fov > 91))
-			and ent.client.pers.weapon):
-
-		#cvar_t *gun;
-		gun = g_main.gi.cvar("cl_gun", "2", 0)
-
-		if gun.value != 2:
-
-			ent.client.ps.stats[STAT_HELPICON] = g_main.gi.imageindex (ent.client.pers.weapon.icon)
-
-		else:
-
-			ent.client.ps.stats[STAT_HELPICON] = 0
-
-
-	else:
-		ent.client.ps.stats[STAT_HELPICON] = 0
-
-	ent.client.ps.stats[STAT_SPECTATOR] = 0
-
-
-
-def G_CheckChaseStats (ent): #edict_t *
-	if not ent:
-
-		return
-
-
-	for i in range(1, int(g_main.maxclients.value)+1):
-		cl = g_main.g_edicts[i].client
-		if not g_main.g_edicts[i].inuse or cl.chase_target is not ent:
-			continue
-		cl.ps.stats = list(ent.client.ps.stats)
-		G_SetSpectatorStats(g_main.g_edicts[i])
-
-
-
-def G_SetSpectatorStats (ent): #edict_t *
-	if not ent:
-
-		return
-
-
-	cl = ent.client
-
-	if not cl.chase_target:
-		G_SetStats (ent)
-
-	cl.ps.stats[STAT_SPECTATOR] = 1
-
-	# layouts are independant in spectator
-	cl.ps.stats[STAT_LAYOUTS] = 0
-	if cl.pers.health <= 0 or g_main.level.intermissiontime or cl.showscores:
-		cl.ps.stats[STAT_LAYOUTS] |= 1
-	if cl.showinventory and cl.pers.health > 0:
-		cl.ps.stats[STAT_LAYOUTS] |= 2
-
-	if cl.chase_target and cl.chase_target.inuse:
-		cl.ps.stats[STAT_CHASE] = CS_PLAYERSKINS + \
-			g_main.g_edicts.index(cl.chase_target) - 1
-	else:
-		cl.ps.stats[STAT_CHASE] = 0
-
+LAYOUT_SIZE = 1024  # the C's string buffers, the layouts cut to fit
+SCOREBOARD_ROWS = 12  # in two columns of six
+SKILL_NAMES = {local.SKILL_EASY: "easy", local.SKILL_MEDIUM: "medium", local.SKILL_HARD: "hard"}
+# the timed powerups, the first one running shown: its client field and icon
+POWERUP_TIMERS = (("quad_framenum", "p_quad"), ("invincible_framenum", "p_invulnerability"),
+                  ("enviro_framenum", "p_envirosuit"), ("breather_framenum", "p_rebreather"))
+
+
+def _deathmatch_or_coop() -> bool:
+    return bool(int(g_main.deathmatch.value) or int(g_main.coop.value))
+
+
+def _players() -> list[Any]:
+    """The players' edicts in use."""
+    edicts = g_main.g_edicts
+    return [edicts[1 + i] for i in range(int(g_main.maxclients.value)) if edicts[1 + i].inuse]
+
+
+def move_client_to_intermission(ent: Any) -> None:
+    """Freezes the player at the intermission spot, with the scores up."""
+    if ent is None:
+        return
+    level, client = g_main.level, ent.client
+    if _deathmatch_or_coop():
+        client.showscores = True
+    ent.s.origin[:] = level.intermission_origin
+    for axis in range(3):
+        client.ps.pmove.origin[axis] = level.intermission_origin[axis] * 8
+    client.ps.viewangles[:] = level.intermission_angle
+    client.ps.pmove.pm_type = shared.pmtype_t.PM_FREEZE.value
+    client.ps.gunindex = 0
+    client.ps.blend[3] = 0
+    client.ps.rdflags &= ~shared.RDF_UNDERWATER
+
+    # the powerups end
+    client.quad_framenum = client.invincible_framenum = 0
+    client.breather_framenum = client.enviro_framenum = 0
+    client.grenade_blew_up = False
+    client.grenade_time = 0
+
+    ent.viewheight = 0
+    ent.s.modelindex = ent.s.modelindex2 = ent.s.modelindex3 = 0
+    ent.s.effects = 0
+    ent.s.sound = 0
+    ent.solid = solid_t.SOLID_NOT.value
+    g_main.gi.linkentity(ent)
+
+    if _deathmatch_or_coop():
+        deathmatch_scoreboard_message(ent, None)
+        g_main.gi.unicast(ent, True)
+
+
+def _intermission_spot() -> Any:
+    find = g_utils.G_Find
+    spot = find(None, "classname", "info_player_intermission")
+    if not spot:
+        # the map has none
+        return (find(None, "classname", "info_player_start")
+                or find(None, "classname", "info_player_deathmatch"))
+    # one of the first four
+    for _ in range(rand.randk() & 3):
+        spot = find(spot, "classname", "info_player_intermission")
+        if not spot:  # round to the first
+            spot = find(spot, "classname", "info_player_intermission")
+    return spot
+
+
+def begin_intermission(changelevel: Any) -> None:
+    """A target_changelevel fired: the level ends."""
+    if changelevel is None:
+        return
+    level = g_main.level
+    if level.intermissiontime:
+        return  # already
+    g_main.game.autosaved = False
+
+    for player in _players():
+        if player.health <= 0:
+            p_client.respawn(player)
+
+    level.intermissiontime = level.time
+    level.changemap = changelevel.map
+
+    if changelevel.map and "*" in changelevel.map:
+        # the end of a unit: in coop the keys go
+        if int(g_main.coop.value):
+            for player in _players():
+                inventory = player.client.pers.inventory
+                for index in range(g_items.itemlist_len):
+                    if g_items.itemlist[index].flags & local.IT_KEY:
+                        inventory[index] = 0
+                player.client.pers.power_cubes = 0
+    elif not int(g_main.deathmatch.value):
+        level.exitintermission = 1  # on to the next level at once
+        return
+    level.exitintermission = 0
+
+    spot = _intermission_spot()
+    level.intermission_origin[:] = spot.s.origin
+    level.intermission_angle[:] = spot.s.angles
+    # in fact1 the intermission spot is in an area portal, which flickers
+    if not shared_c.Q_stricmp(level.mapname, "fact1"):
+        level.intermission_origin[:] = (1037.0, 1100.0, 222.0)
+
+    for player in _players():
+        move_client_to_intermission(player)
+
+
+def _add_to_layout(layout: str, entry: str) -> str | None:
+    """The layout with entry added; None if it doesn't fit."""
+    return layout + entry if len(layout) + len(entry) <= LAYOUT_SIZE else None
+
+
+def deathmatch_scoreboard_message(ent: Any, killer: Any) -> None:
+    """Writes the scoreboard: the best twelve, with tags for ent and its killer."""
+    game, edicts = g_main.game, g_main.g_edicts
+    playing = [i for i in range(game.maxclients)
+               if edicts[1 + i].inuse and not game.clients[i].resp.spectator]
+    # highest first; equal scores in slot order, as the C's insertion
+    ranked = sorted(playing, key=lambda i: -game.clients[i].resp.score)
+
+    layout = ""
+    for row, slot in enumerate(ranked[:SCOREBOARD_ROWS]):
+        client, player = game.clients[slot], edicts[1 + slot]
+        x = 160 if row >= 6 else 0
+        y = 32 + 32 * (row % 6)
+        tag = "tag1" if player is ent else "tag2" if player is killer else None
+        if tag:
+            added = _add_to_layout(layout, f"xv {x + 32} yv {y} picn {tag} ")
+            if added is None:
+                break
+            layout = added
+        minutes = (g_main.level.framenum - client.resp.enterframe) // 600
+        # %i in the C's: whole numbers
+        score, ping = int(client.resp.score), int(client.ping)
+        added = _add_to_layout(layout, f"client {x} {y} {slot} {score} {ping} {int(minutes)} ")
+        if added is None:
+            break
+        layout = added
+
+    g_main.gi.WriteByte(local.svc_layout)
+    g_main.gi.WriteString(layout)
+
+
+def help_computer_message(ent: Any) -> None:
+    """Writes the help computer: the skill, the goals and the level's counts."""
+    if ent is None:
+        return
+    level, game = g_main.level, g_main.game
+    skill = SKILL_NAMES.get(g_main.skill.value, "hard+")
+    # %i in the C's: whole numbers
+    kills, monsters = int(level.killed_monsters), int(level.total_monsters)
+    goals = f"{int(level.found_goals)}/{int(level.total_goals)}"
+    secrets = f"{int(level.found_secrets)}/{int(level.total_secrets)}"
+    layout = (
+        "xv 32 yv 8 picn help "  # the background
+        f'xv 202 yv 12 string2 "{skill}" '
+        f'xv 0 yv 24 cstring2 "{level.level_name}" '
+        f'xv 0 yv 54 cstring2 "{game.helpmessage1}" '
+        f'xv 0 yv 110 cstring2 "{game.helpmessage2}" '
+        'xv 50 yv 164 string2 " kills     goals    secrets" '
+        f'xv 50 yv 172 string2 "{kills:3d}/{monsters:3d}     {goals}       {secrets}" '
+    )[:LAYOUT_SIZE - 1]
+    g_main.gi.WriteByte(local.svc_layout)
+    g_main.gi.WriteString(layout)
+
+
+def inventory_message(ent: Any) -> None:
+    if ent is None:
+        return
+    g_main.gi.WriteByte(local.svc_inventory)
+    for count in ent.client.pers.inventory[:shared.MAX_ITEMS]:
+        g_main.gi.WriteShort(count)
+
+
+def _set_selected_item_stats(client: Any) -> None:
+    selected = client.pers.selected_item
+    item = g_items.GetItemByIndex(selected)
+    if selected <= 0 or selected >= g_items.itemlist_len:
+        selected = -1
+    client.ps.stats[shared.STAT_SELECTED_ITEM] = selected
+    client.ps.stats[shared.STAT_SELECTED_ICON] = (
+        g_main.gi.imageindex(item.icon) if item and item.icon else 0)
+
+
+def _layouts(client: Any, scores: bool) -> int:
+    """The layout bits: 1 the scores (or help), 2 the inventory."""
+    bits = 1 if scores else 0
+    if client.showinventory and client.pers.health > 0:
+        bits |= 2
+    return bits
+
+
+def _set_armor_stats(ent: Any) -> None:
+    gi, stats = g_main.gi, ent.client.ps.stats
+    cells = 0
+    power_armor = g_items.PowerArmorType(ent)
+    if power_armor:
+        cells = ent.client.pers.inventory[local.ITEM_INDEX(g_items.FindItem("cells"))]
+        if cells == 0:
+            # out of cells for the power armor
+            ent.flags &= ~local.FL_POWER_ARMOR
+            gi.sound(ent, shared.CHAN_ITEM, gi.soundindex("misc/power2.wav"), 1,
+                     shared.ATTN_NORM, 0)
+            power_armor = 0
+    index = g_items.ArmorIndex(ent)
+    if power_armor and (not index or (g_main.level.framenum & 8)):
+        # flashing between the power armor and the other armor
+        stats[shared.STAT_ARMOR_ICON] = gi.imageindex("i_powershield")
+        stats[shared.STAT_ARMOR] = cells
+    elif index:
+        stats[shared.STAT_ARMOR_ICON] = gi.imageindex(g_items.GetItemByIndex(index).icon)
+        stats[shared.STAT_ARMOR] = ent.client.pers.inventory[index]
+    else:
+        stats[shared.STAT_ARMOR_ICON] = 0
+        stats[shared.STAT_ARMOR] = 0
+
+
+def _help_icon(client: Any) -> int:
+    """The help icon flashing for new help, else the weapon's when the gun isn't shown."""
+    gi, level = g_main.gi, g_main.level
+    if client.pers.helpchanged and (level.framenum & 8):
+        return gi.imageindex("i_help")
+    if (client.pers.hand == local.CENTER_HANDED or client.ps.fov > 91) and client.pers.weapon:
+        if gi.cvar("cl_gun", "2", 0).value != 2:
+            return gi.imageindex(client.pers.weapon.icon)
+    return 0
+
+
+def set_stats(ent: Any) -> None:
+    """The status bar's numbers and icons for this frame."""
+    if ent is None:
+        return
+    gi, level, client = g_main.gi, g_main.level, ent.client
+    stats = client.ps.stats
+
+    stats[shared.STAT_HEALTH_ICON] = level.pic_health
+    stats[shared.STAT_HEALTH] = max(ent.health, -99)
+
+    if not client.ammo_index:
+        stats[shared.STAT_AMMO_ICON] = 0
+        stats[shared.STAT_AMMO] = 0
+    else:
+        stats[shared.STAT_AMMO_ICON] = gi.imageindex(g_items.itemlist[client.ammo_index].icon)
+        stats[shared.STAT_AMMO] = client.pers.inventory[client.ammo_index]
+
+    _set_armor_stats(ent)
+
+    if level.time > client.pickup_msg_time:
+        stats[shared.STAT_PICKUP_ICON] = 0
+        stats[shared.STAT_PICKUP_STRING] = 0
+
+    stats[shared.STAT_TIMER_ICON] = 0
+    stats[shared.STAT_TIMER] = 0
+    for field, icon in POWERUP_TIMERS:
+        until = getattr(client, field)
+        if until > level.framenum:
+            stats[shared.STAT_TIMER_ICON] = gi.imageindex(icon)
+            stats[shared.STAT_TIMER] = (until - level.framenum) // 10
+            break
+
+    _set_selected_item_stats(client)
+
+    if int(g_main.deathmatch.value):
+        scores = bool(client.pers.health <= 0 or level.intermissiontime or client.showscores)
+    else:
+        scores = bool(client.showscores or client.showhelp)
+    stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
+    stats[shared.STAT_FRAGS] = client.resp.score
+    stats[shared.STAT_HELPICON] = _help_icon(client)
+    stats[shared.STAT_SPECTATOR] = 0
+
+
+def check_chase_stats(ent: Any) -> None:
+    """The spectators chasing ent see its status bar."""
+    if ent is None:
+        return
+    for player in g_main.g_edicts[1:int(g_main.maxclients.value) + 1]:
+        client = player.client
+        if not player.inuse or client.chase_target is not ent:
+            continue
+        client.ps.stats = list(ent.client.ps.stats)
+        set_spectator_stats(player)
+
+
+def set_spectator_stats(ent: Any) -> None:
+    if ent is None:
+        return
+    client = ent.client
+    if not client.chase_target:
+        set_stats(ent)
+    client.ps.stats[shared.STAT_SPECTATOR] = 1
+    # a spectator's layouts are its own
+    scores = bool(client.pers.health <= 0 or g_main.level.intermissiontime
+                  or client.showscores)
+    client.ps.stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
+    target = client.chase_target
+    if target and target.inuse:
+        client.ps.stats[shared.STAT_CHASE] = (
+            shared.CS_PLAYERSKINS + g_main.g_edicts.index(target) - 1)
+    else:
+        client.ps.stats[shared.STAT_CHASE] = 0

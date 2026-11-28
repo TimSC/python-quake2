@@ -999,7 +999,7 @@ def Pmove(pmove):
 
 		#if !defined(DEDICATED_ONLY)
 		from client import cl_main	# Q2PORT: imported here, the client imports pmove
-		if cl_main.cl.attractloop:
+		if cl_main.cl.attract_loop:
 			PM_CalculateViewHeightForDemo()
 			PM_CalculateWaterLevelForDemo()
 			PM_UpdateUnderwaterSfx()

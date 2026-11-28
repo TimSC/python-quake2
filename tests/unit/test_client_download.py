@@ -33,7 +33,7 @@ def requests(monkeypatch):
         return name not in state["missing"]
     monkeypatch.setattr(cl_download, "check_or_download", check)
     monkeypatch.setattr(cl_download, "precacher", cl_download.Precacher())
-    monkeypatch.setattr(cl_main, "cl", client_h.client_state_t())
+    monkeypatch.setattr(cl_main, "cl", client_h.ClientState())
     return asked, state
 
 

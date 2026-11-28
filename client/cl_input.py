@@ -166,7 +166,7 @@ def _adjust_angles() -> None:
     """Turns the view with the turning keys, and eases a centerview along."""
     cvars = controls.cvars
     viewangles = cl_main.cl.viewangles
-    speed = cl_main.cls.nframetime
+    speed = cl_main.cls.net_frame_time
     if controls.held("speed"):
         speed *= cvars.anglespeedkey.value
     if not controls.held("strafe"):
@@ -258,17 +258,17 @@ def refresh_cmd() -> None:
     # the angles, clamped for prediction
     viewangles = cl_main.cl.viewangles
     delta_pitch = shared.SHORT2ANGLE(
-        cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
+        cl_main.cl.frame.player_state.pmove.delta_angles[shared.PITCH])
     viewangles[shared.PITCH] = clamp_pitch(viewangles[shared.PITCH], delta_pitch)
     cmd.angles = [to_short(shared.ANGLE2SHORT(angle)) for angle in viewangles]
     # the time, for prediction
-    ms = int(cl_main.cls.nframetime * 1000.0)
+    ms = int(cl_main.cls.net_frame_time * 1000.0)
     cmd.msec = 100 if ms > 250 else ms
     controls.old_frame_time = sdl2.backend.frame_time
     # firing and using are sent at once
     if controls.buttons["attack"].state & IMPULSE_DOWN or (
             controls.buttons["use"].state & IMPULSE_DOWN):
-        cl_main.cls.forcePacket = True
+        cl_main.cls.force_packet = True
 
 
 def refresh_move() -> None:
@@ -289,12 +289,12 @@ def _finalize_cmd() -> None:
         if button.state & (DOWN | IMPULSE_DOWN):
             cmd.buttons |= bit
         button.state &= ~IMPULSE_DOWN
-    if cl_keyboard.keys.any_down and cl_main.cls.key_dest == client_h.keydest_t.key_game:
+    if cl_keyboard.keys.any_down and cl_main.cls.key_dest == client_h.KeyDest.GAME:
         cmd.buttons |= shared.BUTTON_ANY
     cmd.impulse = controls.impulse
     controls.impulse = 0
     # the light level, for the muzzle flash
-    cmd.lightlevel = int(cl_main.cvars.lightlevel.value) & 0xFF
+    cmd.lightlevel = int(cl_main.client.cvars.lightlevel.value) & 0xFF
 
 
 def send_cmd() -> None:
@@ -308,9 +308,9 @@ def send_cmd() -> None:
     cl.cmd = copy.copy(cmd)
     cl.cmd.angles = list(cmd.angles)
 
-    if cls.state in (client_h.connstate_t.ca_disconnected, client_h.connstate_t.ca_connecting):
+    if cls.state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
         return
-    if cls.state == client_h.connstate_t.ca_connected:
+    if cls.state == client_h.ConnectionState.CONNECTED:
         if cls.netchan.message.cursize or frame.curtime - cls.netchan.last_sent > 1000:
             netchan.Netchan_Transmit(cls.netchan, b"")
         return
@@ -322,9 +322,9 @@ def send_cmd() -> None:
         movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_userinfo.value)
         movemsg.MSG_WriteString(cls.netchan.message, cvar.Cvar_Userinfo().encode("ascii"))
 
-    if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematictime > 0 and not cl.attractloop
-            and cls.realtime - cl.cinematictime > 1000
-            and cls.key_dest == client_h.keydest_t.key_game):
+    if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematic_time > 0
+            and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
+            and cls.key_dest == client_h.KeyDest.GAME):
         # skip the rest of the cinematic
         cl_cin.cinematic.finish()
 
@@ -334,10 +334,10 @@ def send_cmd() -> None:
     checksum_index = buf.cursize
     movemsg.MSG_WriteByte(buf, 0)  # the checksum, filled in below
     # the last frame received, for the server to delta the next one from
-    if controls.cvars.nodelta.value or not cl.frame.valid or cls.demowaiting:
+    if controls.cvars.nodelta.value or not cl.frame.valid or cls.demo_waiting:
         movemsg.MSG_WriteLong(buf, -1)
     else:
-        movemsg.MSG_WriteLong(buf, cl.frame.serverframe)
+        movemsg.MSG_WriteLong(buf, cl.frame.server_frame)
 
     # this command and the two before it, each a delta from the last
     previous = shared.usercmd_t()
@@ -358,7 +358,7 @@ def center_view() -> None:
     """centerview: levels the view, at once or eased over cl_centertime ms."""
     viewangles = cl_main.cl.viewangles
     delta_pitch = shared.SHORT2ANGLE(
-        cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])
+        cl_main.cl.frame.player_state.pmove.delta_angles[shared.PITCH])
     if controls.cvars.centertime.value <= 0:
         # vanilla
         viewangles[shared.PITCH] = -delta_pitch

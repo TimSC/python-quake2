@@ -96,7 +96,7 @@ def _quit_key(_: qmenu.MenuFramework, key: int) -> None:
     if menu_key in (kb.K_ESCAPE, ord("n"), ord("N")):
         menu.pop_menu()
     elif menu_key in (kb.K_ENTER, ord("Y"), ord("y")):
-        cl_main.cls.key_dest = client_h.keydest_t.key_console
+        cl_main.cls.key_dest = client_h.KeyDest.CONSOLE
         cl_main.quit_game()
 
 

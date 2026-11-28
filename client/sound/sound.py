@@ -648,7 +648,7 @@ def S_RegisterSexedSound(entnum: int, base: str)->sound_local.sfx_t: #int, const
 	#char *cs;
 
 	# determine what model the client is using
-	if entnum > 0 and entnum <= cl_main.max_clients():
+	if entnum > 0 and entnum <= cl_main.client.max_clients():
 
 		cs = cl_main.cl.configstrings[shared.CS_PLAYERSKINS + entnum - 1]
 
@@ -768,7 +768,7 @@ def S_PickChannel(entnum: int, entchannel: int)->sound_local.channel_t: #int, in
 	#int first_to_die;
 	#int life_left;
 	#channel_t *ch;
-	plnum = cl_main.cl.playernum + 1 #const int
+	plnum = cl_main.cl.player_number + 1 #const int
 
 	if entchannel < 0:
 
@@ -939,7 +939,7 @@ def S_StartSound(origin, entnum: int, entchannel: int, sfx: sound_local.sfx_t,
 		return
 
 	# -1 means localized (menu sounds, etc.)
-	if (entnum < -1) or (entnum >= len(cl_main.entities)):
+	if (entnum < -1) or (entnum >= len(cl_main.client.entities)):
 
 		return
 
@@ -1103,7 +1103,7 @@ def S_BuildSoundList(sounds: list): #int *
 
 	#int i;
 	ambient = s_ambient.value #const float
-	plnum = cl_main.cl.playernum + 1 #const int
+	plnum = cl_main.cl.player_number + 1 #const int
 
 	i = 0
 	while i < cl_main.cl.frame.num_entities and i <= client_h.MAX_CL_ENTNUM:
@@ -1112,7 +1112,7 @@ def S_BuildSoundList(sounds: list): #int *
 		#entity_state_t *ent;
 
 		num = (cl_main.cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-		ent = cl_main.parse_entities[num]
+		ent = cl_main.client.parse_entities[num]
 
 		if (ambient == 2) and not ent.modelindex:
 
@@ -1204,7 +1204,7 @@ def S_Play(): #void (static)
 			return
 
 		sfx = S_RegisterSound(name)
-		S_StartSound(None, cl_main.cl.playernum + 1, 0, sfx, 1.0, 1.0, 0)
+		S_StartSound(None, cl_main.cl.player_number + 1, 0, sfx, 1.0, 1.0, 0)
 		i += 1
 
 """
@@ -1442,11 +1442,11 @@ def GetBSPEntitySoundOrigin(ent: int, listener_org, org)->bool: #int, const vec3
 	amax = np.zeros((3,), dtype=np.float32) #vec3_t
 	#int mi;
 
-	if (ent < 0) or (ent >= len(cl_main.entities)):
+	if (ent < 0) or (ent >= len(cl_main.client.entities)):
 
 		return False
 
-	old = cl_main.entities[ent]
+	old = cl_main.client.entities[ent]
 
 	mi = old.current.modelindex
 	cm = cl_main.cl.model_clip[mi] if (mi > 0 and mi < shared.MAX_MODELS) else None
@@ -1491,6 +1491,6 @@ def GetEntitySoundOrigin(ent: int, listener_org, org): #int, const vec3_t, vec3_
 
 	if not GetBSPEntitySoundOrigin(ent, listener_org, org):
 
-		lerp_origin = cl_main.entities[ent].lerp_origin if ((ent >= 0) and (ent < len(cl_main.entities))) else shared_c.vec3_origin
+		lerp_origin = cl_main.client.entities[ent].lerp_origin if ((ent >= 0) and (ent < len(cl_main.client.entities))) else shared_c.vec3_origin
 
 		shared.VectorCopy(lerp_origin, org)

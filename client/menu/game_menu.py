@@ -105,15 +105,15 @@ game = qmenu.MenuFramework()
 def _start_game(skill: str) -> qmenu.Hook:
     def callback(_: object) -> None:
         cvar.Cvar_ForceSet("skill", skill)
-        if cl_main.cls.state not in (client_h.connstate_t.ca_disconnected,
-                                     client_h.connstate_t.ca_uninitialized):
+        if cl_main.cls.state not in (client_h.ConnectionState.DISCONNECTED,
+                                     client_h.ConnectionState.UNINITIALIZED):
             cl_network.disconnect()
-        cl_main.cl.servercount = -1  # no updates; the cinematic starts
+        cl_main.cl.server_count = -1  # no updates; the cinematic starts
         menu.force_menu_off()
         cvar.Cvar_SetValue("deathmatch", 0)
         cvar.Cvar_SetValue("coop", 0)
         cmdparser.Cbuf_AddText("loading ; killserver ; wait ; newgame\n")
-        cl_main.cls.key_dest = client_h.keydest_t.key_game
+        cl_main.cls.key_dest = client_h.KeyDest.GAME
     return callback
 
 

@@ -34,11 +34,11 @@ def test_push_and_pop(stack):
     menu.push_menu(a)
     menu.push_menu(b)
     assert stack.layers == [a, b] and menu.active_menu() is b
-    assert menu.cl_main.cls.key_dest == menu.client_h.keydest_t.key_menu
+    assert menu.cl_main.cls.key_dest == menu.client_h.KeyDest.MENU
     menu.pop_menu()
     assert menu.active_menu() is a
     menu.pop_menu()
-    assert stack.layers == [] and menu.cl_main.cls.key_dest == menu.client_h.keydest_t.key_game
+    assert stack.layers == [] and menu.cl_main.cls.key_dest == menu.client_h.KeyDest.GAME
 
 
 def test_opening_the_active_menu_closes_it(stack):

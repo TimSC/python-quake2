@@ -38,12 +38,12 @@ def test_draw_inventory_lists_the_items(monkeypatch):
     monkeypatch.setattr(cl_keyboard, "keys", keys)
     monkeypatch.setattr(cl_keyboard, "key_name", lambda key: "K")
     monkeypatch.setattr(cl_main.cls, "realtime", 0)
-    cl = client_h.client_state_t()
+    cl = client_h.ClientState()
     monkeypatch.setattr(cl_main, "cl", cl)
     cl.inventory[1], cl.inventory[2] = 50, 3
     cl.configstrings[shared.CS_ITEMS + 1] = "Shells"
     cl.configstrings[shared.CS_ITEMS + 2] = "Grenades"
-    cl.frame.playerstate.stats[shared.STAT_SELECTED_ITEM] = 1
+    cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM] = 1
     cl_inventory.draw_inventory()
 
     lines = {}

@@ -678,7 +678,7 @@ should land together.
     `sv_init.svs` (about 230 uses; the C names for `server.level` and
     `server.persistent`). Passing the `Server` in instead belongs with the
     game interface (step 8), which is how the game reaches the server.
-- [ ] **7. Client** (in progress):
+- [x] **7. Client:**
   - Ogg decoding now uses SoundFile (libsndfile), keeping the decoder adapter
     and OpenAL streaming interface. Generated audio tests cover block reads,
     seeking, EOF, mono/stereo, invalid input and file ownership. The music
@@ -1201,7 +1201,181 @@ should land together.
       connections) gives identical messages, requests, files and state.
     - **To do:** `client/curl/header/download.py` (unused now) is to be
       deleted with git.
-- [ ] 8. Game
+  - **Done, the client's state types:** `client/header/client.py` in PEP 8.
+    - **What it has:** `@dataclass(slots=True)` types `Frame`,
+      `ClientEntity`, `ClientInfo`, `ClientState` (`cl`; `reset` wipes it
+      for a new map, the view angles in place) and `ClientStatic` (`cls`);
+      the enums `ConnectionState` (`ACTIVE`, ...), `KeyDest` (`GAME`,
+      `CONSOLE`, `MESSAGE`, `MENU`) and `GamepadLabels`. The C's pasted
+      declarations are gone.
+    - **Renamed at every use** (a script; slots make a missed name an
+      error): run-together and camelCase fields, e.g. `serverframe` to
+      `server_frame`, `playerstate` to `player_state`, `attractloop` to
+      `attract_loop`, `playernum` to `player_number`, `clientinfo` to
+      `client_info`, `forcePacket` to `force_packet`, `nframetime` to
+      `net_frame_time`, `demofile` to `demo_file`. `cls.downloadtype`
+      (unused) is gone; `cl.image_precache` starts as `None`s (nothing
+      reads it).
+    - **New tests:** `tests/unit/test_client_state.py`.
+  - **Done, the client object:** `client/context.py` has `Client`, as the
+    server's `Server`.
+    - **What it holds:** the level (`level`, the C's `cl`), the state
+      across connections (`persistent`, `cls`), the cvars
+      (`ClientCvars`, moved from `cl_main`), the entities and parse
+      entities, the frame's power sound count, whether connecting paused
+      the game, the cheat cvars and the stats log time; `alloc_entity`,
+      `clear_entities` and `max_clients`.
+    - **For now:** `cl_main.client` is the process's one client;
+      `cl_main.cl` and `cl_main.cls` are its `level` and `persistent`,
+      for their several hundred uses. The subsystems (the controls, the
+      screen, the console, the keys, the menus, the input backend, the
+      downloads) are still module instances of their own classes.
+  - **Done, the key numbers:** `client/header/keyboard.py` is just the
+    `K_*` constants (unchanged, checked one by one) and the command line
+    sizes. The alt selector's state (`joy_altselector_pressed`) is the
+    input backend's `joy_alt_selector`; the unused keypad table is gone.
+  - **Done, the renderer's data:** `client/ref.py` in PEP 8, the one copy
+    of the C's `ref.h` (`client/vid/header/ref.py` was a second, with the
+    restart kinds): `Entity`, `DynamicLight`, `Particle`, `LightStyle`,
+    `RefDef`, `RefImport` (slotted dataclasses) and `RestartKind`. Their
+    fields keep the C's names until the renderers are converted. The
+    refdef's time starts at 0.0 (the client's copy started as `None`;
+    it's set before any frame is drawn). The renderer API version is
+    `client.refresh.renderer.API_VERSION` (8); the stale 30 is gone.
+    Checked with gl3 too (a timedemo), which the engine tests don't run.
+  - **To do:** `client/vid/header/ref.py` and `client/x86.py` (id's
+    assembly timers, never imported) are to be deleted with git.
+  - **Left in the client** for their own steps: the renderers
+    (`client/refresh/`, step 4: only their interface is done), vid and
+    the window layer (`client/vid/`), and the sound front end
+    (`client/sound/sound.py`, step 5).
+- [ ] **8. Game** (in progress):
+  - **Done, the game interface:** `game/api.py` (new, PEP 8) has
+    `GameImports` and `GameExports`, slotted dataclasses in place of
+    `game_import_t` and `game_export_t` (gone from
+    `game/header/game.py`), and `GAME_API_VERSION`.
+    - The exports have PEP 8 names (`init`, `spawn_entities`,
+      `write_game`, `client_think`, `run_frame`, `server_command`,
+      `api_version`, ...), renamed at their 20 calls in the server.
+    - The imports keep the C API's names (`gi.sound`, `gi.WriteByte`,
+      ...) until the game's modules, which call them hundreds of times,
+      are converted.
+    - **New tests:** `tests/unit/test_game_api.py`: the server fills
+      every import, and the game every entry point.
+  - **The pattern for the game's modules**, while the game's state is
+    still `g_main`'s globals: a converted module reads `g_main.game`,
+    `g_main.level`, `g_main.gi` and the cvars there, and keeps its own
+    state on an object (`trail.trail`). The edicts' and clients' fields
+    keep their names (they are the save games' field names). A function
+    named in the save games' function lists (`gamefunc_list`: think,
+    touch, use, pain and die callbacks, ...) keeps its C name until the
+    save games step gives those lists a table from the saved name to the
+    function.
+  - **Done, the player trail:** `game/player/trail.py` in PEP 8:
+    `PlayerTrail` (`trail`), a ring of eight markers with `init`, `add`,
+    `pick_first`, `pick_next` and `last_spot`. The unused
+    `PlayerTrail_New` is gone. 4 unit tests.
+  - **Done, the HUD:** `game/player/hud.py` in PEP 8:
+    `move_client_to_intermission`, `begin_intermission`,
+    `deathmatch_scoreboard_message`, `help_computer_message`,
+    `inventory_message`, `set_stats`, `check_chase_stats` and
+    `set_spectator_stats`; the powerup timers are the `POWERUP_TIMERS`
+    table.
+    - **Fixed** (also on the `yquake2` branch): the deathmatch scoreboard
+      hung the game once a player had a higher score than one already
+      sorted: the port's version of the C's shift loop never shortened
+      the list. It is a stable sort now, highest first, ties in slot
+      order, as the C's insertion.
+    - **Checked against the old code:** `set_stats` on 5,000 random
+      players, and the scoreboard (on the score orders the old loop
+      finishes) and the help computer on 3,000 random games: identical
+      stats, sounds and layouts. 4 unit tests.
+  - **Done, the player's view:** `game/player/view.py` in PEP 8:
+    `PlayerView` (`view`) holds the C's file globals (the view vectors,
+    the speed and the bob) and has `end_server_frame` (the C's
+    `ClientEndServerFrame`) and its parts: `calc_roll`,
+    `damage_feedback`, `calc_view_offset`, `calc_gun_offset`,
+    `calc_blend`, `falling_damage`, `world_effects`,
+    `set_client_effects`, `set_client_event`, `set_client_sound` and
+    `set_client_frame`. The blends and pain animations are tables
+    (`CONTENTS_BLENDS`, `POWERUP_BLENDS`, `PAIN_ANIMATIONS`).
+    - **Kept, as the C:** the bob step and the pain animation counter carry
+      over from the last call whichever player it was for (in the air the
+      bob keeps its step).
+    - **Fixed** (both also on the `yquake2` branch):
+      - a player's falling, drowning, lava and slime damage came from the
+        first player (`g_edicts[1]`) instead of the world: in coop the
+        other players' were friendly fire (none at all with
+        `DF_NO_FRIENDLY_FIRE`), and a dying player faced player 1;
+      - the player's model animation: the port played an animation out
+        before a transition (crouching, running, jumping), and once one
+        ended stayed on its last frame (an attack's, a pain's), frozen as
+        other players see it. It follows the C's flow now.
+    - **Checked against the old code:** a game on base1 on a fake clock
+      (walking, turning, jumping, every weapon firing, the help computer,
+      the inventory, the scores, dying) logs the player's whole state and
+      the entities every game frame: identical, but for the model's frame
+      and animation with the animation fix. `ClientEndServerFrame` on
+      20,000 random players (damage, falls, water, lava, slime, powerups,
+      spectators): identical, but for the world as the attacker in 2,329.
+      10 unit tests.
+    - **Test tools** (in the scratchpad, not the repository): the fake-clock
+      game log compares two trees a frame at a time; it skips the buffer
+      swaps, which the driver holds to one a second with the monitor off.
+  - **Done, the player's weapons:** `game/player/weapon.py` in PEP 8.
+    - **What it has:** `player_noise` (the noises monsters move to),
+      `project_source` (where shots start, with Berserker's aimfix),
+      `pickup_weapon`, `use_weapon`, `drop_weapon`, `change_weapon`,
+      `no_ammo_weapon_change` (the `NO_AMMO_CHANGES` table),
+      `think_weapon`, and `weapon_generic` (taking up, idling, firing,
+      putting away) driven by a `WeaponFrames` per weapon; the weapons'
+      thinks (`weapon_blaster`, ...) are made from those tables and their
+      fire functions; the hand grenade has its own. The C's `is_quad` and
+      `is_silenced` are `firing.quad` and `firing.silenced`.
+    - **Kept, as the C:** each weapon's own order of the kick and the aim
+      (with aimfix the rocket launcher's kick is from the view, the
+      grenade launcher's and blaster's from the aimed shot), and the order
+      the random numbers are drawn in.
+    - **Checked against the old code:** the fake-clock game, now with a tour
+      of every weapon (firing each, turning and looking up and down), with
+      aimfix off and on: identical. 8 unit tests.
+  - **Done, the players:** `game/player/client.py` in PEP 8: the spawn
+    points (`select_spawn_point` and the deathmatch and coop choices),
+    connecting (`client_connect`, `client_userinfo_changed`,
+    `client_disconnect`), entering and respawning (`client_begin`,
+    `put_client_in_server`, `respawn`, `spectator_respawn`), deaths
+    (`player_die`, `client_obituary` from the `WORLD_DEATHS`, `SUICIDES`
+    and `KILLS` tables, `look_at_killer`, `toss_client_weapon`), the body
+    queue, and the movement (`client_think`, `client_begin_server_frame`).
+    The C's statics (the player being moved, the death animation counter)
+    are `players`.
+    - **Kept their C names:** the spawn functions (`SP_info_player_start`,
+      ...) and the callbacks the save games name (`player_pain`,
+      `player_die`, `body_die`, `SP_FixCoopSpots`, `SP_CreateCoopSpots`,
+      `SP_CreateUnnamedSpawn`): the tables find them by name.
+    - **The game interface:** `client_connect` returns whether the client
+      may join and its userinfo (the C changes the server's buffer); the
+      server reads the reason from it.
+    - **Fixed** (all also on the `yquake2` branch):
+      - deathmatch spawned players at the spots nearest the others: the
+        port's version of the C's `while (selection--)` stopped a spot
+        early;
+      - coop players lost their keys at death: the respawn state shared
+        `pers` instead of copying it;
+      - a coop player's weapon broke after a respawn: the `deepcopy` of the
+        respawn state copied the items, which `ITEM_INDEX` then couldn't
+        find;
+      - a corpse moved with the respawned player (and renumbered it): the
+        body shared the player's entity state;
+      - a refused client wasn't told why (a password, the spectator limit):
+        the reason went into a string the server never saw.
+      `client_persistant_t.copy` copies the struct as the C does.
+    - **Kept, as the C:** the coop spot search within 550 units restarts
+      each pass (it never ends if the first coop spot is farther).
+    - **Checked against the old code:** the fake-clock game with the weapon
+      tour: identical (the fixes are all in coop or deathmatch). 12 unit
+      tests, among them the deathmatch spot choice, which the old code
+      fails.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

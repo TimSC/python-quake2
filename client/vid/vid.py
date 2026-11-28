@@ -35,7 +35,6 @@ from client import cl_keyboard
 from client import cl_tempentities
 from client import ref
 from client.refresh import renderer
-from client.vid.header import ref as ref_h
 from client.vid import glimp_sdl2
 from backends.generic import misc
 from common import cvar
@@ -306,7 +305,7 @@ reflib_handle = None #void *, the renderer is a python module
 ref_active = False #qboolean
 
 # Renderer restart type requested.
-restart_state = ref_h.ref_restart_t.RESTART_UNDEF #ref_restart_t
+restart_state = ref.RestartKind.UNDEF #ref_restart_t
 
 # Renderer lib extension.
 lib_ext = "so" #const char *
@@ -346,12 +345,12 @@ def VID_Restart_f(): #void
 
 	global restart_state
 
-	if restart_state == ref_h.ref_restart_t.RESTART_UNDEF:
+	if restart_state == ref.RestartKind.UNDEF:
 
 		vid_fullscreen.modified = True
 	else:
 
-		restart_state = ref_h.ref_restart_t.RESTART_FULL
+		restart_state = ref.RestartKind.FULL
 
 """
  * Shuts the renderer down and unloads it.
@@ -381,7 +380,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 
 	global re, reflib_handle, ref_active
 
-	#ri = ref.refimport_t()
+	#ri = ref.RefImport()
 	#GetRefAPI
 
 	#char reflib_name[64];
@@ -414,7 +413,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 
 	# fill in the struct exported to the renderer.
 	# FIXME: Do we really need all these?
-	ri = ref.refimport_t()
+	ri = ref.RefImport()
 	ri.Cmd_AddCommand = cmdparser.Cmd_AddCommand
 	ri.Cmd_Argc = cmdparser.Cmd_Argc
 	ri.Cmd_Argv = cmdparser.Cmd_Argv
@@ -504,21 +503,21 @@ def VID_CheckChanges(): #void
 	# to communicate restart requests to the client.
 	#ref_restart_t rs;
 
-	if restart_state == ref_h.ref_restart_t.RESTART_UNDEF:
+	if restart_state == ref.RestartKind.UNDEF:
 
 		if vid_fullscreen.modified:
 
-			rs = ref_h.ref_restart_t.RESTART_FULL
+			rs = ref.RestartKind.FULL
 			vid_fullscreen.modified = False
 		else:
 
-			rs = ref_h.ref_restart_t.RESTART_NO
+			rs = ref.RestartKind.NO
 	else:
 
 		rs = restart_state
-		restart_state = ref_h.ref_restart_t.RESTART_NO
+		restart_state = ref.RestartKind.NO
 
-	if rs == ref_h.ref_restart_t.RESTART_FULL:
+	if rs == ref.RestartKind.FULL:
 
 		# stop sound, because the clients blocks while
 		# we're reloading the renderer. The sound system
@@ -527,7 +526,7 @@ def VID_CheckChanges(): #void
 
 		# reset the client side of the renderer state.
 		cl_main.cl.refresh_prepped = False
-		cl_main.cl.cinematicpalette_active = False
+		cl_main.cl.cinematic_palette_active = False
 
 		# more or less blocks the client.
 		cl_main.cls.disable_screen = True
@@ -555,7 +554,7 @@ def VID_CheckChanges(): #void
 		# unblock the client.
 		cl_main.cls.disable_screen = False
 
-	elif rs == ref_h.ref_restart_t.RESTART_PARTIAL:
+	elif rs == ref.RestartKind.PARTIAL:
 
 		cl_main.cl.refresh_prepped = False
 

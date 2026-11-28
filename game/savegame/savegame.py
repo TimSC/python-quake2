@@ -1141,7 +1141,7 @@ def ReadClient(f, client, save_ver: int): #FILE *, gclient_t *, short (static)
 
 	if save_ver < 3:
 
-		p_client.InitClientResp(client)
+		p_client.init_client_resp(client)
 
 # =========================================================
 
@@ -1197,7 +1197,7 @@ def WriteGame(filename: str, autosave: bool): #const char *, qboolean
 
 	if not autosave:
 
-		p_client.SaveClientData()
+		p_client.save_client_data()
 
 
 	try:

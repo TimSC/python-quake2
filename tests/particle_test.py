@@ -25,7 +25,7 @@ t0 = None
 particle_frames = 0
 visible_frames = 0
 draw_particles = gl3_main.GL3_DrawParticles
-client_think = p_client.ClientThink
+client_think = p_client.client_think
 
 
 def DrawParticles():
@@ -50,7 +50,7 @@ def ClientThink(ent, ucmd):
 
 	global t0
 
-	if cl_main.cls.state.name == "ca_active":
+	if cl_main.cls.state.name == "ACTIVE":
 
 		if t0 is None:
 			t0 = time.monotonic()
@@ -68,5 +68,5 @@ def ClientThink(ent, ucmd):
 
 
 gl3_main.GL3_DrawParticles = DrawParticles
-p_client.ClientThink = ClientThink
+p_client.client_think = ClientThink
 system.main()

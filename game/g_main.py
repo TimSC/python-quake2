@@ -32,6 +32,7 @@ from common.shared import rand
 from common.shared.shared import Q_stricmp
 from common.header.shared import DF_SAME_LEVEL, PRINT_HIGH
 from common.header import shared
+from game import api
 from game.header import game as game_h
 from game.header import local
 from game.player import client as p_client
@@ -42,8 +43,8 @@ from game.player import view as p_view
 #include "header/local.h"
 """
 
-gi = game_h.game_import_t()
-glob = game_h.game_export_t() # Called global in the original C code
+gi = api.GameImports()
+glob = api.GameExports() # Called global in the original C code
 g_edicts = None #edict_t *
 game = local.game_locals_t()
 level = local.level_locals_t()
@@ -156,23 +157,23 @@ def GetGameAPI (gimport): #game_import_t * (returns game_export_t *)
 
 	gi = gimport
 
-	glob.apiversion = game_h.GAME_API_VERSION
+	glob.api_version = api.GAME_API_VERSION
 
-	glob.Init = savegame.InitGame
-	glob.Shutdown = ShutdownGame
-	glob.SpawnEntities = g_spawn.SpawnEntities
-	glob.WriteGame = savegame.WriteGame
-	glob.ReadGame = savegame.ReadGame
-	glob.WriteLevel = savegame.WriteLevel
-	glob.ReadLevel = savegame.ReadLevel
-	glob.ClientThink = p_client.ClientThink
-	glob.ClientConnect = p_client.ClientConnect
-	glob.ClientUserinfoChanged = p_client.ClientUserinfoChanged
-	glob.ClientDisconnect = p_client.ClientDisconnect
-	glob.ClientBegin = p_client.ClientBegin
-	glob.ClientCommand = g_cmds.ClientCommand
-	glob.RunFrame = G_RunFrame
-	glob.ServerCommand = g_svcmds.ServerCommand
+	glob.init = savegame.InitGame
+	glob.shutdown = ShutdownGame
+	glob.spawn_entities = g_spawn.SpawnEntities
+	glob.write_game = savegame.WriteGame
+	glob.read_game = savegame.ReadGame
+	glob.write_level = savegame.WriteLevel
+	glob.read_level = savegame.ReadLevel
+	glob.client_think = p_client.client_think
+	glob.client_connect = p_client.client_connect
+	glob.client_userinfo_changed = p_client.client_userinfo_changed
+	glob.client_disconnect = p_client.client_disconnect
+	glob.client_begin = p_client.client_begin
+	glob.client_command = g_cmds.ClientCommand
+	glob.run_frame = G_RunFrame
+	glob.server_command = g_svcmds.ServerCommand
 
 	#glob.edict_size = sizeof(edict_t)
 
@@ -216,7 +217,7 @@ def ClientEndServerFrames ():
 		ent = g_edicts[1 + i]
 		if not ent.inuse or not ent.client:
 			continue
-		p_view.ClientEndServerFrame (ent)
+		p_view.view.end_server_frame(ent)
 """
 =================
 CreateTargetChangeLevel
@@ -250,7 +251,7 @@ def EndDMLevel ():
 
 	# stay on same level flag
 	if int(dmflags.value) & DF_SAME_LEVEL:
-		p_hud.BeginIntermission (CreateTargetChangeLevel (level.mapname))
+		p_hud.begin_intermission (CreateTargetChangeLevel (level.mapname))
 		return
 
 	# see if it's in the map list
@@ -265,26 +266,26 @@ def EndDMLevel ():
 				i += 1
 				if i >= len(tokens):	# end of list, go to first one
 					if f is None:	# there isn't a first one, same level
-						p_hud.BeginIntermission (CreateTargetChangeLevel (level.mapname))
+						p_hud.begin_intermission (CreateTargetChangeLevel (level.mapname))
 					else:
-						p_hud.BeginIntermission (CreateTargetChangeLevel (f))
+						p_hud.begin_intermission (CreateTargetChangeLevel (f))
 				else:
-					p_hud.BeginIntermission (CreateTargetChangeLevel (tokens[i]))
+					p_hud.begin_intermission (CreateTargetChangeLevel (tokens[i]))
 				return
 			if f is None:
 				f = t
 			i += 1
 
 	if level.nextmap:	# go to a specific map
-		p_hud.BeginIntermission (CreateTargetChangeLevel (level.nextmap))
+		p_hud.begin_intermission (CreateTargetChangeLevel (level.nextmap))
 	else:	# search for a changelevel
 		ent = g_utils.G_Find (None, "classname", "target_changelevel")
 		if not ent:
 			#	# the map designer didn't include a changelevel,
 			#	# so create a fake ent that goes back to the same level
-			p_hud.BeginIntermission (CreateTargetChangeLevel (level.mapname))
+			p_hud.begin_intermission (CreateTargetChangeLevel (level.mapname))
 			return
-		p_hud.BeginIntermission (ent)
+		p_hud.begin_intermission (ent)
 """
 =================
 CheckNeedPass
@@ -410,7 +411,7 @@ def G_RunFrame ():
 				g_monster.M_CheckGround (ent)
 
 		if i > 0 and i <= int(maxclients.value):
-			p_client.ClientBeginServerFrame (ent)
+			p_client.client_begin_server_frame (ent)
 			continue
 
 		g_phys.G_RunEntity (ent)

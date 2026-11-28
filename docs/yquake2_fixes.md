@@ -164,3 +164,46 @@ Found later:
   pops everything and then loops for ever, as `M_PopMenu` at depth 0 only
   calls `M_ForceMenuOff`. Yamagi's C has the same loop. Stop when the
   stack is empty.
+- [ ] **The deathmatch scoreboard hangs the game** (`game/player/hud.py`,
+  `DeathmatchScoreboardMessage`): the port's version of the C's shift loop
+  (`for (k = total; k > j; k--) sorted[k] = sorted[k-1];`) inserts and pops
+  without ever shortening the list, so `while len(sorted_idx) > j` never
+  ends once a player has a higher score than one already sorted (two
+  players, the second with more frags). Insert the player at `j`.
+- [ ] **A player's falling, drowning, lava and slime damage comes from
+  player 1** (`game/player/view.py`, `P_FallingDamage` and
+  `P_WorldEffects`): the port passes `g_edicts[1]`, the first player, as
+  the inflictor and attacker, where the C passes `world` (`&g_edicts[0]`).
+  In coop (or team deathmatch) that is a teammate's damage: with
+  `DF_NO_FRIENDLY_FIRE` the other players can't drown, burn or take falling
+  damage, without it the damage is friendly fire; and a dying player's view
+  turns to face player 1. Pass `g_edicts[0]`.
+- [ ] **The player's model stops animating** (`game/player/view.py`,
+  `G_SetClientFrame`): the C jumps to `newanim` on a transition (crouching,
+  starting or stopping running, leaving the ground) and falls through to it
+  when an animation ends. The port only sets a `newanim` flag, so it first
+  plays the running animation out, and once it ends sets the flag to False:
+  the model then stays on the last frame (an attack's or pain's) with its
+  priority, frozen as other players see it. Follow the C's flow.
+- [ ] **Deathmatch spawns at the spot nearest a player** (`game/player/client.py`,
+  `SelectRandomDeathmatchSpawnPoint`): the C's `do { ... } while (selection--)`
+  tests the value before the decrement; the port's `selection -= 1; if
+  selection <= 0: break` stops one spot early, so it never picks the last
+  spot and can pick the two nearest the players, which the C skips. Test,
+  then decrement.
+- [ ] **Coop players lose their keys at death** (`InitClientResp`): the port
+  assigns `client.pers` to `resp.coop_respawn` where the C copies the
+  struct, so the keys `player_die` keeps there are cleared with the
+  inventory. Copy it (the inventory list, the items shared).
+- [ ] **A coop player's weapon breaks after a respawn** (`PutClientInServer`):
+  `copy.deepcopy(resp.coop_respawn)` copies the items too, so `pers.weapon`
+  isn't in `itemlist` any more and `ITEM_INDEX` raises (weapnext, use,
+  drop). Copy the struct as the C does, the items shared.
+- [ ] **A corpse moves with the respawned player** (`CopyToBodyQue`):
+  `body.s = ent.s` shares the player's entity state where the C copies it,
+  and `body.s.number = ...` then renumbers the player too. Copy it
+  (`body.s.copy(ent.s)`).
+- [ ] **A refused client isn't told why** (`ClientConnect`): the reason is
+  added with `userinfo += "\\rejmsg\\..."` to the game's own string, which
+  the server never sees (the C changes the server's buffer); the client gets
+  only "Connection refused.". Return the userinfo with the answer.

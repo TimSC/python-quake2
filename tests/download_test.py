@@ -62,7 +62,7 @@ t0 = time.time()
 oe = gl1_sdl.RI_EndFrame
 def EF():
 	gamedir = os.path.join(client_home, "dltest")
-	if cl_main.cls.state.name == "ca_active" and cl_main.cl.configstrings[33] == "maps/dlbox.bsp":
+	if cl_main.cls.state.name == "ACTIVE" and cl_main.cl.configstrings[33] == "maps/dlbox.bsp":
 		got_map = open(os.path.join(gamedir, "maps", "dlbox.bsp"), "rb").read() == map_bytes
 		got_sound = open(os.path.join(gamedir, "sound", "dltest", "beep.wav"), "rb").read() == sound_bytes
 		no_missing = not os.path.exists(os.path.join(gamedir, "sound", "dltest", "missing.wav"))

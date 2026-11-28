@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import numpy as np
 from enum import Enum
-from client.vid.header import ref as ref_h
+from client import ref
 from common.header import shared
 
 
@@ -128,7 +128,7 @@ class mleaf_t(object):
 
 
 # screen size info
-r_newrefdef = ref_h.refdef_t()
+r_newrefdef = ref.RefDef()
 vid = None #viddef_t, set by the platform layer
 
 

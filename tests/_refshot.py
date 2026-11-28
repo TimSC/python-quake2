@@ -26,7 +26,7 @@ def RV(fd):
 gl1_main.R_RenderView=RV
 oe=gl1_sdl.RI_EndFrame
 def EF():
-    if cl_main.cls.state.name=="ca_active" and not done[0]:
+    if cl_main.cls.state.name=="ACTIVE" and not done[0]:
         frame[0]+=1
         if frame[0]==CAP:
             frozen[0]=np.array(gl1_main.r_newrefdef.vieworg,dtype=np.float32)

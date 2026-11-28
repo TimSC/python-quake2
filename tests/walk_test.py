@@ -19,9 +19,9 @@ from game.player import client as p_client
 from client import cl_main
 
 st = {"phase": 0, "t0": None, "n": 0, "last": None}
-o_think = p_client.ClientThink
+o_think = p_client.client_think
 def ClientThink(ent, ucmd):
-	if cl_main.cls.state.name == "ca_active":
+	if cl_main.cls.state.name == "ACTIVE":
 		if st["phase"] == 0:
 			# teleport
 			for i in range(3):
@@ -49,6 +49,6 @@ def ClientThink(ent, ucmd):
 			ok = not row[2] and ent.s.origin[2] > sz - 64
 			print("walk: %s (end z %.1f, start z %.1f, in solid %s)" % ("passed" if ok else "FELL", ent.s.origin[2], sz, row[2]))
 			sys.stdout.flush(); os._exit(0)
-p_client.ClientThink = ClientThink
+p_client.client_think = ClientThink
 
 system.main()

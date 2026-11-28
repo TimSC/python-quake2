@@ -450,7 +450,7 @@ def SpawnEntities (mapname, entities, spawnpoint):
 	if g_main.skill.value != skill_level:
 		g_main.gi.cvar_forceset ("skill", "%f" % skill_level)
 
-	p_client.SaveClientData ()
+	p_client.save_client_data ()
 
 	# gi.FreeTags (TAG_LEVEL);  -- Python GC handles this
 
@@ -516,7 +516,7 @@ def SpawnEntities (mapname, entities, spawnpoint):
 
 	G_FindTeams ()
 
-	p_trail.PlayerTrail_Init ()
+	p_trail.trail.init()
 
 #
 # Status bar display programs (from g_spawn.c).
@@ -656,7 +656,7 @@ def SP_worldspawn (self):
 	#---------------
 
 	# reserve some spots for dead player bodies for coop / deathmatch
-	p_client.InitBodyQue ()
+	p_client.init_body_queue ()
 
 	# set configstrings for items
 	g_items.SetItemNames ()

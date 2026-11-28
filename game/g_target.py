@@ -358,7 +358,7 @@ def use_target_changelevel (self, other, activator): #edict_t *, edict_t *, edic
 	if "*" in self.map:	
 		g_main.game.serverflags &= ~SFL_CROSS_TRIGGER_MASK
 
-	p_hud.BeginIntermission (self)
+	p_hud.begin_intermission (self)
 
 
 def SP_target_changelevel (ent): #edict_t *

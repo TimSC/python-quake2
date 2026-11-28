@@ -43,7 +43,7 @@ def drop_client(drop: server_h.client_t) -> None:
 
     if drop.state == CS.cs_spawned:
         # removes the body, among others
-        context.server.game.ClientDisconnect(server_h.CL_EDICT(drop))
+        context.server.game.client_disconnect(server_h.CL_EDICT(drop))
 
     if drop.download:
         filesystem.FS_FreeFile(drop.download)
@@ -78,7 +78,8 @@ def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
     newcl.challenge = challenge  # kept for the checksums
 
     # the game may refuse the client or change its userinfo
-    if not context.server.game.ClientConnect(ent, userinfo):
+    accepted, userinfo = context.server.game.client_connect(ent, userinfo)
+    if not accepted:
         reason = shared_c.Info_ValueForKey(userinfo, "rejmsg")
         refusal = f"print\n{reason}\nConnection refused.\n" if reason else \
             "print\nConnection refused.\n"
@@ -236,7 +237,7 @@ def _run_game_frame() -> None:
     sv.time = sv.framenum * 100
 
     if not cvars.paused.value or cvars.maxclients.value > 1:
-        context.server.game.RunFrame()
+        context.server.game.run_frame()
 
         # never more than one frame behind
         if sv.time < sv_init.svs.realtime:
@@ -343,7 +344,7 @@ def _master_shutdown() -> None:
 def userinfo_changed(cl: server_h.client_t) -> None:
     """Takes the name and the rate from a client's new userinfo."""
     # the game may change it
-    context.server.game.ClientUserinfoChanged(server_h.CL_EDICT(cl), cl.userinfo)
+    context.server.game.client_userinfo_changed(server_h.CL_EDICT(cl), cl.userinfo)
 
     name = shared_c.Info_ValueForKey(cl.userinfo, "name")[:NAME_SIZE - 1]
     cl.name = "".join(chr(ord(c) & 127) for c in name)  # without the high bit

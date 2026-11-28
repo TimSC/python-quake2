@@ -1,1775 +1,1128 @@
+"""The players (Yamagi's player/client.c): their spawn points, connecting,
+entering the game and respawning, dying and the obituaries, the userinfo,
+and each command's movement (``client_think``).
+
+The spawn functions (``SP_info_player_start``, ...) and the callbacks the
+save games name (``player_pain``, ``player_die``, ``body_die``,
+``SP_FixCoopSpots``, ...) keep their C names: the spawn and save tables
+find them by name.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+import math
+from typing import Any
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Interface between client <-> game and client calculations.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-import copy
 import numpy as np
+
+from common import cvar, pmove
 from common.header import shared
-from common.shared import shared as shared_c
+from common.header.shared import ANGLE2SHORT, PITCH, ROLL, SHORT2ANGLE, YAW
 from common.shared import rand
-from common import pmove
-from game import g_main
-from game import g_utils
-from game import g_items
-from game import g_misc
-from game import g_chase
-from game import g_ai
-from game import g_weapon
-from common.shared.shared import Q_stricmp, Info_ValueForKey, Info_SetValueForKey, TO_SHORT
-from common.header.shared import MAX_INFO_STRING, PRINT_HIGH, PRINT_MEDIUM, CS_PLAYERSKINS, MASK_PLAYERSOLID, MASK_DEADSOLID, CHAN_VOICE, CHAN_BODY, ATTN_NORM, EV_PLAYER_TELEPORT, PMF_DUCKED, PMF_TIME_TELEPORT, PMF_NO_PREDICTION, PMF_JUMP_HELD, BUTTON_ANY, BUTTON_ATTACK, MZ_LOGIN, MZ_LOGOUT, ANGLE2SHORT, SHORT2ANGLE, DF_FIXED_FOV, DF_FORCE_RESPAWN, DF_SPAWN_FARTHEST, DF_QUAD_DROP, DF_MODELTEAMS, YAW, PITCH, ROLL
-from common.header.shared import multicast_t, pmtype_t
-
-"""
-#include "../header/local.h"
-#include "../monster/misc/player.h"
-"""
-
-MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
-PM_FREEZE = pmtype_t.PM_FREEZE.value
-PM_SPECTATOR = pmtype_t.PM_SPECTATOR.value
-PM_GIB = pmtype_t.PM_GIB.value
-PM_DEAD = pmtype_t.PM_DEAD.value
-PM_NORMAL = pmtype_t.PM_NORMAL.value
-from game.header.local import FRAMETIME, BODY_QUEUE_SIZE, MOD_FRIENDLY_FIRE, MOD_SUICIDE, MOD_FALLING, MOD_CRUSH, MOD_WATER, MOD_SLIME, MOD_LAVA, MOD_EXPLOSIVE, MOD_BARREL, MOD_EXIT, MOD_TARGET_LASER, MOD_TARGET_BLASTER, MOD_BOMB, MOD_SPLASH, MOD_TRIGGER_HURT, MOD_HELD_GRENADE, MOD_HG_SPLASH, MOD_G_SPLASH, MOD_R_SPLASH, MOD_BFG_BLAST, MOD_BLASTER, MOD_SHOTGUN, MOD_SSHOTGUN, MOD_MACHINEGUN, MOD_CHAINGUN, MOD_GRENADE, MOD_ROCKET, MOD_HYPERBLASTER, MOD_RAILGUN, MOD_BFG_LASER, MOD_BFG_EFFECT, MOD_HANDGRENADE, MOD_TELEFRAG, IT_KEY, IT_AMMO, DEAD_NO, DEAD_DEAD, MOVETYPE_TOSS, MOVETYPE_WALK, MOVETYPE_NOCLIP, FL_NO_KNOCKBACK, FL_POWER_ARMOR, ANIM_DEATH, GIB_ORGANIC, PNOISE_SELF, svc_muzzleflash, svc_stufftext
-from game.header.local import damage_t
-DAMAGE_NO = damage_t.DAMAGE_NO.value
-DAMAGE_YES = damage_t.DAMAGE_YES.value
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-from game.header.game import solid_t
+from common.shared import shared as shared_c
+from common.shared.shared import TO_SHORT, Info_SetValueForKey, Info_ValueForKey, Q_stricmp
+from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_utils
 from game.header import game as game_h
 from game.header import local
-from game.monster.misc import player as player_h
-from game import g_cmds
+from game.header.game import solid_t
+from game.monster.misc import player as frames
 from game.player import hud as p_hud
 from game.player import trail as p_trail
 from game.player import view as p_view
 from game.player import weapon as p_weapon
-SOLID_BBOX = solid_t.SOLID_BBOX.value
-SOLID_NOT = solid_t.SOLID_NOT.value
-SVF_NOCLIENT = game_h.SVF_NOCLIENT
-SVF_DEADMONSTER = game_h.SVF_DEADMONSTER
 
-pm_passent = None  # edict_t *
-
-
-def _SV_FilterPacket (value):
-	# server-side ban list check; not wired up in the Python port
-	return False
-
-
-def _cvar_string (name):
-	# read a cvar's string value directly from the cvar system
-	from common import cvar
-	v = cvar.Cvar_VariableString (name)
-	return v if v is not None else ""
-
-
-def _cvar_value (name):
-	# read a cvar's numeric value directly from the cvar system
-	from common import cvar
-	return cvar.Cvar_VariableValue (name)
-
-
-def _info_validate (userinfo):
-	# simple stand-in for C Info_Validate
-	return isinstance(userinfo, str)
-
-
-def _copy_pmove_state (src):
-	dst = shared.pmove_state_t()
-	dst.pm_type = src.pm_type
-	dst.origin = src.origin.copy()
-	dst.velocity = src.velocity.copy()
-	dst.pm_flags = src.pm_flags
-	dst.pm_time = src.pm_time
-	dst.gravity = src.gravity
-	dst.delta_angles = src.delta_angles.copy()
-	return dst
-
-
-"""
-// this function is an ugly as hell hack to fix some map flaws
-"""
-def SP_FixCoopSpots (self):
-	#edict_t *spot
-	#vec3_t d
-	if not self:
-
-		return
-
-
-	spot = None
-
-	while True:
-		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_start")
-		if not spot:
-			return
-		if not spot.targetname:
-			continue
-		d = self.s.origin - spot.s.origin
-		if shared_c.VectorLength(d) < 550:
-			if (not self.targetname) or (Q_stricmp(self.targetname, spot.targetname) != 0):
-				self.targetname = spot.targetname
-			return
-
-
-"""
-// some maps don't have any coop spots at all, so we need to create them
-"""
-def SP_CreateCoopSpots (self):
-	#edict_t *spot
-	if not self:
-
-		return
-
-
-	if Q_stricmp(g_main.level.mapname, "security") == 0:
-		spot = g_utils.G_Spawn()
-		spot.classname = "info_player_coop"
-		spot.s.origin[0] = 188 - 64
-		spot.s.origin[1] = -164
-		spot.s.origin[2] = 80
-		spot.targetname = "jail3"
-		spot.s.angles[1] = 90
-
-		spot = g_utils.G_Spawn()
-		spot.classname = "info_player_coop"
-		spot.s.origin[0] = 188 + 64
-		spot.s.origin[1] = -164
-		spot.s.origin[2] = 80
-		spot.targetname = "jail3"
-		spot.s.angles[1] = 90
-
-		spot = g_utils.G_Spawn()
-		spot.classname = "info_player_coop"
-		spot.s.origin[0] = 188 + 128
-		spot.s.origin[1] = -164
-		spot.s.origin[2] = 80
-		spot.targetname = "jail3"
-		spot.s.angles[1] = 90
-
-
-"""
- * Some maps have no unnamed (e.g. generic)
- * info_player_start. This is no problem in
- * normal gameplay, but if the map is loaded
- * via console there is a huge chance that
- * the player will spawn in the wrong point.
- * Therefore create an unnamed info_player_start
- * at the correct point.
-"""
-def CreateUnnamedSpawnpoint(self, mapname: str, spotname: str): #const edict_t *, const char *, const char * (static)
-
-	"""
-	edict_t *spot;
-	"""
-
-	if Q_stricmp(g_main.level.mapname, mapname) != 0:
-
-		return
-
-
-	if not self.targetname or Q_stricmp(self.targetname, spotname) != 0:
-
-		return
-
-
-	spot = g_utils.G_SpawnOptional()
-
-	if not spot:
-
-		return
-
-
-	spot.classname = "info_player_start"
-
-	shared.VectorCopy(self.s.origin, spot.s.origin)
-	spot.s.angles[1] = self.s.angles[1]
-
-def SP_CreateUnnamedSpawn(self): #edict_t *
-
-	if not self:
-
-		return
-
-
-	CreateUnnamedSpawnpoint(self, "mine1",  "mintro")
-	CreateUnnamedSpawnpoint(self, "mine2",  "mine1")
-	CreateUnnamedSpawnpoint(self, "mine3",  "mine2a")
-	CreateUnnamedSpawnpoint(self, "mine4",  "mine3")
-	CreateUnnamedSpawnpoint(self, "power2", "power1")
-	CreateUnnamedSpawnpoint(self, "waste1", "power2")
-	CreateUnnamedSpawnpoint(self, "waste2", "waste1")
-	CreateUnnamedSpawnpoint(self, "city2",  "city2NL")
-
-"""
-/*QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32)
-The normal starting point for a level.
-*/
-"""
-def SP_info_player_start (self):
-	if not self:
-
-		return
-
-
-	# Call function to hack unnamed spawn points
-	self.think = SP_CreateUnnamedSpawn
-	self.nextthink = g_main.level.time + FRAMETIME
-
-	if g_main.coop.value and \
-		Q_stricmp(g_main.level.mapname, "security") == 0:
-
-		# invoke one of our gross, ugly, disgusting hacks
-		self.think = SP_CreateCoopSpots
-		self.nextthink = g_main.level.time + FRAMETIME
-
-
-"""
-/*QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)
-potential spawning position for deathmatch games
-*/
-"""
-def SP_info_player_deathmatch (self):
-	if not self:
-
-		return
-
-
-	if not int(g_main.deathmatch.value):
-		g_utils.G_FreeEdict (self)
-		return
-	g_misc.SP_misc_teleporter_dest (self)
-
-
-"""
-/*QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)
-potential spawning position for coop games
-*/
-"""
-def SP_info_player_coop (self):
-	if not self:
-
-		return
-
-
-	if not int(g_main.coop.value):
-		g_utils.G_FreeEdict (self)
-		return
-
-	if (Q_stricmp(g_main.level.mapname, "jail2") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "jail4") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "mintro") == 0)  or \
-	   (Q_stricmp(g_main.level.mapname, "mine1") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "mine2") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "mine3") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "mine4") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "lab") == 0)     or \
-	   (Q_stricmp(g_main.level.mapname, "boss1") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "fact1") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "fact3") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "waste1") == 0)  or \
-	   (Q_stricmp(g_main.level.mapname, "biggun") == 0)  or \
-	   (Q_stricmp(g_main.level.mapname, "space") == 0)   or \
-	   (Q_stricmp(g_main.level.mapname, "command") == 0) or \
-	   (Q_stricmp(g_main.level.mapname, "power2") == 0)  or \
-	   (Q_stricmp(g_main.level.mapname, "strike") == 0)  or \
-	   (Q_stricmp(g_main.level.mapname, "city2") == 0):
-		# invoke one of our gross, ugly, disgusting hacks
-		self.think = SP_FixCoopSpots
-		self.nextthink = g_main.level.time + FRAMETIME
-
-
-"""
-/*QUAKED info_player_intermission (1 0 1) (-16 -16 -24) (16 16 32)
-The deathmatch intermission point will be at one of these
-*/
-"""
-def SP_info_player_intermission (self):
-	pass
-
-
-def player_pain (self, other, kick, damage):
-	# player pain is handled at the end of the frame in P_DamageFeedback
-	pass
-
-
-def IsFemale (ent):
-	#char *info
-	if not ent:
-
-		return False
-
-
-	if not ent.client:
-
-		return False
-
-
-	info = Info_ValueForKey (ent.client.pers.userinfo, "gender")
-
-	if "crakhor" in info:
-
-		return True
-
-
-	if (info[0:1] == 'f') or (info[0:1] == 'F'): # Q2PORT: info[0:1] is "" (C's '\0') for an empty string
-
-		return True
-
-
-	return False
-
-
-def IsNeutral (ent):
-	#char *info
-	if not ent:
-
-		return False
-
-
-	if not ent.client:
-
-		return False
-
-
-	info = Info_ValueForKey (ent.client.pers.userinfo, "gender")
-
-	if "crakhor" in info:
-
-		return False
-
-
-	if (info[0:1] != 'f') and (info[0:1] != 'F') and (info[0:1] != 'm') and (info[0:1] != 'M'): # Q2PORT: as in IsFemale
-
-		return True
-
-
-	return False
-
-
-def ClientObituary (self, inflictor, attacker):
-	#int mod
-	#char *message
-	#char *message2
-	#qboolean ff
-	if int(g_main.coop.value) and attacker and attacker.client:
-		g_main.meansOfDeath |= MOD_FRIENDLY_FIRE
-
-	if int(g_main.deathmatch.value) or int(g_main.coop.value):
-		ff = bool(g_main.meansOfDeath & MOD_FRIENDLY_FIRE)
-		mod = g_main.meansOfDeath & ~MOD_FRIENDLY_FIRE
-		message = None
-		message2 = ""
-
-		if mod == MOD_SUICIDE:
-			message = "suicides"
-		elif mod == MOD_FALLING:
-			message = "cratered"
-		elif mod == MOD_CRUSH:
-			message = "was squished"
-		elif mod == MOD_WATER:
-			message = "sank like a rock"
-		elif mod == MOD_SLIME:
-			message = "melted"
-		elif mod == MOD_LAVA:
-			message = "does a back flip into the lava"
-		elif mod == MOD_EXPLOSIVE or mod == MOD_BARREL:
-			message = "blew up"
-		elif mod == MOD_EXIT:
-			message = "found a way out"
-		elif mod == MOD_TARGET_LASER:
-			message = "saw the light"
-		elif mod == MOD_TARGET_BLASTER:
-			message = "got blasted"
-		elif mod == MOD_BOMB or mod == MOD_SPLASH or mod == MOD_TRIGGER_HURT:
-			message = "was in the wrong place"
-
-		if attacker == self:
-			if mod == MOD_HELD_GRENADE:
-				message = "tried to put the pin back in"
-			elif mod == MOD_HG_SPLASH or mod == MOD_G_SPLASH:
-				if IsNeutral(self):
-					message = "tripped on its own grenade"
-				elif IsFemale(self):
-					message = "tripped on her own grenade"
-				else:
-					message = "tripped on his own grenade"
-			elif mod == MOD_R_SPLASH:
-				if IsNeutral(self):
-					message = "blew itself up"
-				elif IsFemale(self):
-					message = "blew herself up"
-				else:
-					message = "blew himself up"
-			elif mod == MOD_BFG_BLAST:
-				message = "should have used a smaller gun"
-			else:
-				if IsNeutral(self):
-					message = "killed itself"
-				elif IsFemale(self):
-					message = "killed herself"
-				else:
-					message = "killed himself"
-
-		if message:
-			g_main.gi.bprintf (PRINT_MEDIUM, "%s %s.\n" % (self.client.pers.netname, message))
-			if int(g_main.deathmatch.value):
-				self.client.resp.score -= 1
-			self.enemy = None
-			return
-
-		self.enemy = attacker
-		if attacker and attacker.client:
-			if mod == MOD_BLASTER:
-				message = "was blasted by"
-			elif mod == MOD_SHOTGUN:
-				message = "was gunned down by"
-			elif mod == MOD_SSHOTGUN:
-				message = "was blown away by"
-				message2 = "'s super shotgun"
-			elif mod == MOD_MACHINEGUN:
-				message = "was machinegunned by"
-			elif mod == MOD_CHAINGUN:
-				message = "was cut in half by"
-				message2 = "'s chaingun"
-			elif mod == MOD_GRENADE:
-				message = "was popped by"
-				message2 = "'s grenade"
-			elif mod == MOD_G_SPLASH:
-				message = "was shredded by"
-				message2 = "'s shrapnel"
-			elif mod == MOD_ROCKET:
-				message = "ate"
-				message2 = "'s rocket"
-			elif mod == MOD_R_SPLASH:
-				message = "almost dodged"
-				message2 = "'s rocket"
-			elif mod == MOD_HYPERBLASTER:
-				message = "was melted by"
-				message2 = "'s hyperblaster"
-			elif mod == MOD_RAILGUN:
-				message = "was railed by"
-			elif mod == MOD_BFG_LASER:
-				message = "saw the pretty lights from"
-				message2 = "'s BFG"
-			elif mod == MOD_BFG_BLAST:
-				message = "was disintegrated by"
-				message2 = "'s BFG blast"
-			elif mod == MOD_BFG_EFFECT:
-				message = "couldn't hide from"
-				message2 = "'s BFG"
-			elif mod == MOD_HANDGRENADE:
-				message = "caught"
-				message2 = "'s handgrenade"
-			elif mod == MOD_HG_SPLASH:
-				message = "didn't see"
-				message2 = "'s handgrenade"
-			elif mod == MOD_HELD_GRENADE:
-				message = "feels"
-				message2 = "'s pain"
-			elif mod == MOD_TELEFRAG:
-				message = "tried to invade"
-				message2 = "'s personal space"
-			else:
-				message = None
-
-			if message:
-				g_main.gi.bprintf (PRINT_MEDIUM, "%s %s %s%s\n" % (
-					self.client.pers.netname, message, attacker.client.pers.netname, message2))
-				if int(g_main.deathmatch.value):
-					if ff:
-						attacker.client.resp.score -= 1
-					else:
-						attacker.client.resp.score += 1
-				return
-
-	g_main.gi.bprintf (PRINT_MEDIUM, "%s died.\n" % self.client.pers.netname)
-	if int(g_main.deathmatch.value):
-		self.client.resp.score -= 1
-
-
-def TossClientWeapon (self):
-	#gitem_t *item
-	#edict_t *drop
-	#qboolean quad
-	#float spread
-	if not self:
-
-		return
-
-
-	if not int(g_main.deathmatch.value):
-		return
-
-	item = self.client.pers.weapon
-	if not self.client.pers.inventory[self.client.ammo_index]:
-		item = None
-	if item and item.pickup_name == "Blaster":
-		item = None
-
-	if not (int(g_main.dmflags.value) & DF_QUAD_DROP):
-		quad = False
-	else:
-		quad = (self.client.quad_framenum > (g_main.level.framenum + 10))
-
-	if item and quad:
-		spread = 22.5
-	else:
-		spread = 0.0
-
-	if item:
-		self.client.v_angle[YAW] -= spread
-		drop = g_items.Drop_Item (self, item)
-		self.client.v_angle[YAW] += spread
-		drop.spawnflags = local.DROPPED_PLAYER_ITEM
-
-	if quad:
-		self.client.v_angle[YAW] += spread
-		drop = g_items.Drop_Item (self, g_items.FindItemByClassname ("item_quad"))
-		self.client.v_angle[YAW] -= spread
-		drop.spawnflags |= local.DROPPED_PLAYER_ITEM
-
-		drop.touch = g_items.Touch_Item
-		drop.nextthink = g_main.level.time + (self.client.quad_framenum - g_main.level.framenum) * FRAMETIME
-		drop.think = g_utils.G_FreeEdict
-
-
-def LookAtKiller (self, inflictor, attacker):
-	#vec3_t dir
-	if not self:
-
-		return
-
-
-	if attacker and attacker is not g_main.g_edicts[0] and attacker is not self:
-		dir_ = attacker.s.origin - self.s.origin
-	elif inflictor and inflictor is not g_main.g_edicts[0] and inflictor is not self:
-		dir_ = inflictor.s.origin - self.s.origin
-	else:
-		self.client.killer_yaw = self.s.angles[YAW]
-		return
-
-	import math
-	if dir_[0]:
-		self.client.killer_yaw = 180.0 / math.pi * math.atan2(dir_[1], dir_[0])
-	else:
-		self.client.killer_yaw = 0
-		if dir_[1] > 0:
-			self.client.killer_yaw = 90
-		elif dir_[1] < 0:
-			self.client.killer_yaw = -90
-	if self.client.killer_yaw < 0:
-		self.client.killer_yaw += 360
-
-
-def player_die (self, inflictor, attacker, damage, point):
-	#int n
-	if not self or not inflictor or not attacker:
-
-		return
-
-
-	shared.VectorClear (self.avelocity)
-
-	self.takedamage = DAMAGE_YES
-	self.movetype = MOVETYPE_TOSS
-
-	self.s.modelindex2 = 0	# remove linked weapon model
-
-	self.s.angles[0] = 0
-	self.s.angles[2] = 0
-
-	self.s.sound = 0
-	self.client.weapon_sound = 0
-
-	self.maxs[2] = -8
-
-	self.svflags |= SVF_DEADMONSTER
-
-	if not self.deadflag:
-		self.client.respawn_time = g_main.level.time + 1.0
-		LookAtKiller (self, inflictor, attacker)
-		self.client.ps.pmove.pm_type = PM_DEAD
-		ClientObituary (self, inflictor, attacker)
-		TossClientWeapon (self)
-		if int(g_main.deathmatch.value):
-			g_cmds.Cmd_Help_f (self)	# show scores
-
-		# clear inventory
-		# this is kind of ugly, but it's how we want to handle keys in coop
-		for n in range(g_items.itemlist_len):
-			if int(g_main.coop.value) and g_items.itemlist[n].flags & IT_KEY:
-				self.client.resp.coop_respawn.inventory[n] = self.client.pers.inventory[n]
-			self.client.pers.inventory[n] = 0
-
-	# remove powerups
-	self.client.quad_framenum = 0
-	self.client.invincible_framenum = 0
-	self.client.breather_framenum = 0
-	self.client.enviro_framenum = 0
-	self.flags &= ~FL_POWER_ARMOR
-
-	if self.health < -40:
-		# gib (sound is played at end of server frame)
-		self.sounds = g_main.gi.soundindex("misc/udeath.wav")
-		for n in range(4):
-			g_misc.ThrowGib (self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-		g_misc.ThrowClientHead (self, damage)
-
-		self.takedamage = DAMAGE_NO
-	else:
-		# normal death
-		if not self.deadflag:
-			global _death_anim_i
-			_death_anim_i = (_death_anim_i + 1) % 3
-			# start a death animation
-			self.client.anim_priority = ANIM_DEATH
-			if self.client.ps.pmove.pm_flags & PMF_DUCKED:
-				self.s.frame = player_h.FRAME_crdeath1-1
-				self.client.anim_end = player_h.FRAME_crdeath5
-			elif _death_anim_i == 0:
-				self.s.frame = player_h.FRAME_death101-1
-				self.client.anim_end = player_h.FRAME_death106
-			elif _death_anim_i == 1:
-				self.s.frame = player_h.FRAME_death201-1
-				self.client.anim_end = player_h.FRAME_death206
-			else:
-				self.s.frame = player_h.FRAME_death301-1
-				self.client.anim_end = player_h.FRAME_death308
-
-			# sound is played at end of server frame
-			if not self.sounds:
-
-				self.sounds = g_main.gi.soundindex("*death%i.wav" % ((rand.randk() % 4) + 1))
-
-
-	self.deadflag = DEAD_DEAD
-
-	g_main.gi.linkentity (self)
-
-
-_death_anim_i = 0
-
-
-def InitClientPersistant (client):
-	#gitem_t *item
-	if not client:
-
-		return
-
-
-	client.pers = local.client_persistant_t()
-
-	item = g_items.FindItem("Blaster")
-	client.pers.selected_item = local.ITEM_INDEX(item)
-	client.pers.inventory[client.pers.selected_item] = 1
-
-	client.pers.weapon = item
-
-	client.pers.health = 100
-	client.pers.max_health = 100
-
-	client.pers.max_bullets = 200
-	client.pers.max_shells = 100
-	client.pers.max_rockets = 50
-	client.pers.max_grenades = 50
-	client.pers.max_cells = 200
-	client.pers.max_slugs = 50
-
-	client.pers.connected = True
-
-
-def InitClientResp (client):
-	if not client:
-
-		return
-
-
-	client.resp = local.client_respawn_t()
-	client.resp.enterframe = g_main.level.framenum
-	client.resp.coop_respawn = local.client_persistant_t()
-	shared.VectorCopy(client.pers.cmd_angles, client.resp.cmd_angles) if False else None
-	client.resp.coop_respawn = client.pers
-
-
-def SaveClientData ():
-	#int i
-	#edict_t *ent
-	for i in range(int(g_main.game.maxclients)):
-		ent = g_main.g_edicts[1+i]
-		if not ent.inuse:
-			continue
-		g_main.game.clients[i].pers.health = ent.health
-		g_main.game.clients[i].pers.max_health = ent.max_health
-		g_main.game.clients[i].pers.savedFlags = (ent.flags & (local.FL_GODMODE | local.FL_NOTARGET | FL_POWER_ARMOR))
-		if int(g_main.coop.value):
-			g_main.game.clients[i].pers.score = ent.client.resp.score
-
-
-def FetchClientEntData (ent):
-	if not ent:
-
-		return
-
-
-	ent.health = ent.client.pers.health
-	ent.max_health = ent.client.pers.max_health
-	ent.flags |= ent.client.pers.savedFlags
-	if int(g_main.coop.value):
-		ent.client.resp.score = ent.client.pers.score
-
-
-def PlayersRangeFromSpot (spot):
-	#edict_t *player
-	#float bestplayerdistance
-	#vec3_t v
-	#int n
-	#float playerdistance
-	if not spot:
-
-		return 0.0
-
-
-	bestplayerdistance = 9999999
-
-	for n in range(1, int(g_main.maxclients.value)+1):
-		player = g_main.g_edicts[n]
-
-		if not player.inuse:
-			continue
-
-		if player.health <= 0:
-			continue
-
-		v = spot.s.origin - player.s.origin
-		playerdistance = shared_c.VectorLength (v)
-
-		if playerdistance < bestplayerdistance:
-			bestplayerdistance = playerdistance
-
-	return bestplayerdistance
-
-
-def SelectRandomDeathmatchSpawnPoint ():
-	#edict_t *spot, *spot1, *spot2
-	#int count
-	#int selection
-	#float range, range1, range2
-	spot = None
-	range1 = range2 = 99999
-	spot1 = spot2 = None
-	count = 0
-
-	while True:
-		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_deathmatch")
-		if not spot:
-			break
-		count += 1
-		range_ = PlayersRangeFromSpot(spot)
-		if range_ < range1:
-			range1 = range_
-			spot1 = spot
-		elif range_ < range2:
-			range2 = range_
-			spot2 = spot
-
-	if not count:
-		return None
-
-	if count <= 2:
-		spot1 = spot2 = None
-	else:
-		if spot1:
-
-			count -= 1
-
-
-		if spot2:
-
-			count -= 1
-
-
-	selection = rand.randk() % count
-
-	spot = None
-	while True:
-		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_deathmatch")
-		if spot is spot1 or spot is spot2:
-			selection += 1
-		selection -= 1
-		if selection <= 0:
-			break
-
-	return spot
-
-
-def SelectFarthestDeathmatchSpawnPoint ():
-	#edict_t *bestspot
-	#float bestdistance, bestplayerdistance
-	#edict_t *spot
-	spot = None
-	bestspot = None
-	bestdistance = 0
-	while True:
-		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_deathmatch")
-		if not spot:
-			break
-		bestplayerdistance = PlayersRangeFromSpot (spot)
-
-		if bestplayerdistance > bestdistance:
-			bestspot = spot
-			bestdistance = bestplayerdistance
-
-	if bestspot:
-		return bestspot
-
-	# if there is a player just spawned on each and every start spot
-	# we have no choice to turn one into a telefrag meltdown
-	spot = g_utils.G_Find (None, local.FOFS("classname"), "info_player_deathmatch")
-
-	return spot
-
-
-def SelectDeathmatchSpawnPoint ():
-	if (int(g_main.dmflags.value) & DF_SPAWN_FARTHEST):
-		return SelectFarthestDeathmatchSpawnPoint ()
-	else:
-		return SelectRandomDeathmatchSpawnPoint ()
-
-
-def SelectCoopSpawnPoint (ent):
-	#int index
-	#edict_t *spot
-	#char *target
-	if not ent:
-
-		return None
-
-
-	index = g_main.g_edicts.index(ent) - 1
-
-	# player 0 starts in normal player spawn point
-	if not index:
-		return None
-
-	spot = None
-
-	# assume there are four coop spots at each spawnpoint
-	while True:
-		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_coop")
-		if not spot:
-			return None	# we didn't have enough...
-
-		target = spot.targetname
-		if not target:
-			target = ""
-		if Q_stricmp(g_main.game.spawnpoint, target) == 0:
-			# this is a coop spawn point for one of the clients here
-			index -= 1
-			if not index:
-				return spot		# this is it
-
-
-def SelectSpawnPoint (ent, origin, angles):
-	#edict_t *spot
-	spot = None
-
-	shared.VectorClear(origin)
-	shared.VectorClear(angles)
-
-	if not ent:
-
-		return
-
-
-	if int(g_main.deathmatch.value):
-		spot = SelectDeathmatchSpawnPoint ()
-	elif int(g_main.coop.value):
-		spot = SelectCoopSpawnPoint (ent)
-
-	# find a single player start spot
-	if not spot:
-		while True:
-			spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_start")
-			if not spot:
-				break
-			if not g_main.game.spawnpoint and not spot.targetname:
-				break
-
-			if not g_main.game.spawnpoint or not spot.targetname:
-				continue
-
-			if Q_stricmp(g_main.game.spawnpoint, spot.targetname) == 0:
-				break
-
-		if not spot:
-			if not g_main.game.spawnpoint:
-				# there wasn't a spawnpoint without a target, so use any
-				spot = g_utils.G_Find (None, local.FOFS("classname"), "info_player_start")
-			if not spot:
-				g_main.gi.error ("Couldn't find spawn point %s\n" % g_main.game.spawnpoint)
-				return
-
-	# If we are in coop and we didn't find a coop
-	# spawnpoint due to map bugs (not correctly
-	# connected or the map was loaded via console
-	# and thus no previously map is known to the
-	# client) use one in 550 units radius.
-	if g_main.coop.value:
-
-		#int index;
-
-		index = g_main.game.clients.index(ent.client)
-
-		if Q_stricmp(spot.classname, "info_player_start") == 0 and index != 0:
-
-			counter = 0
-
-			while counter < 3:
-
-				#edict_t *coopspot = NULL;
-				#vec3_t d;
-				# FIXME: as in the C, coopspot restarts at NULL on every pass, so this
-				# never ends if the first coop spot is 550 units or more away
-				coopspot = None
-				d = np.zeros((3,), dtype=np.float32)
-
-				coopspot = g_utils.G_Find(coopspot, local.FOFS("classname"), "info_player_coop")
-
-				if not coopspot:
-
-					break
-
-
-				shared.VectorSubtract(coopspot.s.origin, spot.s.origin, d)
-
-				if (shared_c.VectorLength(d) < 550):
-
-					if index == counter:
-
-						spot = coopspot
-						break
-
-					else:
-
-						counter += 1
-
-
-
-
-
-	shared.VectorCopy (spot.s.origin, origin)
-	origin[2] += 9
-	shared.VectorCopy (spot.s.angles, angles)
-
-
-def InitBodyQue ():
-	#int i
-	#edict_t *ent
-	if g_main.deathmatch.value or g_main.coop.value:
-
-		g_main.level.body_que = 0
-
-		for i in range(BODY_QUEUE_SIZE):
-
-			ent = g_utils.G_Spawn()
-			ent.classname = "bodyque"
-
-
-
-def body_die (self, inflictor, attacker, damage, point):
-	#int n
-	if not self:
-
-		return
-
-
-	if self.health < -40:
-		g_main.gi.sound (self, CHAN_BODY, g_main.gi.soundindex ("misc/udeath.wav"), 1, ATTN_NORM, 0)
-		for n in range(4):
-			g_misc.ThrowGib (self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-		self.s.origin[2] -= 48
-		g_misc.ThrowClientHead (self, damage)
-		self.takedamage = DAMAGE_NO
-
-
-def CopyToBodyQue (ent):
-	#edict_t *body
-	# grab a body que and cycle to the next one
-	if not ent:
-
-		return
-
-
-	body = g_main.g_edicts[int(g_main.maxclients.value) + g_main.level.body_que + 1]
-	g_main.level.body_que = (g_main.level.body_que + 1) % BODY_QUEUE_SIZE
-
-	g_main.gi.unlinkentity (ent)
-
-	g_main.gi.unlinkentity (body)
-	body.s = ent.s
-	body.s.number = g_main.g_edicts.index(body)
-
-	body.svflags = ent.svflags
-	shared.VectorCopy (ent.mins, body.mins)
-	shared.VectorCopy (ent.maxs, body.maxs)
-	shared.VectorCopy (ent.absmin, body.absmin)
-	shared.VectorCopy (ent.absmax, body.absmax)
-	shared.VectorCopy (ent.size, body.size)
-	body.solid = ent.solid
-	body.clipmask = ent.clipmask
-	body.owner = ent.owner
-	body.movetype = ent.movetype
-
-	body.die = body_die
-	body.takedamage = DAMAGE_YES
-
-	g_main.gi.linkentity (body)
-
-
-def respawn (self):
-	if not self:
-
-		return
-
-
-	if int(g_main.deathmatch.value) or int(g_main.coop.value):
-		# spectator's don't leave bodies
-		if self.movetype != MOVETYPE_NOCLIP:
-			CopyToBodyQue (self)
-		self.svflags &= ~SVF_NOCLIENT
-		PutClientInServer (self)
-
-		# add a teleportation effect
-		self.s.event = EV_PLAYER_TELEPORT
-
-		# hold in place briefly
-		self.client.ps.pmove.pm_flags = PMF_TIME_TELEPORT
-		self.client.ps.pmove.pm_time = 14
-
-		self.client.respawn_time = g_main.level.time
-
-		return
-
-	# restart the entire server
-	g_main.gi.AddCommandString ("menu_loadgame\n")
-
-
-def spectator_respawn (ent):
-	#int i, numspec
-	# if the user wants to become a spectator, make sure he doesn't
-	# exceed max_spectators
-	if not ent:
-
-		return
-
-
-	if ent.client.pers.spectator:
-		value = Info_ValueForKey (ent.client.pers.userinfo, "spectator")
-		_spec_pw = _cvar_string ("spectator_password")
-		if _spec_pw and _spec_pw != "none" and _spec_pw != value:
-			g_main.gi.cprintf(ent, PRINT_HIGH, "Spectator password incorrect.\n")
-			ent.client.pers.spectator = False
-			g_main.gi.WriteByte (svc_stufftext)
-			g_main.gi.WriteString ("spectator 0\n")
-			g_main.gi.unicast(ent, True)
-			return
-
-		# count spectators
-		numspec = 0
-		for i in range(1, int(g_main.maxclients.value)+1):
-			if g_main.g_edicts[i].inuse and g_main.g_edicts[i].client.pers.spectator:
-				numspec += 1
-
-		if numspec >= int(_cvar_value ("maxspectators")):
-			g_main.gi.cprintf(ent, PRINT_HIGH, "Server spectator limit is full.")
-			ent.client.pers.spectator = False
-			# reset his spectator var
-			g_main.gi.WriteByte (svc_stufftext)
-			g_main.gi.WriteString ("spectator 0\n")
-			g_main.gi.unicast(ent, True)
-			return
-	else:
-		# he was a spectator and wants to join the game
-		# he must have the right password
-		value = Info_ValueForKey (ent.client.pers.userinfo, "password")
-		_pw = _cvar_string ("password")
-		if _pw and _pw != "none" and _pw != value:
-			g_main.gi.cprintf(ent, PRINT_HIGH, "Password incorrect.\n")
-			ent.client.pers.spectator = True
-			g_main.gi.WriteByte (svc_stufftext)
-			g_main.gi.WriteString ("spectator 1\n")
-			g_main.gi.unicast(ent, True)
-			return
-
-	# clear client on respawn
-	ent.client.resp.score = ent.client.pers.score = 0
-
-	ent.svflags &= ~SVF_NOCLIENT
-	PutClientInServer (ent)
-
-	# add a teleportation effect
-	if not ent.client.pers.spectator:
-		# send effect
-		g_main.gi.WriteByte (svc_muzzleflash)
-		g_main.gi.WriteShort (g_main.g_edicts.index(ent))
-		g_main.gi.WriteByte (MZ_LOGIN)
-		g_main.gi.multicast (ent.s.origin, MULTICAST_PVS)
-
-		# hold in place briefly
-		ent.client.ps.pmove.pm_flags = PMF_TIME_TELEPORT
-		ent.client.ps.pmove.pm_time = 14
-
-	ent.client.respawn_time = g_main.level.time
-
-	if ent.client.pers.spectator:
-		g_main.gi.bprintf (PRINT_HIGH, "%s has moved to the sidelines\n" % ent.client.pers.netname)
-	else:
-		g_main.gi.bprintf (PRINT_HIGH, "%s joined the game\n" % ent.client.pers.netname)
-
-
-def PutClientInServer (ent):
-	#vec3_t spawn_origin, spawn_angles
-	#client_persistant_t saved
-	#client_respawn_t resp
-	if not ent:
-
-		return
-
-
-	mins = np.zeros((3,), dtype=np.float32)
-	mins[:] = [-16, -16, -24]
-	maxs = np.zeros((3,), dtype=np.float32)
-	maxs[:] = [16, 16, 32]
-	spawn_origin = np.zeros((3,), dtype=np.float32)
-	spawn_angles = np.zeros((3,), dtype=np.float32)
-
-	# find a spawn point
-	# do it before setting health back up, so farthest
-	# ranging doesn't count this client
-	SelectSpawnPoint (ent, spawn_origin, spawn_angles)
-
-	index = g_main.g_edicts.index(ent) - 1
-	client = ent.client
-
-	# deathmatch wipes most client data every spawn
-	if int(g_main.deathmatch.value):
-		userinfo = client.pers.userinfo
-		resp = client.resp
-		InitClientPersistant (client)
-		ClientUserinfoChanged (ent, userinfo)
-	elif int(g_main.coop.value):
-		userinfo = client.pers.userinfo
-		resp = client.resp
-		resp.coop_respawn.game_helpchanged = client.pers.game_helpchanged
-		resp.coop_respawn.helpchanged = client.pers.helpchanged
-		client.pers = copy.deepcopy(resp.coop_respawn) # C copies the struct
-		ClientUserinfoChanged (ent, userinfo)
-		if resp.score > client.pers.score:
-			client.pers.score = resp.score
-	else:
-		resp = local.client_respawn_t()
-		ClientUserinfoChanged(ent, None)
-
-	# clear everything but the persistant data
-	saved = client.pers
-	client.clear() # memset (client, 0, sizeof(*client));
-	client.pers = saved
-	if client.pers.health <= 0:
-		InitClientPersistant(client)
-	client.resp = resp
-
-	# copy some data from the client to the entity
-	FetchClientEntData (ent)
-
-	# clear entity values
-	ent.groundentity = None
-	ent.client = g_main.game.clients[index]
-	ent.takedamage = DAMAGE_AIM
-	ent.movetype = MOVETYPE_WALK
-	ent.viewheight = 22
-	ent.inuse = True
-	ent.classname = "player"
-	ent.mass = 200
-	ent.solid = SOLID_BBOX
-	ent.deadflag = DEAD_NO
-	ent.air_finished = g_main.level.time + 12
-	ent.clipmask = MASK_PLAYERSOLID
-	ent.model = "players/male/tris.md2"
-	ent.pain = player_pain
-	ent.die = player_die
-	ent.waterlevel = 0
-	ent.watertype = 0
-	ent.flags &= ~FL_NO_KNOCKBACK
-	ent.svflags = 0
-
-	shared.VectorCopy (mins, ent.mins)
-	shared.VectorCopy (maxs, ent.maxs)
-	shared.VectorClear (ent.velocity)
-
-	# clear playerstate values
-	client.ps = shared.player_state_t()
-	client = ent.client
-
-	client.ps.pmove.origin[0] = int(spawn_origin[0]*8)
-	client.ps.pmove.origin[1] = int(spawn_origin[1]*8)
-	client.ps.pmove.origin[2] = int(spawn_origin[2]*8)
-
-	if int(g_main.deathmatch.value) and (int(g_main.dmflags.value) & DF_FIXED_FOV):
-		client.ps.fov = 90
-	else:
-		client.ps.fov = shared_c.atoi(Info_ValueForKey(client.pers.userinfo, "fov"))
-		if client.ps.fov < 1:
-			client.ps.fov = 90
-		elif client.ps.fov > 160:
-			client.ps.fov = 160
-
-	client.ps.gunindex = g_main.gi.modelindex(client.pers.weapon.view_model)
-
-	# clear entity state values
-	ent.s.effects = 0
-	ent.s.modelindex = 255		# will use the skin specified model
-	ent.s.modelindex2 = 255		# custom gun model
-	# sknum is player num and weapon number
-	# weapon number will be added in changeweapon
-	ent.s.skinnum = g_main.g_edicts.index(ent) - 1
-
-	ent.s.frame = 0
-	shared.VectorCopy (spawn_origin, ent.s.origin)
-	ent.s.origin[2] += 1	# make sure off ground
-	shared.VectorCopy (ent.s.origin, ent.s.old_origin)
-
-	# set the delta angle
-	for i in range(3):
-		client.ps.pmove.delta_angles[i] = TO_SHORT(ANGLE2SHORT(spawn_angles[i] - client.resp.cmd_angles[i]))
-
-	ent.s.angles[PITCH] = 0
-	ent.s.angles[YAW] = spawn_angles[YAW]
-	ent.s.angles[ROLL] = 0
-	shared.VectorCopy (ent.s.angles, client.ps.viewangles)
-	shared.VectorCopy (ent.s.angles, client.v_angle)
-
-	# spawn a spectator
-	if client.pers.spectator:
-		client.chase_target = None
-
-		client.resp.spectator = True
-
-		ent.movetype = MOVETYPE_NOCLIP
-		ent.solid = SOLID_NOT
-		ent.svflags |= SVF_NOCLIENT
-		ent.client.ps.gunindex = 0
-		g_main.gi.linkentity (ent)
-		return
-	else:
-		client.resp.spectator = False
-
-	if not g_utils.KillBox (ent):
-		pass	# couldn't spawn in?
-
-	g_main.gi.linkentity (ent)
-
-	# force the current weapon up
-	client.newweapon = client.pers.weapon
-	p_weapon.ChangeWeapon (ent)
-
-
-def ClientBeginDeathmatch (ent):
-	if not ent:
-
-		return
-
-
-	g_utils.G_InitEdict (ent)
-
-	InitClientResp (ent.client)
-
-	# locate ent at a spawn point
-	PutClientInServer (ent)
-
-	if g_main.level.intermissiontime:
-		p_hud.MoveClientToIntermission (ent)
-	else:
-		# send effect
-		g_main.gi.WriteByte (svc_muzzleflash)
-		g_main.gi.WriteShort (g_main.g_edicts.index(ent))
-		g_main.gi.WriteByte (MZ_LOGIN)
-		g_main.gi.multicast (ent.s.origin, MULTICAST_PVS)
-
-	g_main.gi.bprintf (PRINT_HIGH, "%s entered the game\n" % ent.client.pers.netname)
-
-	# make sure all view stuff is valid
-	p_view.ClientEndServerFrame (ent)
-
-
-def ClientBegin (ent):
-	#int i
-	if not ent:
-
-		return
-
-
-	ent.client = g_main.game.clients[g_main.g_edicts.index(ent) - 1]
-
-	if int(g_main.deathmatch.value):
-		ClientBeginDeathmatch (ent)
-		return
-
-	# if there is already a body waiting for us (a loadgame), just
-	# take it, otherwise spawn one from scratch
-	if ent.inuse == True:
-		# the client has cleared the client side viewangles upon
-		# connecting to the server, which is different than the
-		# state when the game is saved, so we need to compensate
-		# with deltaangles
-		for i in range(3):
-			ent.client.ps.pmove.delta_angles[i] = TO_SHORT(ANGLE2SHORT(ent.client.ps.viewangles[i]))
-	else:
-		# a spawn point will completely reinitialize the entity
-		# except for the persistant data that was initialized at
-		# ClientConnect() time
-		g_utils.G_InitEdict (ent)
-		ent.classname = "player"
-		InitClientResp (ent.client)
-		PutClientInServer (ent)
-
-	if g_main.level.intermissiontime:
-		p_hud.MoveClientToIntermission (ent)
-	else:
-		# send effect if in a multiplayer game
-		if g_main.game.maxclients > 1:
-			g_main.gi.WriteByte (svc_muzzleflash)
-			g_main.gi.WriteShort (g_main.g_edicts.index(ent))
-			g_main.gi.WriteByte (MZ_LOGIN)
-			g_main.gi.multicast (ent.s.origin, MULTICAST_PVS)
-
-			g_main.gi.bprintf (PRINT_HIGH, "%s entered the game\n" % ent.client.pers.netname)
-
-	# make sure all view stuff is valid
-	p_view.ClientEndServerFrame (ent)
-
-
-def ClientUserinfoChanged (ent, userinfo):
-	#int playernum
-	if not ent:
-
-		return
-
-
-	if userinfo is None:
-
-		userinfo = ent.client.pers.userinfo
-
-
-	# check for malformed or illegal info strings
-	if not _info_validate(userinfo):
-		userinfo = "\\name\\badinfo\\skin\\male/grunt"
-
-	# set name
-	s = Info_ValueForKey (userinfo, "name")
-	ent.client.pers.netname = s[:16 - 1] # Q_strlcpy into char netname[16]
-
-	# set spectator
-	s = Info_ValueForKey (userinfo, "spectator")
-	# spectators are only supported in deathmatch
-	if int(g_main.deathmatch.value) and s and s != "0":
-		ent.client.pers.spectator = True
-	else:
-		ent.client.pers.spectator = False
-
-	# set skin
-	s = Info_ValueForKey (userinfo, "skin")
-
-	playernum = g_main.g_edicts.index(ent) - 1
-
-	# combine name and skin into a configstring
-	g_main.gi.configstring (CS_PLAYERSKINS+playernum, "%s\\%s" % (ent.client.pers.netname, s))
-
-	# fov
-	if int(g_main.deathmatch.value) and (int(g_main.dmflags.value) & DF_FIXED_FOV):
-		ent.client.ps.fov = 90
-	else:
-		ent.client.ps.fov = shared_c.atoi(Info_ValueForKey(userinfo, "fov"))
-		if ent.client.ps.fov < 1:
-			ent.client.ps.fov = 90
-		elif ent.client.ps.fov > 160:
-			ent.client.ps.fov = 160
-
-	# handedness
-	s = Info_ValueForKey (userinfo, "hand")
-	if len(s):
-		ent.client.pers.hand = shared_c.atoi(s)
-
-	# save off the userinfo in case we want to check something later
-	if userinfo != ent.client.pers.userinfo:
-
-		ent.client.pers.userinfo = userinfo[:MAX_INFO_STRING - 1] # Q_strlcpy
-
-
-def ClientConnect (ent, userinfo):
-	#char *value
-	# check to see if they are on the banned IP list
-	if not ent or userinfo is None:
-
-		return False
-
-
-	value = Info_ValueForKey (userinfo, "ip")
-	if _SV_FilterPacket(value):
-		userinfo += r"\rejmsg\Banned."
-		return False
-
-	# check for a spectator
-	value = Info_ValueForKey (userinfo, "spectator")
-	if int(g_main.deathmatch.value) and value and value != "0":
-		numspec = 0
-		_spec_pw = _cvar_string ("spectator_password")
-		if _spec_pw and _spec_pw != "none" and _spec_pw != value:
-			userinfo += r"\rejmsg\Spectator password required or incorrect."
-			return False
-
-		# count spectators
-		for i in range(int(g_main.maxclients.value)):
-			if g_main.g_edicts[i+1].inuse and g_main.g_edicts[i+1].client.pers.spectator:
-				numspec += 1
-
-		if numspec >= int(_cvar_value ("maxspectators")):
-			userinfo += r"\rejmsg\Server spectator limit is full."
-			return False
-	else:
-		# check for a password
-		value = Info_ValueForKey (userinfo, "password")
-		_pw = _cvar_string ("password")
-		if _pw and _pw != "none" and _pw != value:
-			userinfo += r"\rejmsg\Password required or incorrect."
-			return False
-
-	# they can connect
-	ent.client = g_main.game.clients[g_main.g_edicts.index(ent) - 1]
-
-	# if there is already a body waiting for us (a loadgame), just
-	# take it, otherwise spawn one from scratch
-	if ent.inuse == False:
-		# clear the respawning variables
-		InitClientResp (ent.client)
-		if not g_main.game.autosaved or not ent.client.pers.weapon:
-			InitClientPersistant (ent.client)
-
-	ClientUserinfoChanged (ent, userinfo)
-
-	if g_main.game.maxclients > 1:
-		g_main.gi.dprintf ("%s connected\n" % ent.client.pers.netname)
-
-	ent.svflags = 0 # make sure we start with known default
-	ent.client.pers.connected = True
-	return True
-
-
-def ClientDisconnect (ent):
-	#int playernum
-	if not ent:
-
-		return
-
-
-	if not ent.client:
-
-		return
-
-
-	g_main.gi.bprintf (PRINT_HIGH, "%s disconnected\n" % ent.client.pers.netname)
-
-	# send effect
-	g_main.gi.WriteByte (svc_muzzleflash)
-	g_main.gi.WriteShort (g_main.g_edicts.index(ent))
-	g_main.gi.WriteByte (MZ_LOGOUT)
-	g_main.gi.multicast (ent.s.origin, MULTICAST_PVS)
-
-	g_main.gi.unlinkentity (ent)
-	ent.s.modelindex = 0
-	ent.solid = SOLID_NOT
-	ent.inuse = False
-	ent.classname = "disconnected"
-	ent.client.pers.connected = False
-
-	playernum = g_main.g_edicts.index(ent) - 1
-	g_main.gi.configstring (CS_PLAYERSKINS+playernum, "")
-
-
-def PM_trace (start, mins, maxs, end):
-	if pm_passent.health > 0:
-		return g_main.gi.trace (start, mins, maxs, end, pm_passent, MASK_PLAYERSOLID)
-	else:
-		return g_main.gi.trace (start, mins, maxs, end, pm_passent, MASK_DEADSOLID)
-
-
-# Q2PORT: CheckBlock and PrintPmove are unused debug helpers that sum the raw
-# bytes of C structs; they stay as C.
-"""
-unsigned
-CheckBlock(void *b, int c)
-{
-	int v, i;
-
-	if (!b)
-	{
-		return 0;
-	}
-
-	v = 0;
-
-	for (i = 0; i < c; i++)
-	{
-		v += ((byte *)b)[i];
-	}
-
-	return v;
+MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
+PM = shared.pmtype_t
+PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
+NETNAME_SIZE = 16  # the C's buffer: names are cut to fit
+SPAWN_MINS = (-16, -16, -24)
+SPAWN_MAXS = (16, 16, 32)
+GIB_HEALTH = -40  # under it a body gibs
+GIB_MODEL = "models/objects/gibs/sm_meat/tris.md2"
+
+# the maps whose coop spots need fixing: the gross hack's
+COOP_SPOT_FIX_MAPS = ("jail2", "jail4", "mintro", "mine1", "mine2", "mine3", "mine4", "lab",
+                      "boss1", "fact1", "fact3", "waste1", "biggun", "space", "command",
+                      "power2", "strike", "city2")
+# maps with no unnamed info_player_start: (map, the spot to copy one from)
+UNNAMED_SPAWNS = (("mine1", "mintro"), ("mine2", "mine1"), ("mine3", "mine2a"),
+                  ("mine4", "mine3"), ("power2", "power1"), ("waste1", "power2"),
+                  ("waste2", "waste1"), ("city2", "city2NL"))
+# the obituaries for deaths no player caused
+WORLD_DEATHS = {
+    local.MOD_SUICIDE: "suicides", local.MOD_FALLING: "cratered",
+    local.MOD_CRUSH: "was squished", local.MOD_WATER: "sank like a rock",
+    local.MOD_SLIME: "melted", local.MOD_LAVA: "does a back flip into the lava",
+    local.MOD_EXPLOSIVE: "blew up", local.MOD_BARREL: "blew up",
+    local.MOD_EXIT: "found a way out", local.MOD_TARGET_LASER: "saw the light",
+    local.MOD_TARGET_BLASTER: "got blasted", local.MOD_BOMB: "was in the wrong place",
+    local.MOD_SPLASH: "was in the wrong place", local.MOD_TRIGGER_HURT: "was in the wrong place",
 }
-"""
-
-r"""
-void
-PrintPmove(pmove_t *pm)
-{
-	unsigned c1, c2;
-
-	if (!pm)
-	{
-		return;
-	}
-
-	c1 = CheckBlock(&pm->s, sizeof(pm->s));
-	c2 = CheckBlock(&pm->cmd, sizeof(pm->cmd));
-	gi.dprintf("sv %3i:%i %i\n", pm->cmd.impulse, c1, c2);
+# killing oneself: the message, with the pronoun's three forms
+SUICIDES = {
+    local.MOD_HG_SPLASH: "tripped on {} own grenade",
+    local.MOD_G_SPLASH: "tripped on {} own grenade",
+    local.MOD_R_SPLASH: "blew {}self up",
 }
-"""
-
-def ClientThink (ent, ucmd):
-	global pm_passent
-	#edict_t *other
-	#int i, j
-	if not ent or not ucmd:
-
-		return
-
-
-	client = ent.client
-
-	g_main.level.current_entity = ent
-	client = ent.client
-
-	if g_main.level.intermissiontime:
-		client.ps.pmove.pm_type = PM_FREEZE
-		# can exit intermission after five seconds
-		if g_main.level.time > g_main.level.intermissiontime + 5.0 \
-			and (ucmd.buttons & BUTTON_ANY):
-			g_main.level.exitintermission = True
-		return
-
-	pm_passent = ent
-
-	if ent.client.chase_target:
-		client.resp.cmd_angles[0] = SHORT2ANGLE(ucmd.angles[0])
-		client.resp.cmd_angles[1] = SHORT2ANGLE(ucmd.angles[1])
-		client.resp.cmd_angles[2] = SHORT2ANGLE(ucmd.angles[2])
-	else:
-		# set up for pmove
-		pm = shared.pmove_t()
-
-		if ent.movetype == MOVETYPE_NOCLIP:
-			client.ps.pmove.pm_type = PM_SPECTATOR
-		elif ent.s.modelindex != 255:
-			client.ps.pmove.pm_type = PM_GIB
-		elif ent.deadflag:
-			client.ps.pmove.pm_type = PM_DEAD
-		else:
-			client.ps.pmove.pm_type = PM_NORMAL
-
-		client.ps.pmove.gravity = g_main.sv_gravity.value
-		pm.s = client.ps.pmove
-
-		for i in range(3):
-			pm.s.origin[i] = int(ent.s.origin[i]*8)
-			pm.s.velocity[i] = int(ent.velocity[i]*8)
-
-		# memcmp(&client->old_pmove, &pm.s, sizeof(pm.s))
-		if (list(pm.s.origin) != list(client.old_pmove.origin)) or \
-		   (list(pm.s.velocity) != list(client.old_pmove.velocity)) or \
-		   (pm.s.pm_flags != client.old_pmove.pm_flags) or \
-		   (pm.s.pm_time != client.old_pmove.pm_time) or \
-		   (pm.s.pm_type != client.old_pmove.pm_type) or \
-		   (pm.s.gravity != client.old_pmove.gravity):
-			pm.snapinitial = True
-
-		pm.cmd = ucmd
-
-		pm.trace = PM_trace	# adds default parms
-		pm.pointcontents = g_main.gi.pointcontents
-
-		# perform a pmove
-		pmove.Pmove(pm)
-
-		# save results of pmove
-		client.ps.pmove = pm.s
-		client.old_pmove = _copy_pmove_state(pm.s)
-
-		for i in range(3):
-			ent.s.origin[i] = pm.s.origin[i]*0.125
-			ent.velocity[i] = pm.s.velocity[i]*0.125
-
-		shared.VectorCopy (pm.mins, ent.mins)
-		shared.VectorCopy (pm.maxs, ent.maxs)
-
-		client.resp.cmd_angles[0] = SHORT2ANGLE(ucmd.angles[0])
-		client.resp.cmd_angles[1] = SHORT2ANGLE(ucmd.angles[1])
-		client.resp.cmd_angles[2] = SHORT2ANGLE(ucmd.angles[2])
-
-		if ent.groundentity and not pm.groundentity and (pm.cmd.upmove >= 10) and (pm.waterlevel == 0):
-			g_main.gi.sound(ent, CHAN_VOICE, g_main.gi.soundindex("*jump1.wav"), 1, ATTN_NORM, 0)
-			p_weapon.PlayerNoise(ent, ent.s.origin, PNOISE_SELF)
-
-		ent.viewheight = pm.viewheight
-		ent.waterlevel = pm.waterlevel
-		ent.watertype = pm.watertype
-		ent.groundentity = pm.groundentity
-		if pm.groundentity:
-			ent.groundentity_linkcount = pm.groundentity.linkcount
-
-		if ent.deadflag:
-			client.ps.viewangles[ROLL] = 40
-			client.ps.viewangles[PITCH] = -15
-			client.ps.viewangles[YAW] = client.killer_yaw
-		else:
-			shared.VectorCopy (pm.viewangles, client.v_angle)
-			shared.VectorCopy (pm.viewangles, client.ps.viewangles)
-
-		g_main.gi.linkentity (ent)
-
-		if ent.movetype != MOVETYPE_NOCLIP:
-			g_utils.G_TouchTriggers (ent)
-
-		# touch other objects
-		for i in range(pm.numtouch):
-			other = pm.touchents[i]
-			j = 0
-			while j < i:
-				if pm.touchents[j] == other:
-					break
-				j += 1
-			if j != i:
-				continue	# duplicated
-			if not other.touch:
-				continue
-			other.touch (other, ent, None, None)
-
-	client.oldbuttons = client.buttons
-	client.buttons = ucmd.buttons
-	client.latched_buttons |= client.buttons & ~client.oldbuttons
-
-	# save light level the player is standing on for
-	# monster sighting AI
-	ent.light_level = ucmd.lightlevel
-
-	# fire weapon from final position if needed
-	if client.latched_buttons & BUTTON_ATTACK:
-		if client.resp.spectator:
-			client.latched_buttons = 0
-
-			if client.chase_target:
-				client.chase_target = None
-				client.ps.pmove.pm_flags &= ~PMF_NO_PREDICTION
-			else:
-				g_chase.GetChaseTarget(ent)
-		elif not client.weapon_thunk:
-			client.weapon_thunk = True
-			p_weapon.Think_Weapon (ent)
-
-	if client.resp.spectator:
-		if ucmd.upmove >= 10:
-			if not (client.ps.pmove.pm_flags & PMF_JUMP_HELD):
-				client.ps.pmove.pm_flags |= PMF_JUMP_HELD
-				if client.chase_target:
-					g_chase.ChaseNext(ent)
-				else:
-					g_chase.GetChaseTarget(ent)
-		else:
-			client.ps.pmove.pm_flags &= ~PMF_JUMP_HELD
-
-	# update chase cam if being followed
-	for i in range(1, int(g_main.maxclients.value)+1):
-		other = g_main.g_edicts[i]
-		if other.inuse and other.client.chase_target == ent:
-			g_chase.UpdateChaseCam(other)
+PRONOUNS = {"tripped on {} own grenade": ("its", "her", "his"),
+            "blew {}self up": ("it", "her", "him"), "killed {}self": ("it", "her", "him")}
+# killed by a player: (message, what follows the killer's name)
+KILLS = {
+    local.MOD_BLASTER: ("was blasted by", ""), local.MOD_SHOTGUN: ("was gunned down by", ""),
+    local.MOD_SSHOTGUN: ("was blown away by", "'s super shotgun"),
+    local.MOD_MACHINEGUN: ("was machinegunned by", ""),
+    local.MOD_CHAINGUN: ("was cut in half by", "'s chaingun"),
+    local.MOD_GRENADE: ("was popped by", "'s grenade"),
+    local.MOD_G_SPLASH: ("was shredded by", "'s shrapnel"),
+    local.MOD_ROCKET: ("ate", "'s rocket"), local.MOD_R_SPLASH: ("almost dodged", "'s rocket"),
+    local.MOD_HYPERBLASTER: ("was melted by", "'s hyperblaster"),
+    local.MOD_RAILGUN: ("was railed by", ""),
+    local.MOD_BFG_LASER: ("saw the pretty lights from", "'s BFG"),
+    local.MOD_BFG_BLAST: ("was disintegrated by", "'s BFG blast"),
+    local.MOD_BFG_EFFECT: ("couldn't hide from", "'s BFG"),
+    local.MOD_HANDGRENADE: ("caught", "'s handgrenade"),
+    local.MOD_HG_SPLASH: ("didn't see", "'s handgrenade"),
+    local.MOD_HELD_GRENADE: ("feels", "'s pain"),
+    local.MOD_TELEFRAG: ("tried to invade", "'s personal space"),
+}
+# the standing death animations, taken in turn
+DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
+                    (frames.FRAME_death201, frames.FRAME_death206),
+                    (frames.FRAME_death301, frames.FRAME_death308))
 
 
-def ClientBeginServerFrame (ent):
-	#int buttonMask
-	if not ent:
+class Players:
+    """The C's file statics: the player being moved (for the movement's
+    traces) and the death animation counter, which goes round all players."""
 
-		return
+    def __init__(self) -> None:
+        self.moving: Any = None
+        self.death_animation = 0
 
 
-	client = ent.client
+players = Players()
 
-	if g_main.level.intermissiontime:
-		return
 
-	client = ent.client
+def _mapname_is(name: str) -> bool:
+    return Q_stricmp(g_main.level.mapname, name) == 0
 
-	if int(g_main.deathmatch.value) and \
-		client.pers.spectator != client.resp.spectator and \
-		(g_main.level.time - client.respawn_time) >= 5:
-		spectator_respawn(ent)
-		return
 
-	# run weapon animations if it hasn't been done by a ucmd_t
-	if not client.weapon_thunk and not client.resp.spectator:
-		p_weapon.Think_Weapon (ent)
-	else:
-		client.weapon_thunk = False
+def _number(ent: Any) -> int:
+    return g_main.g_edicts.index(ent)
 
-	if ent.deadflag:
-		# wait for any button just going down
-		if g_main.level.time > client.respawn_time:
-			# in deathmatch, only wait for attack button
-			if int(g_main.deathmatch.value):
-				buttonMask = BUTTON_ATTACK
-			else:
-				buttonMask = -1
 
-			if (client.latched_buttons & buttonMask) or \
-				(int(g_main.deathmatch.value) and (int(g_main.dmflags.value) & DF_FORCE_RESPAWN)):
-				respawn(ent)
-				client.latched_buttons = 0
-		return
+def _muzzle_flash(ent: Any, flash: int) -> None:
+    gi = g_main.gi
+    gi.WriteByte(local.svc_muzzleflash)
+    gi.WriteShort(_number(ent))
+    gi.WriteByte(flash)
+    gi.multicast(ent.s.origin, MULTICAST_PVS)
 
-	# add player trail so monsters can follow
-	if not int(g_main.deathmatch.value):
-		if not g_ai.visible (ent, p_trail.PlayerTrail_LastSpot()):
-			p_trail.PlayerTrail_Add (ent.s.old_origin)
 
-	client.latched_buttons = 0
+def _stuff(ent: Any, text: str) -> None:
+    gi = g_main.gi
+    gi.WriteByte(local.svc_stufftext)
+    gi.WriteString(text)
+    gi.unicast(ent, True)
+
+
+def _password_refused(cvar_name: str, given: str) -> bool:
+    """Whether a password cvar is set (and not "none") and given isn't it."""
+    password = cvar.Cvar_VariableString(cvar_name) or ""
+    return bool(password) and password != "none" and password != given
+
+
+def _count_spectators() -> int:
+    edicts = g_main.g_edicts
+    return sum(1 for i in range(1, int(g_main.maxclients.value) + 1)
+               if edicts[i].inuse and edicts[i].client.pers.spectator)
+
+
+def _player_edicts() -> list[Any]:
+    return [g_main.g_edicts[i] for i in range(1, int(g_main.maxclients.value) + 1)]
+
+
+# Spawn points
+
+def SP_FixCoopSpots(self: Any) -> None:  # noqa: N802
+    """Gives a coop spot the name of the start it's by (an ugly fix of some maps)."""
+    if self is None:
+        return
+    spot = None
+    while True:
+        spot = g_utils.G_Find(spot, local.FOFS("classname"), "info_player_start")
+        if not spot:
+            return
+        if not spot.targetname:
+            continue
+        if shared_c.VectorLength(self.s.origin - spot.s.origin) < 550:
+            if not self.targetname or Q_stricmp(self.targetname, spot.targetname) != 0:
+                self.targetname = spot.targetname
+            return
+
+
+def SP_CreateCoopSpots(self: Any) -> None:  # noqa: N802
+    """Security has no coop spots: three by the jail."""
+    if self is None or not _mapname_is("security"):
+        return
+    for x in (188 - 64, 188 + 64, 188 + 128):
+        spot = g_utils.G_Spawn()
+        spot.classname = "info_player_coop"
+        spot.s.origin[0] = x
+        spot.s.origin[1] = -164
+        spot.s.origin[2] = 80
+        spot.targetname = "jail3"
+        spot.s.angles[1] = 90
+
+
+def _create_unnamed_spawnpoint(self: Any, mapname: str, spotname: str) -> None:
+    if not _mapname_is(mapname):
+        return
+    if not self.targetname or Q_stricmp(self.targetname, spotname) != 0:
+        return
+    spot = g_utils.G_SpawnOptional()
+    if not spot:
+        return
+    spot.classname = "info_player_start"
+    shared.VectorCopy(self.s.origin, spot.s.origin)
+    spot.s.angles[1] = self.s.angles[1]
+
+
+def SP_CreateUnnamedSpawn(self: Any) -> None:  # noqa: N802
+    """Some maps have no unnamed start, where a map loaded from the console
+    starts the player: one where the previous map's would put them."""
+    if self is None:
+        return
+    for mapname, spotname in UNNAMED_SPAWNS:
+        _create_unnamed_spawnpoint(self, mapname, spotname)
+
+
+def SP_info_player_start(self: Any) -> None:  # noqa: N802
+    """QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32): a level's start."""
+    if self is None:
+        return
+    self.think = SP_CreateUnnamedSpawn
+    self.nextthink = g_main.level.time + local.FRAMETIME
+    if g_main.coop.value and _mapname_is("security"):
+        self.think = SP_CreateCoopSpots  # one of the gross, ugly, disgusting hacks
+        self.nextthink = g_main.level.time + local.FRAMETIME
+
+
+def SP_info_player_deathmatch(self: Any) -> None:  # noqa: N802
+    """QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)."""
+    if self is None:
+        return
+    if not int(g_main.deathmatch.value):
+        g_utils.G_FreeEdict(self)
+        return
+    g_misc.SP_misc_teleporter_dest(self)
+
+
+def SP_info_player_coop(self: Any) -> None:  # noqa: N802
+    """QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)."""
+    if self is None:
+        return
+    if not int(g_main.coop.value):
+        g_utils.G_FreeEdict(self)
+        return
+    if any(_mapname_is(name) for name in COOP_SPOT_FIX_MAPS):
+        self.think = SP_FixCoopSpots
+        self.nextthink = g_main.level.time + local.FRAMETIME
+
+
+def SP_info_player_intermission(self: Any) -> None:  # noqa: N802
+    """QUAKED info_player_intermission (1 0 1) (-16 -16 -24) (16 16 32)."""
+
+
+def player_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+    """The pain is the view's, at the frame's end (damage_feedback)."""
+
+
+# Deaths
+
+def _gender(ent: Any) -> str:
+    return Info_ValueForKey(ent.client.pers.userinfo, "gender")
+
+
+def is_female(ent: Any) -> bool:
+    if ent is None or not ent.client:
+        return False
+    gender = _gender(ent)
+    return "crakhor" in gender or gender[:1] in ("f", "F")
+
+
+def is_neutral(ent: Any) -> bool:
+    if ent is None or not ent.client:
+        return False
+    gender = _gender(ent)
+    return "crakhor" not in gender and gender[:1] not in ("f", "F", "m", "M")
+
+
+def _pronoun(ent: Any, message: str) -> str:
+    neutral, female, male = PRONOUNS[message]
+    return message.format(neutral if is_neutral(ent) else female if is_female(ent) else male)
+
+
+def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
+    """Who killed whom, to everyone, and the frags (in coop and deathmatch)."""
+    gi = g_main.gi
+    deathmatch = int(g_main.deathmatch.value)
+    if int(g_main.coop.value) and attacker and attacker.client:
+        g_main.meansOfDeath |= local.MOD_FRIENDLY_FIRE
+
+    if deathmatch or int(g_main.coop.value):
+        friendly_fire = bool(g_main.meansOfDeath & local.MOD_FRIENDLY_FIRE)
+        mod = g_main.meansOfDeath & ~local.MOD_FRIENDLY_FIRE
+        message = WORLD_DEATHS.get(mod)
+        if attacker == self:
+            if mod == local.MOD_HELD_GRENADE:
+                message = "tried to put the pin back in"
+            elif mod == local.MOD_BFG_BLAST:
+                message = "should have used a smaller gun"
+            else:
+                message = _pronoun(self, SUICIDES.get(mod, "killed {}self"))
+        if message:
+            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message}.\n")
+            if deathmatch:
+                self.client.resp.score -= 1
+            self.enemy = None
+            return
+
+        self.enemy = attacker
+        if attacker and attacker.client and mod in KILLS:
+            message, after = KILLS[mod]
+            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message} "
+                       f"{attacker.client.pers.netname}{after}\n")
+            if deathmatch:
+                attacker.client.resp.score += -1 if friendly_fire else 1
+            return
+
+    gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} died.\n")
+    if deathmatch:
+        self.client.resp.score -= 1
+
+
+def toss_client_weapon(self: Any) -> None:
+    """In deathmatch the dead drop their weapon, and the quad (DF_QUAD_DROP)."""
+    if self is None or not int(g_main.deathmatch.value):
+        return
+    client, level = self.client, g_main.level
+    item = client.pers.weapon
+    if not client.pers.inventory[client.ammo_index]:
+        item = None
+    if item and item.pickup_name == "Blaster":
+        item = None
+    quad = bool(int(g_main.dmflags.value) & shared.DF_QUAD_DROP) and (
+        client.quad_framenum > level.framenum + 10)
+    spread = 22.5 if item and quad else 0.0  # the two apart
+    if item:
+        client.v_angle[YAW] -= spread
+        drop = g_items.Drop_Item(self, item)
+        client.v_angle[YAW] += spread
+        drop.spawnflags = local.DROPPED_PLAYER_ITEM
+    if quad:
+        client.v_angle[YAW] += spread
+        drop = g_items.Drop_Item(self, g_items.FindItemByClassname("item_quad"))
+        client.v_angle[YAW] -= spread
+        drop.spawnflags |= local.DROPPED_PLAYER_ITEM
+        drop.touch = g_items.Touch_Item
+        drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
+        drop.think = g_utils.G_FreeEdict
+
+
+def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
+    """Turns the dead player's view to the killer (or what killed them)."""
+    if self is None:
+        return
+    world = g_main.g_edicts[0]
+    if attacker and attacker is not world and attacker is not self:
+        direction = attacker.s.origin - self.s.origin
+    elif inflictor and inflictor is not world and inflictor is not self:
+        direction = inflictor.s.origin - self.s.origin
+    else:
+        self.client.killer_yaw = self.s.angles[YAW]
+        return
+    if direction[0]:
+        self.client.killer_yaw = 180.0 / math.pi * math.atan2(direction[1], direction[0])
+    else:
+        self.client.killer_yaw = 0
+        if direction[1] > 0:
+            self.client.killer_yaw = 90
+        elif direction[1] < 0:
+            self.client.killer_yaw = -90
+    if self.client.killer_yaw < 0:
+        self.client.killer_yaw += 360
+
+
+def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+    if self is None or inflictor is None or attacker is None:
+        return
+    client, gi = self.client, g_main.gi
+    shared.VectorClear(self.avelocity)
+    self.takedamage = local.damage_t.DAMAGE_YES.value
+    self.movetype = local.MOVETYPE_TOSS
+    self.s.modelindex2 = 0  # the weapon model goes
+    self.s.angles[0] = 0
+    self.s.angles[2] = 0
+    self.s.sound = 0
+    client.weapon_sound = 0
+    self.maxs[2] = -8
+    self.svflags |= game_h.SVF_DEADMONSTER
+
+    if not self.deadflag:
+        client.respawn_time = g_main.level.time + 1.0
+        look_at_killer(self, inflictor, attacker)
+        client.ps.pmove.pm_type = PM.PM_DEAD.value
+        client_obituary(self, inflictor, attacker)
+        toss_client_weapon(self)
+        if int(g_main.deathmatch.value):
+            g_cmds.Cmd_Help_f(self)  # the scores
+        # the inventory goes; in coop the keys are kept for the respawn
+        for index in range(g_items.itemlist_len):
+            if int(g_main.coop.value) and g_items.itemlist[index].flags & local.IT_KEY:
+                client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
+            client.pers.inventory[index] = 0
+
+    # and the powerups
+    client.quad_framenum = client.invincible_framenum = 0
+    client.breather_framenum = client.enviro_framenum = 0
+    self.flags &= ~local.FL_POWER_ARMOR
+
+    if self.health < GIB_HEALTH:
+        # the sound is played at the frame's end
+        self.sounds = gi.soundindex("misc/udeath.wav")
+        for _ in range(4):
+            g_misc.ThrowGib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        g_misc.ThrowClientHead(self, damage)
+        self.takedamage = local.damage_t.DAMAGE_NO.value
+    elif not self.deadflag:
+        players.death_animation = (players.death_animation + 1) % 3
+        client.anim_priority = local.ANIM_DEATH
+        if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
+            self.s.frame = frames.FRAME_crdeath1 - 1
+            client.anim_end = frames.FRAME_crdeath5
+        else:
+            first, last = DEATH_ANIMATIONS[players.death_animation]
+            self.s.frame = first - 1
+            client.anim_end = last
+        if not self.sounds:
+            self.sounds = gi.soundindex(f"*death{rand.randk() % 4 + 1}.wav")
+
+    self.deadflag = local.DEAD_DEAD
+    gi.linkentity(self)
+
+
+# What a player keeps
+
+def init_client_persistant(client: Any) -> None:
+    """A new player's state: the blaster and full health."""
+    if client is None:
+        return
+    pers = client.pers = local.client_persistant_t()
+    item = g_items.FindItem("Blaster")
+    pers.selected_item = local.ITEM_INDEX(item)
+    pers.inventory[pers.selected_item] = 1
+    pers.weapon = item
+    pers.health = pers.max_health = 100
+    pers.max_bullets = 200
+    pers.max_shells = 100
+    pers.max_rockets = 50
+    pers.max_grenades = 50
+    pers.max_cells = 200
+    pers.max_slugs = 50
+    pers.connected = True
+
+
+def init_client_resp(client: Any) -> None:
+    if client is None:
+        return
+    client.resp = local.client_respawn_t()
+    client.resp.enterframe = g_main.level.framenum
+    # a copy, as the C's struct assignment: the port shared one, so the
+    # keys kept at death were cleared with the inventory
+    client.resp.coop_respawn = client.pers.copy()
+
+
+def save_client_data() -> None:
+    """Keeps the players' health and flags across a level change (and the score in coop)."""
+    game = g_main.game
+    for index in range(int(game.maxclients)):
+        ent = g_main.g_edicts[1 + index]
+        if not ent.inuse:
+            continue
+        pers = game.clients[index].pers
+        pers.health = ent.health
+        pers.max_health = ent.max_health
+        pers.savedFlags = ent.flags & (local.FL_GODMODE | local.FL_NOTARGET
+                                       | local.FL_POWER_ARMOR)
+        if int(g_main.coop.value):
+            pers.score = ent.client.resp.score
+
+
+def _fetch_client_ent_data(ent: Any) -> None:
+    pers = ent.client.pers
+    ent.health = pers.health
+    ent.max_health = pers.max_health
+    ent.flags |= pers.savedFlags
+    if int(g_main.coop.value):
+        ent.client.resp.score = pers.score
+
+
+# Choosing a spawn point
+
+def players_range_from_spot(spot: Any) -> float:
+    """The distance to the nearest living player."""
+    if spot is None:
+        return 0.0
+    best = 9999999
+    for player in _player_edicts():
+        if not player.inuse or player.health <= 0:
+            continue
+        distance = shared_c.VectorLength(spot.s.origin - player.s.origin)
+        if distance < best:
+            best = distance
+    return best
+
+
+def _deathmatch_spots(spot: Any = None) -> Any:
+    return g_utils.G_Find(spot, local.FOFS("classname"), "info_player_deathmatch")
+
+
+def select_random_deathmatch_spawn_point() -> Any:
+    """A random spot, but not the two nearest a player (with more than two)."""
+    spot = spot1 = spot2 = None
+    range1 = range2 = 99999
+    count = 0
+    while (spot := _deathmatch_spots(spot)):
+        count += 1
+        distance = players_range_from_spot(spot)
+        if distance < range1:
+            range1, spot1 = distance, spot
+        elif distance < range2:
+            range2, spot2 = distance, spot
+    if not count:
+        return None
+    if count <= 2:
+        spot1 = spot2 = None
+    else:
+        count -= bool(spot1) + bool(spot2)
+
+    selection = rand.randk() % count
+    spot = None
+    # the C's do { ... } while (selection--): the port stopped a spot early,
+    # and could pick one of the two nearest
+    while True:
+        spot = _deathmatch_spots(spot)
+        if spot is spot1 or spot is spot2:
+            selection += 1
+        if selection == 0:
+            return spot
+        selection -= 1
+
+
+def select_farthest_deathmatch_spawn_point() -> Any:
+    best_spot = None
+    best_distance = 0
+    spot = None
+    while (spot := _deathmatch_spots(spot)):
+        distance = players_range_from_spot(spot)
+        if distance > best_distance:
+            best_spot, best_distance = spot, distance
+    # a player on every spot: someone gets telefragged
+    return best_spot or _deathmatch_spots()
+
+
+def select_deathmatch_spawn_point() -> Any:
+    if int(g_main.dmflags.value) & shared.DF_SPAWN_FARTHEST:
+        return select_farthest_deathmatch_spawn_point()
+    return select_random_deathmatch_spawn_point()
+
+
+def select_coop_spawn_point(ent: Any) -> Any:
+    """The nth coop spot named for the spawn point, for the nth player; the
+    first player takes the normal start."""
+    if ent is None:
+        return None
+    index = _number(ent) - 1
+    if not index:
+        return None
+    spot = None
+    while True:  # four coop spots by each spawn point, it's assumed
+        spot = g_utils.G_Find(spot, local.FOFS("classname"), "info_player_coop")
+        if not spot:
+            return None
+        if Q_stricmp(g_main.game.spawnpoint, spot.targetname or "") == 0:
+            index -= 1
+            if not index:
+                return spot
+
+
+def _single_player_start() -> Any:
+    """The start named for the spawn point (an unnamed one without a spawn point)."""
+    spawnpoint = g_main.game.spawnpoint
+    spot = None
+    while (spot := g_utils.G_Find(spot, local.FOFS("classname"), "info_player_start")):
+        if not spawnpoint and not spot.targetname:
+            return spot
+        if spawnpoint and spot.targetname and Q_stricmp(spawnpoint, spot.targetname) == 0:
+            return spot
+    if not spawnpoint:
+        # no unnamed one: any
+        spot = g_utils.G_Find(None, local.FOFS("classname"), "info_player_start")
+    if not spot:
+        g_main.gi.error(f"Couldn't find spawn point {spawnpoint}\n")
+    return spot
+
+
+def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
+    shared.VectorClear(origin)
+    shared.VectorClear(angles)
+    if ent is None:
+        return
+    spot = None
+    if int(g_main.deathmatch.value):
+        spot = select_deathmatch_spawn_point()
+    elif int(g_main.coop.value):
+        spot = select_coop_spawn_point(ent)
+    if not spot:
+        spot = _single_player_start()
+        if not spot:
+            return
+
+    # In coop, with no coop spot found (a map's bug, or a map loaded from
+    # the console), one within 550 units
+    if g_main.coop.value:
+        index = g_main.game.clients.index(ent.client)
+        if Q_stricmp(spot.classname, "info_player_start") == 0 and index != 0:
+            counter = 0
+            while counter < 3:
+                # FIXME: as in the C, the search starts again each pass, so
+                # this never ends if the first coop spot is 550 or more away
+                coop_spot = g_utils.G_Find(None, local.FOFS("classname"), "info_player_coop")
+                if not coop_spot:
+                    break
+                distance = np.zeros(3, dtype=np.float32)
+                shared.VectorSubtract(coop_spot.s.origin, spot.s.origin, distance)
+                if shared_c.VectorLength(distance) < 550:
+                    if index == counter:
+                        spot = coop_spot
+                        break
+                    counter += 1
+
+    shared.VectorCopy(spot.s.origin, origin)
+    origin[2] += 9
+    shared.VectorCopy(spot.s.angles, angles)
+
+
+# The bodies the dead leave in coop and deathmatch
+
+def init_body_queue() -> None:
+    if g_main.deathmatch.value or g_main.coop.value:
+        g_main.level.body_que = 0
+        for _ in range(local.BODY_QUEUE_SIZE):
+            g_utils.G_Spawn().classname = "bodyque"
+
+
+def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+    if self is None or self.health >= GIB_HEALTH:
+        return
+    gi = g_main.gi
+    gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
+    for _ in range(4):
+        g_misc.ThrowGib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+    self.s.origin[2] -= 48
+    g_misc.ThrowClientHead(self, damage)
+    self.takedamage = local.damage_t.DAMAGE_NO.value
+
+
+def _copy_to_body_queue(ent: Any) -> None:
+    """Leaves the player's body behind, in the next of the queue's bodies."""
+    level = g_main.level
+    body = g_main.g_edicts[int(g_main.maxclients.value) + level.body_que + 1]
+    level.body_que = (level.body_que + 1) % local.BODY_QUEUE_SIZE
+    g_main.gi.unlinkentity(ent)
+    g_main.gi.unlinkentity(body)
+    # a copy, as the C's struct assignment: the port shared the player's,
+    # so the body moved with the respawned player (and renumbered it)
+    body.s.copy(ent.s)
+    body.s.number = _number(body)
+    body.svflags = ent.svflags
+    for field in ("mins", "maxs", "absmin", "absmax", "size"):
+        shared.VectorCopy(getattr(ent, field), getattr(body, field))
+    body.solid = ent.solid
+    body.clipmask = ent.clipmask
+    body.owner = ent.owner
+    body.movetype = ent.movetype
+    body.die = body_die
+    body.takedamage = local.damage_t.DAMAGE_YES.value
+    g_main.gi.linkentity(body)
+
+
+# Spawning and respawning
+
+def respawn(self: Any) -> None:
+    """In coop and deathmatch a new player at a spawn point; in single player
+    the load game menu."""
+    if self is None:
+        return
+    if not (int(g_main.deathmatch.value) or int(g_main.coop.value)):
+        g_main.gi.AddCommandString("menu_loadgame\n")  # the whole server starts again
+        return
+    if self.movetype != local.MOVETYPE_NOCLIP:
+        _copy_to_body_queue(self)  # spectators leave no body
+    self.svflags &= ~game_h.SVF_NOCLIENT
+    put_client_in_server(self)
+    self.s.event = shared.EV_PLAYER_TELEPORT
+    # held in place briefly
+    self.client.ps.pmove.pm_flags = shared.PMF_TIME_TELEPORT
+    self.client.ps.pmove.pm_time = 14
+    self.client.respawn_time = g_main.level.time
+
+
+def _refuse_spectator_change(ent: Any, message: str, spectator: bool) -> None:
+    g_main.gi.cprintf(ent, shared.PRINT_HIGH, message)
+    ent.client.pers.spectator = spectator
+    _stuff(ent, f"spectator {int(spectator)}\n")
+
+
+def spectator_respawn(ent: Any) -> None:
+    """Joins the spectators or the game (the spectator userinfo changed), if the
+    password and the spectator limit allow."""
+    if ent is None:
+        return
+    pers = ent.client.pers
+    if pers.spectator:
+        if _password_refused("spectator_password", Info_ValueForKey(pers.userinfo, "spectator")):
+            _refuse_spectator_change(ent, "Spectator password incorrect.\n", False)
+            return
+        if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
+            _refuse_spectator_change(ent, "Server spectator limit is full.", False)
+            return
+    elif _password_refused("password", Info_ValueForKey(pers.userinfo, "password")):
+        _refuse_spectator_change(ent, "Password incorrect.\n", True)
+        return
+
+    ent.client.resp.score = pers.score = 0
+    ent.svflags &= ~game_h.SVF_NOCLIENT
+    put_client_in_server(ent)
+    if not pers.spectator:
+        _muzzle_flash(ent, shared.MZ_LOGIN)  # the teleport effect
+        ent.client.ps.pmove.pm_flags = shared.PMF_TIME_TELEPORT  # held briefly
+        ent.client.ps.pmove.pm_time = 14
+    ent.client.respawn_time = g_main.level.time
+    if pers.spectator:
+        g_main.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} has moved to the sidelines\n")
+    else:
+        g_main.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} joined the game\n")
+
+
+def _clamped_fov(userinfo: str) -> int:
+    if int(g_main.deathmatch.value) and int(g_main.dmflags.value) & shared.DF_FIXED_FOV:
+        return 90
+    fov = shared_c.atoi(Info_ValueForKey(userinfo, "fov"))
+    if fov < 1:
+        return 90
+    return min(fov, 160)
+
+
+def put_client_in_server(ent: Any) -> None:
+    """Puts the player at a spawn point, its state new but what it keeps."""
+    if ent is None:
+        return
+    spawn_origin = np.zeros(3, dtype=np.float32)
+    spawn_angles = np.zeros(3, dtype=np.float32)
+    # before the health is back up, so the farthest spot doesn't count this player
+    select_spawn_point(ent, spawn_origin, spawn_angles)
+
+    index = _number(ent) - 1
+    client = ent.client
+    if int(g_main.deathmatch.value):
+        # deathmatch wipes most of it each spawn
+        userinfo = client.pers.userinfo
+        resp = client.resp
+        init_client_persistant(client)
+        client_userinfo_changed(ent, userinfo)
+    elif int(g_main.coop.value):
+        userinfo = client.pers.userinfo
+        resp = client.resp
+        resp.coop_respawn.game_helpchanged = client.pers.game_helpchanged
+        resp.coop_respawn.helpchanged = client.pers.helpchanged
+        # the C's struct copy: the port's deepcopy also copied the items, so
+        # the weapon wasn't in the item list any more
+        client.pers = resp.coop_respawn.copy()
+        client_userinfo_changed(ent, userinfo)
+        if resp.score > client.pers.score:
+            client.pers.score = resp.score
+    else:
+        resp = local.client_respawn_t()
+        client_userinfo_changed(ent, None)
+
+    # all but the persistent state goes
+    saved = client.pers
+    client.clear()
+    client.pers = saved
+    if client.pers.health <= 0:
+        init_client_persistant(client)
+    client.resp = resp
+    _fetch_client_ent_data(ent)
+
+    ent.groundentity = None
+    ent.client = g_main.game.clients[index]
+    ent.takedamage = local.damage_t.DAMAGE_AIM.value
+    ent.movetype = local.MOVETYPE_WALK
+    ent.viewheight = 22
+    ent.inuse = True
+    ent.classname = "player"
+    ent.mass = 200
+    ent.solid = solid_t.SOLID_BBOX.value
+    ent.deadflag = local.DEAD_NO
+    ent.air_finished = g_main.level.time + 12
+    ent.clipmask = shared.MASK_PLAYERSOLID
+    ent.model = "players/male/tris.md2"
+    ent.pain = player_pain
+    ent.die = player_die
+    ent.waterlevel = 0
+    ent.watertype = 0
+    ent.flags &= ~local.FL_NO_KNOCKBACK
+    ent.svflags = 0
+    ent.mins[:] = SPAWN_MINS
+    ent.maxs[:] = SPAWN_MAXS
+    shared.VectorClear(ent.velocity)
+
+    client.ps = shared.player_state_t()
+    client = ent.client
+    for axis in range(3):
+        client.ps.pmove.origin[axis] = int(spawn_origin[axis] * 8)
+    client.ps.fov = _clamped_fov(client.pers.userinfo)
+    client.ps.gunindex = g_main.gi.modelindex(client.pers.weapon.view_model)
+
+    ent.s.effects = 0
+    ent.s.modelindex = PLAYER_MODEL  # the skin's model
+    ent.s.modelindex2 = 255  # the weapon's
+    # the player's number; changing weapon adds the weapon's
+    ent.s.skinnum = _number(ent) - 1
+    ent.s.frame = 0
+    shared.VectorCopy(spawn_origin, ent.s.origin)
+    ent.s.origin[2] += 1  # off the ground
+    shared.VectorCopy(ent.s.origin, ent.s.old_origin)
+
+    for axis in range(3):
+        client.ps.pmove.delta_angles[axis] = TO_SHORT(
+            ANGLE2SHORT(spawn_angles[axis] - client.resp.cmd_angles[axis]))
+    ent.s.angles[PITCH] = 0
+    ent.s.angles[YAW] = spawn_angles[YAW]
+    ent.s.angles[ROLL] = 0
+    shared.VectorCopy(ent.s.angles, client.ps.viewangles)
+    shared.VectorCopy(ent.s.angles, client.v_angle)
+
+    if client.pers.spectator:
+        client.chase_target = None
+        client.resp.spectator = True
+        ent.movetype = local.MOVETYPE_NOCLIP
+        ent.solid = solid_t.SOLID_NOT.value
+        ent.svflags |= game_h.SVF_NOCLIENT
+        ent.client.ps.gunindex = 0
+        g_main.gi.linkentity(ent)
+        return
+    client.resp.spectator = False
+
+    g_utils.KillBox(ent)  # whatever is there dies
+    g_main.gi.linkentity(ent)
+    # the weapon up
+    client.newweapon = client.pers.weapon
+    p_weapon.change_weapon(ent)
+
+
+def _client_begin_deathmatch(ent: Any) -> None:
+    g_utils.G_InitEdict(ent)
+    init_client_resp(ent.client)
+    put_client_in_server(ent)
+    if g_main.level.intermissiontime:
+        p_hud.move_client_to_intermission(ent)
+    else:
+        _muzzle_flash(ent, shared.MZ_LOGIN)
+    g_main.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
+    p_view.view.end_server_frame(ent)  # the view's state valid
+
+
+def client_begin(ent: Any) -> None:
+    """The client is in: the player spawns (or takes its body from a save)."""
+    if ent is None:
+        return
+    ent.client = g_main.game.clients[_number(ent) - 1]
+    if int(g_main.deathmatch.value):
+        _client_begin_deathmatch(ent)
+        return
+    if ent.inuse:
+        # a body waiting, from a load: the client cleared its view angles on
+        # connecting, which the deltas make up for
+        for axis in range(3):
+            ent.client.ps.pmove.delta_angles[axis] = TO_SHORT(
+                ANGLE2SHORT(ent.client.ps.viewangles[axis]))
+    else:
+        # all new but the persistent state ClientConnect made
+        g_utils.G_InitEdict(ent)
+        ent.classname = "player"
+        init_client_resp(ent.client)
+        put_client_in_server(ent)
+    if g_main.level.intermissiontime:
+        p_hud.move_client_to_intermission(ent)
+    elif g_main.game.maxclients > 1:
+        _muzzle_flash(ent, shared.MZ_LOGIN)
+        g_main.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
+    p_view.view.end_server_frame(ent)
+
+
+def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
+    """The name, spectator, skin, fov and hand from the userinfo (None: the kept one)."""
+    if ent is None:
+        return
+    pers = ent.client.pers
+    if userinfo is None:
+        userinfo = pers.userinfo
+    if not isinstance(userinfo, str):  # the C's Info_Validate
+        userinfo = "\\name\\badinfo\\skin\\male/grunt"
+    pers.netname = Info_ValueForKey(userinfo, "name")[:NETNAME_SIZE - 1]
+    # spectators in deathmatch only
+    spectator = Info_ValueForKey(userinfo, "spectator")
+    pers.spectator = bool(int(g_main.deathmatch.value) and spectator and spectator != "0")
+    # the name and skin in the player's configstring
+    g_main.gi.configstring(shared.CS_PLAYERSKINS + _number(ent) - 1,
+                           f"{pers.netname}\\{Info_ValueForKey(userinfo, 'skin')}")
+    ent.client.ps.fov = _clamped_fov(userinfo)
+    hand = Info_ValueForKey(userinfo, "hand")
+    if hand:
+        pers.hand = shared_c.atoi(hand)
+    if userinfo != pers.userinfo:
+        pers.userinfo = userinfo[:shared.MAX_INFO_STRING - 1]
+
+
+def _refused(userinfo: str, reason: str) -> tuple[bool, str]:
+    # the server tells the client the reason (rejmsg); the port's game added
+    # it to its own copy of the string, which the server never saw
+    return False, Info_SetValueForKey(userinfo, "rejmsg", reason)
+
+
+def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
+    """Whether the client may join, and its userinfo (with the reason, rejmsg,
+    when it may not)."""
+    if ent is None or userinfo is None:
+        return False, userinfo
+    # the banned addresses: the port doesn't filter them
+    spectator = Info_ValueForKey(userinfo, "spectator")
+    if int(g_main.deathmatch.value) and spectator and spectator != "0":
+        if _password_refused("spectator_password", spectator):
+            return _refused(userinfo, "Spectator password required or incorrect.")
+        if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
+            return _refused(userinfo, "Server spectator limit is full.")
+    elif _password_refused("password", Info_ValueForKey(userinfo, "password")):
+        return _refused(userinfo, "Password required or incorrect.")
+
+    ent.client = g_main.game.clients[_number(ent) - 1]
+    # a body waiting (a load) keeps its state; otherwise a new one
+    if not ent.inuse:
+        init_client_resp(ent.client)
+        if not g_main.game.autosaved or not ent.client.pers.weapon:
+            init_client_persistant(ent.client)
+    client_userinfo_changed(ent, userinfo)
+    if g_main.game.maxclients > 1:
+        g_main.gi.dprintf(f"{ent.client.pers.netname} connected\n")
+    ent.svflags = 0
+    ent.client.pers.connected = True
+    return True, userinfo
+
+
+def client_disconnect(ent: Any) -> None:
+    if ent is None or not ent.client:
+        return
+    g_main.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} disconnected\n")
+    _muzzle_flash(ent, shared.MZ_LOGOUT)
+    g_main.gi.unlinkentity(ent)
+    ent.s.modelindex = 0
+    ent.solid = solid_t.SOLID_NOT.value
+    ent.inuse = False
+    ent.classname = "disconnected"
+    ent.client.pers.connected = False
+    g_main.gi.configstring(shared.CS_PLAYERSKINS + _number(ent) - 1, "")
+
+
+# The player's movement
+
+def _pmove_trace(start: Any, mins: Any, maxs: Any, end: Any) -> Any:
+    """The movement's traces: the dead go through other bodies."""
+    ent = players.moving
+    mask = shared.MASK_PLAYERSOLID if ent.health > 0 else shared.MASK_DEADSOLID
+    return g_main.gi.trace(start, mins, maxs, end, ent, mask)
+
+
+def _copy_pmove_state(state: Any) -> Any:
+    copy = shared.pmove_state_t()
+    copy.pm_type = state.pm_type
+    copy.origin = state.origin.copy()
+    copy.velocity = state.velocity.copy()
+    copy.pm_flags = state.pm_flags
+    copy.pm_time = state.pm_time
+    copy.gravity = state.gravity
+    copy.delta_angles = state.delta_angles.copy()
+    return copy
+
+
+def _pmove_changed(state: Any, old: Any) -> bool:
+    """The C's memcmp of the movement states (the delta angles aside, as the port's)."""
+    return (list(state.origin) != list(old.origin) or list(state.velocity) != list(old.velocity)
+            or state.pm_flags != old.pm_flags or state.pm_time != old.pm_time
+            or state.pm_type != old.pm_type or state.gravity != old.gravity)
+
+
+def _set_cmd_angles(client: Any, ucmd: Any) -> None:
+    for axis in range(3):
+        client.resp.cmd_angles[axis] = SHORT2ANGLE(ucmd.angles[axis])
+
+
+def _move(ent: Any, ucmd: Any) -> None:
+    """Runs the player's movement, then touches what it moved into."""
+    client = ent.client
+    pm = shared.pmove_t()
+    if ent.movetype == local.MOVETYPE_NOCLIP:
+        client.ps.pmove.pm_type = PM.PM_SPECTATOR.value
+    elif ent.s.modelindex != PLAYER_MODEL:
+        client.ps.pmove.pm_type = PM.PM_GIB.value
+    elif ent.deadflag:
+        client.ps.pmove.pm_type = PM.PM_DEAD.value
+    else:
+        client.ps.pmove.pm_type = PM.PM_NORMAL.value
+    client.ps.pmove.gravity = g_main.sv_gravity.value
+    pm.s = client.ps.pmove
+    for axis in range(3):
+        pm.s.origin[axis] = int(ent.s.origin[axis] * 8)
+        pm.s.velocity[axis] = int(ent.velocity[axis] * 8)
+    if _pmove_changed(pm.s, client.old_pmove):
+        pm.snapinitial = True
+    pm.cmd = ucmd
+    pm.trace = _pmove_trace
+    pm.pointcontents = g_main.gi.pointcontents
+    pmove.Pmove(pm)
+
+    client.ps.pmove = pm.s
+    client.old_pmove = _copy_pmove_state(pm.s)
+    for axis in range(3):
+        ent.s.origin[axis] = pm.s.origin[axis] * 0.125
+        ent.velocity[axis] = pm.s.velocity[axis] * 0.125
+    shared.VectorCopy(pm.mins, ent.mins)
+    shared.VectorCopy(pm.maxs, ent.maxs)
+    _set_cmd_angles(client, ucmd)
+
+    if ent.groundentity and not pm.groundentity and pm.cmd.upmove >= 10 and pm.waterlevel == 0:
+        g_main.gi.sound(ent, shared.CHAN_VOICE, g_main.gi.soundindex("*jump1.wav"), 1,
+                        shared.ATTN_NORM, 0)
+        p_weapon.player_noise(ent, ent.s.origin, local.PNOISE_SELF)
+    ent.viewheight = pm.viewheight
+    ent.waterlevel = pm.waterlevel
+    ent.watertype = pm.watertype
+    ent.groundentity = pm.groundentity
+    if pm.groundentity:
+        ent.groundentity_linkcount = pm.groundentity.linkcount
+    if ent.deadflag:
+        client.ps.viewangles[ROLL] = 40
+        client.ps.viewangles[PITCH] = -15
+        client.ps.viewangles[YAW] = client.killer_yaw
+    else:
+        shared.VectorCopy(pm.viewangles, client.v_angle)
+        shared.VectorCopy(pm.viewangles, client.ps.viewangles)
+    g_main.gi.linkentity(ent)
+    if ent.movetype != local.MOVETYPE_NOCLIP:
+        g_utils.G_TouchTriggers(ent)
+
+    touched = pm.touchents[:pm.numtouch]
+    for index, other in enumerate(touched):
+        if other in touched[:index]:
+            continue  # once each
+        if other.touch:
+            other.touch(other, ent, None, None)
+
+
+def client_think(ent: Any, ucmd: Any) -> None:
+    """A command from the player: its movement, the buttons, the weapon, the
+    spectators' chase cameras."""
+    if ent is None or not ucmd:
+        return
+    level, client = g_main.level, ent.client
+    level.current_entity = ent
+    if level.intermissiontime:
+        client.ps.pmove.pm_type = PM.PM_FREEZE.value
+        # the intermission may end after five seconds
+        if level.time > level.intermissiontime + 5.0 and ucmd.buttons & shared.BUTTON_ANY:
+            level.exitintermission = True
+        return
+
+    players.moving = ent
+    if client.chase_target:
+        _set_cmd_angles(client, ucmd)
+    else:
+        _move(ent, ucmd)
+
+    client.oldbuttons = client.buttons
+    client.buttons = ucmd.buttons
+    client.latched_buttons |= client.buttons & ~client.oldbuttons
+    # the light the player stands in, for the monsters' sight
+    ent.light_level = ucmd.lightlevel
+
+    # the weapon fires from the final position
+    if client.latched_buttons & shared.BUTTON_ATTACK:
+        if client.resp.spectator:
+            client.latched_buttons = 0
+            if client.chase_target:
+                client.chase_target = None
+                client.ps.pmove.pm_flags &= ~shared.PMF_NO_PREDICTION
+            else:
+                g_chase.GetChaseTarget(ent)
+        elif not client.weapon_thunk:
+            client.weapon_thunk = True
+            p_weapon.think_weapon(ent)
+
+    if client.resp.spectator:
+        if ucmd.upmove >= 10:
+            if not client.ps.pmove.pm_flags & shared.PMF_JUMP_HELD:
+                client.ps.pmove.pm_flags |= shared.PMF_JUMP_HELD
+                if client.chase_target:
+                    g_chase.ChaseNext(ent)
+                else:
+                    g_chase.GetChaseTarget(ent)
+        else:
+            client.ps.pmove.pm_flags &= ~shared.PMF_JUMP_HELD
+
+    for other in _player_edicts():
+        if other.inuse and other.client.chase_target == ent:
+            g_chase.UpdateChaseCam(other)
+
+
+def client_begin_server_frame(ent: Any) -> None:
+    """Before the frame's entities run: the weapon (if no command ran it), the
+    respawn after death, and the trail."""
+    if ent is None or g_main.level.intermissiontime:
+        return
+    level, client = g_main.level, ent.client
+    deathmatch = int(g_main.deathmatch.value)
+    if (deathmatch and client.pers.spectator != client.resp.spectator
+            and level.time - client.respawn_time >= 5):
+        spectator_respawn(ent)
+        return
+    if not client.weapon_thunk and not client.resp.spectator:
+        p_weapon.think_weapon(ent)
+    else:
+        client.weapon_thunk = False
+
+    if ent.deadflag:
+        # any button going down (in deathmatch the attack) respawns
+        if level.time > client.respawn_time:
+            buttons = shared.BUTTON_ATTACK if deathmatch else -1
+            if client.latched_buttons & buttons or (
+                    deathmatch and int(g_main.dmflags.value) & shared.DF_FORCE_RESPAWN):
+                respawn(ent)
+                client.latched_buttons = 0
+        return
+
+    # the trail monsters follow
+    if not deathmatch and not g_ai.visible(ent, p_trail.trail.last_spot()):
+        p_trail.trail.add(ent.s.old_origin)
+    client.latched_buttons = 0

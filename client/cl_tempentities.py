@@ -106,7 +106,7 @@ def _vector() -> np.ndarray:
 @dataclass(slots=True, eq=False)
 class Explosion:
     type: ExplosionType = ExplosionType.FREE
-    ent: ref.entity_t = field(default_factory=ref.entity_t)
+    ent: ref.Entity = field(default_factory=ref.Entity)
     frames: int = 0
     light: float = 0.0
     lightcolor: np.ndarray = field(default_factory=_vector)
@@ -127,7 +127,7 @@ class Beam:
 
 @dataclass(slots=True, eq=False)
 class Laser:
-    ent: ref.entity_t = field(default_factory=ref.entity_t)
+    ent: ref.Entity = field(default_factory=ref.Entity)
     endtime: int = 0
 
 
@@ -190,7 +190,7 @@ def beam_segments(length: float, model_length: float) -> tuple[int, float]:
 
 def _hand_multiplier() -> float:
     """1 for a right-handed gun, -1 left-handed, 0 centred."""
-    hand = cl_main.cvars.hand
+    hand = cl_main.client.cvars.hand
     if not hand:
         return 1.0
     return {1: -1.0, 2: 0.0}.get(hand.value, 1.0)
@@ -208,12 +208,12 @@ def _apply_beam_offset(offset: np.ndarray, hand: float, out: np.ndarray) -> None
 def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
     """Where the player's gun is, lerped as the view is, plus a beam's offset."""
     cl = cl_main.cl
-    ps = cl.frame.playerstate
-    oldframe = cl.frames[(cl.frame.serverframe - 1) & common_h.UPDATE_MASK]
-    if oldframe.serverframe != cl.frame.serverframe - 1 or not oldframe.valid:
+    ps = cl.frame.player_state
+    oldframe = cl.frames[(cl.frame.server_frame - 1) & common_h.UPDATE_MASK]
+    if oldframe.server_frame != cl.frame.server_frame - 1 or not oldframe.valid:
         # the previous frame was dropped or invalid
         oldframe = cl.frame
-    ops = oldframe.playerstate
+    ops = oldframe.player_state
     for i in range(3):
         out[i] = (cl.refdef.vieworg[i] + ops.gunoffset[i]
                   + cl.lerpfrac * (ps.gunoffset[i] - ops.gunoffset[i]))
@@ -319,7 +319,7 @@ class TempEntities:
         ex.type = kind
         ex.ent.flags = flags
         # drawn from its second frame
-        ex.start = cl_main.cl.frame.servertime - age
+        ex.start = cl_main.cl.frame.server_time - age
         ex.light = light
         ex.lightcolor[:] = color
         ex.ent.model = self.models[model]
@@ -393,14 +393,14 @@ class TempEntities:
         pos, direction = _read_pos(msg), _read_dir(msg)
         color = 0xD0 if kind == TE.TE_SCREEN_SPARKS.value else 0xB0
         cl_particles.particle_effect(pos, direction, color, 40)
-        if cl_main.cvars.limitsparksounds.value:
+        if cl_main.client.cvars.limitsparksounds.value:
             # Many of these sounds in one frame (the super shotgun into a
             # brain's power screen) made OpenAL Soft before 0.19 turn every
             # other sound and the music down. Yamagi keeps its limit of 16
             # a frame behind this cvar, for old OpenALs and for players who
             # like it.
-            cl_main.num_power_sounds += 1
-            if cl_main.num_power_sounds >= 16:
+            cl_main.client.power_sounds += 1
+            if cl_main.client.power_sounds >= 16:
                 return
         _start_sound(pos, self.sounds["lashit"])
 
@@ -521,7 +521,7 @@ class TempEntities:
         laser.ent.flags = shared.RF_TRANSLUCENT | shared.RF_BEAM
         laser.ent.origin[:] = start
         laser.ent.oldorigin[:] = end
-        laser.ent.alpha = min(max(cl_main.cvars.laseralpha.value, 0.0), 1.0)
+        laser.ent.alpha = min(max(cl_main.client.cvars.laseralpha.value, 0.0), 1.0)
         laser.ent.skinnum = (colors >> ((rand.randk() % 4) * 8)) & 0xFF
         laser.ent.model = None
         laser.ent.frame = 4  # the beam's width
@@ -694,7 +694,7 @@ class TempEntities:
         for b in self.beams:
             if not b.model or b.endtime < cl.time:
                 continue
-            if b.entity == cl.playernum + 1:
+            if b.entity == cl.player_number + 1:
                 # from the player: starts from the view, less its height
                 org[:] = cl.refdef.vieworg
                 org[2] -= 22
@@ -712,7 +712,7 @@ class TempEntities:
                 model_length = 30.0
             _, step = beam_segments(d, model_length)
 
-            ent = ref.entity_t()
+            ent = ref.Entity()
             if b.model is lightning and d <= model_length:
                 # lightning shorter than its model is drawn from the end
                 # back, so it goes through the target, not the tesla mine
@@ -747,7 +747,7 @@ class TempEntities:
         for b in self.heat_beams:
             if not b.model or b.endtime < cl.time:
                 continue
-            by_us = b.entity == cl.playernum + 1
+            by_us = b.entity == cl.player_number + 1
             if by_us:
                 _gun_position(b.offset, hand, org)
             else:
@@ -780,7 +780,7 @@ class TempEntities:
             d = shared_c.VectorNormalize(dist)
             model_length = 32.0
             _, step = beam_segments(d, model_length)
-            ent = ref.entity_t()
+            ent = ref.Entity()
             ent.model = b.model
             ent.flags = shared.RF_FULLBRIGHT
             # DG: fix rogue heatbeam high FOV rendering

@@ -1185,11 +1185,11 @@ def ai_run(self, dist): #edict_t *, float
 		elif self.monsterinfo.aiflags & AI_PURSUIT_LAST_SEEN:
 
 			self.monsterinfo.aiflags &= ~AI_PURSUIT_LAST_SEEN
-			marker = p_trail.PlayerTrail_PickFirst(self)
+			marker = p_trail.trail.pick_first(self)
 
 		else:
 
-			marker = p_trail.PlayerTrail_PickNext(self)
+			marker = p_trail.trail.pick_next(self)
 
 
 		if marker:

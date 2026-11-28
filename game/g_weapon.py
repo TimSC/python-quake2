@@ -257,7 +257,7 @@ def fire_lead (self, start, aimdir, damage, kick, te_impact, hspread, vspread, m
 					g_main.gi.multicast (tr.endpos, MULTICAST_PVS)
 
 					if self.client:
-						p_weapon.PlayerNoise(self, tr.endpos, PNOISE_IMPACT)
+						p_weapon.player_noise(self, tr.endpos, PNOISE_IMPACT)
 
 	# if went through water, determine where the end and make a bubble trail
 	if water:
@@ -339,7 +339,7 @@ def blaster_touch (self, other, plane, surf):
 		return
 
 	if self.owner and self.owner.client:
-		p_weapon.PlayerNoise(self.owner, self.s.origin, PNOISE_IMPACT)
+		p_weapon.player_noise(self.owner, self.s.origin, PNOISE_IMPACT)
 
 	if other.takedamage:
 		if self.spawnflags & 1:
@@ -425,7 +425,7 @@ def Grenade_Explode (ent):
 	dir = [0, 0, 0]
 
 	if ent.owner and ent.owner.client:
-		p_weapon.PlayerNoise(ent.owner, ent.s.origin, PNOISE_IMPACT)
+		p_weapon.player_noise(ent.owner, ent.s.origin, PNOISE_IMPACT)
 
 	if ent.enemy:
 		#float points
@@ -607,7 +607,7 @@ def rocket_touch (ent, other, plane, surf):
 		return
 
 	if ent.owner and ent.owner.client:
-		p_weapon.PlayerNoise(ent.owner, ent.s.origin, PNOISE_IMPACT)
+		p_weapon.player_noise(ent.owner, ent.s.origin, PNOISE_IMPACT)
 
 	# calculate position for the explosion entity
 	shared_c.VectorMA (ent.s.origin, -0.02, ent.velocity, origin)
@@ -734,7 +734,7 @@ def fire_rail (self, start, aimdir, damage, kick):
 		g_main.gi.multicast (tr.endpos, MULTICAST_PHS)
 
 	if self.client:
-		p_weapon.PlayerNoise(self, tr.endpos, PNOISE_IMPACT)
+		p_weapon.player_noise(self, tr.endpos, PNOISE_IMPACT)
 
 
 """
@@ -801,7 +801,7 @@ def bfg_touch (self, other, plane, surf):
 		return
 
 	if self.owner and self.owner.client:
-		p_weapon.PlayerNoise(self.owner, self.s.origin, PNOISE_IMPACT)
+		p_weapon.player_noise(self.owner, self.s.origin, PNOISE_IMPACT)
 
 	# core explosion - prevents firing it into the wall/floor
 	if other.takedamage:

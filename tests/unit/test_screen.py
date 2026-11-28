@@ -33,8 +33,8 @@ def drawing(monkeypatch):
                         lambda x, y, text, scale: calls.append(("string", x, y, text)))
     monkeypatch.setattr(cl_console, "draw_alt_string",
                         lambda x, y, text, scale: calls.append(("alt", x, y, text)))
-    monkeypatch.setattr(cl_main.cls, "state", client_h.connstate_t.ca_active)
-    cl = client_h.client_state_t()
+    monkeypatch.setattr(cl_main.cls, "state", client_h.ConnectionState.ACTIVE)
+    cl = client_h.ClientState()
     cl.refresh_prepped = True
     monkeypatch.setattr(cl_main, "cl", cl)
     monkeypatch.setattr(cl_screen, "screen", cl_screen.Screen())  # not initialized: scale 1
@@ -47,22 +47,22 @@ def pics(calls):
 
 def test_layout_positions_and_pictures(drawing):
     cl_main.cl.configstrings[shared.CS_IMAGES + 5] = "i_health"
-    cl_main.cl.frame.playerstate.stats[1] = 5
+    cl_main.cl.frame.player_state.stats[1] = 5
     cl_screen.execute_layout("xl 10 yb -24 pic 1 xv 0 yv 0 picn p_quad xr -30 yt 4 picn a")
     assert pics(drawing) == [(10, 456, "i_health"), (160, 120, "p_quad"), (610, 4, "a")]
 
 
 def test_layout_if_skips_to_endif(drawing):
-    stats = cl_main.cl.frame.playerstate.stats
+    stats = cl_main.cl.frame.player_state.stats
     stats[2], stats[3] = 0, 1
     cl_screen.execute_layout("if 2 picn hidden endif if 3 picn shown endif picn after")
     assert [name for _, _, name in pics(drawing)] == ["shown", "after"]
 
 
 def test_layout_health_flashes_red_when_low(drawing):
-    stats = cl_main.cl.frame.playerstate.stats
+    stats = cl_main.cl.frame.player_state.stats
     stats[shared.STAT_HEALTH] = 10
-    cl_main.cl.frame.serverframe = 4  # the red half of the flash
+    cl_main.cl.frame.server_frame = 4  # the red half of the flash
     cl_screen.execute_layout("hnum")
     assert [name for _, _, name in pics(drawing)] == ["anum_1", "anum_0"]
 
@@ -76,9 +76,9 @@ def test_layout_strings(drawing):
 
 
 def test_layout_scoreboard_block(drawing):
-    cl_main.cl.clientinfo[2].name = "bob"
-    cl_main.cl.clientinfo[2].icon = object()
-    cl_main.cl.clientinfo[2].iconname = "/players/male/grunt_i.pcx"
+    cl_main.cl.client_info[2].name = "bob"
+    cl_main.cl.client_info[2].icon = object()
+    cl_main.cl.client_info[2].icon_name = "/players/male/grunt_i.pcx"
     cl_screen.execute_layout("client 0 0 2 15 120 3")
     assert ("alt", 192, 120, "bob") in drawing
     assert ("string", 192, 136, "Ping:  120") in drawing
@@ -109,8 +109,8 @@ def test_center_print_echoes_centred_lines(monkeypatch):
 def test_console_slides_at_its_speed(monkeypatch):
     monkeypatch.setattr(cl_screen, "screen", cl_screen.Screen())
     cl_screen.screen.cvars = SimpleNamespace(conspeed=SimpleNamespace(value=3))
-    monkeypatch.setattr(cl_main.cls, "key_dest", client_h.keydest_t.key_console)
-    monkeypatch.setattr(cl_main.cls, "rframetime", 0.1)
+    monkeypatch.setattr(cl_main.cls, "key_dest", client_h.KeyDest.CONSOLE)
+    monkeypatch.setattr(cl_main.cls, "render_frame_time", 0.1)
     cl_screen.run_console()
     assert cl_screen.screen.con_current == pytest.approx(0.3)
     cl_screen.run_console()

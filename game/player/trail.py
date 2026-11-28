@@ -1,145 +1,84 @@
-"""
-Copyright (C) 1997-2001 Id Software, Inc.
+"""The player's trail (Yamagi's player/trail.c): the last spots the player
+stood on, which a monster that has lost sight of them follows. There's no
+trail in deathmatch.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-The player trail, used by monsters to locate the player.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-from game import g_main, g_utils, g_ai
-from common.header import shared
-
-"""
-#include "../header/local.h"
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-TRAIL_LENGTH = 8
+from typing import Any
 
-trail = [None] * TRAIL_LENGTH
-trail_head = 0
-trail_active = False
+import numpy as np
 
-def _next (n):
-	return ((n + 1) & (TRAIL_LENGTH - 1))
+from game import g_ai, g_main, g_utils
 
-def _prev (n):
-	return ((n - 1) & (TRAIL_LENGTH - 1))
+TRAIL_LENGTH = 8  # a power of 2: the indices wrap with a mask
 
 
-def PlayerTrail_Init ():
-	global trail_head, trail_active
-
-	if int(g_main.deathmatch.value):
-		return
-
-	for n in range(TRAIL_LENGTH):
-		trail[n] = g_utils.G_Spawn()
-		trail[n].classname = "player_trail"
-
-	trail_head = 0
-	trail_active = True
+def _next(index: int) -> int:
+    return (index + 1) & (TRAIL_LENGTH - 1)
 
 
-def PlayerTrail_Add (spot): #vec3_t
-	global trail_head
-
-	if not trail_active:
-		return
-
-	shared.VectorCopy (spot, trail[trail_head].s.origin)
-
-	trail[trail_head].timestamp = g_main.level.time
-
-	temp = spot - trail[_prev(trail_head)].s.origin
-	trail[trail_head].s.angles[1] = g_utils.vectoyaw (temp)
-
-	trail_head = _next(trail_head)
+def _previous(index: int) -> int:
+    return (index - 1) & (TRAIL_LENGTH - 1)
 
 
-def PlayerTrail_New (spot): #vec3_t
-	if not trail_active:
-		return
+class PlayerTrail:
+    """A ring of marker entities, the oldest at ``head``."""
 
-	PlayerTrail_Init ()
-	PlayerTrail_Add (spot)
-	"""
-	if (!trail_active)
-		return;
+    def __init__(self) -> None:
+        self.markers: list[Any] = [None] * TRAIL_LENGTH
+        self.head = 0
+        self.active = False
 
-	PlayerTrail_Init ();
-	PlayerTrail_Add (spot);
-	"""
+    def init(self) -> None:
+        """Spawns the markers, at each level's start."""
+        if int(g_main.deathmatch.value):
+            return
+        for index in range(TRAIL_LENGTH):
+            marker = self.markers[index] = g_utils.G_Spawn()
+            marker.classname = "player_trail"
+        self.head = 0
+        self.active = True
 
+    def add(self, spot: np.ndarray) -> None:
+        """Drops the oldest marker at spot, facing away from the one before."""
+        if not self.active:
+            return
+        marker = self.markers[self.head]
+        marker.s.origin[:] = spot
+        marker.timestamp = g_main.level.time
+        marker.s.angles[1] = g_utils.vectoyaw(spot - self.markers[_previous(self.head)].s.origin)
+        self.head = _next(self.head)
 
-def PlayerTrail_PickFirst (self): #edict_t *
-	if not self:
+    def _first_newer(self, monster: Any) -> int:
+        """The oldest marker dropped after the monster last reached one."""
+        index = self.head
+        for _ in range(TRAIL_LENGTH):
+            if self.markers[index].timestamp > monster.monsterinfo.trail_time:
+                break
+            index = _next(index)
+        return index
 
-		return None
+    def pick_first(self, monster: Any) -> Any:
+        """The marker to head for: that one or the one before, if the monster
+        can see it."""
+        if monster is None or not self.active:
+            return None
+        index = self._first_newer(monster)
+        if g_ai.visible(monster, self.markers[index]):
+            return self.markers[index]
+        if g_ai.visible(monster, self.markers[_previous(index)]):
+            return self.markers[_previous(index)]
+        return self.markers[index]
 
+    def pick_next(self, monster: Any) -> Any:
+        if monster is None or not self.active:
+            return None
+        return self.markers[self._first_newer(monster)]
 
-	if not trail_active:
-		return None
-
-	marker = trail_head
-	n = TRAIL_LENGTH
-	while n:
-		if trail[marker].timestamp <= self.monsterinfo.trail_time:
-			marker = _next(marker)
-		else:
-			break
-		n -= 1
-
-	if g_ai.visible(self, trail[marker]):
-		return trail[marker]
-
-	if g_ai.visible(self, trail[_prev(marker)]):
-		return trail[_prev(marker)]
-
-	return trail[marker]
-
-
-def PlayerTrail_PickNext (self): #edict_t *
-	if not self:
-
-		return None
-
-
-	if not trail_active:
-		return None
-
-	marker = trail_head
-	n = TRAIL_LENGTH
-	while n:
-		if trail[marker].timestamp <= self.monsterinfo.trail_time:
-			marker = _next(marker)
-		else:
-			break
-		n -= 1
-
-	return trail[marker]
+    def last_spot(self) -> Any:
+        return self.markers[_previous(self.head)]
 
 
-def PlayerTrail_LastSpot ():
-	return trail[_prev(trail_head)]
-	"""
-	return trail[PREV(trail_head)];
-	"""
+# Module state, as the game's, until the game's state is an object
+trail = PlayerTrail()

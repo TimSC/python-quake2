@@ -205,22 +205,22 @@ def toggle_console() -> None:
     """The toggleconsole command: a single player game pauses while it's down."""
     cl_screen.end_loading_plaque()
     cls = cl_main.cls
-    if cl_main.cl.attractloop:
+    if cl_main.cl.attract_loop:
         cmdparser.Cbuf_AddText("killserver\n")
         return
-    if cls.state == client_h.connstate_t.ca_disconnected:
+    if cls.state == client_h.ConnectionState.DISCONNECTED:
         cmdparser.Cbuf_AddText("d1\n")  # start the demo loop again
         return
 
     cl_keyboard.command_line.clear()
     console.clear_notify()
-    was_down = cls.key_dest == client_h.keydest_t.key_console
+    was_down = cls.key_dest == client_h.KeyDest.CONSOLE
     menu.force_menu_off()  # (sets key_dest)
     if was_down:
         cvar.Cvar_Set("paused", "0")
         _toggle_music(vorbis.PAUSE)
     else:
-        cls.key_dest = client_h.keydest_t.key_console
+        cls.key_dest = client_h.KeyDest.CONSOLE
         if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.Com_ServerState():
             cvar.Cvar_Set("paused", "1")
             _toggle_music(vorbis.PLAY)
@@ -229,18 +229,18 @@ def toggle_console() -> None:
 def toggle_chat() -> None:
     cls = cl_main.cls
     cl_keyboard.command_line.clear()
-    if cls.key_dest == client_h.keydest_t.key_console:
-        if cls.state == client_h.connstate_t.ca_active:
+    if cls.key_dest == client_h.KeyDest.CONSOLE:
+        if cls.state == client_h.ConnectionState.ACTIVE:
             menu.force_menu_off()
-            cls.key_dest = client_h.keydest_t.key_game
+            cls.key_dest = client_h.KeyDest.GAME
     else:
-        cls.key_dest = client_h.keydest_t.key_console
+        cls.key_dest = client_h.KeyDest.CONSOLE
     console.clear_notify()
 
 
 def _message_mode(team: bool) -> None:
     cl_keyboard.chat.team = team
-    cl_main.cls.key_dest = client_h.keydest_t.key_message
+    cl_main.cls.key_dest = client_h.KeyDest.MESSAGE
 
 
 def dump() -> None:
@@ -294,11 +294,11 @@ def _blink() -> int:
 def _draw_input() -> None:
     """The line being typed, with its prompt and cursor, at the console's foot."""
     cls = cl_main.cls
-    if cls.key_dest == client_h.keydest_t.key_menu:
+    if cls.key_dest == client_h.KeyDest.MENU:
         return
     # the console draws it while down, and always when not in a game
-    in_game = cls.state == client_h.connstate_t.ca_active
-    if cls.key_dest != client_h.keydest_t.key_console and in_game:
+    in_game = cls.state == client_h.ConnectionState.ACTIVE
+    if cls.key_dest != client_h.KeyDest.CONSOLE and in_game:
         return
 
     scale = cl_screen.console_scale()
@@ -338,7 +338,7 @@ def draw_notify() -> None:
         _draw_line(text, v * scale, scale)
         v += 8
 
-    if cl_main.cls.key_dest == client_h.keydest_t.key_message:
+    if cl_main.cls.key_dest == client_h.KeyDest.MESSAGE:
         if cl_keyboard.chat.team:
             draw_string(8 * scale, v * scale, "say_team:", scale)
             skip = 11
@@ -416,8 +416,8 @@ def draw_console(frac: float) -> None:
         row -= 1
 
     cls = cl_main.cls
-    if cls.downloadname and (cls.download or cls.downloadposition):
-        bar = download_bar(cls.downloadname, cls.downloadpercent, console.linewidth)
+    if cls.download_name and (cls.download or cls.download_position):
+        bar = download_bar(cls.download_name, cls.download_percent, console.linewidth)
         y = int((lines - 12 * scale) / scale)
         for i, c in enumerate(bar):
             vid.Draw_CharScaled(((i + 1) << 3) * scale, y * scale, ord(c), scale)

@@ -37,8 +37,8 @@ def events(monkeypatch, backend):
                         lambda key, down, special: got.append((key, down)))
     monkeypatch.setattr(sdl2.cl_keyboard, "char_event", lambda c: got.append(chr(c)))
     monkeypatch.setattr(sdl2.cl_main, "cls", SimpleNamespace(
-        key_dest=sdl2.client_h.keydest_t.key_game))
-    monkeypatch.setattr(sdl2.cl_main, "cvars", SimpleNamespace(paused=value(0)))
+        key_dest=sdl2.client_h.KeyDest.GAME))
+    monkeypatch.setattr(sdl2.cl_main.client, "cvars", SimpleNamespace(paused=value(0)))
     monkeypatch.setattr(sdl2.vid, "vid_fullscreen", value(0))
     monkeypatch.setattr(sdl2.vid.glimp_sdl2, "GLimp_GrabInput", lambda grab: None)
     monkeypatch.setattr(sdl2.system, "Sys_Milliseconds", lambda: 1234)

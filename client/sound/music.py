@@ -183,7 +183,7 @@ class MusicPlayer:
         if self.status == vorbis.PLAY and self.shuffle.modified:
             self.shuffle.modified = False  # changed before the last track finished
         elif self.status == vorbis.STOP and self.shuffle.modified:
-            if E.cl_main.cls.state == E.client_h.connstate_t.ca_disconnected:
+            if E.cl_main.cls.state == E.client_h.ConnectionState.DISCONNECTED:
                 self.mapcdtrack = 0  # the full screen console: track 0, no music
             # playback stopped and shuffle changed: play the map's track
             self.shuffle.modified = False
@@ -234,10 +234,10 @@ class MusicPlayer:
 
         playback = self.shuffle.value
         state = E.cl_main.cls.state
-        connstate = E.client_h.connstate_t
+        connstate = E.client_h.ConnectionState
         # Loading a map, restarting sound or video, the console or nothing
         # played yet: play the asked track, and shuffle from it next time.
-        if ((not immediate and state in (connstate.ca_connecting, connstate.ca_connected))
+        if ((not immediate and state in (connstate.CONNECTING, connstate.CONNECTED))
                 or immediate or self.curfile == -1):
             current = number
             playback = 0

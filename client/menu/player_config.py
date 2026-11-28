@@ -178,7 +178,7 @@ class PlayerConfigMenu:
             qmenu.start_popup(menu.popup, "No player models\nwere found", 3000)
 
         # the skin cvar is model/skin
-        skin_cvar = cl_main.cvars.skin.string[:shared.MAX_QPATH - 1]
+        skin_cvar = cl_main.client.cvars.skin.string[:shared.MAX_QPATH - 1]
         slash = shared_c.Q_strchrs(skin_cvar, "/\\")
         model_name, skin_name = ((skin_cvar[:slash], skin_cvar[slash + 1:]) if slash is not None
                                  else ("male", "grunt"))
@@ -193,7 +193,7 @@ class PlayerConfigMenu:
         self.menu.x = int(vid.viddef.width / 2 - 95 * scale)
         self.menu.y = int(vid.viddef.height / (2 * scale) - 97)
         self.menu.items.clear()
-        qmenu.init_field(self.name, cl_main.cvars.name.string, 20, 20)
+        qmenu.init_field(self.name, cl_main.client.cvars.name.string, 20, 20)
         self.icon.x = int(((vid.viddef.width / scale - 95) / 2) - 87)
         self.icon.y = int(((vid.viddef.height / (2 * scale))) - 72)
         self.model.x = self.skin.x = self.handedness.x = self.rate.x = int(-56 * scale)
@@ -216,7 +216,7 @@ class PlayerConfigMenu:
                      self.handedness, title("connect speed", 56, 156), self.rate, download):
             qmenu.add_item(self.menu, item)
 
-    def _animate(self, entities: list[ref.entity_t], time: int) -> None:
+    def _animate(self, entities: list[ref.Entity], time: int) -> None:
         if not self.preview_start:
             self.preview_start = cvar.Cvar_Get("cl_model_preview_start", "84",
                                                shared.CVAR_ARCHIVE)
@@ -233,7 +233,7 @@ class PlayerConfigMenu:
         model, skin = self.selected()
         if not model or not skin:
             return
-        refdef = ref.refdef_t()
+        refdef = ref.RefDef()
         refdef.x = int(vid.viddef.width / 2)
         refdef.y = int(vid.viddef.height / 2 - 72 * scale)
         refdef.width = int(144 * scale)
@@ -242,7 +242,7 @@ class PlayerConfigMenu:
         refdef.fov_y = cl_view.calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
         refdef.time = cl_main.cls.realtime * 0.001
 
-        entities = [ref.entity_t(), ref.entity_t()]
+        entities = [ref.Entity(), ref.Entity()]
         entities[0].model = vid.R_RegisterModel(f"players/{model}/tris.md2")
         entities[0].skin = vid.R_RegisterSkin(f"players/{model}/{skin}.pcx")
         now = system.Sys_Milliseconds()

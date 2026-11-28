@@ -54,9 +54,9 @@ def G_FreeEdict(ed):
 	return o_free(ed)
 g_utils.G_FreeEdict = G_FreeEdict
 
-o_think = p_client.ClientThink
+o_think = p_client.client_think
 def ClientThink(ent, ucmd):
-	if cl_main.cls.state.name == "ca_active":
+	if cl_main.cls.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time(); wrap_trace()
 		if T() > 1 and T() < 5:
 			ucmd.buttons |= shared.BUTTON_ATTACK
@@ -64,7 +64,7 @@ def ClientThink(ent, ucmd):
 	if st["t0"] and T() > 8:
 		print("fire: done fired %d bolts tracked %d" % (st["fired"], len(st["bolts"])))
 		sys.stdout.flush(); os._exit(0)
-p_client.ClientThink = ClientThink
+p_client.client_think = ClientThink
 
 o_build = sv_entities.build_client_frame
 def SV_BuildClientFrame(cl):
@@ -81,11 +81,11 @@ sv_entities.build_client_frame = SV_BuildClientFrame
 o_cf = cl_main.run_frame
 def CL_Frame(*args):
 	o_cf(*args)
-	if cl_main.cls.state.name != "ca_active": return
+	if cl_main.cls.state.name != "ACTIVE": return
 	fr = cl_main.cl.frame
 	nums = set()
 	for i in range(fr.num_entities):
-		s = cl_main.parse_entities[(fr.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)]
+		s = cl_main.client.parse_entities[(fr.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["recv"] += 1

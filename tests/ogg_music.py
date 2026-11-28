@@ -59,7 +59,7 @@ st = {"t0": None, "step": 0}
 
 oe = gl1_sdl.RI_EndFrame
 def EF():
-	if cl_main.cls.state.name == "ca_active":
+	if cl_main.cls.state.name == "ACTIVE":
 		if st["t0"] is None:
 			st["t0"] = time.time()
 		t = time.time() - st["t0"]

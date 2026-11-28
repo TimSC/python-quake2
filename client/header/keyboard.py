@@ -1,43 +1,13 @@
-"""
-Copyright (C) 1997-2001 Id Software, Inc.
+"""The key numbers (Yamagi's keyboard.h): what the platform layer passes to
+the key system, and the names binds and configs use for them (see
+``cl_keyboard``). A printable ASCII key is its own character's code.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
-USA.
-
-=======================================================================
-
-The header file for the upper level key event processing
-
-=======================================================================
-"""
-from __future__ import annotations
-
-"""
-#include "../../common/header/shared.h" /* for qboolean etc */
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-MAXCMDLINE = 1024
-NUM_KEY_LINES = 32
+MAXCMDLINE = 1024  # the console's command line
+NUM_KEY_LINES = 32  # the command lines kept
 
-joy_altselector_pressed = False #extern qboolean, Q2PORT: defined in input/sdl2.c (group 14)
-
-"""
- * these are the key numbers that should be passed to Key_Event
- * they must be matched by the low level key event processing!
-"""
 K_TAB = 9
 K_ENTER = 13
 K_ESCAPE = 27
@@ -45,10 +15,10 @@ K_ESCAPE = 27
 # just use 'a' (yes, lowercase) or '2' or whatever, however there are
 # some special cases when writing/parsing configs (space or quotes or
 # also ; and $ have a special meaning there so we use e.g. "SPACE" instead),
-# see keynames[] in cl_keyboard.c
+# see KEY_NAMES in client/cl_keyboard.py
 K_SPACE = 32
 K_BACKSPACE = 127
-K_COMMAND = 128	# "Windows Key"
+K_COMMAND = 128  # "Windows Key"
 K_CAPSLOCK = 129
 K_POWER = 130
 K_PAUSE = 131
@@ -105,7 +75,7 @@ K_MOUSE4 = 181
 K_MOUSE5 = 182
 K_MWHEELDOWN = 183
 K_MWHEELUP = 184
-K_SUPER = 185	# TODO: what is this? SDL doesn't seem to know it..
+K_SUPER = 185  # TODO: what is this? SDL doesn't seem to know it..
 K_COMPOSE = 186
 K_MODE = 187
 K_HELP = 188
@@ -119,8 +89,8 @@ K_UNDO = 193
 # The scancode name corresponds to the key at that position on US-QWERTY keyboards
 # *not* the one in the local layout (e.g. German 'Ö' key is K_SC_SEMICOLON)
 # !!! NOTE: if you add a scancode here, make sure to also add it to:
-# 1. keynames[] in cl_keyboard.c
-# 2. IN_TranslateScancodeToQ2Key() in input/sdl.c
+# 1. KEY_NAMES in client/cl_keyboard.py
+# 2. SCANCODE_NAMES in client/input/sdl2.py
 K_SC_A = 194
 K_SC_B = 195
 K_SC_C = 196
@@ -163,9 +133,9 @@ K_SC_PERIOD = 230
 K_SC_SLASH = 231
 # leaving out lots of key incl. from keypad, we already handle them as normal keys
 K_SC_NONUSBACKSLASH = 232
-K_SC_INTERNATIONAL1 = 233	# used on Asian keyboards, see footnotes in USB doc
+K_SC_INTERNATIONAL1 = 233  # used on Asian keyboards, see footnotes in USB doc
 K_SC_INTERNATIONAL2 = 234
-K_SC_INTERNATIONAL3 = 235	# Yen
+K_SC_INTERNATIONAL3 = 235  # Yen
 K_SC_INTERNATIONAL4 = 236
 K_SC_INTERNATIONAL5 = 237
 K_SC_INTERNATIONAL6 = 238
@@ -205,17 +175,17 @@ K_PADDLE_RIGHT_1 = 263
 K_PADDLE_LEFT_1 = 264
 K_PADDLE_RIGHT_2 = 265
 K_PADDLE_LEFT_2 = 266
-K_TOUCHPAD = 267	# SDL_CONTROLLER_BUTTON_MAX - 1, SDL2 limit
+K_TOUCHPAD = 267  # SDL_CONTROLLER_BUTTON_MAX - 1, SDL2 limit
 K_BTN_MISC2 = 268
 K_BTN_MISC3 = 269
 K_BTN_MISC4 = 270
 K_BTN_MISC5 = 271
-K_BTN_MISC6 = 272	# SDL_GAMEPAD_BUTTON_COUNT - 1, current SDL3 count
-K_TRIG_LEFT = 273	# buttons for triggers (axes)
+K_BTN_MISC6 = 272  # SDL_GAMEPAD_BUTTON_COUNT - 1, current SDL3 count
+K_TRIG_LEFT = 273  # buttons for triggers (axes)
 K_TRIG_RIGHT = 274
 # Add other gamepad keys before this one, adjust from SDL 2/3 definitions, and
 # add the corresponding _ALT key below! Respect the order, must be the same as above.
-# Also, verify if cl_keyboard.c needs a refactor on its arrays.
+# Also, check whether client/cl_keyboard.py's tables need changing.
 K_BTN_SOUTH_ALT = 275
 K_JOY_FIRST_BTN_ALT = K_BTN_SOUTH_ALT
 K_BTN_EAST_ALT = 276
@@ -246,32 +216,3 @@ K_BTN_MISC6_ALT = 300
 K_TRIG_LEFT_ALT = 301
 K_TRIG_RIGHT_ALT = 302
 K_LAST = 303
-
-"""
-extern char		*keybindings[K_LAST];
-extern int		key_repeats[K_LAST];
-extern qboolean	keydown[K_LAST];
-extern int		anykeydown;
-extern char		chat_buffer[];
-extern int		chat_bufferlen;
-extern int		chat_cursorpos;
-extern qboolean	chat_team;
-"""
-
-# Q2PORT: the keypad keys as characters, used by the port's platform layer
-keypadMapping = {
-	K_KP_SLASH: ord('/'),
-	K_KP_MINUS: ord('-'),
-	K_KP_PLUS: ord('+'),
-	K_KP_HOME: ord('7'),
-	K_KP_UPARROW: ord('8'),
-	K_KP_PGUP: ord('9'),
-	K_KP_LEFTARROW: ord('4'),
-	K_KP_5: ord('5'),
-	K_KP_RIGHTARROW: ord('6'),
-	K_KP_END: ord('1'),
-	K_KP_DOWNARROW: ord('2'),
-	K_KP_PGDN: ord('3'),
-	K_KP_INS: ord('0'),
-	K_KP_DEL: ord('.'),
-}

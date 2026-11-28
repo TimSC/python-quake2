@@ -41,10 +41,10 @@ class Scene:
     """
 
     def __init__(self) -> None:
-        self.entities = [ref.entity_t() for _ in range(ref.MAX_ENTITIES)]
-        self.particles = [ref.particle_t() for _ in range(ref.MAX_PARTICLES)]
-        self.lights = [ref.dlight_t() for _ in range(ref.MAX_DLIGHTS)]
-        self.light_styles = [ref.lightstyle_t() for _ in range(ref.MAX_LIGHTSTYLES)]
+        self.entities = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
+        self.particles = [ref.Particle() for _ in range(ref.MAX_PARTICLES)]
+        self.lights = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
+        self.light_styles = [ref.LightStyle() for _ in range(ref.MAX_LIGHTSTYLES)]
         self.num_entities = 0
         self.num_particles = 0
         self.num_lights = 0
@@ -54,7 +54,7 @@ class Scene:
         self.num_particles = 0
         self.num_lights = 0
 
-    def add_entity(self, ent: ref.entity_t) -> None:
+    def add_entity(self, ent: ref.Entity) -> None:
         if self.num_entities >= ref.MAX_ENTITIES:
             return
         self.entities[self.num_entities] = ent.copy()
@@ -151,7 +151,7 @@ def _test_particles() -> None:
 def _test_entities() -> None:
     """cl_testentities: 32 player models in front of the view."""
     cl = cl_main.cl
-    scene.entities[:] = [ref.entity_t() for _ in range(ref.MAX_ENTITIES)]
+    scene.entities[:] = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
     scene.num_entities = 32
     for i in range(scene.num_entities):
         ent = scene.entities[i]
@@ -159,14 +159,14 @@ def _test_entities() -> None:
         f = float(64 * (i // 4) + 128)
         for j in range(3):
             ent.origin[j] = cl.refdef.vieworg[j] + cl.v_forward[j] * f + cl.v_right[j] * r
-        ent.model = cl.baseclientinfo.model
-        ent.skin = cl.baseclientinfo.skin
+        ent.model = cl.base_client_info.model
+        ent.skin = cl.base_client_info.skin
 
 
 def _test_lights() -> None:
     """cl_testlights: 32 colored lights in front of the view."""
     cl = cl_main.cl
-    scene.lights[:] = [ref.dlight_t() for _ in range(ref.MAX_DLIGHTS)]
+    scene.lights[:] = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
     scene.num_lights = 32
     for i in range(scene.num_lights):
         light = scene.lights[i]
@@ -242,7 +242,7 @@ def prep_refresh() -> None:
     for i in range(shared.MAX_CLIENTS):
         if configstrings[shared.CS_PLAYERSKINS + i]:
             cl_parse.parse_clientinfo(i)
-    cl_parse.load_clientinfo(cl.baseclientinfo, "unnamed\\male/grunt")
+    cl_parse.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
 
     _loading("sky")
     rotate = shared_c.atof(configstrings[shared.CS_SKYROTATE])
@@ -282,7 +282,7 @@ def _render_3d_crosshair() -> None:
                   for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
         scene.add_light(hit.endpos, glow.value, *colors)
     if crosshair_3d.value:
-        ent = ref.entity_t()
+        ent = ref.Entity()
         ent.origin[:] = hit.endpos
         ent.model = vid.R_RegisterModel("models/crosshair/tris.md2")
         shared_c.AngleVectors2(hit.plane.normal, ent.angles)
@@ -324,15 +324,15 @@ def _build_scene(stereo_separation: float) -> None:
     if cvars.cl_testblend.value:
         refdef.blend[:] = (1, 0.5, 0.25, 0.5)
     _offset_view(stereo_separation)
-    refdef.areabits = cl.frame.areabits
+    refdef.areabits = cl.frame.area_bits
 
-    if not cl_main.cvars.add_entities.value:
+    if not cl_main.client.cvars.add_entities.value:
         scene.num_entities = 0
-    if not cl_main.cvars.add_particles.value:
+    if not cl_main.client.cvars.add_particles.value:
         scene.num_particles = 0
-    if not cl_main.cvars.add_lights.value:
+    if not cl_main.client.cvars.add_lights.value:
         scene.num_lights = 0
-    if not cl_main.cvars.add_blend.value:
+    if not cl_main.client.cvars.add_blend.value:
         shared.VectorClear(refdef.blend)
     refdef.num_entities = scene.num_entities
     refdef.entities = scene.entities
@@ -341,13 +341,13 @@ def _build_scene(stereo_separation: float) -> None:
     refdef.num_dlights = scene.num_lights
     refdef.dlights = scene.lights
     refdef.lightstyles = scene.light_styles
-    refdef.rdflags = cl.frame.playerstate.rdflags
+    refdef.rdflags = cl.frame.player_state.rdflags
     scene.sort_entities()
 
 
 def render_view(stereo_separation: float) -> None:
     cl = cl_main.cl
-    if cl_main.cls.state != client_h.connstate_t.ca_active or not cl.refresh_prepped:
+    if cl_main.cls.state != client_h.ConnectionState.ACTIVE or not cl.refresh_prepped:
         # not in a level, or still loading
         vid.R_EndWorldRenderpass()
         return
@@ -358,10 +358,11 @@ def render_view(stereo_separation: float) -> None:
 
     # an invalid frame keeps the previous refdef, unless the video mode
     # changed
-    if cl.frame.valid and (cl.force_refdef or not cl_main.cvars.paused.value):
+    if cl.frame.valid and (cl.force_refdef or not cl_main.client.cvars.paused.value):
         cl.force_refdef = False
         _build_scene(stereo_separation)
-    elif cl.frame.valid and cl_main.cvars.paused.value and cl_main.cvars.gl1_stereo.value:
+    elif (cl.frame.valid and cl_main.client.cvars.paused.value
+          and cl_main.client.cvars.gl1_stereo.value):
         # stereo while paused: the view still needs each eye's offset
         cl_entities.calc_view_values()
         _offset_view(stereo_separation)

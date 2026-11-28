@@ -1,233 +1,157 @@
+"""What the client hands the renderer (Yamagi's vid/header/ref.h): the scene
+(``RefDef``, with its ``Entity``, ``DynamicLight``, ``Particle`` and
+``LightStyle`` lists) and the engine functions the renderer may call
+(``RefImport``).
+
+The fields keep the C's names while the renderers, which read them in their
+inner loops, are still in the C's style.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
-
-This program is free software; you can redistribute it and/or
-modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation; either version 2
-of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
-
-"""
-from __future__ import annotations
 
 import copy
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
 import numpy as np
-"""
-#ifndef __REF_H
-#define __REF_H
 
-#include "../qcommon/qcommon.h"
-"""
-MAX_DLIGHTS		= 32
-MAX_ENTITIES	= 128
-MAX_PARTICLES	= 4096
-MAX_LIGHTSTYLES	= 256
+MAX_DLIGHTS = 32
+MAX_ENTITIES = 128
+MAX_PARTICLES = 4096
+MAX_LIGHTSTYLES = 256
 
-POWERSUIT_SCALE		= 4.0
-"""
-#define POWERSUIT_SCALE		4.0F
+POWERSUIT_SCALE = 4.0
+# the palette colours of the shells
+SHELL_RED_COLOR = 0xF2
+SHELL_GREEN_COLOR = 0xD0
+SHELL_BLUE_COLOR = 0xF3
+SHELL_RG_COLOR = 0xDC
+SHELL_RB_COLOR = 0x68
+SHELL_BG_COLOR = 0x78
+SHELL_DOUBLE_COLOR = 0xDF  # Rogue's
+SHELL_HALF_DAM_COLOR = 0x90
+SHELL_CYAN_COLOR = 0x72
+SHELL_WHITE_COLOR = 0xD7
 
-#define SHELL_RED_COLOR		0xF2
-#define SHELL_GREEN_COLOR	0xD0
-#define SHELL_BLUE_COLOR	0xF3
-
-#define SHELL_RG_COLOR		0xDC
-//#define SHELL_RB_COLOR		0x86
-#define SHELL_RB_COLOR		0x68
-#define SHELL_BG_COLOR		0x78
-
-//ROGUE
-#define SHELL_DOUBLE_COLOR	0xDF // 223
-#define	SHELL_HALF_DAM_COLOR	0x90
-#define SHELL_CYAN_COLOR	0x72
-//ROGUE
-
-#define SHELL_WHITE_COLOR	0xD7
-"""
-class entity_t(object):
-
-	def __init__(self):
+ENTITY_FLAGS = 68
 
 
-		self.model = None # struct model_s		*;			// opaque type outside refresh
-
-		self.angles = np.zeros((3,), dtype=np.float32) # float[3];
-		"""
-
-		/*
-		** most recent data
-		*/
-		"""
-		self.origin = np.zeros((3,), dtype=np.float32) #float [3], also used as RF_BEAM's "from"
-		self.frame = 0
-
-		# previous data for lerping
-		self.oldorigin = np.zeros((3,), dtype=np.float32) #float [3], also used as RF_BEAM's "to"
-		self.oldframe = 0
-
-		# misc
-		self.backlerp = 0.0
-		self.skinnum = 0
-		self.lightstyle = 0
-		self.alpha = 1.0
-		"""
-		int					frame;			// also used as RF_BEAM's diameter
-
-		/*
-		** previous data for lerping
-		*/
-		float				oldorigin[3];	// also used as RF_BEAM's "to"
-		int					oldframe;
-
-		/*
-		** misc
-		*/
-		float	backlerp;				// 0.0 = current, 1.0 = old
-		int		skinnum;				// also used as RF_BEAM's palette index
-
-		int		lightstyle;				// for flashing entities
-		float	alpha;					// ignore if RF_TRANSLUCENT isn't set
-
-		"""
-		self.skin = None # struct image_s	*, NULL for inline skin
-		self.flags = 0 # int
-
-	def copy(self):
-		# struct assignment, arrays are copied but pointers (model, skin) stay shared.
-		# copy.deepcopy would also copy the whole model.
-		out = copy.copy(self)
-		out.angles = self.angles.copy()
-		out.origin = self.origin.copy()
-		out.oldorigin = self.oldorigin.copy()
-		return out
+def _vec(size: int = 3) -> np.ndarray:
+    return np.zeros(size, dtype=np.float32)
 
 
-"""
-#define ENTITY_FLAGS  68
-"""
-class dlight_t(object):
+@dataclass(slots=True)
+class Entity:
+    """A model to draw."""
 
-	def __init__(self):
-		self.origin = np.zeros((3,), dtype=np.float32) # vec3_t
-		self.color = np.zeros((3,), dtype=np.float32) # vec3_t
-		self.intensity = 0.0 # float
+    model: Any = None  # opaque outside the renderer
+    angles: np.ndarray = field(default_factory=_vec)
+    origin: np.ndarray = field(default_factory=_vec)  # also a beam's start
+    frame: int = 0  # also a beam's diameter
+    # the previous frame's, for lerping
+    oldorigin: np.ndarray = field(default_factory=_vec)  # also a beam's end
+    oldframe: int = 0
+    backlerp: float = 0.0  # 0.0 is the current frame, 1.0 the old
+    skinnum: int = 0  # also a beam's palette index
+    lightstyle: int = 0  # for flashing entities
+    alpha: float = 1.0  # only with RF_TRANSLUCENT
+    skin: Any = None  # None: the model's own
+    flags: int = 0
 
-class particle_t(object):
-
-	def __init__(self):
-		self.origin = np.zeros((3,), dtype=np.float32) # vec3_t
-		self.color = 0 # int
-		self.alpha = 0.0 # float
-
-class lightstyle_t(object):
-
-	def __init__(self):
-		self.rgb = np.zeros((3,), dtype=np.float32) # float[3], 0.0 - 2.0
-		self.white = 0.0 # float, highest of rgb
-
-class refdef_t(object):
-
-	def __init__(self):
-
-
-		self.x = 0 
-		self.y = 0 
-		self.width = 0 
-		self.height = 0 # int, in virtual screen coordinates
-		self.fov_x = 0.0 #float
-		self.fov_y = 0.0
-
-		self.vieworg = np.zeros((3,), dtype=np.float32) # float [3]
-		self.viewangles = np.zeros((3,), dtype=np.float32) #float [3]
-
-		self.blend = np.zeros((4,), dtype=np.float32) #float[4], rgba 0-1 full screen blend
-
-		self.time = None 				# float, time is uesed to auto animate
-		self.rdflags = 0 				# int, RDF_UNDERWATER, etc
-
-		self.areabits = None			# byte *, if not NULL, only areas with set bits will be drawn
-
-		self.lightstyles = None			# lightstyle_t *, [MAX_LIGHTSTYLES]
-
-		self.num_entities = 0			# int
-		self.entities = None			# entity_t *
-
-		self.num_dlights = 0			# int
-		self.dlights = None				# dlight_t *
-
-		self.num_particles = 0			# int
-		self.particles = None			# particle_t *
-
-	def copy(self):
-		# struct assignment, arrays are copied but pointers (entities, lightstyles...) stay shared.
-		# copy.deepcopy would also copy every entity model and the world.
-		out = copy.copy(self)
-		out.vieworg = self.vieworg.copy()
-		out.viewangles = self.viewangles.copy()
-		out.blend = self.blend.copy()
-		return out
+    def copy(self) -> "Entity":
+        """As the C's struct assignment: the vectors copied, the model and skin shared."""
+        out = copy.copy(self)
+        out.angles = self.angles.copy()
+        out.origin = self.origin.copy()
+        out.oldorigin = self.oldorigin.copy()
+        return out
 
 
-API_VERSION = 30 # Q2PORT: Yamagi's API number (id used 3); the renderer reports it via ref.API_VERSION
+@dataclass(slots=True)
+class DynamicLight:
+    origin: np.ndarray = field(default_factory=_vec)
+    color: np.ndarray = field(default_factory=_vec)
+    intensity: float = 0.0
 
-#
-# these are the functions exported by the refresh module
-#
-# refexport_t is client/refresh/renderer.py's Renderer
-#
-# these are the functions imported by the refresh module
-#
-class refimport_t(object):
-	
-	def __init__(self):
 
-		self.Sys_Error = None #void (*) (int err_level, char *str, ...)
+@dataclass(slots=True)
+class Particle:
+    origin: np.ndarray = field(default_factory=_vec)
+    color: int = 0
+    alpha: float = 0.0
 
-		self.Cmd_AddCommand = None #void (*) (char *name, void(*cmd)(void))
-		self.Cmd_RemoveCommand = None #void (*) (char *name)
-		self.Cmd_Argc = None #int (*) (void)
-		self.Cmd_Argv = None #char *(*) (int i)
-		self.Cmd_ExecuteText = None #void (*) (int exec_when, char *text)
 
-		self.Con_Printf = None #void (*) (int print_level, char *str, ...)
+@dataclass(slots=True)
+class LightStyle:
+    rgb: np.ndarray = field(default_factory=_vec)  # 0.0 to 2.0
+    white: float = 0.0  # the highest of rgb
 
-		# files will be memory mapped read only
-		# the returned buffer may be part of a larger pak file,
-		# or a discrete file from anywhere in the quake search path
-		# a -1 return means the file does not exist
-		# NULL can be passed for buf to just determine existance
-		self.FS_LoadFile = None #int (*) (char *name, void **buf)
-		self.FS_FreeFile = None #void (*) (void *buf)
 
-		# gamedir will be the current directory that generated
-		# files should be stored to, ie: "f:\quake\id1"
-		self.FS_Gamedir = None #char *(*) (void)
+@dataclass(slots=True)
+class RefDef:
+    """The scene: the view, and what's in it."""
 
-		self.Cvar_Get = None #cvar_t *(*) (char *name, char *value, int flags)
-		self.Cvar_Set = None #cvar_t *(*)( char *name, char *value )
-		self.Cvar_SetValue = None #void (*)( char *name, float value )
+    x: int = 0  # in virtual screen coordinates
+    y: int = 0
+    width: int = 0
+    height: int = 0
+    fov_x: float = 0.0
+    fov_y: float = 0.0
+    vieworg: np.ndarray = field(default_factory=_vec)
+    viewangles: np.ndarray = field(default_factory=_vec)
+    blend: np.ndarray = field(default_factory=lambda: _vec(4))  # the full screen blend, rgba
+    time: float = 0.0  # for animating
+    rdflags: int = 0  # RDF_UNDERWATER, ...
+    areabits: Any = None  # if set, only the areas with their bit set are drawn
+    lightstyles: Any = None  # MAX_LIGHTSTYLES LightStyles
+    num_entities: int = 0
+    entities: Any = None
+    num_dlights: int = 0  # up to MAX_DLIGHTS
+    dlights: Any = None
+    num_particles: int = 0
+    particles: Any = None
 
-		self.Vid_GetModeInfo = None #qboolean (*)( int *width, int *height, int mode )
-		self.Vid_MenuInit = None #void (*)( void )
-		self.Vid_NewWindow = None #void (*)( int width, int height )
-		# Q2PORT: from Yamagi's refimport_t (vid/header/ref.h)
-		self.GLimp_InitGraphics = None #qboolean (*) (int fullscreen, int *pwidth, int *pheight)
-		self.GLimp_GetDesktopMode = None #qboolean (*) (int *pwidth, int *pheight)
-		self.Vid_WriteScreenshot = None #void (*) (int width, int height, int comp, const void* data)
-		self.Vid_RequestRestart = None #void (*) (ref_restart_t rs)
+    def copy(self) -> "RefDef":
+        """As the C's struct assignment: the vectors copied, the lists shared."""
+        out = copy.copy(self)
+        out.vieworg = self.vieworg.copy()
+        out.viewangles = self.viewangles.copy()
+        out.blend = self.blend.copy()
+        return out
 
-"""
-// this is the only function actually exported at the linker level
-typedef	refexport_t	(*GetRefAPI_t) (refimport_t);
 
-#endif // __REF_H
-"""
+class RestartKind(Enum):
+    """What a renderer restart needs."""
+
+    UNDEF = 0
+    NO = 1
+    FULL = 2
+    PARTIAL = 3
+
+
+@dataclass(slots=True)
+class RefImport:
+    """The engine's functions the renderer calls, named as the C's (vid fills it)."""
+
+    Sys_Error: Any = None  # noqa: N815
+    Cmd_AddCommand: Any = None  # noqa: N815
+    Cmd_RemoveCommand: Any = None  # noqa: N815
+    Cmd_Argc: Any = None  # noqa: N815
+    Cmd_Argv: Any = None  # noqa: N815
+    Cmd_ExecuteText: Any = None  # noqa: N815
+    Com_VPrintf: Any = None  # noqa: N815
+    Con_Printf: Any = None  # noqa: N815
+    FS_LoadFile: Any = None  # noqa: N815
+    FS_FreeFile: Any = None  # noqa: N815
+    FS_Gamedir: Any = None  # noqa: N815
+    Cvar_Get: Any = None  # noqa: N815
+    Cvar_Set: Any = None  # noqa: N815
+    Cvar_SetValue: Any = None  # noqa: N815
+    Vid_GetModeInfo: Any = None  # noqa: N815
+    Vid_MenuInit: Any = None  # noqa: N815
+    Vid_NewWindow: Any = None  # noqa: N815
+    Vid_WriteScreenshot: Any = None  # noqa: N815
+    Vid_RequestRestart: Any = None  # noqa: N815
+    GLimp_InitGraphics: Any = None  # noqa: N815
+    GLimp_GetDesktopMode: Any = None  # noqa: N815

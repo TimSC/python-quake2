@@ -62,7 +62,7 @@ def _binding(command: str) -> str:
 def draw_inventory() -> None:
     cl = cl_main.cl
     scale = cl_screen.hud_scale()
-    selected = cl.frame.playerstate.stats[shared.STAT_SELECTED_ITEM]
+    selected = cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM]
     held, selected_index = held_items(cl.inventory, selected)
     top = first_shown(len(held), selected_index)
 

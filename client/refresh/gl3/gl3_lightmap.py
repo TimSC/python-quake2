@@ -226,7 +226,7 @@ def GL3_LM_CreateSurfaceLightmap(surf): #msurface_t *
 
 lightstyles = [] #static lightstyle_t [MAX_LIGHTSTYLES]
 for i in range(shared.MAX_LIGHTSTYLES):
-	lightstyles.append(ref.lightstyle_t())
+	lightstyles.append(ref.LightStyle())
 
 def GL3_LM_BeginBuildingLightmaps(m): #gl3model_t *
 

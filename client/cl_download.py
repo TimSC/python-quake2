@@ -112,7 +112,7 @@ def _filtered(filename: str) -> bool:
     if reason:
         clientserver.Com_Printf("%s", reason)
         return True
-    for token in cl_main.cvars.nodownload_list.string.split(" "):
+    for token in cl_main.client.cvars.nodownload_list.string.split(" "):
         if not token:
             continue
         clientserver.Com_Printf("Token: %s\n", token)
@@ -126,12 +126,12 @@ def _filtered(filename: str) -> bool:
 def _request_download(name: str) -> None:
     """Asks the server for a file over the game connection, resuming a partial one."""
     cls = cl_main.cls
-    cls.downloadname = name
+    cls.download_name = name
     # downloaded to a temporary name, renamed when done, so an interrupted
     # download leaves no runt file
-    cls.downloadtempname = shared_c.COM_StripExtension(name) + ".tmp"
+    cls.download_temp_name = shared_c.COM_StripExtension(name) + ".tmp"
     try:
-        partial = open(download_path(cls.downloadtempname), "r+b")
+        partial = open(download_path(cls.download_temp_name), "r+b")
     except OSError:
         partial = None
     movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
@@ -144,8 +144,8 @@ def _request_download(name: str) -> None:
     else:
         clientserver.Com_Printf("Downloading %s\n", name)
         movemsg.MSG_WriteString(cls.netchan.message, f"download {name}")
-    cls.downloadnumber += 1
-    cls.forcePacket = True
+    cls.download_number += 1
+    cls.force_packet = True
 
 
 def check_or_download(filename: str) -> bool:
@@ -352,7 +352,7 @@ def request_next_download() -> None:
     cl = cl_main.cl
     cls = cl_main.cls
     _set_url_style()
-    if cls.state != client_h.connstate_t.ca_connected:
+    if cls.state != client_h.ConnectionState.CONNECTED:
         return
     if not context.server.cvars.allow_download.value and p.check < ENV_CNT:
         p.check = ENV_CNT
@@ -389,7 +389,7 @@ def request_next_download() -> None:
     cvar.registry.userinfo_modified = True
     movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
     movemsg.MSG_WriteString(cls.netchan.message, f"begin {p.spawncount}\n")
-    cls.forcePacket = True
+    cls.force_packet = True
 
 
 def download_command() -> None:
@@ -401,12 +401,12 @@ def download_command() -> None:
     if _filtered(filename):
         return
     cls = cl_main.cls
-    cls.downloadname = filename
+    cls.download_name = filename
     clientserver.Com_Printf("Downloading %s\n", filename)
-    cls.downloadtempname = shared_c.COM_StripExtension(filename) + ".tmp"
+    cls.download_temp_name = shared_c.COM_StripExtension(filename) + ".tmp"
     movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
     movemsg.MSG_WriteString(cls.netchan.message, f"download {filename}")
-    cls.downloadnumber += 1
+    cls.download_number += 1
 
 
 def parse_download() -> None:
@@ -433,13 +433,13 @@ def parse_download() -> None:
     p.second_try = False
 
     if not cls.download:
-        name = download_path(cls.downloadtempname)
+        name = download_path(cls.download_temp_name)
         filesystem.FS_CreatePath(name)
         try:
             cls.download = open(name, "wb")
         except OSError:
             msg.readcount += size
-            clientserver.Com_Printf("Failed to open %s\n", cls.downloadtempname)
+            clientserver.Com_Printf("Failed to open %s\n", cls.download_temp_name)
             request_next_download()
             return
     cls.download.write(msg.data[msg.readcount:msg.readcount + size])
@@ -447,15 +447,15 @@ def parse_download() -> None:
 
     if percent != 100:
         # ask for the next block
-        cls.downloadpercent = percent
+        cls.download_percent = percent
         movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
         szone.SZ_Print(cls.netchan.message, "nextdl")
-        cls.forcePacket = True
+        cls.force_packet = True
         return
     cls.download.close()
-    if system.Sys_Rename(download_path(cls.downloadtempname), download_path(cls.downloadname)):
+    if system.Sys_Rename(download_path(cls.download_temp_name), download_path(cls.download_name)):
         clientserver.Com_Printf("failed to rename.\n")
     cls.download = None
-    cls.downloadpercent = 0
+    cls.download_percent = 0
     # the next file, if any
     request_next_download()

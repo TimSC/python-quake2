@@ -16,7 +16,7 @@ from client import cl_main
 t0 = [None]; st = {"restart": False, "shot": False}
 oe = gl1_sdl.RI_EndFrame
 def EF():
-	if cl_main.cls.state.name == "ca_active":
+	if cl_main.cls.state.name == "ACTIVE":
 		if t0[0] is None: t0[0] = time.time()
 		t = time.time() - t0[0]
 		if t > 2 and not st["restart"]:

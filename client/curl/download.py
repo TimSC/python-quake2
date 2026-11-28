@@ -506,7 +506,7 @@ class HttpDownloads:
                 self.server_retry = self.server
                 self.server = ""
         # a file list or a map may have named more files
-        if cl_main.cls.state == client_h.connstate_t.ca_connected and not self.pending():
+        if cl_main.cls.state == client_h.ConnectionState.CONNECTED and not self.pending():
             cl_download.request_next_download()
 
     def run(self) -> None:

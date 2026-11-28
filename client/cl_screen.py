@@ -172,7 +172,7 @@ def add_netgraph() -> None:
     cls = cl_main.cls
     for _ in range(cls.netchan.dropped):
         debug_graph(30, 0x40)
-    for _ in range(cl_main.cl.surpressCount):
+    for _ in range(cl_main.cl.suppress_count):
         debug_graph(30, 0xDF)
     # this packet's latency
     acknowledged = cls.netchan.incoming_acknowledged & (client_h.CMD_BACKUP - 1)
@@ -255,7 +255,7 @@ def _draw_center_string() -> None:
 
 
 def _check_draw_center_string() -> None:
-    screen.center.time_left -= cl_main.cls.rframetime
+    screen.center.time_left -= cl_main.cls.render_frame_time
     if screen.center.time_left > 0:
         _draw_center_string()
 
@@ -296,7 +296,7 @@ def _draw_net() -> None:
 
 def _draw_pause() -> None:
     # scr_showpause 0: off, for screenshots
-    if not screen.cvars.showpause.value or not cl_main.cvars.paused.value:
+    if not screen.cvars.showpause.value or not cl_main.client.cvars.paused.value:
         return
     scale = menu_scale()
     w, _ = vid.Draw_GetPicSize("pause")
@@ -318,8 +318,8 @@ def run_console() -> None:
     if conspeed.value < 0.1:
         cvar.Cvar_Set("scr_conspeed", "0.1")
     # half the screen when it's open
-    screen.conlines = 0.5 if cl_main.cls.key_dest == client_h.keydest_t.key_console else 0
-    step = conspeed.value * cl_main.cls.rframetime
+    screen.conlines = 0.5 if cl_main.cls.key_dest == client_h.KeyDest.CONSOLE else 0
+    step = conspeed.value * cl_main.cls.render_frame_time
     if screen.conlines < screen.con_current:
         screen.con_current = max(screen.con_current - step, screen.conlines)
     elif screen.conlines > screen.con_current:
@@ -329,18 +329,18 @@ def run_console() -> None:
 def _draw_console() -> None:
     cl_console.check_resize()
     state = cl_main.cls.state
-    if state in (client_h.connstate_t.ca_disconnected, client_h.connstate_t.ca_connecting):
+    if state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
         # the console fills the screen
         cl_console.draw_console(1.0)
         return
-    if state != client_h.connstate_t.ca_active or not cl_main.cl.refresh_prepped:
+    if state != client_h.ConnectionState.ACTIVE or not cl_main.cl.refresh_prepped:
         # connected, but nothing to draw yet
         cl_console.draw_console(0.5)
         vid.Draw_Fill(0, vid.viddef.height / 2, vid.viddef.width, vid.viddef.height / 2, 0)
         return
     if screen.con_current:
         cl_console.draw_console(screen.con_current)
-    elif cl_main.cls.key_dest in (client_h.keydest_t.key_game, client_h.keydest_t.key_message):
+    elif cl_main.cls.key_dest in (client_h.KeyDest.GAME, client_h.KeyDest.MESSAGE):
         # only the notify lines in the game
         cl_console.draw_notify()
 
@@ -357,21 +357,21 @@ def begin_loading_plaque() -> None:
     if common_frame.developer.value:
         # No plaque, so the palette isn't reset later on: make sure the
         # cinematic's isn't left on the world.
-        if cl.cinematictime > 0:
+        if cl.cinematic_time > 0:
             vid.R_SetPalette(None)
         return
     # not at the console
-    if cls.state == client_h.connstate_t.ca_disconnected:
+    if cls.state == client_h.ConnectionState.DISCONNECTED:
         return
-    if cls.key_dest == client_h.keydest_t.key_console:
+    if cls.key_dest == client_h.KeyDest.CONSOLE:
         return
     # over black after a cinematic
-    screen.draw_loading = 2 if cl.cinematictime > 0 else 1
+    screen.draw_loading = 2 if cl.cinematic_time > 0 else 1
     update_screen()
     screen.draw_loading = 0
     cl_cin.cinematic.stop()
     cls.disable_screen = system.Sys_Milliseconds()
-    cls.disable_servercount = cl.servercount
+    cls.disable_server_count = cl.server_count
 
 
 def end_loading_plaque() -> None:
@@ -382,7 +382,7 @@ def end_loading_plaque() -> None:
 def _timerefresh() -> None:
     """timerefresh [anything]: renders the view turning a full circle, and times it."""
     cl = cl_main.cl
-    if cl_main.cls.state != client_h.connstate_t.ca_active:
+    if cl_main.cls.state != client_h.ConnectionState.ACTIVE:
         return
     start = system.Sys_Milliseconds()
     if cmdparser.Cmd_Argc() == 2:
@@ -426,7 +426,7 @@ def _tile_clear() -> None:
         return  # a full screen console
     if screen.cvars.viewsize.value == 100:
         return  # a full screen view
-    if cl_main.cl.cinematictime > 0:
+    if cl_main.cl.cinematic_time > 0:
         return  # a full screen cinematic
     width, height = vid.viddef.width, vid.viddef.height
     # The damage tracking below saves the software renderer about 10%;
@@ -553,7 +553,7 @@ def _stat(layout: _Layout, what: str) -> int | None:
         clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in %s\n",
                                  "SCR_ExecuteLayoutString", index, index, what)
         return None
-    return cl_main.cl.frame.playerstate.stats[index]
+    return cl_main.cl.frame.player_state.stats[index]
 
 
 def _draw_pic(layout: _Layout, name: str, w: int, h: int) -> None:
@@ -605,7 +605,7 @@ def _layout_client(layout: _Layout) -> None:
     if value is None:
         return
     cl = cl_main.cl
-    ci = cl.clientinfo[value]
+    ci = cl.client_info[value]
     score, ping, time = layout.number(), layout.number(), layout.number()
     x, y, scale = layout.x, layout.y, layout.scale
     cl_console.draw_alt_string(x + scale * 32, y, ci.name, scale)
@@ -615,8 +615,8 @@ def _layout_client(layout: _Layout) -> None:
     cl_console.draw_string(x + scale * 32, y + scale * 16, f"Ping:  {ping}", scale)
     cl_console.draw_string(x + scale * 32, y + scale * 24, f"Time:  {time}", scale)
     if not ci.icon:
-        ci = cl.baseclientinfo
-    vid.Draw_PicScaled(x, y, ci.iconname, scale)
+        ci = cl.base_client_info
+    vid.Draw_PicScaled(x, y, ci.icon_name, scale)
 
 
 def _layout_ctf(layout: _Layout) -> None:
@@ -626,8 +626,8 @@ def _layout_ctf(layout: _Layout) -> None:
         return
     cl = cl_main.cl
     score, ping = layout.number(), layout.number()
-    block = f"{score:3d} {min(ping, 999):3d} {cl.clientinfo[value].name[:12]:<12}"
-    draw = cl_console.draw_alt_string if value == cl.playernum else cl_console.draw_string
+    block = f"{score:3d} {min(ping, 999):3d} {cl.client_info[value].name[:12]:<12}"
+    draw = cl_console.draw_alt_string if value == cl.player_number else cl_console.draw_string
     draw(layout.x, layout.y, block, layout.scale)
 
 
@@ -640,7 +640,7 @@ def _layout_picn(layout: _Layout) -> None:
 def _layout_num(layout: _Layout) -> None:
     """num <width> <stat>: a stat in big digits."""
     width = layout.number()
-    value = cl_main.cl.frame.playerstate.stats[layout.number()]
+    value = cl_main.cl.frame.player_state.stats[layout.number()]
     draw_field(layout.x, layout.y, 0, width, value, layout.scale)
 
 
@@ -651,12 +651,12 @@ def _flashing(serverframe: int) -> int:
 
 def _layout_health(layout: _Layout) -> None:
     """hnum: the health, red and flashing when low."""
-    stats = cl_main.cl.frame.playerstate.stats
+    stats = cl_main.cl.frame.player_state.stats
     value = stats[shared.STAT_HEALTH]
     if value > 25:
         color = 0
     elif value > 0:
-        color = _flashing(cl_main.cl.frame.serverframe)
+        color = _flashing(cl_main.cl.frame.server_frame)
     else:
         color = 1
     if stats[shared.STAT_FLASHES] & 1:
@@ -666,12 +666,12 @@ def _layout_health(layout: _Layout) -> None:
 
 def _layout_ammo(layout: _Layout) -> None:
     """anum: the ammo, flashing when low; hidden when negative."""
-    stats = cl_main.cl.frame.playerstate.stats
+    stats = cl_main.cl.frame.player_state.stats
     value = stats[shared.STAT_AMMO]
     if value > 5:
         color = 0
     elif value >= 0:
-        color = _flashing(cl_main.cl.frame.serverframe)
+        color = _flashing(cl_main.cl.frame.server_frame)
     else:
         return
     if stats[shared.STAT_FLASHES] & 4:
@@ -681,7 +681,7 @@ def _layout_ammo(layout: _Layout) -> None:
 
 def _layout_armor(layout: _Layout) -> None:
     """rnum: the armor, if any."""
-    stats = cl_main.cl.frame.playerstate.stats
+    stats = cl_main.cl.frame.player_state.stats
     value = stats[shared.STAT_ARMOR]
     if value < 1:
         return
@@ -753,7 +753,7 @@ LAYOUT_COMMANDS: dict[str, Callable[[_Layout], None]] = {
 
 def execute_layout(text: str) -> None:
     """Runs a layout string: the status bar, or a layout the server sent."""
-    if cl_main.cls.state != client_h.connstate_t.ca_active or not cl_main.cl.refresh_prepped:
+    if cl_main.cls.state != client_h.ConnectionState.ACTIVE or not cl_main.cl.refresh_prepped:
         return
     if not text:
         return
@@ -769,7 +769,7 @@ def execute_layout(text: str) -> None:
 
 def _draw_speed() -> None:
     """cl_showspeed: the player's speed, top right (1), or under the crosshair (2)."""
-    showspeed = cl_main.cvars.showspeed.value
+    showspeed = cl_main.client.cvars.showspeed.value
     if showspeed < 1:
         return
     scale = console_scale()
@@ -778,7 +778,7 @@ def _draw_speed() -> None:
         text = f"{speed:6.2f} ({speedxy:6.2f}) QU/s"
         x = vid.viddef.width - int(scale * (len(text) * CHAR_SIZE + 2))
         y = 0
-        showfps = cl_main.cvars.showfps.value
+        showfps = cl_main.client.cvars.showfps.value
         if showfps == 1 or showfps == 2:
             # under the frame rate
             y = int(scale * 10)
@@ -808,7 +808,7 @@ def _draw_right(text: str, y: float, scale: float) -> None:
 
 def _frame_counter() -> None:
     """cl_showfps: the frame rate (1), with the lowest and highest (2), and times (3)."""
-    showfps = cl_main.cvars.showfps.value
+    showfps = cl_main.client.cvars.showfps.value
     if showfps < 1:
         return
     now = system.Sys_Microseconds()
@@ -863,9 +863,9 @@ def draw_crosshair() -> None:
 
 def _reset_palette() -> None:
     """Back to the game's palette, if a cinematic's is on."""
-    if cl_main.cl.cinematicpalette_active:
+    if cl_main.cl.cinematic_palette_active:
         vid.R_SetPalette(None)
-        cl_main.cl.cinematicpalette_active = False
+        cl_main.cl.cinematic_palette_active = False
 
 
 def _draw_view(separation: float) -> None:
@@ -878,7 +878,7 @@ def _draw_view(separation: float) -> None:
     cl_view.render_view(separation)
     execute_layout(cl.configstrings[shared.CS_STATUSBAR])
     _draw_speed()
-    layouts = cl.frame.playerstate.stats[STAT_LAYOUTS]
+    layouts = cl.frame.player_state.stats[STAT_LAYOUTS]
     if layouts & 1:
         execute_layout(cl.layout)
     if layouts & 2:
@@ -886,7 +886,7 @@ def _draw_view(separation: float) -> None:
     _draw_net()
     _check_draw_center_string()
     if cvars.timegraph.value:
-        debug_graph(cl_main.cls.rframetime * 300, 0)
+        debug_graph(cl_main.cls.render_frame_time * 300, 0)
     if cvars.debuggraph.value or cvars.timegraph.value or cvars.netgraph.value:
         _draw_debug_graph()
     _draw_pause()
@@ -908,9 +908,9 @@ def update_screen() -> None:
         return
     if not screen.initialized or not cl_console.console.initialized:
         return
-    if cl_main.cvars.gl1_stereo.value:
-        separations = [-cl_main.cvars.gl1_stereo_separation.value / 2,
-                       +cl_main.cvars.gl1_stereo_separation.value / 2]
+    if cl_main.client.cvars.gl1_stereo.value:
+        separations = [-cl_main.client.cvars.gl1_stereo_separation.value / 2,
+                       +cl_main.client.cvars.gl1_stereo_separation.value / 2]
     else:
         separations = [0.0]
 
@@ -924,12 +924,12 @@ def update_screen() -> None:
             if i == len(separations) - 1:
                 screen.draw_loading = 0
             _draw_loading_plaque()
-        elif cl.cinematictime > 0:
-            if cls.key_dest == client_h.keydest_t.key_menu:
+        elif cl.cinematic_time > 0:
+            if cls.key_dest == client_h.KeyDest.MENU:
                 _reset_palette()
                 vid.R_EndWorldRenderpass()
                 menu.draw()
-            elif cls.key_dest == client_h.keydest_t.key_console:
+            elif cls.key_dest == client_h.KeyDest.CONSOLE:
                 _reset_palette()
                 vid.R_EndWorldRenderpass()
                 _draw_console()

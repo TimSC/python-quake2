@@ -1122,7 +1122,7 @@ def R_DrawWorld(): #void
 	shared.VectorCopy(gl1_main.r_newrefdef.vieworg, modelorg)
 
 	# auto cycle the world frame for texture animation
-	ent = ref.entity_t() # memset(&ent, 0, sizeof(ent));
+	ent = ref.Entity() # memset(&ent, 0, sizeof(ent));
 	ent.frame = int(gl1_main.r_newrefdef.time * 2)
 
 	gl1_main.gl_state.currenttextures[0] = gl1_main.gl_state.currenttextures[1] = -1

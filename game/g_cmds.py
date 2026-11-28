@@ -667,7 +667,7 @@ def Cmd_Score_f(ent): #edict_t * (static)
 
 
 	ent.client.showscores = True
-	p_hud.DeathmatchScoreboardMessage(ent, ent.enemy)
+	p_hud.deathmatch_scoreboard_message(ent, ent.enemy)
 	g_main.gi.unicast(ent, True)
 
 """
@@ -698,7 +698,7 @@ def Cmd_Help_f(ent): #edict_t *
 
 	ent.client.showhelp = True
 	ent.client.pers.helpchanged = 0
-	p_hud.HelpComputerMessage(ent)
+	p_hud.help_computer_message(ent)
 	g_main.gi.unicast(ent, True)
 
 def Cmd_Inven_f(ent): #edict_t * (static)
@@ -725,7 +725,7 @@ def Cmd_Inven_f(ent): #edict_t * (static)
 
 	cl.showinventory = True
 
-	p_hud.InventoryMessage(ent)
+	p_hud.inventory_message(ent)
 	g_main.gi.unicast(ent, True)
 
 def Cmd_InvUse_f(ent): #edict_t * (static)

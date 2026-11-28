@@ -149,7 +149,7 @@ def check_for_savegame(isautosave: bool) -> None:
         previous = sv.state
         sv.state = SS.ss_loading
         for _ in range(100):
-            server.game.RunFrame()
+            server.game.run_frame()
         sv.state = previous
 
 
@@ -215,9 +215,9 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.server_state_
 
     # spawn the entities, and run two frames to let everything settle
     _set_state(SS.ss_loading)
-    server.game.SpawnEntities(sv.name, collision.CM_EntityString(), spawnpoint)
-    server.game.RunFrame()
-    server.game.RunFrame()
+    server.game.spawn_entities(sv.name, collision.CM_EntityString(), spawnpoint)
+    server.game.run_frame()
+    server.game.run_frame()
 
     if checksum != shared_c.atoi(sv.configstrings[shared.CS_MAPCHECKSUM]):
         clientserver.Com_Error(shared.ERR_DROP, "Game DLL corrupted server configstrings")

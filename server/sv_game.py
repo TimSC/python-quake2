@@ -17,7 +17,7 @@ from common import clientserver, cmdparser, collision, cvar, movemsg, pmove, szo
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
-from game.header import game as game_h
+from game import api
 from server import context, sv_init, sv_send, sv_world
 from server.header import server as server_h
 
@@ -181,13 +181,13 @@ def shutdown_game() -> None:
     game = context.server.game
     if game is None:
         return
-    game.Shutdown()
+    game.shutdown()
     system.Sys_UnloadGame()
     context.server.game = None
 
 
-def _game_imports() -> game_h.game_import_t:
-    gi = game_h.game_import_t()
+def _game_imports() -> api.GameImports:
+    gi = api.GameImports()
     write = movemsg
     for name, function in {
         "multicast": sv_send.multicast,
@@ -247,9 +247,9 @@ def init_game() -> None:
     clientserver.Com_Printf("-------- game initialization -------\n")
 
     game = context.server.game = system.Sys_GetGameAPI(_game_imports())
-    if game.apiversion != game_h.GAME_API_VERSION:
+    if game.api_version != api.GAME_API_VERSION:
         clientserver.Com_Error(common_h.ERR_DROP, "game is version %d, not %d",
-                               game.apiversion, game_h.GAME_API_VERSION)
-    game.Init()
+                               game.api_version, api.GAME_API_VERSION)
+    game.init()
 
     clientserver.Com_Printf("------------------------------------\n\n")

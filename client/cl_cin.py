@@ -118,12 +118,12 @@ class Cinematic:
 
     def stop(self) -> None:
         cl = cl_main.cl
-        cl.cinematictime = 0  # done
+        cl.cinematic_time = 0  # done
         self.pic = None
         self.pic_pending = None
-        if cl.cinematicpalette_active:
+        if cl.cinematic_palette_active:
             vid.R_SetPalette(None)
-            cl.cinematicpalette_active = False
+            cl.cinematic_palette_active = False
         if cl.cinematic_file:
             filesystem.FS_FCloseFile(cl.cinematic_file)
             cl.cinematic_file = 0
@@ -138,7 +138,7 @@ class Cinematic:
         """The cinematic ended or was skipped: tells the server to go on."""
         message = cl_main.cls.netchan.message
         movemsg.MSG_WriteByte(message, common_h.clc_ops_e.clc_stringcmd.value)
-        szone.SZ_Print(message, f"nextserver {cl_main.cl.servercount}\n")
+        szone.SZ_Print(message, f"nextserver {cl_main.cl.server_count}\n")
 
     def decompress(self, data: bytes) -> bytes:
         """A frame's pixels, from its Huffman-compressed data."""
@@ -161,8 +161,8 @@ class Cinematic:
         if command == LAST_FRAME:
             return None
         if command == PALETTE_CHANGE:
-            cl.cinematicpalette = filesystem.FS_Read(768, file)
-            cl.cinematicpalette_active = 0
+            cl.cinematic_palette = filesystem.FS_Read(768, file)
+            cl.cinematic_palette_active = 0
 
         size = _read_long(file)
         if size > MAX_COMPRESSED or size < 1:
@@ -170,8 +170,8 @@ class Cinematic:
         compressed = filesystem.FS_Read(size, file)
 
         # the frame's sound
-        start = int(cl.cinematicframe * self.sound_rate / FRAME_RATE)
-        end = int((cl.cinematicframe + 1) * self.sound_rate / FRAME_RATE)
+        start = int(cl.cinematic_frame * self.sound_rate / FRAME_RATE)
+        end = int((cl.cinematic_frame + 1) * self.sound_rate / FRAME_RATE)
         count = end - start
         samples = filesystem.FS_Read(count * self.sound_width * self.sound_channels, file)
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
@@ -179,56 +179,56 @@ class Cinematic:
                              samples, cvar.Cvar_VariableValue("s_volume"))
 
         pixels = self.decompress(bytes(compressed[:size]))
-        cl.cinematicframe += 1
+        cl.cinematic_frame += 1
         return pixels
 
     def run(self) -> None:
         """Moves on to the frame due now."""
         cl = cl_main.cl
         cls = cl_main.cls
-        if cl.cinematictime <= 0:
+        if cl.cinematic_time <= 0:
             self.stop()
             return
-        if cl.cinematicframe == -1:
+        if cl.cinematic_frame == -1:
             return  # a still picture
-        if cls.key_dest != client_h.keydest_t.key_game:
+        if cls.key_dest != client_h.KeyDest.GAME:
             # paused while the menu or console is up
-            cl.cinematictime = cls.realtime - cl.cinematicframe * 1000 // FRAME_RATE
+            cl.cinematic_time = cls.realtime - cl.cinematic_frame * 1000 // FRAME_RATE
             return
-        frame = int((cls.realtime - cl.cinematictime) * float(FRAME_RATE) / 1000)
-        if frame <= cl.cinematicframe:
+        frame = int((cls.realtime - cl.cinematic_time) * float(FRAME_RATE) / 1000)
+        if frame <= cl.cinematic_frame:
             return
-        if frame > cl.cinematicframe + 1:
-            clientserver.Com_Printf("Dropped frame: %i > %i\n", frame, cl.cinematicframe + 1)
-            cl.cinematictime = cls.realtime - cl.cinematicframe * 1000 // FRAME_RATE
+        if frame > cl.cinematic_frame + 1:
+            clientserver.Com_Printf("Dropped frame: %i > %i\n", frame, cl.cinematic_frame + 1)
+            cl.cinematic_time = cls.realtime - cl.cinematic_frame * 1000 // FRAME_RATE
         self.pic = self.pic_pending
         self.pic_pending = self._read_frame()
         if not self.pic_pending:
             self.stop()
             self.finish()
-            cl.cinematictime = 1  # so the loading plaque has a black screen behind it
+            cl.cinematic_time = 1  # so the loading plaque has a black screen behind it
             cl_screen.begin_loading_plaque()
-            cl.cinematictime = 0
+            cl.cinematic_time = 0
 
     @staticmethod
     def _darkest_color() -> int:
         """The darkest of the cinematic palette's first 255 colors."""
-        palette = np.frombuffer(bytes(cl_main.cl.cinematicpalette[:765]), dtype=np.uint8)
+        palette = np.frombuffer(bytes(cl_main.cl.cinematic_palette[:765]), dtype=np.uint8)
         return int(np.argmin(palette.reshape(255, 3).astype(int).sum(axis=1)))
 
     def draw(self) -> bool:
         """Draws the cinematic; True if one is showing (so the view isn't drawn)."""
         cl = cl_main.cl
-        if cl.cinematictime <= 0:
+        if cl.cinematic_time <= 0:
             return False
-        if cl_main.cls.key_dest == client_h.keydest_t.key_menu:
+        if cl_main.cls.key_dest == client_h.KeyDest.MENU:
             # a blank screen while the menu is up
             vid.R_SetPalette(None)
-            cl.cinematicpalette_active = False
+            cl.cinematic_palette_active = False
             return True
-        if not cl.cinematicpalette_active:
-            vid.R_SetPalette(cl.cinematicpalette)
-            cl.cinematicpalette_active = True
+        if not cl.cinematic_palette_active:
+            vid.R_SetPalette(cl.cinematic_palette)
+            cl.cinematic_palette_active = True
         if not self.pic:
             return True
 
@@ -273,19 +273,19 @@ class Cinematic:
             if still is not None:
                 palette = still.palette
                 break
-        cl.cinematicframe = -1
-        cl.cinematictime = 1
+        cl.cinematic_frame = -1
+        cl.cinematic_time = 1
         cl_screen.end_loading_plaque()
-        cl_main.cls.state = client_h.connstate_t.ca_active
+        cl_main.cls.state = client_h.ConnectionState.ACTIVE
         if still is None:
             self.pic = None
             clientserver.Com_Printf("%s not found.\n", name)
-            cl.cinematictime = 0
+            cl.cinematic_time = 0
             return
         self.pic = still.pixels[:still.height * still.width * still.bits // 8]
         self.width, self.height, self.color_bits = still.width, still.height, still.bits
         if palette:
-            cl.cinematicpalette = palette[:768]
+            cl.cinematic_palette = palette[:768]
 
     def play(self, name: str) -> None:
         """Starts a cinematic (``video/<name>``) or a still picture (``pics/<name>``)."""
@@ -294,7 +294,7 @@ class Cinematic:
         self.abort_time = INT_MAX
         # no background music
         ogg.OGG_Stop()
-        cl.cinematicframe = 0
+        cl.cinematic_frame = 0
         dot = name.find(".")
         extension = name[dot:] if dot >= 0 else ""
         if extension in STILL_EXTENSIONS:
@@ -305,11 +305,11 @@ class Cinematic:
                                                        False)
         if not cl.cinematic_file:
             self.finish()
-            cl.cinematictime = 0  # done
+            cl.cinematic_time = 0  # done
             return
         cl_screen.end_loading_plaque()
         self.color_bits = 8
-        cl_main.cls.state = client_h.connstate_t.ca_active
+        cl_main.cls.state = client_h.ConnectionState.ACTIVE
         file = cl.cinematic_file
         self.width = _read_long(file)
         self.height = _read_long(file)
@@ -319,9 +319,9 @@ class Cinematic:
         counts = filesystem.FS_Read(q2cinematic.COUNTS_SIZE, file)
         self.huffman = q2cinematic.HuffmanTables(np.frombuffer(
             bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
-        cl.cinematicframe = 0
+        cl.cinematic_frame = 0
         self.pic = self._read_frame()
-        cl.cinematictime = system.Sys_Milliseconds()
+        cl.cinematic_time = system.Sys_Milliseconds()
 
 
 # the client's cinematic (one client per process)

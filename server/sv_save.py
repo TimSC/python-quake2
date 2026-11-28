@@ -145,7 +145,7 @@ def write_level_file() -> None:
     # Yamagi changes the working directory and passes a relative name; the
     # full path does the same
     system.Sys_Mkdir(current)
-    context.server.game.WriteLevel(f"{current}/{sv_init.sv.name}.sav")
+    context.server.game.write_level(f"{current}/{sv_init.sv.name}.sav")
 
 
 def read_level_file() -> None:
@@ -162,7 +162,7 @@ def read_level_file() -> None:
     collision.CM_ReadPortalState(f)
     filesystem.FS_FCloseFile(f)
 
-    context.server.game.ReadLevel(f"{_save_dir('current')}/{sv_init.sv.name}.sav")
+    context.server.game.read_level(f"{_save_dir('current')}/{sv_init.sv.name}.sav")
 
 
 def save_comment(autosave: bool, levelname: str, now: time.struct_time) -> str:
@@ -208,7 +208,7 @@ def write_server_file(autosave: bool) -> None:
     f.close()
 
     system.Sys_Mkdir(current)
-    context.server.game.WriteGame(f"{current}/game.ssv", autosave)
+    context.server.game.write_game(f"{current}/game.ssv", autosave)
 
 
 def _c_string(data: bytes) -> str:
@@ -239,7 +239,7 @@ def read_server_file() -> None:
 
     sv_init.new_game()  # a fresh game, with these cvars
     sv_init.svs.mapcmd = mapcmd
-    context.server.game.ReadGame(f"{_save_dir('current')}/game.ssv")
+    context.server.game.read_game(f"{_save_dir('current')}/game.ssv")
 
 
 def loadgame_command() -> None:

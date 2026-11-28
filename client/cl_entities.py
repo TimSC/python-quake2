@@ -103,10 +103,10 @@ def _clamp01(value: float) -> float:
     return min(max(value, 0.0), 1.0)
 
 
-def _set_origin(ent: ref.entity_t, cent: client_h.centity_t, renderfx: int, lerp: float,
+def _set_origin(ent: ref.Entity, cent: client_h.ClientEntity, renderfx: int, lerp: float,
                 serverframe: int) -> None:
     current, prev = cent.current, cent.prev
-    if renderfx & shared.RF_BEAM and serverframe - cent.serverframe_created >= LASERLERP_NSKIPS:
+    if renderfx & shared.RF_BEAM and serverframe - cent.server_frame_created >= LASERLERP_NSKIPS:
         ent.origin[:] = prev.origin + lerp * (current.origin - prev.origin)
         ent.oldorigin[:] = prev.old_origin + lerp * (current.old_origin - prev.old_origin)
     elif renderfx & (shared.RF_BEAM | shared.RF_FRAMELERP):
@@ -118,22 +118,22 @@ def _set_origin(ent: ref.entity_t, cent: client_h.centity_t, renderfx: int, lerp
         ent.oldorigin[:] = ent.origin
 
 
-def _set_model_and_skin(ent: ref.entity_t, s1: shared.entity_state_t, renderfx: int) -> None:
+def _set_model_and_skin(ent: ref.Entity, s1: shared.entity_state_t, renderfx: int) -> None:
     cl = cl_main.cl
     if renderfx & shared.RF_BEAM:
-        ent.alpha = _clamp01(cl_main.cvars.laseralpha.value)
+        ent.alpha = _clamp01(cl_main.client.cvars.laseralpha.value)
         # the four beam colors are packed in the 32 bits of skinnum
         ent.skinnum = (s1.skinnum >> ((rand.randk() % 4) * 8)) & 0xFF
         ent.model = None
     elif s1.modelindex == 255:
         # a player: their own skin and model
         ent.skinnum = 0
-        ci = cl.clientinfo[s1.skinnum & 0xFF]
+        ci = cl.client_info[s1.skinnum & 0xFF]
         ent.skin = ci.skin
         ent.model = ci.model
         if not ent.skin or not ent.model:
-            ent.skin = cl.baseclientinfo.skin
-            ent.model = cl.baseclientinfo.model
+            ent.skin = cl.base_client_info.skin
+            ent.model = cl.base_client_info.model
         if renderfx & shared.RF_USE_DISGUISE and ent.skin is not None:
             # the C compares the start of the image's name
             for model in DISGUISES:
@@ -147,7 +147,7 @@ def _set_model_and_skin(ent: ref.entity_t, s1: shared.entity_state_t, renderfx: 
         ent.model = cl.model_draw[s1.modelindex]
 
 
-def _set_angles(ent: ref.entity_t, cent: client_h.centity_t, s1: shared.entity_state_t,
+def _set_angles(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.entity_state_t,
                 effects: int, autorotate: float, lerp: float) -> None:
     if effects & shared.EF_ROTATE:
         # bonus items rotate at a fixed rate
@@ -166,18 +166,18 @@ def _set_angles(ent: ref.entity_t, cent: client_h.centity_t, s1: shared.entity_s
             ent.angles[i] = shared_c.LerpAngle(cent.prev.angles[i], cent.current.angles[i], lerp)
 
 
-def _add_linked_models(ent: ref.entity_t, s1: shared.entity_state_t) -> None:
+def _add_linked_models(ent: ref.Entity, s1: shared.entity_state_t) -> None:
     """The entity's other models: a player's weapon, and models 3 and 4."""
     cl = cl_main.cl
     if s1.modelindex2:
         if s1.modelindex2 == 255:
             # a player's weapon
-            ci = cl.clientinfo[s1.skinnum & 0xFF]
+            ci = cl.client_info[s1.skinnum & 0xFF]
             weapon = s1.skinnum >> 8  # 0 is the default weapon model
-            if not cl_main.cvars.vwep.value or weapon > client_h.MAX_CLIENTWEAPONMODELS - 1:
+            if not cl_main.client.cvars.vwep.value or weapon > client_h.MAX_CLIENTWEAPONMODELS - 1:
                 weapon = 0
-            ent.model = (ci.weaponmodel[weapon] or ci.weaponmodel[0]
-                         or cl.baseclientinfo.weaponmodel[0])
+            ent.model = (ci.weapon_models[weapon] or ci.weapon_models[0]
+                         or cl.base_client_info.weapon_models[0])
         else:
             ent.model = cl.model_draw[s1.modelindex2]
         # the defender sphere's shell is translucent
@@ -194,14 +194,14 @@ def _add_linked_models(ent: ref.entity_t, s1: shared.entity_state_t) -> None:
             cl_view.scene.add_entity(ent)
 
 
-def _add_trail(ent: ref.entity_t, cent: client_h.centity_t, s1: shared.entity_state_t,
+def _add_trail(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.entity_state_t,
                effects: int) -> None:
     """The particle trail and light of a moving effect (the first that applies)."""
     origin, last = ent.origin, cent.lerp_origin
     add_light = cl_view.scene.add_light
     if effects & shared.EF_ROCKET:
         cl_effects.rocket_trail(last, origin, cent)
-        if cl_main.cvars.r1q2_lightstyle.value:
+        if cl_main.client.cvars.r1q2_lightstyle.value:
             add_light(origin, 200, 1, 0.23, 0)
         else:
             add_light(origin, 200, 1, 1, 0)
@@ -264,25 +264,25 @@ def _add_trail(ent: ref.entity_t, cent: client_h.centity_t, s1: shared.entity_st
         add_light(origin, 130, 1, 0.5, 0.5)
 
 
-def add_packet_entities(server_frame: client_h.frame_t) -> None:
+def add_packet_entities(server_frame: client_h.Frame) -> None:
     cl = cl_main.cl
     # reused for every entity, as in the C: some fields carry over
-    ent = ref.entity_t()
+    ent = ref.Entity()
     autorotate = shared_c.anglemod(cl.time * 0.1)
     lerp = cl.lerpfrac
     mask = client_h.MAX_PARSE_ENTITIES - 1
 
     for pnum in range(server_frame.num_entities):
-        s1 = cl_main.parse_entities[(server_frame.parse_entities + pnum) & mask]
-        if s1.number < 0 or s1.number >= len(cl_main.entities):
+        s1 = cl_main.client.parse_entities[(server_frame.parse_entities + pnum) & mask]
+        if s1.number < 0 or s1.number >= len(cl_main.client.entities):
             continue
-        cent = cl_main.entities[s1.number]
+        cent = cl_main.client.entities[s1.number]
 
         ent.frame = animation_frame(s1.effects, s1.frame, cl.time)
         effects, renderfx = powerup_shells(s1.effects, s1.renderfx)
         ent.oldframe = cent.prev.frame
         ent.backlerp = 1.0 - lerp
-        _set_origin(ent, cent, renderfx, lerp, cl.frame.serverframe)
+        _set_origin(ent, cent, renderfx, lerp, cl.frame.server_frame)
         _set_model_and_skin(ent, s1, renderfx)
         # only the black hole model so far
         if renderfx & shared.RF_TRANSLUCENT and not renderfx & shared.RF_BEAM:
@@ -291,7 +291,7 @@ def add_packet_entities(server_frame: client_h.frame_t) -> None:
         ent.flags = 0 if effects & shared.EF_COLOR_SHELL else renderfx
         _set_angles(ent, cent, s1, effects, autorotate, lerp)
 
-        if s1.number == cl.playernum + 1:
+        if s1.number == cl.player_number + 1:
             # the player's own model isn't drawn in first person, only its light
             ent.flags |= shared.RF_VIEWERMODEL
             for effect, color in PLAYER_LIGHTS:
@@ -350,12 +350,12 @@ def _game_is_rogue() -> bool:
 def _add_view_weapon(ps: shared.player_state_t, ops: shared.player_state_t) -> None:
     """The gun in the player's view."""
     cl = cl_main.cl
-    if not cl_main.cvars.gun.value:
+    if not cl_main.client.cvars.gun.value:
         return
     # no gun in a wide angle view, unless forced
-    if ps.fov > 90 and cl_main.cvars.gun.value < 2:
+    if ps.fov > 90 and cl_main.client.cvars.gun.value < 2:
         return
-    gun = ref.entity_t()
+    gun = ref.Entity()
     gun.model = cl_view.view.gun_model or cl.model_draw[ps.gunindex]
     if not gun.model:
         return
@@ -388,11 +388,11 @@ def adapt_fov(fov: float, width: float, height: float) -> float:
     return math.atan(math.tan(fov / 360.0 * math.pi) * (width / height * 0.75)) / math.pi * 360.0
 
 
-def _previous_frame() -> client_h.frame_t:
+def _previous_frame() -> client_h.Frame:
     """The frame to lerp from: the one before, unless it was dropped or invalid."""
     cl = cl_main.cl
-    oldframe = cl.frames[(cl.frame.serverframe - 1) & common_h.UPDATE_MASK]
-    if oldframe.serverframe != cl.frame.serverframe - 1 or not oldframe.valid:
+    oldframe = cl.frames[(cl.frame.server_frame - 1) & common_h.UPDATE_MASK]
+    if oldframe.server_frame != cl.frame.server_frame - 1 or not oldframe.valid:
         return cl.frame
     return oldframe
 
@@ -401,15 +401,15 @@ def calc_view_values() -> None:
     """Sets the view's origin, angles, field of view and blend, and adds the gun."""
     cl = cl_main.cl
     refdef = cl.refdef
-    ps = cl.frame.playerstate
-    ops = _previous_frame().playerstate
+    ps = cl.frame.player_state
+    ops = _previous_frame().player_state
     # teleported this frame: don't lerp
     if any(abs(int(ops.pmove.origin[i]) - int(ps.pmove.origin[i])) > 256 * 8
            for i in range(3)):
         ops = ps
-    lerp = 1.0 if cl_main.cvars.paused.value else cl.lerpfrac
+    lerp = 1.0 if cl_main.client.cvars.paused.value else cl.lerpfrac
 
-    if cl_main.cvars.predict.value and not ps.pmove.pm_flags & shared.PMF_NO_PREDICTION:
+    if cl_main.client.cvars.predict.value and not ps.pmove.pm_flags & shared.PMF_NO_PREDICTION:
         # the predicted origin, less what's left of the prediction error
         backlerp = 1.0 - lerp
         for i in range(3):
@@ -433,14 +433,15 @@ def calc_view_values() -> None:
         # a demo or a locked view: the lerped angles
         for i in range(3):
             refdef.viewangles[i] = shared_c.LerpAngle(ops.viewangles[i], ps.viewangles[i], lerp)
-    if cl_main.cvars.kickangles.value:
+    if cl_main.client.cvars.kickangles.value:
         for i in range(3):
             refdef.viewangles[i] += shared_c.LerpAngle(ops.kick_angles[i], ps.kick_angles[i],
                                                        lerp)
     shared_c.AngleVectors(refdef.viewangles, cl.v_forward, cl.v_right, cl.v_up)
 
     fov = ops.fov + lerp * (ps.fov - ops.fov)
-    refdef.fov_x = adapt_fov(fov, refdef.width, refdef.height) if cl_main.cvars.horplus.value else fov
+    horplus = cl_main.client.cvars.horplus.value
+    refdef.fov_x = adapt_fov(fov, refdef.width, refdef.height) if horplus else fov
     # the blend isn't lerped
     refdef.blend[:] = ps.blend
     _add_view_weapon(ps, ops)
@@ -449,16 +450,16 @@ def calc_view_values() -> None:
 def add_entities() -> None:
     """Adds the entities, particles and lights of the frame to the view."""
     cl = cl_main.cl
-    if cl_main.cls.state != client_h.connstate_t.ca_active:
+    if cl_main.cls.state != client_h.ConnectionState.ACTIVE:
         return
-    servertime = cl.frame.servertime
+    servertime = cl.frame.server_time
     if cl.time > servertime:
-        if cl_main.cvars.showclamp.value:
+        if cl_main.client.cvars.showclamp.value:
             clientserver.Com_Printf("high clamp %i\n", cl.time - servertime)
         cl.time = servertime
         cl.lerpfrac = 1.0
     elif cl.time < servertime - 100:
-        if cl_main.cvars.showclamp.value:
+        if cl_main.client.cvars.showclamp.value:
             clientserver.Com_Printf("low clamp %i\n", servertime - 100 - cl.time)
         cl.time = servertime - 100
         cl.lerpfrac = 0
@@ -477,13 +478,13 @@ def add_entities() -> None:
 
 def entity_sound_velocity(entity: int) -> np.ndarray:
     """How far an entity moved in the last frame, for the sound's Doppler effect."""
-    if entity < 0 or entity >= len(cl_main.entities):
+    if entity < 0 or entity >= len(cl_main.client.entities):
         return np.zeros(3, dtype=np.float32)
-    cent = cl_main.entities[entity]
+    cent = cl_main.client.entities[entity]
     return cent.current.origin - cent.prev.origin
 
 
 def view_velocity() -> np.ndarray:
     """The player's velocity (from the 12.3 fixed point of pmove)."""
-    velocity: Any = cl_main.cl.frame.playerstate.pmove.velocity
+    velocity: Any = cl_main.cl.frame.player_state.pmove.velocity
     return (velocity * (1.0 / 8.0)).astype(np.float32)

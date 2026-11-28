@@ -180,7 +180,7 @@ def al_format(width: int, channels: int) -> al.AudioFormat:
 
 def _from_listener(ch: sound_local.channel_t) -> bool:
     """A channel that plays at the listener, at full volume."""
-    return ch.entnum == -1 or ch.entnum == cl_main.cl.playernum + 1 or not ch.dist_mult
+    return ch.entnum == -1 or ch.entnum == cl_main.cl.player_number + 1 or not ch.dist_mult
 
 
 class ChannelAudioEngine(al.AudioEngine):
@@ -629,8 +629,8 @@ class OpenALBackend:
     def _add_loop_sounds(self) -> None:
         """Keeps the entities' looping sounds playing, one channel each."""
         cl = cl_main.cl
-        if (cl_main.cls.state != client_h.connstate_t.ca_active
-                or (cl_main.cvars.paused.value and cl_main.cvars.audiopaused.value)
+        if (cl_main.cls.state != client_h.ConnectionState.ACTIVE
+                or (cl_main.client.cvars.paused.value and cl_main.client.cvars.audiopaused.value)
                 or not sound_c.s_ambient.value):
             return
 
@@ -646,7 +646,7 @@ class OpenALBackend:
             sc = sfx.cache
 
             num = (cl.frame.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)
-            ent = cl_main.parse_entities[num]
+            ent = cl_main.client.parse_entities[num]
 
             ch = self._find_looping_sound(ent.number, sfx)
             if ch:

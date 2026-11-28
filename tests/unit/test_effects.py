@@ -74,7 +74,7 @@ def world(monkeypatch):
     monkeypatch.setattr(cl_particles, "particles", cl_particles.ParticleSystem())
     monkeypatch.setattr(cl_main.cl, "time", 1000)
     entity = SimpleNamespace(current=shared.entity_state_t())
-    monkeypatch.setattr(cl_main, "alloc_entity", lambda number: entity)
+    monkeypatch.setattr(cl_main.client, "alloc_entity", lambda number: entity)
     return SimpleNamespace(sounds=sounds, entity=entity)
 
 

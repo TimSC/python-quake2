@@ -13,7 +13,7 @@ from client import cl_view, ref
 def test_scene_keeps_copies_and_drops_what_is_past_full(monkeypatch):
     monkeypatch.setattr(ref, "MAX_ENTITIES", 2)
     scene = cl_view.Scene()
-    ent = ref.entity_t()
+    ent = ref.Entity()
     for frame in range(3):
         ent.frame = frame
         scene.add_entity(ent)
@@ -38,7 +38,7 @@ def test_sort_entities_groups_by_model_then_skin():
     models = [object(), object()]
     skins = [object(), object()]
     for model, skin in [(0, 1), (1, 0), (0, 0), (1, 1), (0, 1)]:
-        ent = ref.entity_t()
+        ent = ref.Entity()
         ent.model, ent.skin = models[model], skins[skin]
         scene.add_entity(ent)
     scene.sort_entities()

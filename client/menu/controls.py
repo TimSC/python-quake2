@@ -567,7 +567,7 @@ class OptionsMenu:
         ogg.OGG_Init()
         ogg.OGG_InitTrackList()
         ogg.OGG_Stop()
-        if cl_main.cls.state == client_h.connstate_t.ca_active:
+        if cl_main.cls.state == client_h.ConnectionState.ACTIVE:
             ogg.OGG_PlayTrack(cl_main.cl.configstrings[shared.CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
@@ -610,13 +610,13 @@ class OptionsMenu:
 
 def _go_to_console(_: object) -> None:
     cl_screen.end_loading_plaque()
-    if cl_main.cl.attractloop:
+    if cl_main.cl.attract_loop:
         cmdparser.Cbuf_AddText("killserver\n")
         return
     cl_keyboard.command_line.clear()
     cl_console.console.clear_notify()
     menu.force_menu_off()
-    cl_main.cls.key_dest = client_h.keydest_t.key_console
+    cl_main.cls.key_dest = client_h.KeyDest.CONSOLE
     if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.Com_ServerState():
         cvar.Cvar_Set("paused", "1")
 
