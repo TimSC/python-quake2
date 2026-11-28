@@ -262,11 +262,11 @@ def CheckPowerArmor(ent, point, normal, damage: int, dflags: int)->int: #edict_t
 
 	if client:
 
-		power_armor_type = g_items.PowerArmorType(ent)
+		power_armor_type = g_items.power_armor_type(ent)
 
 		if power_armor_type != POWER_ARMOR_NONE:
 
-			index = local.ITEM_INDEX(g_items.FindItem("Cells"))
+			index = local.ITEM_INDEX(g_items.find_item("Cells"))
 			power = client.pers.inventory[index]
 
 
@@ -380,14 +380,14 @@ def CheckArmor(ent, point, normal, damage: int, te_sparks: int, dflags: int)->in
 		return 0
 
 
-	index = g_items.ArmorIndex(ent)
+	index = g_items.armor_index(ent)
 
 	if not index:
 
 		return 0
 
 
-	armor = g_items.GetItemByIndex(index)
+	armor = g_items.get_item_by_index(index)
 
 	if dflags & DAMAGE_ENERGY:
 
@@ -469,7 +469,7 @@ def M_ReactToDamage(targ, attacker): #edict_t *, edict_t *
 
 		if not (targ.monsterinfo.aiflags & AI_DUCKED):
 
-			g_ai.FoundTarget(targ)
+			g_ai.found_target(targ)
 
 
 		return
@@ -495,7 +495,7 @@ def M_ReactToDamage(targ, attacker): #edict_t *, edict_t *
 
 		if not (targ.monsterinfo.aiflags & AI_DUCKED):
 
-			g_ai.FoundTarget(targ)
+			g_ai.found_target(targ)
 
 
 	# if they *meant* to shoot us, then shoot back
@@ -510,7 +510,7 @@ def M_ReactToDamage(targ, attacker): #edict_t *, edict_t *
 
 		if not (targ.monsterinfo.aiflags & AI_DUCKED):
 
-			g_ai.FoundTarget(targ)
+			g_ai.found_target(targ)
 
 
 	# otherwise get mad at whoever they are mad
@@ -526,7 +526,7 @@ def M_ReactToDamage(targ, attacker): #edict_t *, edict_t *
 
 		if not (targ.monsterinfo.aiflags & AI_DUCKED):
 
-			g_ai.FoundTarget(targ)
+			g_ai.found_target(targ)
 
 def apply_knockback(targ, dir, knockback: float, scale: float): #edict_t *, vec3_t, float, float (static)
 

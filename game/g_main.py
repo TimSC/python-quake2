@@ -384,7 +384,7 @@ def G_RunFrame ():
 	g_misc.debristhisframe = 0
 
 	# choose a client for monsters to target this frame
-	g_ai.AI_SetSightClient ()
+	g_ai.set_sight_client ()
 
 	# exit intermissions
 	if level.exitintermission:
@@ -408,7 +408,7 @@ def G_RunFrame ():
 		if ent.groundentity and ent.groundentity.linkcount != ent.groundentity_linkcount:
 			ent.groundentity = None
 			if not (ent.flags & (local.FL_SWIM|local.FL_FLY)) and (ent.svflags & game_h.SVF_MONSTER):
-				g_monster.M_CheckGround (ent)
+				g_monster.check_ground (ent)
 
 		if i > 0 and i <= int(maxclients.value):
 			p_client.client_begin_server_frame (ent)

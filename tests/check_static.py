@@ -125,9 +125,9 @@ def frame_tables(p):
 	mod = sys.modules.get(modname)
 	if mod is None: return out
 	for k, v in vars(mod).items():
-		if type(v).__name__ == "mmove_t" and v.firstframe is not None:
-			n = v.lastframe - v.firstframe + 1
-			if n != len(v.frame): out.append("%s: frame table %s has %d frames, range says %d" % (p, k, len(v.frame), n))
+		if type(v).__name__ == "Move":
+			n = v.last_frame - v.first_frame + 1
+			if n != len(v.frames): out.append("%s: frame table %s has %d frames, range says %d" % (p, k, len(v.frames), n))
 	return out
 
 

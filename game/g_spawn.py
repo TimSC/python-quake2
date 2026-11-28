@@ -224,12 +224,12 @@ def ED_CallSpawn (ent):
 		return
 
 	# check item spawn functions
-	for i in range(g_items.itemlist_len):
-		item = g_items.itemlist[i]
+	for i in range(len(g_items.items)):
+		item = g_items.items[i]
 		if not item.classname:
 			continue
 		if item.classname == ent.classname:	# found it
-			g_items.SpawnItem (ent, item)
+			g_items.spawn_item (ent, item)
 			return
 
 	# check normal spawn functions
@@ -659,7 +659,7 @@ def SP_worldspawn (self):
 	p_client.init_body_queue ()
 
 	# set configstrings for items
-	g_items.SetItemNames ()
+	g_items.set_item_names ()
 
 	if g_main.st.nextmap:
 		g_main.level.nextmap = g_main.st.nextmap
@@ -715,7 +715,7 @@ def SP_worldspawn (self):
 
 	g_main.snd_fry = gi.soundindex ("player/fry.wav")  # standing in lava / slime
 
-	g_items.PrecacheItem (g_items.FindItem ("Blaster"))
+	g_items.precache_item (g_items.find_item ("Blaster"))
 
 	gi.soundindex ("player/lava1.wav")
 	gi.soundindex ("player/lava2.wav")

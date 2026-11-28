@@ -1376,6 +1376,144 @@ should land together.
       tour: identical (the fixes are all in coop or deathmatch). 12 unit
       tests, among them the deathmatch spot choice, which the old code
       fails.
+  - **Done, the items:** `game/g_items.py` in PEP 8.
+    - **The table:** `ITEMS`, a tuple of `Item`s (a slotted dataclass
+      compared by identity, in place of `gitem_t`; `ArmorInfo` in place of
+      `gitem_armor_t`, both gone from `game/header/local.py`), built by
+      small helpers per kind (armor, weapons, ammo, powerups, keys). Its
+      order is the inventories', the configstrings' and the save games'; a
+      unit test pins it.
+    - **The state:** `items` (`ItemList`): the game's copy of the table
+      (`reset` at each game: coop takes away dropping the items that stay),
+      the lookups by pickup name and class name (dictionaries, in place of
+      the C's loops), the armor indexes found at worldspawn, and a dropped
+      quad's time left. `ITEM_INDEX` is `items.index`; the C's
+      `itemlist`/`itemlist_len` are `items[...]`/`len(items)`.
+    - **Functions:** `find_item`, `find_item_by_classname`,
+      `get_item_by_index`, `weapon_ammo_index`, `add_ammo`, `armor_index`,
+      `power_armor_type`, `set_respawn`, `drop_item`, `precache_item`,
+      `spawn_item` and `set_item_names`, and the items' pickups, uses and
+      drops (`pickup_armor`, `use_quad`, `drop_ammo`, ...). The bandolier
+      and pack are tables of limits; the health items' spawns a table.
+    - **Kept their C names:** the callbacks the save games name
+      (`Touch_Item`, `Use_Item`, `DoRespawn`, `MegaHealth_think`,
+      `droptofloor`, `drop_temp_touch`, `drop_make_touchable`) and the
+      spawn functions (`SP_item_health`, ...).
+    - **Kept, as the C:** infinite ammo takes away exactly the `IT_AMMO`
+      items (the hand grenades stay); the chaingun's precache string's
+      stray backquote (that sound isn't precached); the precache parse
+      (single spaces, a trailing one ends it).
+    - **Checked against the old code:** the fake-clock game, now also
+      logging every entity's solidity, bounds, thinks, targets and items:
+      identical. 30,000 random pickups, uses, drops and spawns of every
+      item in single player, coop and deathmatch with random dmflags and
+      skills (inventories, limits, timers, sounds, respawns, the dropped
+      entities): identical. Every item's precaches: identical. 18 unit
+      tests.
+  - **Done, the triggers and targets:** `game/g_trigger.py` and
+    `game/g_target.py` in PEP 8. Nearly every function there is a spawn
+    function or a callback the save games name, so they keep their C names;
+    the rest are `init_trigger`, `multi_trigger`, `apply_help_message`,
+    `target_laser_on` and `target_laser_off`. The spawnflags are named
+    constants, the multiple's sounds and the lasers' colours tables, the
+    temporary entities one helper. The push triggers' sound (the C's static)
+    is `sounds.wind`, 0 until one spawns, as the C.
+    - **Fixed** (both also on the `yquake2` branch):
+      - without `DF_ALLOW_EXIT` a deathmatch exit kills whoever touches it
+        unless it's the world; the port spared the first player instead,
+        who could end the level for everyone;
+      - a `trigger_gravity` without a gravity key crashed its spawn (the
+        port compared the key with 0); it warns and goes, as the C.
+    - **Kept, as the C:** the map fixes (mine3's secret message, fact1's
+      secret exit, fact2's spawner), the help message's 510 characters,
+      a target_help used while the level loads waiting for its think.
+    - **Checked against the old code:** the fake-clock game on base1,
+      security (47 lasers, hurt triggers, an earthquake) and ware1 (lasers,
+      light ramps, a push, hurt triggers), logging every entity's state,
+      thinks and targets: identical. 22 unit tests (the counters, keys and
+      coop's power cubes, hurting, pushing, the exits, light ramps, help
+      messages, speakers, lasers, earthquakes), among them the two fixes,
+      which the old code fails.
+  - **Done, the monsters as data:** every module in `game/monster/` in
+    PEP 8.
+    - **`game/monster/frames.py`** (new): `Frame` (the AI function, its
+      distance, a think) and `Move` (the first and last model frames, the
+      frames, the end), slotted dataclasses in place of `mframe_t` and
+      `mmove_t` (gone from `game/header/local.py`); a `Move` compares by
+      identity, as the save games find it by name. `frames(ai, *dists,
+      count=, think={index: fn})` builds a run of frames: the 20 monsters'
+      275 moves are one short table each instead of a list of `_mf` calls.
+      `M_MoveFrame`, the save games and the engine tests read them.
+    - **`game/monster/sounds.py`** (new): `Sounds` (a monster's sounds by
+      name, looked up by its spawn in the C's order, 0 until then: the C's
+      statics) and `Footsteps` (Yamagi's `g_monsterfootsteps`: looked up at
+      the first step, again after a spawn; the soldiers look theirs up at
+      the spawn).
+    - **The monsters:** the 20 modules' functions keep their C names (the
+      save games name the callbacks and the moves, the spawn table the
+      spawn functions); their repeated code is folded (boss2's four
+      rockets and two guns, the soldiers' flash tables, the insane's pain
+      sounds); the flyers' shared next move (the C's static) is `flyers`.
+      The frame-number tables (`*_h.py`, `misc/player.py`) stay as they
+      are, with short docstrings.
+    - **`game/monster/misc/move.py`:** the movement with PEP 8 names
+      (`check_bottom`, `move_step`, `change_yaw`, `step_direction`,
+      `new_chase_dir`, `close_enough`, `move_to_goal`, `walk_move`), none of
+      them saved; the C's unused `c_yes`/`c_no` counters are gone. The
+      vectors keep the port's types (lists, float32 arrays) where the
+      rounding decides where a monster ends up.
+    - **Fixed** (all also on the `yquake2` branch):
+      - chasing monsters snap their old direction to 45 degrees, as the
+        C's `(int)(ideal_yaw / 45) * 45`: the port didn't truncate, so a
+        cornered monster turned back and gave up along its exact yaw;
+      - Makron's thrown torso animates: the port's `++self.s.frame` is
+        `+(+x)` in Python.
+    - **Checked against the old code:** a new fake-clock monster log
+      (every monster class spawned around a god-mode player on base1, left
+      to fight, shot at, respawned, cycled through every one of its moves,
+      hurt and killed, 820 frames, each monster's whole state every frame,
+      a hash of every entity, and the configstrings): identical, but for
+      the chase fix (checked identical without it). Every move's frames
+      against the old tables: identical. 11 unit tests (the frames, the
+      frame loop, the sounds and footsteps, turning, chasing, the torso,
+      every move whole).
+  - **Done, the AI and the monsters' common code:** `game/g_ai.py` and
+    `game/g_monster.py` in PEP 8.
+    - **The AI:** the moves' AI functions (`ai_stand`, `ai_walk`,
+      `ai_charge`, `ai_run`, ...) and `M_CheckAttack` keep their names;
+      `set_sight_client`, `hunt_target`, `found_target`, `find_target` (who
+      is noticed is `_noticed`), `facing_ideal` and `enemy_is_dead` (the
+      C's `hesDeadJim`) are renamed at their callers. The C's statics (what
+      `ai_checkattack` found of the enemy) are `last_check`. `ai_run`'s
+      pursuit is `_pursue` and its detour `_around_obstacle`.
+    - **The common code:** the weapons share the muzzle flash; `fly_check`,
+      `attack_finished`, `check_ground`, `categorize_position`,
+      `world_effects` (drowning folded for walkers and swimmers),
+      `set_effects`, `move_frame`, `monster_start` and `monster_start_go`;
+      the three `*monster_start_go` share `_start_go`. The callbacks the save
+      games name keep theirs (`monster_think`, `M_FliesOn`, ...).
+    - **Checked against the old code:** the monster log and the base1 game
+      log with every entity's state: identical. 10 unit tests
+      (`tests/unit/test_monster_ai.py`: noticing by sight and sound,
+      ambushes, good guys, the default checkattack by skill, forgetting a
+      dead enemy, water levels, drowning, starting a monster).
+  - **Done, the save games' name table:** `game/savegame/tables/names.py`
+    (new) says where each of the 624 names the save games store is (the
+    callbacks and the monster moves, by module); `RENAMED` maps a saved C
+    name to a Python name, so a callback can now take a PEP 8 name and the
+    save games keep the C one. `savegame.py` finds the names through it
+    instead of scanning the game's modules for a matching attribute (which
+    also missed a module not yet imported when the first save was made).
+    - **Checked:** every name resolves to the same object as the old scan;
+      the engine's save and load; a save made by the code before the monster
+      and name-table changes loads, every monster with its callbacks and
+      move. 3 unit tests (the table covers every saved name once, each finds
+      a function or a move, a rename keeps the saved name).
+  - **Left in step 8:** `savegame.py` itself (the struct packing, still the
+    C port's style), and giving the saved callbacks PEP 8 names through
+    `RENAMED`; the rest of the game's modules (`g_cmds`, `g_combat`,
+    `g_func`, `g_misc`, `g_phys`, `g_spawn`, `g_utils`, `g_weapon`,
+    `g_turret`, `g_chase`, `g_svcmds`, `g_main`, the headers).
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

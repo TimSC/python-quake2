@@ -28,7 +28,6 @@ The savegame system.
 from __future__ import annotations
 
 import struct
-import sys
 import platform
 import numpy as np
 from enum import Enum
@@ -37,6 +36,7 @@ from common.header import common as common_h
 from common.shared import shared as shared_c
 from game import g_main
 from game import g_items
+from game.savegame.tables import names
 from game import g_cmds
 from game.header import local
 from game.header import game as game_h
@@ -349,17 +349,17 @@ def InitGame(): #void
 
 	g_main.game.__init__() #memset(&game, 0, sizeof(game));
 
-	g_items.InitItems()
+	g_items.items.reset()
 
 	# initialize entities and clients arrays
 	InitAllocations()
 
 # =========================================================
 
-# Q2PORT: the C lists hold pointers; the Python lists hold names, so the
-# functions and mmove_t structs are found by name in the game's modules.
+# the C lists hold pointers; here they hold the saved names, found in the
+# name table (tables/names.py)
 
-_by_name = None #name -> function or mmove_t
+_by_name = None  # the saved name to its function or move
 
 def _game_objects()->dict:
 
@@ -367,22 +367,7 @@ def _game_objects()->dict:
 
 	if _by_name is None:
 
-		_by_name = {}
-		for modname, mod in sorted(sys.modules.items()):
-
-			if mod is None or not (modname.startswith("game.") or modname == "game"):
-
-				continue
-
-
-			for k, v in vars(mod).items():
-
-				if (callable(v) and getattr(v, "__module__", None) == modname) or isinstance(v, local.mmove_t):
-
-					_by_name.setdefault(k, v)
-
-
-
+		_by_name = names.resolve()
 
 	return _by_name
 
@@ -1066,7 +1051,7 @@ def ReadField(f, field, base, data, sname: str, fpl): #FILE *, const field_t *, 
 	elif field.type == local.fieldtype_t.F_ITEM:
 
 		index = p
-		_path_set(base, field.ofs, g_items.GetItemByIndex(index))
+		_path_set(base, field.ofs, g_items.get_item_by_index(index))
 
 	elif field.type == local.fieldtype_t.F_FUNCTION:
 
@@ -1131,7 +1116,7 @@ def SanitizeClientStruct(cl): #gclient_t * (static)
 	p.netname = p.netname[:16 - 1]
 
 	g_cmds.ValidateSelectedItem(cl)
-	cl.ammo_index = g_items.GetWeaponAmmoIndex(cl.pers.weapon)
+	cl.ammo_index = g_items.weapon_ammo_index(cl.pers.weapon)
 	cl.flood_whenhead = 0
 
 def ReadClient(f, client, save_ver: int): #FILE *, gclient_t *, short (static)

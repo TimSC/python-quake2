@@ -28,12 +28,12 @@ from __future__ import annotations
 import math
 import numpy as np
 from game import g_main, g_utils, g_monster, g_misc, g_ai, g_items
-from game.g_ai import FindTarget, visible
+from game.g_ai import find_target, visible
 from game.g_utils import G_PickTarget, G_FreeEdict, vtos, vectoangles
 from game.g_combat import T_Damage
 from game.g_weapon import fire_rocket
 from game.g_monster import monster_use
-from game.g_items import FindItemByClassname
+from game.g_items import find_item_by_classname
 from common.header.shared import PITCH, YAW, CHAN_WEAPON, ATTN_NORM, RF_FRAMELERP, MASK_MONSTERSOLID
 from common.shared.shared import vec3_origin
 from game.header.local import FRAMETIME, MOD_CRUSH, FL_TEAMSLAVE, FL_NO_KNOCKBACK, AI_LOST_SIGHT, AI_STAND_GROUND, AI_DUCKED, MOVETYPE_PUSH, MOVETYPE_STEP, damage_t
@@ -333,7 +333,7 @@ def turret_driver_think (self): #edict_t *
 		self.enemy = None
 
 	if not self.enemy:
-		if not FindTarget (self):
+		if not find_target (self):
 			return
 		self.monsterinfo.trail_time = g_main.level.time
 		self.monsterinfo.aiflags &= ~AI_LOST_SIGHT
@@ -440,7 +440,7 @@ def SP_turret_driver (self): #edict_t *
 	self.monsterinfo.aiflags |= AI_STAND_GROUND|AI_DUCKED
 
 	if g_main.st.item:
-		self.item = FindItemByClassname (g_main.st.item)
+		self.item = find_item_by_classname(g_main.st.item)
 		if not self.item:
 			g_main.gi.dprintf("%s at %s has bad item: %s\n" % (self.classname, vtos(self.s.origin), g_main.st.item))
 

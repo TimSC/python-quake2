@@ -118,19 +118,19 @@ def SelectNextItem(cl, itflags: int)->int: #const gclient_t *, int (returns stat
 
 	si = cl.pers.selected_item
 
-	for i in range(1, g_items.itemlist_len + 1):
+	for i in range(1, len(g_items.items) + 1):
 
 		#const gitem_t *it;
 		#int index;
 
-		index = (si + i) % g_items.itemlist_len
+		index = (si + i) % len(g_items.items)
 
 		if not cl.pers.inventory[index]:
 
 			continue
 
 
-		it = g_items.itemlist[index]
+		it = g_items.items[index]
 
 		if not it.use:
 
@@ -170,19 +170,19 @@ def SelectPrevItem(cl, itflags: int)->int: #const gclient_t *, int (returns stat
 
 	si = cl.pers.selected_item
 
-	for i in range(1, g_items.itemlist_len + 1):
+	for i in range(1, len(g_items.items) + 1):
 
 		#const gitem_t *it;
 		#int index;
 
-		index = (si + g_items.itemlist_len - i) % g_items.itemlist_len
+		index = (si + len(g_items.items) - i) % len(g_items.items)
 
 		if not cl.pers.inventory[index]:
 
 			continue
 
 
-		it = g_items.itemlist[index]
+		it = g_items.items[index]
 
 		if not it.use:
 
@@ -227,7 +227,7 @@ def ValidateSelectedItem(cl): #gclient_t *
 
 
 	si = cl.pers.selected_item
-	it = g_items.GetItemByIndex(si)
+	it = g_items.get_item_by_index(si)
 
 	if not it or not it.use or \
 		not cl.pers.inventory[si]:
@@ -293,9 +293,9 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 	if give_all or (Q_stricmp(name, "weapons") == 0):
 
-		for i in range(g_items.itemlist_len):
+		for i in range(len(g_items.items)):
 
-			it = g_items.itemlist[i]
+			it = g_items.items[i]
 
 			if not it.pickup:
 
@@ -318,9 +318,9 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 	if give_all or (Q_stricmp(name, "ammo") == 0):
 
-		for i in range(g_items.itemlist_len):
+		for i in range(len(g_items.items)):
 
-			it = g_items.itemlist[i]
+			it = g_items.items[i]
 
 			if not it.pickup:
 
@@ -332,7 +332,7 @@ def Cmd_Give_f(ent): #edict_t * (static)
 				continue
 
 
-			g_items.Add_Ammo(ent, it, 1000)
+			g_items.add_ammo(ent, it, 1000)
 
 
 		if not give_all:
@@ -345,19 +345,19 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 		#const gitem_armor_t *info;
 
-		it = g_items.FindItem("Jacket Armor")
+		it = g_items.find_item("Jacket Armor")
 		if it:
 
 			ent.client.pers.inventory[local.ITEM_INDEX(it)] = 0
 
 
-		it = g_items.FindItem("Combat Armor")
+		it = g_items.find_item("Combat Armor")
 		if it:
 
 			ent.client.pers.inventory[local.ITEM_INDEX(it)] = 0
 
 
-		it = g_items.FindItem("Body Armor")
+		it = g_items.find_item("Body Armor")
 		if it:
 
 			info = it.info
@@ -372,12 +372,12 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 	if give_all or (Q_stricmp(name, "Power Shield") == 0):
 
-		it = g_items.FindItem("Power Shield")
+		it = g_items.find_item("Power Shield")
 		if it:
 
 			it_ent = g_utils.G_Spawn()
 			it_ent.classname = it.classname
-			g_items.SpawnItem(it_ent, it)
+			g_items.spawn_item(it_ent, it)
 			g_items.Touch_Item(it_ent, ent, None, None)
 
 			if it_ent.inuse:
@@ -394,9 +394,9 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 	if give_all:
 
-		for i in range(g_items.itemlist_len):
+		for i in range(len(g_items.items)):
 
-			it = g_items.itemlist[i]
+			it = g_items.items[i]
 
 			if not it.pickup:
 
@@ -414,12 +414,12 @@ def Cmd_Give_f(ent): #edict_t * (static)
 		return
 
 
-	it = g_items.FindItem(name)
+	it = g_items.find_item(name)
 
 	if not it:
 
 		name = g_main.gi.argv(1)
-		it = g_items.FindItem(name)
+		it = g_items.find_item(name)
 
 		if not it:
 
@@ -451,7 +451,7 @@ def Cmd_Give_f(ent): #edict_t * (static)
 
 		it_ent = g_utils.G_Spawn()
 		it_ent.classname = it.classname
-		g_items.SpawnItem(it_ent, it)
+		g_items.spawn_item(it_ent, it)
 		g_items.Touch_Item(it_ent, ent, None, None)
 
 		if it_ent.inuse:
@@ -577,7 +577,7 @@ def Cmd_Use_f(ent): #edict_t * (static)
 
 
 	s = g_main.gi.args()
-	it = g_items.FindItem(s)
+	it = g_items.find_item(s)
 
 	if not it:
 
@@ -618,7 +618,7 @@ def Cmd_Drop_f(ent): #edict_t * (static)
 
 
 	s = g_main.gi.args()
-	it = g_items.FindItem(s)
+	it = g_items.find_item(s)
 
 	if not it:
 
@@ -747,7 +747,7 @@ def Cmd_InvUse_f(ent): #edict_t * (static)
 		return
 
 
-	it = g_items.itemlist[ent.client.pers.selected_item]
+	it = g_items.items[ent.client.pers.selected_item]
 
 	if not it.use:
 
@@ -789,18 +789,18 @@ def Cmd_WeapPrev_f(ent): #edict_t * (static)
 	selected_weapon = local.ITEM_INDEX(it)
 
 	# scan for the next valid one
-	for i in range(1, g_items.itemlist_len + 1):
+	for i in range(1, len(g_items.items) + 1):
 
 		#int index;
 
-		index = (selected_weapon + g_items.itemlist_len - i) % g_items.itemlist_len
+		index = (selected_weapon + len(g_items.items) - i) % len(g_items.items)
 
 		if not cl.pers.inventory[index]:
 
 			continue
 
 
-		it = g_items.itemlist[index]
+		it = g_items.items[index]
 
 		if not it.use or not (it.flags & IT_WEAPON):
 
@@ -851,18 +851,18 @@ def Cmd_WeapNext_f(ent): #edict_t * (static)
 	selected_weapon = local.ITEM_INDEX(it)
 
 	# scan for the next valid one
-	for i in range(1, g_items.itemlist_len + 1):
+	for i in range(1, len(g_items.items) + 1):
 
 		#int index;
 
-		index = (selected_weapon + i) % g_items.itemlist_len
+		index = (selected_weapon + i) % len(g_items.items)
 
 		if not cl.pers.inventory[index]:
 
 			continue
 
 
-		it = g_items.itemlist[index]
+		it = g_items.items[index]
 
 		if not it.use or not (it.flags & IT_WEAPON):
 
@@ -908,7 +908,7 @@ def Cmd_WeapLast_f(ent): #edict_t * (static)
 		return
 
 
-	it = g_items.itemlist[index]
+	it = g_items.items[index]
 
 	if not it.use:
 
@@ -941,7 +941,7 @@ def Cmd_InvDrop_f(ent): #edict_t * (static)
 		return
 
 
-	it = g_items.itemlist[ent.client.pers.selected_item]
+	it = g_items.items[ent.client.pers.selected_item]
 
 	if not it.drop:
 
@@ -1703,7 +1703,7 @@ def cycle_weapon(ent): #edict_t * (returns static gitem_t *)
 
 		#gitem_t *weap;
 
-		weap = g_items.FindItemByClassname(g_main.gi.argv(i))
+		weap = g_items.find_item_by_classname(g_main.gi.argv(i))
 
 		if weap and weap != cl.pers.weapon and (weap.flags & IT_WEAPON) and weap.use:
 
@@ -1713,7 +1713,7 @@ def cycle_weapon(ent): #edict_t * (returns static gitem_t *)
 
 					#const gitem_t *ammo;
 
-					ammo = g_items.FindItem(weap.ammo)
+					ammo = g_items.find_item(weap.ammo)
 					if ammo:
 
 						if cl.pers.inventory[local.ITEM_INDEX(ammo)] >= get_ammo_usage(weap):
@@ -1829,7 +1829,7 @@ def preferred_weapon(ent): #const edict_t * (returns static gitem_t *)
 
 		#gitem_t *weap;
 
-		weap = g_items.FindItemByClassname(g_main.gi.argv(i))
+		weap = g_items.find_item_by_classname(g_main.gi.argv(i))
 
 		if weap and (weap.flags & IT_WEAPON) and weap.use:
 
@@ -1839,7 +1839,7 @@ def preferred_weapon(ent): #const edict_t * (returns static gitem_t *)
 
 					#const gitem_t *ammo;
 
-					ammo = g_items.FindItem(weap.ammo)
+					ammo = g_items.find_item(weap.ammo)
 					if ammo:
 
 						if cl.pers.inventory[local.ITEM_INDEX(ammo)] >= get_ammo_usage(weap):

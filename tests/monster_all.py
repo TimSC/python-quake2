@@ -8,6 +8,7 @@ from backends.unix import system
 from client import cl_main
 from game import g_main, g_utils, g_spawn, g_ai
 from game.header import local
+from game.monster import frames
 from game.monster.brain import brain as m_brain
 from game.monster.chick import chick as m_chick
 from game.monster.flipper import flipper as m_flipper
@@ -90,24 +91,24 @@ def CL_Frame(*args):
 		for e, cls in [todo.pop(0)]:
 			mod = MODS[cls]
 			for k, v in sorted(vars(mod).items()):
-				if isinstance(v, local.mmove_t):
-					for i, fr in enumerate(v.frame[:v.lastframe - v.firstframe + 1]):
-						if fr.thinkfunc and e.inuse:
+				if isinstance(v, frames.Move):
+					for i, fr in enumerate(v.frames[:v.last_frame - v.first_frame + 1]):
+						if fr.think and e.inuse:
 							e.enemy = player
-							if fr.thinkfunc.__name__ == "medic_cable_attack":
+							if fr.think.__name__ == "medic_cable_attack":
 								# the medic heals a (dead) monster, not the player
 								others = [o for o, c in mons() if o is not e and c != "monster_medic"]
 								if others: e.enemy = others[0]
-							e.s.frame = v.firstframe + i
-							guard("%s %s[%d] %s" % (cls, k, i, fr.thinkfunc.__name__), fr.thinkfunc, e)
-					if v.endfunc and e.inuse:
+							e.s.frame = v.first_frame + i
+							guard("%s %s[%d] %s" % (cls, k, i, fr.think.__name__), fr.think, e)
+					if v.end and e.inuse:
 						e.enemy = player
-						guard("%s %s end %s" % (cls, k, v.endfunc.__name__), v.endfunc, e)
+						guard("%s %s end %s" % (cls, k, v.end.__name__), v.end, e)
 		return
 	elif st["phase"] == 3:
 		# cycle each monster through all its moves, letting the game run them
 		for e, cls in mons():
-			moves = st["moves"].setdefault(id(e), [v for k, v in sorted(vars(MODS[cls]).items()) if isinstance(v, local.mmove_t)])
+			moves = st["moves"].setdefault(id(e), [v for k, v in sorted(vars(MODS[cls]).items()) if isinstance(v, frames.Move)])
 			if moves and int((t - st["mt"]) * 4) < len(moves) * 1:
 				idx = int((t - st["mt"]) * 4) % len(moves)
 				if e.monsterinfo.currentmove is not moves[idx]:

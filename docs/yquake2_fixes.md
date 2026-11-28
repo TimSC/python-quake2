@@ -207,3 +207,21 @@ Found later:
   added with `userinfo += "\\rejmsg\\..."` to the game's own string, which
   the server never sees (the C changes the server's buffer); the client gets
   only "Connection refused.". Return the userinfo with the answer.
+- [ ] **Player 1 can exit a deathmatch level** (`game/g_target.py`,
+  `use_target_changelevel`): without `DF_ALLOW_EXIT` the C kills whoever
+  touches the exit unless it's the world (`other != world`); the port
+  compares with `g_edicts[1]`, so the first player exits the level for
+  everyone. Compare with `g_edicts[0]`.
+- [ ] **A trigger_gravity without a gravity key crashes the spawn**
+  (`game/g_trigger.py`, `SP_trigger_gravity`): the C tests the key for
+  NULL; the port compares it with 0, so a missing key gets past and
+  `atoi(None)` raises. Test for `None` (warn and remove it, as the C).
+- [ ] **Chasing monsters don't snap to 45 degrees** (`game/monster/misc/move.py`,
+  `SV_NewChaseDir`): the C truncates, `anglemod((int)(actor->ideal_yaw / 45) *
+  45)`; the port dropped the `(int)`, so the old direction, the way back and
+  the ideal yaw a monster falls back to are its exact yaw instead of the
+  nearest 45 degrees below. Monsters chasing round obstacles take different
+  ways. Truncate as the C.
+- [ ] **Makron's torso doesn't animate** (`game/monster/boss3/boss32.py`,
+  `makron_torso_think`): `if ++self.s.frame >= FRAME_death320` is `+(+x)` in
+  Python, so the frame never advances. Increment, then compare.

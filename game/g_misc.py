@@ -956,7 +956,7 @@ def barrel_touch (self, other, plane, surf):
 
 	ratio = float(other.mass) / float(self.mass)
 	shared.VectorSubtract (self.s.origin, other.s.origin, v)
-	m_move.M_walkmove (self, g_utils.vectoyaw(v), 20 * ratio * FRAMETIME)
+	m_move.walk_move(self, g_utils.vectoyaw(v), 20 * ratio * FRAMETIME)
 
 
 def barrel_explode (self):

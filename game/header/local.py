@@ -356,16 +356,6 @@ typedef struct
 	int		armor;
 } gitem_armor_t;
 """
-class gitem_armor_t(object):
-
-	def __init__(self):
-		self.base_count = 0
-		self.max_count = 0
-		self.normal_protection = 0.0
-		self.energy_protection = 0.0
-		self.armor = 0
-
-
 """
 // gitem_t->flags
 #define	IT_WEAPON		1		// use makes active weapon
@@ -446,29 +436,7 @@ typedef struct gitem_s
 	char		*precaches;		// string of all models, sounds, and images this item will use
 } gitem_t;
 """
-class gitem_t(object):
-
-	def __init__(self):
-		self.classname = None
-		self.pickup = None
-		self.use = None
-		self.drop = None
-		self.weaponthink = None
-		self.pickup_sound = None
-		self.world_model = None
-		self.world_model_flags = 0
-		self.view_model = None
-		self.icon = None
-		self.pickup_name = None
-		self.count_width = 0
-		self.quantity = 0
-		self.ammo = None
-		self.flags = 0
-		self.weapmodel = 0
-		self.info = None
-		self.tag = 0
-		self.precaches = None
-
+# gitem_armor_t and gitem_t are g_items.ArmorInfo and g_items.Item
 
 """
 // means of death
@@ -619,22 +587,7 @@ typedef struct
 	void		(*endfunc)(edict_t *self);
 } mmove_t;
 """
-class mframe_t(object):
-
-	def __init__(self):
-		self.aifunc = None
-		self.dist = 0.0
-		self.thinkfunc = None
-
-
-class mmove_t(object):
-
-	def __init__(self):
-		self.firstframe = 0
-		self.lastframe = 0
-		self.frame = None
-		self.endfunc = None
-
+# mframe_t and mmove_t are game.monster.frames.Frame and Move
 
 """
 typedef struct
@@ -1017,4 +970,4 @@ def CLOFS (x): # gclient_t
 def ITEM_INDEX (item):
 	# #define ITEM_INDEX(x) ((x) - itemlist)
 	from game import g_items # Q2PORT: imported here to avoid an import cycle
-	return g_items.itemlist.index(item)
+	return g_items.items.index(item)

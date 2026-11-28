@@ -317,12 +317,12 @@ def toss_client_weapon(self: Any) -> None:
     spread = 22.5 if item and quad else 0.0  # the two apart
     if item:
         client.v_angle[YAW] -= spread
-        drop = g_items.Drop_Item(self, item)
+        drop = g_items.drop_item(self, item)
         client.v_angle[YAW] += spread
         drop.spawnflags = local.DROPPED_PLAYER_ITEM
     if quad:
         client.v_angle[YAW] += spread
-        drop = g_items.Drop_Item(self, g_items.FindItemByClassname("item_quad"))
+        drop = g_items.drop_item(self, g_items.find_item_by_classname("item_quad"))
         client.v_angle[YAW] -= spread
         drop.spawnflags |= local.DROPPED_PLAYER_ITEM
         drop.touch = g_items.Touch_Item
@@ -378,8 +378,8 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         if int(g_main.deathmatch.value):
             g_cmds.Cmd_Help_f(self)  # the scores
         # the inventory goes; in coop the keys are kept for the respawn
-        for index in range(g_items.itemlist_len):
-            if int(g_main.coop.value) and g_items.itemlist[index].flags & local.IT_KEY:
+        for index in range(len(g_items.items)):
+            if int(g_main.coop.value) and g_items.items[index].flags & local.IT_KEY:
                 client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
             client.pers.inventory[index] = 0
 
@@ -419,7 +419,7 @@ def init_client_persistant(client: Any) -> None:
     if client is None:
         return
     pers = client.pers = local.client_persistant_t()
-    item = g_items.FindItem("Blaster")
+    item = g_items.find_item("Blaster")
     pers.selected_item = local.ITEM_INDEX(item)
     pers.inventory[pers.selected_item] = 1
     pers.weapon = item

@@ -103,8 +103,8 @@ def begin_intermission(changelevel: Any) -> None:
         if int(g_main.coop.value):
             for player in _players():
                 inventory = player.client.pers.inventory
-                for index in range(g_items.itemlist_len):
-                    if g_items.itemlist[index].flags & local.IT_KEY:
+                for index in range(len(g_items.items)):
+                    if g_items.items[index].flags & local.IT_KEY:
                         inventory[index] = 0
                 player.client.pers.power_cubes = 0
     elif not int(g_main.deathmatch.value):
@@ -192,8 +192,8 @@ def inventory_message(ent: Any) -> None:
 
 def _set_selected_item_stats(client: Any) -> None:
     selected = client.pers.selected_item
-    item = g_items.GetItemByIndex(selected)
-    if selected <= 0 or selected >= g_items.itemlist_len:
+    item = g_items.get_item_by_index(selected)
+    if selected <= 0 or selected >= len(g_items.items):
         selected = -1
     client.ps.stats[shared.STAT_SELECTED_ITEM] = selected
     client.ps.stats[shared.STAT_SELECTED_ICON] = (
@@ -211,22 +211,22 @@ def _layouts(client: Any, scores: bool) -> int:
 def _set_armor_stats(ent: Any) -> None:
     gi, stats = g_main.gi, ent.client.ps.stats
     cells = 0
-    power_armor = g_items.PowerArmorType(ent)
+    power_armor = g_items.power_armor_type(ent)
     if power_armor:
-        cells = ent.client.pers.inventory[local.ITEM_INDEX(g_items.FindItem("cells"))]
+        cells = ent.client.pers.inventory[local.ITEM_INDEX(g_items.find_item("cells"))]
         if cells == 0:
             # out of cells for the power armor
             ent.flags &= ~local.FL_POWER_ARMOR
             gi.sound(ent, shared.CHAN_ITEM, gi.soundindex("misc/power2.wav"), 1,
                      shared.ATTN_NORM, 0)
             power_armor = 0
-    index = g_items.ArmorIndex(ent)
+    index = g_items.armor_index(ent)
     if power_armor and (not index or (g_main.level.framenum & 8)):
         # flashing between the power armor and the other armor
         stats[shared.STAT_ARMOR_ICON] = gi.imageindex("i_powershield")
         stats[shared.STAT_ARMOR] = cells
     elif index:
-        stats[shared.STAT_ARMOR_ICON] = gi.imageindex(g_items.GetItemByIndex(index).icon)
+        stats[shared.STAT_ARMOR_ICON] = gi.imageindex(g_items.get_item_by_index(index).icon)
         stats[shared.STAT_ARMOR] = ent.client.pers.inventory[index]
     else:
         stats[shared.STAT_ARMOR_ICON] = 0
@@ -258,7 +258,7 @@ def set_stats(ent: Any) -> None:
         stats[shared.STAT_AMMO_ICON] = 0
         stats[shared.STAT_AMMO] = 0
     else:
-        stats[shared.STAT_AMMO_ICON] = gi.imageindex(g_items.itemlist[client.ammo_index].icon)
+        stats[shared.STAT_AMMO_ICON] = gi.imageindex(g_items.items[client.ammo_index].icon)
         stats[shared.STAT_AMMO] = client.pers.inventory[client.ammo_index]
 
     _set_armor_stats(ent)

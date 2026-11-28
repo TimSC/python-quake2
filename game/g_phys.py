@@ -1191,7 +1191,7 @@ def SV_Physics_Step(ent): #edict_t *
 	# airborn monsters should always check for ground
 	if not ent.groundentity:
 
-		g_monster.M_CheckGround(ent)
+		g_monster.check_ground(ent)
 
 
 	groundentity = ent.groundentity
@@ -1273,7 +1273,7 @@ def SV_Physics_Step(ent): #edict_t *
 		# aren't completely onground slide
 		if (wasonground) or (ent.flags & (FL_SWIM | FL_FLY)):
 
-			if not ((ent.health <= 0.0) and not m_move.M_CheckBottom(ent)):
+			if not ((ent.health <= 0.0) and not m_move.check_bottom(ent)):
 
 				vel = ent.velocity
 				speed = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1])
