@@ -30,7 +30,7 @@ def world(monkeypatch):
         index = found.index(after) + 1
         return found[index] if index < len(found) else None
 
-    monkeypatch.setattr(p_client.g_utils, "G_Find", find)
+    monkeypatch.setattr(p_client.g_utils, "find", find)
     monkeypatch.setattr(p_client.g_main, "maxclients", SimpleNamespace(value=1), raising=False)
     monkeypatch.setattr(p_client.g_main, "g_edicts", [None, *players], raising=False)
     printed = []
@@ -92,6 +92,7 @@ def test_a_body_gets_its_own_state(monkeypatch):
 
 def test_a_refused_client_gets_the_reason(monkeypatch):
     monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(p_client.g_main, "filterban", SimpleNamespace(value=1), raising=False)
     passwords = {"password": "secret"}
     monkeypatch.setattr(p_client.cvar, "Cvar_VariableString", passwords.get)
     accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
@@ -116,7 +117,7 @@ def test_obituaries_for_oneself(world, mod, gender, message):
     world.monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
     world.monkeypatch.setattr(p_client.g_main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "meansOfDeath", mod, raising=False)
+    world.monkeypatch.setattr(p_client.g_main, "means_of_death", mod, raising=False)
     player = victim(gender=gender)
     world_entity = None if mod == local.MOD_FALLING else player
     p_client.client_obituary(player, world_entity, world_entity)
@@ -127,7 +128,7 @@ def test_obituary_for_a_kill(world):
     world.monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
     world.monkeypatch.setattr(p_client.g_main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "meansOfDeath", local.MOD_ROCKET, raising=False)
+    world.monkeypatch.setattr(p_client.g_main, "means_of_death", local.MOD_ROCKET, raising=False)
     player, killer = victim(), victim("Killer")
     p_client.client_obituary(player, killer, killer)
     assert world.printed == ["Player ate Killer's rocket\n"]

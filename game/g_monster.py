@@ -176,7 +176,7 @@ def categorize_position(ent: Any) -> None:
 
 def _hurt_by_world(ent: Any, damage: int, dflags: int, mod: int) -> None:
     world = g_main.g_edicts[0]
-    g_combat.T_Damage(ent, world, world, shared_c.vec3_origin, ent.s.origin,
+    g_combat.deal_damage(ent, world, world, shared_c.vec3_origin, ent.s.origin,
                       shared_c.vec3_origin, damage, 0, dflags, mod)
 
 
@@ -329,7 +329,7 @@ def monster_triggered_spawn(self: Any) -> None:
     if not self:
         return
     self.s.origin[2] += 1
-    g_utils.KillBox(self)
+    g_utils.kill_box(self)
     self.solid = SOLID_BBOX
     self.movetype = local.MOVETYPE_STEP
     self.svflags &= ~SVF_NOCLIENT
@@ -379,7 +379,7 @@ def monster_death_use(self: Any) -> None:
         self.target = self.deathtarget
     if not self.target:
         return
-    g_utils.G_UseTargets(self, self.enemy)
+    g_utils.use_targets(self, self.enemy)
 
 
 def monster_start(self: Any) -> bool:
@@ -387,7 +387,7 @@ def monster_start(self: Any) -> bool:
     if not self:
         return False
     if g_main.deathmatch.value:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return False
     info, level = self.monsterinfo, g_main.level
     if self.spawnflags & SPAWN_SIGHT and not (info.aiflags & local.AI_GOOD_GUY):
@@ -431,7 +431,7 @@ def _check_targets(self: Any) -> None:
     if self.target:
         notcombat = fixup = False
         target = None
-        while target := g_utils.G_Find(target, "targetname", self.target):
+        while target := g_utils.find(target, "targetname", self.target):
             if target.classname == "point_combat":
                 self.combattarget = self.target
                 fixup = True
@@ -444,7 +444,7 @@ def _check_targets(self: Any) -> None:
             self.target = None
     if self.combattarget:
         target = None
-        while target := g_utils.G_Find(target, "targetname", self.combattarget):
+        while target := g_utils.find(target, "targetname", self.combattarget):
             if target.classname != "point_combat":
                 origin, other = self.s.origin, target.s.origin
                 gi.dprintf("%s at (%i %i %i) has a bad combattarget %s : %s at (%i %i %i)\n",
@@ -461,7 +461,7 @@ def monster_start_go(self: Any) -> None:
     v = [0, 0, 0]
     _check_targets(self)
     if self.target:
-        self.goalentity = self.movetarget = g_utils.G_PickTarget(self.target)
+        self.goalentity = self.movetarget = g_utils.pick_target(self.target)
         if not self.movetarget:
             g_main.gi.dprintf("%s can't find target %s at %s\n", self.classname, self.target,
                               g_utils.vtos(self.s.origin))
@@ -470,7 +470,7 @@ def monster_start_go(self: Any) -> None:
             info.stand(self)
         elif self.movetarget.classname == "path_corner":
             shared.VectorSubtract(self.goalentity.s.origin, self.s.origin, v)
-            self.ideal_yaw = self.s.angles[shared.YAW] = g_utils.vectoyaw(v)
+            self.ideal_yaw = self.s.angles[shared.YAW] = g_utils.vector_to_yaw(v)
             info.walk(self)
             self.target = None
         else:

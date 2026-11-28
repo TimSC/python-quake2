@@ -25,9 +25,10 @@ Here are the client, server and game are tied together.
 """
 from __future__ import annotations
 
+from enum import Enum
+
 import numpy as np
-from enum import Enum
-from enum import Enum
+
 from common.header import shared
 from game.header import local
 

@@ -17,9 +17,9 @@ from common.shared import flash
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import BecomeExplosion1, ThrowGib, ThrowHead
+from game.g_misc import become_explosion1, throw_gib, throw_head
 from game.g_monster import flymonster_start, monster_fire_blaster
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.header import local
 from game.header.game import SOLID_BBOX
 from game.header.local import (
@@ -70,7 +70,6 @@ def hover_reattack(self: Any) -> None:
 def hover_fire_blaster(self: Any) -> None:
     if not self:
         return
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
@@ -80,8 +79,8 @@ def hover_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_HOVER_BLASTER_1], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_HOVER_BLASTER_1],
+                           forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)
@@ -150,7 +149,7 @@ def hover_deadthink(self: Any) -> None:
     if not self.groundentity and g_main.level.time < self.timestamp:
         self.nextthink = g_main.level.time + FRAMETIME
         return
-    BecomeExplosion1(self)
+    become_explosion1(self)
 
 
 def hover_dead(self: Any) -> None:
@@ -172,10 +171,10 @@ def hover_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -194,7 +193,7 @@ def SP_monster_hover(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     g_main.gi.soundindex("hover/hovatck1.wav")

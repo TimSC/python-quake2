@@ -41,9 +41,9 @@ def game(monkeypatch):
                         ("dmflags", SimpleNamespace(value=0)),
                         ("skill", SimpleNamespace(value=1))):
         monkeypatch.setattr(main, name, value, raising=False)
-    monkeypatch.setattr(g_items.g_cmds, "ValidateSelectedItem", lambda client: None)
-    monkeypatch.setattr(g_items.g_utils, "G_FreeEdict", lambda ent: log.append(("free", ent)))
-    monkeypatch.setattr(g_items.g_utils, "G_UseTargets", lambda ent, activator: None)
+    monkeypatch.setattr(g_items.g_cmds, "validate_selected_item", lambda client: None)
+    monkeypatch.setattr(g_items.g_utils, "free_edict", lambda ent: log.append(("free", ent)))
+    monkeypatch.setattr(g_items.g_utils, "use_targets", lambda ent, activator: None)
     monkeypatch.setattr(g_items, "items", g_items.ItemList())
     g_items.set_item_names()
     return SimpleNamespace(log=log, main=main)

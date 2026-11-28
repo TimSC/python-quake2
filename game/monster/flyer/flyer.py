@@ -26,9 +26,9 @@ from common.shared import flash, rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import BecomeExplosion1
+from game.g_misc import become_explosion1
 from game.g_monster import flymonster_start, monster_fire_blaster
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX
@@ -111,7 +111,6 @@ def flyer_start(self: Any) -> None:
 def flyer_fire(self: Any, flash_number: Any) -> None:
     if not self or not self.enemy:
         return
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
@@ -121,7 +120,7 @@ def flyer_fire(self: Any, flash_number: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)
@@ -233,14 +232,14 @@ def flyer_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
-    BecomeExplosion1(self)
+    become_explosion1(self)
 
 
 def SP_monster_flyer(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     # fix a map bug in jail5.bsp
     if not shared_c.Q_stricmp(g_main.level.mapname, "jail5") and (self.s.origin[2] == -104):

@@ -45,14 +45,14 @@ def fire_blaster(self, start, dir, damage, speed, effect, hyper):
 		print("fire: %.2f fire_blaster called but no live bolt found (freed immediately?)" % T())
 g_weapon.fire_blaster = fire_blaster
 
-o_free = g_utils.G_FreeEdict
-def G_FreeEdict(ed):
+o_free = g_utils.free_edict
+def free_edict(ed):
 	for k, b in st["bolts"].items():
 		if b["alive"] and b["id"] == id(ed):
 			b["alive"] = False; b["end"] = T()
 			print("fire: %.2f bolt %d freed after %.2fs sent-in-frames %d received %d" % (T(), k, b["end"] - b["t"], b["sent"], b["recv"]))
 	return o_free(ed)
-g_utils.G_FreeEdict = G_FreeEdict
+g_utils.free_edict = free_edict
 
 o_think = p_client.client_think
 def ClientThink(ent, ucmd):

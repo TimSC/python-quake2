@@ -1,182 +1,127 @@
+"""The spectators' chase camera (Yamagi's g_chase.c): a spectator can follow
+another player, from behind and above them, and step through the players.
+
+None of these is saved: a spectator's chase target isn't in the save games.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
-
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Chase cam. Only used in multiplayer mode.
-
-=======================================================================
-"""
-from __future__ import annotations
+from typing import Any
 
 import numpy as np
+
+from common.header import shared
+from common.header.shared import ANGLE2SHORT, PITCH, ROLL, YAW
+from common.shared import shared as shared_c
+from common.shared.shared import TO_SHORT, vec3_origin
 from game import g_main
-from common.header.shared import pmtype_t
-from common.header.shared import PMF_NO_PREDICTION, MASK_SOLID, ANGLE2SHORT, PITCH, YAW, ROLL, VectorCopy
-from common.shared.shared import TO_SHORT, vec3_origin, VectorMA, VectorNormalize, AngleVectors
 
-"""
-#include "header/local.h"
-"""
+MAX_PITCH = 56  # looking further down would put the camera under the floor
+BEHIND = 30
+ABOVE_FEET = 20
+JUMP_LIFT = 16  # the jump animation lifts the player
+FLOOR_PAD = 6
+DEAD_VIEW = (-15, 40)  # pitch and roll, looking at a dead target's killer
 
-def UpdateChaseCam (ent):
-	ownerv = np.zeros((3,), dtype=np.float32)
-	angles = np.zeros((3,), dtype=np.float32)
-	forward = np.zeros((3,), dtype=np.float32)
-	right = np.zeros((3,), dtype=np.float32)
-	o = np.zeros((3,), dtype=np.float32)
-	goal = np.zeros((3,), dtype=np.float32)
 
-	if not ent:
+def _trace(start: Any, end: Any, target: Any) -> Any:
+    return g_main.gi.trace(start, vec3_origin, vec3_origin, end, target, shared.MASK_SOLID)
 
-		return
 
-	# is our chase target gone?
-	if (not ent.client.chase_target.inuse \
-		or ent.client.chase_target.client.resp.spectator):
-		old = ent.client.chase_target
-		ChaseNext(ent)
-		if ent.client.chase_target is old:
-			ent.client.chase_target = None
-			ent.client.ps.pmove.pm_flags &= ~PMF_NO_PREDICTION
-			return
+def update_chase_cam(ent: Any) -> None:
+    """Put a spectator's view behind its chase target, or stop chasing when
+    there's no one left."""
+    if not ent:
+        return
+    client = ent.client
+    target = client.chase_target
+    if not target.inuse or target.client.resp.spectator:
+        chase_next(ent)
+        if client.chase_target is target:
+            client.chase_target = None
+            client.ps.pmove.pm_flags &= ~shared.PMF_NO_PREDICTION
+            return
+    target = client.chase_target
 
-	targ = ent.client.chase_target
+    eye = np.array(target.s.origin, dtype=np.float32)
+    eye[2] += target.viewheight
+    angles = np.array(target.client.v_angle, dtype=np.float32)
+    if angles[PITCH] > MAX_PITCH:
+        angles[PITCH] = MAX_PITCH
+    forward = np.zeros(3, dtype=np.float32)
+    shared_c.AngleVectors(angles, forward, None, None)
+    shared_c.VectorNormalize(forward)
+    camera = np.zeros(3, dtype=np.float32)
+    shared_c.VectorMA(eye, -BEHIND, forward, camera)
+    if camera[2] < target.s.origin[2] + ABOVE_FEET:
+        camera[2] = target.s.origin[2] + ABOVE_FEET
+    if not target.groundentity:
+        camera[2] += JUMP_LIFT
 
-	VectorCopy(targ.s.origin, ownerv)
+    goal = np.array(_trace(eye, camera, target).endpos, dtype=np.float32)
+    shared_c.VectorMA(goal, 2, forward, goal)
+    # pad for floors and ceilings
+    for side in (1, -1):
+        camera[:] = goal
+        camera[2] += side * FLOOR_PAD
+        trace = _trace(goal, camera, target)
+        if trace.fraction < 1:
+            goal[:] = trace.endpos
+            goal[2] -= side * FLOOR_PAD
 
-	ownerv[2] += targ.viewheight
+    pmove = client.ps.pmove
+    pm_type = shared.pmtype_t.PM_DEAD if target.deadflag else shared.pmtype_t.PM_FREEZE
+    pmove.pm_type = pm_type.value
+    ent.s.origin[:] = goal
+    for i in range(3):
+        pmove.delta_angles[i] = TO_SHORT(
+            ANGLE2SHORT(target.client.v_angle[i] - client.resp.cmd_angles[i]))
 
-	VectorCopy(targ.client.v_angle, angles)
-	if angles[PITCH] > 56:
-		angles[PITCH] = 56
-	AngleVectors (angles, forward, right, None)
-	VectorNormalize(forward)
-	VectorMA(ownerv, -30, forward, o)
+    if target.deadflag:
+        client.ps.viewangles[PITCH], client.ps.viewangles[ROLL] = DEAD_VIEW
+        client.ps.viewangles[YAW] = target.client.killer_yaw
+    else:
+        client.ps.viewangles[:] = target.client.v_angle
+        client.v_angle[:] = target.client.v_angle
 
-	if o[2] < targ.s.origin[2] + 20:
-		o[2] = targ.s.origin[2] + 20
+    ent.viewheight = 0
+    pmove.pm_flags |= shared.PMF_NO_PREDICTION
+    g_main.gi.linkentity(ent)
 
-	# jump animation lifts
-	if not targ.groundentity:
-		o[2] += 16
 
-	trace = g_main.gi.trace(ownerv, vec3_origin, vec3_origin, o, targ, MASK_SOLID)
+def _chase_step(ent: Any, step: int) -> None:
+    """Chase the next player who isn't a spectator, one way round; the same
+    one if there's no other."""
+    if not ent or not ent.client.chase_target:
+        return
+    maxclients = int(g_main.maxclients.value)
+    current = ent.client.chase_target
+    i = g_main.g_edicts.index(current)
+    while True:
+        i = (i - 1 + step) % maxclients + 1
+        other = g_main.g_edicts[i]
+        if other.inuse and (not other.client.resp.spectator or other is current):
+            break
+    ent.client.chase_target = other
+    ent.client.update_chase = True
 
-	VectorCopy(trace.endpos, goal)
 
-	VectorMA(goal, 2, forward, goal)
+def chase_next(ent: Any) -> None:
+    _chase_step(ent, 1)
 
-	# pad for floors and ceilings
-	VectorCopy(goal, o)
-	o[2] += 6
-	trace = g_main.gi.trace(goal, vec3_origin, vec3_origin, o, targ, MASK_SOLID)
-	if trace.fraction < 1:
-		VectorCopy(trace.endpos, goal)
-		goal[2] -= 6
 
-	VectorCopy(goal, o)
-	o[2] -= 6
-	trace = g_main.gi.trace(goal, vec3_origin, vec3_origin, o, targ, MASK_SOLID)
-	if trace.fraction < 1:
-		VectorCopy(trace.endpos, goal)
-		goal[2] += 6
+def chase_prev(ent: Any) -> None:
+    _chase_step(ent, -1)
 
-	if targ.deadflag:
-		ent.client.ps.pmove.pm_type = pmtype_t.PM_DEAD.value
-	else:
-		ent.client.ps.pmove.pm_type = pmtype_t.PM_FREEZE.value
 
-	VectorCopy(goal, ent.s.origin)
-	for i in range(3):
-		ent.client.ps.pmove.delta_angles[i] = TO_SHORT(ANGLE2SHORT(targ.client.v_angle[i] - ent.client.resp.cmd_angles[i]))
-
-	if targ.deadflag:
-		ent.client.ps.viewangles[ROLL] = 40
-		ent.client.ps.viewangles[PITCH] = -15
-		ent.client.ps.viewangles[YAW] = targ.client.killer_yaw
-	else:
-		VectorCopy(targ.client.v_angle, ent.client.ps.viewangles)
-		VectorCopy(targ.client.v_angle, ent.client.v_angle)
-
-	ent.viewheight = 0
-	ent.client.ps.pmove.pm_flags |= PMF_NO_PREDICTION
-	g_main.gi.linkentity(ent)
-
-def ChaseNext (ent):
-	if not ent:
-
-		return
-
-	if not ent.client.chase_target:
-		return
-
-	i = g_main.g_edicts.index(ent.client.chase_target)
-	while True:
-		i += 1
-		if i > int(g_main.maxclients.value):
-			i = 1
-		e = g_main.g_edicts[i]
-		if not e.inuse:
-			continue
-		if not e.client.resp.spectator:
-			break
-		if e is ent.client.chase_target:
-			break
-
-	ent.client.chase_target = e
-	ent.client.update_chase = True
-
-def ChasePrev (ent):
-	if not ent:
-
-		return
-
-	if not ent.client.chase_target:
-		return
-
-	i = g_main.g_edicts.index(ent.client.chase_target)
-	while True:
-		i -= 1
-		if i < 1:
-			i = int(g_main.maxclients.value)
-		e = g_main.g_edicts[i]
-		if not e.inuse:
-			continue
-		if not e.client.resp.spectator:
-			break
-		if e is ent.client.chase_target:
-			break
-
-	ent.client.chase_target = e
-	ent.client.update_chase = True
-
-def GetChaseTarget (ent):
-	if not ent:
-
-		return
-
-	for i in range(1, int(g_main.maxclients.value)+1):
-		other = g_main.g_edicts[i]
-		if other.inuse and not other.client.resp.spectator:
-			ent.client.chase_target = other
-			ent.client.update_chase = True
-			UpdateChaseCam(ent)
-			return
-	g_main.gi.centerprintf(ent, "No other players to chase.")
+def get_chase_target(ent: Any) -> None:
+    """Start chasing the first player who isn't a spectator."""
+    if not ent:
+        return
+    for other in g_main.g_edicts[1:int(g_main.maxclients.value) + 1]:
+        if other.inuse and not other.client.resp.spectator:
+            ent.client.chase_target = other
+            ent.client.update_chase = True
+            update_chase_cam(ent)
+            return
+    g_main.gi.centerprintf(ent, "No other players to chase.")

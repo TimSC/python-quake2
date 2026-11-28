@@ -81,7 +81,7 @@ def ai_stand(self: Any, dist: float) -> None:
     if info.aiflags & local.AI_STAND_GROUND:
         if self.enemy:
             shared.VectorSubtract(self.enemy.s.origin, self.s.origin, v)
-            self.ideal_yaw = g_utils.vectoyaw(v)
+            self.ideal_yaw = g_utils.vector_to_yaw(v)
             if self.s.angles[YAW] != self.ideal_yaw and info.aiflags & local.AI_TEMP_STAND_GROUND:
                 info.aiflags &= ~(local.AI_STAND_GROUND | local.AI_TEMP_STAND_GROUND)
                 info.run(self)
@@ -126,7 +126,7 @@ def ai_charge(self: Any, dist: float) -> None:
     v = np.zeros((3,), dtype=np.float32)
     if self.enemy:
         shared.VectorSubtract(self.enemy.s.origin, self.s.origin, v)
-    self.ideal_yaw = g_utils.vectoyaw(v)
+    self.ideal_yaw = g_utils.vector_to_yaw(v)
     m_move.change_yaw(self)
     if dist:
         m_move.walk_move(self, self.s.angles[YAW], dist)
@@ -199,7 +199,7 @@ def hunt_target(self: Any) -> None:
         shared.VectorSubtract(self.enemy.s.origin, self.s.origin, vec)
     else:
         shared.VectorClear(vec)
-    self.ideal_yaw = g_utils.vectoyaw(vec)
+    self.ideal_yaw = g_utils.vector_to_yaw(vec)
     if not (self.monsterinfo.aiflags & local.AI_STAND_GROUND):
         g_monster.attack_finished(self, 1)  # a while before the first attack
 
@@ -222,14 +222,14 @@ def found_target(self: Any) -> None:
     if not self.combattarget:
         hunt_target(self)
         return
-    combatpoint = g_utils.G_PickTarget(self.combattarget)
+    combatpoint = g_utils.pick_target(self.combattarget)
     if not combatpoint:
         g_main.gi.dprintf("%s at %s, combattarget %s not found\n", self.classname,
                           g_utils.vtos(self.s.origin), self.combattarget)
         hunt_target(self)
         return
     shared.VectorSubtract(combatpoint.s.origin, self.s.origin, v)
-    self.ideal_yaw = g_utils.vectoyaw(v)
+    self.ideal_yaw = g_utils.vector_to_yaw(v)
     # the combat target is used once, and the point is the monster's
     self.combattarget = None
     self.monsterinfo.aiflags |= local.AI_COMBAT_POINT
@@ -317,7 +317,7 @@ def find_target(self: Any) -> bool:
         if client.areanum != self.areanum and not g_main.gi.AreasConnected(self.areanum,
                                                                           client.areanum):
             return False
-        self.ideal_yaw = g_utils.vectoyaw(temp)
+        self.ideal_yaw = g_utils.vector_to_yaw(temp)
         m_move.change_yaw(self)
         # after the sound for a while, to find the player
         info.aiflags |= local.AI_SOUND_TARGET
@@ -481,7 +481,7 @@ def ai_checkattack(self: Any) -> bool:
         last_check.in_front = infront(self, self.enemy)
         last_check.range = ai_range(self, self.enemy)
         shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
-        last_check.yaw = g_utils.vectoyaw(temp)
+        last_check.yaw = g_utils.vector_to_yaw(temp)
     if info.attack_state == local.AS_MISSILE:
         ai_run_missile(self)
         return True
@@ -541,8 +541,6 @@ def _around_obstacle(self: Any) -> None:
     v = np.zeros((3,), dtype=np.float32)
     v_forward = np.zeros((3,), dtype=np.float32)
     v_right = np.zeros((3,), dtype=np.float32)
-    left_target = np.zeros((3,), dtype=np.float32)
-    right_target = np.zeros((3,), dtype=np.float32)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, info.last_sighting, self,
                      shared.MASK_PLAYERSOLID)
     if trace.fraction >= 1:
@@ -551,15 +549,15 @@ def _around_obstacle(self: Any) -> None:
     d1 = shared_c.VectorLength(v)
     center = trace.fraction
     d2 = d1 * ((center + 1) / 2)
-    self.s.angles[YAW] = self.ideal_yaw = g_utils.vectoyaw(v)
+    self.s.angles[YAW] = self.ideal_yaw = g_utils.vector_to_yaw(v)
     shared_c.AngleVectors(self.s.angles, v_forward, v_right, None)
     shared.VectorSet(v, d2, -16, 0)
-    g_utils.G_ProjectSource(self.s.origin, v, v_forward, v_right, left_target)
+    left_target = g_utils.project_source(self.s.origin, v, v_forward, v_right)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, left_target, self,
                      shared.MASK_PLAYERSOLID)
     left = trace.fraction
     shared.VectorSet(v, d2, 16, 0)
-    g_utils.G_ProjectSource(self.s.origin, v, v_forward, v_right, right_target)
+    right_target = g_utils.project_source(self.s.origin, v, v_forward, v_right)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, right_target, self,
                      shared.MASK_PLAYERSOLID)
     right = trace.fraction
@@ -569,13 +567,13 @@ def _around_obstacle(self: Any) -> None:
         if fraction >= center and fraction > other:
             if fraction < 1:
                 shared.VectorSet(v, d2 * fraction * 0.5, side, 0)
-                g_utils.G_ProjectSource(self.s.origin, v, v_forward, v_right, target)
+                target = g_utils.project_source(self.s.origin, v, v_forward, v_right)
             shared.VectorCopy(info.last_sighting, info.saved_goal)
             info.aiflags |= local.AI_PURSUE_TEMP
             shared.VectorCopy(target, self.goalentity.s.origin)
             shared.VectorCopy(target, info.last_sighting)
             shared.VectorSubtract(self.goalentity.s.origin, self.s.origin, v)
-            self.s.angles[YAW] = self.ideal_yaw = g_utils.vectoyaw(v)
+            self.s.angles[YAW] = self.ideal_yaw = g_utils.vector_to_yaw(v)
             break
 
 
@@ -616,7 +614,7 @@ def ai_run(self: Any, dist: float) -> None:
         m_move.move_to_goal(self, dist)
         info.search_time = 0
         return
-    tempgoal = g_utils.G_SpawnOptional()
+    tempgoal = g_utils.spawn_optional()
     if not tempgoal:
         m_move.move_to_goal(self, dist)
         return
@@ -624,5 +622,5 @@ def ai_run(self: Any, dist: float) -> None:
     self.goalentity = tempgoal
     dist = _pursue(self, dist)
     m_move.move_to_goal(self, dist)
-    g_utils.G_FreeEdict(tempgoal)
+    g_utils.free_edict(tempgoal)
     self.goalentity = save

@@ -16,10 +16,10 @@ from common.shared import rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_combat import T_Damage
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_combat import deal_damage
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import fly_check, walkmonster_start
-from game.g_utils import G_FreeEdict
+from game.g_utils import free_edict
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
@@ -173,7 +173,7 @@ def mutant_jump_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
             shared_c.VectorNormalize(normal)
             shared_c.VectorMA(self.s.origin, self.maxs[0], normal, point)
             damage = 40 + 10 * local.random()
-            T_Damage(other, self, self, self.velocity, point, normal, damage, damage, 0,
+            deal_damage(other, self, self, self.velocity, point, normal, damage, damage, 0,
                      MOD_UNKNOWN)
     if not check_bottom(self):
         if self.groundentity:
@@ -299,10 +299,10 @@ def mutant_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -321,7 +321,7 @@ def SP_monster_mutant(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     self.movetype = MOVETYPE_STEP

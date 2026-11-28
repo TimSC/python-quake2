@@ -25,9 +25,9 @@ from common.shared import flash, rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main, g_monster
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import monster_fire_bullet, walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SVF_DEADMONSTER, solid_t
@@ -135,7 +135,6 @@ def infantry_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 def InfantryMachineGun(self: Any) -> None:  # noqa: N802
     if not self:
         return
-    start = [0.0, 0.0, 0.0]
     target = [0.0, 0.0, 0.0]
     forward = [0.0, 0.0, 0.0]
     right = [0.0, 0.0, 0.0]
@@ -144,8 +143,8 @@ def InfantryMachineGun(self: Any) -> None:  # noqa: N802
     if self.s.frame == infantry_h.FRAME_attak111:
         flash_number = MZ2_INFANTRY_MACHINEGUN_1
         shared_c.AngleVectors(self.s.angles, forward, right, None)
-        G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right,
-                        start)
+        start = project_source(self.s.origin, flash.monster_flash_offset[flash_number],
+                               forward, right)
         if self.enemy:
             shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
             target[2] += self.enemy.viewheight
@@ -156,8 +155,8 @@ def InfantryMachineGun(self: Any) -> None:  # noqa: N802
     else:
         flash_number = MZ2_INFANTRY_MACHINEGUN_2 + (self.s.frame - infantry_h.FRAME_death211)
         shared_c.AngleVectors(self.s.angles, forward, right, None)
-        G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right,
-                        start)
+        start = project_source(self.s.origin, flash.monster_flash_offset[flash_number],
+                               forward, right)
         shared.VectorSubtract(self.s.angles, aimangles[flash_number - MZ2_INFANTRY_MACHINEGUN_2],
                               vec)
         shared_c.AngleVectors(vec, forward, None, None)
@@ -189,10 +188,10 @@ def infantry_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -301,7 +300,7 @@ def SP_monster_infantry(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.

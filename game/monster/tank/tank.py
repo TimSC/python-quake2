@@ -31,14 +31,14 @@ from common.shared import flash
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import (
     monster_fire_blaster,
     monster_fire_bullet,
     monster_fire_rocket,
     walkmonster_start,
 )
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoangles
+from game.g_utils import free_edict, project_source, vector_to_angles
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
@@ -159,7 +159,6 @@ def TankBlaster(self: Any) -> None:  # noqa: N802
         return
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     if self.s.frame == tank_h.FRAME_attak110:
@@ -170,7 +169,7 @@ def TankBlaster(self: Any) -> None:  # noqa: N802
         # FRAME_attak116
         flash_number = MZ2_TANK_BLASTER_3
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)
@@ -186,7 +185,6 @@ def TankRocket(self: Any) -> None:  # noqa: N802
         return
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     if self.s.frame == tank_h.FRAME_attak324:
@@ -197,7 +195,7 @@ def TankRocket(self: Any) -> None:  # noqa: N802
         # FRAME_attak330
         flash_number = MZ2_TANK_ROCKET_3
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -210,17 +208,16 @@ def TankMachineGun(self: Any) -> None:  # noqa: N802
         return
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_TANK_MACHINEGUN_1 + (self.s.frame - tank_h.FRAME_attak406)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
         shared.VectorSubtract(vec, start, vec)
-        vectoangles(vec, vec)
+        vec = vector_to_angles(vec)
         dir[0] = vec[0]
     else:
         dir[0] = 0
@@ -320,11 +317,11 @@ def tank_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
     # check for gib
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
-        ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            ThrowGib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-        ThrowGib(self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
+            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+        throw_gib(self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -340,7 +337,7 @@ def SP_monster_tank(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     self.s.modelindex = g_main.gi.modelindex("models/monsters/tank/tris.md2")
     self.mins[:] = (-32, -32, -16)

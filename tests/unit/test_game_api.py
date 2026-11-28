@@ -16,7 +16,7 @@ def test_the_server_fills_every_import():
 def test_the_game_fills_every_entry_point(monkeypatch):
     monkeypatch.setattr(g_main, "glob", api.GameExports())
     monkeypatch.setattr(g_main, "gi", g_main.gi)  # GetGameAPI replaces it
-    exports = g_main.GetGameAPI(api.GameImports())
+    exports = g_main.get_game_api(api.GameImports())
     assert exports.api_version == api.GAME_API_VERSION
     data = {"edicts", "edict_size", "num_edicts", "max_edicts", "api_version"}
     missing = [f.name for f in dataclasses.fields(exports)

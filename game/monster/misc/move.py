@@ -69,7 +69,7 @@ def check_bottom(ent: Any) -> bool:
 def _relink(ent: Any, relink: bool) -> None:
     if relink:
         g_main.gi.linkentity(ent)
-        g_utils.G_TouchTriggers(ent)
+        g_utils.touch_triggers(ent)
 
 
 def _contents_below(ent: Any, trace: Any) -> int:
@@ -211,7 +211,7 @@ def step_direction(ent: Any, yaw: float, dist: float) -> bool:
         if 45 < delta < 315:
             shared.VectorCopy(oldorigin, ent.s.origin)  # not turned far enough to step
     g_main.gi.linkentity(ent)
-    g_utils.G_TouchTriggers(ent)
+    g_utils.touch_triggers(ent)
     return moved
 
 

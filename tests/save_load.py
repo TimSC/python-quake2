@@ -31,17 +31,17 @@ def CL_Frame(*args):
 		g_main.g_edicts[1].health = 57	# something the load must bring back
 		# take the snapshot as the level is written, so nothing changes in between
 		from game.savegame import savegame
-		orig_write = savegame.WriteLevel
+		orig_write = savegame.write_level
 		def WriteLevel(filename):
 			st["before"] = snapshot()
 			orig_write(filename)
-		orig_read = savegame.ReadLevel
+		orig_read = savegame.read_level
 		def ReadLevel(filename):
 			orig_read(filename)
 			st["loaded"] = snapshot()	# the entities, before the game runs on
 		# (GetGameAPI picks these up from the module when the game restarts)
-		savegame.WriteLevel = WriteLevel
-		savegame.ReadLevel = ReadLevel
+		savegame.write_level = WriteLevel
+		savegame.read_level = ReadLevel
 		from server import sv_game
 		sv_init.server.game.write_level = WriteLevel
 		sv_init.server.game.read_level = ReadLevel	# in case the load doesn't restart the game

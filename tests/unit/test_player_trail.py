@@ -20,7 +20,7 @@ def trail(monkeypatch):
     level = SimpleNamespace(time=0.0)
     monkeypatch.setattr(p_trail.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
     monkeypatch.setattr(p_trail.g_main, "level", level, raising=False)
-    monkeypatch.setattr(p_trail.g_utils, "G_Spawn", marker)
+    monkeypatch.setattr(p_trail.g_utils, "spawn", marker)
     seen = set()
     monkeypatch.setattr(p_trail.g_ai, "visible", lambda monster, other: id(other) in seen)
     trail = p_trail.PlayerTrail()

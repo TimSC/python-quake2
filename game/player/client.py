@@ -21,7 +21,7 @@ from common.header.shared import ANGLE2SHORT, PITCH, ROLL, SHORT2ANGLE, YAW
 from common.shared import rand
 from common.shared import shared as shared_c
 from common.shared.shared import TO_SHORT, Info_SetValueForKey, Info_ValueForKey, Q_stricmp
-from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_utils
+from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_svcmds, g_utils
 from game.header import game as game_h
 from game.header import local
 from game.header.game import solid_t
@@ -150,7 +150,7 @@ def SP_FixCoopSpots(self: Any) -> None:  # noqa: N802
         return
     spot = None
     while True:
-        spot = g_utils.G_Find(spot, local.FOFS("classname"), "info_player_start")
+        spot = g_utils.find(spot, "classname", "info_player_start")
         if not spot:
             return
         if not spot.targetname:
@@ -166,7 +166,7 @@ def SP_CreateCoopSpots(self: Any) -> None:  # noqa: N802
     if self is None or not _mapname_is("security"):
         return
     for x in (188 - 64, 188 + 64, 188 + 128):
-        spot = g_utils.G_Spawn()
+        spot = g_utils.spawn()
         spot.classname = "info_player_coop"
         spot.s.origin[0] = x
         spot.s.origin[1] = -164
@@ -180,7 +180,7 @@ def _create_unnamed_spawnpoint(self: Any, mapname: str, spotname: str) -> None:
         return
     if not self.targetname or Q_stricmp(self.targetname, spotname) != 0:
         return
-    spot = g_utils.G_SpawnOptional()
+    spot = g_utils.spawn_optional()
     if not spot:
         return
     spot.classname = "info_player_start"
@@ -213,7 +213,7 @@ def SP_info_player_deathmatch(self: Any) -> None:  # noqa: N802
     if self is None:
         return
     if not int(g_main.deathmatch.value):
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     g_misc.SP_misc_teleporter_dest(self)
 
@@ -223,7 +223,7 @@ def SP_info_player_coop(self: Any) -> None:  # noqa: N802
     if self is None:
         return
     if not int(g_main.coop.value):
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     if any(_mapname_is(name) for name in COOP_SPOT_FIX_MAPS):
         self.think = SP_FixCoopSpots
@@ -268,11 +268,11 @@ def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
     gi = g_main.gi
     deathmatch = int(g_main.deathmatch.value)
     if int(g_main.coop.value) and attacker and attacker.client:
-        g_main.meansOfDeath |= local.MOD_FRIENDLY_FIRE
+        g_main.means_of_death |= local.MOD_FRIENDLY_FIRE
 
     if deathmatch or int(g_main.coop.value):
-        friendly_fire = bool(g_main.meansOfDeath & local.MOD_FRIENDLY_FIRE)
-        mod = g_main.meansOfDeath & ~local.MOD_FRIENDLY_FIRE
+        friendly_fire = bool(g_main.means_of_death & local.MOD_FRIENDLY_FIRE)
+        mod = g_main.means_of_death & ~local.MOD_FRIENDLY_FIRE
         message = WORLD_DEATHS.get(mod)
         if attacker == self:
             if mod == local.MOD_HELD_GRENADE:
@@ -327,7 +327,7 @@ def toss_client_weapon(self: Any) -> None:
         drop.spawnflags |= local.DROPPED_PLAYER_ITEM
         drop.touch = g_items.Touch_Item
         drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
-        drop.think = g_utils.G_FreeEdict
+        drop.think = g_utils.free_edict
 
 
 def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
@@ -376,7 +376,7 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         client_obituary(self, inflictor, attacker)
         toss_client_weapon(self)
         if int(g_main.deathmatch.value):
-            g_cmds.Cmd_Help_f(self)  # the scores
+            g_cmds.cmd_help(self)  # the scores
         # the inventory goes; in coop the keys are kept for the respawn
         for index in range(len(g_items.items)):
             if int(g_main.coop.value) and g_items.items[index].flags & local.IT_KEY:
@@ -392,8 +392,8 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         # the sound is played at the frame's end
         self.sounds = gi.soundindex("misc/udeath.wav")
         for _ in range(4):
-            g_misc.ThrowGib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
-        g_misc.ThrowClientHead(self, damage)
+            g_misc.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        g_misc.throw_client_head(self, damage)
         self.takedamage = local.damage_t.DAMAGE_NO.value
     elif not self.deadflag:
         players.death_animation = (players.death_animation + 1) % 3
@@ -485,7 +485,7 @@ def players_range_from_spot(spot: Any) -> float:
 
 
 def _deathmatch_spots(spot: Any = None) -> Any:
-    return g_utils.G_Find(spot, local.FOFS("classname"), "info_player_deathmatch")
+    return g_utils.find(spot, "classname", "info_player_deathmatch")
 
 
 def select_random_deathmatch_spawn_point() -> Any:
@@ -548,7 +548,7 @@ def select_coop_spawn_point(ent: Any) -> Any:
         return None
     spot = None
     while True:  # four coop spots by each spawn point, it's assumed
-        spot = g_utils.G_Find(spot, local.FOFS("classname"), "info_player_coop")
+        spot = g_utils.find(spot, "classname", "info_player_coop")
         if not spot:
             return None
         if Q_stricmp(g_main.game.spawnpoint, spot.targetname or "") == 0:
@@ -561,14 +561,14 @@ def _single_player_start() -> Any:
     """The start named for the spawn point (an unnamed one without a spawn point)."""
     spawnpoint = g_main.game.spawnpoint
     spot = None
-    while (spot := g_utils.G_Find(spot, local.FOFS("classname"), "info_player_start")):
+    while (spot := g_utils.find(spot, "classname", "info_player_start")):
         if not spawnpoint and not spot.targetname:
             return spot
         if spawnpoint and spot.targetname and Q_stricmp(spawnpoint, spot.targetname) == 0:
             return spot
     if not spawnpoint:
         # no unnamed one: any
-        spot = g_utils.G_Find(None, local.FOFS("classname"), "info_player_start")
+        spot = g_utils.find(None, "classname", "info_player_start")
     if not spot:
         g_main.gi.error(f"Couldn't find spawn point {spawnpoint}\n")
     return spot
@@ -598,7 +598,7 @@ def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
             while counter < 3:
                 # FIXME: as in the C, the search starts again each pass, so
                 # this never ends if the first coop spot is 550 or more away
-                coop_spot = g_utils.G_Find(None, local.FOFS("classname"), "info_player_coop")
+                coop_spot = g_utils.find(None, "classname", "info_player_coop")
                 if not coop_spot:
                     break
                 distance = np.zeros(3, dtype=np.float32)
@@ -620,7 +620,7 @@ def init_body_queue() -> None:
     if g_main.deathmatch.value or g_main.coop.value:
         g_main.level.body_que = 0
         for _ in range(local.BODY_QUEUE_SIZE):
-            g_utils.G_Spawn().classname = "bodyque"
+            g_utils.spawn().classname = "bodyque"
 
 
 def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
@@ -629,9 +629,9 @@ def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
     gi = g_main.gi
     gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
     for _ in range(4):
-        g_misc.ThrowGib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        g_misc.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
     self.s.origin[2] -= 48
-    g_misc.ThrowClientHead(self, damage)
+    g_misc.throw_client_head(self, damage)
     self.takedamage = local.damage_t.DAMAGE_NO.value
 
 
@@ -826,7 +826,7 @@ def put_client_in_server(ent: Any) -> None:
         return
     client.resp.spectator = False
 
-    g_utils.KillBox(ent)  # whatever is there dies
+    g_utils.kill_box(ent)  # whatever is there dies
     g_main.gi.linkentity(ent)
     # the weapon up
     client.newweapon = client.pers.weapon
@@ -834,7 +834,7 @@ def put_client_in_server(ent: Any) -> None:
 
 
 def _client_begin_deathmatch(ent: Any) -> None:
-    g_utils.G_InitEdict(ent)
+    g_utils.init_edict(ent)
     init_client_resp(ent.client)
     put_client_in_server(ent)
     if g_main.level.intermissiontime:
@@ -861,7 +861,7 @@ def client_begin(ent: Any) -> None:
                 ANGLE2SHORT(ent.client.ps.viewangles[axis]))
     else:
         # all new but the persistent state ClientConnect made
-        g_utils.G_InitEdict(ent)
+        g_utils.init_edict(ent)
         ent.classname = "player"
         init_client_resp(ent.client)
         put_client_in_server(ent)
@@ -908,7 +908,8 @@ def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
     when it may not)."""
     if ent is None or userinfo is None:
         return False, userinfo
-    # the banned addresses: the port doesn't filter them
+    if g_svcmds.ip_filters.is_banned(Info_ValueForKey(userinfo, "ip")):
+        return _refused(userinfo, "Banned.")
     spectator = Info_ValueForKey(userinfo, "spectator")
     if int(g_main.deathmatch.value) and spectator and spectator != "0":
         if _password_refused("spectator_password", spectator):
@@ -1031,7 +1032,7 @@ def _move(ent: Any, ucmd: Any) -> None:
         shared.VectorCopy(pm.viewangles, client.ps.viewangles)
     g_main.gi.linkentity(ent)
     if ent.movetype != local.MOVETYPE_NOCLIP:
-        g_utils.G_TouchTriggers(ent)
+        g_utils.touch_triggers(ent)
 
     touched = pm.touchents[:pm.numtouch]
     for index, other in enumerate(touched):
@@ -1075,7 +1076,7 @@ def client_think(ent: Any, ucmd: Any) -> None:
                 client.chase_target = None
                 client.ps.pmove.pm_flags &= ~shared.PMF_NO_PREDICTION
             else:
-                g_chase.GetChaseTarget(ent)
+                g_chase.get_chase_target(ent)
         elif not client.weapon_thunk:
             client.weapon_thunk = True
             p_weapon.think_weapon(ent)
@@ -1085,15 +1086,15 @@ def client_think(ent: Any, ucmd: Any) -> None:
             if not client.ps.pmove.pm_flags & shared.PMF_JUMP_HELD:
                 client.ps.pmove.pm_flags |= shared.PMF_JUMP_HELD
                 if client.chase_target:
-                    g_chase.ChaseNext(ent)
+                    g_chase.chase_next(ent)
                 else:
-                    g_chase.GetChaseTarget(ent)
+                    g_chase.get_chase_target(ent)
         else:
             client.ps.pmove.pm_flags &= ~shared.PMF_JUMP_HELD
 
     for other in _player_edicts():
         if other.inuse and other.client.chase_target == ent:
-            g_chase.UpdateChaseCam(other)
+            g_chase.update_chase_cam(other)
 
 
 def client_begin_server_frame(ent: Any) -> None:

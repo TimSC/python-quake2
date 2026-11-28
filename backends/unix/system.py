@@ -427,7 +427,7 @@ def Sys_GetGameAPI (parms): # void * (returns void *)
 		return NULL;
 	}
 	"""
-	return g_main.GetGameAPI (parms)
+	return g_main.get_game_api (parms)
 
 """
 /*****************************************************************************/

@@ -27,10 +27,10 @@ from common.shared import shared as shared_c
 from common.shared.shared import vec3_origin
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_combat import T_Damage
-from game.g_misc import BecomeExplosion1
+from game.g_combat import deal_damage
+from game.g_misc import become_explosion1
 from game.g_monster import flymonster_start, monster_fire_blaster
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
@@ -71,7 +71,6 @@ def floater_idle(self: Any) -> None:
 def floater_fire_blaster(self: Any) -> None:
     if not self:
         return
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
@@ -81,8 +80,8 @@ def floater_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_FLOAT_BLASTER_1], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_FLOAT_BLASTER_1],
+                           forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)
@@ -122,7 +121,6 @@ def floater_wham(self: Any) -> None:
 def floater_zap(self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    origin = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     offset = np.zeros((3,), dtype=np.float32)
     if not self:
@@ -130,7 +128,7 @@ def floater_zap(self: Any) -> None:
     shared.VectorSubtract(self.enemy.s.origin, self.s.origin, dir)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
     offset[:] = (18.5, -0.9, 10)
-    G_ProjectSource(self.s.origin, offset, forward, right, origin)
+    origin = project_source(self.s.origin, offset, forward, right)
     g_main.gi.sound(self, CHAN_WEAPON, sounds.attack2, 1, ATTN_NORM, 0)
     g_main.gi.WriteByte(svc_temp_entity)
     g_main.gi.WriteByte(TE_SPLASH)
@@ -142,7 +140,7 @@ def floater_zap(self: Any) -> None:
     g_main.gi.multicast(origin, MULTICAST_PVS)
     if (g_ai.ai_range(self, self.enemy) == local.RANGE_MELEE and g_ai.infront(self, self.enemy)
             and g_ai.visible(self, self.enemy)):
-        T_Damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin,
+        deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin,
                  5 + rand.randk() % 6, -10, DAMAGE_ENERGY, MOD_UNKNOWN)
 
 
@@ -196,14 +194,14 @@ def floater_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
-    BecomeExplosion1(self)
+    become_explosion1(self)
 
 
 def SP_monster_floater(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     g_main.gi.soundindex("floater/fltatck1.wav")

@@ -61,13 +61,13 @@ def CL_Frame(*args):
 		i = len(st["ents"])
 		if t < 1 + 0.4 * i: return
 		for i, (cls, flags) in [(i, SPAWNS[i])]:
-			e = g_utils.G_Spawn()
+			e = g_utils.spawn()
 			e.classname = cls
 			e.spawnflags = flags
 			ang = i * (2 * np.pi / len(SPAWNS))
 			for j, v in enumerate((player.s.origin[0] + 160 * np.cos(ang), player.s.origin[1] + 160 * np.sin(ang), player.s.origin[2] + 8)):
 				e.s.origin[j] = v
-			guard("spawn " + cls, g_spawn.ED_CallSpawn, e)
+			guard("spawn " + cls, g_spawn.call_spawn, e)
 			st["ents"].append((e, cls))
 		if len(st["ents"]) < len(SPAWNS): return
 		print("mon: spawned", [(c, e.inuse, e.health) for e, c in st["ents"]])

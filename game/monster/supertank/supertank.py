@@ -26,9 +26,9 @@ from common.shared import flash, rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import monster_fire_bullet, monster_fire_rocket, walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
@@ -144,7 +144,6 @@ def supertankRocket(self: Any) -> None:  # noqa: N802
         return
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     if self.s.frame == supertank_h.FRAME_attak2_8:
@@ -155,7 +154,7 @@ def supertankRocket(self: Any) -> None:  # noqa: N802
         # FRAME_attak2_14
         flash_number = MZ2_SUPERTANK_ROCKET_3
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -168,7 +167,6 @@ def supertankMachineGun(self: Any) -> None:  # noqa: N802
         return
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_SUPERTANK_MACHINEGUN_1 + (self.s.frame - supertank_h.FRAME_attak1_1)
@@ -177,7 +175,7 @@ def supertankMachineGun(self: Any) -> None:  # noqa: N802
     dir[1] = self.s.angles[1]
     dir[2] = 0
     shared_c.AngleVectors(dir, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         shared_c.VectorMA(vec, 0, self.enemy.velocity, vec)
@@ -253,11 +251,11 @@ def BossExplode(self: Any) -> None:  # noqa: N802
     elif _switch == 8:
         self.s.sound = 0
         for _ in range(4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", 500, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", 500, GIB_ORGANIC)
         for _ in range(8):
-            ThrowGib(self, "models/objects/gibs/sm_metal/tris.md2", 500, GIB_METALLIC)
-        ThrowGib(self, "models/objects/gibs/chest/tris.md2", 500, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/gear/tris.md2", 500, GIB_METALLIC)
+            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", 500, GIB_METALLIC)
+        throw_gib(self, "models/objects/gibs/chest/tris.md2", 500, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/gear/tris.md2", 500, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
     g_main.gi.WriteByte(svc_temp_entity)
@@ -281,7 +279,7 @@ def SP_monster_supertank(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     self.movetype = MOVETYPE_STEP

@@ -53,7 +53,7 @@ def init_trigger(self: Any) -> None:
     if not self:
         return
     if _has_angles(self):
-        g_utils.G_SetMovedir(self.s.angles, self.movedir)
+        g_utils.set_movedir(self)
     self.solid = SOLID_TRIGGER
     self.movetype = local.MOVETYPE_NONE
     g_main.gi.setmodel(self, self.model)
@@ -70,7 +70,7 @@ def multi_trigger(ent: Any) -> None:
     """Fires the targets (the activator set), then waits or goes."""
     if not ent or ent.nextthink:
         return  # already fired
-    g_utils.G_UseTargets(ent, ent.activator)
+    g_utils.use_targets(ent, ent.activator)
     if ent.wait > 0:
         ent.think = multi_wait
         ent.nextthink = g_main.level.time + ent.wait
@@ -79,7 +79,7 @@ def multi_trigger(ent: Any) -> None:
         # walked
         ent.touch = None
         ent.nextthink = g_main.level.time + local.FRAMETIME
-        ent.think = g_utils.G_FreeEdict
+        ent.think = g_utils.free_edict
 
 
 def Use_Multi(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
@@ -136,7 +136,7 @@ def SP_trigger_multiple(ent: Any) -> None:  # noqa: N802
         ent.solid = SOLID_TRIGGER
         ent.use = Use_Multi
     if _has_angles(ent):
-        g_utils.G_SetMovedir(ent.s.angles, ent.movedir)
+        g_utils.set_movedir(ent)
     g_main.gi.setmodel(ent, ent.model)
     g_main.gi.linkentity(ent)
 
@@ -159,7 +159,7 @@ def SP_trigger_once(ent: Any) -> None:  # noqa: N802
 def trigger_relay_use(self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    g_utils.G_UseTargets(self, activator)
+    g_utils.use_targets(self, activator)
 
 
 def SP_trigger_relay(self: Any) -> None:  # noqa: N802
@@ -206,7 +206,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
                 ent.client.pers.inventory[index] = 0
     else:
         activator.client.pers.inventory[index] -= 1
-    g_utils.G_UseTargets(self, activator)
+    g_utils.use_targets(self, activator)
     self.use = None
 
 
@@ -266,7 +266,7 @@ def SP_trigger_always(ent: Any) -> None:  # noqa: N802
         return
     if ent.delay < 0.2:
         ent.delay = 0.2
-    g_utils.G_UseTargets(ent, ent)
+    g_utils.use_targets(ent, ent)
 
 
 def trigger_push_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -283,7 +283,7 @@ def trigger_push_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
                 other.fly_sound_debounce_time = g_main.level.time + 1.5
                 g_main.gi.sound(other, shared.CHAN_AUTO, sounds.wind, 1, shared.ATTN_NORM, 0)
     if self.spawnflags & PUSH_ONCE:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
 
 
 def SP_trigger_push(self: Any) -> None:  # noqa: N802
@@ -308,7 +308,7 @@ def hurt_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not (self.spawnflags & HURT_SILENT) and level.framenum % 10 == 0:
         g_main.gi.sound(other, shared.CHAN_AUTO, self.noise_index, 1, shared.ATTN_NORM, 0)
     dflags = local.DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
-    g_combat.T_Damage(other, self, self, shared_c.vec3_origin, other.s.origin,
+    g_combat.deal_damage(other, self, self, shared_c.vec3_origin, other.s.origin,
                       shared_c.vec3_origin, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
 
 
@@ -358,7 +358,7 @@ def SP_trigger_gravity(self: Any) -> None:  # noqa: N802
         # the port compared the key with 0 and crashed on it
         g_main.gi.dprintf("trigger_gravity without gravity set at %s\n",
                           g_utils.vtos(self.s.origin))
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     init_trigger(self)
     self.gravity = shared_c.atoi(g_main.st.gravity)

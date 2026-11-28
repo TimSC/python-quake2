@@ -25,10 +25,11 @@ Level functions. Platforms, buttons, dooors and so on.
 """
 from __future__ import annotations
 
-from game import g_main, g_utils, g_monster, g_misc, g_combat
-from math import floor, sqrt, fabs
+from math import fabs, floor, sqrt
+
 from common.header import shared
 from common.shared import shared as shared_c
+from game import g_combat, g_main, g_misc, g_monster, g_utils
 from game.header import game as game_h
 from game.header import local
 
@@ -672,17 +673,17 @@ def plat_blocked (self, other):
 
 	if not (other.svflags & game_h.SVF_MONSTER) and not other.client:
 		# give it a chance to go away on it's own terms (like gibs)
-		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
+		g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
 		# if it's still there, nuke it
 		if other.inuse:
 
 			# Hack for entity without its origin near the model
 			shared_c.VectorMA (other.absmin, 0.5, other.size, other.s.origin)
-			g_misc.BecomeExplosion1 (other)
+			g_misc.become_explosion1 (other)
 
 		return
 
-	g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+	g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 	if self.moveinfo.state == STATE_UP:
 		plat_go_down (self)
@@ -767,7 +768,7 @@ def plat_spawn_inside_trigger (ent):
 # 
 # middle trigger
 #	
-	trigger = g_utils.G_Spawn()
+	trigger = g_utils.spawn()
 	trigger.touch = Touch_Plat_Center
 	trigger.movetype = local.MOVETYPE_NONE
 	trigger.solid = SOLID_TRIGGER
@@ -871,7 +872,7 @@ def rotating_blocked (self, other):
 		return
 
 
-	g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+	g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 def rotating_touch (self, other, plane, surf):
 	if not self or not other:
@@ -880,7 +881,7 @@ def rotating_touch (self, other, plane, surf):
 
 
 	if self.avelocity[0] or self.avelocity[1] or self.avelocity[2]:
-		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+		g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 def rotating_use (self, other, activator):
 	if not self:
@@ -979,7 +980,7 @@ def button_wait (self):
 	self.s.effects &= ~shared.EF_ANIM01
 	self.s.effects |= shared.EF_ANIM23
 
-	g_utils.G_UseTargets (self, self.activator)
+	g_utils.use_targets (self, self.activator)
 	self.s.frame = 1
 	if self.moveinfo.wait >= 0:
 		self.nextthink = g_main.level.time + self.moveinfo.wait
@@ -1045,7 +1046,7 @@ def SP_func_button (ent):
 	abs_movedir = shared_c.vec3_origin.copy()
 	dist = 0.0
 
-	g_utils.G_SetMovedir (ent.s.angles, ent.movedir)
+	g_utils.set_movedir(ent)
 	ent.movetype = local.MOVETYPE_STOP
 	ent.solid = SOLID_BSP
 	g_main.gi.setmodel (ent, ent.model)
@@ -1109,7 +1110,7 @@ def door_use_areaportals (self, open):
 	t = None
 
 	while True:
-		t = g_utils.G_Find (t, "targetname", self.target)
+		t = g_utils.find (t, "targetname", self.target)
 		if not t:
 			break
 		if shared_c.Q_stricmp(t.classname, "func_areaportal") == 0:
@@ -1190,7 +1191,7 @@ def door_go_up (self, activator):
 	elif self.classname == "func_door_rotating":
 		AngleMove_Calc (self, door_hit_top)
 
-	g_utils.G_UseTargets (self, activator)
+	g_utils.use_targets (self, activator)
 	door_use_areaportals (self, True)
 
 def door_use (self, other, activator):
@@ -1318,7 +1319,7 @@ def Think_SpawnDoorTrigger (ent):
 	maxs[0] += 60
 	maxs[1] += 60
 
-	other = g_utils.G_Spawn ()
+	other = g_utils.spawn ()
 	shared.VectorCopy (mins, other.mins)
 	shared.VectorCopy (maxs, other.maxs)
 	other.owner = ent
@@ -1342,17 +1343,17 @@ def door_blocked (self, other):
 
 	if not (other.svflags & game_h.SVF_MONSTER) and not other.client:
 		# give it a chance to go away on it's own terms (like gibs)
-		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
+		g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
 		# if it's still there, nuke it
 		if other.inuse:
 
 			# Hack for entity without its origin near the model
 			shared_c.VectorMA (other.absmin, 0.5, other.size, other.s.origin)
-			g_misc.BecomeExplosion1 (other)
+			g_misc.become_explosion1 (other)
 
 		return
 
-	g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+	g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 	if self.spawnflags & DOOR_CRUSHER:
 		return
@@ -1411,7 +1412,7 @@ def SP_func_door (ent):
 		ent.moveinfo.sound_middle = g_main.gi.soundindex  ("doors/dr1_mid.wav")
 		ent.moveinfo.sound_end = g_main.gi.soundindex  ("doors/dr1_end.wav")
 
-	g_utils.G_SetMovedir (ent.s.angles, ent.movedir)
+	g_utils.set_movedir(ent)
 	ent.movetype = local.MOVETYPE_PUSH
 	ent.solid = SOLID_BSP
 	g_main.gi.setmodel (ent, ent.model)
@@ -1588,7 +1589,7 @@ def SP_func_water (self):
 
 	abs_movedir = shared_c.vec3_origin.copy()
 
-	g_utils.G_SetMovedir (self.s.angles, self.movedir)
+	g_utils.set_movedir(self)
 	self.movetype = local.MOVETYPE_PUSH
 	self.solid = SOLID_BSP
 	g_main.gi.setmodel (self, self.model)
@@ -1643,13 +1644,13 @@ def train_blocked (self, other):
 
 	if not (other.svflags & game_h.SVF_MONSTER) and not other.client:
 		# give it a chance to go away on it's own terms (like gibs)
-		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
+		g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
 		# if it's still there, nuke it
 		if other.inuse:
 
 			# Hack for entity without its origin near the model
 			shared_c.VectorMA (other.absmin, 0.5, other.size, other.s.origin)
-			g_misc.BecomeExplosion1 (other)
+			g_misc.become_explosion1 (other)
 
 		return
 
@@ -1659,7 +1660,7 @@ def train_blocked (self, other):
 	if not self.dmg:
 		return
 	self.touch_debounce_time = g_main.level.time + 0.5
-	g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+	g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 def train_wait (self):
 	if not self:
@@ -1674,7 +1675,7 @@ def train_wait (self):
 		ent = self.target_ent
 		savetarget = ent.target
 		ent.target = ent.pathtarget
-		g_utils.G_UseTargets (ent, self.activator)
+		g_utils.use_targets (ent, self.activator)
 		ent.target = savetarget
 
 		# make sure we didn't get killed by a killtarget
@@ -1714,7 +1715,7 @@ def train_next (self):
 	#		g_main.gi.dprintf ("train_next: no next target\n");
 			return
 
-		ent = g_utils.G_PickTarget (self.target)
+		ent = g_utils.pick_target (self.target)
 		if not ent:
 			g_main.gi.dprintf ("train_next: bad target %s\n", self.target)
 			return
@@ -1778,7 +1779,7 @@ def func_train_find (self):
 	if not self.target:
 		g_main.gi.dprintf ("train_find: no target\n")
 		return
-	ent = g_utils.G_PickTarget (self.target)
+	ent = g_utils.pick_target (self.target)
 	if not ent:
 		g_main.gi.dprintf ("train_find: target %s not found\n", self.target)
 		return
@@ -1880,7 +1881,7 @@ def trigger_elevator_use (self, other, activator):
 		g_main.gi.dprintf("elevator used with no pathtarget\n")
 		return
 
-	target = g_utils.G_PickTarget (other.pathtarget)
+	target = g_utils.pick_target (other.pathtarget)
 	if not target:
 		g_main.gi.dprintf("elevator used with bad pathtarget: %s\n", other.pathtarget)
 		return
@@ -1897,7 +1898,7 @@ def trigger_elevator_init (self):
 	if not self.target:
 		g_main.gi.dprintf("trigger_elevator has no target\n")
 		return
-	self.movetarget = g_utils.G_PickTarget (self.target)
+	self.movetarget = g_utils.pick_target (self.target)
 	if not self.movetarget:
 		g_main.gi.dprintf("trigger_elevator unable to find target %s\n", self.target)
 		return
@@ -1924,7 +1925,7 @@ def func_timer_think (self):
 		return
 
 
-	g_utils.G_UseTargets (self, self.activator)
+	g_utils.use_targets (self, self.activator)
 	self.nextthink = g_main.level.time + self.wait + local.crandom() * self.random
 
 def func_timer_use (self, other, activator):
@@ -2088,13 +2089,13 @@ def door_secret_blocked (self, other):
 
 	if not (other.svflags & game_h.SVF_MONSTER) and not other.client:
 		# give it a chance to go away on it's own terms (like gibs)
-		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
+		g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 100000, 1, 0, local.MOD_CRUSH)
 		# if it's still there, nuke it
 		if other.inuse:
 
 			# Hack for entity without its origin near the model
 			shared_c.VectorMA (other.absmin, 0.5, other.size, other.s.origin)
-			g_misc.BecomeExplosion1 (other)
+			g_misc.become_explosion1 (other)
 
 		return
 
@@ -2102,7 +2103,7 @@ def door_secret_blocked (self, other):
 		return
 	self.touch_debounce_time = g_main.level.time + 0.5
 
-	g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
+	g_combat.deal_damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, self.dmg, 1, 0, local.MOD_CRUSH)
 
 def door_secret_die (self, inflictor, attacker, damage, point):
 	if not self or not attacker:
@@ -2183,14 +2184,14 @@ def use_killbox (self, other, activator):
 		return
 
 
-	g_utils.KillBox (self)
+	g_utils.kill_box (self)
 
 	# Hack to make sure that really everything is killed
 	self.count -= 1
 
 	if not self.count:
 
-		self.think = g_utils.G_FreeEdict
+		self.think = g_utils.free_edict
 		self.nextthink = g_main.level.time + 1
 
 

@@ -1,2073 +1,789 @@
+"""The players' commands (Yamagi's g_cmds.c): the inventory, the weapons,
+the cheats (give, god, notarget, noclip, teleport, spawnentity, ...), the
+scoreboard and help, chat with its flood protection, and the lists of
+players and entities.
+
+A command that isn't one is said aloud.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+from collections.abc import Callable
+from typing import Any
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Game command processing.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-import functools
-from game import g_main
-from game import g_utils
-from game import g_items
-from game import g_chase
-from game import g_spawn
 from common.header import shared
+from common.header.shared import PRINT_CHAT, PRINT_HIGH
 from common.shared import shared as shared_c
-from common.shared.shared import Q_stricmp, Info_ValueForKey, vec3_origin
-from common.header.shared import MAX_ITEMS, STAT_FRAGS, PMF_DUCKED, DF_MODELTEAMS, DF_SKINTEAMS, PRINT_HIGH, PRINT_CHAT
-from game.header.local import IT_WEAPON, IT_AMMO, IT_ARMOR, IT_POWERUP, FL_GODMODE, FL_NOTARGET, MOVETYPE_NOCLIP, MOVETYPE_WALK, ANIM_WAVE, MOD_SUICIDE
-from game.monster.misc import player as player_h
+from common.shared.shared import Info_ValueForKey, Q_stricmp, vec3_origin
+from game import g_chase, g_items, g_main, g_spawn, g_utils
 from game.header import local
+from game.header.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
+from game.monster.misc import player as player_h
 from game.player import client as p_client
 from game.player import hud as p_hud
 
-"""
-#include "header/local.h"
-#include "monster/misc/player.h"
-"""
-
-def ClientTeam(ent, val_len: int): #const edict_t *, char *, size_t (returns static char *)
-
-	# Q2PORT: C fills the caller's buffer and returns a pointer into it;
-	# this returns (buffer, returned string)
-
-	"""
-	char *p;
-	"""
-
-	value = ""
-
-	if not ent:
-
-		return value, value
-
-
-	if not ent.client:
-
-		return value, value
-
-
-	value = Info_ValueForKey(ent.client.pers.userinfo, "skin")[:val_len - 1] # Q_strlcpy
-	p = value.find('/')
-
-	if p < 0:
-
-		return value, value
-
-
-	if int(g_main.dmflags.value) & DF_MODELTEAMS:
-
-		value = value[:p] # *p = 0
-		return value, value
-
-
-	return value, value[p + 1:]
-
-def OnSameTeam(ent1, ent2)->bool: #const edict_t *, const edict_t * (returns qboolean)
-
-	"""
-	char ent1Team[512];
-	char ent2Team[512];
-	"""
-
-	if not ent1 or not ent2:
-
-		return False
-
-
-	if not (int(g_main.dmflags.value) & (DF_MODELTEAMS | DF_SKINTEAMS)):
-
-		return False
-
-
-	ent1Team, _ = ClientTeam(ent1, 512)
-	ent2Team, _ = ClientTeam(ent2, 512)
-
-	if ent1Team != "" and ent1Team == ent2Team:
-
-		return True
-
-
-	return False
-
-def SelectNextItem(cl, itflags: int)->int: #const gclient_t *, int (returns static int)
-
-	"""
-	int i, si;
-	"""
-
-	si = cl.pers.selected_item
-
-	for i in range(1, len(g_items.items) + 1):
-
-		#const gitem_t *it;
-		#int index;
-
-		index = (si + i) % len(g_items.items)
-
-		if not cl.pers.inventory[index]:
-
-			continue
-
-
-		it = g_items.items[index]
-
-		if not it.use:
-
-			continue
-
-
-		if not (it.flags & itflags):
-
-			continue
-
-
-		return index
-
-
-	return -1
-
-def SelectNext(ent, itflags: int): #edict_t *, int (static)
-
-	if not ent or not ent.client:
-
-		return
-
-
-	if ent.client.chase_target:
-
-		g_chase.ChaseNext(ent)
-		return
-
-
-	ent.client.pers.selected_item = SelectNextItem(ent.client, itflags)
-
-def SelectPrevItem(cl, itflags: int)->int: #const gclient_t *, int (returns static int)
-
-	"""
-	int i, si;
-	"""
-
-	si = cl.pers.selected_item
-
-	for i in range(1, len(g_items.items) + 1):
-
-		#const gitem_t *it;
-		#int index;
-
-		index = (si + len(g_items.items) - i) % len(g_items.items)
-
-		if not cl.pers.inventory[index]:
-
-			continue
-
-
-		it = g_items.items[index]
-
-		if not it.use:
-
-			continue
-
-
-		if not (it.flags & itflags):
-
-			continue
-
-
-		return index
-
-
-	return -1
-
-def SelectPrev(ent, itflags: int): #edict_t *, int (static)
-
-	if not ent or not ent.client:
-
-		return
-
-
-	if ent.client.chase_target:
-
-		g_chase.ChasePrev(ent)
-		return
-
-
-	ent.client.pers.selected_item = SelectPrevItem(ent.client, -1) # sic, as in the C
-
-def ValidateSelectedItem(cl): #gclient_t *
-
-	"""
-	const gitem_t *it;
-	int si;
-	"""
-
-	if not cl:
-
-		return
-
-
-	si = cl.pers.selected_item
-	it = g_items.get_item_by_index(si)
-
-	if not it or not it.use or \
-		not cl.pers.inventory[si]:
-
-		cl.pers.selected_item = SelectNextItem(cl, -1)
-
-# =================================================================================
-
-"""
- * Give items to a client
-"""
-def Cmd_Give_f(ent): #edict_t * (static)
-
-	"""
-	char *name;
-	gitem_t *it;
-	int index;
-	int i;
-	qboolean give_all;
-	edict_t *it_ent;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-				"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	name = g_main.gi.args()
-
-	if Q_stricmp(name, "all") == 0:
-
-		give_all = True
-
-	else:
-
-		give_all = False
-
-
-	if give_all or (Q_stricmp(g_main.gi.argv(1), "health") == 0):
-
-		if g_main.gi.argc() == 3:
-
-			ent.health = shared_c.atoi(g_main.gi.argv(2))
-			ent.health = 1 if ent.health < 1 else ent.health
-
-		else:
-
-			ent.health = ent.max_health
-
-
-		if not give_all:
-
-			return
-
-
-
-	if give_all or (Q_stricmp(name, "weapons") == 0):
-
-		for i in range(len(g_items.items)):
-
-			it = g_items.items[i]
-
-			if not it.pickup:
-
-				continue
-
-
-			if not (it.flags & IT_WEAPON):
-
-				continue
-
-
-			ent.client.pers.inventory[i] += 1
-
-
-		if not give_all:
-
-			return
-
-
-
-	if give_all or (Q_stricmp(name, "ammo") == 0):
-
-		for i in range(len(g_items.items)):
-
-			it = g_items.items[i]
-
-			if not it.pickup:
-
-				continue
-
-
-			if not (it.flags & IT_AMMO):
-
-				continue
-
-
-			g_items.add_ammo(ent, it, 1000)
-
-
-		if not give_all:
-
-			return
-
-
-
-	if give_all or (Q_stricmp(name, "armor") == 0):
-
-		#const gitem_armor_t *info;
-
-		it = g_items.find_item("Jacket Armor")
-		if it:
-
-			ent.client.pers.inventory[local.ITEM_INDEX(it)] = 0
-
-
-		it = g_items.find_item("Combat Armor")
-		if it:
-
-			ent.client.pers.inventory[local.ITEM_INDEX(it)] = 0
-
-
-		it = g_items.find_item("Body Armor")
-		if it:
-
-			info = it.info
-			ent.client.pers.inventory[local.ITEM_INDEX(it)] = info.max_count
-
-
-		if not give_all:
-
-			return
-
-
-
-	if give_all or (Q_stricmp(name, "Power Shield") == 0):
-
-		it = g_items.find_item("Power Shield")
-		if it:
-
-			it_ent = g_utils.G_Spawn()
-			it_ent.classname = it.classname
-			g_items.spawn_item(it_ent, it)
-			g_items.Touch_Item(it_ent, ent, None, None)
-
-			if it_ent.inuse:
-
-				g_utils.G_FreeEdict(it_ent)
-
-
-
-		if not give_all:
-
-			return
-
-
-
-	if give_all:
-
-		for i in range(len(g_items.items)):
-
-			it = g_items.items[i]
-
-			if not it.pickup:
-
-				continue
-
-
-			if it.flags & (IT_ARMOR | IT_WEAPON | IT_AMMO):
-
-				continue
-
-
-			ent.client.pers.inventory[i] = 1
-
-
-		return
-
-
-	it = g_items.find_item(name)
-
-	if not it:
-
-		name = g_main.gi.argv(1)
-		it = g_items.find_item(name)
-
-		if not it:
-
-			g_main.gi.cprintf(ent, PRINT_HIGH, "unknown item\n")
-			return
-
-
-
-	if not it.pickup:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "non-pickup item\n")
-		return
-
-
-	index = local.ITEM_INDEX(it)
-
-	if it.flags & IT_AMMO:
-
-		if g_main.gi.argc() == 3:
-
-			ent.client.pers.inventory[index] = shared_c.atoi(g_main.gi.argv(2))
-
-		else:
-
-			ent.client.pers.inventory[index] += it.quantity
-
-
-	else:
-
-		it_ent = g_utils.G_Spawn()
-		it_ent.classname = it.classname
-		g_items.spawn_item(it_ent, it)
-		g_items.Touch_Item(it_ent, ent, None, None)
-
-		if it_ent.inuse:
-
-			g_utils.G_FreeEdict(it_ent)
-
-"""
- * Sets client to godmode
-"""
-def Cmd_God_f(ent): #edict_t * (static)
-
-	"""
-	char *msg;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-				"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	ent.flags ^= FL_GODMODE
-
-	if not (ent.flags & FL_GODMODE):
-
-		msg = "godmode OFF\n"
-
-	else:
-
-		msg = "godmode ON\n"
-
-
-	g_main.gi.cprintf(ent, PRINT_HIGH, msg)
-
-"""
- * Sets client to notarget
-"""
-def Cmd_Notarget_f(ent): #edict_t * (static)
-
-	"""
-	char *msg;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-				"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	ent.flags ^= FL_NOTARGET
-
-	if not (ent.flags & FL_NOTARGET):
-
-		msg = "notarget OFF\n"
-
-	else:
-
-		msg = "notarget ON\n"
-
-
-	g_main.gi.cprintf(ent, PRINT_HIGH, msg)
-
-"""
- * argv(0) noclip
-"""
-def Cmd_Noclip_f(ent): #edict_t * (static)
-
-	"""
-	char *msg;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-				"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	if ent.movetype == MOVETYPE_NOCLIP:
-
-		ent.movetype = MOVETYPE_WALK
-		msg = "noclip OFF\n"
-
-	else:
-
-		ent.movetype = MOVETYPE_NOCLIP
-		msg = "noclip ON\n"
-
-
-	g_main.gi.cprintf(ent, PRINT_HIGH, msg)
-
-"""
- * Use an inventory item
-"""
-def Cmd_Use_f(ent): #edict_t * (static)
-
-	"""
-	int index;
-	gitem_t *it;
-	char *s;
-	"""
-
-	if not ent:
-
-		return
-
-
-	s = g_main.gi.args()
-	it = g_items.find_item(s)
-
-	if not it:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "unknown item: %s\n", s)
-		return
-
-
-	if not it.use:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Item is not usable.\n")
-		return
-
-
-	index = local.ITEM_INDEX(it)
-
-	if not ent.client.pers.inventory[index]:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Out of item: %s\n", s)
-		return
-
-
-	it.use(ent, it)
-
-"""
- * Drop an inventory item
-"""
-def Cmd_Drop_f(ent): #edict_t * (static)
-
-	"""
-	int index;
-	const gitem_t *it;
-	char *s;
-	"""
-
-	if not ent:
-
-		return
-
-
-	s = g_main.gi.args()
-	it = g_items.find_item(s)
-
-	if not it:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "unknown item: %s\n", s)
-		return
-
-
-	if not it.drop:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Item is not dropable.\n")
-		return
-
-
-	index = local.ITEM_INDEX(it)
-
-	if not ent.client.pers.inventory[index]:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Out of item: %s\n", s)
-		return
-
-
-	it.drop(ent, it)
-
-"""
- * Display the scoreboard
-"""
-def Cmd_Score_f(ent): #edict_t * (static)
-
-	if not ent:
-
-		return
-
-
-	ent.client.showinventory = False
-	ent.client.showhelp = False
-
-	if not g_main.deathmatch.value and not g_main.coop.value:
-
-		return
-
-
-	if ent.client.showscores:
-
-		ent.client.showscores = False
-		return
-
-
-	ent.client.showscores = True
-	p_hud.deathmatch_scoreboard_message(ent, ent.enemy)
-	g_main.gi.unicast(ent, True)
-
-"""
- * Display the current help message
-"""
-def Cmd_Help_f(ent): #edict_t *
-
-	if not ent:
-
-		return
-
-
-	# this is for backwards compatibility
-	if g_main.deathmatch.value:
-
-		Cmd_Score_f(ent)
-		return
-
-
-	ent.client.showinventory = False
-	ent.client.showscores = False
-
-	if ent.client.showhelp:
-
-		ent.client.showhelp = False
-		return
-
-
-	ent.client.showhelp = True
-	ent.client.pers.helpchanged = 0
-	p_hud.help_computer_message(ent)
-	g_main.gi.unicast(ent, True)
-
-def Cmd_Inven_f(ent): #edict_t * (static)
-
-	"""
-	gclient_t *cl;
-	"""
-
-	if not ent:
-
-		return
-
-
-	cl = ent.client
-
-	cl.showscores = False
-	cl.showhelp = False
-
-	if cl.showinventory:
-
-		cl.showinventory = False
-		return
-
-
-	cl.showinventory = True
-
-	p_hud.inventory_message(ent)
-	g_main.gi.unicast(ent, True)
-
-def Cmd_InvUse_f(ent): #edict_t * (static)
-
-	"""
-	gitem_t *it;
-	"""
-
-	if not ent:
-
-		return
-
-
-	ValidateSelectedItem(ent.client)
-
-	if ent.client.pers.selected_item == -1:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "No item to use.\n")
-		return
-
-
-	it = g_items.items[ent.client.pers.selected_item]
-
-	if not it.use:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Item is not usable.\n")
-		return
-
-
-	it.use(ent, it)
-
-def Cmd_WeapPrev_f(ent): #edict_t * (static)
-
-	"""
-	gclient_t *cl;
-	int i;
-	const gitem_t *it;
-	int selected_weapon;
-	"""
-
-	if not ent:
-
-		return
-
-
-	cl = ent.client
-
-	if g_main.g_quick_weap.value and cl.newweapon:
-
-		it = cl.newweapon
-
-	elif cl.pers.weapon:
-
-		it = cl.pers.weapon
-
-	else:
-
-		return
-
-
-	selected_weapon = local.ITEM_INDEX(it)
-
-	# scan for the next valid one
-	for i in range(1, len(g_items.items) + 1):
-
-		#int index;
-
-		index = (selected_weapon + len(g_items.items) - i) % len(g_items.items)
-
-		if not cl.pers.inventory[index]:
-
-			continue
-
-
-		it = g_items.items[index]
-
-		if not it.use or not (it.flags & IT_WEAPON):
-
-			continue
-
-
-		it.use(ent, it)
-
-		if cl.newweapon == it:
-
-			if g_main.g_quick_weap.value:
-
-				cl.ps.stats[shared.STAT_PICKUP_ICON] = g_main.gi.imageindex(cl.newweapon.icon)
-				cl.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + local.ITEM_INDEX(cl.newweapon)
-				cl.pickup_msg_time = g_main.level.time + 0.9
-
-			return # successful
-
-def Cmd_WeapNext_f(ent): #edict_t * (static)
-
-	"""
-	gclient_t *cl;
-	int i;
-	const gitem_t *it;
-	int selected_weapon;
-	"""
-
-	if not ent:
-
-		return
-
-
-	cl = ent.client
-
-	if g_main.g_quick_weap.value and cl.newweapon:
-
-		it = cl.newweapon
-
-	elif cl.pers.weapon:
-
-		it = cl.pers.weapon
-
-	else:
-
-		return
-
-
-	selected_weapon = local.ITEM_INDEX(it)
-
-	# scan for the next valid one
-	for i in range(1, len(g_items.items) + 1):
-
-		#int index;
-
-		index = (selected_weapon + i) % len(g_items.items)
-
-		if not cl.pers.inventory[index]:
-
-			continue
-
-
-		it = g_items.items[index]
-
-		if not it.use or not (it.flags & IT_WEAPON):
-
-			continue
-
-
-		it.use(ent, it)
-
-		if cl.newweapon == it:
-
-			if g_main.g_quick_weap.value:
-
-				cl.ps.stats[shared.STAT_PICKUP_ICON] = g_main.gi.imageindex(cl.newweapon.icon)
-				cl.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + local.ITEM_INDEX(cl.newweapon)
-				cl.pickup_msg_time = g_main.level.time + 0.9
-
-			return # successful
-
-def Cmd_WeapLast_f(ent): #edict_t * (static)
-
-	"""
-	gclient_t *cl;
-	int index;
-	gitem_t *it;
-	"""
-
-	if not ent:
-
-		return
-
-
-	cl = ent.client
-
-	if not cl.pers.weapon or not cl.pers.lastweapon:
-
-		return
-
-
-	index = local.ITEM_INDEX(cl.pers.lastweapon)
-
-	if not cl.pers.inventory[index]:
-
-		return
-
-
-	it = g_items.items[index]
-
-	if not it.use:
-
-		return
-
-
-	if not (it.flags & IT_WEAPON):
-
-		return
-
-
-	it.use(ent, it)
-
-def Cmd_InvDrop_f(ent): #edict_t * (static)
-
-	"""
-	gitem_t *it;
-	"""
-
-	if not ent:
-
-		return
-
-
-	ValidateSelectedItem(ent.client)
-
-	if ent.client.pers.selected_item == -1:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "No item to drop.\n")
-		return
-
-
-	it = g_items.items[ent.client.pers.selected_item]
-
-	if not it.drop:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Item is not dropable.\n")
-		return
-
-
-	it.drop(ent, it)
-
-def Cmd_Kill_f(ent): #edict_t * (static)
-
-	if not ent:
-
-		return
-
-
-	if ((g_main.level.time - ent.client.respawn_time) < 5) or \
-		(ent.client.resp.spectator):
-
-		return
-
-
-	ent.flags &= ~FL_GODMODE
-	ent.health = 0
-	g_main.meansOfDeath = MOD_SUICIDE
-	p_client.player_die(ent, ent, ent, 100000, vec3_origin)
-
-def Cmd_PutAway_f(ent): #edict_t * (static)
-
-	if not ent:
-
-		return
-
-
-	ent.client.showscores = False
-	ent.client.showhelp = False
-	ent.client.showinventory = False
-
-def PlayerSort(a, b)->int: #void const *, void const * (returns static int)
-
-	"""
-	int anum, bnum;
-	"""
-
-	if a is None or b is None:
-
-		return 0
-
-
-	anum = a
-	bnum = b
-
-	anum = g_main.game.clients[anum].ps.stats[STAT_FRAGS]
-	bnum = g_main.game.clients[bnum].ps.stats[STAT_FRAGS]
-
-	if anum < bnum:
-
-		return -1
-
-
-	if anum > bnum:
-
-		return 1
-
-
-	return 0
-
-def Cmd_Players_f(ent): #edict_t * (static)
-
-	"""
-	int i;
-	int count;
-	char small[64];
-	char large[1280];
-	int index[256] = {0};
-	"""
-
-	if not ent:
-
-		return
-
-
-	count = 0
-	index = []
-
-	for i in range(int(g_main.maxclients.value)):
-
-		if g_main.game.clients[i].pers.connected:
-
-			index.append(i)
-			count += 1
-
-
-
-	# sort by frags
-	index.sort(key=functools.cmp_to_key(PlayerSort)) # qsort(index, count, sizeof(index[0]), PlayerSort);
-
-	# print information
-	large = ""
-
-	for i in range(count):
-
-		small = ("%3i %s\n" % (g_main.game.clients[index[i]].ps.stats[STAT_FRAGS],
-				g_main.game.clients[index[i]].pers.netname))[:64 - 1]
-
-		if len(small) + len(large) > 1280 - 100:
-
-			# can't print all of them in one packet
-			large += "...\n"
-			break
-
-
-		large += small
-
-
-	g_main.gi.cprintf(ent, PRINT_HIGH, "%s\n%i players\n", large, count)
-
-def Cmd_Wave_f(ent): #edict_t * (static)
-
-	"""
-	int i;
-	"""
-
-	if not ent:
-
-		return
-
-
-	i = shared_c.atoi(g_main.gi.argv(1))
-
-	# can't wave when ducked
-	if ent.client.ps.pmove.pm_flags & PMF_DUCKED:
-
-		return
-
-
-	if ent.client.anim_priority > ANIM_WAVE:
-
-		return
-
-
-	ent.client.anim_priority = ANIM_WAVE
-
-	if i == 0:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "flipoff\n")
-		ent.s.frame = player_h.FRAME_flip01 - 1
-		ent.client.anim_end = player_h.FRAME_flip12
-
-	elif i == 1:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "salute\n")
-		ent.s.frame = player_h.FRAME_salute01 - 1
-		ent.client.anim_end = player_h.FRAME_salute11
-
-	elif i == 2:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "taunt\n")
-		ent.s.frame = player_h.FRAME_taunt01 - 1
-		ent.client.anim_end = player_h.FRAME_taunt17
-
-	elif i == 3:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "wave\n")
-		ent.s.frame = player_h.FRAME_wave01 - 1
-		ent.client.anim_end = player_h.FRAME_wave11
-
-	else: # case 4: default:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "point\n")
-		ent.s.frame = player_h.FRAME_point01 - 1
-		ent.client.anim_end = player_h.FRAME_point12
-
-def flooded(ent)->bool: #edict_t * (returns static qboolean)
-
-	"""
-	gclient_t *cl;
-	int i;
-	int num_msgs;
-	int mx;
-	"""
-
-	if not ent:
-
-		return False
-
-
-	if not g_main.deathmatch.value and not g_main.coop.value:
-
-		return False
-
-
-	num_msgs = int(g_main.flood_msgs.value)
-	if num_msgs <= 0:
-
-		return False
-
-
-	cl = ent.client
-	mx = len(cl.flood_when) # ARRLEN(cl->flood_when)
-
-	if num_msgs > mx:
-
-		g_main.gi.dprintf("flood_msgs lowered to max: 10\n")
-
-		num_msgs = mx
-		g_main.gi.cvar_forceset("flood_msgs", "10")
-
-
-	if g_main.level.time < cl.flood_locktill:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "You can't talk for %d more seconds\n",
-			int(cl.flood_locktill - g_main.level.time))
-
-		return True
-
-
-	i = (cl.flood_whenhead - num_msgs) + 1
-
-	if i < 0:
-
-		i += mx
-
-
-	if cl.flood_when[i] and \
-		(g_main.level.time - cl.flood_when[i]) < g_main.flood_persecond.value:
-
-		cl.flood_locktill = g_main.level.time + g_main.flood_waitdelay.value
-
-		g_main.gi.cprintf(ent, PRINT_CHAT,
-			"Flood protection: You can't talk for %d seconds.\n",
-			int(g_main.flood_waitdelay.value))
-
-		return True
-
-
-	cl.flood_whenhead = (cl.flood_whenhead + 1) % mx
-	cl.flood_when[cl.flood_whenhead] = g_main.level.time
-
-	return False
-
-def Cmd_Say_f(ent, team: bool, arg0: bool): #edict_t *, qboolean, qboolean (static)
-
-	"""
-	int j;
-	char *p;
-	char text[2048];
-	"""
-
-	if not ent:
-
-		return
-
-
-	if (g_main.gi.argc() < 2) and not arg0:
-
-		return
-
-
-	if flooded(ent):
-
-		return
-
-
-	if not (int(g_main.dmflags.value) & (DF_MODELTEAMS | DF_SKINTEAMS)):
-
-		team = False
-
-
-	if team:
-
-		text = "(%s): " % ent.client.pers.netname
-
-	else:
-
-		text = "%s: " % ent.client.pers.netname
-
-
-	if arg0:
-
-		text += g_main.gi.argv(0)
-		text += " "
-		text += g_main.gi.args()
-
-	else:
-
-		p = g_main.gi.args()
-
-		if p[0:1] == '"':
-
-			p = p[1:]
-			p = p[:-1] # p[strlen(p) - 1] = 0;
-
-
-		text += p
-
-
-	text = text[:2048 - 1] # Q_strlcat into char text[2048]
-
-	# don't let text be too long for malicious reasons
-	if len(text) > 150:
-
-		text = text[:150]
-
-
-	text += "\n"
-
-	if g_main.dedicated.value:
-
-		g_main.gi.cprintf(None, PRINT_CHAT, "%s", text)
-
-
-	for j in range(1, g_main.game.maxclients + 1):
-
-		#edict_t *other;
-
-		other = g_main.g_edicts[j]
-
-		if not other.inuse:
-
-			continue
-
-
-		if not other.client:
-
-			continue
-
-
-		if team:
-
-			if not OnSameTeam(ent, other):
-
-				continue
-
-
-
-		g_main.gi.cprintf(other, PRINT_CHAT, "%s", text)
-
-def Cmd_PlayerList_f(ent): #edict_t * (static)
-
-	"""
-	int i;
-	char text[1400];
-	edict_t *e2;
-	"""
-
-	if not ent:
-
-		return
-
-
-	# connect time, ping, score, name
-	text = ""
-
-	for i in range(int(g_main.maxclients.value)):
-
-		e2 = g_main.g_edicts[1 + i]
-
-		#size_t text_len;
-		#char st_text[80];
-
-		if not e2.inuse:
-
-			continue
-
-
-		st_text = ("%02d:%02d %4d %3d %s%s\n" % (
-				(g_main.level.framenum - e2.client.resp.enterframe) // 600,
-				((g_main.level.framenum - e2.client.resp.enterframe) % 600) // 10,
-				e2.client.ping,
-				e2.client.resp.score,
-				e2.client.pers.netname,
-				" (spectator)" if e2.client.resp.spectator else ""))[:80 - 1]
-
-		text_len = len(text)
-
-		if (text_len + len(st_text)) > (1400 - 50):
-
-			text += "And more...\n"
-			g_main.gi.cprintf(ent, PRINT_HIGH, "%s", text)
-			return
-
-
-		text += st_text
-
-
-	g_main.gi.cprintf(ent, PRINT_HIGH, "%s", text)
-
-def Cmd_Teleport_f(ent): #edict_t * (static)
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	if g_main.gi.argc() != 4:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: teleport x y z\n")
-		return
-
-
-	# Unlink it to prevent unwanted interactions with
-	# other entities. This works because linkentity()
-	# uses the first available slot and the player is
-	# always at postion 0.
-	g_main.gi.unlinkentity(ent)
-
-	# Set new position
-	ent.s.origin[0] = shared_c.atof(g_main.gi.argv(1))
-	ent.s.origin[1] = shared_c.atof(g_main.gi.argv(2))
-	ent.s.origin[2] = shared_c.atof(g_main.gi.argv(3)) + 10.0
-
-	# Remove velocity and keep the entity briefly in place
-	# to give the server and clients time to catch up.
-	shared.VectorClear(ent.velocity)
-	ent.client.ps.pmove.pm_time = 20
-	ent.client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
-
-	# Remove viewangles. They'll be recalculated
-	# by the client at the next frame.
-	shared.VectorClear(ent.s.angles)
-	shared.VectorClear(ent.client.ps.viewangles)
-	shared.VectorClear(ent.client.v_angle)
-
-	# Telefrag everything that's in the target location.
-	g_utils.KillBox(ent)
-
-	# And link it back in.
-	g_main.gi.linkentity(ent)
-
-def Cmd_SpawnEntity_f(ent): #edict_t * (static)
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-			"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	if g_main.gi.argc() < 5 or g_main.gi.argc() > 9:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-			"Usage: spawnentity classname x y z <angle_x angle_y angle_z> <flags>\n")
-		return
-
-
-	ent = g_utils.G_Spawn()
-
-	# set position
-	ent.s.origin[0] = shared_c.atof(g_main.gi.argv(2))
-	ent.s.origin[1] = shared_c.atof(g_main.gi.argv(3))
-	ent.s.origin[2] = shared_c.atof(g_main.gi.argv(4))
-	# angles
-	if g_main.gi.argc() >= 8:
-
-		ent.s.angles[0] = shared_c.atof(g_main.gi.argv(5))
-		ent.s.angles[1] = shared_c.atof(g_main.gi.argv(6))
-		ent.s.angles[2] = shared_c.atof(g_main.gi.argv(7))
-
-	# flags
-	if g_main.gi.argc() >= 9:
-
-		ent.spawnflags = shared_c.atoi(g_main.gi.argv(8))
-
-
-	ent.classname = g_utils.G_CopyString(g_main.gi.argv(1))
-
-	g_spawn.ED_CallSpawn(ent)
-
-def Cmd_SpawnOnStartByClass(classname: str, origin): #const char *, const vec3_t (static)
-
-	opponent = g_utils.G_Spawn()
-
-	# set position
-	opponent.s.origin[0] = origin[0]
-	opponent.s.origin[1] = origin[1]
-	opponent.s.origin[2] = origin[2]
-	# and class
-	opponent.classname = g_utils.G_CopyString(classname)
-
-	g_spawn.ED_CallSpawn(opponent)
-
-	g_main.gi.dprintf("Spawned entity at %f %f %f\n",
-		origin[0], origin[1], origin[2])
-
-def Cmd_SpawnOnStart_f(ent): #edict_t * (static)
-
-	"""
-	edict_t *cur = NULL;
-	"""
-	cur = None
-
-	if not ent:
-
-		return
-
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH,
-			"You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	if g_main.gi.argc() != 2:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: spawnonstart classname\n")
-		return
-
-
-	while True:
-
-		cur = g_utils.G_Find(cur, local.FOFS("classname"), "info_player_deathmatch")
-		if cur is None:
-
-			break
-
-
-		Cmd_SpawnOnStartByClass(g_main.gi.argv(1), cur.s.origin)
-
-
-	while True:
-
-		cur = g_utils.G_Find(cur, local.FOFS("classname"), "info_player_coop")
-		if cur is None:
-
-			break
-
-
-		Cmd_SpawnOnStartByClass(g_main.gi.argv(1), cur.s.origin)
-
-
-	while True:
-
-		cur = g_utils.G_Find(cur, local.FOFS("classname"), "info_player_start")
-		if cur is None:
-
-			break
-
-
-		Cmd_SpawnOnStartByClass(g_main.gi.argv(1), cur.s.origin)
-
-def Cmd_ListEntities_f(ent): #edict_t * (static)
-
-	if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "You must run the server with '+set cheats 1' to enable this command.\n")
-		return
-
-
-	if g_main.gi.argc() < 2:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: listentities <all|ammo|items|keys|monsters|weapons>\n")
-		return
-
-
-	# What to print?
-	all_ = False
-	ammo = False
-	items = False
-	keys = False
-	monsters = False
-	weapons = False
-
-	for i in range(1, g_main.gi.argc()):
-
-		arg = g_main.gi.argv(i)
-
-		if Q_stricmp(arg, "all") == 0:
-
-			all_ = True
-
-		elif Q_stricmp(arg, "ammo") == 0:
-
-			ammo = True
-
-		elif Q_stricmp(arg, "items") == 0:
-
-			items = True
-
-		elif Q_stricmp(arg, "keys") == 0:
-
-			keys = True
-
-		elif Q_stricmp(arg, "monsters") == 0:
-
-			monsters = True
-
-		elif Q_stricmp(arg, "weapons") == 0:
-
-			weapons = True
-
-		else:
-
-			g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: listentities <all|ammo|items|keys|monsters|weapons>\n")
-
-
-
-	# Print what's requested.
-	for i in range(g_main.glob.num_edicts):
-
-		cur = g_main.g_edicts[i]
-		print_ = False
-
-		# Ensure that the entity is valid.
-		if not cur.classname:
-
-			continue
-
-
-		if all_:
-
-			print_ = True
-
-		else:
-
-			if ammo:
-
-				if cur.classname[:5] == "ammo_":
-
-					print_ = True
-
-
-
-			if items:
-
-				if cur.classname[:5] == "item_":
-
-					print_ = True
-
-
-
-			if keys:
-
-				if cur.classname[:4] == "key_":
-
-					print_ = True
-
-
-
-			if monsters:
-
-				if cur.classname[:8] == "monster_":
-
-					print_ = True
-
-
-
-			if weapons:
-
-				if cur.classname[:7] == "weapon_":
-
-					print_ = True
-
-
-
-
-		if print_:
-
-			# We use dprintf() because cprintf() may flood the server...
-			g_main.gi.dprintf("%s: %f %f %f\n", cur.classname, cur.s.origin[0], cur.s.origin[1], cur.s.origin[2])
-
-def get_ammo_usage(weap)->int: #const gitem_t * (returns static int)
-
-	if not weap:
-
-		return 0
-
-
-	# handles grenades and tesla which only use 1 ammo per shot
-	# have to check this because they don't store their ammo usage in weap->quantity
-	if weap.flags & IT_AMMO:
-
-		return 1
-
-
-	# weapons store their ammo usage in the quantity field
-	return weap.quantity
-
-def cycle_weapon(ent): #edict_t * (returns static gitem_t *)
-
-	"""
-	gclient_t *cl;
-	gitem_t *noammo_fallback;
-	gitem_t *noweap_fallback;
-	int i;
-	int start;
-	int num_weaps;
-	const char *weapname = NULL;
-	"""
-	weapname = None
-
-	if not ent:
-
-		return None
-
-
-	cl = ent.client
-
-	if not cl:
-
-		return None
-
-
-	num_weaps = g_main.gi.argc()
-
-	# find where we want to start the search for the next eligible weapon
-	if cl.newweapon:
-
-		weapname = cl.newweapon.classname
-
-	elif cl.pers.weapon:
-
-		weapname = cl.pers.weapon.classname
-
-
-	if weapname:
-
-		i = 1
-		while i < num_weaps:
-
-			if Q_stricmp(weapname, g_main.gi.argv(i)) == 0:
-
-				break
-
-
-			i += 1
-
-
-		i += 1
-
-		if i >= num_weaps:
-
-			i = 1
-
-
-	else:
-
-		i = 1
-
-
-	start = i
-	noammo_fallback = None
-	noweap_fallback = None
-
-	# find the first eligible weapon in the list we can switch to
-	while True:
-
-		#gitem_t *weap;
-
-		weap = g_items.find_item_by_classname(g_main.gi.argv(i))
-
-		if weap and weap != cl.pers.weapon and (weap.flags & IT_WEAPON) and weap.use:
-
-			if cl.pers.inventory[local.ITEM_INDEX(weap)] > 0:
-
-				if weap.ammo:
-
-					#const gitem_t *ammo;
-
-					ammo = g_items.find_item(weap.ammo)
-					if ammo:
-
-						if cl.pers.inventory[local.ITEM_INDEX(ammo)] >= get_ammo_usage(weap):
-
-							return weap
-
-
-						if not noammo_fallback:
-
-							noammo_fallback = weap
-
-
-
-				else:
-
-					return weap
-
-
-			elif not noweap_fallback:
-
-				noweap_fallback = weap
-
-
-
-		i += 1
-
-		if i >= num_weaps:
-
-			i = 1
-
-
-		if i == start: # } while (i != start);
-
-			break
-
-
-
-	# if no weapon was found, the fallbacks will be used for
-	# printing the appropriate error message to the console
-
-	if noammo_fallback:
-
-		return noammo_fallback
-
-
-	return noweap_fallback
-
-def Cmd_CycleWeap_f(ent): #edict_t * (static)
-
-	"""
-	gitem_t *weap;
-	gclient_t *cl;
-	int num_weaps;
-	"""
-
-	if not ent:
-
-		return
-
-
-	num_weaps = g_main.gi.argc()
-	if num_weaps <= 1:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: cycleweap classname1 classname2 .. classnameN\n")
-		return
-
-
-	weap = cycle_weapon(ent)
-	if not weap: return
-
-	cl = ent.client
-	if cl.pers.inventory[local.ITEM_INDEX(weap)] <= 0:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Out of item: %s\n", weap.pickup_name)
-		return
-
-
-	weap.use(ent, weap)
-	if num_weaps > 3 and cl.newweapon == weap:
-
-		cl.ps.stats[shared.STAT_PICKUP_ICON] = g_main.gi.imageindex(weap.icon)
-		cl.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + local.ITEM_INDEX(weap)
-		cl.pickup_msg_time = g_main.level.time + 0.7
-
-def preferred_weapon(ent): #const edict_t * (returns static gitem_t *)
-
-	"""
-	const gclient_t *cl;
-	gitem_t *noammo_fallback;
-	gitem_t *noweap_fallback;
-	int i;
-	int num_weaps;
-	"""
-
-	if not ent:
-
-		return None
-
-
-	cl = ent.client
-
-	if not cl:
-
-		return None
-
-
-	num_weaps = g_main.gi.argc()
-	noammo_fallback = None
-	noweap_fallback = None
-
-	# find the first eligible weapon in the list we can switch to
-	for i in range(1, num_weaps):
-
-		#gitem_t *weap;
-
-		weap = g_items.find_item_by_classname(g_main.gi.argv(i))
-
-		if weap and (weap.flags & IT_WEAPON) and weap.use:
-
-			if cl.pers.inventory[local.ITEM_INDEX(weap)] > 0:
-
-				if weap.ammo:
-
-					#const gitem_t *ammo;
-
-					ammo = g_items.find_item(weap.ammo)
-					if ammo:
-
-						if cl.pers.inventory[local.ITEM_INDEX(ammo)] >= get_ammo_usage(weap):
-
-							return weap
-
-
-						if not noammo_fallback:
-
-							noammo_fallback = weap
-
-
-
-				else:
-
-					return weap
-
-
-			elif not noweap_fallback:
-
-				noweap_fallback = weap
-
-
-
-
-	# if no weapon was found, the fallbacks will be used for
-	# printing the appropriate error message to the console
-
-	if noammo_fallback:
-
-		return noammo_fallback
-
-
-	return noweap_fallback
-
-def Cmd_PrefWeap_f(ent): #edict_t * (static)
-
-	"""
-	gitem_t *weap;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if g_main.gi.argc() <= 1:
-
-		g_main.gi.cprintf(ent, PRINT_HIGH, "Usage: prefweap classname1 classname2 .. classnameN\n")
-		return
-
-
-	weap = preferred_weapon(ent)
-	if weap:
-
-		if ent.client.pers.inventory[local.ITEM_INDEX(weap)] <= 0:
-
-			g_main.gi.cprintf(ent, PRINT_HIGH, "Out of item: %s\n", weap.pickup_name)
-
-		else:
-
-			weap.use(ent, weap)
-
-def ClientCommand(ent): #edict_t *
-
-	"""
-	const char *cmd;
-	"""
-
-	if not ent:
-
-		return
-
-
-	if not ent.client:
-
-		return # not fully in game yet
-
-
-	cmd = g_main.gi.argv(0)
-
-	if Q_stricmp(cmd, "players") == 0:
-
-		Cmd_Players_f(ent)
-		return
-
-
-	if Q_stricmp(cmd, "say") == 0:
-
-		Cmd_Say_f(ent, False, False)
-		return
-
-
-	if Q_stricmp(cmd, "say_team") == 0:
-
-		Cmd_Say_f(ent, True, False)
-		return
-
-
-	if Q_stricmp(cmd, "score") == 0:
-
-		Cmd_Score_f(ent)
-		return
-
-
-	if Q_stricmp(cmd, "help") == 0:
-
-		Cmd_Help_f(ent)
-		return
-
-
-	if g_main.level.intermissiontime:
-
-		return
-
-
-	if Q_stricmp(cmd, "use") == 0:
-
-		Cmd_Use_f(ent)
-
-	elif Q_stricmp(cmd, "drop") == 0:
-
-		Cmd_Drop_f(ent)
-
-	elif Q_stricmp(cmd, "give") == 0:
-
-		Cmd_Give_f(ent)
-
-	elif Q_stricmp(cmd, "god") == 0:
-
-		Cmd_God_f(ent)
-
-	elif Q_stricmp(cmd, "notarget") == 0:
-
-		Cmd_Notarget_f(ent)
-
-	elif Q_stricmp(cmd, "noclip") == 0:
-
-		Cmd_Noclip_f(ent)
-
-	elif Q_stricmp(cmd, "inven") == 0:
-
-		Cmd_Inven_f(ent)
-
-	elif Q_stricmp(cmd, "invnext") == 0:
-
-		SelectNext(ent, -1)
-
-	elif Q_stricmp(cmd, "invprev") == 0:
-
-		SelectPrev(ent, -1)
-
-	elif Q_stricmp(cmd, "invnextw") == 0:
-
-		SelectNext(ent, IT_WEAPON)
-
-	elif Q_stricmp(cmd, "invprevw") == 0:
-
-		SelectPrev(ent, IT_WEAPON)
-
-	elif Q_stricmp(cmd, "invnextp") == 0:
-
-		SelectNext(ent, IT_POWERUP)
-
-	elif Q_stricmp(cmd, "invprevp") == 0:
-
-		SelectPrev(ent, IT_POWERUP)
-
-	elif Q_stricmp(cmd, "invuse") == 0:
-
-		Cmd_InvUse_f(ent)
-
-	elif Q_stricmp(cmd, "invdrop") == 0:
-
-		Cmd_InvDrop_f(ent)
-
-	elif Q_stricmp(cmd, "weapprev") == 0:
-
-		Cmd_WeapPrev_f(ent)
-
-	elif Q_stricmp(cmd, "weapnext") == 0:
-
-		Cmd_WeapNext_f(ent)
-
-	elif Q_stricmp(cmd, "weaplast") == 0:
-
-		Cmd_WeapLast_f(ent)
-
-	elif Q_stricmp(cmd, "kill") == 0:
-
-		Cmd_Kill_f(ent)
-
-	elif Q_stricmp(cmd, "putaway") == 0:
-
-		Cmd_PutAway_f(ent)
-
-	elif Q_stricmp(cmd, "wave") == 0:
-
-		Cmd_Wave_f(ent)
-
-	elif Q_stricmp(cmd, "playerlist") == 0:
-
-		Cmd_PlayerList_f(ent)
-
-	elif Q_stricmp(cmd, "teleport") == 0:
-
-		Cmd_Teleport_f(ent)
-
-	elif Q_stricmp(cmd, "spawnentity") == 0:
-
-		Cmd_SpawnEntity_f(ent)
-
-	elif Q_stricmp(cmd, "spawnonstart") == 0:
-
-		Cmd_SpawnOnStart_f(ent)
-
-	elif Q_stricmp(cmd, "listentities") == 0:
-
-		Cmd_ListEntities_f(ent)
-
-	elif Q_stricmp(cmd, "cycleweap") == 0:
-
-		Cmd_CycleWeap_f(ent)
-
-	elif Q_stricmp(cmd, "prefweap") == 0:
-
-		Cmd_PrefWeap_f(ent)
-
-	else: # anything that doesn't match a command will be a chat
-
-		Cmd_Say_f(ent, False, True)
+CHEATS_OFF = "You must run the server with '+set cheats 1' to enable this command.\n"
+TEAM_SIZE = 512  # the C's buffers
+SAY_MAX = 150  # a chat line, longer for malicious reasons
+PLAYERS_MAX = 1280 - 100  # what fits in a packet
+PLAYERLIST_MAX = 1400 - 50
+FLOOD_MAX = "10"
+# the waves: the frame before the first, the last frame, and what's printed
+WAVES = (
+    ("flipoff", player_h.FRAME_flip01, player_h.FRAME_flip12),
+    ("salute", player_h.FRAME_salute01, player_h.FRAME_salute11),
+    ("taunt", player_h.FRAME_taunt01, player_h.FRAME_taunt17),
+    ("wave", player_h.FRAME_wave01, player_h.FRAME_wave11),
+    ("point", player_h.FRAME_point01, player_h.FRAME_point12),
+)
+LIST_PREFIXES = {"ammo": "ammo_", "items": "item_", "keys": "key_", "monsters": "monster_",
+                 "weapons": "weapon_"}
+LISTENTITIES_USAGE = "Usage: listentities <all|ammo|items|keys|monsters|weapons>\n"
+
+
+def _print(ent: Any, text: str, *args: Any) -> None:
+    g_main.gi.cprintf(ent, PRINT_HIGH, text, *args)
+
+
+def _cheats_refused(ent: Any) -> bool:
+    # in multiplayer, the cheats need the cheats cvar
+    if (g_main.deathmatch.value or g_main.coop.value) and not g_main.sv_cheats.value:
+        _print(ent, CHEATS_OFF)
+        return True
+    return False
+
+
+def client_team(ent: Any) -> str:
+    """A player's team: the model of its skin with DF_MODELTEAMS, else the
+    skin (the whole skin when it has no model)."""
+    if not ent or not ent.client:
+        return ""
+    value = Info_ValueForKey(ent.client.pers.userinfo, "skin")[:TEAM_SIZE - 1]
+    slash = value.find("/")
+    if slash < 0:
+        return value
+    if int(g_main.dmflags.value) & shared.DF_MODELTEAMS:
+        return value[:slash]
+    # the C returns the skin after the slash, but compares the buffer: the
+    # whole "model/skin"
+    return value
+
+
+def on_same_team(ent1: Any, ent2: Any) -> bool:
+    if not ent1 or not ent2:
+        return False
+    if not int(g_main.dmflags.value) & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS):
+        return False
+    team = client_team(ent1)
+    return team != "" and team == client_team(ent2)
+
+
+def _select_item(client: Any, itflags: int, step: int) -> int:
+    # the next (or previous) item in the inventory, from the selected one,
+    # that can be used and has the flags; -1 if none
+    count = len(g_items.items)
+    selected = client.pers.selected_item
+    for i in range(1, count + 1):
+        index = (selected + step * i + count) % count
+        if not client.pers.inventory[index]:
+            continue
+        item = g_items.items[index]
+        if item.use and item.flags & itflags:
+            return index
+    return -1
+
+
+def select_next_item(client: Any, itflags: int) -> int:
+    return _select_item(client, itflags, 1)
+
+
+def _select_next(ent: Any, itflags: int) -> None:
+    if not ent or not ent.client:
+        return
+    if ent.client.chase_target:
+        g_chase.chase_next(ent)
+        return
+    ent.client.pers.selected_item = select_next_item(ent.client, itflags)
+
+
+def _select_prev(ent: Any, itflags: int) -> None:
+    if not ent or not ent.client:
+        return
+    if ent.client.chase_target:
+        g_chase.chase_prev(ent)
+        return
+    # as the C: any item, whatever the command's flags
+    ent.client.pers.selected_item = _select_item(ent.client, -1, -1)
+
+
+def validate_selected_item(client: Any) -> None:
+    """The selected item, or the next one if it can't be used or has run out."""
+    if not client:
+        return
+    selected = client.pers.selected_item
+    item = g_items.get_item_by_index(selected)
+    if not item or not item.use or not client.pers.inventory[selected]:
+        client.pers.selected_item = select_next_item(client, -1)
+
+
+def _give_item(ent: Any, item: Any) -> None:
+    # as a pickup
+    it_ent = g_utils.spawn()
+    it_ent.classname = item.classname
+    g_items.spawn_item(it_ent, item)
+    g_items.Touch_Item(it_ent, ent, None, None)
+    if it_ent.inuse:
+        g_utils.free_edict(it_ent)
+
+
+def _pickups(flags: int) -> list[tuple[int, Any]]:
+    return [(i, item) for i, item in enumerate(g_items.items)
+            if item.pickup and item.flags & flags]
+
+
+def _give_armor(ent: Any) -> None:
+    inventory = ent.client.pers.inventory
+    for name in ("Jacket Armor", "Combat Armor"):
+        item = g_items.find_item(name)
+        if item:
+            inventory[g_items.items.index(item)] = 0
+    item = g_items.find_item("Body Armor")
+    if item:
+        inventory[g_items.items.index(item)] = item.info.max_count
+
+
+def cmd_give(ent: Any) -> None:
+    """give all, health [n], weapons, ammo, armor, Power Shield, or an item
+    (ammo with a count)."""
+    if not ent or _cheats_refused(ent):
+        return
+    gi = g_main.gi
+    name = gi.args()
+    give_all = Q_stricmp(name, "all") == 0
+    inventory = ent.client.pers.inventory
+
+    if give_all or Q_stricmp(gi.argv(1), "health") == 0:
+        if gi.argc() == 3:
+            ent.health = max(shared_c.atoi(gi.argv(2)), 1)
+        else:
+            ent.health = ent.max_health
+        if not give_all:
+            return
+    if give_all or Q_stricmp(name, "weapons") == 0:
+        for i, _ in _pickups(IT_WEAPON):
+            inventory[i] += 1
+        if not give_all:
+            return
+    if give_all or Q_stricmp(name, "ammo") == 0:
+        for _, item in _pickups(IT_AMMO):
+            g_items.add_ammo(ent, item, 1000)
+        if not give_all:
+            return
+    if give_all or Q_stricmp(name, "armor") == 0:
+        _give_armor(ent)
+        if not give_all:
+            return
+    if give_all or Q_stricmp(name, "Power Shield") == 0:
+        item = g_items.find_item("Power Shield")
+        if item:
+            _give_item(ent, item)
+        if not give_all:
+            return
+    if give_all:
+        # everything else: one of each
+        for i, item in enumerate(g_items.items):
+            if item.pickup and not item.flags & (IT_ARMOR | IT_WEAPON | IT_AMMO):
+                inventory[i] = 1
+        return
+
+    item = g_items.find_item(name) or g_items.find_item(gi.argv(1))
+    if not item:
+        _print(ent, "unknown item\n")
+        return
+    if not item.pickup:
+        _print(ent, "non-pickup item\n")
+        return
+    index = g_items.items.index(item)
+    if item.flags & IT_AMMO:
+        if gi.argc() == 3:
+            inventory[index] = shared_c.atoi(gi.argv(2))
+        else:
+            inventory[index] += item.quantity
+    else:
+        _give_item(ent, item)
+
+
+def _toggle_flag(ent: Any, flag: int, name: str) -> None:
+    if not ent or _cheats_refused(ent):
+        return
+    ent.flags ^= flag
+    _print(ent, f"{name} {'ON' if ent.flags & flag else 'OFF'}\n")
+
+
+def cmd_noclip(ent: Any) -> None:
+    if not ent or _cheats_refused(ent):
+        return
+    if ent.movetype == local.MOVETYPE_NOCLIP:
+        ent.movetype = local.MOVETYPE_WALK
+        _print(ent, "noclip OFF\n")
+    else:
+        ent.movetype = local.MOVETYPE_NOCLIP
+        _print(ent, "noclip ON\n")
+
+
+def _inventory_item(ent: Any, action: str, refusal: str) -> None:
+    # use or drop an item by its name
+    if not ent:
+        return
+    name = g_main.gi.args()
+    item = g_items.find_item(name)
+    if not item:
+        _print(ent, "unknown item: %s\n", name)
+        return
+    if not getattr(item, action):
+        _print(ent, refusal)
+        return
+    if not ent.client.pers.inventory[g_items.items.index(item)]:
+        _print(ent, "Out of item: %s\n", name)
+        return
+    getattr(item, action)(ent, item)
+
+
+def cmd_score(ent: Any) -> None:
+    """The scoreboard (in multiplayer), on and off."""
+    if not ent:
+        return
+    client = ent.client
+    client.showinventory = False
+    client.showhelp = False
+    if not g_main.deathmatch.value and not g_main.coop.value:
+        return
+    if client.showscores:
+        client.showscores = False
+        return
+    client.showscores = True
+    p_hud.deathmatch_scoreboard_message(ent, ent.enemy)
+    g_main.gi.unicast(ent, True)
+
+
+def cmd_help(ent: Any) -> None:
+    """The help computer, on and off; the scoreboard in deathmatch."""
+    if not ent:
+        return
+    if g_main.deathmatch.value:
+        cmd_score(ent)
+        return
+    client = ent.client
+    client.showinventory = False
+    client.showscores = False
+    if client.showhelp:
+        client.showhelp = False
+        return
+    client.showhelp = True
+    client.pers.helpchanged = 0
+    p_hud.help_computer_message(ent)
+    g_main.gi.unicast(ent, True)
+
+
+def cmd_inven(ent: Any) -> None:
+    if not ent:
+        return
+    client = ent.client
+    client.showscores = False
+    client.showhelp = False
+    if client.showinventory:
+        client.showinventory = False
+        return
+    client.showinventory = True
+    p_hud.inventory_message(ent)
+    g_main.gi.unicast(ent, True)
+
+
+def _selected_item(ent: Any, action: str, none: str, refusal: str) -> None:
+    # use or drop the selected item
+    if not ent:
+        return
+    validate_selected_item(ent.client)
+    if ent.client.pers.selected_item == -1:
+        _print(ent, none)
+        return
+    item = g_items.items[ent.client.pers.selected_item]
+    if not getattr(item, action):
+        _print(ent, refusal)
+        return
+    getattr(item, action)(ent, item)
+
+
+def _show_new_weapon(client: Any, time: float) -> None:
+    # the weapon switched to, as a pickup's icon and name
+    weapon = client.newweapon
+    client.ps.stats[shared.STAT_PICKUP_ICON] = g_main.gi.imageindex(weapon.icon)
+    client.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + g_items.items.index(weapon)
+    client.pickup_msg_time = g_main.level.time + time
+
+
+def _cycle_weapon(ent: Any, step: int) -> None:
+    # weapnext and weapprev: from the weapon being switched to with
+    # g_quick_weap, else the current one
+    if not ent:
+        return
+    client = ent.client
+    if g_main.g_quick_weap.value and client.newweapon:
+        current = client.newweapon
+    elif client.pers.weapon:
+        current = client.pers.weapon
+    else:
+        return
+    count = len(g_items.items)
+    selected = g_items.items.index(current)
+    for i in range(1, count + 1):
+        index = (selected + step * i + count) % count
+        if not client.pers.inventory[index]:
+            continue
+        item = g_items.items[index]
+        if not item.use or not item.flags & IT_WEAPON:
+            continue
+        item.use(ent, item)
+        if client.newweapon == item:
+            if g_main.g_quick_weap.value:
+                _show_new_weapon(client, 0.9)
+            return
+
+
+def cmd_weaplast(ent: Any) -> None:
+    if not ent:
+        return
+    client = ent.client
+    if not client.pers.weapon or not client.pers.lastweapon:
+        return
+    index = g_items.items.index(client.pers.lastweapon)
+    if not client.pers.inventory[index]:
+        return
+    item = g_items.items[index]
+    if item.use and item.flags & IT_WEAPON:
+        item.use(ent, item)
+
+
+def cmd_kill(ent: Any) -> None:
+    """Suicide, not within five seconds of a respawn, nor as a spectator."""
+    if not ent:
+        return
+    if g_main.level.time - ent.client.respawn_time < 5 or ent.client.resp.spectator:
+        return
+    ent.flags &= ~local.FL_GODMODE
+    ent.health = 0
+    g_main.means_of_death = local.MOD_SUICIDE
+    p_client.player_die(ent, ent, ent, 100000, vec3_origin)
+
+
+def cmd_putaway(ent: Any) -> None:
+    if not ent:
+        return
+    ent.client.showscores = False
+    ent.client.showhelp = False
+    ent.client.showinventory = False
+
+
+def cmd_players(ent: Any) -> None:
+    """The connected players, fewest frags first."""
+    if not ent:
+        return
+    clients = g_main.game.clients
+    connected = [i for i in range(int(g_main.maxclients.value)) if clients[i].pers.connected]
+    connected.sort(key=lambda i: clients[i].ps.stats[shared.STAT_FRAGS])
+    text = ""
+    for i in connected:
+        line = f"{clients[i].ps.stats[shared.STAT_FRAGS]:3d} {clients[i].pers.netname}\n"[:63]
+        if len(line) + len(text) > PLAYERS_MAX:
+            text += "...\n"
+            break
+        text += line
+    _print(ent, "%s\n%i players\n", text, len(connected))
+
+
+def cmd_wave(ent: Any) -> None:
+    """A gesture (0 to 4, else a point), not while ducked or doing something
+    more important."""
+    if not ent:
+        return
+    gesture = shared_c.atoi(g_main.gi.argv(1))
+    client = ent.client
+    if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
+        return
+    if client.anim_priority > local.ANIM_WAVE:
+        return
+    client.anim_priority = local.ANIM_WAVE
+    name, first, last = WAVES[gesture] if 0 <= gesture < len(WAVES) else WAVES[-1]
+    _print(ent, f"{name}\n")
+    ent.s.frame = first - 1
+    client.anim_end = last
+
+
+def flooded(ent: Any) -> bool:
+    """In multiplayer, whether a player talks too much: more than
+    flood_msgs lines in flood_persecond seconds silences them for
+    flood_waitdelay."""
+    if not ent:
+        return False
+    if not g_main.deathmatch.value and not g_main.coop.value:
+        return False
+    num_msgs = int(g_main.flood_msgs.value)
+    if num_msgs <= 0:
+        return False
+    client = ent.client
+    level = g_main.level
+    size = len(client.flood_when)
+    if num_msgs > size:
+        g_main.gi.dprintf("flood_msgs lowered to max: 10\n")
+        num_msgs = size
+        g_main.gi.cvar_forceset("flood_msgs", FLOOD_MAX)
+    if level.time < client.flood_locktill:
+        _print(ent, "You can't talk for %d more seconds\n",
+               int(client.flood_locktill - level.time))
+        return True
+    i = client.flood_whenhead - num_msgs + 1
+    if i < 0:
+        i += size
+    if client.flood_when[i] and level.time - client.flood_when[i] < g_main.flood_persecond.value:
+        client.flood_locktill = level.time + g_main.flood_waitdelay.value
+        g_main.gi.cprintf(ent, PRINT_CHAT, "Flood protection: You can't talk for %d seconds.\n",
+                          int(g_main.flood_waitdelay.value))
+        return True
+    client.flood_whenhead = (client.flood_whenhead + 1) % size
+    client.flood_when[client.flood_whenhead] = level.time
+    return False
+
+
+def cmd_say(ent: Any, team: bool, arg0: bool) -> None:
+    """Chat to everyone, or to the team (with teams): arg0 when the command
+    itself is the start of the line."""
+    if not ent:
+        return
+    gi = g_main.gi
+    if gi.argc() < 2 and not arg0:
+        return
+    if flooded(ent):
+        return
+    if not int(g_main.dmflags.value) & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS):
+        team = False
+    name = ent.client.pers.netname
+    text = f"({name}): " if team else f"{name}: "
+    if arg0:
+        text += f"{gi.argv(0)} {gi.args()}"
+    else:
+        words = gi.args()
+        if words[0:1] == '"':
+            words = words[1:-1]
+        text += words
+    text = text[:2047][:SAY_MAX] + "\n"
+    if g_main.dedicated.value:
+        gi.cprintf(None, PRINT_CHAT, "%s", text)
+    for other in g_main.g_edicts[1:g_main.game.maxclients + 1]:
+        if not other.inuse or not other.client:
+            continue
+        if team and not on_same_team(ent, other):
+            continue
+        gi.cprintf(other, PRINT_CHAT, "%s", text)
+
+
+def cmd_playerlist(ent: Any) -> None:
+    """The players: time in the game, ping, score and name."""
+    if not ent:
+        return
+    framenum = g_main.level.framenum
+    text = ""
+    for other in g_main.g_edicts[1:int(g_main.maxclients.value) + 1]:
+        if not other.inuse:
+            continue
+        client = other.client
+        frames = framenum - client.resp.enterframe
+        spectator = " (spectator)" if client.resp.spectator else ""
+        line = (f"{frames // 600:02d}:{frames % 600 // 10:02d} {client.ping:4d} "
+                f"{client.resp.score:3d} {client.pers.netname}{spectator}\n")[:79]
+        if len(text) + len(line) > PLAYERLIST_MAX:
+            text += "And more...\n"
+            _print(ent, "%s", text)
+            return
+        text += line
+    _print(ent, "%s", text)
+
+
+def cmd_teleport(ent: Any) -> None:
+    """teleport x y z: there, telefragging what's there."""
+    if not ent or _cheats_refused(ent):
+        return
+    gi = g_main.gi
+    if gi.argc() != 4:
+        _print(ent, "Usage: teleport x y z\n")
+        return
+    # unlinked, so it doesn't touch anything on the way (linkentity puts it
+    # back in the first free slot)
+    gi.unlinkentity(ent)
+    ent.s.origin[0] = shared_c.atof(gi.argv(1))
+    ent.s.origin[1] = shared_c.atof(gi.argv(2))
+    ent.s.origin[2] = shared_c.atof(gi.argv(3)) + 10.0
+    # still, a moment, for the server and the clients to catch up
+    shared.VectorClear(ent.velocity)
+    ent.client.ps.pmove.pm_time = 20
+    ent.client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
+    # the client works out the view angles again
+    shared.VectorClear(ent.s.angles)
+    shared.VectorClear(ent.client.ps.viewangles)
+    shared.VectorClear(ent.client.v_angle)
+    g_utils.kill_box(ent)
+    gi.linkentity(ent)
+
+
+def cmd_spawnentity(ent: Any) -> None:
+    """spawnentity classname x y z [pitch yaw roll [flags]]."""
+    if not ent or _cheats_refused(ent):
+        return
+    gi = g_main.gi
+    argc = gi.argc()
+    if argc < 5 or argc > 9:
+        _print(ent, "Usage: spawnentity classname x y z <angle_x angle_y angle_z> <flags>\n")
+        return
+    spawned = g_utils.spawn()
+    for i in range(3):
+        spawned.s.origin[i] = shared_c.atof(gi.argv(2 + i))
+    if argc >= 8:
+        for i in range(3):
+            spawned.s.angles[i] = shared_c.atof(gi.argv(5 + i))
+    if argc >= 9:
+        spawned.spawnflags = shared_c.atoi(gi.argv(8))
+    spawned.classname = gi.argv(1)
+    g_spawn.call_spawn(spawned)
+
+
+def _spawn_at(classname: str, origin: Any) -> None:
+    spawned = g_utils.spawn()
+    spawned.s.origin[0] = origin[0]
+    spawned.s.origin[1] = origin[1]
+    spawned.s.origin[2] = origin[2]
+    spawned.classname = classname
+    g_spawn.call_spawn(spawned)
+    g_main.gi.dprintf("Spawned entity at %f %f %f\n", origin[0], origin[1], origin[2])
+
+
+def cmd_spawnonstart(ent: Any) -> None:
+    """spawnonstart classname: one at every player start."""
+    if not ent or _cheats_refused(ent):
+        return
+    gi = g_main.gi
+    if gi.argc() != 2:
+        _print(ent, "Usage: spawnonstart classname\n")
+        return
+    for start in ("info_player_deathmatch", "info_player_coop", "info_player_start"):
+        for spot in g_utils.find_all("classname", start):
+            _spawn_at(gi.argv(1), spot.s.origin)
+
+
+def cmd_listentities(ent: Any) -> None:
+    """listentities all|ammo|items|keys|monsters|weapons: their class names
+    and origins, to the server's console (the clients' could flood)."""
+    gi = g_main.gi
+    if _cheats_refused(ent):
+        return
+    if gi.argc() < 2:
+        _print(ent, LISTENTITIES_USAGE)
+        return
+    everything = False
+    prefixes = []
+    for i in range(1, gi.argc()):
+        arg = gi.argv(i)
+        if Q_stricmp(arg, "all") == 0:
+            everything = True
+            continue
+        kind = next((kind for kind in LIST_PREFIXES if Q_stricmp(arg, kind) == 0), None)
+        if kind is None:
+            _print(ent, LISTENTITIES_USAGE)
+        else:
+            prefixes.append(LIST_PREFIXES[kind])
+    for other in g_main.g_edicts[:g_main.glob.num_edicts]:
+        if not other.classname:
+            continue
+        if everything or any(other.classname.startswith(prefix) for prefix in prefixes):
+            origin = other.s.origin
+            gi.dprintf("%s: %f %f %f\n", other.classname, origin[0], origin[1], origin[2])
+
+
+def _ammo_usage(weapon: Any) -> int:
+    # the grenades use one each; the weapons' quantity is their use
+    return 1 if weapon.flags & IT_AMMO else weapon.quantity
+
+
+def _usable_weapon(client: Any, classname: str, fallbacks: list[Any]) -> Any:
+    # the weapon by its class name if it can be switched to; else None,
+    # remembering the first without ammo (fallbacks[0]) and the first not
+    # had (fallbacks[1])
+    weapon = g_items.find_item_by_classname(classname)
+    if not weapon or not weapon.flags & IT_WEAPON or not weapon.use:
+        return None
+    inventory = client.pers.inventory
+    if inventory[g_items.items.index(weapon)] <= 0:
+        if not fallbacks[1]:
+            fallbacks[1] = weapon
+        return None
+    if not weapon.ammo:
+        return weapon
+    ammo = g_items.find_item(weapon.ammo)
+    if ammo:
+        if inventory[g_items.items.index(ammo)] >= _ammo_usage(weapon):
+            return weapon
+        if not fallbacks[0]:
+            fallbacks[0] = weapon
+    return None
+
+
+def cycle_weapon(ent: Any) -> Any:
+    """For cycleweap: the weapon after the current one in the command's
+    list that can be switched to; else one without ammo, else one not had
+    (for the message)."""
+    if not ent or not ent.client:
+        return None
+    client = ent.client
+    gi = g_main.gi
+    num_weaps = gi.argc()
+    if client.newweapon:
+        current = client.newweapon.classname
+    elif client.pers.weapon:
+        current = client.pers.weapon.classname
+    else:
+        current = None
+    i = 1
+    if current:
+        while i < num_weaps and Q_stricmp(current, gi.argv(i)) != 0:
+            i += 1
+        i += 1
+        if i >= num_weaps:
+            i = 1
+    start = i
+    fallbacks = [None, None]
+    while True:
+        classname = gi.argv(i)
+        weapon = g_items.find_item_by_classname(classname)
+        if weapon is not client.pers.weapon:
+            found = _usable_weapon(client, classname, fallbacks)
+            if found:
+                return found
+        i += 1
+        if i >= num_weaps:
+            i = 1
+        if i == start:
+            break
+    return fallbacks[0] or fallbacks[1]
+
+
+def _switch_to(ent: Any, weapon: Any) -> bool:
+    if ent.client.pers.inventory[g_items.items.index(weapon)] <= 0:
+        _print(ent, "Out of item: %s\n", weapon.pickup_name)
+        return False
+    weapon.use(ent, weapon)
+    return True
+
+
+def cmd_cycleweap(ent: Any) -> None:
+    """cycleweap classname1 classname2 ...: the next of them that can be
+    used."""
+    if not ent:
+        return
+    num_weaps = g_main.gi.argc()
+    if num_weaps <= 1:
+        _print(ent, "Usage: cycleweap classname1 classname2 .. classnameN\n")
+        return
+    weapon = cycle_weapon(ent)
+    if not weapon or not _switch_to(ent, weapon):
+        return
+    if num_weaps > 3 and ent.client.newweapon == weapon:
+        _show_new_weapon(ent.client, 0.7)
+
+
+def preferred_weapon(ent: Any) -> Any:
+    """For prefweap: the first weapon in the command's list that can be
+    switched to; else one without ammo, else one not had."""
+    if not ent or not ent.client:
+        return None
+    gi = g_main.gi
+    fallbacks = [None, None]
+    for i in range(1, gi.argc()):
+        found = _usable_weapon(ent.client, gi.argv(i), fallbacks)
+        if found:
+            return found
+    return fallbacks[0] or fallbacks[1]
+
+
+def cmd_prefweap(ent: Any) -> None:
+    """prefweap classname1 classname2 ...: the first of them that can be
+    used."""
+    if not ent:
+        return
+    if g_main.gi.argc() <= 1:
+        _print(ent, "Usage: prefweap classname1 classname2 .. classnameN\n")
+        return
+    weapon = preferred_weapon(ent)
+    if weapon:
+        _switch_to(ent, weapon)
+
+
+# the commands still allowed in the intermission
+ANYTIME: dict[str, Callable[[Any], None]] = {
+    "players": cmd_players,
+    "say": lambda ent: cmd_say(ent, False, False),
+    "say_team": lambda ent: cmd_say(ent, True, False),
+    "score": cmd_score,
+    "help": cmd_help,
+}
+IN_GAME: dict[str, Callable[[Any], None]] = {
+    "use": lambda ent: _inventory_item(ent, "use", "Item is not usable.\n"),
+    "drop": lambda ent: _inventory_item(ent, "drop", "Item is not dropable.\n"),
+    "give": cmd_give,
+    "god": lambda ent: _toggle_flag(ent, local.FL_GODMODE, "godmode"),
+    "notarget": lambda ent: _toggle_flag(ent, local.FL_NOTARGET, "notarget"),
+    "noclip": cmd_noclip,
+    "inven": cmd_inven,
+    "invnext": lambda ent: _select_next(ent, -1),
+    "invprev": lambda ent: _select_prev(ent, -1),
+    "invnextw": lambda ent: _select_next(ent, IT_WEAPON),
+    "invprevw": lambda ent: _select_prev(ent, IT_WEAPON),
+    "invnextp": lambda ent: _select_next(ent, IT_POWERUP),
+    "invprevp": lambda ent: _select_prev(ent, IT_POWERUP),
+    "invuse": lambda ent: _selected_item(ent, "use", "No item to use.\n",
+                                         "Item is not usable.\n"),
+    "invdrop": lambda ent: _selected_item(ent, "drop", "No item to drop.\n",
+                                          "Item is not dropable.\n"),
+    "weapprev": lambda ent: _cycle_weapon(ent, -1),
+    "weapnext": lambda ent: _cycle_weapon(ent, 1),
+    "weaplast": cmd_weaplast,
+    "kill": cmd_kill,
+    "putaway": cmd_putaway,
+    "wave": cmd_wave,
+    "playerlist": cmd_playerlist,
+    "teleport": cmd_teleport,
+    "spawnentity": cmd_spawnentity,
+    "spawnonstart": cmd_spawnonstart,
+    "listentities": cmd_listentities,
+    "cycleweap": cmd_cycleweap,
+    "prefweap": cmd_prefweap,
+}
+
+
+def _command(table: dict[str, Callable[[Any], None]], name: str) -> Any:
+    return next((run for key, run in table.items() if Q_stricmp(name, key) == 0), None)
+
+
+def client_command(ent: Any) -> None:
+    """A player's command (not before it's in the game)."""
+    if not ent or not ent.client:
+        return
+    name = g_main.gi.argv(0)
+    run = _command(ANYTIME, name)
+    if run:
+        run(ent)
+        return
+    if g_main.level.intermissiontime:
+        return
+    run = _command(IN_GAME, name)
+    if run:
+        run(ent)
+    else:
+        cmd_say(ent, False, True)

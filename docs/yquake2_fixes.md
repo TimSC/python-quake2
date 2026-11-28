@@ -225,3 +225,26 @@ Found later:
 - [ ] **Makron's torso doesn't animate** (`game/monster/boss3/boss32.py`,
   `makron_torso_think`): `if ++self.s.frame >= FRAME_death320` is `+(+x)` in
   Python, so the frame never advances. Increment, then compare.
+- [ ] **Banned addresses aren't refused** (`game/player/client.py`,
+  `ClientConnect`): the C checks the userinfo's `ip` against the `sv addip`
+  list (`SV_FilterPacket`) and refuses with "Banned."; the port's
+  `_SV_FilterPacket` always returns False. Check the list.
+- [ ] **`sv addip` with a part over 255 crashes** (`game/g_svcmds.py`,
+  `StringToFilter`): the parts go into a `bytearray`, which raises for 256
+  and up; the C's bytes wrap. Keep each part `& 0xFF` (in `SV_FilterPacket`
+  too, once it's used).
+- [ ] **Armor saves a point less than Yamagi's** (`game/g_combat.py`,
+  `CheckArmor`): the C multiplies the float protection by the int damage in
+  float (`ceil(0.3f * 50)` is 16); the port multiplies in double (`0.3 * 50`
+  is 15). For jacket armor that's 18 damages in 1-500, for combat armor 39.
+  Multiply in float32.
+- [ ] **The turrets' rockets do fractional damage** (`game/g_turret.py`,
+  `turret_breach_fire`): the C's `damage` and `speed` are ints
+  (`100 + random() * 50` truncated); the port passes the float on, so a
+  rocket can leave a fractional health. Truncate both.
+- [ ] **Single player indexes the view-weapon models** (`game/g_spawn.py`,
+  `SP_worldspawn`): the C indexes the eleven `#w_*.md2` models only in coop
+  and deathmatch (one block); the port's `if` holds only the blaster, so in
+  single player the other ten take model configstrings, and every model
+  after them has another index than Yamagi's (the demos differ). Indent the
+  ten under the `if`.

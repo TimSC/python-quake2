@@ -127,7 +127,7 @@ def project_source(ent: Any, distance: np.ndarray, forward: np.ndarray, right: n
         offset[1] *= -1
     elif client.pers.hand == local.CENTER_HANDED:
         offset[1] = 0
-    g_utils.G_ProjectSource(ent.s.origin, offset, forward, right, result)
+    result[:] = g_utils.project_source(ent.s.origin, offset, forward, right)
 
     # Berserker's fix: the projectile hits exactly where the scope points
     if g_main.aimfix.value:
@@ -155,7 +155,7 @@ def _aim(ent: Any, x: float, y: float, z: float,
 def _spawn_noise(who: Any, kind: int) -> Any:
     if who is None:
         return None
-    noise = g_utils.G_SpawnOptional()
+    noise = g_utils.spawn_optional()
     if not noise:
         return None
     noise.classname = "player_noise"

@@ -68,7 +68,7 @@ def move_client_to_intermission(ent: Any) -> None:
 
 
 def _intermission_spot() -> Any:
-    find = g_utils.G_Find
+    find = g_utils.find
     spot = find(None, "classname", "info_player_intermission")
     if not spot:
         # the map has none

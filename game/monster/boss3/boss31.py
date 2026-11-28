@@ -29,7 +29,7 @@ from common.shared import shared as shared_c
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, visible
 from game.g_monster import monster_fire_bfg, monster_fire_bullet, walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoyaw
+from game.g_utils import free_edict, project_source, vector_to_yaw
 from game.header import local
 from game.header.game import solid_t
 from game.header.local import (
@@ -190,12 +190,11 @@ def jorgBFG(self: Any) -> None:  # noqa: N802
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_JORG_BFG_1], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_BFG_1],
+                           forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -211,10 +210,9 @@ def jorg_firebullet_right(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_R1], forward,
-                    right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_R1],
+                           forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
     shared.VectorSubtract(target, start, forward)
@@ -230,10 +228,9 @@ def jorg_firebullet_left(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_L1], forward,
-                    right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_L1],
+                           forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
     shared.VectorSubtract(target, start, forward)
@@ -296,7 +293,7 @@ def Jorg_CheckAttack(self: Any) -> bool:  # noqa: N802
             return False
     enemy_range = ai_range(self, self.enemy)
     shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
-    enemy_yaw = vectoyaw(temp)
+    enemy_yaw = vector_to_yaw(temp)
     self.ideal_yaw = enemy_yaw
     # melee attack
     if enemy_range == RANGE_MELEE:
@@ -336,7 +333,7 @@ def SP_monster_jorg(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     m_boss32.MakronPrecache()

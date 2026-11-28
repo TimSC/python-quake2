@@ -45,10 +45,10 @@ def game(monkeypatch):
             monkeypatch.setattr(module.g_main, name, value, raising=False)
     freed, used, damaged = [], [], []
     for module in (g_trigger, g_target):
-        monkeypatch.setattr(module.g_utils, "G_FreeEdict", freed.append)
-        monkeypatch.setattr(module.g_utils, "G_UseTargets",
+        monkeypatch.setattr(module.g_utils, "free_edict", freed.append)
+        monkeypatch.setattr(module.g_utils, "use_targets",
                             lambda ent, activator: used.append((ent, activator)))
-        monkeypatch.setattr(module.g_combat, "T_Damage",
+        monkeypatch.setattr(module.g_combat, "deal_damage",
                             lambda target, inflictor, attacker, *a: damaged.append((target, a)))
     return SimpleNamespace(log=log, level=level, freed=freed, used=used, damaged=damaged,
                            main=g_trigger.g_main, monkeypatch=monkeypatch)
@@ -157,9 +157,8 @@ def test_a_toggled_hurt_starts_off(game):
 def test_a_push_throws_and_whistles(game):
     push = entity(spawnflags=g_trigger.PUSH_ONCE)
     push.s.angles[:] = (0, 90, 0)
-    game.monkeypatch.setattr(g_trigger.g_utils, "G_SetMovedir",
-                             lambda angles, movedir: movedir.__setitem__(slice(None),
-                                                                         (0, 1, 0)))
+    game.monkeypatch.setattr(g_trigger.g_utils, "set_movedir",
+                             lambda ent: ent.movedir.__setitem__(slice(None), (0, 1, 0)))
     g_trigger.SP_trigger_push(push)
     client = SimpleNamespace(oldvelocity=vec())
     player = entity(client=client, fly_sound_debounce_time=0.0)
@@ -279,7 +278,7 @@ def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
             normal=vec(-1, 0, 0)))
 
     game.main.gi.trace = trace
-    monkeypatch.setattr(g_target.g_utils, "G_SetMovedir", lambda angles, movedir: None)
+    monkeypatch.setattr(g_target.g_utils, "set_movedir", lambda ent: None)
     g_target.target_laser_start(laser)
     assert laser.s.skinnum == 0xF3F3F1F1  # the first colour's flag (8)
     assert [target for target, _ in game.damaged] == [monster]

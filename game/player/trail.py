@@ -35,7 +35,7 @@ class PlayerTrail:
         if int(g_main.deathmatch.value):
             return
         for index in range(TRAIL_LENGTH):
-            marker = self.markers[index] = g_utils.G_Spawn()
+            marker = self.markers[index] = g_utils.spawn()
             marker.classname = "player_trail"
         self.head = 0
         self.active = True
@@ -47,7 +47,8 @@ class PlayerTrail:
         marker = self.markers[self.head]
         marker.s.origin[:] = spot
         marker.timestamp = g_main.level.time
-        marker.s.angles[1] = g_utils.vectoyaw(spot - self.markers[_previous(self.head)].s.origin)
+        previous = self.markers[_previous(self.head)]
+        marker.s.angles[1] = g_utils.vector_to_yaw(spot - previous.s.origin)
         self.head = _next(self.head)
 
     def _first_newer(self, monster: Any) -> int:

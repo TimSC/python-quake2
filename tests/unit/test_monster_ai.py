@@ -144,7 +144,7 @@ def test_water_levels(world):
 
 def test_drowning_by_the_second(world, monkeypatch):
     hurt = []
-    monkeypatch.setattr(g_monster.g_combat, "T_Damage",
+    monkeypatch.setattr(g_monster.g_combat, "deal_damage",
                         lambda target, inflictor, attacker, *a: hurt.append((inflictor, a[3])))
     monkeypatch.setattr(g_monster.g_main, "g_edicts", ["world"], raising=False)
     ent = entity(waterlevel=3, air_finished=4.5, flags=local.FL_INWATER,

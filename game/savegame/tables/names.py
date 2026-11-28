@@ -190,7 +190,10 @@ SAVED: dict[str, tuple[str, ...]] = {
 }
 
 # the saved name to the Python name, where they differ
-RENAMED: dict[str, str] = {}
+RENAMED: dict[str, str] = {
+    "G_FreeEdict": "free_edict",
+    "Think_Delay": "think_delay",
+}
 
 
 def resolve() -> dict[str, Any]:

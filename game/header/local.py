@@ -24,11 +24,13 @@ Main header file for the game module.
 =======================================================================
 """
 from __future__ import annotations
-import copy
 
-from enum import Enum
+import copy
 import math
+from enum import Enum
+
 import numpy as np
+
 from common.shared import rand
 
 """
@@ -219,7 +221,7 @@ class damage_t(Enum):
 	DAMAGE_YES = 1
 	DAMAGE_AIM = 2
 
-# T_Damage dflags (from g_local.h)
+# deal_damage dflags (from g_local.h)
 DAMAGE_RADIUS = 1			# damage was indirect (from a nearby explosion)
 DAMAGE_NO_ARMOR = 2			# armor does not protect from this damage
 DAMAGE_ENERGY = 4			# damage is from an energy based weapon
@@ -955,7 +957,7 @@ VEC_UP        = np.array([0, -1, 0], dtype=np.float32)
 
 def FOFS (x):
 	# the C macro takes the byte offset of a field; in Python we pass the
-	# field name and G_Find uses getattr
+	# field name and find uses getattr
 	return x
 
 def STOFS (x): # spawn_temp_t
@@ -969,5 +971,5 @@ def CLOFS (x): # gclient_t
 
 def ITEM_INDEX (item):
 	# #define ITEM_INDEX(x) ((x) - itemlist)
-	from game import g_items # Q2PORT: imported here to avoid an import cycle
+	from game import g_items  # Q2PORT: imported here to avoid an import cycle
 	return g_items.items.index(item)

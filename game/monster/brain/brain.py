@@ -22,9 +22,9 @@ from common.header.shared import (
 from common.shared import rand
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import walkmonster_start
-from game.g_utils import G_FreeEdict
+from game.g_utils import free_edict
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
@@ -257,10 +257,10 @@ def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -279,7 +279,7 @@ def SP_monster_brain(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.

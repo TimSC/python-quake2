@@ -1509,11 +1509,93 @@ should land together.
       and name-table changes loads, every monster with its callbacks and
       move. 3 unit tests (the table covers every saved name once, each finds
       a function or a move, a rename keeps the saved name).
-  - **Left in step 8:** `savegame.py` itself (the struct packing, still the
-    C port's style), and giving the saved callbacks PEP 8 names through
-    `RENAMED`; the rest of the game's modules (`g_cmds`, `g_combat`,
-    `g_func`, `g_misc`, `g_phys`, `g_spawn`, `g_utils`, `g_weapon`,
-    `g_turret`, `g_chase`, `g_svcmds`, `g_main`, the headers).
+  - **Done, the game's common modules:** `g_utils`, `g_combat`, `g_phys`,
+    `g_weapon`, `g_spawn`, `g_main`, `g_cmds`, `g_svcmds`, `g_chase`,
+    `g_turret`, `g_misc` and `savegame.py` in PEP 8.
+    - **`g_utils`:** `find` (and `find_all`, a generator), `find_radius`,
+      `pick_target`, `use_targets`, `spawn`, `spawn_optional`, `free_edict`,
+      `touch_triggers`, `kill_box`; the vector helpers return their vectors
+      (`project_source`, `vector_to_angles`, `vector_to_yaw`), and
+      `set_movedir(ent)` takes the entity. The callers assign the result
+      into their vectors where those are lists or entity fields, so the
+      rounding is the same. `G_FreeEdict` and `Think_Delay` are saved
+      callbacks: they're `free_edict` and `think_delay` through `RENAMED`,
+      the first callbacks renamed that way. The C's unused `tv`,
+      `G_TouchSolids` and `G_CopyString` are gone.
+    - **`g_combat`:** `deal_damage` and `deal_radius_damage` (the C's
+      `T_Damage` and `T_RadiusDamage`), `can_damage`, `killed`,
+      `react_to_damage`, `spawn_damage`; armor, power armor, friendly fire
+      and pain in their own helpers.
+    - **`g_phys`:** `run_entity` and the physics by movetype
+      (`physics_pusher`, `physics_toss`, `physics_step`, ...); the pushed
+      entities are a `PushedStack` (the C's static array), `fly_move`'s
+      plane loop a helper, `real_bounding_box` returns the bounds (numpy over
+      the eight corners, in the C's order of additions). The arithmetic keeps
+      the port's types.
+    - **`g_weapon`:** the shots (`fire_lead`, `fire_rail`, ...) with the
+      temporary entities, missiles and grenades folded into helpers; the
+      saved touches and thinks keep their names.
+    - **`g_spawn`:** the spawn table is `SPAWNS` (class name to module and
+      function, looked up at the first spawn) in place of the import list
+      and the scan; `call_spawn`, `parse_field`, `parse_edict`, `find_teams`,
+      `spawn_entities`; the world's precaches and light styles are tables in
+      the C's order (the configstrings' indexes follow it).
+    - **`g_main`:** `get_game_api`, `run_frame`, `end_dm_level` (the map
+      list in a helper), `check_dm_rules`, `check_need_pass`, `exit_level`;
+      the game's state stays this module's, as the C's globals.
+      `meansOfDeath` is `means_of_death`.
+    - **`g_cmds`:** the commands are two tables (those allowed in the
+      intermission, then the rest), the toggles, use and drop, the
+      inventory and weapon cycling folded; `client_command`,
+      `on_same_team`, `validate_selected_item`.
+    - **`g_svcmds`:** the IP filters are an `IpFilterList`; the commands a
+      table.
+    - **`g_misc`:** the gibs and debris (`throw_gib`, `throw_head`,
+      `throw_client_head`, `throw_debris`, `become_explosion1`/`2`), the
+      props' still models and looping frames, the fly-bys, the clock and its
+      string in helpers; the spawn functions and saved callbacks keep their
+      names.
+    - **`g_turret`:** the aim's limits, the driver's carry and the rockets in
+      helpers; every function there is saved or a spawn function, and keeps
+      its name.
+    - **`savegame.py`:** the struct definitions a `StructDef` dataclass, the
+      cvars a table in the C's order, the writes and reads of each field
+      type, the header and the files (closed by `with` when an error drops
+      out); `init_game`, `write_game`, `read_game`, `write_level`,
+      `read_level`, `find_spawn_field`, `find_spawntemp_field`. A saved
+      name's lookup is a dictionary per list (the first name of the list for
+      an object, as the C's search).
+    - **Fixed** (all also on the `yquake2` branch, in
+      `docs/yquake2_fixes.md`):
+      - the banned addresses (`sv addip`) are refused at the connect, as the
+        C; the port never checked them;
+      - `sv addip` with a part over 255 crashed (a `bytearray`); the parts
+        wrap to a byte, as the C's;
+      - armor's share is worked out in float, as the C (`ceil(0.3f * 50)`
+        is 16, the port's double gave 15): jacket armor saved a point less
+        for 18 of the damages up to 500, combat armor for 39;
+      - the turrets' rockets did fractional damage: the C's damage and speed
+        are ints;
+      - single player indexed ten of the view-weapon models (the C indexes
+        all eleven only in coop and deathmatch), so every later model had
+        another index than Yamagi's.
+    - **Kept, as the C:** skin teams compare the whole "model/skin"
+      (`OnSameTeam` compares the buffer, not what `ClientTeam` returns);
+      `invprev*` selects any item, whatever its flags; the BFG's explosion
+      halves the damage to its owner, who it passes over (left out).
+    - **Checked against the old code:** the fake-clock games on base1 (every
+      entity's whole state), security and ware1, and the monster log, with
+      the fixes left out: identical. The save files the new code writes,
+      byte for byte the old code's; the old code's files read and written
+      again by each, the same; a save made by the code before these changes
+      loads, every monster with its callbacks and move. 112 unit tests (`test_chase`,
+      `test_server_commands`, `test_game_utils`, `test_combat`,
+      `test_physics`, `test_turret_and_rules`, `test_weapon_shots`,
+      `test_spawning`, `test_player_commands`, `test_misc_entities`).
+  - **Left in step 8:** `g_func` (the movers: plats, doors, buttons, trains,
+    the secret doors), the headers (`game/header/local.py`, `game.py`), the
+    save games' field tables (`game/savegame/tables/`), and PEP 8 names for
+    the rest of the saved callbacks through `RENAMED`.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

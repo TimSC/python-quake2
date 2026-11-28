@@ -23,14 +23,14 @@ from common.shared import flash, rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import (
     monster_fire_blaster,
     monster_fire_bullet,
     monster_fire_shotgun,
     walkmonster_start,
 )
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoangles
+from game.g_utils import free_edict, project_source, vector_to_angles
 from game.header import local
 from game.header.game import SVF_DEADMONSTER, solid_t
 from game.header.local import (
@@ -171,12 +171,10 @@ def soldier_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 
 
 def soldier_fire(self: Any, flash_number: Any) -> None:
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     aim = np.zeros((3,), dtype=np.float32)
-    dir = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -187,14 +185,14 @@ def soldier_fire(self: Any, flash_number: Any) -> None:
     else:
         flash_index = machinegun_flash[flash_number]
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_index], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_index], forward, right)
     if (flash_number == 5) or (flash_number == 6):
         aim[:] = forward
     else:
         end[:] = self.enemy.s.origin
         end[2] += self.enemy.viewheight
         shared.VectorSubtract(end, start, aim)
-        vectoangles(aim, dir)
+        dir = vector_to_angles(aim)
         shared_c.AngleVectors(dir, forward, right, up)
         r = crandom() * 1000
         u = crandom() * 500
@@ -432,9 +430,9 @@ def soldier_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(3):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowGib(self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_gib(self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -498,7 +496,7 @@ def SP_monster_soldier_light(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     self.health = 20
     self.gib_health = -30
@@ -515,7 +513,7 @@ def SP_monster_soldier(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     self.health = 30
     self.gib_health = -30
@@ -530,7 +528,7 @@ def SP_monster_soldier_ss(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     self.health = 40
     self.gib_health = -30

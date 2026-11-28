@@ -1,0 +1,160 @@
+"""The weapons' shots: missiles' touches, grenades, the rail and the BFG's
+explosion."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+# imported the way the game imports the server (through the platform layer)
+import backends.unix.system  # noqa: F401
+from common.header import shared
+from game import g_weapon
+from game.header import local
+from game.header.game import SOLID_BBOX, SVF_MONSTER
+
+
+def vec(*v):
+    return np.array(v or (0, 0, 0), dtype=np.float32)
+
+
+class Edict(SimpleNamespace):
+    __eq__ = object.__eq__  # as the game's: compared by identity
+    __hash__ = object.__hash__
+
+
+def entity(**fields):
+    ent = Edict(s=SimpleNamespace(origin=vec(), angles=vec(), old_origin=vec(), effects=0,
+                                  renderfx=0, modelindex=0, sound=0, frame=0, skinnum=0),
+                velocity=vec(), avelocity=vec(), movedir=vec(), mins=vec(), maxs=vec(),
+                absmin=vec(), absmax=vec(), size=vec(), owner=None, client=None, svflags=0,
+                takedamage=0, flags=0, solid=0, classname="thing", spawnflags=0, enemy=None,
+                waterlevel=0, groundentity=None, health=100)
+    for name, value in fields.items():
+        setattr(ent, name, value)
+    return ent
+
+
+@pytest.fixture
+def world(monkeypatch):
+    log = []
+    gi = SimpleNamespace(
+        WriteByte=lambda b: log.append(("byte", b)), WritePosition=lambda p: None,
+        WriteDir=lambda d: None, multicast=lambda origin, to: log.append(("multicast", to)),
+        sound=lambda ent, ch, snd, *a: log.append(("sound", snd)), soundindex=lambda s: s,
+        modelindex=lambda m: m, linkentity=lambda ent: None, pointcontents=lambda p: 0,
+        trace=lambda *a: SimpleNamespace(fraction=1.0, ent=None, endpos=vec(), contents=0,
+                                         surface=None, plane=SimpleNamespace(normal=vec())))
+    hurt = []
+    radius = []
+    freed = []
+    spawned = []
+    main = g_weapon.g_main
+    for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0)),
+                        ("deathmatch", SimpleNamespace(value=0)),
+                        ("coop", SimpleNamespace(value=0))):
+        monkeypatch.setattr(main, name, value, raising=False)
+    monkeypatch.setattr(g_weapon.g_combat, "deal_damage",
+                        lambda target, inflictor, attacker, d, p, n, damage, kick, dflags, mod:
+                        hurt.append((target, damage, mod)))
+    monkeypatch.setattr(g_weapon.g_combat, "deal_radius_damage",
+                        lambda inflictor, attacker, damage, ignore, r, mod:
+                        radius.append((damage, ignore, mod)))
+    monkeypatch.setattr(g_weapon.g_utils, "free_edict", freed.append)
+
+    def spawn():
+        ent = entity()
+        spawned.append(ent)
+        return ent
+
+    monkeypatch.setattr(g_weapon.g_utils, "spawn", spawn)
+    return SimpleNamespace(log=log, hurt=hurt, radius=radius, freed=freed, spawned=spawned,
+                           gi=gi, monkeypatch=monkeypatch)
+
+
+def test_a_missile_passes_its_owner_and_is_lost_in_the_sky(world):
+    owner = entity()
+    rocket = entity(owner=owner, dmg=100, radius_dmg=120, dmg_radius=120)
+    g_weapon.rocket_touch(rocket, owner, None, None)
+    assert world.freed == [] and world.hurt == []
+    sky = SimpleNamespace(flags=shared.SURF_SKY)
+    g_weapon.rocket_touch(rocket, entity(), None, sky)
+    assert world.freed == [rocket] and world.radius == []
+
+
+def test_a_rocket_hits(world):
+    target = entity(takedamage=1)
+    rocket = entity(dmg=100, radius_dmg=120, dmg_radius=120)
+    g_weapon.rocket_touch(rocket, target, None, None)
+    assert world.hurt == [(target, 100, local.MOD_ROCKET)]
+    # the radius damage passes over what it hit
+    assert world.radius == [(120, target, local.MOD_R_SPLASH)] and world.freed == [rocket]
+    assert ("byte", shared.temp_event_t.TE_ROCKET_EXPLOSION.value) in world.log
+
+
+def test_a_hyperblaster_bolt(world):
+    target = entity(takedamage=1)
+    bolt = entity(dmg=15, spawnflags=g_weapon.HYPERBLASTER_BOLT)
+    g_weapon.blaster_touch(bolt, target, None, None)
+    assert world.hurt == [(target, 15, local.MOD_HYPERBLASTER)]
+
+
+def test_a_grenade_bounces_then_explodes(world, monkeypatch):
+    monkeypatch.setattr(g_weapon.local, "random", lambda: 0.7)
+    grenade = entity(spawnflags=g_weapon.HAND_GRENADE, dmg=125, dmg_radius=165)
+    g_weapon.Grenade_Touch(grenade, entity(), None, None)
+    assert ("sound", "weapons/hgrenb1a.wav") in world.log and world.freed == []
+    target = entity(takedamage=1, maxs=vec(16, 16, 32), mins=vec(-16, -16, -24))
+    target.s.origin[:] = (40, 0, -4)  # its centre 40 away
+    g_weapon.Grenade_Touch(grenade, target, None, None)
+    assert world.hurt == [(target, 105, local.MOD_HANDGRENADE)]
+    assert world.radius == [(125, target, local.MOD_HG_SPLASH)] and world.freed == [grenade]
+
+
+def test_a_held_grenade_goes_off_in_the_hand(world):
+    thrower = entity()
+    g_weapon.fire_grenade2(thrower, vec(), vec(1, 0, 0), 125, 400, 0.0, 165, True)
+    grenade = world.spawned[0]
+    assert grenade.spawnflags == g_weapon.HAND_GRENADE | g_weapon.HELD_GRENADE
+    assert world.radius[0][2] == local.MOD_HELD_GRENADE and world.freed == [grenade]
+
+
+def test_a_rocket_is_fired(world):
+    shooter = entity()
+    g_weapon.fire_rocket(shooter, vec(1, 2, 3), vec(1, 0, 0), 100, 650, 120, 120)
+    rocket = world.spawned[0]
+    assert list(rocket.s.origin) == [1, 2, 3] and list(rocket.velocity) == [650, 0, 0]
+    assert rocket.touch is g_weapon.rocket_touch and rocket.owner is shooter
+    assert rocket.nextthink == pytest.approx(10.0 + 8000 / 650)
+    assert rocket.s.modelindex == "models/objects/rocket/tris.md2"
+    assert rocket.s.sound == "weapons/rockfly.wav" and rocket.classname == "rocket"
+
+
+def test_the_rail_goes_through_monsters(world):
+    first = entity(svflags=SVF_MONSTER, takedamage=1)
+    second = entity(solid=SOLID_BBOX, takedamage=1)  # a gib, say
+    wall = entity()
+    hits = iter([first, second, wall])
+
+    def trace(*a):
+        return SimpleNamespace(fraction=0.5, ent=next(hits), endpos=vec(), contents=0,
+                               plane=SimpleNamespace(normal=vec()))
+
+    world.gi.trace = trace
+    shooter = entity()
+    g_weapon.fire_rail(shooter, vec(), vec(1, 0, 0), 100, 200)
+    assert world.hurt == [(first, 100, local.MOD_RAILGUN), (second, 100, local.MOD_RAILGUN)]
+
+
+def test_the_bfg_explosion_spares_its_owner(world, monkeypatch):
+    owner = entity(takedamage=1)
+    near = entity(takedamage=1)
+    near.s.origin[:] = (100, 0, 0)
+    found = iter([owner, near, None])
+    monkeypatch.setattr(g_weapon.g_utils, "find_radius", lambda start, origin, r: next(found))
+    monkeypatch.setattr(g_weapon.g_combat, "can_damage", lambda target, inflictor: True)
+    bfg = entity(owner=owner, radius_dmg=200, dmg_radius=1000)
+    g_weapon.bfg_explode(bfg)
+    # 200 * (1 - sqrt(100 / 1000))
+    assert world.hurt == [(near, 136, local.MOD_BFG_EFFECT)]
+    assert bfg.s.frame == 1 and bfg.nextthink == pytest.approx(10.1)

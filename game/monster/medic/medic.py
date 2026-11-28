@@ -29,9 +29,9 @@ from common.shared import flash
 from common.shared import shared as shared_c
 from game import g_ai, g_main, g_spawn
 from game.g_ai import M_CheckAttack, ai_charge, ai_move, ai_run, ai_stand, ai_walk, found_target
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import monster_fire_blaster, walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource, findradius, vectoangles
+from game.g_utils import find_radius, free_edict, project_source, vector_to_angles
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER, SVF_MONSTER
 from game.header.local import (
@@ -86,7 +86,7 @@ def medic_FindDeadMonster(self: Any) -> bool:  # noqa: N802
     ent = None
     best = None
     while True:
-        ent = findradius(ent, self.s.origin, 1024)
+        ent = find_radius(ent, self.s.origin, 1024)
         if ent is None:
             break
         if ent == self:
@@ -196,7 +196,6 @@ def medic_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 def medic_fire_blaster(self: Any) -> None:
     if not self:
         return
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
@@ -209,8 +208,8 @@ def medic_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_MEDIC_BLASTER_1], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_MEDIC_BLASTER_1],
+                           forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)
@@ -238,10 +237,10 @@ def medic_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -314,22 +313,20 @@ def medic_cable_attack(self: Any) -> None:
     if not self.enemy.inuse:
         return
     offset = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
     f = np.zeros((3,), dtype=np.float32)
     r = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
-    angles = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, f, r, None)
     shared.VectorCopy(medic_cable_offsets[self.s.frame - medic_h.FRAME_attack42], offset)
-    G_ProjectSource(self.s.origin, offset, f, r, start)
+    start = project_source(self.s.origin, offset, f, r)
     # check for max distance
     shared.VectorSubtract(start, self.enemy.s.origin, dir)
     distance = shared_c.VectorLength(dir)
     if distance > 256:
         return
     # check for min/max pitch
-    vectoangles(dir, angles)
+    angles = vector_to_angles(dir)
     if angles[0] < -180:
         angles[0] += 360
     if abs(angles[0]) > 45:
@@ -348,7 +345,7 @@ def medic_cable_attack(self: Any) -> None:
         self.enemy.combattarget = None
         self.enemy.deathtarget = None
         self.enemy.owner = self
-        g_spawn.ED_CallSpawn(self.enemy)
+        g_spawn.call_spawn(self.enemy)
         self.enemy.owner = None
         if self.enemy.think:
             self.enemy.nextthink = g_main.level.time
@@ -402,7 +399,7 @@ def SP_monster_medic(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.

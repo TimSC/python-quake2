@@ -16,9 +16,9 @@ from common.shared import flash, rand
 from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import monster_fire_rocket, walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource
+from game.g_utils import free_edict, project_source
 from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
@@ -154,10 +154,10 @@ def chick_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -228,12 +228,11 @@ def ChickRocket(self: Any) -> None:  # noqa: N802
         return
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_CHICK_ROCKET_1], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_CHICK_ROCKET_1],
+                           forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -313,7 +312,7 @@ def SP_monster_chick(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.

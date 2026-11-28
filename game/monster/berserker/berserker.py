@@ -146,11 +146,11 @@ def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     if self.health <= self.gib_health:
         _sound(self, shared.CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"))
         for _ in range(2):
-            g_misc.ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, local.GIB_ORGANIC)
+            g_misc.throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, local.GIB_ORGANIC)
         for _ in range(4):
-            g_misc.ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage,
+            g_misc.throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage,
                             local.GIB_ORGANIC)
-        g_misc.ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, local.GIB_ORGANIC)
+        g_misc.throw_head(self, "models/objects/gibs/head2/tris.md2", damage, local.GIB_ORGANIC)
         self.deadflag = local.DEAD_DEAD
         return
     if self.deadflag == local.DEAD_DEAD:
@@ -168,7 +168,7 @@ def SP_monster_berserk(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     footsteps.reset()  # looked up again at the next step, for this level's indexes
     sounds.load()

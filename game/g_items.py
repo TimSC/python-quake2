@@ -368,7 +368,7 @@ def MegaHealth_think(self: Any) -> None:  # noqa: N802
     if not (self.spawnflags & local.DROPPED_ITEM) and _deathmatch():
         set_respawn(self, 20)
     else:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
 
 
 def armor_index(ent: Any) -> int:
@@ -454,7 +454,7 @@ def pickup_power_armor(ent: Any, other: Any) -> bool:
 
 def _use_up(ent: Any, item: Item) -> None:
     _inventory(ent)[local.ITEM_INDEX(item)] -= 1
-    g_cmds.ValidateSelectedItem(ent.client)
+    g_cmds.validate_selected_item(ent.client)
 
 
 def _extend(client: Any, timer: str, frames: int) -> None:
@@ -543,10 +543,10 @@ def drop_ammo(ent: Any, item: Item) -> None:
     if (weapon and weapon.tag == grenades and item.tag == grenades
             and inventory[index] - dropped.count <= 0):
         g_main.gi.cprintf(ent, shared.PRINT_HIGH, "Can't drop current weapon\n")
-        g_utils.G_FreeEdict(dropped)
+        g_utils.free_edict(dropped)
         return
     inventory[index] -= dropped.count
-    g_cmds.ValidateSelectedItem(ent.client)
+    g_cmds.validate_selected_item(ent.client)
 
 
 def drop_power_armor(ent: Any, item: Item) -> None:
@@ -600,7 +600,7 @@ def Touch_Item(ent: Any, other: Any, plane: Any, surf: Any) -> None:  # noqa: N8
                 if item.use:
                     item.use(other, item)
     if not (ent.spawnflags & local.ITEM_TARGETS_USED):
-        g_utils.G_UseTargets(ent, other)
+        g_utils.use_targets(ent, other)
         ent.spawnflags |= local.ITEM_TARGETS_USED
     if not taken:
         return
@@ -610,7 +610,7 @@ def Touch_Item(ent: Any, other: Any, plane: Any, surf: Any) -> None:  # noqa: N8
         if ent.flags & local.FL_RESPAWN:
             ent.flags &= ~local.FL_RESPAWN
         else:
-            g_utils.G_FreeEdict(ent)
+            g_utils.free_edict(ent)
 
 
 def drop_temp_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -626,7 +626,7 @@ def drop_make_touchable(ent: Any) -> None:
     ent.touch = Touch_Item
     if _deathmatch():  # dropped items go after 30 seconds
         ent.nextthink = g_main.level.time + 29
-        ent.think = g_utils.G_FreeEdict
+        ent.think = g_utils.free_edict
 
 
 def drop_item(ent: Any, item: Item | None) -> Any:
@@ -634,7 +634,7 @@ def drop_item(ent: Any, item: Item | None) -> Any:
     if not ent or not item:
         return None
     gi = g_main.gi
-    dropped = g_utils.G_Spawn()
+    dropped = g_utils.spawn()
     dropped.classname = item.classname
     dropped.item = item
     dropped.spawnflags = local.DROPPED_ITEM
@@ -656,7 +656,7 @@ def drop_item(ent: Any, item: Item | None) -> Any:
     if ent.client:
         shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
         offset = np.array((24, 0, -16), dtype=np.float32)
-        g_utils.G_ProjectSource(ent.s.origin, offset, forward, right, dropped.s.origin)
+        dropped.s.origin[:] = g_utils.project_source(ent.s.origin, offset, forward, right)
         trace = gi.trace(ent.s.origin, dropped.mins, dropped.maxs, dropped.s.origin, ent,
                          shared.CONTENTS_SOLID)
         dropped.s.origin[:] = trace.endpos
@@ -702,7 +702,7 @@ def droptofloor(ent: Any) -> None:
     if trace.startsolid:
         gi.dprintf("%s: %s startsolid at %s\n", "droptofloor", ent.classname,
                    g_utils.vtos(ent.s.origin))
-        g_utils.G_FreeEdict(ent)
+        g_utils.free_edict(ent)
         return
     ent.s.origin[:] = trace.endpos
     if ent.team:
@@ -787,7 +787,7 @@ def spawn_item(ent: Any, item: Item | None) -> None:
             or (dmflags & shared.DF_INFINITE_AMMO
                 and (item.flags == local.IT_AMMO or ent.classname == "weapon_bfg")))
         if removed:
-            g_utils.G_FreeEdict(ent)
+            g_utils.free_edict(ent)
             return
     if g_main.coop.value and not (ent.spawnflags & local.ITEM_NO_TOUCH) and (
             ent.classname == "key_power_cube"):
@@ -831,7 +831,7 @@ def _spawn_health(self: Any, classname: str) -> None:
     if not self:
         return
     if _deathmatch() and int(g_main.dmflags.value) & shared.DF_NO_HEALTH:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     model, count, style = HEALTH_ITEMS[classname]
     self.model = model

@@ -26,10 +26,10 @@ from common.shared import shared as shared_c
 from common.shared.shared import vec3_origin
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
-from game.g_combat import T_Damage
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_combat import deal_damage
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import walkmonster_start
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoangles
+from game.g_utils import free_edict, project_source, vector_to_angles
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
@@ -183,13 +183,12 @@ def parasite_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 
 def parasite_drain_attack_ok(start: Any, end: Any) -> bool:
     dir = np.zeros((3,), dtype=np.float32)
-    angles = np.zeros((3,), dtype=np.float32)
     # check for max distance
     shared.VectorSubtract(start, end, dir)
     if shared_c.VectorLength(dir) > 256:
         return False
     # check for min/max pitch
-    vectoangles(dir, angles)
+    angles = vector_to_angles(dir)
     if angles[0] < -180:
         angles[0] += 360
     if abs(angles[0]) > 30:
@@ -201,14 +200,13 @@ def parasite_drain_attack(self: Any) -> None:
     if not self:
         return
     offset = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     f = np.zeros((3,), dtype=np.float32)
     r = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, f, r, None)
     offset[:] = (24, 0, 6)
-    G_ProjectSource(self.s.origin, offset, f, r, start)
+    start = project_source(self.s.origin, offset, f, r)
     end[:] = self.enemy.s.origin
     if not parasite_drain_attack_ok(start, end):
         end[2] = self.enemy.s.origin[2] + self.enemy.maxs[2] - 8
@@ -234,7 +232,7 @@ def parasite_drain_attack(self: Any) -> None:
     g_main.gi.WritePosition(end)
     g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
     shared.VectorSubtract(start, end, dir)
-    T_Damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin, damage, 0,
+    deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin, damage, 0,
              DAMAGE_NO_KNOCKBACK, MOD_UNKNOWN)
 
 
@@ -260,10 +258,10 @@ def parasite_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
         for _ in range(0, 2):
-            ThrowGib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        ThrowHead(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -279,7 +277,7 @@ def SP_monster_parasite(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     self.s.modelindex = g_main.gi.modelindex("models/monsters/parasite/tris.md2")

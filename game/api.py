@@ -79,7 +79,7 @@ class GameImports:
 @dataclass(slots=True)
 class GameExports:
     """What the game gives the server (Yamagi's game_export_t, made by
-    game.g_main.GetGameAPI)."""
+    game.g_main.get_game_api)."""
 
     api_version: int = 0
     # once per game, not per level: the persistent data is made here

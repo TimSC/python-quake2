@@ -1,196 +1,163 @@
+"""The game's server commands (Yamagi's g_svcmds.c), run by the console's
+``sv`` command: the IP filter list (``sv addip``, ``removeip``, ``listip``,
+``writeip``) and ``sv test``.
+
+A filter is an address of up to four numbers; each part that isn't 0 must
+match. With ``filterban`` 1 (the default) the filtered addresses are banned,
+with 0 they are the only ones let in.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+from dataclasses import dataclass
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Game side of server CMDs. At this time only the ipfilter.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-import struct
-from game import g_main
-from game.header.local import GAMEVERSION
 from common.header.shared import PRINT_HIGH
 from common.shared.shared import Q_stricmp
-
-"""
-#include "header/local.h"
-"""
+from game import g_main
+from game.header.local import GAMEVERSION
 
 MAX_IPFILTERS = 1024
-
-class ipfilter_t(object):
-	def __init__(self):
-		self.mask = 0
-		self.compare = 0
-
-ipfilters = [ipfilter_t() for _ in range(MAX_IPFILTERS)]
-numipfilters = 0
+FREE = 0xFFFFFFFF  # a removed filter's compare: its slot is free for the next addip
 
 
-def Svcmd_Test_f ():
-	g_main.gi.cprintf (None, PRINT_HIGH, "Svcmd_Test_f()\n")
+@dataclass(slots=True)
+class IpFilter:
+    # the address's bytes as a little-endian number, as the C's (unsigned *) cast
+    mask: int = 0
+    compare: int = 0
 
-def StringToFilter (s, f):
-	b = bytearray(4)
-	m = bytearray(4)
 
-	i = 0
-	idx = 0
-	while i < 4:
-		if idx >= len(s) or not s[idx].isdigit():
-			g_main.gi.cprintf(None, PRINT_HIGH, "Bad filter address: %s\n" % s)
-			return False
-		val = 0
-		while idx < len(s) and s[idx].isdigit():
-			val = val*10 + int(s[idx])
-			idx += 1
-		b[i] = val
-		if val != 0:
-			m[i] = 255
-		if idx >= len(s):
-			break
-		idx += 1
-		i += 1
+def _print(text: str) -> None:
+    g_main.gi.cprintf(None, PRINT_HIGH, text)
 
-	f.mask = int.from_bytes(m, 'little')
-	f.compare = int.from_bytes(b, 'little')
-	return True
 
-def SV_FilterPacket (from_):
-	i = 0
-	m = bytearray(4)
-	idx = 0
+def _parts(address: str) -> list[int]:
+    """The numbers of a dotted address, up to four; each wraps to a byte as the
+    C's. Stops at a ':' (the port)."""
+    parts = []
+    number = 0
+    for char in address:
+        if char.isdigit():
+            number = number * 10 + int(char)
+            continue
+        parts.append(number & 0xFF)
+        number = 0
+        if char == ":" or len(parts) == 4:
+            return parts
+    parts.append(number & 0xFF)
+    return parts[:4]
 
-	while idx < len(from_) and i < 4:
-		m[i] = 0
-		while idx < len(from_) and from_[idx].isdigit():
-			m[i] = m[i]*10 + int(from_[idx])
-			idx += 1
-		if idx >= len(from_) or from_[idx] == ':':
-			break
-		i += 1
-		idx += 1
 
-	in_ = int.from_bytes(m, 'little')
+def _as_number(parts: list[int]) -> int:
+    return int.from_bytes(bytes(parts).ljust(4, b"\0"), "little")
 
-	i = 0
-	while i < numipfilters:
-		if (in_ & ipfilters[i].mask) == ipfilters[i].compare:
-			return (g_main.filterban.value != 0)
-		i += 1
 
-	return (g_main.filterban.value == 0)
+def _octets(number: int) -> bytes:
+    return number.to_bytes(4, "little")
 
-def SVCmd_AddIP_f ():
-	global numipfilters
-	i = 0
 
-	if g_main.gi.argc() < 3:
-		g_main.gi.cprintf(None, PRINT_HIGH, "Usage:  addip <ip-mask>\n")
-		return
+def string_to_filter(text: str) -> IpFilter | None:
+    """A filter from its address, or None (and a message) if it's bad: each of
+    up to four parts must start with a digit; one character, any, separates
+    them."""
+    parts = []
+    rest = text
+    while len(parts) < 4:
+        digits = len(rest) - len(rest.lstrip("0123456789"))
+        if not digits:
+            _print(f"Bad filter address: {rest}\n")
+            return None
+        parts.append(int(rest[:digits]) & 0xFF)
+        if digits == len(rest):
+            break
+        rest = rest[digits + 1 :]
+    mask = [255 if part else 0 for part in parts]
+    return IpFilter(_as_number(mask), _as_number(parts))
 
-	while i < numipfilters:
-		if ipfilters[i].compare == 0xffffffff:
-			break		# free spot
-		i += 1
-	if i == numipfilters:
-		if numipfilters == MAX_IPFILTERS:
-			g_main.gi.cprintf (None, PRINT_HIGH, "IP filter list is full\n")
-			return
-		numipfilters += 1
 
-	if not StringToFilter (g_main.gi.argv(2), ipfilters[i]):
-		ipfilters[i].compare = 0xffffffff
+class IpFilterList:
+    """The filters. Kept for the whole run of the game, as the C's statics: a
+    new map keeps them."""
 
-def SVCmd_RemoveIP_f ():
-	global numipfilters
-	f = ipfilter_t()
+    def __init__(self) -> None:
+        self.filters: list[IpFilter] = []
 
-	if g_main.gi.argc() < 3:
-		g_main.gi.cprintf(None, PRINT_HIGH, "Usage:  sv removeip <ip-mask>\n")
-		return
+    def is_banned(self, address: str) -> bool:
+        """Whether a client connecting from an address (the userinfo's "ip")
+        is kept out."""
+        number = _as_number(_parts(address))
+        matched = any(number & f.mask == f.compare for f in self.filters)
+        return matched == bool(g_main.filterban.value)
 
-	if not StringToFilter (g_main.gi.argv(2), f):
-		return
+    def add(self, text: str) -> None:
+        slot = next((f for f in self.filters if f.compare == FREE), None)
+        if slot is None:
+            if len(self.filters) == MAX_IPFILTERS:
+                _print("IP filter list is full\n")
+                return
+            slot = IpFilter()
+            self.filters.append(slot)
+        parsed = string_to_filter(text)
+        if parsed is None:
+            slot.compare = FREE
+        else:
+            slot.mask, slot.compare = parsed.mask, parsed.compare
 
-	i = 0
-	while i < numipfilters:
-		if ipfilters[i].mask == f.mask and ipfilters[i].compare == f.compare:
-			j = i + 1
-			while j < numipfilters:
-				ipfilters[j-1] = ipfilters[j]
-				j += 1
-			numipfilters -= 1
-			g_main.gi.cprintf (None, PRINT_HIGH, "Removed.\n")
-			return
-		i += 1
-	g_main.gi.cprintf (None, PRINT_HIGH, "Didn't find %s.\n" % g_main.gi.argv(2))
+    def remove(self, text: str) -> None:
+        parsed = string_to_filter(text)
+        if parsed is None:
+            return
+        for i, f in enumerate(self.filters):
+            if f == parsed:
+                del self.filters[i]
+                _print("Removed.\n")
+                return
+        _print(f"Didn't find {text}.\n")
 
-def SVCmd_ListIP_f ():
-	i = 0
+    def list(self) -> None:
+        _print("Filter list:\n")
+        for f in self.filters:
+            _print(".".join(f"{octet:3}" for octet in _octets(f.compare)) + "\n")
 
-	g_main.gi.cprintf (None, PRINT_HIGH, "Filter list:\n")
-	while i < numipfilters:
-		b = ipfilters[i].compare.to_bytes(4, 'little')
-		g_main.gi.cprintf (None, PRINT_HIGH, "%3i.%3i.%3i.%3i\n" % (b[0], b[1], b[2], b[3]))
-		i += 1
+    def write(self) -> None:
+        """Write the list as commands, to be exec'd, to listip.cfg in the
+        game's directory (relative to the working directory, as Yamagi)."""
+        game = g_main.gi.cvar("game", "", 0)
+        name = f"{game.string or GAMEVERSION}/listip.cfg"
+        _print(f"Writing {name}.\n")
+        lines = [f"set filterban {int(g_main.filterban.value)}\n"]
+        lines += [f"sv addip {'.'.join(map(str, _octets(f.compare)))}\n" for f in self.filters]
+        try:
+            with open(name, "wb") as file:
+                file.write("".join(lines).encode())
+        except OSError:
+            _print(f"Couldn't open {name}\n")
 
-def SVCmd_WriteIP_f ():
-	game = g_main.gi.cvar("game", "", 0)
 
-	if not game.string:
-		name = "%s/listip.cfg" % GAMEVERSION
-	else:
-		name = "%s/listip.cfg" % game.string
+ip_filters = IpFilterList()
 
-	g_main.gi.cprintf (None, PRINT_HIGH, "Writing %s.\n" % name)
 
-	try:
-		f = open(name, "wb")
-	except:
-		g_main.gi.cprintf (None, PRINT_HIGH, "Couldn't open %s\n" % name)
-		return
+def _with_address(command: str, usage: str) -> None:
+    if g_main.gi.argc() < 3:
+        _print(usage)
+        return
+    getattr(ip_filters, command)(g_main.gi.argv(2))
 
-	f.write(("set filterban %d\n" % int(g_main.filterban.value)).encode())
 
-	i = 0
-	while i < numipfilters:
-		b = ipfilters[i].compare.to_bytes(4, 'little')
-		f.write(("sv addip %i.%i.%i.%i\n" % (b[0], b[1], b[2], b[3])).encode())
-		i += 1
+COMMANDS = {
+    "test": lambda: _print("Svcmd_Test_f()\n"),
+    "addip": lambda: _with_address("add", "Usage:  addip <ip-mask>\n"),
+    "removeip": lambda: _with_address("remove", "Usage:  sv removeip <ip-mask>\n"),
+    "listip": lambda: ip_filters.list(),
+    "writeip": lambda: ip_filters.write(),
+}
 
-	f.close()
 
-def ServerCommand ():
-	cmd = g_main.gi.argv(1)
-	if Q_stricmp (cmd, "test") == 0:
-		Svcmd_Test_f ()
-	elif Q_stricmp (cmd, "addip") == 0:
-		SVCmd_AddIP_f ()
-	elif Q_stricmp (cmd, "removeip") == 0:
-		SVCmd_RemoveIP_f ()
-	elif Q_stricmp (cmd, "listip") == 0:
-		SVCmd_ListIP_f ()
-	elif Q_stricmp (cmd, "writeip") == 0:
-		SVCmd_WriteIP_f ()
-	else:
-		g_main.gi.cprintf (None, PRINT_HIGH, "Unknown server command \"%s\"\n" % cmd)
+def server_command() -> None:
+    """The game's part of the console's ``sv`` command."""
+    cmd = g_main.gi.argv(1)
+    for name, run in COMMANDS.items():
+        if Q_stricmp(cmd, name) == 0:
+            run()
+            return
+    _print(f'Unknown server command "{cmd}"\n')

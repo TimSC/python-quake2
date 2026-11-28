@@ -357,7 +357,7 @@ class PlayerView:
         if not int(g_main.deathmatch.value) or not (
                 int(g_main.dmflags.value) & shared.DF_NO_FALLING):
             world = g_main.g_edicts[0]
-            g_combat.T_Damage(ent, world, world, up, ent.s.origin, vec3_origin, damage, 0, 0,
+            g_combat.deal_damage(ent, world, world, up, ent.s.origin, vec3_origin, damage, 0, 0,
                               local.MOD_FALLING)
 
     def _sound(self, channel: int, name: str) -> None:
@@ -370,7 +370,7 @@ class PlayerView:
     def _hurt(self, damage: int, flags: int, means: int) -> None:
         # from the world (the port had the first player: in coop, a teammate)
         world = g_main.g_edicts[0]
-        g_combat.T_Damage(self.player, world, world, vec3_origin, self.player.s.origin,
+        g_combat.deal_damage(self.player, world, world, vec3_origin, self.player.s.origin,
                           vec3_origin, damage, 0, flags, means)
 
     def world_effects(self) -> None:

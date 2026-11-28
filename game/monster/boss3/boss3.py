@@ -24,7 +24,7 @@ def Use_Boss3(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
     gi.WriteByte(shared.temp_event_t.TE_BOSSTPORT.value)
     gi.WritePosition(ent.s.origin)
     gi.multicast(ent.s.origin, shared.multicast_t.MULTICAST_PVS.value)
-    g_utils.G_FreeEdict(ent)
+    g_utils.free_edict(ent)
 
 
 def Think_Boss3Stand(ent: Any) -> None:  # noqa: N802
@@ -41,7 +41,7 @@ def SP_monster_boss3_stand(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     self.movetype = local.MOVETYPE_STEP
     self.solid = SOLID_BBOX

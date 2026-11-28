@@ -32,14 +32,14 @@ from common.shared import flash
 from common.shared import shared as shared_c
 from game import g_ai, g_main, g_utils
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, visible
-from game.g_misc import ThrowGib, ThrowHead
+from game.g_misc import throw_gib, throw_head
 from game.g_monster import (
     monster_fire_bfg,
     monster_fire_blaster,
     monster_fire_railgun,
     walkmonster_start,
 )
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoangles, vectoyaw
+from game.g_utils import free_edict, project_source, vector_to_angles, vector_to_yaw
 from game.header import game as game_h
 from game.header import local
 from game.header.game import SVF_DEADMONSTER, solid_t
@@ -154,12 +154,11 @@ def makronBFG(self: Any) -> None:  # noqa: N802
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_BFG], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_BFG],
+                           forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -178,14 +177,13 @@ def MakronSaveloc(self: Any) -> None:  # noqa: N802
 def MakronRailgun(self: Any) -> None:  # noqa: N802
     if not self:
         return
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_RAILGUN_1], forward,
-                    right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_RAILGUN_1],
+                           forward, right)
     # calc direction to where we targted
     shared.VectorSubtract(self.pos1, start, dir)
     shared_c.VectorNormalize(dir)
@@ -197,18 +195,17 @@ def MakronHyperblaster(self: Any) -> None:  # noqa: N802
         return
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_MAKRON_BLASTER_1 + (self.s.frame - boss32_h.FRAME_attak405)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right, start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
         shared.VectorSubtract(vec, start, vec)
-        vectoangles(vec, vec)
+        vec = vector_to_angles(vec)
         dir[0] = vec[0]
     else:
         dir[0] = 0
@@ -277,7 +274,7 @@ def makron_torso_think(self: Any) -> None:
         self.owner = None
     # if the makron is revived the torso was put back on him
     if self.owner and self.owner.deadflag != DEAD_DEAD:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     self.s.frame += 1  # the port's ++ didn't advance it: the torso stayed still
     if self.s.frame >= boss32_h.FRAME_death320:
@@ -297,16 +294,16 @@ def makron_torso_die(self: Any, inflictor: Any, attacker: Any, damage: int, poin
     if self.health > self.gib_health:
         return
     g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
-    ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+    throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
     for _ in range(4):
-        ThrowGib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-    G_FreeEdict(self)
+        throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+    free_edict(self)
 
 
 def makron_torso(self: Any) -> None:
     if not self:
         return
-    torso = g_utils.G_SpawnOptional()
+    torso = g_utils.spawn_optional()
     if not torso:
         return
     torso.s.angles[:] = self.s.angles
@@ -348,10 +345,10 @@ def makron_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     # check for gib
     if self.health <= self.gib_health:
         g_main.gi.sound(self, CHAN_VOICE, g_main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
-        ThrowGib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            ThrowGib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-        ThrowHead(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
+            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+        throw_head(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -386,7 +383,7 @@ def Makron_CheckAttack(self: Any) -> bool:  # noqa: N802
             return False
     enemy_range = ai_range(self, self.enemy)
     shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
-    enemy_yaw = vectoyaw(temp)
+    enemy_yaw = vector_to_yaw(temp)
     self.ideal_yaw = enemy_yaw
     # melee attack
     if enemy_range == RANGE_MELEE:
@@ -431,7 +428,7 @@ def SP_monster_makron(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     MakronPrecache()
     self.movetype = MOVETYPE_STEP
@@ -484,7 +481,7 @@ def MakronSpawn(self: Any) -> None:  # noqa: N802
         self.monsterinfo.last_sighting[:] = self.pos1
     if enemy and visible(self, enemy):
         shared.VectorSubtract(enemy.s.origin, self.s.origin, vec)
-        self.s.angles[shared.YAW] = vectoyaw(vec)
+        self.s.angles[shared.YAW] = vector_to_yaw(vec)
         shared_c.VectorNormalize(vec)
     else:
         shared_c.AngleVectors(self.s.angles, vec, None, None)
@@ -501,7 +498,7 @@ def MakronSpawn(self: Any) -> None:  # noqa: N802
 def MakronToss(self: Any) -> None:  # noqa: N802
     if not self:
         return
-    ent = g_utils.G_Spawn()
+    ent = g_utils.spawn()
     ent.classname = "monster_makron"
     ent.nextthink = g_main.level.time + 0.8
     ent.think = MakronSpawn

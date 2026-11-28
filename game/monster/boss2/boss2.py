@@ -31,7 +31,7 @@ from common.shared import shared as shared_c
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, infront
 from game.g_monster import flymonster_start, monster_fire_bullet, monster_fire_rocket
-from game.g_utils import G_FreeEdict, G_ProjectSource, vectoyaw
+from game.g_utils import free_edict, project_source, vector_to_yaw
 from game.header import local
 from game.header.game import SVF_DEADMONSTER, solid_t
 from game.header.local import (
@@ -80,14 +80,13 @@ def Boss2Rocket(self: Any) -> None:  # noqa: N802
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
     for flash_number in (MZ2_BOSS2_ROCKET_1, MZ2_BOSS2_ROCKET_2, MZ2_BOSS2_ROCKET_3,
                          MZ2_BOSS2_ROCKET_4):
-        G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right,
-                        start)
+        start = project_source(self.s.origin, flash.monster_flash_offset[flash_number],
+                               forward, right)
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
         shared.VectorSubtract(vec, start, dir)
@@ -102,10 +101,8 @@ def _fire_bullet(self: Any, flash_number: int) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
-    start = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    G_ProjectSource(self.s.origin, flash.monster_flash_offset[flash_number], forward, right,
-                    start)
+    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
     shared.VectorSubtract(target, start, forward)
@@ -247,7 +244,7 @@ def Boss2_CheckAttack(self: Any) -> bool:  # noqa: N802
             return False
     enemy_range = ai_range(self, self.enemy)
     shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
-    enemy_yaw = vectoyaw(temp)
+    enemy_yaw = vector_to_yaw(temp)
     self.ideal_yaw = enemy_yaw
     # melee attack
     if enemy_range == RANGE_MELEE:
@@ -287,7 +284,7 @@ def SP_monster_boss2(self: Any) -> None:  # noqa: N802
     if not self:
         return
     if g_main.deathmatch.value:
-        G_FreeEdict(self)
+        free_edict(self)
         return
     sounds.load()
     self.s.sound = g_main.gi.soundindex("bosshovr/bhvengn1.wav")

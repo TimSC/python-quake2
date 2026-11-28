@@ -52,7 +52,7 @@ def _origin(ent: Any) -> str:
 
 def _remove_in_deathmatch(ent: Any) -> bool:
     if g_main.deathmatch.value:
-        g_utils.G_FreeEdict(ent)
+        g_utils.free_edict(ent)
         return True
     return False
 
@@ -158,7 +158,7 @@ def SP_target_help(ent: Any) -> None:  # noqa: N802
         return
     if not ent.message:
         g_main.gi.dprintf("%s with no message at %s\n", ent.classname, _origin(ent))
-        g_utils.G_FreeEdict(ent)
+        g_utils.free_edict(ent)
         return
     ent.use = Use_Target_Help
 
@@ -171,8 +171,8 @@ def use_target_secret(ent: Any, other: Any, activator: Any) -> None:
         return
     g_main.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
     g_main.level.found_secrets += 1
-    g_utils.G_UseTargets(ent, activator)
-    g_utils.G_FreeEdict(ent)
+    g_utils.use_targets(ent, activator)
+    g_utils.free_edict(ent)
 
 
 def _counted(ent: Any) -> None:
@@ -202,8 +202,8 @@ def use_target_goal(ent: Any, other: Any, activator: Any) -> None:
     level.found_goals += 1
     if level.found_goals == level.total_goals:
         g_main.gi.configstring(shared.CS_CDTRACK, "0")  # the music stops
-    g_utils.G_UseTargets(ent, activator)
-    g_utils.G_FreeEdict(ent)
+    g_utils.use_targets(ent, activator)
+    g_utils.free_edict(ent)
 
 
 def SP_target_goal(ent: Any) -> None:  # noqa: N802
@@ -221,11 +221,11 @@ def target_explosion_explode(self: Any) -> None:
     if not self:
         return
     _temp_entity(TE_EXPLOSION1, self.s.origin, MULTICAST_PHS, ("WritePosition", self.s.origin))
-    g_combat.T_RadiusDamage(self, self.activator, self.dmg, None, self.dmg + 40,
+    g_combat.deal_radius_damage(self, self.activator, self.dmg, None, self.dmg + 40,
                             local.MOD_EXPLOSIVE)
     # the targets now: the delay was the explosion's
     delay, self.delay = self.delay, 0
-    g_utils.G_UseTargets(self, self.activator)
+    g_utils.use_targets(self, self.activator)
     self.delay = delay
 
 
@@ -260,7 +260,7 @@ def use_target_changelevel(self: Any, other: Any, activator: Any) -> None:
             and other is not edicts[0]):
         # no exiting deathmatch: whoever tries dies. The port spared the first
         # player instead of the world
-        g_combat.T_Damage(other, self, self, shared_c.vec3_origin, other.s.origin,
+        g_combat.deal_damage(other, self, self, shared_c.vec3_origin, other.s.origin,
                           shared_c.vec3_origin, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
         return
     if g_main.deathmatch.value and activator and activator.client:
@@ -276,7 +276,7 @@ def SP_target_changelevel(ent: Any) -> None:  # noqa: N802
         return
     if not ent.map:
         g_main.gi.dprintf("target_changelevel with no map at %s\n", _origin(ent))
-        g_utils.G_FreeEdict(ent)
+        g_utils.free_edict(ent)
         return
     # a map's bug: fact1's secret exit goes to fact3's secret spot
     if (shared_c.Q_stricmp(g_main.level.mapname, "fact1") == 0
@@ -296,7 +296,7 @@ def use_target_splash(self: Any, other: Any, activator: Any) -> None:
                  ("WritePosition", self.s.origin), ("WriteDir", self.movedir),
                  ("WriteByte", self.sounds))
     if self.dmg:
-        g_combat.T_RadiusDamage(self, activator, self.dmg, None, self.dmg + 40,
+        g_combat.deal_radius_damage(self, activator, self.dmg, None, self.dmg + 40,
                                 local.MOD_SPLASH)
 
 
@@ -304,7 +304,7 @@ def SP_target_splash(self: Any) -> None:  # noqa: N802
     if not self:
         return
     self.use = use_target_splash
-    g_utils.G_SetMovedir(self.s.angles, self.movedir)
+    g_utils.set_movedir(self)
     if not self.count:
         self.count = 32
     self.svflags = SVF_NOCLIENT
@@ -318,13 +318,13 @@ FACT2_BAD_SPAWNER = (-1504, 512, 72)
 def use_target_spawner(self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
-    ent = g_utils.G_Spawn()
+    ent = g_utils.spawn()
     ent.classname = self.target
     ent.s.origin[:] = self.s.origin
     ent.s.angles[:] = self.s.angles
-    g_spawn.ED_CallSpawn(ent)
+    g_spawn.call_spawn(ent)
     g_main.gi.unlinkentity(ent)
-    g_utils.KillBox(ent)
+    g_utils.kill_box(ent)
     g_main.gi.linkentity(ent)
     if self.speed:
         ent.velocity[:] = self.movedir
@@ -341,7 +341,7 @@ def SP_target_spawner(self: Any) -> None:  # noqa: N802
         up = np.array((0, 0, 1), dtype=np.float32)
         shared_c.VectorMA(self.s.origin, -8, up, self.s.origin)
     if self.speed:
-        g_utils.G_SetMovedir(self.s.angles, self.movedir)
+        g_utils.set_movedir(self)
         shared_c.VectorScale(self.movedir, self.speed, self.movedir)
 
 
@@ -360,7 +360,7 @@ def SP_target_blaster(self: Any) -> None:  # noqa: N802
     if not self:
         return
     self.use = use_target_blaster
-    g_utils.G_SetMovedir(self.s.angles, self.movedir)
+    g_utils.set_movedir(self)
     self.noise_index = g_main.gi.soundindex("weapons/laser2.wav")
     if not self.dmg:
         self.dmg = 15
@@ -376,8 +376,8 @@ def trigger_crosslevel_trigger_use(self: Any, other: Any, activator: Any) -> Non
     if not self or not activator:
         return
     g_main.game.serverflags |= self.spawnflags
-    g_utils.G_UseTargets(self, activator)
-    g_utils.G_FreeEdict(self)
+    g_utils.use_targets(self, activator)
+    g_utils.free_edict(self)
 
 
 def SP_target_crosslevel_trigger(self: Any) -> None:  # noqa: N802
@@ -393,8 +393,8 @@ def target_crosslevel_target_think(self: Any) -> None:
         return
     if self.spawnflags == (g_main.game.serverflags & local.SFL_CROSS_TRIGGER_MASK
                            & self.spawnflags):
-        g_utils.G_UseTargets(self, self)
-        g_utils.G_FreeEdict(self)
+        g_utils.use_targets(self, self)
+        g_utils.free_edict(self)
 
 
 def SP_target_crosslevel_target(self: Any) -> None:  # noqa: N802
@@ -434,7 +434,7 @@ def target_laser_think(self: Any) -> None:
         if not hit:
             break
         if hit.takedamage and not (hit.flags & local.FL_IMMUNE_LASER):
-            g_combat.T_Damage(hit, self, self.activator, self.movedir, trace.endpos,
+            g_combat.deal_damage(hit, self, self.activator, self.movedir, trace.endpos,
                               shared_c.vec3_origin, self.dmg, 1, local.DAMAGE_ENERGY,
                               local.MOD_TARGET_LASER)
         # through monsters and players, to the first other thing
@@ -493,13 +493,13 @@ def target_laser_start(self: Any) -> None:
             break
     if not self.enemy:
         if self.target:
-            ent = g_utils.G_Find(None, "targetname", self.target)
+            ent = g_utils.find(None, "targetname", self.target)
             if not ent:
                 g_main.gi.dprintf("%s at %s: %s is a bad target\n", self.classname,
                                   _origin(self), self.target)
             self.enemy = ent
         else:
-            g_utils.G_SetMovedir(self.s.angles, self.movedir)
+            g_utils.set_movedir(self)
     self.use = target_laser_use
     self.think = target_laser_think
     if not self.dmg:
@@ -547,7 +547,7 @@ def target_lightramp_use(self: Any, other: Any, activator: Any) -> None:
     if not self.enemy:
         # the last light among the targets
         ent = None
-        while ent := g_utils.G_Find(ent, "targetname", self.target):
+        while ent := g_utils.find(ent, "targetname", self.target):
             if ent.classname != "light":
                 gi.dprintf("%s at %s ", self.classname, _origin(self))
                 gi.dprintf("target %s (%s at %s) is not a light\n", self.target, ent.classname,
@@ -557,7 +557,7 @@ def target_lightramp_use(self: Any, other: Any, activator: Any) -> None:
         if not self.enemy:
             gi.dprintf("%s target %s not found at %s\n", self.classname, self.target,
                        _origin(self))
-            g_utils.G_FreeEdict(self)
+            g_utils.free_edict(self)
             return
     self.timestamp = g_main.level.time
     target_lightramp_think(self)
@@ -575,13 +575,13 @@ def SP_target_lightramp(self: Any) -> None:  # noqa: N802
     if not _valid_ramp(self.message):
         g_main.gi.dprintf("target_lightramp has bad ramp (%s) at %s\n", self.message,
                           _origin(self))
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     if _remove_in_deathmatch(self):
         return
     if not self.target:
         g_main.gi.dprintf("%s with no target at %s\n", self.classname, _origin(self))
-        g_utils.G_FreeEdict(self)
+        g_utils.free_edict(self)
         return
     self.svflags |= SVF_NOCLIENT
     self.use = target_lightramp_use
