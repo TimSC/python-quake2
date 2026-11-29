@@ -14,9 +14,9 @@ from game.player import hud
 def written(monkeypatch):
     """What the HUD writes, and stand-ins for the game's state."""
     out = []
-    gi = SimpleNamespace(WriteByte=lambda b: out.append(("byte", b)),
-                         WriteString=lambda s: out.append(("string", s)),
-                         WriteShort=lambda v: out.append(("short", v)),
+    gi = SimpleNamespace(write_byte=lambda b: out.append(("byte", b)),
+                         write_string=lambda s: out.append(("string", s)),
+                         write_short=lambda v: out.append(("short", v)),
                          imageindex=lambda name: f"image:{name}")
     monkeypatch.setattr(hud.g_main, "gi", gi, raising=False)
     level = SimpleNamespace(framenum=1200, time=10.0, level_name="The Outer Base",

@@ -33,6 +33,7 @@ from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_STAND_GROUND,
+    DAMAGE_NO,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -40,8 +41,7 @@ from game.header.local import (
     GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
-    svc_temp_entity,
+    SVC_TEMP_ENTITY,
 )
 from game.monster.frames import Move, frames
 from game.monster.sounds import Sounds
@@ -52,10 +52,9 @@ sounds = Sounds(pain1="bosstank/btkpain1.wav", pain2="bosstank/btkpain2.wav",
                 search1="bosstank/btkunqv1.wav", search2="bosstank/btkunqv2.wav",
                 tread="bosstank/btkengn1.wav")
 
-DAMAGE_NO = damage_t.DAMAGE_NO.value
 MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
 TE_EXPLOSION1 = temp_event_t.TE_EXPLOSION1.value
-def TreadSound(self: Any) -> None:  # noqa: N802
+def tread_sound(self: Any) -> None:
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.tread, 1, ATTN_NORM, 0)
@@ -139,7 +138,7 @@ def supertank_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = supertank_move_pain3
 
 
-def supertankRocket(self: Any) -> None:  # noqa: N802
+def supertank_rocket(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -162,7 +161,7 @@ def supertankRocket(self: Any) -> None:  # noqa: N802
     monster_fire_rocket(self, start, dir, 50, 500, flash_number)
 
 
-def supertankMachineGun(self: Any) -> None:  # noqa: N802
+def supertank_machine_gun(self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -215,11 +214,11 @@ def supertank_dead(self: Any) -> None:
     g_main.gi.linkentity(self)
 
 
-def BossExplode(self: Any) -> None:  # noqa: N802
+def boss_explode(self: Any) -> None:
     org = np.zeros((3,), dtype=np.float32)
     if not self:
         return
-    self.think = BossExplode
+    self.think = boss_explode
     org[:] = self.s.origin
     org[2] += 24 + (rand.randk() & 15)
     _switch = self.count
@@ -258,9 +257,9 @@ def BossExplode(self: Any) -> None:  # noqa: N802
         throw_head(self, "models/objects/gibs/gear/tris.md2", 500, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
-    g_main.gi.WriteByte(svc_temp_entity)
-    g_main.gi.WriteByte(TE_EXPLOSION1)
-    g_main.gi.WritePosition(org)
+    g_main.gi.write_byte(SVC_TEMP_ENTITY)
+    g_main.gi.write_byte(TE_EXPLOSION1)
+    g_main.gi.write_position(org)
     g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
     self.nextthink = g_main.level.time + 0.1
 
@@ -312,13 +311,13 @@ _frame = supertank_h
 supertank_move_stand = Move(_frame.FRAME_stand_1, _frame.FRAME_stand_60,
                             frames(ai_stand, count=60))
 supertank_move_run = Move(_frame.FRAME_forwrd_1, _frame.FRAME_forwrd_18,
-                          frames(ai_run, *[12] * 18, think={0: TreadSound}))
+                          frames(ai_run, *[12] * 18, think={0: tread_sound}))
 supertank_move_forward = Move(_frame.FRAME_forwrd_1, _frame.FRAME_forwrd_18,
-                              frames(ai_walk, *[4] * 18, think={0: TreadSound}))
+                              frames(ai_walk, *[4] * 18, think={0: tread_sound}))
 supertank_move_turn_right = Move(_frame.FRAME_right_1, _frame.FRAME_right_18,
-                                 frames(ai_move, count=18, think={0: TreadSound}), supertank_run)
+                                 frames(ai_move, count=18, think={0: tread_sound}), supertank_run)
 supertank_move_turn_left = Move(_frame.FRAME_left_1, _frame.FRAME_left_18,
-                                frames(ai_move, count=18, think={0: TreadSound}), supertank_run)
+                                frames(ai_move, count=18, think={0: tread_sound}), supertank_run)
 supertank_move_pain3 = Move(_frame.FRAME_pain3_9, _frame.FRAME_pain3_12,
                             frames(ai_move, count=4), supertank_run)
 supertank_move_pain2 = Move(_frame.FRAME_pain2_5, _frame.FRAME_pain2_8,
@@ -326,21 +325,21 @@ supertank_move_pain2 = Move(_frame.FRAME_pain2_5, _frame.FRAME_pain2_8,
 supertank_move_pain1 = Move(_frame.FRAME_pain1_1, _frame.FRAME_pain1_4,
                             frames(ai_move, count=4), supertank_run)
 supertank_move_death = Move(_frame.FRAME_death_1, _frame.FRAME_death_24,
-                            frames(ai_move, count=24, think={23: BossExplode}), supertank_dead)
+                            frames(ai_move, count=24, think={23: boss_explode}), supertank_dead)
 supertank_move_backward = Move(_frame.FRAME_backwd_1, _frame.FRAME_backwd_18,
-                               frames(ai_walk, count=18, think={0: TreadSound}))
+                               frames(ai_walk, count=18, think={0: tread_sound}))
 supertank_move_attack4 = Move(_frame.FRAME_attak4_1, _frame.FRAME_attak4_6,
                               frames(ai_move, count=6), supertank_run)
 supertank_move_attack3 = Move(_frame.FRAME_attak3_1, _frame.FRAME_attak3_27,
                               frames(ai_move, count=27), supertank_run)
 supertank_move_attack2 = Move(_frame.FRAME_attak2_1, _frame.FRAME_attak2_27,
-                              frames(ai_charge, count=8, think={7: supertankRocket}) +
-                              frames(ai_move, count=19, think={2: supertankRocket,
-                                     5: supertankRocket}), supertank_run)
+                              frames(ai_charge, count=8, think={7: supertank_rocket}) +
+                              frames(ai_move, count=19, think={2: supertank_rocket,
+                                     5: supertank_rocket}), supertank_run)
 supertank_move_attack1 = Move(_frame.FRAME_attak1_1, _frame.FRAME_attak1_6,
-                              frames(ai_charge, count=6, think={0: supertankMachineGun,
-                                     1: supertankMachineGun, 2: supertankMachineGun,
-                                     3: supertankMachineGun, 4: supertankMachineGun,
-                                     5: supertankMachineGun}), supertank_reattack1)
+                              frames(ai_charge, count=6, think={0: supertank_machine_gun,
+                                     1: supertank_machine_gun, 2: supertank_machine_gun,
+                                     3: supertank_machine_gun, 4: supertank_machine_gun,
+                                     5: supertank_machine_gun}), supertank_reattack1)
 supertank_move_end_attack1 = Move(_frame.FRAME_attak1_7, _frame.FRAME_attak1_20,
                                   frames(ai_move, count=14), supertank_run)

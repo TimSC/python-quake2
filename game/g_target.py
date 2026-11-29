@@ -60,8 +60,8 @@ def _remove_in_deathmatch(ent: Any) -> bool:
 def _temp_entity(event: int, origin: Any, multicast: int, *fields: tuple[str, Any]) -> None:
     """A temporary entity at origin: the event, then the fields, then the position."""
     gi = g_main.gi
-    gi.WriteByte(local.svc_temp_entity)
-    gi.WriteByte(event)
+    gi.write_byte(local.SVC_TEMP_ENTITY)
+    gi.write_byte(event)
     for kind, value in fields:
         getattr(gi, kind)(value)
     gi.multicast(origin, multicast)
@@ -70,22 +70,22 @@ def _temp_entity(event: int, origin: Any, multicast: int, *fields: tuple[str, An
 # target_temp_entity: fires a temporary entity, "style" its event
 
 
-def Use_Target_Tent(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def use_target_tent(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    _temp_entity(ent.style, ent.s.origin, MULTICAST_PVS, ("WritePosition", ent.s.origin))
+    _temp_entity(ent.style, ent.s.origin, MULTICAST_PVS, ("write_position", ent.s.origin))
 
 
 def SP_target_temp_entity(ent: Any) -> None:  # noqa: N802
     if not ent:
         return
-    ent.use = Use_Target_Tent
+    ent.use = use_target_tent
 
 
 # target_speaker: plays a sound, or switches a looped one
 
 
-def Use_Target_Speaker(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def use_target_speaker(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     if ent.spawnflags & (SPEAKER_LOOPED_ON | SPEAKER_LOOPED_OFF):
@@ -115,7 +115,7 @@ def SP_target_speaker(ent: Any) -> None:  # noqa: N802
         ent.attenuation = 0
     if ent.spawnflags & SPEAKER_LOOPED_ON:
         ent.s.sound = ent.noise_index
-    ent.use = Use_Target_Speaker
+    ent.use = use_target_speaker
     # linked for its areas and clusters: the server sends the sound by them
     g_main.gi.linkentity(ent)
 
@@ -134,14 +134,14 @@ def apply_help_message(message: str | None, primary: int) -> None:
     game.helpchanged += 1
 
 
-def Target_Help_Think(ent: Any) -> None:  # noqa: N802
+def target_help_think(ent: Any) -> None:
     if not ent:
         return
     apply_help_message(ent.message, ent.spawnflags & HELP_PRIMARY)
     ent.think = None
 
 
-def Use_Target_Help(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def use_target_help(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     if g_main.level.time > HELP_THINK_DELAY:
@@ -149,7 +149,7 @@ def Use_Target_Help(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
     else:
         # Yamagi: while the level loads the change waits, or it would leak into
         # the game state that save games keep
-        ent.think = Target_Help_Think
+        ent.think = target_help_think
         ent.nextthink = HELP_THINK_DELAY
 
 
@@ -160,7 +160,7 @@ def SP_target_help(ent: Any) -> None:  # noqa: N802
         g_main.gi.dprintf("%s with no message at %s\n", ent.classname, _origin(ent))
         g_utils.free_edict(ent)
         return
-    ent.use = Use_Target_Help
+    ent.use = use_target_help
 
 
 # target_secret and target_goal: counted for the help computer
@@ -220,7 +220,7 @@ def SP_target_goal(ent: Any) -> None:  # noqa: N802
 def target_explosion_explode(self: Any) -> None:
     if not self:
         return
-    _temp_entity(TE_EXPLOSION1, self.s.origin, MULTICAST_PHS, ("WritePosition", self.s.origin))
+    _temp_entity(TE_EXPLOSION1, self.s.origin, MULTICAST_PHS, ("write_position", self.s.origin))
     g_combat.deal_radius_damage(self, self.activator, self.dmg, None, self.dmg + 40,
                             local.MOD_EXPLOSIVE)
     # the targets now: the delay was the explosion's
@@ -292,9 +292,9 @@ def SP_target_changelevel(ent: Any) -> None:  # noqa: N802
 def use_target_splash(self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    _temp_entity(TE_SPLASH, self.s.origin, MULTICAST_PVS, ("WriteByte", self.count),
-                 ("WritePosition", self.s.origin), ("WriteDir", self.movedir),
-                 ("WriteByte", self.sounds))
+    _temp_entity(TE_SPLASH, self.s.origin, MULTICAST_PVS, ("write_byte", self.count),
+                 ("write_position", self.s.origin), ("write_dir", self.movedir),
+                 ("write_byte", self.sounds))
     if self.dmg:
         g_combat.deal_radius_damage(self, activator, self.dmg, None, self.dmg + 40,
                                 local.MOD_SPLASH)
@@ -442,8 +442,8 @@ def target_laser_think(self: Any) -> None:
             if self.spawnflags & LASER_SPARKS:
                 self.spawnflags &= ~LASER_SPARKS
                 _temp_entity(TE_LASER_SPARKS, trace.endpos, MULTICAST_PVS,
-                             ("WriteByte", sparks), ("WritePosition", trace.endpos),
-                             ("WriteDir", trace.plane.normal), ("WriteByte", self.s.skinnum))
+                             ("write_byte", sparks), ("write_position", trace.endpos),
+                             ("write_dir", trace.plane.normal), ("write_byte", self.s.skinnum))
             break
         ignore = hit
         start[:] = trace.endpos

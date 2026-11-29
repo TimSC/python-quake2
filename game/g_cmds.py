@@ -131,7 +131,7 @@ def _give_item(ent: Any, item: Any) -> None:
     it_ent = g_utils.spawn()
     it_ent.classname = item.classname
     g_items.spawn_item(it_ent, item)
-    g_items.Touch_Item(it_ent, ent, None, None)
+    g_items.touch_item(it_ent, ent, None, None)
     if it_ent.inuse:
         g_utils.free_edict(it_ent)
 

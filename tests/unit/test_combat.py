@@ -49,8 +49,8 @@ def player(**fields):
 @pytest.fixture
 def world(monkeypatch):
     events = []
-    gi = SimpleNamespace(WriteByte=events.append, WritePosition=lambda p: None,
-                         WriteDir=lambda d: None, multicast=lambda o, to: None,
+    gi = SimpleNamespace(write_byte=events.append, write_position=lambda p: None,
+                         write_dir=lambda d: None, multicast=lambda o, to: None,
                          sound=lambda ent, ch, snd, *a: events.append(("sound", snd)),
                          soundindex=lambda name: name,
                          trace=lambda *a: SimpleNamespace(fraction=1.0, ent=None))

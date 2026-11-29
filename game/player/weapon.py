@@ -35,10 +35,10 @@ GRENADE_TIMER = 3.0
 GRENADE_MINSPEED = 400
 GRENADE_MAXSPEED = 800
 
-READY = local.weaponstate_t.WEAPON_READY
-ACTIVATING = local.weaponstate_t.WEAPON_ACTIVATING
-DROPPING = local.weaponstate_t.WEAPON_DROPPING
-FIRING = local.weaponstate_t.WEAPON_FIRING
+READY = local.WeaponState.READY
+ACTIVATING = local.WeaponState.ACTIVATING
+DROPPING = local.WeaponState.DROPPING
+FIRING = local.WeaponState.FIRING
 
 # what to change to without ammo, the first the player has both of: the
 # ammo, the weapon, and the ammo it needs (2: more than one)
@@ -93,9 +93,9 @@ def _attack_animation(ent: Any, back: int = 1) -> None:
 
 def _muzzle_flash(ent: Any, flash: int) -> None:
     gi = g_main.gi
-    gi.WriteByte(local.svc_muzzleflash)
-    gi.WriteShort(g_main.g_edicts.index(ent))
-    gi.WriteByte(flash | firing.silenced)
+    gi.write_byte(local.SVC_MUZZLEFLASH)
+    gi.write_short(g_main.g_edicts.index(ent))
+    gi.write_byte(flash | firing.silenced)
     gi.multicast(ent.s.origin, MULTICAST_PVS)
 
 
@@ -232,7 +232,7 @@ def pickup_weapon(ent: Any, other: Any) -> bool:
         return False
     dmflags = int(g_main.dmflags.value)
     pers = other.client.pers
-    index = local.ITEM_INDEX(ent.item)
+    index = local.item_index(ent.item)
     if (dmflags & shared.DF_WEAPONS_STAY or g_main.coop.value) and pers.inventory[index]:
         if not (ent.spawnflags & (local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM)) and (
                 not g_main.coop_pickup_weapons.value or ent.flags & local.FL_COOP_TAKEN):
@@ -305,9 +305,9 @@ def change_weapon(ent: Any) -> None:
 def no_ammo_weapon_change(ent: Any) -> None:
     inventory = ent.client.pers.inventory
     for ammo, weapon, needed in NO_AMMO_CHANGES:
-        count = inventory[local.ITEM_INDEX(g_items.find_item(ammo))]
+        count = inventory[local.item_index(g_items.find_item(ammo))]
         if (count > 1 if needed == 2 else count) and inventory[
-                local.ITEM_INDEX(g_items.find_item(weapon))]:
+                local.item_index(g_items.find_item(weapon))]:
             ent.client.newweapon = g_items.find_item(weapon)
             return
     ent.client.newweapon = g_items.find_item("blaster")
@@ -334,7 +334,7 @@ def use_weapon(ent: Any, item: Any) -> None:
         return
     if item.ammo and not g_main.g_select_empty.value and not item.flags & local.IT_AMMO:
         ammo = g_items.find_item(item.ammo)
-        count = ent.client.pers.inventory[local.ITEM_INDEX(ammo)]
+        count = ent.client.pers.inventory[local.item_index(ammo)]
         if not count:
             g_main.gi.cprintf(ent, shared.PRINT_HIGH,
                               f"No {ammo.pickup_name} for {item.pickup_name}.\n")
@@ -349,7 +349,7 @@ def use_weapon(ent: Any, item: Any) -> None:
 def drop_weapon(ent: Any, item: Any) -> None:
     if ent is None or item is None or int(g_main.dmflags.value) & shared.DF_WEAPONS_STAY:
         return
-    index = local.ITEM_INDEX(item)
+    index = local.item_index(item)
     client = ent.client
     if item in (client.pers.weapon, client.newweapon) and client.pers.inventory[index] == 1:
         g_main.gi.cprintf(ent, shared.PRINT_HIGH, "Can't drop current weapon\n")

@@ -39,8 +39,8 @@ def entity(**fields):
 def world(monkeypatch):
     log = []
     gi = SimpleNamespace(
-        WriteByte=lambda b: log.append(("byte", b)), WritePosition=lambda p: None,
-        WriteDir=lambda d: None, multicast=lambda origin, to: log.append(("multicast", to)),
+        write_byte=lambda b: log.append(("byte", b)), write_position=lambda p: None,
+        write_dir=lambda d: None, multicast=lambda origin, to: log.append(("multicast", to)),
         sound=lambda ent, ch, snd, *a: log.append(("sound", snd)), soundindex=lambda s: s,
         modelindex=lambda m: m, linkentity=lambda ent: None, pointcontents=lambda p: 0,
         trace=lambda *a: SimpleNamespace(fraction=1.0, ent=None, endpos=vec(), contents=0,
@@ -102,11 +102,11 @@ def test_a_hyperblaster_bolt(world):
 def test_a_grenade_bounces_then_explodes(world, monkeypatch):
     monkeypatch.setattr(g_weapon.local, "random", lambda: 0.7)
     grenade = entity(spawnflags=g_weapon.HAND_GRENADE, dmg=125, dmg_radius=165)
-    g_weapon.Grenade_Touch(grenade, entity(), None, None)
+    g_weapon.grenade_touch(grenade, entity(), None, None)
     assert ("sound", "weapons/hgrenb1a.wav") in world.log and world.freed == []
     target = entity(takedamage=1, maxs=vec(16, 16, 32), mins=vec(-16, -16, -24))
     target.s.origin[:] = (40, 0, -4)  # its centre 40 away
-    g_weapon.Grenade_Touch(grenade, target, None, None)
+    g_weapon.grenade_touch(grenade, target, None, None)
     assert world.hurt == [(target, 105, local.MOD_HANDGRENADE)]
     assert world.radius == [(125, target, local.MOD_HG_SPLASH)] and world.freed == [grenade]
 

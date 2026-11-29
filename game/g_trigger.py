@@ -82,14 +82,14 @@ def multi_trigger(ent: Any) -> None:
         ent.think = g_utils.free_edict
 
 
-def Use_Multi(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def use_multi(ent: Any, other: Any, activator: Any) -> None:
     if not ent or not activator:
         return
     ent.activator = activator
     multi_trigger(ent)
 
 
-def Touch_Multi(self: Any, other: Any, plane: Any, surf: Any) -> None:  # noqa: N802
+def touch_multi(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not self or not other:
         return
     if other.client:
@@ -115,7 +115,7 @@ def trigger_enable(self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
     self.solid = SOLID_TRIGGER
-    self.use = Use_Multi
+    self.use = use_multi
     g_main.gi.linkentity(self)
 
 
@@ -126,7 +126,7 @@ def SP_trigger_multiple(ent: Any) -> None:  # noqa: N802
         ent.noise_index = g_main.gi.soundindex(MULTI_SOUNDS[ent.sounds])
     if not ent.wait:
         ent.wait = 0.2
-    ent.touch = Touch_Multi
+    ent.touch = touch_multi
     ent.movetype = local.MOVETYPE_NONE
     ent.svflags |= SVF_NOCLIENT
     if ent.spawnflags & MULTI_TRIGGERED:
@@ -134,7 +134,7 @@ def SP_trigger_multiple(ent: Any) -> None:  # noqa: N802
         ent.use = trigger_enable
     else:
         ent.solid = SOLID_TRIGGER
-        ent.use = Use_Multi
+        ent.use = use_multi
     if _has_angles(ent):
         g_utils.set_movedir(ent)
     g_main.gi.setmodel(ent, ent.model)
@@ -179,7 +179,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
     if not self or not activator or not self.item or not activator.client:
         return
     gi, level = g_main.gi, g_main.level
-    index = local.ITEM_INDEX(self.item)
+    index = local.item_index(self.item)
     if not activator.client.pers.inventory[index]:
         if level.time < self.touch_debounce_time:
             return
@@ -320,7 +320,7 @@ def hurt_use(self: Any, other: Any, activator: Any) -> None:
         self.solid = SOLID_TRIGGER
         # Yamagi: hurts what's already in it at once (idle monsters don't move)
         touching: list[Any] = [None] * shared.MAX_EDICTS
-        count = g_main.gi.BoxEdicts(self.absmin, self.absmax, touching, shared.MAX_EDICTS,
+        count = g_main.gi.box_edicts(self.absmin, self.absmax, touching, shared.MAX_EDICTS,
                                     shared.AREA_SOLID)
         for ent in touching[:count]:
             hurt_touch(self, ent, None, None)

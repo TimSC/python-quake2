@@ -50,11 +50,11 @@ def game(monkeypatch):
 
 
 def index(name):
-    return local.ITEM_INDEX(g_items.find_item(name))
+    return local.item_index(g_items.find_item(name))
 
 
 def player(**inventory):
-    pers = local.client_persistant_t()
+    pers = local.ClientPersistent()
     pers.max_bullets, pers.max_shells, pers.max_cells = 200, 100, 200
     pers.max_rockets = pers.max_grenades = pers.max_slugs = 50
     for name, count in inventory.items():
@@ -111,7 +111,7 @@ def test_ammo_up_to_the_maximum(game):
 
 def test_better_armor_salvages_the_old(game):
     ent = player(Jacket_Armor=40)
-    assert g_items.Touch_Item(item_entity("Combat Armor"), ent, None, None) is None
+    assert g_items.touch_item(item_entity("Combat Armor"), ent, None, None) is None
     inventory = ent.client.pers.inventory
     # 50 + 40 * 0.3 / 0.6, the jacket armor gone
     assert inventory[index("Combat Armor")] == pytest.approx(70)
@@ -141,7 +141,7 @@ def test_the_pack_raises_the_limits(game):
 def test_health_sounds_by_size(game, count, sound):
     ent = player()
     ent.health = 50
-    g_items.Touch_Item(item_entity("Health", count=count, style=g_items.HEALTH_IGNORE_MAX),
+    g_items.touch_item(item_entity("Health", count=count, style=g_items.HEALTH_IGNORE_MAX),
                        ent, None, None)
     assert ("sound", sound) in game.log and ent.health == 50 + count
 
@@ -152,7 +152,7 @@ def test_a_dropped_quad_keeps_its_time(game):
     # a dead player's (dropped, and the player's)
     quad = item_entity("Quad Damage", spawnflags=local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM,
                        nextthink=22.0)
-    g_items.Touch_Item(quad, ent, None, None)
+    g_items.touch_item(quad, ent, None, None)
     # used at once, with the 12 seconds it had left
     assert ent.client.quad_framenum == 100 + 120
     assert ent.client.pers.inventory[index("Quad Damage")] == 0
@@ -166,7 +166,7 @@ def test_coop_keeps_the_keys_in_place(game):
     key = item_entity("Blue Key")
     assert g_items.pickup_key(key, ent)
     assert not g_items.pickup_key(key, ent)  # one each
-    g_items.Touch_Item(key, player(), None, None)
+    g_items.touch_item(key, player(), None, None)
     assert ("free", key) not in game.log
 
 

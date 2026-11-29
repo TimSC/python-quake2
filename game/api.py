@@ -15,8 +15,7 @@ GAME_API_VERSION = 3
 @dataclass(slots=True)
 class GameImports:
     """The server's functions the game calls (Yamagi's game_import_t, filled by
-    server.sv_game). They keep the C API's names while the game's modules are in
-    the C's style."""
+    server.sv_game), with PEP 8 names (``write_byte`` for WriteByte, ...)."""
 
     # messages
     bprintf: Callable[..., None] | None = None
@@ -37,32 +36,32 @@ class GameImports:
     # collision
     trace: Callable[..., Any] | None = None
     pointcontents: Callable[..., int] | None = None
-    inPVS: Callable[..., bool] | None = None  # noqa: N815
-    inPHS: Callable[..., bool] | None = None  # noqa: N815
-    SetAreaPortalState: Callable[[int, bool], None] | None = None  # noqa: N815
-    AreasConnected: Callable[[int, int], bool] | None = None  # noqa: N815
+    in_pvs: Callable[..., bool] | None = None
+    in_phs: Callable[..., bool] | None = None
+    set_area_portal_state: Callable[[int, bool], None] | None = None
+    areas_connected: Callable[[int, int], bool] | None = None
     # an entity isn't sent or collided with until it's linked; relinked
     # whenever its size, position or solidity changes
     linkentity: Callable[..., None] | None = None
     unlinkentity: Callable[..., None] | None = None  # before freeing an entity
-    BoxEdicts: Callable[..., Any] | None = None  # noqa: N815
-    Pmove: Callable[..., None] | None = None  # noqa: N815  # shared with the client's prediction
+    box_edicts: Callable[..., Any] | None = None
+    pmove: Callable[..., None] | None = None  # shared with the client's prediction
     # messages to the clients
     multicast: Callable[..., None] | None = None
     unicast: Callable[..., None] | None = None
-    WriteChar: Callable[[int], None] | None = None  # noqa: N815
-    WriteByte: Callable[[int], None] | None = None  # noqa: N815
-    WriteShort: Callable[[int], None] | None = None  # noqa: N815
-    WriteLong: Callable[[int], None] | None = None  # noqa: N815
-    WriteFloat: Callable[[float], None] | None = None  # noqa: N815
-    WriteString: Callable[[str], None] | None = None  # noqa: N815
-    WritePosition: Callable[..., None] | None = None  # noqa: N815
-    WriteDir: Callable[..., None] | None = None  # noqa: N815  # one byte, very coarse
-    WriteAngle: Callable[[float], None] | None = None  # noqa: N815
+    write_char: Callable[[int], None] | None = None
+    write_byte: Callable[[int], None] | None = None
+    write_short: Callable[[int], None] | None = None
+    write_long: Callable[[int], None] | None = None
+    write_float: Callable[[float], None] | None = None
+    write_string: Callable[[str], None] | None = None
+    write_position: Callable[..., None] | None = None
+    write_dir: Callable[..., None] | None = None  # one byte, very coarse
+    write_angle: Callable[[float], None] | None = None
     # the memory tags
-    TagMalloc: Callable[..., Any] | None = None  # noqa: N815
-    TagFree: Callable[..., None] | None = None  # noqa: N815
-    FreeTags: Callable[[int], None] | None = None  # noqa: N815
+    tag_malloc: Callable[..., Any] | None = None
+    tag_free: Callable[..., None] | None = None
+    free_tags: Callable[[int], None] | None = None
     # cvars
     cvar: Callable[..., Any] | None = None
     cvar_set: Callable[..., Any] | None = None
@@ -72,8 +71,8 @@ class GameImports:
     argv: Callable[[int], str] | None = None
     args: Callable[[], str] | None = None  # every argument after the command
     # commands for the server's console, as if typed (map changes)
-    AddCommandString: Callable[[str], None] | None = None  # noqa: N815
-    DebugGraph: Callable[[float, int], None] | None = None  # noqa: N815
+    add_command_string: Callable[[str], None] | None = None
+    debug_graph: Callable[[float, int], None] | None = None
 
 
 @dataclass(slots=True)

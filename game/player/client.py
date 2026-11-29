@@ -4,7 +4,7 @@ and each command's movement (``client_think``).
 
 The spawn functions (``SP_info_player_start``, ...) and the callbacks the
 save games name (``player_pain``, ``player_die``, ``body_die``,
-``SP_FixCoopSpots``, ...) keep their C names: the spawn and save tables
+``fix_coop_spots``, ...) keep their C names: the spawn and save tables
 find them by name.
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
@@ -24,7 +24,7 @@ from common.shared.shared import TO_SHORT, Info_SetValueForKey, Info_ValueForKey
 from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_svcmds, g_utils
 from game.header import game as game_h
 from game.header import local
-from game.header.game import solid_t
+from game.header.game import SOLID_BBOX, SOLID_NOT
 from game.monster.misc import player as frames
 from game.player import hud as p_hud
 from game.player import trail as p_trail
@@ -113,16 +113,16 @@ def _number(ent: Any) -> int:
 
 def _muzzle_flash(ent: Any, flash: int) -> None:
     gi = g_main.gi
-    gi.WriteByte(local.svc_muzzleflash)
-    gi.WriteShort(_number(ent))
-    gi.WriteByte(flash)
+    gi.write_byte(local.SVC_MUZZLEFLASH)
+    gi.write_short(_number(ent))
+    gi.write_byte(flash)
     gi.multicast(ent.s.origin, MULTICAST_PVS)
 
 
 def _stuff(ent: Any, text: str) -> None:
     gi = g_main.gi
-    gi.WriteByte(local.svc_stufftext)
-    gi.WriteString(text)
+    gi.write_byte(local.SVC_STUFFTEXT)
+    gi.write_string(text)
     gi.unicast(ent, True)
 
 
@@ -144,7 +144,7 @@ def _player_edicts() -> list[Any]:
 
 # Spawn points
 
-def SP_FixCoopSpots(self: Any) -> None:  # noqa: N802
+def fix_coop_spots(self: Any) -> None:
     """Gives a coop spot the name of the start it's by (an ugly fix of some maps)."""
     if self is None:
         return
@@ -161,7 +161,7 @@ def SP_FixCoopSpots(self: Any) -> None:  # noqa: N802
             return
 
 
-def SP_CreateCoopSpots(self: Any) -> None:  # noqa: N802
+def create_coop_spots(self: Any) -> None:
     """Security has no coop spots: three by the jail."""
     if self is None or not _mapname_is("security"):
         return
@@ -188,7 +188,7 @@ def _create_unnamed_spawnpoint(self: Any, mapname: str, spotname: str) -> None:
     spot.s.angles[1] = self.s.angles[1]
 
 
-def SP_CreateUnnamedSpawn(self: Any) -> None:  # noqa: N802
+def create_unnamed_spawn(self: Any) -> None:
     """Some maps have no unnamed start, where a map loaded from the console
     starts the player: one where the previous map's would put them."""
     if self is None:
@@ -201,10 +201,10 @@ def SP_info_player_start(self: Any) -> None:  # noqa: N802
     """QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32): a level's start."""
     if self is None:
         return
-    self.think = SP_CreateUnnamedSpawn
+    self.think = create_unnamed_spawn
     self.nextthink = g_main.level.time + local.FRAMETIME
     if g_main.coop.value and _mapname_is("security"):
-        self.think = SP_CreateCoopSpots  # one of the gross, ugly, disgusting hacks
+        self.think = create_coop_spots  # one of the gross, ugly, disgusting hacks
         self.nextthink = g_main.level.time + local.FRAMETIME
 
 
@@ -226,7 +226,7 @@ def SP_info_player_coop(self: Any) -> None:  # noqa: N802
         g_utils.free_edict(self)
         return
     if any(_mapname_is(name) for name in COOP_SPOT_FIX_MAPS):
-        self.think = SP_FixCoopSpots
+        self.think = fix_coop_spots
         self.nextthink = g_main.level.time + local.FRAMETIME
 
 
@@ -325,7 +325,7 @@ def toss_client_weapon(self: Any) -> None:
         drop = g_items.drop_item(self, g_items.find_item_by_classname("item_quad"))
         client.v_angle[YAW] -= spread
         drop.spawnflags |= local.DROPPED_PLAYER_ITEM
-        drop.touch = g_items.Touch_Item
+        drop.touch = g_items.touch_item
         drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
         drop.think = g_utils.free_edict
 
@@ -359,7 +359,7 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         return
     client, gi = self.client, g_main.gi
     shared.VectorClear(self.avelocity)
-    self.takedamage = local.damage_t.DAMAGE_YES.value
+    self.takedamage = local.DAMAGE_YES
     self.movetype = local.MOVETYPE_TOSS
     self.s.modelindex2 = 0  # the weapon model goes
     self.s.angles[0] = 0
@@ -394,7 +394,7 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         for _ in range(4):
             g_misc.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
         g_misc.throw_client_head(self, damage)
-        self.takedamage = local.damage_t.DAMAGE_NO.value
+        self.takedamage = local.DAMAGE_NO
     elif not self.deadflag:
         players.death_animation = (players.death_animation + 1) % 3
         client.anim_priority = local.ANIM_DEATH
@@ -418,9 +418,9 @@ def init_client_persistant(client: Any) -> None:
     """A new player's state: the blaster and full health."""
     if client is None:
         return
-    pers = client.pers = local.client_persistant_t()
+    pers = client.pers = local.ClientPersistent()
     item = g_items.find_item("Blaster")
-    pers.selected_item = local.ITEM_INDEX(item)
+    pers.selected_item = local.item_index(item)
     pers.inventory[pers.selected_item] = 1
     pers.weapon = item
     pers.health = pers.max_health = 100
@@ -436,7 +436,7 @@ def init_client_persistant(client: Any) -> None:
 def init_client_resp(client: Any) -> None:
     if client is None:
         return
-    client.resp = local.client_respawn_t()
+    client.resp = local.ClientRespawn()
     client.resp.enterframe = g_main.level.framenum
     # a copy, as the C's struct assignment: the port shared one, so the
     # keys kept at death were cleared with the inventory
@@ -632,7 +632,7 @@ def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
         g_misc.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
     self.s.origin[2] -= 48
     g_misc.throw_client_head(self, damage)
-    self.takedamage = local.damage_t.DAMAGE_NO.value
+    self.takedamage = local.DAMAGE_NO
 
 
 def _copy_to_body_queue(ent: Any) -> None:
@@ -654,7 +654,7 @@ def _copy_to_body_queue(ent: Any) -> None:
     body.owner = ent.owner
     body.movetype = ent.movetype
     body.die = body_die
-    body.takedamage = local.damage_t.DAMAGE_YES.value
+    body.takedamage = local.DAMAGE_YES
     g_main.gi.linkentity(body)
 
 
@@ -666,7 +666,7 @@ def respawn(self: Any) -> None:
     if self is None:
         return
     if not (int(g_main.deathmatch.value) or int(g_main.coop.value)):
-        g_main.gi.AddCommandString("menu_loadgame\n")  # the whole server starts again
+        g_main.gi.add_command_string("menu_loadgame\n")  # the whole server starts again
         return
     if self.movetype != local.MOVETYPE_NOCLIP:
         _copy_to_body_queue(self)  # spectators leave no body
@@ -754,7 +754,7 @@ def put_client_in_server(ent: Any) -> None:
         if resp.score > client.pers.score:
             client.pers.score = resp.score
     else:
-        resp = local.client_respawn_t()
+        resp = local.ClientRespawn()
         client_userinfo_changed(ent, None)
 
     # all but the persistent state goes
@@ -768,13 +768,13 @@ def put_client_in_server(ent: Any) -> None:
 
     ent.groundentity = None
     ent.client = g_main.game.clients[index]
-    ent.takedamage = local.damage_t.DAMAGE_AIM.value
+    ent.takedamage = local.DAMAGE_AIM
     ent.movetype = local.MOVETYPE_WALK
     ent.viewheight = 22
     ent.inuse = True
     ent.classname = "player"
     ent.mass = 200
-    ent.solid = solid_t.SOLID_BBOX.value
+    ent.solid = SOLID_BBOX
     ent.deadflag = local.DEAD_NO
     ent.air_finished = g_main.level.time + 12
     ent.clipmask = shared.MASK_PLAYERSOLID
@@ -819,7 +819,7 @@ def put_client_in_server(ent: Any) -> None:
         client.chase_target = None
         client.resp.spectator = True
         ent.movetype = local.MOVETYPE_NOCLIP
-        ent.solid = solid_t.SOLID_NOT.value
+        ent.solid = SOLID_NOT
         ent.svflags |= game_h.SVF_NOCLIENT
         ent.client.ps.gunindex = 0
         g_main.gi.linkentity(ent)
@@ -940,7 +940,7 @@ def client_disconnect(ent: Any) -> None:
     _muzzle_flash(ent, shared.MZ_LOGOUT)
     g_main.gi.unlinkentity(ent)
     ent.s.modelindex = 0
-    ent.solid = solid_t.SOLID_NOT.value
+    ent.solid = SOLID_NOT
     ent.inuse = False
     ent.classname = "disconnected"
     ent.client.pers.connected = False

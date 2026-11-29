@@ -248,3 +248,8 @@ Found later:
   single player the other ten take model configstrings, and every model
   after them has another index than Yamagi's (the demos differ). Indent the
   ten under the `if`.
+- [ ] **The accelerated moves lack Yamagi's zero guards** (`game/g_func.py`,
+  `plat_Accelerate`): Yamagi returns when `move_speed` is 0 and when the
+  move's `distance` is 0, before dividing by them; the port divides. The
+  sums keep them away from 0 in the maps, so nothing changes in play, but a
+  0 raises in Python where the C gets inf. Add the two guards.

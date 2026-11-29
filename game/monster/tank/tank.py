@@ -44,6 +44,7 @@ from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_BRUTAL,
     AI_STAND_GROUND,
+    DAMAGE_YES,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -51,7 +52,6 @@ from game.header.local import (
     GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.sounds import Sounds
@@ -62,7 +62,6 @@ sounds = Sounds(pain="tank/tnkpain2.wav", thud="tank/tnkdeth2.wav", idle="tank/t
                 strike="tank/tnkatck5.wav",
                 sight="tank/sight1.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def tank_sight(self: Any, other: Any) -> None:
@@ -154,7 +153,7 @@ def tank_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = tank_move_pain3
 
 
-def TankBlaster(self: Any) -> None:  # noqa: N802
+def tank_blaster(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -176,11 +175,11 @@ def TankBlaster(self: Any) -> None:  # noqa: N802
     monster_fire_blaster(self, start, dir, 30, 800, flash_number, EF_BLASTER)
 
 
-def TankStrike(self: Any) -> None:  # noqa: N802
+def tank_strike(self: Any) -> None:
     g_main.gi.sound(self, CHAN_WEAPON, sounds.strike, 1, ATTN_NORM, 0)
 
 
-def TankRocket(self: Any) -> None:  # noqa: N802
+def tank_rocket(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -203,7 +202,7 @@ def TankRocket(self: Any) -> None:  # noqa: N802
     monster_fire_rocket(self, start, dir, 50, 550, flash_number)
 
 
-def TankMachineGun(self: Any) -> None:  # noqa: N802
+def tank_machine_gun(self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -404,10 +403,11 @@ tank_move_pain3 = Move(_frame.FRAME_pain301, _frame.FRAME_pain316,
                               think={15: tank_footstep}), tank_run)
 tank_move_attack_blast = Move(_frame.FRAME_attak101, _frame.FRAME_attak116,
                               frames(ai_charge, 0, 0, 0, 0, -1, -2, -1, -1, count=16,
-                                     think={9: TankBlaster, 12: TankBlaster, 15: TankBlaster}),
+                                     think={9: tank_blaster, 12: tank_blaster, 15: tank_blaster}),
                               tank_reattack_blaster)
 tank_move_reattack_blast = Move(_frame.FRAME_attak111, _frame.FRAME_attak116,
-                                frames(ai_charge, count=6, think={2: TankBlaster, 5: TankBlaster}),
+                                frames(ai_charge, count=6,
+                                       think={2: tank_blaster, 5: tank_blaster}),
                                 tank_reattack_blaster)
 tank_move_attack_post_blast = Move(_frame.FRAME_attak117, _frame.FRAME_attak122,
                                    frames(ai_move, 0, 0, 2, 3, 2, -2, think={5: tank_footstep}),
@@ -416,7 +416,7 @@ tank_move_attack_strike = Move(_frame.FRAME_attak201, _frame.FRAME_attak238,
                                frames(ai_move, 3, 2, 2, 1, 6, 7, 9, 2, 1, 2, 2, 2, 0, 0, 0, 0, -2,
                                       -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -3, -10,
                                       -10, -2, -3, -2, think={6: tank_footstep, 10: tank_footstep,
-                                      18: tank_windup, 25: TankStrike, 37: tank_footstep}),
+                                      18: tank_windup, 25: tank_strike, 37: tank_footstep}),
                                tank_poststrike)
 tank_move_attack_pre_rocket = Move(_frame.FRAME_attak301, _frame.FRAME_attak321,
                                    frames(ai_charge, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 7, 7,
@@ -424,7 +424,7 @@ tank_move_attack_pre_rocket = Move(_frame.FRAME_attak301, _frame.FRAME_attak321,
                                    tank_doattack_rocket)
 tank_move_attack_fire_rocket = Move(_frame.FRAME_attak322, _frame.FRAME_attak330,
                                     frames(ai_charge, -3, 0, 0, 0, 0, 0, 0, 0, -1,
-                                           think={2: TankRocket, 5: TankRocket, 8: TankRocket}),
+                                           think={2: tank_rocket, 5: tank_rocket, 8: tank_rocket}),
                                     tank_refire_rocket)
 tank_move_attack_post_rocket = Move(_frame.FRAME_attak331, _frame.FRAME_attak353,
                                     frames(ai_charge, 0, -1, -1, 0, 2, 3, 4, 2, 0, 0, 0, -9, -8,
@@ -432,13 +432,8 @@ tank_move_attack_post_rocket = Move(_frame.FRAME_attak331, _frame.FRAME_attak353
                                     tank_run)
 tank_move_attack_chain = Move(_frame.FRAME_attak401, _frame.FRAME_attak429,
                               frames(ai_charge, count=5) +
-                              frames(None, count=19, think={0: TankMachineGun, 1: TankMachineGun,
-                                     2: TankMachineGun, 3: TankMachineGun, 4: TankMachineGun,
-                                     5: TankMachineGun, 6: TankMachineGun, 7: TankMachineGun,
-                                     8: TankMachineGun, 9: TankMachineGun, 10: TankMachineGun,
-                                     11: TankMachineGun, 12: TankMachineGun, 13: TankMachineGun,
-                                     14: TankMachineGun, 15: TankMachineGun, 16: TankMachineGun,
-                                     17: TankMachineGun, 18: TankMachineGun}) +
+                              frames(None, count=19,
+                                     think=dict.fromkeys(range(19), tank_machine_gun)) +
                               frames(ai_charge, count=5), tank_run)
 tank_move_death = Move(_frame.FRAME_death101, _frame.FRAME_death132,
                        frames(ai_move, -7, -2, -2, 1, 3, 6, 1, 1, 2, 0, 0, 0, -2, 0, 0, -3, 0, 0,

@@ -19,7 +19,7 @@ from common.shared import rand
 from common.shared import shared as shared_c
 from game import g_combat, g_main
 from game.header import local
-from game.header.game import SOLID_NOT, SVF_MONSTER, edict_t
+from game.header.game import SOLID_NOT, SVF_MONSTER
 
 MOVEDIR_UP = np.array([0, 0, 1], dtype=np.float32)
 MOVEDIR_DOWN = np.array([0, 0, -1], dtype=np.float32)
@@ -284,7 +284,7 @@ def free_edict(ent: Any) -> None:
         kept += local.BODY_QUEUE_SIZE
     if g_main.g_edicts.index(ent) <= kept:
         return
-    ent.__dict__.update(edict_t().__dict__)
+    ent.clear()
     ent.classname = "freed"
     ent.freetime = g_main.level.time
     ent.inuse = False
@@ -297,7 +297,7 @@ def touch_triggers(ent: Any) -> None:
     if (ent.client or ent.svflags & SVF_MONSTER) and ent.health <= 0:
         return
     touched = [None] * shared.MAX_EDICTS
-    count = g_main.gi.BoxEdicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
+    count = g_main.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
                                 shared.AREA_TRIGGERS)
     # one may be removed by an earlier one's touch (a killtarget)
     for hit in touched[:count]:

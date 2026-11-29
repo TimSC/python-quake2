@@ -32,12 +32,12 @@ from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_STAND_GROUND,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MELEE_DISTANCE,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.gladiator import gladiator_h
@@ -50,7 +50,6 @@ sounds = Sounds(pain1="gladiator/pain.wav", pain2="gladiator/gldpain2.wav",
                 search="gladiator/gldsrch1.wav", sight="gladiator/sight.wav")
 footsteps = Footsteps("gladiator/step1.wav", "gladiator/step2.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def gladiator_footstep(self: Any) -> None:
@@ -102,7 +101,7 @@ def gladiator_run(self: Any) -> None:
         self.monsterinfo.currentmove = gladiator_move_run
 
 
-def GaldiatorMelee(self: Any) -> None:  # noqa: N802
+def gladiator_melee_hit(self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -119,7 +118,7 @@ def gladiator_melee(self: Any) -> None:
     self.monsterinfo.currentmove = gladiator_move_attack_melee
 
 
-def GladiatorGun(self: Any) -> None:  # noqa: N802
+def gladiator_gun(self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -257,10 +256,10 @@ gladiator_move_run = Move(_frame.FRAME_run1, _frame.FRAME_run6,
                                  5: gladiator_footstep}))
 gladiator_move_attack_melee = Move(_frame.FRAME_melee1, _frame.FRAME_melee17,
                                    frames(ai_charge, count=17, think={4: gladiator_cleaver_swing,
-                                          6: GaldiatorMelee, 10: gladiator_cleaver_swing,
-                                          13: GaldiatorMelee}), gladiator_run)
+                                          6: gladiator_melee_hit, 10: gladiator_cleaver_swing,
+                                          13: gladiator_melee_hit}), gladiator_run)
 gladiator_move_attack_gun = Move(_frame.FRAME_attack1, _frame.FRAME_attack9,
-                                 frames(ai_charge, count=9, think={3: GladiatorGun}),
+                                 frames(ai_charge, count=9, think={3: gladiator_gun}),
                                  gladiator_run)
 gladiator_move_pain = Move(_frame.FRAME_pain1, _frame.FRAME_pain6,
                            frames(ai_move, count=6), gladiator_run)

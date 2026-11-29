@@ -32,11 +32,13 @@ from game.g_monster import (
 )
 from game.g_utils import free_edict, project_source, vector_to_angles
 from game.header import local
-from game.header.game import SVF_DEADMONSTER, solid_t
+from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_DUCKED,
     AI_HOLD_FRAME,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -47,7 +49,6 @@ from game.header.local import (
     RANGE_MELEE,
     RANGE_MID,
     crandom,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.soldier import soldier_h
@@ -61,9 +62,6 @@ sounds = Sounds(idle="soldier/solidle1.wav", sight1="soldier/solsght1.wav",
 footsteps = Footsteps("player/step1.wav", "player/step2.wav", "player/step3.wav",
                       "player/step4.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-SOLID_BBOX = solid_t.SOLID_BBOX.value
 blaster_flash = (shared.MZ2_SOLDIER_BLASTER_1, shared.MZ2_SOLDIER_BLASTER_2,
                  shared.MZ2_SOLDIER_BLASTER_3, shared.MZ2_SOLDIER_BLASTER_4,
                  shared.MZ2_SOLDIER_BLASTER_5, shared.MZ2_SOLDIER_BLASTER_6,

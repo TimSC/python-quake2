@@ -23,7 +23,7 @@ from common.shared.shared import vec3_origin
 from game import g_ai, g_cmds, g_items, g_main, g_monster, g_utils
 from game.header import local
 from game.header.game import SVF_MONSTER
-from game.header.local import svc_temp_entity
+from game.header.local import SVC_TEMP_ENTITY
 
 TE_BLOOD = shared.temp_event_t.TE_BLOOD.value
 TE_SPARKS = shared.temp_event_t.TE_SPARKS.value
@@ -99,10 +99,10 @@ def killed(target: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
 def spawn_damage(kind: int, origin: Any, normal: Any) -> None:
     """The temporary entity for a hit: blood, sparks."""
     gi = g_main.gi
-    gi.WriteByte(svc_temp_entity)
-    gi.WriteByte(kind)
-    gi.WritePosition(origin)
-    gi.WriteDir(normal)
+    gi.write_byte(SVC_TEMP_ENTITY)
+    gi.write_byte(kind)
+    gi.write_position(origin)
+    gi.write_dir(normal)
     gi.multicast(origin, MULTICAST_PVS)
 
 

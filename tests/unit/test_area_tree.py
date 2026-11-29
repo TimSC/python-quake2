@@ -20,7 +20,7 @@ class Ent:
     absmin: np.ndarray
     absmax: np.ndarray
     solid: int = game_h.SOLID_BBOX
-    area: game_h.link_t = field(default_factory=game_h.link_t)
+    area: game_h.Link = field(default_factory=game_h.Link)
 
 
 def build() -> sv_world.AreaNode:

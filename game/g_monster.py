@@ -3,7 +3,7 @@ loop, the ground and the water, starting them up, waking them and their deaths'
 targets.
 
 The callbacks the save games name keep their C names (``monster_think``,
-``monster_use``, ``walkmonster_start_go``, ``M_FliesOn``, ...).
+``monster_use``, ``walkmonster_start_go``, ``flies_on``, ...).
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
@@ -32,9 +32,9 @@ NO_PAUSE = 100000000  # stands until it sees something
 
 def _muzzle_flash(self: Any, start: Any, flashtype: int) -> None:
     gi = g_main.gi
-    gi.WriteByte(local.svc_muzzleflash2)
-    gi.WriteShort(g_main.g_edicts.index(self))
-    gi.WriteByte(flashtype)
+    gi.write_byte(local.SVC_MUZZLEFLASH2)
+    gi.write_short(g_main.g_edicts.index(self))
+    gi.write_byte(flashtype)
     gi.multicast(start, shared.multicast_t.MULTICAST_PVS.value)
 
 
@@ -98,19 +98,19 @@ def monster_fire_bfg(self: Any, start: Any, aimdir: Any, damage: int, speed: int
 # a dead monster's flies
 
 
-def M_FliesOff(self: Any) -> None:  # noqa: N802
+def flies_off(self: Any) -> None:
     if not self:
         return
     self.s.effects &= ~shared.EF_FLIES
     self.s.sound = 0
 
 
-def M_FliesOn(self: Any) -> None:  # noqa: N802
+def flies_on(self: Any) -> None:
     if not self or self.waterlevel:
         return
     self.s.effects |= shared.EF_FLIES
     self.s.sound = g_main.gi.soundindex("infantry/inflies1.wav")
-    self.think = M_FliesOff
+    self.think = flies_off
     self.nextthink = g_main.level.time + 60
 
 
@@ -120,7 +120,7 @@ def fly_check(self: Any) -> None:
         return
     if local.random() > 0.5:
         return
-    self.think = M_FliesOn
+    self.think = flies_on
     self.nextthink = g_main.level.time + 5 + 10 * local.random()
 
 
@@ -224,7 +224,7 @@ def world_effects(ent: Any) -> None:
         ent.damage_debounce_time = 0
 
 
-def M_droptofloor(ent: Any) -> None:  # noqa: N802
+def drop_to_floor(ent: Any) -> None:
     if not ent:
         return
     end = [0, 0, 0]
@@ -402,7 +402,7 @@ def monster_start(self: Any) -> bool:
     self.nextthink = level.time + local.FRAMETIME
     self.svflags |= SVF_MONSTER
     self.s.renderfx |= shared.RF_FRAMELERP
-    self.takedamage = local.damage_t.DAMAGE_AIM.value
+    self.takedamage = local.DAMAGE_AIM
     self.air_finished = level.time + 12
     self.use = monster_use
     if not self.max_health:
@@ -412,7 +412,7 @@ def monster_start(self: Any) -> bool:
     self.deadflag = local.DEAD_NO
     self.svflags &= ~SVF_DEADMONSTER
     if not info.checkattack:
-        info.checkattack = g_ai.M_CheckAttack
+        info.checkattack = g_ai.check_attack
     shared.VectorCopy(self.s.origin, self.s.old_origin)
     if g_main.st.item:
         self.item = g_items.find_item_by_classname(g_main.st.item)
@@ -499,7 +499,7 @@ def walkmonster_start_go(self: Any) -> None:
     if not self:
         return
     if not (self.spawnflags & SPAWN_TRIGGERED) and g_main.level.time < 1:
-        M_droptofloor(self)
+        drop_to_floor(self)
         if self.groundentity and not m_move.walk_move(self, 0, 0):
             g_main.gi.dprintf("%s in solid at %s\n", self.classname,
                               g_utils.vtos(self.s.origin))

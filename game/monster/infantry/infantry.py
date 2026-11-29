@@ -30,11 +30,13 @@ from game.g_monster import monster_fire_bullet, walkmonster_start
 from game.g_utils import free_edict, project_source
 from game.g_weapon import fire_hit
 from game.header import local
-from game.header.game import SVF_DEADMONSTER, solid_t
+from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_DUCKED,
     AI_HOLD_FRAME,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -44,7 +46,6 @@ from game.header.local import (
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
     RANGE_MELEE,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.infantry import infantry_h
@@ -58,9 +59,6 @@ sounds = Sounds(pain1="infantry/infpain1.wav", pain2="infantry/infpain2.wav",
                 idle="infantry/infidle1.wav")
 footsteps = Footsteps("infantry/step1.wav", "infantry/step2.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-SOLID_BBOX = solid_t.SOLID_BBOX.value
 aimangles = [
     [0.0, 5.0, 0.0],
     [10.0, 15.0, 0.0],
@@ -132,7 +130,7 @@ def infantry_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         g_main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
 
 
-def InfantryMachineGun(self: Any) -> None:  # noqa: N802
+def infantry_machine_gun(self: Any) -> None:
     if not self:
         return
     target = [0.0, 0.0, 0.0]
@@ -265,7 +263,7 @@ def infantry_cock_gun(self: Any) -> None:
 def infantry_fire(self: Any) -> None:
     if not self:
         return
-    InfantryMachineGun(self)
+    infantry_machine_gun(self)
     if g_main.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
@@ -362,13 +360,13 @@ infantry_move_death1 = Move(_frame.FRAME_death101, _frame.FRAME_death120,
 infantry_move_death2 = Move(_frame.FRAME_death201, _frame.FRAME_death225,
                             frames(ai_move, 0, 1, 5, -1, 0, 1, 1, 4, 3, 0, -2, -2, -3, -1, -2, 0,
                                    2, 2, 3, -10, -7, -8, -6, 4, 0, think={5: infantry_footstep,
-                                   6: infantry_footstep, 10: InfantryMachineGun,
-                                   11: InfantryMachineGun, 12: InfantryMachineGun,
-                                   13: InfantryMachineGun, 14: InfantryMachineGun,
-                                   15: InfantryMachineGun, 16: InfantryMachineGun,
-                                   17: InfantryMachineGun, 18: InfantryMachineGun,
-                                   19: InfantryMachineGun, 20: InfantryMachineGun,
-                                   21: InfantryMachineGun}), infantry_dead)
+                                   6: infantry_footstep, 10: infantry_machine_gun,
+                                   11: infantry_machine_gun, 12: infantry_machine_gun,
+                                   13: infantry_machine_gun, 14: infantry_machine_gun,
+                                   15: infantry_machine_gun, 16: infantry_machine_gun,
+                                   17: infantry_machine_gun, 18: infantry_machine_gun,
+                                   19: infantry_machine_gun, 20: infantry_machine_gun,
+                                   21: infantry_machine_gun}), infantry_dead)
 infantry_move_death3 = Move(_frame.FRAME_death301, _frame.FRAME_death309,
                             frames(ai_move, 0, 0, 0, -6, -11, -3, -11, 0, 0), infantry_dead)
 infantry_move_duck = Move(_frame.FRAME_duck01, _frame.FRAME_duck05,

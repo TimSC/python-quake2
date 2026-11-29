@@ -26,13 +26,14 @@ from game.header.local import (
     AI_DUCKED,
     AI_HOLD_FRAME,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MELEE_DISTANCE,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
     RANGE_MELEE,
-    damage_t,
 )
 from game.monster.chick import chick_h
 from game.monster.frames import Move, frames
@@ -47,15 +48,13 @@ sounds = Sounds(missile_prelaunch="chick/chkatck1.wav", missile_launch="chick/ch
                 search="chick/chksrch1.wav")
 footsteps = Footsteps("bitch/step1.wav", "bitch/step2.wav")
 
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def chick_footstep(self: Any) -> None:
     footsteps.play(self)
 
 
-def ChickMoan(self: Any) -> None:  # noqa: N802
+def chick_moan(self: Any) -> None:
     if not self:
         return
     if local.random() < 0.5:
@@ -214,7 +213,7 @@ def chick_dodge(self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = chick_move_duck
 
 
-def ChickSlash(self: Any) -> None:  # noqa: N802
+def chick_slash_hit(self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -223,7 +222,7 @@ def ChickSlash(self: Any) -> None:  # noqa: N802
     fire_hit(self, aim, (10 + (rand.randk() % 6)), 100)
 
 
-def ChickRocket(self: Any) -> None:  # noqa: N802
+def chick_rocket(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -240,13 +239,13 @@ def ChickRocket(self: Any) -> None:  # noqa: N802
     monster_fire_rocket(self, start, dir, 50, 500, MZ2_CHICK_ROCKET_1)
 
 
-def Chick_PreAttack1(self: Any) -> None:  # noqa: N802
+def chick_pre_attack1(self: Any) -> None:
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.missile_prelaunch, 1, ATTN_NORM, 0)
 
 
-def ChickReload(self: Any) -> None:  # noqa: N802
+def chick_reload(self: Any) -> None:
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.missile_reload, 1, ATTN_NORM, 0)
@@ -346,7 +345,7 @@ def SP_monster_chick(self: Any) -> None:  # noqa: N802
 
 _frame = chick_h
 chick_move_fidget = Move(_frame.FRAME_stand201, _frame.FRAME_stand230,
-                         frames(ai_stand, count=30, think={8: ChickMoan}), chick_stand)
+                         frames(ai_stand, count=30, think={8: chick_moan}), chick_stand)
 chick_move_stand = Move(_frame.FRAME_stand101, _frame.FRAME_stand130,
                         frames(ai_stand, count=30, think={29: chick_fidget}))
 chick_move_start_run = Move(_frame.FRAME_walk01, _frame.FRAME_walk10,
@@ -375,18 +374,18 @@ chick_move_duck = Move(_frame.FRAME_duck01, _frame.FRAME_duck07,
                               2: chick_duck_hold, 4: chick_duck_up}), chick_run)
 chick_move_start_attack1 = Move(_frame.FRAME_attak101, _frame.FRAME_attak113,
                                 frames(ai_charge, 0, 0, 0, 4, 0, -3, 3, 5, 7, count=13,
-                                       think={0: Chick_PreAttack1, 8: chick_footstep,
+                                       think={0: chick_pre_attack1, 8: chick_footstep,
                                        12: chick_attack1}))
 chick_move_attack1 = Move(_frame.FRAME_attak114, _frame.FRAME_attak127,
                           frames(ai_charge, 19, -6, -5, -2, -7, 0, 1, 10, 4, 5, 6, 6, 4, 3,
-                                 think={0: ChickRocket, 2: chick_footstep, 4: chick_footstep,
-                                 7: ChickReload, 9: chick_footstep, 12: chick_footstep,
+                                 think={0: chick_rocket, 2: chick_footstep, 4: chick_footstep,
+                                 7: chick_reload, 9: chick_footstep, 12: chick_footstep,
                                  13: chick_rerocket}))
 chick_move_end_attack1 = Move(_frame.FRAME_attak128, _frame.FRAME_attak132,
                               frames(ai_charge, -3, 0, -6, -4, -2, think={4: chick_footstep}),
                               chick_run)
 chick_move_slash = Move(_frame.FRAME_attak204, _frame.FRAME_attak212,
-                        frames(ai_charge, 1, 7, -7, 1, -1, 1, 0, 1, -2, think={1: ChickSlash,
+                        frames(ai_charge, 1, 7, -7, 1, -1, 1, 0, 1, -2, think={1: chick_slash_hit,
                                8: chick_reslash}))
 chick_move_end_slash = Move(_frame.FRAME_attak213, _frame.FRAME_attak216,
                             frames(ai_charge, -6, -1, -6, 0, think={3: chick_footstep}), chick_run)

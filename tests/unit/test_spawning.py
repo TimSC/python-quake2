@@ -11,7 +11,7 @@ import backends.unix.system  # noqa: F401
 from common.header import shared
 from game import g_spawn
 from game.header import local
-from game.header.game import edict_t
+from game.header.game import Edict
 
 
 def test_new_lines_in_strings():
@@ -26,12 +26,12 @@ def game(monkeypatch):
     log = []
     gi = SimpleNamespace(dprintf=lambda fmt, *a: log.append(fmt % a if a else fmt))
     monkeypatch.setattr(g_spawn.g_main, "gi", gi, raising=False)
-    monkeypatch.setattr(g_spawn.g_main, "st", local.spawn_temp_t(), raising=False)
+    monkeypatch.setattr(g_spawn.g_main, "st", local.SpawnTemp(), raising=False)
     return SimpleNamespace(log=log, monkeypatch=monkeypatch)
 
 
 def test_parsing_fields(game):
-    ent = edict_t()
+    ent = Edict()
     g_spawn.parse_field("origin", "1 -2.5 3e1", ent)
     assert list(ent.s.origin) == [1, -2.5, 30]
     g_spawn.parse_field("angle", "90", ent)
@@ -49,7 +49,7 @@ def test_parsing_fields(game):
 
 
 def test_parsing_an_entity(game):
-    ent = edict_t()
+    ent = Edict()
     data = '{ "classname" "light" "_color" "1 0 0" "style" "3" } {'
     cursor = g_spawn.parse_edict(data, ent, 1)
     assert ent.classname == "light" and ent.style == 3
@@ -73,7 +73,7 @@ def test_left_out_by_skill_and_deathmatch(game, deathmatch, skill, flags, left_o
 
 
 def test_teams_chain_to_their_master(game):
-    edicts = [edict_t() for _ in range(5)]
+    edicts = [Edict() for _ in range(5)]
     for i, team in ((1, "door1"), (2, "lift"), (3, "door1"), (4, "door1")):
         edicts[i].inuse = True
         edicts[i].team = team
@@ -105,7 +105,7 @@ def test_items_spawn_first_and_unknowns_are_reported(game, monkeypatch):
 
     monkeypatch.setattr(g_items, "spawn_item", lambda ent, item: spawned.append(item))
     g_items.items.reset()
-    ent = edict_t()
+    ent = Edict()
     ent.classname = "weapon_shotgun"
     g_spawn.call_spawn(ent)
     assert spawned == [g_items.find_item("Shotgun")]
@@ -135,7 +135,7 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
     monkeypatch.setattr(p_client, "init_body_queue", lambda: None)
     monkeypatch.setattr(g_items, "set_item_names", lambda: None)
     monkeypatch.setattr(g_items, "precache_item", lambda item: None)
-    world = edict_t()
+    world = Edict()
     world.sounds = 4
     g_spawn.SP_worldspawn(world)
     assert any(m.startswith("#") for m in models) == view_weapons

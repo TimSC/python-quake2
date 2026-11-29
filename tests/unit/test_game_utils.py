@@ -11,7 +11,7 @@ import backends.unix.system  # noqa: F401
 from common.header import shared
 from game import g_utils
 from game.header import local
-from game.header.game import SVF_MONSTER, edict_t
+from game.header.game import SVF_MONSTER, Edict
 
 
 def vec(*v):
@@ -20,7 +20,7 @@ def vec(*v):
 
 @pytest.fixture
 def world(monkeypatch):
-    edicts = [edict_t() for _ in range(12)]
+    edicts = [Edict() for _ in range(12)]
     for i, ent in enumerate(edicts):
         ent.s.number = i
     log = []
@@ -194,7 +194,7 @@ def test_the_dead_touch_no_triggers(world):
         out[:2] = [trigger, gone]
         return 2
 
-    world.monkeypatch.setattr(g_utils.g_main.gi, "BoxEdicts", box_edicts, raising=False)
+    world.monkeypatch.setattr(g_utils.g_main.gi, "box_edicts", box_edicts, raising=False)
     player = placed(world, 1, client=object(), health=0)
     g_utils.touch_triggers(player)
     assert touched == []

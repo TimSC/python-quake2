@@ -318,7 +318,7 @@ def SP_turret_driver(self: Any) -> None:  # noqa: N802
     g_main.level.total_monsters += 1
     self.svflags |= SVF_MONSTER
     self.s.renderfx |= shared.RF_FRAMELERP
-    self.takedamage = local.damage_t.DAMAGE_AIM.value
+    self.takedamage = local.DAMAGE_AIM
     self.use = g_monster.monster_use
     self.clipmask = shared.MASK_MONSTERSOLID
     shared.VectorCopy(self.s.origin, self.s.old_origin)

@@ -28,6 +28,7 @@ from game.header.local import (
     AI_STAND_GROUND,
     AS_MELEE,
     AS_MISSILE,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MELEE_DISTANCE,
@@ -35,7 +36,6 @@ from game.header.local import (
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
     RANGE_MELEE,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.misc.move import check_bottom
@@ -49,7 +49,6 @@ sounds = Sounds(swing="mutant/mutatck1.wav", hit="mutant/mutatck2.wav", hit2="mu
                 step1="mutant/step1.wav", step2="mutant/step2.wav", step3="mutant/step3.wav",
                 thud="mutant/thud1.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def mutant_step(self: Any) -> None:

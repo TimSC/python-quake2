@@ -46,8 +46,8 @@ def world(monkeypatch):
                             total_monsters=0)
     clear = SimpleNamespace(fraction=1.0, ent=None)
     log = []
-    gi = SimpleNamespace(trace=lambda *a: clear, inPHS=lambda a, b: True,
-                         AreasConnected=lambda a, b: True, pointcontents=lambda p: 0,
+    gi = SimpleNamespace(trace=lambda *a: clear, in_phs=lambda a, b: True,
+                         areas_connected=lambda a, b: True, pointcontents=lambda p: 0,
                          sound=lambda ent, ch, snd, *a: log.append(snd),
                          soundindex=lambda name: name, dprintf=lambda *a: log.append(a))
     for module in (g_ai, g_monster):
@@ -113,10 +113,10 @@ def test_the_default_checkattack(world, monkeypatch, skill, attack):
     monkeypatch.setattr(g_ai, "last_check", g_ai.EnemyCheck(range=local.RANGE_NEAR))
     # near: a 0.1 chance, halved in easy and doubled on hard
     monkeypatch.setattr(g_ai.local, "random", lambda: 0.15)
-    assert g_ai.M_CheckAttack(monster) == (skill >= 2)
+    assert g_ai.check_attack(monster) == (skill >= 2)
     monkeypatch.setattr(g_ai.local, "random", lambda: 0.07)
     monster.monsterinfo.attack_finished = 0.0
-    assert g_ai.M_CheckAttack(monster) == attack
+    assert g_ai.check_attack(monster) == attack
     assert (monster.monsterinfo.attack_state == local.AS_MISSILE) == attack
 
 
@@ -169,5 +169,5 @@ def test_starting_a_monster(world, monkeypatch):
     assert g_monster.monster_start(monster)
     assert monster.spawnflags == g_monster.SPAWN_AMBUSH  # the old sight flag
     assert monster.max_health == 100 and world.level.total_monsters == 1
-    assert monster.monsterinfo.checkattack is g_ai.M_CheckAttack
+    assert monster.monsterinfo.checkattack is g_ai.check_attack
     assert monster.s.frame == 12  # a random frame of the move

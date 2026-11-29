@@ -36,11 +36,9 @@ from game.header.game import (
     SVF_MONSTER,
     SVF_NOCLIENT,
 )
-from game.header.local import FRAMETIME, GIB_ORGANIC, svc_temp_entity
+from game.header.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC, SVC_TEMP_ENTITY
 from game.monster.misc import move as m_move
 
-DAMAGE_NO = local.damage_t.DAMAGE_NO.value
-DAMAGE_YES = local.damage_t.DAMAGE_YES.value
 MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
 NEVER = 100000000  # a pause that lasts
 
@@ -97,9 +95,9 @@ def _random_avelocity(ent: Any, scale: float) -> None:
 
 def _temp_explosion(ent: Any, event: int) -> None:
     gi = g_main.gi
-    gi.WriteByte(svc_temp_entity)
-    gi.WriteByte(event)
-    gi.WritePosition(ent.s.origin)
+    gi.write_byte(SVC_TEMP_ENTITY)
+    gi.write_byte(event)
+    gi.write_position(ent.s.origin)
     gi.multicast(ent.s.origin, MULTICAST_PVS)
 
 
@@ -127,17 +125,17 @@ def _prop(ent: Any, mins: tuple[int, int, int], maxs: tuple[int, int, int], mode
 
 # func_areaportal: divides the world into areas, joined while it's open
 
-def Use_Areaportal(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def use_areaportal(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     ent.count ^= 1  # open, or close
-    g_main.gi.SetAreaPortalState(ent.style, ent.count)
+    g_main.gi.set_area_portal_state(ent.style, ent.count)
 
 
 def SP_func_areaportal(ent: Any) -> None:  # noqa: N802
     if not ent:
         return
-    ent.use = Use_Areaportal
+    ent.use = use_areaportal
     ent.count = 0  # always closed at the start
 
 
@@ -474,7 +472,7 @@ def SP_point_combat(self: Any) -> None:  # noqa: N802
 
 # viewthing: for the debugging level
 
-def TH_viewthing(ent: Any) -> None:  # noqa: N802
+def viewthing_think(ent: Any) -> None:
     if not ent:
         return
     ent.s.frame = (ent.s.frame + 1) % 7
@@ -493,7 +491,7 @@ def SP_viewthing(ent: Any) -> None:  # noqa: N802
     ent.s.modelindex = g_main.gi.modelindex("models/objects/banner/tris.md2")
     g_main.gi.linkentity(ent)
     ent.nextthink = g_main.level.time + 0.5
-    ent.think = TH_viewthing
+    ent.think = viewthing_think
 
 
 def SP_info_null(self: Any) -> None:  # noqa: N802
@@ -802,7 +800,7 @@ def SP_misc_explobox(self: Any) -> None:  # noqa: N802
     self.takedamage = DAMAGE_YES
     self.monsterinfo.aiflags = local.AI_NOSTEP
     self.touch = barrel_touch
-    self.think = g_monster.M_droptofloor
+    self.think = g_monster.drop_to_floor
     self.nextthink = g_main.level.time + 2 * FRAMETIME
     g_main.gi.linkentity(self)
 

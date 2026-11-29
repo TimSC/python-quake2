@@ -201,14 +201,14 @@ def parse_field(key: str, value: str, ent: Any) -> None:
             return
         target = ent
     # the field's path in the struct (the C's offset): "s.origin", ...
-    path = field.ofs.split(".") if field.ofs else []
+    path = field.path.split(".") if field.path else []
     for part in path[:-1]:
         target = getattr(target, part)
     name = path[-1] if path else None
-    kind = local.fieldtype_t
-    if field.type == kind.F_LSTRING:
+    kind = local.FieldType
+    if field.type == kind.LSTRING:
         setattr(target, name, new_string(value))
-    elif field.type == kind.F_VECTOR:
+    elif field.type == kind.VECTOR:
         vector = getattr(target, name)
         # as sscanf "%f %f %f"
         numbers = NUMBER.findall(value)
@@ -218,11 +218,11 @@ def parse_field(key: str, value: str, ent: Any) -> None:
             vector[:] = 0
             g_main.gi.dprintf("%s: entity %d: incomplete '%s' field\n", "ED_ParseField",
                               ent.s.number, field.name)
-    elif field.type == kind.F_INT:
+    elif field.type == kind.INT:
         setattr(target, name, shared_c.atoi(value))
-    elif field.type == kind.F_FLOAT:
+    elif field.type == kind.FLOAT:
         setattr(target, name, float(shared_c.atof(value)))
-    elif field.type == kind.F_ANGLEHACK:
+    elif field.type == kind.ANGLEHACK:
         # "angle": a yaw
         vector = getattr(target, name)
         vector[0] = 0
@@ -237,7 +237,7 @@ def parse_edict(data: str, ent: Any, cursor: int) -> int:
         return None
     gi = g_main.gi
     init = False
-    g_main.st.__dict__.update(local.spawn_temp_t().__dict__)
+    local.reset(g_main.st)
     while True:
         keyname, cursor = shared_c.COM_Parse(data, cursor)
         if keyname == "}":
@@ -255,7 +255,7 @@ def parse_edict(data: str, ent: Any, cursor: int) -> int:
             continue
         parse_field(keyname, value, ent)
     if not init:
-        ent.__dict__.update(game_h.edict_t().__dict__)
+        ent.clear()
     return cursor
 
 
@@ -312,9 +312,9 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
         gi.cvar_forceset("skill", f"{skill_level:f}")
     p_client.save_client_data()
 
-    level.__dict__.update(local.level_locals_t().__dict__)
+    local.reset(level)
     for i in range(g_main.game.maxentities):
-        g_main.g_edicts[i].__dict__.update(game_h.edict_t().__dict__)
+        g_main.g_edicts[i].clear()
     level.mapname = mapname
     g_main.game.spawnpoint = spawnpoint
     for i in range(g_main.game.maxclients):

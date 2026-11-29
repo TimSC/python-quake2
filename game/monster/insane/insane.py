@@ -21,13 +21,13 @@ from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_GOOD_GUY,
     AI_STAND_GROUND,
+    DAMAGE_YES,
     DEAD_DEAD,
     FL_FLY,
     FL_NO_KNOCKBACK,
     GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.insane import insane_h
@@ -37,7 +37,6 @@ sounds = Sounds(fist="insane/insane11.wav", shake="insane/insane5.wav", moan="in
 footsteps = Footsteps("player/step1.wav", "player/step2.wav", "player/step3.wav",
                       "player/step4.wav", volume=0.7)
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 SPAWNFLAG_CRUSIFIED = 8
 sound_scream = [0] * 8
 

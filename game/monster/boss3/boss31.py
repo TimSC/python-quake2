@@ -31,13 +31,14 @@ from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, v
 from game.g_monster import monster_fire_bfg, monster_fire_bullet, walkmonster_start
 from game.g_utils import free_edict, project_source, vector_to_yaw
 from game.header import local
-from game.header.game import solid_t
+from game.header.game import SOLID_BBOX
 from game.header.local import (
     AI_STAND_GROUND,
     AS_MELEE,
     AS_MISSILE,
     AS_SLIDING,
     AS_STRAIGHT,
+    DAMAGE_NO,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -47,7 +48,6 @@ from game.header.local import (
     RANGE_MELEE,
     RANGE_MID,
     RANGE_NEAR,
-    damage_t,
 )
 from game.monster.boss3 import boss31_h
 from game.monster.boss3 import boss32 as m_boss32
@@ -63,8 +63,6 @@ sounds = Sounds(pain1="boss3/bs3pain1.wav", pain2="boss3/bs3pain2.wav", pain3="b
                 step_right="boss3/step2.wav", firegun="boss3/xfire.wav",
                 death_hit="boss3/d_hit.wav")
 
-DAMAGE_NO = damage_t.DAMAGE_NO.value
-SOLID_BBOX = solid_t.SOLID_BBOX.value
 
 
 def jorg_search(self: Any) -> None:
@@ -184,7 +182,7 @@ def jorg_pain(self: Any, other: Any, kick: float, damage: int) -> None:
             self.monsterinfo.currentmove = jorg_move_pain3
 
 
-def jorgBFG(self: Any) -> None:  # noqa: N802
+def jorg_bfg(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -274,7 +272,7 @@ def jorg_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
     self.monsterinfo.currentmove = jorg_move_death
 
 
-def Jorg_CheckAttack(self: Any) -> bool:  # noqa: N802
+def jorg_checkattack(self: Any) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -336,7 +334,7 @@ def SP_monster_jorg(self: Any) -> None:  # noqa: N802
         free_edict(self)
         return
     sounds.load()
-    m_boss32.MakronPrecache()
+    m_boss32.makron_precache()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
     self.s.modelindex = g_main.gi.modelindex("models/monsters/boss3/jorg/tris.md2")
@@ -356,7 +354,7 @@ def SP_monster_jorg(self: Any) -> None:  # noqa: N802
     self.monsterinfo.search = jorg_search
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
-    self.monsterinfo.checkattack = Jorg_CheckAttack
+    self.monsterinfo.checkattack = jorg_checkattack
     g_main.gi.linkentity(self)
     self.monsterinfo.currentmove = jorg_move_stand
     self.monsterinfo.scale = boss31_h.MODEL_SCALE
@@ -391,10 +389,10 @@ jorg_move_pain2 = Move(_frame.FRAME_pain201, _frame.FRAME_pain203,
 jorg_move_pain1 = Move(_frame.FRAME_pain101, _frame.FRAME_pain103,
                        frames(ai_move, count=3), jorg_run)
 jorg_move_death = Move(_frame.FRAME_death01, _frame.FRAME_death50,
-                       frames(ai_move, count=50, think={48: m_boss32.MakronToss,
-                              49: m_supertank.BossExplode}), jorg_dead)
+                       frames(ai_move, count=50, think={48: m_boss32.makron_toss,
+                              49: m_supertank.boss_explode}), jorg_dead)
 jorg_move_attack2 = Move(_frame.FRAME_attak201, _frame.FRAME_attak213,
-                         frames(ai_charge, count=7, think={6: jorgBFG}) +
+                         frames(ai_charge, count=7, think={6: jorg_bfg}) +
                          frames(ai_move, count=6), jorg_run)
 jorg_move_start_attack1 = Move(_frame.FRAME_attak101, _frame.FRAME_attak108,
                                frames(ai_charge, count=8), jorg_attack1)

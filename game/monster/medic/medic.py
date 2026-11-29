@@ -28,7 +28,7 @@ from common.header.shared import (
 from common.shared import flash
 from common.shared import shared as shared_c
 from game import g_ai, g_main, g_spawn
-from game.g_ai import M_CheckAttack, ai_charge, ai_move, ai_run, ai_stand, ai_walk, found_target
+from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk, check_attack, found_target
 from game.g_misc import throw_gib, throw_head
 from game.g_monster import monster_fire_blaster, walkmonster_start
 from game.g_utils import find_radius, free_edict, project_source, vector_to_angles
@@ -41,12 +41,13 @@ from game.header.local import (
     AI_MEDIC,
     AI_RESURRECTING,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
-    svc_temp_entity,
+    SVC_TEMP_ENTITY,
 )
 from game.monster.frames import Move, frames
 from game.monster.medic import medic_h
@@ -58,8 +59,6 @@ sounds = Sounds(idle1="medic/idle.wav", pain1="medic/medpain1.wav", pain2="medic
                 hook_heal="medic/medatck4.wav", hook_retract="medic/medatck5.wav")
 footsteps = Footsteps("medic/step1.wav", "medic/step2.wav")
 
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
 TE_MEDIC_CABLE_ATTACK = temp_event_t.TE_MEDIC_CABLE_ATTACK.value
 medic_cable_offsets = [
@@ -80,7 +79,7 @@ def medic_footstep(self: Any) -> None:
     footsteps.play(self)
 
 
-def medic_FindDeadMonster(self: Any) -> bool:  # noqa: N802
+def medic_find_dead_monster(self: Any) -> bool:
     if not self:
         return None
     ent = None
@@ -116,7 +115,7 @@ def medic_idle(self: Any) -> None:
     if not self:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
-    ent = medic_FindDeadMonster(self)
+    ent = medic_find_dead_monster(self)
     if ent:
         self.enemy = ent
         self.enemy.owner = self
@@ -129,7 +128,7 @@ def medic_search(self: Any) -> None:
         return
     g_main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_IDLE, 0)
     if not self.oldenemy:
-        ent = medic_FindDeadMonster(self)
+        ent = medic_find_dead_monster(self)
         if ent:
             self.oldenemy = self.enemy
             self.enemy = ent
@@ -160,7 +159,7 @@ def medic_run(self: Any) -> None:
     if not self:
         return
     if not (self.monsterinfo.aiflags & AI_MEDIC):
-        ent = medic_FindDeadMonster(self)
+        ent = medic_find_dead_monster(self)
         if ent:
             self.oldenemy = self.enemy
             self.enemy = ent
@@ -298,7 +297,7 @@ def medic_continue(self: Any) -> None:
         return
     if g_ai.visible(self, self.enemy):
         if local.random() <= 0.95:
-            self.monsterinfo.currentmove = medic_move_attackHyperBlaster
+            self.monsterinfo.currentmove = medic_move_attack_hyper_blaster
 
 
 def medic_hook_launch(self: Any) -> None:
@@ -362,11 +361,11 @@ def medic_cable_attack(self: Any) -> None:
     # adjust end z for end spot since the monster is currently dead
     end[:] = self.enemy.s.origin
     end[2] = self.enemy.absmin[2] + self.enemy.size[2] / 2
-    g_main.gi.WriteByte(svc_temp_entity)
-    g_main.gi.WriteByte(TE_MEDIC_CABLE_ATTACK)
-    g_main.gi.WriteShort(g_main.g_edicts.index(self))
-    g_main.gi.WritePosition(start)
-    g_main.gi.WritePosition(end)
+    g_main.gi.write_byte(SVC_TEMP_ENTITY)
+    g_main.gi.write_byte(TE_MEDIC_CABLE_ATTACK)
+    g_main.gi.write_short(g_main.g_edicts.index(self))
+    g_main.gi.write_position(start)
+    g_main.gi.write_position(end)
     g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
 
 
@@ -381,9 +380,9 @@ def medic_attack(self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_MEDIC:
-        self.monsterinfo.currentmove = medic_move_attackCable
+        self.monsterinfo.currentmove = medic_move_attack_cable
     else:
-        self.monsterinfo.currentmove = medic_move_attackBlaster
+        self.monsterinfo.currentmove = medic_move_attack_blaster
 
 
 def medic_checkattack(self: Any) -> bool:
@@ -392,7 +391,7 @@ def medic_checkattack(self: Any) -> bool:
     if self.monsterinfo.aiflags & AI_MEDIC:
         medic_attack(self)
         return True
-    return M_CheckAttack(self)
+    return check_attack(self)
 
 
 def SP_monster_medic(self: Any) -> None:  # noqa: N802
@@ -453,7 +452,7 @@ medic_move_death = Move(_frame.FRAME_death1, _frame.FRAME_death30,
 medic_move_duck = Move(_frame.FRAME_duck1, _frame.FRAME_duck16,
                        frames(ai_move, *[-1] * 16, think={2: medic_duck_down, 3: medic_duck_hold,
                               6: medic_duck_up}), medic_run)
-medic_move_attackHyperBlaster = Move(_frame.FRAME_attack15, _frame.FRAME_attack30,  # noqa: N816
+medic_move_attack_hyper_blaster = Move(_frame.FRAME_attack15, _frame.FRAME_attack30,
                                      frames(ai_charge, count=16, think={4: medic_fire_blaster,
                                             5: medic_fire_blaster, 6: medic_fire_blaster,
                                             7: medic_fire_blaster, 8: medic_fire_blaster,
@@ -461,11 +460,11 @@ medic_move_attackHyperBlaster = Move(_frame.FRAME_attack15, _frame.FRAME_attack3
                                             11: medic_fire_blaster, 12: medic_fire_blaster,
                                             13: medic_fire_blaster, 14: medic_fire_blaster,
                                             15: medic_fire_blaster}), medic_run)
-medic_move_attackBlaster = Move(_frame.FRAME_attack1, _frame.FRAME_attack14,  # noqa: N816
+medic_move_attack_blaster = Move(_frame.FRAME_attack1, _frame.FRAME_attack14,
                                 frames(ai_charge, 0, 5, 5, 3, 2, count=14,
                                        think={8: medic_fire_blaster, 11: medic_fire_blaster,
                                        13: medic_continue}), medic_run)
-medic_move_attackCable = Move(_frame.FRAME_attack33, _frame.FRAME_attack60,  # noqa: N816
+medic_move_attack_cable = Move(_frame.FRAME_attack33, _frame.FRAME_attack60,
                               frames(ai_move, 2, 3, 5, 4.4) +
                               frames(ai_charge, 4.7, 5, 6, 4, 0, think={3: medic_footstep}) +
                               frames(ai_move, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -15, -1.5, -1.2, -3,

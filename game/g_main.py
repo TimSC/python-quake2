@@ -24,9 +24,9 @@ from game.savegame import savegame
 gi = api.GameImports()
 glob = api.GameExports()  # the C's globals, the game's exports
 g_edicts: Any = None
-game = local.game_locals_t()
-level = local.level_locals_t()
-st = local.spawn_temp_t()
+game = local.GameLocals()
+level = local.LevelLocals()
+st = local.SpawnTemp()
 sm_meat_index = 0
 snd_fry = 0
 means_of_death = 0  # the last damage's means, for the obituary
@@ -81,8 +81,8 @@ NEEDPASS_SPECTATOR = 2
 
 def shutdown_game() -> None:
     gi.dprintf("==== ShutdownGame ====\n")
-    gi.FreeTags(local.TAG_LEVEL)
-    gi.FreeTags(local.TAG_GAME)
+    gi.free_tags(local.TAG_LEVEL)
+    gi.free_tags(local.TAG_GAME)
 
 
 def get_game_api(imports: Any) -> Any:
@@ -194,7 +194,7 @@ def check_dm_rules() -> None:
 def exit_level() -> None:
     """Leave the intermission for the next map; the players keep no more
     health than their maximum."""
-    gi.AddCommandString(f'gamemap "{level.changemap}"\n')
+    gi.add_command_string(f'gamemap "{level.changemap}"\n')
     level.changemap = None
     level.exitintermission = 0
     level.intermissiontime = 0

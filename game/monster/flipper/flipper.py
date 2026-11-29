@@ -23,12 +23,12 @@ from game.g_weapon import fire_hit
 from game.header import local
 from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MELEE_DISTANCE,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
 )
 from game.monster.flipper import flipper_h
 from game.monster.frames import Move, frames
@@ -39,7 +39,6 @@ sounds = Sounds(pain1="flipper/flppain1.wav", pain2="flipper/flppain2.wav",
                 attack="flipper/flpatck2.wav", idle="flipper/flpidle1.wav",
                 search="flipper/flpsrch1.wav", sight="flipper/flpsght1.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 FLIPPER_RUN_SPEED = 24
 
 

@@ -33,13 +33,14 @@ from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, i
 from game.g_monster import flymonster_start, monster_fire_bullet, monster_fire_rocket
 from game.g_utils import free_edict, project_source, vector_to_yaw
 from game.header import local
-from game.header.game import SVF_DEADMONSTER, solid_t
+from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_STAND_GROUND,
     AS_MELEE,
     AS_MISSILE,
     AS_SLIDING,
     AS_STRAIGHT,
+    DAMAGE_NO,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -51,7 +52,6 @@ from game.header.local import (
     RANGE_MELEE,
     RANGE_MID,
     RANGE_NEAR,
-    damage_t,
 )
 from game.monster.boss2 import boss2_h
 from game.monster.frames import Move, frames
@@ -62,8 +62,6 @@ sounds = Sounds(pain1="bosshovr/bhvpain1.wav", pain2="bosshovr/bhvpain2.wav",
                 pain3="bosshovr/bhvpain3.wav", death="bosshovr/bhvdeth1.wav",
                 search1="bosshovr/bhvunqv1.wav")
 
-DAMAGE_NO = damage_t.DAMAGE_NO.value
-SOLID_BBOX = solid_t.SOLID_BBOX.value
 
 
 def boss2_search(self: Any) -> None:
@@ -73,7 +71,7 @@ def boss2_search(self: Any) -> None:
         g_main.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
 
 
-def Boss2Rocket(self: Any) -> None:  # noqa: N802
+def boss2_rocket(self: Any) -> None:
     """A rocket from each of the four launchers at the enemy's eyes."""
     if not self:
         return
@@ -123,7 +121,7 @@ def boss2_firebullet_left(self: Any) -> None:
     _fire_bullet(self, MZ2_BOSS2_MACHINEGUN_L1)
 
 
-def Boss2MachineGun(self: Any) -> None:  # noqa: N802
+def boss2_machine_gun(self: Any) -> None:
     if not self:
         return
     boss2_firebullet_left(self)
@@ -225,7 +223,7 @@ def boss2_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     self.monsterinfo.currentmove = boss2_move_death
 
 
-def Boss2_CheckAttack(self: Any) -> bool:  # noqa: N802
+def boss2_checkattack(self: Any) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -304,7 +302,7 @@ def SP_monster_boss2(self: Any) -> None:  # noqa: N802
     self.monsterinfo.run = boss2_run
     self.monsterinfo.attack = boss2_attack
     self.monsterinfo.search = boss2_search
-    self.monsterinfo.checkattack = Boss2_CheckAttack
+    self.monsterinfo.checkattack = boss2_checkattack
     g_main.gi.linkentity(self)
     self.monsterinfo.currentmove = boss2_move_stand
     self.monsterinfo.scale = boss2_h.MODEL_SCALE
@@ -321,18 +319,19 @@ boss2_move_run = Move(_frame.FRAME_walk1, _frame.FRAME_walk20, frames(ai_run, *[
 boss2_move_attack_pre_mg = Move(_frame.FRAME_attack1, _frame.FRAME_attack9,
                                 frames(ai_charge, *[1] * 9, think={8: boss2_attack_mg}))
 boss2_move_attack_mg = Move(_frame.FRAME_attack10, _frame.FRAME_attack15,
-                            frames(ai_charge, *[1] * 6, think={0: Boss2MachineGun,
-                                   1: Boss2MachineGun, 2: Boss2MachineGun, 3: Boss2MachineGun,
-                                   4: Boss2MachineGun, 5: boss2_reattack_mg}))
+                            frames(ai_charge, *[1] * 6,
+                                   think={**dict.fromkeys(range(5), boss2_machine_gun),
+                                          5: boss2_reattack_mg}))
 boss2_move_attack_post_mg = Move(_frame.FRAME_attack16, _frame.FRAME_attack19,
                                  frames(ai_charge, *[1] * 4), boss2_run)
 boss2_move_attack_rocket = Move(_frame.FRAME_attack20, _frame.FRAME_attack40,
                                 frames(ai_charge, *[1] * 12) +
-                                frames(ai_move, -20, think={0: Boss2Rocket}) +
+                                frames(ai_move, -20, think={0: boss2_rocket}) +
                                 frames(ai_charge, *[1] * 8), boss2_run)
 boss2_move_pain_heavy = Move(_frame.FRAME_pain2, _frame.FRAME_pain19,
                              frames(ai_move, count=18), boss2_run)
 boss2_move_pain_light = Move(_frame.FRAME_pain20, _frame.FRAME_pain23,
                              frames(ai_move, count=4), boss2_run)
 boss2_move_death = Move(_frame.FRAME_death2, _frame.FRAME_death50,
-                        frames(ai_move, count=49, think={48: m_supertank.BossExplode}), boss2_dead)
+                        frames(ai_move, count=49, think={48: m_supertank.boss_explode}),
+                        boss2_dead)

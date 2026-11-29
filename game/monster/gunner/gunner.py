@@ -34,6 +34,8 @@ from game.header.local import (
     AI_DUCKED,
     AI_HOLD_FRAME,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
@@ -41,7 +43,6 @@ from game.header.local import (
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
     RANGE_MELEE,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.gunner import gunner_h
@@ -52,8 +53,6 @@ sounds = Sounds(death="gunner/death1.wav", pain="gunner/gunpain2.wav", pain2="gu
                 search="gunner/gunsrch1.wav", sight="gunner/sight1.wav")
 footsteps = Footsteps("gunner/step1.wav", "gunner/step2.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
 
 
 def gunner_footstep(self: Any) -> None:
@@ -181,7 +180,7 @@ def gunner_duck_down(self: Any) -> None:
     self.monsterinfo.aiflags |= AI_DUCKED
     if g_main.skill.value >= local.SKILL_HARD:
         if local.random() > 0.5:
-            GunnerGrenade(self)
+            gunner_grenade(self)
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
     self.monsterinfo.pausetime = g_main.level.time + 1
@@ -223,7 +222,7 @@ def gunner_opengun(self: Any) -> None:
     g_main.gi.sound(self, CHAN_VOICE, sounds.open, 1, ATTN_IDLE, 0)
 
 
-def GunnerFire(self: Any) -> None:  # noqa: N802
+def gunner_fire(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -243,7 +242,7 @@ def GunnerFire(self: Any) -> None:  # noqa: N802
                         flash_number)
 
 
-def GunnerGrenade(self: Any) -> None:  # noqa: N802
+def gunner_grenade(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -365,13 +364,13 @@ gunner_move_attack_chain = Move(_frame.FRAME_attak209, _frame.FRAME_attak215,
                                 frames(ai_charge, count=7, think={0: gunner_opengun,
                                        1: gunner_footstep}), gunner_fire_chain)
 gunner_move_fire_chain = Move(_frame.FRAME_attak216, _frame.FRAME_attak223,
-                              frames(ai_charge, count=8, think={0: GunnerFire, 1: GunnerFire,
-                                     2: GunnerFire, 3: GunnerFire, 4: GunnerFire, 5: GunnerFire,
-                                     6: GunnerFire, 7: GunnerFire}), gunner_refire_chain)
+                              frames(ai_charge, count=8,
+                                     think=dict.fromkeys(range(8), gunner_fire)),
+                              gunner_refire_chain)
 gunner_move_endfire_chain = Move(_frame.FRAME_attak224, _frame.FRAME_attak230,
                                  frames(ai_charge, count=7, think={6: gunner_footstep}),
                                  gunner_run)
 gunner_move_attack_grenade = Move(_frame.FRAME_attak101, _frame.FRAME_attak121,
-                                  frames(ai_charge, count=21, think={4: GunnerGrenade,
-                                         7: GunnerGrenade, 10: GunnerGrenade, 13: GunnerGrenade}),
+                                  frames(ai_charge, count=21,
+                                         think=dict.fromkeys((4, 7, 10, 13), gunner_grenade)),
                                   gunner_run)

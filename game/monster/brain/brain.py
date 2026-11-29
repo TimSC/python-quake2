@@ -32,6 +32,8 @@ from game.header.local import (
     AI_DUCKED,
     AI_HOLD_FRAME,
     AI_STAND_GROUND,
+    DAMAGE_AIM,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MELEE_DISTANCE,
@@ -39,7 +41,6 @@ from game.header.local import (
     MOVETYPE_TOSS,
     POWER_ARMOR_NONE,
     POWER_ARMOR_SCREEN,
-    damage_t,
 )
 from game.monster.brain import brain_h
 from game.monster.frames import Move, frames
@@ -53,8 +54,6 @@ sounds = Sounds(chest_open="brain/brnatck1.wav", tentacles_extend="brain/brnatck
                 melee3="brain/melee3.wav")
 footsteps = Footsteps("brain/step1.wav", "brain/step2.wav")
 
-DAMAGE_AIM = damage_t.DAMAGE_AIM.value
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def brain_footstep(self: Any) -> None:

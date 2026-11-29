@@ -56,7 +56,7 @@ def world(monkeypatch):
                          positioned_sound=lambda *a: log.append(("splash", a[3])),
                          sound=lambda ent, ch, snd, *a: log.append(("sound", snd)),
                          soundindex=lambda name: name, dprintf=lambda *a: log.append(a),
-                         BoxEdicts=lambda *a: 0)
+                         box_edicts=lambda *a: 0)
     main = g_phys.g_main
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0, framenum=50)),
                         ("sv_gravity", SimpleNamespace(value=800)),

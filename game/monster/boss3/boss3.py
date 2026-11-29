@@ -16,18 +16,18 @@ from game.header.game import SOLID_BBOX
 from game.monster.boss3 import boss32_h
 
 
-def Use_Boss3(ent: Any, other: Any, activator: Any) -> None:  # noqa: N802
+def boss3_use(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     gi = g_main.gi
-    gi.WriteByte(local.svc_temp_entity)
-    gi.WriteByte(shared.temp_event_t.TE_BOSSTPORT.value)
-    gi.WritePosition(ent.s.origin)
+    gi.write_byte(local.SVC_TEMP_ENTITY)
+    gi.write_byte(shared.temp_event_t.TE_BOSSTPORT.value)
+    gi.write_position(ent.s.origin)
     gi.multicast(ent.s.origin, shared.multicast_t.MULTICAST_PVS.value)
     g_utils.free_edict(ent)
 
 
-def Think_Boss3Stand(ent: Any) -> None:  # noqa: N802
+def boss3_stand_think(ent: Any) -> None:
     if not ent:
         return
     if ent.s.frame == boss32_h.FRAME_stand260:
@@ -51,7 +51,7 @@ def SP_monster_boss3_stand(self: Any) -> None:  # noqa: N802
     g_main.gi.soundindex("misc/bigtele.wav")
     self.mins[:] = (-32, -32, 0)
     self.maxs[:] = (32, 32, 90)
-    self.use = Use_Boss3
-    self.think = Think_Boss3Stand
+    self.use = boss3_use
+    self.think = boss3_stand_think
     self.nextthink = g_main.level.time + local.FRAMETIME
     g_main.gi.linkentity(self)

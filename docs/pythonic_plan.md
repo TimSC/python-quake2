@@ -1249,7 +1249,7 @@ should land together.
     (`client/refresh/`, step 4: only their interface is done), vid and
     the window layer (`client/vid/`), and the sound front end
     (`client/sound/sound.py`, step 5).
-- [ ] **8. Game** (in progress):
+- [x] **8. Game:**
   - **Done, the game interface:** `game/api.py` (new, PEP 8) has
     `GameImports` and `GameExports`, slotted dataclasses in place of
     `game_import_t` and `game_export_t` (gone from
@@ -1592,10 +1592,85 @@ should land together.
       `test_server_commands`, `test_game_utils`, `test_combat`,
       `test_physics`, `test_turret_and_rules`, `test_weapon_shots`,
       `test_spawning`, `test_player_commands`, `test_misc_entities`).
-  - **Left in step 8:** `g_func` (the movers: plats, doors, buttons, trains,
-    the secret doors), the headers (`game/header/local.py`, `game.py`), the
-    save games' field tables (`game/savegame/tables/`), and PEP 8 names for
-    the rest of the saved callbacks through `RENAMED`.
+  - **Done, the movers:** `game/g_func.py` in PEP 8.
+    - **The moves:** `move_calc` (constant speed: the whole frames, then
+      the rest in one) and `angle_move_calc`, and the accelerated moves
+      (`accel_move_think`, with the C's speed sums in `_calc_accelerated_move`
+      and `_accelerate`); a team's master moves in its own frame, the others
+      the next, as the C.
+    - **The movers:** the plats, rotating brushes, buttons, sliding and
+      rotating doors, moving water, trains and their elevators, timers,
+      conveyors, secret doors and the kill box. What they repeated is folded:
+      the start and end sounds of a team's master, crushing what's in the way
+      (`_crush_debris`), the move's setup, a door's positions, sounds and
+      message, its team (`_team`), the door trigger's bounds (numpy over the
+      team). The spawnflags are named constants.
+    - **Renamed saved callbacks** (through `RENAMED`, the save games keep the
+      C names): `Move_Begin`/`Done`/`Final` (`move_begin`, ...),
+      `AngleMove_*` (`angle_move_*`), `Think_AccelMove` (`accel_move_think`),
+      `Think_CalcMoveSpeed` (`calc_move_speed`), `Think_SpawnDoorTrigger`
+      (`spawn_door_trigger`), `Touch_DoorTrigger` (`door_trigger_touch`),
+      `Touch_Plat_Center` (`plat_center_touch`), `Use_Plat` (`plat_use`).
+      The rest there were PEP 8 already.
+    - **Yamagi's:** the two guards against a zero speed and distance in
+      `_accelerate` (the port lacked them; they don't change a move).
+  - **Done, the headers and the field tables:** `game/header/game.py`,
+    `game/header/local.py` and the save games' tables in PEP 8. With them the
+    whole `game` package is.
+    - **`game.py`:** `Edict`, `GameClient` and `Link` (the C's `edict_t`,
+      `gclient_s` and `link_t`), ordinary classes with typed fields;
+      `clear()` sets one back to a fresh one in place (the C's memset; the
+      edicts and client slots are reused), in place of the callers' copies
+      of a new one's `__dict__`. `Solid` is an `IntEnum`, with the
+      `SOLID_*` ints.
+    - **`local.py`:** the state structures are slotted dataclasses
+      compared by identity, as the C's structs: `MoveInfo`, `MonsterInfo`,
+      `ClientPersistent`, `ClientRespawn`, `GameLocals`, `LevelLocals`,
+      `SpawnTemp`; `reset(state)` clears the level's and the spawn
+      temporaries in place. `TakeDamage`, `WeaponState`, `Ammo`, `MoveType`
+      and `FieldType` are `IntEnum`s (`DAMAGE_*` and `MOVETYPE_*` stay ints);
+      the flags stay plain ints, as an `IntFlag`'s `~` would keep only its
+      own bits. The protocol bytes are `SVC_*`; `ITEM_INDEX` is
+      `item_index`; the C's `FOFS`, `STOFS`, `LLOFS` and `CLOFS` are gone.
+    - **The rest of the saved callbacks:** PEP 8 names through `RENAMED`
+      (`Touch_Item` is `touch_item`, `M_CheckAttack` `check_attack`,
+      `Use_Target_Speaker` `use_target_speaker`, `BossExplode`
+      `boss_explode`, the medic's `medic_move_attackBlaster`
+      `medic_move_attack_blaster`, `SP_CreateCoopSpots` (a think, not a
+      spawn) `create_coop_spots`, ...: 31 more, 45 in all). The monsters'
+      27 unsaved helpers in the C's case are renamed too (`TankRocket` is
+      `tank_rocket`, `MakronToss` `makron_toss`, the C's misspelt
+      `GaldiatorMelee` `gladiator_melee_hit`, ...), their repeated frame
+      thinks folded (`dict.fromkeys(range(19), tank_machine_gun)`).
+    - **The game imports** (`GameImports`): the C-cased ones have PEP 8
+      names now that the game is converted (`write_byte`, `write_short`,
+      `write_position`, `in_pvs`, `in_phs`, `set_area_portal_state`,
+      `areas_connected`, `box_edicts`, `pmove`, `free_tags`,
+      `add_command_string`, `debug_graph`, ...); `server/sv_game.py` fills
+      them.
+    - **The tables:** `tables/fields.py` (the entity's, level's, client's and
+      spawn temporaries' fields, `Field(name, type, path=, flags=,
+      save_ver=)`, a path only where it isn't the name) and `tables/functions.py` (each callback
+      field's names, and the moves'), in the C's order, in place of the six
+      `*fields.py` and `game*_list.py`. `savegame.py` and `g_spawn` use
+      them, the C's struct layouts stay as they were (`layout.py`).
+    - **Checked against the old code:** the fake-clock games on base1 (every
+      entity's whole state), security and ware1, the monster log, and a new
+      mover log (every plat, door, button, train, timer, rotating brush
+      and secret door fired four times on ware1, base2, city3, lab and
+      train, each one's move every frame): identical, but for the renamed
+      callbacks' names. The save files: byte for byte the old code's, the
+      old files' round trip the same, and a save made by the old code loads.
+      39 unit tests (`test_movers`: the moves, plats, rotating brushes,
+      buttons, doors and their teams and triggers, water, trains,
+      elevators, timers, conveyors, secret doors, the kill box;
+      `test_game_state`: clearing in place, identity, the tables, every
+      header name the game uses; `test_savegame`: a level and a game written
+      and read back, with their callbacks, moves, pointers and items, and an
+      old version refused).
+  - **Left for later:** the spawn functions keep their C names (`SP_*`, by
+    class name in `g_spawn.SPAWNS`); the game imports' lowercase C names
+    (`linkentity`, `soundindex`, `setmodel`, ...) stay as they are.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

@@ -23,7 +23,7 @@ from common.shared.shared import vec3_origin
 from game import g_ai, g_combat, g_main, g_misc, g_utils
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER
-from game.header.local import svc_temp_entity
+from game.header.local import SVC_TEMP_ENTITY
 from game.player import weapon as p_weapon
 
 MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
@@ -43,8 +43,8 @@ SPLASH_COLOURS = ((shared.CONTENTS_SLIME, shared.SPLASH_SLIME),
 
 def _write_temp_entity(event: int, *writes: tuple[str, Any]) -> None:
     gi = g_main.gi
-    gi.WriteByte(svc_temp_entity)
-    gi.WriteByte(event)
+    gi.write_byte(SVC_TEMP_ENTITY)
+    gi.write_byte(event)
     for kind, value in writes:
         getattr(gi, kind)(value)
 
@@ -157,8 +157,8 @@ def _bubble_trail(tr: Any, water_start: Any, direction: Any) -> None:
         tr = g_main.gi.trace(pos, None, None, water_start, tr.ent, shared.MASK_WATER)
     shared.VectorAdd(water_start, tr.endpos, pos)
     shared_c.VectorScale(pos, 0.5, pos)
-    _write_temp_entity(TE.TE_BUBBLETRAIL.value, ("WritePosition", water_start),
-                       ("WritePosition", tr.endpos))
+    _write_temp_entity(TE.TE_BUBBLETRAIL.value, ("write_position", water_start),
+                       ("write_position", tr.endpos))
     g_main.gi.multicast(pos, MULTICAST_PVS)
 
 
@@ -195,9 +195,9 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
             if not shared_c.VectorCompare(start, tr.endpos):
                 colour = _splash_colour(tr)
                 if colour != shared.SPLASH_UNKNOWN:
-                    _write_temp_entity(TE.TE_SPLASH.value, ("WriteByte", 8),
-                                       ("WritePosition", tr.endpos),
-                                       ("WriteDir", tr.plane.normal), ("WriteByte", colour))
+                    _write_temp_entity(TE.TE_SPLASH.value, ("write_byte", 8),
+                                       ("write_position", tr.endpos),
+                                       ("write_dir", tr.plane.normal), ("write_byte", colour))
                     gi.multicast(tr.endpos, MULTICAST_PVS)
                 # its course changes in the water
                 shared.VectorSubtract(end, start, direction)
@@ -213,8 +213,8 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
             g_combat.deal_damage(tr.ent, self, self, aimdir, tr.endpos, tr.plane.normal, damage,
                                  kick, local.DAMAGE_BULLET, mod)
         elif tr.surface and tr.surface.name[:3] != "sky":
-            _write_temp_entity(te_impact, ("WritePosition", tr.endpos),
-                               ("WriteDir", tr.plane.normal))
+            _write_temp_entity(te_impact, ("write_position", tr.endpos),
+                               ("write_dir", tr.plane.normal))
             gi.multicast(tr.endpos, MULTICAST_PVS)
             if self.client:
                 p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
@@ -264,8 +264,8 @@ def blaster_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         g_combat.deal_damage(other, self, self.owner, self.velocity, self.s.origin, normal,
                              self.dmg, 1, local.DAMAGE_ENERGY, mod)
     else:
-        _write_temp_entity(TE.TE_BLASTER.value, ("WritePosition", self.s.origin),
-                           ("WriteDir", plane.normal if plane else vec3_origin))
+        _write_temp_entity(TE.TE_BLASTER.value, ("write_position", self.s.origin),
+                           ("write_dir", plane.normal if plane else vec3_origin))
         g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
     g_utils.free_edict(self)
 
@@ -324,7 +324,7 @@ def fire_blaster(self: Any, start: Any, direction: Any, damage: int, speed: floa
         bolt.touch(bolt, tr.ent, None, None)
 
 
-def Grenade_Explode(ent: Any) -> None:  # noqa: N802
+def grenade_explode(ent: Any) -> None:
     """What it hit takes the full blast, less with its distance from the
     centre; everything round about takes the radius damage."""
     if not ent:
@@ -356,12 +356,12 @@ def Grenade_Explode(ent: Any) -> None:  # noqa: N802
                  else TE.TE_ROCKET_EXPLOSION_WATER)
     else:
         event = TE.TE_GRENADE_EXPLOSION if ent.groundentity else TE.TE_ROCKET_EXPLOSION
-    _write_temp_entity(event.value, ("WritePosition", origin))
+    _write_temp_entity(event.value, ("write_position", origin))
     g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
     g_utils.free_edict(ent)
 
 
-def Grenade_Touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:  # noqa: N802
+def grenade_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
     """A grenade bounces off what can't be hurt, and explodes on what can."""
     if _missile_lost(ent, other, surf):
         return
@@ -374,7 +374,7 @@ def Grenade_Touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:  # noqa:
                         shared.ATTN_NORM, 0)
         return
     ent.enemy = other
-    Grenade_Explode(ent)
+    grenade_explode(ent)
 
 
 def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, timer: float,
@@ -399,9 +399,9 @@ def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, time
     shared.VectorClear(grenade.maxs)
     grenade.s.modelindex = g_main.gi.modelindex(model)
     grenade.owner = self
-    grenade.touch = Grenade_Touch
+    grenade.touch = grenade_touch
     grenade.nextthink = g_main.level.time + timer
-    grenade.think = Grenade_Explode
+    grenade.think = grenade_explode
     grenade.dmg = damage
     grenade.dmg_radius = damage_radius
     grenade.classname = classname
@@ -428,7 +428,7 @@ def fire_grenade2(self: Any, start: Any, aimdir: Any, damage: int, speed: float,
     grenade.spawnflags = HAND_GRENADE | HELD_GRENADE if held else HAND_GRENADE
     grenade.s.sound = g_main.gi.soundindex("weapons/hgrenc1b.wav")
     if timer <= 0.0:
-        Grenade_Explode(grenade)
+        grenade_explode(grenade)
     else:
         g_main.gi.sound(self, shared.CHAN_WEAPON, g_main.gi.soundindex("weapons/hgrent1a.wav"),
                         1, shared.ATTN_NORM, 0)
@@ -455,7 +455,7 @@ def rocket_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
     g_combat.deal_radius_damage(ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius,
                                 local.MOD_R_SPLASH)
     event = TE.TE_ROCKET_EXPLOSION_WATER if ent.waterlevel else TE.TE_ROCKET_EXPLOSION
-    _write_temp_entity(event.value, ("WritePosition", origin))
+    _write_temp_entity(event.value, ("write_position", origin))
     g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
     g_utils.free_edict(ent)
 
@@ -511,12 +511,12 @@ def fire_rail(self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> Non
                 ignore = None
         shared.VectorCopy(tr.endpos, from_)
 
-    _write_temp_entity(TE.TE_RAILTRAIL.value, ("WritePosition", start),
-                       ("WritePosition", tr.endpos))
+    _write_temp_entity(TE.TE_RAILTRAIL.value, ("write_position", start),
+                       ("write_position", tr.endpos))
     gi.multicast(self.s.origin, MULTICAST_PHS)
     if water:
-        _write_temp_entity(TE.TE_RAILTRAIL.value, ("WritePosition", start),
-                           ("WritePosition", tr.endpos))
+        _write_temp_entity(TE.TE_RAILTRAIL.value, ("write_position", start),
+                           ("write_position", tr.endpos))
         gi.multicast(tr.endpos, MULTICAST_PHS)
     if self.client:
         p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
@@ -542,7 +542,7 @@ def bfg_explode(self: Any) -> None:
             dist = shared_c.VectorLength(v)
             points = self.radius_dmg * (1.0 - math.sqrt(dist / self.dmg_radius))
             # (the C halves it for the owner, who was passed over)
-            _write_temp_entity(TE.TE_BFG_EXPLOSION.value, ("WritePosition", ent.s.origin))
+            _write_temp_entity(TE.TE_BFG_EXPLOSION.value, ("write_position", ent.s.origin))
             g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
             g_combat.deal_damage(ent, self, self.owner, self.velocity, ent.s.origin, vec3_origin,
                                  int(points), 0, local.DAMAGE_ENERGY, local.MOD_BFG_EFFECT)
@@ -581,7 +581,7 @@ def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     self.nextthink = g_main.level.time + local.FRAMETIME
     self.enemy = other
     gi.linkentity(self)
-    _write_temp_entity(TE.TE_BFG_BIGEXPLOSION.value, ("WritePosition", self.s.origin))
+    _write_temp_entity(TE.TE_BFG_BIGEXPLOSION.value, ("write_position", self.s.origin))
     gi.multicast(self.s.origin, MULTICAST_PVS)
 
 
@@ -609,15 +609,15 @@ def _bfg_laser(self: Any, target: Any, damage: int) -> None:
             g_combat.deal_damage(hit, self, self.owner, direction, tr.endpos, vec3_origin, damage,
                                  1, local.DAMAGE_ENERGY, local.MOD_BFG_LASER)
         if not hit.svflags & SVF_MONSTER and not hit.client:
-            _write_temp_entity(TE.TE_LASER_SPARKS.value, ("WriteByte", 4),
-                               ("WritePosition", tr.endpos), ("WriteDir", tr.plane.normal),
-                               ("WriteByte", self.s.skinnum))
+            _write_temp_entity(TE.TE_LASER_SPARKS.value, ("write_byte", 4),
+                               ("write_position", tr.endpos), ("write_dir", tr.plane.normal),
+                               ("write_byte", self.s.skinnum))
             gi.multicast(tr.endpos, MULTICAST_PVS)
             break
         ignore = hit
         shared.VectorCopy(tr.endpos, start)
-    _write_temp_entity(TE.TE_BFG_LASER.value, ("WritePosition", self.s.origin),
-                       ("WritePosition", tr.endpos))
+    _write_temp_entity(TE.TE_BFG_LASER.value, ("write_position", self.s.origin),
+                       ("write_position", tr.endpos))
     gi.multicast(self.s.origin, MULTICAST_PHS)
 
 

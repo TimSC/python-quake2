@@ -24,12 +24,12 @@ from game.header import local
 from game.header.game import SOLID_BBOX
 from game.header.local import (
     AI_STAND_GROUND,
+    DAMAGE_YES,
     DEAD_DEAD,
     FRAMETIME,
     GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
 )
 from game.monster.frames import Move, frames
 from game.monster.hover import hover_h
@@ -40,7 +40,6 @@ sounds = Sounds(pain1="hover/hovpain1.wav", pain2="hover/hovpain2.wav",
                 sight="hover/hovsght1.wav", search1="hover/hovsrch1.wav",
                 search2="hover/hovsrch2.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 
 
 def hover_sight(self: Any, other: Any) -> None:

@@ -42,13 +42,14 @@ from game.g_monster import (
 from game.g_utils import free_edict, project_source, vector_to_angles, vector_to_yaw
 from game.header import game as game_h
 from game.header import local
-from game.header.game import SVF_DEADMONSTER, solid_t
+from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_STAND_GROUND,
     AS_MELEE,
     AS_MISSILE,
     AS_SLIDING,
     AS_STRAIGHT,
+    DAMAGE_YES,
     DEAD_DEAD,
     FL_FLY,
     FRAMETIME,
@@ -60,7 +61,6 @@ from game.header.local import (
     RANGE_MELEE,
     RANGE_MID,
     RANGE_NEAR,
-    damage_t,
 )
 from game.monster.boss3 import boss32_h
 from game.monster.frames import Move, frames
@@ -73,10 +73,6 @@ sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makro
                 popup="makron/popup.wav", taunt1="makron/voice4.wav", taunt2="makron/voice3.wav",
                 taunt3="makron/voice.wav", hit="makron/bhit.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
-DAMAGE_NO = damage_t.DAMAGE_NO.value
-SOLID_BBOX = solid_t.SOLID_BBOX.value
-SOLID_NOT = solid_t.SOLID_NOT.value
 
 
 def makron_taunt(self: Any) -> None:
@@ -148,7 +144,7 @@ def makron_run(self: Any) -> None:
         self.monsterinfo.currentmove = makron_move_run
 
 
-def makronBFG(self: Any) -> None:  # noqa: N802
+def makron_bfg(self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -167,14 +163,14 @@ def makronBFG(self: Any) -> None:  # noqa: N802
     monster_fire_bfg(self, start, dir, 50, 300, 100, 300, MZ2_MAKRON_BFG)
 
 
-def MakronSaveloc(self: Any) -> None:  # noqa: N802
+def makron_saveloc(self: Any) -> None:
     if not self:
         return
     shared.VectorCopy(self.enemy.s.origin, self.pos1)  # save for aiming the shot
     self.pos1[2] += self.enemy.viewheight
 
 
-def MakronRailgun(self: Any) -> None:  # noqa: N802
+def makron_railgun(self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -190,7 +186,7 @@ def MakronRailgun(self: Any) -> None:  # noqa: N802
     monster_fire_railgun(self, start, dir, 50, 100, MZ2_MAKRON_RAILGUN_1)
 
 
-def MakronHyperblaster(self: Any) -> None:  # noqa: N802
+def makron_hyperblaster(self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -364,7 +360,7 @@ def makron_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     self.monsterinfo.currentmove = makron_move_death2
 
 
-def Makron_CheckAttack(self: Any) -> bool:  # noqa: N802
+def makron_checkattack(self: Any) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -419,7 +415,7 @@ def Makron_CheckAttack(self: Any) -> bool:  # noqa: N802
     return False
 
 
-def MakronPrecache() -> None:  # noqa: N802
+def makron_precache() -> None:
     sounds.load()
     g_main.gi.modelindex("models/monsters/boss3/rider/tris.md2")
 
@@ -430,7 +426,7 @@ def SP_monster_makron(self: Any) -> None:  # noqa: N802
     if g_main.deathmatch.value:
         free_edict(self)
         return
-    MakronPrecache()
+    makron_precache()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
     self.s.modelindex = g_main.gi.modelindex("models/monsters/boss3/rider/tris.md2")
@@ -448,14 +444,14 @@ def SP_monster_makron(self: Any) -> None:  # noqa: N802
     self.monsterinfo.attack = makron_attack
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
-    self.monsterinfo.checkattack = Makron_CheckAttack
+    self.monsterinfo.checkattack = makron_checkattack
     g_main.gi.linkentity(self)
     self.monsterinfo.currentmove = makron_move_sight
     self.monsterinfo.scale = boss32_h.MODEL_SCALE
     walkmonster_start(self)
 
 
-def MakronSpawn(self: Any) -> None:  # noqa: N802
+def makron_spawn(self: Any) -> None:
     vec = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -495,13 +491,13 @@ def MakronSpawn(self: Any) -> None:  # noqa: N802
     self.monsterinfo.currentmove = makron_move_sight
 
 
-def MakronToss(self: Any) -> None:  # noqa: N802
+def makron_toss(self: Any) -> None:
     if not self:
         return
     ent = g_utils.spawn()
     ent.classname = "monster_makron"
     ent.nextthink = g_main.level.time + 0.8
-    ent.think = MakronSpawn
+    ent.think = makron_spawn
     ent.target = self.target
     ent.s.origin[:] = self.s.origin
     ent.s.angles[:] = self.s.angles
@@ -542,20 +538,20 @@ makron_move_death3 = Move(_frame.FRAME_death301, _frame.FRAME_death320, frames(a
 makron_move_sight = Move(_frame.FRAME_active01, _frame.FRAME_active13,
                          frames(ai_move, count=13), makron_run)
 makron_move_attack3 = Move(_frame.FRAME_attak301, _frame.FRAME_attak308,
-                           frames(ai_charge, count=4, think={3: makronBFG}) +
+                           frames(ai_charge, count=4, think={3: makron_bfg}) +
                            frames(ai_move, count=4), makron_run)
 makron_move_attack4 = Move(_frame.FRAME_attak401, _frame.FRAME_attak426,
                            frames(ai_charge, count=4) +
-                           frames(ai_move, count=22, think={0: MakronHyperblaster,
-                                  1: MakronHyperblaster, 2: MakronHyperblaster,
-                                  3: MakronHyperblaster, 4: MakronHyperblaster,
-                                  5: MakronHyperblaster, 6: MakronHyperblaster,
-                                  7: MakronHyperblaster, 8: MakronHyperblaster,
-                                  9: MakronHyperblaster, 10: MakronHyperblaster,
-                                  11: MakronHyperblaster, 12: MakronHyperblaster,
-                                  13: MakronHyperblaster, 14: MakronHyperblaster,
-                                  15: MakronHyperblaster, 16: MakronHyperblaster}), makron_run)
+                           frames(ai_move, count=22, think={0: makron_hyperblaster,
+                                  1: makron_hyperblaster, 2: makron_hyperblaster,
+                                  3: makron_hyperblaster, 4: makron_hyperblaster,
+                                  5: makron_hyperblaster, 6: makron_hyperblaster,
+                                  7: makron_hyperblaster, 8: makron_hyperblaster,
+                                  9: makron_hyperblaster, 10: makron_hyperblaster,
+                                  11: makron_hyperblaster, 12: makron_hyperblaster,
+                                  13: makron_hyperblaster, 14: makron_hyperblaster,
+                                  15: makron_hyperblaster, 16: makron_hyperblaster}), makron_run)
 makron_move_attack5 = Move(_frame.FRAME_attak501, _frame.FRAME_attak516,
                            frames(ai_charge, count=8, think={0: makron_prerailgun,
-                                  7: MakronSaveloc}) +
-                           frames(ai_move, count=8, think={0: MakronRailgun}), makron_run)
+                                  7: makron_saveloc}) +
+                           frames(ai_move, count=8, think={0: makron_railgun}), makron_run)

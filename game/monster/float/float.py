@@ -41,7 +41,7 @@ from game.header.local import (
     MOD_UNKNOWN,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    svc_temp_entity,
+    SVC_TEMP_ENTITY,
 )
 from game.monster.float import float_h
 from game.monster.frames import Move, frames
@@ -130,12 +130,12 @@ def floater_zap(self: Any) -> None:
     offset[:] = (18.5, -0.9, 10)
     origin = project_source(self.s.origin, offset, forward, right)
     g_main.gi.sound(self, CHAN_WEAPON, sounds.attack2, 1, ATTN_NORM, 0)
-    g_main.gi.WriteByte(svc_temp_entity)
-    g_main.gi.WriteByte(TE_SPLASH)
-    g_main.gi.WriteByte(32)
-    g_main.gi.WritePosition(origin)
-    g_main.gi.WriteDir(dir)
-    g_main.gi.WriteByte(1)
+    g_main.gi.write_byte(SVC_TEMP_ENTITY)
+    g_main.gi.write_byte(TE_SPLASH)
+    g_main.gi.write_byte(32)
+    g_main.gi.write_position(origin)
+    g_main.gi.write_dir(dir)
+    g_main.gi.write_byte(1)
     # sparks
     g_main.gi.multicast(origin, MULTICAST_PVS)
     if (g_ai.ai_range(self, self.enemy) == local.RANGE_MELEE and g_ai.infront(self, self.enemy)

@@ -31,9 +31,9 @@ def game(monkeypatch):
         dprintf=lambda fmt, *a: log.append(("dprint", fmt % a)),
         bprintf=lambda level, fmt, *a: log.append(("bprint", fmt % a)),
         configstring=lambda index, text: log.append(("configstring", index, text)),
-        WriteByte=lambda b: log.append(("byte", b)),
-        WritePosition=lambda p: log.append(("position", tuple(p))),
-        WriteDir=lambda d: log.append(("dir", tuple(d))),
+        write_byte=lambda b: log.append(("byte", b)),
+        write_position=lambda p: log.append(("position", tuple(p))),
+        write_dir=lambda d: log.append(("dir", tuple(d))),
         multicast=lambda origin, to: log.append(("multicast", to)))
     level = SimpleNamespace(time=10.0, framenum=100, intermissiontime=0, mapname="base1")
     for module in (g_trigger, g_target):
@@ -92,7 +92,7 @@ def player_with(inventory=None, cubes=0):
 
 def test_a_key_is_needed_and_taken(game, monkeypatch):
     key = SimpleNamespace(classname="key_blue_key", pickup_name="Blue Key")
-    monkeypatch.setattr(local, "ITEM_INDEX", lambda item: 7)
+    monkeypatch.setattr(local, "item_index", lambda item: 7)
     trigger = entity(item=key, use=g_trigger.trigger_key_use, touch_debounce_time=0.0)
     player = player_with()
     g_trigger.trigger_key_use(trigger, None, player)
@@ -106,7 +106,7 @@ def test_a_key_is_needed_and_taken(game, monkeypatch):
 def test_coop_takes_the_power_cube_from_everyone(game, monkeypatch):
     game.main.coop.value = 1
     cube = SimpleNamespace(classname="key_power_cube", pickup_name="Power Cube")
-    monkeypatch.setattr(local, "ITEM_INDEX", lambda item: 3)
+    monkeypatch.setattr(local, "item_index", lambda item: 3)
     players = [player_with({3: 2}, cubes=0b110), player_with({3: 1}, cubes=0b010),
                player_with({3: 1}, cubes=0b100)]
     monkeypatch.setattr(game.main, "g_edicts", [None, *players], raising=False)
@@ -147,7 +147,7 @@ def test_a_toggled_hurt_starts_off(game):
     hurt = entity(spawnflags=g_trigger.HURT_START_OFF | g_trigger.HURT_TOGGLE)
     g_trigger.SP_trigger_hurt(hurt)
     assert hurt.solid == SOLID_NOT
-    game.main.gi.BoxEdicts = lambda mins, maxs, out, size, area: 0
+    game.main.gi.box_edicts = lambda mins, maxs, out, size, area: 0
     hurt.use(hurt, None, None)
     assert hurt.solid == SOLID_TRIGGER and hurt.use is g_trigger.hurt_use
     hurt.use(hurt, None, None)
@@ -173,12 +173,12 @@ def test_multiple_only_from_the_front(game, monkeypatch):
     trigger.wait = 0.2
     monster = entity(svflags=SVF_MONSTER)
     monster.s.angles[:] = (0, 180, 0)  # facing away
-    g_trigger.Touch_Multi(trigger, monster, None, None)
+    g_trigger.touch_multi(trigger, monster, None, None)
     assert game.used == []
     monster.s.angles[:] = (0, 0, 0)
-    g_trigger.Touch_Multi(trigger, monster, None, None)
+    g_trigger.touch_multi(trigger, monster, None, None)
     assert game.used == [(trigger, monster)] and trigger.think is g_trigger.multi_wait
-    g_trigger.Touch_Multi(trigger, monster, None, None)  # waiting
+    g_trigger.touch_multi(trigger, monster, None, None)  # waiting
     assert len(game.used) == 1
 
 
@@ -246,7 +246,7 @@ def test_help_waits_while_the_level_loads(game, monkeypatch):
     monkeypatch.setattr(game.main, "game", state, raising=False)
     game.level.time = 0.1
     helper = entity(message="Go", spawnflags=g_target.HELP_PRIMARY)
-    g_target.Use_Target_Help(helper, None, None)
+    g_target.use_target_help(helper, None, None)
     assert state.helpchanged == 0 and helper.nextthink == g_target.HELP_THINK_DELAY
     helper.think(helper)
     assert state.helpmessage1 == "Go" and helper.think is None

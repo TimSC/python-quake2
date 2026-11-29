@@ -2,7 +2,7 @@
 at an enemy, finding one by sight or sound, and deciding when to attack.
 
 The ai_* functions are the moves' AI functions, called each frame with the
-frame's distance; they and M_CheckAttack keep their C names (the save games
+frame's distance; they and check_attack keep their C names (the save games
 and the moves name them).
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
@@ -34,7 +34,7 @@ CLEAR_SHOT = (shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_
 @dataclass(slots=True)
 class EnemyCheck:
     """What ai_checkattack last found of a monster's enemy (the C's statics):
-    M_CheckAttack and ai_run read it for the same monster after."""
+    check_attack and ai_run read it for the same monster after."""
 
     visible: bool = False
     in_front: bool = False
@@ -308,13 +308,13 @@ def find_target(self: Any) -> bool:
         if self.spawnflags & 1:
             if not visible(self, client):
                 return False
-        elif not g_main.gi.inPHS(self.s.origin, client.s.origin):
+        elif not g_main.gi.in_phs(self.s.origin, client.s.origin):
             return False
         shared.VectorSubtract(client.s.origin, self.s.origin, temp)
         if shared_c.VectorLength(temp) > HEARING_RANGE:
             return False
         # not through closed area portals
-        if client.areanum != self.areanum and not g_main.gi.AreasConnected(self.areanum,
+        if client.areanum != self.areanum and not g_main.gi.areas_connected(self.areanum,
                                                                           client.areanum):
             return False
         self.ideal_yaw = g_utils.vector_to_yaw(temp)
@@ -335,7 +335,7 @@ def facing_ideal(self: Any) -> bool:
     return not 45 < delta < 315
 
 
-def M_CheckAttack(self: Any) -> bool:  # noqa: N802
+def check_attack(self: Any) -> bool:
     """The default checkattack: a melee attack in range, else a missile
     attack by chance (more likely nearer and on harder skills)."""
     if not self or not self.enemy or not self.enemy.inuse:

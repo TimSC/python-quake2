@@ -28,7 +28,7 @@ def game(monkeypatch):
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)
     monkeypatch.setattr(p_weapon.g_items, "find_item", ITEMS.__getitem__)
-    monkeypatch.setattr(p_weapon.local, "ITEM_INDEX", lambda item: INDEX[item.name])
+    monkeypatch.setattr(p_weapon.local, "item_index", lambda item: INDEX[item.name])
     return SimpleNamespace(sounds=sounds)
 
 

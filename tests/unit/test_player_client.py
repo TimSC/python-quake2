@@ -54,7 +54,7 @@ def test_farthest_deathmatch_spot(world):
 def test_the_coop_respawn_state_is_a_copy(monkeypatch):
     # the port shared one: the keys kept at death were cleared with the inventory
     weapon = object()
-    client = SimpleNamespace(pers=local.client_persistant_t())
+    client = SimpleNamespace(pers=local.ClientPersistent())
     client.pers.weapon = weapon
     client.pers.inventory[5] = 1
     monkeypatch.setattr(p_client.g_main, "level", SimpleNamespace(framenum=7), raising=False)

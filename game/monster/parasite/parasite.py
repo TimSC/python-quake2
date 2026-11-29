@@ -35,13 +35,13 @@ from game.header.game import SOLID_BBOX, SVF_DEADMONSTER
 from game.header.local import (
     AI_STAND_GROUND,
     DAMAGE_NO_KNOCKBACK,
+    DAMAGE_YES,
     DEAD_DEAD,
     GIB_ORGANIC,
     MOD_UNKNOWN,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    damage_t,
-    svc_temp_entity,
+    SVC_TEMP_ENTITY,
 )
 from game.monster.frames import Move, frames
 from game.monster.parasite import parasite_h
@@ -54,7 +54,6 @@ sounds = Sounds(pain1="parasite/parpain1.wav", pain2="parasite/parpain2.wav",
                 tap="parasite/paridle1.wav", scratch="parasite/paridle2.wav",
                 search="parasite/parsrch1.wav")
 
-DAMAGE_YES = damage_t.DAMAGE_YES.value
 MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
 TE_PARASITE_ATTACK = temp_event_t.TE_PARASITE_ATTACK.value
 
@@ -225,11 +224,11 @@ def parasite_drain_attack(self: Any) -> None:
         if self.s.frame == parasite_h.FRAME_drain04:
             g_main.gi.sound(self, CHAN_WEAPON, sounds.suck, 1, ATTN_NORM, 0)
         damage = 2
-    g_main.gi.WriteByte(svc_temp_entity)
-    g_main.gi.WriteByte(TE_PARASITE_ATTACK)
-    g_main.gi.WriteShort(g_main.g_edicts.index(self))
-    g_main.gi.WritePosition(start)
-    g_main.gi.WritePosition(end)
+    g_main.gi.write_byte(SVC_TEMP_ENTITY)
+    g_main.gi.write_byte(TE_PARASITE_ATTACK)
+    g_main.gi.write_short(g_main.g_edicts.index(self))
+    g_main.gi.write_position(start)
+    g_main.gi.write_position(end)
     g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
     shared.VectorSubtract(start, end, dir)
     deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin, damage, 0,

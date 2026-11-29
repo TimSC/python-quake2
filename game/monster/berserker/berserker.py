@@ -157,7 +157,7 @@ def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
         return
     _sound(self, shared.CHAN_VOICE, sounds.die)
     self.deadflag = local.DEAD_DEAD
-    self.takedamage = local.damage_t.DAMAGE_YES.value
+    self.takedamage = local.DAMAGE_YES
     if damage >= 50:
         self.monsterinfo.currentmove = berserk_move_death1
     else:

@@ -28,17 +28,10 @@ from common.shared import shared as shared_c
 from game import g_cmds, g_items, g_main
 from game.header import game as game_h
 from game.header import local
+from game.header.local import FieldType
 from game.player import client as p_client
 from game.savegame import layout
-from game.savegame.tables import (
-    clientfields,
-    entfields,
-    gamefunc_list,
-    gamemmove_list,
-    levelfields,
-    names,
-    stfields,
-)
+from game.savegame.tables import fields, functions, names
 
 # bumped whenever the tables change: older saves are refused
 SAVEGAMEVER = "YQ2-5"
@@ -54,9 +47,9 @@ HEADER_FIELD_SIZE = 32
 NAME_SIZE = 128  # the C's buffers for a function's or move's name
 HELP_SIZE = 512
 NETNAME_SIZE = 16
-F = local.fieldtype_t
 # the fields kept in the struct's own bytes
-IN_PLACE = (F.F_INT, F.F_FLOAT, F.F_ANGLEHACK, F.F_VECTOR, F.F_IGNORE)
+IN_PLACE = (FieldType.INT, FieldType.FLOAT, FieldType.ANGLEHACK, FieldType.VECTOR,
+            FieldType.IGNORE)
 # the bits of each integer kind, as layout.py names them (the C's widths)
 INT_BITS = {"i": 32, "I": 32, "h": 16, "H": 16, "b": 8, "B": 8, "c": 8}
 
@@ -71,30 +64,10 @@ class StructDef:
     layout: str
 
 
-# an entity's callbacks, each from its own list of names
-ENTITY_FUNCTIONS = {
-    "die": gamefunc_list.fnlist_die,
-    "pain": gamefunc_list.fnlist_pain,
-    "prethink": gamefunc_list.fnlist_prethink,
-    "think": gamefunc_list.fnlist_think,
-    "touch": gamefunc_list.fnlist_touch,
-    "use": gamefunc_list.fnlist_use,
-    "blocked": gamefunc_list.fnlist_blocked,
-    "monsterinfo.sight": gamefunc_list.fnlist_mi_sight,
-    "monsterinfo.search": gamefunc_list.fnlist_mi_search,
-    "monsterinfo.stand": gamefunc_list.fnlist_mi_stand,
-    "monsterinfo.idle": gamefunc_list.fnlist_mi_idle,
-    "monsterinfo.walk": gamefunc_list.fnlist_mi_walk,
-    "monsterinfo.run": gamefunc_list.fnlist_mi_run,
-    "monsterinfo.melee": gamefunc_list.fnlist_mi_melee,
-    "monsterinfo.attack": gamefunc_list.fnlist_mi_attack,
-    "monsterinfo.checkattack": gamefunc_list.fnlist_mi_checkattack,
-    "monsterinfo.dodge": gamefunc_list.fnlist_mi_dodge,
-    "moveinfo.endfunc": gamefunc_list.fnlist_mv_end,
-}
-ENTITY = StructDef(entfields.entfields, ENTITY_FUNCTIONS, "edict_s")
-LEVEL = StructDef(levelfields.levelfields, {}, "level_locals_t")
-CLIENT = StructDef(clientfields.clientfields, {}, "gclient_s")
+# the layouts are the C structs' (layout.py), which the save files follow
+ENTITY = StructDef(fields.ENTITY, functions.FUNCTIONS, "edict_s")
+LEVEL = StructDef(fields.LEVEL, {}, "level_locals_t")
+CLIENT = StructDef(fields.CLIENT, {}, "gclient_s")
 GAME = StructDef([], {}, "game_locals_t")
 
 # the game's cvars: the module attribute, the name, the default and the
@@ -184,12 +157,12 @@ def _open(filename: str, mode: str, caller: str) -> BinaryIO | None:
 
 def find_spawntemp_field(key: str) -> Any:
     """A map key that's a spawn temporary (g_main.st), or None."""
-    return next((f for f in stfields.stfields if not shared_c.Q_strcasecmp(f.name, key)), None)
+    return next((f for f in fields.SPAWN_TEMP if not shared_c.Q_strcasecmp(f.name, key)), None)
 
 
 def find_spawn_field(key: str) -> Any:
     """A map key that's an entity's field, or None."""
-    return next((f for f in entfields.entfields
+    return next((f for f in fields.ENTITY
                  if not f.flags & local.FFL_NOSPAWN and not shared_c.Q_strcasecmp(f.name, key)),
                 None)
 
@@ -206,12 +179,12 @@ def _init_allocations() -> None:
     if num_edicts < num_clients + 1:
         num_edicts = num_clients + 1
         gi.cvar_forceset("maxentities", f"{num_clients + 1}")
-    g_main.g_edicts = [game_h.edict_t() for _ in range(num_edicts)]
+    g_main.g_edicts = [game_h.Edict() for _ in range(num_edicts)]
     g_main.game.maxentities = num_edicts
     g_main.glob.edicts = g_main.g_edicts
     g_main.glob.num_edicts = num_clients + 1
     g_main.glob.max_edicts = num_edicts
-    g_main.game.clients = [game_h.gclient_s() for _ in range(num_clients)]
+    g_main.game.clients = [game_h.GameClient() for _ in range(num_clients)]
     g_main.game.maxclients = num_clients
 
 
@@ -279,7 +252,7 @@ def _function_length(fn: Any, function_list: Any) -> int:
 def _move_length(move: Any) -> int:
     if not move:
         return 0
-    name = _name_of(move, gamemmove_list.mmoveList)
+    name = _name_of(move, functions.MOVES)
     if not name:
         g_main.gi.dprintf("%s: mmove at address %s not found\n", "GetMmoveLength", move)
         return 0
@@ -417,37 +390,37 @@ def _field_in_place(field: Any, obj: Any, temp: bytearray, sd: StructDef) -> Non
     # a pointer field's length or index, in the struct's bytes
     if field.type in IN_PLACE:
         return
-    value = _path_get(obj, field.ofs)
-    if field.type == F.F_LSTRING:
+    value = _path_get(obj, field.path)
+    if field.type == FieldType.LSTRING:
         number = len(value.encode("latin-1", "replace")) + 1 if value else 0
-    elif field.type == F.F_EDICT:
+    elif field.type == FieldType.EDICT:
         number = -1 if value is None else g_main.g_edicts.index(value)
-    elif field.type == F.F_ITEM:
+    elif field.type == FieldType.ITEM:
         number = -1 if value is None else g_items.items.index(value)
-    elif field.type == F.F_FUNCTION:
-        number = _function_length(value, _function_list(field.ofs, sd))
-    elif field.type == F.F_MMOVE:
+    elif field.type == FieldType.FUNCTION:
+        number = _function_length(value, _function_list(field.path, sd))
+    elif field.type == FieldType.MMOVE:
         number = _move_length(value)
     else:
         _error("%s: unknown field type", "WriteField1")
         return
-    struct.pack_into("<i", temp, _field_offset(sd.layout, field.ofs), number)
+    struct.pack_into("<i", temp, _field_offset(sd.layout, field.path), number)
 
 
 def _field_after(f: BinaryIO, field: Any, obj: Any, sd: StructDef) -> None:
     # what a pointer field's length counts: a string, a function's name or
     # a move's
-    if field.type == F.F_LSTRING:
-        value = _path_get(obj, field.ofs)
+    if field.type == FieldType.LSTRING:
+        value = _path_get(obj, field.path)
         if value:
             _write(f, value.encode("latin-1", "replace") + b"\0")
-    elif field.type == F.F_FUNCTION:
-        name = _function_name(_path_get(obj, field.ofs), _function_list(field.ofs, sd))
+    elif field.type == FieldType.FUNCTION:
+        name = _function_name(_path_get(obj, field.path), _function_list(field.path, sd))
         if name:
             _write(f, name.encode("latin-1") + b"\0")
-    elif field.type == F.F_MMOVE:
-        move = _path_get(obj, field.ofs)
-        name = _name_of(move, gamemmove_list.mmoveList) if move else None
+    elif field.type == FieldType.MMOVE:
+        move = _path_get(obj, field.path)
+        name = _name_of(move, functions.MOVES) if move else None
         if name:
             _write(f, name.encode("latin-1") + b"\0")
 
@@ -499,7 +472,7 @@ def _read_move(f: BinaryIO, length: int) -> Any:
     if not length:
         return None
     name = _read_name(f, length, NAME_SIZE)
-    move = _objects().get(name) if name in gamemmove_list.mmoveList else None
+    move = _objects().get(name) if name in functions.MOVES else None
     if not move:
         g_main.gi.dprintf("%s: mmove %s not found\n", "ReadMmove", name)
     return move
@@ -508,22 +481,22 @@ def _read_move(f: BinaryIO, length: int) -> Any:
 def _read_field(f: BinaryIO, field: Any, obj: Any, data: bytes, sd: StructDef) -> None:
     if field.type in IN_PLACE:
         return
-    number = struct.unpack_from("<i", data, _field_offset(sd.layout, field.ofs))[0]
-    if field.type == F.F_LSTRING:
+    number = struct.unpack_from("<i", data, _field_offset(sd.layout, field.path))[0]
+    if field.type == FieldType.LSTRING:
         value = _read_string(f, number)
-    elif field.type == F.F_EDICT:
+    elif field.type == FieldType.EDICT:
         value = None if number < 0 or number >= g_main.game.maxentities else (
             g_main.g_edicts[number])
-    elif field.type == F.F_ITEM:
+    elif field.type == FieldType.ITEM:
         value = g_items.get_item_by_index(number)
-    elif field.type == F.F_FUNCTION:
-        value = _read_function(f, number, _function_list(field.ofs, sd))
-    elif field.type == F.F_MMOVE:
+    elif field.type == FieldType.FUNCTION:
+        value = _read_function(f, number, _function_list(field.path, sd))
+    elif field.type == FieldType.MMOVE:
         value = _read_move(f, number)
     else:
         _error("%s: unknown field type", "ReadField")
         return
-    _path_set(obj, field.ofs, value)
+    _path_set(obj, field.path, value)
 
 
 def _read_struct(f: BinaryIO, obj: Any, sd: StructDef, save_ver: int) -> None:
@@ -626,7 +599,7 @@ def _sanitize_game() -> None:
 
 
 def read_game(filename: str) -> None:
-    g_main.gi.FreeTags(local.TAG_GAME)
+    g_main.gi.free_tags(local.TAG_GAME)
     f = _open(filename, "rb", "ReadGame")
     if f is None:
         return
@@ -679,9 +652,9 @@ def read_level(filename: str) -> None:
         return
     gi = g_main.gi
     with f:
-        gi.FreeTags(local.TAG_LEVEL)
+        gi.free_tags(local.TAG_LEVEL)
         for ent in g_main.g_edicts:
-            ent.__init__()
+            ent.clear()
         g_main.glob.num_edicts = int(g_main.maxclients.value) + 1
         if _read_int(f) != layout.LAYOUT[ENTITY.layout]["size"]:
             _error("%s: mismatched edict size", "ReadLevel")

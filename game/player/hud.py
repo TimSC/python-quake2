@@ -12,7 +12,7 @@ from common.shared import rand
 from common.shared import shared as shared_c
 from game import g_items, g_main, g_utils
 from game.header import local
-from game.header.game import solid_t
+from game.header.game import SOLID_NOT
 from game.player import client as p_client
 
 LAYOUT_SIZE = 1024  # the C's string buffers, the layouts cut to fit
@@ -59,7 +59,7 @@ def move_client_to_intermission(ent: Any) -> None:
     ent.s.modelindex = ent.s.modelindex2 = ent.s.modelindex3 = 0
     ent.s.effects = 0
     ent.s.sound = 0
-    ent.solid = solid_t.SOLID_NOT.value
+    ent.solid = SOLID_NOT
     g_main.gi.linkentity(ent)
 
     if _deathmatch_or_coop():
@@ -155,8 +155,8 @@ def deathmatch_scoreboard_message(ent: Any, killer: Any) -> None:
             break
         layout = added
 
-    g_main.gi.WriteByte(local.svc_layout)
-    g_main.gi.WriteString(layout)
+    g_main.gi.write_byte(local.SVC_LAYOUT)
+    g_main.gi.write_string(layout)
 
 
 def help_computer_message(ent: Any) -> None:
@@ -178,16 +178,16 @@ def help_computer_message(ent: Any) -> None:
         'xv 50 yv 164 string2 " kills     goals    secrets" '
         f'xv 50 yv 172 string2 "{kills:3d}/{monsters:3d}     {goals}       {secrets}" '
     )[:LAYOUT_SIZE - 1]
-    g_main.gi.WriteByte(local.svc_layout)
-    g_main.gi.WriteString(layout)
+    g_main.gi.write_byte(local.SVC_LAYOUT)
+    g_main.gi.write_string(layout)
 
 
 def inventory_message(ent: Any) -> None:
     if ent is None:
         return
-    g_main.gi.WriteByte(local.svc_inventory)
+    g_main.gi.write_byte(local.SVC_INVENTORY)
     for count in ent.client.pers.inventory[:shared.MAX_ITEMS]:
-        g_main.gi.WriteShort(count)
+        g_main.gi.write_short(count)
 
 
 def _set_selected_item_stats(client: Any) -> None:
@@ -213,7 +213,7 @@ def _set_armor_stats(ent: Any) -> None:
     cells = 0
     power_armor = g_items.power_armor_type(ent)
     if power_armor:
-        cells = ent.client.pers.inventory[local.ITEM_INDEX(g_items.find_item("cells"))]
+        cells = ent.client.pers.inventory[local.item_index(g_items.find_item("cells"))]
         if cells == 0:
             # out of cells for the power armor
             ent.flags &= ~local.FL_POWER_ARMOR

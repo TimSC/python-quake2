@@ -143,12 +143,12 @@ def _in_set(p1, p2, cluster_set) -> bool:
 
 
 def in_pvs(p1, p2) -> bool:
-    """Whether p2 may be visible from p1 (gi.inPVS)."""
+    """Whether p2 may be visible from p1 (gi.in_pvs)."""
     return _in_set(p1, p2, collision.CM_ClusterPVS)
 
 
 def in_phs(p1, p2) -> bool:
-    """Whether p2 may be heard from p1: at most one bounce away (gi.inPHS)."""
+    """Whether p2 may be heard from p1: at most one bounce away (gi.in_phs)."""
     return _in_set(p1, p2, collision.CM_ClusterPHS)
 
 
@@ -199,41 +199,41 @@ def _game_imports() -> api.GameImports:
         "error": error,
         "linkentity": sv_world.link_edict,
         "unlinkentity": sv_world.unlink_edict,
-        "BoxEdicts": sv_world.area_edicts,
+        "box_edicts": sv_world.area_edicts,
         "trace": sv_world.trace,
         "pointcontents": sv_world.point_contents,
         "setmodel": setmodel,
-        "inPVS": in_pvs,
-        "inPHS": in_phs,
-        "Pmove": pmove.Pmove,
+        "in_pvs": in_pvs,
+        "in_phs": in_phs,
+        "pmove": pmove.Pmove,
         "modelindex": sv_init.model_index,
         "soundindex": sv_init.sound_index,
         "imageindex": sv_init.image_index,
         "configstring": configstring,
         "sound": start_sound,
         "positioned_sound": sv_send.start_sound,
-        "WriteChar": _multicast_writer(write.MSG_WriteChar),
-        "WriteByte": _multicast_writer(write.MSG_WriteByte),
-        "WriteShort": _multicast_writer(write.MSG_WriteShort),
-        "WriteLong": _multicast_writer(write.MSG_WriteLong),
-        "WriteFloat": _multicast_writer(write.MSG_WriteFloat),
-        "WriteString": _multicast_writer(write.MSG_WriteString),
-        "WritePosition": _multicast_writer(write.MSG_WritePos),
-        "WriteDir": _multicast_writer(write.MSG_WriteDir),
-        "WriteAngle": _multicast_writer(write.MSG_WriteAngle),
-        "TagMalloc": tag_malloc,
-        "TagFree": zone.Z_Free,
-        "FreeTags": free_tags,
+        "write_char": _multicast_writer(write.MSG_WriteChar),
+        "write_byte": _multicast_writer(write.MSG_WriteByte),
+        "write_short": _multicast_writer(write.MSG_WriteShort),
+        "write_long": _multicast_writer(write.MSG_WriteLong),
+        "write_float": _multicast_writer(write.MSG_WriteFloat),
+        "write_string": _multicast_writer(write.MSG_WriteString),
+        "write_position": _multicast_writer(write.MSG_WritePos),
+        "write_dir": _multicast_writer(write.MSG_WriteDir),
+        "write_angle": _multicast_writer(write.MSG_WriteAngle),
+        "tag_malloc": tag_malloc,
+        "tag_free": zone.Z_Free,
+        "free_tags": free_tags,
         "cvar": cvar.Cvar_Get,
         "cvar_set": cvar.Cvar_Set,
         "cvar_forceset": cvar.Cvar_ForceSet,
         "argc": cmdparser.Cmd_Argc,
         "argv": cmdparser.Cmd_Argv,
         "args": cmdparser.Cmd_Args,
-        "AddCommandString": cmdparser.Cbuf_AddText,
-        "DebugGraph": cl_screen.debug_graph,
-        "SetAreaPortalState": collision.CM_SetAreaPortalState,
-        "AreasConnected": collision.CM_AreasConnected,
+        "add_command_string": cmdparser.Cbuf_AddText,
+        "debug_graph": cl_screen.debug_graph,
+        "set_area_portal_state": collision.CM_SetAreaPortalState,
+        "areas_connected": collision.CM_AreasConnected,
     }.items():
         setattr(gi, name, function)
     return gi
