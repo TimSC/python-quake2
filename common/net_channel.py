@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from common import movemsg, szone
+from common import movemsg
 from common.header import common as common_h
+from common.sizebuf import SizeBuffer
 
 SEQUENCE_MASK = ~(1 << 31)
 
@@ -50,11 +51,11 @@ class NetChannel:
 
     def clear(self) -> None:
         self.fatal_error = False
-        self.sock = common_h.netsrc_t.NS_CLIENT
+        self.sock = common_h.NetSource.CLIENT
         self.dropped = 0              # between the last packet and the one before
         self.last_received = 0        # for timeouts
         self.last_sent = 0            # for retransmits
-        self.remote_address = common_h.netadr_t()
+        self.remote_address = common_h.NetAddress()
         self.qport = 0                # the qport this end writes (as a client)
 
         # sequencing
@@ -67,11 +68,11 @@ class NetChannel:
         self.last_reliable_sequence = 0          # sequence of the last reliable send
 
         # reliable staging and holding areas
-        self.message = common_h.sizebuf_t()      # the reliable data being written
+        self.message = SizeBuffer()      # the reliable data being written
         self.reliable_length = 0
         self.reliable_buf = bytearray()          # the reliable message awaiting ack
 
-    def setup(self, sock: common_h.netsrc_t, address: common_h.netadr_t, qport: int,
+    def setup(self, sock: common_h.NetSource, address: common_h.NetAddress, qport: int,
               now: int) -> None:
         """Open the channel to a remote address."""
         self.clear()
@@ -81,7 +82,7 @@ class NetChannel:
         self.last_received = now
         self.incoming_sequence = 0
         self.outgoing_sequence = 1
-        szone.SZ_Init(self.message, common_h.MAX_MSGLEN)
+        self.message.init(common_h.MAX_MSGLEN)
         self.message.allowoverflow = True
 
     def can_reliable(self) -> bool:
@@ -113,8 +114,8 @@ class NetChannel:
             self.message.cursize = 0
             self.reliable_sequence ^= 1
 
-        send = common_h.sizebuf_t()
-        szone.SZ_Init(send, common_h.MAX_MSGLEN)
+        send = SizeBuffer()
+        send.init(common_h.MAX_MSGLEN)
         w1 = (self.outgoing_sequence & SEQUENCE_MASK) | (int(send_reliable) << 31)
         w2 = (self.incoming_sequence & SEQUENCE_MASK) | (self.incoming_reliable_sequence << 31)
         self.outgoing_sequence += 1
@@ -122,24 +123,24 @@ class NetChannel:
 
         movemsg.MSG_WriteLong(send, w1)
         movemsg.MSG_WriteLong(send, w2)
-        if self.sock == common_h.netsrc_t.NS_CLIENT:  # the qport, from a client
+        if self.sock == common_h.NetSource.CLIENT:  # the qport, from a client
             movemsg.MSG_WriteShort(send, qport_value)
         if send_reliable:
-            szone.SZ_Write(send, self.reliable_buf)
+            send.write(self.reliable_buf)
             self.last_reliable_sequence = self.outgoing_sequence
         fits = send.maxsize - send.cursize >= len(data)
         if fits:
-            szone.SZ_Write(send, data)
+            send.write(data)
         return Packet(bytes(send.data), send_reliable, not fits)
 
-    def accept(self, msg: common_h.sizebuf_t, now: int) -> PacketHeader:
+    def accept(self, msg: SizeBuffer, now: int) -> PacketHeader:
         """Read a received packet's header from msg (leaving msg at the
         payload) and update the sequencing. The packet should be used only if
         the result is accepted."""
         movemsg.MSG_BeginReading(msg)
         sequence = movemsg.MSG_ReadLong(msg)
         sequence_ack = movemsg.MSG_ReadLong(msg)
-        if self.sock == common_h.netsrc_t.NS_SERVER:  # a server reads the qport
+        if self.sock == common_h.NetSource.SERVER:  # a server reads the qport
             movemsg.MSG_ReadShort(msg)
 
         header = PacketHeader(msg.cursize, sequence & SEQUENCE_MASK,

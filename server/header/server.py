@@ -1,240 +1,201 @@
+"""The server's state (Yamagi's server/header/server.h): the level being played
+(``Level``, the C's server_t), what lasts across levels (``Persistent``,
+server_static_t), a client slot (``Client``) and its frames, and the
+challenges. ``server.context.Server`` holds one of each.
+
+The level and the persistent state are reused, so ``clear`` sets each back to
+a fresh one in place, as the C's memset.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Main header file for the client
-
-=======================================================================
-"""
-from __future__ import annotations
-
-from enum import Enum
 from common import net_channel
 from common.header import common as common_h
-from q2data import bsp as q2bsp
 from common.header import shared
-
-"""
-#include "../../common/header/common.h"
-#include "../../game/header/game.h"
-"""
+from common.sizebuf import SizeBuffer
+from q2data import bsp as q2bsp
 
 MAX_MASTERS = 8
 LATENCY_COUNTS = 16
 RATE_MESSAGES = 10
 
-# MAX_CHALLENGES is made large to prevent a denial
-# of service attack that could cycle all of them
-# out before legitimate users connected
+# large, so that a denial of service can't cycle them all out before real
+# players connect
 MAX_CHALLENGES = 1024
 
-# MAX_TOKEN_CHARS was 128. YQ2 bumped it to 1024, since we
-# need to support some very long cvars like gl_nolerp_list.
-# Keep structs used in savegames at 128, otherwise older
-# savegames would be broken.
+# Yamagi raised MAX_TOKEN_CHARS from 128 to 1024 (for long cvars such as
+# gl_nolerp_list); what the save games store stays 128, so older saves load
 MAX_SAVE_TOKEN_CHARS = 128
 
+SV_OUTPUTBUF_LENGTH = common_h.MAX_MSGLEN - 16
 
-SV_OUTPUTBUF_LENGTH = (common_h.MAX_MSGLEN - 16)
-
-def EDICT_NUM(n): #define EDICT_NUM(n) ((edict_t *)((byte *)ge->edicts + ge->edict_size * (n)))
-	from server import context	# imported here: the server header is loaded first
-	return context.server.game.edicts[n]
-
-def CL_EDICT(cl): #define CL_EDICT(cl) EDICT_NUM(1 + ((cl) - svs.clients))
-	return EDICT_NUM(1 + cl.slot)
-
-def CLNUM_EDICT(i): return EDICT_NUM(i + 1) #define CLNUM_EDICT(i) EDICT_NUM(i + 1)
-
-def NUM_FOR_EDICT(e): #define NUM_FOR_EDICT(e) (((byte *)(e) - (byte *)ge->edicts) / ge->edict_size)
-	from server import context	# imported here: the server header is loaded first
-	return context.server.game.edicts.index(e)
-
-class server_state_t(Enum):
-
-	ss_dead = 0            # no map loaded
-	ss_loading = 1         # spawning level edicts
-	ss_game = 2            # actively running
-	ss_cinematic = 3
-	ss_demo = 4
-	ss_pic = 5
-
-class server_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self):	# Q2PORT: memset(&sv, 0, sizeof(sv))
-
-		self.state = server_state_t.ss_dead #server_state_t, precache commands are only valid during load
-
-		self.attractloop = False #qboolean, running cinematics and demos for the local system only
-		self.loadgame = False #qboolean, client begins should reuse existing entity
-
-		self.time = 0 #unsigned, always sv.framenum * 100 msec
-		self.framenum = 0 #int
-
-		self.name = "" #char [MAX_QPATH], map name, or cinematic name
-		self.models = [] #struct cmodel_s *[MAX_MODELS]
-		for i in range(shared.MAX_MODELS):
-			self.models.append(shared.cmodel_t())
-
-		self.configstrings_overflow = [] #stringlist_t, Q2PORT: a Python list
-		self.configstrings = [] #char [MAX_CONFIGSTRINGS][MAX_QPATH]
-		for i in range(shared.MAX_CONFIGSTRINGS):
-			self.configstrings.append("")
-		self.baselines = [] #entity_state_t *, grown by SV_BaselineForEntity
-		self.numbaselines = 0 #int
-
-		# the multicast buffer is used to send a message to a set of clients
-		# it is only used to marshall data until SV_Multicast is called
-		self.multicast = common_h.sizebuf_t() #sizebuf_t
-		#byte multicast_buf[MAX_MSGLEN];
-
-		# demo server information
-		self.demofile = 0 #fileHandle_t
-		self.timedemo = False #qboolean, don't time sync
-
-class client_state_t(Enum):
-
-	cs_free = 0        # can be reused for a new connection
-	cs_zombie = 1      # client has been disconnected, but don't reuse
-	                   # connection for a couple seconds
-	cs_connected = 2   # has been assigned to a client_t, but not in game yet
-	cs_spawned = 3     # client is fully in game
-
-class client_frame_t(object):
-
-	def __init__(self):
-
-		self.areabytes = 0 #int
-		self.areabits = bytearray(q2bsp.MAX_MAP_AREAS // 8) #byte [MAX_MAP_AREAS / 8], portalarea visibility bits
-		self.ps = shared.player_state_t() #player_state_t
-		self.num_entities = 0 #int
-		self.first_entity = 0 #int, into the circular sv_packet_entities[]
-		self.senttime = 0 #int, for ping calculations
-
-class client_t(object):
-
-	def __init__(self, slot: int = 0):
-
-		self.slot = slot # its index in svs.clients; its edict is slot + 1
-		self.state = client_state_t.cs_free #client_state_t
-
-		self.userinfo = "" #char [MAX_INFO_STRING], name, etc
-
-		self.lastframe = -1 #int, for delta compression
-		self.lastcmd = None #usercmd_t, for filling in big drops
-
-		self.commandMsec = 0 #int, every seconds this is reset, if user
-		                     # commands exhaust it, assume time cheating
-
-		self.frame_latency = [0] * LATENCY_COUNTS #int [LATENCY_COUNTS]
-		self.ping = 0 #int
-
-		self.message_size = [0] * RATE_MESSAGES #int [RATE_MESSAGES], used to rate drop packets
-		self.rate = 5000 #int
-		self.surpressCount = 0 #int, number of messages rate supressed
-
-		self.name = "" #char [32], extracted from userinfo, high bits masked
-
-		# The datagram is written to by sound calls, prints,
-		# temp ents, etc. It can be harmlessly overflowed.
-		self.datagram = common_h.sizebuf_t() #sizebuf_t
-		#byte datagram_buf[MAX_MSGLEN];
-
-		self.frames = [client_frame_t() for _ in range(common_h.UPDATE_BACKUP)] #client_frame_t [UPDATE_BACKUP], updates can be delta'd from here
-
-		self.download = None #byte *, file being downloaded
-		self.downloadsize = 0 #int, total bytes (can't use EOF because of paks)
-		self.downloadcount = 0 #int, bytes sent
-
-		self.lastmessage = 0 #int, sv.framenum when packet was last received
-		self.lastconnect = 0 #int
-
-		self.challenge = 0 #int, challenge of this user, randomly generated
-
-		self.netchan = net_channel.NetChannel() #netchan_t
-
-		# per-frame caches for SV_Multicast fanout
-		self.cached_origin = [0.0, 0.0, 0.0] #vec3_t
-		self.cached_leafnum = 0 #int
-		self.cached_area = 0 #int
-		self.cached_cluster = 0 #int
-		self.cached_framenum = 0 #int
-
-class challenge_t(object):
-
-	def __init__(self):
-
-		self.adr = common_h.netadr_t() #netadr_t
-		self.challenge = 0 #int
-		self.time = 0 #int
-
-class server_static_t(object):
-
-	def __init__(self):
-
-		self.clear()
-
-	def clear(self):	# Q2PORT: memset(&svs, 0, sizeof(svs))
-
-		self.initialized = False #qboolean, sv_init has completed
-		self.realtime = 0 #int, always increasing, no clamping, etc
-
-		self.mapcmd = "" #char [MAX_SAVE_TOKEN_CHARS], ie: *intro.cin+base
-
-		self.spawncount = 0 #int, incremented each server start
-		                    # used to check late spawns
-
-		self.clients = [] #client_t *, [maxclients->value];
-		self.num_client_entities = 0 #int, maxclients->value*UPDATE_BACKUP*MAX_PACKET_ENTITIES
-		self.next_client_entities = 0 #int, next client_entity to use
-		self.client_entities = [] #entity_state_t *, [num_client_entities]
-
-		self.last_heartbeat = 0 #int
-
-		self.challenges = [challenge_t() for _ in range(MAX_CHALLENGES)] #challenge_t [MAX_CHALLENGES], to prevent invalid IPs from connecting
-
-		# serverrecord values
-		self.demofile = None #FILE *
-		self.demo_multicast = common_h.sizebuf_t() #sizebuf_t
-		#byte demo_multicast_buf[MAX_MSGLEN];
-
-		self.gamemode = 0 #int
-
+# the game modes, for the load-time optimizations' cvar
 GAMEMODE_SP = 1
 GAMEMODE_COOP = 2
 GAMEMODE_DM = 3
 
-class redirect_t(Enum):	#typedef enum {RD_NONE, RD_CLIENT, RD_PACKET} redirect_t;
-	RD_NONE = 0
-	RD_CLIENT = 1
-	RD_PACKET = 2
-
-# loadtime optimizations
-
+# the load-time optimizations (sv_optimize_*_loadtime), bits
 OPTIMIZE_MSGUTIL = 1
 OPTIMIZE_SENDRATE = 2
 OPTIMIZE_RECONNECT = 4
 OPTIMIZE_HUDSEND = 8
 OPTIMIZE_CSBASE = 16
 OPTIMIZE_MASK_ALL = 31
+
+
+def edict_num(n: int) -> Any:
+    """The game's entity n."""
+    from server import context  # here: this header is loaded first
+
+    return context.server.game.edicts[n]
+
+
+def client_edict(client: "Client") -> Any:
+    """A client's player entity: the one after the world, by slot."""
+    return edict_num(1 + client.slot)
+
+
+def client_number_edict(number: int) -> Any:
+    """The player entity of client number (from 0)."""
+    return edict_num(number + 1)
+
+
+def edict_number(ent: Any) -> int:
+    from server import context  # here: this header is loaded first
+
+    return context.server.game.edicts.index(ent)
+
+
+class ServerState(IntEnum):
+    """Com_SetServerState's value, the client's ss_game check."""
+
+    DEAD = 0  # no map loaded
+    LOADING = 1  # spawning the level's entities
+    GAME = 2  # running
+    CINEMATIC = 3
+    DEMO = 4
+    PIC = 5
+
+
+class ClientState(IntEnum):
+    FREE = 0  # can be reused for a new connection
+    ZOMBIE = 1  # disconnected, but not reused for a couple of seconds
+    CONNECTED = 2  # given a slot, but not in the game yet
+    SPAWNED = 3  # in the game
+
+
+class Redirect(IntEnum):
+    """Where the console's output goes while a remote command runs."""
+
+    NONE = 0
+    CLIENT = 1
+    PACKET = 2
+
+
+class Level:
+    """The level being played (the C's sv)."""
+
+    def __init__(self) -> None:
+        self.clear()
+
+    def clear(self) -> None:
+        self.state = ServerState.DEAD  # the precache commands only work while loading
+        self.attractloop = False  # cinematics and demos for the local system only
+        self.loadgame = False  # client begins reuse the entities
+        self.time = 0  # always framenum * 100 msec
+        self.framenum = 0
+        self.name = ""  # the map's or the cinematic's
+        self.models = [shared.cmodel_t() for _ in range(shared.MAX_MODELS)]
+        self.configstrings_overflow: list[str] = []
+        self.configstrings = [""] * shared.MAX_CONFIGSTRINGS
+        self.baselines: list[Any] = []  # grown by the baseline for each entity
+        self.numbaselines = 0
+        # gathers a message for a set of clients, until multicast sends it
+        self.multicast = SizeBuffer()
+        # the demo
+        self.demofile: Any = 0
+        self.timedemo = False  # no time sync
+
+
+@dataclass(slots=True, eq=False)
+class ClientFrame:
+    """What a client was sent in one frame, to delta the next from."""
+
+    areabytes: int = 0
+    areabits: bytearray = field(
+        default_factory=lambda: bytearray(q2bsp.MAX_MAP_AREAS // 8))  # the areas it sees
+    ps: Any = field(default_factory=shared.player_state_t)
+    num_entities: int = 0
+    first_entity: int = 0  # into the ring of packet entities
+    senttime: int = 0  # for the ping
+
+
+class Client:
+    """A client slot."""
+
+    def __init__(self, slot: int = 0) -> None:
+        self.slot = slot  # its index in the clients; its entity is slot + 1
+        self.state = ClientState.FREE
+        self.userinfo = ""  # name, ...
+        self.lastframe = -1  # for the delta compression
+        self.lastcmd: Any = None  # to fill in big drops
+        # the msec its commands may use each second; when they use up more,
+        # it's cheating on the time
+        self.command_msec = 0
+        self.frame_latency = [0] * LATENCY_COUNTS
+        self.ping = 0
+        self.message_size = [0] * RATE_MESSAGES  # to drop packets over the rate
+        self.rate = 5000
+        self.suppressed_count = 0  # messages dropped for the rate
+        self.name = ""  # from the userinfo, the high bits masked
+        # the sounds, prints, temporary entities...; harmless when it
+        # overflows
+        self.datagram = SizeBuffer()
+        self.frames = [ClientFrame() for _ in range(common_h.UPDATE_BACKUP)]
+        self.download: Any = None  # the file being downloaded
+        self.downloadsize = 0  # its size (EOF can't be used, in paks)
+        self.downloadcount = 0  # sent so far
+        self.lastmessage = 0  # framenum of its last packet
+        self.lastconnect = 0
+        self.challenge = 0  # random, its own
+        self.netchan = net_channel.NetChannel()
+        # caches for multicast, each frame
+        self.cached_origin = [0.0, 0.0, 0.0]
+        self.cached_leafnum = 0
+        self.cached_area = 0
+        self.cached_cluster = 0
+        self.cached_framenum = 0
+
+
+@dataclass(slots=True, eq=False)
+class Challenge:
+    adr: Any = field(default_factory=common_h.NetAddress)
+    challenge: int = 0
+    time: int = 0
+
+
+class Persistent:
+    """What lasts across levels (the C's svs)."""
+
+    def __init__(self) -> None:
+        self.clear()
+
+    def clear(self) -> None:
+        self.initialized = False  # sv_init has completed
+        self.realtime = 0  # always increasing, no clamping
+        self.mapcmd = ""  # *intro.cin+base1, ...
+        self.spawncount = 0  # each server start: to check late spawns
+        self.clients: list[Client] = []  # maxclients of them
+        self.num_client_entities = 0  # maxclients * UPDATE_BACKUP * MAX_PACKET_ENTITIES
+        self.next_client_entities = 0  # the next client entity to use
+        self.client_entities: list[Any] = []
+        self.last_heartbeat = 0
+        self.challenges = [Challenge() for _ in range(MAX_CHALLENGES)]  # against spoofed IPs
+        # the server's demo
+        self.demofile: Any = None
+        self.demo_multicast = SizeBuffer()
+        self.gamemode = 0

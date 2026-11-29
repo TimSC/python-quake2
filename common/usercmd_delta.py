@@ -23,6 +23,7 @@ FIELDS: tuple[tuple[str, int | None, int, int], ...] = (
     ("buttons", None, C.CM_BUTTONS, 1),
     ("impulse", None, C.CM_IMPULSE, 1),
 )
+from common.sizebuf import SizeBuffer
 ALWAYS = ("msec", "lightlevel")  # bytes, sent every time
 COPIED = ("msec", "buttons", "forwardmove", "sidemove", "upmove", "impulse", "lightlevel")
 
@@ -32,7 +33,7 @@ def _get(cmd: shared.usercmd_t, attr: str, index: int | None) -> int:
     return value if index is None else value[index]
 
 
-def write_delta(msg: common_h.sizebuf_t, from_: shared.usercmd_t,
+def write_delta(msg: SizeBuffer, from_: shared.usercmd_t,
                 cmd: shared.usercmd_t) -> None:
     bits = 0
     for attr, index, bit, _ in FIELDS:
@@ -47,7 +48,7 @@ def write_delta(msg: common_h.sizebuf_t, from_: shared.usercmd_t,
         movemsg.MSG_WriteByte(msg, getattr(cmd, attr))
 
 
-def read_delta(msg: common_h.sizebuf_t, from_: shared.usercmd_t,
+def read_delta(msg: SizeBuffer, from_: shared.usercmd_t,
                move: shared.usercmd_t) -> None:
     """Read a command into ``move``: ``from_`` plus the changes.
 

@@ -33,7 +33,7 @@ from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
 from common import clientserver
-from common import szone
+from common.sizebuf import SizeBuffer
 
 """
 #include "header/common.h"
@@ -60,9 +60,9 @@ bytedirs = np.array(json.load(open("client/anorms.json", "rt")), dtype=np.float3
 # writing functions
 #
 """
-def MSG_WriteChar (sb: common_h.sizebuf_t, c):
+def MSG_WriteChar (sb: SizeBuffer, c):
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 	"""
 	byte	*buf;
@@ -80,13 +80,13 @@ def MSG_WriteChar (sb: common_h.sizebuf_t, c):
 		value = c[0]
 	else:
 		value = int(c) & 0xFF
-	offset = szone.SZ_GetSpace(sb, 1)
+	offset = sb.get_space(1)
 
 	struct.pack_into("B", sb.data, offset, value)
 
-def MSG_WriteByte (sb: common_h.sizebuf_t, c): #sizebuf_t *, int
+def MSG_WriteByte (sb: SizeBuffer, c): #sizebuf_t *, int
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 	"""
 	byte	*buf;
@@ -101,14 +101,14 @@ def MSG_WriteByte (sb: common_h.sizebuf_t, c): #sizebuf_t *, int
 		value = c[0]
 	else:
 		value = int(c)
-	offset = szone.SZ_GetSpace(sb, 1)
+	offset = sb.get_space(1)
 
 	struct.pack_into("B", sb.data, offset, value & 0xFF)
 
 
-def MSG_WriteShort (sb: common_h.sizebuf_t, c):
+def MSG_WriteShort (sb: SizeBuffer, c):
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 
 	"""
@@ -119,20 +119,20 @@ def MSG_WriteShort (sb: common_h.sizebuf_t, c):
 		Com_Error (q_shared.ERR_FATAL, "MSG_WriteShort: range error");
 #endif
 """
-	offset = szone.SZ_GetSpace(sb, 2)
+	offset = sb.get_space(2)
 
 	struct.pack_into("<H", sb.data, offset, int(c) & 0xffff) # C writes the low 16 bits
 
-def MSG_WriteSShort (sb: common_h.sizebuf_t, c):
+def MSG_WriteSShort (sb: SizeBuffer, c):
 
-	offset = szone.SZ_GetSpace(sb, 2)
+	offset = sb.get_space(2)
 
 	struct.pack_into("<h", sb.data, offset, c)
 
 
-def MSG_WriteLong (sb: common_h.sizebuf_t, c: int): #sizebuf_t *sb, int c)
+def MSG_WriteLong (sb: SizeBuffer, c: int): #sizebuf_t *sb, int c)
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 
 
@@ -144,13 +144,13 @@ def MSG_WriteLong (sb: common_h.sizebuf_t, c: int): #sizebuf_t *sb, int c)
 	#buf[2] = (c>>16)&0xff;
 	#buf[3] = c>>24;
 
-	offset = szone.SZ_GetSpace(sb, 4)
+	offset = sb.get_space(4)
 
 	struct.pack_into("<L", sb.data, offset, int(c) & 0xffffffff) # C writes the low 32 bits
 
-def MSG_WriteSLong (sb: common_h.sizebuf_t, c: int): #sizebuf_t *sb, int c)
+def MSG_WriteSLong (sb: SizeBuffer, c: int): #sizebuf_t *sb, int c)
 
-	offset = szone.SZ_GetSpace(sb, 4)
+	offset = sb.get_space(4)
 
 	struct.pack_into("<l", sb.data, offset, c)
 
@@ -164,20 +164,20 @@ def MSG_WriteFloat (sb, f): #sizebuf_t *, float
 	} dat;
 	"""
 	
-	szone.SZ_Write (sb, struct.pack("<f", f)) # dat.f = f; dat.l = LittleLong (dat.l); SZ_Write (sb, &dat.l, 4);
+	sb.write(struct.pack("<f", f)) # dat.f = f; dat.l = LittleLong (dat.l); SZ_Write (sb, &dat.l, 4);
 
-def MSG_WriteString (sb: common_h.sizebuf_t, s): #sizebuf_t
+def MSG_WriteString (sb: SizeBuffer, s): #sizebuf_t
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 
 	if s is None:
-		szone.SZ_Write (sb, b"\0")
+		sb.write(b"\0")
 	else:
 		if isinstance(s, str):
 			s = s.encode('latin-1')
-		szone.SZ_Write (sb, s)
-		szone.SZ_Write (sb, b"\0")
+		sb.write(s)
+		sb.write(b"\0")
 
 def MSG_WriteCoord (sb, f): #sizebuf_t *, float
 
@@ -197,7 +197,7 @@ def MSG_WriteAngle16 (sb, f): #sizebuf_t *, float
 
 	MSG_WriteShort (sb, shared.ANGLE2SHORT(f))
 
-def MSG_WriteConfigString(buf: common_h.sizebuf_t, index: int, s: str): #sizebuf_t *, short, const char *
+def MSG_WriteConfigString(buf: SizeBuffer, index: int, s: str): #sizebuf_t *, short, const char *
 
 	MSG_WriteShort(buf, index)
 	MSG_WriteString(buf, s)
@@ -226,7 +226,7 @@ def MSG_WriteDir (sb, dir): #sizebuf_t *, vec3_t
 
 def MSG_ReadDir (sb, dirOut): #sizebuf_t *, vec3_t
 
-	if not isinstance(sb, common_h.sizebuf_t):
+	if not isinstance(sb, SizeBuffer):
 		raise RuntimeError("Wrong input type")
 	#int		b;
 
@@ -250,7 +250,7 @@ def MSG_BeginReading (msg): #sizebuf_t *
 
 # returns -1 if no more characters are available
 def MSG_ReadChar (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#int	c;
 
@@ -265,7 +265,7 @@ def MSG_ReadChar (msg_read): #sizebuf_t *
 	return c
 
 def MSG_ReadByte (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#int	c;
 	if msg_read.readcount+1 > msg_read.cursize:
@@ -278,7 +278,7 @@ def MSG_ReadByte (msg_read): #sizebuf_t *
 
 
 def MSG_ReadShort (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 	#int	c;
 	
 	if msg_read.readcount+2 > msg_read.cursize:
@@ -291,7 +291,7 @@ def MSG_ReadShort (msg_read): #sizebuf_t *
 	return c
 
 def MSG_ReadSShort (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#int	c;
 	
@@ -306,7 +306,7 @@ def MSG_ReadSShort (msg_read): #sizebuf_t *
 
 
 def MSG_ReadLong (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#int	c;
 	
@@ -320,7 +320,7 @@ def MSG_ReadLong (msg_read): #sizebuf_t *
 	return c
 
 def MSG_ReadSLong (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#int	c;
 	
@@ -334,7 +334,7 @@ def MSG_ReadSLong (msg_read): #sizebuf_t *
 	return c
 
 def MSG_ReadFloat (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#union
 	#{
@@ -361,7 +361,7 @@ def MSG_ReadFloat (msg_read): #sizebuf_t *
 
 
 def MSG_ReadString (msg_read): #sizebuf_t *
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#static char	string[2048];
 	#int		l,c;
@@ -382,7 +382,7 @@ def MSG_ReadString (msg_read): #sizebuf_t *
 
 
 def MSG_ReadStringLine (msg_read): # sizebuf_t * (returns char *)
-	assert isinstance(msg_read, common_h.sizebuf_t)
+	assert isinstance(msg_read, SizeBuffer)
 
 	#static char	string[2048];
 	#int		l,c;
@@ -404,19 +404,19 @@ def MSG_ReadStringLine (msg_read): # sizebuf_t * (returns char *)
 	return st.decode('latin-1')
 
 
-def MSG_ReadCoord (msg_read: common_h.sizebuf_t)->float:
+def MSG_ReadCoord (msg_read: SizeBuffer)->float:
 
 	return MSG_ReadShort(msg_read) * (1.0/8.0)
 
 
-def MSG_ReadPos (msg_read: common_h.sizebuf_t, pos): #sizebuf_t *, vec3_t
+def MSG_ReadPos (msg_read: SizeBuffer, pos): #sizebuf_t *, vec3_t
 
 	pos[0] = MSG_ReadShort(msg_read) * (1.0/8.0)
 	pos[1] = MSG_ReadShort(msg_read) * (1.0/8.0)
 	pos[2] = MSG_ReadShort(msg_read) * (1.0/8.0)
 
 
-def MSG_ReadAngle (msg_read: common_h.sizebuf_t)->float:
+def MSG_ReadAngle (msg_read: SizeBuffer)->float:
 
 	return MSG_ReadChar(msg_read) * (360.0/256.0)
 

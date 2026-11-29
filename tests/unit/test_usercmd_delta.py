@@ -1,13 +1,14 @@
-from common import movemsg, szone, usercmd_delta
+from common import movemsg, usercmd_delta
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 C = common_h
 
 
-def new_buffer() -> common_h.sizebuf_t:
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 256)
+def new_buffer() -> SizeBuffer:
+    buf = SizeBuffer()
+    buf.init(256)
     return buf
 
 

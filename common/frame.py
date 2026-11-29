@@ -317,10 +317,10 @@ def Qcommon_Init(): #int argc, char **argv
 	rand.randk_seed()
 
 	# Initialize zone malloc().
-	zone.Z_Init()
+	zone.memory.clear()
 
 	# Start early subsystems.
-	argproc.COM_InitArgv() #argc, argv
+	argproc.command_line.load(sys.argv)
 	shared_c.Swap_Init()
 	cmdparser.Cbuf_Init()
 	cmdparser.Cmd_Init()
@@ -355,7 +355,7 @@ def Qcommon_Init(): #int argc, char **argv
 	Qcommon_ExecConfigs(True)
 
 	# Zone malloc statistics.
-	cmdparser.Cmd_AddCommand("z_stats", zone.Z_Stats_f)
+	cmdparser.Cmd_AddCommand("z_stats", zone.memory.print_stats)
 
 	# cvars
 
@@ -395,7 +395,7 @@ def Qcommon_Init(): #int argc, char **argv
 	# Start late subsystem.
 	system.Sys_Init()
 	network.NET_Init()
-	netchan.Netchan_Init()
+	netchan.init()
 	sv_main.SV_Init()
 	#ifndef DEDICATED_ONLY
 	cl_main.init()

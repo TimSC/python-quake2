@@ -192,7 +192,7 @@ def LoadPCX(origname): #char * (returns pic, palette, width, height)
 
 	if width == 320 and height == 240 \
 		and filename.lower() == "pics/quit.pcx" \
-		and md4.Com_BlockChecksum(raw, len(raw)) == 3329419434:
+		and md4.block_checksum(raw) == 3329419434:
 
 		# it's the quit screen, and the baseq2 one (identified by checksum)
 		# so fix it

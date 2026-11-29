@@ -75,7 +75,7 @@ def icon_exists(skin: str, files: list[str], extension: str) -> bool:
 
 def model_skins(directory: str) -> list[str]:
     """The model's skins that have an icon, sorted; none without a tris.md2."""
-    if not directory or not common_h.FS_FileExists(f"{directory}/tris.md2"):
+    if not directory or not common_h.file_exists(f"{directory}/tris.md2"):
         return []
     files = _files_in(directory, "pcx") + _files_in(directory, "png")
     skins = []

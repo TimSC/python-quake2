@@ -69,21 +69,21 @@ def Cbuf_AddEarlyCommands(clear: bool) -> None:  # noqa: N802
     """Queue the command line's "+set name value" (before the client and
     server start), removing them from the arguments if clear."""
     i = 0
-    while i < argproc.COM_Argc():
-        if argproc.COM_Argv(i) != "+set":
+    while i < argproc.command_line.count:
+        if argproc.command_line.get(i) != "+set":
             i += 1
             continue
-        commands.add_text(f"set {argproc.COM_Argv(i + 1)} {argproc.COM_Argv(i + 2)}\n")
+        commands.add_text(f"set {argproc.command_line.get(i + 1)} {argproc.command_line.get(i + 2)}\n")
         if clear:
             for j in range(i, i + 3):
-                argproc.COM_ClearArgv(j)
+                argproc.command_line.clear(j)
         i += 3
 
 
 def Cbuf_AddLateCommands() -> bool:  # noqa: N802
     """Queue the command line's other + commands (e.g. +map base1); each runs
     to the next + or " -". Returns whether there were any."""
-    text = " ".join(argproc.COM_Argv(i) for i in range(1, argproc.COM_Argc()))
+    text = " ".join(argproc.command_line.get(i) for i in range(1, argproc.command_line.count))
     if not text:
         return False
     found = False

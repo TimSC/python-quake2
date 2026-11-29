@@ -153,7 +153,7 @@ def makron_bfg(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_BFG],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_BFG],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
@@ -178,7 +178,7 @@ def makron_railgun(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_MAKRON_RAILGUN_1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
     shared.VectorSubtract(self.pos1, start, dir)
@@ -196,7 +196,7 @@ def makron_hyperblaster(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_MAKRON_BLASTER_1 + (self.s.frame - boss32_h.FRAME_attak405)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight

@@ -191,7 +191,7 @@ def jorg_bfg(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_BFG_1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_BFG_1],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
@@ -209,7 +209,7 @@ def jorg_firebullet_right(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_R1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_R1],
                            forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
@@ -227,7 +227,7 @@ def jorg_firebullet_left(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_JORG_MACHINEGUN_L1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_L1],
                            forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight

@@ -21,7 +21,7 @@ from client.input import sdl2
 from client.sound import ogg
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cvar, filesystem, movemsg, szone
+from common import clientserver, cvar, filesystem, movemsg
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -137,8 +137,8 @@ class Cinematic:
     def finish() -> None:
         """The cinematic ended or was skipped: tells the server to go on."""
         message = cl_main.cls.netchan.message
-        movemsg.MSG_WriteByte(message, common_h.clc_ops_e.clc_stringcmd.value)
-        szone.SZ_Print(message, f"nextserver {cl_main.cl.server_count}\n")
+        movemsg.MSG_WriteByte(message, common_h.ClcOp.STRINGCMD)
+        message.append_text(f"nextserver {cl_main.cl.server_count}\n")
 
     def decompress(self, data: bytes) -> bytes:
         """A frame's pixels, from its Huffman-compressed data."""

@@ -31,7 +31,7 @@ RCON_COMMAND_SIZE = 1024  # the C's char remaining[1024]
 class Request:
     """One connectionless packet: where it came from and its arguments."""
 
-    adr: common_h.netadr_t
+    adr: common_h.NetAddress
     args: list[str]
     line: str  # the whole command line
     packet_text: str  # the packet after the 0xff marker, up to a NUL
@@ -44,7 +44,7 @@ class Request:
         return shared_c.atoi(self.arg(i))
 
     def reply(self, text: str) -> None:
-        netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, self.adr, text)
+        netchan.out_of_band_print(common_h.NetSource.SERVER, self.adr, text)
 
 
 def info_line(hostname: str, mapname: str, clients: int, maxclients: int) -> str:
@@ -113,7 +113,7 @@ def _info(req: Request) -> None:
         text = f"{sv_init.server.cvars.hostname.string}: wrong version\n"[:INFO_REPLY_SIZE - 1]
     else:
         clients = sv_init.svs.clients[:_maxclients()]
-        count = sum(cl.state.value >= server_h.client_state_t.cs_connected.value for cl in clients)
+        count = sum(cl.state >= server_h.ClientState.CONNECTED for cl in clients)
         hostname = sv_init.server.cvars.hostname.string
         text = info_line(hostname, sv_init.sv.name, count, _maxclients())
     req.reply("info\n" + text)
@@ -170,7 +170,7 @@ def _direct_connect(req: Request) -> None:
 
     # a client reconnecting from the same address and port gets its slot back
     for cl in clients:
-        if cl.state.value < server_h.client_state_t.cs_connected.value:
+        if cl.state < server_h.ClientState.CONNECTED:
             continue
         remote = cl.netchan.remote_address
         if (network.NET_CompareBaseAdr(adr, remote)
@@ -183,7 +183,7 @@ def _direct_connect(req: Request) -> None:
             sv_main.accept_client(cl, adr, qport, userinfo, challenge)
             return
 
-    newcl = next((cl for cl in clients if cl.state == server_h.client_state_t.cs_free), None)
+    newcl = next((cl for cl in clients if cl.state == server_h.ClientState.FREE), None)
     if newcl is None:
         req.reply("print\nServer is full.\n")
         clientserver.Com_DPrintf("Rejected a connection.\n")
@@ -204,7 +204,7 @@ def _remote_command(req: Request) -> None:
     clientserver.Com_Printf("{} from {}:\n{}\n".format(
         "Rcon" if valid else "Bad rcon", who, req.packet_text))
 
-    clientserver.Com_BeginRedirect(server_h.redirect_t.RD_PACKET.value, sv_send.output_buffer,
+    clientserver.Com_BeginRedirect(server_h.Redirect.PACKET, sv_send.output_buffer,
                                    server_h.SV_OUTPUTBUF_LENGTH, sv_send.flush_redirect)
     if not valid:
         clientserver.Com_Printf("Bad rcon_password.\n")

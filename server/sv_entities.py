@@ -20,9 +20,10 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from common import clientserver, collision, entity_delta, movemsg, player_delta, szone
+from common import clientserver, collision, entity_delta, movemsg, player_delta
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 from game.header import game as game_h
 from server import sv_init
 from server.header import server as server_h
@@ -35,7 +36,7 @@ DEMO_MESSAGE_SIZE = 32768
 _fat_pvs = bytearray(65536 // 8)
 
 
-def frame_entities(frame: server_h.client_frame_t | None) -> list[shared.entity_state_t]:
+def frame_entities(frame: server_h.ClientFrame | None) -> list[shared.entity_state_t]:
     """A client frame's entity states, in entity number order."""
     if frame is None:
         return []
@@ -44,7 +45,7 @@ def frame_entities(frame: server_h.client_frame_t | None) -> list[shared.entity_
     return [ring[(frame.first_entity + i) % size] for i in range(frame.num_entities)]
 
 
-def write_remove(msg: common_h.sizebuf_t, number: int) -> None:
+def write_remove(msg: SizeBuffer, number: int) -> None:
     """Tells the client an entity is no longer in its frame."""
     bits = common_h.U_REMOVE
     if number >= 256:
@@ -60,7 +61,7 @@ def write_remove(msg: common_h.sizebuf_t, number: int) -> None:
 
 def write_packet_entities(old: Sequence[shared.entity_state_t],
                           new: Sequence[shared.entity_state_t],
-                          msg: common_h.sizebuf_t,
+                          msg: SizeBuffer,
                           baselines: Sequence[shared.entity_state_t], maxclients: int) -> None:
     """Writes the entities of a frame as a delta from an older frame.
 
@@ -70,7 +71,7 @@ def write_packet_entities(old: Sequence[shared.entity_state_t],
     baseline, and one that's gone a remove. The list stops early when the
     message gets near full.
     """
-    movemsg.MSG_WriteByte(msg, common_h.svc_ops_e.svc_packetentities.value)
+    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PACKETENTITIES)
 
     oldindex = newindex = 0
     while newindex < len(new) or oldindex < len(old):
@@ -97,7 +98,7 @@ def write_packet_entities(old: Sequence[shared.entity_state_t],
     movemsg.MSG_WriteShort(msg, 0)  # end of packetentities
 
 
-def write_frame_to_client(client: server_h.client_t, msg: common_h.sizebuf_t) -> None:
+def write_frame_to_client(client: server_h.Client, msg: SizeBuffer) -> None:
     """Writes the client's frame for this server frame."""
     sv = sv_init.sv
     frame = client.frames[sv.framenum & common_h.UPDATE_MASK]
@@ -111,16 +112,16 @@ def write_frame_to_client(client: server_h.client_t, msg: common_h.sizebuf_t) ->
         oldframe = client.frames[client.lastframe & common_h.UPDATE_MASK]
         lastframe = client.lastframe
 
-    movemsg.MSG_WriteByte(msg, common_h.svc_ops_e.svc_frame.value)
+    movemsg.MSG_WriteByte(msg, common_h.SvcOp.FRAME)
     movemsg.MSG_WriteLong(msg, sv.framenum)
     movemsg.MSG_WriteLong(msg, lastframe)  # what the delta is from
-    movemsg.MSG_WriteByte(msg, client.surpressCount)  # packets dropped for the rate
-    client.surpressCount = 0
+    movemsg.MSG_WriteByte(msg, client.suppressed_count)  # packets dropped for the rate
+    client.suppressed_count = 0
 
     movemsg.MSG_WriteByte(msg, frame.areabytes)
-    szone.SZ_Write(msg, bytes(frame.areabits[:frame.areabytes]))
+    msg.write(bytes(frame.areabits[:frame.areabytes]))
 
-    movemsg.MSG_WriteByte(msg, common_h.svc_ops_e.svc_playerinfo.value)
+    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PLAYERINFO)
     player_delta.write_delta(oldframe.ps if oldframe else None, frame.ps, msg)
 
     baselines = sv.baselines[:sv.numbaselines]
@@ -193,9 +194,9 @@ def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
     return True
 
 
-def build_client_frame(client: server_h.client_t) -> None:
+def build_client_frame(client: server_h.Client) -> None:
     """Builds the client's frame: its player state, areas and visible entities."""
-    clent = server_h.CL_EDICT(client)
+    clent = server_h.client_edict(client)
     if not clent.client:
         return  # not in the game yet
 
@@ -221,7 +222,7 @@ def build_client_frame(client: server_h.client_t) -> None:
     frame.first_entity = svs.next_client_entities
 
     for e in range(1, sv_init.server.game.num_edicts):
-        ent = server_h.EDICT_NUM(e)
+        ent = server_h.edict_num(e)
         if not _sendable(ent):
             continue
         if ent is not clent and not _visible(ent, org, clientarea, phs, pvs):
@@ -249,25 +250,25 @@ def record_demo_message() -> None:
     if not svs.demofile:
         return
 
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, DEMO_MESSAGE_SIZE)
+    buf = SizeBuffer()
+    buf.init(DEMO_MESSAGE_SIZE)
 
     # a frame message without a player state
-    movemsg.MSG_WriteByte(buf, common_h.svc_ops_e.svc_frame.value)
+    movemsg.MSG_WriteByte(buf, common_h.SvcOp.FRAME)
     movemsg.MSG_WriteLong(buf, sv_init.sv.framenum)
-    movemsg.MSG_WriteByte(buf, common_h.svc_ops_e.svc_packetentities.value)
+    movemsg.MSG_WriteByte(buf, common_h.SvcOp.PACKETENTITIES)
 
     nostate = shared.entity_state_t()
     for e in range(1, sv_init.server.game.num_edicts):
-        ent = server_h.EDICT_NUM(e)
+        ent = server_h.edict_num(e)
         if ent.inuse and ent.s.number and _sendable(ent):
             entity_delta.write_delta(nostate, ent.s, buf, False, True)
 
     movemsg.MSG_WriteShort(buf, 0)  # end of packetentities
 
     # and the multicasts since the last frame
-    szone.SZ_Write(buf, bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))
-    szone.SZ_Clear(svs.demo_multicast)
+    buf.write(bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))
+    svs.demo_multicast.clear()
 
     svs.demofile.write(struct.pack("<i", buf.cursize))
     svs.demofile.write(bytes(buf.data[:buf.cursize]))

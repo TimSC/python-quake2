@@ -4,17 +4,18 @@ import numpy as np
 
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
-from common import entity_delta, movemsg, szone
+from common import entity_delta, movemsg
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 from server import sv_entities
 
 U = common_h
 
 
-def new_buffer(size: int = 4096) -> common_h.sizebuf_t:
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, size)
+def new_buffer(size: int = 4096) -> SizeBuffer:
+    buf = SizeBuffer()
+    buf.init(size)
     return buf
 
 
@@ -35,7 +36,7 @@ def write(old, new, baselines=(), maxclients=1, size=4096):
 def read(buf, old):
     """Reads the packet entities as the client does: {number: state}, and the removes."""
     movemsg.MSG_BeginReading(buf)
-    assert movemsg.MSG_ReadByte(buf) == U.svc_ops_e.svc_packetentities.value
+    assert movemsg.MSG_ReadByte(buf) == U.SvcOp.PACKETENTITIES
     states = {s.number: s for s in old}
     removed = []
     while True:
@@ -56,7 +57,7 @@ def read(buf, old):
 def test_unchanged_frame_is_just_the_end_marker():
     frame = [ent(5), ent(9)]
     buf = write(frame, frame)
-    assert bytes(buf.data[:buf.cursize]) == bytes([U.svc_ops_e.svc_packetentities.value, 0, 0])
+    assert bytes(buf.data[:buf.cursize]) == bytes([U.SvcOp.PACKETENTITIES, 0, 0])
 
 
 def test_merge_of_changed_new_and_removed_entities():

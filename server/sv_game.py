@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from backends.unix import system
 from client import cl_screen
-from common import clientserver, cmdparser, collision, cvar, movemsg, pmove, szone, zone
+from common import clientserver, cmdparser, collision, cvar, movemsg, pmove, zone
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -26,7 +26,7 @@ USHRT_MAX = 65535
 
 def _client_number(ent) -> int | None:
     """The client slot + 1 of a player's edict, or None for other edicts."""
-    n = server_h.NUM_FOR_EDICT(ent)
+    n = server_h.edict_number(ent)
     return n if 1 <= n <= context.server.maxclients else None
 
 
@@ -43,9 +43,9 @@ def unicast(ent, reliable: bool) -> None:
         return
     client = sv_init.svs.clients[n - 1]
     multicast = sv_init.sv.multicast
-    szone.SZ_Write(client.netchan.message if reliable else client.datagram,
+    (client.netchan.message if reliable else client.datagram).write(
                    bytes(multicast.data[:multicast.cursize]))
-    szone.SZ_Clear(multicast)
+    multicast.clear()
 
 
 def dprintf(fmt: str, *args) -> None:
@@ -71,7 +71,7 @@ def centerprintf(ent, fmt: str, *args) -> None:
     """A centre-screen print to one client (gi.centerprintf)."""
     if _client_number(ent) is None:
         return
-    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.svc_ops_e.svc_centerprint.value)
+    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.SvcOp.CENTERPRINT)
     movemsg.MSG_WriteString(sv_init.sv.multicast, _format(fmt, args))
     unicast(ent, True)
 
@@ -115,10 +115,10 @@ def configstring(index: int, val: str) -> None:
 
     sv_init.sv.configstrings[index] = val
 
-    if sv_init.sv.state != server_h.server_state_t.ss_loading:
+    if sv_init.sv.state != server_h.ServerState.LOADING:
         multicast = sv_init.sv.multicast
-        szone.SZ_Clear(multicast)
-        movemsg.MSG_WriteChar(multicast, common_h.svc_ops_e.svc_configstring.value)
+        multicast.clear()
+        movemsg.MSG_WriteChar(multicast, common_h.SvcOp.CONFIGSTRING)
         movemsg.MSG_WriteConfigString(multicast, index, val)
         sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
 
@@ -166,14 +166,14 @@ def tag_malloc(size: int, tag: int):
     if tag > USHRT_MAX or tag < 0:
         clientserver.Com_Printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
         tag = 0
-    return zone.Z_TagMalloc(size, tag)
+    return zone.memory.malloc(size, tag)
 
 
 def free_tags(tag: int) -> None:
     if tag > USHRT_MAX or tag <= 0:
         clientserver.Com_Printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
         return
-    zone.Z_FreeTags(tag)
+    zone.memory.free_tags(tag)
 
 
 def shutdown_game() -> None:
@@ -205,7 +205,7 @@ def _game_imports() -> api.GameImports:
         "setmodel": setmodel,
         "in_pvs": in_pvs,
         "in_phs": in_phs,
-        "pmove": pmove.Pmove,
+        "pmove": pmove.pmove,
         "modelindex": sv_init.model_index,
         "soundindex": sv_init.sound_index,
         "imageindex": sv_init.image_index,
@@ -222,7 +222,7 @@ def _game_imports() -> api.GameImports:
         "write_dir": _multicast_writer(write.MSG_WriteDir),
         "write_angle": _multicast_writer(write.MSG_WriteAngle),
         "tag_malloc": tag_malloc,
-        "tag_free": zone.Z_Free,
+        "tag_free": zone.memory.free,
         "free_tags": free_tags,
         "cvar": cvar.Cvar_Get,
         "cvar_set": cvar.Cvar_Set,

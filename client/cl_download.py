@@ -19,7 +19,7 @@ from backends.unix import system
 from client import cl_main, cl_parse, cl_view
 from client.curl import download
 from client.header import client as client_h
-from common import clientserver, cmdparser, collision, cvar, filesystem, movemsg, netchan, szone
+from common import clientserver, cmdparser, collision, cvar, filesystem, movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -120,7 +120,7 @@ def _filtered(filename: str) -> bool:
             clientserver.Com_Printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
             return True
     # it exists, no need to download
-    return common_h.FS_FileExists(filename)
+    return common_h.file_exists(filename)
 
 
 def _request_download(name: str) -> None:
@@ -134,7 +134,7 @@ def _request_download(name: str) -> None:
         partial = open(download_path(cls.download_temp_name), "r+b")
     except OSError:
         partial = None
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
+    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
     if partial is not None:
         partial.seek(0, os.SEEK_END)
         cls.download = partial
@@ -387,7 +387,7 @@ def request_next_download() -> None:
     cl_view.prep_refresh()
     # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
     cvar.registry.userinfo_modified = True
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
+    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
     movemsg.MSG_WriteString(cls.netchan.message, f"begin {p.spawncount}\n")
     cls.force_packet = True
 
@@ -404,7 +404,7 @@ def download_command() -> None:
     cls.download_name = filename
     clientserver.Com_Printf("Downloading %s\n", filename)
     cls.download_temp_name = shared_c.COM_StripExtension(filename) + ".tmp"
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
+    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
     movemsg.MSG_WriteString(cls.netchan.message, f"download {filename}")
     cls.download_number += 1
 
@@ -448,8 +448,8 @@ def parse_download() -> None:
     if percent != 100:
         # ask for the next block
         cls.download_percent = percent
-        movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_stringcmd.value)
-        szone.SZ_Print(cls.netchan.message, "nextdl")
+        movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
+        cls.netchan.message.append_text("nextdl")
         cls.force_packet = True
         return
     cls.download.close()

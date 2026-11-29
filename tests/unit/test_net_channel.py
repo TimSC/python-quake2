@@ -1,24 +1,25 @@
 import struct
 
-from common import movemsg, szone
+from common import movemsg
 from common.header import common as common_h
 from common.net_channel import NetChannel
+from common.sizebuf import SizeBuffer
 
-CLIENT, SERVER = common_h.netsrc_t.NS_CLIENT, common_h.netsrc_t.NS_SERVER
+CLIENT, SERVER = common_h.NetSource.CLIENT, common_h.NetSource.SERVER
 QPORT = 1234
 
 
 def pair() -> tuple[NetChannel, NetChannel]:
     client, server = NetChannel(), NetChannel()
-    client.setup(CLIENT, common_h.netadr_t(), QPORT, 0)
-    server.setup(SERVER, common_h.netadr_t(), QPORT, 0)
+    client.setup(CLIENT, common_h.NetAddress(), QPORT, 0)
+    server.setup(SERVER, common_h.NetAddress(), QPORT, 0)
     return client, server
 
 
 def deliver(packet: bytes, to: NetChannel, now: int = 0):
-    msg = common_h.sizebuf_t()
-    szone.SZ_Init(msg, common_h.MAX_MSGLEN)
-    szone.SZ_Write(msg, packet)
+    msg = SizeBuffer()
+    msg.init(common_h.MAX_MSGLEN)
+    msg.write(packet)
     header = to.accept(msg, now)
     return header, bytes(msg.data[msg.readcount:msg.cursize])
 
@@ -42,7 +43,7 @@ def test_server_packets_have_no_qport():
 
 def test_reliable_message_and_ack():
     client, server = pair()
-    szone.SZ_Write(client.message, b"reliable")
+    client.message.write(b"reliable")
     packet = client.build_packet(b"u", 0, QPORT)
     assert packet.reliable and client.reliable_length == 8
     header, payload = deliver(packet.data, server)
@@ -56,7 +57,7 @@ def test_reliable_message_and_ack():
 
 def test_lost_reliable_is_resent():
     client, server = pair()
-    szone.SZ_Write(client.message, b"important")
+    client.message.write(b"important")
     client.build_packet(b"", 0, QPORT)  # lost
     # the server's packets acknowledge sequence 0, so the reliable data is still in flight
     deliver(server.build_packet(b"", 0, QPORT).data, client)
@@ -88,7 +89,7 @@ def test_stale_and_duplicate_packets_are_rejected():
 
 def test_unreliable_data_that_does_not_fit_is_dropped():
     client, _ = pair()
-    szone.SZ_Write(client.message, bytes(100))
+    client.message.write(bytes(100))
     packet = client.build_packet(bytes(common_h.MAX_MSGLEN - 50), 0, QPORT)
     assert packet.reliable and packet.dumped_unreliable
     assert len(packet.data) == 10 + 100

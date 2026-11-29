@@ -1002,7 +1002,7 @@ def _move(ent: Any, ucmd: Any) -> None:
     pm.cmd = ucmd
     pm.trace = _pmove_trace
     pm.pointcontents = g_main.gi.pointcontents
-    pmove.Pmove(pm)
+    pmove.pmove(pm)
 
     client.ps.pmove = pm.s
     client.old_pmove = _copy_pmove_state(pm.s)

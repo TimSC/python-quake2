@@ -343,7 +343,7 @@ def add_monster_muzzle_flash() -> None:
     # where the flash is, from the monster's flash point table
     forward, right = _vector(), _vector()
     shared_c.AngleVectors(monster.current.angles, forward, right, None)
-    offset = flash.monster_flash_offset[flash_number]
+    offset = flash.MONSTER_FLASH_OFFSET[flash_number]
     current = monster.current.origin
     origin = _vector()
     for i in range(3):

@@ -1,237 +1,63 @@
+"""The zone: the game's tagged allocations (Yamagi's common/zone.c). Python
+owns the memory; the zone only keeps the C's bookkeeping, so that
+``gi.free_tags`` frees a game's or a level's blocks and ``z_stats`` counts
+them.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 2 of the License, or (at
-your option) any later version.
+from dataclasses import dataclass
 
-This program is distributed in the hope that it will be useful, but
-WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-02111-1307, USA.
-
-=======================================================================
-
-Zone malloc. It's just a normal malloc with tags.
-
-=======================================================================
-"""
-from __future__ import annotations
-
-from common.header import shared
 from common import clientserver
+from common.header import shared
 
-"""
-#include "header/common.h"
-#include <limits.h>
-#include <stdint.h>
-"""
-
-def Z_Init(): #void
-
-	global z_count, z_bytes
-
-	#memset(&z_chain, 0, sizeof(z_chain));
-
-	z_chain.prev = z_chain
-	z_chain.next = z_chain
-
-	z_count = 0
-	z_bytes = 0
-
-Z_MAGIC = 0x1d1d
-
-z_count, z_bytes = 0, 0 # int
+HEADER_SIZE = 8  # the C's zhead_t, counted in each block's size
 
 
-class zhead_t(object):
-
-	def __init__(self):
-		self.prev = None
-		self.next = None
-		self.magic = None # short
-		self.tag = 0 # short
-		self.size = 0 # int
+@dataclass(slots=True, eq=False)
+class Block:
+    tag: int
+    size: int  # with the header
 
 
-z_chain = zhead_t()
-z_chain.next = z_chain
-z_chain.prev = z_chain
-"""
-/*
-========================
-Z_Free
-========================
-*/
-"""
-def Z_Free (ptr): # void *
+class Zone:
+    def __init__(self) -> None:
+        self.blocks: dict[int, Block] = {}  # by id, in the order allocated
 
-	global z_count, z_bytes
+    def clear(self) -> None:
+        self.blocks.clear()
 
-	# z = ((zhead_t *)ptr) - 1  ->  ptr IS the zhead
+    @property
+    def count(self) -> int:
+        return len(self.blocks)
 
-	if ptr.magic != Z_MAGIC:
-		clientserver.Com_Error (shared.ERR_FATAL, "%s: not a valid memory block: %s", "Z_Free", ptr)
-		return
+    @property
+    def bytes(self) -> int:
+        return sum(block.size for block in self.blocks.values())
 
-	ptr.prev.next = ptr.next
-	ptr.next.prev = ptr.prev
+    def malloc(self, size: int, tag: int = 0) -> Block | None:
+        if not size:
+            clientserver.Com_Error(shared.ERR_FATAL, "%s: bad allocation size: %d",
+                                   "Z_TagMalloc", size)
+            return None
+        block = Block(tag, size + HEADER_SIZE)
+        self.blocks[id(block)] = block
+        return block
 
-	z_count -= 1
-	z_bytes -= ptr.size
-	ptr.magic = 0
-	ptr.next = ptr.prev = None
-"""
-========================
-Z_Stats_f
-========================
-"""
-def Z_Stats_f ():
+    def free(self, block: Block) -> None:
+        if self.blocks.pop(id(block), None) is None:
+            clientserver.Com_Error(shared.ERR_FATAL, "%s: not a valid memory block: %s",
+                                   "Z_Free", block)
 
-	clientserver.Com_Printf ("%d bytes in %d blocks\n", z_bytes, z_count)
+    def free_tags(self, tag: int) -> None:
+        for block in [b for b in self.blocks.values() if b.tag == tag]:
+            self.free(block)
 
-"""
-/*
-========================
-Z_FreeTags
-========================
-*/
-"""
-def Z_FreeTags (tag): # int
-
-	z = z_chain.next
-	while z is not z_chain:
-		nxt = z.next
-		if z.tag == tag:
-			Z_Free (z)
-		z = nxt
-"""
-/*
-========================
-Z_TagMalloc
-========================
-*/
-"""
-def Z_TagMalloc (size, tag): # int, int
-
-	global z_count, z_bytes
-
-	if not size: # || ((SIZE_MAX - size) < sizeof(zhead_t))
-
-		clientserver.Com_Error(shared.ERR_FATAL, "%s: bad allocation size: %d", "Z_TagMalloc", size)
-		return None
+    def print_stats(self) -> None:
+        """The z_stats command."""
+        clientserver.Com_Printf("%d bytes in %d blocks\n", self.bytes, self.count)
 
 
-	size = size + 8 # size + sizeof(zhead_t)
-	z = zhead_t()
-	#z = malloc(size)
-	#if (!z)
-	#	Com_Error (q_shared.ERR_FATAL, "Z_Malloc: failed on allocation of %i bytes",size)
-	z_count += 1
-	z_bytes += size
-	z.magic = Z_MAGIC
-	z.tag = tag
-	z.size = size
-
-	z.next = z_chain.next
-	z.prev = z_chain
-	z_chain.next.prev = z
-	z_chain.next = z
-
-	return z # (void *)(z+1)
-
-"""
-/*
-========================
-Z_Malloc
-========================
-*/
-"""
-def Z_Malloc (size): # int
-
-	return Z_TagMalloc (size, 0)
-"""
-void *
-Z_TagRealloc(void *ptr, size_t size, unsigned short tag)
-{
-	zhead_t *z, *zr;
-
-	if (!size || ((SIZE_MAX - size) < sizeof(zhead_t)))
-	{
-		Com_Error(ERR_FATAL, "%s: bad allocation size: " YQ2_COM_PRIdS,
-			__func__, size);
-		return NULL;
-	}
-
-	if (!ptr)
-	{
-		return Z_TagMalloc(size, tag);
-	}
-
-	z = (zhead_t *)ptr - 1;
-
-	if (z->magic != Z_MAGIC)
-	{
-		Com_Error(ERR_FATAL, "%s: not a valid memory block: %p", __func__, ptr);
-		return NULL;
-	}
-
-	size = size + sizeof(zhead_t);
-	zr = Q_realloc0(z, z->size, size);
-
-	if (!zr)
-	{
-		Com_Error(ERR_FATAL, "%s: failed to allocate " YQ2_COM_PRIdS " bytes",
-			__func__, size);
-		return NULL;
-	}
-
-	z_bytes -= zr->size;
-	z_bytes += size;
-
-	zr->tag = tag;
-	zr->size = size;
-	zr->prev->next = zr;
-	zr->next->prev = zr;
-
-	return zr + 1;
-}
-"""
-
-"""
-void *
-Z_Realloc(void *ptr, size_t size)
-{
-	return Z_TagRealloc(ptr, size, 0);
-}
-"""
-
-"""
-size_t
-Z_BlockSize(const void *ptr)
-{
-	const zhead_t *z;
-
-	if (!ptr)
-	{
-		return 0;
-	}
-
-	z = (const zhead_t *)ptr - 1;
-
-	if (z->magic != Z_MAGIC)
-	{
-		return 0;
-	}
-
-	return z->size - sizeof(*z);
-}
-"""
-
+# The process's zone, as the C's: the game's allocations, whichever server
+# runs it.
+memory = Zone()

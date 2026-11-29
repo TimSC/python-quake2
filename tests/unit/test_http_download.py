@@ -31,7 +31,7 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(fs, "FS_CreatePath",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
     monkeypatch.setattr(fs, "FS_AddPAKFromGamedir", lambda path: log.append(f"pak {path}"))
-    monkeypatch.setattr(download.common_h, "FS_FileExists", lambda path: False)
+    monkeypatch.setattr(download.common_h, "file_exists", lambda path: False)
     monkeypatch.setattr(download.cl_download, "check_or_download",
                         lambda path: log.append(f"check {path}"))
     monkeypatch.setattr(download.cl_download, "request_next_download",

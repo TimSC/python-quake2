@@ -230,7 +230,7 @@ def chick_rocket(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_CHICK_ROCKET_1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_CHICK_ROCKET_1],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight

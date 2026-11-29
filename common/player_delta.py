@@ -78,6 +78,7 @@ GROUPS: tuple[Group, ...] = (
     Group(C.PS_FOV, ((("fov",), None, FOV),)),
     Group(C.PS_RDFLAGS, ((("rdflags",), None, BYTE),)),
 )
+from common.sizebuf import SizeBuffer
 
 
 def _owner(state: shared.player_state_t, path: tuple[str, ...]):
@@ -112,7 +113,7 @@ def delta_flags(from_: shared.player_state_t, to: shared.player_state_t) -> int:
 
 
 def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
-                msg: common_h.sizebuf_t) -> None:
+                msg: SizeBuffer) -> None:
     """Write the flags, the changed groups and the changed stats."""
     from_ = shared.player_state_t() if from_ is None else from_
     flags = delta_flags(from_, to)
@@ -132,7 +133,7 @@ def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
             movemsg.MSG_WriteShort(msg, to.stats[i])
 
 
-def read_delta(msg: common_h.sizebuf_t, state: shared.player_state_t) -> int:
+def read_delta(msg: SizeBuffer, state: shared.player_state_t) -> int:
     """Apply a delta to ``state`` (already holding the old state); returns the flags."""
     flags = movemsg.MSG_ReadShort(msg)
     for group in GROUPS:

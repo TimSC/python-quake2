@@ -25,12 +25,12 @@ from common import (
     frame,
     movemsg,
     netchan,
-    szone,
     usercmd_delta,
 )
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 
 # a button's state bits
 DOWN = 1
@@ -312,14 +312,14 @@ def send_cmd() -> None:
         return
     if cls.state == client_h.ConnectionState.CONNECTED:
         if cls.netchan.message.cursize or frame.curtime - cls.netchan.last_sent > 1000:
-            netchan.Netchan_Transmit(cls.netchan, b"")
+            netchan.transmit(cls.netchan, b"")
         return
 
     # the userinfo, when it has changed
     if cvar.registry.userinfo_modified:
         cl_main.fix_up_gender()
         cvar.registry.userinfo_modified = False
-        movemsg.MSG_WriteByte(cls.netchan.message, common_h.clc_ops_e.clc_userinfo.value)
+        movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.USERINFO)
         movemsg.MSG_WriteString(cls.netchan.message, cvar.Cvar_Userinfo().encode("ascii"))
 
     if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematic_time > 0
@@ -328,9 +328,9 @@ def send_cmd() -> None:
         # skip the rest of the cinematic
         cl_cin.cinematic.finish()
 
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 128)
-    movemsg.MSG_WriteByte(buf, common_h.clc_ops_e.clc_move.value)
+    buf = SizeBuffer()
+    buf.init(128)
+    movemsg.MSG_WriteByte(buf, common_h.ClcOp.MOVE)
     checksum_index = buf.cursize
     movemsg.MSG_WriteByte(buf, 0)  # the checksum, filled in below
     # the last frame received, for the server to delta the next one from
@@ -345,10 +345,10 @@ def send_cmd() -> None:
         cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (client_h.CMD_BACKUP - 1)]
         usercmd_delta.write_delta(buf, previous, cmd)
         previous = cmd
-    buf.data[checksum_index] = crc.COM_BlockSequenceCRCByte(
-        buf, checksum_index + 1, buf.cursize - checksum_index - 1,
-        cls.netchan.outgoing_sequence)[0]
-    netchan.Netchan_Transmit(cls.netchan, buf.data[:buf.cursize])
+    buf.data[checksum_index] = crc.sequence_crc_byte(
+        buf.data, checksum_index + 1, buf.cursize - checksum_index - 1,
+        cls.netchan.outgoing_sequence)
+    netchan.transmit(cls.netchan, buf.data[:buf.cursize])
 
     # a fresh command for the next frame
     _current_cmd().reset()

@@ -81,6 +81,7 @@ PRECACHED_MODELS = (
     "models/objects/gibs/sm_meat/tris.md2",
     "models/objects/gibs/bone2/tris.md2",
 )
+from common.sizebuf import SizeBuffer
 PRECACHED_PICS = ("w_machinegun", "a_bullets", "i_health", "a_grenades")
 
 # TE_SPLASH's colors, by the kind of splash
@@ -220,13 +221,13 @@ def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
     _apply_beam_offset(offset, hand, out)
 
 
-def _read_pos(msg: common_h.sizebuf_t) -> np.ndarray:
+def _read_pos(msg: SizeBuffer) -> np.ndarray:
     pos = _vector()
     movemsg.MSG_ReadPos(msg, pos)
     return pos
 
 
-def _read_dir(msg: common_h.sizebuf_t) -> np.ndarray:
+def _read_dir(msg: SizeBuffer) -> np.ndarray:
     direction = _vector()
     movemsg.MSG_ReadDir(msg, direction)
     return direction
@@ -374,7 +375,7 @@ class TempEntities:
             return
         handler(self, msg, kind)
 
-    def _gunshot(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _gunshot(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         if kind == TE.TE_GUNSHOT.value:
             cl_particles.particle_effect(pos, direction, 0, 40)
@@ -389,7 +390,7 @@ class TempEntities:
                 _start_sound(pos, self.sounds[name])
                 break
 
-    def _power_sparks(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _power_sparks(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         color = 0xD0 if kind == TE.TE_SCREEN_SPARKS.value else 0xB0
         cl_particles.particle_effect(pos, direction, color, 40)
@@ -404,12 +405,12 @@ class TempEntities:
                 return
         _start_sound(pos, self.sounds["lashit"])
 
-    def _shotgun(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _shotgun(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         cl_particles.particle_effect(pos, direction, 0, 20)
         self.smoke_and_flash(pos)
 
-    def _splash(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _splash(self, msg: SizeBuffer, kind: int) -> None:
         count = movemsg.MSG_ReadByte(msg)
         pos, direction = _read_pos(msg), _read_dir(msg)
         splash = movemsg.MSG_ReadByte(msg)
@@ -425,7 +426,7 @@ class TempEntities:
             sound = "spark7"
         _start_sound(pos, self.sounds[sound], shared.ATTN_STATIC)
 
-    def _counted_sparks(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _counted_sparks(self, msg: SizeBuffer, kind: int) -> None:
         """Laser, welding and tunnel sparks: a count and color from the server."""
         count = movemsg.MSG_ReadByte(msg)
         pos, direction = _read_pos(msg), _read_dir(msg)
@@ -439,14 +440,14 @@ class TempEntities:
             self._explosion(pos, ExplosionType.FLASH, shared.RF_BEAM, "flash", 2,
                             100 + (rand.randk() % 75), (1.0, 1.0, 0.3), age=0.1)
 
-    def _blaster(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _blaster(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         cl_effects.blaster_particles(pos, direction)
         ex = self._explosion(pos, ExplosionType.MISC, 0, "explode", 4, 150, (1, 1, 0))
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
         _start_sound(pos, self.sounds["lashit"])
 
-    def _blaster2(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _blaster2(self, msg: SizeBuffer, kind: int) -> None:
         """The green blaster, and the flechette's impact."""
         pos, direction = _read_pos(msg), _read_dir(msg)
         blaster2 = kind == TE.TE_BLASTER2.value
@@ -458,17 +459,17 @@ class TempEntities:
         ex.ent.skinnum = 1 if blaster2 else 2
         _start_sound(pos, self.sounds["lashit"])
 
-    def _blue_hyperblaster(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _blue_hyperblaster(self, msg: SizeBuffer, kind: int) -> None:
         # the direction is sent as a position
         pos, direction = _read_pos(msg), _read_pos(msg)
         cl_effects.blaster_particles(pos, direction)
 
-    def _railtrail(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _railtrail(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
         cl_effects.rail_trail(start, end)
         _start_sound(end, self.sounds["railg"])
 
-    def _grenade_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _grenade_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
         ex = self._fireball(pos, "explo4")
         ex.frames = 19
@@ -478,7 +479,7 @@ class TempEntities:
         water = kind == TE.TE_GRENADE_EXPLOSION_WATER.value
         _start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
 
-    def _rocket_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _rocket_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
         big = kind == TE.TE_EXPLOSION1_BIG.value
         ex = self._fireball(pos, "explo4")
@@ -493,7 +494,7 @@ class TempEntities:
         water = kind == TE.TE_ROCKET_EXPLOSION_WATER.value
         _start_sound(pos, self.sounds["watrexp" if water else "rockexp"])
 
-    def _plain_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _plain_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
         ex = self._fireball(pos, "explo4")
         ex.ent.angles[1] = rand.randk() % 360
@@ -502,16 +503,16 @@ class TempEntities:
         ex.frames = 15
         _start_sound(pos, self.sounds["rockexp"])
 
-    def _bfg_explosion(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _bfg_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
         flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW | shared.RF_TRANSLUCENT
         ex = self._explosion(pos, ExplosionType.POLY, flags, "bfg_explo", 4, 350, (0.0, 1.0, 0.0))
         ex.ent.alpha = 0.30
 
-    def _bfg_laser(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _bfg_laser(self, msg: SizeBuffer, kind: int) -> None:
         self._laser(msg, 0xD0D1D2D3)
 
-    def _laser(self, msg: common_h.sizebuf_t, colors: int) -> None:
+    def _laser(self, msg: SizeBuffer, colors: int) -> None:
         """A laser beam for 100 ms, in one of the four colors packed in ``colors``."""
         start, end = _read_pos(msg), _read_pos(msg)
         time = cl_main.cl.time
@@ -527,7 +528,7 @@ class TempEntities:
         laser.ent.frame = 4  # the beam's width
         laser.endtime = time + 100
 
-    def _beam(self, msg: common_h.sizebuf_t, model: str, with_offset: bool) -> None:
+    def _beam(self, msg: SizeBuffer, model: str, with_offset: bool) -> None:
         ent = movemsg.MSG_ReadShort(msg)
         start, end = _read_pos(msg), _read_pos(msg)
         offset = _read_pos(msg) if with_offset else _vector()
@@ -538,13 +539,13 @@ class TempEntities:
         if beam:
             self._set_beam(beam, ent, 0, self.models[model], start, end, offset, 200)
 
-    def _parasite_beam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _parasite_beam(self, msg: SizeBuffer, kind: int) -> None:
         self._beam(msg, "parasite_segment", False)
 
-    def _grapple_cable(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _grapple_cable(self, msg: SizeBuffer, kind: int) -> None:
         self._beam(msg, "grapple_cable", True)
 
-    def _heat_beam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _heat_beam(self, msg: SizeBuffer, kind: int) -> None:
         ent = movemsg.MSG_ReadShort(msg)
         start, end = _read_pos(msg), _read_pos(msg)
         model = self.models["heatbeam"]
@@ -558,7 +559,7 @@ class TempEntities:
         if beam:
             self._set_beam(beam, ent, 0, model, start, end, offset, 200 if reused else 100)
 
-    def _lightning(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _lightning(self, msg: SizeBuffer, kind: int) -> None:
         src = movemsg.MSG_ReadShort(msg)
         if src < 0:
             clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
@@ -577,7 +578,7 @@ class TempEntities:
         sound_c.S_StartSound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
                              shared.ATTN_NORM, 0)
 
-    def _puff(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _puff(self, msg: SizeBuffer, kind: int) -> None:
         """The impacts that are only a puff of particles (and maybe a sound)."""
         pos, direction = _read_pos(msg), _read_dir(msg)
         effect, color, count, sound = PUFFS[kind]
@@ -585,7 +586,7 @@ class TempEntities:
         if sound:
             _start_sound(pos, self.sounds[sound])
 
-    def _trail(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _trail(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
         if kind == TE.TE_BUBBLETRAIL.value:
             cl_effects.bubble_trail(start, end)
@@ -595,7 +596,7 @@ class TempEntities:
             cl_effects.bubble_trail2(start, end, 8)
             _start_sound(start, self.sounds["lashit"])
 
-    def _at_position(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _at_position(self, msg: SizeBuffer, kind: int) -> None:
         """The effects that only need a position."""
         pos = _read_pos(msg)
         if kind == TE.TE_BFG_BIGEXPLOSION.value:
@@ -613,15 +614,15 @@ class TempEntities:
         else:  # TE_TELEPORT_EFFECT, TE_DBALL_GOAL
             cl_effects.teleport_particles(pos)
 
-    def _flashlight(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _flashlight(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
         cl_effects.flashlight(movemsg.MSG_ReadShort(msg), pos)
 
-    def _forcewall(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _forcewall(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
         cl_effects.force_wall(start, end, movemsg.MSG_ReadByte(msg))
 
-    def _heatbeam_steam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _heatbeam_steam(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         if kind == TE.TE_HEATBEAM_SPARKS.value:
             cl_effects.particle_steam_effect(pos, direction, 8, 50, 60)
@@ -629,11 +630,11 @@ class TempEntities:
             cl_effects.particle_steam_effect(pos, direction, 0xE0, 20, 60)
         _start_sound(pos, self.sounds["lashit"])
 
-    def _chainfist_smoke(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _chainfist_smoke(self, msg: SizeBuffer, kind: int) -> None:
         up = np.array([0, 0, 1], dtype=np.float32)
         cl_effects.particle_smoke_effect(_read_pos(msg), up, 0, 20, 20)
 
-    def _steam(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _steam(self, msg: SizeBuffer, kind: int) -> None:
         sustain_id = movemsg.MSG_ReadShort(msg)
         if sustain_id == -1:
             # an instant effect
@@ -655,14 +656,14 @@ class TempEntities:
         s.thinkinterval = 100
         s.nextthink = cl_main.cl.time
 
-    def _widow_beam_out(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _widow_beam_out(self, msg: SizeBuffer, kind: int) -> None:
         sustain_id = movemsg.MSG_ReadShort(msg)
         s = self._free_sustain()
         s.id = sustain_id
         movemsg.MSG_ReadPos(msg, s.org)
         self._start_sustain(s, 2100, cl_effects.widow_beam_out)
 
-    def _nuke_blast(self, msg: common_h.sizebuf_t, kind: int) -> None:
+    def _nuke_blast(self, msg: SizeBuffer, kind: int) -> None:
         s = self._free_sustain()
         s.id = 21000
         movemsg.MSG_ReadPos(msg, s.org)
@@ -860,7 +861,7 @@ PUFFS: dict[int, tuple[Callable[..., None], int, int, str | None]] = {
 }
 
 # each TE_* the server sends, and its handler
-TEMP_ENTITIES: dict[int, Callable[[TempEntities, common_h.sizebuf_t, int], None]] = {
+TEMP_ENTITIES: dict[int, Callable[[TempEntities, SizeBuffer, int], None]] = {
     **{kind: TempEntities._puff for kind in PUFFS},
     **{kind.value: handler for kinds, handler in (
         ((TE.TE_GUNSHOT, TE.TE_SPARKS, TE.TE_BULLET_SPARKS), TempEntities._gunshot),

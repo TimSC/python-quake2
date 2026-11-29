@@ -262,13 +262,13 @@ def loadgame_command() -> None:
     copy_savegame(name, "current")
     read_server_file()
 
-    sv_init.sv.state = server_h.server_state_t.ss_dead  # don't save the level being left
+    sv_init.sv.state = server_h.ServerState.DEAD  # don't save the level being left
     sv_init.start_map(False, sv_init.svs.mapcmd, True, name in AUTOSAVES)
 
 
 def savegame_command() -> None:
     """``save <name>``."""
-    if sv_init.sv.state != server_h.server_state_t.ss_game:
+    if sv_init.sv.state != server_h.ServerState.GAME:
         clientserver.Com_Printf("You must be in a game to save.\n")
         return
     if cmdparser.Cmd_Argc() != 2:
@@ -281,7 +281,7 @@ def savegame_command() -> None:
     if name == "current":
         clientserver.Com_Printf("Can't save to 'current'\n")
         return
-    player = server_h.CL_EDICT(sv_init.svs.clients[0])
+    player = server_h.client_edict(sv_init.svs.clients[0])
     if context.server.maxclients == 1 and player.client.ps.stats[shared.STAT_HEALTH] <= 0:
         clientserver.Com_Printf("\nCan't savegame while dead!\n")
         return

@@ -58,7 +58,7 @@ while toks:
 		pm.cmd = c
 		pm.snapinitial = bool(v[21]) if f == 0 else False
 		pm.trace = H_Trace; pm.pointcontents = H_PointContents
-		pmove.Pmove(pm)
+		pmove.pmove(pm)
 		g = "None" if pm.groundentity is None else ("world" if pm.groundentity is WORLD else "model")
 		print("f %d origin %d %d %d velocity %d %d %d flags %d time %d ground %s" % (f, pm.s.origin[0], pm.s.origin[1], pm.s.origin[2],
 			pm.s.velocity[0], pm.s.velocity[1], pm.s.velocity[2], pm.s.pm_flags, pm.s.pm_time, g))

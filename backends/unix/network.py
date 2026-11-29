@@ -59,10 +59,10 @@ from common import frame
 # Q2PORT: a struct sockaddr_storage is a (family, address) tuple, the address
 # in the form Python's socket module uses for that family: (host, port) for
 # AF_INET, (host, port, flowinfo, scope_id) for AF_INET6, with the port in host
-# byte order. A zeroed sockaddr_storage is (0, None). netadr_t.port stays in
+# byte order. A zeroed sockaddr_storage is (0, None). NetAddress.port stays in
 # network byte order, as in the C.
 
-net_local_adr = common_h.netadr_t() #netadr_t
+net_local_adr = common_h.NetAddress() #NetAddress
 
 LOOPBACK	= 0x7f000001
 MAX_LOOPBACK	= 4
@@ -90,7 +90,7 @@ multicast_interface = None #char *
 
 errno = 0 # Q2PORT: the errno of the last failed socket call, read by NET_ErrorString
 
-#static int NET_Socket(char *net_interface, int port, netsrc_t type, int family);
+#static int NET_Socket(char *net_interface, int port, NetSource type, int family);
 #static const char *NET_ErrorString(void);
 
 # Q2PORT: the <netinet/in.h> macros, on the 16 bytes of an in6_addr
@@ -106,23 +106,23 @@ def IN6_IS_ADDR_MULTICAST(a: bytes)->bool:
 
 	return a[0] == 0xff
 
-def NetadrToSockadr(a): #netadr_t *, struct sockaddr_storage * (returns the sockaddr_storage)
+def NetadrToSockadr(a): #NetAddress *, struct sockaddr_storage * (returns the sockaddr_storage)
 
 	#struct sockaddr_in6 *s6;
 
 	s = (0, None) # memset(s, 0, sizeof(*s));
 
-	if a.type == common_h.netadrtype_t.NA_BROADCAST:
+	if a.type == common_h.NetAddressType.BROADCAST:
 
 		# sin_family = AF_INET; sin_port = a->port; sin_addr.s_addr = INADDR_BROADCAST
 		s = (socket.AF_INET, ("255.255.255.255", socket.ntohs(a.port)))
 
-	elif a.type == common_h.netadrtype_t.NA_IP:
+	elif a.type == common_h.NetAddressType.IP:
 
 		# sin_family = AF_INET; sin_addr = *(int *)&a->ip; sin_port = a->port
 		s = (socket.AF_INET, (socket.inet_ntoa(a.ip[:4]), socket.ntohs(a.port)))
 
-	elif a.type == common_h.netadrtype_t.NA_MULTICAST6:
+	elif a.type == common_h.NetAddressType.MULTICAST6:
 
 		try:
 			sin6_addr = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
@@ -134,7 +134,7 @@ def NetadrToSockadr(a): #netadr_t *, struct sockaddr_storage * (returns the sock
 		# link-local destination.
 		s = (socket.AF_INET6, (socket.inet_ntop(socket.AF_INET6, sin6_addr), socket.ntohs(a.port), 0, a.scope_id))
 
-	elif a.type == common_h.netadrtype_t.NA_IP6:
+	elif a.type == common_h.NetAddressType.IP6:
 
 		if IN6_IS_ADDR_V4MAPPED(a.ip):
 
@@ -150,7 +150,7 @@ def NetadrToSockadr(a): #netadr_t *, struct sockaddr_storage * (returns the sock
 
 	return s
 
-def SockadrToNetadr(s, a): #struct sockaddr_storage *, netadr_t *
+def SockadrToNetadr(s, a): #struct sockaddr_storage *, NetAddress *
 
 	#struct sockaddr_in6 *s6;
 
@@ -160,7 +160,7 @@ def SockadrToNetadr(s, a): #struct sockaddr_storage *, netadr_t *
 
 		a.ip = socket.inet_aton(addr[0]) + a.ip[4:] # *(int *) &a->ip = *(int *)&sin_addr;
 		a.port = socket.htons(addr[1])
-		a.type = common_h.netadrtype_t.NA_IP
+		a.type = common_h.NetAddressType.IP
 
 	elif family == socket.AF_INET6:
 
@@ -171,37 +171,37 @@ def SockadrToNetadr(s, a): #struct sockaddr_storage *, netadr_t *
 
 			a.ip = sin6_addr[12:16] + a.ip[4:]
 			a.port = socket.htons(addr[1])
-			a.type = common_h.netadrtype_t.NA_IP
+			a.type = common_h.NetAddressType.IP
 
 		else:
 
 			a.ip = sin6_addr
 			a.port = socket.htons(addr[1])
-			a.type = common_h.netadrtype_t.NA_IP6
+			a.type = common_h.NetAddressType.IP6
 			a.scope_id = addr[3]
 
 def NET_Init(): #void
 
 	pass
 
-def NET_CompareAdr(a, b): #netadr_t, netadr_t (returns qboolean)
+def NET_CompareAdr(a, b): #NetAddress, NetAddress (returns qboolean)
 
 	if a.type != b.type:
 
 		return False
 
-	if a.type == common_h.netadrtype_t.NA_LOOPBACK:
+	if a.type == common_h.NetAddressType.LOOPBACK:
 
 		return True
 
-	if a.type == common_h.netadrtype_t.NA_IP:
+	if a.type == common_h.NetAddressType.IP:
 
 		if (a.ip[0] == b.ip[0] and a.ip[1] == b.ip[1] and
 			a.ip[2] == b.ip[2] and a.ip[3] == b.ip[3] and a.port == b.port):
 
 			return True
 
-	if a.type == common_h.netadrtype_t.NA_IP6:
+	if a.type == common_h.NetAddressType.IP6:
 
 		if a.ip[:16] == b.ip[:16] and a.port == b.port:
 
@@ -212,17 +212,17 @@ def NET_CompareAdr(a, b): #netadr_t, netadr_t (returns qboolean)
 """
  * Compares without the port
 """
-def NET_CompareBaseAdr(a, b): #netadr_t, netadr_t (returns qboolean)
+def NET_CompareBaseAdr(a, b): #NetAddress, NetAddress (returns qboolean)
 
 	if a.type != b.type:
 
 		return False
 
-	if a.type == common_h.netadrtype_t.NA_LOOPBACK:
+	if a.type == common_h.NetAddressType.LOOPBACK:
 
 		return True
 
-	if a.type == common_h.netadrtype_t.NA_IP:
+	if a.type == common_h.NetAddressType.IP:
 
 		if (a.ip[0] == b.ip[0] and a.ip[1] == b.ip[1] and
 			a.ip[2] == b.ip[2] and a.ip[3] == b.ip[3]):
@@ -231,7 +231,7 @@ def NET_CompareBaseAdr(a, b): #netadr_t, netadr_t (returns qboolean)
 
 		return False
 
-	if a.type == common_h.netadrtype_t.NA_IP6:
+	if a.type == common_h.NetAddressType.IP6:
 
 		if a.ip[:16] == b.ip[:16]:
 
@@ -239,7 +239,7 @@ def NET_CompareBaseAdr(a, b): #netadr_t, netadr_t (returns qboolean)
 
 		return False
 
-	if a.type == common_h.netadrtype_t.NA_IPX:
+	if a.type == common_h.NetAddressType.IPX:
 
 		if a.ipx[:10] == b.ipx[:10]:
 
@@ -249,21 +249,21 @@ def NET_CompareBaseAdr(a, b): #netadr_t, netadr_t (returns qboolean)
 
 	return False
 
-def NET_BaseAdrToString(a): #netadr_t (returns static char *)
+def NET_BaseAdrToString(a): #NetAddress (returns static char *)
 
 	#static char s[64];
 	#struct sockaddr_storage ss;
 	#struct sockaddr_in6 *s6;
 
-	if a.type in (common_h.netadrtype_t.NA_IP, common_h.netadrtype_t.NA_LOOPBACK):
+	if a.type in (common_h.NetAddressType.IP, common_h.NetAddressType.LOOPBACK):
 
 		s = "{:d}.{:d}.{:d}.{:d}".format(a.ip[0], a.ip[1], a.ip[2], a.ip[3])
 
-	elif a.type == common_h.netadrtype_t.NA_BROADCAST:
+	elif a.type == common_h.NetAddressType.BROADCAST:
 
 		s = "255.255.255.255"
 
-	elif a.type in (common_h.netadrtype_t.NA_IP6, common_h.netadrtype_t.NA_MULTICAST6):
+	elif a.type in (common_h.NetAddressType.IP6, common_h.NetAddressType.MULTICAST6):
 
 		# memset(&ss, 0, sizeof(ss));
 		sin6_scope_id = 0
@@ -288,7 +288,7 @@ def NET_BaseAdrToString(a): #netadr_t (returns static char *)
 
 		else:
 
-			if (a.type == common_h.netadrtype_t.NA_MULTICAST6 or
+			if (a.type == common_h.NetAddressType.MULTICAST6 or
 				(len(ss) == 4 and IN6_IS_ADDR_LINKLOCAL(a.ip))):
 
 				# If the address is multicast (link) or a
@@ -305,7 +305,7 @@ def NET_BaseAdrToString(a): #netadr_t (returns static char *)
 
 	return s
 
-def NET_AdrToString(a): #netadr_t (returns char *)
+def NET_AdrToString(a): #NetAddress (returns char *)
 
 	#static char s[64];
 	#const char *base;
@@ -385,15 +385,15 @@ def NET_StringToSockaddr(s: str): #const char *, struct sockaddr_storage * (retu
 
 	return True, sadr
 
-def NET_StringToAdr(s: str): #const char *, netadr_t * (returns netadr_t, or None for false)
+def NET_StringToAdr(s: str): #const char *, NetAddress * (returns NetAddress, or None for false)
 
 	#struct sockaddr_storage sadr;
 
-	a = common_h.netadr_t() # memset(a, 0, sizeof(*a));
+	a = common_h.NetAddress() # memset(a, 0, sizeof(*a));
 
 	if s == "localhost":
 
-		a.type = common_h.netadrtype_t.NA_LOOPBACK
+		a.type = common_h.NetAddressType.LOOPBACK
 		return a
 
 	ok, sadr = NET_StringToSockaddr(s)
@@ -405,11 +405,11 @@ def NET_StringToAdr(s: str): #const char *, netadr_t * (returns netadr_t, or Non
 
 	return a
 
-def NET_IsLocalAddress(adr): #netadr_t (returns qboolean)
+def NET_IsLocalAddress(adr): #NetAddress (returns qboolean)
 
 	return NET_CompareAdr(adr, net_local_adr)
 
-def NET_GetLoopPacket(sock, net_from, net_message): #netsrc_t, netadr_t *, sizebuf_t * (returns qboolean, netadr_t)
+def NET_GetLoopPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebuf_t * (returns qboolean, NetAddress)
 
 	#int i;
 	#loopback_t *loop;
@@ -430,7 +430,7 @@ def NET_GetLoopPacket(sock, net_from, net_message): #netsrc_t, netadr_t *, sizeb
 	net_from = net_local_adr.copy() # *net_from = net_local_adr;
 	return True, net_from
 
-def NET_SendLoopPacket(sock, data: bytes, to): #netsrc_t, int, void *, netadr_t
+def NET_SendLoopPacket(sock, data: bytes, to): #NetSource, int, void *, NetAddress
 
 	#int i;
 	#loopback_t *loop;
@@ -445,9 +445,9 @@ def NET_SendLoopPacket(sock, data: bytes, to): #netsrc_t, int, void *, netadr_t
 	loop.send += 1
 	loop.msgs.append(data)
 
-def NET_GetPacket(sock, net_from, net_message): #netsrc_t, netadr_t *, sizebuf_t * (returns qboolean, netadr_t)
+def NET_GetPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebuf_t * (returns qboolean, NetAddress)
 	# net_message is filled in place like the C buffer; net_from is returned as a new
-	# netadr_t because python code keeps references where C copies the struct
+	# NetAddress because python code keeps references where C copies the struct
 
 	#int ret;
 	#struct sockaddr_storage from;
@@ -503,7 +503,7 @@ def NET_GetPacket(sock, net_from, net_message): #netsrc_t, netadr_t *, sizebuf_t
 					"NET_GetPacket", NET_AdrToString(net_from)))
 			continue
 
-		net_from = common_h.netadr_t()
+		net_from = common_h.NetAddress()
 		SockadrToNetadr((net_socket.family, from_adr), net_from)
 
 		if ret == net_message.maxsize:
@@ -517,7 +517,7 @@ def NET_GetPacket(sock, net_from, net_message): #netsrc_t, netadr_t *, sizebuf_t
 
 	return False, net_from
 
-def NET_SendPacket(sock, data, to): #netsrc_t, int, void *, netadr_t
+def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 
 	#int ret;
 	#struct sockaddr_storage addr;
@@ -526,12 +526,12 @@ def NET_SendPacket(sock, data, to): #netsrc_t, int, void *, netadr_t
 
 	global errno
 
-	if to.type == common_h.netadrtype_t.NA_LOOPBACK:
+	if to.type == common_h.NetAddressType.LOOPBACK:
 
 		NET_SendLoopPacket(sock, data, to)
 		return
 
-	elif to.type in (common_h.netadrtype_t.NA_BROADCAST, common_h.netadrtype_t.NA_IP):
+	elif to.type in (common_h.NetAddressType.BROADCAST, common_h.NetAddressType.IP):
 
 		net_socket = ip_sockets[sock.value]
 
@@ -539,7 +539,7 @@ def NET_SendPacket(sock, data, to): #netsrc_t, int, void *, netadr_t
 
 			return
 
-	elif to.type in (common_h.netadrtype_t.NA_IP6, common_h.netadrtype_t.NA_MULTICAST6):
+	elif to.type in (common_h.NetAddressType.IP6, common_h.NetAddressType.MULTICAST6):
 
 		net_socket = ip6_sockets[sock.value]
 		#addr_size = sizeof(struct sockaddr_in6);
@@ -548,7 +548,7 @@ def NET_SendPacket(sock, data, to): #netsrc_t, int, void *, netadr_t
 
 			return
 
-	elif to.type in (common_h.netadrtype_t.NA_IPX, common_h.netadrtype_t.NA_BROADCAST_IPX):
+	elif to.type in (common_h.NetAddressType.IPX, common_h.NetAddressType.BROADCAST_IPX):
 
 		net_socket = ipx_sockets[sock.value]
 
@@ -567,7 +567,7 @@ def NET_SendPacket(sock, data, to): #netsrc_t, int, void *, netadr_t
 	# contains an IPv4 mapped address, NetadrToSockadr will
 	# return an AF_INET struct.  If so, switch back to AF_INET
 	# socket.
-	if to.type == common_h.netadrtype_t.NA_IP6 and addr[0] == socket.AF_INET:
+	if to.type == common_h.NetAddressType.IP6 and addr[0] == socket.AF_INET:
 
 		net_socket = ip_sockets[sock.value]
 		#addr_size = sizeof(struct sockaddr_in);
@@ -642,25 +642,25 @@ def NET_OpenIP(): #void
 	port = cvar.Cvar_Get("port", "{}".format(common_h.PORT_SERVER), shared.CVAR_NOSET)
 	ip = cvar.Cvar_Get("ip", "localhost", shared.CVAR_NOSET)
 
-	if ip6_sockets[common_h.netsrc_t.NS_SERVER.value] is None:
+	if ip6_sockets[common_h.NetSource.SERVER] is None:
 
-		ip6_sockets[common_h.netsrc_t.NS_SERVER.value] = NET_Socket(ip.string, int(port.value),
-				common_h.netsrc_t.NS_SERVER, socket.AF_INET6)
+		ip6_sockets[common_h.NetSource.SERVER] = NET_Socket(ip.string, int(port.value),
+				common_h.NetSource.SERVER, socket.AF_INET6)
 
-	if ip6_sockets[common_h.netsrc_t.NS_CLIENT.value] is None:
+	if ip6_sockets[common_h.NetSource.CLIENT] is None:
 
-		ip6_sockets[common_h.netsrc_t.NS_CLIENT.value] = NET_Socket(ip.string, common_h.PORT_ANY,
-				common_h.netsrc_t.NS_CLIENT, socket.AF_INET6)
+		ip6_sockets[common_h.NetSource.CLIENT] = NET_Socket(ip.string, common_h.PORT_ANY,
+				common_h.NetSource.CLIENT, socket.AF_INET6)
 
-	if ip_sockets[common_h.netsrc_t.NS_SERVER.value] is None:
+	if ip_sockets[common_h.NetSource.SERVER] is None:
 
-		ip_sockets[common_h.netsrc_t.NS_SERVER.value] = NET_Socket(ip.string, int(port.value),
-				common_h.netsrc_t.NS_SERVER, socket.AF_INET)
+		ip_sockets[common_h.NetSource.SERVER] = NET_Socket(ip.string, int(port.value),
+				common_h.NetSource.SERVER, socket.AF_INET)
 
-	if ip_sockets[common_h.netsrc_t.NS_CLIENT.value] is None:
+	if ip_sockets[common_h.NetSource.CLIENT] is None:
 
-		ip_sockets[common_h.netsrc_t.NS_CLIENT.value] = NET_Socket(ip.string, common_h.PORT_ANY,
-				common_h.netsrc_t.NS_CLIENT, socket.AF_INET)
+		ip_sockets[common_h.NetSource.CLIENT] = NET_Socket(ip.string, common_h.PORT_ANY,
+				common_h.NetSource.CLIENT, socket.AF_INET)
 
 """
  * A single player game will only use the loopback code
@@ -696,7 +696,7 @@ def NET_Config(multiplayer: bool): #qboolean
 
 # ===================================================================
 
-def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int, netsrc_t, int (returns int, a python socket object or None for 0)
+def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int, NetSource, int (returns int, a python socket object or None for 0)
 
 	global errno, multicast_interface
 
@@ -830,7 +830,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 						"NET_Socket", e.strerror))
 
 			# Join multicast group ONLY if server
-			if type_ == common_h.netsrc_t.NS_SERVER:
+			if type_ == common_h.NetSource.SERVER:
 
 				ipv6mr_multiaddr = bytes(16)
 				try:
@@ -870,8 +870,8 @@ def NET_Sleep(msec: int): #int
 	#extern cvar_t *dedicated;
 	#extern qboolean stdin_active;
 
-	if ((ip_sockets[common_h.netsrc_t.NS_SERVER.value] is None and
-		 ip6_sockets[common_h.netsrc_t.NS_SERVER.value] is None) or
+	if ((ip_sockets[common_h.NetSource.SERVER] is None and
+		 ip6_sockets[common_h.NetSource.SERVER] is None) or
 		(frame.dedicated is not None and not frame.dedicated.value)):
 
 		return # we're not a server, just run full speed
@@ -883,13 +883,13 @@ def NET_Sleep(msec: int): #int
 		fdset.append(sys.stdin) # stdin is processed too
 
 	# Q2PORT: the C's FD_SET of a missing (0) socket is stdin again
-	if ip_sockets[common_h.netsrc_t.NS_SERVER.value] is not None:
+	if ip_sockets[common_h.NetSource.SERVER] is not None:
 
-		fdset.append(ip_sockets[common_h.netsrc_t.NS_SERVER.value]) # IPv4 network socket
+		fdset.append(ip_sockets[common_h.NetSource.SERVER]) # IPv4 network socket
 
-	if ip6_sockets[common_h.netsrc_t.NS_SERVER.value] is not None:
+	if ip6_sockets[common_h.NetSource.SERVER] is not None:
 
-		fdset.append(ip6_sockets[common_h.netsrc_t.NS_SERVER.value]) # IPv6 network socket
+		fdset.append(ip6_sockets[common_h.NetSource.SERVER]) # IPv6 network socket
 
 	timeout = msec / 1000.0 # timeout.tv_sec = msec / 1000; timeout.tv_usec = (msec % 1000) * 1000;
 	select.select(fdset, [], [], timeout)

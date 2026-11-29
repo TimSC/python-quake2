@@ -1169,7 +1169,7 @@ def CMod_LoadEntityString(l, name): #const lump_t *, const char *
 			crc = 0
 
 			if l.length > 0:
-				crc = crc_mod.CRC_Block(cmod_base[l.offset:l.offset + l.length - 1], l.length - 1)
+				crc = crc_mod.crc_block(cmod_base[l.offset:l.offset + l.length - 1])
 
 
 			namewe = name[:nameLen - 4]
@@ -1290,7 +1290,7 @@ def CM_LoadMap (name, clientload): #char *, qboolean (returns cmodel_t *, unsign
 	if buf is None:
 		clientserver.Com_Error (shared.ERR_DROP, "Couldn't load {}".format(name))
 
-	last_checksum = md4.Com_BlockChecksum (buf, length) # LittleLong (Com_BlockChecksum (buf, length)); Q2PORT: already a host int
+	last_checksum = md4.block_checksum(buf[:length])
 	checksum = last_checksum
 
 	# the header and lump bounds, checked by q2data.bsp

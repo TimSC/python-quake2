@@ -15,17 +15,18 @@ import struct
 
 import numpy as np
 
-from common import clientserver, collision, filesystem, frame, movemsg, netchan, szone
+from common import clientserver, collision, filesystem, frame, movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 from game.header import game as game_h
 from server import sv_entities, sv_init, sv_main, sv_user
 from server.header import server as server_h
 
 M = shared.multicast_t
-CS = server_h.client_state_t
-SS = server_h.server_state_t
+CS = server_h.ClientState
+SS = server_h.ServerState
 
 # the entity number and channel share a signed 16 bit value: 13 bits for the
 # entity, 3 for the channel
@@ -43,26 +44,26 @@ _MULTICASTS = {
 }
 
 
-def _clients() -> list[server_h.client_t]:
+def _clients() -> list[server_h.Client]:
     return sv_init.svs.clients[:sv_init.server.maxclients]
 
 
-def _write_print(msg: common_h.sizebuf_t, level: int, text: str) -> None:
-    movemsg.MSG_WriteByte(msg, common_h.svc_ops_e.svc_print.value)
+def _write_print(msg: SizeBuffer, level: int, text: str) -> None:
+    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PRINT)
     movemsg.MSG_WriteByte(msg, level)
     movemsg.MSG_WriteString(msg, text)
 
 
 def flush_redirect(target: int, text: str) -> None:
     """Sends redirected console output to the rcon sender or the client."""
-    if target == server_h.redirect_t.RD_PACKET.value:
-        netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, netchan.net_from,
+    if target == server_h.Redirect.PACKET:
+        netchan.out_of_band_print(common_h.NetSource.SERVER, netchan.net_from,
                                        "print\n" + text)
-    elif target == server_h.redirect_t.RD_CLIENT.value:
+    elif target == server_h.Redirect.CLIENT:
         _write_print(sv_init.server.client.netchan.message, shared.PRINT_HIGH, text)
 
 
-def client_printf(cl: server_h.client_t, level: int, fmt: str, *args) -> None:
+def client_printf(cl: server_h.Client, level: int, fmt: str, *args) -> None:
     """Prints text on one client (it shows if its msg level lets it)."""
     _write_print(cl.netchan.message, level, ((fmt % args) if args else fmt)[:1023])
 
@@ -76,7 +77,7 @@ def broadcast_printf(level: int, fmt: str, *args) -> None:
         clientserver.Com_Printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
 
     for cl in _clients():
-        if cl.state == CS.cs_spawned:
+        if cl.state == CS.SPAWNED:
             _write_print(cl.netchan.message, level, text)
 
 
@@ -85,7 +86,7 @@ def broadcast_command(fmt: str, *args) -> None:
     if not sv_init.sv.state.value:
         return
     text = ((fmt % args) if args else fmt)[:1023]
-    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.svc_ops_e.svc_stufftext.value)
+    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.SvcOp.STUFFTEXT)
     movemsg.MSG_WriteString(sv_init.sv.multicast, text)
     multicast(None, M.MULTICAST_ALL_R)
 
@@ -113,9 +114,9 @@ def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
     return False
 
 
-def _client_leaf(client: server_h.client_t) -> tuple[int, int]:
+def _client_leaf(client: server_h.Client) -> tuple[int, int]:
     """The client's (area, cluster), worked out once a frame while it doesn't move."""
-    e = server_h.CL_EDICT(client)
+    e = server_h.client_edict(client)
     if (client.cached_framenum != sv_init.sv.framenum
             or not shared_c.VectorCompare(client.cached_origin, e.s.origin)):
         client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
@@ -149,20 +150,21 @@ def multicast(origin, to) -> None:
 
     data = bytes(sv.multicast.data[:sv.multicast.cursize])
     if sv_init.svs.demofile:
-        szone.SZ_Write(sv_init.svs.demo_multicast, data)  # serverrecord keeps everything
+        sv_init.svs.demo_multicast.write(data)  # serverrecord keeps everything
 
     for client in _clients():
-        if client.state in (CS.cs_free, CS.cs_zombie):
+        if client.state in (CS.FREE, CS.ZOMBIE):
             continue
-        if client.state != CS.cs_spawned and not reliable:
+        if client.state != CS.SPAWNED and not reliable:
             continue
         if mask is not None:
             area, cluster = _client_leaf(client)
-            if not _reaches(cluster, area, server_h.CL_EDICT(client).s.origin, mask, from_area):
+            origin = server_h.client_edict(client).s.origin
+            if not _reaches(cluster, area, origin, mask, from_area):
                 continue
-        szone.SZ_Write(client.netchan.message if reliable else client.datagram, data)
+        (client.netchan.message if reliable else client.datagram).write(data)
 
-    szone.SZ_Clear(sv.multicast)
+    sv.multicast.clear()
 
 
 def _sound_origin(entity) -> np.ndarray:
@@ -195,7 +197,7 @@ def start_sound(origin, entity, channel: int, soundindex: int,
                                  "SV_StartSound", timeofs)
         timeofs = 0.0
 
-    ent = server_h.NUM_FOR_EDICT(entity)
+    ent = server_h.edict_number(entity)
     if ent > SND_MAX_ENTNUM:
         return
 
@@ -216,7 +218,7 @@ def start_sound(origin, entity, channel: int, soundindex: int,
         origin = _sound_origin(entity)
 
     msg = sv_init.sv.multicast
-    movemsg.MSG_WriteByte(msg, common_h.svc_ops_e.svc_sound.value)
+    movemsg.MSG_WriteByte(msg, common_h.SvcOp.SOUND)
     movemsg.MSG_WriteByte(msg, flags)
     movemsg.MSG_WriteByte(msg, soundindex)
     if flags & common_h.SND_VOLUME:
@@ -238,12 +240,12 @@ def start_sound(origin, entity, channel: int, soundindex: int,
     multicast(origin, to)
 
 
-def _send_client_datagram(client: server_h.client_t) -> None:
+def _send_client_datagram(client: server_h.Client) -> None:
     """Sends the client its frame and the multicasts collected for it."""
     sv_entities.build_client_frame(client)
 
-    msg = common_h.sizebuf_t()
-    szone.SZ_Init(msg, common_h.MAX_MSGLEN)
+    msg = SizeBuffer()
+    msg.init(common_h.MAX_MSGLEN)
     msg.allowoverflow = True
 
     sv_entities.write_frame_to_client(client, msg)
@@ -252,15 +254,15 @@ def _send_client_datagram(client: server_h.client_t) -> None:
     if client.datagram.overflowed:
         clientserver.Com_DPrintf("WARNING: datagram overflowed for %s\n", client.name)
     else:
-        szone.SZ_Write(msg, bytes(client.datagram.data[:client.datagram.cursize]))
-    szone.SZ_Clear(client.datagram)
+        msg.write(bytes(client.datagram.data[:client.datagram.cursize]))
+    client.datagram.clear()
 
     if msg.overflowed:
         # it must leave room for the packet header
         clientserver.Com_DPrintf("WARNING: msg overflowed for %s\n", client.name)
-        szone.SZ_Clear(msg)
+        msg.clear()
 
-    netchan.Netchan_Transmit(client.netchan, bytes(msg.data[:msg.cursize]))
+    netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
     client.message_size[sv_init.sv.framenum % server_h.RATE_MESSAGES] = msg.cursize  # for the rate
 
 
@@ -271,12 +273,12 @@ def _demo_completed() -> None:
     sv_user.SV_Nextserver()
 
 
-def _rate_drop(c: server_h.client_t) -> bool:
+def _rate_drop(c: server_h.Client) -> bool:
     """Whether the client is over its rate and gets no packet this frame."""
-    if c.netchan.remote_address.type == common_h.netadrtype_t.NA_LOOPBACK:
+    if c.netchan.remote_address.type == common_h.NetAddressType.LOOPBACK:
         return False  # never over the loopback
     if sum(c.message_size) > c.rate:
-        c.surpressCount += 1
+        c.suppressed_count += 1
         c.message_size[sv_init.sv.framenum % server_h.RATE_MESSAGES] = 0
         return True
     return False
@@ -300,17 +302,17 @@ def _next_demo_chunk() -> bytes | None:
     return msg if len(msg) == n else None
 
 
-def _send_disconnect(c: server_h.client_t) -> None:
+def _send_disconnect(c: server_h.Client) -> None:
     """Drops a client whose reliable message overflowed."""
-    szone.SZ_Clear(c.netchan.message)
-    szone.SZ_Clear(c.datagram)
+    c.netchan.message.clear()
+    c.datagram.clear()
     broadcast_printf(shared.PRINT_HIGH, "%s overflowed\n", c.name)
     sv_main.drop_client(c)
-    netchan.Netchan_Transmit(c.netchan, b"")
+    netchan.transmit(c.netchan, b"")
 
 
 def _playing_media() -> bool:
-    return sv_init.sv.state in (SS.ss_cinematic, SS.ss_demo, SS.ss_pic)
+    return sv_init.sv.state in (SS.CINEMATIC, SS.DEMO, SS.PIC)
 
 
 def send_client_messages() -> None:
@@ -318,7 +320,7 @@ def send_client_messages() -> None:
 
     A demo server sends each client the demo's next message instead.
     """
-    if sv_init.sv.demofile and sv_init.sv.state == SS.ss_demo:
+    if sv_init.sv.demofile and sv_init.sv.state == SS.DEMO:
         demo_msg = _next_demo_chunk()
         if demo_msg is None:
             _demo_completed()
@@ -327,14 +329,14 @@ def send_client_messages() -> None:
         demo_msg = b""
 
     for c in _clients():
-        if c.state == CS.cs_free:
+        if c.state == CS.FREE:
             continue
         if c.netchan.message.overflowed:
             _send_disconnect(c)
             continue
         if _playing_media():
-            netchan.Netchan_Transmit(c.netchan, demo_msg)
-        elif c.state == CS.cs_spawned:
+            netchan.transmit(c.netchan, demo_msg)
+        elif c.state == CS.SPAWNED:
             if not _rate_drop(c):
                 _send_client_datagram(c)
         # the clients not yet in the game get send_prep_client_messages()
@@ -345,10 +347,10 @@ def send_prep_client_messages() -> None:
     if _playing_media():
         return
     for c in _clients():
-        if c.state in (CS.cs_free, CS.cs_spawned):
+        if c.state in (CS.FREE, CS.SPAWNED):
             continue
         if c.netchan.message.overflowed:
             _send_disconnect(c)
             continue
         if c.netchan.message.cursize or frame.curtime - c.netchan.last_sent > 1000:
-            netchan.Netchan_Transmit(c.netchan, b"")  # the reliable part, if any
+            netchan.transmit(c.netchan, b"")  # the reliable part, if any

@@ -22,15 +22,15 @@ from client.menu import menu
 from client.sound import ogg
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, errors, frame, movemsg, netchan, szone
+from common import clientserver, cmdparser, cvar, errors, frame, movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
 from server import sv_main
 
 CA = client_h.ConnectionState
-NS_CLIENT = common_h.netsrc_t.NS_CLIENT
-STRINGCMD = common_h.clc_ops_e.clc_stringcmd.value
+NS_CLIENT = common_h.NetSource.CLIENT
+STRINGCMD = common_h.ClcOp.STRINGCMD
 DEFAULT_PORT = shared_c.BigShort(struct.pack("=H", common_h.PORT_SERVER))  # in network order
 RESEND_MS = 3000
 
@@ -44,7 +44,7 @@ def _cls():
     return cl_main.cls
 
 
-def _address(text: str) -> common_h.netadr_t | None:
+def _address(text: str) -> common_h.NetAddress | None:
     """A server address, on Quake II's port unless it names one."""
     adr = network.NET_StringToAdr(text)
     if adr is not None and not adr.port:
@@ -68,10 +68,10 @@ def forward_to_server() -> None:
 
     msg = cls.netchan.message
     movemsg.MSG_WriteByte(msg, STRINGCMD)
-    szone.SZ_Print(msg, name)
+    msg.append_text(name)
     if cmdparser.Cmd_Argc() > 1:
-        szone.SZ_Print(msg, " ")
-        szone.SZ_Print(msg, cmdparser.Cmd_Args())
+        msg.append_text(" ")
+        msg.append_text(cmdparser.Cmd_Args())
 
 
 def _cmd_command() -> None:
@@ -82,7 +82,7 @@ def _cmd_command() -> None:
         return
     if cmdparser.Cmd_Argc() > 1:  # not the command itself
         movemsg.MSG_WriteByte(cls.netchan.message, STRINGCMD)
-        szone.SZ_Print(cls.netchan.message, cmdparser.Cmd_Args())
+        cls.netchan.message.append_text(cmdparser.Cmd_Args())
 
 
 def drop() -> None:
@@ -109,7 +109,7 @@ def _send_connect_packet() -> None:
     cvar.registry.userinfo_modified = False
     request = (f"connect {common_h.PROTOCOL_VERSION:d} {qport:d} {cls.challenge:d} "
                f'"{cvar.Cvar_Userinfo()}"\n')
-    netchan.Netchan_OutOfBandPrint(NS_CLIENT, adr, request)
+    netchan.out_of_band_print(NS_CLIENT, adr, request)
 
 
 def check_for_resend() -> None:
@@ -133,7 +133,7 @@ def check_for_resend() -> None:
 
     cls.connect_time = cls.realtime
     clientserver.Com_Printf(f"Connecting to {cls.server_name}...\n")
-    netchan.Netchan_OutOfBandPrint(NS_CLIENT, adr, "getchallenge\n")
+    netchan.out_of_band_print(NS_CLIENT, adr, "getchallenge\n")
 
 
 def _connect_command() -> None:
@@ -178,7 +178,7 @@ def _rcon_command() -> None:
                                     "to issue rcon commands\n")
             return
         # the C sends to an empty address when the name doesn't resolve
-        to = _address(cl_main.client.cvars.rcon_address.string) or common_h.netadr_t()
+        to = _address(cl_main.client.cvars.rcon_address.string) or common_h.NetAddress()
         if to.port == 0:
             to.port = DEFAULT_PORT
 
@@ -215,7 +215,7 @@ def disconnect() -> None:
     # three times, in case packets are lost
     final = bytes([STRINGCMD]) + b"disconnect"
     for _ in range(3):
-        netchan.Netchan_Transmit(cls.netchan, final)
+        netchan.transmit(cls.netchan, final)
 
     cl_main.clear_state()
 
@@ -301,18 +301,18 @@ def ping_servers() -> None:
     clientserver.Com_Printf("pinging broadcast...\n")
     query = f"info {common_h.PROTOCOL_VERSION}"
 
-    def ping(adrtype: common_h.netadrtype_t) -> None:
-        adr = common_h.netadr_t()
+    def ping(adrtype: common_h.NetAddressType) -> None:
+        adr = common_h.NetAddress()
         adr.type = adrtype
         adr.port = DEFAULT_PORT
-        netchan.Netchan_OutOfBandPrint(NS_CLIENT, adr, query)
+        netchan.out_of_band_print(NS_CLIENT, adr, query)
 
     if not cvar.Cvar_Get("noudp", "0", shared.CVAR_NOSET).value:
-        ping(common_h.netadrtype_t.NA_BROADCAST)
+        ping(common_h.NetAddressType.BROADCAST)
         clientserver.Com_Printf("pinging multicast...\n")
-        ping(common_h.netadrtype_t.NA_MULTICAST6)
+        ping(common_h.NetAddressType.MULTICAST6)
     if not cvar.Cvar_Get("noipx", "0", shared.CVAR_NOSET).value:
-        ping(common_h.netadrtype_t.NA_BROADCAST_IPX)
+        ping(common_h.NetAddressType.BROADCAST_IPX)
 
     for i in range(client_h.NUM_ADDRESSBOOK_ENTRIES):
         text = cvar.Cvar_VariableString(f"adr{i}")
@@ -323,7 +323,7 @@ def ping_servers() -> None:
         if adr is None:
             clientserver.Com_Printf(f"Bad address: {text}\n")
             continue
-        netchan.Netchan_OutOfBandPrint(NS_CLIENT, adr, query)
+        netchan.out_of_band_print(NS_CLIENT, adr, query)
 
 
 def _client_connect() -> None:
@@ -333,7 +333,7 @@ def _client_connect() -> None:
         clientserver.Com_Printf("Dup connect received.  Ignored.\n")
         return
 
-    netchan.Netchan_Setup(NS_CLIENT, cls.netchan, netchan.net_from, cls.quake_port)
+    netchan.setup(NS_CLIENT, cls.netchan, netchan.net_from, cls.quake_port)
     server = network.NET_AdrToString(cls.netchan.remote_address)
     for i in range(1, cmdparser.Cmd_Argc()):
         arg = cmdparser.Cmd_Argv(i)
@@ -372,7 +372,7 @@ def _print() -> None:
 
 
 def _ping() -> None:
-    netchan.Netchan_OutOfBandPrint(NS_CLIENT, netchan.net_from, "ack")
+    netchan.out_of_band_print(NS_CLIENT, netchan.net_from, "ack")
 
 
 def _challenge() -> None:
@@ -381,7 +381,7 @@ def _challenge() -> None:
 
 
 def _echo() -> None:
-    netchan.Netchan_OutOfBandPrint(NS_CLIENT, netchan.net_from, cmdparser.Cmd_Argv(1))
+    netchan.out_of_band_print(NS_CLIENT, netchan.net_from, cmdparser.Cmd_Argv(1))
 
 
 CONNECTIONLESS: dict[str, Callable[[], None]] = {
@@ -451,7 +451,7 @@ def _read_packet() -> None:
         clientserver.Com_DPrintf(
             f"{network.NET_AdrToString(netchan.net_from)}:sequenced packet without connection\n")
         return
-    if not netchan.Netchan_Process(cls.netchan, msg):
+    if not netchan.process(cls.netchan, msg):
         return  # not accepted
 
     try:

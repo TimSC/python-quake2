@@ -164,7 +164,7 @@ def predict_movement() -> None:
     pm = shared.pmove_t()
     pm.trace = trace
     pm.pointcontents = point_contents
-    pmove.pm_airaccelerate = shared_c.atof(cl.configstrings[shared.CS_AIRACCEL])
+    pmove.airaccelerate = shared_c.atof(cl.configstrings[shared.CS_AIRACCEL])
     pm.s = copy.deepcopy(server_state)
 
     # run the commands the server hasn't acknowledged
@@ -174,7 +174,7 @@ def predict_movement() -> None:
         if not cmd.msec:
             continue
         pm.cmd = copy.deepcopy(cmd)
-        pmove.Pmove(pm)
+        pmove.pmove(pm)
         # kept for check_prediction_error
         cl.predicted_origins[frame][:] = pm.s.origin
 

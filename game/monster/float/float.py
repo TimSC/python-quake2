@@ -80,7 +80,7 @@ def floater_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_FLOAT_BLASTER_1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_FLOAT_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight

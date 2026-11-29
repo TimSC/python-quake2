@@ -671,7 +671,7 @@ def S_RegisterSexedSound(entnum: int, base: str)->sound_local.sfx_t: #int, const
 	if not sfx:
 
 		# no, so see if it exists
-		if common_h.FS_FileExists(sexedFilename[1:]):
+		if common_h.file_exists(sexedFilename[1:]):
 
 			# yes, close the file and register it
 			sfx = S_RegisterSound(sexedFilename)

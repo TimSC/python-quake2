@@ -13,7 +13,7 @@ import struct
 import traceback
 
 from backends.unix import network, system
-from common import clientserver, cvar, errors, filesystem, frame, movemsg, netchan, szone
+from common import clientserver, cvar, errors, filesystem, frame, movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
@@ -21,35 +21,35 @@ from common.shared import shared as shared_c
 from server import context, sv_cmd, sv_conless, sv_entities, sv_game, sv_init, sv_send, sv_user
 from server.header import server as server_h
 
-CS = server_h.client_state_t
-SVC = common_h.svc_ops_e
+CS = server_h.ClientState
+SVC = common_h.SvcOp
 
 HEARTBEAT_SECONDS = 300
 STATUS_SIZE = common_h.MAX_MSGLEN - 16  # the C's static char status[MAX_MSGLEN - 16]
 NAME_SIZE = 32
 
 
-def _clients() -> list[server_h.client_t]:
+def _clients() -> list[server_h.Client]:
     return sv_init.svs.clients[:context.server.maxclients]
 
 
-def drop_client(drop: server_h.client_t) -> None:
+def drop_client(drop: server_h.Client) -> None:
     """A client leaves the server (not when the whole server stops).
 
     It stays a zombie for a few seconds, so its last reliable message can
     still be sent again.
     """
-    movemsg.MSG_WriteByte(drop.netchan.message, SVC.svc_disconnect.value)
+    movemsg.MSG_WriteByte(drop.netchan.message, SVC.DISCONNECT)
 
-    if drop.state == CS.cs_spawned:
+    if drop.state == CS.SPAWNED:
         # removes the body, among others
-        context.server.game.client_disconnect(server_h.CL_EDICT(drop))
+        context.server.game.client_disconnect(server_h.client_edict(drop))
 
     if drop.download:
         filesystem.FS_FreeFile(drop.download)
         drop.download = None
 
-    drop.state = CS.cs_zombie
+    drop.state = CS.ZOMBIE
     drop.name = ""
 
 
@@ -57,8 +57,8 @@ def status_string() -> str:
     """The server info and the players, for heartbeats and ``status`` replies."""
     status = (cvar.Cvar_Serverinfo() + "\n")[:STATUS_SIZE - 1]
     for cl in _clients():
-        if cl.state in (CS.cs_connected, CS.cs_spawned):
-            frags = server_h.CL_EDICT(cl).client.ps.stats[shared.STAT_FRAGS]
+        if cl.state in (CS.CONNECTED, CS.SPAWNED):
+            frags = server_h.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
             player = f'{frags} {cl.ping} "{cl.name}"\n'
             if len(status) + len(player) >= STATUS_SIZE:
                 break  # no room for more
@@ -66,7 +66,7 @@ def status_string() -> str:
     return status
 
 
-def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
+def accept_client(newcl: server_h.Client, adr, qport: int, userinfo: str,
                   challenge: int) -> None:
     """Sets up a connecting client in its slot, unless the game refuses it.
 
@@ -74,7 +74,7 @@ def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
     """
     cvars = context.server.cvars
     context.server.client = newcl
-    ent = server_h.CL_EDICT(newcl)
+    ent = server_h.client_edict(newcl)
     newcl.challenge = challenge  # kept for the checksums
 
     # the game may refuse the client or change its userinfo
@@ -83,7 +83,7 @@ def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
         reason = shared_c.Info_ValueForKey(userinfo, "rejmsg")
         refusal = f"print\n{reason}\nConnection refused.\n" if reason else \
             "print\nConnection refused.\n"
-        netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, adr, refusal)
+        netchan.out_of_band_print(common_h.NetSource.SERVER, adr, refusal)
         clientserver.Com_DPrintf("Game rejected a connection.\n")
         return
 
@@ -93,12 +93,12 @@ def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
     connect = "client_connect"
     if cvars.downloadserver.string:
         connect += f" dlserver={cvars.downloadserver.string}"
-    netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, adr, connect)
+    netchan.out_of_band_print(common_h.NetSource.SERVER, adr, connect)
 
-    netchan.Netchan_Setup(common_h.netsrc_t.NS_SERVER, newcl.netchan, adr, qport)
-    newcl.state = CS.cs_connected
+    netchan.setup(common_h.NetSource.SERVER, newcl.netchan, adr, qport)
+    newcl.state = CS.CONNECTED
 
-    szone.SZ_Init(newcl.datagram, common_h.MAX_MSGLEN)
+    newcl.datagram.init(common_h.MAX_MSGLEN)
     newcl.datagram.allowoverflow = True
     newcl.lastmessage = sv_init.svs.realtime  # no timeout yet
     newcl.lastconnect = sv_init.svs.realtime
@@ -107,11 +107,11 @@ def accept_client(newcl: server_h.client_t, adr, qport: int, userinfo: str,
 def _calc_pings() -> None:
     """Each client's ping: the average latency of its acknowledged frames."""
     for cl in _clients():
-        if cl.state != CS.cs_spawned:
+        if cl.state != CS.SPAWNED:
             continue
         latencies = [t for t in cl.frame_latency[:server_h.LATENCY_COUNTS] if t > 0]
         cl.ping = sum(latencies) // len(latencies) if latencies else 0
-        server_h.CL_EDICT(cl).client.ping = cl.ping  # for the game
+        server_h.client_edict(cl).client.ping = cl.ping  # for the game
 
 
 def _give_msec() -> None:
@@ -119,8 +119,8 @@ def _give_msec() -> None:
     if sv_init.sv.framenum & 15:
         return
     for cl in _clients():
-        if cl.state != CS.cs_free:
-            cl.commandMsec = 1800  # 1600 and some slop
+        if cl.state != CS.FREE:
+            cl.command_msec = 1800  # 1600 and some slop
 
 
 def _untrusted_data_error(err: Exception, what: str) -> None:
@@ -137,9 +137,9 @@ def _untrusted_data_error(err: Exception, what: str) -> None:
     clientserver.Com_DPrintf("{}".format("".join(traceback.format_exception(err))))
 
 
-def _client_for_packet(qport: int) -> server_h.client_t | None:
+def _client_for_packet(qport: int) -> server_h.Client | None:
     for cl in _clients():
-        if (cl.state != CS.cs_free
+        if (cl.state != CS.FREE
                 and network.NET_CompareBaseAdr(netchan.net_from, cl.netchan.remote_address)
                 and cl.netchan.qport == qport):
             return cl
@@ -149,7 +149,7 @@ def _client_for_packet(qport: int) -> server_h.client_t | None:
 def _read_packets() -> None:
     msg = netchan.net_message
     while True:
-        rx, netchan.net_from = network.NET_GetPacket(common_h.netsrc_t.NS_SERVER,
+        rx, netchan.net_from = network.NET_GetPacket(common_h.NetSource.SERVER,
                                                      netchan.net_from, msg)
         if not rx:
             break
@@ -178,10 +178,10 @@ def _read_packets() -> None:
             clientserver.Com_Printf("%s: fixing up a translated port\n", "SV_ReadPackets")
             cl.netchan.remote_address.port = netchan.net_from.port
 
-        if not netchan.Netchan_Process(cl.netchan, msg) or cl.state == CS.cs_zombie:
+        if not netchan.process(cl.netchan, msg) or cl.state == CS.ZOMBIE:
             continue  # not a valid, sequenced packet
         cl.lastmessage = sv_init.svs.realtime  # no timeout
-        if sv_init.sv.demofile and sv_init.sv.state == server_h.server_state_t.ss_demo:
+        if sv_init.sv.demofile and sv_init.sv.state == server_h.ServerState.DEMO:
             continue
         try:
             sv_user.execute_client_message(cl)
@@ -206,14 +206,14 @@ def _check_timeouts() -> None:
         if cl.lastmessage > realtime:
             cl.lastmessage = realtime  # message times can be wrong across a level change
 
-        if cl.state == CS.cs_zombie and cl.lastmessage < zombiepoint:
-            cl.state = CS.cs_free  # can be used again
+        if cl.state == CS.ZOMBIE and cl.lastmessage < zombiepoint:
+            cl.state = CS.FREE  # can be used again
             continue
 
-        if cl.state in (CS.cs_connected, CS.cs_spawned) and cl.lastmessage < droppoint:
+        if cl.state in (CS.CONNECTED, CS.SPAWNED) and cl.lastmessage < droppoint:
             sv_send.broadcast_printf(shared.PRINT_HIGH, "%s timed out\n", cl.name)
             drop_client(cl)
-            cl.state = CS.cs_free  # no zombie
+            cl.state = CS.FREE  # no zombie
 
 
 def _prep_world_frame() -> None:
@@ -222,7 +222,7 @@ def _prep_world_frame() -> None:
     Before the world logic, as the players are handled outside RunFrame.
     """
     for i in range(context.server.game.num_edicts):
-        server_h.EDICT_NUM(i).s.event = 0
+        server_h.edict_num(i).s.event = 0
 
 
 def _run_game_frame() -> None:
@@ -326,7 +326,7 @@ def _master_heartbeat() -> None:
     for adr in context.server.masters:
         if adr.port:
             clientserver.Com_Printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
-            netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, adr,
+            netchan.out_of_band_print(common_h.NetSource.SERVER, adr,
                                            "heartbeat\n" + status)
 
 
@@ -338,13 +338,13 @@ def _master_shutdown() -> None:
         if adr.port:
             if i > 0:
                 clientserver.Com_Printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
-            netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, adr, "shutdown")
+            netchan.out_of_band_print(common_h.NetSource.SERVER, adr, "shutdown")
 
 
-def userinfo_changed(cl: server_h.client_t) -> None:
+def userinfo_changed(cl: server_h.Client) -> None:
     """Takes the name and the rate from a client's new userinfo."""
     # the game may change it
-    context.server.game.client_userinfo_changed(server_h.CL_EDICT(cl), cl.userinfo)
+    context.server.game.client_userinfo_changed(server_h.client_edict(cl), cl.userinfo)
 
     name = shared_c.Info_ValueForKey(cl.userinfo, "name")[:NAME_SIZE - 1]
     cl.name = "".join(chr(ord(c) & 127) for c in name)  # without the high bit
@@ -396,27 +396,27 @@ def SV_Init() -> None:  # noqa: N802
         entfile=get("sv_entfile", "1", shared.CVAR_ARCHIVE),
     )
 
-    szone.SZ_Init(netchan.net_message, common_h.MAX_MSGLEN)
+    netchan.net_message.init(common_h.MAX_MSGLEN)
 
 
 def _final_message(message: str, reconnect: bool) -> None:
     """Sends every client a last message, at once (the server is about to stop)."""
     msg = netchan.net_message
-    szone.SZ_Clear(msg)
-    movemsg.MSG_WriteByte(msg, SVC.svc_print.value)
+    msg.clear()
+    movemsg.MSG_WriteByte(msg, SVC.PRINT)
     movemsg.MSG_WriteByte(msg, shared.PRINT_HIGH)
     movemsg.MSG_WriteString(msg, message)
-    movemsg.MSG_WriteByte(msg, (SVC.svc_reconnect if reconnect else SVC.svc_disconnect).value)
+    movemsg.MSG_WriteByte(msg, (SVC.RECONNECT if reconnect else SVC.DISCONNECT).value)
 
     # The clients of the server being stopped, not maxclients: that may
     # already be set for the next game (4 for coop after single player).
     # num_client_entities is maxclients * UPDATE_BACKUP * 64 of this server.
     count = sv_init.svs.num_client_entities // (common_h.UPDATE_BACKUP * 64)
     connected = [cl for cl in sv_init.svs.clients[:count]
-                 if cl.state.value >= CS.cs_connected.value]
+                 if cl.state >= CS.CONNECTED]
     for _ in range(2):  # twice, against OS buffers that are too small
         for cl in connected:
-            netchan.Netchan_Transmit(cl.netchan, msg.data[:msg.cursize])
+            netchan.transmit(cl.netchan, msg.data[:msg.cursize])
 
 
 def clear_baselines() -> None:

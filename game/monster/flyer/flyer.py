@@ -120,7 +120,7 @@ def flyer_fire(self: Any, flash_number: Any) -> None:
     else:
         effect = 0
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     shared.VectorSubtract(end, start, dir)

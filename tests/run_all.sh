@@ -65,7 +65,7 @@ if [ "$AUDIO" = 1 ]; then
 fi
 run menu_settings_test 120 "ms: after renderer restart" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 run vidrestart_shot 60 "vr: t=12 polys [1-9]" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
-run dedicated 60 "dedicated: .* state ss_game, map base1" +set basedir "$Q2DATA" $CFG $NOSOUND +set dedicated 1 +map base1
+run dedicated 60 "dedicated: .* state GAME, map base1" +set basedir "$Q2DATA" $CFG $NOSOUND +set dedicated 1 +map base1
 run save_load 120 "save_load: level contents restored" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 # a dedicated server with a map and a sound the client doesn't have: downloaded over UDP
 run download_test 120 "download: passed" +set basedir "$Q2DATA"

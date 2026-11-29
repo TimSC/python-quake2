@@ -183,7 +183,7 @@ def soldier_fire(self: Any, flash_number: Any) -> None:
     else:
         flash_index = machinegun_flash[flash_number]
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_index], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_index], forward, right)
     if (flash_number == 5) or (flash_number == 6):
         aim[:] = forward
     else:

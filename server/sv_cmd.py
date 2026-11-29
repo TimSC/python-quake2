@@ -23,16 +23,16 @@ from common import (
     frame,
     movemsg,
     netchan,
-    szone,
 )
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 from server import sv_init, sv_main, sv_save, sv_send
 from server.header import server as server_h
 
-CS = server_h.client_state_t
-SVC = common_h.svc_ops_e
+CS = server_h.ClientState
+SVC = common_h.SvcOp
 
 SAY_SIZE = 1024  # the C's char text[1024]
 DEMO_MULTICAST_SIZE = 65536  # the C's is MAX_MSGLEN, which a busy frame overflows
@@ -56,7 +56,7 @@ def _set_master() -> None:
 
     masters = sv_init.server.masters
     for i in range(1, server_h.MAX_MASTERS):
-        masters[i] = common_h.netadr_t()
+        masters[i] = common_h.NetAddress()
 
     slot = 1  # slot 0 is always the id master
     for i in range(1, cmdparser.Cmd_Argc()):
@@ -74,13 +74,13 @@ def _set_master() -> None:
 
         clientserver.Com_Printf("Master server at %s\n", network.NET_AdrToString(masters[slot]))
         clientserver.Com_Printf("Sending a ping.\n")
-        netchan.Netchan_OutOfBandPrint(common_h.netsrc_t.NS_SERVER, masters[slot], "ping")
+        netchan.out_of_band_print(common_h.NetSource.SERVER, masters[slot], "ping")
         slot += 1
 
     sv_init.svs.last_heartbeat = -9999999
 
 
-def find_client(who: str, clients: list) -> server_h.client_t | str:
+def find_client(who: str, clients: list) -> server_h.Client | str:
     """The client a command names, by slot number or name; else why not.
 
     A name starting with a digit is a slot number, read as the C's strtol
@@ -90,12 +90,12 @@ def find_client(who: str, clients: list) -> server_h.client_t | str:
         slot = shared_c.atoi(who)
         if slot >= len(clients):
             return f"Bad client slot: {slot}\n"
-        if clients[slot].state == CS.cs_free:
+        if clients[slot].state == CS.FREE:
             return f"Client {slot} is not active\n"
         return clients[slot]
 
     for cl in clients:
-        if cl.state != CS.cs_free and cl.name == who:
+        if cl.state != CS.FREE and cl.name == who:
             return cl
     return f"Userid {who} is not on the server\n"
 
@@ -137,14 +137,14 @@ def _save_level_for_return() -> None:
     maxclients = sv_init.server.maxclients
     was_in_use = []
     for i in range(maxclients):
-        clent = server_h.CLNUM_EDICT(i)
+        clent = server_h.client_number_edict(i)
         was_in_use.append(bool(clent.inuse))
         clent.inuse = False
 
     sv_save.write_level_file()
 
     for i in range(maxclients):
-        server_h.CLNUM_EDICT(i).inuse = was_in_use[i]  # for the clients to move over
+        server_h.client_number_edict(i).inuse = was_in_use[i]  # for the clients to move over
 
 
 def _map_name_as_file(name: str) -> str:
@@ -185,7 +185,7 @@ def _game_map() -> None:
 
     if name[:1] == "*":
         sv_save.wipe_savegame("current")
-    elif sv_init.sv.state == server_h.server_state_t.ss_game:
+    elif sv_init.sv.state == server_h.ServerState.GAME:
         _save_level_for_return()
 
     name = _map_name_as_file(name)
@@ -212,7 +212,7 @@ def _map() -> None:
             clientserver.Com_Printf("Can't find %s\n", expanded)
             return
 
-    sv_init.sv.state = server_h.server_state_t.ss_dead  # don't save the level being left
+    sv_init.sv.state = server_h.ServerState.DEAD  # don't save the level being left
     sv_save.wipe_savegame("current")
     _game_map()
 
@@ -235,7 +235,7 @@ def _kick() -> None:
         return
 
     cl = sv_init.server.client
-    if cl.state == CS.cs_spawned and cl.name:
+    if cl.state == CS.SPAWNED and cl.name:
         sv_send.broadcast_printf(shared.PRINT_HIGH, "%s was kicked\n", cl.name)
     # to the client itself too: once dropped it doesn't get the broadcast
     sv_send.client_printf(cl, shared.PRINT_HIGH, "You were kicked from the game\n")
@@ -248,11 +248,11 @@ STATUS_HEADER = (
     "--- ----- ---- --------------- ------- --------------------- ------\n")
 
 
-def status_line(slot: int, frags: int, cl: server_h.client_t, idle: int, address: str) -> str:
+def status_line(slot: int, frags: int, cl: server_h.Client, idle: int, address: str) -> str:
     """A client's line of ``status``."""
-    if cl.state == CS.cs_connected:
+    if cl.state == CS.CONNECTED:
         ping = "CNCT"
-    elif cl.state == CS.cs_zombie:
+    elif cl.state == CS.ZOMBIE:
         ping = "ZMBI"
     else:
         ping = f"{min(cl.ping, 9999):4}"
@@ -268,9 +268,9 @@ def _status() -> None:
     clientserver.Com_Printf("map              : %s\n", sv_init.sv.name)
     clientserver.Com_Printf(STATUS_HEADER)
     for i, cl in enumerate(sv_init.svs.clients[:sv_init.server.maxclients]):
-        if cl.state == CS.cs_free:
+        if cl.state == CS.FREE:
             continue
-        frags = server_h.CL_EDICT(cl).client.ps.stats[shared.STAT_FRAGS]
+        frags = server_h.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
         clientserver.Com_Printf("%s", status_line(
             i, frags, cl, sv_init.svs.realtime - cl.lastmessage,
             network.NET_AdrToString(cl.netchan.remote_address)))
@@ -290,7 +290,7 @@ def _console_say() -> None:
     text = f"console: {text}"[:SAY_SIZE - 1]
 
     for client in sv_init.svs.clients[:sv_init.server.maxclients]:
-        if client.state == CS.cs_spawned:
+        if client.state == CS.SPAWNED:
             sv_send.client_printf(client, shared.PRINT_CHAT, "%s\n", text)
 
 
@@ -300,7 +300,7 @@ def _heartbeat() -> None:
 
 def _serverinfo() -> None:
     clientserver.Com_Printf("Server info settings:\n")
-    argproc.Info_Print(cvar.Cvar_Serverinfo())
+    argproc.info_print(cvar.Cvar_Serverinfo())
 
 
 def _dump_user() -> None:
@@ -314,16 +314,16 @@ def _dump_user() -> None:
         return
     clientserver.Com_Printf("userinfo\n")
     clientserver.Com_Printf("--------\n")
-    argproc.Info_Print(sv_init.server.client.userinfo)
+    argproc.info_print(sv_init.server.client.userinfo)
 
 
-def _signon_message() -> common_h.sizebuf_t | None:
+def _signon_message() -> SizeBuffer | None:
     """A server demo's first message: the serverdata and the configstrings."""
     sv = sv_init.sv
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, SIGNON_SIZE)
+    buf = SizeBuffer()
+    buf.init(SIGNON_SIZE)
 
-    movemsg.MSG_WriteByte(buf, SVC.svc_serverdata.value)
+    movemsg.MSG_WriteByte(buf, SVC.SERVERDATA)
     movemsg.MSG_WriteLong(buf, common_h.PROTOCOL_VERSION)
     movemsg.MSG_WriteLong(buf, sv_init.svs.spawncount)
     movemsg.MSG_WriteByte(buf, 2)  # 2: a server demo (demos are always attract loops)
@@ -333,7 +333,7 @@ def _signon_message() -> common_h.sizebuf_t | None:
 
     for i, cs in enumerate(sv.configstrings[:shared.MAX_CONFIGSTRINGS]):
         if cs:
-            movemsg.MSG_WriteByte(buf, SVC.svc_configstring.value)
+            movemsg.MSG_WriteByte(buf, SVC.CONFIGSTRING)
             movemsg.MSG_WriteConfigString(buf, i, cs)
             if buf.cursize + 67 >= buf.maxsize:
                 clientserver.Com_Printf("not enough buffer space available.\n")
@@ -353,7 +353,7 @@ def _server_record() -> None:
     if svs.demofile:
         clientserver.Com_Printf("Already recording.\n")
         return
-    if sv_init.sv.state != server_h.server_state_t.ss_game:
+    if sv_init.sv.state != server_h.ServerState.GAME:
         clientserver.Com_Printf("You must be in a level to record.\n")
         return
     name = cmdparser.Cmd_Argv(1)
@@ -369,7 +369,7 @@ def _server_record() -> None:
         clientserver.Com_Printf("ERROR: couldn't open.\n")
         return
 
-    szone.SZ_Init(svs.demo_multicast, DEMO_MULTICAST_SIZE)  # catches every multicast
+    svs.demo_multicast.init(DEMO_MULTICAST_SIZE)  # catches every multicast
 
     buf = _signon_message()
     if buf is None:

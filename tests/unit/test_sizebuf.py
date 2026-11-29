@@ -2,16 +2,16 @@
 
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
-from common import szone
 from common.header import common as common_h
+from common.sizebuf import SizeBuffer
 
 
 def message(*parts):
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 64)
-    szone.SZ_Write(buf, b"\x04")  # clc_stringcmd
+    buf = SizeBuffer()
+    buf.init(64)
+    buf.write(b"\x04")  # clc_stringcmd
     for part in parts:
-        szone.SZ_Print(buf, part)
+        buf.append_text(part)
     return buf
 
 
@@ -24,6 +24,6 @@ def test_print_joins_strings():
 
 def test_print_after_bytes_and_latin1():
     buf = message("caf\xe9")
-    szone.SZ_Write(buf, b"\x01")
-    szone.SZ_Print(buf, "x")
+    buf.write(b"\x01")
+    buf.append_text("x")
     assert bytes(buf.data) == b"\x04caf\xe9\0\x01x\0"

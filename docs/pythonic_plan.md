@@ -1671,6 +1671,63 @@ should land together.
   - **Left for later:** the spawn functions keep their C names (`SP_*`, by
     class name in `g_spawn.SPAWNS`); the game imports' lowercase C names
     (`linkentity`, `soundindex`, `setmodel`, ...) stay as they are.
+- [ ] **The modules steps 3–7 left in the C's style** (in progress): ruff
+  over the packages finds them (`pyproject.toml`'s exclusions are only these
+  now). Each is converted whole, its callers with it.
+  - **Done, the server's header:** `server/header/server.py`: `Level`,
+    `Persistent`, `Client`, `ClientFrame`, `Challenge`; `ServerState`,
+    `ClientState` and `Redirect` are `IntEnum`s (their comparisons lose
+    their `.value`); `edict_num`, `client_edict`, `client_number_edict`,
+    `edict_number`; `command_msec`, `suppressed_count` (the C's misspelt
+    `surpressCount`). With it the whole `server` package is PEP 8 and
+    linted.
+  - **Done, common's small modules:**
+    - **`rand`:** the KISS generator's state is a `Kiss` (the process's one
+      is `rand.kiss`); `randk`, `frandk`, `crandk`, `randk_seed` stay as
+      functions.
+    - **`zone`:** a `Zone` of tagged `Block`s (`zone.memory`): `malloc`,
+      `free`, `free_tags`, `print_stats` (z_stats); Python owns the memory,
+      the zone keeps the bookkeeping.
+    - **`sizebuf`** (new, in place of `szone` and `sizebuf_t`): the
+      `SizeBuffer` with `init`, `clear`, `get_space`, `write` and
+      `append_text` (the C's SZ_Print), at its 26 users.
+    - **`crc`:** the CCITT table computed; `crc_block` and
+      `sequence_crc_byte` (the move commands' check byte).
+    - **`md4`:** `md4` and `block_checksum` (the map's checksum); the 48
+      steps stay written out, generated from RFC 1320's tables, as fast as
+      before.
+    - **`glob`:** the C's matcher kept (not fnmatch: they differ on the
+      corner cases), as `glob_match` with the sets in a helper.
+    - **`argproc`:** a `CommandLine` (`argproc.command_line`: `load`,
+      `count`, `get`, `clear`), and `info_print`.
+    - **`netchan`:** `init`, `out_of_band`, `out_of_band_print`, `setup`,
+      `transmit`, `process`; `net_from` and `net_message` stay the
+      process's.
+    - **`common/shared/flash.py`:** `MONSTER_FLASH_OFFSET`, a table of
+      tuples.
+    - **`common/header/common.py`:** `SvcOp`, `ClcOp`, `NetAddressType`
+      and `NetSource` are `IntEnum`s (their 75 `.value`s dropped),
+      `NetAddress`; `file_exists`.
+  - **Checked:** each against the module it replaced: the KISS numbers,
+    the CRCs and check bytes, MD4 over random data and the RFC's vectors,
+    the glob matcher over 300,000 random patterns, the info strings over
+    every short string; the fake-clock games and the save files against the
+    last commit. 38 unit tests (`test_rand`, `test_zone`, `test_crc`,
+    `test_md4`, `test_glob`, `test_command_line`).
+  - **Done, the player movement:** `common/pmove.py` in PEP 8: `pmove(pm)`
+    and `get_player_speed()`; the C's `pm` and `pml` are one `_Move`, kept
+    between moves as the C's static (the speedometer and the underwater
+    sound read the last move); `airaccelerate` is the process's, as the
+    C's global; the currents a table. The steps and their arithmetic are
+    the C's. **Checked:** the C harness (14,290 lines match), the
+    fake-clock games on base1 and security against the last commit; 7 unit
+    tests (`test_pmove`: standing, walking to full speed, a held jump,
+    ducking, a spectator, the teleport pause, the air acceleration).
+  - **Left:** `common`'s `clientserver` (`Com_Printf` and its family, about
+    800 uses), `movemsg`, `frame`, `shared`, `collision` and
+    `filesystem`, and its `shared` header; the client's renderers, sound,
+    video, `cl_image`; the backends (`sdl`, `unix/network`,
+    `unix/system`, `generic/misc`); `main.py`.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

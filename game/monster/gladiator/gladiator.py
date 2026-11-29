@@ -125,7 +125,7 @@ def gladiator_gun(self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[MZ2_GLADIATOR_RAILGUN_1],
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_GLADIATOR_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
     shared.VectorSubtract(self.pos1, start, dir)

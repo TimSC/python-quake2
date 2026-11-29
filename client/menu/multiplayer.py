@@ -40,7 +40,7 @@ NO_SERVER_STRING = "<no server>"
 
 @dataclass(slots=True)
 class FoundServer:
-    address: common_h.netadr_t
+    address: common_h.NetAddress
     name: str  # the server's info text
     address_text: str
 
@@ -64,7 +64,7 @@ class JoinServerMenu:
             entry.name = found.name if found else NO_SERVER_STRING
             entry.statusbar = found.address_text if found else ""
 
-    def add_server(self, address: common_h.netadr_t, info: str) -> None:
+    def add_server(self, address: common_h.NetAddress, info: str) -> None:
         """A server answered the search (cl_main calls it)."""
         if len(self.servers) == MAX_LOCAL_SERVERS:
             return

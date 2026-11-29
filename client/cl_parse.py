@@ -49,8 +49,9 @@ from common import (
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 
-SVC = common_h.svc_ops_e
+SVC = common_h.SvcOp
 CA = client_h.ConnectionState
 NO_ENTITY = 99999  # past the last entity number
 PARSE_MASK = client_h.MAX_PARSE_ENTITIES - 1
@@ -64,7 +65,7 @@ SVC_NAMES = ["svc_bad", "svc_muzzleflash", "svc_muzzlflash2", "svc_temp_entity",
              "svc_packetentities", "svc_deltapacketentities", "svc_frame"]
 
 
-def _msg() -> common_h.sizebuf_t:
+def _msg() -> SizeBuffer:
     return netchan.net_message
 
 
@@ -313,11 +314,11 @@ def parse_frame() -> None:
     length = movemsg.MSG_ReadByte(msg)
     frame.area_bits = movemsg.MSG_ReadData(msg, length)
 
-    if not _expect(movemsg.MSG_ReadByte(msg), SVC.svc_playerinfo.value, "playerinfo"):
+    if not _expect(movemsg.MSG_ReadByte(msg), SVC.PLAYERINFO, "playerinfo"):
         return
     parse_playerstate(old, frame)
 
-    if not _expect(movemsg.MSG_ReadByte(msg), SVC.svc_packetentities.value, "packetentities"):
+    if not _expect(movemsg.MSG_ReadByte(msg), SVC.PACKETENTITIES, "packetentities"):
         return
     parse_packet_entities(old, frame)
 
@@ -591,27 +592,27 @@ def _out_of_place() -> None:
 
 
 SERVER_COMMANDS: dict[int, Callable[[], None]] = {
-    SVC.svc_nop.value: lambda: None,
-    SVC.svc_disconnect.value: _disconnect,
-    SVC.svc_reconnect.value: _reconnect,
-    SVC.svc_print.value: _print,
-    SVC.svc_centerprint.value: _centerprint,
-    SVC.svc_stufftext.value: _stufftext,
-    SVC.svc_serverdata.value: _serverdata,
-    SVC.svc_configstring.value: parse_configstring,
-    SVC.svc_sound.value: parse_start_sound,
-    SVC.svc_spawnbaseline.value: parse_baseline,
-    SVC.svc_temp_entity.value: lambda: cl_tempentities.temp_entities.parse(),
-    SVC.svc_muzzleflash.value: lambda: cl_effects.add_muzzle_flash(),
-    SVC.svc_muzzleflash2.value: lambda: cl_effects.add_monster_muzzle_flash(),
-    SVC.svc_download.value: lambda: cl_download.parse_download(),
-    SVC.svc_frame.value: parse_frame,
-    SVC.svc_inventory.value: lambda: cl_inventory.parse_inventory(),
-    SVC.svc_layout.value: _layout,
+    SVC.NOP: lambda: None,
+    SVC.DISCONNECT: _disconnect,
+    SVC.RECONNECT: _reconnect,
+    SVC.PRINT: _print,
+    SVC.CENTERPRINT: _centerprint,
+    SVC.STUFFTEXT: _stufftext,
+    SVC.SERVERDATA: _serverdata,
+    SVC.CONFIGSTRING: parse_configstring,
+    SVC.SOUND: parse_start_sound,
+    SVC.SPAWNBASELINE: parse_baseline,
+    SVC.TEMP_ENTITY: lambda: cl_tempentities.temp_entities.parse(),
+    SVC.MUZZLEFLASH: lambda: cl_effects.add_muzzle_flash(),
+    SVC.MUZZLEFLASH2: lambda: cl_effects.add_monster_muzzle_flash(),
+    SVC.DOWNLOAD: lambda: cl_download.parse_download(),
+    SVC.FRAME: parse_frame,
+    SVC.INVENTORY: lambda: cl_inventory.parse_inventory(),
+    SVC.LAYOUT: _layout,
     # the frame command reads these
-    SVC.svc_playerinfo.value: _out_of_place,
-    SVC.svc_packetentities.value: _out_of_place,
-    SVC.svc_deltapacketentities.value: _out_of_place,
+    SVC.PLAYERINFO: _out_of_place,
+    SVC.PACKETENTITIES: _out_of_place,
+    SVC.DELTAPACKETENTITIES: _out_of_place,
 }
 
 

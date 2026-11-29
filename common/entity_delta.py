@@ -24,7 +24,7 @@ BYTE, SHORT, LONG, COORD, ANGLE = "byte", "short", "long", "coord", "angle"
 BYTE_SHORT = "byte+short"
 
 
-def _read_byte_short(msg: common_h.sizebuf_t) -> int:
+def _read_byte_short(msg: SizeBuffer) -> int:
     movemsg.MSG_ReadByte(msg)
     return movemsg.MSG_ReadShort(msg)
 
@@ -116,6 +116,7 @@ FIELDS: tuple[Field, ...] = (
     _simple("angles", 1, U.U_ANGLE2, ANGLE),
     _simple("angles", 2, U.U_ANGLE3, ANGLE),
 )
+from common.sizebuf import SizeBuffer
 
 # Written after FIELDS, in this order; old_origin is three coordinates.
 TAIL_SIZES = ((U.U_OLDORIGIN, 6), (U.U_SOUND, 1), (U.U_EVENT, 1), (U.U_SOLID, 2))
@@ -184,7 +185,7 @@ def delta_size(from_: shared.entity_state_t | None, to: shared.entity_state_t | 
 
 
 def write_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | None,
-                msg: common_h.sizebuf_t, force: bool, new_entity: bool) -> None:
+                msg: SizeBuffer, force: bool, new_entity: bool) -> None:
     """Write ``to`` as a delta from ``from_`` (nothing if unchanged and not forced)."""
     from_ = NULL_STATE if from_ is None else from_
     to = NULL_STATE if to is None else to
@@ -218,7 +219,7 @@ def write_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t |
         movemsg.MSG_WriteShort(msg, to.solid)
 
 
-def read_bits(msg: common_h.sizebuf_t) -> tuple[int, int]:
+def read_bits(msg: SizeBuffer) -> tuple[int, int]:
     """Read the update bits and the entity number: (number, bits)."""
     read_byte = movemsg.MSG_ReadByte
     bits = read_byte(msg)
@@ -233,7 +234,7 @@ def read_bits(msg: common_h.sizebuf_t) -> tuple[int, int]:
 
 
 def read_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | None,
-               number: int, bits: int, msg: common_h.sizebuf_t) -> None:
+               number: int, bits: int, msg: SizeBuffer) -> None:
     """Read a delta into ``to``: ``from_`` (or the null state) plus the changes.
 
     old_origin starts as from_'s origin, and the event is cleared unless sent.

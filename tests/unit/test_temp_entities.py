@@ -6,9 +6,10 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client import cl_main, cl_tempentities
-from common import movemsg, netchan, szone
+from common import movemsg, netchan
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 TE = shared.temp_event_t
 ExplosionType = cl_tempentities.ExplosionType
@@ -57,9 +58,9 @@ def test_alloc_explosion_takes_a_free_one_then_the_oldest(monkeypatch):
     assert tents.alloc_explosion() is tents.explosions[3]
 
 
-def message(*writes) -> common_h.sizebuf_t:
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 1024)
+def message(*writes) -> SizeBuffer:
+    buf = SizeBuffer()
+    buf.init(1024)
     for write, value in writes:
         write(buf, value)
     movemsg.MSG_BeginReading(buf)

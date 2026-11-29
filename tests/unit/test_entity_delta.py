@@ -4,16 +4,17 @@ import struct
 import numpy as np
 import pytest
 
-from common import entity_delta, movemsg, szone
+from common import entity_delta, movemsg
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 U = common_h
 
 
-def new_buffer() -> common_h.sizebuf_t:
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 4096)
+def new_buffer() -> SizeBuffer:
+    buf = SizeBuffer()
+    buf.init(4096)
     return buf
 
 

@@ -773,7 +773,7 @@ def _draw_speed() -> None:
     if showspeed < 1:
         return
     scale = console_scale()
-    speed, speedxy = pmove.GetPlayerSpeed()
+    speed, speedxy = pmove.get_player_speed()
     if showspeed == 1:
         text = f"{speed:6.2f} ({speedxy:6.2f}) QU/s"
         x = vid.viddef.width - int(scale * (len(text) * CHAR_SIZE + 2))

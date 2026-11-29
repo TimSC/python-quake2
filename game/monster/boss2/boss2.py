@@ -83,7 +83,7 @@ def boss2_rocket(self: Any) -> None:
     shared_c.AngleVectors(self.s.angles, forward, right, up)
     for flash_number in (MZ2_BOSS2_ROCKET_1, MZ2_BOSS2_ROCKET_2, MZ2_BOSS2_ROCKET_3,
                          MZ2_BOSS2_ROCKET_4):
-        start = project_source(self.s.origin, flash.monster_flash_offset[flash_number],
+        start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
@@ -100,7 +100,7 @@ def _fire_bullet(self: Any, flash_number: int) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     shared_c.AngleVectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
     shared.VectorSubtract(target, start, forward)

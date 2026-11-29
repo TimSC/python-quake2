@@ -322,7 +322,7 @@ class HttpDownloads:
         self.pending_count = 0
         for entry in list(self.queue):
             if entry.state == QueueState.NOT_STARTED:
-                if common_h.FS_FileExists(entry.path):
+                if common_h.file_exists(entry.path):
                     self._remove_from_queue(entry)
                 else:
                     self.pending_count += 1

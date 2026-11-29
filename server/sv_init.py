@@ -28,7 +28,6 @@ from common import (
     frame,
     movemsg,
     pmove,
-    szone,
 )
 from common.header import common as common_h
 from common.header import shared
@@ -37,8 +36,8 @@ from common.shared import shared as shared_c
 from server import context, sv_game, sv_main, sv_save, sv_send, sv_world
 from server.header import server as server_h
 
-SS = server_h.server_state_t
-CS = server_h.client_state_t
+SS = server_h.ServerState
+CS = server_h.ClientState
 
 ALLOC_ENTITIES_MIN = 32  # the baselines start with at least this many entities
 MAX_SV_ENTNUM = 32767  # SHRT_MAX
@@ -68,7 +67,7 @@ def alloc_baseline(entnum: int) -> shared.entity_state_t | None:
 def _overflowed(name: str, message: str, *args) -> None:
     """Notes a resource that didn't fit in the configstrings (printed once, after loading)."""
     if name not in sv.configstrings_overflow:
-        if sv.state != SS.ss_loading:
+        if sv.state != SS.LOADING:
             clientserver.Com_Printf(message, *args)
         sv.configstrings_overflow.append(name)
 
@@ -96,9 +95,9 @@ def find_index(name: str, start: int, count: int, create: bool) -> int:
         return 0
 
     sv.configstrings[start + i] = name
-    if sv.state != SS.ss_loading:
+    if sv.state != SS.LOADING:
         # tell everyone
-        movemsg.MSG_WriteChar(sv.multicast, common_h.svc_ops_e.svc_configstring.value)
+        movemsg.MSG_WriteChar(sv.multicast, common_h.SvcOp.CONFIGSTRING)
         movemsg.MSG_WriteConfigString(sv.multicast, start + i, name)
         sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
     return i
@@ -119,7 +118,7 @@ def image_index(name: str) -> int:
 def create_baseline() -> None:
     """The entities' states now, as the baselines their updates are compressed against."""
     for entnum in range(1, server.game.num_edicts):
-        ent = server_h.EDICT_NUM(entnum)
+        ent = server_h.edict_num(entnum)
         if not ent.inuse:
             continue
         if not ent.s.modelindex and not ent.s.sound and not ent.s.effects:
@@ -147,18 +146,18 @@ def check_for_savegame(isautosave: bool) -> None:
     if not sv.loadgame or isautosave:
         # back in a level after being in another: run it for ten seconds
         previous = sv.state
-        sv.state = SS.ss_loading
+        sv.state = SS.LOADING
         for _ in range(100):
             server.game.run_frame()
         sv.state = previous
 
 
-def _set_state(state: server_h.server_state_t) -> None:
+def _set_state(state: server_h.ServerState) -> None:
     sv.state = state
     clientserver.Com_SetServerState(state.value)
 
 
-def spawn_server(name: str, spawnpoint: str, serverstate: server_h.server_state_t,
+def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
                  attractloop: bool, loadgame: bool, isautosave: bool) -> None:
     """Changes the server to a new level, taking the connected clients along."""
     if attractloop:
@@ -171,7 +170,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.server_state_
         filesystem.FS_FCloseFile(sv.demofile)
 
     svs.spawncount += 1  # any partly connected client restarts
-    _set_state(SS.ss_dead)
+    _set_state(SS.DEAD)
 
     # wipe the level
     sv_main.clear_baselines()
@@ -184,23 +183,23 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.server_state_
     if cvar.Cvar_VariableValue("deathmatch"):
         airaccelerate = server.cvars.airaccelerate.value
         sv.configstrings[shared.CS_AIRACCEL] = f"{airaccelerate:g}"
-        pmove.pm_airaccelerate = airaccelerate
+        pmove.airaccelerate = airaccelerate
     else:
         sv.configstrings[shared.CS_AIRACCEL] = "0"
-        pmove.pm_airaccelerate = 0
+        pmove.airaccelerate = 0
 
-    szone.SZ_Init(sv.multicast, common_h.MAX_MSGLEN)
+    sv.multicast.init(common_h.MAX_MSGLEN)
     sv.name = name
 
     # the first slots are the clients'; they have to reconnect
     for cl in svs.clients[:server.maxclients]:
-        if cl.state.value > CS.cs_connected.value:
-            cl.state = CS.cs_connected
+        if cl.state > CS.CONNECTED:
+            cl.state = CS.CONNECTED
         cl.lastframe = -1
 
     sv.time = 1000
 
-    if serverstate != SS.ss_game:
+    if serverstate != SS.GAME:
         sv.models[1], checksum = collision.CM_LoadMap("", False)  # no real map
     else:
         mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
@@ -214,7 +213,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.server_state_
         sv.models[i + 1] = collision.CM_InlineModel(f"*{i}")
 
     # spawn the entities, and run two frames to let everything settle
-    _set_state(SS.ss_loading)
+    _set_state(SS.LOADING)
     server.game.spawn_entities(sv.name, collision.CM_EntityString(), spawnpoint)
     server.game.run_frame()
     server.game.run_frame()
@@ -313,15 +312,15 @@ def new_game() -> None:
     sv_game.init_game()
 
     for i in range(server.maxclients):
-        server_h.CLNUM_EDICT(i).s.number = i + 1
+        server_h.client_number_edict(i).s.number = i + 1
         svs.clients[i].lastcmd = shared.usercmd_t()
 
 
 # the server states of the non-map "levels", by extension
 _MEDIA_STATES = {
-    ".cin": SS.ss_cinematic,
-    ".dm2": SS.ss_demo,
-    ".pcx": SS.ss_pic, ".tga": SS.ss_pic, ".jpg": SS.ss_pic, ".png": SS.ss_pic,
+    ".cin": SS.CINEMATIC,
+    ".dm2": SS.DEMO,
+    ".pcx": SS.PIC, ".tga": SS.PIC, ".jpg": SS.PIC, ".png": SS.PIC,
 }
 
 
@@ -336,7 +335,7 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
     sv.loadgame = loadgame
     sv.attractloop = attractloop
 
-    if sv.state == SS.ss_dead and not sv.loadgame:
+    if sv.state == SS.DEAD and not sv.loadgame:
         new_game()  # the game is just starting
 
     level = levelstring
@@ -367,7 +366,7 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
         if not sv_main.optimizations() & server_h.OPTIMIZE_RECONNECT:
             sv_send.send_client_messages()
             sv_send.send_prep_client_messages()
-        spawn_server(level, spawnpoint, SS.ss_game, attractloop, loadgame, isautosave)
+        spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)
         cmdparser.Cbuf_CopyToDefer()
 
     sv_send.broadcast_command("reconnect\n")

@@ -153,7 +153,7 @@ def supertank_rocket(self: Any) -> None:
         # FRAME_attak2_14
         flash_number = MZ2_SUPERTANK_ROCKET_3
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     shared.VectorSubtract(vec, start, dir)
@@ -174,7 +174,7 @@ def supertank_machine_gun(self: Any) -> None:
     dir[1] = self.s.angles[1]
     dir[2] = 0
     shared_c.AngleVectors(dir, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         shared_c.VectorMA(vec, 0, self.enemy.velocity, vec)

@@ -129,7 +129,7 @@ def _set_areas_and_clusters(ent) -> None:
         if ent.areanum and ent.areanum != area:
             # doors may straddle two areas, nothing should need more
             if (ent.areanum2 and ent.areanum2 != area
-                    and sv_init.sv.state == server_h.server_state_t.ss_loading):
+                    and sv_init.sv.state == server_h.ServerState.LOADING):
                 clientserver.Com_DPrintf("Object touching 3 areas at %f %f %f\n",
                                          ent.absmin[0], ent.absmin[1], ent.absmin[2])
             ent.areanum2 = area

@@ -53,7 +53,6 @@ from common import (
     frame,
     movemsg,
     netchan,
-    szone,
 )
 from common.header import common as common_h
 from common.header import shared
@@ -77,6 +76,7 @@ SERVER_COMMANDS = (
     "notarget", "noclip", "invuse", "invprev", "invnext", "invdrop", "weapnext", "weapprev",
     "listentities", "teleport", "spawnentity", "spawnonstart", "cycleweap",
 )
+from common.sizebuf import SizeBuffer
 
 
 # The process's one client, as the window and the console are the process's;
@@ -94,7 +94,7 @@ def clear_state() -> None:
     cl_tempentities.temp_entities.clear()
     cl.reset()
     client.clear_entities()
-    szone.SZ_Clear(cls.netchan.message)
+    cls.netchan.message.clear()
 
 
 def _write_demo_block(data: bytes | bytearray) -> None:
@@ -148,16 +148,16 @@ def _record() -> None:
     cls.demo_recording = True
     cls.demo_waiting = True  # record from the next full (not delta) frame
 
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, common_h.MAX_MSGLEN)
+    buf = SizeBuffer()
+    buf.init(common_h.MAX_MSGLEN)
 
     def flush_if_short_of(room: int) -> None:
         if buf.cursize + room > buf.maxsize:
             _write_demo_block(buf.data[:buf.cursize])
             buf.cursize = 0
 
-    svc = common_h.svc_ops_e
-    movemsg.MSG_WriteByte(buf, svc.svc_serverdata.value)
+    svc = common_h.SvcOp
+    movemsg.MSG_WriteByte(buf, svc.SERVERDATA)
     movemsg.MSG_WriteLong(buf, common_h.PROTOCOL_VERSION)
     movemsg.MSG_WriteLong(buf, 0x10000 + cl.server_count)
     movemsg.MSG_WriteByte(buf, 1)  # demos are always attract loops
@@ -168,16 +168,16 @@ def _record() -> None:
     for i, configstring in enumerate(cl.configstrings[:shared.MAX_CONFIGSTRINGS]):
         if configstring:
             flush_if_short_of(len(configstring) + 32)
-            movemsg.MSG_WriteByte(buf, svc.svc_configstring.value)
+            movemsg.MSG_WriteByte(buf, svc.CONFIGSTRING)
             movemsg.MSG_WriteConfigString(buf, i, configstring)
 
     for entity in client.entities:
         if entity.baseline.modelindex:
             flush_if_short_of(64)
-            movemsg.MSG_WriteByte(buf, svc.svc_spawnbaseline.value)
+            movemsg.MSG_WriteByte(buf, svc.SPAWNBASELINE)
             entity_delta.write_delta(None, entity.baseline, buf, True, True)
 
-    movemsg.MSG_WriteByte(buf, svc.svc_stufftext.value)
+    movemsg.MSG_WriteByte(buf, svc.STUFFTEXT)
     movemsg.MSG_WriteString(buf, b"precache\n")
     _write_demo_block(buf.data[:buf.cursize])
 
@@ -259,7 +259,7 @@ def fix_up_gender() -> None:
 
 def _userinfo() -> None:
     clientserver.Com_Printf("User info settings:\n")
-    argproc.Info_Print(cvar.Cvar_Userinfo())
+    argproc.info_print(cvar.Cvar_Userinfo())
 
 
 def snd_restart() -> None:
@@ -538,7 +538,7 @@ def init() -> None:
     vid.VID_Init()
     sdl2.backend.init()
     cl_view.init()
-    szone.SZ_Init(netchan.net_message, common_h.MAX_MSGLEN)
+    netchan.net_message.init(common_h.MAX_MSGLEN)
     menu.init()
     download.http.init()
     cls.disable_screen = True  # don't draw yet

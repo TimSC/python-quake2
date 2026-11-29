@@ -2,16 +2,17 @@ import copy
 
 import pytest
 
-from common import movemsg, player_delta, szone
+from common import movemsg, player_delta
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 C = common_h
 
 
-def new_buffer() -> common_h.sizebuf_t:
-    buf = common_h.sizebuf_t()
-    szone.SZ_Init(buf, 4096)
+def new_buffer() -> SizeBuffer:
+    buf = SizeBuffer()
+    buf.init(4096)
     return buf
 
 

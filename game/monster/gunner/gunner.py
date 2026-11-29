@@ -231,7 +231,7 @@ def gunner_fire(self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_GUNNER_MACHINEGUN_1 + (self.s.frame - gunner_h.FRAME_attak216)
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     # project enemy back a bit and target there
     target[:] = self.enemy.s.origin
     shared_c.VectorMA(target, -0.2, self.enemy.velocity, target)
@@ -257,7 +257,7 @@ def gunner_grenade(self: Any) -> None:
     else:  # FRAME_attak114
         flash_number = MZ2_GUNNER_GRENADE_4
     shared_c.AngleVectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.monster_flash_offset[flash_number], forward, right)
+    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     #FIXME : do a spread -225 -75 75 225 degrees around forward
     aim[:] = forward
     monster_fire_grenade(self, start, aim, 50, 600, flash_number)
