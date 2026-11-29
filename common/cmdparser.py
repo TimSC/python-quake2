@@ -73,7 +73,8 @@ def Cbuf_AddEarlyCommands(clear: bool) -> None:  # noqa: N802
         if argproc.command_line.get(i) != "+set":
             i += 1
             continue
-        commands.add_text(f"set {argproc.command_line.get(i + 1)} {argproc.command_line.get(i + 2)}\n")
+        line = argproc.command_line
+        commands.add_text(f"set {line.get(i + 1)} {line.get(i + 2)}\n")
         if clear:
             for j in range(i, i + 3):
                 argproc.command_line.clear(j)
@@ -146,13 +147,13 @@ def Cmd_CompleteCommand(partial: str) -> str | None:  # noqa: N802
 def Cmd_CompleteMapCommand(partial: str) -> str:  # noqa: N802
     """Complete a map name; with several matches, print them and return
     their common prefix (ignoring case)."""
-    names = filesystem.FS_ListFiles2("maps/*.bsp", 0, 0)
+    names = filesystem.list_files("maps/*.bsp", 0, 0)
     result = ""
-    if not names.num:
+    if not names:
         return result
     matches = []
-    for i in range(names.num):
-        name = names.data[i].rsplit("/", 1)[-1].split(".")[0]
+    for path in names:
+        name = path.rsplit("/", 1)[-1].split(".")[0]
         if not shared_c.Q_strcasecmp(partial, name):
             result = partial[:255]
         elif partial.lower() == name[:len(partial)].lower():

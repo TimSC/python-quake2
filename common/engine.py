@@ -66,7 +66,7 @@ def _hooks() -> EngineHooks:
 
     def game_changed(game: str) -> None:
         from common import filesystem
-        filesystem.FS_BuildGameSpecificSearchPath(game)
+        filesystem.fs.build_game_search_path(game)
 
     def user_game_changed(game: str) -> None:
         from common import frame
@@ -74,7 +74,7 @@ def _hooks() -> EngineHooks:
 
     def load_file(name: str) -> bytes | None:
         from common import filesystem
-        length, data = filesystem.FS_LoadFile(name)
+        length, data = filesystem.load_file(name)
         return None if data is None else bytes(data[:length])
 
     def milliseconds() -> int:

@@ -266,7 +266,7 @@ def _send_client_datagram(client: server_h.Client) -> None:
 
 def _demo_completed() -> None:
     if sv_init.sv.demofile:
-        filesystem.FS_FCloseFile(sv_init.sv.demofile)
+        filesystem.close_file(sv_init.sv.demofile)
         sv_init.sv.demofile = 0
     sv_user.SV_Nextserver()
 
@@ -287,7 +287,7 @@ def _next_demo_chunk() -> bytes | None:
     if sv_init.server.cvars.paused.value:
         return b""
 
-    data = filesystem.FS_FRead(4, 1, sv_init.sv.demofile)
+    data = filesystem.read_chunks(4, 1, sv_init.sv.demofile)
     if len(data) != 4:
         return None
     n = struct.unpack("<i", data)[0]
@@ -296,7 +296,7 @@ def _next_demo_chunk() -> bytes | None:
     if n > common_h.MAX_MSGLEN:
         clientserver.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
 
-    msg = filesystem.FS_FRead(n, 1, sv_init.sv.demofile)
+    msg = filesystem.read_chunks(n, 1, sv_init.sv.demofile)
     return msg if len(msg) == n else None
 
 

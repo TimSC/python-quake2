@@ -495,7 +495,7 @@ def write_bindings(f: TextIO) -> None:
 
 
 def _history_path() -> str:
-    folder = misc.Sys_GetBinaryDir() if frame.state.is_portable else system.Sys_GetHomeDir()
+    folder = misc.binary_dir() if frame.state.is_portable else system.Sys_GetHomeDir()
     return f"{folder}console_history.txt"
 
 

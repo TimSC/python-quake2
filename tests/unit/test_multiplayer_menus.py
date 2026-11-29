@@ -57,7 +57,7 @@ def test_at_most_eight_servers(servers):
 
 def test_maps_lst(monkeypatch):
     text = b'base1 "Outer Base"\nq2dm1 "The Edge"\n' + b"x" * 70 + b' "too long"\n'
-    monkeypatch.setattr(multiplayer.filesystem, "FS_LoadFile", lambda name: (len(text), text))
+    monkeypatch.setattr(multiplayer.filesystem, "load_file", lambda name: (len(text), text))
     # a short name of 64 or more is skipped, and its long name read as the
     # next map's short name (which then has no long name: the end)
     assert multiplayer.maps_in_list() == ["Outer Base\nBASE1", "The Edge\nQ2DM1"]
@@ -65,8 +65,7 @@ def test_maps_lst(monkeypatch):
 
 def test_maps_in_the_folder_are_added_once(monkeypatch):
     found = ["maps/base1.bsp", "maps/mine.bsp", "maps/.bsp"]
-    monkeypatch.setattr(multiplayer.filesystem, "FS_ListFiles2",
-                        lambda *args: SimpleNamespace(data=found, num=len(found)))
+    monkeypatch.setattr(multiplayer.filesystem, "list_files", lambda *args: list(found))
     maps = ["Outer Base\nBASE1"]
     multiplayer.add_maps_in_folder(maps)
     assert maps == ["Outer Base\nBASE1", "mine\nmine"]

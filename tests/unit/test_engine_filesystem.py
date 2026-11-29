@@ -1,0 +1,99 @@
+"""The engine's file system on a temporary game directory: a pak and loose
+files, the search order, names, listings, handles and the mods."""
+
+from types import SimpleNamespace
+
+import pytest
+
+# imported the way the game imports the client (through the platform layer)
+import backends.unix.system  # noqa: F401
+from common import filesystem
+from q2data import pak as q2pak
+
+
+def cvar(value=""):
+    return SimpleNamespace(string=value, value=float(value) if value else 0.0)
+
+
+@pytest.fixture
+def fs(tmp_path, monkeypatch):
+    printed = []
+    monkeypatch.setattr(filesystem.clientserver, "printf",
+                        lambda fmt, *a: printed.append(fmt % a if a else fmt))
+    base = tmp_path / "baseq2"
+    (base / "maps").mkdir(parents=True)
+    (base / "pak0.pak").write_bytes(q2pak.write_pak({
+        "maps/base1.bsp": b"from the pak",
+        "pics/Colormap.pcx": b"palette",
+    }))
+    (base / "maps" / "base1.bsp").write_bytes(b"loose")
+    (base / "maps" / "mine.bsp").write_bytes(b"my map")
+    (base / "config.cfg").write_bytes(b"bind x y\n")
+    model = filesystem.EngineFileSystem()
+    model.game = cvar()
+    model.debug = cvar("0")
+    model._add_dir_to_search_path(str(base), False)
+    model.printed = printed
+    model.base = base
+    return model
+
+
+def test_the_pak_comes_before_the_directory(fs):
+    size, data = fs.load_file("maps/base1.bsp")
+    assert (size, data) == (12, b"from the pak") and fs.file_from_protected_pak
+    assert fs.load_file("maps/mine.bsp") == (6, b"my map") and not fs.file_from_protected_pak
+    assert fs.load_file("maps/none.bsp") == (-1, None)
+    assert fs.gamedir == str(fs.base)
+    assert any("Added packfile" in line for line in fs.printed)
+
+
+def test_names_are_cleaned_and_matched_without_case(fs):
+    assert fs.load_file("./maps//mine.bsp")[1] == b"my map"
+    assert fs.load_file("/config.cfg")[1] == b"bind x y\n"
+    size, f = fs.open_file("PICS/COLORMAP.PCX")
+    # the handle keeps the pack's own case (save games name the maps' files by it)
+    assert size == 7 and fs.filename_for_handle(f) == "pics/Colormap.pcx"
+    fs.close_file(f)
+    assert all(handle.file is None for handle in fs.handles)
+
+
+def test_reading_in_parts(fs):
+    size, f = fs.open_file("config.cfg")
+    assert fs.read(4, f) == b"bind" and fs.read_chunks(2, 2, f) == b" x y"
+    # the end: what there is, no error
+    assert fs.read_chunks(10, 3, f) == b"\n"
+    fs.close_file(f)
+
+
+def test_the_listing(fs):
+    found = fs.list_files("maps/*.bsp", 0, 0)
+    # once each, the pak's first
+    assert found == ["maps/base1.bsp", "maps/mine.bsp"]
+
+
+def test_the_mods(fs, tmp_path):
+    for mod in ("zzz", "xatrix", "nopak"):
+        (tmp_path / mod).mkdir()
+    for mod in ("zzz", "xatrix"):
+        (tmp_path / mod / "pak0.pak").write_bytes(q2pak.write_pak({"a": b"1"}))
+    fs.raw_paths = [filesystem.RawPath(str(tmp_path))]
+    assert fs.list_mods() == ["baseq2", "xatrix", "zzz"]
+
+
+def test_links(fs, monkeypatch):
+    args = ["link", "maps/", "other/"]
+    monkeypatch.setattr(filesystem.cmdparser, "Cmd_Argc", lambda: len(args))
+    monkeypatch.setattr(filesystem.cmdparser, "Cmd_Argv", lambda i: args[i])
+    fs.link_command()
+    assert [(link.from_, link.to) for link in fs.links] == [("maps/", "other/")]
+    args[2] = ""
+    fs.link_command()
+    assert fs.links == []
+
+
+def test_the_next_path(fs):
+    paths = []
+    path = None
+    while (path := fs.next_path(path)) is not None:
+        paths.append(path)
+    assert paths == [str(fs.base), str(fs.base)]  # the game directory, then its search path

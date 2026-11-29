@@ -14,7 +14,7 @@ from .builders import gradient_palette, pattern
 
 
 def files(monkeypatch, contents):
-    monkeypatch.setattr(cl_cin.filesystem, "FS_LoadFile",
+    monkeypatch.setattr(cl_cin.filesystem, "load_file",
                         lambda name: (len(contents[name]), contents[name]) if name in contents
                         else (-1, None))
 

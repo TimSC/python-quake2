@@ -79,7 +79,7 @@ def LoadSTB(origname, type): #const char *, const char*, byte **, int *, int * (
 
 	pic = None
 
-	rawsize, rawdata = filesystem.FS_LoadFile(filename)
+	rawsize, rawdata = filesystem.load_file(filename)
 	if rawdata is None:
 
 		return False, None, 0, 0
@@ -91,10 +91,10 @@ def LoadSTB(origname, type): #const char *, const char*, byte **, int *, int * (
 		data = bytearray(img.pixels.tobytes()) # mutable: the renderers change it in place
 	except FormatError as e:
 		clientserver.printf("{} couldn't load data from {}: {}!\n".format("LoadSTB", filename, e))
-		filesystem.FS_FreeFile(rawdata)
+		filesystem.free_file(rawdata)
 		return False, None, 0, 0
 
-	filesystem.FS_FreeFile(rawdata)
+	filesystem.free_file(rawdata)
 
 	clientserver.dprintf("{}() loaded: {}\n".format("LoadSTB", filename))
 

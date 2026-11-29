@@ -359,7 +359,7 @@ def parse_server_data() -> None:
 
     gamedir = msg.read_string()
     cl.gamedir = gamedir[:shared.MAX_QPATH - 1]
-    current = filesystem.fs_gamedirvar.string
+    current = filesystem.fs.game.string
     if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
         cvar.Cvar_Set("game", gamedir)
 

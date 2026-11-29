@@ -66,7 +66,7 @@ def _start_arg() -> int:
 
 def _begin_demo_server() -> None:
     name = f"demos/{sv_init.sv.name}"
-    _, sv_init.sv.demofile = filesystem.FS_FOpenFile(name, False)
+    _, sv_init.sv.demofile = filesystem.open_file(name, False)
     if not sv_init.sv.demofile:
         clientserver.error(shared.ERR_DROP, "Couldn't open %s\n", name)
 
@@ -254,7 +254,7 @@ def _next_download(cl: server_h.Client) -> None:
     msg.write(cl.download[cl.downloadcount - n:cl.downloadcount])
 
     if cl.downloadcount == cl.downloadsize:
-        filesystem.FS_FreeFile(cl.download)
+        filesystem.free_file(cl.download)
         cl.download = None
 
 
@@ -284,16 +284,16 @@ def _begin_download(cl: server_h.Client) -> None:
         return
 
     if cl.download:
-        filesystem.FS_FreeFile(cl.download)
+        filesystem.free_file(cl.download)
 
-    cl.downloadsize, cl.download = filesystem.FS_LoadFile(name)
+    cl.downloadsize, cl.download = filesystem.load_file(name)
     cl.downloadcount = min(offset, cl.downloadsize)
 
     # maps from the game's own paks can't be downloaded
-    if not cl.download or (name.startswith("maps/") and filesystem.file_from_protected_pak):
+    if not cl.download or (name.startswith("maps/") and filesystem.fs.file_from_protected_pak):
         clientserver.dprintf("Couldn't download %s to %s\n", name, cl.name)
         if cl.download:
-            filesystem.FS_FreeFile(cl.download)
+            filesystem.free_file(cl.download)
             cl.download = None
         _write_download_refusal(cl.netchan.message)
         return

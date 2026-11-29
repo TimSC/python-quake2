@@ -435,7 +435,7 @@ def S_LoadSound(s: sound_local.sfx_t)->sound_local.sfxcache_t: #sfx_t * (returns
 	# can't load ogg file
 	if not data:
 
-		size, data = filesystem.FS_LoadFile(namebuffer)
+		size, data = filesystem.load_file(namebuffer)
 
 		if data:
 
@@ -453,7 +453,7 @@ def S_LoadSound(s: sound_local.sfx_t)->sound_local.sfxcache_t: #sfx_t * (returns
 	if info.channels < 1 or info.channels > 2:
 
 		clientserver.printf("{} has an invalid number of channels\n".format(s.name))
-		filesystem.FS_FreeFile(data)
+		filesystem.free_file(data)
 		return None
 
 	if S_IsSilencedMuzzleFlash(info, data, namebuffer):
@@ -472,7 +472,7 @@ def S_LoadSound(s: sound_local.sfx_t)->sound_local.sfxcache_t: #sfx_t * (returns
 						  begin_length, end_length,
 						  attack_length, fade_length)
 
-	filesystem.FS_FreeFile(data)
+	filesystem.free_file(data)
 	return sc
 
 """

@@ -205,4 +205,4 @@ NUMVERTEXNORMALS = 162
 def file_exists(path: str) -> bool:
     from common import filesystem  # here: the filesystem imports this header
 
-    return filesystem.FS_LoadFile2(path, 0)[0] >= 0
+    return filesystem.load_file(path)[0] >= 0

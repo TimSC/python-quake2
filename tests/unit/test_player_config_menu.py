@@ -25,8 +25,8 @@ FILES = {
 def files(monkeypatch):
     def list_files(pattern, *_):
         found = FILES.get(pattern, [])
-        return SimpleNamespace(data=list(found), num=len(found))
-    monkeypatch.setattr(player_config.filesystem, "FS_ListFiles2", list_files)
+        return list(found)
+    monkeypatch.setattr(player_config.filesystem, "list_files", list_files)
     monkeypatch.setattr(player_config.common_h, "file_exists",
                         lambda path: path.endswith("tris.md2") and "female" not in path)
 

@@ -36,7 +36,7 @@ LoadImage = Callable[..., object]
 
 
 def _read(name: str) -> bytes | None:
-    size, data = filesystem.FS_LoadFile(name)
+    size, data = filesystem.load_file(name)
     return None if data is None else bytes(data)
 
 

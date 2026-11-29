@@ -67,7 +67,7 @@ def _decode_pcx(name: str, data: bytes) -> StillImage | None:
 
 def load_still(filename: str) -> StillImage | None:
     """A picture: an 8-bit PCX with its palette, or any image as RGBA."""
-    length, raw = filesystem.FS_LoadFile(filename)
+    length, raw = filesystem.load_file(filename)
     if not raw or length <= 4:
         return None
     data = bytes(raw[:length])
@@ -84,7 +84,7 @@ def load_still(filename: str) -> StillImage | None:
 
 
 def _read_long(file: Any) -> int:
-    return shared_c.LittleLong(filesystem.FS_Read(4, file))
+    return shared_c.LittleLong(filesystem.read(4, file))
 
 
 def letterbox(screen_width: int, screen_height: int, width: int,
@@ -125,7 +125,7 @@ class Cinematic:
             vid.R_SetPalette(None)
             cl.cinematic_palette_active = False
         if cl.cinematic_file:
-            filesystem.FS_FCloseFile(cl.cinematic_file)
+            filesystem.close_file(cl.cinematic_file)
             cl.cinematic_file = 0
         self.huffman = None
         # back down to 11 kHz sound if needed
@@ -151,29 +151,29 @@ class Cinematic:
         """The next frame's pixels, playing its sound; None at the end."""
         cl = cl_main.cl
         file = cl.cinematic_file
-        command = filesystem.FS_FRead(4, 1, file)
+        command = filesystem.read_chunks(4, 1, file)
         if len(command) == 0:
             # one more chance
-            command = filesystem.FS_FRead(4, 1, file)
+            command = filesystem.read_chunks(4, 1, file)
         if len(command) != 4:
             return None
         command = shared_c.LittleLong(command)
         if command == LAST_FRAME:
             return None
         if command == PALETTE_CHANGE:
-            cl.cinematic_palette = filesystem.FS_Read(768, file)
+            cl.cinematic_palette = filesystem.read(768, file)
             cl.cinematic_palette_active = 0
 
         size = _read_long(file)
         if size > MAX_COMPRESSED or size < 1:
             clientserver.error(shared.ERR_DROP, "Bad compressed frame size")
-        compressed = filesystem.FS_Read(size, file)
+        compressed = filesystem.read(size, file)
 
         # the frame's sound
         start = int(cl.cinematic_frame * self.sound_rate / FRAME_RATE)
         end = int((cl.cinematic_frame + 1) * self.sound_rate / FRAME_RATE)
         count = end - start
-        samples = filesystem.FS_Read(count * self.sound_width * self.sound_channels, file)
+        samples = filesystem.read(count * self.sound_width * self.sound_channels, file)
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
         sound_c.S_RawSamples(count, self.sound_rate, self.sound_width, self.sound_channels,
                              samples, cvar.Cvar_VariableValue("s_volume"))
@@ -301,7 +301,7 @@ class Cinematic:
             self._show_still(f"pics/{name}"[:shared.MAX_OSPATH - 1], extension)
             return
 
-        _, cl.cinematic_file = filesystem.FS_FOpenFile(f"video/{name}"[:shared.MAX_OSPATH - 1],
+        _, cl.cinematic_file = filesystem.open_file(f"video/{name}"[:shared.MAX_OSPATH - 1],
                                                        False)
         if not cl.cinematic_file:
             self.finish()
@@ -316,7 +316,7 @@ class Cinematic:
         self.sound_rate = _read_long(file)
         self.sound_width = _read_long(file)
         self.sound_channels = _read_long(file)
-        counts = filesystem.FS_Read(q2cinematic.COUNTS_SIZE, file)
+        counts = filesystem.read(q2cinematic.COUNTS_SIZE, file)
         self.huffman = q2cinematic.HuffmanTables(np.frombuffer(
             bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
         cl.cinematic_frame = 0

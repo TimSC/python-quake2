@@ -111,7 +111,7 @@ class MusicPlayer:
                                                                               GameType.OTHER)
         system, filesystem = E.system, E.filesystem
         for music_dir in music_dirs:
-            raw_path = filesystem.FS_GetNextRawPath(None)
+            raw_path = filesystem.fs.next_raw_path(None)
             while raw_path is not None:
                 directory = f"{raw_path}/{music_dir}"
                 if system.Sys_IsDir(directory):
@@ -125,7 +125,7 @@ class MusicPlayer:
                             self._collect(lambda i, d=directory, p=pattern:
                                           f"{d}{p}{gog_track(i, game_type):02d}.ogg", 2)
                             return
-                raw_path = filesystem.FS_GetNextRawPath(raw_path)
+                raw_path = filesystem.fs.next_raw_path(raw_path)
         _print("No Ogg Vorbis music tracks have been found, so there will be no music.\n")
 
     def _collect(self, name_of, first: int) -> None:
@@ -197,9 +197,9 @@ class MusicPlayer:
             return
 
         path = None
-        while (path := E.filesystem.FS_NextPath(path)) is not None:
+        while (path := E.filesystem.fs.next_path(path)) is not None:
             name = f"{path}/music/{track}"
-            f = E.filesystem.Q_fopen(name, "rb")
+            f = E.filesystem.open_regular(name, "rb")
             if f is None:
                 continue
             if self.status == vorbis.PLAY:
@@ -276,7 +276,7 @@ class MusicPlayer:
             _print("OGG_PlayTrack: I don't have a file for track %d!\n", number)
             return
 
-        f = E.filesystem.Q_fopen(self.tracks[number], "rb")
+        f = E.filesystem.open_regular(self.tracks[number], "rb")
         if f is None:
             _print("%s: could not open file %s for track %d: %s.\n", "OGG_PlayTrack",
                    self.tracks[number], number, "No such file or directory")
@@ -418,7 +418,7 @@ class MusicPlayer:
 def load_as_wav(filename: str):
     """A whole .ogg file decoded into a wavinfo_t and 16-bit samples (for
     sounds given as .ogg); (None, None) if it can't be."""
-    size, data = E.filesystem.FS_LoadFile(filename)
+    size, data = E.filesystem.load_file(filename)
     if data is None:
         return None, None
     info = buffer = None
@@ -444,5 +444,5 @@ def load_as_wav(filename: str):
             buffer = samples[:info.samples].tobytes()
     if decoder:
         stb.stb_vorbis_close(decoder)
-    E.filesystem.FS_FreeFile(data)
+    E.filesystem.free_file(data)
     return info, buffer

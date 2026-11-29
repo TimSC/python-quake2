@@ -672,7 +672,7 @@ def main (): #int argc, char **argv
 						return 1
 
 
-					filesystem.datadir = os.path.realpath(argv[i + 1])
+					filesystem.fs.datadir = os.path.realpath(argv[i + 1])
 
 				else:
 

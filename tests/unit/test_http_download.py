@@ -26,11 +26,11 @@ def game(tmp_path, monkeypatch):
     gamedir = tmp_path / "game"
     gamedir.mkdir()
     fs = download.filesystem
-    monkeypatch.setattr(fs, "FS_Gamedir", lambda: str(gamedir))
-    monkeypatch.setattr(fs, "FS_FileInGamedir", lambda path: False)
-    monkeypatch.setattr(fs, "FS_CreatePath",
+    monkeypatch.setattr(fs, "gamedir", lambda: str(gamedir))
+    monkeypatch.setattr(fs.fs, "file_in_gamedir", lambda path: False)
+    monkeypatch.setattr(fs, "create_path",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
-    monkeypatch.setattr(fs, "FS_AddPAKFromGamedir", lambda path: log.append(f"pak {path}"))
+    monkeypatch.setattr(fs.fs, "add_pak_from_gamedir", lambda path: log.append(f"pak {path}"))
     monkeypatch.setattr(download.common_h, "file_exists", lambda path: False)
     monkeypatch.setattr(download.cl_download, "check_or_download",
                         lambda path: log.append(f"check {path}"))

@@ -161,7 +161,7 @@ def init() -> None:
     game_cvar = cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
     state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
 
-    filesystem.FS_InitFilesystem()  # after the cvars
+    filesystem.fs.init()  # after the cvars
     exec_configs(True)
     cmdparser.Cmd_AddCommand("z_stats", zone.memory.print_stats)
 

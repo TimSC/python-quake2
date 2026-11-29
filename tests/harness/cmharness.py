@@ -8,7 +8,7 @@ from common import collision
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
-filesystem.FS_LoadFile = FS_LoadFile
+filesystem.load_file = FS_LoadFile
 cm, checksum = collision.world.load_map("maps/x.bsp", False)
 print("checksum %u numinline %d" % (checksum & 0xffffffff, collision.world.numcmodels))
 for line in sys.stdin:

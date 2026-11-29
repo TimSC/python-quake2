@@ -34,7 +34,7 @@ AUTOSAVES = ("save0", "current")
 
 
 def _save_dir(name: str) -> str:
-    return f"{filesystem.FS_Gamedir()}/save/{name}"
+    return f"{filesystem.gamedir()}/save/{name}"
 
 
 def _bad_save_name(name: str) -> bool:
@@ -81,7 +81,7 @@ def copy_savegame(src: str, dst: str) -> None:
     wipe_savegame(dst)
 
     src_dir, dst_dir = _save_dir(src), _save_dir(dst)
-    filesystem.FS_CreatePath(f"{dst_dir}/server.ssv")
+    filesystem.create_path(f"{dst_dir}/server.ssv")
     _copy_file(f"{src_dir}/server.ssv", f"{dst_dir}/server.ssv")
     _copy_file(f"{src_dir}/game.ssv", f"{dst_dir}/game.ssv")
 
@@ -134,7 +134,7 @@ def write_level_file() -> None:
     clientserver.dprintf("SV_WriteLevelFile()\n")
     current = _save_dir("current")
     name = f"{current}/{sv_init.sv.name}.sv2"
-    f = filesystem.Q_fopen(name, "wb")
+    f = filesystem.open_regular(name, "wb")
     if f is None:
         clientserver.printf("Failed to open %s\n", name)
         return
@@ -152,15 +152,15 @@ def read_level_file() -> None:
     """Loads the level being entered from the current save."""
     clientserver.dprintf("SV_ReadLevelFile()\n")
     name = f"save/current/{sv_init.sv.name}.sv2"
-    _, f = filesystem.FS_FOpenFile(name, True)
+    _, f = filesystem.open_file(name, True)
     if not f:
         clientserver.printf("Failed to open %s\n", name)
         return
 
-    strings = parse_configstrings(filesystem.FS_Read(CONFIGSTRINGS_SIZE, f))
+    strings = parse_configstrings(filesystem.read(CONFIGSTRINGS_SIZE, f))
     sv_init.sv.configstrings[:shared.MAX_CONFIGSTRINGS] = strings
     collision.world.read_portal_state(f)
-    filesystem.FS_FCloseFile(f)
+    filesystem.close_file(f)
 
     context.server.game.read_level(f"{_save_dir('current')}/{sv_init.sv.name}.sav")
 
@@ -185,7 +185,7 @@ def write_server_file(autosave: bool) -> None:
     clientserver.dprintf("SV_WriteServerFile(%s)\n", "true" if autosave else "false")
     current = _save_dir("current")
     name = f"{current}/server.ssv"
-    f = filesystem.Q_fopen(name, "wb")
+    f = filesystem.open_regular(name, "wb")
     if f is None:
         clientserver.printf("Couldn't write %s\n", name)
         return
@@ -219,23 +219,23 @@ def read_server_file() -> None:
     """Restarts the server with the current save's cvars, and reads the game state."""
     clientserver.dprintf("SV_ReadServerFile()\n")
     name = "save/current/server.ssv"
-    _, f = filesystem.FS_FOpenFile(name, True)
+    _, f = filesystem.open_file(name, True)
     if not f:
         clientserver.printf("Couldn't read %s\n", name)
         return
 
-    filesystem.FS_Read(COMMENT_SIZE, f)
-    mapcmd = _c_string(filesystem.FS_Read(server_h.MAX_SAVE_TOKEN_CHARS, f))
+    filesystem.read(COMMENT_SIZE, f)
+    mapcmd = _c_string(filesystem.read(server_h.MAX_SAVE_TOKEN_CHARS, f))
 
     # the latched cvars, until the end of the file
     while True:
-        data = filesystem.FS_FRead(1, shared.LATCH_CVAR_SAVELENGTH, f)
+        data = filesystem.read_chunks(1, shared.LATCH_CVAR_SAVELENGTH, f)
         if not data:
             break
-        name, value = _c_string(data), _c_string(filesystem.FS_Read(CVAR_VALUE_SIZE, f))
+        name, value = _c_string(data), _c_string(filesystem.read(CVAR_VALUE_SIZE, f))
         clientserver.dprintf("Set %s = %s\n", name, value)
         cvar.Cvar_ForceSet(name, value)
-    filesystem.FS_FCloseFile(f)
+    filesystem.close_file(f)
 
     sv_init.new_game()  # a fresh game, with these cvars
     sv_init.svs.mapcmd = mapcmd

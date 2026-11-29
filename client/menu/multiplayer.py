@@ -167,7 +167,7 @@ def maps_in_list() -> list[str]:
     """maps.lst's maps, as 'Long name\\nSHORTNAME' (pairs of tokens: the map,
     then its name)."""
     maps: list[str] = []
-    length, data = filesystem.FS_LoadFile("maps.lst")
+    length, data = filesystem.load_file("maps.lst")
     if length <= 0:
         return maps
     text = bytes(data[:length]).decode("latin-1")
@@ -195,8 +195,8 @@ def _short_name(entry: str) -> str | None:
 
 def add_maps_in_folder(maps: list[str]) -> None:
     """The maps/ directory's maps that maps.lst doesn't have, by file name."""
-    found = filesystem.FS_ListFiles2("maps/*.bsp", 0, 0)
-    for path in (found.data or [])[:found.num]:
+    found = filesystem.list_files("maps/*.bsp", 0, 0)
+    for path in found:
         if len(path) <= 9 or len(path) > 63 + 9:  # maps/ and .bsp
             continue
         name = path[5:-4]

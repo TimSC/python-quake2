@@ -13,7 +13,7 @@ from common import pmove
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
-filesystem.FS_LoadFile = FS_LoadFile
+filesystem.load_file = FS_LoadFile
 collision.world.load_map("maps/x.bsp", False)
 
 WORLD, MODEL = object(), object()

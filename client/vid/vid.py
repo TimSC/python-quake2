@@ -81,7 +81,7 @@ def VID_WriteScreenshot(width: int, height: int, comp: int, data): #int, int, in
 	format_ = 0 # 0=tga, 1=bmp, 2=png, 3=jpg
 	quality = 85
 	argc = cmdparser.Cmd_Argc()
-	gameDir = filesystem.FS_Gamedir()
+	gameDir = filesystem.gamedir()
 
 	# FS_InitFilesystem() made sure the screenshots dir exists./
 
@@ -316,7 +316,7 @@ lib_ext = "so" #const char *
 def VID_GetRendererLibPath(renderer: str): #const char *, char *, size_t (returns void, path)
 
 	# Q2PORT: returns the path
-	return "{}ref_{}.{}".format(misc.Sys_GetBinaryDir(), renderer, lib_ext)
+	return "{}ref_{}.{}".format(misc.binary_dir(), renderer, lib_ext)
 
 """
  * Checks if a renderer DLL is available.
@@ -422,9 +422,9 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	ri.Cvar_Get = cvar.Cvar_Get
 	ri.Cvar_Set = cvar.Cvar_Set
 	ri.Cvar_SetValue = cvar.Cvar_SetValue
-	ri.FS_FreeFile = filesystem.FS_FreeFile
-	ri.FS_Gamedir = filesystem.FS_Gamedir
-	ri.FS_LoadFile = filesystem.FS_LoadFile
+	ri.FS_FreeFile = filesystem.free_file
+	ri.FS_Gamedir = filesystem.gamedir
+	ri.FS_LoadFile = filesystem.load_file
 	ri.Sys_Error = clientserver.error
 	ri.Vid_GetModeInfo = VID_GetModeInfo
 	from client.menu import videomenu as vid_menu # imported here, vid_menu needs client.menu fully loaded

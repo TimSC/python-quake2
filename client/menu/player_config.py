@@ -39,9 +39,9 @@ def player_directories() -> list[str]:
     """The players/ directories (from the files in them: paks list no
     directories), male and female first."""
     prefix = "players/*"
-    found = filesystem.FS_ListFiles2(prefix, 0, 0)
+    found = filesystem.list_files(prefix, 0, 0)
     directories: list[str] = []
-    for path in (found.data or [])[:found.num]:
+    for path in found:
         slash = shared_c.Q_strchrs(path[len(prefix):], "/\\")
         if slash is not None:
             path = path[:len(prefix) + slash]
@@ -61,8 +61,8 @@ def _files_in(directory: str, extension: str) -> list[str]:
     pattern = f"{directory}/*.{extension}"
     if len(pattern) >= shared.MAX_QPATH:
         return []
-    found = filesystem.FS_ListFiles2(pattern, 0, 0)
-    return [path for path in (found.data or [])[:found.num]
+    found = filesystem.list_files(pattern, 0, 0)
+    return [path for path in found
             if "/" not in path[len(directory) + 1:]]
 
 

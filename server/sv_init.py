@@ -133,8 +133,8 @@ def check_for_savegame(isautosave: bool) -> None:
     if server.cvars.noreload.value or cvar.Cvar_VariableValue("deathmatch"):
         return
 
-    name = f"{filesystem.FS_Gamedir()}/save/current/{sv.name}.sav"
-    f = filesystem.Q_fopen(name, "rb")
+    name = f"{filesystem.gamedir()}/save/current/{sv.name}.sav"
+    f = filesystem.open_regular(name, "rb")
     if f is None:
         return  # no save
     f.close()
@@ -166,7 +166,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     clientserver.dprintf("SpawnServer: %s\n", name)
 
     if sv.demofile:
-        filesystem.FS_FCloseFile(sv.demofile)
+        filesystem.close_file(sv.demofile)
 
     svs.spawncount += 1  # any partly connected client restarts
     _set_state(SS.DEAD)

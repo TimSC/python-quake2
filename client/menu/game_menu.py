@@ -53,8 +53,8 @@ class ModsMenu:
 
     def find_mods(self) -> None:
         if not self.mods:
-            found = filesystem.FS_ListMods()
-            self.mods = list(found.data[:found.num]) if found.data else []
+            found = filesystem.fs.list_mods()
+            self.mods = list(found)
 
     def free(self) -> None:
         self.mods = []
@@ -153,11 +153,11 @@ QUICKSAVE = -1  # the quicksave slot's number
 
 def _read_comment(path: str) -> str | None:
     """A save's comment (its server.ssv's first 32 bytes), None if there's no save."""
-    _, handle = filesystem.FS_FOpenFile(path, True)
+    _, handle = filesystem.open_file(path, True)
     if not handle:
         return None
-    data = bytes(filesystem.FS_Read(32, handle))
-    filesystem.FS_FCloseFile(handle)
+    data = bytes(filesystem.read(32, handle))
+    filesystem.close_file(handle)
     return data.split(b"\0")[0].decode("latin-1")
 
 
@@ -263,7 +263,7 @@ class SaveMenu:
         if menu_key in (kb.K_ENTER, ord("y"), ord("Y")):
             slot = item.localdata[0]
             name = "quick" if slot == QUICKSAVE else f"save{slot}"
-            system.Sys_RemoveDir(f"{filesystem.FS_Gamedir()}/save/{name}/")
+            system.Sys_RemoveDir(f"{filesystem.gamedir()}/save/{name}/")
             return True
         qmenu.set_status_bar(self.menu, slots.statusbar)
         return False
@@ -732,7 +732,7 @@ def _credits_key(_: qmenu.MenuFramework, key: int) -> None:
 
 def open_credits() -> None:
     """The menu_credits command: the game's credits file, or the built in ones."""
-    count, data = filesystem.FS_LoadFile("credits")
+    count, data = filesystem.load_file("credits")
     if count != -1:
         credits.lines = credit_lines(bytes(data[:count]).decode("latin-1"))
     elif menu.is_game("xatrix"):

@@ -153,11 +153,11 @@ def _map_name_as_file(name: str) -> str:
     to the map. (Forms like base2$base1 aren't handled.)
     """
     star = name[:1] == "*"
-    size, f = filesystem.FS_FOpenFile(f"maps/{name[1:] if star else name}.bsp", False)
+    size, f = filesystem.open_file(f"maps/{name[1:] if star else name}.bsp", False)
     if size < 0:
         return name
-    path = filesystem.FS_GetFilenameForHandle(f)[:shared.MAX_QPATH - 1]
-    filesystem.FS_FCloseFile(f)
+    path = filesystem.fs.filename_for_handle(f)[:shared.MAX_QPATH - 1]
+    filesystem.close_file(f)
 
     fixed = path[4:]  # without "maps", keeping the '/'
     fixed = "*" + fixed[1:] if star else fixed[1:]
@@ -180,7 +180,7 @@ def _game_map() -> None:
         return
 
     clientserver.dprintf("%s(%s)\n", "SV_GameMap_f", name)
-    filesystem.FS_CreatePath(f"{filesystem.FS_Gamedir()}/save/current/")
+    filesystem.create_path(f"{filesystem.gamedir()}/save/current/")
 
     if name[:1] == "*":
         sv_save.wipe_savegame("current")
@@ -207,7 +207,7 @@ def _map() -> None:
     name = cmdparser.Cmd_Argv(1)
     if "." not in name and "$" not in name and name[:1] != "*":
         expanded = f"maps/{name}.bsp"
-        if filesystem.FS_LoadFile2(expanded, 0)[0] < 0:
+        if filesystem.load_file(expanded)[0] < 0:
             clientserver.printf("Can't find %s\n", expanded)
             return
 
@@ -218,8 +218,8 @@ def _map() -> None:
 
 def _list_maps() -> None:
     clientserver.printf("\n")
-    found = filesystem.FS_ListFiles2("maps/*.bsp", 0, 0)
-    for path in found.data[:found.num]:
+    found = filesystem.list_files("maps/*.bsp", 0, 0)
+    for path in found:
         clientserver.printf("%s\n", path.rsplit("/", 1)[-1].split(".")[0])
 
 
@@ -360,10 +360,10 @@ def _server_record() -> None:
         clientserver.printf("Illegal filename.\n")
         return
 
-    path = f"{filesystem.FS_Gamedir()}/demos/{name}.dm2"
+    path = f"{filesystem.gamedir()}/demos/{name}.dm2"
     clientserver.printf("recording to %s.\n", path)
-    filesystem.FS_CreatePath(path)
-    svs.demofile = filesystem.Q_fopen(path, "wb")
+    filesystem.create_path(path)
+    svs.demofile = filesystem.open_regular(path, "wb")
     if not svs.demofile:
         clientserver.printf("ERROR: couldn't open.\n")
         return

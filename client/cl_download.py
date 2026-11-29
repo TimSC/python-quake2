@@ -92,7 +92,7 @@ def download_path(name: str) -> str:
     """Where a downloaded file goes: players under baseq2, the rest in the game's directory."""
     if name[:7] == "players":
         return f"{common_h.BASEDIRNAME}/{name}"
-    return f"{filesystem.FS_Gamedir()}/{name}"
+    return f"{filesystem.gamedir()}/{name}"
 
 
 def refused(filename: str) -> str | None:
@@ -176,7 +176,7 @@ def check_or_download(filename: str) -> bool:
 
 def _model_skins(name: str) -> tuple[Any, bytes] | None:
     """An alias model's header and data, for its skins; None for others or bad ones."""
-    _, data = filesystem.FS_LoadFile(name)
+    _, data = filesystem.load_file(name)
     if data is None:
         return None
     data = bytes(data)
@@ -434,7 +434,7 @@ def parse_download() -> None:
 
     if not cls.download:
         name = download_path(cls.download_temp_name)
-        filesystem.FS_CreatePath(name)
+        filesystem.create_path(name)
         try:
             cls.download = open(name, "wb")
         except OSError:

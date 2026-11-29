@@ -227,7 +227,7 @@ class CollisionModel:
     def read_portal_state(self, f: Any) -> None:
         if f is None:
             return
-        data = filesystem.FS_Read(len(self.portalopen), f)
+        data = filesystem.read(len(self.portalopen), f)
         if len(data) != len(self.portalopen):
             clientserver.error(shared.ERR_DROP, "CM_ReadPortalState: short read")
         for i, value in enumerate(data):
@@ -846,24 +846,24 @@ class CollisionModel:
                 self.base[lump_info.offset:lump_info.offset + lump_info.length - 1])
         stem = name[:-4]
         entname = f"{stem}@{crc:04x}.ent"[:256 - 2]
-        length, data = filesystem.FS_LoadFile(entname)
+        length, data = filesystem.load_file(entname)
         if data is None:
             clientserver.printf("No fixes found as '%s'\n", entname)
             entname = f"{stem}.ent"[:256 - 2]
-            length, data = filesystem.FS_LoadFile(entname)
+            length, data = filesystem.load_file(entname)
             if data is not None and length > 1:
                 clientserver.printf("Have used '%s' file without content hash.\n", entname)
         if data is not None and 1 < length < q2bsp.MAX_MAP_ENTSTRING - 1:
             self.numentitychars = length
             self.entity_string = data.decode("latin-1")
-            filesystem.FS_FreeFile(data)
+            filesystem.free_file(data)
             clientserver.printf(".ent file %s loaded.\n", entname)
             return True
         if length != -1:
             # if the .ent file is too small or large, don't load
             clientserver.printf("%s: .ent file %s too small.\n", "CMod_LoadEntityString",
                                     entname)
-            filesystem.FS_FreeFile(data)
+            filesystem.free_file(data)
         return False
 
     def _load_entity_string(self, lump_info: Any, name: str) -> None:
@@ -917,7 +917,7 @@ class CollisionModel:
             return self.cmodels[0], 0  # cinematic servers won't have anything at all
 
         # load the file
-        length, data = filesystem.FS_LoadFile(name)
+        length, data = filesystem.load_file(name)
         if data is None:
             clientserver.error(shared.ERR_DROP, f"Couldn't load {name}")
         self.last_checksum = checksum = md4.block_checksum(data[:length])

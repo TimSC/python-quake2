@@ -46,7 +46,7 @@ def drop_client(drop: server_h.Client) -> None:
         context.server.game.client_disconnect(server_h.client_edict(drop))
 
     if drop.download:
-        filesystem.FS_FreeFile(drop.download)
+        filesystem.free_file(drop.download)
         drop.download = None
 
     drop.state = CS.ZOMBIE
@@ -434,7 +434,7 @@ def SV_Shutdown(finalmsg: str, reconnect: bool) -> None:  # noqa: N802
 
     sv = sv_init.sv
     if sv.demofile:
-        filesystem.FS_FCloseFile(sv.demofile)
+        filesystem.close_file(sv.demofile)
     sv.configstrings_overflow = []
     clear_baselines()
     sv.clear()

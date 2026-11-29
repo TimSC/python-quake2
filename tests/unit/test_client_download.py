@@ -56,7 +56,7 @@ def test_player_files_resume_after_a_download(requests):
 def test_model_skins_are_checked(requests, monkeypatch):
     asked, _ = requests
     model = md2.write_md2(cube_model(skins=("models/a/one.pcx", "models/a/two.pcx")))
-    monkeypatch.setattr(cl_download.filesystem, "FS_LoadFile",
+    monkeypatch.setattr(cl_download.filesystem, "load_file",
                         lambda name: (len(model), model) if name == "models/a/tris.md2"
                         else (-1, None))
     monkeypatch.setattr(cl_download.download.http, "pending", lambda: False)

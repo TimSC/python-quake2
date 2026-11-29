@@ -256,9 +256,9 @@ def dump() -> None:
         clientserver.printf("Refusing to dump to a path with ..\n")
         return
 
-    name = f"{filesystem.FS_Gamedir()}/{cmdparser.Cmd_Argv(1)}.txt"
+    name = f"{filesystem.gamedir()}/{cmdparser.Cmd_Argv(1)}.txt"
     clientserver.printf("Dumped console text to %s.\n", name)
-    filesystem.FS_CreatePath(name)
+    filesystem.create_path(name)
     try:
         with open(name, "w", encoding="latin-1", errors="replace") as f:
             f.writelines(line + "\n" for line in console.dump_lines())

@@ -88,7 +88,7 @@ class ConsoleOutput:
         if msg[:1] in ("\x01", "\x02"):
             msg = " " + msg[1:]  # remove the colour marker
         if self.logfile is None:
-            name = f"{filesystem.FS_Gamedir()}/qconsole.log"
+            name = f"{filesystem.gamedir()}/qconsole.log"
             try:
                 self.logfile = open(name, "a" if self.logfile_active.value > 2 else "w")  # noqa: SIM115 (open for the process)
             except OSError:

@@ -48,7 +48,7 @@ def floor_map() -> bytes:
 def world():
     data = floor_map()
     mp = pytest.MonkeyPatch()
-    mp.setattr(collision.filesystem, "FS_LoadFile", lambda name: (len(data), data))
+    mp.setattr(collision.filesystem, "load_file", lambda name: (len(data), data))
     model = collision.CollisionModel()
     cmodel, checksum = model.load_map("maps/floor.bsp", False)
     mp.undo()

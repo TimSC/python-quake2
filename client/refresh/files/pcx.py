@@ -164,7 +164,7 @@ def LoadPCX(origname): #char * (returns pic, palette, width, height)
 	# the renderers' callers, so they are refused as before.
 	filename = FixFileExt(origname, "pcx", None)
 
-	length, raw = filesystem.FS_LoadFile(filename)
+	length, raw = filesystem.load_file(filename)
 	if raw is None:
 		clientserver.printf("Bad pcx file {}\n".format(filename))
 		return None, None, None, None
@@ -207,7 +207,7 @@ GetPCXInfo
 """
 def GetPCXInfo(filename): #char * (returns width, height, or None, None)
 
-	length, raw = filesystem.FS_LoadFile(filename)
+	length, raw = filesystem.load_file(filename)
 	if raw is None:
 		return None, None
 

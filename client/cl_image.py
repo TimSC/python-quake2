@@ -92,7 +92,7 @@ def SCR_LoadImageWithPalette(filename: str):
 	pic = None
 
 	# load the file
-	len_, raw = filesystem.FS_LoadFile(filename)
+	len_, raw = filesystem.load_file(filename)
 
 	if not raw or len_ <= 0:
 

@@ -295,12 +295,12 @@ class HttpDownloads:
         if pak:
             # paks are looked for here, the file system doesn't know them
             try:
-                with open(f"{filesystem.FS_Gamedir()}/{path}", "rb"):
+                with open(f"{filesystem.gamedir()}/{path}", "rb"):
                     exists = True
             except OSError:
                 exists = False
         elif game_local:
-            exists = filesystem.FS_FileInGamedir(path)
+            exists = filesystem.fs.file_in_gamedir(path)
         else:
             cl_download.check_or_download(path)
             return
@@ -336,8 +336,8 @@ class HttpDownloads:
         else:
             remote = (f"/{self.quirks.gamedir}/{entry.path}" if self.quirks.gamedir
                       else f"/{entry.path}")
-            handle.file_path = f"{filesystem.FS_Gamedir()}/{entry.path}.tmp"
-            filesystem.FS_CreatePath(handle.file_path)
+            handle.file_path = f"{filesystem.gamedir()}/{entry.path}.tmp"
+            filesystem.create_path(handle.file_path)
             try:
                 handle.file = open(handle.file_path, "wb")  # closed when it's done
             except OSError:
@@ -468,11 +468,11 @@ class HttpDownloads:
             handle.entry = None
 
         if is_file:
-            final = f"{filesystem.FS_Gamedir()}/{entry.path}"
+            final = f"{filesystem.gamedir()}/{entry.path}"
             system.Sys_Rename(handle.file_path, final)
             if is_pak(final):
                 # it may hold files still queued
-                filesystem.FS_AddPAKFromGamedir(entry.path)
+                filesystem.fs.add_pak_from_gamedir(entry.path)
                 self._reverify_queue()
                 self.downloading_pak = False
             self._remove_from_queue(entry)

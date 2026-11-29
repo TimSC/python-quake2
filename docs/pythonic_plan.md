@@ -1776,7 +1776,29 @@ should land together.
     (the console isn't there yet). **Checked:** the fake-clock game on
     base1 and its console log against the last commit (identical), the
     engine suite, timedemo (the same as the last commit's, run in turn).
-  - **Left:** `common`'s `shared` and `filesystem`, and its `shared` header; the client's renderers, sound,
+  - **Done, the file system:** `common/filesystem.py` in PEP 8: an
+    `EngineFileSystem` (`filesystem.fs`, the process's: the raw paths, the
+    search path, the handles, the links, the cvars) with `open_file`,
+    `read`, `read_chunks`, `load_file`, `list_files`, `list_mods`,
+    `next_path`, `build_game_search_path`, the console's `path`, `link` and
+    `dir`; the module's `gamedir()`, `load_file`, `open_file`, `read`,
+    `close_file`, `create_path`, `list_files`, `open_regular` (shared.c's
+    `Q_fopen`) for the many callers. The listings are lists (the C's
+    `strlist_t` there is gone), the packs, handles and paths slotted
+    dataclasses; the handle numbers stay the C's `fileHandle_t`. Kept, as
+    Yamagi: handle 0 is taken as 1, and changing the mod closes the handle
+    before each of its open files (the C passes the index). **Checked:** the
+    fake-clock game on base1 and its console log (the packs added, the
+    files found) against the last commit (identical), the engine suite
+    (downloads, saves, the cinematics); 7 unit tests
+    (`test_engine_filesystem`: the search order, names, case, reading in
+    parts, the listings, the mods, links).
+  - **Done, `backends/generic/misc.py`:** `binary_dir()` (cached), the C's
+    `Sys_GetBinaryDir`; the empty `Sys_SetupFPU` is gone.
+  - **Left:** `common`'s `shared` and its `shared` header (the vector and
+    string helpers, about 500 calls through `shared_c` alone, most of them
+    filling output vectors whose types the callers' rounding depends on:
+    each caller needs its own check); the client's renderers, sound,
     video, `cl_image`; the backends (`sdl`, `unix/network`,
     `unix/system`, `generic/misc`); `main.py`.
 - [ ] 9. Final layout and packaging
