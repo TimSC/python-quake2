@@ -476,7 +476,7 @@ def P_FallingDamage (ent): #edict_t *
 		VectorSet (dir, 0, 0, 1)
 
 		if not int(g_main.deathmatch.value) or not (int(g_main.dmflags.value) & DF_NO_FALLING):
-			g_combat.T_Damage (ent, g_main.g_edicts[1], g_main.g_edicts[1], dir, ent.s.origin, vec3_origin, damage, 0, 0, MOD_FALLING)
+			g_combat.T_Damage (ent, g_main.g_edicts[0], g_main.g_edicts[0], dir, ent.s.origin, vec3_origin, damage, 0, 0, MOD_FALLING)	# Q2PORT: world, as the C (not player 1)
 	else:
 		ent.s.event = EV_FALLSHORT
 		return
@@ -484,7 +484,7 @@ def P_FallingDamage (ent): #edict_t *
 
 def P_WorldEffects ():
 	global current_player, current_client
-	world = g_main.g_edicts[1]
+	world = g_main.g_edicts[0]	# Q2PORT: &g_edicts[0], as the C (it was player 1)
 
 	if current_player.movetype == MOVETYPE_NOCLIP:
 		current_player.air_finished = g_main.level.time + 12		# don't need air
@@ -756,63 +756,58 @@ def G_SetClientFrame (ent): #edict_t *
 		run = False
 
 	# check for stand/duck and stop/go transitions
-	if (duck != client.anim_duck and client.anim_priority < ANIM_DEATH):
-		newanim = True
-	elif (run != client.anim_run and client.anim_priority == ANIM_BASIC):
-		newanim = True
-	elif (not ent.groundentity and client.anim_priority <= ANIM_WAVE):
-		newanim = True
-	else:
-		newanim = False
+	# Q2PORT: the C's gotos: a transition jumps to newanim; otherwise the animation goes on, and when it
+	# ends falls through to newanim (unless it's a death or a jump)
+	newanim = ((duck != client.anim_duck and client.anim_priority < ANIM_DEATH) or
+		(run != client.anim_run and client.anim_priority == ANIM_BASIC) or
+		(not ent.groundentity and client.anim_priority <= ANIM_WAVE))
 
-	if client.anim_priority == ANIM_REVERSE:
-		if(ent.s.frame > client.anim_end):
-			ent.s.frame -= 1
+	if not newanim:
+		if client.anim_priority == ANIM_REVERSE:
+			if ent.s.frame > client.anim_end:
+				ent.s.frame -= 1
+				return
+		elif ent.s.frame < client.anim_end:
+			# continue an animation
+			ent.s.frame += 1
 			return
-	elif ent.s.frame < client.anim_end:
-		# continue an animation
-		ent.s.frame += 1
-		return
-	else:
-		newanim = False
 
-	if newanim:
-		# return to either a running or standing frame
-		client.anim_priority = ANIM_BASIC
-		client.anim_duck = duck
-		client.anim_run = run
-
-		if not ent.groundentity:
-			client.anim_priority = ANIM_JUMP
-			if ent.s.frame != player_h.FRAME_jump2:
-				ent.s.frame = player_h.FRAME_jump1
-			client.anim_end = player_h.FRAME_jump2
-		elif run:
-			# running
-			if duck:
-				ent.s.frame = player_h.FRAME_crwalk1
-				client.anim_end = player_h.FRAME_crwalk6
-			else:
-				ent.s.frame = player_h.FRAME_run1
-				client.anim_end = player_h.FRAME_run6
-		else:
-			# standing
-			if duck:
-				ent.s.frame = player_h.FRAME_crstnd01
-				client.anim_end = player_h.FRAME_crstnd19
-			else:
-				ent.s.frame = player_h.FRAME_stand01
-				client.anim_end = player_h.FRAME_stand40
-		return
-
-	if client.anim_priority == ANIM_DEATH:
-		return		# stay there
-	if client.anim_priority == ANIM_JUMP:
-		if not ent.groundentity:
+		if client.anim_priority == ANIM_DEATH:
 			return		# stay there
-		client.anim_priority = ANIM_WAVE
-		ent.s.frame = player_h.FRAME_jump3
-		client.anim_end = player_h.FRAME_jump6
+		if client.anim_priority == ANIM_JUMP:
+			if not ent.groundentity:
+				return		# stay there
+			client.anim_priority = ANIM_WAVE
+			ent.s.frame = player_h.FRAME_jump3
+			client.anim_end = player_h.FRAME_jump6
+			return
+
+	# newanim: return to either a running or standing frame
+	client.anim_priority = ANIM_BASIC
+	client.anim_duck = duck
+	client.anim_run = run
+
+	if not ent.groundentity:
+		client.anim_priority = ANIM_JUMP
+		if ent.s.frame != player_h.FRAME_jump2:
+			ent.s.frame = player_h.FRAME_jump1
+		client.anim_end = player_h.FRAME_jump2
+	elif run:
+		# running
+		if duck:
+			ent.s.frame = player_h.FRAME_crwalk1
+			client.anim_end = player_h.FRAME_crwalk6
+		else:
+			ent.s.frame = player_h.FRAME_run1
+			client.anim_end = player_h.FRAME_run6
+	else:
+		# standing
+		if duck:
+			ent.s.frame = player_h.FRAME_crstnd01
+			client.anim_end = player_h.FRAME_crstnd19
+		else:
+			ent.s.frame = player_h.FRAME_stand01
+			client.anim_end = player_h.FRAME_stand40
 
 
 def ClientEndServerFrame (ent): #edict_t *

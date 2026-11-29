@@ -110,9 +110,11 @@ def SZ_Print (buf: common_h.sizebuf_t, data): #char *
 			#memcpy ((byte *)SZ_GetSpace(buf, len),data,len); # no trailing 0
 		else:
 
-			offset = SZ_GetSpace(buf, length-2)
-			buf.data[offset-1:offset+len(data)-2] = data
-			buf.data[offset+len(data)-1] = 0 # string terminator
+			# Q2PORT: fix, this took one byte too few and wrote a slice one byte short, which grew
+			# buf.data past cursize: the stray 0 went out with the next packet, and the server dropped
+			# the client ("unknown command char")
+			offset = SZ_GetSpace(buf, length-1)
+			buf.data[offset-1:offset-1+length] = data + b"\0"
 
 			#memcpy ((byte *)SZ_GetSpace(buf, len-1)-1,data,len); # write over trailing 0
 	else:

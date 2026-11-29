@@ -56,15 +56,17 @@ def StringToFilter (s, f):
 	i = 0
 	idx = 0
 	while i < 4:
-		if idx >= len(s) or not s[idx].isdigit():
+		if idx >= len(s) or not ("0" <= s[idx] <= "9"):
 			g_main.gi.cprintf(None, PRINT_HIGH, "Bad filter address: %s\n" % s)
 			return False
 		val = 0
-		while idx < len(s) and s[idx].isdigit():
+		while idx < len(s) and "0" <= s[idx] <= "9":
 			val = val*10 + int(s[idx])
 			idx += 1
-		b[i] = val
-		if val != 0:
+		# Q2PORT: b is bytes: strtol's value (at most LONG_MAX) cut to a byte, as the C's (a bytearray
+		# raised for 256 and up); the mask tests the byte
+		b[i] = min(val, 0x7FFFFFFFFFFFFFFF) & 0xFF
+		if b[i] != 0:
 			m[i] = 255
 		if idx >= len(s):
 			break
@@ -77,13 +79,15 @@ def StringToFilter (s, f):
 
 def SV_FilterPacket (from_):
 	i = 0
+	# Q2PORT: the C leaves m[] uninitialized for the parts an address lacks (a bug in Yamagi's C too);
+	# here they are 0
 	m = bytearray(4)
 	idx = 0
 
 	while idx < len(from_) and i < 4:
 		m[i] = 0
-		while idx < len(from_) and from_[idx].isdigit():
-			m[i] = m[i]*10 + int(from_[idx])
+		while idx < len(from_) and "0" <= from_[idx] <= "9":
+			m[i] = (m[i]*10 + int(from_[idx])) & 0xFF	# Q2PORT: a byte, wrapping as the C's
 			idx += 1
 		if idx >= len(from_) or from_[idx] == ':':
 			break

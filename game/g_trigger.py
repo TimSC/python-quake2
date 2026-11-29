@@ -496,7 +496,7 @@ def SP_trigger_gravity (self):
 		return
 
 
-	if g_main.st.gravity == 0:
+	if g_main.st.gravity is None:	# Q2PORT: the C's st.gravity == 0 is a NULL string (None == 0 never matched, and atoi(None) raised)
 		g_main.gi.dprintf("trigger_gravity without gravity set at %s\n", g_utils.vtos(self.s.origin))
 		g_utils.G_FreeEdict (self)
 		return

@@ -750,20 +750,21 @@ def SP_worldspawn (self):
 	# sexed models
 	# THIS ORDER MUST MATCH THE DEFINES IN g_local.h
 	# you can add more, max 15
+	# Q2PORT: all eleven only in coop or deathmatch, as Yamagi's C (single player indexed ten of them,
+	# so every later model had another index)
 	if g_main.coop.value or g_main.deathmatch.value:
 
 		gi.modelindex ("#w_blaster.md2")
-
-	gi.modelindex ("#w_shotgun.md2")
-	gi.modelindex ("#w_sshotgun.md2")
-	gi.modelindex ("#w_machinegun.md2")
-	gi.modelindex ("#w_chaingun.md2")
-	gi.modelindex ("#a_grenades.md2")
-	gi.modelindex ("#w_glauncher.md2")
-	gi.modelindex ("#w_rlauncher.md2")
-	gi.modelindex ("#w_hyperblaster.md2")
-	gi.modelindex ("#w_railgun.md2")
-	gi.modelindex ("#w_bfg.md2")
+		gi.modelindex ("#w_shotgun.md2")
+		gi.modelindex ("#w_sshotgun.md2")
+		gi.modelindex ("#w_machinegun.md2")
+		gi.modelindex ("#w_chaingun.md2")
+		gi.modelindex ("#a_grenades.md2")
+		gi.modelindex ("#w_glauncher.md2")
+		gi.modelindex ("#w_rlauncher.md2")
+		gi.modelindex ("#w_hyperblaster.md2")
+		gi.modelindex ("#w_railgun.md2")
+		gi.modelindex ("#w_bfg.md2")
 
 	#-------------------
 

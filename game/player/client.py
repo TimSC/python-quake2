@@ -75,11 +75,6 @@ SVF_DEADMONSTER = game_h.SVF_DEADMONSTER
 pm_passent = None  # edict_t *
 
 
-def _SV_FilterPacket (value):
-	# server-side ban list check; not wired up in the Python port
-	return False
-
-
 def _cvar_string (name):
 	# read a cvar's string value directly from the cvar system
 	from common import cvar
@@ -703,6 +698,13 @@ def InitClientPersistant (client):
 	client.pers.connected = True
 
 
+def CopyClientPersistant (pers): #client_persistant_t (returns client_persistant_t)
+
+	# Q2PORT: the C's struct assignment: the inventory array copied, the item pointers shared
+	out = copy.copy(pers)
+	out.inventory = list(pers.inventory)
+	return out
+
 def InitClientResp (client):
 	if not client:
 
@@ -711,9 +713,7 @@ def InitClientResp (client):
 
 	client.resp = local.client_respawn_t()
 	client.resp.enterframe = g_main.level.framenum
-	client.resp.coop_respawn = local.client_persistant_t()
-	shared.VectorCopy(client.pers.cmd_angles, client.resp.cmd_angles) if False else None
-	client.resp.coop_respawn = client.pers
+	client.resp.coop_respawn = CopyClientPersistant(client.pers)	# Q2PORT: the C copies the struct (it was the same object)
 
 
 def SaveClientData ():
@@ -820,9 +820,10 @@ def SelectRandomDeathmatchSpawnPoint ():
 		spot = g_utils.G_Find (spot, local.FOFS("classname"), "info_player_deathmatch")
 		if spot is spot1 or spot is spot2:
 			selection += 1
-		selection -= 1
-		if selection <= 0:
+		# Q2PORT: the C's while (selection--) tests the value before the decrement (it stopped one spot early)
+		if not selection:
 			break
+		selection -= 1
 
 	return spot
 
@@ -1031,7 +1032,7 @@ def CopyToBodyQue (ent):
 	g_main.gi.unlinkentity (ent)
 
 	g_main.gi.unlinkentity (body)
-	body.s = ent.s
+	body.s.copy(ent.s)	# Q2PORT: the C copies the struct (sharing it moved the corpse with the player)
 	body.s.number = g_main.g_edicts.index(body)
 
 	body.svflags = ent.svflags
@@ -1187,7 +1188,7 @@ def PutClientInServer (ent):
 		resp = client.resp
 		resp.coop_respawn.game_helpchanged = client.pers.game_helpchanged
 		resp.coop_respawn.helpchanged = client.pers.helpchanged
-		client.pers = copy.deepcopy(resp.coop_respawn) # C copies the struct
+		client.pers = CopyClientPersistant(resp.coop_respawn) # Q2PORT: the C copies the struct; deepcopy copied the items too
 		ClientUserinfoChanged (ent, userinfo)
 		if resp.score > client.pers.score:
 			client.pers.score = resp.score
@@ -1432,16 +1433,19 @@ def ClientUserinfoChanged (ent, userinfo):
 
 def ClientConnect (ent, userinfo):
 	#char *value
+	# Q2PORT: the C's game changes the server's userinfo buffer (a refusal's rejmsg, a bad one replaced);
+	# Python's strings are copies, so it returns (accepted, userinfo) and the server reads that
 	# check to see if they are on the banned IP list
 	if not ent or userinfo is None:
 
-		return False
+		return False, userinfo
 
 
+	from game import g_svcmds	# Q2PORT: imported here, g_svcmds imports the game's modules
 	value = Info_ValueForKey (userinfo, "ip")
-	if _SV_FilterPacket(value):
+	if g_svcmds.SV_FilterPacket(value):	# Q2PORT: the ban list, as the C (it was never checked)
 		userinfo += r"\rejmsg\Banned."
-		return False
+		return False, userinfo
 
 	# check for a spectator
 	value = Info_ValueForKey (userinfo, "spectator")
@@ -1450,7 +1454,7 @@ def ClientConnect (ent, userinfo):
 		_spec_pw = _cvar_string ("spectator_password")
 		if _spec_pw and _spec_pw != "none" and _spec_pw != value:
 			userinfo += r"\rejmsg\Spectator password required or incorrect."
-			return False
+			return False, userinfo
 
 		# count spectators
 		for i in range(int(g_main.maxclients.value)):
@@ -1459,14 +1463,14 @@ def ClientConnect (ent, userinfo):
 
 		if numspec >= int(_cvar_value ("maxspectators")):
 			userinfo += r"\rejmsg\Server spectator limit is full."
-			return False
+			return False, userinfo
 	else:
 		# check for a password
 		value = Info_ValueForKey (userinfo, "password")
 		_pw = _cvar_string ("password")
 		if _pw and _pw != "none" and _pw != value:
 			userinfo += r"\rejmsg\Password required or incorrect."
-			return False
+			return False, userinfo
 
 	# they can connect
 	ent.client = g_main.game.clients[g_main.g_edicts.index(ent) - 1]
@@ -1479,6 +1483,8 @@ def ClientConnect (ent, userinfo):
 		if not g_main.game.autosaved or not ent.client.pers.weapon:
 			InitClientPersistant (ent.client)
 
+	if not _info_validate(userinfo):
+		userinfo = "\\name\\badinfo\\skin\\male/grunt"	# as ClientUserinfoChanged does to the C's buffer
 	ClientUserinfoChanged (ent, userinfo)
 
 	if g_main.game.maxclients > 1:
@@ -1486,7 +1492,7 @@ def ClientConnect (ent, userinfo):
 
 	ent.svflags = 0 # make sure we start with known default
 	ent.client.pers.connected = True
-	return True
+	return True, userinfo
 
 
 def ClientDisconnect (ent):

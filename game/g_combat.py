@@ -391,11 +391,11 @@ def CheckArmor(ent, point, normal, damage: int, te_sparks: int, dflags: int)->in
 
 	if dflags & DAMAGE_ENERGY:
 
-		save = int(math.ceil(armor.info.energy_protection * damage))
+		save = int(math.ceil(np.float32(armor.info.energy_protection) * np.float32(damage)))	# Q2PORT: float * int in float, as the C (ceil(0.3f * 50) is 16)
 
 	else:
 
-		save = int(math.ceil(armor.info.normal_protection * damage))
+		save = int(math.ceil(np.float32(armor.info.normal_protection) * np.float32(damage)))	# Q2PORT: float * int in float, as the C (ceil(0.3f * 50) is 16)
 
 
 	if save >= client.pers.inventory[index]:

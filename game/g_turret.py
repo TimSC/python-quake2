@@ -113,8 +113,8 @@ def turret_breach_fire (self): #edict_t *
 	shared_c.VectorMA (start, self.move_origin[1], r, start)
 	shared_c.VectorMA (start, self.move_origin[2], u, start)
 
-	damage = 100 + local.random() * 50
-	speed = 550 + 50 * g_main.skill.value
+	damage = int(100 + local.random() * 50)	# Q2PORT: int damage, speed, as the C (they were fractional)
+	speed = int(550 + 50 * g_main.skill.value)
 	fire_rocket (self.teammaster.owner, start, f, damage, speed, 150, damage)
 	g_main.gi.positioned_sound (start, self, CHAN_WEAPON, g_main.gi.soundindex("weapons/rocklf1a.wav"), 1, ATTN_NORM, 0)
 

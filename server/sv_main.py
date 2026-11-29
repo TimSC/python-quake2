@@ -162,7 +162,8 @@ def SVC_DirectConnect_NewClient(newcl, adr, qport, userinfo, challenge):
 	newcl.challenge = challenge # save challenge for checksumming
 
 	# get the game a chance to reject this connection or modify the userinfo
-	if not sv_game.ge.ClientConnect(ent, userinfo):
+	accepted, userinfo = sv_game.ge.ClientConnect(ent, userinfo)	# Q2PORT: the game returns the userinfo it changed
+	if not accepted:
 
 		if shared_c.Info_ValueForKey(userinfo, "rejmsg"):
 

@@ -289,7 +289,10 @@ def M_PushMenu(menu): #menuframework_s*
 
 
 	# menu was already opened further down the stack
-	while alreadyPresent and i <= m_menudepth:
+	# Q2PORT: a bug in Yamagi's C too: with the menu at index 0, the C's loop (i <= m_menudepth) pops
+	# everything, then M_PopMenu at depth 0 only calls M_ForceMenuOff and the loop never ends; stop when the
+	# stack is empty
+	while alreadyPresent and i <= m_menudepth and m_menudepth > 0:
 
 		M_PopMenu(False)
 
@@ -3285,6 +3288,13 @@ local_server_netadr = [common_h.netadr_t() for i in range(MAX_LOCAL_SERVERS)] #s
 local_server_names = ["" for i in range(MAX_LOCAL_SERVERS)] #static char[MAX_LOCAL_SERVERS][80]
 local_server_netadr_strings = ["" for i in range(MAX_LOCAL_SERVERS)] #static char[MAX_LOCAL_SERVERS][80]
 
+def JoinServer_SetEntry(i: int):
+
+	# Q2PORT: the C's entries point at local_server_names[i] and local_server_netadr_strings[i]; Python's
+	# strings are copied, so each entry is set again whenever the list changes
+	s_joinserver_server_actions[i].generic.name = local_server_names[i]
+	s_joinserver_server_actions[i].generic.statusbar = local_server_netadr_strings[i]
+
 def M_AddToServerList(adr, info: str): #netadr_t, char *
 
 	"""
@@ -3315,7 +3325,7 @@ def M_AddToServerList(adr, info: str): #netadr_t, char *
 	local_server_netadr[m_num_servers] = copy.copy(adr) # struct copy
 	local_server_names[m_num_servers] = info[:79] # Q_strlcpy
 	local_server_netadr_strings[m_num_servers] = s[:79] # Q_strlcpy
-	s_joinserver_server_actions[m_num_servers].generic.name = local_server_names[m_num_servers] # Q2PORT: the action's name points at the local_server_names buffer
+	JoinServer_SetEntry(m_num_servers)
 	m_num_servers += 1
 
 
@@ -3327,7 +3337,7 @@ def JoinServerFunc(self): #void * (static)
 	"""
 	buffer = [None] * 128
 
-	index = int(self - s_joinserver_server_actions)
+	index = self.generic.localdata[0]	# Q2PORT: the C's self - s_joinserver_server_actions, kept by JoinServer_MenuInit
 	if shared_c.Q_stricmp(local_server_names[index], NO_SERVER_STRING) == 0:
 
 		return
@@ -3359,6 +3369,7 @@ def SearchLocalGames(): # (static)
 
 		local_server_names[i] = NO_SERVER_STRING # strcpy
 		local_server_netadr_strings[i] = "" # local_server_netadr_strings[i][0] = 0;
+		JoinServer_SetEntry(i)
 
 
 	qmenu.Menu_StartPopup(m_popup, "Searching for local servers. This\n" "could take up to a minute, so\n" "please be patient.", 2000)
@@ -3403,12 +3414,12 @@ def JoinServer_MenuInit(): # (static)
 	for i in range(MAX_LOCAL_SERVERS):
 
 		s_joinserver_server_actions[i].generic.type = qmenu_h.MTYPE_ACTION
-		s_joinserver_server_actions[i].generic.name = local_server_names[i]
+		JoinServer_SetEntry(i)
+		s_joinserver_server_actions[i].generic.localdata[0] = i
 		s_joinserver_server_actions[i].generic.flags = qmenu_h.QMF_LEFT_JUSTIFY
 		s_joinserver_server_actions[i].generic.x = 0
 		s_joinserver_server_actions[i].generic.y = 40 + i * 10
 		s_joinserver_server_actions[i].generic.callback = JoinServerFunc
-		s_joinserver_server_actions[i].generic.statusbar = local_server_netadr_strings[i]
 
 
 	qmenu.Menu_AddItem(s_joinserver_menu, s_joinserver_address_book_action)
@@ -4940,10 +4951,10 @@ def CurrentRateIndex(): # (returns static int)
 
 		if rate_tbl[i] == curr_rate:
 
-			break
+			return i
 
 
-	return i
+	return len(rate_tbl)	# Q2PORT: the C's loop ends at the count: "User defined"
 
 PlayerConfig_MenuInit_handedness = ["right", "left", "center", None] #static const char *[], in PlayerConfig_MenuInit
 

@@ -177,12 +177,8 @@ def DeathmatchScoreboardMessage (ent, killer): #edict_t *, edict_t *
 			if score > sortedscores[j]:
 				break
 			j += 1
-		while len(sorted_idx) > j:
-			i2 = len(sorted_idx) - 1
-			sorted_idx.insert(j, sorted_idx[i2])
-			sortedscores.insert(j, sortedscores[i2])
-			sorted_idx.pop(i2+1)
-			sortedscores.pop(i2+1)
+		# Q2PORT: the C shifts the rest up (for (k = total; k > j; k--)) and sets sorted[j]: an insert at j
+		# (the shift loop here never shortened the list, and hung once a player outscored another)
 		sorted_idx.insert(j, i)
 		sortedscores.insert(j, score)
 

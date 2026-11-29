@@ -352,6 +352,12 @@ def CL_AdjustAngles(): # (static)
 		cl_main.cl.viewangles[shared.PITCH] -= (cur_progress - center_progress) * center_target
 		center_progress = cur_progress
 
+def CL_Short (value): #(float to short)
+
+	# Q2PORT: usercmd_t's moves are shorts: each += in the C is cut toward zero (and to 16 bits) as it
+	# goes, where Python would keep the fractions until MSG_WriteShort
+	return ((int(value) + 0x8000) & 0xffff) - 0x8000
+
 def CL_BaseMove (cmd): #usercmd_t *
 
 	CL_AdjustAngles ()
@@ -360,23 +366,23 @@ def CL_BaseMove (cmd): #usercmd_t *
 	cmd.angles = [cl_main.cl.viewangles[0], cl_main.cl.viewangles[1], cl_main.cl.viewangles[2]]
 
 	if in_strafe.state & 1:
-		cmd.sidemove += cl_sidespeed.value * CL_KeyState(in_right)
-		cmd.sidemove -= cl_sidespeed.value * CL_KeyState(in_left)
+		cmd.sidemove = CL_Short(cmd.sidemove + cl_sidespeed.value * CL_KeyState(in_right))
+		cmd.sidemove = CL_Short(cmd.sidemove - cl_sidespeed.value * CL_KeyState(in_left))
 
-	cmd.sidemove += cl_sidespeed.value * CL_KeyState(in_moveright)
-	cmd.sidemove -= cl_sidespeed.value * CL_KeyState(in_moveleft)
+	cmd.sidemove = CL_Short(cmd.sidemove + cl_sidespeed.value * CL_KeyState(in_moveright))
+	cmd.sidemove = CL_Short(cmd.sidemove - cl_sidespeed.value * CL_KeyState(in_moveleft))
 
-	cmd.upmove += cl_upspeed.value * CL_KeyState(in_up)
-	cmd.upmove -= cl_upspeed.value * CL_KeyState(in_down)
+	cmd.upmove = CL_Short(cmd.upmove + cl_upspeed.value * CL_KeyState(in_up))
+	cmd.upmove = CL_Short(cmd.upmove - cl_upspeed.value * CL_KeyState(in_down))
 
 	if not (in_klook.state & 1):
-		cmd.forwardmove += cl_forwardspeed.value * CL_KeyState(in_forward)
-		cmd.forwardmove -= cl_forwardspeed.value * CL_KeyState(in_back)
+		cmd.forwardmove = CL_Short(cmd.forwardmove + cl_forwardspeed.value * CL_KeyState(in_forward))
+		cmd.forwardmove = CL_Short(cmd.forwardmove - cl_forwardspeed.value * CL_KeyState(in_back))
 
 	if (in_speed.state & 1) ^ (int(cl_run.value)):
-		cmd.forwardmove *= 2
-		cmd.sidemove *= 2
-		cmd.upmove *= 2
+		cmd.forwardmove = CL_Short(cmd.forwardmove * 2)
+		cmd.sidemove = CL_Short(cmd.sidemove * 2)
+		cmd.upmove = CL_Short(cmd.upmove * 2)
 
 def CL_ClampPitch ():
 	pitch = shared.SHORT2ANGLE(cl_main.cl.frame.playerstate.pmove.delta_angles[shared.PITCH])

@@ -546,9 +546,16 @@ def plat_Accelerate (moveinfo):
 			p2_distance = 0.0
 			distance = 0.0
 
+			if not moveinfo.move_speed:	# Q2PORT: Yamagi's guards against dividing by 0
+				return
+
 			p1_distance = moveinfo.remaining_distance - moveinfo.decel_distance
 			p2_distance = moveinfo.move_speed * (1.0 - (p1_distance / moveinfo.move_speed))
 			distance = p1_distance + p2_distance
+
+			if not distance:
+				return
+
 			moveinfo.current_speed = moveinfo.move_speed
 			moveinfo.next_speed = moveinfo.move_speed - moveinfo.decel * (p2_distance / distance)
 			return

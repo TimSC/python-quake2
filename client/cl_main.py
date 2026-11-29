@@ -384,9 +384,14 @@ def CL_Setenv_f(): # (static)
 			buffer += " " # Q_strlcat
 
 
-		if os.putenv(buffer):
-
-			clientserver.Com_Printf("%s: putenv is failed: %s\n", "CL_Setenv_f", os.strerror(network.errno))
+		# Q2PORT: os.putenv takes the name and the value: the C's buffer (cut at 999, as Q_strlcat) is split
+		# at its first '='
+		buffer = buffer[:1000 - 1]
+		name, _, value = buffer.partition("=")
+		try:
+			os.environ[name] = value
+		except (OSError, ValueError) as e:
+			clientserver.Com_Printf("%s: putenv is failed: %s\n", "CL_Setenv_f", e)
 
 
 	elif argc == 2:

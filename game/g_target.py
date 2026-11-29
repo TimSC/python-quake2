@@ -345,7 +345,7 @@ def use_target_changelevel (self, other, activator): #edict_t *, edict_t *, edic
 			return
 
 	# if noexit, do a ton of damage to other
-	if g_main.deathmatch.value and not (int(g_main.dmflags.value) & DF_ALLOW_EXIT) and other != g_main.g_edicts[1]:
+	if g_main.deathmatch.value and not (int(g_main.dmflags.value) & DF_ALLOW_EXIT) and other != g_main.g_edicts[0]:	# Q2PORT: world, as the C (player 1 could exit)
 		g_combat.T_Damage (other, self, self, shared_c.vec3_origin, other.s.origin, shared_c.vec3_origin, 10 * other.max_health, 1000, 0, MOD_EXIT)
 		return
 

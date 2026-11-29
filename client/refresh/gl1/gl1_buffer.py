@@ -233,7 +233,7 @@ def R_ApplyGLBuffer(): #void
 
 			if gl1_main.gl1_overbrightbits.value:
 				gl1_image.R_TexEnv(GL.GL_COMBINE)
-				GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, gl1_main.gl1_overbrightbits.value)
+				GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, int(gl1_main.gl1_overbrightbits.value))	# Q2PORT: glTexEnvi takes an int, as the C converts it
 
 			GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
 			GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, gl_buf.tex[1])

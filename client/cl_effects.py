@@ -927,7 +927,7 @@ def CL_BlasterTrail(start, end): #vec3_t, vec3_t
 	time = cl_main.cl.time
 	shared.VectorCopy(start, move)
 	shared.VectorSubtract(end, start, vec)
-	len_ = shared_c.VectorNormalize(vec)
+	len_ = int(shared_c.VectorNormalize(vec))	# Q2PORT: int len, as the C
 	dec = 5
 	shared_c.VectorScale(vec, 5, vec)
 	while len_ > 0:
@@ -1029,7 +1029,7 @@ def CL_FlagTrail(start, end, color): #vec3_t, vec3_t, int
 	time = cl_main.cl.time
 	shared.VectorCopy(start, move)
 	shared.VectorSubtract(end, start, vec)
-	len_ = shared_c.VectorNormalize(vec)
+	len_ = int(shared_c.VectorNormalize(vec))	# Q2PORT: int len, as the C
 	dec = 5
 	shared_c.VectorScale(vec, 5, vec)
 	while len_ > 0:
@@ -1209,7 +1209,7 @@ def CL_RocketTrail(start, end, old): #vec3_t, vec3_t, centity_t *
 	# fire
 	shared.VectorCopy(start, move)
 	shared.VectorSubtract(end, start, vec)
-	len_ = shared_c.VectorNormalize(vec)
+	len_ = int(shared_c.VectorNormalize(vec))	# Q2PORT: int len, as the C
 	dec = 1
 	shared_c.VectorScale(vec, dec, vec)
 	while len_ > 0:
@@ -1308,7 +1308,7 @@ def CL_RailTrail(start, end): #vec3_t, vec3_t
 	shared.VectorCopy(start, move)
 	while len_ > 0:
 
-		len_ -= dec
+		len_ = int(len_ - dec)	# Q2PORT: the C's int len -= 0.75 takes 1 a step
 		if not cl_particles.free_particles:
 
 			return
@@ -1356,7 +1356,7 @@ def CL_IonripperTrail(start, ent): #vec3_t, vec3_t
 	time = cl_main.cl.time
 	shared.VectorCopy(start, move)
 	shared.VectorSubtract(ent, start, vec)
-	len_ = shared_c.VectorNormalize(vec)
+	len_ = int(shared_c.VectorNormalize(vec))	# Q2PORT: int len, as the C
 	dec = 5
 	shared_c.VectorScale(vec, 5, vec)
 	while len_ > 0:
@@ -1651,7 +1651,7 @@ def CL_TrapParticles(ent): #entity_t *
 	end[2] += 64
 	shared.VectorCopy(start, move)
 	shared.VectorSubtract(end, start, vec)
-	len_ = shared_c.VectorNormalize(vec)
+	len_ = int(shared_c.VectorNormalize(vec))	# Q2PORT: int len, as the C
 	dec = 5
 	shared_c.VectorScale(vec, 5, vec)
 	while len_ > 0:
@@ -2476,7 +2476,7 @@ def CL_Nukeblast(self): #cl_sustain_t *
 		p.time = time
 		p.alpha = 1.0
 		p.alphavel = client_h.INSTANT_PARTICLE
-		p.color = colortable[rand.randk() & 3]
+		p.color = nukeblast_colortable[rand.randk() & 3]	# Q2PORT: the function's own static colortable, not the teleport's
 		dir[0] = rand.crandk()
 		dir[1] = rand.crandk()
 		dir[2] = rand.crandk()

@@ -1091,9 +1091,17 @@ Com_PageInMemory(const byte *buffer, int size)
 }
 """
 
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+
 def Q_stricmp (s1, s2): #char *, char* (return int)
 
-	return Q_strcasecmp(s1, s2)
+	# Q2PORT: Yamagi's Q_stricmp is strcasecmp (not Q_strcasecmp, whose -1 orders nothing): the C
+	# locale's tolower changes the ASCII letters only, and the sign gives the order (qsort's skins)
+	if s1 is None or s2 is None:
+		return -1
+	a = s1.translate(_ASCII_LOWER)
+	b = s2.translate(_ASCII_LOWER)
+	return (a > b) - (a < b)
 
 
 def atoi (s): #const char * (returns int), C library atoi: leading whitespace, optional sign, digits, else 0

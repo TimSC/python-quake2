@@ -847,7 +847,7 @@ def IN_Move(cmd): #usercmd_t *
 		# add mouse X/Y movement to cmd
 		if (cl_input.in_strafe.state & 1) or (lookstrafe.value and mlooking):
 
-			cmd.sidemove += m_side.value * mouse_x
+			cmd.sidemove = cl_input.CL_Short(cmd.sidemove + m_side.value * mouse_x)	# Q2PORT: a short, as the C
 		else:
 
 			cl_main.cl.viewangles[shared.YAW] -= m_yaw.value * mouse_x
@@ -857,7 +857,7 @@ def IN_Move(cmd): #usercmd_t *
 			cl_main.cl.viewangles[shared.PITCH] += m_pitch.value * mouse_y
 		else:
 
-			cmd.forwardmove -= m_forward.value * mouse_y
+			cmd.forwardmove = cl_input.CL_Short(cmd.forwardmove - m_forward.value * mouse_y)	# Q2PORT: a short, as the C
 
 		mouse_x = mouse_y = 0
 

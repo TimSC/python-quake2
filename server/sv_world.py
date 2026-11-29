@@ -211,7 +211,7 @@ def SV_LinkEdict (ent): #edict_t *
 	if ent.area.prev:
 		SV_UnlinkEdict (ent)	# unlink from old position
 
-	if ent is sv_game.ge.edicts:
+	if ent is sv_game.ge.edicts[0]:	# Q2PORT: the C's ent == ge->edicts is edict 0, the world (the list itself never matched)
 		return		# don't add the world
 
 	if not ent.inuse:

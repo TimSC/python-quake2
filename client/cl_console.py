@@ -244,6 +244,7 @@ def Con_Dump_f(): #void
 		buffer = con.text[l % con.totallines].ljust(con.linewidth)[:con.linewidth]
 		buffer = buffer.rstrip(" ")
 		buffer = "".join(chr(ord(ch) & 0x7f) for ch in buffer)
+		buffer = buffer.split("\0", 1)[0]	# Q2PORT: the C's fprintf("%s") stops at the first character masked to 0
 
 		f.write("%s\n" % buffer)
 		l += 1

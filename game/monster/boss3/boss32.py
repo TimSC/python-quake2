@@ -451,7 +451,8 @@ def makron_torso_think(self): #edict_t *
 		return
 
 
-	if ++self.s.frame >= boss32_h.FRAME_death320:
+	self.s.frame += 1	# Q2PORT: the C's ++self->s.frame (++x is +(+x) in Python: the frame never advanced)
+	if self.s.frame >= boss32_h.FRAME_death320:
 
 		self.s.frame = boss32_h.FRAME_death301
 

@@ -406,7 +406,7 @@ def SV_NewChaseDir(actor, enemy, dist): #edict_t *, edict_t *, float (static)
 		return
 
 
-	olddir = anglemod((actor.ideal_yaw / 45) * 45)
+	olddir = anglemod(int(actor.ideal_yaw / 45) * 45)	# Q2PORT: the C's (int) truncates to the 45 degrees below
 	turnaround = anglemod(olddir - 180)
 
 	deltax = enemy.s.origin[0] - actor.s.origin[0]

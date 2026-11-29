@@ -128,7 +128,7 @@ def CL_DrawInventory(): #
 	Inv_DrawStringScaled(x, y, "hotkey ### item", scale)
 	Inv_DrawStringScaled(x, y + scale*8, "------ --- ----", scale)
 	y += scale*16
-	for i in range(top, num and i < top + DISPLAY_ITEMS):
+	for i in range(top, min(num, top + DISPLAY_ITEMS)):	# Q2PORT: the C's i < num && i < top + DISPLAY_ITEMS
 
 		item = index[i]
 		# search for a binding
@@ -145,7 +145,7 @@ def CL_DrawInventory(): #
 		string = "%6.6s %3i %s" % (bind, cl_main.cl.inventory[item], cl_main.cl.configstrings[shared.CS_ITEMS + item],) # Com_sprintf
 		if item != selected:
 
-			SetStringHighBit(string)
+			string = SetStringHighBit(string)	# Q2PORT: it returns the changed string
 
 		else:
 

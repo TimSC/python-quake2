@@ -837,7 +837,7 @@ def MenuList_Draw(l: qmenu_h.menulist_s): #menulist_s * (static)
 	vid.Draw_Fill(x - 112,
 		y + l.curvalue * 10 * scale + 10 * scale, 128, 10, 16)
 
-	while l.itemnames[n]: # while (*n)
+	while l.itemnames[n] is not None: # while (*n); Q2PORT: NULL ends the list, "" is a name
 
 		Menu_DrawStringR2LDark(x + (qmenu_h.LCOLUMN_OFFSET * scale),
 			y, l.itemnames[n])
@@ -960,7 +960,7 @@ def NumItemNames(items: list)->int: #const char ** (returns static int)
 	"""
 
 	i = 0
-	while items[i]: # for (i = items; *i; i++)
+	while items[i] is not None: # for (i = items; *i; i++); Q2PORT: NULL ends the list, "" is a name
 		i += 1
 
 
@@ -968,7 +968,7 @@ def NumItemNames(items: list)->int: #const char ** (returns static int)
 
 def SpinControl_DoSlide(s: qmenu_h.menulist_s, dir_: int)->bool: #menulist_s *, int (returns static qboolean)
 
-	if not s.itemnames or not s.itemnames[0]:
+	if not s.itemnames or s.itemnames[0] is None:	# Q2PORT: NULL, not ""
 
 		return False
 
@@ -983,7 +983,7 @@ def SpinControl_DoSlide(s: qmenu_h.menulist_s, dir_: int)->bool: #menulist_s *, 
 		dir_ = -1 if (dir_ <= 0) else 1
 
 		if ((s.curvalue == 0 and dir_ == -1) or
-			(not s.itemnames[s.curvalue + 1] and dir_ == 1)):
+			(s.itemnames[s.curvalue + 1] is None and dir_ == 1)):
 
 			return False
 
@@ -1000,7 +1000,7 @@ def SpinControl_DoSlide(s: qmenu_h.menulist_s, dir_: int)->bool: #menulist_s *, 
 
 def GetSelectedItem(s: qmenu_h.menulist_s)->str: #const menulist_s * (returns static const char *)
 
-	if not s.itemnames or not s.itemnames[0]:
+	if not s.itemnames or s.itemnames[0] is None:	# Q2PORT: NULL, not ""
 
 		return "(empty)"
 

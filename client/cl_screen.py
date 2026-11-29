@@ -410,11 +410,12 @@ def SCR_CalcVrect(): # (static)
 		cvar.Cvar_Set("viewsize", "100")
 
 
-	size = scr_viewsize.value
-	scr_vrect.width = vid.viddef.width * size / 100
-	scr_vrect.height = vid.viddef.height * size / 100
-	scr_vrect.x = (vid.viddef.width - scr_vrect.width) / 2
-	scr_vrect.y = (vid.viddef.height - scr_vrect.height) / 2
+	# Q2PORT: size and vrect_t's fields are ints, and the divisions integer ones, as the C
+	size = int(scr_viewsize.value)
+	scr_vrect.width = vid.viddef.width * size // 100
+	scr_vrect.height = vid.viddef.height * size // 100
+	scr_vrect.x = (vid.viddef.width - scr_vrect.width) // 2
+	scr_vrect.y = (vid.viddef.height - scr_vrect.height) // 2
 
 
 """

@@ -90,11 +90,14 @@ def CopyFile (src, dst): #char *, char *
 
 	clientserver.Com_DPrintf ("CopyFile ({}, {})\n".format(src, dst))
 
-	f1 = open(src, "rb")
-	if not f1:
+	# Q2PORT: open raises where the C's fopen returns NULL; the copy is skipped, as the C
+	try:
+		f1 = open(src, "rb")
+	except OSError:
 		return
-	f2 = open(dst, "wb")
-	if not f2:
+	try:
+		f2 = open(dst, "wb")
+	except OSError:
 		f1.close()
 		return
 
@@ -310,7 +313,7 @@ def SV_WriteServerFile(autosave: bool): #qboolean
 		newtime = time.localtime()
 		comment = "%2i:%i%i %2i/%2i  " % (newtime.tm_hour,
 				newtime.tm_min // 10, newtime.tm_min % 10,
-				newtime.tm_mon + 1, newtime.tm_mday)
+				newtime.tm_mon, newtime.tm_mday)	# Q2PORT: Python's tm_mon counts from 1, the C's (tm_mon + 1) from 0
 		comment = (comment + sv_init.sv.configstrings[shared.CS_NAME])[:32 - 1] #Q_strlcat(comment, sv.configstrings[CS_NAME], sizeof(comment));
 
 	else:
