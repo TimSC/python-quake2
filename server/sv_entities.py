@@ -20,7 +20,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from common import clientserver, collision, entity_delta, movemsg, player_delta
+from common import clientserver, collision, entity_delta, player_delta
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -50,13 +50,13 @@ def write_remove(msg: SizeBuffer, number: int) -> None:
     bits = common_h.U_REMOVE
     if number >= 256:
         bits |= common_h.U_NUMBER16 | common_h.U_MOREBITS1
-    movemsg.MSG_WriteByte(msg, bits & 255)
+    msg.write_byte(bits & 255)
     if bits & 0xff00:
-        movemsg.MSG_WriteByte(msg, (bits >> 8) & 255)
+        msg.write_byte((bits >> 8) & 255)
     if bits & common_h.U_NUMBER16:
-        movemsg.MSG_WriteShort(msg, number)
+        msg.write_short(number)
     else:
-        movemsg.MSG_WriteByte(msg, number)
+        msg.write_byte(number)
 
 
 def write_packet_entities(old: Sequence[shared.entity_state_t],
@@ -71,7 +71,7 @@ def write_packet_entities(old: Sequence[shared.entity_state_t],
     baseline, and one that's gone a remove. The list stops early when the
     message gets near full.
     """
-    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PACKETENTITIES)
+    msg.write_byte(common_h.SvcOp.PACKETENTITIES)
 
     oldindex = newindex = 0
     while newindex < len(new) or oldindex < len(old):
@@ -95,7 +95,7 @@ def write_packet_entities(old: Sequence[shared.entity_state_t],
             write_remove(msg, oldnum)
             oldindex += 1
 
-    movemsg.MSG_WriteShort(msg, 0)  # end of packetentities
+    msg.write_short(0)  # end of packetentities
 
 
 def write_frame_to_client(client: server_h.Client, msg: SizeBuffer) -> None:
@@ -112,16 +112,16 @@ def write_frame_to_client(client: server_h.Client, msg: SizeBuffer) -> None:
         oldframe = client.frames[client.lastframe & common_h.UPDATE_MASK]
         lastframe = client.lastframe
 
-    movemsg.MSG_WriteByte(msg, common_h.SvcOp.FRAME)
-    movemsg.MSG_WriteLong(msg, sv.framenum)
-    movemsg.MSG_WriteLong(msg, lastframe)  # what the delta is from
-    movemsg.MSG_WriteByte(msg, client.suppressed_count)  # packets dropped for the rate
+    msg.write_byte(common_h.SvcOp.FRAME)
+    msg.write_long(sv.framenum)
+    msg.write_long(lastframe)  # what the delta is from
+    msg.write_byte(client.suppressed_count)  # packets dropped for the rate
     client.suppressed_count = 0
 
-    movemsg.MSG_WriteByte(msg, frame.areabytes)
+    msg.write_byte(frame.areabytes)
     msg.write(bytes(frame.areabits[:frame.areabytes]))
 
-    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PLAYERINFO)
+    msg.write_byte(common_h.SvcOp.PLAYERINFO)
     player_delta.write_delta(oldframe.ps if oldframe else None, frame.ps, msg)
 
     baselines = sv.baselines[:sv.numbaselines]
@@ -137,21 +137,21 @@ def fat_pvs(org: np.ndarray) -> bytearray:
     """
     mins = org - 8
     maxs = org + 8
-    leafs = [0] * 64
-    count = collision.CM_BoxLeafnums(mins, maxs, leafs, 64, [0])
+    leafs, _ = collision.world.box_leafnums(mins, maxs, 64)
+    count = len(leafs)
     if count < 1:
-        clientserver.Com_Error(common_h.ERR_FATAL, "SV_FatPVS: count < 1")
-    size = ((collision.CM_NumClusters() + 31) >> 5) << 2
+        clientserver.error(common_h.ERR_FATAL, "SV_FatPVS: count < 1")
+    size = ((collision.world.numclusters + 31) >> 5) << 2
 
     clusters = []
     for leaf in leafs[:count]:
-        cluster = collision.CM_LeafCluster(leaf)
+        cluster = collision.world.leaf_cluster(leaf)
         if cluster not in clusters:
             clusters.append(cluster)
 
-    pvs = np.frombuffer(bytes(collision.CM_ClusterPVS(clusters[0])[:size]), dtype=np.uint8)
+    pvs = np.frombuffer(bytes(collision.world.cluster_pvs(clusters[0])[:size]), dtype=np.uint8)
     for cluster in clusters[1:]:
-        pvs = pvs | np.frombuffer(bytes(collision.CM_ClusterPVS(cluster)[:size]),
+        pvs = pvs | np.frombuffer(bytes(collision.world.cluster_pvs(cluster)[:size]),
                                   dtype=np.uint8)
     _fat_pvs[:size] = pvs.tobytes()
     return _fat_pvs
@@ -171,9 +171,9 @@ def _sendable(ent) -> bool:
 
 def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
     """Whether a client at org (in clientarea) sees or hears ent."""
-    if not collision.CM_AreasConnected(clientarea, ent.areanum):
+    if not collision.world.areas_connected(clientarea, ent.areanum):
         # doors can straddle two areas
-        if not ent.areanum2 or not collision.CM_AreasConnected(clientarea, ent.areanum2):
+        if not ent.areanum2 or not collision.world.areas_connected(clientarea, ent.areanum2):
             return False  # blocked by a door
 
     if ent.s.renderfx & shared.RF_BEAM:
@@ -181,7 +181,7 @@ def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
 
     if ent.num_clusters == -1:
         # in too many leafs to list: go by the head node
-        if not collision.CM_HeadnodeVisible(ent.headnode, pvs):
+        if not collision.world.headnode_visible(ent.headnode, pvs):
             return False
     elif not any(_has_bit(pvs, c) for c in ent.clusternums[:ent.num_clusters]):
         return False
@@ -208,15 +208,15 @@ def build_client_frame(client: server_h.Client) -> None:
     org = (np.asarray(ps.pmove.origin, dtype=np.float32) * np.float32(0.125)
            + ps.viewoffset).astype(np.float32)
 
-    leafnum = collision.CM_PointLeafnum(org)
-    clientarea = collision.CM_LeafArea(leafnum)
-    clientcluster = collision.CM_LeafCluster(leafnum)
+    leafnum = collision.world.point_leafnum(org)
+    clientarea = collision.world.leaf_area(leafnum)
+    clientcluster = collision.world.leaf_cluster(leafnum)
 
-    frame.areabytes = collision.CM_WriteAreaBits(frame.areabits, clientarea)
+    frame.areabytes = collision.world.write_area_bits(frame.areabits, clientarea)
     frame.ps = copy.deepcopy(ps)
 
     pvs = fat_pvs(org)
-    phs = collision.CM_ClusterPHS(clientcluster)
+    phs = collision.world.cluster_phs(clientcluster)
 
     frame.num_entities = 0
     frame.first_entity = svs.next_client_entities
@@ -229,7 +229,7 @@ def build_client_frame(client: server_h.Client) -> None:
             continue
 
         if ent.s.number != e:
-            clientserver.Com_DPrintf("FIXING ENT->S.NUMBER!!!\n")
+            clientserver.dprintf("FIXING ENT->S.NUMBER!!!\n")
             ent.s.number = e
 
         state = svs.client_entities[svs.next_client_entities % svs.num_client_entities]
@@ -254,9 +254,9 @@ def record_demo_message() -> None:
     buf.init(DEMO_MESSAGE_SIZE)
 
     # a frame message without a player state
-    movemsg.MSG_WriteByte(buf, common_h.SvcOp.FRAME)
-    movemsg.MSG_WriteLong(buf, sv_init.sv.framenum)
-    movemsg.MSG_WriteByte(buf, common_h.SvcOp.PACKETENTITIES)
+    buf.write_byte(common_h.SvcOp.FRAME)
+    buf.write_long(sv_init.sv.framenum)
+    buf.write_byte(common_h.SvcOp.PACKETENTITIES)
 
     nostate = shared.entity_state_t()
     for e in range(1, sv_init.server.game.num_edicts):
@@ -264,7 +264,7 @@ def record_demo_message() -> None:
         if ent.inuse and ent.s.number and _sendable(ent):
             entity_delta.write_delta(nostate, ent.s, buf, False, True)
 
-    movemsg.MSG_WriteShort(buf, 0)  # end of packetentities
+    buf.write_short(0)  # end of packetentities
 
     # and the multicasts since the last frame
     buf.write(bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))

@@ -307,7 +307,7 @@ def GL3_BuildLightMap(surf, offsetInLMbuf, stride): #msurface_t *, int, int
 	if (surf.texinfo.flags &
 		(shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66 | shared.SURF_WARP)):
 
-		clientserver.Com_Error(shared.ERR_DROP, "GL3_BuildLightMap called for non-lit surface")
+		clientserver.error(shared.ERR_DROP, "GL3_BuildLightMap called for non-lit surface")
 
 	smax = (surf.extents[0] >> 4) + 1
 	tmax = (surf.extents[1] >> 4) + 1
@@ -328,7 +328,7 @@ def GL3_BuildLightMap(surf, offsetInLMbuf, stride): #msurface_t *, int, int
 
 	if size > 34*34*3:
 
-		clientserver.Com_Error(shared.ERR_DROP, "Bad s_blocklights size")
+		clientserver.error(shared.ERR_DROP, "Bad s_blocklights size")
 
 	# count number of lightmaps surf actually has
 	numMaps = 0

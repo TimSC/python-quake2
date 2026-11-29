@@ -395,7 +395,7 @@ def R_SetBufferIndices(primitive, vertices_num): #GLenum, GLuint
 			idx_ptr += 3
 	else:
 		from common import clientserver
-		clientserver.Com_DPrintf("{}: no such primitive {}\n".format(__name__, primitive))
+		clientserver.dprintf("{}: no such primitive {}\n".format(__name__, primitive))
 		return
 
 	# GLBUFFER_VERTEX() must be called as many times as vertices_num

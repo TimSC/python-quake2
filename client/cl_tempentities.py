@@ -21,7 +21,7 @@ import numpy as np
 from client import cl_effects, cl_main, cl_particles, cl_view, ref
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, movemsg, netchan
+from common import clientserver, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
@@ -223,13 +223,13 @@ def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
 
 def _read_pos(msg: SizeBuffer) -> np.ndarray:
     pos = _vector()
-    movemsg.MSG_ReadPos(msg, pos)
+    msg.read_pos(pos)
     return pos
 
 
 def _read_dir(msg: SizeBuffer) -> np.ndarray:
     direction = _vector()
-    movemsg.MSG_ReadDir(msg, direction)
+    msg.read_dir(direction)
     return direction
 
 
@@ -345,7 +345,7 @@ class TempEntities:
         for beam in beams:
             if not beam.model or beam.endtime < time:
                 return beam, False
-        clientserver.Com_Printf("beam list overflow!\n")
+        clientserver.printf("beam list overflow!\n")
         return None, False
 
     @staticmethod
@@ -368,10 +368,10 @@ class TempEntities:
     def parse(self) -> None:
         """Reads one svc_temp_entity from the message."""
         msg = netchan.net_message
-        kind = movemsg.MSG_ReadByte(msg)
+        kind = msg.read_byte()
         handler = TEMP_ENTITIES.get(kind)
         if handler is None:
-            clientserver.Com_Error(common_h.ERR_DROP, "CL_ParseTEnt: bad type")
+            clientserver.error(common_h.ERR_DROP, "CL_ParseTEnt: bad type")
             return
         handler(self, msg, kind)
 
@@ -411,9 +411,9 @@ class TempEntities:
         self.smoke_and_flash(pos)
 
     def _splash(self, msg: SizeBuffer, kind: int) -> None:
-        count = movemsg.MSG_ReadByte(msg)
+        count = msg.read_byte()
         pos, direction = _read_pos(msg), _read_dir(msg)
-        splash = movemsg.MSG_ReadByte(msg)
+        splash = msg.read_byte()
         color = SPLASH_COLORS[splash] if 0 <= splash < len(SPLASH_COLORS) else 0x00
         cl_particles.particle_effect(pos, direction, color, count)
         if splash != shared.SPLASH_SPARKS:
@@ -428,9 +428,9 @@ class TempEntities:
 
     def _counted_sparks(self, msg: SizeBuffer, kind: int) -> None:
         """Laser, welding and tunnel sparks: a count and color from the server."""
-        count = movemsg.MSG_ReadByte(msg)
+        count = msg.read_byte()
         pos, direction = _read_pos(msg), _read_dir(msg)
-        color = movemsg.MSG_ReadByte(msg)
+        color = msg.read_byte()
         if kind == TE.TE_TUNNEL_SPARKS.value:
             cl_particles.particle_effect3(pos, direction, color, count)
             return
@@ -529,7 +529,7 @@ class TempEntities:
         laser.endtime = time + 100
 
     def _beam(self, msg: SizeBuffer, model: str, with_offset: bool) -> None:
-        ent = movemsg.MSG_ReadShort(msg)
+        ent = msg.read_short()
         start, end = _read_pos(msg), _read_pos(msg)
         offset = _read_pos(msg) if with_offset else _vector()
         if not self.models[model]:
@@ -546,7 +546,7 @@ class TempEntities:
         self._beam(msg, "grapple_cable", True)
 
     def _heat_beam(self, msg: SizeBuffer, kind: int) -> None:
-        ent = movemsg.MSG_ReadShort(msg)
+        ent = msg.read_short()
         start, end = _read_pos(msg), _read_pos(msg)
         model = self.models["heatbeam"]
         if not model:
@@ -560,13 +560,13 @@ class TempEntities:
             self._set_beam(beam, ent, 0, model, start, end, offset, 200 if reused else 100)
 
     def _lightning(self, msg: SizeBuffer, kind: int) -> None:
-        src = movemsg.MSG_ReadShort(msg)
+        src = msg.read_short()
         if src < 0:
-            clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
+            clientserver.error(common_h.ERR_DROP, "%s: unexpected message end",
                                    "CL_ParseLightning")
-        dest = movemsg.MSG_ReadShort(msg)
+        dest = msg.read_short()
         if dest < 0:
-            clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
+            clientserver.error(common_h.ERR_DROP, "%s: unexpected message end",
                                    "CL_ParseLightning")
         start, end = _read_pos(msg), _read_pos(msg)
         model = self.models["lightning"]
@@ -616,11 +616,11 @@ class TempEntities:
 
     def _flashlight(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
-        cl_effects.flashlight(movemsg.MSG_ReadShort(msg), pos)
+        cl_effects.flashlight(msg.read_short(), pos)
 
     def _forcewall(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
-        cl_effects.force_wall(start, end, movemsg.MSG_ReadByte(msg))
+        cl_effects.force_wall(start, end, msg.read_byte())
 
     def _heatbeam_steam(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
@@ -635,38 +635,38 @@ class TempEntities:
         cl_effects.particle_smoke_effect(_read_pos(msg), up, 0, 20, 20)
 
     def _steam(self, msg: SizeBuffer, kind: int) -> None:
-        sustain_id = movemsg.MSG_ReadShort(msg)
+        sustain_id = msg.read_short()
         if sustain_id == -1:
             # an instant effect
-            count = movemsg.MSG_ReadByte(msg)
+            count = msg.read_byte()
             pos, direction = _read_pos(msg), _read_dir(msg)
-            color = movemsg.MSG_ReadByte(msg) & 0xFF
-            magnitude = movemsg.MSG_ReadShort(msg)
+            color = msg.read_byte() & 0xFF
+            magnitude = msg.read_short()
             cl_effects.particle_steam_effect(pos, direction, color, count, magnitude)
             return
         s = self._free_sustain()
         s.id = sustain_id
-        s.count = movemsg.MSG_ReadByte(msg)
-        movemsg.MSG_ReadPos(msg, s.org)
-        movemsg.MSG_ReadDir(msg, s.dir)
-        s.color = movemsg.MSG_ReadByte(msg) & 0xFF
-        s.magnitude = movemsg.MSG_ReadShort(msg)
-        s.endtime = cl_main.cl.time + movemsg.MSG_ReadLong(msg)
+        s.count = msg.read_byte()
+        msg.read_pos(s.org)
+        msg.read_dir(s.dir)
+        s.color = msg.read_byte() & 0xFF
+        s.magnitude = msg.read_short()
+        s.endtime = cl_main.cl.time + msg.read_long()
         s.think = cl_effects.steam_sustain
         s.thinkinterval = 100
         s.nextthink = cl_main.cl.time
 
     def _widow_beam_out(self, msg: SizeBuffer, kind: int) -> None:
-        sustain_id = movemsg.MSG_ReadShort(msg)
+        sustain_id = msg.read_short()
         s = self._free_sustain()
         s.id = sustain_id
-        movemsg.MSG_ReadPos(msg, s.org)
+        msg.read_pos(s.org)
         self._start_sustain(s, 2100, cl_effects.widow_beam_out)
 
     def _nuke_blast(self, msg: SizeBuffer, kind: int) -> None:
         s = self._free_sustain()
         s.id = 21000
-        movemsg.MSG_ReadPos(msg, s.org)
+        msg.read_pos(s.org)
         self._start_sustain(s, 1000, cl_effects.nuke_blast)
 
     @staticmethod

@@ -455,17 +455,17 @@ def add_entities() -> None:
     servertime = cl.frame.server_time
     if cl.time > servertime:
         if cl_main.client.cvars.showclamp.value:
-            clientserver.Com_Printf("high clamp %i\n", cl.time - servertime)
+            clientserver.printf("high clamp %i\n", cl.time - servertime)
         cl.time = servertime
         cl.lerpfrac = 1.0
     elif cl.time < servertime - 100:
         if cl_main.client.cvars.showclamp.value:
-            clientserver.Com_Printf("low clamp %i\n", servertime - 100 - cl.time)
+            clientserver.printf("low clamp %i\n", servertime - 100 - cl.time)
         cl.time = servertime - 100
         cl.lerpfrac = 0
     else:
         cl.lerpfrac = 1.0 - (servertime - cl.time) * 0.01
-    if frame.cl_timedemo.value:
+    if frame.cvars.timedemo.value:
         cl.lerpfrac = 1.0
 
     calc_view_values()

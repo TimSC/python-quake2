@@ -108,7 +108,7 @@ def push_menu(framework: qmenu.MenuFramework | None) -> None:
     """Opens a menu; opening the active one closes it."""
     if framework is None:
         return
-    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.Com_ServerState():
+    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
         cvar.Cvar_Set("paused", "1")
     if _ogg_paused_with_game(vorbis.PLAY):
         cmdparser.Cbuf_AddText("ogg toggle\n")
@@ -125,7 +125,7 @@ def push_menu(framework: qmenu.MenuFramework | None) -> None:
             pop_menu()
 
     if len(stack.layers) >= MAX_MENU_DEPTH:
-        clientserver.Com_Printf("Too many open menus!\n")
+        clientserver.printf("Too many open menus!\n")
         return
     stack.layers.append(framework)
     stack.enter_sound = True

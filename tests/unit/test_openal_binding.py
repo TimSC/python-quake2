@@ -99,7 +99,7 @@ import pytest
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
             assert ch.voice.source.get_send(0)[0] is backend.reverb_slot
             sound.s_occlusion_strength.value = 0.5
-            with patch('client.sound.openal.collision.CM_BoxTrace',
+            with patch('client.sound.openal.collision.world.box_trace',
                        return_value=SimpleNamespace(fraction=0.5)):
                 backend._spatialize(ch)
             assert ch.voice.source.direct_filter is backend.occlusion_filter

@@ -5,9 +5,9 @@ sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backends.unix import system
 from client import cl_main, cl_parse
-from common import movemsg
 from server import sv_entities, sv_send
 from client import cl_main
+from common.sizebuf import SizeBuffer
 seen = {"state": None, "n": 0}
 msgs = collections.Counter()
 calls = collections.Counter()
@@ -27,7 +27,7 @@ def CL_Frame(*args):
 	if time.time() - seen["t0"] > 40:
 		sys.stdout.flush(); os._exit(0)
 cl_main.run_frame = CL_Frame
-orig_rb = movemsg.MSG_ReadByte
+orig_rb = SizeBuffer.read_byte
 for name in ("parse_frame",):
 	o = getattr(cl_parse, name)
 	def w(*a, _o=o, _n=name):

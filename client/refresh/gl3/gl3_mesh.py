@@ -36,7 +36,6 @@ import numpy as np
 import OpenGL.GL as GL
 
 from common import clientserver
-from common import movemsg
 from q2data import md2 as q2md2
 from common.header import shared
 from common.shared import shared as shared_c
@@ -44,6 +43,7 @@ from client.refresh.gl3.header import local
 from client.refresh.gl3.header import model as model_h
 from client.refresh.gl3.header import hmm
 from client.refresh.gl3 import gl3_draw, gl3_image, gl3_light, gl3_main, gl3_misc, gl3_shaders
+from common import sizebuf
 
 #include "header/local.h"
 
@@ -56,7 +56,7 @@ POWERSUIT_SCALE = 4.0 # vid/header/ref.h
 
 # static float r_avertexnormals[NUMVERTEXNORMALS][3] = { #include "../constants/anorms.h" };
 # Q2PORT: the same table as common's bytedirs, used directly
-r_avertexnormals = movemsg.bytedirs
+r_avertexnormals = sizebuf.VERTEX_NORMALS
 
 def _LoadAnormtab(): # Q2PORT: #include "../constants/anormtab.h", from the copy in gl1/
 
@@ -466,13 +466,13 @@ def CullAliasModel(bbox, e): #vec3_t [8], entity_t * (returns qboolean)
 
 	if (e.frame >= paliashdr.num_frames) or (e.frame < 0):
 
-		clientserver.Com_DPrintf("R_CullAliasModel {}: no such frame {}\n".format(
+		clientserver.dprintf("R_CullAliasModel {}: no such frame {}\n".format(
 				model.name, e.frame))
 		e.frame = 0
 
 	if (e.oldframe >= paliashdr.num_frames) or (e.oldframe < 0):
 
-		clientserver.Com_DPrintf("R_CullAliasModel {}: no such oldframe {}\n".format(
+		clientserver.dprintf("R_CullAliasModel {}: no such oldframe {}\n".format(
 				model.name, e.oldframe))
 		e.oldframe = 0
 
@@ -762,7 +762,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 	if ((entity.frame >= paliashdr.num_frames) or
 		(entity.frame < 0)):
 
-		clientserver.Com_DPrintf("R_DrawAliasModel {}: no such frame {}\n".format(
+		clientserver.dprintf("R_DrawAliasModel {}: no such frame {}\n".format(
 				model.name, entity.frame))
 		entity.frame = 0
 		entity.oldframe = 0
@@ -770,7 +770,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 	if ((entity.oldframe >= paliashdr.num_frames) or
 		(entity.oldframe < 0)):
 
-		clientserver.Com_DPrintf("R_DrawAliasModel {}: no such oldframe {}\n".format(
+		clientserver.dprintf("R_DrawAliasModel {}: no such oldframe {}\n".format(
 				model.name, entity.oldframe))
 		entity.frame = 0
 		entity.oldframe = 0

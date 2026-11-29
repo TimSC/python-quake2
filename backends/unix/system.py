@@ -82,7 +82,7 @@ def Sys_Error (error):
 """
 	cl_main.shutdown ()
 
-	frame.Qcommon_Shutdown ()
+	frame.shutdown ()
 	""" 
     va_start (argptr,error);
     vsprintf (string,error,argptr);
@@ -132,7 +132,7 @@ void floating_point_exception_handler(int whatever)
 def Sys_Quit ():
 
 	cl_main.shutdown ()
-	frame.Qcommon_Shutdown ()
+	frame.shutdown ()
 	#fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
 	sys.stdout.flush() # Q2PORT: _exit does not flush python's buffered stdout
 	os._exit(0)
@@ -153,7 +153,7 @@ def Sys_ConsoleInput(): # (returns char *)
 	#struct timeval timeout;
 
 	# Q2PORT: env Q2STDIN=1 also reads terminal commands in the GUI build (default off)
-	if (frame.dedicated is None or not frame.dedicated.value) and os.environ.get("Q2STDIN") != "1":
+	if (frame.cvars.dedicated is None or not frame.cvars.dedicated.value) and os.environ.get("Q2STDIN") != "1":
 		return None
 
 	if not stdin_active:
@@ -440,7 +440,7 @@ def Sys_Mkdir(path: str): #const char *
 		try:
 			os.mkdir(path, 0o755)
 		except OSError:
-			clientserver.Com_Error(shared.ERR_FATAL, "Couldn't create dir %s\n", path)
+			clientserver.error(shared.ERR_FATAL, "Couldn't create dir %s\n", path)
 
 def Sys_IsDir(path: str)->bool: #const char * (returns qboolean)
 
@@ -499,7 +499,7 @@ def Sys_Remove(path: str): #const char *
 
 	except OSError as err:
 
-		clientserver.Com_Printf("%s: remove %s: %s\n",
+		clientserver.printf("%s: remove %s: %s\n",
 			"Sys_Remove", path, err.strerror)
 
 def Sys_RemoveDir(path: str): #const char *
@@ -539,7 +539,7 @@ def Sys_Realpath(inpath: str): #const char *, char *, size_t (returns qboolean)
 
 	if not os.path.exists(inpath):
 
-		clientserver.Com_Printf("Couldn't get realpath for %s\n", inpath)
+		clientserver.printf("Couldn't get realpath for %s\n", inpath)
 		return False, ""
 
 	return True, os.path.realpath(inpath)
@@ -566,7 +566,7 @@ def Sys_FreeLibrary(handle): #void *
 		try:
 			_ctypes.dlclose(handle._handle)
 		except OSError as err:
-			clientserver.Com_Error(shared.ERR_FATAL, "dlclose failed on {}: {}".format(handle, err))
+			clientserver.error(shared.ERR_FATAL, "dlclose failed on {}: {}".format(handle, err))
 
 def Sys_LoadLibrary(path: str, sym: str): #const char *, const char *, void ** (returns void *entry, void *handle)
 
@@ -585,7 +585,7 @@ def Sys_LoadLibrary(path: str, sym: str): #const char *, const char *, void ** (
 
 	if not module:
 
-		clientserver.Com_Printf("{} failed: {}\n".format("Sys_LoadLibrary", dlerror))
+		clientserver.printf("{} failed: {}\n".format("Sys_LoadLibrary", dlerror))
 		return None, None
 
 	if sym:
@@ -594,7 +594,7 @@ def Sys_LoadLibrary(path: str, sym: str): #const char *, const char *, void ** (
 
 		if not entry:
 
-			clientserver.Com_Printf("{} failed: {}\n".format("Sys_LoadLibrary", "undefined symbol: {}".format(sym)))
+			clientserver.printf("{} failed: {}\n".format("Sys_LoadLibrary", "undefined symbol: {}".format(sym)))
 			Sys_FreeLibrary(module)
 			return None, None
 
@@ -602,7 +602,7 @@ def Sys_LoadLibrary(path: str, sym: str): #const char *, const char *, void ** (
 
 		entry = None
 
-	clientserver.Com_DPrintf("{} succeeded: {}\n".format("Sys_LoadLibrary", path))
+	clientserver.dprintf("{} succeeded: {}\n".format("Sys_LoadLibrary", path))
 
 	handle = module
 
@@ -654,7 +654,7 @@ def main (): #int argc, char **argv
 		# Are we portable?
 		if argv[i] == "-portable":
 
-			frame.is_portable = True
+			frame.state.is_portable = True
 
 
 		# Inject a custom data dir.
@@ -703,7 +703,7 @@ def main (): #int argc, char **argv
 
 
 
-	frame.Qcommon_Init() #argc, argv
+	frame.init() #argc, argv
 
 	#fcntl(0, F_SETFL, fcntl (0, F_GETFL, 0) | FNDELAY)
 
@@ -718,12 +718,12 @@ def main (): #int argc, char **argv
 	# Release music, the playback device and the window on the frame thread,
 	# including when an interrupt or a test unwinds the main loop.
 	try:
-		frame.Qcommon_Mainloop()
+		frame.main_loop()
 	finally:
 		try:
 			cl_main.shutdown()
 		finally:
-			frame.Qcommon_Shutdown()
+			frame.shutdown()
 
 """void Sys_CopyProtect(void)
 {

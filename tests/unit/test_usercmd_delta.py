@@ -1,4 +1,4 @@
-from common import movemsg, usercmd_delta
+from common import usercmd_delta
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -35,7 +35,7 @@ def test_round_trip():
                   buttons=1, impulse=8, lightlevel=99)
     buf = new_buffer()
     usercmd_delta.write_delta(buf, old, new)
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     bits = buf.data[0]
     assert bits == C.CM_ANGLE1 | C.CM_ANGLE3 | C.CM_SIDE | C.CM_BUTTONS | C.CM_IMPULSE
     out = shared.usercmd_t()
@@ -49,7 +49,7 @@ def test_truncated_message_gives_masked_bytes():
     buf = new_buffer()
     usercmd_delta.write_delta(buf, command(), command(buttons=3, msec=10))
     buf.cursize = 1  # only the bits byte arrived
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     out = shared.usercmd_t()
     usercmd_delta.read_delta(buf, command(), out)
     # reading past the end gives -1, stored as 255 in the C's byte fields

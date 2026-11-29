@@ -160,10 +160,10 @@ def Cmd_CompleteMapCommand(partial: str) -> str:  # noqa: N802
     if len(matches) == 1:
         return matches[0][:255]
     if len(matches) > 1:
-        clientserver.Com_Printf("\n=================\n\n")
+        clientserver.printf("\n=================\n\n")
         matches.sort()
         for name in matches:
-            clientserver.Com_Printf(f"{name}\n")
+            clientserver.printf(f"{name}\n")
         for j, c in enumerate(matches[0]):
             if any(j >= len(m) or m[j].lower() != c.lower() for m in matches[1:]):
                 break

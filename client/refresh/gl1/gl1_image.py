@@ -279,7 +279,7 @@ def R_TextureMode(string): #const char *
 
 	if i == num_modes:
 
-		clientserver.Com_Printf("bad filter name '{}'\n".format(string))
+		clientserver.printf("bad filter name '{}'\n".format(string))
 		return
 
 	gl_filter_min = modes[i].minimize
@@ -383,7 +383,7 @@ def R_TextureAlphaMode(string): #const char *
 
 	if i == num_alpha_modes:
 
-		clientserver.Com_Printf("bad alpha texture mode name\n")
+		clientserver.printf("bad alpha texture mode name\n")
 		return
 
 	gl_tex_alpha_format = gl_alpha_modes[i].mode
@@ -407,7 +407,7 @@ def R_TextureSolidMode(string): #const char *
 
 	if i == num_solid_modes:
 
-		clientserver.Com_Printf("bad solid texture mode name\n")
+		clientserver.printf("bad solid texture mode name\n")
 		return
 
 	gl_tex_solid_format = gl_solid_modes[i].mode
@@ -424,7 +424,7 @@ def R_ImageList_f(): #void
 		"PAL"
 	]
 
-	clientserver.Com_Printf("------------------\n")
+	clientserver.printf("------------------\n")
 	texels = 0
 	used = 0
 
@@ -463,15 +463,15 @@ def R_ImageList_f(): #void
 		else:
 			imageType = '?'
 
-		clientserver.Com_Printf("{}{} {:3d} {:3d} {}: {} ({}x{}) {}\n".format(
+		clientserver.printf("{}{} {:3d} {:3d} {}: {} ({}x{}) {}\n".format(
 				isScrap, imageType, image.upload_width, image.upload_height,
 				palstrings[image.paletted], image.name,
 				image.width, image.height, in_use))
 
-	clientserver.Com_Printf("Total texel count (not counting mipmaps): {}\n".format(
+	clientserver.printf("Total texel count (not counting mipmaps): {}\n".format(
 			texels))
 	freeup = R_ImageHasFreeSpace()
-	clientserver.Com_Printf("Used {} of {} / {} images{}.\n".format(
+	clientserver.printf("Used {} of {} / {} images{}.\n".format(
 		used, image_max, MAX_GLTEXTURES, ", has free space" if freeup else ""))
 
 """
@@ -644,7 +644,7 @@ def R_Upload32Soft(data, width, height, mipmap): #unsigned *, size_t, size_t, qb
 	if scaled_width * scaled_height > len(scaled) // 4:
 
 		# this can't really happen (because they're clamped to 256 above), but whatever
-		clientserver.Com_Error(shared.ERR_DROP, "{}: too big".format("R_Upload32Soft"))
+		clientserver.error(shared.ERR_DROP, "{}: too big".format("R_Upload32Soft"))
 		return False
 
 	# scan the texture for any non-255 alpha
@@ -848,7 +848,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 		if numgltextures == MAX_GLTEXTURES:
 
-			clientserver.Com_Error(shared.ERR_DROP, "{}: MAX_GLTEXTURES".format("R_LoadPic"))
+			clientserver.error(shared.ERR_DROP, "{}: MAX_GLTEXTURES".format("R_LoadPic"))
 
 		numgltextures += 1
 
@@ -856,7 +856,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 	if len(name) >= shared.MAX_QPATH: # sizeof(image->name)
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: \"{}\" is too long".format("R_LoadPic", name))
+		clientserver.error(shared.ERR_DROP, "{}: \"{}\" is too long".format("R_LoadPic", name))
 		return None
 
 	image.name = name
@@ -921,7 +921,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 		else:
 
-			clientserver.Com_Error(shared.ERR_FATAL, "Error: texture '{}' has {} bits per pixel, only 8 and 32 supported!\n".format(
+			clientserver.error(shared.ERR_FATAL, "Error: texture '{}' has {} bits per pixel, only 8 and 32 supported!\n".format(
 				name, bits)) # Sys_Error
 
 		if texnum != -1:
@@ -930,7 +930,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 			if nolerp and texnum >= gl1_scrap.MAX_SCRAPS_NOLERP:
 
-				clientserver.Com_Printf("{}: Nolerp image stored to lerp\n".format(name))
+				clientserver.printf("{}: Nolerp image stored to lerp\n".format(name))
 
 			image.texnum = TEXNUM_SCRAPS + texnum
 			image.scrap = True
@@ -963,7 +963,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 				if height == 0 or scale == 0:
 
-					clientserver.Com_Error(shared.ERR_DROP, "{}: invalid dimensions".format("R_LoadPic"))
+					clientserver.error(shared.ERR_DROP, "{}: invalid dimensions".format("R_LoadPic"))
 					return None
 
 				image_converted = bytearray(width * height * scale * scale)
@@ -1012,7 +1012,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 		else:
 
-			clientserver.Com_DPrintf(
+			clientserver.dprintf(
 					"Warning, image '{}' has hi-res replacement smaller than the original! ({} x {}) < ({} x {})\n".format(
 					name, image.width, image.height, realwidth, realheight))
 
@@ -1050,7 +1050,7 @@ def R_FindImage(originname, type): #const char *, imagetype_t (returns image_t *
 	len_ = len(name) - len(ext) - 1 # (ext - name) - 1
 	if (len_ < 1) or (len_ > 256 - 1):
 
-		clientserver.Com_DPrintf("{}: Bad filename {}\n".format("R_FindImage", name))
+		clientserver.dprintf("{}: Bad filename {}\n".format("R_FindImage", name))
 		return None
 
 	namewe = name[:len_]
@@ -1073,7 +1073,7 @@ def R_FindImage(originname, type): #const char *, imagetype_t (returns image_t *
 
 	if image is None and gl1_main.r_validation.value > 0:
 
-		clientserver.Com_Printf("{}: can't load {}\n".format("R_FindImage", name))
+		clientserver.printf("{}: can't load {}\n".format("R_FindImage", name))
 
 	return image
 
@@ -1185,7 +1185,7 @@ def R_InitImages(): #void
 
 		if not gl1_main.gl_state.d_16to8table:
 
-			clientserver.Com_Error(shared.ERR_FATAL, "{}: Couldn't load pics/16to8.pcx".format(
+			clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/16to8.pcx".format(
 				"R_InitImages"))
 
 	if g == 1:

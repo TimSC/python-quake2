@@ -134,7 +134,7 @@ def _write_buffer(handle: DownloadHandle, data: bytes) -> None:
 def _progress(handle: DownloadHandle, total: int, now: int, uptotal: int, upnow: int) -> int:
     if now:
         handle.downloaded = now
-        clientserver.Com_DPrintf("CL_HTTP_CurlProgressCB: Downloaded %d/%d\n", handle.downloaded,
+        clientserver.dprintf("CL_HTTP_CurlProgressCB: Downloaded %d/%d\n", handle.downloaded,
                                  handle.file_size)
     return 0
 
@@ -196,7 +196,7 @@ class HttpDownloads:
         # the server chooses the URL: only HTTP(S), or cURL would fail each
         # download and the map wouldn't load (a port fix)
         if url[:7].lower() != "http://" and url[:8].lower() != "https://":
-            clientserver.Com_Printf("HTTP download: Ignoring a download server that isn't "
+            clientserver.printf("HTTP download: Ignoring a download server that isn't "
                                     "http:// or https://: %s\n", url)
             self.server = ""
             return
@@ -246,7 +246,7 @@ class HttpDownloads:
             self.queue_file(shared_c.COM_StripExtension(remote) + ".filelist")
 
         self.pending_count += 1  # finishing it is now certain
-        clientserver.Com_Printf("HTTP download: %s - Queued\n", entry.path)
+        clientserver.printf("HTTP download: %s - Queued\n", entry.path)
         return True
 
     def pending(self) -> bool:
@@ -275,14 +275,14 @@ class HttpDownloads:
         extension = lower[dot + 1:]
         pak = extension in PAK_TYPES
         if not pak and extension not in FILE_TYPES:
-            clientserver.Com_Printf("HTTP download: Illegal file type '%s' in filelist\n",
+            clientserver.printf("HTTP download: Illegal file type '%s' in filelist\n",
                                     extension)
             return
         # @: game local, downloaded even when the base game has it
         game_local = path.startswith("@")
         if game_local:
             if pak:
-                clientserver.Com_Printf(
+                clientserver.printf(
                     "HTTP download: @ prefix used on a pak file '%s' in filelist\n", path)
                 return
             path = path[1:]
@@ -290,7 +290,7 @@ class HttpDownloads:
         # in a directory, paks at the top
         if (".." in path or "//" in path or "\\" in path
                 or (not pak and "/" not in path) or (pak and "/" in path)):
-            clientserver.Com_Printf("HTTP download: Illegal path '%s' in filelist\n", path)
+            clientserver.printf("HTTP download: Illegal path '%s' in filelist\n", path)
             return
         if pak:
             # paks are looked for here, the file system doesn't know them
@@ -341,7 +341,7 @@ class HttpDownloads:
             try:
                 handle.file = open(handle.file_path, "wb")  # closed when it's done
             except OSError:
-                clientserver.Com_Printf("HTTP download: Couldn't open %s for writing\n",
+                clientserver.printf("HTTP download: Couldn't open %s for writing\n",
                                         handle.file_path)
                 self._remove_from_queue(entry)
                 self.pending_count -= 1
@@ -380,7 +380,7 @@ class HttpDownloads:
         try:
             self.multi.add_handle(curl)
         except pycurl.error as err:
-            clientserver.Com_Printf("HTTP download: cURL error - %s\n", err.args[-1])
+            clientserver.printf("HTTP download: cURL error - %s\n", err.args[-1])
             self._remove_from_queue(entry)
             handle.entry = None
             if handle.file:
@@ -391,7 +391,7 @@ class HttpDownloads:
                 self.pending_count -= 1
             return
         self.handle_count += 1
-        clientserver.Com_DPrintf("CL_StartHTTPDownload: Fetching %s...\n", handle.url)
+        clientserver.dprintf("CL_StartHTTPDownload: Fetching %s...\n", handle.url)
         entry.state = QueueState.RUNNING
 
     def _start_next(self) -> None:
@@ -425,7 +425,7 @@ class HttpDownloads:
         if result in (pycurl.E_HTTP_RETURNED_ERROR, pycurl.E_OK):
             code = curl.getinfo(pycurl.RESPONSE_CODE)
             if code == 404:
-                clientserver.Com_Printf("HTTP download: %s - File Not Found\n", entry.path)
+                clientserver.printf("HTTP download: %s - File Not Found\n", entry.path)
                 if is_pak(entry.path):
                     self.downloading_pak = False
                 if is_file:
@@ -437,7 +437,7 @@ class HttpDownloads:
                     self.quirks.error = True  # the precacher tries UDP
                     is_file = False
             elif code == 200:
-                clientserver.Com_Printf("HTTP download: %s - OK\n", entry.path)
+                clientserver.printf("HTTP download: %s - OK\n", entry.path)
                 if not is_file and self.abort == Abort.NONE:
                     self._parse_filelist(handle)
                     self._remove_from_queue(entry)
@@ -445,7 +445,7 @@ class HttpDownloads:
             else:
                 broken = True  # anything else is fatal
         elif not broken:
-            clientserver.Com_Printf("HTTP download: cURL error - %s\n", error)
+            clientserver.printf("HTTP download: cURL error - %s\n", error)
             if is_file:
                 system.Sys_Remove(handle.file_path)
                 is_file = False
@@ -454,7 +454,7 @@ class HttpDownloads:
             handle.entry = None
 
         if broken:
-            clientserver.Com_Printf("HTTP download: %s - Server broken, aborting\n", entry.path)
+            clientserver.printf("HTTP download: %s - Server broken, aborting\n", entry.path)
             if is_pak(entry.path):
                 self.downloading_pak = False
             if is_file:
@@ -491,7 +491,7 @@ class HttpDownloads:
             for curl, result, error in messages:
                 handle = next((h for h in self.handles if h.curl is curl), None)
                 if handle is None:
-                    clientserver.Com_Error(shared.ERR_DROP,
+                    clientserver.error(shared.ERR_DROP,
                                            "CL_FinishHTTPDownload: Handle not found")
                     return
                 self._finished(handle, curl, result, error)
@@ -526,7 +526,7 @@ class HttpDownloads:
             if code != pycurl.E_CALL_MULTI_PERFORM:
                 break
         if code != pycurl.E_MULTI_OK:
-            clientserver.Com_Printf("HTTP download: cURL error - %s\n", error)
+            clientserver.printf("HTTP download: cURL error - %s\n", error)
             self.cancel(True)
         if (self.pending_count and self.abort == Abort.NONE
                 and self.handle_count < self.cvars.max_connections.value

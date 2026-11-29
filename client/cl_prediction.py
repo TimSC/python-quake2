@@ -68,7 +68,7 @@ def check_prediction_error() -> None:
         return
 
     if cl_main.client.cvars.showmiss.value and delta.any():
-        clientserver.Com_Printf("prediction miss on %i: %i\n", cl.frame.server_frame,
+        clientserver.printf("prediction miss on %i: %i\n", cl.frame.server_frame,
                                 int(delta.sum()))
     cl.predicted_origins[frame][:] = pmove_state.origin
     # kept for interpolating the error away
@@ -98,13 +98,13 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
             headnode = cmodel.headnode
             angles = ent.angles
         else:
-            headnode = collision.CM_HeadnodeForBox(*entity_bbox(ent.solid))
+            headnode = collision.world.headnode_for_box(*entity_bbox(ent.solid))
             angles = shared_c.vec3_origin  # boxes don't rotate
 
         if tr.allsolid:
             return tr
 
-        hit = collision.CM_TransformedBoxTrace(start, end, mins, maxs, headnode,
+        hit = collision.world.transformed_box_trace(start, end, mins, maxs, headnode,
                                                shared.MASK_PLAYERSOLID, ent.origin, angles)
         if hit.allsolid or hit.startsolid or hit.fraction < tr.fraction:
             # the entity's state stands in for the server's edict
@@ -118,7 +118,7 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
 def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
           end: np.ndarray) -> shared.trace_t:
     """Traces a box through the world and the frame's solid entities, as the player moves."""
-    tr = collision.CM_BoxTrace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+    tr = collision.world.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
     if tr.fraction < 1.0:
         # the world; pmove only checks that something was hit
         tr.ent = 1
@@ -127,13 +127,13 @@ def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
 
 def point_contents(point: np.ndarray) -> int:
     """The contents at a point, in the world and in the frame's brush models."""
-    contents = collision.CM_PointContents(point, 0)
+    contents = collision.world.point_contents(point, 0)
     for ent in _frame_entities():
         if ent.solid != SOLID_BMODEL:
             continue
         cmodel = cl_main.cl.model_clip[ent.modelindex]
         if cmodel:
-            contents |= collision.CM_TransformedPointContents(point, cmodel.headnode,
+            contents |= collision.world.transformed_point_contents(point, cmodel.headnode,
                                                               ent.origin, ent.angles)
     return contents
 
@@ -158,7 +158,7 @@ def predict_movement() -> None:
     # too far out of date: freeze
     if current - ack >= client_h.CMD_BACKUP:
         if cl_main.client.cvars.showmiss.value:
-            clientserver.Com_Printf("exceeded CMD_BACKUP\n")
+            clientserver.printf("exceeded CMD_BACKUP\n")
         return
 
     pm = shared.pmove_t()

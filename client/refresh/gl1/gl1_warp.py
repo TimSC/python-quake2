@@ -145,7 +145,7 @@ def R_SubdividePolygon(numverts: int, verts: np.ndarray): #int, float * (array [
 
 	if numverts > MAX_SUBDIVIDE_VERTS:
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: numverts = {}".format("R_SubdividePolygon", numverts))
+		clientserver.error(shared.ERR_DROP, "{}: numverts = {}".format("R_SubdividePolygon", numverts))
 
 	R_BoundPoly(numverts, verts, mins, maxs)
 
@@ -442,7 +442,7 @@ def R_ClipSkyPolygon(nump: int, vecs: np.ndarray, stage: int): #int, vec3_t (arr
 
 	if nump > MAX_CLIP_VERTS - 2:
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: MAX_CLIP_VERTS".format("R_ClipSkyPolygon"))
+		clientserver.error(shared.ERR_DROP, "{}: MAX_CLIP_VERTS".format("R_ClipSkyPolygon"))
 
 	if stage == 6:
 
@@ -696,7 +696,7 @@ def RI_SetSky(name: str, rotate: float, axis: np.ndarray): #const char *, float,
 
 		if not image:
 
-			clientserver.Com_Printf("{}: can't load {}:{} sky\n".format(
+			clientserver.printf("{}: can't load {}:{} sky\n".format(
 				"RI_SetSky", skyname, suf[i]))
 			image = gl1_main.r_notexture
 

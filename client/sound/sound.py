@@ -239,7 +239,7 @@ def S_LoadVorbis(path: str)->tuple: #const char *, wavinfo_t *, void ** (returns
 	len = (builtins.len(path) - builtins.len(ext)) - 1 # (ext - path) - 1
 	if (len < 1) or (len > shared.MAX_QPATH - 5): # sizeof(filename) - 5
 
-		clientserver.Com_DPrintf("{}: Bad filename {}\n".format("S_LoadVorbis", path))
+		clientserver.dprintf("{}: Bad filename {}\n".format("S_LoadVorbis", path))
 		return None, None
 
 	# copy base path
@@ -444,7 +444,7 @@ def S_LoadSound(s: sound_local.sfx_t)->sound_local.sfxcache_t: #sfx_t * (returns
 	if not data:
 
 		s.cache = None
-		clientserver.Com_DPrintf("Couldn't load {}\n".format(namebuffer))
+		clientserver.dprintf("Couldn't load {}\n".format(namebuffer))
 		return None
 
 	#Com_Printf("%s: rate:%d\n\twidth:%d\n\tchannels:%d\n\tloopstart:%d\n\tsamples:%d\n\tdataofs:%d\n",
@@ -452,7 +452,7 @@ def S_LoadSound(s: sound_local.sfx_t)->sound_local.sfxcache_t: #sfx_t * (returns
 
 	if info.channels < 1 or info.channels > 2:
 
-		clientserver.Com_Printf("{} has an invalid number of channels\n".format(s.name))
+		clientserver.printf("{} has an invalid number of channels\n".format(s.name))
 		filesystem.FS_FreeFile(data)
 		return None
 
@@ -515,7 +515,7 @@ def S_FindOrCreateSfx(name: str)->sound_local.sfx_t: #const char * (returns stat
 
 	if not name:
 
-		clientserver.Com_Printf("{}: blank name\n".format("S_FindOrCreateSfx"))
+		clientserver.printf("{}: blank name\n".format("S_FindOrCreateSfx"))
 		return None
 
 	# see if already loaded
@@ -527,14 +527,14 @@ def S_FindOrCreateSfx(name: str)->sound_local.sfx_t: #const char * (returns stat
 
 	if builtins.len(name) >= shared.MAX_QPATH:
 
-		clientserver.Com_Printf("{}: name is too long: {}\n".format("S_FindOrCreateSfx", name))
+		clientserver.printf("{}: name is too long: {}\n".format("S_FindOrCreateSfx", name))
 		return None
 
 	sfx = S_NextFreeSfx()
 
 	if not sfx:
 
-		clientserver.Com_Printf("{}: out of sfx for: {}\n".format("S_FindOrCreateSfx", name))
+		clientserver.printf("{}: out of sfx for: {}\n".format("S_FindOrCreateSfx", name))
 		return None
 
 	sfx.truename = None
@@ -554,14 +554,14 @@ def S_AliasName(aliasname: str, truename: str)->sound_local.sfx_t: #const char *
 
 	if builtins.len(aliasname) >= shared.MAX_QPATH:
 
-		clientserver.Com_Printf("{}: name is too long: {}\n".format("S_AliasName", aliasname))
+		clientserver.printf("{}: name is too long: {}\n".format("S_AliasName", aliasname))
 		return None
 
 	sfx = S_NextFreeSfx()
 
 	if not sfx:
 
-		clientserver.Com_Printf("{}: out of sfx for: {}\n".format("S_AliasName", aliasname))
+		clientserver.printf("{}: out of sfx for: {}\n".format("S_AliasName", aliasname))
 		return None
 
 	sfx.cache = None
@@ -772,7 +772,7 @@ def S_PickChannel(entnum: int, entchannel: int)->sound_local.channel_t: #int, in
 
 	if entchannel < 0:
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: entchannel<0".format("S_PickChannel"))
+		clientserver.error(shared.ERR_DROP, "{}: entchannel<0".format("S_PickChannel"))
 
 	# Check for replacement sound, or find the best one to replace
 	first_to_die = -1
@@ -860,7 +860,7 @@ def S_IssuePlaysound(ps: sound_local.playsound_t): #playsound_t *
 
 	if s_show.value:
 
-		clientserver.Com_Printf("Issue {}\n".format(ps.begin))
+		clientserver.printf("Issue {}\n".format(ps.begin))
 
 	if s_ps_sorting.value == 3 and ps.sfx.is_silenced_muzzle_flash:
 
@@ -879,7 +879,7 @@ def S_IssuePlaysound(ps: sound_local.playsound_t): #playsound_t *
 
 	if not sc:
 
-		clientserver.Com_Printf("S_IssuePlaysound: couldn't load {}\n".format(ps.sfx.name))
+		clientserver.printf("S_IssuePlaysound: couldn't load {}\n".format(ps.sfx.name))
 		S_FreePlaysound(ps)
 		return
 
@@ -1060,7 +1060,7 @@ def S_StartLocalSound(sound: str): #const char *
 
 	if not sfx:
 
-		clientserver.Com_Printf("{}: can't cache {}\n".format("S_StartLocalSound", sound))
+		clientserver.printf("{}: can't cache {}\n".format("S_StartLocalSound", sound))
 		return
 
 	S_StartSound(None, -1, 0, sfx, 1, 1, 0)
@@ -1200,7 +1200,7 @@ def S_Play(): #void (static)
 
 		if ".." in name or (name[0] == '/') or (name[0] == '\\'):
 
-			clientserver.Com_Printf("Bad filename {}\n".format(name))
+			clientserver.printf("Bad filename {}\n".format(name))
 			return
 
 		sfx = S_RegisterSound(name)
@@ -1242,7 +1242,7 @@ def S_SoundList(): #void (static)
 			total += size
 			# Q2PORT: log10 of 0 is -inf in C, a ValueError in Python
 			db = 10 * math.log10(sc.volume / (2 << 15)) if sc.volume > 0 else float("-inf")
-			clientserver.Com_Printf("{}({:2d}b) {:8d}({} ch) {} {:2.1f} dB {:.1f}s:{:.1f}..{:.1f}..{:.1f}..{:.1f}\n".format(
+			clientserver.printf("{}({:2d}b) {:8d}({} ch) {} {:2.1f} dB {:.1f}s:{:.1f}..{:.1f}..{:.1f}..{:.1f}\n".format(
 					"L" if sc.loopstart != -1 else " ",
 					sc.width * 8, size,
 					(sc.stereo + 1), sfx.name,
@@ -1257,18 +1257,18 @@ def S_SoundList(): #void (static)
 
 			if sfx.name[0] == '*':
 
-				clientserver.Com_Printf("    placeholder : {}\n".format(sfx.name))
+				clientserver.printf("    placeholder : {}\n".format(sfx.name))
 
 			else:
 
-				clientserver.Com_Printf("    not loaded  : {}\n".format(sfx.name))
+				clientserver.printf("    not loaded  : {}\n".format(sfx.name))
 
 		numsounds += 1
 
-	clientserver.Com_Printf("Total resident: {} bytes ({:.2f} MB) in {} sounds\n".format(total,
+	clientserver.printf("Total resident: {} bytes ({:.2f} MB) in {} sounds\n".format(total,
 			total / 1024 / 1024, numsounds))
 	freeup = S_HasFreeSpace()
-	clientserver.Com_Printf("Used {} of {} sounds{}.\n".format(used, sound_max, ", has free space" if freeup else ""))
+	clientserver.printf("Used {} of {} sounds{}.\n".format(used, sound_max, ", has free space" if freeup else ""))
 
 # -----------------------------------------------------------------
 
@@ -1280,7 +1280,7 @@ def S_SoundInfo_f(): #void (static)
 
 	if sound_started == sound_local.SS_NOT:
 
-		clientserver.Com_Printf("Sound system not started\n")
+		clientserver.printf("Sound system not started\n")
 		return
 
 	if backend is not None:
@@ -1313,14 +1313,14 @@ def S_Init(): #void
 
 	#cvar_t *cv;
 
-	clientserver.Com_Printf("\n------- sound initialization -------\n")
+	clientserver.printf("\n------- sound initialization -------\n")
 
 	cv = cvar.Cvar_Get("s_initsound", "1", 0)
 
 	if not cv.value:
 
-		clientserver.Com_Printf("Not initializing.\n")
-		clientserver.Com_Printf("------------------------------------\n\n")
+		clientserver.printf("Not initializing.\n")
+		clientserver.printf("------------------------------------\n\n")
 		return
 
 	s_volume = cvar.Cvar_Get("s_volume", "0.7", shared.CVAR_ARCHIVE)
@@ -1356,7 +1356,7 @@ def S_Init(): #void
 
 	else:
 
-		clientserver.Com_Printf("SDL audio backend is not available, there is no software mixer.\n")
+		clientserver.printf("SDL audio backend is not available, there is no software mixer.\n")
 		sound_started = sound_local.SS_NOT
 		return
 
@@ -1367,10 +1367,10 @@ def S_Init(): #void
 
 	ogg.OGG_Init()
 
-	clientserver.Com_Printf("Sound sampling rate: {}\n".format(sound.speed))
+	clientserver.printf("Sound sampling rate: {}\n".format(sound.speed))
 	S_StopAllSounds()
 
-	clientserver.Com_Printf("------------------------------------\n\n")
+	clientserver.printf("------------------------------------\n\n")
 
 """
  * Shutdown the sound system

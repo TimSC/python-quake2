@@ -90,7 +90,7 @@ def DebugCallback(source, type_, id_, severity, length, message, userParam): #GL
 	message = ctypes.string_at(message, length).decode("latin-1")
 
 	# use PRINT_ALL - this is only called with gl3_debugcontext != 0 anyway.
-	clientserver.Com_Printf("GLDBG {} {} {}: {}\n".format(sourceStr, typeStr, severityStr, message))
+	clientserver.printf("GLDBG {} {} {}: {}\n".format(sourceStr, typeStr, severityStr, message))
 
 # Q2PORT: the ctypes function pointer to DebugCallback given to the driver;
 # kept here so it isn't garbage collected while the driver can call it
@@ -134,7 +134,7 @@ def GL3_SetVsync(): #void
 
 			# Not every system supports adaptive
 			# vsync, fallback to normal vsync.
-			clientserver.Com_Printf("Failed to set adaptive vsync, reverting to normal vsync.\n")
+			clientserver.printf("Failed to set adaptive vsync, reverting to normal vsync.\n")
 			sdl.SDL_GL_SetSwapInterval(1)
 
 	vsyncActive = sdl.SDL_GL_GetSwapInterval() != 0
@@ -197,14 +197,14 @@ def GL3_PrepareForWindow(): #void (returns int)
 
 		if sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 1) < 0:
 
-			clientserver.Com_Printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
+			clientserver.printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
 			gl3_main.ri.Cvar_SetValue ("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
 
 		elif sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, msaa_samples) < 0:
 
-			clientserver.Com_Printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
+			clientserver.printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
 			gl3_main.ri.Cvar_SetValue("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
@@ -227,7 +227,7 @@ def GL3_InitContext(win): #void* (returns int)
 	# Coders are stupid.
 	if win is None:
 
-		clientserver.Com_Error(shared.ERR_FATAL, "R_InitContext() must not be called with NULL argument!")
+		clientserver.error(shared.ERR_FATAL, "R_InitContext() must not be called with NULL argument!")
 
 		return False
 
@@ -238,7 +238,7 @@ def GL3_InitContext(win): #void* (returns int)
 
 	if context is None:
 
-		clientserver.Com_Printf("GL3_InitContext(): Creating OpenGL Context failed: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf("GL3_InitContext(): Creating OpenGL Context failed: {}\n".format(sdl.SDL_GetError()))
 
 		window = None
 
@@ -273,13 +273,13 @@ def GL3_InitContext(win): #void* (returns int)
 	minor = GL.glGetIntegerv(GL.GL_MINOR_VERSION)
 	if major < 3 or (major == 3 and minor < 2):
 
-		clientserver.Com_Printf("GL3_InitContext(): ERROR: glad only got GL version {}.{}!\n".format(major, minor))
+		clientserver.printf("GL3_InitContext(): ERROR: glad only got GL version {}.{}!\n".format(major, minor))
 
 		return False
 
 	else:
 
-		clientserver.Com_Printf("Successfully loaded OpenGL function pointers using glad, got version {}.{}!\n".format(major, minor))
+		clientserver.printf("Successfully loaded OpenGL function pointers using glad, got version {}.{}!\n".format(major, minor))
 
 	# Q2PORT: pyglet can return a compatibility context on Windows even when
 	# core was requested. There gl_PointCoord needs point sprites enabled;

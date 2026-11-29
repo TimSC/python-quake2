@@ -433,7 +433,7 @@ def R_BuildLightMap(surf, dest, stride): #msurface_t *, byte *, int
 	if (surf.texinfo.flags &
 		(shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66 | shared.SURF_WARP)):
 
-		clientserver.Com_Error(shared.ERR_DROP, "{} called for non-lit surface".format("R_BuildLightMap"))
+		clientserver.error(shared.ERR_DROP, "{} called for non-lit surface".format("R_BuildLightMap"))
 
 	smax = (surf.extents[0] >> 4) + 1
 	tmax = (surf.extents[1] >> 4) + 1
@@ -441,7 +441,7 @@ def R_BuildLightMap(surf, dest, stride): #msurface_t *, byte *, int
 
 	if size > ((len(s_blocklights) * 4) >> 4): # (sizeof(s_blocklights) >> 4)
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: Bad s_blocklights size".format("R_BuildLightMap"))
+		clientserver.error(shared.ERR_DROP, "{}: Bad s_blocklights size".format("R_BuildLightMap"))
 
 	store = False # Q2PORT: the C's goto store
 

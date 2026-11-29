@@ -962,12 +962,12 @@ def Swap_Init(): #void
 	if swapTestShort == 1:
 
 		#bigendien = false;
-		clientserver.Com_Printf("Byte ordering: little endian\n\n")
+		clientserver.printf("Byte ordering: little endian\n\n")
 
 	else:
 
 		#bigendien = true;
-		clientserver.Com_Printf("Byte ordering: big endian\n\n")
+		clientserver.printf("Byte ordering: big endian\n\n")
 
 
 """
@@ -1599,7 +1599,7 @@ def Info_ValidateKeyValue(key: str, value: str)->bool: #const char *, const char
 	hit = Q_strchrs(key, "\"\\;")
 	if hit is not None:
 
-		clientserver.Com_Printf("Can't use keys with a '%c'\n", key[hit])
+		clientserver.printf("Can't use keys with a '%c'\n", key[hit])
 		return False
 
 
@@ -1608,7 +1608,7 @@ def Info_ValidateKeyValue(key: str, value: str)->bool: #const char *, const char
 		hit = Q_strchrs(value, "\"\\")
 		if hit is not None:
 
-			clientserver.Com_Printf("Can't use values with a '%c'\n", value[hit])
+			clientserver.printf("Can't use values with a '%c'\n", value[hit])
 			return False
 
 
@@ -1616,7 +1616,7 @@ def Info_ValidateKeyValue(key: str, value: str)->bool: #const char *, const char
 	if (len(key) > shared.MAX_INFO_KEY - 1) or \
 		(value is not None and (len(value) > shared.MAX_INFO_VALUE - 1)):
 
-		clientserver.Com_Printf("Keys and values must be < %i characters.\n", shared.MAX_INFO_KEY)
+		clientserver.printf("Keys and values must be < %i characters.\n", shared.MAX_INFO_KEY)
 		return False
 
 
@@ -1658,7 +1658,7 @@ def Info_SetValueForKey(s: str, key: str, value: str)->str: #char *, const char 
 	needed, dest = Q_strlcpy_ascii(newi, shared.MAX_INFO_STRING - slen)
 	if needed > (shared.MAX_INFO_STRING - slen - 1):
 
-		clientserver.Com_Printf("Info string length exceeded\n")
+		clientserver.printf("Info string length exceeded\n")
 		dest = "" #*dest = '\0';
 
 
@@ -1817,7 +1817,7 @@ def StrList_Print(sl: shared.strlist_t, printfunc=None): #const strlist_t *, voi
 	if not printfunc:
 
 		from common import clientserver # Q2PORT: imported here, a module-level import would be circular while shared.h loads
-		printfunc = clientserver.Com_Printf
+		printfunc = clientserver.printf
 
 
 	printfunc("%d / %d items\n{\n", sl.num, sl.cap)

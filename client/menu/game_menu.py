@@ -71,7 +71,7 @@ class ModsMenu:
         index = self.list.curvalue
         if not 0 <= index < len(self.mods) or menu.is_game(self.mods[index]):
             return
-        if clientserver.Com_ServerState():
+        if clientserver.server_state():
             # as killserver, but without latching the cvars
             sv_main.SV_Shutdown("Server is changing games.\n", False)
             network.NET_Config(False)
@@ -301,7 +301,7 @@ class SaveMenu:
         return menu.default_key(framework, key)
 
     def open(self) -> None:
-        if self.saving and not clientserver.Com_ServerState():
+        if self.saving and not clientserver.server_state():
             return  # not in a game
         slots.turn_page(0)
         self.build()

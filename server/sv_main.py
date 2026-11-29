@@ -13,7 +13,7 @@ import struct
 import traceback
 
 from backends.unix import network, system
-from common import clientserver, cvar, errors, filesystem, frame, movemsg, netchan
+from common import clientserver, cvar, errors, filesystem, frame, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
@@ -39,7 +39,7 @@ def drop_client(drop: server_h.Client) -> None:
     It stays a zombie for a few seconds, so its last reliable message can
     still be sent again.
     """
-    movemsg.MSG_WriteByte(drop.netchan.message, SVC.DISCONNECT)
+    drop.netchan.message.write_byte(SVC.DISCONNECT)
 
     if drop.state == CS.SPAWNED:
         # removes the body, among others
@@ -84,7 +84,7 @@ def accept_client(newcl: server_h.Client, adr, qport: int, userinfo: str,
         refusal = f"print\n{reason}\nConnection refused.\n" if reason else \
             "print\nConnection refused.\n"
         netchan.out_of_band_print(common_h.NetSource.SERVER, adr, refusal)
-        clientserver.Com_DPrintf("Game rejected a connection.\n")
+        clientserver.dprintf("Game rejected a connection.\n")
         return
 
     newcl.userinfo = userinfo[:shared.MAX_INFO_STRING - 1]
@@ -132,9 +132,9 @@ def _untrusted_data_error(err: Exception, what: str) -> None:
     client's message drops that client. The traceback shows with
     developer 1.
     """
-    clientserver.Com_Printf("{}: {} in {} from {}, ignored\n".format(
+    clientserver.printf("{}: {} in {} from {}, ignored\n".format(
         "SV_ReadPackets", type(err).__name__, what, network.NET_AdrToString(netchan.net_from)))
-    clientserver.Com_DPrintf("{}".format("".join(traceback.format_exception(err))))
+    clientserver.dprintf("{}".format("".join(traceback.format_exception(err))))
 
 
 def _client_for_packet(qport: int) -> server_h.Client | None:
@@ -165,17 +165,17 @@ def _read_packets() -> None:
             continue
 
         # the qport, to fix up routers that translate addresses
-        movemsg.MSG_BeginReading(msg)
-        movemsg.MSG_ReadLong(msg)  # sequence number
-        movemsg.MSG_ReadLong(msg)  # acknowledged sequence number
-        qport = movemsg.MSG_ReadShort(msg) & 0xffff
+        msg.begin_reading()
+        msg.read_long()  # sequence number
+        msg.read_long()  # acknowledged sequence number
+        qport = msg.read_short() & 0xffff
 
         cl = _client_for_packet(qport)
         if cl is None:
             continue
 
         if cl.netchan.remote_address.port != netchan.net_from.port:
-            clientserver.Com_Printf("%s: fixing up a translated port\n", "SV_ReadPackets")
+            clientserver.printf("%s: fixing up a translated port\n", "SV_ReadPackets")
             cl.netchan.remote_address.port = netchan.net_from.port
 
         if not netchan.process(cl.netchan, msg) or cl.state == CS.ZOMBIE:
@@ -228,8 +228,8 @@ def _prep_world_frame() -> None:
 def _run_game_frame() -> None:
     cvars = context.server.cvars
     sv = sv_init.sv
-    if frame.host_speeds.value:
-        frame.time_before_game = system.Sys_Milliseconds()
+    if frame.cvars.host_speeds.value:
+        frame.state.time_before_game = system.Sys_Milliseconds()
 
     # the frame number moves on even when paused, or the delta compression
     # gets confused when a client has the "current" frame
@@ -242,11 +242,11 @@ def _run_game_frame() -> None:
         # never more than one frame behind
         if sv.time < sv_init.svs.realtime:
             if cvars.showclamp.value:
-                clientserver.Com_Printf("sv highclamp\n")
+                clientserver.printf("sv highclamp\n")
             sv_init.svs.realtime = sv.time
 
-    if frame.host_speeds.value:
-        frame.time_after_game = system.Sys_Milliseconds()
+    if frame.cvars.host_speeds.value:
+        frame.state.time_after_game = system.Sys_Milliseconds()
 
 
 def optimizations() -> int:
@@ -264,7 +264,7 @@ def SV_Frame(usec: int) -> None:  # noqa: N802
     cvars = context.server.cvars
     sv = sv_init.sv
     svs = sv_init.svs
-    frame.time_before_game = frame.time_after_game = 0
+    frame.state.time_before_game = frame.state.time_after_game = 0
 
     if not svs.initialized:
         return
@@ -285,7 +285,7 @@ def SV_Frame(usec: int) -> None:  # noqa: N802
         if sv.time - svs.realtime > 100:
             # never let the time get too far off
             if cvars.showclamp.value:
-                clientserver.Com_Printf("sv lowclamp\n")
+                clientserver.printf("sv lowclamp\n")
             svs.realtime = sv.time - 100
         network.NET_Sleep(sv.time - svs.realtime)
         return
@@ -306,7 +306,7 @@ def SV_Frame(usec: int) -> None:  # noqa: N802
 def _public_dedicated() -> bool:
     cvars = context.server.cvars
     # only public dedicated servers talk to masters
-    return (frame.dedicated is not None and bool(frame.dedicated.value)
+    return (frame.cvars.dedicated is not None and bool(frame.cvars.dedicated.value)
             and cvars is not None and bool(cvars.public.value))
 
 
@@ -325,7 +325,7 @@ def _master_heartbeat() -> None:
     status = status_string()  # as for a status packet
     for adr in context.server.masters:
         if adr.port:
-            clientserver.Com_Printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
+            clientserver.printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
             netchan.out_of_band_print(common_h.NetSource.SERVER, adr,
                                            "heartbeat\n" + status)
 
@@ -337,7 +337,7 @@ def _master_shutdown() -> None:
     for i, adr in enumerate(context.server.masters):
         if adr.port:
             if i > 0:
-                clientserver.Com_Printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
+                clientserver.printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
             netchan.out_of_band_print(common_h.NetSource.SERVER, adr, "shutdown")
 
 
@@ -403,10 +403,10 @@ def _final_message(message: str, reconnect: bool) -> None:
     """Sends every client a last message, at once (the server is about to stop)."""
     msg = netchan.net_message
     msg.clear()
-    movemsg.MSG_WriteByte(msg, SVC.PRINT)
-    movemsg.MSG_WriteByte(msg, shared.PRINT_HIGH)
-    movemsg.MSG_WriteString(msg, message)
-    movemsg.MSG_WriteByte(msg, (SVC.RECONNECT if reconnect else SVC.DISCONNECT).value)
+    msg.write_byte(SVC.PRINT)
+    msg.write_byte(shared.PRINT_HIGH)
+    msg.write_string(message)
+    msg.write_byte((SVC.RECONNECT if reconnect else SVC.DISCONNECT).value)
 
     # The clients of the server being stopped, not maxclients: that may
     # already be set for the next game (4 for coop after single player).
@@ -438,7 +438,7 @@ def SV_Shutdown(finalmsg: str, reconnect: bool) -> None:  # noqa: N802
     sv.configstrings_overflow = []
     clear_baselines()
     sv.clear()
-    clientserver.Com_SetServerState(sv.state.value)
+    clientserver.set_server_state(sv.state.value)
 
     if sv_init.svs.demofile is not None:
         sv_init.svs.demofile.close()

@@ -6,7 +6,6 @@ the light level follow every time.
 
 from __future__ import annotations
 
-from common import movemsg
 from common.header import common as common_h
 from common.header import shared
 
@@ -39,13 +38,13 @@ def write_delta(msg: SizeBuffer, from_: shared.usercmd_t,
     for attr, index, bit, _ in FIELDS:
         if _get(cmd, attr, index) != _get(from_, attr, index):
             bits |= bit
-    movemsg.MSG_WriteByte(msg, bits)
+    msg.write_byte(bits)
     for attr, index, bit, size in FIELDS:
         if bits & bit:
-            write = movemsg.MSG_WriteShort if size == 2 else movemsg.MSG_WriteByte
+            write = SizeBuffer.write_short if size == 2 else SizeBuffer.write_byte
             write(msg, _get(cmd, attr, index))
     for attr in ALWAYS:
-        movemsg.MSG_WriteByte(msg, getattr(cmd, attr))
+        msg.write_byte(getattr(cmd, attr))
 
 
 def read_delta(msg: SizeBuffer, from_: shared.usercmd_t,
@@ -59,13 +58,13 @@ def read_delta(msg: SizeBuffer, from_: shared.usercmd_t,
         setattr(move, attr, getattr(from_, attr))
     move.angles[:] = from_.angles[:]
 
-    bits = movemsg.MSG_ReadByte(msg)
+    bits = msg.read_byte()
     for attr, index, bit, size in FIELDS:
         if bits & bit:
-            value = movemsg.MSG_ReadShort(msg) if size == 2 else movemsg.MSG_ReadByte(msg) & 0xFF
+            value = msg.read_short() if size == 2 else msg.read_byte() & 0xFF
             if index is None:
                 setattr(move, attr, value)
             else:
                 getattr(move, attr)[index] = value
     for attr in ALWAYS:
-        setattr(move, attr, movemsg.MSG_ReadByte(msg) & 0xFF)
+        setattr(move, attr, msg.read_byte() & 0xFF)

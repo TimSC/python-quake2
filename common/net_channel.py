@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from common import movemsg
 from common.header import common as common_h
 from common.sizebuf import SizeBuffer
 
@@ -121,10 +120,10 @@ class NetChannel:
         self.outgoing_sequence += 1
         self.last_sent = now
 
-        movemsg.MSG_WriteLong(send, w1)
-        movemsg.MSG_WriteLong(send, w2)
+        send.write_long(w1)
+        send.write_long(w2)
         if self.sock == common_h.NetSource.CLIENT:  # the qport, from a client
-            movemsg.MSG_WriteShort(send, qport_value)
+            send.write_short(qport_value)
         if send_reliable:
             send.write(self.reliable_buf)
             self.last_reliable_sequence = self.outgoing_sequence
@@ -137,11 +136,11 @@ class NetChannel:
         """Read a received packet's header from msg (leaving msg at the
         payload) and update the sequencing. The packet should be used only if
         the result is accepted."""
-        movemsg.MSG_BeginReading(msg)
-        sequence = movemsg.MSG_ReadLong(msg)
-        sequence_ack = movemsg.MSG_ReadLong(msg)
+        msg.begin_reading()
+        sequence = msg.read_long()
+        sequence_ack = msg.read_long()
         if self.sock == common_h.NetSource.SERVER:  # a server reads the qport
-            movemsg.MSG_ReadShort(msg)
+            msg.read_short()
 
         header = PacketHeader(msg.cursize, sequence & SEQUENCE_MASK,
                               sequence_ack & SEQUENCE_MASK, bool(sequence >> 31),

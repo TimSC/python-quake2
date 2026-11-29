@@ -153,14 +153,14 @@ def R_ScreenShot(): #void
 
 def R_Strings(show_ext): #qboolean
 
-	Printf_Ext = clientserver.Com_Printf if show_ext else clientserver.Com_DPrintf
+	Printf_Ext = clientserver.printf if show_ext else clientserver.dprintf
 
-	clientserver.Com_Printf("GL_VENDOR: {}\n".format(gl1_main.gl_config.vendor_string))
-	clientserver.Com_Printf("GL_RENDERER: {}\n".format(gl1_main.gl_config.renderer_string))
-	clientserver.Com_Printf("GL_VERSION: {}\n".format(gl1_main.gl_config.version_string))
+	clientserver.printf("GL_VENDOR: {}\n".format(gl1_main.gl_config.vendor_string))
+	clientserver.printf("GL_RENDERER: {}\n".format(gl1_main.gl_config.renderer_string))
+	clientserver.printf("GL_VERSION: {}\n".format(gl1_main.gl_config.version_string))
 	Printf_Ext("GL_EXTENSIONS: {}".format(gl1_main.gl_config.extensions_string))
 	Printf_Ext("\n")	# For some reason this is being ignored in the line above.
-	clientserver.Com_Printf("GL_EXTENSIONS number: {}\n".format(gl1_main.gl_config.num_extensions))
+	clientserver.printf("GL_EXTENSIONS number: {}\n".format(gl1_main.gl_config.num_extensions))
 
 def R_SetDefaultState(): #void
 

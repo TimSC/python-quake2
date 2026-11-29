@@ -466,7 +466,7 @@ def R_DrawEntitiesOnList(): #void
 			elif currentmodel.type == model.modtype_t.mod_sprite:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
-				clientserver.Com_Error(shared.ERR_DROP, "Bad modeltype")
+				clientserver.error(shared.ERR_DROP, "Bad modeltype")
 
 	# draw transparent entities
 	# we could sort these if it ever
@@ -501,7 +501,7 @@ def R_DrawEntitiesOnList(): #void
 			elif currentmodel.type == model.modtype_t.mod_sprite:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
-				clientserver.Com_Error(shared.ERR_DROP, "Bad modeltype")
+				clientserver.error(shared.ERR_DROP, "Bad modeltype")
 
 	GL.glDepthMask(GL.GL_TRUE) # back to writing
 	gl1_image.R_EnableMultitexture(False)
@@ -717,7 +717,7 @@ def R_SetupFrame(): #void
 
 		if not r_worldmodel:
 
-			clientserver.Com_Error(shared.ERR_DROP, "{}: bad world model".format("R_SetupFrame"))
+			clientserver.error(shared.ERR_DROP, "{}: bad world model".format("R_SetupFrame"))
 			return
 
 		r_oldviewcluster = r_viewcluster
@@ -1103,7 +1103,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	if not r_worldmodel and not (r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL):
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: NULL worldmodel".format("R_RenderView"))
+		clientserver.error(shared.ERR_DROP, "{}: NULL worldmodel".format("R_RenderView"))
 
 	if r_speeds.value:
 
@@ -1139,7 +1139,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	if r_speeds.value:
 
-		clientserver.Com_Printf("{:4d} wpoly {:4d} epoly {} tex {} lmaps\n".format(
+		clientserver.printf("{:4d} wpoly {:4d} epoly {} tex {} lmaps\n".format(
 				c_brush_polys, c_alias_polys, gl1_surf.c_visible_textures,
 				gl1_surf.c_visible_lightmaps))
 
@@ -1359,7 +1359,7 @@ rserr_unknown = 2
 """
 def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (returns int, *pwidth, *pheight) (static)
 
-	clientserver.Com_Printf("Setting mode {}:".format(int(mode)))
+	clientserver.printf("Setting mode {}:".format(int(mode)))
 
 	# mode -1 is not in the vid mode table - so we keep the values in pwidth
 	#   and pheight and don't even try to look up the mode info
@@ -1368,7 +1368,7 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 		ok, w, h = ri.Vid_GetModeInfo(int(mode))
 		if not ok:
 
-			clientserver.Com_Printf(" invalid mode\n")
+			clientserver.printf(" invalid mode\n")
 			return rserr_invalid_mode, pwidth, pheight
 
 		pwidth, pheight = w, h
@@ -1379,12 +1379,12 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 		ok, w, h = ri.GLimp_GetDesktopMode()
 		if not ok:
 
-			clientserver.Com_Printf(" can't detect mode\n" )
+			clientserver.printf(" can't detect mode\n" )
 			return rserr_invalid_mode, pwidth, pheight
 
 		pwidth, pheight = w, h
 
-	clientserver.Com_Printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
+	clientserver.printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
 
 	# Q2PORT: the C's GLimp_InitGraphics() can change the size through the
 	# pointers; the port's returns only the result
@@ -1460,10 +1460,10 @@ def R_SetMode(): #void (returns qboolean)
 
 		if err == rserr_invalid_mode:
 
-			clientserver.Com_Printf("ref_gl::R_SetMode() - invalid mode\n")
+			clientserver.printf("ref_gl::R_SetMode() - invalid mode\n")
 			if gl_msaa_samples.value != 0.0:
 
-				clientserver.Com_Printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
+				clientserver.printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
 				ri.Cvar_SetValue("r_msaa_samples", 0.0)
 				gl_msaa_samples.modified = False
 
@@ -1485,7 +1485,7 @@ def R_SetMode(): #void (returns qboolean)
 		err, vid.width, vid.height = SetMode_impl(vid.width, vid.height, gl_state.prev_mode, 0)
 		if err != rserr_ok:
 
-			clientserver.Com_Printf("ref_gl::R_SetMode() - could not revert to safe mode\n")
+			clientserver.printf("ref_gl::R_SetMode() - could not revert to safe mode\n")
 			return False
 
 	return True
@@ -1528,8 +1528,8 @@ def RI_Init(): #void (returns qboolean)
 	gl_config = glconfig_t()
 	gl_state = glstate_t()
 
-	clientserver.Com_Printf("Refresh: " + REF_VERSION + "\n")
-	clientserver.Com_Printf("Client: " + common_h.YQ2VERSION + "\n\n")
+	clientserver.printf("Refresh: " + REF_VERSION + "\n")
+	clientserver.printf("Client: " + common_h.YQ2VERSION + "\n\n")
 
 	#ifdef DEBUG
 	#endif
@@ -1550,7 +1550,7 @@ def RI_Init(): #void (returns qboolean)
 	if not R_SetMode():
 
 		qgl.QGL_Shutdown()
-		clientserver.Com_Printf("ref_gl1::{} - could not R_SetMode()\n".format("RI_Init"))
+		clientserver.printf("ref_gl1::{} - could not R_SetMode()\n".format("RI_Init"))
 		return False
 
 	ri.Vid_MenuInit()
@@ -1564,7 +1564,7 @@ def RI_Init(): #void (returns qboolean)
 	gl_config.extensions_string = glGetString(GL.GL_EXTENSIONS).decode("ascii", "ignore")
 	gl_config.num_extensions    = shared_c.Word_Count(gl_config.extensions_string)
 
-	clientserver.Com_Printf("\nOpenGL features:\n")
+	clientserver.printf("\nOpenGL features:\n")
 	gl1_misc.R_Strings(False)
 
 	# sscanf(gl_config.version_string, "%d.%d", &gl_config.major_version, &gl_config.minor_version);
@@ -1577,16 +1577,16 @@ def RI_Init(): #void (returns qboolean)
 		gl_config.major_version == 1 and gl_config.minor_version < 4 ):
 
 		qgl.QGL_Shutdown()
-		clientserver.Com_Printf("Support for OpenGL 1.4 is not available\n")
+		clientserver.printf("Support for OpenGL 1.4 is not available\n")
 
 		return False
 
-	clientserver.Com_Printf("\nProbing for OpenGL extensions:\n")
+	clientserver.printf("\nProbing for OpenGL extensions:\n")
 
 	# ----
 
 	# Point parameters
-	clientserver.Com_Printf(" - Point parameters: ")
+	clientserver.printf(" - Point parameters: ")
 
 	if ( refresher == rf_opengles10 or
 		"GL_ARB_point_parameters" in gl_config.extensions_string or
@@ -1612,20 +1612,20 @@ def RI_Init(): #void (returns qboolean)
 		if qgl.qglPointParameterf and qgl.qglPointParameterfv:
 
 			gl_config.pointparameters = True
-			clientserver.Com_Printf("Okay\n")
+			clientserver.printf("Okay\n")
 
 		else:
 
-			clientserver.Com_Printf("Failed\n")
+			clientserver.printf("Failed\n")
 
 	else:
 
-		clientserver.Com_Printf("Disabled\n")
+		clientserver.printf("Disabled\n")
 
 	# ----
 
 	# Paletted texture
-	clientserver.Com_Printf(" - Paletted texture: ")
+	clientserver.printf(" - Paletted texture: ")
 
 	if ("GL_EXT_paletted_texture" in gl_config.extensions_string and
 		"GL_EXT_shared_texture_palette" in gl_config.extensions_string):
@@ -1639,49 +1639,49 @@ def RI_Init(): #void (returns qboolean)
 		if qgl.qglColorTableEXT:
 
 			gl_config.palettedtexture = True
-			clientserver.Com_Printf("Okay\n")
+			clientserver.printf("Okay\n")
 
 		else:
 
-			clientserver.Com_Printf("Failed\n")
+			clientserver.printf("Failed\n")
 
 	else:
 
-		clientserver.Com_Printf("Disabled\n")
+		clientserver.printf("Disabled\n")
 
 	# --------
 
 	# Anisotropic
-	clientserver.Com_Printf(" - Anisotropic: ")
+	clientserver.printf(" - Anisotropic: ")
 
 	if "GL_EXT_texture_filter_anisotropic" in gl_config.extensions_string:
 
 		gl_config.anisotropic = True
 		gl_config.max_anisotropy = float(GL.glGetFloatv(qgl_h.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
 
-		clientserver.Com_Printf("{}x\n".format(int(gl_config.max_anisotropy)))
+		clientserver.printf("{}x\n".format(int(gl_config.max_anisotropy)))
 
 	else:
 
 		gl_config.anisotropic = False
 		gl_config.max_anisotropy = 0.0
 
-		clientserver.Com_Printf("Failed\n")
+		clientserver.printf("Failed\n")
 
 	# ----
 
 	# Non power of two textures
-	clientserver.Com_Printf(" - Non power of two textures: ")
+	clientserver.printf(" - Non power of two textures: ")
 
 	if GLEXTENSION_NPOT in gl_config.extensions_string:
 
 		gl_config.npottextures = True
-		clientserver.Com_Printf("Okay\n")
+		clientserver.printf("Okay\n")
 
 	else:
 
 		gl_config.npottextures = False
-		clientserver.Com_Printf("Failed\n")
+		clientserver.printf("Failed\n")
 
 	#undef GLEXTENSION_NPOT
 
@@ -1690,7 +1690,7 @@ def RI_Init(): #void (returns qboolean)
 	# Multitexturing
 	gl_config.multitexture = False
 
-	clientserver.Com_Printf(" - Multitexturing: ")
+	clientserver.printf(" - Multitexturing: ")
 
 	if refresher == rf_opengles10 or "GL_ARB_multitexture" in gl_config.extensions_string:
 
@@ -1707,15 +1707,15 @@ def RI_Init(): #void (returns qboolean)
 		if qgl.qglActiveTexture and qgl.qglClientActiveTexture:
 
 			gl_config.multitexture = True
-			clientserver.Com_Printf("Okay\n")
+			clientserver.printf("Okay\n")
 
 		else:
 
-			clientserver.Com_Printf("Failed\n")
+			clientserver.printf("Failed\n")
 
 	else:
 
-		clientserver.Com_Printf("Disabled\n")
+		clientserver.printf("Disabled\n")
 
 	# ----
 
@@ -1749,7 +1749,7 @@ def RI_Init(): #void (returns qboolean)
 	# 2.- Discard framebuffers / glClear before rendering every frame: explained above in
 	# "Discard framebuffer".
 
-	clientserver.Com_Printf("Optimizations target: ")
+	clientserver.printf("Optimizations target: ")
 	gl_config.tilerendering = False
 
 	if ( gl_config.multitexture
@@ -1759,11 +1759,11 @@ def RI_Init(): #void (returns qboolean)
 	):
 
 		gl_config.tilerendering = True
-		clientserver.Com_Printf("SBC / embedded (TBR)\n")
+		clientserver.printf("SBC / embedded (TBR)\n")
 
 	else:
 
-		clientserver.Com_Printf("Desktop (IMR)\n")
+		clientserver.printf("Desktop (IMR)\n")
 
 	# ----
 
@@ -1811,7 +1811,7 @@ def RI_BeginFrame(camera_separation): #float
 
 		else:
 
-			clientserver.Com_Printf("stereo supermode changed, restarting video!\n")
+			clientserver.printf("stereo supermode changed, restarting video!\n")
 			ri.Cmd_ExecuteText(common_h.EXEC_APPEND, "vid_restart\n")
 
 	if vid_gamma.modified:

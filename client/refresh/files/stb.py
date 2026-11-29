@@ -90,13 +90,13 @@ def LoadSTB(origname, type): #const char *, const char*, byte **, int *, int * (
 		w, h = img.width, img.height
 		data = bytearray(img.pixels.tobytes()) # mutable: the renderers change it in place
 	except FormatError as e:
-		clientserver.Com_Printf("{} couldn't load data from {}: {}!\n".format("LoadSTB", filename, e))
+		clientserver.printf("{} couldn't load data from {}: {}!\n".format("LoadSTB", filename, e))
 		filesystem.FS_FreeFile(rawdata)
 		return False, None, 0, 0
 
 	filesystem.FS_FreeFile(rawdata)
 
-	clientserver.Com_DPrintf("{}() loaded: {}\n".format("LoadSTB", filename))
+	clientserver.dprintf("{}() loaded: {}\n".format("LoadSTB", filename))
 
 	pic = data
 	return True, pic, w, h

@@ -59,15 +59,15 @@ def PCX_Decode(name: str, raw: bytes, len_: int):
 	try:
 		image = q2images.load_pcx(bytes(raw[:len_]))
 	except FormatError as err:
-		clientserver.Com_Printf("%s: %s %s\n", "PCX_Decode", name, str(err))
+		clientserver.printf("%s: %s %s\n", "PCX_Decode", name, str(err))
 		return None, None, None, None, 8
 
 	for warning in image.warnings:
 
 		if warning == "possible size issues":
-			clientserver.Com_Printf("%s: %s file has possible size issues.\n", "PCX_Decode", name)
+			clientserver.printf("%s: %s file has possible size issues.\n", "PCX_Decode", name)
 		else:
-			clientserver.Com_DPrintf("%s: %s %s\n", "PCX_Decode", name, warning)
+			clientserver.dprintf("%s: %s %s\n", "PCX_Decode", name, warning)
 
 	if image.indexed:
 		palette = image.palette.tobytes() if image.palette is not None else None
@@ -126,7 +126,7 @@ def SCR_LoadImageWithPalette(filename: str):
 
 		except FormatError as e: # it can't be read
 
-			clientserver.Com_DPrintf("%s couldn't load data from %s: %s!\n",
+			clientserver.dprintf("%s couldn't load data from %s: %s!\n",
 				"SCR_LoadImageWithPalette", filename, str(e))
 
 

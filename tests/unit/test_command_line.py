@@ -15,7 +15,7 @@ def test_the_arguments():
 
 def test_an_info_string(monkeypatch):
     printed = []
-    monkeypatch.setattr(argproc.clientserver, "Com_Printf",
+    monkeypatch.setattr(argproc.clientserver, "printf",
                         lambda fmt, *a: printed.append(fmt % a))
     argproc.info_print("\\name\\Player\\skin\\male/grunt\\")
     assert "".join(printed) == "name                Player\nskin                male/grunt\n"
@@ -28,6 +28,6 @@ def test_too_many_arguments(monkeypatch):
     def error(code, text):
         raise RuntimeError(text)
 
-    monkeypatch.setattr(argproc.clientserver, "Com_Error", error)
+    monkeypatch.setattr(argproc.clientserver, "error", error)
     with pytest.raises(RuntimeError, match="MAX_NUM_ARGVS"):
         argproc.CommandLine().load(["x"] * 51)

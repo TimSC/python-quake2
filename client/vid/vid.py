@@ -99,7 +99,7 @@ def VID_WriteScreenshot(width: int, height: int, comp: int, data): #int, int, in
 
 		else: # if (i == numFormats)
 
-			clientserver.Com_Printf("the (optional) second argument to 'screenshot' is the format, one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
+			clientserver.printf("the (optional) second argument to 'screenshot' is the format, one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
 			return
 
 
@@ -111,8 +111,8 @@ def VID_WriteScreenshot(width: int, height: int, comp: int, data): #int, int, in
 
 				if c < '0' or c > '9':
 
-					clientserver.Com_Printf("The (optional!) third argument to 'screenshot' is jpg quality, a number between 1 and 100\n")
-					clientserver.Com_Printf("  or png compression level, between 0 and 9!\n")
+					clientserver.printf("The (optional!) third argument to 'screenshot' is jpg quality, a number between 1 and 100\n")
+					clientserver.printf("  or png compression level, between 0 and 9!\n")
 
 					return
 
@@ -158,7 +158,7 @@ def VID_WriteScreenshot(width: int, height: int, comp: int, data): #int, int, in
 
 	else: # if (i == 10000)
 
-		clientserver.Com_Printf("SCR_ScreenShot_f: Couldn't create a file\n")
+		clientserver.printf("SCR_ScreenShot_f: Couldn't create a file\n")
 		return
 
 
@@ -192,11 +192,11 @@ def VID_WriteScreenshot(width: int, height: int, comp: int, data): #int, int, in
 
 	if success:
 
-		clientserver.Com_Printf("Wrote %s\n", picname)
+		clientserver.printf("Wrote %s\n", picname)
 
 	else:
 
-		clientserver.Com_Printf("SCR_ScreenShot_f: Couldn't write %s\n", picname)
+		clientserver.printf("SCR_ScreenShot_f: Couldn't write %s\n", picname)
 
 
 # --------
@@ -255,13 +255,13 @@ VID_NUM_MODES = len(vid_modes) #ARRLEN(vid_modes)
 """
 def VID_ListModes_f(): #void
 
-	clientserver.Com_Printf("Supported video modes (r_mode):\n")
+	clientserver.printf("Supported video modes (r_mode):\n")
 
 	for i in range(VID_NUM_MODES):
 
-		clientserver.Com_Printf("  {}\n".format(vid_modes[i].description))
+		clientserver.printf("  {}\n".format(vid_modes[i].description))
 
-	clientserver.Com_Printf("  Mode -1: r_customwidth x r_customheight\n")
+	clientserver.printf("  Mode -1: r_customwidth x r_customheight\n")
 
 """
  * Returns informations about the given mode.
@@ -393,16 +393,16 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	VID_ShutdownRenderer()
 
 	# log what we're doing.
-	clientserver.Com_Printf("----- refresher initialization -----\n")
+	clientserver.printf("----- refresher initialization -----\n")
 
 	reflib_name = "ref_{}.{}".format(vid_renderer.string, lib_ext)
 	reflib_path = VID_GetRendererLibPath(vid_renderer.string)
-	clientserver.Com_Printf("Loading library: {}\n".format(reflib_name))
+	clientserver.printf("Loading library: {}\n".format(reflib_name))
 
 	# check if the renderer libs exists.
 	if not VID_HasRenderer(vid_renderer.string):
 
-		clientserver.Com_Printf("Library {} cannot be found!\n".format(reflib_name))
+		clientserver.printf("Library {} cannot be found!\n".format(reflib_name))
 
 		return False
 
@@ -425,7 +425,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	ri.FS_FreeFile = filesystem.FS_FreeFile
 	ri.FS_Gamedir = filesystem.FS_Gamedir
 	ri.FS_LoadFile = filesystem.FS_LoadFile
-	ri.Sys_Error = clientserver.Com_Error
+	ri.Sys_Error = clientserver.error
 	ri.Vid_GetModeInfo = VID_GetModeInfo
 	from client.menu import videomenu as vid_menu # imported here, vid_menu needs client.menu fully loaded
 	ri.Vid_MenuInit = vid_menu.init
@@ -435,15 +435,15 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	def VID_Printf (print_level, msg):
 
 		if print_level == shared.PRINT_ALL:
-			clientserver.Com_Printf (str(msg))
+			clientserver.printf (str(msg))
 		else:
-			clientserver.Com_DPrintf (str(msg))
+			clientserver.dprintf (str(msg))
 
 	def VID_Error (err_level, msg):
 
-		clientserver.Com_Error (err_level, str(msg))
+		clientserver.error (err_level, str(msg))
 
-	ri.Com_VPrintf = clientserver.Com_VPrintf
+	ri.Com_VPrintf = clientserver.vprintf
 	ri.Con_Printf = VID_Printf
 	ri.Vid_NewWindow = VID_NewWindow
 	ri.GLimp_InitGraphics = glimp_sdl2.GLimp_InitGraphics # Q2PORT: Yamagi's refimport, for gl3
@@ -458,7 +458,7 @@ def VID_LoadRenderer(): #void (returns qboolean)
 	# let's check if we've got a compatible renderer.
 	if re.api_version != renderer.API_VERSION:
 
-		clientserver.Com_Printf("{} has incompatible api_version {}!\n".format(reflib_name, re.api_version))
+		clientserver.printf("{} has incompatible api_version {}!\n".format(reflib_name, re.api_version))
 
 		VID_ShutdownRenderer()
 
@@ -469,16 +469,16 @@ def VID_LoadRenderer(): #void (returns qboolean)
 
 		VID_ShutdownRenderer()
 
-		clientserver.Com_Printf("ERROR: Loading {} as rendering backend failed.\n".format(reflib_name))
-		clientserver.Com_Printf("------------------------------------\n\n")
+		clientserver.printf("ERROR: Loading {} as rendering backend failed.\n".format(reflib_name))
+		clientserver.printf("------------------------------------\n\n")
 
 		return False
 
 	# ensure that all key states are cleared
 	cl_keyboard.keys.mark_all_up()
 
-	clientserver.Com_Printf("Successfully loaded {} as rendering backend.\n".format(reflib_name))
-	clientserver.Com_Printf("------------------------------------\n\n")
+	clientserver.printf("Successfully loaded {} as rendering backend.\n".format(reflib_name))
+	clientserver.printf("------------------------------------\n\n")
 
 	return True
 
@@ -545,10 +545,10 @@ def VID_CheckChanges(): #void
 
 			if next_test == r_order_len:
 
-				clientserver.Com_Error(shared.ERR_FATAL, "No usable renderer found!\n")
+				clientserver.error(shared.ERR_FATAL, "No usable renderer found!\n")
 				return
 
-			clientserver.Com_Printf("Retrying with {}...\n".format(r_order[next_test]))
+			clientserver.printf("Retrying with {}...\n".format(r_order[next_test]))
 			cvar.Cvar_Set("vid_renderer", r_order[next_test])
 
 		# unblock the client.
@@ -587,7 +587,7 @@ def VID_Init(): #void
 	# itself, just the client side support stuff!
 	if not glimp_sdl2.GLimp_Init():
 
-		clientserver.Com_Error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
+		clientserver.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
 
 	# load the renderer and get things going.
 	VID_CheckChanges()

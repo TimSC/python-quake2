@@ -617,7 +617,7 @@ def _go_to_console(_: object) -> None:
     cl_console.console.clear_notify()
     menu.force_menu_off()
     cl_main.cls.key_dest = client_h.KeyDest.CONSOLE
-    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.Com_ServerState():
+    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
         cvar.Cvar_Set("paused", "1")
 
 

@@ -269,7 +269,7 @@ class InputBackend:
         return self.cvars[name]
 
     def init(self) -> None:
-        clientserver.Com_Printf("------- input initialization -------\n")
+        clientserver.printf("------- input initialization -------\n")
         self.mouse_x = self.mouse_y = 0.0
         for name, default, flags in CVARS:
             self.cvars[name] = cvar.Cvar_Get(name, default, flags)
@@ -280,12 +280,12 @@ class InputBackend:
         cmdparser.Cmd_AddCommand("+joyaltselector", lambda: self._set_joy_alt_selector(True))
         cmdparser.Cmd_AddCommand("-joyaltselector", lambda: self._set_joy_alt_selector(False))
         sdl.SDL_StartTextInput()
-        clientserver.Com_Printf("------------------------------------\n\n")
+        clientserver.printf("------------------------------------\n\n")
 
     def shutdown(self) -> None:
         for name in ("+mlook", "-mlook", "+joyaltselector", "-joyaltselector"):
             cmdparser.Cmd_RemoveCommand(name)
-        clientserver.Com_Printf("Shutting down input.\n")
+        clientserver.printf("Shutting down input.\n")
 
     def _set_joy_alt_selector(self, down: bool) -> None:
         self.joy_alt_selector = down
@@ -327,7 +327,7 @@ class InputBackend:
             elif event.type == sdl.SDL_WINDOWEVENT:
                 self._window_event(event.window.event)
             elif event.type == sdl.SDL_QUIT:
-                clientserver.Com_Quit()
+                clientserver.quit_game()
 
         # grab the mouse, or let it go when the console or a menu opens;
         # SDL returns at once when there's nothing to do
@@ -359,7 +359,7 @@ class InputBackend:
             if key:
                 cl_keyboard.key_event(key, down, True)
             else:
-                clientserver.Com_DPrintf(f"Pressed unknown key with SDL_Keycode {keycode}, "
+                clientserver.dprintf(f"Pressed unknown key with SDL_Keycode {keycode}, "
                                          f"SDL_Scancode {int(scancode)}.\n")
 
     def _window_event(self, kind: int) -> None:

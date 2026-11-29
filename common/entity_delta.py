@@ -12,9 +12,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from common import movemsg
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 U = common_h
 
@@ -25,23 +25,21 @@ BYTE_SHORT = "byte+short"
 
 
 def _read_byte_short(msg: SizeBuffer) -> int:
-    movemsg.MSG_ReadByte(msg)
-    return movemsg.MSG_ReadShort(msg)
+    msg.read_byte()
+    return msg.read_short()
 
 
-# The movemsg functions are looked up when called: movemsg may still be
-# importing when this module is.
 ENCODINGS: dict[str, tuple[int, Callable | None, Callable]] = {
-    BYTE: (1, lambda msg, v: movemsg.MSG_WriteByte(msg, v),
-           lambda msg: movemsg.MSG_ReadByte(msg)),
-    SHORT: (2, lambda msg, v: movemsg.MSG_WriteShort(msg, v),
-            lambda msg: movemsg.MSG_ReadShort(msg)),
-    LONG: (4, lambda msg, v: movemsg.MSG_WriteLong(msg, v),
-           lambda msg: movemsg.MSG_ReadLong(msg)),
-    COORD: (2, lambda msg, v: movemsg.MSG_WriteCoord(msg, v),
-            lambda msg: movemsg.MSG_ReadCoord(msg)),
-    ANGLE: (1, lambda msg, v: movemsg.MSG_WriteAngle(msg, v),
-            lambda msg: movemsg.MSG_ReadAngle(msg)),
+    BYTE: (1, SizeBuffer.write_byte,
+           SizeBuffer.read_byte),
+    SHORT: (2, SizeBuffer.write_short,
+            SizeBuffer.read_short),
+    LONG: (4, SizeBuffer.write_long,
+           SizeBuffer.read_long),
+    COORD: (2, SizeBuffer.write_coord,
+            SizeBuffer.read_coord),
+    ANGLE: (1, SizeBuffer.write_angle,
+            SizeBuffer.read_angle),
     BYTE_SHORT: (3, None, _read_byte_short),
 }
 
@@ -116,7 +114,6 @@ FIELDS: tuple[Field, ...] = (
     _simple("angles", 1, U.U_ANGLE2, ANGLE),
     _simple("angles", 2, U.U_ANGLE3, ANGLE),
 )
-from common.sizebuf import SizeBuffer
 
 # Written after FIELDS, in this order; old_origin is three coordinates.
 TAIL_SIZES = ((U.U_OLDORIGIN, 6), (U.U_SOUND, 1), (U.U_EVENT, 1), (U.U_SOLID, 2))
@@ -195,11 +192,11 @@ def write_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t |
     if not bits and not force:
         return  # nothing to send
 
-    write_byte = movemsg.MSG_WriteByte
+    write_byte = SizeBuffer.write_byte
     for i in range(_bit_bytes(bits)):
         write_byte(msg, (bits >> (8 * i)) & 255)
     if bits & U.U_NUMBER16:
-        movemsg.MSG_WriteShort(msg, to.number)
+        msg.write_short(to.number)
     else:
         write_byte(msg, to.number)
 
@@ -210,18 +207,18 @@ def write_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t |
 
     if bits & U.U_OLDORIGIN:
         for i in range(3):
-            movemsg.MSG_WriteCoord(msg, to.old_origin[i])
+            msg.write_coord(to.old_origin[i])
     if bits & U.U_SOUND:
         write_byte(msg, to.sound)
     if bits & U.U_EVENT:
         write_byte(msg, to.event)
     if bits & U.U_SOLID:
-        movemsg.MSG_WriteShort(msg, to.solid)
+        msg.write_short(to.solid)
 
 
 def read_bits(msg: SizeBuffer) -> tuple[int, int]:
     """Read the update bits and the entity number: (number, bits)."""
-    read_byte = movemsg.MSG_ReadByte
+    read_byte = SizeBuffer.read_byte
     bits = read_byte(msg)
     if bits & U.U_MOREBITS1:
         bits |= read_byte(msg) << 8
@@ -229,7 +226,7 @@ def read_bits(msg: SizeBuffer) -> tuple[int, int]:
         bits |= read_byte(msg) << 16
     if bits & U.U_MOREBITS3:
         bits |= read_byte(msg) << 24
-    number = movemsg.MSG_ReadShort(msg) if bits & U.U_NUMBER16 else read_byte(msg)
+    number = msg.read_short() if bits & U.U_NUMBER16 else read_byte(msg)
     return number, bits
 
 
@@ -256,9 +253,9 @@ def read_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | 
                 getattr(to, field.attr)[field.index] = value
 
     if bits & U.U_OLDORIGIN:
-        movemsg.MSG_ReadPos(msg, to.old_origin)
+        msg.read_pos(to.old_origin)
     if bits & U.U_SOUND:
-        to.sound = movemsg.MSG_ReadByte(msg)
-    to.event = movemsg.MSG_ReadByte(msg) if bits & U.U_EVENT else 0
+        to.sound = msg.read_byte()
+    to.event = msg.read_byte() if bits & U.U_EVENT else 0
     if bits & U.U_SOLID:
-        to.solid = movemsg.MSG_ReadShort(msg)
+        to.solid = msg.read_short()

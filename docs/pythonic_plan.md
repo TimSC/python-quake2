@@ -1723,9 +1723,60 @@ should land together.
     fake-clock games on base1 and security against the last commit; 7 unit
     tests (`test_pmove`: standing, walking to full speed, a held jump,
     ducking, a spectator, the teleport pause, the air acceleration).
-  - **Left:** `common`'s `clientserver` (`Com_Printf` and its family, about
-    800 uses), `movemsg`, `frame`, `shared`, `collision` and
-    `filesystem`, and its `shared` header; the client's renderers, sound,
+  - **Done, the collision model:** `common/collision.py` in PEP 8: a
+    `CollisionModel` holds the map's tables (the C's static arrays, sized
+    and kept as the C's) and the trace being done; `collision.world` is the
+    process's, which the server and a local client share. `load_map`,
+    `inline_model`, `box_trace`, `transformed_box_trace`, `point_contents`,
+    `box_leafnums` (which returns the leafs and the top node instead of
+    filling a list), `cluster_pvs`/`cluster_phs`, the areas and portals; the
+    nodes, leafs, brushes and areas are slotted dataclasses; the loaders
+    share their limit checks. `_clip_box_to_brush` writes its dot products
+    out over the components, the same products in the same order, without
+    the calls: 4,000 traces take 0.95 s where they took 1.15. **Checked:**
+    the C harnesses (4,001 and 14,290 lines match), 8,000 traces, leaf
+    lists and contents on base1 against the old module (identical), the
+    fake-clock games on base1 and security against the last commit
+    (identical), timedemo (the same); 8 unit tests (`test_collision`, on a
+    floor map built in code).
+  - **Done, the messages:** the C's `MSG_*` reads and writes
+    (`common/movemsg.py`, gone) are `SizeBuffer` methods (`write_byte`,
+    `write_short`, `write_pos`, `write_dir`, `read_byte`, `read_string`,
+    `read_pos`, ...) at their 280 calls; the delta tables use the unbound
+    methods; `sizebuf.VERTEX_NORMALS` is the C's `bytedirs` (read relative
+    to the module, not the working directory), `config_string_size` the C's
+    `MSG_ConfigString_Size`. `read_long` stays unsigned, as the port's
+    `MSG_ReadLong` (`read_slong` is signed). **Checked:** the fake-clock
+    games on base1 and security against the last commit (identical), the
+    demo (timedemo the same); 4 more unit tests in `test_sizebuf`.
+  - **The environment:** Python 3.12 is gone from the system, so `env/`
+    (made with it) doesn't run; `venv/` (Python 3.14, the runtime packages)
+    has pytest, ruff and pyflakes added, and the scripts run with
+    `PY=venv/bin/python`. GCC 15 refused the movement harness's
+    `H_PointContents (vec3_t p)` for Yamagi's `const vec3_t`
+    `pointcontents`: fixed in `tests/harness/pmharness.c`.
+  - **Done, the printing and errors:** `common/clientserver.py` in PEP 8:
+    `printf`, `dprintf`, `mdprintf`, `vprintf`, `error`, `quit_game`,
+    `server_state`/`set_server_state`, `begin_redirect`/`end_redirect`, at
+    their 780 calls (the format strings stay the C's printf ones, so the
+    messages are the C's). The console, the log file and a remote command's
+    reply are a `ConsoleOutput` (`clientserver.output`, the process's one,
+    as the C's); the C's unused string lists are gone. **Checked:** the
+    fake-clock game on base1 against the last commit, its state and its
+    whole `qconsole.log` (identical), the engine suite, timedemo (the
+    same).
+  - **Done, the main loop:** `common/frame.py` in PEP 8: `init`,
+    `main_loop`, `run_frame`, `exec_configs`, `check_for_help`,
+    `build_string`, `shutdown`; the loop's cvars are a `FrameCvars`
+    (`frame.cvars`: `dedicated`, `developer`, `timedemo` for the C's
+    `cl_timedemo`, ...; None until `init`, as the C's), the rest of its state
+    a `FrameState` (`frame.state`: `curtime`, `is_portable`,
+    `user_given_game`, the host_speeds times, the stats file); the help text
+    is one string. The banner and the help go to stdout, as the C's printf
+    (the console isn't there yet). **Checked:** the fake-clock game on
+    base1 and its console log against the last commit (identical), the
+    engine suite, timedemo (the same as the last commit's, run in turn).
+  - **Left:** `common`'s `shared` and `filesystem`, and its `shared` header; the client's renderers, sound,
     video, `cl_image`; the backends (`sdl`, `unix/network`,
     `unix/system`, `generic/misc`); `main.py`.
 - [ ] 9. Final layout and packaging

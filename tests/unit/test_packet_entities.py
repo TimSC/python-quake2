@@ -4,7 +4,7 @@ import numpy as np
 
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
-from common import entity_delta, movemsg
+from common import entity_delta
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -35,8 +35,8 @@ def write(old, new, baselines=(), maxclients=1, size=4096):
 
 def read(buf, old):
     """Reads the packet entities as the client does: {number: state}, and the removes."""
-    movemsg.MSG_BeginReading(buf)
-    assert movemsg.MSG_ReadByte(buf) == U.SvcOp.PACKETENTITIES
+    buf.begin_reading()
+    assert buf.read_byte() == U.SvcOp.PACKETENTITIES
     states = {s.number: s for s in old}
     removed = []
     while True:
@@ -91,8 +91,8 @@ def test_players_always_get_their_old_origin():
     # others none
     frame = [ent(1), ent(2)]
     with_player = write(frame, frame, maxclients=1)
-    movemsg.MSG_BeginReading(with_player)
-    movemsg.MSG_ReadByte(with_player)
+    with_player.begin_reading()
+    with_player.read_byte()
     assert entity_delta.read_bits(with_player)[0] == 1
     assert entity_delta.read_bits(with_player)[0] == 0  # the end: nothing for entity 2
 

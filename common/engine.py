@@ -53,16 +53,16 @@ def _hooks() -> EngineHooks:
     # import the modules that use this one.
     def print_(text: str) -> None:
         from common import clientserver
-        clientserver.Com_Printf(text)
+        clientserver.printf(text)
 
     def fatal_error(text: str) -> None:
         from common import clientserver
         from common.header import shared
-        clientserver.Com_Error(shared.ERR_FATAL, text)
+        clientserver.error(shared.ERR_FATAL, text)
 
     def server_running() -> bool:
         from common import clientserver
-        return bool(clientserver.Com_ServerState())
+        return bool(clientserver.server_state())
 
     def game_changed(game: str) -> None:
         from common import filesystem
@@ -70,7 +70,7 @@ def _hooks() -> EngineHooks:
 
     def user_game_changed(game: str) -> None:
         from common import frame
-        frame.userGivenGame = game
+        frame.state.user_given_game = game
 
     def load_file(name: str) -> bytes | None:
         from common import filesystem

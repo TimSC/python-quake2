@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from backends.unix import network
-from common import clientserver, cmdparser, frame, movemsg, netchan
+from common import clientserver, cmdparser, frame, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
@@ -101,7 +101,7 @@ def _status(req: Request) -> None:
 
 
 def _ack(req: Request) -> None:
-    clientserver.Com_Printf(f"Ping acknowledge from {network.NET_AdrToString(req.adr)}\n")
+    clientserver.printf(f"Ping acknowledge from {network.NET_AdrToString(req.adr)}\n")
 
 
 def _info(req: Request) -> None:
@@ -129,7 +129,7 @@ def _get_challenge(req: Request) -> None:
     It makes a client prove its address, against floods of connects from
     forged ones.
     """
-    number = issue_challenge(sv_init.svs.challenges, req.adr, frame.curtime,
+    number = issue_challenge(sv_init.svs.challenges, req.adr, frame.state.curtime,
                              network.NET_CompareBaseAdr, rand.randk)
     req.reply(f"challenge {number} p=34")
 
@@ -137,12 +137,12 @@ def _get_challenge(req: Request) -> None:
 def _direct_connect(req: Request) -> None:
     """A client's connect request (not through a master server)."""
     adr = req.adr
-    clientserver.Com_DPrintf("SVC_DirectConnect ()\n")
+    clientserver.dprintf("SVC_DirectConnect ()\n")
 
     version = req.int_arg(1)
     if version != PROTOCOL_VERSION:
         req.reply("print\nServer is protocol version 34.\n")
-        clientserver.Com_DPrintf(f"    rejected connect from version {version}\n")
+        clientserver.dprintf(f"    rejected connect from version {version}\n")
         return
 
     qport = req.int_arg(2)
@@ -155,7 +155,7 @@ def _direct_connect(req: Request) -> None:
     local = network.NET_IsLocalAddress(adr)
     if sv_init.sv.attractloop and not local:
         # demo and cinematic servers are only for local clients
-        clientserver.Com_Printf("Remote connect in attract loop.  Ignored.\n")
+        clientserver.printf("Remote connect in attract loop.  Ignored.\n")
         req.reply("print\nConnection refused.\n")
         return
 
@@ -176,17 +176,17 @@ def _direct_connect(req: Request) -> None:
         if (network.NET_CompareBaseAdr(adr, remote)
                 and (cl.netchan.qport == qport or adr.port == remote.port)):
             if not local:
-                clientserver.Com_DPrintf(
+                clientserver.dprintf(
                     f"{network.NET_AdrToString(adr)}:reconnect rejected : too soon\n")
                 return
-            clientserver.Com_Printf(f"{network.NET_AdrToString(adr)}:reconnect\n")
+            clientserver.printf(f"{network.NET_AdrToString(adr)}:reconnect\n")
             sv_main.accept_client(cl, adr, qport, userinfo, challenge)
             return
 
     newcl = next((cl for cl in clients if cl.state == server_h.ClientState.FREE), None)
     if newcl is None:
         req.reply("print\nServer is full.\n")
-        clientserver.Com_DPrintf("Rejected a connection.\n")
+        clientserver.dprintf("Rejected a connection.\n")
         return
 
     sv_main.accept_client(newcl, adr, qport, userinfo, challenge)
@@ -201,16 +201,16 @@ def _remote_command(req: Request) -> None:
     """An rcon command: run it, and send its console output back."""
     valid = _rcon_valid(req)
     who = network.NET_AdrToString(req.adr)
-    clientserver.Com_Printf("{} from {}:\n{}\n".format(
+    clientserver.printf("{} from {}:\n{}\n".format(
         "Rcon" if valid else "Bad rcon", who, req.packet_text))
 
-    clientserver.Com_BeginRedirect(server_h.Redirect.PACKET, sv_send.output_buffer,
-                                   server_h.SV_OUTPUTBUF_LENGTH, sv_send.flush_redirect)
+    clientserver.begin_redirect(server_h.Redirect.PACKET, server_h.SV_OUTPUTBUF_LENGTH,
+                                sv_send.flush_redirect)
     if not valid:
-        clientserver.Com_Printf("Bad rcon_password.\n")
+        clientserver.printf("Bad rcon_password.\n")
     else:
         cmdparser.Cmd_ExecuteString(rcon_command(req.args))
-    clientserver.Com_EndRedirect()
+    clientserver.end_redirect()
 
 
 COMMANDS: dict[str, Callable[[Request], None]] = {
@@ -227,10 +227,10 @@ COMMANDS: dict[str, Callable[[Request], None]] = {
 def SV_ConnectionlessPacket() -> None:  # noqa: N802
     """Handles the connectionless packet in net_message, from net_from."""
     msg = netchan.net_message
-    movemsg.MSG_BeginReading(msg)
-    movemsg.MSG_ReadLong(msg)  # the -1 marker
+    msg.begin_reading()
+    msg.read_long()  # the -1 marker
 
-    line = movemsg.MSG_ReadStringLine(msg)
+    line = msg.read_string_line()
     cmdparser.Cmd_TokenizeString(line, False)
     args = [cmdparser.Cmd_Argv(i) for i in range(cmdparser.Cmd_Argc())]
 
@@ -239,11 +239,11 @@ def SV_ConnectionlessPacket() -> None:  # noqa: N802
     req = Request(netchan.net_from, args, line, packet_text)
 
     name = req.arg(0)
-    clientserver.Com_DPrintf(f"Packet {network.NET_AdrToString(req.adr)} : {name}\n")
+    clientserver.dprintf(f"Packet {network.NET_AdrToString(req.adr)} : {name}\n")
 
     handler = COMMANDS.get(name)
     if handler is None:
         who = network.NET_AdrToString(req.adr)
-        clientserver.Com_Printf(f"bad connectionless packet from {who}:\n{line}\n")
+        clientserver.printf(f"bad connectionless packet from {who}:\n{line}\n")
         return
     handler(req)

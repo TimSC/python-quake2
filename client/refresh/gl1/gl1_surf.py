@@ -340,7 +340,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 				ok, surf.dlight_s, surf.dlight_t = gl1_lightmap.LM_AllocBlock(smax, tmax)
 				if not ok:
 
-					clientserver.Com_Error(shared.ERR_FATAL,
+					clientserver.error(shared.ERR_FATAL,
 							"{}: Consecutive calls to LM_AllocBlock({},{}) failed (dynamic)\n".format(
 							"R_BlendLightmaps", smax, tmax))
 

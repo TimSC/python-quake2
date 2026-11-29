@@ -19,11 +19,12 @@ import numpy as np
 from client import cl_lights, cl_main, cl_particles, cl_tempentities
 from client.header import client as client_h
 from client.sound import sound as sound_c
-from common import clientserver, movemsg, netchan
+from common import clientserver, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import flash, rand
 from common.shared import shared as shared_c
+from common import sizebuf
 
 GRAVITY = cl_particles.GRAVITY
 INSTANT = cl_particles.INSTANT
@@ -171,9 +172,9 @@ PLAYER_FLASHES: dict[int, PlayerFlash] = {
 
 
 def _read_entity(caller: str) -> int:
-    entity = movemsg.MSG_ReadShort(netchan.net_message)
+    entity = netchan.net_message.read_short()
     if entity < 1 or entity > client_h.MAX_CL_ENTNUM:
-        clientserver.Com_Error(common_h.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
+        clientserver.error(common_h.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
                                client_h.MAX_CL_ENTNUM)
     return entity
 
@@ -181,7 +182,7 @@ def _read_entity(caller: str) -> int:
 def add_muzzle_flash() -> None:
     """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
     entity = _read_entity("CL_AddMuzzleFlash")
-    weapon = movemsg.MSG_ReadByte(netchan.net_message)
+    weapon = netchan.net_message.read_byte()
     silenced = weapon & shared.MZ_SILENCED
     weapon &= ~shared.MZ_SILENCED
     player = cl_main.client.alloc_entity(entity)
@@ -332,9 +333,9 @@ def _monster_flashes() -> dict[int, MonsterFlash]:
 def add_monster_muzzle_flash() -> None:
     """Reads svc_muzzleflash2: a monster fired, from one of its flash points."""
     entity = _read_entity("CL_AddMuzzleFlash2")
-    flash_number = movemsg.MSG_ReadByte(netchan.net_message)
+    flash_number = netchan.net_message.read_byte()
     if flash_number > MAX_MONSTER_FLASH:
-        clientserver.Com_DPrintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
+        clientserver.dprintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
         return
     monster = cl_main.client.alloc_entity(entity)
     if not monster:
@@ -1051,7 +1052,7 @@ def _orbit_particle(origin: np.ndarray, i: int, ltime: float, forward: np.ndarra
     p.time = time
     dist = math.sin(ltime + i) * 64
     for j in range(3):
-        p.org[j] = origin[j] + movemsg.bytedirs[i][j] * dist + forward[j] * 16
+        p.org[j] = origin[j] + sizebuf.VERTEX_NORMALS[i][j] * dist + forward[j] * 16
     p.vel[:] = 0
     p.accel[:] = 0
     return p

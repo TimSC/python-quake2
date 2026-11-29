@@ -8,7 +8,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client import cl_effects, cl_lights, cl_main, cl_particles
-from common import movemsg, netchan
+from common import netchan
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -57,9 +57,9 @@ def test_player_flashes_cover_the_weapons():
 def flash_message(entity: int, number: int) -> SizeBuffer:
     buf = SizeBuffer()
     buf.init(64)
-    movemsg.MSG_WriteShort(buf, entity)
-    movemsg.MSG_WriteByte(buf, number)
-    movemsg.MSG_BeginReading(buf)
+    buf.write_short(entity)
+    buf.write_byte(number)
+    buf.begin_reading()
     return buf
 
 

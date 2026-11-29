@@ -33,7 +33,7 @@ static trace_t H_Trace (vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end)
 	return tr;
 }
 
-static int H_PointContents (vec3_t p) { return CM_PointContents (p, 0); }
+static int H_PointContents (const vec3_t p) { return CM_PointContents (p, 0); }
 
 static const char *entname (struct edict_s *e)
 {

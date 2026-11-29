@@ -19,7 +19,7 @@ from backends.unix import system
 from client import cl_main, cl_parse, cl_view
 from client.curl import download
 from client.header import client as client_h
-from common import clientserver, cmdparser, collision, cvar, filesystem, movemsg, netchan
+from common import clientserver, cmdparser, collision, cvar, filesystem, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -110,14 +110,14 @@ def _filtered(filename: str) -> bool:
     """Whether to skip a file: refused, in cl_nodownload_list, or already here."""
     reason = refused(filename)
     if reason:
-        clientserver.Com_Printf("%s", reason)
+        clientserver.printf("%s", reason)
         return True
     for token in cl_main.client.cvars.nodownload_list.string.split(" "):
         if not token:
             continue
-        clientserver.Com_Printf("Token: %s\n", token)
+        clientserver.printf("Token: %s\n", token)
         if shared_c.Q_strcasestr(filename, token):
-            clientserver.Com_Printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
+            clientserver.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
             return True
     # it exists, no need to download
     return common_h.file_exists(filename)
@@ -134,16 +134,16 @@ def _request_download(name: str) -> None:
         partial = open(download_path(cls.download_temp_name), "r+b")
     except OSError:
         partial = None
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
+    cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
     if partial is not None:
         partial.seek(0, os.SEEK_END)
         cls.download = partial
         # where the server should start
-        clientserver.Com_Printf("Resuming %s\n", name)
-        movemsg.MSG_WriteString(cls.netchan.message, f"download {name} {partial.tell()}")
+        clientserver.printf("Resuming %s\n", name)
+        cls.netchan.message.write_string(f"download {name} {partial.tell()}")
     else:
-        clientserver.Com_Printf("Downloading %s\n", name)
-        movemsg.MSG_WriteString(cls.netchan.message, f"download {name}")
+        clientserver.printf("Downloading %s\n", name)
+        cls.netchan.message.write_string(f"download {name}")
     cls.download_number += 1
     cls.force_packet = True
 
@@ -320,8 +320,8 @@ def _check_map_files() -> bool:
         p.texture = 0
     if p.check == TEXTURE_CNT + 1:
         if allowed:
-            while p.texture < collision.numtexinfo:
-                name = collision.map_surfaces[p.texture].rname
+            while p.texture < collision.world.numtexinfo:
+                name = collision.world.surfaces[p.texture].rname
                 p.texture += 1
                 if not check_or_download(f"textures/{name}.wal"):
                     return False
@@ -371,10 +371,10 @@ def request_next_download() -> None:
     # the configstrings' files are here
     if not p.dont_restart_texture_stage:
         p.check = ENV_CNT + 1
-    _, map_checksum = collision.CM_LoadMap(cl.configstrings[shared.CS_MODELS + 1], True)
+    _, map_checksum = collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
     # the server's is a signed int
     if map_checksum != shared_c.atoi(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
-        clientserver.Com_Error(shared.ERR_DROP,
+        clientserver.error(shared.ERR_DROP,
                                "Local map version differs from server: %s != '%s'\n",
                                map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
         return
@@ -387,25 +387,25 @@ def request_next_download() -> None:
     cl_view.prep_refresh()
     # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
     cvar.registry.userinfo_modified = True
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
-    movemsg.MSG_WriteString(cls.netchan.message, f"begin {p.spawncount}\n")
+    cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
+    cls.netchan.message.write_string(f"begin {p.spawncount}\n")
     cls.force_packet = True
 
 
 def download_command() -> None:
     """download <filename>: asks the server for a file."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("Usage: download <filename>\n")
+        clientserver.printf("Usage: download <filename>\n")
         return
     filename = cmdparser.Cmd_Argv(1)[:shared.MAX_OSPATH - 1]
     if _filtered(filename):
         return
     cls = cl_main.cls
     cls.download_name = filename
-    clientserver.Com_Printf("Downloading %s\n", filename)
+    clientserver.printf("Downloading %s\n", filename)
     cls.download_temp_name = shared_c.COM_StripExtension(filename) + ".tmp"
-    movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
-    movemsg.MSG_WriteString(cls.netchan.message, f"download {filename}")
+    cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
+    cls.netchan.message.write_string(f"download {filename}")
     cls.download_number += 1
 
 
@@ -414,10 +414,10 @@ def parse_download() -> None:
     msg = netchan.net_message
     cls = cl_main.cls
     p = precacher
-    size = movemsg.MSG_ReadShort(msg)
-    percent = movemsg.MSG_ReadByte(msg)
+    size = msg.read_short()
+    percent = msg.read_byte()
     if size == -1:
-        clientserver.Com_Printf("Server does not have this file.\n")
+        clientserver.printf("Server does not have this file.\n")
         if cls.download:
             # a resume the server refused
             cls.download.close()
@@ -439,7 +439,7 @@ def parse_download() -> None:
             cls.download = open(name, "wb")
         except OSError:
             msg.readcount += size
-            clientserver.Com_Printf("Failed to open %s\n", cls.download_temp_name)
+            clientserver.printf("Failed to open %s\n", cls.download_temp_name)
             request_next_download()
             return
     cls.download.write(msg.data[msg.readcount:msg.readcount + size])
@@ -448,13 +448,13 @@ def parse_download() -> None:
     if percent != 100:
         # ask for the next block
         cls.download_percent = percent
-        movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.STRINGCMD)
+        cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
         cls.netchan.message.append_text("nextdl")
         cls.force_packet = True
         return
     cls.download.close()
     if system.Sys_Rename(download_path(cls.download_temp_name), download_path(cls.download_name)):
-        clientserver.Com_Printf("failed to rename.\n")
+        clientserver.printf("failed to rename.\n")
     cls.download = None
     cls.download_percent = 0
     # the next file, if any

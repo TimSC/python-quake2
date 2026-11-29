@@ -96,7 +96,7 @@ def test_starting_a_server(cvars, commands, rules):
 
 
 def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
-    monkeypatch.setattr(multiplayer.clientserver, "Com_ServerState", lambda: 1)
+    monkeypatch.setattr(multiplayer.clientserver, "server_state", lambda: 1)
     menu = multiplayer.StartServerMenu()
     menu.maps = ["Bunker\nBUNK1"]
     menu.rules.curvalue = 1

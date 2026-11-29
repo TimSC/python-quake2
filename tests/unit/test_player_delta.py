@@ -2,7 +2,7 @@ import copy
 
 import pytest
 
-from common import movemsg, player_delta
+from common import player_delta
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -19,7 +19,7 @@ def new_buffer() -> SizeBuffer:
 def round_trip(old, new):
     buf = new_buffer()
     player_delta.write_delta(old, new, buf)
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     out = copy.deepcopy(old) if old is not None else shared.player_state_t()
     flags = player_delta.read_delta(buf, out)
     assert buf.readcount == buf.cursize
@@ -90,8 +90,8 @@ def test_stats_mask():
     new.stats[0], new.stats[31] = 1, 2
     buf = new_buffer()
     player_delta.write_delta(old, new, buf)
-    movemsg.MSG_BeginReading(buf)
-    flags = movemsg.MSG_ReadShort(buf)
+    buf.begin_reading()
+    flags = buf.read_short()
     assert flags == C.PS_WEAPONINDEX
-    movemsg.MSG_ReadByte(buf)  # gunindex
-    assert movemsg.MSG_ReadLong(buf) == (1 << 0) | (1 << 31)
+    buf.read_byte()  # gunindex
+    assert buf.read_long() == (1 << 0) | (1 << 31)

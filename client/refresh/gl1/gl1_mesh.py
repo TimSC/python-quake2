@@ -33,10 +33,10 @@ import OpenGL.GL as GL
 from client import ref
 from client.refresh.gl1 import gl1_main, gl1_image, gl1_light, gl1_buffer
 from common import clientserver
-from common import movemsg
 from q2data import md2 as q2md2
 from common.header import shared
 from common.shared import shared as shared_c
+from common import sizebuf
 
 """
 #include "header/local.h"
@@ -77,7 +77,7 @@ def R_LerpVerts(currententity, nverts, v, ov, verts, lerp, move, frontv, backv):
 		 shared.RF_SHELL_BLUE | shared.RF_SHELL_DOUBLE |
 		 shared.RF_SHELL_HALF_DAM)):
 
-		normal = movemsg.bytedirs[verts[:nverts, 3]] # r_avertexnormals[verts[i].lightnormalindex]
+		normal = sizebuf.VERTEX_NORMALS[verts[:nverts, 3]] # r_avertexnormals[verts[i].lightnormalindex]
 
 		lerp[:nverts, :3] = move + ov[:nverts, :3] * backv + v[:nverts, :3] * frontv + \
 				  normal * ref.POWERSUIT_SCALE
@@ -434,13 +434,13 @@ def R_CullAliasModel(currentmodel, bbox, e): #const model_t *, vec3_t [8], entit
 
 	if (e.frame >= paliashdr.num_frames) or (e.frame < 0):
 
-		clientserver.Com_DPrintf("{} {}: no such frame {}\n".format("R_CullAliasModel",
+		clientserver.dprintf("{} {}: no such frame {}\n".format("R_CullAliasModel",
 				currentmodel.name, e.frame))
 		e.frame = 0
 
 	if (e.oldframe >= paliashdr.num_frames) or (e.oldframe < 0):
 
-		clientserver.Com_DPrintf("{} {}: no such oldframe {}\n".format("R_CullAliasModel",
+		clientserver.dprintf("{} {}: no such oldframe {}\n".format("R_CullAliasModel",
 				currentmodel.name, e.oldframe))
 		e.oldframe = 0
 
@@ -695,7 +695,7 @@ def R_DrawAliasModel(currententity, currentmodel): #entity_t *, const model_t *
 	if ((currententity.frame >= paliashdr.num_frames) or
 		(currententity.frame < 0)):
 
-		clientserver.Com_DPrintf("{} {}: no such frame {}\n".format("R_DrawAliasModel",
+		clientserver.dprintf("{} {}: no such frame {}\n".format("R_DrawAliasModel",
 				currentmodel.name, currententity.frame))
 		currententity.frame = 0
 		currententity.oldframe = 0
@@ -703,7 +703,7 @@ def R_DrawAliasModel(currententity, currentmodel): #entity_t *, const model_t *
 	if ((currententity.oldframe >= paliashdr.num_frames) or
 		(currententity.oldframe < 0)):
 
-		clientserver.Com_DPrintf("{} {}: no such oldframe {}\n".format("R_DrawAliasModel",
+		clientserver.dprintf("{} {}: no such oldframe {}\n".format("R_DrawAliasModel",
 				currentmodel.name, currententity.oldframe))
 		currententity.frame = 0
 		currententity.oldframe = 0

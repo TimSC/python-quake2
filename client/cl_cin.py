@@ -21,7 +21,7 @@ from client.input import sdl2
 from client.sound import ogg
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cvar, filesystem, movemsg
+from common import clientserver, cvar, filesystem
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -52,13 +52,13 @@ def _decode_pcx(name: str, data: bytes) -> StillImage | None:
     try:
         image = q2images.load_pcx(data)
     except FormatError as err:
-        clientserver.Com_Printf("%s: %s %s\n", "PCX_Decode", name, str(err))
+        clientserver.printf("%s: %s %s\n", "PCX_Decode", name, str(err))
         return None
     for warning in image.warnings:
         if warning == "possible size issues":
-            clientserver.Com_Printf("%s: %s file has possible size issues.\n", "PCX_Decode", name)
+            clientserver.printf("%s: %s file has possible size issues.\n", "PCX_Decode", name)
         else:
-            clientserver.Com_DPrintf("%s: %s %s\n", "PCX_Decode", name, warning)
+            clientserver.dprintf("%s: %s %s\n", "PCX_Decode", name, warning)
     if not image.indexed:
         return StillImage(image.pixels.tobytes(), image.width, image.height, 32)
     palette = image.palette.tobytes() if image.palette is not None else None
@@ -77,7 +77,7 @@ def load_still(filename: str) -> StillImage | None:
     try:
         image = q2images.load_rgba(data)
     except FormatError as err:
-        clientserver.Com_DPrintf("%s couldn't load data from %s: %s!\n",
+        clientserver.dprintf("%s couldn't load data from %s: %s!\n",
                                  "SCR_LoadImageWithPalette", filename, str(err))
         return None
     return StillImage(image.pixels.tobytes(), image.width, image.height, 32)
@@ -137,14 +137,14 @@ class Cinematic:
     def finish() -> None:
         """The cinematic ended or was skipped: tells the server to go on."""
         message = cl_main.cls.netchan.message
-        movemsg.MSG_WriteByte(message, common_h.ClcOp.STRINGCMD)
+        message.write_byte(common_h.ClcOp.STRINGCMD)
         message.append_text(f"nextserver {cl_main.cl.server_count}\n")
 
     def decompress(self, data: bytes) -> bytes:
         """A frame's pixels, from its Huffman-compressed data."""
         pixels, warnings = self.huffman.decompress(data)
         for warning in warnings:
-            clientserver.Com_Printf("%s", warning)
+            clientserver.printf("%s", warning)
         return pixels
 
     def _read_frame(self) -> bytes | None:
@@ -166,7 +166,7 @@ class Cinematic:
 
         size = _read_long(file)
         if size > MAX_COMPRESSED or size < 1:
-            clientserver.Com_Error(shared.ERR_DROP, "Bad compressed frame size")
+            clientserver.error(shared.ERR_DROP, "Bad compressed frame size")
         compressed = filesystem.FS_Read(size, file)
 
         # the frame's sound
@@ -199,7 +199,7 @@ class Cinematic:
         if frame <= cl.cinematic_frame:
             return
         if frame > cl.cinematic_frame + 1:
-            clientserver.Com_Printf("Dropped frame: %i > %i\n", frame, cl.cinematic_frame + 1)
+            clientserver.printf("Dropped frame: %i > %i\n", frame, cl.cinematic_frame + 1)
             cl.cinematic_time = cls.realtime - cl.cinematic_frame * 1000 // FRAME_RATE
         self.pic = self.pic_pending
         self.pic_pending = self._read_frame()
@@ -279,7 +279,7 @@ class Cinematic:
         cl_main.cls.state = client_h.ConnectionState.ACTIVE
         if still is None:
             self.pic = None
-            clientserver.Com_Printf("%s not found.\n", name)
+            clientserver.printf("%s not found.\n", name)
             cl.cinematic_time = 0
             return
         self.pic = still.pixels[:still.height * still.width * still.bits // 8]

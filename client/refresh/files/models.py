@@ -112,7 +112,7 @@ def lump_records(error, mod_base, l, lump): #str, bytes, q2bsp.LumpInfo, q2bsp.L
 	try:
 		return q2bsp.lump_records(mod_base, l, lump)
 	except FormatError:
-		clientserver.Com_Error(shared.ERR_DROP, error)
+		clientserver.error(shared.ERR_DROP, error)
 
 def lump_rows(error, mod_base, l, lump): #str, bytes, q2bsp.LumpInfo, q2bsp.Lump (returns list of SimpleNamespace)
 
@@ -140,41 +140,41 @@ def Mod_LoadMD2(mod_name, buff, modfilelen, mins, maxs, skins, find_image, type)
 	except FormatError as err:
 		reason = str(err)
 		if reason.startswith("has wrong version"):
-			clientserver.Com_Printf("{}: {} {}\n".format("Mod_LoadMD2", mod_name, reason))
+			clientserver.printf("{}: {} {}\n".format("Mod_LoadMD2", mod_name, reason))
 		elif reason.startswith("file size"):
-			clientserver.Com_Printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, reason))
+			clientserver.printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, reason))
 		else:
-			clientserver.Com_Printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, reason))
+			clientserver.printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, reason))
 		return None
 
 	if q2header.skin_height > ref_shared.MAX_LBM_HEIGHT:
-		clientserver.Com_Printf("{}: model {} has a skin taller than {}\n".format("Mod_LoadMD2", mod_name, ref_shared.MAX_LBM_HEIGHT))
+		clientserver.printf("{}: model {} has a skin taller than {}\n".format("Mod_LoadMD2", mod_name, ref_shared.MAX_LBM_HEIGHT))
 		return None
 
 	if q2header.num_xyz <= 0:
-		clientserver.Com_Printf("{}: model {} has no vertices\n".format("Mod_LoadMD2", mod_name))
+		clientserver.printf("{}: model {} has no vertices\n".format("Mod_LoadMD2", mod_name))
 		return None
 
 	if q2header.num_xyz > q2md2.MAX_VERTS:
-		clientserver.Com_Printf("{}: model {} has too many vertices\n".format("Mod_LoadMD2", mod_name))
+		clientserver.printf("{}: model {} has too many vertices\n".format("Mod_LoadMD2", mod_name))
 		return None
 
 	if q2header.num_st <= 0:
-		clientserver.Com_Printf("{}: model {} has no st vertices\n".format("Mod_LoadMD2", mod_name))
+		clientserver.printf("{}: model {} has no st vertices\n".format("Mod_LoadMD2", mod_name))
 		return None
 
 	if q2header.num_tris <= 0:
-		clientserver.Com_Printf("{}: model {} has no triangles\n".format("Mod_LoadMD2", mod_name))
+		clientserver.printf("{}: model {} has no triangles\n".format("Mod_LoadMD2", mod_name))
 		return None
 
 	if q2header.num_frames <= 0:
-		clientserver.Com_Printf("{}: model {} has no frames\n".format("Mod_LoadMD2", mod_name))
+		clientserver.printf("{}: model {} has no frames\n".format("Mod_LoadMD2", mod_name))
 		return None
 
 	try:
 		model = q2md2.load_md2(data)
 	except FormatError as err:
-		clientserver.Com_Printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, err))
+		clientserver.printf("{}: model {} {}\n".format("Mod_LoadMD2", mod_name, err))
 		return None
 
 	header = dmdl_t()
@@ -197,7 +197,7 @@ def Mod_LoadMD2(mod_name, buff, modfilelen, mins, maxs, skins, find_image, type)
 	header.ofs_end = q2header.ofs_end
 
 	if header.num_skins > q2md2.MAX_SKINS:
-		clientserver.Com_Printf("{} has too many skins ({} > {}), extra sprites will be ignored\n".format(mod_name, header.num_skins, q2md2.MAX_SKINS))
+		clientserver.printf("{} has too many skins ({} > {}), extra sprites will be ignored\n".format(mod_name, header.num_skins, q2md2.MAX_SKINS))
 		header.num_skins = q2md2.MAX_SKINS
 
 	# base s and t vertices (not used in gl version)
@@ -240,7 +240,7 @@ def Mod_LoadMD2(mod_name, buff, modfilelen, mins, maxs, skins, find_image, type)
 			glcmds_xyz.append(index_xyz)
 
 	if glcmds and glcmds[-1] != 0:
-		clientserver.Com_Printf("{}: Entity {} has possible last element issues with {} verts.\n".format("Mod_LoadMD2", mod_name, glcmds[-1]))
+		clientserver.printf("{}: Entity {} has possible last element issues with {} verts.\n".format("Mod_LoadMD2", mod_name, glcmds[-1]))
 
 	# register all skins
 	skinnames = model.skins[:header.num_skins]
@@ -289,7 +289,7 @@ def Mod_LoadSP2(mod_name, buff, modfilelen, skins, find_image, type): #const cha
 	try:
 		q2sprite = q2sp2.load_sp2(bytes(buff[:modfilelen]))
 	except FormatError as err:
-		clientserver.Com_Printf("{} {}\n".format(mod_name, err))
+		clientserver.printf("{} {}\n".format(mod_name, err))
 		return None
 
 	sprite = dsprite_t()
@@ -304,7 +304,7 @@ def Mod_LoadSP2(mod_name, buff, modfilelen, skins, find_image, type): #const cha
 		sprite.frames.append(frame)
 
 	if sprite.numframes > q2md2.MAX_SKINS:
-		clientserver.Com_Printf("{} has too many frames ({} > {}), extra frames will be ignored\n".format(mod_name, sprite.numframes, q2md2.MAX_SKINS))
+		clientserver.printf("{} has too many frames ({} > {}), extra frames will be ignored\n".format(mod_name, sprite.numframes, q2md2.MAX_SKINS))
 		sprite.numframes = q2md2.MAX_SKINS
 
 	for i in range(sprite.numframes):
@@ -400,7 +400,7 @@ def Mod_LoadNodes(name, planes, numplanes, leafs, numleafs, nodes, numnodes, mod
 			node.minmaxs[3 + j] = float(in_obj.maxs[j])
 
 		if in_obj.planenum < 0 or in_obj.planenum >= numplanes:
-			clientserver.Com_Error(shared.ERR_DROP, "{}: Incorrect {} < {} planenum.\n".format("Mod_LoadNodes", in_obj.planenum, numplanes))
+			clientserver.error(shared.ERR_DROP, "{}: Incorrect {} < {} planenum.\n".format("Mod_LoadNodes", in_obj.planenum, numplanes))
 		node.plane = planes[in_obj.planenum]
 
 		node.firstsurface = in_obj.firstface
@@ -412,12 +412,12 @@ def Mod_LoadNodes(name, planes, numplanes, leafs, numleafs, nodes, numnodes, mod
 			leafnum = in_obj.children[j]
 			if leafnum >= 0:
 				if leafnum >= numnodes[0]:
-					clientserver.Com_Error(shared.ERR_DROP, "{}: Incorrect {} nodenum as leaf.\n".format("Mod_LoadNodes", leafnum))
+					clientserver.error(shared.ERR_DROP, "{}: Incorrect {} nodenum as leaf.\n".format("Mod_LoadNodes", leafnum))
 				children[j] = None # node, fixed up below
 			else:
 				leafnum = -1 - leafnum
 				if leafnum < 0 or leafnum >= numleafs:
-					clientserver.Com_Error(shared.ERR_DROP, "{}: Incorrect {} leafnum.\n".format("Mod_LoadNodes", leafnum))
+					clientserver.error(shared.ERR_DROP, "{}: Incorrect {} leafnum.\n".format("Mod_LoadNodes", leafnum))
 				children[j] = leafs[leafnum]
 		node.children = children
 		nodes[0].append(node)
@@ -547,7 +547,7 @@ def Mod_LoadTexinfo(name, texinfo, numtexinfo, mod_base, l, find_image, notextur
 
 		image = GetTexImage(in_obj.texture, find_image)
 		if image is None:
-			clientserver.Com_Printf ("{}: Couldn't load {}\n".format("Mod_LoadTexinfo", in_obj.texture))
+			clientserver.printf ("{}: Couldn't load {}\n".format("Mod_LoadTexinfo", in_obj.texture))
 			image = notexture
 
 		out_obj.image = image
@@ -676,7 +676,7 @@ Mod_PointInLeaf
 def Mod_PointInLeaf(p, node): #const vec3_t, mnode_t * (returns mleaf_t *)
 
 	if node is None:
-		clientserver.Com_Error(shared.ERR_DROP, "{}: bad node.\n".format("Mod_PointInLeaf"))
+		clientserver.error(shared.ERR_DROP, "{}: bad node.\n".format("Mod_PointInLeaf"))
 		return None
 
 	while True:

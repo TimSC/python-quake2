@@ -42,7 +42,6 @@ from common import (
     cvar,
     entity_delta,
     filesystem,
-    movemsg,
     netchan,
     player_delta,
 )
@@ -71,17 +70,17 @@ def _msg() -> SizeBuffer:
 
 def _shownet(text: str) -> None:
     if cl_main.client.cvars.shownet.value >= 2:
-        clientserver.Com_Printf(f"{_msg().readcount - 1:3d}:{text}\n")
+        clientserver.printf(f"{_msg().readcount - 1:3d}:{text}\n")
 
 
 def _show_net_command(cmd: int) -> None:
     if cmd < 0:
-        clientserver.Com_Error(shared.ERR_DROP, "%3i: unexpected message end",
+        clientserver.error(shared.ERR_DROP, "%3i: unexpected message end",
                                _msg().readcount - 1)
         return
     if cl_main.client.cvars.shownet.value >= 2:
         if cmd >= len(SVC_NAMES):
-            clientserver.Com_Printf("%3i:BAD CMD %i\n", _msg().readcount - 1, cmd)
+            clientserver.printf("%3i:BAD CMD %i\n", _msg().readcount - 1, cmd)
             return
         _shownet(SVC_NAMES[cmd])
 
@@ -164,7 +163,7 @@ class _OldEntities:
 
 def _shownet3(text: str) -> None:
     if cl_main.client.cvars.shownet.value == 3:
-        clientserver.Com_Printf(text)
+        clientserver.printf(text)
 
 
 def parse_packet_entities(oldframe, newframe) -> None:
@@ -180,11 +179,11 @@ def parse_packet_entities(oldframe, newframe) -> None:
     while True:
         newnum, bits = entity_delta.read_bits(_msg())
         if newnum > client_h.MAX_CL_ENTNUM:
-            clientserver.Com_Error(shared.ERR_DROP, "%s: bad entity %d > %d\n",
+            clientserver.error(shared.ERR_DROP, "%s: bad entity %d > %d\n",
                                    "CL_ParsePacketEntities", newnum, client_h.MAX_CL_ENTNUM)
             return
         if _msg().readcount > _msg().cursize:
-            clientserver.Com_Error(shared.ERR_DROP, "%s: end of message",
+            clientserver.error(shared.ERR_DROP, "%s: end of message",
                                    "CL_ParsePacketEntities")
             return
         if newnum == 0:
@@ -199,7 +198,7 @@ def parse_packet_entities(oldframe, newframe) -> None:
             # in the old frame, gone from this one
             _shownet3(f"   remove: {newnum}\n")
             if old.number != newnum:
-                clientserver.Com_Printf("U_REMOVE: oldnum != newnum: %d %d\n",
+                clientserver.printf("U_REMOVE: oldnum != newnum: %d %d\n",
                                         old.number, newnum)
             old.next()
             continue
@@ -253,13 +252,13 @@ def _delta_source(frame):
 
     old = cl.frames[frame.delta_frame & common_h.UPDATE_MASK]
     if not old.valid:
-        clientserver.Com_Printf("Delta from invalid frame (not supposed to happen!).\n")
+        clientserver.printf("Delta from invalid frame (not supposed to happen!).\n")
     # a delta from a frame we no longer have is read but not used; the
     # client then asks for a full frame
     if old.server_frame != frame.delta_frame:
-        clientserver.Com_Printf("Delta frame too old.\n")
+        clientserver.printf("Delta frame too old.\n")
     elif cl.parse_entities - old.parse_entities > client_h.MAX_PARSE_ENTITIES - 128:
-        clientserver.Com_Printf("Delta parse_entities too old.\n")
+        clientserver.printf("Delta parse_entities too old.\n")
     else:
         frame.valid = True
     return old
@@ -268,7 +267,7 @@ def _delta_source(frame):
 def _expect(cmd: int, what: int, name: str) -> bool:
     _show_net_command(cmd)
     if cmd != what:
-        clientserver.Com_Error(shared.ERR_DROP, "%s: 0x%X not %s", "CL_ParseFrame", cmd, name)
+        clientserver.error(shared.ERR_DROP, "%s: 0x%X not %s", "CL_ParseFrame", cmd, name)
         return False
     return True
 
@@ -298,12 +297,12 @@ def parse_frame() -> None:
     msg = _msg()
     frame = cl.frame
     frame.clear()
-    frame.server_frame = movemsg.MSG_ReadSLong(msg)
-    frame.delta_frame = movemsg.MSG_ReadSLong(msg)
+    frame.server_frame = msg.read_slong()
+    frame.delta_frame = msg.read_slong()
     frame.server_time = frame.server_frame * 100
 
     if cl_main.cls.server_protocol != 26:  # protocol 26 demos have no count
-        cl.suppress_count = movemsg.MSG_ReadByte(msg)
+        cl.suppress_count = msg.read_byte()
     _shownet3(f"   frame:{frame.server_frame}  delta:{frame.delta_frame}\n")
 
     old = _delta_source(frame)
@@ -311,14 +310,14 @@ def parse_frame() -> None:
     # the client's time stays within the last 100 ms before the frame
     cl.time = min(max(cl.time, frame.server_time - 100), frame.server_time)
 
-    length = movemsg.MSG_ReadByte(msg)
-    frame.area_bits = movemsg.MSG_ReadData(msg, length)
+    length = msg.read_byte()
+    frame.area_bits = msg.read_data(length)
 
-    if not _expect(movemsg.MSG_ReadByte(msg), SVC.PLAYERINFO, "playerinfo"):
+    if not _expect(msg.read_byte(), SVC.PLAYERINFO, "playerinfo"):
         return
     parse_playerstate(old, frame)
 
-    if not _expect(movemsg.MSG_ReadByte(msg), SVC.PACKETENTITIES, "packetentities"):
+    if not _expect(msg.read_byte(), SVC.PACKETENTITIES, "packetentities"):
         return
     parse_packet_entities(old, frame)
 
@@ -342,37 +341,37 @@ def parse_server_data() -> None:
     cls = cl_main.cls
 
     sdl2.flush_queue()  # clear the key states
-    clientserver.Com_DPrintf("Serverdata packet received.\n")
+    clientserver.dprintf("Serverdata packet received.\n")
 
     cl_main.clear_state()
     cls.state = CA.CONNECTED
 
-    protocol = movemsg.MSG_ReadLong(msg)
+    protocol = msg.read_long()
     cls.server_protocol = protocol
     # a local server (playing a demo) may give an older protocol
-    if not clientserver.Com_ServerState() and protocol != common_h.PROTOCOL_VERSION:
-        clientserver.Com_Error(shared.ERR_DROP, "Server returned version %i, not %i",
+    if not clientserver.server_state() and protocol != common_h.PROTOCOL_VERSION:
+        clientserver.error(shared.ERR_DROP, "Server returned version %i, not %i",
                                protocol, common_h.PROTOCOL_VERSION)
         return
 
-    cl.server_count = movemsg.MSG_ReadLong(msg)
-    cl.attract_loop = movemsg.MSG_ReadByte(msg)
+    cl.server_count = msg.read_long()
+    cl.attract_loop = msg.read_byte()
 
-    gamedir = movemsg.MSG_ReadString(msg)
+    gamedir = msg.read_string()
     cl.gamedir = gamedir[:shared.MAX_QPATH - 1]
     current = filesystem.fs_gamedirvar.string
     if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
         cvar.Cvar_Set("game", gamedir)
 
-    cl.player_number = movemsg.MSG_ReadSShort(msg)
-    levelname = movemsg.MSG_ReadString(msg)
+    cl.player_number = msg.read_short()
+    levelname = msg.read_string()
 
     if cl.player_number == -1:
         cl_cin.cinematic.play(levelname)  # a cinematic or a picture, not a level
     else:
         # two prints, so the level name can have its colour
-        clientserver.Com_Printf("\n\n\35" + "\36" * 35 + "\37\n\n")
-        clientserver.Com_Printf("%c%s\n", 2, levelname)
+        clientserver.printf("\n\n\35" + "\36" * 35 + "\37\n\n")
+        clientserver.printf("%c%s\n", 2, levelname)
         cl.refresh_prepped = False  # prepare the refresh at the next chance
 
 
@@ -455,11 +454,11 @@ def _in_range(i: int, start: int, count: int) -> bool:
 
 def parse_configstring() -> None:
     cl = cl_main.cl
-    index = movemsg.MSG_ReadShort(_msg())
-    text = movemsg.MSG_ReadString(_msg())
+    index = (_msg()).read_short()
+    text = (_msg()).read_string()
 
     if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
-        clientserver.Com_Printf("%s: bad index: %i\n", "CL_ParseConfigString", index)
+        clientserver.printf("%s: bad index: %i\n", "CL_ParseConfigString", index)
         return
 
     changed = text != cl.configstrings[index]
@@ -469,11 +468,11 @@ def parse_configstring() -> None:
     if _in_range(index, shared.CS_STATUSBAR, shared.CS_STATUSBAR_END - shared.CS_STATUSBAR):
         space = shared.CS_STATUSBAR_SPACE(index)
         if len(text) >= space:
-            clientserver.Com_Printf("%s: %i: statusbar code too long: %i > %i\n",
+            clientserver.printf("%s: %i: statusbar code too long: %i > %i\n",
                                     "CL_ParseConfigString", index, len(text), space - 1)
             return
     elif len(text) >= shared.MAX_QPATH:
-        clientserver.Com_Printf("%s: %i: string too long: %i > %i\n",
+        clientserver.printf("%s: %i: string too long: %i > %i\n",
                                 "CL_ParseConfigString", index, len(text), shared.MAX_QPATH - 1)
         return
     cl.configstrings[index] = text
@@ -487,7 +486,7 @@ def parse_configstring() -> None:
         if cl.refresh_prepped:
             n = index - shared.CS_MODELS
             cl.model_draw[n] = vid.R_RegisterModel(text)
-            cl.model_clip[n] = collision.CM_InlineModel(text) if text[:1] == "*" else None
+            cl.model_clip[n] = collision.world.inline_model(text) if text[:1] == "*" else None
     # the C uses MAX_MODELS for the sounds' and images' ranges too
     elif _in_range(index, shared.CS_SOUNDS, shared.MAX_MODELS):
         if cl.refresh_prepped:
@@ -503,25 +502,25 @@ def parse_configstring() -> None:
 def parse_start_sound() -> None:
     """A sound: its flags, then the optional volume, attenuation, offset, entity and place."""
     msg = _msg()
-    flags = movemsg.MSG_ReadByte(msg)
-    sound_num = movemsg.MSG_ReadByte(msg)
+    flags = msg.read_byte()
+    sound_num = msg.read_byte()
     if sound_num < 0:
-        clientserver.Com_Error(common_h.ERR_DROP, "%s: unexpected message end",
+        clientserver.error(common_h.ERR_DROP, "%s: unexpected message end",
                                "CL_ParseStartSoundPacket")
 
-    volume = (movemsg.MSG_ReadByte(msg) / 255.0 if flags & common_h.SND_VOLUME
+    volume = (msg.read_byte() / 255.0 if flags & common_h.SND_VOLUME
               else common_h.DEFAULT_SOUND_PACKET_VOLUME)
-    attenuation = (movemsg.MSG_ReadByte(msg) / 64.0 if flags & common_h.SND_ATTENUATION
+    attenuation = (msg.read_byte() / 64.0 if flags & common_h.SND_ATTENUATION
                    else common_h.DEFAULT_SOUND_PACKET_ATTENUATION)
-    offset = movemsg.MSG_ReadByte(msg) / 1000.0 if flags & common_h.SND_OFFSET else 0
+    offset = msg.read_byte() / 1000.0 if flags & common_h.SND_OFFSET else 0
 
     entnum = channel = 0
     if flags & common_h.SND_ENT:
         # the entity and its channel
-        channel = movemsg.MSG_ReadShort(msg)
+        channel = msg.read_short()
         entnum = channel >> 3
         if entnum < 0:
-            clientserver.Com_Printf("%s: incorrect channel %d\n", "CL_ParseStartSoundPacket",
+            clientserver.printf("%s: incorrect channel %d\n", "CL_ParseStartSoundPacket",
                                     channel)
             return
         channel &= 7
@@ -529,10 +528,10 @@ def parse_start_sound() -> None:
     pos = None  # at the entity
     if flags & common_h.SND_POS:
         pos = np.zeros((3,), dtype=np.float32)
-        movemsg.MSG_ReadPos(msg, pos)
+        msg.read_pos(pos)
 
     if sound_num >= shared.MAX_SOUNDS:
-        clientserver.Com_Printf("%s: incorrect sound id %d > MAX_SOUNDS\n",
+        clientserver.printf("%s: incorrect sound id %d > MAX_SOUNDS\n",
                                 "CL_ParseStartSoundPacket", sound_num)
         return
     sfx = cl_main.cl.sound_precache[sound_num]
@@ -543,12 +542,12 @@ def parse_start_sound() -> None:
 # --- the commands of a server message --------------------------------------
 
 def _disconnect() -> None:
-    clientserver.Com_Error(shared.ERR_DISCONNECT, "Server disconnected\n")
+    clientserver.error(shared.ERR_DISCONNECT, "Server disconnected\n")
 
 
 def _reconnect() -> None:
     cls = cl_main.cls
-    clientserver.Com_Printf("Server disconnected, reconnecting\n")
+    clientserver.printf("Server disconnected, reconnecting\n")
     if cls.download:
         cls.download.close()
         cls.download = None
@@ -557,24 +556,24 @@ def _reconnect() -> None:
 
 
 def _print() -> None:
-    level = movemsg.MSG_ReadByte(_msg())
+    level = (_msg()).read_byte()
     if level < 0:
         _shownet("END OF MESSAGE")
         return
     if level == shared.PRINT_CHAT:
         sound_c.S_StartLocalSound("misc/talk.wav")
         cl_console.console.ormask = 128  # chat in the other colour
-    clientserver.Com_Printf("%s", movemsg.MSG_ReadString(_msg()))
+    clientserver.printf("%s", (_msg()).read_string())
     cl_console.console.ormask = 0
 
 
 def _centerprint() -> None:
-    cl_screen.center_print(movemsg.MSG_ReadString(_msg()))
+    cl_screen.center_print((_msg()).read_string())
 
 
 def _stufftext() -> None:
-    text = movemsg.MSG_ReadString(_msg())
-    clientserver.Com_DPrintf("stufftext: %s\n", text)
+    text = (_msg()).read_string()
+    clientserver.dprintf("stufftext: %s\n", text)
     cmdparser.Cbuf_AddText(text)
 
 
@@ -584,11 +583,11 @@ def _serverdata() -> None:
 
 
 def _layout() -> None:
-    cl_main.cl.layout = movemsg.MSG_ReadString(_msg())[:LAYOUT_SIZE - 1]
+    cl_main.cl.layout = (_msg()).read_string()[:LAYOUT_SIZE - 1]
 
 
 def _out_of_place() -> None:
-    clientserver.Com_Error(shared.ERR_DROP, "Out of place frame data")
+    clientserver.error(shared.ERR_DROP, "Out of place frame data")
 
 
 SERVER_COMMANDS: dict[int, Callable[[], None]] = {
@@ -620,17 +619,17 @@ def parse_server_message() -> None:
     """Reads the message from the server in net_message."""
     msg = _msg()
     if cl_main.client.cvars.shownet.value == 1:
-        clientserver.Com_Printf("%i ", msg.cursize)
+        clientserver.printf("%i ", msg.cursize)
     elif cl_main.client.cvars.shownet.value >= 2:
-        clientserver.Com_Printf("------------------\n")
+        clientserver.printf("------------------\n")
 
     while True:
         if msg.readcount > msg.cursize:
-            clientserver.Com_Error(shared.ERR_DROP, "%s: Bad server message",
+            clientserver.error(shared.ERR_DROP, "%s: Bad server message",
                                    "CL_ParseServerMessage")
             return
 
-        cmd = movemsg.MSG_ReadByte(msg)
+        cmd = msg.read_byte()
         if cmd == -1:
             _shownet("END OF MESSAGE")
             break
@@ -638,7 +637,7 @@ def parse_server_message() -> None:
         _show_net_command(cmd)
         handler = SERVER_COMMANDS.get(cmd)
         if handler is None:
-            clientserver.Com_Error(shared.ERR_DROP, "%s: Illegible server message\n",
+            clientserver.error(shared.ERR_DROP, "%s: Illegible server message\n",
                                    "CL_ParseServerMessage")
             return
         handler()

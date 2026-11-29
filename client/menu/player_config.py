@@ -48,7 +48,7 @@ def player_directories() -> list[str]:
         if path in directories:
             continue
         if len(directories) >= MAX_PLAYERMODELS:
-            clientserver.Com_Printf("Too many player models\n")
+            clientserver.printf("Too many player models\n")
             break
         directories.append(path)
     # the C sorts all but the last
@@ -120,7 +120,7 @@ class PlayerConfigMenu:
         """Finds the models with skins; False (and a message) if there are none."""
         directories = player_directories()
         if not directories:
-            clientserver.Com_Printf("No valid player directories found.\n")
+            clientserver.printf("No valid player directories found.\n")
             return False
         self.models, self.skins = [], []
         for directory in directories:
@@ -130,7 +130,7 @@ class PlayerConfigMenu:
                 self.skins.append(skins)
         if not self.models:
             self.free()
-            clientserver.Com_Printf("No valid player models found.\n")
+            clientserver.printf("No valid player models found.\n")
             return False
         return True
 
@@ -296,7 +296,7 @@ def list_models() -> None:
     player_config.scan()
     for model, skins in zip(player_config.models, player_config.skins, strict=True):
         for skin in skins:
-            clientserver.Com_Printf("%s/%s\n", model, skin)
+            clientserver.printf("%s/%s\n", model, skin)
     player_config.free()
 
 

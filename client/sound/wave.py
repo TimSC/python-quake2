@@ -46,9 +46,9 @@ def GetWavinfo(name: str, data: bytes, length: int) -> sound_local.wavinfo_t:  #
     except FormatError as err:
         message = str(err)
         if message == "has a bad loop length":
-            clientserver.Com_Error(shared.ERR_DROP,
+            clientserver.error(shared.ERR_DROP,
                                    f"GetWavinfo: Sound {name} has a bad loop length")
-        clientserver.Com_Printf(message if message == "Invalid bits per sample"
+        clientserver.printf(message if message == "Invalid bits per sample"
                                 else message + "\n")
         return info
 

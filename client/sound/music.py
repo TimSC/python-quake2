@@ -68,7 +68,7 @@ E = _Engine()
 
 
 def _print(text: str, *args) -> None:
-    E.clientserver.Com_Printf(text, *args)
+    E.clientserver.printf(text, *args)
 
 
 class MusicPlayer:
@@ -438,7 +438,7 @@ def load_as_wav(filename: str):
                                                              info.samples)
         if count > 0:
             if count * info.channels != info.samples:
-                E.clientserver.Com_DPrintf("%s: incorrect size: %d != %d\n", filename,
+                E.clientserver.dprintf("%s: incorrect size: %d != %d\n", filename,
                                            info.samples, count * info.channels)
                 info.samples = count * info.channels
             buffer = samples[:info.samples].tobytes()

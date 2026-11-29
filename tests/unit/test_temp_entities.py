@@ -6,7 +6,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client import cl_main, cl_tempentities
-from common import movemsg, netchan
+from common import netchan
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -63,7 +63,7 @@ def message(*writes) -> SizeBuffer:
     buf.init(1024)
     for write, value in writes:
         write(buf, value)
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     return buf
 
 
@@ -73,9 +73,9 @@ def test_parse_reads_a_puff(monkeypatch):
     monkeypatch.setitem(cl_tempentities.PUFFS, TE.TE_BLOOD.value,
                         (effect, 0xE8, 60, None))
     monkeypatch.setattr(netchan, "net_message", message(
-        (movemsg.MSG_WriteByte, TE.TE_BLOOD.value),
-        (movemsg.MSG_WritePos, np.array([8, -16, 32.5], dtype=np.float32)),
-        (movemsg.MSG_WriteDir, np.array([0, 0, 1], dtype=np.float32)),
+        (SizeBuffer.write_byte, TE.TE_BLOOD.value),
+        (SizeBuffer.write_pos, np.array([8, -16, 32.5], dtype=np.float32)),
+        (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
     ))
     cl_tempentities.TempEntities().parse()
     pos, direction, color, count = puffs[0]
@@ -92,10 +92,10 @@ def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch
 
     def lightning(src, dest, x):
         return message(
-            (movemsg.MSG_WriteByte, TE.TE_LIGHTNING.value),
-            (movemsg.MSG_WriteShort, src), (movemsg.MSG_WriteShort, dest),
-            (movemsg.MSG_WritePos, np.zeros(3, dtype=np.float32)),
-            (movemsg.MSG_WritePos, np.array([x, 0, 0], dtype=np.float32)))
+            (SizeBuffer.write_byte, TE.TE_LIGHTNING.value),
+            (SizeBuffer.write_short, src), (SizeBuffer.write_short, dest),
+            (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
+            (SizeBuffer.write_pos, np.array([x, 0, 0], dtype=np.float32)))
 
     for src, dest, x in ((1, 2, 64), (1, 3, 128), (1, 2, 256)):
         monkeypatch.setattr(netchan, "net_message", lightning(src, dest, x))
@@ -111,11 +111,11 @@ def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
     for s in tents.sustains:
         s.id = 1
     monkeypatch.setattr(netchan, "net_message", message(
-        (movemsg.MSG_WriteByte, TE.TE_STEAM.value), (movemsg.MSG_WriteShort, 7),
-        (movemsg.MSG_WriteByte, 10), (movemsg.MSG_WritePos, np.zeros(3, dtype=np.float32)),
-        (movemsg.MSG_WriteDir, np.array([0, 0, 1], dtype=np.float32)),
-        (movemsg.MSG_WriteByte, 0xE0), (movemsg.MSG_WriteShort, 50),
-        (movemsg.MSG_WriteLong, 1000)))
+        (SizeBuffer.write_byte, TE.TE_STEAM.value), (SizeBuffer.write_short, 7),
+        (SizeBuffer.write_byte, 10), (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
+        (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
+        (SizeBuffer.write_byte, 0xE0), (SizeBuffer.write_short, 50),
+        (SizeBuffer.write_long, 1000)))
     tents.parse()
     assert netchan.net_message.readcount == netchan.net_message.cursize
     assert all(s.id == 1 for s in tents.sustains)

@@ -10,7 +10,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from client import cl_keyboard, cl_main, cl_screen
 from client.header import keyboard as keyboard_h
 from client.vid import vid
-from common import movemsg, netchan
+from common import netchan
 from common.header import shared
 from common.shared import shared as shared_c
 
@@ -20,7 +20,7 @@ DISPLAY_ITEMS = 17
 def parse_inventory() -> None:
     """Reads svc_inventory: how many of each item the player has."""
     for i in range(shared.MAX_ITEMS):
-        cl_main.cl.inventory[i] = movemsg.MSG_ReadShort(netchan.net_message)
+        cl_main.cl.inventory[i] = netchan.net_message.read_short()
 
 
 def high_bit(text: str) -> str:

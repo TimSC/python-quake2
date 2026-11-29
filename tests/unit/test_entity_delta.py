@@ -4,7 +4,7 @@ import struct
 import numpy as np
 import pytest
 
-from common import entity_delta, movemsg
+from common import entity_delta
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -32,7 +32,7 @@ def round_trip(from_, to, force=True, new_entity=False):
     buf = new_buffer()
     entity_delta.write_delta(from_, to, buf, force, new_entity)
     assert buf.cursize == entity_delta.delta_size(from_, to, force, new_entity)
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     number, bits = entity_delta.read_bits(buf)
     out = shared.entity_state_t()
     entity_delta.read_delta(from_, out, number, bits, buf)
@@ -121,10 +121,10 @@ def test_malformed_both_frame_bits_reads_byte_then_short():
     buf = new_buffer()
     bits = U.U_FRAME8 | U.U_MOREBITS1 | U.U_MOREBITS2
     for value in (bits & 255, (bits >> 8) & 255, U.U_FRAME16 >> 16 & 255, 9):
-        movemsg.MSG_WriteByte(buf, value)
-    movemsg.MSG_WriteByte(buf, 77)        # the byte frame, ignored
-    movemsg.MSG_WriteShort(buf, 1234)     # the short frame, kept
-    movemsg.MSG_BeginReading(buf)
+        buf.write_byte(value)
+    buf.write_byte(77)        # the byte frame, ignored
+    buf.write_short(1234)     # the short frame, kept
+    buf.begin_reading()
     number, read = entity_delta.read_bits(buf)
     out = shared.entity_state_t()
     entity_delta.read_delta(None, out, number, read, buf)
@@ -134,7 +134,7 @@ def test_malformed_both_frame_bits_reads_byte_then_short():
 def test_read_without_a_target():
     buf = new_buffer()
     entity_delta.write_delta(None, state(number=2, modelindex=4), buf, True, False)
-    movemsg.MSG_BeginReading(buf)
+    buf.begin_reading()
     number, bits = entity_delta.read_bits(buf)
     entity_delta.read_delta(None, None, number, bits, buf)
     assert buf.readcount == buf.cursize

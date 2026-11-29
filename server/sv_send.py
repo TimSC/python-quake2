@@ -15,7 +15,7 @@ import struct
 
 import numpy as np
 
-from common import clientserver, collision, filesystem, frame, movemsg, netchan
+from common import clientserver, collision, filesystem, frame, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -32,10 +32,6 @@ SS = server_h.ServerState
 # entity, 3 for the channel
 SND_MAX_ENTNUM = 4095
 
-# what rcon and a client's redirected commands print collects here (see
-# Com_BeginRedirect)
-output_buffer = ""
-
 # (reliable?, the mask to check the clients against) of each multicast
 _MULTICASTS = {
     M.MULTICAST_ALL: (False, None), M.MULTICAST_ALL_R: (True, None),
@@ -49,9 +45,9 @@ def _clients() -> list[server_h.Client]:
 
 
 def _write_print(msg: SizeBuffer, level: int, text: str) -> None:
-    movemsg.MSG_WriteByte(msg, common_h.SvcOp.PRINT)
-    movemsg.MSG_WriteByte(msg, level)
-    movemsg.MSG_WriteString(msg, text)
+    msg.write_byte(common_h.SvcOp.PRINT)
+    msg.write_byte(level)
+    msg.write_string(text)
 
 
 def flush_redirect(target: int, text: str) -> None:
@@ -72,9 +68,9 @@ def broadcast_printf(level: int, fmt: str, *args) -> None:
     """Prints text on every client in the game (and a dedicated server's console)."""
     text = ((fmt % args) if args else fmt)[:2047]
 
-    if frame.dedicated.value:
+    if frame.cvars.dedicated.value:
         # without the high (coloured) bit
-        clientserver.Com_Printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
+        clientserver.printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
 
     for cl in _clients():
         if cl.state == CS.SPAWNED:
@@ -86,8 +82,8 @@ def broadcast_command(fmt: str, *args) -> None:
     if not sv_init.sv.state.value:
         return
     text = ((fmt % args) if args else fmt)[:1023]
-    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.SvcOp.STUFFTEXT)
-    movemsg.MSG_WriteString(sv_init.sv.multicast, text)
+    sv_init.sv.multicast.write_byte(common_h.SvcOp.STUFFTEXT)
+    sv_init.sv.multicast.write_string(text)
     multicast(None, M.MULTICAST_ALL_R)
 
 
@@ -98,18 +94,19 @@ def _in_mask(mask, cluster: int) -> bool:
 
 def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
     """Whether a client (in cluster and area, at origin) is in the multicast's mask."""
-    if _in_mask(mask, cluster) and collision.CM_AreasConnected(from_area, area):
+    if _in_mask(mask, cluster) and collision.world.areas_connected(from_area, area):
         return True
 
     # A client half in opaque water has its origin below the surface but its
     # view above it, where it should see and hear things: try again higher up.
     # (Shooting under water from just above it has the same problem.)
-    if collision.CM_PointContents(origin, 0) & shared.MASK_WATER:
+    if collision.world.point_contents(origin, 0) & shared.MASK_WATER:
         higher = np.array(origin, dtype=np.float32)
         higher[2] += np.float32(32.0)
-        leafnum = collision.CM_PointLeafnum(higher)
-        if (_in_mask(mask, collision.CM_LeafCluster(leafnum))
-                and collision.CM_AreasConnected(from_area, collision.CM_LeafArea(leafnum))):
+        world = collision.world
+        leafnum = world.point_leafnum(higher)
+        if (_in_mask(mask, world.leaf_cluster(leafnum))
+                and world.areas_connected(from_area, world.leaf_area(leafnum))):
             return True
     return False
 
@@ -120,9 +117,9 @@ def _client_leaf(client: server_h.Client) -> tuple[int, int]:
     if (client.cached_framenum != sv_init.sv.framenum
             or not shared_c.VectorCompare(client.cached_origin, e.s.origin)):
         client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
-        client.cached_leafnum = collision.CM_PointLeafnum(e.s.origin)
-        client.cached_area = collision.CM_LeafArea(client.cached_leafnum)
-        client.cached_cluster = collision.CM_LeafCluster(client.cached_leafnum)
+        client.cached_leafnum = collision.world.point_leafnum(e.s.origin)
+        client.cached_area = collision.world.leaf_area(client.cached_leafnum)
+        client.cached_cluster = collision.world.leaf_cluster(client.cached_leafnum)
         client.cached_framenum = sv_init.sv.framenum
     return client.cached_area, client.cached_cluster
 
@@ -136,17 +133,18 @@ def multicast(origin, to) -> None:
     """
     to = M(to)  # the game passes the enum's integer
     if to not in _MULTICASTS:
-        clientserver.Com_Error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
+        clientserver.error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
     reliable, which = _MULTICASTS[to]
 
     sv = sv_init.sv
     from_area = 0
     mask = None
     if which is not None:
-        leafnum = collision.CM_PointLeafnum(origin)
-        from_area = collision.CM_LeafArea(leafnum)
-        cluster = collision.CM_LeafCluster(leafnum)
-        mask = (collision.CM_ClusterPHS if which == "phs" else collision.CM_ClusterPVS)(cluster)
+        leafnum = collision.world.point_leafnum(origin)
+        from_area = collision.world.leaf_area(leafnum)
+        cluster = collision.world.leaf_cluster(leafnum)
+        world = collision.world
+        mask = (world.cluster_phs if which == "phs" else world.cluster_pvs)(cluster)
 
     data = bytes(sv.multicast.data[:sv.multicast.cursize])
     if sv_init.svs.demofile:
@@ -186,14 +184,14 @@ def start_sound(origin, entity, channel: int, soundindex: int,
     from the entity (the centre of a brush model).
     """
     if volume < 0.0 or volume > 1.0:
-        clientserver.Com_DPrintf("%s: volume out of bounds [0-1]: %f\n", "SV_StartSound", volume)
+        clientserver.dprintf("%s: volume out of bounds [0-1]: %f\n", "SV_StartSound", volume)
         volume = 1.0
     if attenuation < 0.0 or attenuation > 4.0:
-        clientserver.Com_DPrintf("%s: attenuation out of bounds [0-4]: %f\n",
+        clientserver.dprintf("%s: attenuation out of bounds [0-4]: %f\n",
                                  "SV_StartSound", attenuation)
         attenuation = 0.0
     if timeofs < 0.0 or timeofs > 0.255:
-        clientserver.Com_DPrintf("%s: timeofs out of bounds [0-0.255]: %f\n",
+        clientserver.dprintf("%s: timeofs out of bounds [0-0.255]: %f\n",
                                  "SV_StartSound", timeofs)
         timeofs = 0.0
 
@@ -218,18 +216,18 @@ def start_sound(origin, entity, channel: int, soundindex: int,
         origin = _sound_origin(entity)
 
     msg = sv_init.sv.multicast
-    movemsg.MSG_WriteByte(msg, common_h.SvcOp.SOUND)
-    movemsg.MSG_WriteByte(msg, flags)
-    movemsg.MSG_WriteByte(msg, soundindex)
+    msg.write_byte(common_h.SvcOp.SOUND)
+    msg.write_byte(flags)
+    msg.write_byte(soundindex)
     if flags & common_h.SND_VOLUME:
-        movemsg.MSG_WriteByte(msg, int(volume * 255))
+        msg.write_byte(int(volume * 255))
     if flags & common_h.SND_ATTENUATION:
-        movemsg.MSG_WriteByte(msg, int(attenuation * 64))
+        msg.write_byte(int(attenuation * 64))
     if flags & common_h.SND_OFFSET:
-        movemsg.MSG_WriteByte(msg, int(timeofs * 1000))
-    movemsg.MSG_WriteShort(msg, (ent << 3) | (channel & 7))
+        msg.write_byte(int(timeofs * 1000))
+    msg.write_short((ent << 3) | (channel & 7))
     if flags & common_h.SND_POS:
-        movemsg.MSG_WritePos(msg, origin)
+        msg.write_pos(origin)
 
     # a sound that doesn't fade (radio chatter, voice-overs) goes to everyone
     use_phs = not (channel & shared.CHAN_NO_PHS_ADD) and attenuation != shared.ATTN_NONE
@@ -252,14 +250,14 @@ def _send_client_datagram(client: server_h.Client) -> None:
 
     # the multicasts after the entities, so their entity references are current
     if client.datagram.overflowed:
-        clientserver.Com_DPrintf("WARNING: datagram overflowed for %s\n", client.name)
+        clientserver.dprintf("WARNING: datagram overflowed for %s\n", client.name)
     else:
         msg.write(bytes(client.datagram.data[:client.datagram.cursize]))
     client.datagram.clear()
 
     if msg.overflowed:
         # it must leave room for the packet header
-        clientserver.Com_DPrintf("WARNING: msg overflowed for %s\n", client.name)
+        clientserver.dprintf("WARNING: msg overflowed for %s\n", client.name)
         msg.clear()
 
     netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
@@ -296,7 +294,7 @@ def _next_demo_chunk() -> bytes | None:
     if n == -1:
         return None
     if n > common_h.MAX_MSGLEN:
-        clientserver.Com_Error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
+        clientserver.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
 
     msg = filesystem.FS_FRead(n, 1, sv_init.sv.demofile)
     return msg if len(msg) == n else None
@@ -352,5 +350,5 @@ def send_prep_client_messages() -> None:
         if c.netchan.message.overflowed:
             _send_disconnect(c)
             continue
-        if c.netchan.message.cursize or frame.curtime - c.netchan.last_sent > 1000:
+        if c.netchan.message.cursize or frame.state.curtime - c.netchan.last_sent > 1000:
             netchan.transmit(c.netchan, b"")  # the reliable part, if any

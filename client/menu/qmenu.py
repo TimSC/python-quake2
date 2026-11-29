@@ -369,7 +369,7 @@ def field_key(item: Field, key: int) -> bool:
         elif key in (ord("c"), ord("x")):
             if item.buffer:
                 if not sdl2.set_clipboard_text(item.buffer):
-                    clientserver.Com_Printf("Copying menu field to clipboard failed.\n")
+                    clientserver.printf("Copying menu field to clipboard failed.\n")
                 elif key == ord("x"):
                     item.buffer = ""
                     item.cursor = 0

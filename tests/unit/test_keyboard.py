@@ -136,7 +136,7 @@ def test_console_takes_its_keys(game, monkeypatch):
 
 def test_console_enter_runs_the_line(game, monkeypatch):
     printed = []
-    monkeypatch.setattr(cl_keyboard.clientserver, "Com_Printf",
+    monkeypatch.setattr(cl_keyboard.clientserver, "printf",
                         lambda fmt, *args: printed.append(fmt % args))
     monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.CONSOLE)
     for c in "/echo hi":

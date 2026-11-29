@@ -48,7 +48,7 @@ def Draw_InitLocal(): #void
 	draw_chars = files_stb.R_FindPic("conchars", gl1_image.R_FindImage)
 	if not draw_chars:
 
-		clientserver.Com_Error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
+		clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
 			"Draw_InitLocal"))
 
 def Scrap_Update(): #void (static)
@@ -155,7 +155,7 @@ def RDraw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
 
 	if not gl:
 
-		clientserver.Com_Printf("{}(): Can't find pic: {}\n".format("RDraw_StretchPic", pic))
+		clientserver.printf("{}(): Can't find pic: {}\n".format("RDraw_StretchPic", pic))
 		return
 
 	if gl.scrap:
@@ -175,7 +175,7 @@ def RDraw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 
 	if not gl:
 
-		clientserver.Com_Printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf("Can't find pic: {}\n".format(pic))
 		return
 
 	if gl.scrap:
@@ -229,7 +229,7 @@ def RDraw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, float
 
 	if not gl:
 
-		clientserver.Com_Printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf("Can't find pic: {}\n".format(pic))
 		return
 
 	if gl.scrap:
@@ -284,7 +284,7 @@ def RDraw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 
 	if not image:
 
-		clientserver.Com_Printf("{}(): Can't find pic: {}\n".format("RDraw_TileClear", pic))
+		clientserver.printf("{}(): Can't find pic: {}\n".format("RDraw_TileClear", pic))
 		return
 
 	if image.scrap:
@@ -344,7 +344,7 @@ def RDraw_Fill(x, y, w, h, c): #int, int, int, int, int
 
 	if c < 0 or c > 255: # (unsigned)c > 255
 
-		clientserver.Com_Error(shared.ERR_FATAL, "{}: bad color".format("RDraw_Fill"))
+		clientserver.error(shared.ERR_FATAL, "{}: bad color".format("RDraw_Fill"))
 		return
 
 	GL.glDisable(GL.GL_TEXTURE_2D)

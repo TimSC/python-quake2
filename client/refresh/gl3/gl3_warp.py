@@ -91,7 +91,7 @@ def R_SubdividePolygon(numverts, verts, warpface): #int, float *, msurface_t *
 
 	if numverts > 60:
 
-		clientserver.Com_Error(shared.ERR_DROP, "numverts = {}".format(numverts))
+		clientserver.error(shared.ERR_DROP, "numverts = {}".format(numverts))
 
 	R_BoundPoly(numverts, verts, mins, maxs)
 
@@ -323,7 +323,7 @@ def GL3_SetSky(name, rotate, axis): #const char *, float, vec3_t
 
 		if image is None:
 
-			clientserver.Com_Printf("{}: can't load {}:{} sky\n".format(
+			clientserver.printf("{}: can't load {}:{} sky\n".format(
 				"GL3_SetSky", skyname, suf[i]))
 			image = gl3_misc.gl3_notexture
 
@@ -448,7 +448,7 @@ def ClipSkyPolygon(nump, vecs, stage): #int, vec3_t, int
 
 	if nump > MAX_CLIP_VERTS - 2:
 
-		clientserver.Com_Error(shared.ERR_DROP, "R_ClipSkyPolygon: MAX_CLIP_VERTS")
+		clientserver.error(shared.ERR_DROP, "R_ClipSkyPolygon: MAX_CLIP_VERTS")
 
 	if stage == 6:
 

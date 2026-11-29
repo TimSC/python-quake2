@@ -26,7 +26,6 @@ from common import (
     cvar,
     filesystem,
     frame,
-    movemsg,
     pmove,
 )
 from common.header import common as common_h
@@ -68,7 +67,7 @@ def _overflowed(name: str, message: str, *args) -> None:
     """Notes a resource that didn't fit in the configstrings (printed once, after loading)."""
     if name not in sv.configstrings_overflow:
         if sv.state != SS.LOADING:
-            clientserver.Com_Printf(message, *args)
+            clientserver.printf(message, *args)
         sv.configstrings_overflow.append(name)
 
 
@@ -97,8 +96,8 @@ def find_index(name: str, start: int, count: int, create: bool) -> int:
     sv.configstrings[start + i] = name
     if sv.state != SS.LOADING:
         # tell everyone
-        movemsg.MSG_WriteChar(sv.multicast, common_h.SvcOp.CONFIGSTRING)
-        movemsg.MSG_WriteConfigString(sv.multicast, start + i, name)
+        sv.multicast.write_char(common_h.SvcOp.CONFIGSTRING)
+        sv.multicast.write_config_string(start + i, name)
         sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
     return i
 
@@ -154,7 +153,7 @@ def check_for_savegame(isautosave: bool) -> None:
 
 def _set_state(state: server_h.ServerState) -> None:
     sv.state = state
-    clientserver.Com_SetServerState(state.value)
+    clientserver.set_server_state(state.value)
 
 
 def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
@@ -163,8 +162,8 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     if attractloop:
         cvar.Cvar_Set("paused", "0")
 
-    clientserver.Com_Printf("------- server initialization ------\n")
-    clientserver.Com_DPrintf("SpawnServer: %s\n", name)
+    clientserver.printf("------- server initialization ------\n")
+    clientserver.dprintf("SpawnServer: %s\n", name)
 
     if sv.demofile:
         filesystem.FS_FCloseFile(sv.demofile)
@@ -200,33 +199,33 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     sv.time = 1000
 
     if serverstate != SS.GAME:
-        sv.models[1], checksum = collision.CM_LoadMap("", False)  # no real map
+        sv.models[1], checksum = collision.world.load_map("", False)  # no real map
     else:
         mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
         sv.configstrings[shared.CS_MODELS + 1] = mappath
-        sv.models[1], checksum = collision.CM_LoadMap(mappath, False)
+        sv.models[1], checksum = collision.world.load_map(mappath, False)
     sv.configstrings[shared.CS_MAPCHECKSUM] = str(int(checksum))
 
     sv_world.clear_world()
-    for i in range(1, collision.CM_NumInlineModels()):
+    for i in range(1, collision.world.numcmodels):
         sv.configstrings[shared.CS_MODELS + 1 + i] = f"*{i}"
-        sv.models[i + 1] = collision.CM_InlineModel(f"*{i}")
+        sv.models[i + 1] = collision.world.inline_model(f"*{i}")
 
     # spawn the entities, and run two frames to let everything settle
     _set_state(SS.LOADING)
-    server.game.spawn_entities(sv.name, collision.CM_EntityString(), spawnpoint)
+    server.game.spawn_entities(sv.name, collision.world.entity_string, spawnpoint)
     server.game.run_frame()
     server.game.run_frame()
 
     if checksum != shared_c.atoi(sv.configstrings[shared.CS_MAPCHECKSUM]):
-        clientserver.Com_Error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
+        clientserver.error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
 
     _set_state(serverstate)  # every precache is done
     create_baseline()
     check_for_savegame(isautosave)
 
     cvar.Cvar_FullSet("mapname", sv.name, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-    clientserver.Com_Printf("------------------------------------\n\n")
+    clientserver.printf("------------------------------------\n\n")
 
 
 def choose_gamemode() -> int:
@@ -251,7 +250,7 @@ def choose_gamemode() -> int:
         if cvar.Cvar_VariableValue("singleplayer"):
             clear("singleplayer", 0)
         choice, gamemode = "coop", server_h.GAMEMODE_COOP
-    elif frame.dedicated.value and not cvar.Cvar_VariableValue("singleplayer"):
+    elif frame.cvars.dedicated.value and not cvar.Cvar_VariableValue("singleplayer"):
         cvar.Cvar_FullSet("deathmatch", "1", SERVERINFO_LATCH)
         choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
     else:
@@ -259,7 +258,7 @@ def choose_gamemode() -> int:
         choice, gamemode = "singleplayer", server_h.GAMEMODE_SP
 
     if ignored:
-        clientserver.Com_Printf("Gamemode ambiguity: Chose: %s, ignored: %s\n",
+        clientserver.printf("Gamemode ambiguity: Chose: %s, ignored: %s\n",
                                 choice, "".join(name + " " for name in ignored))
     return gamemode
 
@@ -301,7 +300,7 @@ def new_game() -> None:
     svs.client_entities = [shared.entity_state_t() for _ in range(svs.num_client_entities)]
 
     # a dedicated single player server still listens
-    listen = gamemode == server_h.GAMEMODE_SP if frame.dedicated.value else False
+    listen = gamemode == server_h.GAMEMODE_SP if frame.cvars.dedicated.value else False
     network.NET_Config(listen or server.cvars.maxclients.value > 1)
 
     svs.last_heartbeat = -99999  # a heartbeat at once

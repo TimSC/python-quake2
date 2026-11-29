@@ -22,7 +22,7 @@ from client.menu import menu
 from client.sound import ogg
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, errors, frame, movemsg, netchan
+from common import clientserver, cmdparser, cvar, errors, frame, netchan
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
@@ -54,8 +54,8 @@ def _address(text: str) -> common_h.NetAddress | None:
 
 def _write_stringcmd(text: str) -> None:
     msg = _cls().netchan.message
-    movemsg.MSG_WriteByte(msg, STRINGCMD)
-    movemsg.MSG_WriteString(msg, text)
+    msg.write_byte(STRINGCMD)
+    msg.write_string(text)
 
 
 def forward_to_server() -> None:
@@ -63,11 +63,11 @@ def forward_to_server() -> None:
     cls = _cls()
     name = cmdparser.Cmd_Argv(0)
     if cls.state.value <= CA.CONNECTED.value or name[:1] in ("-", "+"):
-        clientserver.Com_Printf(f'Unknown command "{name}"\n')
+        clientserver.printf(f'Unknown command "{name}"\n')
         return
 
     msg = cls.netchan.message
-    movemsg.MSG_WriteByte(msg, STRINGCMD)
+    msg.write_byte(STRINGCMD)
     msg.append_text(name)
     if cmdparser.Cmd_Argc() > 1:
         msg.append_text(" ")
@@ -78,10 +78,10 @@ def _cmd_command() -> None:
     """``cmd ...``: sends the rest of the line to the server."""
     cls = _cls()
     if cls.state not in (CA.CONNECTED, CA.ACTIVE):
-        clientserver.Com_Printf(f'Can\'t "{cmdparser.Cmd_Argv(0)}", not connected\n')
+        clientserver.printf(f'Can\'t "{cmdparser.Cmd_Argv(0)}", not connected\n')
         return
     if cmdparser.Cmd_Argc() > 1:  # not the command itself
-        movemsg.MSG_WriteByte(cls.netchan.message, STRINGCMD)
+        cls.netchan.message.write_byte(STRINGCMD)
         cls.netchan.message.append_text(cmdparser.Cmd_Args())
 
 
@@ -101,7 +101,7 @@ def _send_connect_packet() -> None:
     cls = _cls()
     adr = _address(cls.server_name)
     if adr is None:
-        clientserver.Com_Printf("Bad server address\n")
+        clientserver.printf("Bad server address\n")
         cls.connect_time = 0
         return
 
@@ -115,7 +115,7 @@ def _send_connect_packet() -> None:
 def check_for_resend() -> None:
     """Connects to a local server, or asks the server for a challenge again."""
     cls = _cls()
-    if cls.state == CA.DISCONNECTED and clientserver.Com_ServerState():
+    if cls.state == CA.DISCONNECTED and clientserver.server_state():
         # a local server is running and we aren't in it; no challenge needed
         cls.state = CA.CONNECTING
         cls.server_name = "localhost"
@@ -127,22 +127,22 @@ def check_for_resend() -> None:
 
     adr = _address(cls.server_name)
     if adr is None:
-        clientserver.Com_Printf("Bad server address\n")
+        clientserver.printf("Bad server address\n")
         cls.state = CA.DISCONNECTED
         return
 
     cls.connect_time = cls.realtime
-    clientserver.Com_Printf(f"Connecting to {cls.server_name}...\n")
+    clientserver.printf(f"Connecting to {cls.server_name}...\n")
     netchan.out_of_band_print(NS_CLIENT, adr, "getchallenge\n")
 
 
 def _connect_command() -> None:
     """``connect <server>``."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("usage: connect <server>\n")
+        clientserver.printf("usage: connect <server>\n")
         return
 
-    if clientserver.Com_ServerState():
+    if clientserver.server_state():
         # a local server stops first (this is how saved games reconnect)
         sv_main.SV_Shutdown("Server quit\n", False)
 
@@ -158,7 +158,7 @@ def _rcon_command() -> None:
     """``rcon ...``: sends the rest of the line to a server, with rcon_password."""
     password = cl_main.client.cvars.rcon_password.string
     if password is None:
-        clientserver.Com_Printf("You must set 'rcon_password' before\n"
+        clientserver.printf("You must set 'rcon_password' before\n"
                                 "issuing an rcon command.\n")
         return
 
@@ -173,7 +173,7 @@ def _rcon_command() -> None:
         to = cls.netchan.remote_address
     else:
         if not cl_main.client.cvars.rcon_address.string:
-            clientserver.Com_Printf("You must either be connected,\n"
+            clientserver.printf("You must either be connected,\n"
                                     "or set the 'rcon_address' cvar\n"
                                     "to issue rcon commands\n")
             return
@@ -195,10 +195,10 @@ def disconnect() -> None:
     if cls.state == CA.DISCONNECTED:
         return
 
-    if frame.cl_timedemo and frame.cl_timedemo.value:
+    if frame.cvars.timedemo and frame.cvars.timedemo.value:
         elapsed = system.Sys_Milliseconds() - cl.timedemo_start
         if elapsed > 0:
-            clientserver.Com_Printf("%i frames, %3.1f seconds: %3.1f fps\n\n",
+            clientserver.printf("%i frames, %3.1f seconds: %3.1f fps\n\n",
                                     cl.timedemo_frames, elapsed / 1000.0,
                                     cl.timedemo_frames * 1000.0 / elapsed)
 
@@ -232,11 +232,11 @@ def disconnect() -> None:
 
     cl_main.write_configuration()  # for the game or mod being left
     # back to the game the player chose (a server may have used another mod)
-    cvar.Cvar_Set("game", frame.userGivenGame)
+    cvar.Cvar_Set("game", frame.state.user_given_game)
 
 
 def _disconnect_command() -> None:
-    clientserver.Com_Error(shared.ERR_DROP, "Disconnected from server")
+    clientserver.error(shared.ERR_DROP, "Disconnected from server")
 
 
 def packet_text(text: str) -> bytes:
@@ -247,13 +247,13 @@ def packet_text(text: str) -> bytes:
 def _packet_command() -> None:
     """``packet <destination> <contents>``."""
     if cmdparser.Cmd_Argc() != 3:
-        clientserver.Com_Printf("packet <destination> <contents>\n")
+        clientserver.printf("packet <destination> <contents>\n")
         return
 
     network.NET_Config(True)  # allow remote
     adr = _address(cmdparser.Cmd_Argv(1))
     if adr is None:
-        clientserver.Com_Printf("Bad address\n")
+        clientserver.printf("Bad address\n")
         return
     network.NET_SendPacket(NS_CLIENT, packet_text(cmdparser.Cmd_Argv(2)), adr)
 
@@ -268,7 +268,7 @@ def _changing_command() -> None:
     cls.state = CA.CONNECTED  # not active, but not disconnected
     # reset in case it didn't settle (a problem with the faster reconnects)
     cl_keyboard.keys.any_down = 0
-    clientserver.Com_Printf("\nChanging map...\n")
+    clientserver.printf("\nChanging map...\n")
     if download.http.server_retry != "":
         download.http.set_server(download.http.server_retry)
 
@@ -281,7 +281,7 @@ def _reconnect_command() -> None:
 
     sound_c.S_StopAllSounds()
     if cls.state == CA.CONNECTED:
-        clientserver.Com_Printf("reconnecting...\n")
+        clientserver.printf("reconnecting...\n")
         _write_stringcmd("new")
         return
 
@@ -292,13 +292,13 @@ def _reconnect_command() -> None:
         else:
             cls.connect_time = -99999  # at once
         cls.state = CA.CONNECTING
-        clientserver.Com_Printf("reconnecting...\n")
+        clientserver.printf("reconnecting...\n")
 
 
 def ping_servers() -> None:
     """``pingservers``: asks for info by broadcast, multicast and the address book."""
     network.NET_Config(True)  # allow remote
-    clientserver.Com_Printf("pinging broadcast...\n")
+    clientserver.printf("pinging broadcast...\n")
     query = f"info {common_h.PROTOCOL_VERSION}"
 
     def ping(adrtype: common_h.NetAddressType) -> None:
@@ -309,7 +309,7 @@ def ping_servers() -> None:
 
     if not cvar.Cvar_Get("noudp", "0", shared.CVAR_NOSET).value:
         ping(common_h.NetAddressType.BROADCAST)
-        clientserver.Com_Printf("pinging multicast...\n")
+        clientserver.printf("pinging multicast...\n")
         ping(common_h.NetAddressType.MULTICAST6)
     if not cvar.Cvar_Get("noipx", "0", shared.CVAR_NOSET).value:
         ping(common_h.NetAddressType.BROADCAST_IPX)
@@ -318,10 +318,10 @@ def ping_servers() -> None:
         text = cvar.Cvar_VariableString(f"adr{i}")
         if not text:
             continue
-        clientserver.Com_Printf(f"pinging {text}...\n")
+        clientserver.printf(f"pinging {text}...\n")
         adr = _address(text)
         if adr is None:
-            clientserver.Com_Printf(f"Bad address: {text}\n")
+            clientserver.printf(f"Bad address: {text}\n")
             continue
         netchan.out_of_band_print(NS_CLIENT, adr, query)
 
@@ -330,7 +330,7 @@ def _client_connect() -> None:
     """The server accepted us."""
     cls = _cls()
     if cls.state == CA.CONNECTED:
-        clientserver.Com_Printf("Dup connect received.  Ignored.\n")
+        clientserver.printf("Dup connect received.  Ignored.\n")
         return
 
     netchan.setup(NS_CLIENT, cls.netchan, netchan.net_from, cls.quake_port)
@@ -341,7 +341,7 @@ def _client_connect() -> None:
             download.http.referer = f"quake2://{server}"[:32 - 1]
             download.http.set_server(arg[len("dlserver="):])
             if download.http.server:
-                clientserver.Com_Printf("HTTP downloading enabled, URL: %s\n",
+                clientserver.printf("HTTP downloading enabled, URL: %s\n",
                                         download.http.server)
 
     # A local single player game pauses while we connect and load (it lets
@@ -349,7 +349,7 @@ def _client_connect() -> None:
     # was visited before). Com_ServerState() is 2 (ss_game) for a local
     # game that is not a demo or cinematic. The game is unpaused once we
     # join, unless it was paused already; cl_loadpaused 0 turns this off.
-    if clientserver.Com_ServerState() == 2 and cvar.Cvar_VariableValue("maxclients") <= 1:
+    if clientserver.server_state() == 2 and cvar.Cvar_VariableValue("maxclients") <= 1:
         if cl_main.client.cvars.loadpaused.value and not cl_main.client.cvars.paused.value:
             cl_main.client.paused_at_load = True
             cvar.Cvar_Set("paused", "1")
@@ -361,14 +361,14 @@ def _client_connect() -> None:
 def _gui_command() -> None:
     """A command from a front end on this machine."""
     if not network.NET_IsLocalAddress(netchan.net_from):
-        clientserver.Com_Printf("Command packet from remote host.  Ignored.\n")
+        clientserver.printf("Command packet from remote host.  Ignored.\n")
         return
-    cmdparser.Cbuf_AddText(movemsg.MSG_ReadString(netchan.net_message))
+    cmdparser.Cbuf_AddText(netchan.net_message.read_string())
     cmdparser.Cbuf_AddText("\n")
 
 
 def _print() -> None:
-    clientserver.Com_Printf("%s", movemsg.MSG_ReadString(netchan.net_message))
+    clientserver.printf("%s", netchan.net_message.read_string())
 
 
 def _ping() -> None:
@@ -397,16 +397,16 @@ CONNECTIONLESS: dict[str, Callable[[], None]] = {
 
 def _connectionless_packet() -> None:
     msg = netchan.net_message
-    movemsg.MSG_BeginReading(msg)
-    movemsg.MSG_ReadLong(msg)  # the -1
-    cmdparser.Cmd_TokenizeString(movemsg.MSG_ReadStringLine(msg), False)
+    msg.begin_reading()
+    msg.read_long()  # the -1
+    cmdparser.Cmd_TokenizeString(msg.read_string_line(), False)
 
     name = cmdparser.Cmd_Argv(0)
-    clientserver.Com_Printf(f"{network.NET_AdrToString(netchan.net_from)}: {name}\n")
+    clientserver.printf(f"{network.NET_AdrToString(netchan.net_from)}: {name}\n")
 
     handler = CONNECTIONLESS.get(name)
     if handler is None:
-        clientserver.Com_Printf("Unknown command.\n")
+        clientserver.printf("Unknown command.\n")
         return
     handler()
 
@@ -420,12 +420,12 @@ def _untrusted_data_error(err: Exception, what: str, drop_connection: bool) -> N
     message; a connectionless packet, which anyone can send, is ignored.
     The traceback shows with developer 1.
     """
-    clientserver.Com_DPrintf("{}".format("".join(traceback.format_exception(err))))
+    clientserver.dprintf("{}".format("".join(traceback.format_exception(err))))
     sender = network.NET_AdrToString(netchan.net_from)
     if drop_connection:
-        clientserver.Com_Error(shared.ERR_DROP, "CL_ParseServerMessage: %s in %s from %s",
+        clientserver.error(shared.ERR_DROP, "CL_ParseServerMessage: %s in %s from %s",
                                type(err).__name__, what, sender)
-    clientserver.Com_Printf(f"CL_ReadPackets: {type(err).__name__} in {what} from {sender}, "
+    clientserver.printf(f"CL_ReadPackets: {type(err).__name__} in {what} from {sender}, "
                             "ignored\n")
 
 
@@ -445,10 +445,10 @@ def _read_packet() -> None:
     if cls.state in (CA.DISCONNECTED, CA.CONNECTING):
         return  # not connected: dropped
     if msg.cursize < 8:
-        clientserver.Com_Printf(f"{network.NET_AdrToString(netchan.net_from)}: Runt packet\n")
+        clientserver.printf(f"{network.NET_AdrToString(netchan.net_from)}: Runt packet\n")
         return
     if not network.NET_CompareAdr(netchan.net_from, cls.netchan.remote_address):
-        clientserver.Com_DPrintf(
+        clientserver.dprintf(
             f"{network.NET_AdrToString(netchan.net_from)}:sequenced packet without connection\n")
         return
     if not netchan.process(cls.netchan, msg):
@@ -478,7 +478,7 @@ def read_packets() -> None:
     if cls.state.value >= CA.CONNECTED.value and silent > timeout:
         cl.timeout_count += 1
         if cl.timeout_count > 5:  # five frames' grace, for debuggers
-            clientserver.Com_Printf("\nServer connection timed out.\n")
+            clientserver.printf("\nServer connection timed out.\n")
             disconnect()
     else:
         cl.timeout_count = 0

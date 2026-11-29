@@ -18,7 +18,7 @@ class CommandLine:
 
     def load(self, argv: list[str]) -> None:
         if len(argv) > MAX_NUM_ARGVS:
-            clientserver.Com_Error(shared.ERR_FATAL, "argc > MAX_NUM_ARGVS")
+            clientserver.error(shared.ERR_FATAL, "argc > MAX_NUM_ARGVS")
         # an argument as long as a token is dropped, as the C
         self.args = [arg if arg is not None and len(arg) < shared.MAX_TOKEN_CHARS else ""
                      for arg in argv]
@@ -45,8 +45,8 @@ def info_print(info: str) -> None:
     if len(parts) % 2 and parts[-1] == "":
         parts.pop()  # nothing after the last value's separator
     for i in range(0, len(parts), 2):
-        clientserver.Com_Printf("%s", parts[i].ljust(20))
+        clientserver.printf("%s", parts[i].ljust(20))
         if i + 1 >= len(parts):
-            clientserver.Com_Printf("MISSING VALUE\n")
+            clientserver.printf("MISSING VALUE\n")
             return
-        clientserver.Com_Printf("%s\n", parts[i + 1])
+        clientserver.printf("%s\n", parts[i + 1])

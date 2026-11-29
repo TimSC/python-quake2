@@ -120,14 +120,14 @@ def RI_PrepareForWindow()->int: #void (returns int)
 
 		if sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 1) < 0:
 
-			clientserver.Com_Printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
+			clientserver.printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
 			gl1_main.ri.Cvar_SetValue ("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
 
 		elif sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, msaa_samples) < 0:
 
-			clientserver.Com_Printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
+			clientserver.printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
 			gl1_main.ri.Cvar_SetValue("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
@@ -164,7 +164,7 @@ def RI_SetVsync(): #void
 
 			# Not every system supports adaptive
 			# vsync, fallback to normal vsync.
-			clientserver.Com_Printf("Failed to set adaptive vsync, reverting to normal vsync.\n")
+			clientserver.printf("Failed to set adaptive vsync, reverting to normal vsync.\n")
 			sdl.SDL_GL_SetSwapInterval(1)
 
 	vsyncActive = sdl.SDL_GL_GetSwapInterval() != 0
@@ -185,7 +185,7 @@ def RI_UpdateGamma(): #void
 	sdl.SDL_CalculateGammaRamp(gamma, ramp)
 	if sdl.SDL_SetWindowGammaRamp(window, ramp, ramp, ramp) != 0:
 
-		clientserver.Com_Printf("Setting gamma failed: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf("Setting gamma failed: {}\n".format(sdl.SDL_GetError()))
 	#endif
 
 """
@@ -199,7 +199,7 @@ def RI_InitContext(win)->bool: #void* (returns int)
 	# Coders are stupid.
 	if win is None:
 
-		clientserver.Com_Error(shared.ERR_FATAL, "{} must not be called with NULL argument!".format("RI_InitContext"))
+		clientserver.error(shared.ERR_FATAL, "{} must not be called with NULL argument!".format("RI_InitContext"))
 
 		return False
 
@@ -210,7 +210,7 @@ def RI_InitContext(win)->bool: #void* (returns int)
 
 	if context is None:
 
-		clientserver.Com_Printf("{}: Creating OpenGL Context failed: {}\n".format("RI_InitContext", sdl.SDL_GetError()))
+		clientserver.printf("{}: Creating OpenGL Context failed: {}\n".format("RI_InitContext", sdl.SDL_GetError()))
 
 		window = None
 
@@ -230,7 +230,7 @@ def RI_InitContext(win)->bool: #void* (returns int)
 
 	if gl1_main.gl_config.major_version < 1 or (gl1_main.gl_config.major_version == 1 and gl1_main.gl_config.minor_version < 4):
 
-		clientserver.Com_Printf("{}: Got an OpenGL version {}.{} context - need (at least) 1.4!\n".format("RI_InitContext", gl1_main.gl_config.major_version, gl1_main.gl_config.minor_version))
+		clientserver.printf("{}: Got an OpenGL version {}.{} context - need (at least) 1.4!\n".format("RI_InitContext", gl1_main.gl_config.major_version, gl1_main.gl_config.minor_version))
 
 		return False
 

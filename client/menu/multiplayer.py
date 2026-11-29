@@ -266,7 +266,7 @@ class StartServerMenu:
             cvar.Cvar_SetValue("coop", 0)
         spot = START_SPOTS.get(start_map.lower()) if rules == 1 else None
         if spot:
-            if clientserver.Com_ServerState():
+            if clientserver.server_state():
                 cmdparser.Cbuf_AddText("disconnect\n")
             cmdparser.Cbuf_AddText(f'gamemap "*{start_map}${spot}"\n')
         else:

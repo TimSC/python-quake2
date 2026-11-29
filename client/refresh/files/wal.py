@@ -49,7 +49,7 @@ def LoadWal(origname: str, type_: object, load_image: LoadImage) -> object | Non
     try:
         wal = images.load_wal(data)
     except FormatError as err:
-        clientserver.Com_Printf(f"LoadWal: can't load {name}, {err}\n")
+        clientserver.printf(f"LoadWal: can't load {name}, {err}\n")
         return None
     pixels = bytearray(wal.pixels.tobytes())
     return load_image(name, pixels, wal.width, 0, wal.height, 0, len(pixels), type_, 8)
@@ -67,7 +67,7 @@ def _load_mip_texture(origname: str, ext: str, loader: Callable[[bytes], images.
         reason = str(err)
         if reason == "wrong magic value":
             reason += "."
-        clientserver.Com_Printf(f"{func}: can't load {name}, {reason}\n")
+        clientserver.printf(f"{func}: can't load {name}, {reason}\n")
         return None
     pixels = bytearray(texture.rgba.tobytes())
     return load_image(name, pixels, texture.width, 0, texture.height, 0,

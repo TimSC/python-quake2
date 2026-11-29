@@ -221,7 +221,7 @@ def toggle_console() -> None:
         _toggle_music(vorbis.PAUSE)
     else:
         cls.key_dest = client_h.KeyDest.CONSOLE
-        if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.Com_ServerState():
+        if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
             cvar.Cvar_Set("paused", "1")
             _toggle_music(vorbis.PLAY)
 
@@ -246,24 +246,24 @@ def _message_mode(team: bool) -> None:
 def dump() -> None:
     """The condump command: writes the scrollback to <gamedir>/<name>.txt."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("usage: condump <filename>\n")
+        clientserver.printf("usage: condump <filename>\n")
         return
     if console.linewidth >= 1024:
-        clientserver.Com_Printf("con.linewidth too large!\n")
+        clientserver.printf("con.linewidth too large!\n")
         return
     # a server can stuff this command: keep the file in the game directory
     if ".." in cmdparser.Cmd_Argv(1):
-        clientserver.Com_Printf("Refusing to dump to a path with ..\n")
+        clientserver.printf("Refusing to dump to a path with ..\n")
         return
 
     name = f"{filesystem.FS_Gamedir()}/{cmdparser.Cmd_Argv(1)}.txt"
-    clientserver.Com_Printf("Dumped console text to %s.\n", name)
+    clientserver.printf("Dumped console text to %s.\n", name)
     filesystem.FS_CreatePath(name)
     try:
         with open(name, "w", encoding="latin-1", errors="replace") as f:
             f.writelines(line + "\n" for line in console.dump_lines())
     except OSError:
-        clientserver.Com_Printf("ERROR: couldn't open.\n")
+        clientserver.printf("ERROR: couldn't open.\n")
 
 
 COMMANDS = {
@@ -279,7 +279,7 @@ COMMANDS = {
 def init() -> None:
     console.linewidth = -1
     check_resize()
-    clientserver.Com_Printf("Console initialized.\n")
+    clientserver.printf("Console initialized.\n")
     console.notifytime = cvar.Cvar_Get("con_notifytime", "3", 0)
     for name, command in COMMANDS.items():
         cmdparser.Cmd_AddCommand(name, command)

@@ -242,13 +242,13 @@ def GL3_RotateForEntity(e, drawCmd): #entity_t *, gl3drawCmd_t*
 
 def GL3_Strings(show_ext): #qboolean
 
-	Printf_Ext = clientserver.Com_Printf if show_ext else clientserver.Com_DPrintf
+	Printf_Ext = clientserver.printf if show_ext else clientserver.dprintf
 	#GLint i, numExtensions;
 
-	clientserver.Com_Printf("GL_VENDOR: {}\n".format(gl3config.vendor_string))
-	clientserver.Com_Printf("GL_RENDERER: {}\n".format(gl3config.renderer_string))
-	clientserver.Com_Printf("GL_VERSION: {}\n".format(gl3config.version_string))
-	clientserver.Com_Printf("GL_SHADING_LANGUAGE_VERSION: {}\n".format(gl3config.glsl_version_string))
+	clientserver.printf("GL_VENDOR: {}\n".format(gl3config.vendor_string))
+	clientserver.printf("GL_RENDERER: {}\n".format(gl3config.renderer_string))
+	clientserver.printf("GL_VERSION: {}\n".format(gl3config.version_string))
+	clientserver.printf("GL_SHADING_LANGUAGE_VERSION: {}\n".format(gl3config.glsl_version_string))
 
 	numExtensions = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
 
@@ -259,7 +259,7 @@ def GL3_Strings(show_ext): #qboolean
 
 	Printf_Ext("\n")
 
-	clientserver.Com_Printf("GL_NUM_EXTENSIONS: {}\n".format(numExtensions))
+	clientserver.printf("GL_NUM_EXTENSIONS: {}\n".format(numExtensions))
 
 def GL3_Strings_f(): #void
 
@@ -368,7 +368,7 @@ rserr_unknown = 2
 
 def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (returns int, *pwidth, *pheight)
 
-	clientserver.Com_Printf("Setting mode {}:".format(int(mode)))
+	clientserver.printf("Setting mode {}:".format(int(mode)))
 
 	# mode -1 is not in the vid mode table - so we keep the values in pwidth
 	#   and pheight and don't even try to look up the mode info
@@ -377,7 +377,7 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 		ok, w, h = ri.Vid_GetModeInfo(int(mode))
 		if not ok:
 
-			clientserver.Com_Printf(" invalid mode\n")
+			clientserver.printf(" invalid mode\n")
 			return rserr_invalid_mode, pwidth, pheight
 
 		pwidth, pheight = w, h
@@ -388,12 +388,12 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 		ok, w, h = ri.GLimp_GetDesktopMode()
 		if not ok:
 
-			clientserver.Com_Printf(" can't detect mode\n" )
+			clientserver.printf(" can't detect mode\n" )
 			return rserr_invalid_mode, pwidth, pheight
 
 		pwidth, pheight = w, h
 
-	clientserver.Com_Printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
+	clientserver.printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
 
 	# Q2PORT: the C's GLimp_InitGraphics() can change the size through the
 	# pointers; the port's returns only the result
@@ -473,11 +473,11 @@ def GL3_SetMode(): #void (returns qboolean)
 
 		if err == rserr_invalid_mode:
 
-			clientserver.Com_Printf("ref_gl3::GL3_SetMode() - invalid mode\n")
+			clientserver.printf("ref_gl3::GL3_SetMode() - invalid mode\n")
 
 			if gl_msaa_samples.value != 0.0:
 
-				clientserver.Com_Printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
+				clientserver.printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
 				ri.Cvar_SetValue("r_msaa_samples", 0.0)
 				gl_msaa_samples.modified = False
 
@@ -499,7 +499,7 @@ def GL3_SetMode(): #void (returns qboolean)
 		err, vid.width, vid.height = SetMode_impl(vid.width, vid.height, gl3state.prev_mode, 0)
 		if err != rserr_ok:
 
-			clientserver.Com_Printf("ref_gl3::GL3_SetMode() - could not revert to safe mode\n")
+			clientserver.printf("ref_gl3::GL3_SetMode() - could not revert to safe mode\n")
 			return False
 
 	return True
@@ -517,8 +517,8 @@ def GL3_Init(): #void (returns qboolean)
 
 	shared_c.Swap_Init() # FIXME: for fucks sake, this doesn't have to be done at runtime!
 
-	clientserver.Com_Printf("Refresh: " + REF_VERSION + "\n")
-	clientserver.Com_Printf("Client: " + common_h.YQ2VERSION + "\n\n")
+	clientserver.printf("Refresh: " + REF_VERSION + "\n")
+	clientserver.printf("Client: " + common_h.YQ2VERSION + "\n\n")
 
 	# Q2PORT: the C's sizeof(float) != sizeof(GLfloat) check is moot here,
 	# the port packs float32 numpy arrays
@@ -538,7 +538,7 @@ def GL3_Init(): #void (returns qboolean)
 	# create the window and set up the context
 	if not GL3_SetMode():
 
-		clientserver.Com_Printf("ref_gl3::R_Init() - could not R_SetMode()\n")
+		clientserver.printf("ref_gl3::R_Init() - could not R_SetMode()\n")
 		return False
 
 	ri.Vid_MenuInit()
@@ -550,7 +550,7 @@ def GL3_Init(): #void (returns qboolean)
 	gl3config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "replace")
 	gl3config.glsl_version_string = GL.glGetString(GL.GL_SHADING_LANGUAGE_VERSION).decode("ascii", "replace")
 
-	clientserver.Com_Printf("\nOpenGL features:\n")
+	clientserver.printf("\nOpenGL features:\n")
 	GL3_Strings(False)
 
 	"""
@@ -566,38 +566,38 @@ def GL3_Init(): #void (returns qboolean)
 	}
 	"""
 
-	clientserver.Com_Printf("\nProbing for OpenGL extensions:\n")
+	clientserver.printf("\nProbing for OpenGL extensions:\n")
 
 
 	# Anisotropic
-	clientserver.Com_Printf(" - Anisotropic Filtering: ")
+	clientserver.printf(" - Anisotropic Filtering: ")
 
 	if gl3config.anisotropic:
 
 		gl3config.max_anisotropy = float(GL.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
 
-		clientserver.Com_Printf("Max level: {}x\n".format(int(gl3config.max_anisotropy)))
+		clientserver.printf("Max level: {}x\n".format(int(gl3config.max_anisotropy)))
 
 	else:
 
 		gl3config.max_anisotropy = 0.0
 
-		clientserver.Com_Printf("Not supported\n")
+		clientserver.printf("Not supported\n")
 
 	if gl3config.debug_output:
 
-		clientserver.Com_Printf(" - OpenGL Debug Output: Supported ")
+		clientserver.printf(" - OpenGL Debug Output: Supported ")
 		if gl3_debugcontext.value == 0.0:
 
-			clientserver.Com_Printf("(but disabled with gl3_debugcontext = 0)\n")
+			clientserver.printf("(but disabled with gl3_debugcontext = 0)\n")
 
 		else:
 
-			clientserver.Com_Printf("and enabled with gl3_debugcontext = {}\n".format(int(gl3_debugcontext.value)))
+			clientserver.printf("and enabled with gl3_debugcontext = {}\n".format(int(gl3_debugcontext.value)))
 
 	else:
 
-		clientserver.Com_Printf(" - OpenGL Debug Output: Not Supported\n")
+		clientserver.printf(" - OpenGL Debug Output: Not Supported\n")
 
 	# generate texture handles for all possible lightmaps
 	ids = GL.glGenTextures(local.MAX_LIGHTMAPS*local.MAX_LIGHTMAPS_PER_SURFACE)
@@ -610,11 +610,11 @@ def GL3_Init(): #void (returns qboolean)
 
 	if gl3_shaders.GL3_InitShaders():
 
-		clientserver.Com_Printf("Loading shaders succeeded.\n")
+		clientserver.printf("Loading shaders succeeded.\n")
 
 	else:
 
-		clientserver.Com_Printf("Loading shaders failed.\n")
+		clientserver.printf("Loading shaders failed.\n")
 		return False
 
 	gl3_model.cache.registration_sequence = 1 # from R_InitImages() (everything else from there shouldn't be needed anymore)
@@ -634,7 +634,7 @@ def GL3_Init(): #void (returns qboolean)
 	# take the viewsize into account (enforce that by setting invalid size)
 	gl3state.ppFBtexWidth = gl3state.ppFBtexHeight = -1
 
-	clientserver.Com_Printf("\n")
+	clientserver.printf("\n")
 	return True
 
 def GL3_Shutdown(): #void
@@ -923,7 +923,7 @@ def GL3_Add3DdrawCmdToBatch(verts, numVerts, drawMode, drawCmd): #const gl3_3D_v
 
 	if numVerts > UINT16_MAX:
 
-		clientserver.Com_Printf("WARNING: Discarding a draw command with {} vertices (max {} allowed)!\n".format(numVerts, UINT16_MAX))
+		clientserver.printf("WARNING: Discarding a draw command with {} vertices (max {} allowed)!\n".format(numVerts, UINT16_MAX))
 		return
 
 	if vtxBufCount+numVerts > UINT16_MAX:
@@ -975,7 +975,7 @@ def GL3_Add3DdrawCmdToBatch(verts, numVerts, drawMode, drawCmd): #const gl3_3D_v
 
 	else:
 
-		clientserver.Com_Printf("GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{:x}\n".format(drawMode))
+		clientserver.printf("GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{:x}\n".format(drawMode))
 		return
 
 	vtxBuf.append(verts[:numVerts]) # da_addn(vtxBuf, verts, numVerts)
@@ -1270,7 +1270,7 @@ def _drawEntity(currententity): # Q2PORT: the loop body both passes of GL3_DrawE
 		elif currentmodel.type == model.modtype_t.mod_sprite:
 			GL3_DrawSpriteModel(currententity, currentmodel)
 		else:
-			clientserver.Com_Error(shared.ERR_DROP, "Bad modeltype")
+			clientserver.error(shared.ERR_DROP, "Bad modeltype")
 
 def GL3_DrawEntitiesOnList(): #void
 
@@ -1339,7 +1339,7 @@ def SetupFrame(): #void
 
 		if gl3_worldmodel is None:
 
-			clientserver.Com_Error(shared.ERR_DROP, "{}: bad world model".format("SetupFrame"))
+			clientserver.error(shared.ERR_DROP, "{}: bad world model".format("SetupFrame"))
 			return
 
 		gl3_oldviewcluster = gl3_viewcluster
@@ -1543,7 +1543,7 @@ def SetupGL(): #void
 			fbState = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
 			if fbState != GL.GL_FRAMEBUFFER_COMPLETE:
 
-				clientserver.Com_Printf("GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{:x}\n".format(fbState))
+				clientserver.printf("GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{:x}\n".format(fbState))
 				gl3state.ppFBtexWidth = -1 # to try again next frame; TODO: maybe give up?
 				gl3state.ppFBObound = False
 				GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
@@ -1623,7 +1623,7 @@ def GL3_RenderView(fd): #refdef_t *
 
 	if gl3_worldmodel is None and not (r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL):
 
-		clientserver.Com_Error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
+		clientserver.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
 
 	if r_speeds.value:
 
@@ -1663,7 +1663,7 @@ def GL3_RenderView(fd): #refdef_t *
 
 	if r_speeds.value:
 
-		clientserver.Com_Printf("{:4} wpoly {:4} epoly {} tex {} lmaps\n".format(
+		clientserver.printf("{:4} wpoly {:4} epoly {} tex {} lmaps\n".format(
 				c_brush_polys, c_alias_polys, gl3_surf.c_visible_textures,
 				gl3_surf.c_visible_lightmaps))
 

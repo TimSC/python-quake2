@@ -96,7 +96,7 @@ def test_field_right_aligns_and_cuts(drawing):
 
 def test_center_print_echoes_centred_lines(monkeypatch):
     printed = []
-    monkeypatch.setattr(cl_screen.clientserver, "Com_Printf",
+    monkeypatch.setattr(cl_screen.clientserver, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
     monkeypatch.setattr(cl_console, "console", cl_console.Console())
     monkeypatch.setattr(cl_screen, "screen", cl_screen.Screen())

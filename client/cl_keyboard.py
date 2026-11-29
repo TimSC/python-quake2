@@ -321,7 +321,7 @@ def _enter_command() -> None:
     """Runs the typed line: a command with or without a slash (no chat from the console)."""
     cmdparser.Cbuf_AddText(_without_slash(command_line.text))
     cmdparser.Cbuf_AddText("\n")
-    clientserver.Com_Printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
+    clientserver.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
     command_line.submit()
     if cl_main.cls.state == client_h.ConnectionState.DISCONNECTED:
         cl_screen.update_screen()  # show it now: the command may take a while
@@ -354,7 +354,7 @@ def _console_ctrl_key(key: int) -> bool:
     elif key in (ord("c"), ord("x")):
         if command_line.text:
             if not sdl2.set_clipboard_text(command_line.text):
-                clientserver.Com_Printf("Copy to clipboard failed.\n")
+                clientserver.printf("Copy to clipboard failed.\n")
             elif key == ord("x"):
                 command_line.clear()
     elif key == ord("v"):
@@ -434,23 +434,23 @@ def _chat_key(key: int) -> None:
 def _bind() -> None:
     argc = cmdparser.Cmd_Argc()
     if argc < 2:
-        clientserver.Com_Printf("bind <key> [command] : attach a command to a key\n")
+        clientserver.printf("bind <key> [command] : attach a command to a key\n")
         return
     name = cmdparser.Cmd_Argv(1)
     key = key_number(name)
     if key == -1:
-        clientserver.Com_Printf('"%s" isn\'t a valid key\n', name)
+        clientserver.printf('"%s" isn\'t a valid key\n', name)
         return
     if key in UNBINDABLE_KEYS:
         # no warning for default.cfg's binds: it can't be changed
         if cmdparser.commands.done_with_default_cfg:
-            clientserver.Com_Printf('You can\'t bind the special key "%s"!\n', name)
+            clientserver.printf('You can\'t bind the special key "%s"!\n', name)
         return
     if argc == 2:
         if keys.bindings[key]:
-            clientserver.Com_Printf('"%s" = "%s"\n', name, keys.bindings[key])
+            clientserver.printf('"%s" = "%s"\n', name, keys.bindings[key])
         else:
-            clientserver.Com_Printf('"%s" is not bound\n', name)
+            clientserver.printf('"%s" is not bound\n', name)
         return
     command = " ".join(cmdparser.Cmd_Argv(i) for i in range(2, argc))
     keys.bind(key, command[:BINDING_SIZE])
@@ -458,11 +458,11 @@ def _bind() -> None:
 
 def _unbind() -> None:
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("unbind <key> : remove commands from a key\n")
+        clientserver.printf("unbind <key> : remove commands from a key\n")
         return
     key = key_number(cmdparser.Cmd_Argv(1))
     if key == -1:
-        clientserver.Com_Printf('"%s" isn\'t a valid key\n', cmdparser.Cmd_Argv(1))
+        clientserver.printf('"%s" isn\'t a valid key\n', cmdparser.Cmd_Argv(1))
         return
     keys.bind(key, "")
 
@@ -474,7 +474,7 @@ def _unbind_all() -> None:
 def _bind_list() -> None:
     for key, command in enumerate(keys.bindings):
         if command:
-            clientserver.Com_Printf('%s "%s"\n', key_name(key), command)
+            clientserver.printf('%s "%s"\n', key_name(key), command)
 
 
 COMMANDS = {
@@ -495,7 +495,7 @@ def write_bindings(f: TextIO) -> None:
 
 
 def _history_path() -> str:
-    folder = misc.Sys_GetBinaryDir() if frame.is_portable else system.Sys_GetHomeDir()
+    folder = misc.Sys_GetBinaryDir() if frame.state.is_portable else system.Sys_GetHomeDir()
     return f"{folder}console_history.txt"
 
 
@@ -505,7 +505,7 @@ def write_history() -> None:
         with open(path, "w", encoding="latin-1", errors="replace") as f:
             f.writelines(line + "\n" for line in command_line.saved_lines())
     except OSError:
-        clientserver.Com_Printf("Opening console history %s for writing failed!\n", path)
+        clientserver.printf("Opening console history %s for writing failed!\n", path)
 
 
 def read_history() -> None:
@@ -520,7 +520,7 @@ def read_history() -> None:
                     break
                 lines.append(line.rstrip("\r\n"))
     except OSError:
-        clientserver.Com_DPrintf("Opening console history %s for reading failed!\n", path)
+        clientserver.dprintf("Opening console history %s for reading failed!\n", path)
         return
     command_line.load(lines)
 
@@ -625,7 +625,7 @@ def key_event(key: int, down: bool, special: bool) -> None:
     if (key >= kb.K_MOUSE1 and not keys.bindings[key]
             and cls.key_dest != client_h.KeyDest.CONSOLE
             and cls.state == client_h.ConnectionState.ACTIVE):
-        clientserver.Com_Printf("%s (%d) is unbound, hit F4 to set.\n", key_name(key), key)
+        clientserver.printf("%s (%d) is unbound, hit F4 to set.\n", key_name(key), key)
 
     # in the attract loop every key but F1 to F12 (quick load and the like)
     # is escape

@@ -13,10 +13,11 @@ from __future__ import annotations
 
 from backends.unix import system
 from client import cl_screen
-from common import clientserver, cmdparser, collision, cvar, movemsg, pmove, zone
+from common import clientserver, cmdparser, collision, cvar, pmove, zone
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 from game import api
 from server import context, sv_init, sv_send, sv_world
 from server.header import server as server_h
@@ -50,7 +51,7 @@ def unicast(ent, reliable: bool) -> None:
 
 def dprintf(fmt: str, *args) -> None:
     """A debug print to the server console (gi.dprintf)."""
-    clientserver.Com_Printf(_format(fmt, args))
+    clientserver.printf(_format(fmt, args))
 
 
 def cprintf(ent, level: int, fmt: str, *args) -> None:
@@ -59,36 +60,36 @@ def cprintf(ent, level: int, fmt: str, *args) -> None:
     if ent:
         n = _client_number(ent)
         if n is None:
-            clientserver.Com_Error(common_h.ERR_DROP, "cprintf to a non-client")
+            clientserver.error(common_h.ERR_DROP, "cprintf to a non-client")
     msg = _format(fmt, args)
     if ent:
         sv_send.client_printf(sv_init.svs.clients[n - 1], level, msg)
     else:
-        clientserver.Com_Printf(msg)
+        clientserver.printf(msg)
 
 
 def centerprintf(ent, fmt: str, *args) -> None:
     """A centre-screen print to one client (gi.centerprintf)."""
     if _client_number(ent) is None:
         return
-    movemsg.MSG_WriteByte(sv_init.sv.multicast, common_h.SvcOp.CENTERPRINT)
-    movemsg.MSG_WriteString(sv_init.sv.multicast, _format(fmt, args))
+    sv_init.sv.multicast.write_byte(common_h.SvcOp.CENTERPRINT)
+    sv_init.sv.multicast.write_string(_format(fmt, args))
     unicast(ent, True)
 
 
 def error(fmt: str, *args) -> None:
     """Ends the game with a game error (gi.error)."""
-    clientserver.Com_Error(common_h.ERR_DROP, "Game Error: %s", _format(fmt, args))
+    clientserver.error(common_h.ERR_DROP, "Game Error: %s", _format(fmt, args))
 
 
 def setmodel(ent, name: str) -> None:
     """Sets an entity's model; a brush model ("*n") also sets its size and links it."""
     if not name:
-        clientserver.Com_Error(common_h.ERR_DROP, "PF_setmodel: NULL")
+        clientserver.error(common_h.ERR_DROP, "PF_setmodel: NULL")
 
     ent.s.modelindex = sv_init.model_index(name)
     if name[0] == "*":
-        model = collision.CM_InlineModel(name)
+        model = collision.world.inline_model(name)
         shared.VectorCopy(model.mins, ent.mins)
         shared.VectorCopy(model.maxs, ent.maxs)
         sv_world.link_edict(ent)
@@ -97,7 +98,7 @@ def setmodel(ent, name: str) -> None:
 def configstring(index: int, val: str) -> None:
     """Sets a configstring, and sends it to everyone outside of loading."""
     if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
-        clientserver.Com_Printf("%s: bad index %i\n", "PF_Configstring", index)
+        clientserver.printf("%s: bad index %i\n", "PF_Configstring", index)
         return
     val = val or ""
 
@@ -105,11 +106,11 @@ def configstring(index: int, val: str) -> None:
     if shared.CS_STATUSBAR <= index < shared.CS_STATUSBAR_END:
         space = shared.CS_STATUSBAR_SPACE(index)
         if len(val) >= space:
-            clientserver.Com_Printf("%s: statusbar code too big: %d > %d\n",
+            clientserver.printf("%s: statusbar code too big: %d > %d\n",
                                     "PF_Configstring", len(val), space - 1)
             return
     elif len(val) >= shared.MAX_QPATH:
-        clientserver.Com_Printf("%s; value too big: %d > %d\n",
+        clientserver.printf("%s; value too big: %d > %d\n",
                                 "PF_Configstring", len(val), shared.MAX_QPATH - 1)
         return
 
@@ -118,8 +119,8 @@ def configstring(index: int, val: str) -> None:
     if sv_init.sv.state != server_h.ServerState.LOADING:
         multicast = sv_init.sv.multicast
         multicast.clear()
-        movemsg.MSG_WriteChar(multicast, common_h.SvcOp.CONFIGSTRING)
-        movemsg.MSG_WriteConfigString(multicast, index, val)
+        multicast.write_char(common_h.SvcOp.CONFIGSTRING)
+        multicast.write_config_string(index, val)
         sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
 
 
@@ -130,26 +131,26 @@ def _multicast_writer(write):
 
 def _in_set(p1, p2, cluster_set) -> bool:
     """Whether p2 is in p1's PVS or PHS, and a door doesn't close it off."""
-    leafnum = collision.CM_PointLeafnum(p1)
-    area1 = collision.CM_LeafArea(leafnum)
-    mask = cluster_set(collision.CM_LeafCluster(leafnum))
+    leafnum = collision.world.point_leafnum(p1)
+    area1 = collision.world.leaf_area(leafnum)
+    mask = cluster_set(collision.world.leaf_cluster(leafnum))
 
-    leafnum = collision.CM_PointLeafnum(p2)
-    cluster = collision.CM_LeafCluster(leafnum)
-    area2 = collision.CM_LeafArea(leafnum)
+    leafnum = collision.world.point_leafnum(p2)
+    cluster = collision.world.leaf_cluster(leafnum)
+    area2 = collision.world.leaf_area(leafnum)
     if cluster < 0 or not (mask[cluster >> 3] & (1 << (cluster & 7))):
         return False
-    return bool(collision.CM_AreasConnected(area1, area2))
+    return bool(collision.world.areas_connected(area1, area2))
 
 
 def in_pvs(p1, p2) -> bool:
     """Whether p2 may be visible from p1 (gi.in_pvs)."""
-    return _in_set(p1, p2, collision.CM_ClusterPVS)
+    return _in_set(p1, p2, collision.world.cluster_pvs)
 
 
 def in_phs(p1, p2) -> bool:
     """Whether p2 may be heard from p1: at most one bounce away (gi.in_phs)."""
-    return _in_set(p1, p2, collision.CM_ClusterPHS)
+    return _in_set(p1, p2, collision.world.cluster_phs)
 
 
 def start_sound(entity, channel: int, sound_num: int, volume: float, attenuation: float,
@@ -161,17 +162,17 @@ def start_sound(entity, channel: int, sound_num: int, volume: float, attenuation
 
 def tag_malloc(size: int, tag: int):
     if size < 0:
-        clientserver.Com_Error(shared.ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
+        clientserver.error(shared.ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
         return None
     if tag > USHRT_MAX or tag < 0:
-        clientserver.Com_Printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
+        clientserver.printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
         tag = 0
     return zone.memory.malloc(size, tag)
 
 
 def free_tags(tag: int) -> None:
     if tag > USHRT_MAX or tag <= 0:
-        clientserver.Com_Printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
+        clientserver.printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
         return
     zone.memory.free_tags(tag)
 
@@ -188,7 +189,6 @@ def shutdown_game() -> None:
 
 def _game_imports() -> api.GameImports:
     gi = api.GameImports()
-    write = movemsg
     for name, function in {
         "multicast": sv_send.multicast,
         "unicast": unicast,
@@ -212,15 +212,15 @@ def _game_imports() -> api.GameImports:
         "configstring": configstring,
         "sound": start_sound,
         "positioned_sound": sv_send.start_sound,
-        "write_char": _multicast_writer(write.MSG_WriteChar),
-        "write_byte": _multicast_writer(write.MSG_WriteByte),
-        "write_short": _multicast_writer(write.MSG_WriteShort),
-        "write_long": _multicast_writer(write.MSG_WriteLong),
-        "write_float": _multicast_writer(write.MSG_WriteFloat),
-        "write_string": _multicast_writer(write.MSG_WriteString),
-        "write_position": _multicast_writer(write.MSG_WritePos),
-        "write_dir": _multicast_writer(write.MSG_WriteDir),
-        "write_angle": _multicast_writer(write.MSG_WriteAngle),
+        "write_char": _multicast_writer(SizeBuffer.write_char),
+        "write_byte": _multicast_writer(SizeBuffer.write_byte),
+        "write_short": _multicast_writer(SizeBuffer.write_short),
+        "write_long": _multicast_writer(SizeBuffer.write_long),
+        "write_float": _multicast_writer(SizeBuffer.write_float),
+        "write_string": _multicast_writer(SizeBuffer.write_string),
+        "write_position": _multicast_writer(SizeBuffer.write_pos),
+        "write_dir": _multicast_writer(SizeBuffer.write_dir),
+        "write_angle": _multicast_writer(SizeBuffer.write_angle),
         "tag_malloc": tag_malloc,
         "tag_free": zone.memory.free,
         "free_tags": free_tags,
@@ -232,8 +232,8 @@ def _game_imports() -> api.GameImports:
         "args": cmdparser.Cmd_Args,
         "add_command_string": cmdparser.Cbuf_AddText,
         "debug_graph": cl_screen.debug_graph,
-        "set_area_portal_state": collision.CM_SetAreaPortalState,
-        "areas_connected": collision.CM_AreasConnected,
+        "set_area_portal_state": collision.world.set_area_portal_state,
+        "areas_connected": collision.world.areas_connected,
     }.items():
         setattr(gi, name, function)
     return gi
@@ -244,12 +244,12 @@ def init_game() -> None:
     if context.server.game is not None:
         shutdown_game()
 
-    clientserver.Com_Printf("-------- game initialization -------\n")
+    clientserver.printf("-------- game initialization -------\n")
 
     game = context.server.game = system.Sys_GetGameAPI(_game_imports())
     if game.api_version != api.GAME_API_VERSION:
-        clientserver.Com_Error(common_h.ERR_DROP, "game is version %d, not %d",
+        clientserver.error(common_h.ERR_DROP, "game is version %d, not %d",
                                game.api_version, api.GAME_API_VERSION)
     game.init()
 
-    clientserver.Com_Printf("------------------------------------\n\n")
+    clientserver.printf("------------------------------------\n\n")

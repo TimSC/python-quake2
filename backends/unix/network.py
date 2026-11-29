@@ -127,7 +127,7 @@ def NetadrToSockadr(a): #NetAddress *, struct sockaddr_storage * (returns the so
 		try:
 			sin6_addr = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
 		except OSError as e:
-			clientserver.Com_Printf("NET_NetadrToSockadr: inet_pton: {}\n".format(e.strerror))
+			clientserver.printf("NET_NetadrToSockadr: inet_pton: {}\n".format(e.strerror))
 			return s
 
 		# scope_id is important for
@@ -337,7 +337,7 @@ def NET_StringToSockaddr(s: str): #const char *, struct sockaddr_storage * (retu
 
 		if space == -1:
 
-			clientserver.Com_Printf("NET_StringToSockaddr: invalid IPv6 address {}\n".format(s))
+			clientserver.printf("NET_StringToSockaddr: invalid IPv6 address {}\n".format(s))
 			return False, (0, None)
 
 		addrs = copy[1:space] # *space++ = '\0';
@@ -363,11 +363,11 @@ def NET_StringToSockaddr(s: str): #const char *, struct sockaddr_storage * (retu
 
 	except socket.gaierror as err:
 		# Error
-		clientserver.Com_Printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err.strerror))
+		clientserver.printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err.strerror))
 		return False, (0, None)
 
 	except UnicodeError as err: # Q2PORT: Python's IDNA encoding refuses names like "a..b" (the C's getaddrinfo fails on them)
-		clientserver.Com_Printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err))
+		clientserver.printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err))
 		return False, (0, None)
 
 	ai_family, _, _, _, ai_addr = resultp[0]
@@ -379,7 +379,7 @@ def NET_StringToSockaddr(s: str): #const char *, struct sockaddr_storage * (retu
 
 	else:
 
-		clientserver.Com_Printf("NET_StringToSockaddr: string {}:\nprotocol family {:d} not supported\n".format(
+		clientserver.printf("NET_StringToSockaddr: string {}:\nprotocol family {:d} not supported\n".format(
 			s, ai_family))
 		return False, (0, None)
 
@@ -499,7 +499,7 @@ def NET_GetPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebu
 
 			# Q2PORT: the C converts the address before the error check; there is
 			# no address on a Python error, so this prints the last one
-			clientserver.Com_Printf("{}: {} from {}\n".format(NET_ErrorString(),
+			clientserver.printf("{}: {} from {}\n".format(NET_ErrorString(),
 					"NET_GetPacket", NET_AdrToString(net_from)))
 			continue
 
@@ -508,7 +508,7 @@ def NET_GetPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebu
 
 		if ret == net_message.maxsize:
 
-			clientserver.Com_Printf("Oversize packet from {}\n".format(NET_AdrToString(net_from)))
+			clientserver.printf("Oversize packet from {}\n".format(NET_AdrToString(net_from)))
 			continue
 
 		net_message.data = bytearray(data)
@@ -558,7 +558,7 @@ def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 
 	else:
 
-		clientserver.Com_Error(shared.ERR_FATAL, "{}: bad address type".format("NET_SendPacket"))
+		clientserver.error(shared.ERR_FATAL, "{}: bad address type".format("NET_SendPacket"))
 		return
 
 	addr = NetadrToSockadr(to)
@@ -601,7 +601,7 @@ def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 				try:
 					tmp = socket.getnameinfo(s6, socket.NI_NUMERICHOST)[0]
 				except OSError as error:
-					clientserver.Com_Printf("NET_SendPacket: getnameinfo: {}\n".format(error.strerror))
+					clientserver.printf("NET_SendPacket: getnameinfo: {}\n".format(error.strerror))
 					return
 
 				mcast_addr = "{}%{}".format(tmp, multicast_interface)
@@ -612,7 +612,7 @@ def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 					res = socket.getaddrinfo(mcast_addr, mcast_port, socket.AF_INET6,
 						socket.SOCK_DGRAM, 0, socket.AI_NUMERICHOST)
 				except socket.gaierror as error:
-					clientserver.Com_Printf("NET_SendPacket: getaddrinfo: {}\n".format(error.strerror))
+					clientserver.printf("NET_SendPacket: getaddrinfo: {}\n".format(error.strerror))
 					return
 
 				# sockaddr_in6 should now have a valid scope_id.
@@ -620,7 +620,7 @@ def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 
 			else:
 
-				clientserver.Com_Printf("NET_SendPacket: IPv6 multicast destination but +set multicast not specified: {}\n".format(
+				clientserver.printf("NET_SendPacket: IPv6 multicast destination but +set multicast not specified: {}\n".format(
 						s6[0]))
 				return
 
@@ -632,7 +632,7 @@ def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
 
 	if ret == -1:
 
-		clientserver.Com_Printf("{} ERROR: {} to {}\n".format(NET_ErrorString(),
+		clientserver.printf("{} ERROR: {} to {}\n".format(NET_ErrorString(),
 				"NET_SendPacket", NET_AdrToString(to)))
 
 def NET_OpenIP(): #void
@@ -736,7 +736,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 		res = socket.getaddrinfo(Host, Service, family, socket.SOCK_DGRAM,
 			socket.IPPROTO_UDP, socket.AI_PASSIVE)
 	except socket.gaierror as Error:
-		clientserver.Com_Printf("{} ERROR: getaddrinfo:{}\n".format(
+		clientserver.printf("{} ERROR: getaddrinfo:{}\n".format(
 				"NET_Socket", Error.strerror))
 		return None
 
@@ -750,14 +750,14 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 		try:
 			newsocket = socket.socket(ai_family, ai_socktype, ai_protocol)
 		except OSError as e:
-			clientserver.Com_Printf("{}: socket: {}\n".format("NET_Socket", e.strerror))
+			clientserver.printf("{}: socket: {}\n".format("NET_Socket", e.strerror))
 			continue
 
 		# make it non-blocking
 		try:
 			newsocket.setblocking(False) # ioctl(newsocket, FIONBIO, (char *)&_true)
 		except OSError as e:
-			clientserver.Com_Printf("{}: ioctl FIONBIO: {}\n".format("NET_Socket", e.strerror))
+			clientserver.printf("{}: ioctl FIONBIO: {}\n".format("NET_Socket", e.strerror))
 			newsocket.close()
 			continue
 
@@ -768,7 +768,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 				newsocket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 			except OSError as e:
 				errno = e.errno
-				clientserver.Com_Printf("{} ERROR: setsockopt SO_BROADCAST:{}\n".format(
+				clientserver.printf("{} ERROR: setsockopt SO_BROADCAST:{}\n".format(
 						"NET_Socket", NET_ErrorString()))
 				newsocket.close()
 				return None
@@ -778,7 +778,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 			newsocket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 		except OSError as e:
 			errno = e.errno
-			clientserver.Com_Printf("{} ERROR: setsockopt SO_REUSEADDR:{}\n".format(
+			clientserver.printf("{} ERROR: setsockopt SO_REUSEADDR:{}\n".format(
 					"NET_Socket", NET_ErrorString()))
 			newsocket.close()
 			return None
@@ -786,7 +786,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 		try:
 			newsocket.bind(ai_addr)
 		except OSError as e:
-			clientserver.Com_Printf("{}: bind: {}\n".format("NET_Socket", e.strerror))
+			clientserver.printf("{}: bind: {}\n".format("NET_Socket", e.strerror))
 			newsocket.close()
 		else:
 			ss = (ai_family, ai_addr) # memcpy(&ss, ai->ai_addr, ai->ai_addrlen);
@@ -819,14 +819,14 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 
 			if ipv6mr_interface == 0:
 
-				clientserver.Com_Printf("{}: invalid interface: {}\n".format(
+				clientserver.printf("{}: invalid interface: {}\n".format(
 						"NET_Socket", multicast_interface))
 
 			try:
 				newsocket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF,
 					ipv6mr_interface)
 			except OSError as e:
-				clientserver.Com_Printf("{}: IPV6_MULTICAST_IF: {}\n".format(
+				clientserver.printf("{}: IPV6_MULTICAST_IF: {}\n".format(
 						"NET_Socket", e.strerror))
 
 			# Join multicast group ONLY if server
@@ -836,7 +836,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 				try:
 					ipv6mr_multiaddr = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
 				except OSError as e:
-					clientserver.Com_Printf("{}: inet_pton: {}\n".format(
+					clientserver.printf("{}: inet_pton: {}\n".format(
 							"NET_Socket", e.strerror))
 
 				mreq = ipv6mr_multiaddr + struct.pack("=I", ipv6mr_interface) # struct ipv6_mreq
@@ -844,7 +844,7 @@ def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int,
 				try:
 					newsocket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq)
 				except OSError as e:
-					clientserver.Com_Printf("{}: IPV6_JOIN_GROUP: {}\n".format(
+					clientserver.printf("{}: IPV6_JOIN_GROUP: {}\n".format(
 							"NET_Socket", e.strerror))
 
 	return newsocket
@@ -872,7 +872,7 @@ def NET_Sleep(msec: int): #int
 
 	if ((ip_sockets[common_h.NetSource.SERVER] is None and
 		 ip6_sockets[common_h.NetSource.SERVER] is None) or
-		(frame.dedicated is not None and not frame.dedicated.value)):
+		(frame.cvars.dedicated is not None and not frame.cvars.dedicated.value)):
 
 		return # we're not a server, just run full speed
 

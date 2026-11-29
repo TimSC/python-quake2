@@ -22,8 +22,8 @@ from common import (
     cvar,
     entity_delta,
     filesystem,
-    movemsg,
     netchan,
+    sizebuf,
     usercmd_delta,
 )
 from common.header import common as common_h
@@ -47,8 +47,8 @@ DOWNLOAD_CHUNK = 1024
 
 
 def _stufftext(msg: SizeBuffer, text: str) -> None:
-    movemsg.MSG_WriteByte(msg, SVC.STUFFTEXT)
-    movemsg.MSG_WriteString(msg, text)
+    msg.write_byte(SVC.STUFFTEXT)
+    msg.write_string(text)
 
 
 def _arg_int(i: int) -> int:
@@ -68,14 +68,14 @@ def _begin_demo_server() -> None:
     name = f"demos/{sv_init.sv.name}"
     _, sv_init.sv.demofile = filesystem.FS_FOpenFile(name, False)
     if not sv_init.sv.demofile:
-        clientserver.Com_Error(shared.ERR_DROP, "Couldn't open %s\n", name)
+        clientserver.error(shared.ERR_DROP, "Couldn't open %s\n", name)
 
 
 def _new(cl: server_h.Client) -> None:
     """The server's first message to a client, on connecting and on each level."""
-    clientserver.Com_DPrintf("New() from %s\n", cl.name)
+    clientserver.dprintf("New() from %s\n", cl.name)
     if cl.state != CS.CONNECTED:
-        clientserver.Com_Printf("New not valid -- already spawned\n")
+        clientserver.printf("New not valid -- already spawned\n")
         return
 
     sv = sv_init.sv
@@ -85,15 +85,15 @@ def _new(cl: server_h.Client) -> None:
 
     # the serverdata, for every kind of server: the protocol and the game directory
     msg = cl.netchan.message
-    movemsg.MSG_WriteByte(msg, SVC.SERVERDATA)
-    movemsg.MSG_WriteLong(msg, common_h.PROTOCOL_VERSION)
-    movemsg.MSG_WriteLong(msg, sv_init.svs.spawncount)
-    movemsg.MSG_WriteByte(msg, 1 if sv.attractloop else 0)
-    movemsg.MSG_WriteString(msg, cvar.Cvar_VariableString("gamedir"))
+    msg.write_byte(SVC.SERVERDATA)
+    msg.write_long(common_h.PROTOCOL_VERSION)
+    msg.write_long(sv_init.svs.spawncount)
+    msg.write_byte(1 if sv.attractloop else 0)
+    msg.write_string(cvar.Cvar_VariableString("gamedir"))
 
     playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
-    movemsg.MSG_WriteShort(msg, playernum)
-    movemsg.MSG_WriteString(msg, sv.configstrings[shared.CS_NAME])  # the full level name
+    msg.write_short(playernum)
+    msg.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
 
     if sv.state == SS.GAME:
         server_h.client_number_edict(playernum).s.number = playernum + 1
@@ -112,10 +112,10 @@ def _print_overflowed_configstrings() -> None:
     overflow = sv_init.sv.configstrings_overflow
     if not overflow:
         return
-    clientserver.Com_Printf("Failed to load %i resources: configstrings overflowed\n",
+    clientserver.printf("Failed to load %i resources: configstrings overflowed\n",
                             len(overflow))
     for name in overflow:
-        clientserver.Com_Printf("  %s\n", name)
+        clientserver.printf("  %s\n", name)
 
 
 def _index_skips(start: int, end: int) -> int:
@@ -152,12 +152,12 @@ def _add_baselines(cl: server_h.Client, start: int, allow_zero: bool) -> None:
         if base.modelindex or base.sound or base.effects:
             if not _enough_space(msg, entity_delta.delta_size(None, base, True, True), optimized):
                 break
-            movemsg.MSG_WriteByte(msg, SVC.SPAWNBASELINE)
+            msg.write_byte(SVC.SPAWNBASELINE)
             entity_delta.write_delta(None, base, msg, True, True)
         i += 1
 
     if not allow_zero and i == start and i < sv.numbaselines:
-        clientserver.Com_Printf("%s: skipping index %i: too big to send\n", "SV_AddBaselines", i)
+        clientserver.printf("%s: skipping index %i: too big to send\n", "SV_AddBaselines", i)
         i += 1
 
     if i >= sv.numbaselines:
@@ -169,12 +169,12 @@ def _add_baselines(cl: server_h.Client, start: int, allow_zero: bool) -> None:
 def _configstrings(cl: server_h.Client) -> None:
     """Sends the configstrings from the given index that fit, and the next command."""
     start = _start_arg()
-    clientserver.Com_DPrintf("Configstrings(%i) from %s\n", start, cl.name)
+    clientserver.dprintf("Configstrings(%i) from %s\n", start, cl.name)
     if cl.state != CS.CONNECTED:
-        clientserver.Com_Printf("configstrings not valid -- already spawned\n")
+        clientserver.printf("configstrings not valid -- already spawned\n")
         return
     if not _same_level():
-        clientserver.Com_Printf("SV_Configstrings_f from different level\n")
+        clientserver.printf("SV_Configstrings_f from different level\n")
         _new(cl)
         return
 
@@ -184,15 +184,15 @@ def _configstrings(cl: server_h.Client) -> None:
     while i < shared.MAX_CONFIGSTRINGS:
         cs = sv_init.sv.configstrings[i]
         if cs != "":
-            if not _enough_space(msg, movemsg.MSG_ConfigString_Size(cs),
+            if not _enough_space(msg, sizebuf.config_string_size(cs),
                                  opt & server_h.OPTIMIZE_MSGUTIL):
                 break
-            movemsg.MSG_WriteByte(msg, SVC.CONFIGSTRING)
-            movemsg.MSG_WriteConfigString(msg, i, cs)
+            msg.write_byte(SVC.CONFIGSTRING)
+            msg.write_config_string(i, cs)
         i = _next_configstring(i, opt)
 
     if i == start and i < shared.MAX_CONFIGSTRINGS:
-        clientserver.Com_Printf("%s: skipping index %i: too big to send\n",
+        clientserver.printf("%s: skipping index %i: too big to send\n",
                                 "SV_Configstrings_f", i)
         i = _next_configstring(i, opt)
 
@@ -209,12 +209,12 @@ def _configstrings(cl: server_h.Client) -> None:
 
 def _baselines(cl: server_h.Client) -> None:
     start = _start_arg()
-    clientserver.Com_DPrintf("Baselines(%i) from %s\n", start, cl.name)
+    clientserver.dprintf("Baselines(%i) from %s\n", start, cl.name)
     if cl.state != CS.CONNECTED:
-        clientserver.Com_Printf("baselines not valid -- already spawned\n")
+        clientserver.printf("baselines not valid -- already spawned\n")
         return
     if not _same_level():
-        clientserver.Com_Printf("SV_Baselines_f from different level\n")
+        clientserver.printf("SV_Baselines_f from different level\n")
         _new(cl)
         return
     _add_baselines(cl, start, False)
@@ -222,9 +222,9 @@ def _baselines(cl: server_h.Client) -> None:
 
 def _begin(cl: server_h.Client) -> None:
     """The client has everything: it enters the game."""
-    clientserver.Com_DPrintf("Begin() from %s\n", cl.name)
+    clientserver.dprintf("Begin() from %s\n", cl.name)
     if _arg_int(1) != sv_init.svs.spawncount:
-        clientserver.Com_Printf("SV_Begin_f from different level\n")
+        clientserver.printf("SV_Begin_f from different level\n")
         _new(cl)
         return
 
@@ -234,9 +234,9 @@ def _begin(cl: server_h.Client) -> None:
 
 
 def _write_download_refusal(msg: SizeBuffer) -> None:
-    movemsg.MSG_WriteByte(msg, SVC.DOWNLOAD)
-    movemsg.MSG_WriteShort(msg, -1)
-    movemsg.MSG_WriteByte(msg, 0)
+    msg.write_byte(SVC.DOWNLOAD)
+    msg.write_short(-1)
+    msg.write_byte(0)
 
 
 def _next_download(cl: server_h.Client) -> None:
@@ -246,11 +246,11 @@ def _next_download(cl: server_h.Client) -> None:
 
     n = min(cl.downloadsize - cl.downloadcount, DOWNLOAD_CHUNK)
     msg = cl.netchan.message
-    movemsg.MSG_WriteByte(msg, SVC.DOWNLOAD)
-    movemsg.MSG_WriteShort(msg, n)
+    msg.write_byte(SVC.DOWNLOAD)
+    msg.write_short(n)
 
     cl.downloadcount += n
-    movemsg.MSG_WriteByte(msg, cl.downloadcount * 100 // (cl.downloadsize or 1))  # percent
+    msg.write_byte(cl.downloadcount * 100 // (cl.downloadsize or 1))  # percent
     msg.write(cl.download[cl.downloadcount - n:cl.downloadcount])
 
     if cl.downloadcount == cl.downloadsize:
@@ -291,7 +291,7 @@ def _begin_download(cl: server_h.Client) -> None:
 
     # maps from the game's own paks can't be downloaded
     if not cl.download or (name.startswith("maps/") and filesystem.file_from_protected_pak):
-        clientserver.Com_DPrintf("Couldn't download %s to %s\n", name, cl.name)
+        clientserver.dprintf("Couldn't download %s to %s\n", name, cl.name)
         if cl.download:
             filesystem.FS_FreeFile(cl.download)
             cl.download = None
@@ -299,7 +299,7 @@ def _begin_download(cl: server_h.Client) -> None:
         return
 
     _next_download(cl)
-    clientserver.Com_DPrintf("Downloading %s to %s\n", name, cl.name)
+    clientserver.dprintf("Downloading %s to %s\n", name, cl.name)
 
 
 def _disconnect(cl: server_h.Client) -> None:
@@ -325,9 +325,9 @@ def SV_Nextserver() -> None:  # noqa: N802
 def _nextserver(cl: server_h.Client) -> None:
     """A client finished or skipped a cinematic."""
     if _arg_int(1) != sv_init.svs.spawncount:
-        clientserver.Com_DPrintf("Nextserver() from wrong level, from %s\n", cl.name)
+        clientserver.dprintf("Nextserver() from wrong level, from %s\n", cl.name)
         return  # left over from the last server
-    clientserver.Com_DPrintf("Nextserver() from %s\n", cl.name)
+    clientserver.dprintf("Nextserver() from %s\n", cl.name)
     SV_Nextserver()
 
 
@@ -362,7 +362,7 @@ def execute_user_command(cl: server_h.Client, text: str) -> None:
 def _client_think(cl: server_h.Client, cmd: shared.usercmd_t) -> None:
     cl.command_msec -= cmd.msec
     if cl.command_msec < 0 and sv_init.server.cvars.enforcetime.value:
-        clientserver.Com_DPrintf("command_msec underflow from %s\n", cl.name)
+        clientserver.dprintf("command_msec underflow from %s\n", cl.name)
         return
     sv_init.server.game.client_think(server_h.client_edict(cl), cmd)
 
@@ -373,8 +373,8 @@ def _read_move(cl: server_h.Client, msg: SizeBuffer) -> bool:
     False when the rest of the packet is to be ignored (a bad checksum).
     """
     checksum_index = msg.readcount
-    checksum = movemsg.MSG_ReadByte(msg)
-    lastframe = movemsg.MSG_ReadSLong(msg)  # signed: -1 is no frame yet
+    checksum = msg.read_byte()
+    lastframe = msg.read_slong()  # signed: -1 is no frame yet
 
     if lastframe != cl.lastframe:
         cl.lastframe = lastframe
@@ -396,14 +396,14 @@ def _read_move(cl: server_h.Client, msg: SizeBuffer) -> bool:
     if msg.readcount > msg.cursize:
         # cut short by the end of the packet (the C checksums what lies
         # past it in its buffer, which fails)
-        clientserver.Com_DPrintf("Failed command checksum for %s (truncated move)\n", cl.name)
+        clientserver.dprintf("Failed command checksum for %s (truncated move)\n", cl.name)
         return False
 
     calculated = crc.sequence_crc_byte(msg.data, checksum_index + 1,
                                        msg.readcount - checksum_index - 1,
                                        cl.netchan.incoming_sequence)
     if calculated != checksum:
-        clientserver.Com_DPrintf("Failed command checksum for %s (%d != %d)/%d\n",
+        clientserver.dprintf("Failed command checksum for %s (%d != %d)/%d\n",
                                  cl.name, calculated, checksum, cl.netchan.incoming_sequence)
         return False
 
@@ -433,11 +433,11 @@ def execute_client_message(cl: server_h.Client) -> None:
 
     while True:
         if msg.readcount > msg.cursize:
-            clientserver.Com_Printf("SV_ReadClientMessage: badread\n")
+            clientserver.printf("SV_ReadClientMessage: badread\n")
             sv_main.drop_client(cl)
             return
 
-        c = movemsg.MSG_ReadByte(msg)
+        c = msg.read_byte()
         if c == -1:
             break
 
@@ -445,7 +445,7 @@ def execute_client_message(cl: server_h.Client) -> None:
             pass
 
         elif c == CLC.USERINFO:
-            cl.userinfo = movemsg.MSG_ReadString(msg)[:shared.MAX_INFO_STRING - 1]
+            cl.userinfo = msg.read_string()[:shared.MAX_INFO_STRING - 1]
             sv_main.userinfo_changed(cl)
 
         elif c == CLC.MOVE:
@@ -456,7 +456,7 @@ def execute_client_message(cl: server_h.Client) -> None:
                 return
 
         elif c == CLC.STRINGCMD:
-            text = movemsg.MSG_ReadString(msg)
+            text = msg.read_string()
             # against floods of string commands
             string_commands += 1
             if string_commands < MAX_STRINGCMDS:
@@ -465,6 +465,6 @@ def execute_client_message(cl: server_h.Client) -> None:
                 return  # it disconnected
 
         else:
-            clientserver.Com_Printf("SV_ReadClientMessage: unknown command char\n")
+            clientserver.printf("SV_ReadClientMessage: unknown command char\n")
             sv_main.drop_client(cl)
             return

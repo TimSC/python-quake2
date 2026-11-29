@@ -1,6 +1,5 @@
 import struct
 
-from common import movemsg
 from common.header import common as common_h
 from common.net_channel import NetChannel
 from common.sizebuf import SizeBuffer
@@ -109,4 +108,4 @@ def test_sequence_words_are_read_unsigned():
     assert (header.sequence, header.sequence_ack, header.reliable_message,
             header.reliable_ack) == (7, 3, True, 1)
     assert header.dropped == 6 and payload == b"p"
-    assert movemsg.MSG_ReadByte  # the payload is left for the caller to read
+    assert SizeBuffer.read_byte  # the payload is left for the caller to read

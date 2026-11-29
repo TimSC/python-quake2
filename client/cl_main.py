@@ -51,7 +51,6 @@ from common import (
     entity_delta,
     filesystem,
     frame,
-    movemsg,
     netchan,
 )
 from common.header import common as common_h
@@ -111,39 +110,39 @@ def write_demo_message() -> None:
 def stop_recording() -> None:
     """stop: ends the demo being recorded."""
     if not cls.demo_recording:
-        clientserver.Com_Printf("Not recording a demo.\n")
+        clientserver.printf("Not recording a demo.\n")
         return
     cls.demo_file.write(struct.pack("<i", -1))
     cls.demo_file.close()
     cls.demo_file = None
     cls.demo_recording = False
-    clientserver.Com_Printf("Stopped demo.\n")
+    clientserver.printf("Stopped demo.\n")
 
 
 def _record() -> None:
     """record <name>: starts a demo, from the level's state as the server sent it."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("record <demoname>\n")
+        clientserver.printf("record <demoname>\n")
         return
     if cls.demo_recording:
-        clientserver.Com_Printf("Already recording.\n")
+        clientserver.printf("Already recording.\n")
         return
     # a server can stuff this command: keep the file in the game directory
     if ".." in cmdparser.Cmd_Argv(1):
-        clientserver.Com_Printf("Refusing to record to a path with ..\n")
+        clientserver.printf("Refusing to record to a path with ..\n")
         return
     if cls.state != CA.ACTIVE:
-        clientserver.Com_Printf("You must be in a level to record.\n")
+        clientserver.printf("You must be in a level to record.\n")
         return
 
     name = f"{filesystem.FS_Gamedir()}/demos/{cmdparser.Cmd_Argv(1)}.dm2"
-    clientserver.Com_Printf("recording to %s.\n", name)
+    clientserver.printf("recording to %s.\n", name)
     filesystem.FS_CreatePath(name)
     try:
         cls.demo_file = open(name, "wb")  # noqa: SIM115 (open until stop)
     except OSError:
         cls.demo_file = None
-        clientserver.Com_Printf("ERROR: couldn't open.\n")
+        clientserver.printf("ERROR: couldn't open.\n")
         return
     cls.demo_recording = True
     cls.demo_waiting = True  # record from the next full (not delta) frame
@@ -157,28 +156,28 @@ def _record() -> None:
             buf.cursize = 0
 
     svc = common_h.SvcOp
-    movemsg.MSG_WriteByte(buf, svc.SERVERDATA)
-    movemsg.MSG_WriteLong(buf, common_h.PROTOCOL_VERSION)
-    movemsg.MSG_WriteLong(buf, 0x10000 + cl.server_count)
-    movemsg.MSG_WriteByte(buf, 1)  # demos are always attract loops
-    movemsg.MSG_WriteString(buf, cl.gamedir.encode("ascii"))
-    movemsg.MSG_WriteShort(buf, cl.player_number)
-    movemsg.MSG_WriteString(buf, cl.configstrings[shared.CS_NAME].encode("ascii"))
+    buf.write_byte(svc.SERVERDATA)
+    buf.write_long(common_h.PROTOCOL_VERSION)
+    buf.write_long(0x10000 + cl.server_count)
+    buf.write_byte(1)  # demos are always attract loops
+    buf.write_string(cl.gamedir.encode("ascii"))
+    buf.write_short(cl.player_number)
+    buf.write_string(cl.configstrings[shared.CS_NAME].encode("ascii"))
 
     for i, configstring in enumerate(cl.configstrings[:shared.MAX_CONFIGSTRINGS]):
         if configstring:
             flush_if_short_of(len(configstring) + 32)
-            movemsg.MSG_WriteByte(buf, svc.CONFIGSTRING)
-            movemsg.MSG_WriteConfigString(buf, i, configstring)
+            buf.write_byte(svc.CONFIGSTRING)
+            buf.write_config_string(i, configstring)
 
     for entity in client.entities:
         if entity.baseline.modelindex:
             flush_if_short_of(64)
-            movemsg.MSG_WriteByte(buf, svc.SPAWNBASELINE)
+            buf.write_byte(svc.SPAWNBASELINE)
             entity_delta.write_delta(None, entity.baseline, buf, True, True)
 
-    movemsg.MSG_WriteByte(buf, svc.STUFFTEXT)
-    movemsg.MSG_WriteString(buf, b"precache\n")
+    buf.write_byte(svc.STUFFTEXT)
+    buf.write_string(b"precache\n")
     _write_demo_block(buf.data[:buf.cursize])
 
 
@@ -193,13 +192,13 @@ def _setenv() -> None:
         try:
             os.environ[variable] = value
         except (OSError, ValueError) as error:
-            clientserver.Com_Printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
+            clientserver.printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
     elif argc == 2:
         value = os.getenv(cmdparser.Cmd_Argv(1))
         if value:
-            clientserver.Com_Printf("%s=%s\n", cmdparser.Cmd_Argv(1), value)
+            clientserver.printf("%s=%s\n", cmdparser.Cmd_Argv(1), value)
         else:
-            clientserver.Com_Printf("%s undefined\n", cmdparser.Cmd_Argv(1))
+            clientserver.printf("%s undefined\n", cmdparser.Cmd_Argv(1))
 
 
 def _toggle_music(playing: int) -> None:
@@ -209,7 +208,7 @@ def _toggle_music(playing: int) -> None:
 
 def _pause() -> None:
     """pause: toggles the pause, in a single player game only."""
-    if cvar.Cvar_VariableValue("maxclients") > 1 or not clientserver.Com_ServerState():
+    if cvar.Cvar_VariableValue("maxclients") > 1 or not clientserver.server_state():
         cvar.Cvar_SetValue("paused", 0)
         return
     cvar.Cvar_SetValue("paused", not client.cvars.paused.value)
@@ -221,13 +220,13 @@ def _pause() -> None:
 
 def quit_game() -> None:
     cl_network.disconnect()
-    clientserver.Com_Quit()
+    clientserver.quit_game()
 
 
 def parse_status_message() -> None:
     """A server's answer to a ping: printed, and added to the menu's server list."""
-    status = movemsg.MSG_ReadString(netchan.net_message)
-    clientserver.Com_Printf("%s\n", status)
+    status = netchan.net_message.read_string()
+    clientserver.printf("%s\n", status)
     multiplayer.join_server.add_server(netchan.net_from, status)
 
 
@@ -237,7 +236,7 @@ def _skins() -> None:
         player = cl.configstrings[shared.CS_PLAYERSKINS + i]
         if not player:
             continue
-        clientserver.Com_Printf("client %i: %s\n", i, player)
+        clientserver.printf("client %i: %s\n", i, player)
         cl_screen.update_screen()
         sdl2.backend.update()  # keep the window responding
         cl_parse.parse_clientinfo(i)
@@ -258,7 +257,7 @@ def fix_up_gender() -> None:
 
 
 def _userinfo() -> None:
-    clientserver.Com_Printf("User info settings:\n")
+    clientserver.printf("User info settings:\n")
     argproc.info_print(cvar.Cvar_Userinfo())
 
 
@@ -278,7 +277,7 @@ def _precache() -> None:
     Without the count (old demos), it just loads the level.
     """
     if cmdparser.Cmd_Argc() < 2:
-        collision.CM_LoadMap(cl.configstrings[shared.CS_MODELS + 1], True)
+        collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
         cl_parse.register_sounds()
         cl_view.prep_refresh()
         return
@@ -286,7 +285,7 @@ def _precache() -> None:
 
 
 def _current_map() -> None:
-    clientserver.Com_Printf("%s\n", cl.configstrings[shared.CS_MODELS + 1])
+    clientserver.printf("%s\n", cl.configstrings[shared.CS_MODELS + 1])
 
 
 # The client's commands, in the C's order (cmdlist lists them so)
@@ -417,7 +416,7 @@ def write_configuration() -> None:
             f.write("// generated by quake, do not modify\n")
             cl_keyboard.write_bindings(f)
     except OSError:
-        clientserver.Com_Printf("Couldn't write config.cfg.\n")
+        clientserver.printf("Couldn't write config.cfg.\n")
         return
     cvar.Cvar_WriteVariables(path)
 
@@ -453,9 +452,9 @@ def _log_frame_time() -> None:
     if cls.state != CA.ACTIVE:
         return
     now = system.Sys_Milliseconds()
-    if frame.log_stats_file:
+    if frame.state.log_stats_file:
         last = client.log_stats_time
-        frame.log_stats_file.write(f"{now - last if last else 0}\n")
+        frame.state.log_stats_file.write(f"{now - last if last else 0}\n")
     client.log_stats_time = now
 
 
@@ -467,19 +466,19 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     frame draws and sounds. The deltas are the microseconds since each kind
     last ran.
     """
-    if frame.dedicated.value:
+    if frame.cvars.dedicated.value:
         return
 
     cls.net_frame_time = min(packetdelta / 1000000.0, 0.5)  # don't extrapolate too far
     cls.render_frame_time = min(renderdelta / 1000000.0, 0.5)
-    cls.realtime = frame.curtime
+    cls.realtime = frame.state.curtime
     cl.time += timedelta // 1000
     if timedelta > 5000000:
         cls.netchan.last_received = system.Sys_Milliseconds()  # don't time out after a pause
     client.power_sounds = 0
 
     # don't throttle too much while connecting and loading
-    if not frame.cl_timedemo.value and cls.state == CA.CONNECTED and packetdelta > 100000:
+    if not frame.cvars.timedemo.value and cls.state == CA.CONNECTED and packetdelta > 100000:
         packetframe = True
     if cls.state == CA.CONNECTED:
         download.http.run()  # more often while connecting
@@ -510,11 +509,11 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
         if not cl.refresh_prepped and cls.state == CA.ACTIVE:
             cl_view.prep_refresh()
 
-        if frame.host_speeds.value:
-            frame.time_before_ref = system.Sys_Milliseconds()
+        if frame.cvars.host_speeds.value:
+            frame.state.time_before_ref = system.Sys_Milliseconds()
         cl_screen.update_screen()
-        if frame.host_speeds.value:
-            frame.time_after_ref = system.Sys_Milliseconds()
+        if frame.cvars.host_speeds.value:
+            frame.state.time_after_ref = system.Sys_Milliseconds()
 
         sound_c.S_Update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
 
@@ -524,12 +523,12 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
         cl_cin.cinematic.run()
         cl_screen.run_console()
         cls.frame_count += 1
-        if frame.log_stats.value:
+        if frame.cvars.log_stats.value:
             _log_frame_time()
 
 
 def init() -> None:
-    if frame.dedicated.value:
+    if frame.cvars.dedicated.value:
         return  # no client
     # all archived variables will now be loaded
     cl_console.init()
@@ -549,7 +548,7 @@ def init() -> None:
 
 def shutdown() -> None:
     if client.shut_down:
-        clientserver.Com_Printf("recursive shutdown\n")
+        clientserver.printf("recursive shutdown\n")
         return
     client.shut_down = True
     download.http.cleanup(True)

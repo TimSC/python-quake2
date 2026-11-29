@@ -23,7 +23,6 @@ from common import (
     crc,
     cvar,
     frame,
-    movemsg,
     netchan,
     usercmd_delta,
 )
@@ -63,7 +62,7 @@ class Button:
         elif not self.down[1]:
             self.down[1] = key
         else:
-            clientserver.Com_Printf("Three keys down for a button!\n")
+            clientserver.printf("Three keys down for a button!\n")
             return
         if self.state & DOWN:
             return  # still down
@@ -311,7 +310,7 @@ def send_cmd() -> None:
     if cls.state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
         return
     if cls.state == client_h.ConnectionState.CONNECTED:
-        if cls.netchan.message.cursize or frame.curtime - cls.netchan.last_sent > 1000:
+        if cls.netchan.message.cursize or frame.state.curtime - cls.netchan.last_sent > 1000:
             netchan.transmit(cls.netchan, b"")
         return
 
@@ -319,8 +318,8 @@ def send_cmd() -> None:
     if cvar.registry.userinfo_modified:
         cl_main.fix_up_gender()
         cvar.registry.userinfo_modified = False
-        movemsg.MSG_WriteByte(cls.netchan.message, common_h.ClcOp.USERINFO)
-        movemsg.MSG_WriteString(cls.netchan.message, cvar.Cvar_Userinfo().encode("ascii"))
+        cls.netchan.message.write_byte(common_h.ClcOp.USERINFO)
+        cls.netchan.message.write_string(cvar.Cvar_Userinfo().encode("ascii"))
 
     if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematic_time > 0
             and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
@@ -330,14 +329,14 @@ def send_cmd() -> None:
 
     buf = SizeBuffer()
     buf.init(128)
-    movemsg.MSG_WriteByte(buf, common_h.ClcOp.MOVE)
+    buf.write_byte(common_h.ClcOp.MOVE)
     checksum_index = buf.cursize
-    movemsg.MSG_WriteByte(buf, 0)  # the checksum, filled in below
+    buf.write_byte(0)  # the checksum, filled in below
     # the last frame received, for the server to delta the next one from
     if controls.cvars.nodelta.value or not cl.frame.valid or cls.demo_waiting:
-        movemsg.MSG_WriteLong(buf, -1)
+        buf.write_long(-1)
     else:
-        movemsg.MSG_WriteLong(buf, cl.frame.server_frame)
+        buf.write_long(cl.frame.server_frame)
 
     # this command and the two before it, each a delta from the last
     previous = shared.usercmd_t()

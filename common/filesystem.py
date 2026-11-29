@@ -199,13 +199,13 @@ def FS_FileLength(f)->int: #FILE * (returns static int)
 	try:	# Q2PORT: ftell and fseek raise instead of returning -1
 		pos = f.tell()
 	except OSError:
-		clientserver.Com_Printf("%s: refusing to ftell\n", "FS_FileLength")
+		clientserver.printf("%s: refusing to ftell\n", "FS_FileLength")
 		return -1
 
 	try:
 		f.seek(0, os.SEEK_END)
 	except OSError:
-		clientserver.Com_Printf("%s: seek failed", "FS_FileLength")
+		clientserver.printf("%s: seek failed", "FS_FileLength")
 		return -1
 
 	end = f.tell()
@@ -213,7 +213,7 @@ def FS_FileLength(f)->int: #FILE * (returns static int)
 	try:
 		f.seek(pos, os.SEEK_SET)
 	except OSError:
-		clientserver.Com_Printf("%s: seek failed", "FS_FileLength")
+		clientserver.printf("%s: seek failed", "FS_FileLength")
 		return -1
 
 
@@ -234,7 +234,7 @@ def FS_CreatePath(path: str): #const char *
 
 	if ".." in path:
 
-		clientserver.Com_Printf("WARNING: refusing to create relative path '%s'.\n", path)
+		clientserver.printf("WARNING: refusing to create relative path '%s'.\n", path)
 		return
 
 
@@ -267,7 +267,7 @@ def FS_DPrintf(format: str, *args): #const char *, ...
 
 	msg = ((format % args) if args else format)[:1023] #vsnprintf(msg, sizeof(msg), format, argPtr);
 
-	clientserver.Com_Printf("%s", msg)
+	clientserver.printf("%s", msg)
 
 def FS_Gamedir()->str: #(returns const char *)
 
@@ -295,7 +295,7 @@ def FS_HandleForFile(path: str): #const char *, fileHandle_t * (returns static f
 
 
 	# Failed.
-	clientserver.Com_Error(shared.ERR_DROP, "%s: none free", "FS_HandleForFile")
+	clientserver.error(shared.ERR_DROP, "%s: none free", "FS_HandleForFile")
 
 	return None, 0
 
@@ -306,7 +306,7 @@ def FS_GetFileByHandle(f: int)->fsHandle_t: #fileHandle_t (returns fsHandle_t *)
 
 	if (f < 0) or (f > MAX_HANDLES):
 
-		clientserver.Com_Error(shared.ERR_DROP, "%s: out of range", "FS_GetFileByHandle")
+		clientserver.error(shared.ERR_DROP, "%s: out of range", "FS_GetFileByHandle")
 		return None
 
 
@@ -378,7 +378,7 @@ def FS_FOpenFile(rawname: str, gamedir_only: bool = False): #const char *, fileH
 	namelen = len(rawname)
 	if namelen > shared.MAX_OSPATH - 1:
 
-		clientserver.Com_Printf("%s: used unexpectly long name: %s\n", "FS_FOpenFile", rawname)
+		clientserver.printf("%s: used unexpectly long name: %s\n", "FS_FOpenFile", rawname)
 		return -1, 0
 
 
@@ -475,7 +475,7 @@ def FS_FOpenFile(rawname: str, gamedir_only: bool = False): #const char *, fileH
 				# Found it!
 				if fs_debug.value:
 
-					clientserver.Com_Printf("%s: '%s' (found in '%s').\n",
+					clientserver.printf("%s: '%s' (found in '%s').\n",
 						"FS_FOpenFile", handle.name, pack.name)
 
 
@@ -496,7 +496,7 @@ def FS_FOpenFile(rawname: str, gamedir_only: bool = False): #const char *, fileH
 				except (OSError, FormatError):
 					handle.file = None
 
-				clientserver.Com_Error(shared.ERR_FATAL, "Couldn't reopen '%s'", pack.name)
+				clientserver.error(shared.ERR_FATAL, "Couldn't reopen '%s'", pack.name)
 				return 0, f
 
 
@@ -518,7 +518,7 @@ def FS_FOpenFile(rawname: str, gamedir_only: bool = False): #const char *, fileH
 
 				if fs_debug.value:
 
-					clientserver.Com_Printf("%s: '%s' (found in '%s').\n",
+					clientserver.printf("%s: '%s' (found in '%s').\n",
 						"FS_FOpenFile", handle.name, search.path)
 
 
@@ -528,7 +528,7 @@ def FS_FOpenFile(rawname: str, gamedir_only: bool = False): #const char *, fileH
 
 	if fs_debug.value:
 
-		clientserver.Com_Printf("%s: couldn't find '%s'.\n", "FS_FOpenFile", handle.name)
+		clientserver.printf("%s: couldn't find '%s'.\n", "FS_FOpenFile", handle.name)
 
 
 	# Couldn't open, so free the handle.
@@ -594,7 +594,7 @@ def FS_Read(size: int, f): #void *, int, fileHandle_t (returns int)
 			else:
 
 				# Already tried once.
-				clientserver.Com_Error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'",
+				clientserver.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'",
 					"FS_Read", handle.name)
 				return b"".join(buf)
 
@@ -760,16 +760,16 @@ def FS_LoadPAK(packPath: str)->fsPack_t: #const char * (returns static fsPack_t 
 		return None
 	except FormatError as err:
 		if str(err) == "not a pack file":
-			clientserver.Com_Error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPAK", packPath)
+			clientserver.error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPAK", packPath)
 		else:
-			clientserver.Com_Error(shared.ERR_FATAL, "%s: '%s' is too short.", "FS_LoadPAK", packPath)
+			clientserver.error(shared.ERR_FATAL, "%s: '%s' is too short.", "FS_LoadPAK", packPath)
 		return None
 
 	numFiles = len(archive)
 
 	if numFiles > q2pak.MAX_FILES_IN_PACK:
 
-		clientserver.Com_Printf("%s: '%s' has %i > %i files\n",
+		clientserver.printf("%s: '%s' has %i > %i files\n",
 			"FS_LoadPAK", packPath, numFiles, q2pak.MAX_FILES_IN_PACK)
 
 	files = []
@@ -788,7 +788,7 @@ def FS_LoadPAK(packPath: str)->fsPack_t: #const char * (returns static fsPack_t 
 	pack.numFiles = numFiles
 	pack.files = files
 
-	clientserver.Com_Printf("Added packfile '%s' (%i files).\n", pack.name, numFiles)
+	clientserver.printf("Added packfile '%s' (%i files).\n", pack.name, numFiles)
 
 	return pack
 
@@ -807,7 +807,7 @@ def FS_LoadPK3(packPath: str)->fsPack_t: #const char * (returns static fsPack_t 
 	try:
 		archive = q2pak.ZipArchive(packPath)
 	except (OSError, FormatError):
-		clientserver.Com_Error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3", packPath)
+		clientserver.error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3", packPath)
 		return None
 
 	numFiles = len(archive)
@@ -815,7 +815,7 @@ def FS_LoadPK3(packPath: str)->fsPack_t: #const char * (returns static fsPack_t 
 	if numFiles <= 0:
 
 		archive.close()
-		clientserver.Com_Error(shared.ERR_FATAL, "%s: '%s' has %i files",
+		clientserver.error(shared.ERR_FATAL, "%s: '%s' has %i files",
 				"FS_LoadPK3", packPath, numFiles)
 		return None
 
@@ -835,7 +835,7 @@ def FS_LoadPK3(packPath: str)->fsPack_t: #const char * (returns static fsPack_t 
 	pack.numFiles = numFiles
 	pack.files = files
 
-	clientserver.Com_Printf("Added packfile '%s' (%i files).\n", pack.name, numFiles)
+	clientserver.printf("Added packfile '%s' (%i files).\n", pack.name, numFiles)
 
 	return pack
 
@@ -888,50 +888,50 @@ def FS_Path_f(): #void
 
 	totalFiles = 0
 
-	clientserver.Com_Printf("Current search path:\n")
+	clientserver.printf("Current search path:\n")
 
 	for search in fs_searchPaths:
 
 		if search.pack is not None:
 
-			clientserver.Com_Printf("%s (%i files)\n", search.pack.name,
+			clientserver.printf("%s (%i files)\n", search.pack.name,
 					search.pack.numFiles)
 			totalFiles += search.pack.numFiles
 
 		else:
 
-			clientserver.Com_Printf("%s\n", search.path)
+			clientserver.printf("%s\n", search.path)
 
 
 
-	clientserver.Com_Printf("\n")
+	clientserver.printf("\n")
 
-	clientserver.Com_Printf("Raw search paths:\n")
+	clientserver.printf("Raw search paths:\n")
 	for raw in fs_rawPath:
 
-		clientserver.Com_Printf("%s\n", raw.path)
+		clientserver.printf("%s\n", raw.path)
 
 
-	clientserver.Com_Printf("\n")
+	clientserver.printf("\n")
 
 	for i in range(MAX_HANDLES):
 
 		handle = fs_handles[i]
 		if handle.file is not None:
 
-			clientserver.Com_Printf("Handle %i: '%s'.\n", i + 1, handle.name)
+			clientserver.printf("Handle %i: '%s'.\n", i + 1, handle.name)
 
 
 
 	for i in range(len(fs_links)):
 
 		link = fs_links[i]
-		clientserver.Com_Printf("Link %i: '%s' -> '%s'.\n", i, link.from_, link.to)
+		clientserver.printf("Link %i: '%s' -> '%s'.\n", i, link.from_, link.to)
 
 
-	clientserver.Com_Printf("----------------------\n")
+	clientserver.printf("----------------------\n")
 
-	clientserver.Com_Printf("%i files in PAK/PK2/PK3/ZIP files.\n", totalFiles)
+	clientserver.printf("%i files in PAK/PK2/PK3/ZIP files.\n", totalFiles)
 
 """
  * Creates a filelink_t.
@@ -944,7 +944,7 @@ def FS_Link_f(): #void
 
 	if cmdparser.Cmd_Argc() != 3:
 
-		clientserver.Com_Printf("USAGE: link <from> <to>\n")
+		clientserver.printf("USAGE: link <from> <to>\n")
 		return
 
 
@@ -1286,8 +1286,8 @@ def FS_Dir_f(): #void
 
 		findname = "{}/{}".format(path, wildcard)
 
-		clientserver.Com_Printf("Directory of '%s'.\n", findname)
-		clientserver.Com_Printf("----\n")
+		clientserver.printf("Directory of '%s'.\n", findname)
+		clientserver.printf("----\n")
 
 		dirs = FS_ListFiles(findname, 0, 0)
 
@@ -1295,13 +1295,13 @@ def FS_Dir_f(): #void
 
 			lastsep = dirs.data[i].rfind('/')
 
-			clientserver.Com_Printf("%s\n",
+			clientserver.printf("%s\n",
 				dirs.data[i][lastsep + 1:] if lastsep != -1 else dirs.data[i])
 
 
 		shared_c.StrList_Free(dirs)
 
-		clientserver.Com_Printf("\n")
+		clientserver.printf("\n")
 
 		path = FS_NextPath(path)
 
@@ -1558,7 +1558,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	# xatrix/ or even /home/stupid/quake2/xatrix.
 	if dir == "." or ".." in dir or "/" in dir or "\\" in dir:
 
-		clientserver.Com_Printf("Gamedir should be a single filename, not a path.\n")
+		clientserver.printf("Gamedir should be a single filename, not a path.\n")
 		return
 
 
@@ -1579,7 +1579,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	# Enforce a renderer and sound backend restart to
 	# purge all internal caches. This is rather hacky
 	# but Quake II doesn't have a better mechanism...
-	if (frame.dedicated is not None) and (frame.dedicated.value != 1):
+	if (frame.cvars.dedicated is not None) and (frame.cvars.dedicated.value != 1):
 
 		cmdparser.Cbuf_AddText("vid_restart\nsnd_restart\n")
 
@@ -1611,7 +1611,7 @@ def FS_BuildGameSpecificSearchPath(dir: str): #const char *
 	system.Sys_Mkdir(path)
 
 	# the gamedir has changed, so read in the corresponding configs
-	frame.Qcommon_ExecConfigs(False)
+	frame.exec_configs(False)
 
 	#ifndef DEDICATED_ONLY
 	# This function is called whenever the game cvar changes =>
@@ -1666,7 +1666,7 @@ def FS_AddDirToRawPath(rawdir: str, create: bool, required: bool): #const char *
 
 		if required:
 
-			clientserver.Com_Error(shared.ERR_FATAL, "Couldn't add required directory %s to search path\n", rawdir)
+			clientserver.error(shared.ERR_FATAL, "Couldn't add required directory %s to search path\n", rawdir)
 
 
 		return
@@ -1700,7 +1700,7 @@ def FS_BuildRawPath(): #void
 
 	# Add homedir, MUST be the last dir! Required,
 	# otherwise the config cannot be written.
-	if not frame.is_portable:
+	if not frame.state.is_portable:
 		homedir = system.Sys_GetHomeDir()
 
 		if homedir is not None:
@@ -1756,7 +1756,7 @@ def FS_InitFilesystem(): #void
 	# Deprecation warning, can be removed at a later time.
 	if fs_basedir.string != ".":
 
-		clientserver.Com_Printf("+set basedir is deprecated, use -datadir instead\n")
+		clientserver.printf("+set basedir is deprecated, use -datadir instead\n")
 		datadir = fs_basedir.string[:shared.MAX_OSPATH - 1]
 
 	elif len(datadir) == 0:
@@ -1786,7 +1786,7 @@ def FS_InitFilesystem(): #void
 	#endif
 
 	# Debug output
-	clientserver.Com_Printf("Using '%s' for writing.\n", fs_gamedir)
+	clientserver.printf("Using '%s' for writing.\n", fs_gamedir)
 
 def FS_ShutdownFilesystem(): #void
 

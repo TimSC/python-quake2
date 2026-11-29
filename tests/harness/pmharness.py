@@ -14,21 +14,21 @@ def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
 filesystem.FS_LoadFile = FS_LoadFile
-collision.CM_LoadMap("maps/x.bsp", False)
+collision.world.load_map("maps/x.bsp", False)
 
 WORLD, MODEL = object(), object()
 models = []
 origin0 = np.zeros((3,), dtype=np.float32)
 
 def H_Trace(start, mins, maxs, end):
-	tr = collision.CM_BoxTrace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+	tr = collision.world.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
 	tr.ent = WORLD
 	if tr.fraction == 0:
 		return tr
 	for m in models:
 		if tr.allsolid:
 			return tr
-		t = collision.CM_TransformedBoxTrace(start, end, mins, maxs, collision.CM_InlineModel("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, shared_c.vec3_origin)
+		t = collision.world.transformed_box_trace(start, end, mins, maxs, collision.world.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, shared_c.vec3_origin)
 		if t.allsolid or t.startsolid or t.fraction < tr.fraction:
 			t.ent = MODEL
 			if tr.startsolid:
@@ -40,7 +40,7 @@ def H_Trace(start, mins, maxs, end):
 	return tr
 
 def H_PointContents(p):
-	return collision.CM_PointContents(p, 0)
+	return collision.world.point_contents(p, 0)
 
 toks = sys.stdin.read().split()
 while toks:

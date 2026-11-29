@@ -44,7 +44,7 @@ def _bad_save_name(name: str) -> bool:
     is refused.
     """
     if ".." in name or "/" in name or "\\" in name:
-        clientserver.Com_Printf("Bad savedir.\n")
+        clientserver.printf("Bad savedir.\n")
         return True
     return False
 
@@ -58,7 +58,7 @@ def _remove(path: str) -> None:
 
 def wipe_savegame(name: str) -> None:
     """Deletes a save's files."""
-    clientserver.Com_DPrintf(f"SV_WipeSaveGame({name})\n")
+    clientserver.dprintf(f"SV_WipeSaveGame({name})\n")
     directory = _save_dir(name)
     _remove(f"{directory}/server.ssv")
     _remove(f"{directory}/game.ssv")
@@ -68,7 +68,7 @@ def wipe_savegame(name: str) -> None:
 
 
 def _copy_file(src: str, dst: str) -> None:
-    clientserver.Com_DPrintf(f"CopyFile ({src}, {dst})\n")
+    clientserver.dprintf(f"CopyFile ({src}, {dst})\n")
     try:
         shutil.copyfile(src, dst)
     except OSError:
@@ -77,7 +77,7 @@ def _copy_file(src: str, dst: str) -> None:
 
 def copy_savegame(src: str, dst: str) -> None:
     """Replaces save dst with a copy of save src."""
-    clientserver.Com_DPrintf(f"SV_CopySaveGame({src}, {dst})\n")
+    clientserver.dprintf(f"SV_CopySaveGame({src}, {dst})\n")
     wipe_savegame(dst)
 
     src_dir, dst_dir = _save_dir(src), _save_dir(dst)
@@ -131,15 +131,15 @@ def parse_configstrings(data: bytes) -> list[str]:
 
 def write_level_file() -> None:
     """Saves the level being played into the current save (.sv2 and .sav)."""
-    clientserver.Com_DPrintf("SV_WriteLevelFile()\n")
+    clientserver.dprintf("SV_WriteLevelFile()\n")
     current = _save_dir("current")
     name = f"{current}/{sv_init.sv.name}.sv2"
     f = filesystem.Q_fopen(name, "wb")
     if f is None:
-        clientserver.Com_Printf("Failed to open %s\n", name)
+        clientserver.printf("Failed to open %s\n", name)
         return
     f.write(configstrings_blob())
-    collision.CM_WritePortalState(f)
+    collision.world.write_portal_state(f)
     f.close()
 
     # Yamagi changes the working directory and passes a relative name; the
@@ -150,16 +150,16 @@ def write_level_file() -> None:
 
 def read_level_file() -> None:
     """Loads the level being entered from the current save."""
-    clientserver.Com_DPrintf("SV_ReadLevelFile()\n")
+    clientserver.dprintf("SV_ReadLevelFile()\n")
     name = f"save/current/{sv_init.sv.name}.sv2"
     _, f = filesystem.FS_FOpenFile(name, True)
     if not f:
-        clientserver.Com_Printf("Failed to open %s\n", name)
+        clientserver.printf("Failed to open %s\n", name)
         return
 
     strings = parse_configstrings(filesystem.FS_Read(CONFIGSTRINGS_SIZE, f))
     sv_init.sv.configstrings[:shared.MAX_CONFIGSTRINGS] = strings
-    collision.CM_ReadPortalState(f)
+    collision.world.read_portal_state(f)
     filesystem.FS_FCloseFile(f)
 
     context.server.game.read_level(f"{_save_dir('current')}/{sv_init.sv.name}.sav")
@@ -182,12 +182,12 @@ def _padded(text: str, size: int) -> bytes:
 
 def write_server_file(autosave: bool) -> None:
     """Writes server.ssv and the game state into the current save."""
-    clientserver.Com_DPrintf("SV_WriteServerFile(%s)\n", "true" if autosave else "false")
+    clientserver.dprintf("SV_WriteServerFile(%s)\n", "true" if autosave else "false")
     current = _save_dir("current")
     name = f"{current}/server.ssv"
     f = filesystem.Q_fopen(name, "wb")
     if f is None:
-        clientserver.Com_Printf("Couldn't write %s\n", name)
+        clientserver.printf("Couldn't write %s\n", name)
         return
 
     comment = save_comment(autosave, sv_init.sv.configstrings[shared.CS_NAME], time.localtime())
@@ -201,7 +201,7 @@ def write_server_file(autosave: bool) -> None:
             continue
         if (len(var.name) >= shared.LATCH_CVAR_SAVELENGTH - 1
                 or len(var.string) >= CVAR_VALUE_SIZE - 1):
-            clientserver.Com_Printf("Cvar too long: %s = %s\n", var.name, var.string)
+            clientserver.printf("Cvar too long: %s = %s\n", var.name, var.string)
             continue
         f.write(_padded(var.name, shared.LATCH_CVAR_SAVELENGTH))
         f.write(_padded(var.string, CVAR_VALUE_SIZE))
@@ -217,11 +217,11 @@ def _c_string(data: bytes) -> str:
 
 def read_server_file() -> None:
     """Restarts the server with the current save's cvars, and reads the game state."""
-    clientserver.Com_DPrintf("SV_ReadServerFile()\n")
+    clientserver.dprintf("SV_ReadServerFile()\n")
     name = "save/current/server.ssv"
     _, f = filesystem.FS_FOpenFile(name, True)
     if not f:
-        clientserver.Com_Printf("Couldn't read %s\n", name)
+        clientserver.printf("Couldn't read %s\n", name)
         return
 
     filesystem.FS_Read(COMMENT_SIZE, f)
@@ -233,7 +233,7 @@ def read_server_file() -> None:
         if not data:
             break
         name, value = _c_string(data), _c_string(filesystem.FS_Read(CVAR_VALUE_SIZE, f))
-        clientserver.Com_DPrintf("Set %s = %s\n", name, value)
+        clientserver.dprintf("Set %s = %s\n", name, value)
         cvar.Cvar_ForceSet(name, value)
     filesystem.FS_FCloseFile(f)
 
@@ -245,19 +245,19 @@ def read_server_file() -> None:
 def loadgame_command() -> None:
     """``load <name>``."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("USAGE: loadgame <directory>\n")
+        clientserver.printf("USAGE: loadgame <directory>\n")
         return
 
-    clientserver.Com_Printf("Loading game...\n")
+    clientserver.printf("Loading game...\n")
     name = cmdparser.Cmd_Argv(1)
     if _bad_save_name(name):
         return
 
     path = f"{_save_dir(name)}/server.ssv"
     if not os.path.exists(path):
-        clientserver.Com_Printf("No such savegame: %s\n", path)
+        clientserver.printf("No such savegame: %s\n", path)
         return
-    clientserver.Com_Printf("Savegame: %s\n", name)
+    clientserver.printf("Savegame: %s\n", name)
 
     copy_savegame(name, "current")
     read_server_file()
@@ -269,30 +269,30 @@ def loadgame_command() -> None:
 def savegame_command() -> None:
     """``save <name>``."""
     if sv_init.sv.state != server_h.ServerState.GAME:
-        clientserver.Com_Printf("You must be in a game to save.\n")
+        clientserver.printf("You must be in a game to save.\n")
         return
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("USAGE: savegame <directory>\n")
+        clientserver.printf("USAGE: savegame <directory>\n")
         return
     if cvar.Cvar_VariableValue("deathmatch"):
-        clientserver.Com_Printf("Can't savegame in a deathmatch\n")
+        clientserver.printf("Can't savegame in a deathmatch\n")
         return
     name = cmdparser.Cmd_Argv(1)
     if name == "current":
-        clientserver.Com_Printf("Can't save to 'current'\n")
+        clientserver.printf("Can't save to 'current'\n")
         return
     player = server_h.client_edict(sv_init.svs.clients[0])
     if context.server.maxclients == 1 and player.client.ps.stats[shared.STAT_HEALTH] <= 0:
-        clientserver.Com_Printf("\nCan't savegame while dead!\n")
+        clientserver.printf("\nCan't savegame while dead!\n")
         return
     if _bad_save_name(name):
         return
 
-    clientserver.Com_Printf("Saving game...\n")
+    clientserver.printf("Saving game...\n")
     # the level, with all the client edicts: when it is loaded they are
     # shells waiting for their clients
     write_level_file()
     write_server_file(False)
     copy_savegame("current", name)
-    clientserver.Com_Printf("Done.\n")
+    clientserver.printf("Done.\n")
 

@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from common import movemsg
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 C = common_h
 
@@ -31,19 +31,17 @@ def _identity(value):
     return value
 
 
-# The movemsg functions are looked up when called: movemsg may still be
-# importing when this module is.
 def _byte_io() -> tuple[Callable, Callable]:
-    return (lambda msg, v: movemsg.MSG_WriteByte(msg, v), lambda msg: movemsg.MSG_ReadByte(msg))
+    return (SizeBuffer.write_byte, SizeBuffer.read_byte)
 
 
 BYTE = Wire(*_byte_io(), int, _identity)
-SHORT = Wire(lambda msg, v: movemsg.MSG_WriteShort(msg, v),
-             lambda msg: movemsg.MSG_ReadShort(msg), int, _identity)
-QUARTER = Wire(lambda msg, v: movemsg.MSG_WriteChar(msg, v),  # a char in quarter units
-               lambda msg: movemsg.MSG_ReadChar(msg), lambda v: int(v * 4), lambda v: v * 0.25)
-ANGLE16 = Wire(lambda msg, v: movemsg.MSG_WriteAngle16(msg, v),
-               lambda msg: movemsg.MSG_ReadAngle16(msg), _identity, _identity)
+SHORT = Wire(SizeBuffer.write_short,
+             SizeBuffer.read_short, int, _identity)
+QUARTER = Wire(SizeBuffer.write_char,  # a char in quarter units
+               SizeBuffer.read_char, lambda v: int(v * 4), lambda v: v * 0.25)
+ANGLE16 = Wire(SizeBuffer.write_angle16,
+               SizeBuffer.read_angle16, _identity, _identity)
 COLOUR = Wire(*_byte_io(), lambda v: int(v * 255), lambda v: v / 255.0)  # 0..1 as a byte
 FOV = Wire(*_byte_io(), int, float)
 
@@ -78,7 +76,6 @@ GROUPS: tuple[Group, ...] = (
     Group(C.PS_FOV, ((("fov",), None, FOV),)),
     Group(C.PS_RDFLAGS, ((("rdflags",), None, BYTE),)),
 )
-from common.sizebuf import SizeBuffer
 
 
 def _owner(state: shared.player_state_t, path: tuple[str, ...]):
@@ -117,7 +114,7 @@ def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
     """Write the flags, the changed groups and the changed stats."""
     from_ = shared.player_state_t() if from_ is None else from_
     flags = delta_flags(from_, to)
-    movemsg.MSG_WriteShort(msg, flags)
+    msg.write_short(flags)
     for group in GROUPS:
         if flags & group.flag:
             for path, index, wire in group.fields:
@@ -127,22 +124,22 @@ def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
     for i in range(shared.MAX_STATS):
         if to.stats[i] != from_.stats[i]:
             statbits |= 1 << i
-    movemsg.MSG_WriteLong(msg, statbits)
+    msg.write_long(statbits)
     for i in range(shared.MAX_STATS):
         if statbits & (1 << i):
-            movemsg.MSG_WriteShort(msg, to.stats[i])
+            msg.write_short(to.stats[i])
 
 
 def read_delta(msg: SizeBuffer, state: shared.player_state_t) -> int:
     """Apply a delta to ``state`` (already holding the old state); returns the flags."""
-    flags = movemsg.MSG_ReadShort(msg)
+    flags = msg.read_short()
     for group in GROUPS:
         if flags & group.flag:
             for path, index, wire in group.fields:
                 _set(state, path, index, wire.decode(wire.read(msg)))
 
-    statbits = movemsg.MSG_ReadLong(msg)
+    statbits = msg.read_long()
     for i in range(shared.MAX_STATS):
         if statbits & (1 << i):
-            state.stats[i] = movemsg.MSG_ReadShort(msg)
+            state.stats[i] = msg.read_short()
     return flags

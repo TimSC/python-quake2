@@ -37,7 +37,7 @@ class Zone:
 
     def malloc(self, size: int, tag: int = 0) -> Block | None:
         if not size:
-            clientserver.Com_Error(shared.ERR_FATAL, "%s: bad allocation size: %d",
+            clientserver.error(shared.ERR_FATAL, "%s: bad allocation size: %d",
                                    "Z_TagMalloc", size)
             return None
         block = Block(tag, size + HEADER_SIZE)
@@ -46,7 +46,7 @@ class Zone:
 
     def free(self, block: Block) -> None:
         if self.blocks.pop(id(block), None) is None:
-            clientserver.Com_Error(shared.ERR_FATAL, "%s: not a valid memory block: %s",
+            clientserver.error(shared.ERR_FATAL, "%s: not a valid memory block: %s",
                                    "Z_Free", block)
 
     def free_tags(self, tag: int) -> None:
@@ -55,7 +55,7 @@ class Zone:
 
     def print_stats(self) -> None:
         """The z_stats command."""
-        clientserver.Com_Printf("%d bytes in %d blocks\n", self.bytes, self.count)
+        clientserver.printf("%d bytes in %d blocks\n", self.bytes, self.count)
 
 
 # The process's zone, as the C's: the game's allocations, whichever server

@@ -157,7 +157,7 @@ def GL3_TextureMode(string): #char *
 
 	if i == num_modes:
 
-		clientserver.Com_Printf("bad filter name '{}' (probably from gl_texturemode)\n".format(string))
+		clientserver.printf("bad filter name '{}' (probably from gl_texturemode)\n".format(string))
 		return
 
 	gl_filter_min = modes[i].minimize
@@ -245,7 +245,7 @@ def GL3_BindLightmap(lightmapnum): #int
 
 	if lightmapnum < 0 or lightmapnum >= local.MAX_LIGHTMAPS:
 
-		clientserver.Com_Printf("WARNING: Invalid lightmapnum {} used!\n".format(lightmapnum))
+		clientserver.printf("WARNING: Invalid lightmapnum {} used!\n".format(lightmapnum))
 		return
 
 	if gl3_main.gl3state.currentlightmap == lightmapnum:
@@ -379,7 +379,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 		if numgl3textures == local.MAX_GL3TEXTURES:
 
-			clientserver.Com_Error(shared.ERR_DROP, "MAX_GLTEXTURES")
+			clientserver.error(shared.ERR_DROP, "MAX_GLTEXTURES")
 			return None
 
 		numgl3textures += 1
@@ -388,7 +388,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 	if len(name) >= shared.MAX_QPATH: # sizeof(image->name)
 
-		clientserver.Com_Error(shared.ERR_DROP, "{}: \"{}\" is too long".format("GL3_LoadPic", name))
+		clientserver.error(shared.ERR_DROP, "{}: \"{}\" is too long".format("GL3_LoadPic", name))
 		return None
 
 	image.name = name
@@ -547,7 +547,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 		else:
 
-			clientserver.Com_DPrintf(
+			clientserver.dprintf(
 					"Warning, image '{}' has hi-res replacement smaller than the original! ({} x {}) < ({} x {})\n".format(
 					name, image.width, image.height, realwidth, realheight))
 
@@ -583,7 +583,7 @@ def GL3_FindImage(originname, type): #const char *, imagetype_t (returns gl3imag
 	len_ = len(name) - len(ext) - 1 # (ext - name) - 1
 	if (len_ < 1) or (len_ > 256 - 1):
 
-		clientserver.Com_DPrintf("{}: Bad filename {}\n".format("GL3_FindImage", name))
+		clientserver.dprintf("{}: Bad filename {}\n".format("GL3_FindImage", name))
 		return None
 
 	namewe = name[:len_]
@@ -605,7 +605,7 @@ def GL3_FindImage(originname, type): #const char *, imagetype_t (returns gl3imag
 
 	if image is None and gl3_main.r_validation.value:
 
-		clientserver.Com_Printf("{}: can't load {}\n".format("GL3_FindImage", name))
+		clientserver.printf("{}: can't load {}\n".format("GL3_FindImage", name))
 
 	return image
 
@@ -707,7 +707,7 @@ def GL3_ImageList_f(): #void
 		" POT", "NPOT"
 	]
 
-	clientserver.Com_Printf("------------------\n")
+	clientserver.printf("------------------\n")
 	texels = 0
 	used = 0
 
@@ -743,9 +743,9 @@ def GL3_ImageList_f(): #void
 		isScrap = 'S' if image.scrap else ' '
 		isLava = 'L' if image.is_lava else ' '
 
-		clientserver.Com_Printf("{}{}{} {:3} {:3} {} {}: {} {}\n".format(isScrap, imageType, isLava, w, h,
+		clientserver.printf("{}{}{} {:3} {:3} {} {}: {} {}\n".format(isScrap, imageType, isLava, w, h,
 		         formatstrings[int(image.has_alpha)], potstrings[int(isNPOT)], image.name, in_use))
 
-	clientserver.Com_Printf("Total texel count (not counting mipmaps): {}\n".format(texels))
+	clientserver.printf("Total texel count (not counting mipmaps): {}\n".format(texels))
 	freeup = GL3_ImageHasFreeSpace()
-	clientserver.Com_Printf("Used {} of {} images{}.\n".format(used, image_max, ", has free space" if freeup else ""))
+	clientserver.printf("Used {} of {} images{}.\n".format(used, image_max, ", has free space" if freeup else ""))

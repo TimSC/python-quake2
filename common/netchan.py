@@ -49,29 +49,29 @@ def out_of_band_print(sock: int, adr: Any, text: str | bytes, *args: Any) -> Non
 
 
 def setup(sock: Any, chan: net_channel.NetChannel, adr: Any, chan_qport: int) -> None:
-    chan.setup(sock, adr, chan_qport, frame.curtime)
+    chan.setup(sock, adr, chan_qport, frame.state.curtime)
 
 
 def transmit(chan: net_channel.NetChannel, data: bytes | bytearray) -> None:
     """A packet of the channel: the reliable message when it's due, then
     data."""
-    packet = chan.build_packet(data, frame.curtime, int(qport.value))
+    packet = chan.build_packet(data, frame.state.curtime, int(qport.value))
     if packet is None:
-        clientserver.Com_Printf(
+        clientserver.printf(
             f"{network.NET_AdrToString(chan.remote_address)}:Outgoing message overflow\n")
         return
     if packet.dumped_unreliable:
-        clientserver.Com_Printf("Netchan_Transmit: dumped unreliable\n")
+        clientserver.printf("Netchan_Transmit: dumped unreliable\n")
     network.NET_SendPacket(chan.sock, packet.data, chan.remote_address)
 
     if showpackets.value != 0:
         size, sequence = len(packet.data), chan.outgoing_sequence - 1
         acks = f"ack={chan.incoming_sequence:d} rack={chan.incoming_reliable_sequence:d}\n"
         if packet.reliable:
-            clientserver.Com_Printf(
+            clientserver.printf(
                 f"send {size:4d} : s={sequence:d} reliable={chan.reliable_sequence:d} {acks}")
         else:
-            clientserver.Com_Printf(f"send {size:4d} : s={sequence:d} {acks}")
+            clientserver.printf(f"send {size:4d} : s={sequence:d} {acks}")
 
 
 def process(chan: net_channel.NetChannel, msg: SizeBuffer) -> bool:
@@ -79,24 +79,24 @@ def process(chan: net_channel.NetChannel, msg: SizeBuffer) -> bool:
     duplicate)."""
     # the reliable bit shown is the one this packet will set, as the C
     reliable_shown = chan.incoming_reliable_sequence ^ 1
-    header = chan.accept(msg, frame.curtime)
+    header = chan.accept(msg, frame.state.curtime)
 
     if showpackets.value:
         acks = f"ack={header.sequence_ack:d} rack={header.reliable_ack:d}\n"
         if header.reliable_message:
-            clientserver.Com_Printf(f"recv {header.size:4d} : s={header.sequence:d} "
+            clientserver.printf(f"recv {header.size:4d} : s={header.sequence:d} "
                                     f"reliable={reliable_shown:d} {acks}")
         else:
-            clientserver.Com_Printf(f"recv {header.size:4d} : s={header.sequence:d} {acks}")
+            clientserver.printf(f"recv {header.size:4d} : s={header.sequence:d} {acks}")
 
     if not header.accepted:
         if showdrop.value:
             address = network.NET_AdrToString(chan.remote_address)
-            clientserver.Com_Printf(f"{address}:Out of order packet {header.sequence:d} at "
+            clientserver.printf(f"{address}:Out of order packet {header.sequence:d} at "
                                     f"{chan.incoming_sequence:d}\n")
         return False
     if header.dropped > 0 and showdrop.value:
         address = network.NET_AdrToString(chan.remote_address)
-        clientserver.Com_Printf(
+        clientserver.printf(
             f"{address}:Dropped {header.dropped:d} packets at {header.sequence:d}\n")
     return True

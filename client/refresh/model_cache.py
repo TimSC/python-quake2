@@ -43,7 +43,7 @@ _lazy = _Lazy()
 
 
 def _error(message: str) -> None:
-    _lazy.clientserver.Com_Error(shared.ERR_DROP, message)
+    _lazy.clientserver.error(shared.ERR_DROP, message)
 
 
 def _print(text: str) -> None:

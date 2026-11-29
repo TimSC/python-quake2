@@ -112,25 +112,23 @@ def _set_abs_box(ent) -> None:
 
 def _set_areas_and_clusters(ent) -> None:
     """The areas (two at most, for doors) and PVS clusters the entity's box is in."""
-    leafs = [0] * MAX_TOTAL_ENT_LEAFS
-    topnode = [0]
     ent.num_clusters = 0
     ent.areanum = 0
     ent.areanum2 = 0
 
-    num_leafs = collision.CM_BoxLeafnums(ent.absmin, ent.absmax, leafs, MAX_TOTAL_ENT_LEAFS,
-                                         topnode)
+    leafs, topnode = collision.world.box_leafnums(ent.absmin, ent.absmax, MAX_TOTAL_ENT_LEAFS)
+    num_leafs = len(leafs)
     clusters = []
-    for leaf in leafs[:num_leafs]:
-        clusters.append(collision.CM_LeafCluster(leaf))
-        area = collision.CM_LeafArea(leaf)
+    for leaf in leafs:
+        clusters.append(collision.world.leaf_cluster(leaf))
+        area = collision.world.leaf_area(leaf)
         if not area:
             continue
         if ent.areanum and ent.areanum != area:
             # doors may straddle two areas, nothing should need more
             if (ent.areanum2 and ent.areanum2 != area
                     and sv_init.sv.state == server_h.ServerState.LOADING):
-                clientserver.Com_DPrintf("Object touching 3 areas at %f %f %f\n",
+                clientserver.dprintf("Object touching 3 areas at %f %f %f\n",
                                          ent.absmin[0], ent.absmin[1], ent.absmin[2])
             ent.areanum2 = area
         else:
@@ -139,7 +137,7 @@ def _set_areas_and_clusters(ent) -> None:
     if num_leafs >= MAX_TOTAL_ENT_LEAFS:
         # leafs may be missing: go by the head node
         ent.num_clusters = -1
-        ent.headnode = topnode[0]
+        ent.headnode = topnode
         return
 
     seen = []
@@ -148,7 +146,7 @@ def _set_areas_and_clusters(ent) -> None:
             continue  # not a visible leaf, or listed already
         if ent.num_clusters == game_h.MAX_ENT_CLUSTERS:
             ent.num_clusters = -1  # too many: go by the head node
-            ent.headnode = topnode[0]
+            ent.headnode = topnode
             return
         seen.append(cluster)
         ent.clusternums[ent.num_clusters] = cluster
@@ -211,7 +209,7 @@ def _collect(mins, maxs, triggers: bool, found: list, maxcount: int) -> None:
             if not _touches(check, mins, maxs):
                 continue
             if len(found) == maxcount:
-                clientserver.Com_Printf("SV_AreaEdicts: MAXCOUNT\n")
+                clientserver.printf("SV_AreaEdicts: MAXCOUNT\n")
                 return
             found.append(check)
 
@@ -244,15 +242,15 @@ def _hull_for_entity(ent) -> int:
         mi = ent.s.modelindex
         model = sv_init.sv.models[mi] if 0 <= mi < shared.MAX_MODELS else None
         return model.headnode if model else 0
-    return collision.CM_HeadnodeForBox(ent.mins, ent.maxs)
+    return collision.world.headnode_for_box(ent.mins, ent.maxs)
 
 
 def point_contents(p) -> int:
     """The contents at p: the world's and every solid entity's there."""
-    contents = collision.CM_PointContents(p, sv_init.sv.models[1].headnode)
+    contents = collision.world.point_contents(p, sv_init.sv.models[1].headnode)
     for hit in find_area_edicts(p, p, shared.MAX_EDICTS, shared.AREA_SOLID):
         # as the C: the entity's angles, even for boxes (which don't rotate)
-        contents |= collision.CM_TransformedPointContents(p, _hull_for_entity(hit),
+        contents |= collision.world.transformed_point_contents(p, _hull_for_entity(hit),
                                                          hit.s.origin, hit.s.angles)
     return contents
 
@@ -291,7 +289,7 @@ def _clip_move_to_entities(clip: _MoveClip) -> None:
 
         angles = touch.s.angles if touch.solid == game_h.SOLID_BSP else shared_c.vec3_origin
         monster = touch.svflags & game_h.SVF_MONSTER
-        trace = collision.CM_TransformedBoxTrace(clip.start, clip.end,
+        trace = collision.world.transformed_box_trace(clip.start, clip.end,
                                                  clip.mins2 if monster else clip.mins,
                                                  clip.maxs2 if monster else clip.maxs,
                                                  _hull_for_entity(touch), clip.contentmask,
@@ -327,7 +325,7 @@ def trace(start, mins, maxs, end, passedict, contentmask: int) -> shared.trace_t
     if maxs is None:
         maxs = shared_c.vec3_origin
 
-    world_trace = collision.CM_BoxTrace(start, end, mins, maxs, 0, contentmask)
+    world_trace = collision.world.box_trace(start, end, mins, maxs, 0, contentmask)
     world_trace.ent = sv_init.server.game.edicts[0]
     if world_trace.fraction == 0:
         return world_trace  # blocked by the world

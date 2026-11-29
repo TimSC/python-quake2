@@ -74,7 +74,7 @@ def GL3_Draw_InitLocal(): #void
 	draw_chars = files_stb.R_FindPic("conchars", gl3_image.GL3_FindImage)
 	if draw_chars is None:
 
-		clientserver.Com_Error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
+		clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
 			"GL3_Draw_InitLocal"))
 
 	# set up attribute layout for 2D textured rendering
@@ -306,7 +306,7 @@ def GL3_Draw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
 
 	if gl is None:
 
-		clientserver.Com_Printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf("Can't find pic: {}\n".format(pic))
 		return
 
 	drawTexturedRectangle(gl.texnum, x, y, w, h, gl.sl, gl.tl, gl.sh, gl.th)
@@ -316,7 +316,7 @@ def GL3_Draw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
 	if gl is None:
 
-		clientserver.Com_Printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf("Can't find pic: {}\n".format(pic))
 		return
 
 	drawTexturedRectangle(gl.texnum, x, y, gl.width*factor, gl.height*factor, gl.sl, gl.tl, gl.sh, gl.th)
@@ -326,7 +326,7 @@ def GL3_Draw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, fl
 	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
 	if gl is None:
 
-		clientserver.Com_Printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf("Can't find pic: {}\n".format(pic))
 		return
 
 	if gl3_image.gl3_scrap_dirty:
@@ -362,7 +362,7 @@ def GL3_Draw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 	image = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
 	if image is None:
 
-		clientserver.Com_Printf("{}(): Can't find pic: {}\n".format("GL3_Draw_TileClear", pic))
+		clientserver.printf("{}(): Can't find pic: {}\n".format("GL3_Draw_TileClear", pic))
 		return
 
 	if gl3_image.gl3_scrap_dirty:
@@ -430,7 +430,7 @@ def GL3_Draw_Fill(x, y, w, h, c): #int, int, int, int, int
 
 	if c < 0 or c > 255: # (unsigned)c > 255
 
-		clientserver.Com_Error(shared.ERR_FATAL, "Draw_Fill: bad color")
+		clientserver.error(shared.ERR_FATAL, "Draw_Fill: bad color")
 
 	color = d_8to24table[c]
 

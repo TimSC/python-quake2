@@ -228,28 +228,28 @@ class OpenALBackend:
         driver = cvar.Cvar_Get("al_driver", "libopenal.so.1", shared.CVAR_ARCHIVE)
         assert selected is not None and driver is not None
         if ".." in driver.string or any(c in driver.string for c in ":/\\"):
-            clientserver.Com_Printf(
+            clientserver.printf(
                 "al_driver must not contain '..', ':', '/' or '\\': "
                 f"{driver.string}\n")
             return None
 
-        clientserver.Com_Printf(f"OpenAL library: {al.library_path()}\n")
+        clientserver.printf(f"OpenAL library: {al.library_path()}\n")
         device = None
         audio = None
         backend = None
         try:
-            clientserver.Com_Printf("...opening OpenAL device: ")
+            clientserver.printf("...opening OpenAL device: ")
             device = al.Device.open(selected.string or None)
-            clientserver.Com_Printf("ok\n...creating OpenAL context: ")
+            clientserver.printf("ok\n...creating OpenAL context: ")
             audio = ChannelAudioEngine(device=device, max_voices=sound_local.MAX_CHANNELS - 1)
             context = audio.context
-            clientserver.Com_Printf("ok\n...making context current: ")
+            clientserver.printf("ok\n...making context current: ")
             # The game owns the process's playback context on the frame thread.
             # SoundFile decodes music without creating another playback context.
             context.make_current()
-            clientserver.Com_Printf("ok\n\n")
+            clientserver.printf("ok\n\n")
             if not context.supports("AL_EXT_LINEAR_DISTANCE"):
-                clientserver.Com_Printf(
+                clientserver.printf(
                     "ERROR: Required AL_EXT_LINEAR_DISTANCE extension is missing.\n")
                 audio.close()
                 device.close()
@@ -270,7 +270,7 @@ class OpenALBackend:
                 for source in probes:
                     source.close()
             if backend.channel_count < MIN_CHANNELS - 1:
-                clientserver.Com_Printf(f"ERROR: Required at least {MIN_CHANNELS} sources, "
+                clientserver.printf(f"ERROR: Required at least {MIN_CHANNELS} sources, "
                                         f"but got {backend.channel_count + 1}.\n")
                 backend.shutdown()
                 return None
@@ -282,10 +282,10 @@ class OpenALBackend:
                 context.doppler_factor = 2.0  # exaggerated, realistic is barely noticeable
             context.distance_model = al.DistanceModel.LINEAR_CLAMPED
             backend._sound_info(False)
-            clientserver.Com_Printf(f"Number of OpenAL sources: {backend.channel_count}\n\n")
+            clientserver.printf(f"Number of OpenAL sources: {backend.channel_count}\n\n")
             return backend
         except (al.OpenALError, al.LifecycleError) as error:
-            clientserver.Com_DPrintf(f"failed: {error}\n")
+            clientserver.dprintf(f"failed: {error}\n")
             if backend is not None:
                 backend.shutdown()
             else:
@@ -293,7 +293,7 @@ class OpenALBackend:
                     audio.close()
                 if device is not None:
                     device.close()
-            clientserver.Com_Printf("ERROR: OpenAL failed to initialize.\n")
+            clientserver.printf("ERROR: OpenAL failed to initialize.\n")
             return None
 
     @property
@@ -310,7 +310,7 @@ class OpenALBackend:
         try:
             return self.context.create_filter(al.FilterType.LOWPASS, gain=1.0, gain_hf=1.0)
         except (al.ALLError, NotImplementedError):
-            clientserver.Com_Printf(f"Couldn't generate {what}!\n")
+            clientserver.printf(f"Couldn't generate {what}!\n")
             return None
 
     def _init_underwater_filter(self) -> None:
@@ -330,7 +330,7 @@ class OpenALBackend:
             self.reverb_slot = self.context.create_effect_slot(effect=self.reverb_effect)
             self.set_reverb(int(sound_c.s_reverb_preset.value))
         except (al.ALLError, NotImplementedError):
-            clientserver.Com_Printf("Couldn't generate an OpenAL reverb effect!\n")
+            clientserver.printf("Couldn't generate an OpenAL reverb effect!\n")
             if self.reverb_slot is not None:
                 self.reverb_slot.close()
                 self.reverb_slot = None
@@ -341,7 +341,7 @@ class OpenALBackend:
     def shutdown(self) -> None:
         if self.context.closed:
             return
-        clientserver.Com_Printf("Shutting down OpenAL.\n")
+        clientserver.printf("Shutting down OpenAL.\n")
         self.stop_all_channels()
         # Sources retain their buffers and effect routes. Release them first.
         self.stream_source.close()
@@ -445,7 +445,7 @@ class OpenALBackend:
         average = 0.0
         length = np.zeros((3,), dtype=np.float32)
         for direction in _REVERB_DIRECTIONS:
-            trace = collision.CM_BoxTrace(sound_c.listener_origin, direction, _ZERO, _ZERO,
+            trace = collision.world.box_trace(sound_c.listener_origin, direction, _ZERO, _ZERO,
                                           0, shared.MASK_DEADSOLID)
             shared.VectorSubtract(trace.endpos, sound_c.listener_origin, length)
             average += shared_c.VectorLength(length)
@@ -464,16 +464,16 @@ class OpenALBackend:
 
         preset = int(cv.value)
         if preset == -2:
-            clientserver.Com_Printf("Reverb set to: AUTO\n")
+            clientserver.printf("Reverb set to: AUTO\n")
         elif preset == -1:
-            clientserver.Com_Printf("Reverb set to: Disabled\n")
+            clientserver.printf("Reverb set to: Disabled\n")
         elif 0 <= preset < len(REVERB_PRESETS):
-            clientserver.Com_Printf(f"Reverb set to: {REVERB_PRESETS[preset][0]}\n")
+            clientserver.printf(f"Reverb set to: {REVERB_PRESETS[preset][0]}\n")
             self.set_reverb(preset)
         else:
-            clientserver.Com_Printf("Uknown reverb effect, supported:\n-2: Auto\n-1: Disabled\n")
+            clientserver.printf("Uknown reverb effect, supported:\n-2: Auto\n-1: Disabled\n")
             for i, (name, _) in enumerate(REVERB_PRESETS):
-                clientserver.Com_Printf(f"{i}: {name}\n")
+                clientserver.printf(f"{i}: {name}\n")
 
     # -- underwater -------------------------------------------------------
 
@@ -543,7 +543,7 @@ class OpenALBackend:
         occluded = False
         strength = sound_c.s_occlusion_strength.value
         if not sound_c.snd_is_underwater and strength and self.occlusion_filter is not None:
-            trace = collision.CM_BoxTrace(origin, sound_c.listener_origin, _ZERO, _ZERO,
+            trace = collision.world.box_trace(origin, sound_c.listener_origin, _ZERO, _ZERO,
                                           0, shared.MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
@@ -585,7 +585,7 @@ class OpenALBackend:
 
     def _play(self, ch: sound_local.channel_t) -> None:
         if sound_c.s_show.value > 1:
-            clientserver.Com_Printf(f"AL_PlayChannel: {ch.sfx.name}\n")
+            clientserver.printf(f"AL_PlayChannel: {ch.sfx.name}\n")
         self.audio.configure_voice = lambda voice: self._configure_channel(ch, voice)
         try:
             ch.voice = self.audio.play(ch.sfx.cache.sound, gain=min(ch.oal_vol, 1.0),
@@ -601,7 +601,7 @@ class OpenALBackend:
 
     def stop_channel(self, ch: sound_local.channel_t) -> None:
         if sound_c.s_show.value > 1:
-            clientserver.Com_Printf("{}: {}\n".format("AL_StopChannel", ch.sfx.name))
+            clientserver.printf("{}: {}\n".format("AL_StopChannel", ch.sfx.name))
         if ch.voice is not None:
             ch.voice.stop()
         ch.clear()
@@ -757,7 +757,7 @@ class OpenALBackend:
                     continue
 
             if sound_c.s_show.value:
-                clientserver.Com_Printf(f"{ch.master_vol:3} {ch.sfx.name}\n")
+                clientserver.printf(f"{ch.master_vol:3} {ch.sfx.name}\n")
             self._spatialize(ch)
 
         self.frame_count += 1
@@ -777,20 +777,20 @@ class OpenALBackend:
         self._sound_info(True)
 
     def _sound_info(self, show_extensions: bool) -> None:
-        output = clientserver.Com_Printf if show_extensions else clientserver.Com_DPrintf
+        output = clientserver.printf if show_extensions else clientserver.dprintf
         extensions = " ".join(sorted(self.context.extensions))
-        clientserver.Com_Printf("OpenAL features:\n")
+        clientserver.printf("OpenAL features:\n")
         for name, value in (("AL_VENDOR", self.context.vendor),
                             ("AL_RENDERER", self.context.renderer),
                             ("AL_VERSION", self.context.version)):
-            clientserver.Com_Printf(f"{name}: {value}\n")
+            clientserver.printf(f"{name}: {value}\n")
         output(f"AL_EXTENSIONS: {extensions}\n")
-        clientserver.Com_Printf(f"AL_EXTENSIONS number: {len(self.context.extensions)}\n")
+        clientserver.printf(f"AL_EXTENSIONS number: {len(self.context.extensions)}\n")
         if self.device.supports("ALC_ENUMERATE_ALL_EXT"):
-            clientserver.Com_Printf("\nAvailable OpenAL devices:\n")
+            clientserver.printf("\nAvailable OpenAL devices:\n")
             for name in al.enumerate_devices():
-                clientserver.Com_Printf(f"- {name}\n")
-            clientserver.Com_Printf(f"\nCurrent OpenAL device:\n- {self.device.spec}\n")
+                clientserver.printf(f"- {name}\n")
+            clientserver.printf(f"\nCurrent OpenAL device:\n- {self.device.spec}\n")
 
     def _recover_lost_device(self) -> bool:
         if not self.has_disconnect:

@@ -41,7 +41,7 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(download.cl_main, "cls", SimpleNamespace(
         state=download.client_h.ConnectionState.CONNECTED))
     printed = []
-    monkeypatch.setattr(download.clientserver, "Com_Printf",
+    monkeypatch.setattr(download.clientserver, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
     monkeypatch.setattr(download.qcurl, "initialized", True)
     http = download.HttpDownloads()

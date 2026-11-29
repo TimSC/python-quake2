@@ -17,17 +17,17 @@ initialized = False
 
 def init() -> None:
     global initialized
-    clientserver.Com_Printf("------- curl initialization -------\n")
+    clientserver.printf("------- curl initialization -------\n")
     assert not initialized, "cURL already initialized?!"
-    clientserver.Com_Printf("Using %s\n", pycurl.version)
+    clientserver.printf("Using %s\n", pycurl.version)
     pycurl.global_init(pycurl.GLOBAL_NOTHING)
     initialized = True
-    clientserver.Com_Printf("------------------------------------\n\n")
+    clientserver.printf("------------------------------------\n\n")
 
 
 def shutdown() -> None:
     global initialized
     if initialized:
-        clientserver.Com_Printf("Shutting down curl.\n")
+        clientserver.printf("Shutting down curl.\n")
         pycurl.global_cleanup()
         initialized = False

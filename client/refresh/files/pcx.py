@@ -166,25 +166,25 @@ def LoadPCX(origname): #char * (returns pic, palette, width, height)
 
 	length, raw = filesystem.FS_LoadFile(filename)
 	if raw is None:
-		clientserver.Com_Printf("Bad pcx file {}\n".format(filename))
+		clientserver.printf("Bad pcx file {}\n".format(filename))
 		return None, None, None, None
 
 	raw = bytes(raw)
 	try:
 		image = q2images.load_pcx(raw)
 	except FormatError as err:
-		clientserver.Com_Printf("{}: {} {}\n".format("PCX_Decode", filename, err))
+		clientserver.printf("{}: {} {}\n".format("PCX_Decode", filename, err))
 		return None, None, None, None
 
 	for warning in image.warnings:
 
 		if warning == "possible size issues":
-			clientserver.Com_Printf("{}: {} file has {}.\n".format("PCX_Decode", filename, warning))
+			clientserver.printf("{}: {} file has {}.\n".format("PCX_Decode", filename, warning))
 		else:
-			clientserver.Com_DPrintf("{}: {} {}\n".format("PCX_Decode", filename, warning))
+			clientserver.dprintf("{}: {} {}\n".format("PCX_Decode", filename, warning))
 
 	if not image.indexed or image.palette is None:
-		clientserver.Com_Printf("Bad pcx file {}\n".format(filename))
+		clientserver.printf("Bad pcx file {}\n".format(filename))
 		return None, None, None, None
 
 	pic = bytearray(image.pixels.tobytes())
@@ -230,7 +230,7 @@ def GetPCXPalette(colormap, d_8to24table): #byte **, unsigned *
 
 	pic, pal, width, height = LoadPCX("pics/colormap.pcx")
 	if pal is None:
-		clientserver.Com_Error(shared.ERR_FATAL, "Couldn't load pics/colormap.pcx")
+		clientserver.error(shared.ERR_FATAL, "Couldn't load pics/colormap.pcx")
 
 	for i in range(256):
 		r, g, b = struct.unpack("<BBB", pal[i * 3:i * 3 + 3])

@@ -69,7 +69,7 @@ def test_setenv_as_the_c(monkeypatch):
     cl_main._setenv()
     assert os.environ["Q2_TEST_VAR"] == "a b "  # each word with a space after it
     printed = []
-    monkeypatch.setattr(cl_main.clientserver, "Com_Printf",
+    monkeypatch.setattr(cl_main.clientserver, "printf",
                         lambda fmt, *a: printed.append(fmt % a))
     args[:] = ["setenv", "Q2_TEST_VAR"]
     cl_main._setenv()

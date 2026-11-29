@@ -84,7 +84,7 @@ class Scene:
     def add_light_style(self, style: int, r: float, g: float, b: float) -> None:
         # the C's test, which lets MAX_LIGHTSTYLES itself through
         if style < 0 or style > ref.MAX_LIGHTSTYLES:
-            clientserver.Com_Error(shared.ERR_DROP, "Bad light style %i", style)
+            clientserver.error(shared.ERR_DROP, "Bad light style %i", style)
         light_style = self.light_styles[style]
         light_style.white = r + g + b
         light_style.rgb[0] = r
@@ -183,7 +183,7 @@ def _test_lights() -> None:
 
 def _loading(stage: str) -> None:
     """Shows how far loading has got, on the console's last line."""
-    clientserver.Com_Printf("%s\r", stage)
+    clientserver.printf("%s\r", stage)
     cl_screen.update_screen()
 
 
@@ -229,7 +229,7 @@ def prep_refresh() -> None:
                 view.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
         else:
             cl.model_draw[i] = vid.R_RegisterModel(name)
-            cl.model_clip[i] = collision.CM_InlineModel(name) if name[0] == "*" else None
+            cl.model_clip[i] = collision.world.inline_model(name) if name[0] == "*" else None
 
     _loading("images")
     for i in range(1, shared.MAX_IMAGES):
@@ -247,7 +247,7 @@ def prep_refresh() -> None:
     _loading("sky")
     rotate = shared_c.atof(configstrings[shared.CS_SKYROTATE])
     vid.R_SetSky(configstrings[shared.CS_SKY], rotate, sky_axis(configstrings[shared.CS_SKYAXIS]))
-    clientserver.Com_Printf("                                     \r")
+    clientserver.printf("                                     \r")
 
     # the renderer can now free what it doesn't need
     vid.R_EndRegistration()
@@ -261,7 +261,7 @@ def prep_refresh() -> None:
 def calc_fov(fov_x: float, width: float, height: float) -> float:
     """The vertical field of view for a horizontal one."""
     if fov_x < 1 or fov_x > 179:
-        clientserver.Com_Error(shared.ERR_DROP, "Bad fov: %f", fov_x)
+        clientserver.error(shared.ERR_DROP, "Bad fov: %f", fov_x)
     x = width / math.tan(fov_x / 360 * math.pi)
     return math.atan(height / x) * 360 / math.pi
 
@@ -351,7 +351,7 @@ def render_view(stereo_separation: float) -> None:
         # not in a level, or still loading
         vid.R_EndWorldRenderpass()
         return
-    if frame.cl_timedemo.value:
+    if frame.cvars.timedemo.value:
         if not cl.timedemo_start:
             cl.timedemo_start = system.Sys_Milliseconds()
         cl.timedemo_frames += 1
@@ -377,10 +377,10 @@ def render_view(stereo_separation: float) -> None:
     vid.R_RenderFrame(refdef)
 
     if view.cvars.cl_stats.value:
-        clientserver.Com_Printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
+        clientserver.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
                                 scene.num_lights, scene.num_particles)
-    if frame.log_stats.value and frame.log_stats_file is not None:
-        frame.log_stats_file.write(
+    if frame.cvars.log_stats.value and frame.state.log_stats_file is not None:
+        frame.state.log_stats_file.write(
             f"{scene.num_entities},{scene.num_lights},{scene.num_particles},")
     cl_screen.add_dirty_point(vrect.x, vrect.y)
     cl_screen.add_dirty_point(vrect.x + vrect.width - 1, vrect.y + vrect.height - 1)
@@ -389,12 +389,12 @@ def render_view(stereo_separation: float) -> None:
 
 def _gun_next() -> None:
     view.gun_frame += 1
-    clientserver.Com_Printf("frame %i\n", view.gun_frame)
+    clientserver.printf("frame %i\n", view.gun_frame)
 
 
 def _gun_prev() -> None:
     view.gun_frame = max(view.gun_frame - 1, 0)
-    clientserver.Com_Printf("frame %i\n", view.gun_frame)
+    clientserver.printf("frame %i\n", view.gun_frame)
 
 
 def _gun_model() -> None:
@@ -406,7 +406,7 @@ def _gun_model() -> None:
 
 def _viewpos() -> None:
     refdef = cl_main.cl.refdef
-    clientserver.Com_Printf("position: %i %i %i, angles: %i %i %i\n", *refdef.vieworg,
+    clientserver.printf("position: %i %i %i, angles: %i %i %i\n", *refdef.vieworg,
                             refdef.viewangles[shared.PITCH], refdef.viewangles[shared.YAW],
                             refdef.viewangles[shared.ROLL])
 

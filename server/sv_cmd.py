@@ -21,7 +21,6 @@ from common import (
     cvar,
     filesystem,
     frame,
-    movemsg,
     netchan,
 )
 from common.header import common as common_h
@@ -41,15 +40,15 @@ SIGNON_SIZE = 32768
 
 def _no_server() -> bool:
     if not sv_init.svs.initialized:
-        clientserver.Com_Printf("No server running.\n")
+        clientserver.printf("No server running.\n")
         return True
     return False
 
 
 def _set_master() -> None:
     """``setmaster <address>...``: the master servers to send heartbeats to."""
-    if not frame.dedicated.value:
-        clientserver.Com_Printf("Only dedicated servers use masters.\n")
+    if not frame.cvars.dedicated.value:
+        clientserver.printf("Only dedicated servers use masters.\n")
         return
 
     cvar.Cvar_Set("public", "1")  # listed in the masters
@@ -66,14 +65,14 @@ def _set_master() -> None:
         # a gap after a bad address)
         adr = network.NET_StringToAdr(cmdparser.Cmd_Argv(i))
         if adr is None:
-            clientserver.Com_Printf("Bad address: %s\n", cmdparser.Cmd_Argv(i))
+            clientserver.printf("Bad address: %s\n", cmdparser.Cmd_Argv(i))
             continue
         masters[slot] = adr
         if masters[slot].port == 0:
             masters[slot].port = shared_c.BigShort(common_h.PORT_MASTER)
 
-        clientserver.Com_Printf("Master server at %s\n", network.NET_AdrToString(masters[slot]))
-        clientserver.Com_Printf("Sending a ping.\n")
+        clientserver.printf("Master server at %s\n", network.NET_AdrToString(masters[slot]))
+        clientserver.printf("Sending a ping.\n")
         netchan.out_of_band_print(common_h.NetSource.SERVER, masters[slot], "ping")
         slot += 1
 
@@ -114,7 +113,7 @@ def _set_player() -> bool:
         if slot < len(clients):
             sv_init.server.set_client(clients[slot])
     if isinstance(found, str):
-        clientserver.Com_Printf("%s", found)
+        clientserver.printf("%s", found)
         return False
     sv_init.server.set_client(found)
     return True
@@ -123,7 +122,7 @@ def _set_player() -> bool:
 def _demo_map() -> None:
     """``demomap <demo.dm2>``: plays a demo (or a cinematic) on the server."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("USAGE: demomap <demoname.dm2>\n")
+        clientserver.printf("USAGE: demomap <demoname.dm2>\n")
         return
     sv_init.start_map(True, cmdparser.Cmd_Argv(1), False, False)
 
@@ -173,14 +172,14 @@ def _game_map() -> None:
     goes to jail.bsp.
     """
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("USAGE: gamemap <map>\n")
+        clientserver.printf("USAGE: gamemap <map>\n")
         return
     name = cmdparser.Cmd_Argv(1)
     if len(name) >= shared.MAX_QPATH:
-        clientserver.Com_Printf("gamemap is too long\n")
+        clientserver.printf("gamemap is too long\n")
         return
 
-    clientserver.Com_DPrintf("%s(%s)\n", "SV_GameMap_f", name)
+    clientserver.dprintf("%s(%s)\n", "SV_GameMap_f", name)
     filesystem.FS_CreatePath(f"{filesystem.FS_Gamedir()}/save/current/")
 
     if name[:1] == "*":
@@ -192,7 +191,7 @@ def _game_map() -> None:
     sv_init.start_map(False, name, False, False)
     sv_init.svs.mapcmd = name[:shared.MAX_TOKEN_CHARS - 1]  # the server state for saves
 
-    if not frame.dedicated.value:
+    if not frame.cvars.dedicated.value:
         # the autosave
         sv_save.write_server_file(True)
         sv_save.copy_savegame("current", "save0")
@@ -201,7 +200,7 @@ def _game_map() -> None:
 def _map() -> None:
     """``map <map>``: goes to a map, with no save of the level being left."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("USAGE: map <mapname>\n")
+        clientserver.printf("USAGE: map <mapname>\n")
         return
 
     # a level (not a picture, demo or cinematic) has to exist
@@ -209,7 +208,7 @@ def _map() -> None:
     if "." not in name and "$" not in name and name[:1] != "*":
         expanded = f"maps/{name}.bsp"
         if filesystem.FS_LoadFile2(expanded, 0)[0] < 0:
-            clientserver.Com_Printf("Can't find %s\n", expanded)
+            clientserver.printf("Can't find %s\n", expanded)
             return
 
     sv_init.sv.state = server_h.ServerState.DEAD  # don't save the level being left
@@ -218,10 +217,10 @@ def _map() -> None:
 
 
 def _list_maps() -> None:
-    clientserver.Com_Printf("\n")
+    clientserver.printf("\n")
     found = filesystem.FS_ListFiles2("maps/*.bsp", 0, 0)
     for path in found.data[:found.num]:
-        clientserver.Com_Printf("%s\n", path.rsplit("/", 1)[-1].split(".")[0])
+        clientserver.printf("%s\n", path.rsplit("/", 1)[-1].split(".")[0])
 
 
 def _kick() -> None:
@@ -229,7 +228,7 @@ def _kick() -> None:
     if _no_server():
         return
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("Usage: kick <userid>\n")
+        clientserver.printf("Usage: kick <userid>\n")
         return
     if not _set_player():
         return
@@ -262,19 +261,19 @@ def status_line(slot: int, frags: int, cl: server_h.Client, idle: int, address: 
 
 def _status() -> None:
     if not sv_init.svs.clients:
-        clientserver.Com_Printf("No server running.\n")
+        clientserver.printf("No server running.\n")
         return
 
-    clientserver.Com_Printf("map              : %s\n", sv_init.sv.name)
-    clientserver.Com_Printf(STATUS_HEADER)
+    clientserver.printf("map              : %s\n", sv_init.sv.name)
+    clientserver.printf(STATUS_HEADER)
     for i, cl in enumerate(sv_init.svs.clients[:sv_init.server.maxclients]):
         if cl.state == CS.FREE:
             continue
         frags = server_h.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
-        clientserver.Com_Printf("%s", status_line(
+        clientserver.printf("%s", status_line(
             i, frags, cl, sv_init.svs.realtime - cl.lastmessage,
             network.NET_AdrToString(cl.netchan.remote_address)))
-    clientserver.Com_Printf("\n")
+    clientserver.printf("\n")
 
 
 def _console_say() -> None:
@@ -299,7 +298,7 @@ def _heartbeat() -> None:
 
 
 def _serverinfo() -> None:
-    clientserver.Com_Printf("Server info settings:\n")
+    clientserver.printf("Server info settings:\n")
     argproc.info_print(cvar.Cvar_Serverinfo())
 
 
@@ -308,12 +307,12 @@ def _dump_user() -> None:
     if _no_server():
         return
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("Usage: dumpuser <userid>\n")
+        clientserver.printf("Usage: dumpuser <userid>\n")
         return
     if not _set_player():
         return
-    clientserver.Com_Printf("userinfo\n")
-    clientserver.Com_Printf("--------\n")
+    clientserver.printf("userinfo\n")
+    clientserver.printf("--------\n")
     argproc.info_print(sv_init.server.client.userinfo)
 
 
@@ -323,20 +322,20 @@ def _signon_message() -> SizeBuffer | None:
     buf = SizeBuffer()
     buf.init(SIGNON_SIZE)
 
-    movemsg.MSG_WriteByte(buf, SVC.SERVERDATA)
-    movemsg.MSG_WriteLong(buf, common_h.PROTOCOL_VERSION)
-    movemsg.MSG_WriteLong(buf, sv_init.svs.spawncount)
-    movemsg.MSG_WriteByte(buf, 2)  # 2: a server demo (demos are always attract loops)
-    movemsg.MSG_WriteString(buf, cvar.Cvar_VariableString("gamedir"))
-    movemsg.MSG_WriteShort(buf, -1)
-    movemsg.MSG_WriteString(buf, sv.configstrings[shared.CS_NAME])  # the full level name
+    buf.write_byte(SVC.SERVERDATA)
+    buf.write_long(common_h.PROTOCOL_VERSION)
+    buf.write_long(sv_init.svs.spawncount)
+    buf.write_byte(2)  # 2: a server demo (demos are always attract loops)
+    buf.write_string(cvar.Cvar_VariableString("gamedir"))
+    buf.write_short(-1)
+    buf.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
 
     for i, cs in enumerate(sv.configstrings[:shared.MAX_CONFIGSTRINGS]):
         if cs:
-            movemsg.MSG_WriteByte(buf, SVC.CONFIGSTRING)
-            movemsg.MSG_WriteConfigString(buf, i, cs)
+            buf.write_byte(SVC.CONFIGSTRING)
+            buf.write_config_string(i, cs)
             if buf.cursize + 67 >= buf.maxsize:
-                clientserver.Com_Printf("not enough buffer space available.\n")
+                clientserver.printf("not enough buffer space available.\n")
                 return None
     return buf
 
@@ -348,25 +347,25 @@ def _server_record() -> None:
     """
     svs = sv_init.svs
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("serverrecord <demoname>\n")
+        clientserver.printf("serverrecord <demoname>\n")
         return
     if svs.demofile:
-        clientserver.Com_Printf("Already recording.\n")
+        clientserver.printf("Already recording.\n")
         return
     if sv_init.sv.state != server_h.ServerState.GAME:
-        clientserver.Com_Printf("You must be in a level to record.\n")
+        clientserver.printf("You must be in a level to record.\n")
         return
     name = cmdparser.Cmd_Argv(1)
     if ".." in name or "/" in name or "\\" in name:
-        clientserver.Com_Printf("Illegal filename.\n")
+        clientserver.printf("Illegal filename.\n")
         return
 
     path = f"{filesystem.FS_Gamedir()}/demos/{name}.dm2"
-    clientserver.Com_Printf("recording to %s.\n", path)
+    clientserver.printf("recording to %s.\n", path)
     filesystem.FS_CreatePath(path)
     svs.demofile = filesystem.Q_fopen(path, "wb")
     if not svs.demofile:
-        clientserver.Com_Printf("ERROR: couldn't open.\n")
+        clientserver.printf("ERROR: couldn't open.\n")
         return
 
     svs.demo_multicast.init(DEMO_MULTICAST_SIZE)  # catches every multicast
@@ -377,7 +376,7 @@ def _server_record() -> None:
         svs.demofile = None
         return
 
-    clientserver.Com_DPrintf("signon message length: %i\n", buf.cursize)
+    clientserver.dprintf("signon message length: %i\n", buf.cursize)
     svs.demofile.write(struct.pack("<i", buf.cursize))
     svs.demofile.write(bytes(buf.data[:buf.cursize]))
     # then one message a frame (sv_entities.record_demo_message)
@@ -385,11 +384,11 @@ def _server_record() -> None:
 
 def _server_stop() -> None:
     if not sv_init.svs.demofile:
-        clientserver.Com_Printf("Not doing a serverrecord.\n")
+        clientserver.printf("Not doing a serverrecord.\n")
         return
     sv_init.svs.demofile.close()
     sv_init.svs.demofile = None
-    clientserver.Com_Printf("Recording completed.\n")
+    clientserver.printf("Recording completed.\n")
 
 
 def _kill_server() -> None:
@@ -403,7 +402,7 @@ def _kill_server() -> None:
 def _server_command() -> None:
     """``sv ...``: a command for the game."""
     if not sv_init.server.game:
-        clientserver.Com_Printf("No game loaded.\n")
+        clientserver.printf("No game loaded.\n")
         return
     sv_init.server.game.server_command()
 
@@ -418,7 +417,7 @@ GAMEMODES = {  # (deathmatch, coop, singleplayer)
 def _gamemode() -> None:
     """``gamemode dm|coop|sp``, or ``gamemode ?`` for the current one."""
     if cmdparser.Cmd_Argc() != 2:
-        clientserver.Com_Printf("gamemode dm, coop or sp\ngamemode ? to print current info\n")
+        clientserver.printf("gamemode dm, coop or sp\ngamemode ? to print current info\n")
         return
 
     arg = cmdparser.Cmd_Argv(1)
@@ -426,11 +425,11 @@ def _gamemode() -> None:
         modes = [mode for mode, name in (("dm", "deathmatch"), ("coop", "coop"),
                                          ("sp", "singleplayer"))
                  if cvar.Cvar_VariableValue(name)]
-        clientserver.Com_Printf("%s\n", " ".join(modes) + " " if modes else "none")
+        clientserver.printf("%s\n", " ".join(modes) + " " if modes else "none")
         return
 
     if arg not in GAMEMODES:
-        clientserver.Com_Printf("unknown gamemode: '%s'\nspecify dm, coop or sp\n", arg)
+        clientserver.printf("unknown gamemode: '%s'\nspecify dm, coop or sp\n", arg)
         return
     for name, value in zip(("deathmatch", "coop", "singleplayer"), GAMEMODES[arg], strict=True):
         cvar.Cvar_Set(name, value)
@@ -450,7 +449,7 @@ def SV_InitOperatorCommands() -> None:  # noqa: N802
         ("gamemap", _game_map),
         ("setmaster", _set_master),
     ]
-    if frame.dedicated.value:
+    if frame.cvars.dedicated.value:
         commands.append(("say", _console_say))
     commands += [
         ("serverrecord", _server_record),

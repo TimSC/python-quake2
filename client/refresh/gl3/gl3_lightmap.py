@@ -74,7 +74,7 @@ def GL3_LM_UploadBlock(): #void
 	gl3_surf.gl3_lms.current_lightmap_texture += 1
 	if gl3_surf.gl3_lms.current_lightmap_texture == local.MAX_LIGHTMAPS:
 
-		clientserver.Com_Error(shared.ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
+		clientserver.error(shared.ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
 
 """
  * returns a texture number and the position inside it
@@ -217,7 +217,7 @@ def GL3_LM_CreateSurfaceLightmap(surf): #msurface_t *
 		ok, surf.light_s, surf.light_t = GL3_LM_AllocBlock(smax, tmax)
 		if not ok:
 
-			clientserver.Com_Error(shared.ERR_FATAL, "Consecutive calls to LM_AllocBlock({},{}) failed\n".format(
+			clientserver.error(shared.ERR_FATAL, "Consecutive calls to LM_AllocBlock({},{}) failed\n".format(
 					smax, tmax))
 
 	surf.lightmaptexturenum = gl3_surf.gl3_lms.current_lightmap_texture

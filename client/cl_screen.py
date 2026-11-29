@@ -222,14 +222,14 @@ def center_print(text: str) -> None:
     center.time_start = cl_main.cl.time
     center.lines = 1 + text.count("\n")
 
-    clientserver.Com_Printf(CENTER_PRINT_RULE)
+    clientserver.printf(CENTER_PRINT_RULE)
     start: int | None = 0
     while start is not None:
         width = _line_width(text, start)
         line = " " * ((CENTER_LINE - width) // 2) + text[start:start + width] + "\n"
-        clientserver.Com_Printf("%s", line)
+        clientserver.printf("%s", line)
         start = _next_line(text, start)
-    clientserver.Com_Printf(CENTER_PRINT_RULE)
+    clientserver.printf(CENTER_PRINT_RULE)
     cl_console.console.clear_notify()
 
 
@@ -354,7 +354,7 @@ def begin_loading_plaque() -> None:
     ogg.OGG_Stop()
     if cls.disable_screen:
         return
-    if common_frame.developer.value:
+    if common_frame.cvars.developer.value:
         # No plaque, so the palette isn't reset later on: make sure the
         # cinematic's isn't left on the world.
         if cl.cinematic_time > 0:
@@ -400,7 +400,7 @@ def _timerefresh() -> None:
             vid.R_RenderFrame(cl.refdef)
             vid.R_EndFrame()
     time = (system.Sys_Milliseconds() - start) / 1000.0
-    clientserver.Com_Printf("%f seconds (%f fps)\n", time, 128 / time)
+    clientserver.printf("%f seconds (%f fps)\n", time, 128 / time)
 
 
 # --- the software renderer's tile clearing
@@ -550,7 +550,7 @@ def _stat(layout: _Layout, what: str) -> int | None:
     """The stat whose index is the next token, or None (and a message) for a bad index."""
     index = layout.number()
     if index < 0 or index >= shared.MAX_STATS:
-        clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in %s\n",
+        clientserver.dprintf("%s: bad stats index %d (0x%x) in %s\n",
                                  "SCR_ExecuteLayoutString", index, index, what)
         return None
     return cl_main.cl.frame.player_state.stats[index]
@@ -576,7 +576,7 @@ def _layout_pic(layout: _Layout) -> None:
     if value is None:
         return
     if value >= shared.MAX_IMAGES:
-        clientserver.Com_DPrintf("%s: Pic %d >= MAX_IMAGES in pic\n",
+        clientserver.dprintf("%s: Pic %d >= MAX_IMAGES in pic\n",
                                  "SCR_ExecuteLayoutString", value)
         return
     name = cl_main.cl.configstrings[shared.CS_IMAGES + value]
@@ -593,7 +593,7 @@ def _client_block(layout: _Layout) -> Any:
     add_dirty_point(layout.x + scale * 159, layout.y + scale * 31)
     value = layout.number()
     if value >= shared.MAX_CLIENTS or value < 0:
-        clientserver.Com_DPrintf("%s: client >= MAX_CLIENTS in client\n",
+        clientserver.dprintf("%s: client >= MAX_CLIENTS in client\n",
                                  "SCR_ExecuteLayoutString")
         return None
     return value
@@ -696,7 +696,7 @@ def _layout_stat_string(layout: _Layout) -> None:
     if index is None:
         return
     if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
-        clientserver.Com_DPrintf("%s: bad stats index %d (0x%x) in stat_string\n",
+        clientserver.dprintf("%s: bad stats index %d (0x%x) in stat_string\n",
                                  "SCR_ExecuteLayoutString", index, index)
         return
     cl_console.draw_string(layout.x, layout.y, cl_main.cl.configstrings[index],
@@ -764,7 +764,7 @@ def execute_layout(text: str) -> None:
         if command is not None:
             command(layout)
         elif token and token != "endif":
-            clientserver.Com_DPrintf("%s: Unknown token: %s\n", "SCR_ExecuteLayoutString", token)
+            clientserver.dprintf("%s: Unknown token: %s\n", "SCR_ExecuteLayoutString", token)
 
 
 def _draw_speed() -> None:
@@ -904,7 +904,7 @@ def update_screen() -> None:
     if cls.disable_screen:
         if system.Sys_Milliseconds() - cls.disable_screen > 120000:
             cls.disable_screen = 0
-            clientserver.Com_Printf("Loading plaque timed out.\n")
+            clientserver.printf("Loading plaque timed out.\n")
         return
     if not screen.initialized or not cl_console.console.initialized:
         return
@@ -946,7 +946,7 @@ def _sky() -> None:
     """sky <name> [rotate [axis x y z]]: changes the sky."""
     argc = cmdparser.Cmd_Argc()
     if argc < 2:
-        clientserver.Com_Printf("Usage: sky <basename> <rotate> <axis x y z>\n")
+        clientserver.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
         return
     rotate = float(shared_c.atof(cmdparser.Cmd_Argv(2))) if argc > 2 else 0
     axis = np.array([0, 0, 1], dtype=np.float32)
