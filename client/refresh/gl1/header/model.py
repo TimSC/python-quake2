@@ -26,11 +26,10 @@
 from __future__ import annotations
 
 import numpy as np
+
+from client.refresh import ref_shared
 from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
-from common.header import shared
-from client.refresh import ref_shared
-
 
 VERTEXSIZE = 7
 
@@ -44,7 +43,7 @@ SURF_UNDERWATER = 0x80
 # Q2PORT: modtype_t is ref_shared.h's, as in the C (the shared loaders in files/ set it)
 modtype_t = ref_shared.modtype_t
 
-class glpoly_t(object):
+class glpoly_t:
 
 	def __init__(self):
 		# struct glpoly_s *next, *chain; are replaced by lists of polys
@@ -52,7 +51,7 @@ class glpoly_t(object):
 		self.flags = 0 #int, for SURF_UNDERWATER (not needed anymore?)
 		self.verts = np.zeros((4, VERTEXSIZE), dtype=np.float32) # float [4][VERTEXSIZE], variable sized (xyz s1t1 s2t2)
 
-class msurface_t(object):
+class msurface_t:
 
 	def __init__(self):
 		self.visframe = 0 #int, should be drawn when node is crossed
@@ -78,7 +77,7 @@ class msurface_t(object):
 		self.cached_light = [0.0] * q2bsp.MAX_LIGHTMAPS #float, values currently used in lightmap
 		self.samples = None #byte *, [numstyles*surfsize]
 
-class model_t(object):
+class model_t:
 
 	def __init__(self):
 		self.reset()

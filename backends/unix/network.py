@@ -1,895 +1,424 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
- * 02111-1307, USA.
- *
- * =======================================================================
- *
- * Low level network code, based upon the BSD socket api.
- *
- * =======================================================================
-"""
-from __future__ import annotations
+"""The network (Yamagi's backends/unix/network.c): UDP sockets over IPv4 and
+IPv6 for the client and the server, the loopback that joins them in a single
+player game, and the addresses as strings.
 
+`net` is the process's one network, as the sockets bind the game's ports.
+
+An address for Python's socket module is a (family, address) pair, the
+address as the module wants it for the family: (host, port) for IPv4,
+(host, port, flowinfo, scope_id) for IPv6, the port in host byte order. A
+`NetAddress` keeps its port in network byte order, as the C's.
+"""
+
+import errno
 import os
-import sys
-import socket
 import select
+import socket
 import struct
-from errno import EWOULDBLOCK, ECONNREFUSED
+import sys
+from collections import deque
+from typing import Any
 
 from backends.unix import system
-from common.header import common as common_h
+from common import clientserver, cvar, frame
 from common.header import shared
+from common.header.common import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
 from common.shared import shared as shared_c
-from common import clientserver
-from common import cvar
-from common import frame
 
-"""
-#include "../../common/header/common.h"
-
-#include <unistd.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <netinet/in.h>
-#include <netdb.h>
-#include <sys/param.h>
-#include <sys/ioctl.h>
-#include <sys/uio.h>
-#include <errno.h>
-#include <arpa/inet.h>
-#include <net/if.h>
-"""
-
-# Q2PORT: a struct sockaddr_storage is a (family, address) tuple, the address
-# in the form Python's socket module uses for that family: (host, port) for
-# AF_INET, (host, port, flowinfo, scope_id) for AF_INET6, with the port in host
-# byte order. A zeroed sockaddr_storage is (0, None). NetAddress.port stays in
-# network byte order, as in the C.
-
-net_local_adr = common_h.NetAddress() #NetAddress
-
-LOOPBACK	= 0x7f000001
-MAX_LOOPBACK	= 4
-QUAKE2MCAST	= "ff12::666"
-
-"""
-typedef struct
-{
-	byte data[MAX_MSGLEN];
-	int datalen;
-} loopmsg_t;
-"""
-class loopback_t(object):
-
-	def __init__(self):
-
-		self.msgs = [] #loopmsg_t[MAX_LOOPBACK], Q2PORT: a queue of the messages' bytes
-		self.get, self.send = 0, 0 #int
-
-loopbacks = [loopback_t(), loopback_t()] #loopback_t[2]
-ip_sockets = [None, None] #int [2], python socket objects, None for no socket
-ip6_sockets = [None, None] #int [2]
-ipx_sockets = [None, None] #int [2]
-multicast_interface = None #char *
-
-errno = 0 # Q2PORT: the errno of the last failed socket call, read by NET_ErrorString
-
-#static int NET_Socket(char *net_interface, int port, NetSource type, int family);
-#static const char *NET_ErrorString(void);
-
-# Q2PORT: the <netinet/in.h> macros, on the 16 bytes of an in6_addr
-def IN6_IS_ADDR_V4MAPPED(a: bytes)->bool:
-
-	return a[:12] == b"\x00" * 10 + b"\xff\xff"
-
-def IN6_IS_ADDR_LINKLOCAL(a: bytes)->bool:
-
-	return a[0] == 0xfe and (a[1] & 0xc0) == 0x80
-
-def IN6_IS_ADDR_MULTICAST(a: bytes)->bool:
-
-	return a[0] == 0xff
-
-def NetadrToSockadr(a): #NetAddress *, struct sockaddr_storage * (returns the sockaddr_storage)
-
-	#struct sockaddr_in6 *s6;
-
-	s = (0, None) # memset(s, 0, sizeof(*s));
-
-	if a.type == common_h.NetAddressType.BROADCAST:
-
-		# sin_family = AF_INET; sin_port = a->port; sin_addr.s_addr = INADDR_BROADCAST
-		s = (socket.AF_INET, ("255.255.255.255", socket.ntohs(a.port)))
-
-	elif a.type == common_h.NetAddressType.IP:
-
-		# sin_family = AF_INET; sin_addr = *(int *)&a->ip; sin_port = a->port
-		s = (socket.AF_INET, (socket.inet_ntoa(a.ip[:4]), socket.ntohs(a.port)))
-
-	elif a.type == common_h.NetAddressType.MULTICAST6:
-
-		try:
-			sin6_addr = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
-		except OSError as e:
-			clientserver.printf("NET_NetadrToSockadr: inet_pton: {}\n".format(e.strerror))
-			return s
-
-		# scope_id is important for
-		# link-local destination.
-		s = (socket.AF_INET6, (socket.inet_ntop(socket.AF_INET6, sin6_addr), socket.ntohs(a.port), 0, a.scope_id))
-
-	elif a.type == common_h.NetAddressType.IP6:
-
-		if IN6_IS_ADDR_V4MAPPED(a.ip):
-
-			s = (socket.AF_INET, (socket.inet_ntoa(a.ip[12:16]), socket.ntohs(a.port)))
-
-		else:
-
-			# scope_id is important for
-			# link-local destination.
-			s = (socket.AF_INET6, (socket.inet_ntop(socket.AF_INET6, a.ip), socket.ntohs(a.port), 0, a.scope_id))
-
-	# NA_LOOPBACK, NA_IPX, NA_BROADCAST_IPX: nothing
-
-	return s
-
-def SockadrToNetadr(s, a): #struct sockaddr_storage *, NetAddress *
-
-	#struct sockaddr_in6 *s6;
-
-	family, addr = s
-
-	if family == socket.AF_INET:
-
-		a.ip = socket.inet_aton(addr[0]) + a.ip[4:] # *(int *) &a->ip = *(int *)&sin_addr;
-		a.port = socket.htons(addr[1])
-		a.type = common_h.NetAddressType.IP
-
-	elif family == socket.AF_INET6:
-
-		# Q2PORT: Python gives a link-local host as "addr%interface"
-		sin6_addr = socket.inet_pton(socket.AF_INET6, addr[0].split("%")[0])
-
-		if IN6_IS_ADDR_V4MAPPED(sin6_addr):
-
-			a.ip = sin6_addr[12:16] + a.ip[4:]
-			a.port = socket.htons(addr[1])
-			a.type = common_h.NetAddressType.IP
-
-		else:
-
-			a.ip = sin6_addr
-			a.port = socket.htons(addr[1])
-			a.type = common_h.NetAddressType.IP6
-			a.scope_id = addr[3]
-
-def NET_Init(): #void
-
-	pass
-
-def NET_CompareAdr(a, b): #NetAddress, NetAddress (returns qboolean)
-
-	if a.type != b.type:
-
-		return False
-
-	if a.type == common_h.NetAddressType.LOOPBACK:
-
-		return True
-
-	if a.type == common_h.NetAddressType.IP:
-
-		if (a.ip[0] == b.ip[0] and a.ip[1] == b.ip[1] and
-			a.ip[2] == b.ip[2] and a.ip[3] == b.ip[3] and a.port == b.port):
-
-			return True
-
-	if a.type == common_h.NetAddressType.IP6:
-
-		if a.ip[:16] == b.ip[:16] and a.port == b.port:
-
-			return True
-
-	return False
-
-"""
- * Compares without the port
-"""
-def NET_CompareBaseAdr(a, b): #NetAddress, NetAddress (returns qboolean)
-
-	if a.type != b.type:
-
-		return False
-
-	if a.type == common_h.NetAddressType.LOOPBACK:
-
-		return True
-
-	if a.type == common_h.NetAddressType.IP:
-
-		if (a.ip[0] == b.ip[0] and a.ip[1] == b.ip[1] and
-			a.ip[2] == b.ip[2] and a.ip[3] == b.ip[3]):
-
-			return True
-
-		return False
-
-	if a.type == common_h.NetAddressType.IP6:
-
-		if a.ip[:16] == b.ip[:16]:
-
-			return True
-
-		return False
-
-	if a.type == common_h.NetAddressType.IPX:
-
-		if a.ipx[:10] == b.ipx[:10]:
-
-			return True
-
-		return False
-
-	return False
-
-def NET_BaseAdrToString(a): #NetAddress (returns static char *)
-
-	#static char s[64];
-	#struct sockaddr_storage ss;
-	#struct sockaddr_in6 *s6;
-
-	if a.type in (common_h.NetAddressType.IP, common_h.NetAddressType.LOOPBACK):
-
-		s = "{:d}.{:d}.{:d}.{:d}".format(a.ip[0], a.ip[1], a.ip[2], a.ip[3])
-
-	elif a.type == common_h.NetAddressType.BROADCAST:
-
-		s = "255.255.255.255"
-
-	elif a.type in (common_h.NetAddressType.IP6, common_h.NetAddressType.MULTICAST6):
-
-		# memset(&ss, 0, sizeof(ss));
-		sin6_scope_id = 0
-
-		if IN6_IS_ADDR_V4MAPPED(a.ip):
-
-			ss = (socket.inet_ntoa(a.ip[12:16]), 0)
-
-		else:
-
-			sin6_scope_id = a.scope_id
-			ss = (socket.inet_ntop(socket.AF_INET6, a.ip), 0, 0, sin6_scope_id)
-
-		try:
-			s = socket.getnameinfo(ss, socket.NI_NUMERICHOST)[0]
-		except OSError:
-			s = None
-
-		if s is None:
-
-			s = "<invalid>"
-
-		else:
-
-			if (a.type == common_h.NetAddressType.MULTICAST6 or
-				(len(ss) == 4 and IN6_IS_ADDR_LINKLOCAL(a.ip))):
-
-				# If the address is multicast (link) or a
-				# link-local, need to carry the scope. The string
-				# format of the IPv6 address is used by the
-				# client to extablish the connect to the
-				# server.
-				tmp = "{}%{:d}".format(s, sin6_scope_id)
-				s = tmp[:63]
-
-	else:
-
-		s = "invalid IP address family type"
-
-	return s
-
-def NET_AdrToString(a): #NetAddress (returns char *)
-
-	#static char s[64];
-	#const char *base;
-
-	base = NET_BaseAdrToString(a)
-	s = "[{}]:{:d}".format(base, socket.ntohs(a.port))
-
-	return s[:63]
-
-def NET_StringToSockaddr(s: str): #const char *, struct sockaddr_storage * (returns qboolean, the sockaddr_storage)
-
-	#char copy[128];
-	#char *addrs, *space;
-	#char *ports = NULL;
-	#int err;
-	#struct addrinfo hints;
-	#struct addrinfo *resultp;
-
-	# hints.ai_socktype = SOCK_DGRAM; hints.ai_family = PF_UNSPEC;
-
-	copy = s[:127] # Q_strlcpy(copy, s, sizeof(copy));
-	addrs = copy
-	space = 0
-	ports = None
-
-	if copy[:1] == "[":
-
-		space = copy.find("]")
-
-		if space == -1:
-
-			clientserver.printf("NET_StringToSockaddr: invalid IPv6 address {}\n".format(s))
-			return False, (0, None)
-
-		addrs = copy[1:space] # *space++ = '\0';
-		space += 1
-
-	# Q2PORT: the C's loop puts a '\0' on every ':' after space, so the
-	# address ends at the first one and the port starts after the last one
-	rest = copy[space:]
-
-	if ":" in rest:
-
-		if space == 0:
-
-			addrs = rest[:rest.find(":")]
-
-		ports = rest[rest.rfind(":") + 1:]
-
-	try:
-		if addrs == "": # Q2PORT: Python takes "" as INADDR_ANY, C's getaddrinfo fails
-			raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
-
-		resultp = socket.getaddrinfo(addrs, ports, socket.AF_UNSPEC, socket.SOCK_DGRAM)
-
-	except socket.gaierror as err:
-		# Error
-		clientserver.printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err.strerror))
-		return False, (0, None)
-
-	except UnicodeError as err: # Q2PORT: Python's IDNA encoding refuses names like "a..b" (the C's getaddrinfo fails on them)
-		clientserver.printf("NET_StringToSockaddr: string {}:\n{}\n".format(s, err))
-		return False, (0, None)
-
-	ai_family, _, _, _, ai_addr = resultp[0]
-
-	if ai_family in (socket.AF_INET, socket.AF_INET6):
-
-		# convert to ipv4/ipv6 addr
-		sadr = (ai_family, ai_addr)
-
-	else:
-
-		clientserver.printf("NET_StringToSockaddr: string {}:\nprotocol family {:d} not supported\n".format(
-			s, ai_family))
-		return False, (0, None)
-
-	return True, sadr
-
-def NET_StringToAdr(s: str): #const char *, NetAddress * (returns NetAddress, or None for false)
-
-	#struct sockaddr_storage sadr;
-
-	a = common_h.NetAddress() # memset(a, 0, sizeof(*a));
-
-	if s == "localhost":
-
-		a.type = common_h.NetAddressType.LOOPBACK
-		return a
-
-	ok, sadr = NET_StringToSockaddr(s)
-	if not ok:
-
-		return None
-
-	SockadrToNetadr(sadr, a)
-
-	return a
-
-def NET_IsLocalAddress(adr): #NetAddress (returns qboolean)
-
-	return NET_CompareAdr(adr, net_local_adr)
-
-def NET_GetLoopPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebuf_t * (returns qboolean, NetAddress)
-
-	#int i;
-	#loopback_t *loop;
-
-	loop = loopbacks[sock.value]
-
-	# Q2PORT: msgs is a queue that NET_SendLoopPacket keeps at MAX_LOOPBACK
-	# messages, which is what the C's get/send ring indices do
-	if len(loop.msgs) == 0:
-
-		return False, net_from
-
-	data = loop.msgs.pop(0)
-	loop.get += 1
-
-	net_message.data = bytearray(data) # memcpy(net_message->data, loop->msgs[i].data, loop->msgs[i].datalen);
-	net_message.cursize = len(data)
-	net_from = net_local_adr.copy() # *net_from = net_local_adr;
-	return True, net_from
-
-def NET_SendLoopPacket(sock, data: bytes, to): #NetSource, int, void *, NetAddress
-
-	#int i;
-	#loopback_t *loop;
-
-	assert isinstance(data, bytes) or isinstance(data, bytearray)
-	loop = loopbacks[sock.value ^ 1]
-
-	if len(loop.msgs) >= MAX_LOOPBACK:
-
-		loop.msgs.pop(0)
-
-	loop.send += 1
-	loop.msgs.append(data)
-
-def NET_GetPacket(sock, net_from, net_message): #NetSource, NetAddress *, sizebuf_t * (returns qboolean, NetAddress)
-	# net_message is filled in place like the C buffer; net_from is returned as a new
-	# NetAddress because python code keeps references where C copies the struct
-
-	#int ret;
-	#struct sockaddr_storage from;
-	#socklen_t fromlen;
-	#int net_socket;
-	#int protocol;
-	#int err;
-
-	global errno
-
-	rx, net_from = NET_GetLoopPacket(sock, net_from, net_message)
-	if rx:
-
-		return True, net_from
-
-	for protocol in range(3):
-
-		if protocol == 0:
-
-			net_socket = ip_sockets[sock.value]
-
-		elif protocol == 1:
-
-			net_socket = ip6_sockets[sock.value]
-
-		else:
-
-			net_socket = ipx_sockets[sock.value]
-
-		if net_socket is None:
-
-			continue
-
-		#fromlen = sizeof(from);
-		try:
-			data, from_adr = net_socket.recvfrom(net_message.maxsize)
-			ret = len(data)
-		except OSError as e:
-			errno = e.errno
-			ret = -1
-
-		if ret == -1:
-
-			err = errno
-
-			if err == EWOULDBLOCK or err == ECONNREFUSED:
-
-				continue
-
-			# Q2PORT: the C converts the address before the error check; there is
-			# no address on a Python error, so this prints the last one
-			clientserver.printf("{}: {} from {}\n".format(NET_ErrorString(),
-					"NET_GetPacket", NET_AdrToString(net_from)))
-			continue
-
-		net_from = common_h.NetAddress()
-		SockadrToNetadr((net_socket.family, from_adr), net_from)
-
-		if ret == net_message.maxsize:
-
-			clientserver.printf("Oversize packet from {}\n".format(NET_AdrToString(net_from)))
-			continue
-
-		net_message.data = bytearray(data)
-		net_message.cursize = ret
-		return True, net_from
-
-	return False, net_from
-
-def NET_SendPacket(sock, data, to): #NetSource, int, void *, NetAddress
-
-	#int ret;
-	#struct sockaddr_storage addr;
-	#int net_socket;
-	#int addr_size = sizeof(struct sockaddr_in);
-
-	global errno
-
-	if to.type == common_h.NetAddressType.LOOPBACK:
-
-		NET_SendLoopPacket(sock, data, to)
-		return
-
-	elif to.type in (common_h.NetAddressType.BROADCAST, common_h.NetAddressType.IP):
-
-		net_socket = ip_sockets[sock.value]
-
-		if net_socket is None:
-
-			return
-
-	elif to.type in (common_h.NetAddressType.IP6, common_h.NetAddressType.MULTICAST6):
-
-		net_socket = ip6_sockets[sock.value]
-		#addr_size = sizeof(struct sockaddr_in6);
-
-		if net_socket is None:
-
-			return
-
-	elif to.type in (common_h.NetAddressType.IPX, common_h.NetAddressType.BROADCAST_IPX):
-
-		net_socket = ipx_sockets[sock.value]
-
-		if net_socket is None:
-
-			return
-
-	else:
-
-		clientserver.error(shared.ERR_FATAL, "{}: bad address type".format("NET_SendPacket"))
-		return
-
-	addr = NetadrToSockadr(to)
-
-	# Re-check the address family. If to.type is NA_IP6 but
-	# contains an IPv4 mapped address, NetadrToSockadr will
-	# return an AF_INET struct.  If so, switch back to AF_INET
-	# socket.
-	if to.type == common_h.NetAddressType.IP6 and addr[0] == socket.AF_INET:
-
-		net_socket = ip_sockets[sock.value]
-		#addr_size = sizeof(struct sockaddr_in);
-
-		if net_socket is None:
-
-			return
-
-	if addr[0] == socket.AF_INET6:
-
-		s6 = addr[1]
-
-		# If multicast socket, must specify scope.
-		# So multicast_interface must be specified
-		if IN6_IS_ADDR_MULTICAST(socket.inet_pton(socket.AF_INET6, s6[0].split("%")[0])):
-
-			#struct addrinfo hints;
-			#struct addrinfo *res;
-			#char tmp[128];
-
-			if multicast_interface is not None:
-
-				#int error;
-				#char mcast_addr[128], mcast_port[10];
-
-				# Do a getnameinfo/getaddrinfo cycle
-				# to calculate the scope_id of the
-				# multicast address. getaddrinfo is
-				# passed a multicast address of the
-				# form ff0x::xxx%multicast_interface
-				try:
-					tmp = socket.getnameinfo(s6, socket.NI_NUMERICHOST)[0]
-				except OSError as error:
-					clientserver.printf("NET_SendPacket: getnameinfo: {}\n".format(error.strerror))
-					return
-
-				mcast_addr = "{}%{}".format(tmp, multicast_interface)
-				mcast_port = "{:d}".format(s6[1])
-				# hints.ai_family = AF_INET6; hints.ai_socktype = SOCK_DGRAM; hints.ai_flags = AI_NUMERICHOST;
-
-				try:
-					res = socket.getaddrinfo(mcast_addr, mcast_port, socket.AF_INET6,
-						socket.SOCK_DGRAM, 0, socket.AI_NUMERICHOST)
-				except socket.gaierror as error:
-					clientserver.printf("NET_SendPacket: getaddrinfo: {}\n".format(error.strerror))
-					return
-
-				# sockaddr_in6 should now have a valid scope_id.
-				addr = (socket.AF_INET6, res[0][4])
-
-			else:
-
-				clientserver.printf("NET_SendPacket: IPv6 multicast destination but +set multicast not specified: {}\n".format(
-						s6[0]))
-				return
-
-	try:
-		ret = net_socket.sendto(data, addr[1])
-	except OSError as e:
-		errno = e.errno
-		ret = -1
-
-	if ret == -1:
-
-		clientserver.printf("{} ERROR: {} to {}\n".format(NET_ErrorString(),
-				"NET_SendPacket", NET_AdrToString(to)))
-
-def NET_OpenIP(): #void
-
-	#cvar_t *port, *ip;
-
-	port = cvar.Cvar_Get("port", "{}".format(common_h.PORT_SERVER), shared.CVAR_NOSET)
-	ip = cvar.Cvar_Get("ip", "localhost", shared.CVAR_NOSET)
-
-	if ip6_sockets[common_h.NetSource.SERVER] is None:
-
-		ip6_sockets[common_h.NetSource.SERVER] = NET_Socket(ip.string, int(port.value),
-				common_h.NetSource.SERVER, socket.AF_INET6)
-
-	if ip6_sockets[common_h.NetSource.CLIENT] is None:
-
-		ip6_sockets[common_h.NetSource.CLIENT] = NET_Socket(ip.string, common_h.PORT_ANY,
-				common_h.NetSource.CLIENT, socket.AF_INET6)
-
-	if ip_sockets[common_h.NetSource.SERVER] is None:
-
-		ip_sockets[common_h.NetSource.SERVER] = NET_Socket(ip.string, int(port.value),
-				common_h.NetSource.SERVER, socket.AF_INET)
-
-	if ip_sockets[common_h.NetSource.CLIENT] is None:
-
-		ip_sockets[common_h.NetSource.CLIENT] = NET_Socket(ip.string, common_h.PORT_ANY,
-				common_h.NetSource.CLIENT, socket.AF_INET)
-
-"""
- * A single player game will only use the loopback code
-"""
-def NET_Config(multiplayer: bool): #qboolean
-
-	if not multiplayer:
-
-		#int i;
-
-		# shut down any existing sockets
-		for i in range(2):
-
-			if ip_sockets[i] is not None:
-
-				ip_sockets[i].close()
-				ip_sockets[i] = None
-
-			if ip6_sockets[i] is not None:
-
-				ip6_sockets[i].close()
-				ip6_sockets[i] = None
-
-			if ipx_sockets[i] is not None:
-
-				ipx_sockets[i].close()
-				ipx_sockets[i] = None
-
-	else:
-
-		# open sockets
-		NET_OpenIP()
-
-# ===================================================================
-
-def NET_Socket(net_interface: str, port: int, type_, family: int): #char *, int, NetSource, int (returns int, a python socket object or None for 0)
-
-	global errno, multicast_interface
-
-	#char Buf[BUFSIZ], *Host, *Service;
-	#int newsocket = -1;
-	#int Error = 0;
-	#struct sockaddr_storage ss;
-	#struct addrinfo hints, *res, *ai;
-	#qboolean _true = true;
-	#int i = 1;
-
-	#struct ipv6_mreq mreq;
-	#cvar_t *mcast;
-
-	# hints.ai_family = family; hints.ai_socktype = SOCK_DGRAM;
-	# hints.ai_protocol = IPPROTO_UDP; hints.ai_flags = AI_PASSIVE;
-
-	if (not net_interface or
-		shared_c.Q_stricmp(net_interface, "localhost") == 0):
-
-		Host = "::" if family == socket.AF_INET6 else "0.0.0.0"
-
-	else:
-
-		Host = net_interface
-
-	if port == common_h.PORT_ANY:
-
-		Service = None
-
-	else:
-
-		Buf = "{:5d}".format(port)
-		Service = Buf
-
-	try:
-		res = socket.getaddrinfo(Host, Service, family, socket.SOCK_DGRAM,
-			socket.IPPROTO_UDP, socket.AI_PASSIVE)
-	except socket.gaierror as Error:
-		clientserver.printf("{} ERROR: getaddrinfo:{}\n".format(
-				"NET_Socket", Error.strerror))
-		return None
-
-	newsocket = None
-	ss = None
-
-	for ai in res:
-
-		ai_family, ai_socktype, ai_protocol, _, ai_addr = ai
-
-		try:
-			newsocket = socket.socket(ai_family, ai_socktype, ai_protocol)
-		except OSError as e:
-			clientserver.printf("{}: socket: {}\n".format("NET_Socket", e.strerror))
-			continue
-
-		# make it non-blocking
-		try:
-			newsocket.setblocking(False) # ioctl(newsocket, FIONBIO, (char *)&_true)
-		except OSError as e:
-			clientserver.printf("{}: ioctl FIONBIO: {}\n".format("NET_Socket", e.strerror))
-			newsocket.close()
-			continue
-
-		if family == socket.AF_INET:
-
-			# make it broadcast capable
-			try:
-				newsocket.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-			except OSError as e:
-				errno = e.errno
-				clientserver.printf("{} ERROR: setsockopt SO_BROADCAST:{}\n".format(
-						"NET_Socket", NET_ErrorString()))
-				newsocket.close()
-				return None
-
-		# make it reusable
-		try:
-			newsocket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-		except OSError as e:
-			errno = e.errno
-			clientserver.printf("{} ERROR: setsockopt SO_REUSEADDR:{}\n".format(
-					"NET_Socket", NET_ErrorString()))
-			newsocket.close()
-			return None
-
-		try:
-			newsocket.bind(ai_addr)
-		except OSError as e:
-			clientserver.printf("{}: bind: {}\n".format("NET_Socket", e.strerror))
-			newsocket.close()
-		else:
-			ss = (ai_family, ai_addr) # memcpy(&ss, ai->ai_addr, ai->ai_addrlen);
-			break
-
-	if ss is None: # ai == NULL
-
-		# socket should be already closed
-		return None
-
-	if ss[0] == socket.AF_INET:
-
-		pass
-
-	elif ss[0] == socket.AF_INET6:
-
-		# Multicast outgoing interface is specified for
-		# client and server (+set multicast <ifname>)
-		mcast = cvar.Cvar_Get("multicast", "NULL", shared.CVAR_NOSET)
-		multicast_interface = mcast.string if mcast.string != "NULL" else None
-
-		if multicast_interface is not None:
-
-			# multicast_interface is a global variable.
-			# Also used in NET_SendPacket()
-			try:
-				ipv6mr_interface = socket.if_nametoindex(multicast_interface)
-			except OSError:
-				ipv6mr_interface = 0
-
-			if ipv6mr_interface == 0:
-
-				clientserver.printf("{}: invalid interface: {}\n".format(
-						"NET_Socket", multicast_interface))
-
-			try:
-				newsocket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF,
-					ipv6mr_interface)
-			except OSError as e:
-				clientserver.printf("{}: IPV6_MULTICAST_IF: {}\n".format(
-						"NET_Socket", e.strerror))
-
-			# Join multicast group ONLY if server
-			if type_ == common_h.NetSource.SERVER:
-
-				ipv6mr_multiaddr = bytes(16)
-				try:
-					ipv6mr_multiaddr = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
-				except OSError as e:
-					clientserver.printf("{}: inet_pton: {}\n".format(
-							"NET_Socket", e.strerror))
-
-				mreq = ipv6mr_multiaddr + struct.pack("=I", ipv6mr_interface) # struct ipv6_mreq
-
-				try:
-					newsocket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq)
-				except OSError as e:
-					clientserver.printf("{}: IPV6_JOIN_GROUP: {}\n".format(
-							"NET_Socket", e.strerror))
-
-	return newsocket
-
-def NET_Shutdown(): #void
-
-	NET_Config(False) # close sockets
-
-def NET_ErrorString()->str: #void (returns static const char *)
-
-	#int code;
-
-	code = errno
-	return os.strerror(code)
-
-"""
- * sleeps msec or until net socket is ready
-"""
-def NET_Sleep(msec: int): #int
-
-	#struct timeval timeout;
-	#fd_set fdset;
-	#extern cvar_t *dedicated;
-	#extern qboolean stdin_active;
-
-	if ((ip_sockets[common_h.NetSource.SERVER] is None and
-		 ip6_sockets[common_h.NetSource.SERVER] is None) or
-		(frame.cvars.dedicated is not None and not frame.cvars.dedicated.value)):
-
-		return # we're not a server, just run full speed
-
-	fdset = [] # FD_ZERO(&fdset);
-
-	if system.stdin_active:
-
-		fdset.append(sys.stdin) # stdin is processed too
-
-	# Q2PORT: the C's FD_SET of a missing (0) socket is stdin again
-	if ip_sockets[common_h.NetSource.SERVER] is not None:
-
-		fdset.append(ip_sockets[common_h.NetSource.SERVER]) # IPv4 network socket
-
-	if ip6_sockets[common_h.NetSource.SERVER] is not None:
-
-		fdset.append(ip6_sockets[common_h.NetSource.SERVER]) # IPv6 network socket
-
-	timeout = msec / 1000.0 # timeout.tv_sec = msec / 1000; timeout.tv_usec = (msec % 1000) * 1000;
-	select.select(fdset, [], [], timeout)
+MAX_LOOPBACK = 4  # packets waiting each way; older ones are dropped
+QUAKE2MCAST = "ff12::666"
+
+SocketAddress = tuple[int, Any]  # (family, address); (0, None) for none
+
+
+def _v4_mapped(ip: bytes) -> bool:
+    return ip[:12] == b"\x00" * 10 + b"\xff\xff"
+
+
+def _link_local(ip: bytes) -> bool:
+    return ip[0] == 0xFE and (ip[1] & 0xC0) == 0x80
+
+
+def _multicast(ip: bytes) -> bool:
+    return ip[0] == 0xFF
+
+
+def to_socket_address(a: NetAddress) -> SocketAddress:
+    """The address as the socket module takes it; (0, None) for the loopback."""
+    port = socket.ntohs(a.port)
+    if a.type == NetAddressType.BROADCAST:
+        return socket.AF_INET, ("255.255.255.255", port)
+    if a.type == NetAddressType.IP:
+        return socket.AF_INET, (socket.inet_ntoa(a.ip[:4]), port)
+    if a.type == NetAddressType.MULTICAST6:
+        # the scope matters for a link-local destination
+        return socket.AF_INET6, (QUAKE2MCAST, port, 0, a.scope_id)
+    if a.type == NetAddressType.IP6:
+        if _v4_mapped(a.ip):
+            return socket.AF_INET, (socket.inet_ntoa(a.ip[12:16]), port)
+        return socket.AF_INET6, (socket.inet_ntop(socket.AF_INET6, a.ip), port, 0, a.scope_id)
+    return 0, None
+
+
+def from_socket_address(family: int, address: Any) -> NetAddress:
+    """A received packet's sender (an IPv4 mapped IPv6 one as IPv4)."""
+    a = NetAddress()
+    if family == socket.AF_INET:
+        a.ip = socket.inet_aton(address[0]) + a.ip[4:]
+        a.type = NetAddressType.IP
+    elif family == socket.AF_INET6:
+        # Python gives a link-local host as "address%interface"
+        ip = socket.inet_pton(socket.AF_INET6, address[0].split("%")[0])
+        if _v4_mapped(ip):
+            a.ip = ip[12:16] + a.ip[4:]
+            a.type = NetAddressType.IP
+        else:
+            a.ip = ip
+            a.type = NetAddressType.IP6
+            a.scope_id = address[3]
+    else:
+        return a
+    a.port = socket.htons(address[1])
+    return a
+
+
+def same_address(a: NetAddress, b: NetAddress) -> bool:
+    """The same host and port (any two loopbacks are the same)."""
+    if a.type != b.type:
+        return False
+    if a.type == NetAddressType.LOOPBACK:
+        return True
+    if a.type == NetAddressType.IP:
+        return a.ip[:4] == b.ip[:4] and a.port == b.port
+    if a.type == NetAddressType.IP6:
+        return a.ip[:16] == b.ip[:16] and a.port == b.port
+    return False
+
+
+def same_host(a: NetAddress, b: NetAddress) -> bool:
+    """The same host, whatever the port."""
+    if a.type != b.type:
+        return False
+    if a.type == NetAddressType.LOOPBACK:
+        return True
+    if a.type == NetAddressType.IP:
+        return a.ip[:4] == b.ip[:4]
+    if a.type == NetAddressType.IP6:
+        return a.ip[:16] == b.ip[:16]
+    if a.type == NetAddressType.IPX:
+        return a.ipx[:10] == b.ipx[:10]
+    return False
+
+
+def host_to_string(a: NetAddress) -> str:
+    """The host: "1.2.3.4", or an IPv6 one with its scope where it matters."""
+    if a.type in (NetAddressType.IP, NetAddressType.LOOPBACK):
+        return ".".join(str(byte) for byte in a.ip[:4])
+    if a.type == NetAddressType.BROADCAST:
+        return "255.255.255.255"
+    if a.type not in (NetAddressType.IP6, NetAddressType.MULTICAST6):
+        return "invalid IP address family type"
+    scope_id = 0
+    if _v4_mapped(a.ip):
+        address: tuple = (socket.inet_ntoa(a.ip[12:16]), 0)
+    else:
+        scope_id = a.scope_id
+        address = (socket.inet_ntop(socket.AF_INET6, a.ip), 0, 0, scope_id)
+    try:
+        host = socket.getnameinfo(address, socket.NI_NUMERICHOST)[0]
+    except OSError:
+        return "<invalid>"
+    # A multicast (link) or link-local address carries its scope: the client
+    # connects to the server with this string.
+    if a.type == NetAddressType.MULTICAST6 or (len(address) == 4 and _link_local(a.ip)):
+        host = f"{host}%{scope_id}"[:63]
+    return host
+
+
+def address_to_string(a: NetAddress) -> str:
+    """"[host]:port"."""
+    return f"[{host_to_string(a)}]:{socket.ntohs(a.port)}"[:63]
+
+
+def _resolve(text: str) -> SocketAddress | None:
+    """A host name or address, with an optional port ("host:port",
+    "[ipv6]:port"), resolved."""
+    copy = text[:127]
+    host = copy
+    end = 0
+    if copy[:1] == "[":
+        end = copy.find("]")
+        if end == -1:
+            clientserver.printf("NET_StringToSockaddr: invalid IPv6 address %s\n", text)
+            return None
+        host = copy[1:end]
+        end += 1
+    # As Yamagi's: the host ends at the first ':' after it, the port starts
+    # after the last.
+    rest = copy[end:]
+    port = None
+    if ":" in rest:
+        if end == 0:
+            host = rest[:rest.find(":")]
+        port = rest[rest.rfind(":") + 1:]
+    try:
+        if host == "":  # Python takes "" as any address; getaddrinfo fails
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        results = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_DGRAM)
+    except socket.gaierror as err:
+        clientserver.printf("NET_StringToSockaddr: string %s:\n%s\n", text, err.strerror)
+        return None
+    except UnicodeError as err:  # IDNA refuses names like "a..b"; getaddrinfo fails
+        clientserver.printf("NET_StringToSockaddr: string %s:\n%s\n", text, str(err))
+        return None
+    family, _, _, _, address = results[0]
+    if family not in (socket.AF_INET, socket.AF_INET6):
+        clientserver.printf("NET_StringToSockaddr: string %s:\nprotocol family %i not supported\n",
+                            text, family)
+        return None
+    return family, address
+
+
+def string_to_address(text: str) -> NetAddress | None:
+    """An address from a string; "localhost" is the loopback."""
+    if text == "localhost":
+        a = NetAddress()
+        a.type = NetAddressType.LOOPBACK
+        return a
+    resolved = _resolve(text)
+    return None if resolved is None else from_socket_address(*resolved)
+
+
+class Network:
+    def __init__(self) -> None:
+        self.local = NetAddress()  # the loopback's address
+        # the packets on their way to each side (CLIENT, SERVER)
+        self.loopbacks: list[deque[bytes]] = [deque(), deque()]
+        self.ip_sockets: list[socket.socket | None] = [None, None]
+        self.ip6_sockets: list[socket.socket | None] = [None, None]
+        self.multicast_interface: str | None = None  # +set multicast <interface>
+        self.last_from = NetAddress()  # the sender of the last packet
+
+    def is_local(self, a: NetAddress) -> bool:
+        return same_address(a, self.local)
+
+    # ------------------------------------------------------------ packets
+
+    def get_packet(self, source: NetSource, message: Any) -> NetAddress | None:
+        """The next packet for the client's or the server's side, into the
+        message: its sender, or None if there is none."""
+        loop = self.loopbacks[source]
+        if loop:
+            data = loop.popleft()
+            message.data = bytearray(data)
+            message.cursize = len(data)
+            self.last_from = self.local.copy()
+            return self.last_from
+        for sock in (self.ip_sockets[source], self.ip6_sockets[source]):
+            if sock is None:
+                continue
+            try:
+                data, address = sock.recvfrom(message.maxsize)
+            except OSError as err:
+                if err.errno in (errno.EWOULDBLOCK, errno.ECONNREFUSED):
+                    continue
+                # Yamagi prints the address the failed call left, which is
+                # the last sender's
+                clientserver.printf("%s: %s from %s\n", os.strerror(err.errno or 0),
+                                    "NET_GetPacket", address_to_string(self.last_from))
+                continue
+            sender = from_socket_address(sock.family, address)
+            self.last_from = sender
+            if len(data) == message.maxsize:
+                clientserver.printf("Oversize packet from %s\n", address_to_string(sender))
+                continue
+            message.data = bytearray(data)
+            message.cursize = len(data)
+            return sender
+        return None
+
+    def send_packet(self, source: NetSource, data: bytes | bytearray, to: NetAddress) -> None:
+        if to.type == NetAddressType.LOOPBACK:
+            loop = self.loopbacks[source ^ 1]  # to the other side
+            if len(loop) >= MAX_LOOPBACK:
+                loop.popleft()
+            loop.append(data)
+            return
+        if to.type in (NetAddressType.BROADCAST, NetAddressType.IP):
+            sock = self.ip_sockets[source]
+        elif to.type in (NetAddressType.IP6, NetAddressType.MULTICAST6):
+            sock = self.ip6_sockets[source]
+        elif to.type in (NetAddressType.IPX, NetAddressType.BROADCAST_IPX):
+            return  # no IPX sockets
+        else:
+            clientserver.error(shared.ERR_FATAL, "%s: bad address type", "NET_SendPacket")
+            return
+        if sock is None:
+            return
+        address = to_socket_address(to)
+        # an IPv4 mapped IPv6 address goes on the IPv4 socket
+        if to.type == NetAddressType.IP6 and address[0] == socket.AF_INET:
+            sock = self.ip_sockets[source]
+            if sock is None:
+                return
+        if address[0] == socket.AF_INET6:
+            host = address[1][0].split("%")[0]
+            if _multicast(socket.inet_pton(socket.AF_INET6, host)):
+                address = self._multicast_scope(address)
+                if address is None:
+                    return
+        try:
+            sock.sendto(data, address[1])
+        except OSError as err:
+            clientserver.printf("%s ERROR: %s to %s\n", os.strerror(err.errno or 0),
+                                "NET_SendPacket", address_to_string(to))
+
+    def _multicast_scope(self, address: SocketAddress) -> SocketAddress | None:
+        """A multicast destination with the scope of +set multicast's
+        interface: a getnameinfo/getaddrinfo cycle of "ff0x::xxx%interface"."""
+        ipv6 = address[1]
+        if self.multicast_interface is None:
+            clientserver.printf("NET_SendPacket: IPv6 multicast destination but +set "
+                                "multicast not specified: %s\n", ipv6[0])
+            return None
+        try:
+            host = socket.getnameinfo(ipv6, socket.NI_NUMERICHOST)[0]
+        except OSError as err:
+            clientserver.printf("NET_SendPacket: getnameinfo: %s\n", err.strerror)
+            return None
+        try:
+            results = socket.getaddrinfo(f"{host}%{self.multicast_interface}", str(ipv6[1]),
+                                         socket.AF_INET6, socket.SOCK_DGRAM, 0,
+                                         socket.AI_NUMERICHOST)
+        except socket.gaierror as err:
+            clientserver.printf("NET_SendPacket: getaddrinfo: %s\n", err.strerror)
+            return None
+        return socket.AF_INET6, results[0][4]
+
+    # ------------------------------------------------------------ sockets
+
+    def config(self, multiplayer: bool) -> None:
+        """Opens the sockets for a multiplayer game; a single player game
+        uses only the loopback, so they are closed."""
+        if multiplayer:
+            self._open()
+            return
+        for sockets in (self.ip_sockets, self.ip6_sockets):
+            for i, sock in enumerate(sockets):
+                if sock is not None:
+                    sock.close()
+                    sockets[i] = None
+
+    def _open(self) -> None:
+        port = cvar.Cvar_Get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
+        ip = cvar.Cvar_Get("ip", "localhost", shared.CVAR_NOSET)
+        for sockets, family in ((self.ip6_sockets, socket.AF_INET6),
+                                (self.ip_sockets, socket.AF_INET)):
+            for source, port_number in ((NetSource.SERVER, int(port.value)),
+                                        (NetSource.CLIENT, PORT_ANY)):
+                if sockets[source] is None:
+                    sockets[source] = self._socket(ip.string, port_number, source, family)
+
+    def _socket(self, interface: str, port: int, source: NetSource,
+                family: int) -> socket.socket | None:
+        """A non-blocking UDP socket bound to the interface and port."""
+        if not interface or shared_c.Q_stricmp(interface, "localhost") == 0:
+            host = "::" if family == socket.AF_INET6 else "0.0.0.0"
+        else:
+            host = interface
+        service = None if port == PORT_ANY else f"{port:5d}"
+        try:
+            results = socket.getaddrinfo(host, service, family, socket.SOCK_DGRAM,
+                                         socket.IPPROTO_UDP, socket.AI_PASSIVE)
+        except socket.gaierror as err:
+            clientserver.printf("%s ERROR: getaddrinfo:%s\n", "NET_Socket", err.strerror)
+            return None
+        sock = None
+        bound = False
+        for ai_family, ai_type, ai_protocol, _, address in results:
+            try:
+                sock = socket.socket(ai_family, ai_type, ai_protocol)
+            except OSError as err:
+                clientserver.printf("%s: socket: %s\n", "NET_Socket", err.strerror)
+                continue
+            try:
+                sock.setblocking(False)
+            except OSError as err:
+                clientserver.printf("%s: ioctl FIONBIO: %s\n", "NET_Socket", err.strerror)
+                sock.close()
+                continue
+            options = [(socket.SO_REUSEADDR, "SO_REUSEADDR")]
+            if family == socket.AF_INET:
+                options.insert(0, (socket.SO_BROADCAST, "SO_BROADCAST"))
+            for option, name in options:
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, option, 1)
+                except OSError as err:
+                    clientserver.printf("%s ERROR: setsockopt %s:%s\n", "NET_Socket", name,
+                                        os.strerror(err.errno or 0))
+                    sock.close()
+                    return None
+            try:
+                sock.bind(address)
+            except OSError as err:
+                clientserver.printf("%s: bind: %s\n", "NET_Socket", err.strerror)
+                sock.close()
+            else:
+                bound = True
+                family = ai_family
+                break
+        if not bound or sock is None:
+            return None
+        if family == socket.AF_INET6:
+            self._join_multicast(sock, source)
+        return sock
+
+    def _join_multicast(self, sock: socket.socket, source: NetSource) -> None:
+        """+set multicast <interface>: the interface multicast goes out on,
+        for the client and the server; the server joins Quake II's group."""
+        cv = cvar.Cvar_Get("multicast", "NULL", shared.CVAR_NOSET)
+        self.multicast_interface = cv.string if cv.string != "NULL" else None
+        if self.multicast_interface is None:
+            return
+        try:
+            index = socket.if_nametoindex(self.multicast_interface)
+        except OSError:
+            index = 0
+        if index == 0:
+            clientserver.printf("%s: invalid interface: %s\n", "NET_Socket",
+                                self.multicast_interface)
+        try:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, index)
+        except OSError as err:
+            clientserver.printf("%s: IPV6_MULTICAST_IF: %s\n", "NET_Socket", err.strerror)
+        if source != NetSource.SERVER:
+            return
+        group = bytes(16)
+        try:
+            group = socket.inet_pton(socket.AF_INET6, QUAKE2MCAST)
+        except OSError as err:
+            clientserver.printf("%s: inet_pton: %s\n", "NET_Socket", err.strerror)
+        try:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP,
+                            group + struct.pack("=I", index))
+        except OSError as err:
+            clientserver.printf("%s: IPV6_JOIN_GROUP: %s\n", "NET_Socket", err.strerror)
+
+    def shutdown(self) -> None:
+        self.config(False)
+
+    def sleep(self, msec: int) -> None:
+        """A dedicated server waits for a packet, or for the terminal, at most
+        msec; anything else runs at full speed."""
+        server_sockets = [sock for sock in (self.ip_sockets[NetSource.SERVER],
+                                            self.ip6_sockets[NetSource.SERVER])
+                          if sock is not None]
+        dedicated = frame.cvars.dedicated
+        if not server_sockets or (dedicated is not None and not dedicated.value):
+            return
+        waiting: list[Any] = [sys.stdin] if system.platform.stdin_active else []
+        select.select(waiting + server_sockets, [], [], msec / 1000.0)
+
+
+# the process's network, as its sockets bind the game's ports
+net = Network()

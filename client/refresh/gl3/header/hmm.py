@@ -17,7 +17,6 @@ import math
 
 import numpy as np
 
-
 HMM_PI32 = 3.14159265359
 
 # An hmm_mat4 is a 4x4 float32 numpy array [col][row] (hmm_mat4.Elements).

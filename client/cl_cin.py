@@ -18,7 +18,7 @@ from backends.unix import system
 from client import cl_main, cl_screen
 from client.header import client as client_h
 from client.input import sdl2
-from client.sound import ogg
+from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
 from common import clientserver, cvar, filesystem
@@ -122,7 +122,7 @@ class Cinematic:
         self.pic = None
         self.pic_pending = None
         if cl.cinematic_palette_active:
-            vid.R_SetPalette(None)
+            vid.set_palette(None)
             cl.cinematic_palette_active = False
         if cl.cinematic_file:
             filesystem.close_file(cl.cinematic_file)
@@ -175,7 +175,7 @@ class Cinematic:
         count = end - start
         samples = filesystem.read(count * self.sound_width * self.sound_channels, file)
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
-        sound_c.S_RawSamples(count, self.sound_rate, self.sound_width, self.sound_channels,
+        sound_c.system.raw_samples(count, self.sound_rate, self.sound_width, self.sound_channels,
                              samples, cvar.Cvar_VariableValue("s_volume"))
 
         pixels = self.decompress(bytes(compressed[:size]))
@@ -223,39 +223,37 @@ class Cinematic:
             return False
         if cl_main.cls.key_dest == client_h.KeyDest.MENU:
             # a blank screen while the menu is up
-            vid.R_SetPalette(None)
+            vid.set_palette(None)
             cl.cinematic_palette_active = False
             return True
         if not cl.cinematic_palette_active:
-            vid.R_SetPalette(cl.cinematic_palette)
+            vid.set_palette(cl.cinematic_palette)
             cl.cinematic_palette_active = True
         if not self.pic:
             return True
 
-        screen_width, screen_height = vid.viddef.width, vid.viddef.height
+        screen_width, screen_height = vid.display.width, vid.display.height
         if self.force43.value and self.height and self.width:
             x, y, w, h = letterbox(screen_width, screen_height, self.width, self.height)
         else:
             x, y, w, h = 0, 0, screen_width, screen_height
-        if not vid.vid_renderer:
-            vid.vid_renderer = cvar.Cvar_Get("vid.vid_renderer", "gl1", shared.CVAR_ARCHIVE)
-        if shared_c.Q_stricmp(vid.vid_renderer.string, "soft") == 0:
+        if shared_c.Q_stricmp(vid.renderer_cvar().string, "soft") == 0:
             color = self._darkest_color()
             # the software renderer needs its palette back for an RGBA picture
             if self.color_bits == 32:
-                vid.R_SetPalette(None)
+                vid.set_palette(None)
         else:
             color = 0
         # the borders
         if x > 0:
-            vid.Draw_Fill(0, 0, x, screen_height, color)
+            vid.draw_fill(0, 0, x, screen_height, color)
         if x + w < screen_width:
-            vid.Draw_Fill(x + w, 0, screen_width - (x + w), screen_height, color)
+            vid.draw_fill(x + w, 0, screen_width - (x + w), screen_height, color)
         if y > 0:
-            vid.Draw_Fill(x, 0, w, y, color)
+            vid.draw_fill(x, 0, w, y, color)
         if y + h < screen_height:
-            vid.Draw_Fill(x, y + h, w, screen_height - (y + h), color)
-        vid.Draw_StretchRaw(x, y, w, h, self.width, self.height, self.pic, self.color_bits)
+            vid.draw_fill(x, y + h, w, screen_height - (y + h), color)
+        vid.draw_stretch_raw(x, y, w, h, self.width, self.height, self.pic, self.color_bits)
         return True
 
     def _show_still(self, name: str, extension: str) -> None:
@@ -293,7 +291,7 @@ class Cinematic:
         sdl2.flush_queue()
         self.abort_time = INT_MAX
         # no background music
-        ogg.OGG_Stop()
+        music.player.stop()
         cl.cinematic_frame = 0
         dot = name.find(".")
         extension = name[dot:] if dot >= 0 else ""
@@ -321,7 +319,7 @@ class Cinematic:
             bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
         cl.cinematic_frame = 0
         self.pic = self._read_frame()
-        cl.cinematic_time = system.Sys_Milliseconds()
+        cl.cinematic_time = system.milliseconds()
 
 
 # the client's cinematic (one client per process)

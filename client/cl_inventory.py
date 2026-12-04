@@ -30,7 +30,7 @@ def high_bit(text: str) -> str:
 
 def _draw_string(x: int, y: int, text: str, scale: float) -> None:
     for ch in text:
-        vid.Draw_CharScaled(x, y, ord(ch), scale)
+        vid.draw_char_scaled(x, y, ord(ch), scale)
         x = int(x + scale * 8)  # the C's int x
 
 
@@ -66,11 +66,11 @@ def draw_inventory() -> None:
     held, selected_index = held_items(cl.inventory, selected)
     top = first_shown(len(held), selected_index)
 
-    x = int((vid.viddef.width - scale * 256) / 2)
-    y = int((vid.viddef.height - scale * 240) / 2)
+    x = int((vid.display.width - scale * 256) / 2)
+    y = int((vid.display.height - scale * 240) / 2)
     # repaint everything next frame
     cl_screen.dirty_screen()
-    vid.Draw_PicScaled(x, int(y + scale * 8), "inventory", scale)
+    vid.draw_pic_scaled(x, int(y + scale * 8), "inventory", scale)
     y = int(y + scale * 24)
     x = int(x + scale * 24)
     _draw_string(x, y, "hotkey ### item", scale)
@@ -83,6 +83,6 @@ def draw_inventory() -> None:
             line = high_bit(line)
         elif (cl_main.cls.realtime * 10) & 1:
             # a blinking cursor by the selected item
-            vid.Draw_CharScaled(int(x - scale * 8), y, 15, scale)
+            vid.draw_char_scaled(int(x - scale * 8), y, 15, scale)
         _draw_string(x, y, line, scale)
         y = int(y + scale * 8)

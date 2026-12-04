@@ -8,10 +8,11 @@ from backends.unix import system
 from client import cl_console, cl_input, cl_keyboard, cl_main, cl_screen, cl_view
 from client.header import client as client_h
 from client.header import keyboard as kb
+from client.input import gyro as gyro_settings
 from client.input import sdl2
-from client.input.header import gyro as gyro_h
+from client.input.gyro import GyroSpace, LocalRoll
 from client.menu import menu, qmenu
-from client.sound import ogg
+from client.sound import music
 from client.vid import vid
 from common import clientserver, cmdparser, cvar
 from common.header import shared
@@ -166,9 +167,9 @@ def _draw_key_cursor(framework: qmenu.MenuFramework) -> None:
     if capture.waiting:
         char = ord("=")
     else:
-        char = 12 + (int(system.Sys_Milliseconds() / 250) & 1)  # blinks
+        char = 12 + (int(system.milliseconds() / 250) & 1)  # blinks
     scale = cl_screen.menu_scale()
-    vid.Draw_CharScaled(framework.x, (framework.y + framework.cursor * 9) * scale, char, scale)
+    vid.draw_char_scaled(framework.x, (framework.y + framework.cursor * 9) * scale, char, scale)
 
 
 class BindingMenu:
@@ -256,7 +257,7 @@ class BindingMenu:
         return menu.default_key(framework, key)
 
     def open(self) -> None:
-        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
         self.menu.cursordraw = _draw_key_cursor
         for index, (_, label) in enumerate(self.bindings):
@@ -291,7 +292,7 @@ sticks = qmenu.MenuFramework()
 def open_sticks() -> None:
     """The menu_sticks command."""
     scale = cl_screen.menu_scale()
-    sticks.x = int(vid.viddef.width * 0.50)
+    sticks.x = int(vid.display.width * 0.50)
     sticks.items.clear()
     joy_layout = sdl2.backend.cvar("joy_layout").value
     layouts = FLICK_STICK_LAYOUTS if sdl2.backend.show_gyro or joy_layout > 3 else STICK_LAYOUTS
@@ -330,7 +331,7 @@ def _calibrate(_: object) -> None:
         return
     qmenu.start_popup(menu.popup, "Calibrating, please wait...", 4650)
     qmenu.draw_popup(320, 240, menu.popup)
-    vid.R_EndFrame()
+    vid.end_frame()
     sdl2.backend.start_calibration()
 
 
@@ -339,7 +340,7 @@ def calibration_finished() -> None:
     qmenu.set_status_bar(gyro, None)
     qmenu.start_popup(menu.popup, "Calibration complete!", 1900)
     qmenu.draw_popup(320, 240, menu.popup)
-    vid.R_EndFrame()
+    vid.end_frame()
 
 
 def _set_and_reopen_gyro(name: str) -> qmenu.Hook:
@@ -354,33 +355,30 @@ def _clamp_upper_threshold(_: object) -> None:
     low = cvar.Cvar_VariableValue("gyro_accel_lower_thresh")
     value = cvar.Cvar_VariableValue("gyro_accel_upper_thresh")
     cvar.Cvar_SetValue("gyro_accel_upper_thresh",
-                       qmenu.clamp_cvar(low, gyro_h.GYRO_MAX_ACCEL_THRESH, value))
+                       qmenu.clamp_cvar(low, gyro_settings.ACCEL_THRESHOLD[1], value))
 
 
 def open_gyro() -> None:
     """The menu_gyro command."""
     scale = cl_screen.menu_scale()
-    gyro.x = int(vid.viddef.width * 0.50)
+    gyro.x = int(vid.display.width * 0.50)
     gyro.items.clear()
     mode = spin("gyro mode", GYRO_MODES,
                 lambda item: cvar.Cvar_SetValue("gyro_mode", int(item.curvalue)))
     mode.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.backend.cvar("gyro_mode").value))
     space = spin("gyro space", GYRO_SPACES, _set_and_reopen_gyro("gyro_space"))
-    space.curvalue = int(qmenu.clamp_cvar(gyro_h.GYRO_SPACE_LOCAL, gyro_h.GYRO_SPACE_WORLD,
+    space.curvalue = int(qmenu.clamp_cvar(GyroSpace.LOCAL, GyroSpace.WORLD,
                                           cvar.Cvar_VariableValue("gyro_space")))
     rows: list[tuple[int, qmenu.MenuItem]] = [(0, mode), (10, space)]
-    if space.curvalue == gyro_h.GYRO_SPACE_LOCAL:
+    if space.curvalue == GyroSpace.LOCAL:
         roll = spin("local roll", GYRO_LOCAL_ROLLS,
                     lambda item: cvar.Cvar_SetValue("gyro_local_roll", item.curvalue))
-        roll.curvalue = int(qmenu.clamp_cvar(gyro_h.GYRO_LOCAL_ROLL_OFF,
-                                             gyro_h.GYRO_LOCAL_ROLL_INVERT,
+        roll.curvalue = int(qmenu.clamp_cvar(LocalRoll.OFF, LocalRoll.INVERT,
                                              cvar.Cvar_VariableValue("gyro_local_roll")))
         rows.append((10, roll))
-    sensitivity = (gyro_h.GYRO_MIN_SENS, gyro_h.GYRO_MAX_SENS, gyro_h.GYRO_STEP_SENS)
-    tighten = (gyro_h.GYRO_MIN_TIGHT_THRESH, gyro_h.GYRO_MAX_TIGHT_THRESH,
-               gyro_h.GYRO_STEP_TIGHT_THRESH)
-    smooth = (gyro_h.GYRO_MIN_SMOOTH_THRESH, gyro_h.GYRO_MAX_SMOOTH_THRESH,
-              gyro_h.GYRO_STEP_SMOOTH_THRESH)
+    sensitivity = gyro_settings.SENSITIVITY
+    tighten = gyro_settings.TIGHTEN_THRESHOLD
+    smooth = gyro_settings.SMOOTH_THRESHOLD
     acceleration = spin("acceleration", ONOFF_NAMES, _set_and_reopen_gyro("gyro_acceleration"))
     acceleration.curvalue = int(cvar.Cvar_VariableValue("gyro_acceleration") > 0)
     rows += [
@@ -391,11 +389,9 @@ def open_gyro() -> None:
         (20, acceleration),
     ]
     if acceleration.curvalue:
-        threshold = (gyro_h.GYRO_MIN_ACCEL_THRESH, gyro_h.GYRO_MAX_ACCEL_THRESH,
-                     gyro_h.GYRO_STEP_ACCEL_THRESH, "%.0f", _clamp_upper_threshold)
+        threshold = (*gyro_settings.ACCEL_THRESHOLD, "%.0f", _clamp_upper_threshold)
         rows += [
-            (10, slider("multiplier", "gyro_accel_multiplier", gyro_h.GYRO_MIN_ACCEL_MULT,
-                        gyro_h.GYRO_MAX_ACCEL_MULT, gyro_h.GYRO_STEP_ACCEL_MULT)),
+            (10, slider("multiplier", "gyro_accel_multiplier", *gyro_settings.ACCEL_MULTIPLIER)),
             (10, slider("lower thresh", "gyro_accel_lower_thresh", *threshold)),
             (10, slider("upper thresh", "gyro_accel_upper_thresh", *threshold)),
         ]
@@ -438,7 +434,7 @@ def _invert_joy_pitch(item: qmenu.ListItem) -> None:
 
 def open_joy() -> None:
     """The menu_joy command."""
-    joy.x = int(vid.viddef.width * 0.50)
+    joy.x = int(vid.display.width * 0.50)
     joy.items.clear()
     preset: qmenu.MenuItem
     if sdl2.backend.match_joy_preset():
@@ -562,20 +558,20 @@ class OptionsMenu:
     def _enable_ogg(self, _: object) -> None:
         cvar.Cvar_SetValue("ogg_enable", self.ogg_enable.curvalue)
         if not self.ogg_enable.curvalue:
-            ogg.OGG_Shutdown()
+            music.player.shutdown()
             return
-        ogg.OGG_Init()
-        ogg.OGG_InitTrackList()
-        ogg.OGG_Stop()
+        music.player.init()
+        music.player.init_track_list()
+        music.player.stop()
         if cl_main.cls.state == client_h.ConnectionState.ACTIVE:
-            ogg.OGG_PlayTrack(cl_main.cl.configstrings[shared.CS_CDTRACK], True, True)
+            music.player.play_track(cl_main.cl.configstrings[shared.CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
         cvar.Cvar_Set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")
         qmenu.start_popup(menu.popup, "Restarting the sound system. This\n"
                           "could take up to a minute, so\nplease be patient.", 2000)
         qmenu.draw_popup(320, 240, menu.popup)
-        vid.R_EndFrame()  # the popup shows only after a buffer swap
+        vid.end_frame()  # the popup shows only after a buffer swap
         cl_main.snd_restart()
 
     def _reset_defaults(self, _: object) -> None:
@@ -587,8 +583,8 @@ class OptionsMenu:
 
     def open(self) -> None:
         scale = cl_screen.menu_scale()
-        self.menu.x = int(vid.viddef.width / 2)
-        self.menu.y = int(vid.viddef.height / (2 * scale) - 58)
+        self.menu.x = int(vid.display.width / 2)
+        self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = "m_banner_options"
         self.menu.items.clear()
         self.read_values()

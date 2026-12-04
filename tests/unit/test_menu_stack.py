@@ -21,7 +21,7 @@ def stack(monkeypatch):
     monkeypatch.setattr(menu.clientserver, "server_state", lambda: 0)
     monkeypatch.setattr(menu.cl_main, "cls", SimpleNamespace(key_dest=None, realtime=0))
     monkeypatch.setattr(menu.cl_keyboard, "keys", SimpleNamespace(mark_all_up=lambda: None))
-    monkeypatch.setattr(menu.sound_c, "S_StartLocalSound", lambda sound: None)
+    monkeypatch.setattr(menu.sound_c.system, "start_local_sound", lambda sound: None)
     return stack
 
 

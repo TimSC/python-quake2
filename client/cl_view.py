@@ -26,7 +26,7 @@ from client import (
     ref,
 )
 from client.header import client as client_h
-from client.sound import ogg
+from client.sound import music
 from client.vid import vid
 from common import clientserver, cmdparser, collision, cvar, frame
 from common.header import shared
@@ -206,13 +206,13 @@ def prep_refresh() -> None:
     if not configstrings[shared.CS_MODELS + 1]:
         return
     cl_screen.add_dirty_point(0, 0)
-    cl_screen.add_dirty_point(vid.viddef.width - 1, vid.viddef.height - 1)
+    cl_screen.add_dirty_point(vid.display.width - 1, vid.display.height - 1)
 
     # the map: "maps/<name>.bsp"
     mapname = configstrings[shared.CS_MODELS + 1][5:][:shared.MAX_QPATH - 1]
     mapname = mapname[:len(mapname) - 4]
     _loading(f"Map: {mapname}")
-    vid.R_BeginRegistration(mapname)
+    vid.begin_registration(mapname)
     _loading("pics")
     cl_screen.touch_pics()
     cl_tempentities.temp_entities.register_models()
@@ -228,7 +228,7 @@ def prep_refresh() -> None:
             if len(view.weapon_models) < client_h.MAX_CLIENTWEAPONMODELS:
                 view.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
         else:
-            cl.model_draw[i] = vid.R_RegisterModel(name)
+            cl.model_draw[i] = vid.register_model(name)
             cl.model_clip[i] = collision.world.inline_model(name) if name[0] == "*" else None
 
     _loading("images")
@@ -236,7 +236,7 @@ def prep_refresh() -> None:
         name = configstrings[shared.CS_IMAGES + i]
         if not name:
             break
-        cl.image_precache[i] = vid.Draw_FindPic(name)
+        cl.image_precache[i] = vid.find_pic(name)
 
     _loading("clients")
     for i in range(shared.MAX_CLIENTS):
@@ -246,16 +246,16 @@ def prep_refresh() -> None:
 
     _loading("sky")
     rotate = shared_c.atof(configstrings[shared.CS_SKYROTATE])
-    vid.R_SetSky(configstrings[shared.CS_SKY], rotate, sky_axis(configstrings[shared.CS_SKYAXIS]))
+    vid.set_sky(configstrings[shared.CS_SKY], rotate, sky_axis(configstrings[shared.CS_SKYAXIS]))
     clientserver.printf("                                     \r")
 
     # the renderer can now free what it doesn't need
-    vid.R_EndRegistration()
+    vid.end_registration()
     cl_console.console.clear_notify()
     cl_screen.update_screen()
     cl.refresh_prepped = True
     cl.force_refdef = True  # make sure there is a valid refdef
-    ogg.OGG_PlayTrack(configstrings[shared.CS_CDTRACK], True, True)
+    music.player.play_track(configstrings[shared.CS_CDTRACK], True, True)
 
 
 def calc_fov(fov_x: float, width: float, height: float) -> float:
@@ -284,7 +284,7 @@ def _render_3d_crosshair() -> None:
     if crosshair_3d.value:
         ent = ref.Entity()
         ent.origin[:] = hit.endpos
-        ent.model = vid.R_RegisterModel("models/crosshair/tris.md2")
+        ent.model = vid.register_model("models/crosshair/tris.md2")
         shared_c.AngleVectors2(hit.plane.normal, ent.angles)
         ent.flags = shared.RF_DEPTHHACK | shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
         scene.add_entity(ent)
@@ -349,11 +349,11 @@ def render_view(stereo_separation: float) -> None:
     cl = cl_main.cl
     if cl_main.cls.state != client_h.ConnectionState.ACTIVE or not cl.refresh_prepped:
         # not in a level, or still loading
-        vid.R_EndWorldRenderpass()
+        vid.end_world_renderpass()
         return
     if frame.cvars.timedemo.value:
         if not cl.timedemo_start:
-            cl.timedemo_start = system.Sys_Milliseconds()
+            cl.timedemo_start = system.milliseconds()
         cl.timedemo_frames += 1
 
     # an invalid frame keeps the previous refdef, unless the video mode
@@ -374,7 +374,7 @@ def render_view(stereo_separation: float) -> None:
     refdef.width = vrect.width
     refdef.height = vrect.height
     refdef.fov_y = calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
-    vid.R_RenderFrame(refdef)
+    vid.render_frame(refdef)
 
     if view.cvars.cl_stats.value:
         clientserver.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
@@ -401,7 +401,7 @@ def _gun_model() -> None:
     if cmdparser.Cmd_Argc() != 2:
         view.gun_model = None
         return
-    view.gun_model = vid.R_RegisterModel(f"models/{cmdparser.Cmd_Argv(1)}/tris.md2")
+    view.gun_model = vid.register_model(f"models/{cmdparser.Cmd_Argv(1)}/tris.md2")
 
 
 def _viewpos() -> None:

@@ -684,12 +684,13 @@ class _Move:
         if underwater == self.underwater:
             return
         self.underwater = underwater
-        sound.snd_is_underwater = underwater
-        if sound.backend is not None:
+        system = sound.system
+        system.underwater = underwater
+        if system.backend is not None:
             if underwater:
-                sound.backend.underwater()
+                system.backend.underwater()
             else:
-                sound.backend.overwater()
+                system.backend.overwater()
 
     def run(self, pm: Any) -> None:
         self.pm = pm

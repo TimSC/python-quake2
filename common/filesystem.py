@@ -175,14 +175,7 @@ def _compare_pack_file(findname: str, name: str, musthave: int, canthave: int) -
 
 def list_host_files(findname: str, musthave: int, canthave: int) -> list[str]:
     """The host's files matching findname (a path and a pattern)."""
-    found = []
-    s = system.Sys_FindFirst(findname, musthave, canthave)
-    while s is not None:
-        if s[-1] != ".":
-            found.append(s)
-        s = system.Sys_FindNext(musthave, canthave)
-    system.Sys_FindClose()
-    return found
+    return [name for name in system.find_files(findname) if name[-1] != "."]
 
 
 def _mod_order(name: str) -> tuple[int, str]:
@@ -229,7 +222,7 @@ class EngineFileSystem:
         cur = 0
         while cur != -1:
             if cur - old > 1:
-                system.Sys_Mkdir(dir_path[:cur])
+                system.make_dir(dir_path[:cur])
             old = cur
             cur = dir_path.find("/", old + 1)
 
@@ -503,9 +496,9 @@ class EngineFileSystem:
             self.search_paths.insert(0, SearchPath(pack=pack))
 
     def _make_gamedir(self) -> None:
-        system.Sys_Mkdir(self.gamedir)
+        system.make_dir(self.gamedir)
         # the screenshots' directory too, the renderer has no filesystem
-        system.Sys_Mkdir(f"{self.gamedir}/scrnshot")
+        system.make_dir(f"{self.gamedir}/scrnshot")
 
     def _build_generic_search_path(self) -> None:
         for raw in self.raw_paths:
@@ -520,7 +513,7 @@ class EngineFileSystem:
         restarted, the music and the maps listed again."""
         from client import cl_main
         from client.menu import menu, multiplayer  # here: the client imports this module
-        from client.sound import ogg
+        from client.sound import music
 
         # the config, or the current mod's changes are lost
         cl_main.write_configuration()
@@ -556,7 +549,7 @@ class EngineFileSystem:
 
         self._make_gamedir()
         frame.exec_configs(False)
-        ogg.OGG_InitTrackList()  # the mod's music
+        music.player.init_track_list()  # the mod's music
         multiplayer.start_server.forget_maps()
         # the demo loop, when the menu asked for it: it's aliases, which
         # only see the new game from here
@@ -565,8 +558,8 @@ class EngineFileSystem:
             menu.stack.start_demo_loop = False
 
     def _add_raw_path(self, rawdir: str, create: bool, required: bool) -> None:
-        ok, directory = system.Sys_Realpath(rawdir)
-        if not ok:
+        directory = system.realpath(rawdir)
+        if directory is None:
             if required:
                 clientserver.error(shared.ERR_FATAL,
                                    "Couldn't add required directory %s to search path\n", rawdir)
@@ -582,7 +575,7 @@ class EngineFileSystem:
         # the home directory last of all, required: the config is written
         # there
         if not frame.state.is_portable:
-            home = system.Sys_GetHomeDir()
+            home = system.home_dir()
             if home is not None:
                 self._add_raw_path(home, True, True)
         # the binary directory, required (the renderers load from it)
@@ -614,9 +607,9 @@ class EngineFileSystem:
         if self.game.string != "":
             self.build_game_search_path(self.game.string)
         else:
-            from client.sound import ogg  # here: the client imports this module
+            from client.sound import music  # here: the client imports this module
 
-            ogg.OGG_InitTrackList()  # the music, of baseq2
+            music.player.init_track_list()  # the music, of baseq2
         clientserver.printf("Using '%s' for writing.\n", self.gamedir)
 
     def shutdown(self) -> None:

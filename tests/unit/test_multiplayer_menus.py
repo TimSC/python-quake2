@@ -23,7 +23,7 @@ def commands(monkeypatch):
 
 @pytest.fixture
 def servers(monkeypatch, commands):
-    monkeypatch.setattr(multiplayer.network, "NET_AdrToString", lambda address: address.text)
+    monkeypatch.setattr(multiplayer.network, "address_to_string", lambda address: address.text)
     menu = multiplayer.JoinServerMenu()
     menu._show_servers()
     return menu

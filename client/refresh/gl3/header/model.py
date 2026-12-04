@@ -26,12 +26,10 @@
 from __future__ import annotations
 
 import numpy as np
-from enum import Enum
+
+from client.refresh import ref_shared
 from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
-from common.header import shared
-from client.refresh import ref_shared
-
 
 # used for vertex array elements when drawing brushes, sprites, sky and more
 # (ok, it has the layout used for rendering brushes, but is not used there)
@@ -63,7 +61,7 @@ SURF_UNDERWATER = ref_shared.SURF_UNDERWATER
 modtype_t = ref_shared.modtype_t
 
 # in memory representation
-class glpoly_t(object):
+class glpoly_t:
 
 	def __init__(self, numverts=4):
 
@@ -73,7 +71,7 @@ class glpoly_t(object):
 		self.flags = 0 #int, for SURF_UNDERWATER (not needed anymore?)
 		self.vertices = np.zeros(numverts, dtype=gl3_3D_vtx_t) #gl3_3D_vtx_t [4], variable sized
 
-class msurface_t(object):
+class msurface_t:
 
 	def __init__(self):
 		self.visframe = 0 #int, should be drawn when node is crossed
@@ -97,7 +95,7 @@ class msurface_t(object):
 		self.samples = None #byte *, [numstyles*surfsize]
 
 # this, must be struct model_s, not gl3model_s, because struct model_s* is returned by re.RegisterModel()
-class gl3model_t(object):
+class gl3model_t:
 
 	def __init__(self):
 		self.reset()

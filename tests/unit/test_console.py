@@ -83,9 +83,9 @@ def test_download_bar():
 @pytest.fixture
 def drawing(monkeypatch):
     calls = []
-    monkeypatch.setattr(vid, "Draw_CharScaled",
+    monkeypatch.setattr(vid, "draw_char_scaled",
                         lambda x, y, ch, scale: calls.append((x, y, ch)))
-    monkeypatch.setattr(vid, "viddef", SimpleNamespace(width=320, height=240))
+    monkeypatch.setattr(vid, "display", SimpleNamespace(width=320, height=240))
     monkeypatch.setattr(cl_console.cl_screen, "console_scale", lambda: 1)
     monkeypatch.setattr(cl_console.cl_screen, "add_dirty_point", lambda x, y: None)
     console = make_console(38)

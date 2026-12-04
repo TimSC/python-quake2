@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import OpenGL.GL as GL
+
 from client.refresh.gl1 import gl1_image, gl1_main, qgl
 from client.refresh.gl1.header import qgl as qgl_h
 from common import clientserver
@@ -155,12 +156,12 @@ def R_Strings(show_ext): #qboolean
 
 	Printf_Ext = clientserver.printf if show_ext else clientserver.dprintf
 
-	clientserver.printf("GL_VENDOR: {}\n".format(gl1_main.gl_config.vendor_string))
-	clientserver.printf("GL_RENDERER: {}\n".format(gl1_main.gl_config.renderer_string))
-	clientserver.printf("GL_VERSION: {}\n".format(gl1_main.gl_config.version_string))
-	Printf_Ext("GL_EXTENSIONS: {}".format(gl1_main.gl_config.extensions_string))
+	clientserver.printf(f"GL_VENDOR: {gl1_main.gl_config.vendor_string}\n")
+	clientserver.printf(f"GL_RENDERER: {gl1_main.gl_config.renderer_string}\n")
+	clientserver.printf(f"GL_VERSION: {gl1_main.gl_config.version_string}\n")
+	Printf_Ext(f"GL_EXTENSIONS: {gl1_main.gl_config.extensions_string}")
 	Printf_Ext("\n")	# For some reason this is being ignored in the line above.
-	clientserver.printf("GL_EXTENSIONS number: {}\n".format(gl1_main.gl_config.num_extensions))
+	clientserver.printf(f"GL_EXTENSIONS number: {gl1_main.gl_config.num_extensions}\n")
 
 def R_SetDefaultState(): #void
 

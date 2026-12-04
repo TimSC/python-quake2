@@ -39,9 +39,10 @@ def events(monkeypatch, backend):
     monkeypatch.setattr(sdl2.cl_main, "cls", SimpleNamespace(
         key_dest=sdl2.client_h.KeyDest.GAME))
     monkeypatch.setattr(sdl2.cl_main.client, "cvars", SimpleNamespace(paused=value(0)))
-    monkeypatch.setattr(sdl2.vid, "vid_fullscreen", value(0))
+    monkeypatch.setattr(sdl2.vid.video, "cvars",
+                        sdl2.vid.VideoCvars(gamma=value(1), fullscreen=value(0), renderer=None))
     monkeypatch.setattr(sdl2.vid.glimp_sdl2, "GLimp_GrabInput", lambda grab: None)
-    monkeypatch.setattr(sdl2.system, "Sys_Milliseconds", lambda: 1234)
+    monkeypatch.setattr(sdl2.system, "milliseconds", lambda: 1234)
     return SimpleNamespace(queue=queue, got=got)
 
 

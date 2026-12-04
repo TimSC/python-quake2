@@ -17,8 +17,8 @@ from client import cl_keyboard, cl_main, cl_screen
 from client.header import client as client_h
 from client.header import keyboard as keyboard_h
 from client.menu import menu
-from client.sound import ogg
-from client.sound.header import vorbis
+from client.sound import music
+from client.sound.music import MusicStatus
 from client.vid import vid
 from common import clientserver, cmdparser, cvar, filesystem
 from common.header import common as common_h
@@ -177,27 +177,27 @@ def console_print(text: str) -> None:
 
 def check_resize() -> None:
     """Fits the console to the screen width, at the console's scale."""
-    width = int(vid.viddef.width / cl_screen.console_scale()) // 8 - 2
+    width = int(vid.display.width / cl_screen.console_scale()) // 8 - 2
     # the typed line has to fit in MAXCMDLINE with its prompt and the C's \0
     console.resize(min(width, keyboard_h.MAXCMDLINE - 2))
 
 
 def draw_string(x: float, y: float, text: str, scale: float) -> None:
     for c in text:
-        vid.Draw_CharScaled(x, y, ord(c), scale)
+        vid.draw_char_scaled(x, y, ord(c), scale)
         x += 8 * scale
 
 
 def draw_alt_string(x: float, y: float, text: str, scale: float) -> None:
     """A string in the font's other colour."""
     for c in text:
-        vid.Draw_CharScaled(x, y, ord(c) ^ COLORED, scale)
+        vid.draw_char_scaled(x, y, ord(c) ^ COLORED, scale)
         x += 8 * scale
 
 
 def _toggle_music(playing: int) -> None:
     """Pauses or resumes the music with the game, if ogg_pausewithgame."""
-    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and ogg.OGG_Status() == playing:
+    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == playing:
         cmdparser.Cbuf_AddText("ogg toggle\n")
 
 
@@ -218,12 +218,12 @@ def toggle_console() -> None:
     menu.force_menu_off()  # (sets key_dest)
     if was_down:
         cvar.Cvar_Set("paused", "0")
-        _toggle_music(vorbis.PAUSE)
+        _toggle_music(MusicStatus.PAUSE)
     else:
         cls.key_dest = client_h.KeyDest.CONSOLE
         if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
             cvar.Cvar_Set("paused", "1")
-            _toggle_music(vorbis.PLAY)
+            _toggle_music(MusicStatus.PLAY)
 
 
 def toggle_chat() -> None:
@@ -312,7 +312,7 @@ def _draw_input() -> None:
         cursor -= offset
         prompt = 0
     else:
-        vid.Draw_CharScaled(8 * scale, y, INPUT_INDICATOR, scale)
+        vid.draw_char_scaled(8 * scale, y, INPUT_INDICATOR, scale)
         prompt = 1
 
     for i in range(console.linewidth - prompt):
@@ -322,12 +322,12 @@ def _draw_input() -> None:
             ch = ord(text[i])
         else:
             ch = 10 if i == cursor else ord(" ")
-        vid.Draw_CharScaled(((i + 1 + prompt) << 3) * scale, y, ch, scale)
+        vid.draw_char_scaled(((i + 1 + prompt) << 3) * scale, y, ch, scale)
 
 
 def _draw_line(text: str, y: float, scale: float) -> None:
     for x in range(console.linewidth):
-        vid.Draw_CharScaled(((x + 1) << 3) * scale, y, ord(text[x]), scale)
+        vid.draw_char_scaled(((x + 1) << 3) * scale, y, ord(text[x]), scale)
 
 
 def draw_notify() -> None:
@@ -346,18 +346,18 @@ def draw_notify() -> None:
             draw_string(8 * scale, v * scale, "say:", scale)
             skip = 5
         # the end of the chat, as much as fits
-        room = (vid.viddef.width >> 3) - (skip + 1)
+        room = (vid.display.width >> 3) - (skip + 1)
         text = cl_keyboard.chat.text
         if len(text) > room:
             text = text[len(text) - room:]
         for x, c in enumerate(text):
-            vid.Draw_CharScaled(((x + skip) << 3) * scale, v * scale, ord(c), scale)
-        vid.Draw_CharScaled(((len(text) + skip) << 3) * scale, v * scale, 10 + _blink(), scale)
+            vid.draw_char_scaled(((x + skip) << 3) * scale, v * scale, ord(c), scale)
+        vid.draw_char_scaled(((len(text) + skip) << 3) * scale, v * scale, 10 + _blink(), scale)
         v += 8
 
     if v:
         cl_screen.add_dirty_point(0, 0)
-        cl_screen.add_dirty_point(vid.viddef.width - 1, v)
+        cl_screen.add_dirty_point(vid.display.width - 1, v)
 
 
 def download_bar(name: str, percent: int, linewidth: int) -> str:
@@ -377,24 +377,24 @@ def download_bar(name: str, percent: int, linewidth: int) -> str:
 
 def draw_console(frac: float) -> None:
     """The console pulled down over ``frac`` of the screen."""
-    width, height = vid.viddef.width, vid.viddef.height
+    width, height = vid.display.width, vid.display.height
     scale = cl_screen.console_scale()
     lines = min(int(height * frac), height)
     if lines <= 0:
         return
 
-    vid.Draw_StretchPic(0, -height + lines, width, height, "conback")
+    vid.draw_stretch_pic(0, -height + lines, width, height, "conback")
     cl_screen.add_dirty_point(0, 0)
     cl_screen.add_dirty_point(width - 1, lines - 1)
 
     # the version and the clock, bottom right
     version = f"{common_h.APPNAME} v{common_h.YQ2VERSION}"[:47]
     for x, c in enumerate(version):
-        vid.Draw_CharScaled(width - ((len(version) * 8 + 5) * scale) + x * 8 * scale,
+        vid.draw_char_scaled(width - ((len(version) * 8 + 5) * scale) + x * 8 * scale,
                             lines - 35 * scale, COLORED + ord(c), scale)
     clock = time.strftime("%H:%M:%S - %m/%d/%Y", time.localtime())[:47]
     for x in range(21):
-        vid.Draw_CharScaled(width - (173 * scale) + x * 8 * scale, lines - 25 * scale,
+        vid.draw_char_scaled(width - (173 * scale) + x * 8 * scale, lines - 25 * scale,
                             COLORED + (ord(clock[x]) if x < len(clock) else 0), scale)
 
     # the text, from the bottom up
@@ -404,7 +404,7 @@ def draw_console(frac: float) -> None:
     if console.display != console.current:
         # arrows to show it's scrolled back
         for x in range(0, console.linewidth, 4):
-            vid.Draw_CharScaled(((x + 1) << 3) * scale, y * scale, ord("^"), scale)
+            vid.draw_char_scaled(((x + 1) << 3) * scale, y * scale, ord("^"), scale)
         y -= 8
         rows -= 1
     row = console.display
@@ -420,6 +420,6 @@ def draw_console(frac: float) -> None:
         bar = download_bar(cls.download_name, cls.download_percent, console.linewidth)
         y = int((lines - 12 * scale) / scale)
         for i, c in enumerate(bar):
-            vid.Draw_CharScaled(((i + 1) << 3) * scale, y * scale, ord(c), scale)
+            vid.draw_char_scaled(((i + 1) << 3) * scale, y * scale, ord(c), scale)
 
     _draw_input()

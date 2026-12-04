@@ -27,15 +27,24 @@ from __future__ import annotations
 
 import numpy as np
 import OpenGL.GL as GL
+
 from client import ref
-from client.refresh.gl1 import gl1_warp, gl1_image, gl1_main, gl1_light, gl1_lightmap, gl1_buffer, gl1_model
 from client.refresh import ref_shared
-from client.refresh.gl1.header import model
 from client.refresh.files import surf as files_surf
+from client.refresh.gl1 import (
+	gl1_buffer,
+	gl1_image,
+	gl1_light,
+	gl1_lightmap,
+	gl1_main,
+	gl1_model,
+	gl1_warp,
+)
+from client.refresh.gl1.header import model
 from common import clientserver
-from q2data import bsp as q2bsp
 from common.header import shared
 from common.shared import shared as shared_c
+from q2data import bsp as q2bsp
 
 """
 #include <assert.h>
@@ -54,7 +63,7 @@ GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
 BACKFACE_EPSILON = 0.01
 
-class gllightmapstate_t(object): # from header/local.h
+class gllightmapstate_t: # from header/local.h
 
 	def __init__(self):
 
@@ -68,7 +77,7 @@ class gllightmapstate_t(object): # from header/local.h
 		# main memory so texsubimage can update properly
 		self.lightmap_buffer = [None] * MAX_LIGHTMAPS #byte *[MAX_LIGHTMAPS]
 
-class lmrect_t(object):
+class lmrect_t:
 
 	def __init__(self):
 
@@ -789,7 +798,7 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 		for k in range(gl1_main.r_newrefdef.num_dlights):
 
 			lt = gl1_main.r_newrefdef.dlights[k]
-			files_surf.R_MarkLights(lt, 1 << k,
+			files_surf.mark_lights(lt, 1 << k,
 				currentmodel.nodes[currentmodel.firstnode], # currentmodel->nodes + currentmodel->firstnode
 				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
 
@@ -820,7 +829,7 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 
 			else:
 
-				image = files_surf.R_TextureAnimation(currententity, psurf.texinfo)
+				image = files_surf.texture_animation(currententity, psurf.texinfo)
 
 				if gl1_main.gl_config.multitexture and not (psurf.flags & model.SURF_DRAWTURB):
 
@@ -874,7 +883,7 @@ def R_DrawBrushModel(currententity, currentmodel): #entity_t *, const model_t *
 		shared.VectorAdd(currententity.origin, currentmodel.mins, mins)
 		shared.VectorAdd(currententity.origin, currentmodel.maxs, maxs)
 
-	if gl1_main.r_cull.value and files_surf.R_CullBox(mins, maxs, gl1_main.frustum):
+	if gl1_main.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.frustum):
 
 		return
 
@@ -941,7 +950,7 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 
 		return
 
-	if gl1_main.r_cull.value and files_surf.R_CullBox(node.minmaxs[0:3], node.minmaxs[3:6], gl1_main.frustum):
+	if gl1_main.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6], gl1_main.frustum):
 
 		return
 
@@ -951,7 +960,7 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 		pleaf = node
 
 		# check for door connected areas
-		if not files_surf.R_AreaVisible(gl1_main.r_newrefdef.areabits, pleaf):
+		if not files_surf.area_visible(gl1_main.r_newrefdef.areabits, pleaf):
 			return	# not visible
 
 		for mark in pleaf.firstmarksurface[:pleaf.nummarksurfaces]:
@@ -1014,12 +1023,12 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 
 			# add to the translucent chain
 			r_alpha_surfaces.append(surf) # surf->texturechain = r_alpha_surfaces; r_alpha_surfaces = surf;
-			surf.texinfo.image = files_surf.R_TextureAnimation(currententity, surf.texinfo)
+			surf.texinfo.image = files_surf.texture_animation(currententity, surf.texinfo)
 
 		else:
 
 			# the polygon is visible, so add it to the texture sorted chain
-			image = files_surf.R_TextureAnimation(currententity, surf.texinfo)
+			image = files_surf.texture_animation(currententity, surf.texinfo)
 			image.texturechain.append(surf) # surf->texturechain = image->texturechain; image->texturechain = surf;
 
 			if gl1_main.gl_config.multitexture and not (surf.texinfo.flags & shared.SURF_WARP):	# needed for R_RegenAllLightmaps()
@@ -1076,7 +1085,7 @@ def R_GetBrushesLighting(): #void (static)
 			shared.VectorAdd(currententity.origin, currentmodel.mins, mins)
 			shared.VectorAdd(currententity.origin, currentmodel.maxs, maxs)
 
-		if gl1_main.r_cull.value and files_surf.R_CullBox(mins, maxs, gl1_main.frustum):
+		if gl1_main.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.frustum):
 
 			continue
 
@@ -1084,7 +1093,7 @@ def R_GetBrushesLighting(): #void (static)
 		for k in range(gl1_main.r_newrefdef.num_dlights):
 
 			lt = gl1_main.r_newrefdef.dlights[k]
-			files_surf.R_MarkLights(lt, 1 << k,
+			files_surf.mark_lights(lt, 1 << k,
 				currentmodel.nodes[currentmodel.firstnode], # currentmodel->nodes + currentmodel->firstnode
 				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
 

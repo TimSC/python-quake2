@@ -1,151 +1,79 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Surface logic
- *
- * =======================================================================
-"""
-from __future__ import annotations
+"""The surface helpers both renderers use (Yamagi's files/surf.c): texture
+animation, area visibility, marking the dynamic lights, the view frustum and
+culling against it."""
 
-import numpy as np
-from q2data import bsp as q2bsp
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from client.refresh import ref_shared
 from common.header import shared
 from common.shared import shared as shared_c
-from client.refresh import ref_shared
+from q2data import bsp as q2bsp
+
+# what BoxOnPlaneSide returns: a bit for each side the box is on
+BOX_FRONT = 1
+BOX_BACK = 2
 
 
-"""
-===============
-R_TextureAnimation
-
-Returns the proper texture for a given time and base texture
-===============
-"""
-def R_TextureAnimation(currententity, tex): #const entity_t *, const mtexinfo_t * (returns struct image_s *)
-
-	if not tex.next:
-		return tex.image
-
-	if not currententity:
-		return tex.image
-
-	c = currententity.frame % tex.numframes
-	while c and tex:
-		tex = tex.next
-		c -= 1
-
-	return tex.image
+def texture_animation(entity: Any, texinfo: Any) -> Any:
+    """The image of an animated texture for the entity's frame."""
+    if not texinfo.next or not entity:
+        return texinfo.image
+    for _ in range(entity.frame % texinfo.numframes):
+        texinfo = texinfo.next
+    return texinfo.image
 
 
-def R_AreaVisible(areabits, pleaf): #const byte *, mleaf_t * (returns qboolean)
-
-	# check for door connected areas
-	if not areabits:
-		return True
-
-	area = pleaf.area
-
-	if (areabits[area >> 3] & (1 << (area & 7))):
-		return True
-
-	return False # not visible
-
-"""
-=============
-R_MarkLights
-
-bit: 1 << i for light number i, will be or'ed into msurface_t::dlightbits
-if surface is affected by this light
-=============
-"""
-def R_MarkLights(light, bit, node, lightframecount, mark_surface_lights): #dlight_t *, int, mnode_t *, int, marksurfacelights_t
-
-	if node.contents != ref_shared.CONTENTS_NODE:
-		return
-
-	splitplane = node.plane
-	dist = shared.DotProduct(light.origin, splitplane.normal) - splitplane.dist
-
-	intensity = light.intensity
-
-	if dist > intensity - ref_shared.DLIGHT_CUTOFF:	# (dist > light->intensity)
-		R_MarkLights(light, bit, node.children[0], lightframecount, mark_surface_lights)
-		return
-
-	if dist < -intensity + ref_shared.DLIGHT_CUTOFF:	# (dist < -light->intensity)
-		R_MarkLights(light, bit, node.children[1], lightframecount, mark_surface_lights)
-		return
-
-	mark_surface_lights(light, bit, node, lightframecount)
-
-	R_MarkLights(light, bit, node.children[0], lightframecount, mark_surface_lights)
-	R_MarkLights(light, bit, node.children[1], lightframecount, mark_surface_lights)
-
-def BOX_ON_PLANE_SIDE(emins, emaxs, p): #macro (returns int)
-	# the C macro handles axial planes inline and delegates the general
-	# case to BoxOnPlaneSide
-	if p.type < 3:
-		if p.dist <= emins[p.type]:
-			return ref_shared.SIDE_FRONT
-		if p.dist >= emaxs[p.type]:
-			return ref_shared.SIDE_BACK
-		return 3
-	return shared_c.BoxOnPlaneSide(emins, emaxs, p)
+def area_visible(areabits: bytes | None, leaf: Any) -> bool:
+    """Whether the leaf's area is connected to the view's (doors)."""
+    if not areabits:
+        return True
+    area = leaf.area
+    return bool(areabits[area >> 3] & (1 << (area & 7)))
 
 
-"""
-* Returns true if the box is completely outside the frustum
-"""
-def R_CullBox(mins, maxs, frustum): #vec3_t, vec3_t, cplane_t * (returns qboolean)
+MarkSurfaceLights = Callable[[Any, int, Any, int], None]
 
-	for i in range(4):
-		if BOX_ON_PLANE_SIDE(mins, maxs, frustum[i]) == ref_shared.SIDE_ON:
-			return True
 
-	return False
+def mark_lights(light: Any, bit: int, node: Any, frame: int,
+                mark_surface_lights: MarkSurfaceLights) -> None:
+    """Gives `bit` (1 << the light's number) to the surfaces the light reaches."""
+    while node.contents == ref_shared.CONTENTS_NODE:
+        plane = node.plane
+        dist = shared.DotProduct(light.origin, plane.normal) - plane.dist
+        intensity = light.intensity
+        if dist > intensity - ref_shared.DLIGHT_CUTOFF:
+            node = node.children[0]
+        elif dist < -intensity + ref_shared.DLIGHT_CUTOFF:
+            node = node.children[1]
+        else:
+            mark_surface_lights(light, bit, node, frame)
+            mark_lights(light, bit, node.children[0], frame, mark_surface_lights)
+            node = node.children[1]
 
-def R_SignbitsForPlane(out): #cplane_t * (returns int)
 
-	bits = 0
+def cull_box(mins: Sequence[float], maxs: Sequence[float], frustum: Sequence[Any]) -> bool:
+    """Whether the box is wholly outside the view's frustum.
 
-	# for fast box on planeside test
-	for j in range(3):
-		if out.normal[j] < 0:
-			bits |= 1 << j
+    The frustum's planes are never axial (set_frustum), so the C's
+    BOX_ON_PLANE_SIDE always goes to BoxOnPlaneSide.
+    """
+    for plane in frustum[:4]:
+        if shared_c.BoxOnPlaneSide(mins, maxs, plane) == BOX_BACK:
+            return True
+    return False
 
-	return bits
 
-def R_SetFrustum(vup, vpn, vright, r_origin, fov_x, fov_y, frustum): #vec3_t, vec3_t, vec3_t, vec3_t, float, float, cplane_t *
-
-	# rotate VPN right by FOV_X/2 degrees
-	shared_c.RotatePointAroundVector(frustum[0].normal, vup, vpn, -(90 - fov_x / 2))
-	# rotate VPN left by FOV_X/2 degrees
-	shared_c.RotatePointAroundVector(frustum[1].normal, vup, vpn, 90 - fov_x / 2)
-	# rotate VPN up by FOV_X/2 degrees
-	shared_c.RotatePointAroundVector(frustum[2].normal, vright, vpn, 90 - fov_y / 2)
-	# rotate VPN down by FOV_X/2 degrees
-	shared_c.RotatePointAroundVector(frustum[3].normal, vright, vpn, -(90 - fov_y / 2))
-
-	for i in range(4):
-		frustum[i].type = q2bsp.PlaneType.ANY_Z
-		frustum[i].dist = shared.DotProduct(r_origin, frustum[i].normal)
-		frustum[i].signbits = R_SignbitsForPlane(frustum[i])
-		frustum[i].normal_l = frustum[i].normal.tolist() # Q2PORT: for BoxOnPlaneSide(), once per frame rather than per call
+def set_frustum(vup: Any, vpn: Any, vright: Any, origin: Any, fov_x: float, fov_y: float,
+                frustum: Sequence[Any]) -> None:
+    """The view's four side planes, the forward vector turned by half the fov."""
+    shared_c.RotatePointAroundVector(frustum[0].normal, vup, vpn, -(90 - fov_x / 2))  # right
+    shared_c.RotatePointAroundVector(frustum[1].normal, vup, vpn, 90 - fov_x / 2)  # left
+    shared_c.RotatePointAroundVector(frustum[2].normal, vright, vpn, 90 - fov_y / 2)  # up
+    shared_c.RotatePointAroundVector(frustum[3].normal, vright, vpn, -(90 - fov_y / 2))  # down
+    for plane in frustum[:4]:
+        plane.type = q2bsp.PlaneType.ANY_Z
+        plane.dist = shared.DotProduct(origin, plane.normal)
+        plane.signbits = sum(1 << j for j in range(3) if plane.normal[j] < 0)
+        # BoxOnPlaneSide reads the normal as a list: once a frame, not a call
+        plane.normal_l = plane.normal.tolist()

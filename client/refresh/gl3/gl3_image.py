@@ -31,17 +31,17 @@ import numpy as np
 import OpenGL.GL as GL
 from OpenGL.GL.EXT.texture_filter_anisotropic import GL_TEXTURE_MAX_ANISOTROPY_EXT
 
+from client.refresh import ref_shared
+from client.refresh.files import images as files_images
+from client.refresh.gl3 import gl3_draw, gl3_main, gl3_misc, gl3_model
+from client.refresh.gl3.header import local
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
-from client.refresh import ref_shared
-from client.refresh.files import stb as files_stb
-from client.refresh.gl3.header import local
-from client.refresh.gl3 import gl3_main, gl3_draw, gl3_misc, gl3_model
 
 #include "header/local.h"
 
-class glmode_t(object):
+class glmode_t:
 
 	def __init__(self, name, minimize, maximize):
 
@@ -157,7 +157,7 @@ def GL3_TextureMode(string): #char *
 
 	if i == num_modes:
 
-		clientserver.printf("bad filter name '{}' (probably from gl_texturemode)\n".format(string))
+		clientserver.printf(f"bad filter name '{string}' (probably from gl_texturemode)\n")
 		return
 
 	gl_filter_min = modes[i].minimize
@@ -245,7 +245,7 @@ def GL3_BindLightmap(lightmapnum): #int
 
 	if lightmapnum < 0 or lightmapnum >= local.MAX_LIGHTMAPS:
 
-		clientserver.printf("WARNING: Invalid lightmapnum {} used!\n".format(lightmapnum))
+		clientserver.printf(f"WARNING: Invalid lightmapnum {lightmapnum} used!\n")
 		return
 
 	if gl3_main.gl3state.currentlightmap == lightmapnum:
@@ -310,7 +310,7 @@ def GL3_Upload8(data, width, height, mipmap): #const byte *, size_t, size_t, qbo
 	trans = None
 	#qboolean ret;
 
-	trans = files_stb.R_Convert8to32(data, width, height, gl3_draw.d_8to24table)
+	trans = files_images.palette_to_rgba(data, width, height, gl3_draw.d_8to24table)
 	if trans is None:
 
 		return False
@@ -404,7 +404,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 	if (type == ref_shared.imagetype_t.it_skin) and (bits == 8):
 
-		files_stb.R_FloodFillSkin(pic, width, height, gl3_draw.d_8to24table)
+		files_images.flood_fill_skin(pic, width, height, gl3_draw.d_8to24table)
 
 	# Normalize crosshair images to white so that color tinting via
 	#   multiplication produces the correct hue regardless of the
@@ -446,7 +446,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 		# copy the texels into the scrap block
 		if bits == 8:
 
-			trans = files_stb.R_Convert8to32(pic, width, height, gl3_draw.d_8to24table)
+			trans = files_images.palette_to_rgba(pic, width, height, gl3_draw.d_8to24table)
 			if trans is not None:
 
 				scrapnum, x, y = GL3_Scrap_AllocBlock(width, height, trans)
@@ -456,7 +456,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 			else:
 
-				gl3_main.ri.Sys_Error(shared.ERR_FATAL, "Error: Couldn't convert texture '{}' to 32bit?!\n".format(name))
+				gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: Couldn't convert texture '{name}' to 32bit?!\n")
 				return None
 
 		elif bits == 32:
@@ -468,7 +468,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 		else:
 
-			gl3_main.ri.Sys_Error(shared.ERR_FATAL, "Error: texture '{}' has {} bits per pixel, only 8 and 32 supported!\n".format(name, bits))
+			gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits per pixel, only 8 and 32 supported!\n")
 			return None
 
 		if not nonscrap:
@@ -510,9 +510,9 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 				image_converted = bytearray(width * height * scale * scale)
 
 				if scale == 3:
-					files_stb.scale3x(pic, image_converted, width, height)
+					files_images.scale3x(pic, image_converted, width, height)
 				else:
-					files_stb.scale2x(pic, image_converted, width, height)
+					files_images.scale2x(pic, image_converted, width, height)
 
 				image.has_alpha = GL3_Upload8(image_converted, width * scale, height * scale,
 							(image.type != ref_shared.imagetype_t.it_pic and image.type != ref_shared.imagetype_t.it_sky))
@@ -548,8 +548,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 		else:
 
 			clientserver.dprintf(
-					"Warning, image '{}' has hi-res replacement smaller than the original! ({} x {}) < ({} x {})\n".format(
-					name, image.width, image.height, realwidth, realheight))
+					f"Warning, image '{name}' has hi-res replacement smaller than the original! ({image.width} x {image.height}) < ({realwidth} x {realheight})\n")
 
 	return image
 
@@ -600,7 +599,7 @@ def GL3_FindImage(originname, type): #const char *, imagetype_t (returns gl3imag
 	#
 	# load the pic from disk
 	#
-	image = files_stb.R_LoadImage(name, namewe, ext, type,
+	image = files_images.load_image(name, namewe, ext, type,
 		gl3_main.r_retexturing.value, GL3_LoadPic)
 
 	if image is None and gl3_main.r_validation.value:
@@ -743,9 +742,8 @@ def GL3_ImageList_f(): #void
 		isScrap = 'S' if image.scrap else ' '
 		isLava = 'L' if image.is_lava else ' '
 
-		clientserver.printf("{}{}{} {:3} {:3} {} {}: {} {}\n".format(isScrap, imageType, isLava, w, h,
-		         formatstrings[int(image.has_alpha)], potstrings[int(isNPOT)], image.name, in_use))
+		clientserver.printf(f"{isScrap}{imageType}{isLava} {w:3} {h:3} {formatstrings[int(image.has_alpha)]} {potstrings[int(isNPOT)]}: {image.name} {in_use}\n")
 
-	clientserver.printf("Total texel count (not counting mipmaps): {}\n".format(texels))
+	clientserver.printf(f"Total texel count (not counting mipmaps): {texels}\n")
 	freeup = GL3_ImageHasFreeSpace()
 	clientserver.printf("Used {} of {} images{}.\n".format(used, image_max, ", has free space" if freeup else ""))

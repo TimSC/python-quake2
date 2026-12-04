@@ -76,3 +76,18 @@ def test_models_and_inline_models(renderer):
 def test_pvs_without_vis_sees_everything(renderer):
     world = renderer.cache.begin_registration("box")
     assert renderer.cache.cluster_pvs(-1, world)[0] == 0xFF
+
+
+def test_modellist(renderer, monkeypatch):
+    from common import clientserver
+
+    printed: list[str] = []
+    monkeypatch.setattr(clientserver, "printf", lambda fmt, *args: printed.append(fmt % args))
+    world = renderer.cache.begin_registration("box")
+    renderer.cache.register("models/cube/tris.md2", world)
+    renderer.cache.list_command()
+    assert printed[0] == "Loaded models:\n"
+    assert any(line.endswith(" : models/cube/tris.md2 *\n") for line in printed)
+    assert printed[-2].startswith("Total resident: ")
+    # as Yamagi, the world isn't counted: only registering marks a model in use
+    assert printed[-1] == "Used 1 of 1 models, has free space.\n"

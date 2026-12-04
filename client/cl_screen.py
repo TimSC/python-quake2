@@ -20,10 +20,9 @@ from backends.unix import system
 from client import cl_cin, cl_console, cl_inventory, cl_main, cl_view
 from client.header import client as client_h
 from client.menu import menu
-from client.sound import ogg
+from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from client.vid.header import vid as vid_h
 from common import clientserver, cmdparser, cvar, pmove
 from common import frame as common_frame
 from common.header import shared
@@ -66,6 +65,16 @@ class ScreenCvars:
 
 
 @dataclass(slots=True)
+class Rect:
+    """A rectangle of the screen, in pixels."""
+
+    x: int = 0
+    y: int = 0
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(slots=True)
 class DirtyRect:
     """The part of the screen drawn on, for the software renderer's tile clearing."""
 
@@ -96,7 +105,7 @@ class Screen:
         self.draw_loading = 0
         self.con_current = 0.0  # how far down the console is, moving to conlines
         self.conlines = 0.0  # 0 to 1: how far down it should be
-        self.vrect = vid_h.vrect_t()  # where the 3D view goes
+        self.vrect = Rect()  # where the 3D view goes
         self.center = CenterPrint()
         self.crosshair_pic = ""
         self.crosshair_width = 0
@@ -122,13 +131,13 @@ screen = Screen()
 
 def clamp_scale(scale: float) -> float:
     """A 2D scale, kept between 1 and what still fits 320x240 on the screen."""
-    scale = min(scale, vid.viddef.width / 320.0, vid.viddef.height / 240.0)
+    scale = min(scale, vid.display.width / 320.0, vid.display.height / 240.0)
     return max(scale, 1)
 
 
 def default_scale() -> int:
     """The scale for a scale cvar of -1: whole numbers, 1 per 640x240."""
-    return max(min(int(vid.viddef.width / 640), int(vid.viddef.height / 240)), 1)
+    return max(min(int(vid.display.width / 640), int(vid.display.height / 240)), 1)
 
 
 def _scale(value: float) -> float:
@@ -187,7 +196,7 @@ def _draw_debug_graph() -> None:
     x = vrect.x
     y = vrect.y + vrect.height
     height = cvars.graphheight.value
-    vid.Draw_Fill(x, y - height, width, height, 8)
+    vid.draw_fill(x, y - height, width, height, 8)
     for a in range(width):
         # the C reads a 1024 sample ring of its 2024 samples
         i = (screen.graph_current - 1 - a + 1024) & 1023
@@ -195,7 +204,7 @@ def _draw_debug_graph() -> None:
         if v < 0:
             v += height * (1 + int(-v / height))
         h = int(math.fmod(int(v), int(height)))
-        vid.Draw_Fill(x + width - 1 - a, y - h, 1, h, screen.graph_colors[i])
+        vid.draw_fill(x + width - 1 - a, y - h, 1, h, screen.graph_colors[i])
 
 
 # --- the center print
@@ -238,16 +247,16 @@ def _draw_center_string() -> None:
     scale = console_scale()
     char_width = char_height = 8
     if screen.center.lines <= 4:
-        y = int((vid.viddef.height * 0.35) / scale)
+        y = int((vid.display.height * 0.35) / scale)
     else:
         y = int(48 / scale)
     start: int | None = 0
     while start is not None:
         width = _line_width(text, start)
-        x = int(((vid.viddef.width / scale) - (width * char_width)) / 2)
+        x = int(((vid.display.width / scale) - (width * char_width)) / 2)
         add_dirty_point(x, y)
         for j in range(width):
-            vid.Draw_CharScaled(x * scale, y * scale, ord(text[start + j]), scale)
+            vid.draw_char_scaled(x * scale, y * scale, ord(text[start + j]), scale)
             x += char_width
         add_dirty_point(x, y + char_height)
         y += char_height
@@ -282,7 +291,7 @@ def _calc_vrect() -> None:
         cvar.Cvar_Set("viewsize", "100")
     vrect = screen.vrect
     vrect.x, vrect.y, vrect.width, vrect.height = calc_vrect(
-        vid.viddef.width, vid.viddef.height, viewsize.value)
+        vid.display.width, vid.display.height, viewsize.value)
 
 
 def _draw_net() -> None:
@@ -291,7 +300,7 @@ def _draw_net() -> None:
     if cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged < client_h.CMD_BACKUP - 1:
         return
     scale = menu_scale()
-    vid.Draw_PicScaled(screen.vrect.x + 64 * scale, screen.vrect.y, "net", scale)
+    vid.draw_pic_scaled(screen.vrect.x + 64 * scale, screen.vrect.y, "net", scale)
 
 
 def _draw_pause() -> None:
@@ -299,15 +308,15 @@ def _draw_pause() -> None:
     if not screen.cvars.showpause.value or not cl_main.client.cvars.paused.value:
         return
     scale = menu_scale()
-    w, _ = vid.Draw_GetPicSize("pause")
-    vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, vid.viddef.height / 2 + 8 * scale,
+    w, _ = vid.pic_size("pause")
+    vid.draw_pic_scaled((vid.display.width - w * scale) / 2, vid.display.height / 2 + 8 * scale,
                        "pause", scale)
 
 
 def _draw_loading_plaque() -> None:
     scale = menu_scale()
-    w, h = vid.Draw_GetPicSize("loading")
-    vid.Draw_PicScaled((vid.viddef.width - w * scale) / 2, (vid.viddef.height - h * scale) / 2,
+    w, h = vid.pic_size("loading")
+    vid.draw_pic_scaled((vid.display.width - w * scale) / 2, (vid.display.height - h * scale) / 2,
                        "loading", scale)
 
 
@@ -336,7 +345,7 @@ def _draw_console() -> None:
     if state != client_h.ConnectionState.ACTIVE or not cl_main.cl.refresh_prepped:
         # connected, but nothing to draw yet
         cl_console.draw_console(0.5)
-        vid.Draw_Fill(0, vid.viddef.height / 2, vid.viddef.width, vid.viddef.height / 2, 0)
+        vid.draw_fill(0, vid.display.height / 2, vid.display.width, vid.display.height / 2, 0)
         return
     if screen.con_current:
         cl_console.draw_console(screen.con_current)
@@ -349,16 +358,16 @@ def begin_loading_plaque() -> None:
     """Shows the loading plaque, and stops drawing until the level is in."""
     cls = cl_main.cls
     cl = cl_main.cl
-    sound_c.S_StopAllSounds()
+    sound_c.system.stop_all_sounds()
     cl.sound_prepped = False  # no ambient sounds
-    ogg.OGG_Stop()
+    music.player.stop()
     if cls.disable_screen:
         return
     if common_frame.cvars.developer.value:
         # No plaque, so the palette isn't reset later on: make sure the
         # cinematic's isn't left on the world.
         if cl.cinematic_time > 0:
-            vid.R_SetPalette(None)
+            vid.set_palette(None)
         return
     # not at the console
     if cls.state == client_h.ConnectionState.DISCONNECTED:
@@ -370,7 +379,7 @@ def begin_loading_plaque() -> None:
     update_screen()
     screen.draw_loading = 0
     cl_cin.cinematic.stop()
-    cls.disable_screen = system.Sys_Milliseconds()
+    cls.disable_screen = system.milliseconds()
     cls.disable_server_count = cl.server_count
 
 
@@ -384,22 +393,22 @@ def _timerefresh() -> None:
     cl = cl_main.cl
     if cl_main.cls.state != client_h.ConnectionState.ACTIVE:
         return
-    start = system.Sys_Milliseconds()
+    start = system.milliseconds()
     if cmdparser.Cmd_Argc() == 2:
         # without page flipping
         for _ in range(1000):
-            vid.R_BeginFrame(0)
+            vid.begin_frame(0)
             for i in range(128):
                 cl.refdef.viewangles[1] = i / 128.0 * 360.0
-                vid.R_RenderFrame(cl.refdef)
-            vid.R_EndFrame()
+                vid.render_frame(cl.refdef)
+            vid.end_frame()
     else:
         for i in range(128):
             cl.refdef.viewangles[1] = i / 128.0 * 360.0
-            vid.R_BeginFrame(0)
-            vid.R_RenderFrame(cl.refdef)
-            vid.R_EndFrame()
-    time = (system.Sys_Milliseconds() - start) / 1000.0
+            vid.begin_frame(0)
+            vid.render_frame(cl.refdef)
+            vid.end_frame()
+    time = (system.milliseconds() - start) / 1000.0
     clientserver.printf("%f seconds (%f fps)\n", time, 128 / time)
 
 
@@ -416,7 +425,7 @@ def add_dirty_point(x: float, y: float) -> None:
 
 def dirty_screen() -> None:
     add_dirty_point(0, 0)
-    add_dirty_point(vid.viddef.width - 1, vid.viddef.height - 1)
+    add_dirty_point(vid.display.width - 1, vid.display.height - 1)
 
 
 def _tile_clear() -> None:
@@ -428,16 +437,16 @@ def _tile_clear() -> None:
         return  # a full screen view
     if cl_main.cl.cinematic_time > 0:
         return  # a full screen cinematic
-    width, height = vid.viddef.width, vid.viddef.height
+    width, height = vid.display.width, vid.display.height
     # The damage tracking below saves the software renderer about 10%;
     # OpenGL has to redraw the borders after each glClear, so the other
     # renderers draw them every frame.
-    if vid.vid_renderer.string != "soft":
-        vid.Draw_TileClear(vrect.x, 0, vrect.width, vrect.y, "backtile")  # top
-        vid.Draw_TileClear(vrect.x, vrect.y + vrect.height, vrect.width, height,
+    if vid.video.cvars.renderer.string != "soft":
+        vid.draw_tile_clear(vrect.x, 0, vrect.width, vrect.y, "backtile")  # top
+        vid.draw_tile_clear(vrect.x, vrect.y + vrect.height, vrect.width, height,
                            "backtile")  # bottom
-        vid.Draw_TileClear(0, 0, vrect.x, height, "backtile")  # left
-        vid.Draw_TileClear(vrect.x + vrect.width, 0, width, height, "backtile")  # right
+        vid.draw_tile_clear(0, 0, vrect.x, height, "backtile")  # left
+        vid.draw_tile_clear(vrect.x + vrect.width, 0, width, height, "backtile")  # right
         return
 
     # what to clear: the last three frames' drawing, for triple buffering
@@ -460,24 +469,24 @@ def _tile_clear() -> None:
     if clear.y1 < top:
         # above the view
         i = min(clear.y2, top - 1)
-        vid.Draw_TileClear(clear.x1, clear.y1, clear.x2 - clear.x1 + 1, i - clear.y1 + 1,
+        vid.draw_tile_clear(clear.x1, clear.y1, clear.x2 - clear.x1 + 1, i - clear.y1 + 1,
                            "backtile")
         clear.y1 = top
     if clear.y2 > bottom:
         # below
         i = max(clear.y1, bottom + 1)
-        vid.Draw_TileClear(clear.x1, i, clear.x2 - clear.x1 + 1, clear.y2 - i + 1, "backtile")
+        vid.draw_tile_clear(clear.x1, i, clear.x2 - clear.x1 + 1, clear.y2 - i + 1, "backtile")
         clear.y2 = bottom
     if clear.x1 < left:
         # left
         i = min(clear.x2, left - 1)
-        vid.Draw_TileClear(clear.x1, clear.y1, i - clear.x1 + 1, clear.y2 - clear.y1 + 1,
+        vid.draw_tile_clear(clear.x1, clear.y1, i - clear.x1 + 1, clear.y2 - clear.y1 + 1,
                            "backtile")
         clear.x1 = left
     if clear.x2 > right:
         # right
         i = max(clear.x1, right + 1)
-        vid.Draw_TileClear(i, clear.y1, clear.x2 - i + 1, clear.y2 - clear.y1 + 1, "backtile")
+        vid.draw_tile_clear(i, clear.y1, clear.x2 - i + 1, clear.y2 - clear.y1 + 1, "backtile")
         clear.x2 = right
 
 
@@ -491,7 +500,7 @@ def draw_hud_string(text: str, x: float, y: float, centerwidth: int, xor: int,
     for line in text.split("\n"):
         x = int(margin + (centerwidth - len(line) * 8) * scale / 2) if centerwidth else margin
         for ch in line:
-            vid.Draw_CharScaled(x, y, ord(ch) ^ xor, scale)
+            vid.draw_char_scaled(x, y, ord(ch) ^ xor, scale)
             x += 8 * scale
         y += CHAR_SIZE * scale
 
@@ -508,7 +517,7 @@ def draw_field(x: float, y: float, color: int, width: int, value: int, scale: fl
     x += (2 + CHARACTER_WIDTH * (width - shown)) * scale
     for ch in digits[:shown]:
         pic = STAT_MINUS if ch == "-" else ord(ch) - ord("0")
-        vid.Draw_PicScaled(x, y, NUMBER_PICS[color][pic], scale)
+        vid.draw_pic_scaled(x, y, NUMBER_PICS[color][pic], scale)
         x += CHARACTER_WIDTH * scale
 
 
@@ -516,14 +525,14 @@ def touch_pics() -> None:
     """Loads the status bar's digits and the crosshair."""
     for pics in NUMBER_PICS:
         for pic in pics:
-            vid.Draw_FindPic(pic)
+            vid.find_pic(pic)
     crosshair = cl_view.view.cvars.crosshair
     if not crosshair.value:
         return
     if crosshair.value > 3 or crosshair.value < 0:
         crosshair.value = 3
     screen.crosshair_pic = f"ch{int(crosshair.value)}"
-    screen.crosshair_width, screen.crosshair_height = vid.Draw_GetPicSize(screen.crosshair_pic)
+    screen.crosshair_width, screen.crosshair_height = vid.pic_size(screen.crosshair_pic)
     if not screen.crosshair_width:
         screen.crosshair_pic = ""
 
@@ -559,7 +568,7 @@ def _stat(layout: _Layout, what: str) -> int | None:
 def _draw_pic(layout: _Layout, name: str, w: int, h: int) -> None:
     add_dirty_point(layout.x, layout.y)
     add_dirty_point(layout.x + (w - 1) * layout.scale, layout.y + (h - 1) * layout.scale)
-    vid.Draw_PicScaled(layout.x, layout.y, name, layout.scale)
+    vid.draw_pic_scaled(layout.x, layout.y, name, layout.scale)
 
 
 def _layout_position(axis: str,
@@ -581,14 +590,14 @@ def _layout_pic(layout: _Layout) -> None:
         return
     name = cl_main.cl.configstrings[shared.CS_IMAGES + value]
     if name:
-        _draw_pic(layout, name, *vid.Draw_GetPicSize(name))
+        _draw_pic(layout, name, *vid.pic_size(name))
 
 
 def _client_block(layout: _Layout) -> Any:
     """The position and client of a scoreboard block; None for a bad client."""
     scale = layout.scale
-    layout.x = int(vid.viddef.width / 2 - scale * 160 + scale * layout.number())
-    layout.y = int(vid.viddef.height / 2 - scale * 120 + scale * layout.number())
+    layout.x = int(vid.display.width / 2 - scale * 160 + scale * layout.number())
+    layout.y = int(vid.display.height / 2 - scale * 120 + scale * layout.number())
     add_dirty_point(layout.x, layout.y)
     add_dirty_point(layout.x + scale * 159, layout.y + scale * 31)
     value = layout.number()
@@ -616,7 +625,7 @@ def _layout_client(layout: _Layout) -> None:
     cl_console.draw_string(x + scale * 32, y + scale * 24, f"Time:  {time}", scale)
     if not ci.icon:
         ci = cl.base_client_info
-    vid.Draw_PicScaled(x, y, ci.icon_name, scale)
+    vid.draw_pic_scaled(x, y, ci.icon_name, scale)
 
 
 def _layout_ctf(layout: _Layout) -> None:
@@ -634,7 +643,7 @@ def _layout_ctf(layout: _Layout) -> None:
 def _layout_picn(layout: _Layout) -> None:
     """picn <name>: an image by name."""
     name = layout.next()
-    _draw_pic(layout, name, *vid.Draw_GetPicSize(name))
+    _draw_pic(layout, name, *vid.pic_size(name))
 
 
 def _layout_num(layout: _Layout) -> None:
@@ -660,7 +669,7 @@ def _layout_health(layout: _Layout) -> None:
     else:
         color = 1
     if stats[shared.STAT_FLASHES] & 1:
-        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+        vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
     draw_field(layout.x, layout.y, color, 3, value, layout.scale)
 
 
@@ -675,7 +684,7 @@ def _layout_ammo(layout: _Layout) -> None:
     else:
         return
     if stats[shared.STAT_FLASHES] & 4:
-        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+        vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
     draw_field(layout.x, layout.y, color, 3, value, layout.scale)
 
 
@@ -686,7 +695,7 @@ def _layout_armor(layout: _Layout) -> None:
     if value < 1:
         return
     if stats[shared.STAT_FLASHES] & 2:
-        vid.Draw_PicScaled(layout.x, layout.y, "field_3", layout.scale)
+        vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
     draw_field(layout.x, layout.y, 0, 3, value, layout.scale)
 
 
@@ -727,11 +736,11 @@ def _layout_if(layout: _Layout) -> None:
 
 LAYOUT_COMMANDS: dict[str, Callable[[_Layout], None]] = {
     "xl": _layout_position("x", lambda layout: 0),
-    "xr": _layout_position("x", lambda layout: vid.viddef.width),
-    "xv": _layout_position("x", lambda layout: vid.viddef.width / 2 - layout.scale * 160),
+    "xr": _layout_position("x", lambda layout: vid.display.width),
+    "xv": _layout_position("x", lambda layout: vid.display.width / 2 - layout.scale * 160),
     "yt": _layout_position("y", lambda layout: 0),
-    "yb": _layout_position("y", lambda layout: vid.viddef.height),
-    "yv": _layout_position("y", lambda layout: vid.viddef.height / 2 - layout.scale * 120),
+    "yb": _layout_position("y", lambda layout: vid.display.height),
+    "yv": _layout_position("y", lambda layout: vid.display.height / 2 - layout.scale * 120),
     "pic": _layout_pic,
     "client": _layout_client,
     "ctf": _layout_ctf,
@@ -776,7 +785,7 @@ def _draw_speed() -> None:
     speed, speedxy = pmove.get_player_speed()
     if showspeed == 1:
         text = f"{speed:6.2f} ({speedxy:6.2f}) QU/s"
-        x = vid.viddef.width - int(scale * (len(text) * CHAR_SIZE + 2))
+        x = vid.display.width - int(scale * (len(text) * CHAR_SIZE + 2))
         y = 0
         showfps = cl_main.client.cvars.showfps.value
         if showfps == 1 or showfps == 2:
@@ -786,7 +795,7 @@ def _draw_speed() -> None:
             y = int(scale * 20)
         cl_console.draw_string(x, y, text, scale)
         add_dirty_point(x, y)
-        add_dirty_point(vid.viddef.width, y)
+        add_dirty_point(vid.display.width, y)
         return
     if scale != 1:
         scale -= 1  # smaller, at low resolutions
@@ -801,7 +810,7 @@ def _draw_speed() -> None:
 
 
 def _draw_right(text: str, y: float, scale: float) -> None:
-    x = vid.viddef.width - scale * (len(text) * CHAR_SIZE + 2)
+    x = vid.display.width - scale * (len(text) * CHAR_SIZE + 2)
     cl_console.draw_string(x, y, text, scale)
     add_dirty_point(x, y)
 
@@ -811,7 +820,7 @@ def _frame_counter() -> None:
     showfps = cl_main.client.cvars.showfps.value
     if showfps < 1:
         return
-    now = system.Sys_Microseconds()
+    now = system.microseconds()
     times = screen.frame_times
     times[screen.frame_index] = int(now - screen.frame_time)
     screen.frame_time = now
@@ -821,7 +830,7 @@ def _frame_counter() -> None:
     average = sum(counted) // len(counted)
     if showfps == 1:
         _draw_right(f"{1e6 / average:3.2f}fps"[:9], 0, scale)
-        add_dirty_point(vid.viddef.width, 0)
+        add_dirty_point(vid.display.width, 0)
         return
     # the C's names: "lowest" is the longest frame time
     lowest, highest = times[0], times[1]
@@ -832,12 +841,12 @@ def _frame_counter() -> None:
             highest = t
     _draw_right(f"Min: {1e6 / lowest:7.2f}fps, Max: {1e6 / highest:7.2f}fps, "
                 f"Avg: {1e6 / average:7.2f}fps"[:63], 0, scale)
-    add_dirty_point(vid.viddef.width, 0)
+    add_dirty_point(vid.display.width, 0)
     if showfps > 2:
         mean = sum(counted) / len(counted)
         _draw_right(f"Max: {0.001 * lowest:5.2f}ms, Min: {0.001 * highest:5.2f}ms, "
                     f"Avg: {0.001 * mean:5.2f}ms"[:63], scale * 10, scale)
-        add_dirty_point(vid.viddef.width, scale + 10)  # the C's slip: scale + 10
+        add_dirty_point(vid.display.width, scale + 10)  # the C's slip: scale + 10
 
 
 def draw_crosshair() -> None:
@@ -856,7 +865,7 @@ def draw_crosshair() -> None:
     color = np.array([cvars.crosshair_color_r.value, cvars.crosshair_color_g.value,
                       cvars.crosshair_color_b.value], dtype=np.float32)
     vrect = screen.vrect
-    vid.Draw_PicScaledCol(vrect.x + (vrect.width - screen.crosshair_width * scale) / 2,
+    vid.draw_pic_scaled_col(vrect.x + (vrect.width - screen.crosshair_width * scale) / 2,
                           vrect.y + (vrect.height - screen.crosshair_height * scale) / 2,
                           screen.crosshair_pic, scale, color)
 
@@ -864,7 +873,7 @@ def draw_crosshair() -> None:
 def _reset_palette() -> None:
     """Back to the game's palette, if a cinematic's is on."""
     if cl_main.cl.cinematic_palette_active:
-        vid.R_SetPalette(None)
+        vid.set_palette(None)
         cl_main.cl.cinematic_palette_active = False
 
 
@@ -902,7 +911,7 @@ def update_screen() -> None:
     cl = cl_main.cl
     # nothing while the loading plaque is up or the video mode changes
     if cls.disable_screen:
-        if system.Sys_Milliseconds() - cls.disable_screen > 120000:
+        if system.milliseconds() - cls.disable_screen > 120000:
             cls.disable_screen = 0
             clientserver.printf("Loading plaque timed out.\n")
         return
@@ -915,31 +924,31 @@ def update_screen() -> None:
         separations = [0.0]
 
     for i, separation in enumerate(separations):
-        vid.R_BeginFrame(separation)
+        vid.begin_frame(separation)
         if screen.draw_loading == 2:
             # the loading plaque over black
-            vid.R_EndWorldRenderpass()
+            vid.end_world_renderpass()
             if i == 0:
-                vid.R_SetPalette(None)
+                vid.set_palette(None)
             if i == len(separations) - 1:
                 screen.draw_loading = 0
             _draw_loading_plaque()
         elif cl.cinematic_time > 0:
             if cls.key_dest == client_h.KeyDest.MENU:
                 _reset_palette()
-                vid.R_EndWorldRenderpass()
+                vid.end_world_renderpass()
                 menu.draw()
             elif cls.key_dest == client_h.KeyDest.CONSOLE:
                 _reset_palette()
-                vid.R_EndWorldRenderpass()
+                vid.end_world_renderpass()
                 _draw_console()
             else:
-                vid.R_EndWorldRenderpass()
+                vid.end_world_renderpass()
                 cl_cin.cinematic.draw()
         else:
             _draw_view(separation)
     _frame_counter()
-    vid.R_EndFrame()
+    vid.end_frame()
 
 
 def _sky() -> None:
@@ -953,7 +962,7 @@ def _sky() -> None:
     if argc == 6:
         for i in range(3):
             axis[i] = float(shared_c.atof(cmdparser.Cmd_Argv(3 + i)))
-    vid.R_SetSky(cmdparser.Cmd_Argv(1), rotate, axis)
+    vid.set_sky(cmdparser.Cmd_Argv(1), rotate, axis)
 
 
 def _resize_view(step: int) -> Callable[[], None]:

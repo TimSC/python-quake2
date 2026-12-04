@@ -101,7 +101,7 @@ def _status(req: Request) -> None:
 
 
 def _ack(req: Request) -> None:
-    clientserver.printf(f"Ping acknowledge from {network.NET_AdrToString(req.adr)}\n")
+    clientserver.printf(f"Ping acknowledge from {network.address_to_string(req.adr)}\n")
 
 
 def _info(req: Request) -> None:
@@ -130,7 +130,7 @@ def _get_challenge(req: Request) -> None:
     forged ones.
     """
     number = issue_challenge(sv_init.svs.challenges, req.adr, frame.state.curtime,
-                             network.NET_CompareBaseAdr, rand.randk)
+                             network.same_host, rand.randk)
     req.reply(f"challenge {number} p=34")
 
 
@@ -150,9 +150,9 @@ def _direct_connect(req: Request) -> None:
     userinfo = req.arg(4)[:shared.MAX_INFO_STRING - 1]
 
     # the IP, so the game can filter by it
-    userinfo = shared_c.Info_SetValueForKey(userinfo, "ip", network.NET_AdrToString(adr))
+    userinfo = shared_c.Info_SetValueForKey(userinfo, "ip", network.address_to_string(adr))
 
-    local = network.NET_IsLocalAddress(adr)
+    local = network.net.is_local(adr)
     if sv_init.sv.attractloop and not local:
         # demo and cinematic servers are only for local clients
         clientserver.printf("Remote connect in attract loop.  Ignored.\n")
@@ -161,7 +161,7 @@ def _direct_connect(req: Request) -> None:
 
     if not local:
         refused = check_challenge(sv_init.svs.challenges, adr, challenge,
-                                  network.NET_CompareBaseAdr)
+                                  network.same_host)
         if refused:
             req.reply(f"print\n{refused}\n")
             return
@@ -173,13 +173,13 @@ def _direct_connect(req: Request) -> None:
         if cl.state < server_h.ClientState.CONNECTED:
             continue
         remote = cl.netchan.remote_address
-        if (network.NET_CompareBaseAdr(adr, remote)
+        if (network.same_host(adr, remote)
                 and (cl.netchan.qport == qport or adr.port == remote.port)):
             if not local:
                 clientserver.dprintf(
-                    f"{network.NET_AdrToString(adr)}:reconnect rejected : too soon\n")
+                    f"{network.address_to_string(adr)}:reconnect rejected : too soon\n")
                 return
-            clientserver.printf(f"{network.NET_AdrToString(adr)}:reconnect\n")
+            clientserver.printf(f"{network.address_to_string(adr)}:reconnect\n")
             sv_main.accept_client(cl, adr, qport, userinfo, challenge)
             return
 
@@ -200,7 +200,7 @@ def _rcon_valid(req: Request) -> bool:
 def _remote_command(req: Request) -> None:
     """An rcon command: run it, and send its console output back."""
     valid = _rcon_valid(req)
-    who = network.NET_AdrToString(req.adr)
+    who = network.address_to_string(req.adr)
     clientserver.printf("{} from {}:\n{}\n".format(
         "Rcon" if valid else "Bad rcon", who, req.packet_text))
 
@@ -239,11 +239,11 @@ def SV_ConnectionlessPacket() -> None:  # noqa: N802
     req = Request(netchan.net_from, args, line, packet_text)
 
     name = req.arg(0)
-    clientserver.dprintf(f"Packet {network.NET_AdrToString(req.adr)} : {name}\n")
+    clientserver.dprintf(f"Packet {network.address_to_string(req.adr)} : {name}\n")
 
     handler = COMMANDS.get(name)
     if handler is None:
-        who = network.NET_AdrToString(req.adr)
+        who = network.address_to_string(req.adr)
         clientserver.printf(f"bad connectionless packet from {who}:\n{line}\n")
         return
     handler(req)

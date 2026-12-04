@@ -63,7 +63,7 @@ def _set_master() -> None:
             break
         # into the slot it goes to (the C parses into slot i, which leaves
         # a gap after a bad address)
-        adr = network.NET_StringToAdr(cmdparser.Cmd_Argv(i))
+        adr = network.string_to_address(cmdparser.Cmd_Argv(i))
         if adr is None:
             clientserver.printf("Bad address: %s\n", cmdparser.Cmd_Argv(i))
             continue
@@ -71,7 +71,7 @@ def _set_master() -> None:
         if masters[slot].port == 0:
             masters[slot].port = shared_c.BigShort(common_h.PORT_MASTER)
 
-        clientserver.printf("Master server at %s\n", network.NET_AdrToString(masters[slot]))
+        clientserver.printf("Master server at %s\n", network.address_to_string(masters[slot]))
         clientserver.printf("Sending a ping.\n")
         netchan.out_of_band_print(common_h.NetSource.SERVER, masters[slot], "ping")
         slot += 1
@@ -272,7 +272,7 @@ def _status() -> None:
         frags = server_h.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
         clientserver.printf("%s", status_line(
             i, frags, cl, sv_init.svs.realtime - cl.lastmessage,
-            network.NET_AdrToString(cl.netchan.remote_address)))
+            network.address_to_string(cl.netchan.remote_address)))
     clientserver.printf("\n")
 
 
@@ -396,7 +396,7 @@ def _kill_server() -> None:
     if not sv_init.svs.initialized:
         return
     sv_main.SV_Shutdown("Server was killed.\n", False)
-    network.NET_Config(False)  # closes the sockets
+    network.net.config(False)  # closes the sockets
 
 
 def _server_command() -> None:

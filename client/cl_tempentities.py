@@ -26,6 +26,7 @@ from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 
 TE = shared.temp_event_t
 MAX_EXPLOSIONS = 64
@@ -81,7 +82,7 @@ PRECACHED_MODELS = (
     "models/objects/gibs/sm_meat/tris.md2",
     "models/objects/gibs/bone2/tris.md2",
 )
-from common.sizebuf import SizeBuffer
+
 PRECACHED_PICS = ("w_machinegun", "a_bullets", "i_health", "a_grenades")
 
 # TE_SPLASH's colors, by the kind of splash
@@ -234,7 +235,7 @@ def _read_dir(msg: SizeBuffer) -> np.ndarray:
 
 
 def _start_sound(pos: np.ndarray, sfx: Any, attenuation: float = shared.ATTN_NORM) -> None:
-    sound_c.S_StartSound(pos, 0, 0, sfx, 1, attenuation, 0)
+    sound_c.system.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
 
 
 class TempEntities:
@@ -256,28 +257,28 @@ class TempEntities:
         sounds = iter(SOUNDS.items())
         # the C's order: lightning and disrexp after the player's sounds
         for name, path in sounds:
-            self.sounds[name] = sound_c.S_RegisterSound(path)
+            self.sounds[name] = sound_c.system.register(path)
             if name == "watrexp":
                 break
         for path in PRECACHED_SOUNDS:
-            sound_c.S_RegisterSound(path)
-        self.footsteps = [sound_c.S_RegisterSound(path) for path in FOOTSTEP_SOUNDS]
+            sound_c.system.register(path)
+        self.footsteps = [sound_c.system.register(path) for path in FOOTSTEP_SOUNDS]
         for name, path in sounds:
-            self.sounds[name] = sound_c.S_RegisterSound(path)
+            self.sounds[name] = sound_c.system.register(path)
 
     def register_models(self) -> None:
         models = iter(MODELS.items())
         # the C's order: the precached models and pictures after powerscreen
         for name, path in models:
-            self.models[name] = vid.R_RegisterModel(path)
+            self.models[name] = vid.register_model(path)
             if name == "powerscreen":
                 break
         for path in PRECACHED_MODELS:
-            vid.R_RegisterModel(path)
+            vid.register_model(path)
         for pic in PRECACHED_PICS:
-            vid.Draw_FindPic(pic)
+            vid.find_pic(pic)
         for name, path in models:
-            self.models[name] = vid.R_RegisterModel(path)
+            self.models[name] = vid.register_model(path)
 
     def clear_models(self) -> None:
         """Forgets the models (the renderer is restarting) and what draws them."""
@@ -575,7 +576,7 @@ class TempEntities:
             beam, _ = self._beam_slot(self.beams, src, dest)
             if beam:
                 self._set_beam(beam, src, dest, model, start, end, None, 200)
-        sound_c.S_StartSound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
+        sound_c.system.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
                              shared.ATTN_NORM, 0)
 
     def _puff(self, msg: SizeBuffer, kind: int) -> None:
@@ -604,7 +605,7 @@ class TempEntities:
         elif kind == TE.TE_BOSSTPORT.value:
             # the boss teleporting to the station
             cl_effects.big_teleport_particles(pos)
-            _start_sound(pos, sound_c.S_RegisterSound("misc/bigtele.wav"), shared.ATTN_NONE)
+            _start_sound(pos, sound_c.system.register("misc/bigtele.wav"), shared.ATTN_NONE)
         elif kind == TE.TE_TRACKER_EXPLOSION.value:
             cl_effects.color_flash(pos, 0, 150, -1, -1, -1)
             cl_effects.color_explosion_particles(pos, 0, 1)

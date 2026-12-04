@@ -28,15 +28,16 @@ from __future__ import annotations
 import math
 import os
 import re
+
 import numpy as np
 import OpenGL.GL as GL
+
 from client import ref
-from client.refresh.gl1 import gl1_main, gl1_image, gl1_light, gl1_buffer
-from common import clientserver
-from q2data import md2 as q2md2
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_light, gl1_main
+from common import clientserver, sizebuf
 from common.header import shared
 from common.shared import shared as shared_c
-from common import sizebuf
+from q2data import md2 as q2md2
 
 """
 #include "header/local.h"

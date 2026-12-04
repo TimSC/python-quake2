@@ -32,17 +32,17 @@ import ctypes
 import numpy as np
 import OpenGL.GL as GL
 
+from client.refresh.files import images as files_images
+from client.refresh.gl3 import gl3_image, gl3_main, gl3_sdl, gl3_shaders
+from client.refresh.gl3.header import local
 from common import clientserver
 from common.header import shared
-from client.refresh.files import stb as files_stb
-from client.refresh.gl3.header import local
-from client.refresh.gl3 import gl3_main, gl3_image, gl3_shaders, gl3_sdl
 
 #include "header/local.h"
 
 #include "header/DG_dynarr.h"
 
-d_8to24table = [(0, 0, 0, 0)] * 256 #unsigned [256], Q2PORT: (r, g, b, a) per entry, as pcx.GetPCXPalette fills it
+d_8to24table = [(0, 0, 0, 0)] * 256 #unsigned [256], Q2PORT: (r, g, b, a) per entry, as files_pcx.load_palette gives it
 
 draw_chars = None #gl3image_t *
 
@@ -71,7 +71,7 @@ def GL3_Draw_InitLocal(): #void
 	global draw_chars, vbo2D, ebo2D, vao2D, vao2Dcolor
 
 	# load console characters
-	draw_chars = files_stb.R_FindPic("conchars", gl3_image.GL3_FindImage)
+	draw_chars = files_images.find_pic("conchars", gl3_image.GL3_FindImage)
 	if draw_chars is None:
 
 		clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
@@ -286,13 +286,13 @@ def GL3_DrawStringScaled(x, y, s, factor): #int, int, const char *, float
 
 def GL3_Draw_FindPic(name): #const char * (returns gl3image_t *)
 
-	return files_stb.R_FindPic(name, gl3_image.GL3_FindImage)
+	return files_images.find_pic(name, gl3_image.GL3_FindImage)
 
 def GL3_Draw_GetPicSize(pic): #int *, int *, const char * (returns w, h)
 
 	#gl3image_t *gl;
 
-	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
+	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
 
 	if gl is None:
 
@@ -302,31 +302,31 @@ def GL3_Draw_GetPicSize(pic): #int *, int *, const char * (returns w, h)
 
 def GL3_Draw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
 
-	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
+	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
 
 	if gl is None:
 
-		clientserver.printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf(f"Can't find pic: {pic}\n")
 		return
 
 	drawTexturedRectangle(gl.texnum, x, y, w, h, gl.sl, gl.tl, gl.sh, gl.th)
 
 def GL3_Draw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 
-	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
+	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
 	if gl is None:
 
-		clientserver.printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf(f"Can't find pic: {pic}\n")
 		return
 
 	drawTexturedRectangle(gl.texnum, x, y, gl.width*factor, gl.height*factor, gl.sl, gl.tl, gl.sh, gl.th)
 
 def GL3_Draw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, float, const float[3]
 
-	gl = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
+	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
 	if gl is None:
 
-		clientserver.printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf(f"Can't find pic: {pic}\n")
 		return
 
 	if gl3_image.gl3_scrap_dirty:
@@ -359,7 +359,7 @@ def GL3_Draw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 
 		return
 
-	image = files_stb.R_FindPic(pic, gl3_image.GL3_FindImage)
+	image = files_images.find_pic(pic, gl3_image.GL3_FindImage)
 	if image is None:
 
 		clientserver.printf("{}(): Can't find pic: {}\n".format("GL3_Draw_TileClear", pic))
@@ -586,8 +586,7 @@ def GL3_EndFrame(): #void
 	if gl3_main.gl3_show_draw_stats.value:
 
 		factor = 2.0 # TODO: like SCR_GetConsoleScale()
-		stbuf = "3D drawcalls: {} - 2D drawcalls: {} - buffer vtx data: {} - buffer uniforms: {}".format(
-		         num3D, num2D, numBufVtx, numBufUni)[:127]
+		stbuf = f"3D drawcalls: {num3D} - 2D drawcalls: {num2D} - buffer vtx data: {numBufVtx} - buffer uniforms: {numBufUni}"[:127]
 
 		GL3_DrawStringScaled(10, 5, stbuf, factor)
 		GL3_DrawCurrent2Dbatch()

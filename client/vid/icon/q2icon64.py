@@ -11,7 +11,7 @@ static const struct {
 	unsigned char pixel_data[64 * 64 * 4];
 } q2icon64 = {
 """
-class _q2icon64_t(object):
+class _q2icon64_t:
 
 	def __init__(self, width, height, bytes_per_pixel, pixel_data):
 

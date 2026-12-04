@@ -27,15 +27,33 @@ from __future__ import annotations
 
 import math
 import struct
+
 import numpy as np
 import OpenGL.GL as GL
 from OpenGL.GL import glGetString
+
 from client import ref
 from client.refresh import renderer
-from client.refresh.gl1 import gl1_draw, gl1_image, gl1_misc, gl1_model, gl1_warp, gl1_surf, gl1_mesh, gl1_light, \
-	gl1_scrap, gl1_buffer, gl1_sdl, gl1_lightmap, qgl
-from client.refresh.gl1.header import model, qgl as qgl_h
-from client.refresh.files import models as files_models, pcx as files_pcx, surf as files_surf
+from client.refresh.files import models as files_models
+from client.refresh.files import pcx as files_pcx
+from client.refresh.files import surf as files_surf
+from client.refresh.gl1 import (
+	gl1_buffer,
+	gl1_draw,
+	gl1_image,
+	gl1_light,
+	gl1_lightmap,
+	gl1_mesh,
+	gl1_misc,
+	gl1_model,
+	gl1_scrap,
+	gl1_sdl,
+	gl1_surf,
+	gl1_warp,
+	qgl,
+)
+from client.refresh.gl1.header import model
+from client.refresh.gl1.header import qgl as qgl_h
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
@@ -73,13 +91,13 @@ OPENGL_SPECIAL_BUFFER_MODE_NONE		= 0
 OPENGL_SPECIAL_BUFFER_MODE_STEREO	= 1
 OPENGL_SPECIAL_BUFFER_MODE_STENCIL	= 2
 
-class viddef_t(object):
+class viddef_t:
 	def __init__(self):
 		self.width, self.height = 0, 0 #int, coordinates from main game
 
 vid = viddef_t() #viddef_t
 
-class glconfig_t(object):
+class glconfig_t:
 
 	def __init__(self):
 
@@ -105,7 +123,7 @@ class glconfig_t(object):
 
 		self.max_anisotropy = 0.0 #float
 
-class glstate_t(object):
+class glstate_t:
 
 	def __init__(self):
 
@@ -301,7 +319,7 @@ def R_DrawSpriteModel(currententity, currentmodel): #entity_t *, const model_t *
 	# a single polygon without a surface cache
 	psprite = currentmodel.extradata
 
-	currententity.frame %= psprite.numframes
+	currententity.frame %= psprite.num_frames
 	frame = psprite.frames[currententity.frame]
 
 	# normal sprite
@@ -722,7 +740,7 @@ def R_SetupFrame(): #void
 
 		r_oldviewcluster = r_viewcluster
 		r_oldviewcluster2 = r_viewcluster2
-		leaf = files_models.Mod_PointInLeaf(r_origin, r_worldmodel.nodes[0]) # r_worldmodel->nodes
+		leaf = files_models.point_in_leaf(r_origin, r_worldmodel.nodes[0]) # r_worldmodel->nodes
 		r_viewcluster = r_viewcluster2 = leaf.cluster
 
 		# check above and below so crossing solid water doesn't draw wrong
@@ -733,7 +751,7 @@ def R_SetupFrame(): #void
 
 			shared.VectorCopy(r_origin, temp)
 			temp[2] -= 16
-			leaf = files_models.Mod_PointInLeaf(temp, r_worldmodel.nodes[0])
+			leaf = files_models.point_in_leaf(temp, r_worldmodel.nodes[0])
 
 			if (not (leaf.contents & shared.CONTENTS_SOLID) and
 				(leaf.cluster != r_viewcluster2)):
@@ -747,7 +765,7 @@ def R_SetupFrame(): #void
 
 			shared.VectorCopy(r_origin, temp)
 			temp[2] += 16
-			leaf = files_models.Mod_PointInLeaf(temp, r_worldmodel.nodes[0])
+			leaf = files_models.point_in_leaf(temp, r_worldmodel.nodes[0])
 
 			if (not (leaf.contents & shared.CONTENTS_SOLID) and
 				(leaf.cluster != r_viewcluster2)):
@@ -1118,7 +1136,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	R_SetupFrame()
 
-	files_surf.R_SetFrustum(vup, vpn, vright, r_origin, r_newrefdef.fov_x, r_newrefdef.fov_y,
+	files_surf.set_frustum(vup, vpn, vright, r_origin, r_newrefdef.fov_x, r_newrefdef.fov_y,
 		frustum)
 
 	R_SetupGL()
@@ -1139,9 +1157,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	if r_speeds.value:
 
-		clientserver.printf("{:4d} wpoly {:4d} epoly {} tex {} lmaps\n".format(
-				c_brush_polys, c_alias_polys, gl1_surf.c_visible_textures,
-				gl1_surf.c_visible_lightmaps))
+		clientserver.printf(f"{c_brush_polys:4d} wpoly {c_alias_polys:4d} epoly {gl1_surf.c_visible_textures} tex {gl1_surf.c_visible_lightmaps} lmaps\n")
 
 	if gl_state.stereo_mode == STEREO_MODE_NONE:
 
@@ -1359,7 +1375,7 @@ rserr_unknown = 2
 """
 def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (returns int, *pwidth, *pheight) (static)
 
-	clientserver.printf("Setting mode {}:".format(int(mode)))
+	clientserver.printf(f"Setting mode {int(mode)}:")
 
 	# mode -1 is not in the vid mode table - so we keep the values in pwidth
 	#   and pheight and don't even try to look up the mode info
@@ -1384,7 +1400,7 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 
 		pwidth, pheight = w, h
 
-	clientserver.printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
+	clientserver.printf(f" {pwidth}x{pheight} (vid_fullscreen {int(fullscreen)})\n")
 
 	# Q2PORT: the C's GLimp_InitGraphics() can change the size through the
 	# pointers; the port's returns only the result
@@ -1463,7 +1479,7 @@ def R_SetMode(): #void (returns qboolean)
 			clientserver.printf("ref_gl::R_SetMode() - invalid mode\n")
 			if gl_msaa_samples.value != 0.0:
 
-				clientserver.printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
+				clientserver.printf(f"gl_msaa_samples was {int(gl_msaa_samples.value)} - will try again with gl_msaa_samples = 0\n")
 				ri.Cvar_SetValue("r_msaa_samples", 0.0)
 				gl_msaa_samples.modified = False
 
@@ -1534,7 +1550,7 @@ def RI_Init(): #void (returns qboolean)
 	#ifdef DEBUG
 	#endif
 
-	files_pcx.GetPCXPalette(None, gl1_image.d_8to24table) # GetPCXPalette (&colormap, d_8to24table);
+	gl1_image.d_8to24table[:] = files_pcx.load_palette() # GetPCXPalette (&colormap, d_8to24table);
 	#free(colormap);
 
 	R_Register()
@@ -1659,7 +1675,7 @@ def RI_Init(): #void (returns qboolean)
 		gl_config.anisotropic = True
 		gl_config.max_anisotropy = float(GL.glGetFloatv(qgl_h.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
 
-		clientserver.printf("{}x\n".format(int(gl_config.max_anisotropy)))
+		clientserver.printf(f"{int(gl_config.max_anisotropy)}x\n")
 
 	else:
 
@@ -1948,30 +1964,30 @@ RI_SetPalette
 r_rawpalette = [0]*256 #unsigned[256];
 
 def RI_SetPalette (palette): #const unsigned char *
-	
+
 	#int		i;
 	global r_rawpalette
 
 	#byte *rp = ( byte * ) r_rawpalette;
 
 	if palette is not None:
-	
+
 		for i in range(256):
-		
+
 			c = [0, 0, 0, 0]
 			c[0] = gl1_image.gammatable[palette[i*3+0]]
 			c[1] = gl1_image.gammatable[palette[i*3+1]]
 			c[2] = gl1_image.gammatable[palette[i*3+2]]
 			c[3] = 0xff
 			r_rawpalette[i] = struct.unpack("<L", struct.pack("<BBBB", *c))[0]
-		
+
 	else:
-	
+
 		for i in range(256):
-		
+
 			c = gl1_image.d_8to24table[i]
 			r_rawpalette[i] = struct.unpack("<L", struct.pack("<BBBB", c[0], c[1], c[2], 0xff))[0]
-	
+
 	gl1_image.R_SetTexturePalette( r_rawpalette )
 
 	GL.glClearColor (0,0,0,0)

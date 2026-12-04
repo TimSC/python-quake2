@@ -69,7 +69,7 @@ class JoinServerMenu:
         if len(self.servers) == MAX_LOCAL_SERVERS:
             return
         info = info.lstrip(" ")
-        text = network.NET_AdrToString(address)
+        text = network.address_to_string(address)
         if any(s.name == info and s.address_text == text for s in self.servers):
             return
         self.servers.append(FoundServer(copy.copy(address), info[:79], text[:79]))
@@ -81,7 +81,8 @@ class JoinServerMenu:
         if (index >= len(self.servers)
                 or self.servers[index].name.lower() == NO_SERVER_STRING.lower()):
             return
-        cmdparser.Cbuf_AddText(f"connect {network.NET_AdrToString(self.servers[index].address)}\n")
+        address = network.address_to_string(self.servers[index].address)
+        cmdparser.Cbuf_AddText(f"connect {address}\n")
         menu.force_menu_off()
 
     def search(self, _: object = None) -> None:
@@ -90,12 +91,12 @@ class JoinServerMenu:
         qmenu.start_popup(menu.popup, "Searching for local servers. This\n"
                           "could take up to a minute, so\nplease be patient.", 2000)
         qmenu.draw_popup(320, 240, menu.popup)
-        vid.R_EndFrame()  # the popup shows only after a buffer swap
+        vid.end_frame()  # the popup shows only after a buffer swap
         cl_network.ping_servers()
 
     def open(self) -> None:
         scale = cl_screen.menu_scale()
-        self.menu.x = int(int(vid.viddef.width * 0.50) - 120 * scale)
+        self.menu.x = int(int(vid.display.width * 0.50) - 120 * scale)
         self.menu.items.clear()
         self.menu.banner = "m_banner_join_server"
         qmenu.add_item(self.menu, qmenu.Action(
@@ -132,8 +133,8 @@ class AddressBook:
 
     def open(self) -> None:
         scale = cl_screen.menu_scale()
-        self.menu.x = int(vid.viddef.width / 2 - (142 * scale))
-        self.menu.y = int(vid.viddef.height / (2 * scale) - 58)
+        self.menu.x = int(vid.display.width / 2 - (142 * scale))
+        self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = "m_banner_addressbook"
         self.menu.items.clear()
         self.fields = []
@@ -282,7 +283,7 @@ class StartServerMenu:
             if not self.maps:
                 qmenu.start_popup(menu.popup, "No maps were found\nin maps.lst or folders",
                                   2000)
-        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.x = int(vid.display.width * 0.50)
         self.menu.banner = "m_banner_start_server"
         self.menu.items.clear()
         self.map_list.itemnames = self.maps
@@ -403,7 +404,7 @@ class DMOptionsMenu:
 
     def open(self) -> None:
         flags = int(cvar.Cvar_VariableValue("dmflags"))
-        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
         ctf = menu.is_game("ctf")
         items: list[qmenu.MenuItem] = [option.item for option in FLAG_OPTIONS]
@@ -452,7 +453,7 @@ def _set_download(cvar_name: str) -> qmenu.Hook:
 def open_download_options() -> None:
     """The menu_downloadoptions command."""
     scale = cl_screen.menu_scale()
-    download_options.x = int(vid.viddef.width * 0.50)
+    download_options.x = int(vid.display.width * 0.50)
     download_options.items.clear()
     qmenu.add_item(download_options, qmenu.Separator(type=T.SEPARATOR, name="Download Options",
                                                      x=int(48 * scale)))

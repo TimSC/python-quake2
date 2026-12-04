@@ -190,8 +190,6 @@ def init() -> None:
         cmdparser.Cmd_AddCommand("quit", clientserver.quit_game)
 
     # the late subsystems
-    system.Sys_Init()
-    network.NET_Init()
     netchan.init()
     sv_main.SV_Init()
     cl_main.init()
@@ -210,20 +208,18 @@ def init() -> None:
 
 def main_loop() -> None:
     """The frames, for ever (system.main runs it after init)."""
-    oldtime = system.Sys_Microseconds()
+    oldtime = system.microseconds()
     while True:
         if not cvars.timedemo.value:
             # throttle the game a little bit
             if cvars.busywait.value:
-                spintime = system.Sys_Microseconds()
-                while True:
-                    # a hint to the CPU that this is a tight spin loop
-                    system.Sys_CpuPause()
-                    if system.Sys_Microseconds() - spintime >= 5:
-                        break
+                spintime = system.microseconds()
+                # Yamagi runs a CPU pause hint in this spin
+                while system.microseconds() - spintime < 5:
+                    pass
             else:
-                system.Sys_Nanosleep(5000)
-        newtime = system.Sys_Microseconds()
+                system.sleep(5000)
+        newtime = system.microseconds()
         state.curtime = int(newtime // 1000)
         run_frame(newtime - oldtime)
         oldtime = newtime
@@ -276,9 +272,9 @@ def run_frame(usec: int) -> None:
         if cvars.cl_maxfps.value > 250:
             cvar.Cvar_SetValue("cl_maxfps", 250)
 
-        vsync = vid.R_IsVSyncActive()
+        vsync = vid.is_vsync_active()
         is_async = cvars.cl_async.value != 0.0
-        rfps, pfps = frame_timing.target_rates(vsync, vid.GLimp_GetRefreshRate() if vsync else 0,
+        rfps, pfps = frame_timing.target_rates(vsync, vid.refresh_rate() if vsync else 0,
                                                cvars.vid_maxfps.value, cvars.cl_maxfps.value,
                                                is_async)
         clock = engine.clock
@@ -286,22 +282,22 @@ def run_frame(usec: int) -> None:
                                                  is_async)
 
         # the dedicated server's terminal console
-        while s := system.Sys_ConsoleInput():
+        while s := system.console_input():
             cmdparser.Cbuf_AddText(f"{s}\n")
         cmdparser.Cbuf_Execute()
 
         speeds = cvars.host_speeds.value
-        time_before = system.Sys_Milliseconds() if speeds else 0
+        time_before = system.milliseconds() if speeds else 0
         if packetframe:
             sv_main.SV_Frame(clock.server_delta)
             clock.server_ran()
-        time_between = system.Sys_Milliseconds() if speeds else 0
+        time_between = system.milliseconds() if speeds else 0
         if packetframe or renderframe:
             cl_main.run_frame(clock.packet_delta, clock.render_delta, clock.client_delta,
                               packetframe, renderframe)
             clock.client_ran()
         if speeds:
-            time_after = system.Sys_Milliseconds()
+            time_after = system.milliseconds()
             game = state.time_after_game - state.time_before_game
             ref = state.time_after_ref - state.time_before_ref
             clientserver.printf("all:%3i sv:%3i gm:%3i cl:%3i rf:%3i\n",

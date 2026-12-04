@@ -42,7 +42,7 @@ RENDERER_KINDS = {
     "gl4": RendererKind.GL4, "vk": RendererKind.VK, "soft": RendererKind.SOFT,
 }
 
-# (r_mode, name), sorted by name; must match vid.vid_modes
+# (r_mode, name), sorted by name; must match vid.MODES
 MODES = [
     (0, "[320 240   ]"), (1, "[400 300   ]"), (2, "[512 384   ]"),
     (3, "[640 400   ]"), (4, "[640 480   ]"), (5, "[800 500   ]"),
@@ -92,7 +92,7 @@ def pow2_position(value: float) -> int:
 
 
 def current_renderer() -> RendererKind:
-    return RENDERER_KINDS.get(vid.vid_renderer.string.lower(), RendererKind.CUSTOM)
+    return RENDERER_KINDS.get(vid.renderer_cvar().string.lower(), RendererKind.CUSTOM)
 
 
 def _slider(name: str, cvar_name: str, low: float, high: float, step: float = 0.0,
@@ -153,8 +153,8 @@ class VideoMenu:
 
     def _current_renderer_index(self) -> int:
         """The renderer list's entry for vid_renderer (the custom one if unknown)."""
-        if vid.vid_renderer.string in self.renderers:
-            return self.renderers.index(vid.vid_renderer.string)
+        if vid.video.cvars.renderer.string in self.renderers:
+            return self.renderers.index(vid.video.cvars.renderer.string)
         return len(self.renderers)
 
     def _renderer_items(self, kind: RendererKind) -> list[qmenu.MenuItem]:
@@ -209,8 +209,6 @@ class VideoMenu:
 
     def build(self) -> None:
         """Lays the menu out for the current renderer, from the cvars."""
-        if not vid.vid_renderer:
-            vid.vid_renderer = cvar.Cvar_Get("vid_renderer", "gl1", shared.CVAR_ARCHIVE)
         r_mode = cvar.Cvar_Get("r_mode", "4", 0)
         cvar.Cvar_Get("vid_displayindex", "0", shared.CVAR_ARCHIVE)
         r_vsync = cvar.Cvar_Get("r_vsync", "1", shared.CVAR_ARCHIVE)
@@ -219,7 +217,7 @@ class VideoMenu:
         kind = current_renderer()
 
         available = [(name, renderer) for name, renderer in RENDERERS
-                     if vid.VID_HasRenderer(renderer)]
+                     if vid.has_renderer(renderer)]
         self.renderers = [renderer for _, renderer in available]
         # the custom renderer last: shown, but the menu can't set it
         self.renderer.itemnames = [name for name, _ in available] + [CUSTOM_MODE_NAME]
@@ -236,7 +234,7 @@ class VideoMenu:
         self.uiscale.itemnames = UISCALE_NAMES
         self.uiscale.curvalue = self._uiscale_position()
         self.fullscreen.itemnames = FULLSCREEN_NAMES
-        self.fullscreen.curvalue = int(vid.vid_fullscreen.value)
+        self.fullscreen.curvalue = int(vid.video.cvars.fullscreen.value)
         self.vsync.itemnames = YESNO_NAMES
         self.vsync.curvalue = int(r_vsync.value != 0)
         self.anisotropic.itemnames = POW2_NAMES
@@ -252,7 +250,7 @@ class VideoMenu:
         if filter_position is not None:
             items.append(self.filter)
 
-        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
         self.menu.banner = "m_banner_video"
         y = 30
@@ -273,7 +271,7 @@ class VideoMenu:
 
     def _restart_needed_for_gles1(self, _: object) -> None:
         # Yamagi says so under SDL3 too; gles1 needs a restart for gamma
-        if vid.vid_renderer.string.lower() == "gles1":
+        if vid.renderer_cvar().string.lower() == "gles1":
             self._restart_needed(None)
 
     def _apply_filter(self, _: object) -> None:
@@ -320,7 +318,7 @@ class VideoMenu:
             for name in ("r_consolescale", "r_menuscale", "crosshair_scale"):
                 cvar.Cvar_SetValue(name, hud)
 
-        if vid.vid_fullscreen.value != self.fullscreen.curvalue:
+        if vid.video.cvars.fullscreen.value != self.fullscreen.curvalue:
             cvar.Cvar_SetValue("vid_fullscreen", self.fullscreen.curvalue)
             restart = True
         if self.fullscreen.curvalue == 2:

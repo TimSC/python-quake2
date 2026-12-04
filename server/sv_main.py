@@ -133,14 +133,14 @@ def _untrusted_data_error(err: Exception, what: str) -> None:
     developer 1.
     """
     clientserver.printf("{}: {} in {} from {}, ignored\n".format(
-        "SV_ReadPackets", type(err).__name__, what, network.NET_AdrToString(netchan.net_from)))
+        "SV_ReadPackets", type(err).__name__, what, network.address_to_string(netchan.net_from)))
     clientserver.dprintf("{}".format("".join(traceback.format_exception(err))))
 
 
 def _client_for_packet(qport: int) -> server_h.Client | None:
     for cl in _clients():
         if (cl.state != CS.FREE
-                and network.NET_CompareBaseAdr(netchan.net_from, cl.netchan.remote_address)
+                and network.same_host(netchan.net_from, cl.netchan.remote_address)
                 and cl.netchan.qport == qport):
             return cl
     return None
@@ -149,10 +149,10 @@ def _client_for_packet(qport: int) -> server_h.Client | None:
 def _read_packets() -> None:
     msg = netchan.net_message
     while True:
-        rx, netchan.net_from = network.NET_GetPacket(common_h.NetSource.SERVER,
-                                                     netchan.net_from, msg)
-        if not rx:
+        sender = network.net.get_packet(common_h.NetSource.SERVER, msg)
+        if sender is None:
             break
+        netchan.net_from = sender
 
         # a connectionless packet starts with 0xffffffff
         if msg.cursize >= 4 and struct.unpack_from("<i", msg.data, 0)[0] == -1:
@@ -229,7 +229,7 @@ def _run_game_frame() -> None:
     cvars = context.server.cvars
     sv = sv_init.sv
     if frame.cvars.host_speeds.value:
-        frame.state.time_before_game = system.Sys_Milliseconds()
+        frame.state.time_before_game = system.milliseconds()
 
     # the frame number moves on even when paused, or the delta compression
     # gets confused when a client has the "current" frame
@@ -246,7 +246,7 @@ def _run_game_frame() -> None:
             sv_init.svs.realtime = sv.time
 
     if frame.cvars.host_speeds.value:
-        frame.state.time_after_game = system.Sys_Milliseconds()
+        frame.state.time_after_game = system.milliseconds()
 
 
 def optimizations() -> int:
@@ -287,7 +287,7 @@ def SV_Frame(usec: int) -> None:  # noqa: N802
             if cvars.showclamp.value:
                 clientserver.printf("sv lowclamp\n")
             svs.realtime = sv.time - 100
-        network.NET_Sleep(sv.time - svs.realtime)
+        network.net.sleep(sv.time - svs.realtime)
         return
 
     _calc_pings()
@@ -325,7 +325,7 @@ def _master_heartbeat() -> None:
     status = status_string()  # as for a status packet
     for adr in context.server.masters:
         if adr.port:
-            clientserver.printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
+            clientserver.printf("Sending heartbeat to %s\n", network.address_to_string(adr))
             netchan.out_of_band_print(common_h.NetSource.SERVER, adr,
                                            "heartbeat\n" + status)
 
@@ -337,7 +337,7 @@ def _master_shutdown() -> None:
     for i, adr in enumerate(context.server.masters):
         if adr.port:
             if i > 0:
-                clientserver.printf("Sending heartbeat to %s\n", network.NET_AdrToString(adr))
+                clientserver.printf("Sending heartbeat to %s\n", network.address_to_string(adr))
             netchan.out_of_band_print(common_h.NetSource.SERVER, adr, "shutdown")
 
 

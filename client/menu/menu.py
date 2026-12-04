@@ -17,9 +17,9 @@ from client.menu import (
     qmenu,
     videomenu,
 )
-from client.sound import ogg
+from client.sound import music
 from client.sound import sound as sound_c
-from client.sound.header import vorbis
+from client.sound.music import MusicStatus
 from client.vid import vid
 from common import clientserver, cmdparser, cvar
 from common.header import common as common_h
@@ -62,13 +62,13 @@ def draw_banner(name: str | None) -> None:
     if not name:
         return
     scale = cl_screen.menu_scale()
-    width, _ = vid.Draw_GetPicSize(name)
-    vid.Draw_PicScaled(vid.viddef.width / 2 - (width * scale) / 2,
-                       vid.viddef.height / 2 - (110 * scale), name, scale)
+    width, _ = vid.pic_size(name)
+    vid.draw_pic_scaled(vid.display.width / 2 - (width * scale) / 2,
+                       vid.display.height / 2 - (110 * scale), name, scale)
 
 
 def _ogg_paused_with_game(status: int) -> bool:
-    return (cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and ogg.OGG_Status() == status
+    return (cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == status
             and not cl_main.cl.attract_loop)
 
 
@@ -97,10 +97,10 @@ def pop_menu(silent: bool = False) -> None:
     stack.layers.pop()
     if silent:
         return
-    sound_c.S_StartLocalSound(qmenu.MENU_OUT_SOUND)
+    sound_c.system.start_local_sound(qmenu.MENU_OUT_SOUND)
     if not stack.layers:
         force_menu_off()
-        if _ogg_paused_with_game(vorbis.PAUSE):
+        if _ogg_paused_with_game(MusicStatus.PAUSE):
             cmdparser.Cbuf_AddText("ogg toggle\n")
 
 
@@ -110,7 +110,7 @@ def push_menu(framework: qmenu.MenuFramework | None) -> None:
         return
     if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
         cvar.Cvar_Set("paused", "1")
-    if _ogg_paused_with_game(vorbis.PLAY):
+    if _ogg_paused_with_game(MusicStatus.PLAY):
         cmdparser.Cbuf_AddText("ogg toggle\n")
     if active_menu() is framework:
         pop_menu()
@@ -203,9 +203,9 @@ def draw_cursor(x: int, y: int, frame: int) -> None:
     scale = cl_screen.menu_scale()
     if not stack.cursor_cached:
         for i in range(NUM_CURSOR_FRAMES):
-            vid.Draw_FindPic(f"m_cursor{i}")
+            vid.find_pic(f"m_cursor{i}")
         stack.cursor_cached = True
-    vid.Draw_PicScaled(x * scale, y * scale, f"m_cursor{frame}", scale)
+    vid.draw_pic_scaled(x * scale, y * scale, f"m_cursor{frame}", scale)
 
 
 def init() -> None:
@@ -219,8 +219,8 @@ def init() -> None:
         cvar.Cvar_Get(f"adr{index}", "", shared.CVAR_ARCHIVE)
     for i in range(NUM_CURSOR_FRAMES):
         name = f"m_cursor{i}"
-        vid.Draw_FindPic(name)
-        stack.cursor_width = max(stack.cursor_width, vid.Draw_GetPicSize(name)[0])
+        vid.find_pic(name)
+        stack.cursor_width = max(stack.cursor_width, vid.pic_size(name)[0])
 
 
 def draw() -> None:
@@ -229,15 +229,15 @@ def draw() -> None:
         return
     cl_screen.dirty_screen()
     if cl_main.cl.cinematic_time > 0:
-        vid.Draw_Fill(0, 0, vid.viddef.width, vid.viddef.height, 0)
+        vid.draw_fill(0, 0, vid.display.width, vid.display.height, 0)
     else:
-        vid.Draw_FadeScreen()
+        vid.draw_fade_screen()
     framework = active_menu()
     if framework and framework.draw:
         framework.draw(framework)
     # after the menu is drawn, so caching its pictures doesn't delay the sound
     if stack.enter_sound:
-        sound_c.S_StartLocalSound(qmenu.MENU_IN_SOUND)
+        sound_c.system.start_local_sound(qmenu.MENU_IN_SOUND)
         stack.enter_sound = False
 
 
@@ -246,7 +246,7 @@ def keydown(key: int) -> None:
     if framework and framework.key:
         sound = framework.key(framework, key)
         if sound:
-            sound_c.S_StartLocalSound(sound)
+            sound_c.system.start_local_sound(sound)
 
 
 def free() -> None:

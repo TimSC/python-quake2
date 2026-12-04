@@ -29,15 +29,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from common import clientserver
-from common.header import shared
-from common.shared import shared as shared_c
 from client import ref
 from client.refresh import ref_shared
 from client.refresh.files import surf as files_surf
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model
 from client.refresh.gl3 import gl3_main, gl3_shaders, gl3_surf
+from client.refresh.gl3.header import local, model
+from common import clientserver
+from common.header import shared
+from common.shared import shared as shared_c
 
 #include "header/local.h"
 
@@ -106,7 +105,7 @@ def GL3_PushDlights(): #void
 		l = gl3_main.r_newrefdef.dlights[i]
 		# gl3UniDynLight* udl = &gl3state.uniLightsData.dynLights[i]; origin [0..2], _padding, color [4..6], intensity
 		udl = lightsData[i * 8:i * 8 + 8]
-		files_surf.R_MarkLights(l, 1 << i, gl3_main.gl3_worldmodel.nodes[0], r_dlightframecount, GL3_MarkSurfaceLights)
+		files_surf.mark_lights(l, 1 << i, gl3_main.gl3_worldmodel.nodes[0], r_dlightframecount, GL3_MarkSurfaceLights)
 
 		udl[0:3] = l.origin # VectorCopy(l->origin, udl->origin)
 		udl[4:7] = l.color # VectorCopy(l->color, udl->color)

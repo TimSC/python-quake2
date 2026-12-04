@@ -32,7 +32,7 @@ from client import (
 )
 from client.header import client as client_h
 from client.input import sdl2
-from client.sound import ogg
+from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
 from common import (
@@ -87,16 +87,16 @@ def _show_net_command(cmd: int) -> None:
 
 def register_sounds() -> None:
     """Registers the level's sounds (configstrings CS_SOUNDS on)."""
-    sound_c.S_BeginRegistration()
+    sound_c.system.begin_registration()
     cl_tempentities.temp_entities.register_sounds()
     cl = cl_main.cl
     for i in range(1, shared.MAX_SOUNDS):
         name = cl.configstrings[shared.CS_SOUNDS + i]
         if not name:
             break
-        cl.sound_precache[i] = sound_c.S_RegisterSound(name)
+        cl.sound_precache[i] = sound_c.system.register(name)
         sdl2.backend.update()  # keep the window responsive while loading
-    sound_c.S_EndRegistration()
+    sound_c.system.end_registration()
 
 
 def _no_lerp(state: shared.entity_state_t, current: shared.entity_state_t) -> bool:
@@ -382,12 +382,12 @@ def parse_baseline() -> None:
 
 
 def _register_default_clientinfo(ci) -> None:
-    ci.model = vid.R_RegisterModel("players/male/tris.md2")
+    ci.model = vid.register_model("players/male/tris.md2")
     ci.weapon_models[:] = [None] * client_h.MAX_CLIENTWEAPONMODELS
-    ci.weapon_models[0] = vid.R_RegisterModel("players/male/weapon.md2")
-    ci.skin = vid.R_RegisterSkin("players/male/grunt.pcx")
+    ci.weapon_models[0] = vid.register_model("players/male/weapon.md2")
+    ci.skin = vid.register_skin("players/male/grunt.pcx")
     ci.icon_name = "/players/male/grunt_i.pcx"
-    ci.icon = vid.Draw_FindPic(ci.icon_name)
+    ci.icon = vid.find_pic(ci.icon_name)
 
 
 def load_clientinfo(ci, text: str) -> None:
@@ -412,29 +412,29 @@ def load_clientinfo(ci, text: str) -> None:
         model_name = skin_text[:cut]
         skin_name = skin_text[len(model_name) + 1:][:shared.MAX_QPATH - 1]
 
-        ci.model = vid.R_RegisterModel(f"players/{model_name}/tris.md2")
+        ci.model = vid.register_model(f"players/{model_name}/tris.md2")
         if not ci.model:
             model_name = "male"
-            ci.model = vid.R_RegisterModel("players/male/tris.md2")
+            ci.model = vid.register_model("players/male/tris.md2")
 
-        ci.skin = vid.R_RegisterSkin(f"players/{model_name}/{skin_name}.pcx")
+        ci.skin = vid.register_skin(f"players/{model_name}/{skin_name}.pcx")
         if not ci.skin and shared_c.Q_stricmp(model_name, "male"):
             # the male model may have the skin (CTF's skins)
             model_name = "male"
-            ci.model = vid.R_RegisterModel("players/male/tris.md2")
-            ci.skin = vid.R_RegisterSkin(f"players/male/{skin_name}.pcx")
+            ci.model = vid.register_model("players/male/tris.md2")
+            ci.skin = vid.register_skin(f"players/male/{skin_name}.pcx")
         if not ci.skin:
-            ci.skin = vid.R_RegisterSkin(f"players/{model_name}/grunt.pcx")
+            ci.skin = vid.register_skin(f"players/{model_name}/grunt.pcx")
 
         for i, weapon in enumerate(cl_view.view.weapon_models):
-            ci.weapon_models[i] = vid.R_RegisterModel(f"players/{model_name}/{weapon}")
+            ci.weapon_models[i] = vid.register_model(f"players/{model_name}/{weapon}")
             if not ci.weapon_models[i] and model_name == "cyborg":
-                ci.weapon_models[i] = vid.R_RegisterModel(f"players/male/{weapon}")
+                ci.weapon_models[i] = vid.register_model(f"players/male/{weapon}")
             if not cl_main.client.cvars.vwep.value:
                 break  # only the first without view weapons
 
         ci.icon_name = f"/players/{model_name}/{skin_name}_i.pcx"
-        ci.icon = vid.Draw_FindPic(ci.icon_name)
+        ci.icon = vid.find_pic(ci.icon_name)
 
     # valid only with every part
     if not ci.skin or not ci.icon or not ci.model or not ci.weapon_models[0]:
@@ -481,19 +481,19 @@ def parse_configstring() -> None:
         cl_lights.light_styles.set(index - shared.CS_LIGHTS, text)
     elif index == shared.CS_CDTRACK:
         if cl.refresh_prepped:
-            ogg.OGG_PlayTrack(text, True, True)
+            music.player.play_track(text, True, True)
     elif _in_range(index, shared.CS_MODELS, shared.MAX_MODELS):
         if cl.refresh_prepped:
             n = index - shared.CS_MODELS
-            cl.model_draw[n] = vid.R_RegisterModel(text)
+            cl.model_draw[n] = vid.register_model(text)
             cl.model_clip[n] = collision.world.inline_model(text) if text[:1] == "*" else None
     # the C uses MAX_MODELS for the sounds' and images' ranges too
     elif _in_range(index, shared.CS_SOUNDS, shared.MAX_MODELS):
         if cl.refresh_prepped:
-            cl.sound_precache[index - shared.CS_SOUNDS] = sound_c.S_RegisterSound(text)
+            cl.sound_precache[index - shared.CS_SOUNDS] = sound_c.system.register(text)
     elif _in_range(index, shared.CS_IMAGES, shared.MAX_MODELS):
         if cl.refresh_prepped:
-            cl.image_precache[index - shared.CS_IMAGES] = vid.Draw_FindPic(text)
+            cl.image_precache[index - shared.CS_IMAGES] = vid.find_pic(text)
     elif _in_range(index, shared.CS_PLAYERSKINS, shared.MAX_CLIENTS):
         if cl.refresh_prepped and changed:
             parse_clientinfo(index - shared.CS_PLAYERSKINS)
@@ -536,7 +536,7 @@ def parse_start_sound() -> None:
         return
     sfx = cl_main.cl.sound_precache[sound_num]
     if sfx:
-        sound_c.S_StartSound(pos, entnum, channel, sfx, volume, attenuation, offset)
+        sound_c.system.start_sound(pos, entnum, channel, sfx, volume, attenuation, offset)
 
 
 # --- the commands of a server message --------------------------------------
@@ -561,7 +561,7 @@ def _print() -> None:
         _shownet("END OF MESSAGE")
         return
     if level == shared.PRINT_CHAT:
-        sound_c.S_StartLocalSound("misc/talk.wav")
+        sound_c.system.start_local_sound("misc/talk.wav")
         cl_console.console.ormask = 128  # chat in the other colour
     clientserver.printf("%s", (_msg()).read_string())
     cl_console.console.ormask = 0

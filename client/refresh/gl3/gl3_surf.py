@@ -32,15 +32,14 @@ import ctypes
 import numpy as np
 import OpenGL.GL as GL
 
-from q2data import bsp as q2bsp
-from common.header import shared
-from common.shared import shared as shared_c
 from client import ref
 from client.refresh import ref_shared
 from client.refresh.files import surf as files_surf
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model
-from client.refresh.gl3 import gl3_main, gl3_image, gl3_light, gl3_model, gl3_shaders, gl3_warp
+from client.refresh.gl3 import gl3_image, gl3_light, gl3_main, gl3_model, gl3_shaders, gl3_warp
+from client.refresh.gl3.header import local, model
+from common.header import shared
+from common.shared import shared as shared_c
+from q2data import bsp as q2bsp
 
 #include <assert.h>
 #include <stddef.h> // ofsetof()
@@ -262,7 +261,7 @@ def RenderBrushPoly(currententity, fa, drawCmd): #entity_t *, msurface_t *, gl3d
 
 	gl3_main.c_brush_polys += 1
 
-	image = files_surf.R_TextureAnimation(currententity, fa.texinfo)
+	image = files_surf.texture_animation(currententity, fa.texinfo)
 	drawCmd.texnum = image.texnum
 
 	if fa.flags & model.SURF_DRAWTURB:
@@ -378,7 +377,7 @@ def DrawTextureChains(currententity): #entity_t *
 
 def RenderLightmappedPoly(currententity, surf, drawCmd): #entity_t *, msurface_t *, gl3drawCmd_t
 
-	image = files_surf.R_TextureAnimation(currententity, surf.texinfo)
+	image = files_surf.texture_animation(currententity, surf.texinfo)
 
 
 	assert (surf.texinfo.flags & (shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66 | shared.SURF_WARP)) == 0, \
@@ -415,7 +414,7 @@ def DrawInlineBModel(currententity, currentmodel, drawCmd): #entity_t *, gl3mode
 	for k in range(gl3_main.r_newrefdef.num_dlights):
 
 		lt = gl3_main.r_newrefdef.dlights[k]
-		files_surf.R_MarkLights(lt, 1 << k, currentmodel.nodes[currentmodel.firstnode],
+		files_surf.mark_lights(lt, 1 << k, currentmodel.nodes[currentmodel.firstnode],
 			gl3_light.r_dlightframecount, gl3_light.GL3_MarkSurfaceLights)
 
 	if currententity.flags & shared.RF_TRANSLUCENT:
@@ -486,7 +485,7 @@ def GL3_DrawBrushModel(e, currentmodel): #entity_t *, gl3model_t *
 		shared.VectorAdd(e.origin, currentmodel.mins, mins)
 		shared.VectorAdd(e.origin, currentmodel.maxs, maxs)
 
-	if gl3_main.r_cull.value and files_surf.R_CullBox(mins, maxs, gl3_main.frustum):
+	if gl3_main.r_cull.value and files_surf.cull_box(mins, maxs, gl3_main.frustum):
 
 		return
 
@@ -539,7 +538,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 
 		return
 
-	if gl3_main.r_cull.value and files_surf.R_CullBox(node.minmaxs[0:3], node.minmaxs[3:6], gl3_main.frustum):
+	if gl3_main.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6], gl3_main.frustum):
 
 		return
 
@@ -550,7 +549,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 
 		# check for door connected areas
 		# check for door connected areas
-		if not files_surf.R_AreaVisible(gl3_main.r_newrefdef.areabits, pleaf):
+		if not files_surf.area_visible(gl3_main.r_newrefdef.areabits, pleaf):
 			return # not visible
 
 		for mark in pleaf.firstmarksurface[:pleaf.nummarksurfaces]:
@@ -608,7 +607,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 
 			# add to the translucent chain
 			gl3_alpha_surfaces.append(surf)
-			surf.texinfo.image = files_surf.R_TextureAnimation(currententity, surf.texinfo)
+			surf.texinfo.image = files_surf.texture_animation(currententity, surf.texinfo)
 
 		else:
 
@@ -627,7 +626,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 			if True:
 
 				# the polygon is visible, so add it to the texture sorted chain
-				image = files_surf.R_TextureAnimation(currententity, surf.texinfo)
+				image = files_surf.texture_animation(currententity, surf.texinfo)
 				if image.texturechain is None:
 					image.texturechain = []
 				image.texturechain.append(surf) # surf->texturechain = image->texturechain; image->texturechain = surf;

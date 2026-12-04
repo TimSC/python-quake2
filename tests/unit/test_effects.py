@@ -67,8 +67,8 @@ def flash_message(entity: int, number: int) -> SizeBuffer:
 def world(monkeypatch):
     """A client with a fresh light and particle pool, recording sounds."""
     sounds = []
-    monkeypatch.setattr(cl_effects.sound_c, "S_RegisterSound", lambda name: name)
-    monkeypatch.setattr(cl_effects.sound_c, "S_StartSound",
+    monkeypatch.setattr(cl_effects.sound_c.system, "register", lambda name: name)
+    monkeypatch.setattr(cl_effects.sound_c.system, "start_sound",
                         lambda origin, ent, channel, sfx, volume, attn, ofs:
                         sounds.append((ent, channel, sfx, volume, ofs)))
     monkeypatch.setattr(cl_lights, "dynamic_lights", cl_lights.DynamicLights())

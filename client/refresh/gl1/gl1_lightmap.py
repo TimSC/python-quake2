@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 import OpenGL.GL as GL
+
 from client import ref
 from client.refresh.gl1 import gl1_image, gl1_light, gl1_main, gl1_surf
 from client.refresh.gl1.header import model

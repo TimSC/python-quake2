@@ -23,12 +23,13 @@ from __future__ import annotations
 import os
 
 from backends import sdl
-from common import cvar
-from common import clientserver
-from common.header import common as common_h
-from common.header import shared
 from client.vid import vid
 from client.vid.icon import q2icon64 as q2icon64_h
+from common import clientserver, cvar
+from common.header import common as common_h
+from common.header import shared
+
+
 # Q2PORT: the C glimp calls the active renderer via the re.* / ri.* globals, not a fixed
 # module. The port resolves the active renderer (gl1 or gl3) lazily, per vid_renderer.
 def _renderer():
@@ -47,7 +48,7 @@ Q2PORT: SDL is backends/sdl.py, the SDL calls done with pyglet
 glimp_refreshRate = -1.0 #float
 
 # glw_linux.h; used by qgl_linux's gl logging
-class glwstate_t(object):
+class glwstate_t:
 
 	def __init__(self):
 
@@ -110,7 +111,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 	#  * https://github.com/libsdl-org/SDL/issues/3656
 	sdl.SDL_SetHint(sdl.SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "1")
 
-	window = sdl.SDL_CreateWindow("{}".format(common_h.APPNAME), last_position_x, last_position_y, w, h, flags) # Q2PORT: APPNAME, the C has "Yamagi Quake II"
+	window = sdl.SDL_CreateWindow(f"{common_h.APPNAME}", last_position_x, last_position_y, w, h, flags) # Q2PORT: APPNAME, the C has "Yamagi Quake II"
 
 	if window:
 
@@ -132,7 +133,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 				sdl.SDL_DestroyWindow(window)
 				window = None
 
-				clientserver.printf("Can't get display mode: {}\n".format(sdl.SDL_GetError()))
+				clientserver.printf(f"Can't get display mode: {sdl.SDL_GetError()}\n")
 
 				return False
 
@@ -154,7 +155,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 				sdl.SDL_DestroyWindow(window)
 				window = None
 
-				clientserver.printf("Can't force resolution to {}x{}: {}\n".format(w, h, sdl.SDL_GetError()))
+				clientserver.printf(f"Can't force resolution to {w}x{h}: {sdl.SDL_GetError()}\n")
 
 				return False
 
@@ -170,7 +171,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 				sdl.SDL_DestroyWindow(window)
 				window = None
 
-				clientserver.printf("Can't get display mode: {}\n".format(sdl.SDL_GetError()))
+				clientserver.printf(f"Can't get display mode: {sdl.SDL_GetError()}\n")
 
 				return False
 
@@ -179,7 +180,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 				sdl.SDL_DestroyWindow(window)
 				window = None
 
-				clientserver.printf("Still in wrong display mode: {}x{} instead of {}x{}\n".format(real_mode.w, real_mode.h, w, h))
+				clientserver.printf(f"Still in wrong display mode: {real_mode.w}x{real_mode.h} instead of {w}x{h}\n")
 
 				return False
 
@@ -199,18 +200,16 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 				closest_mode = sdl.SDL_GetClosestDisplayMode(last_display, requested_mode)
 				if closest_mode is None:
 
-					clientserver.printf("SDL was unable to find a mode close to {}x{}@{}\n".format(w, h, requested_mode.refresh_rate))
+					clientserver.printf(f"SDL was unable to find a mode close to {w}x{h}@{requested_mode.refresh_rate}\n")
 					cvar.Cvar_SetValue("vid_rate", -1)
 
 				else:
 
-					clientserver.printf("User requested {}x{}@{}, setting closest mode {}x{}@{}\n".format(
-							w, h, requested_mode.refresh_rate, w, h, closest_mode.refresh_rate))
+					clientserver.printf(f"User requested {w}x{h}@{requested_mode.refresh_rate}, setting closest mode {w}x{h}@{closest_mode.refresh_rate}\n")
 
 					if sdl.SDL_SetWindowDisplayMode(window, closest_mode) != 0:
 
-						clientserver.printf("Couldn't switch to mode {}x{}@{}, staying at current mode\n".format(
-								w, h, closest_mode.refresh_rate))
+						clientserver.printf(f"Couldn't switch to mode {w}x{h}@{closest_mode.refresh_rate}, staying at current mode\n")
 						cvar.Cvar_SetValue("vid_rate", -1)
 
 					else:
@@ -219,7 +218,7 @@ def CreateSDLWindow(flags: int, w: int, h: int)->bool: #int, int, int (returns q
 
 	else:
 
-		clientserver.printf("Creating window failed: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"Creating window failed: {sdl.SDL_GetError()}\n")
 		return False
 
 	return True
@@ -247,7 +246,7 @@ def GetWindowSize()->tuple: #int*, int* (returns qboolean, *w, *h)
 	ret, m = sdl.SDL_GetWindowDisplayMode(window)
 	if ret != 0:
 
-		clientserver.printf("Can't get Displaymode: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"Can't get Displaymode: {sdl.SDL_GetError()}\n")
 
 		return False, 0, 0
 
@@ -262,7 +261,7 @@ def InitDisplayIndices(): #void
 	for i in range(num_displays):
 
 		# There are a maximum of 12 digits in 32 bit int + 1 for the NULL terminator.
-		displayindices.append("{}".format(i))
+		displayindices.append(f"{i}")
 
 	# The last entry is NULL to indicate the list of strings ends.
 	displayindices.append(None)
@@ -284,7 +283,7 @@ def PrintDisplayModes(): #void
 
 	if nummodes < 1:
 
-		clientserver.printf("Can't get display modes: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"Can't get display modes: {sdl.SDL_GetError()}\n")
 		return
 
 	for i in range(nummodes):
@@ -292,10 +291,10 @@ def PrintDisplayModes(): #void
 		ret, mode = sdl.SDL_GetDisplayMode(curdisplay, i)
 		if ret != 0:
 
-			clientserver.printf("Can't get display mode: {}\n".format(sdl.SDL_GetError()))
+			clientserver.printf(f"Can't get display mode: {sdl.SDL_GetError()}\n")
 			return
 
-		clientserver.printf(" - Mode {:2}: {}x{}@{}\n".format(i, mode.w, mode.h, mode.refresh_rate))
+		clientserver.printf(f" - Mode {i:2}: {mode.w}x{mode.h}@{mode.refresh_rate}\n")
 
 """
  * Sets the window icon
@@ -387,14 +386,14 @@ def GLimp_Init()->bool: #void (returns qboolean)
 
 		if sdl.SDL_Init(sdl.SDL_INIT_VIDEO) == -1:
 
-			clientserver.printf("Couldn't init SDL video: {}.\n".format(sdl.SDL_GetError()))
+			clientserver.printf(f"Couldn't init SDL video: {sdl.SDL_GetError()}.\n")
 
 			return False
 
 		version = sdl.SDL_GetVersion()
 		clientserver.printf("-------- vid initialization --------\n")
 		clientserver.printf("pyglet version is: {}.{}.{}\n".format(*version)) # Q2PORT: pyglet stands in for SDL
-		clientserver.printf("SDL video driver is \"{}\".\n".format(sdl.SDL_GetCurrentVideoDriver()))
+		clientserver.printf(f"SDL video driver is \"{sdl.SDL_GetCurrentVideoDriver()}\".\n")
 
 		num_displays = sdl.SDL_GetNumVideoDisplays()
 		InitDisplayIndices()
@@ -499,7 +498,7 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 	# Is the surface used?
 	if window:
 
-		vid.re.shutdown_context()
+		vid.video.renderer.shutdown_context()
 		ShutdownGraphics()
 
 		window = None
@@ -513,7 +512,7 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 	# FIXME: This is no longer necessary, the renderer
 	# could and should pass the flags when calling this
 	# function.
-	flags = vid.re.prepare_for_window()
+	flags = vid.video.renderer.prepare_for_window()
 
 	if flags == -1:
 
@@ -542,7 +541,7 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 
 					msaa_samples //= 2
 
-				clientserver.printf("SDL SetVideoMode failed: {}\n".format(sdl.SDL_GetError()))
+				clientserver.printf(f"SDL SetVideoMode failed: {sdl.SDL_GetError()}\n")
 				clientserver.printf("Reverting to {} r_mode {} ({}x{}) with {}x MSAA.\n".format(
 					        "fullscreen" if (flags & fs_flag) else "windowed",
 					        int(cvar.Cvar_VariableValue("r_mode")), width, height,
@@ -558,7 +557,7 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 
 			elif width != 640 or height != 480 or (flags & fs_flag):
 
-				clientserver.printf("SDL SetVideoMode failed: {}\n".format(sdl.SDL_GetError()))
+				clientserver.printf(f"SDL SetVideoMode failed: {sdl.SDL_GetError()}\n")
 				clientserver.printf("Reverting to windowed r_mode 4 (640x480).\n")
 
 				# Try to recover
@@ -591,14 +590,14 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 	ret, mode = sdl.SDL_GetCurrentDisplayMode(curdisplay)
 	if ret != 0:
 
-		clientserver.printf("Can't get current display mode: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"Can't get current display mode: {sdl.SDL_GetError()}\n")
 
 	else:
 
-		clientserver.printf("Real display mode: {}x{}@{}\n".format(mode.w, mode.h, mode.refresh_rate))
+		clientserver.printf(f"Real display mode: {mode.w}x{mode.h}@{mode.refresh_rate}\n")
 
 	# Initialize rendering context.
-	if not vid.re.init_context(window):
+	if not vid.video.renderer.init_context(window):
 
 		# InitContext() should have logged an error.
 		return False
@@ -614,7 +613,7 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 
 		if fullscreen != 2:
 
-			vid.viddef.width, vid.viddef.height = vid.re.get_drawable_size()
+			vid.display.width, vid.display.height = vid.video.renderer.get_drawable_size()
 
 		else:
 
@@ -622,13 +621,13 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 
 			if r_mode.value == -2:
 
-				vid.viddef.width, vid.viddef.height = vid.re.get_drawable_size()
+				vid.display.width, vid.display.height = vid.video.renderer.get_drawable_size()
 
 			else:
 
 				# User likes it broken.
-				vid.viddef.width = pwidth
-				vid.viddef.height = pheight
+				vid.display.width = pwidth
+				vid.display.height = pheight
 
 	else:
 
@@ -640,10 +639,10 @@ def GLimp_InitGraphics(fullscreen: int, pwidth: int, pheight: int)->bool: #int, 
 		#
 		# Work around that by always using the resolution and
 		# not the drawable size when we are not high dpi aware.
-		vid.viddef.width = pwidth
-		vid.viddef.height = pheight
+		vid.display.width = pwidth
+		vid.display.height = pheight
 
-	clientserver.printf("Drawable size: {}x{}\n".format(vid.viddef.width, vid.viddef.height))
+	clientserver.printf(f"Drawable size: {vid.display.width}x{vid.display.height}\n")
 
 	# Set the window icon - For SDL2, this must be done after creating the window
 	SetSDLIcon()
@@ -683,7 +682,7 @@ def GLimp_GrabInput(grab: bool): #qboolean
 	if sdl.SDL_SetRelativeMouseMode(True if grab else False) < 0 and not seen_error:
 
 		seen_error = True
-		clientserver.printf("WARNING: Setting Relative Mousemode failed, reason: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"WARNING: Setting Relative Mousemode failed, reason: {sdl.SDL_GetError()}\n")
 		clientserver.printf("         You should probably update to SDL 2.0.3 or newer!\n")
 
 """
@@ -746,8 +745,7 @@ def GLimp_GetDesktopMode()->tuple: #int *, int * (returns qboolean, *pwidth, *ph
 	if ret != 0:
 
 		# In case of error...
-		clientserver.printf("Can't detect default desktop mode: {}\n".format(
-				sdl.SDL_GetError()))
+		clientserver.printf(f"Can't detect default desktop mode: {sdl.SDL_GetError()}\n")
 		return False, 0, 0
 
 	return True, mode.w, mode.h

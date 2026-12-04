@@ -144,7 +144,7 @@ def write_level_file() -> None:
 
     # Yamagi changes the working directory and passes a relative name; the
     # full path does the same
-    system.Sys_Mkdir(current)
+    system.make_dir(current)
     context.server.game.write_level(f"{current}/{sv_init.sv.name}.sav")
 
 
@@ -207,7 +207,7 @@ def write_server_file(autosave: bool) -> None:
         f.write(_padded(var.string, CVAR_VALUE_SIZE))
     f.close()
 
-    system.Sys_Mkdir(current)
+    system.make_dir(current)
     context.server.game.write_game(f"{current}/game.ssv", autosave)
 
 

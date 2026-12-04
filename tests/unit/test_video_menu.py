@@ -17,10 +17,11 @@ def video(monkeypatch):
     registry = CvarRegistry()
     monkeypatch.setattr(cvar, "registry", registry)
     vid = videomenu.vid
-    monkeypatch.setattr(vid, "vid_renderer", registry.get("vid_renderer", "gl1", 0))
-    monkeypatch.setattr(vid, "vid_fullscreen", registry.get("vid_fullscreen", "0", 0))
-    monkeypatch.setattr(vid, "viddef", SimpleNamespace(width=640, height=480))
-    monkeypatch.setattr(vid, "VID_HasRenderer", lambda name: name in ("gl1", "gl3"))
+    monkeypatch.setattr(vid.video, "cvars", vid.VideoCvars(
+        gamma=registry.get("vid_gamma", "1", 0), fullscreen=registry.get("vid_fullscreen", "0", 0),
+        renderer=registry.get("vid_renderer", "gl1", 0)))
+    monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(vid, "has_renderer", lambda name: name in ("gl1", "gl3"))
     monkeypatch.setattr(videomenu.qmenu.cl_screen, "menu_scale", lambda: 1)
     commands = []
     monkeypatch.setattr(videomenu.cmdparser, "Cbuf_AddText", commands.append)

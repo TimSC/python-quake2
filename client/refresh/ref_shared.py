@@ -25,10 +25,11 @@
 """
 from __future__ import annotations
 
-import numpy as np
 from enum import Enum
+
+import numpy as np
+
 from client import ref
-from common.header import shared
 
 
 # skins will be outline flood filled and mip mapped
@@ -70,14 +71,14 @@ SURF_UNDERWATER = 0x80
 
 
 # in memory representation
-class mvertex_t(object):
+class mvertex_t:
 
 	def __init__(self):
 
 		self.position = np.zeros((3,), dtype=np.float32) #vec3_t
 
 
-class medge_t(object):
+class medge_t:
 
 	def __init__(self):
 
@@ -85,7 +86,7 @@ class medge_t(object):
 		self.cachededgeoffset = 0 #unsigned int
 
 
-class mtexinfo_t(object):
+class mtexinfo_t:
 
 	def __init__(self):
 
@@ -98,7 +99,7 @@ class mtexinfo_t(object):
 
 CONTENTS_NODE = -1
 
-class mnode_t(object):
+class mnode_t:
 
 	def __init__(self):
 
@@ -112,7 +113,7 @@ class mnode_t(object):
 		self.numsurfaces = 0 #unsigned short
 
 
-class mleaf_t(object):
+class mleaf_t:
 
 	def __init__(self):
 

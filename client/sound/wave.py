@@ -24,21 +24,20 @@
  * =======================================================================
 """
 
-from client.sound.header import local as sound_local
+from client.sound.sfx import WavInfo
 from common import clientserver
 from common.header import shared
-from q2data import FormatError
-from q2data import wav
+from q2data import FormatError, wav
 
 
-def GetWavinfo(name: str, data: bytes, length: int) -> sound_local.wavinfo_t:  # noqa: N802
+def read_wav_info(name: str, data: bytes, length: int) -> WavInfo:
     """The format and sample range of a WAV file.
 
     A file that can't be read prints why and gives an empty info (0
     channels), which the sound loader refuses. A loop longer than the sound
     drops to the console, as in Quake II.
     """
-    info = sound_local.wavinfo_t()
+    info = WavInfo()
     if data is None:
         return info
     try:
@@ -55,7 +54,7 @@ def GetWavinfo(name: str, data: bytes, length: int) -> sound_local.wavinfo_t:  #
     info.rate = parsed.rate
     info.width = parsed.width
     info.channels = parsed.channels
-    info.loopstart = parsed.loop_start
+    info.loop_start = parsed.loop_start
     info.samples = parsed.samples
-    info.dataofs = parsed.data_offset
+    info.data_offset = parsed.data_offset
     return info

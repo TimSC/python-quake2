@@ -30,6 +30,8 @@ from __future__ import annotations
 import ctypes
 
 from OpenGL import GL
+
+
 def _ri (): #refimport_t (lazy, avoids circular import at module load)
 
 	from client.refresh.gl3 import gl3_main
@@ -51,10 +53,8 @@ def _gl3main (): #gl3_main module (lazy, avoids circular import at module load)
 def _gl3state (): #gl3state_t (from gl3_main)
 
 	return _gl3main ().gl3state
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import hmm
 from client.refresh.gl3 import gl3_draw
-from common import cvar
+from client.refresh.gl3.header import hmm, local
 
 # cvars
 gl_msaa_samples = None #cvar_t *
@@ -802,7 +802,7 @@ def CompileShader (shaderType, shaderSrc, shaderSrc2): #GLenum, const char *, co
 	status = _s [0] if isinstance (_s, (list, tuple)) else _s # Q2PORT: PyOpenGL returns a list or a scalar
 	if status != GL.GL_TRUE:
 		shaderTypeStr = "Vertex" if shaderType == GL.GL_VERTEX_SHADER else "Fragment"
-		_ri ().Sys_Error (_shared ().ERR_FATAL, "ERROR: Compiling {} Shader failed: {}\n".format (shaderTypeStr, GL.glGetShaderInfoLog (shader))) # Q2PORT: PyOpenGL returns the log string
+		_ri ().Sys_Error (_shared ().ERR_FATAL, f"ERROR: Compiling {shaderTypeStr} Shader failed: {GL.glGetShaderInfoLog (shader)}\n") # Q2PORT: PyOpenGL returns the log string
 
 	return shader
 
@@ -830,7 +830,7 @@ def CreateShaderProgram (numShaders, shaders): #int, GLuint * (returns GLuint)
 	_s = GL.glGetProgramiv (shaderProgram, GL.GL_LINK_STATUS)
 	status = _s [0] if isinstance (_s, (list, tuple)) else _s # Q2PORT: PyOpenGL returns a list or a scalar
 	if status != GL.GL_TRUE:
-		_ri ().Sys_Error (_shared ().ERR_FATAL, "ERROR: Linking shader program failed: {}\n".format (GL.glGetProgramInfoLog (shaderProgram))) # Q2PORT: PyOpenGL returns the log string
+		_ri ().Sys_Error (_shared ().ERR_FATAL, f"ERROR: Linking shader program failed: {GL.glGetProgramInfoLog (shaderProgram)}\n") # Q2PORT: PyOpenGL returns the log string
 
 	for i in range(numShaders):
 		# after linking, they don't need to be attached anymore
@@ -960,7 +960,7 @@ def initShader3D (shaderInfo, vertSrc, fragSrc): #gl3ShaderInfo_t *, const char 
 		blockSize = _ub [0]
 		if blockSize != 40 * 4:
 			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uni3D'\n")
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "         driver says {}, we expect {}\n".format (blockSize, 40 * 4))
+			_ri ().Con_Printf (_shared ().PRINT_ALL, f"         driver says {blockSize}, we expect {40 * 4}\n")
 			return False
 		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNI3D)
 	else:
@@ -974,7 +974,7 @@ def initShader3D (shaderInfo, vertSrc, fragSrc): #gl3ShaderInfo_t *, const char 
 		blockSize = _ub [0]
 		if blockSize != 260 * 4:
 			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uniLights'\n")
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "         OpenGL says {}, we say {}\n".format (blockSize, 260 * 4))
+			_ri ().Con_Printf (_shared ().PRINT_ALL, f"         OpenGL says {blockSize}, we say {260 * 4}\n")
 			return False
 		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNILIGHTS)
 	# else: as uniLights is only used in the LM shaders, it's ok if it's missing
@@ -986,7 +986,7 @@ def initShader3D (shaderInfo, vertSrc, fragSrc): #gl3ShaderInfo_t *, const char 
 
 	# ..  and the 4 lightmap textures use GL_TEXTURE1..4
 	for i in range(4):
-		lmName = "lightmap{}".format (i)
+		lmName = f"lightmap{i}"
 		lmLoc = GL.glGetUniformLocation (prog, lmName.encode ())
 		if lmLoc != -1:
 			GL.glUniform1i (lmLoc, i + 1) # lightmap0 belongs to GL_TEXTURE1, lightmap1 to GL_TEXTURE2 etc

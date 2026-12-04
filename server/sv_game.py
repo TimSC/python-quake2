@@ -183,7 +183,7 @@ def shutdown_game() -> None:
     if game is None:
         return
     game.shutdown()
-    system.Sys_UnloadGame()
+    system.unload_game()
     context.server.game = None
 
 
@@ -246,7 +246,7 @@ def init_game() -> None:
 
     clientserver.printf("-------- game initialization -------\n")
 
-    game = context.server.game = system.Sys_GetGameAPI(_game_imports())
+    game = context.server.game = system.get_game_api(_game_imports())
     if game.api_version != api.GAME_API_VERSION:
         clientserver.error(common_h.ERR_DROP, "game is version %d, not %d",
                                game.api_version, api.GAME_API_VERSION)

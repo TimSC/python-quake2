@@ -47,7 +47,7 @@ def test_which_keys_each_menu_binds(keys):
 @pytest.fixture
 def opened(monkeypatch, keys):
     """The binding menus, opened without drawing."""
-    monkeypatch.setattr(controls.vid, "viddef", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(controls.vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
     monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
     inserted = []

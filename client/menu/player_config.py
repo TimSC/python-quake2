@@ -190,12 +190,12 @@ class PlayerConfigMenu:
         if hand.value < 0 or hand.value > 2:
             cvar.Cvar_SetValue("hand", 0)
 
-        self.menu.x = int(vid.viddef.width / 2 - 95 * scale)
-        self.menu.y = int(vid.viddef.height / (2 * scale) - 97)
+        self.menu.x = int(vid.display.width / 2 - 95 * scale)
+        self.menu.y = int(vid.display.height / (2 * scale) - 97)
         self.menu.items.clear()
         qmenu.init_field(self.name, cl_main.client.cvars.name.string, 20, 20)
-        self.icon.x = int(((vid.viddef.width / scale - 95) / 2) - 87)
-        self.icon.y = int(((vid.viddef.height / (2 * scale))) - 72)
+        self.icon.x = int(((vid.display.width / scale - 95) / 2) - 87)
+        self.icon.y = int(((vid.display.height / (2 * scale))) - 72)
         self.model.x = self.skin.x = self.handedness.x = self.rate.x = int(-56 * scale)
         self.model.curvalue, self.model.itemnames = model_index, self.models
         self.skin.curvalue, self.skin.itemnames = skin_index, skins
@@ -234,8 +234,8 @@ class PlayerConfigMenu:
         if not model or not skin:
             return
         refdef = ref.RefDef()
-        refdef.x = int(vid.viddef.width / 2)
-        refdef.y = int(vid.viddef.height / 2 - 72 * scale)
+        refdef.x = int(vid.display.width / 2)
+        refdef.y = int(vid.display.height / 2 - 72 * scale)
         refdef.width = int(144 * scale)
         refdef.height = int(168 * scale)
         refdef.fov_x = 40
@@ -243,15 +243,15 @@ class PlayerConfigMenu:
         refdef.time = cl_main.cls.realtime * 0.001
 
         entities = [ref.Entity(), ref.Entity()]
-        entities[0].model = vid.R_RegisterModel(f"players/{model}/tris.md2")
-        entities[0].skin = vid.R_RegisterSkin(f"players/{model}/{skin}.pcx")
-        now = system.Sys_Milliseconds()
+        entities[0].model = vid.register_model(f"players/{model}/tris.md2")
+        entities[0].skin = vid.register_skin(f"players/{model}/{skin}.pcx")
+        now = system.milliseconds()
         weapons = cl_view.view.weapon_models
         if weapons:  # the multiplayer weapons: a different one every 3 turns
             weapon = weapons[int(now / 9000) % len(weapons)]
-            entities[1].model = vid.R_RegisterModel(f"players/{model}/{weapon}")
+            entities[1].model = vid.register_model(f"players/{model}/{weapon}")
         if not entities[1].model:
-            entities[1].model = vid.R_RegisterModel(f"players/{model}/weapon.md2")
+            entities[1].model = vid.register_model(f"players/{model}/weapon.md2")
 
         now %= 3000
         for entity in entities:
@@ -268,11 +268,11 @@ class PlayerConfigMenu:
         refdef.entities = entities
         refdef.lightstyles = None
         refdef.rdflags = shared.RDF_NOWORLDMODEL
-        qmenu.draw_text_box(int(int(refdef.x) * (320.0 / vid.viddef.width) - 8),
-                           int((vid.viddef.height / 2) * (240.0 / vid.viddef.height) - 77),
+        qmenu.draw_text_box(int(int(refdef.x) * (320.0 / vid.display.width) - 8),
+                           int((vid.display.height / 2) * (240.0 / vid.display.height) - 77),
                            int(refdef.width / (8 * scale)), int(refdef.height / (8 * scale)))
         refdef.height += int(4 * scale)
-        vid.R_RenderFrame(refdef)
+        vid.render_frame(refdef)
 
     def _draw(self, framework: qmenu.MenuFramework) -> None:
         self._draw_model()

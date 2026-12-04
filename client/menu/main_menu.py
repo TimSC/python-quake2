@@ -35,15 +35,15 @@ MULTIPLAYER_ITEMS: list[tuple[str, qmenu.Hook]] = [
 
 def _build_main() -> None:
     scale = cl_screen.menu_scale()
-    widest = max(vid.Draw_GetPicSize(name)[0] for name, _ in MAIN_ITEMS)
-    x = int((vid.viddef.width / scale - widest + 70) / 2)
-    y = int(vid.viddef.height / (2 * scale) - 110)
+    widest = max(vid.pic_size(name)[0] for name, _ in MAIN_ITEMS)
+    x = int((vid.display.width / scale - widest + 70) / 2)
+    y = int(vid.display.height / (2 * scale) - 110)
     cursor = main.cursor
     main.clear()
     main.cursor = cursor
 
     # the plaque and the logo, left of the cursor, which skips them
-    width, height = vid.Draw_GetPicSize("m_main_plaque")
+    width, height = vid.pic_size("m_main_plaque")
     left = x - (menu.stack.cursor_width + 5) - width
     for name, top in (("m_main_plaque", y), ("m_main_logo", y + height + 5)):
         qmenu.add_item(main, qmenu.Bitmap(type=T.BITMAP, flags=F.LEFT_JUSTIFY | F.INACTIVE,
@@ -54,7 +54,7 @@ def _build_main() -> None:
                                           flags=F.LEFT_JUSTIFY | F.HIGHLIGHT_IF_FOCUS,
                                           x=x, y=y, name=name, callback=callback,
                                           focuspic=f"{name}_sel"))
-        y += vid.Draw_GetPicSize(name)[1] + 8
+        y += vid.pic_size(name)[1] + 8
     qmenu.center_menu(main)
 
 
@@ -78,7 +78,7 @@ def open_main() -> None:
 def open_multiplayer() -> None:
     """The menu_multiplayer command."""
     scale = cl_screen.menu_scale()
-    multiplayer_menu.x = int(int(vid.viddef.width * 0.50) - 64 * scale)
+    multiplayer_menu.x = int(int(vid.display.width * 0.50) - 64 * scale)
     multiplayer_menu.items.clear()
     multiplayer_menu.banner = "m_banner_multiplayer"
     for row, (name, callback) in enumerate(MULTIPLAYER_ITEMS):
@@ -102,9 +102,9 @@ def _quit_key(_: qmenu.MenuFramework, key: int) -> None:
 
 def _draw_quit(_: qmenu.MenuFramework) -> None:
     scale = cl_screen.menu_scale()
-    width, height = vid.Draw_GetPicSize("quit")
-    vid.Draw_PicScaled((vid.viddef.width - width * scale) / 2,
-                       (vid.viddef.height - height * scale) / 2, "quit", scale)
+    width, height = vid.pic_size("quit")
+    vid.draw_pic_scaled((vid.display.width - width * scale) / 2,
+                       (vid.display.height - height * scale) / 2, "quit", scale)
 
 
 def open_quit() -> None:

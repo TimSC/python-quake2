@@ -35,15 +35,13 @@ import re
 import numpy as np
 import OpenGL.GL as GL
 
-from common import clientserver
-from q2data import md2 as q2md2
+from client.refresh.gl3 import gl3_draw, gl3_image, gl3_light, gl3_main, gl3_misc, gl3_shaders
+from client.refresh.gl3.header import hmm, local
+from client.refresh.gl3.header import model as model_h
+from common import clientserver, sizebuf
 from common.header import shared
 from common.shared import shared as shared_c
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model as model_h
-from client.refresh.gl3.header import hmm
-from client.refresh.gl3 import gl3_draw, gl3_image, gl3_light, gl3_main, gl3_misc, gl3_shaders
-from common import sizebuf
+from q2data import md2 as q2md2
 
 #include "header/local.h"
 
@@ -72,7 +70,7 @@ r_avertexnormal_dots = _LoadAnormtab() #static float [SHADEDOT_QUANT][256]
 s_lerped = np.zeros((q2md2.MAX_VERTS, 4), dtype=np.float32) #static vec4_t [MAX_VERTS]
 #extern vec3_t lightspot;
 
-class gl3_shadowinfo_t(object):
+class gl3_shadowinfo_t:
 
 	def __init__(self):
 
@@ -466,14 +464,12 @@ def CullAliasModel(bbox, e): #vec3_t [8], entity_t * (returns qboolean)
 
 	if (e.frame >= paliashdr.num_frames) or (e.frame < 0):
 
-		clientserver.dprintf("R_CullAliasModel {}: no such frame {}\n".format(
-				model.name, e.frame))
+		clientserver.dprintf(f"R_CullAliasModel {model.name}: no such frame {e.frame}\n")
 		e.frame = 0
 
 	if (e.oldframe >= paliashdr.num_frames) or (e.oldframe < 0):
 
-		clientserver.dprintf("R_CullAliasModel {}: no such oldframe {}\n".format(
-				model.name, e.oldframe))
+		clientserver.dprintf(f"R_CullAliasModel {model.name}: no such oldframe {e.oldframe}\n")
 		e.oldframe = 0
 
 	pframe = paliashdr.frames[e.frame]
@@ -762,16 +758,14 @@ def GL3_DrawAliasModel(entity): #entity_t *
 	if ((entity.frame >= paliashdr.num_frames) or
 		(entity.frame < 0)):
 
-		clientserver.dprintf("R_DrawAliasModel {}: no such frame {}\n".format(
-				model.name, entity.frame))
+		clientserver.dprintf(f"R_DrawAliasModel {model.name}: no such frame {entity.frame}\n")
 		entity.frame = 0
 		entity.oldframe = 0
 
 	if ((entity.oldframe >= paliashdr.num_frames) or
 		(entity.oldframe < 0)):
 
-		clientserver.dprintf("R_DrawAliasModel {}: no such oldframe {}\n".format(
-				model.name, entity.oldframe))
+		clientserver.dprintf(f"R_DrawAliasModel {model.name}: no such oldframe {entity.oldframe}\n")
 		entity.frame = 0
 		entity.oldframe = 0
 

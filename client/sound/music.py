@@ -8,14 +8,22 @@ streams the decoded samples to the sound backend as raw samples.
 from __future__ import annotations
 
 import importlib
-from enum import Enum
+import os
+from enum import Enum, IntEnum
 from types import ModuleType
 
 import numpy as np
 
-from client.sound.header import vorbis
+from client.sound.sfx import WavInfo
+from client.sound.vorbis import VorbisError, VorbisStream
 
 MAX_TRACKS = 128
+
+
+class MusicStatus(IntEnum):
+    PLAY = 0
+    PAUSE = 1
+    STOP = 2
 
 
 class GameType(Enum):
@@ -50,12 +58,11 @@ class _Engine:
     _modules = {
         "cl_main": "client.cl_main", "client_h": "client.header.client",
         "sound_c": "client.sound.sound",
-        "sound_local": "client.sound.header.local", "stb_vorbis": "client.sound.header.stb_vorbis",
         "common_h": "common.header.common",
         "shared": "common.header.shared", "shared_c": "common.shared.shared",
         "rand": "common.shared.rand", "clientserver": "common.clientserver",
         "cmdparser": "common.cmdparser", "cvar": "common.cvar",
-        "filesystem": "common.filesystem", "system": "backends.unix.system",
+        "filesystem": "common.filesystem",
     }
 
     def __getattr__(self, name: str) -> ModuleType:
@@ -84,8 +91,8 @@ class MusicPlayer:
         self.numbufs = 0           # OpenAL buffers to keep queued
         self.numsamples = 0        # samples read from the current file
         self.mapcdtrack = 0        # the map's CD track
-        self.status = vorbis.STOP  # or PLAY, PAUSE
-        self.file = None           # the stb_vorbis decoder of the current file
+        self.status = MusicStatus.STOP  # or PLAY, PAUSE
+        self.file: VorbisStream | None = None  # the current file's decoder
         self.started = False
         self.muted = False
         self.tracks: list[str | None] = [None] * MAX_TRACKS
@@ -109,19 +116,19 @@ class MusicPlayer:
             music_dirs = [game + "/music/", "music/", base + "/music/"]
         game_type = {"xatrix": GameType.XATRIX, "rogue": GameType.ROGUE}.get(game,
                                                                               GameType.OTHER)
-        system, filesystem = E.system, E.filesystem
+        filesystem = E.filesystem
         for music_dir in music_dirs:
             raw_path = filesystem.fs.next_raw_path(None)
             while raw_path is not None:
                 directory = f"{raw_path}/{music_dir}"
-                if system.Sys_IsDir(directory):
-                    if system.Sys_IsFile(directory + "02.ogg"):  # $mod/music/02.ogg - 11.ogg ...
+                if os.path.isdir(directory):
+                    if os.path.isfile(directory + "02.ogg"):  # $mod/music/02.ogg - 11.ogg ...
                         self.tracks[2] = directory + "02.ogg"
                         self._collect(lambda i, d=directory: f"{d}{i:02d}.ogg", 3)
                         return
                     for pattern in ("Track", "track"):  # GOG, ReRelease
                         probe = f"{directory}{pattern}{gog_track(8, game_type):02d}.ogg"
-                        if system.Sys_IsFile(probe):
+                        if os.path.isfile(probe):
                             self._collect(lambda i, d=directory, p=pattern:
                                           f"{d}{p}{gog_track(i, game_type):02d}.ogg", 2)
                             return
@@ -131,7 +138,7 @@ class MusicPlayer:
     def _collect(self, name_of, first: int) -> None:
         for i in range(first, MAX_TRACKS):
             name = name_of(i)
-            if E.system.Sys_IsFile(name):
+            if os.path.isfile(name):
                 self.tracks[i] = name
                 self.maxfileindex = i
 
@@ -141,18 +148,16 @@ class MusicPlayer:
         """Decode a block of the current file and queue it."""
         samples = np.zeros(4096, dtype=np.int16)
         volume = 0.0 if self.muted else self.volume.value
-        stb = E.stb_vorbis
-        count = stb.stb_vorbis_get_samples_short_interleaved(self.file, self.file.channels,
-                                                             samples, len(samples))
+        count = self.file.read(samples)
         if count > 0:
             self.numsamples += count
-            E.sound_c.S_RawSamples(count, self.file.sample_rate, 2, self.file.channels,
+            E.sound_c.system.raw_samples(count, self.file.sample_rate, 2, self.file.channels,
                                    samples.tobytes(), volume)
         else:
             # Not stop(): that would flush the queued samples (about 12 seconds
             # of music). The next file's samples queue after them instead.
-            stb.stb_vorbis_close(self.file)
-            self.status = vorbis.STOP
+            self.file.close()
+            self.status = MusicStatus.STOP
             self.numbufs = 0
             self.numsamples = 0
             self.play_track(f"{self.curfile}", False, False)
@@ -166,23 +171,23 @@ class MusicPlayer:
             self.shutdown()
             return
         if self.pausewithgame.modified:
-            if ((self.pausewithgame.value == 0 and self.status == vorbis.PAUSE)
-                    or (self.pausewithgame.value == 1 and self.status == vorbis.PLAY)):
+            if ((self.pausewithgame.value == 0 and self.status == MusicStatus.PAUSE)
+                    or (self.pausewithgame.value == 1 and self.status == MusicStatus.PLAY)):
                 self.toggle_playback()
             self.pausewithgame.modified = False
 
-        if self.status == vorbis.PLAY and E.sound_c.sound_started == E.sound_local.SS_OAL:
+        if self.status == MusicStatus.PLAY and E.sound_c.system.started:
             # Keep 256 OpenAL buffers (about 12 seconds) more than the ones
             # active, against underruns; active_buffers counts sfx and music.
-            backend = E.sound_c.backend
+            backend = E.sound_c.system.backend
             if self.numbufs == 0 or backend.active_buffers < self.numbufs - 256:
                 self.numbufs = backend.active_buffers + 256
             while backend.active_buffers <= self.numbufs:
                 self.read()
 
-        if self.status == vorbis.PLAY and self.shuffle.modified:
+        if self.status == MusicStatus.PLAY and self.shuffle.modified:
             self.shuffle.modified = False  # changed before the last track finished
-        elif self.status == vorbis.STOP and self.shuffle.modified:
+        elif self.status == MusicStatus.STOP and self.shuffle.modified:
             if E.cl_main.cls.state == E.client_h.ConnectionState.DISCONNECTED:
                 self.mapcdtrack = 0  # the full screen console: track 0, no music
             # playback stopped and shuffle changed: play the map's track
@@ -192,8 +197,7 @@ class MusicPlayer:
     def play_track(self, track: str, cdtrack: bool, immediate: bool) -> None:
         """Play the file music/<track> if there is one, else CD track number
         <track> (or, with ogg_shuffle, the next or a random one)."""
-        sound_c = E.sound_c
-        if sound_c.sound_started == E.sound_local.SS_NOT or not self.started:
+        if not E.sound_c.system.started or not self.started:
             return
 
         path = None
@@ -202,17 +206,17 @@ class MusicPlayer:
             f = E.filesystem.open_regular(name, "rb")
             if f is None:
                 continue
-            if self.status == vorbis.PLAY:
+            if self.status == MusicStatus.PLAY:
                 self.stop()
-            result = [0]
-            self.file = E.stb_vorbis.stb_vorbis_open_file(f, True, result, None)
-            if result[0] != 0:
+            try:
+                self.file = VorbisStream(f, True)
+            except VorbisError as err:
                 _print(f"OGG_PlayTrack: '{name}' is not a valid Ogg Vorbis file "
-                       f"(error {result[0]}).\n")
+                       f"(error {err.code}).\n")
                 return
             self.curfile = 0
             self.numsamples = 0
-            self.status = vorbis.PLAY
+            self.status = MusicStatus.PLAY
             return
 
         try:
@@ -267,7 +271,7 @@ class MusicPlayer:
         if self.tracks[number] is None:
             _print("OGG_PlayTrack: Don't have a .ogg file for track %d\n", number)
 
-        if self.status == vorbis.PLAY:
+        if self.status == MusicStatus.PLAY:
             if self.curfile == number:
                 return
             self.stop()
@@ -282,36 +286,36 @@ class MusicPlayer:
                    self.tracks[number], number, "No such file or directory")
             self.tracks[number] = None
             return
-        result = [0]
-        self.file = E.stb_vorbis.stb_vorbis_open_file(f, True, result, None)
-        if result[0] != 0:
+        try:
+            self.file = VorbisStream(f, True)
+        except VorbisError as err:
             _print("%s: '%s' is not a valid Ogg Vorbis file (error %i).\n", "OGG_PlayTrack",
-                   self.tracks[number], result[0])
+                   self.tracks[number], err.code)
             return
         self.curfile = number
         self.numsamples = 0
-        self.status = vorbis.PLAY
+        self.status = MusicStatus.PLAY
 
     def stop(self) -> None:
-        if self.status == vorbis.STOP:
+        if self.status == MusicStatus.STOP:
             return
-        backend = E.sound_c.backend
+        backend = E.sound_c.system.backend
         if backend is not None:
             backend.unqueue_raw_samples()
-        E.stb_vorbis.stb_vorbis_close(self.file)
-        self.status = vorbis.STOP
+        self.file.close()
+        self.status = MusicStatus.STOP
         self.numbufs = 0
 
     def toggle_playback(self) -> None:
         """Pause or resume."""
-        if self.status == vorbis.PLAY:
-            self.status = vorbis.PAUSE
+        if self.status == MusicStatus.PLAY:
+            self.status = MusicStatus.PAUSE
             self.numbufs = 0
-            backend = E.sound_c.backend
+            backend = E.sound_c.system.backend
             if backend is not None:
                 backend.unqueue_raw_samples()
-        elif self.status == vorbis.PAUSE:
-            self.status = vorbis.PLAY
+        elif self.status == MusicStatus.PAUSE:
+            self.status = MusicStatus.PLAY
 
     # -------------------------------------------------------- the console
 
@@ -321,12 +325,11 @@ class MusicPlayer:
         for i in range(2, self.maxfileindex + 1):
             _print(" - %02d %s\n", i, self.tracks[i] if self.tracks[i] else "<none>")
         _print("Total: %d Ogg/Vorbis files.\n", self.maxfileindex + 1)
-        stb = E.stb_vorbis
-        if self.status in (vorbis.PLAY, vorbis.PAUSE):
-            state = "Playing" if self.status == vorbis.PLAY else "Paused"
+        if self.status in (MusicStatus.PLAY, MusicStatus.PAUSE):
+            state = "Playing" if self.status == MusicStatus.PLAY else "Paused"
             _print("State: %s file %d (%s) at %i samples.\n", state, self.curfile,
-                   self.tracks[self.curfile], stb.stb_vorbis_get_sample_offset(self.file))
-        elif self.status == vorbis.STOP:
+                   self.tracks[self.curfile], self.file.tell())
+        elif self.status == MusicStatus.STOP:
             if self.curfile == -1:
                 _print("State: Stopped.\n")
             else:
@@ -366,7 +369,7 @@ class MusicPlayer:
     def save_state(self) -> None:
         """Keep what plays over a sound restart. (enabled is None when init
         never ran, e.g. with sound off: the C dereferences NULL here.)"""
-        if self.enabled is None or self.enabled.value != 1 or self.status != vorbis.PLAY:
+        if self.enabled is None or self.enabled.value != 1 or self.status != MusicStatus.PLAY:
             self.saved = False
             return
         self.saved = True
@@ -380,7 +383,7 @@ class MusicPlayer:
         shuffle = self.shuffle.value
         E.cvar.Cvar_SetValue("ogg_shuffle", 0)
         self.play_track(f"{self.saved_curfile}", False, True)
-        E.stb_vorbis.stb_vorbis_seek_frame(self.file, self.saved_numsamples)
+        self.file.seek(self.saved_numsamples)
         self.numsamples = self.saved_numsamples
         E.cvar.Cvar_SetValue("ogg_shuffle", shuffle)
 
@@ -400,7 +403,7 @@ class MusicPlayer:
             [cmdparser.Cmd_Argv(i) for i in range(cmdparser.Cmd_Argc())]))
         self.curfile = -1
         self.numsamples = 0
-        self.status = vorbis.STOP
+        self.status = MusicStatus.STOP
         self.mapcdtrack = 0
         self.muted = False
         self.started = True
@@ -422,27 +425,31 @@ def load_as_wav(filename: str):
     if data is None:
         return None, None
     info = buffer = None
-    stb = E.stb_vorbis
-    result = [0]
-    decoder = stb.stb_vorbis_open_memory(data, size, result, None)
-    if not result[0] and decoder.channels > 0:
-        info = E.sound_local.wavinfo_t()
+    try:
+        decoder = VorbisStream.from_bytes(data[:size])
+    except VorbisError:
+        decoder = None
+    if decoder is not None and decoder.channels > 0:
+        info = WavInfo()
         info.rate = decoder.sample_rate
         info.width = 2
         info.channels = decoder.channels
-        info.loopstart = -1
-        info.samples = stb.stb_vorbis_stream_length_in_samples(decoder) * info.channels
-        info.dataofs = 0
+        info.loop_start = -1
+        info.samples = len(decoder) * info.channels
+        info.data_offset = 0
         samples = np.zeros(info.samples, dtype=np.int16)
-        count = stb.stb_vorbis_get_samples_short_interleaved(decoder, info.channels, samples,
-                                                             info.samples)
+        count = decoder.read(samples)
         if count > 0:
             if count * info.channels != info.samples:
                 E.clientserver.dprintf("%s: incorrect size: %d != %d\n", filename,
                                            info.samples, count * info.channels)
                 info.samples = count * info.channels
             buffer = samples[:info.samples].tobytes()
-    if decoder:
-        stb.stb_vorbis_close(decoder)
+    if decoder is not None:
+        decoder.close()
     E.filesystem.free_file(data)
     return info, buffer
+
+
+# the process's music player, as there is one audio device
+player = MusicPlayer()

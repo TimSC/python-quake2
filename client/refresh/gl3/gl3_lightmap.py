@@ -30,12 +30,11 @@ from __future__ import annotations
 import numpy as np
 import OpenGL.GL as GL
 
+from client import ref
+from client.refresh.gl3 import gl3_image, gl3_light, gl3_main, gl3_surf
+from client.refresh.gl3.header import local, model
 from common import clientserver
 from common.header import shared
-from client import ref
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model
-from client.refresh.gl3 import gl3_main, gl3_image, gl3_light, gl3_surf
 
 #include "header/local.h"
 
@@ -217,8 +216,7 @@ def GL3_LM_CreateSurfaceLightmap(surf): #msurface_t *
 		ok, surf.light_s, surf.light_t = GL3_LM_AllocBlock(smax, tmax)
 		if not ok:
 
-			clientserver.error(shared.ERR_FATAL, "Consecutive calls to LM_AllocBlock({},{}) failed\n".format(
-					smax, tmax))
+			clientserver.error(shared.ERR_FATAL, f"Consecutive calls to LM_AllocBlock({smax},{tmax}) failed\n")
 
 	surf.lightmaptexturenum = gl3_surf.gl3_lms.current_lightmap_texture
 

@@ -19,12 +19,11 @@ import numpy as np
 from client import cl_lights, cl_main, cl_particles, cl_tempentities
 from client.header import client as client_h
 from client.sound import sound as sound_c
-from common import clientserver, netchan
+from common import clientserver, netchan, sizebuf
 from common.header import common as common_h
 from common.header import shared
 from common.shared import flash, rand
 from common.shared import shared as shared_c
-from common import sizebuf
 
 GRAVITY = cl_particles.GRAVITY
 INSTANT = cl_particles.INSTANT
@@ -211,7 +210,7 @@ def add_muzzle_flash() -> None:
     volume = 1 if kind.login or not silenced else 0.2
     for sound, channel, offset in kind.sounds:
         name = sound if isinstance(sound, str) else sound()
-        sound_c.S_StartSound(None, entity, channel, sound_c.S_RegisterSound(name), volume,
+        sound_c.system.start_sound(None, entity, channel, sound_c.system.register(name), volume,
                              shared.ATTN_NORM, offset)
     if kind.login:
         logout_effect(player.current.origin, weapon)
@@ -372,8 +371,8 @@ def add_monster_muzzle_flash() -> None:
         cl_tempentities.temp_entities.smoke_and_flash(origin)
     if kind.sound:
         name = kind.sound if isinstance(kind.sound, str) else kind.sound()
-        sound_c.S_StartSound(None, entity, shared.CHAN_WEAPON, sound_c.S_RegisterSound(name), 1,
-                             kind.attenuation, 0)
+        sound_c.system.start_sound(None, entity, shared.CHAN_WEAPON,
+                                   sound_c.system.register(name), 1, kind.attenuation, 0)
 
 
 # --- bursts
@@ -1184,7 +1183,7 @@ def color_flash(pos: np.ndarray, entity: int, intensity: float, r: float, g: flo
 
 def _event_sound(ent: shared.entity_state_t, name: str, channel: int,
                  attenuation: float) -> None:
-    sound_c.S_StartSound(None, ent.number, channel, sound_c.S_RegisterSound(name), 1,
+    sound_c.system.start_sound(None, ent.number, channel, sound_c.system.register(name), 1,
                          attenuation, 0)
 
 
@@ -1199,7 +1198,7 @@ def entity_event(ent: shared.entity_state_t) -> None:
         teleport_particles(ent.origin)
     elif ent.event == event.EV_FOOTSTEP.value:
         if cl_main.client.cvars.footsteps.value:
-            sound_c.S_StartSound(None, ent.number, shared.CHAN_BODY,
+            sound_c.system.start_sound(None, ent.number, shared.CHAN_BODY,
                                  cl_tempentities.temp_entities.random_footstep(), 1,
                                  shared.ATTN_NORM, 0)
     elif ent.event == event.EV_FALLSHORT.value:

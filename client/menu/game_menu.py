@@ -74,7 +74,7 @@ class ModsMenu:
         if clientserver.server_state():
             # as killserver, but without latching the cvars
             sv_main.SV_Shutdown("Server is changing games.\n", False)
-            network.NET_Config(False)
+            network.net.config(False)
         # through the command buffer, so a running server has time to shut down
         cmdparser.Cbuf_AddText(f"game {self.mods[index]}\n")
         menu.stack.start_demo_loop = True  # the demos of the new game
@@ -82,7 +82,7 @@ class ModsMenu:
 
     def open(self) -> None:
         self.find_mods()
-        self.menu.x = int(vid.viddef.width * 0.50)
+        self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
         self.list.itemnames = [mod_display_name(mod) for mod in self.mods]
         self.list.curvalue = next(
@@ -120,7 +120,7 @@ def _start_game(skill: str) -> qmenu.Hook:
 def open_game() -> None:
     """The menu_game command."""
     mods.find_mods()
-    game.x = int(vid.viddef.width * 0.50)
+    game.x = int(vid.display.width * 0.50)
     game.items.clear()
     game.banner = "m_banner_game"
     blank = qmenu.Separator(type=T.SEPARATOR)
@@ -215,8 +215,8 @@ class SaveMenu:
 
     def build(self) -> None:
         scale = cl_screen.menu_scale()
-        self.menu.x = int(vid.viddef.width / 2 - (120 * scale))
-        self.menu.y = int(vid.viddef.height / (2 * scale) - 58)
+        self.menu.x = int(vid.display.width / 2 - (120 * scale))
+        self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = self.banner
         self.menu.items.clear()
         slots.read()
@@ -263,7 +263,7 @@ class SaveMenu:
         if menu_key in (kb.K_ENTER, ord("y"), ord("Y")):
             slot = item.localdata[0]
             name = "quick" if slot == QUICKSAVE else f"save{slot}"
-            system.Sys_RemoveDir(f"{filesystem.gamedir()}/save/{name}/")
+            system.remove_dir(f"{filesystem.gamedir()}/save/{name}/")
             return True
         qmenu.set_status_bar(self.menu, slots.statusbar)
         return False
@@ -708,7 +708,7 @@ credits_menu = qmenu.MenuFramework()
 
 def _draw_credits(_: qmenu.MenuFramework) -> None:
     scale = cl_screen.menu_scale()
-    width, height = vid.viddef.width / scale, vid.viddef.height / scale
+    width, height = vid.display.width / scale, vid.display.height / scale
     y = int(height - (cl_main.cls.realtime - credits.start_time) / 40.0)
     for line in credits.lines:
         if y >= height:
@@ -719,7 +719,7 @@ def _draw_credits(_: qmenu.MenuFramework) -> None:
             bold = 128 if offset else 0
             for j, char in enumerate(line[offset:]):
                 x = int((width - len(line) * 8 - offset * 8) / 2 + (j + offset) * 8)
-                vid.Draw_CharScaled(x * scale, y * scale, ord(char) + bold, scale)
+                vid.draw_char_scaled(x * scale, y * scale, ord(char) + bold, scale)
         y += 10
     if y < 0:  # all scrolled past: again
         credits.start_time = cl_main.cls.realtime

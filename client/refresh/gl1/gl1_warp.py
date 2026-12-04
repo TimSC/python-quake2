@@ -28,12 +28,14 @@ from __future__ import annotations
 import math
 import os
 import re
+
 import numpy as np
 import OpenGL.GL as GL
-from client.refresh.gl1 import gl1_main, gl1_image, gl1_buffer
-from client.refresh.gl1.header import model
+
 from client.refresh import ref_shared
-from client.refresh.files import stb as files_stb
+from client.refresh.files import images as files_images
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main
+from client.refresh.gl1.header import model
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -691,7 +693,7 @@ def RI_SetSky(name: str, rotate: float, axis: np.ndarray): #const char *, float,
 
 		#image_t	*image;
 
-		image = files_stb.GetSkyImage(skyname, suf[i],
+		image = files_images.sky_image(skyname, suf[i],
 			gl1_main.gl_config.palettedtexture, gl1_image.R_FindImage)
 
 		if not image:

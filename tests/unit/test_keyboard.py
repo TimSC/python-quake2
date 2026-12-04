@@ -97,7 +97,7 @@ def game(monkeypatch):
     """A game in progress: records the commands keys add."""
     added = []
     monkeypatch.setattr(cl_keyboard.cmdparser, "Cbuf_AddText", added.append)
-    monkeypatch.setattr(cl_keyboard.system, "Sys_Milliseconds", lambda: 1234)
+    monkeypatch.setattr(cl_keyboard.system, "milliseconds", lambda: 1234)
     monkeypatch.setattr(cl_keyboard, "keys", cl_keyboard.Keys())
     monkeypatch.setattr(cl_keyboard, "command_line", cl_keyboard.CommandLine())
     monkeypatch.setattr(cl_keyboard, "chat", cl_keyboard.Chat())

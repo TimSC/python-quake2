@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import numpy as np
 import OpenGL.GL as GL
-from client.refresh.gl1 import gl1_main, gl1_image, gl1_scrap, gl1_buffer
-from client.refresh.files import stb as files_stb
+
+from client.refresh.files import images as files_images
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main, gl1_scrap
 from common import clientserver
 from common.header import shared
 
@@ -45,7 +46,7 @@ def Draw_InitLocal(): #void
 	global draw_chars
 
 	# load console characters
-	draw_chars = files_stb.R_FindPic("conchars", gl1_image.R_FindImage)
+	draw_chars = files_images.find_pic("conchars", gl1_image.R_FindImage)
 	if not draw_chars:
 
 		clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
@@ -133,13 +134,13 @@ def RDraw_CharScaled(x, y, num, scale): #int, int, int, float
 
 def RDraw_FindPic(name): #const char * (returns image_t *)
 
-	return files_stb.R_FindPic(name, gl1_image.R_FindImage)
+	return files_images.find_pic(name, gl1_image.R_FindImage)
 
 def RDraw_GetPicSize(pic): #int *, int *, const char * (Q2PORT: returns w, h)
 
 	#const image_t *gl;
 
-	gl = files_stb.R_FindPic(pic, gl1_image.R_FindImage)
+	gl = files_images.find_pic(pic, gl1_image.R_FindImage)
 
 	if not gl:
 
@@ -151,7 +152,7 @@ def RDraw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
 
 	#image_t *gl;
 
-	gl = files_stb.R_FindPic(pic, gl1_image.R_FindImage)
+	gl = files_images.find_pic(pic, gl1_image.R_FindImage)
 
 	if not gl:
 
@@ -171,11 +172,11 @@ def RDraw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 
 	#image_t *gl;
 
-	gl = files_stb.R_FindPic(pic, gl1_image.R_FindImage)
+	gl = files_images.find_pic(pic, gl1_image.R_FindImage)
 
 	if not gl:
 
-		clientserver.printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf(f"Can't find pic: {pic}\n")
 		return
 
 	if gl.scrap:
@@ -225,11 +226,11 @@ def RDraw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, float
 
 	#image_t *gl;
 
-	gl = files_stb.R_FindPic(pic, gl1_image.R_FindImage)
+	gl = files_images.find_pic(pic, gl1_image.R_FindImage)
 
 	if not gl:
 
-		clientserver.printf("Can't find pic: {}\n".format(pic))
+		clientserver.printf(f"Can't find pic: {pic}\n")
 		return
 
 	if gl.scrap:
@@ -280,7 +281,7 @@ def RDraw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 	#const image_t *image;
 	#int x2;
 
-	image = files_stb.R_FindPic(pic, gl1_image.R_FindImage)
+	image = files_images.find_pic(pic, gl1_image.R_FindImage)
 
 	if not image:
 
@@ -402,7 +403,7 @@ RDraw_StretchRaw
 """
 def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int, int, int, const byte *, int
 
-	# Q2PORT: vid.Draw_StretchRaw doesn't pass bits yet (8-bit cinematics only), hence the default
+	# Q2PORT: vid.draw_stretch_raw doesn't pass bits yet (8-bit cinematics only), hence the default
 
 	"""
 	GLfloat tex[8];
@@ -416,7 +417,7 @@ def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int
 	gl1_image.R_Bind(0)
 
 	if gl1_main.gl_config.npottextures or rows <= 256 or bits == 32:
-	
+
 		# X, X
 		tex[0] = 0
 		tex[1] = 0
@@ -432,9 +433,9 @@ def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int
 		# Y, Y
 		tex[6] = 0
 		tex[7] = 1
-	
+
 	else:
-	
+
 		# Scale params
 		hscale = rows / 256.0
 
@@ -465,19 +466,19 @@ def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int
 	rawpalette = np.array(gl1_main.r_rawpalette, dtype=np.uint32)
 
 	if not gl1_main.gl_config.palettedtexture or bits == 32:
-	
+
 		# .. because now if non-power-of-2 textures are supported, we just load
 		# the data into a texture in the original format, without skipping any
 		# pixels to fit into a 256x256 texture.
 		# This causes text in videos (which are 320x240) to not look broken anymore.
 		if bits == 32:
-		
+
 			GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, gl1_image.gl_tex_solid_format,
 					cols, rows, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
 					bytes(data))
-		
+
 		elif gl1_main.gl_config.npottextures or rows <= 256:
-		
+
 			# Q2PORT: the per-pixel palette loop is a numpy lookup
 			# img[rowOffset+j] = r_rawpalette[data[rowOffset+j]]
 			img = rawpalette[np.frombuffer(bytes(data), dtype=np.uint8, count=cols * rows)]
@@ -485,16 +486,16 @@ def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int
 			GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, gl1_image.gl_tex_solid_format,
 								cols, rows, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
 								img.view(np.uint8))
-		
+
 		else:
-		
+
 			#static unsigned int image32[320 * 240];
 			image32 = np.zeros((320 * 240,), dtype=np.uint32)
 			trows = 256
 			src = np.frombuffer(bytes(data), dtype=np.uint8)
 
 			for i in range(trows):
-			
+
 				row = int(i * hscale)
 
 				if row > rows:
@@ -506,16 +507,16 @@ def RDraw_StretchRaw (x, y, w, h, cols, rows, data, bits=8): #int, int, int, int
 				frac = fracstep >> 1
 
 				for j in range(256):
-				
+
 					image32[dest + j] = rawpalette[src[source + (frac >> 16)]]
 					frac += fracstep
 
 			GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, gl1_image.gl_tex_solid_format,
 					256, 256, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
 					image32.view(np.uint8))
-	
+
 	else:
-	
+
 		# Q2PORT: gl_config.palettedtexture is never set (GL_EXT_paletted_texture
 		# isn't offered by current drivers)
 		raise NotImplementedError()

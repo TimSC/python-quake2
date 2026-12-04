@@ -138,8 +138,8 @@ def _set_model_and_skin(ent: ref.Entity, s1: shared.entity_state_t, renderfx: in
             # the C compares the start of the image's name
             for model in DISGUISES:
                 if ent.skin.name.startswith(model):
-                    ent.skin = vid.R_RegisterSkin(f"{model}/disguise.pcx")
-                    ent.model = vid.R_RegisterModel(f"{model}/tris.md2")
+                    ent.skin = vid.register_skin(f"{model}/disguise.pcx")
+                    ent.model = vid.register_model(f"{model}/tris.md2")
                     break
     else:
         ent.skinnum = s1.skinnum

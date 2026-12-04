@@ -301,10 +301,10 @@ def new_game() -> None:
 
     # a dedicated single player server still listens
     listen = gamemode == server_h.GAMEMODE_SP if frame.cvars.dedicated.value else False
-    network.NET_Config(listen or server.cvars.maxclients.value > 1)
+    network.net.config(listen or server.cvars.maxclients.value > 1)
 
     svs.last_heartbeat = -99999  # a heartbeat at once
-    adr = network.NET_StringToAdr(ID_MASTER)
+    adr = network.string_to_address(ID_MASTER)
     if adr is not None:
         server.masters[0] = adr
 

@@ -79,7 +79,7 @@ class ConsoleOutput:
         skip = 1 if colour_marker and self.color_terminal is not None \
             and self.color_terminal.value else 0
         msg = msg[:skip] + msg[skip:].translate(UNPRINTABLE)
-        system.Sys_ConsoleOutput(msg)
+        system.console_output(msg)
         self._log(msg)
 
     def _log(self, msg: str) -> None:
@@ -148,7 +148,7 @@ def error(code: int, fmt: str, *args: Any) -> None:
     global _error_message, _error_recursive
 
     if _error_recursive:
-        system.Sys_Error(f"recursive error after: {_error_message}")
+        system.error(f"recursive error after: {_error_message}")
     _error_recursive = True
     msg = ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1]
     _error_message = msg
@@ -167,14 +167,14 @@ def error(code: int, fmt: str, *args: Any) -> None:
     sv_main.SV_Shutdown(f"Server fatal crashed: {msg}\n", False)
     cl_main.shutdown()
     output.close_log()
-    system.Sys_Error(msg)
+    system.error(msg)
     _error_recursive = False
 
 
 def quit_game() -> None:
     printf("\n----------- shutting down ----------\n")
     sv_main.SV_Shutdown("Server quit\n", False)
-    system.Sys_Quit()
+    system.quit_game()
 
 
 def server_state() -> int:

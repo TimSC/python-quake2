@@ -18,10 +18,9 @@ import openal_py as al
 
 from client import cl_entities, cl_main
 from client.header import client as client_h
-from client.sound import ogg
+from client.sound import music, reverb_presets
 from client.sound import sound as sound_c
-from client.sound.header import local as sound_local
-from client.sound.header import qal as qal_h
+from client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
 from common import clientserver, cmdparser, collision, cvar
 from common.header import shared
 from common.shared import shared as shared_c
@@ -30,125 +29,19 @@ from common.shared import shared as shared_c
 # (see PutClientInServer()'s bounding box)
 METERS_PER_UNIT = 0.0315
 
+# Sounds start fading at this distance; looping sounds fade this fast
+SOUND_FULLVOLUME = 1.0
+SOUND_LOOPATTENUATE = 0.003
+
+# EFX's limits of a low pass filter's high frequency gain
+LOWPASS_MIN_GAIN_HF = 0.0
+LOWPASS_MAX_GAIN_HF = 1.0
+
 # The OpenAL implementation has to give at least this many sources.
 MIN_CHANNELS = 16
 
 # The reverb presets: s_reverb_preset is an index into this list.
-REVERB_PRESETS = [
-    ("Generic", qal_h.EFX_REVERB_PRESET_GENERIC),
-    ("Padded Cell", qal_h.EFX_REVERB_PRESET_PADDEDCELL),
-    ("Room", qal_h.EFX_REVERB_PRESET_ROOM),
-    ("Bathroom", qal_h.EFX_REVERB_PRESET_BATHROOM),
-    ("LivingRoom", qal_h.EFX_REVERB_PRESET_LIVINGROOM),
-    ("StoneRoom", qal_h.EFX_REVERB_PRESET_STONEROOM),
-    ("Auditorium", qal_h.EFX_REVERB_PRESET_AUDITORIUM),
-    ("ConcertHall", qal_h.EFX_REVERB_PRESET_CONCERTHALL),
-    ("Cave", qal_h.EFX_REVERB_PRESET_CAVE),
-    ("Arena", qal_h.EFX_REVERB_PRESET_ARENA),
-    ("Hangar", qal_h.EFX_REVERB_PRESET_HANGAR),
-    ("Carpeted Hallway", qal_h.EFX_REVERB_PRESET_CARPETEDHALLWAY),
-    ("Hallway", qal_h.EFX_REVERB_PRESET_HALLWAY),
-    ("Stone Corridor", qal_h.EFX_REVERB_PRESET_STONECORRIDOR),
-    ("Alley", qal_h.EFX_REVERB_PRESET_ALLEY),
-    ("Forest", qal_h.EFX_REVERB_PRESET_FOREST),
-    ("City", qal_h.EFX_REVERB_PRESET_CITY),
-    ("Mountains", qal_h.EFX_REVERB_PRESET_MOUNTAINS),
-    ("Quarry", qal_h.EFX_REVERB_PRESET_QUARRY),
-    ("Plain", qal_h.EFX_REVERB_PRESET_PLAIN),
-    ("Parking Lot", qal_h.EFX_REVERB_PRESET_PARKINGLOT),
-    ("Sewer Pipe", qal_h.EFX_REVERB_PRESET_SEWERPIPE),
-    ("Underwater", qal_h.EFX_REVERB_PRESET_UNDERWATER),
-    ("Drugged", qal_h.EFX_REVERB_PRESET_DRUGGED),
-    ("Dizzy", qal_h.EFX_REVERB_PRESET_DIZZY),
-    ("Psychotic", qal_h.EFX_REVERB_PRESET_PSYCHOTIC),
-    ("Castle Small Room", qal_h.EFX_REVERB_PRESET_CASTLE_SMALLROOM),
-    ("Castle Short Passage", qal_h.EFX_REVERB_PRESET_CASTLE_SHORTPASSAGE),
-    ("Castle Medium Room", qal_h.EFX_REVERB_PRESET_CASTLE_MEDIUMROOM),
-    ("Castle Large Room", qal_h.EFX_REVERB_PRESET_CASTLE_LARGEROOM),
-    ("Castle Long Passage", qal_h.EFX_REVERB_PRESET_CASTLE_LONGPASSAGE),
-    ("Castle Hall", qal_h.EFX_REVERB_PRESET_CASTLE_HALL),
-    ("Castle Cupboard", qal_h.EFX_REVERB_PRESET_CASTLE_CUPBOARD),
-    ("Castle Courtyard", qal_h.EFX_REVERB_PRESET_CASTLE_COURTYARD),
-    ("Castle Alcove", qal_h.EFX_REVERB_PRESET_CASTLE_ALCOVE),
-    ("Factory Small Room", qal_h.EFX_REVERB_PRESET_FACTORY_SMALLROOM),
-    ("Factory Short Passage", qal_h.EFX_REVERB_PRESET_FACTORY_SHORTPASSAGE),
-    ("Factory Medium Room", qal_h.EFX_REVERB_PRESET_FACTORY_MEDIUMROOM),
-    ("Factory Large Room", qal_h.EFX_REVERB_PRESET_FACTORY_LARGEROOM),
-    ("Factory Long Passage", qal_h.EFX_REVERB_PRESET_FACTORY_LONGPASSAGE),
-    ("Factory Hall", qal_h.EFX_REVERB_PRESET_FACTORY_HALL),
-    ("Factory Cupboard", qal_h.EFX_REVERB_PRESET_FACTORY_CUPBOARD),
-    ("Factory Courtyard", qal_h.EFX_REVERB_PRESET_FACTORY_COURTYARD),
-    ("Factory Alcove", qal_h.EFX_REVERB_PRESET_FACTORY_ALCOVE),
-    ("Icepalace Small Room", qal_h.EFX_REVERB_PRESET_ICEPALACE_SMALLROOM),
-    ("Icepalace Short Passage", qal_h.EFX_REVERB_PRESET_ICEPALACE_SHORTPASSAGE),
-    ("Icepalace Medium Room", qal_h.EFX_REVERB_PRESET_ICEPALACE_MEDIUMROOM),
-    ("Icepalace Large Room", qal_h.EFX_REVERB_PRESET_ICEPALACE_LARGEROOM),
-    ("Icepalace Long Passage", qal_h.EFX_REVERB_PRESET_ICEPALACE_LONGPASSAGE),
-    ("Icepalace Hall", qal_h.EFX_REVERB_PRESET_ICEPALACE_HALL),
-    ("Icepalace Cupboard", qal_h.EFX_REVERB_PRESET_ICEPALACE_CUPBOARD),
-    ("Icepalace Courtyard", qal_h.EFX_REVERB_PRESET_ICEPALACE_COURTYARD),
-    ("Icepalace Alcove", qal_h.EFX_REVERB_PRESET_ICEPALACE_ALCOVE),
-    ("Spacestation Small Room", qal_h.EFX_REVERB_PRESET_SPACESTATION_SMALLROOM),
-    ("Spacestation Short Passage", qal_h.EFX_REVERB_PRESET_SPACESTATION_SHORTPASSAGE),
-    ("Spacestation Medium Room", qal_h.EFX_REVERB_PRESET_SPACESTATION_MEDIUMROOM),
-    ("Spacestation Large Room", qal_h.EFX_REVERB_PRESET_SPACESTATION_LARGEROOM),
-    ("Spacestation Long Passage", qal_h.EFX_REVERB_PRESET_SPACESTATION_LONGPASSAGE),
-    ("Spacestation Hall", qal_h.EFX_REVERB_PRESET_SPACESTATION_HALL),
-    ("Spacestation Cupboard", qal_h.EFX_REVERB_PRESET_SPACESTATION_CUPBOARD),
-    ("Spacestation Alcove", qal_h.EFX_REVERB_PRESET_SPACESTATION_ALCOVE),
-    ("Wooden Small Room", qal_h.EFX_REVERB_PRESET_WOODEN_SMALLROOM),
-    ("Wooden Short Passage", qal_h.EFX_REVERB_PRESET_WOODEN_SHORTPASSAGE),
-    ("Wooden Medium Room", qal_h.EFX_REVERB_PRESET_WOODEN_MEDIUMROOM),
-    ("Wooden Large Room", qal_h.EFX_REVERB_PRESET_WOODEN_LARGEROOM),
-    ("Wooden Long Passage", qal_h.EFX_REVERB_PRESET_WOODEN_LONGPASSAGE),
-    ("Wooden Hall", qal_h.EFX_REVERB_PRESET_WOODEN_HALL),
-    ("Wooden Cupboard", qal_h.EFX_REVERB_PRESET_WOODEN_CUPBOARD),
-    ("Wooden CourtYard", qal_h.EFX_REVERB_PRESET_WOODEN_COURTYARD),
-    ("Wooden Alcove", qal_h.EFX_REVERB_PRESET_WOODEN_ALCOVE),
-    ("Sport Empty Stadium", qal_h.EFX_REVERB_PRESET_SPORT_EMPTYSTADIUM),
-    ("Sport Squash Court", qal_h.EFX_REVERB_PRESET_SPORT_SQUASHCOURT),
-    ("Sport Small Swimming Pool", qal_h.EFX_REVERB_PRESET_SPORT_SMALLSWIMMINGPOOL),
-    ("Sport Large Swimming Pool", qal_h.EFX_REVERB_PRESET_SPORT_LARGESWIMMINGPOOL),
-    ("Sport Gymnasium", qal_h.EFX_REVERB_PRESET_SPORT_GYMNASIUM),
-    ("Sport Full Stadium", qal_h.EFX_REVERB_PRESET_SPORT_FULLSTADIUM),
-    ("Sport Stadium Tannoy", qal_h.EFX_REVERB_PRESET_SPORT_STADIUMTANNOY),
-    ("Prefab Workshop", qal_h.EFX_REVERB_PRESET_PREFAB_WORKSHOP),
-    ("Prefab School Room", qal_h.EFX_REVERB_PRESET_PREFAB_SCHOOLROOM),
-    ("Prefab Practise Room", qal_h.EFX_REVERB_PRESET_PREFAB_PRACTISEROOM),
-    ("Prefab Outhouse", qal_h.EFX_REVERB_PRESET_PREFAB_OUTHOUSE),
-    ("Prefab Caravan", qal_h.EFX_REVERB_PRESET_PREFAB_CARAVAN),
-    ("Dome Tomb", qal_h.EFX_REVERB_PRESET_DOME_TOMB),
-    ("Pipe Small", qal_h.EFX_REVERB_PRESET_PIPE_SMALL),
-    ("Dome Saintpauls", qal_h.EFX_REVERB_PRESET_DOME_SAINTPAULS),
-    ("Pipe Longthin", qal_h.EFX_REVERB_PRESET_PIPE_LONGTHIN),
-    ("Pipe Large", qal_h.EFX_REVERB_PRESET_PIPE_LARGE),
-    ("Pipe Resonant", qal_h.EFX_REVERB_PRESET_PIPE_RESONANT),
-    ("Outdoors Backyard", qal_h.EFX_REVERB_PRESET_OUTDOORS_BACKYARD),
-    ("Outdoors Rolling Plains", qal_h.EFX_REVERB_PRESET_OUTDOORS_ROLLINGPLAINS),
-    ("Outdoors Deep Canyon", qal_h.EFX_REVERB_PRESET_OUTDOORS_DEEPCANYON),
-    ("Outdoors Creek", qal_h.EFX_REVERB_PRESET_OUTDOORS_CREEK),
-    ("Outdoors Valley", qal_h.EFX_REVERB_PRESET_OUTDOORS_VALLEY),
-    ("Mood Heaven", qal_h.EFX_REVERB_PRESET_MOOD_HEAVEN),
-    ("Mood Hell", qal_h.EFX_REVERB_PRESET_MOOD_HELL),
-    ("Mood Memory", qal_h.EFX_REVERB_PRESET_MOOD_MEMORY),
-    ("Driving Commentator", qal_h.EFX_REVERB_PRESET_DRIVING_COMMENTATOR),
-    ("Driving Pit Garage", qal_h.EFX_REVERB_PRESET_DRIVING_PITGARAGE),
-    ("Driving Incar Racer", qal_h.EFX_REVERB_PRESET_DRIVING_INCAR_RACER),
-    ("Driving Incar Sports", qal_h.EFX_REVERB_PRESET_DRIVING_INCAR_SPORTS),
-    ("Driving Incar Luxury", qal_h.EFX_REVERB_PRESET_DRIVING_INCAR_LUXURY),
-    ("Driving Full Grandstand", qal_h.EFX_REVERB_PRESET_DRIVING_FULLGRANDSTAND),
-    ("Driving Empty Grandstand", qal_h.EFX_REVERB_PRESET_DRIVING_EMPTYGRANDSTAND),
-    ("Driving Tunnel", qal_h.EFX_REVERB_PRESET_DRIVING_TUNNEL),
-    ("City Streets", qal_h.EFX_REVERB_PRESET_CITY_STREETS),
-    ("City Subway", qal_h.EFX_REVERB_PRESET_CITY_SUBWAY),
-    ("City Museum", qal_h.EFX_REVERB_PRESET_CITY_MUSEUM),
-    ("City Library", qal_h.EFX_REVERB_PRESET_CITY_LIBRARY),
-    ("City Underpass", qal_h.EFX_REVERB_PRESET_CITY_UNDERPASS),
-    ("City Abandoned", qal_h.EFX_REVERB_PRESET_CITY_ABANDONED),
-    ("Dusty Room", qal_h.EFX_REVERB_PRESET_DUSTYROOM),
-    ("Chapel", qal_h.EFX_REVERB_PRESET_CHAPEL),
-    ("Smallwater Room", qal_h.EFX_REVERB_PRESET_SMALLWATERROOM),
-]
+REVERB_PRESETS = reverb_presets.PRESETS
 
 # s_reverb_preset -2 picks one by the size of the space around the listener:
 # (average distance to the walls below which it applies, preset)
@@ -178,9 +71,9 @@ def al_format(width: int, channels: int) -> al.AudioFormat:
     }.get((width, channels), al.AudioFormat.MONO8)
 
 
-def _from_listener(ch: sound_local.channel_t) -> bool:
+def _from_listener(ch: Channel) -> bool:
     """A channel that plays at the listener, at full volume."""
-    return ch.entnum == -1 or ch.entnum == cl_main.cl.player_number + 1 or not ch.dist_mult
+    return ch.entity == -1 or ch.entity == cl_main.cl.player_number + 1 or not ch.dist_mult
 
 
 class ChannelAudioEngine(al.AudioEngine):
@@ -241,7 +134,7 @@ class OpenALBackend:
             clientserver.printf("...opening OpenAL device: ")
             device = al.Device.open(selected.string or None)
             clientserver.printf("ok\n...creating OpenAL context: ")
-            audio = ChannelAudioEngine(device=device, max_voices=sound_local.MAX_CHANNELS - 1)
+            audio = ChannelAudioEngine(device=device, max_voices=MAX_CHANNELS - 1)
             context = audio.context
             clientserver.printf("ok\n...making context current: ")
             # The game owns the process's playback context on the frame thread.
@@ -260,7 +153,7 @@ class OpenALBackend:
             # allocate and reclaim voices as channels start and finish.
             probes: list[al.Source] = []
             try:
-                while len(probes) < sound_local.MAX_CHANNELS - 1:
+                while len(probes) < MAX_CHANNELS - 1:
                     try:
                         probes.append(context.create_source())
                     except al.ALLError:
@@ -278,7 +171,7 @@ class OpenALBackend:
             backend._init_underwater_filter()
             backend._init_occlusion_filter()
             backend._init_reverb_effect()
-            if sound_c.s_doppler.value:
+            if sound_c.system.cvars.doppler.value:
                 context.doppler_factor = 2.0  # exaggerated, realistic is barely noticeable
             context.distance_model = al.DistanceModel.LINEAR_CLAMPED
             backend._sound_info(False)
@@ -316,8 +209,8 @@ class OpenALBackend:
     def _init_underwater_filter(self) -> None:
         self.underwater_filter = self._make_lowpass("an OpenAL filter")
         if self.underwater_filter is not None:
-            sound_c.s_underwater.modified = True
-            sound_c.s_underwater_gain_hf.modified = True
+            sound_c.system.cvars.underwater.modified = True
+            sound_c.system.cvars.underwater_gain_hf.modified = True
 
     def _init_occlusion_filter(self) -> None:
         self.occlusion_filter = self._make_lowpass("occlusion filter")
@@ -328,7 +221,7 @@ class OpenALBackend:
         try:
             self.reverb_effect = self.context.create_effect(al.EffectType.REVERB)
             self.reverb_slot = self.context.create_effect_slot(effect=self.reverb_effect)
-            self.set_reverb(int(sound_c.s_reverb_preset.value))
+            self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
         except (al.ALLError, NotImplementedError):
             clientserver.printf("Couldn't generate an OpenAL reverb effect!\n")
             if self.reverb_slot is not None:
@@ -367,9 +260,9 @@ class OpenALBackend:
         buffer.close()
         self.buffers.discard(buffer)
 
-    def upload_sfx(self, s: sound_local.sfx_t, info: sound_local.wavinfo_t, data: Any, volume: int,
+    def upload_sfx(self, s: Sfx, info: WavInfo, data: Any, volume: int,
                    begin_length: int, end_length: int,
-                   attack_length: int, fade_length: int) -> sound_local.sfxcache_t | None:
+                   attack_length: int, fade_length: int) -> SfxCache | None:
         """Uploads a sound to an OpenAL buffer and gives it a placeholder cache.
 
         The cache holds no samples, only the Sound object and the lengths
@@ -386,9 +279,9 @@ class OpenALBackend:
         except al.ALLError:
             return None
 
-        sc = s.cache = sound_local.sfxcache_t()
+        sc = s.cache = SfxCache()
         sc.length = (info.samples * 1000) // info.rate
-        sc.loopstart = info.loopstart
+        sc.loop_start = info.loop_start
         sc.width = info.width
         sc.size = size
         sc.sound = sound
@@ -401,7 +294,7 @@ class OpenALBackend:
         sc.attack = int(attack_length * 1000 / info.rate)
         return sc
 
-    def delete_sfx(self, s: sound_local.sfx_t) -> None:
+    def delete_sfx(self, s: Sfx) -> None:
         """Deletes a sound's buffer (the sound system frees the cache)."""
         if s.cache and s.cache.sound is not None:
             s.cache.sound.close()
@@ -420,21 +313,21 @@ class OpenALBackend:
 
         effect = self.reverb_effect
         for param, value in (
-            ('density', reverb.flDensity),
-            ('diffusion', reverb.flDiffusion),
-            ('gain', reverb.flGain),
-            ('gain_hf', reverb.flGainHF),
-            ('decay_time', reverb.flDecayTime),
-            ('decay_hf_ratio', reverb.flDecayHFRatio),
-            ('reflections_gain', reverb.flReflectionsGain),
-            ('reflections_delay', reverb.flReflectionsDelay),
-            ('late_reverb_gain', reverb.flLateReverbGain),
-            ('late_reverb_delay', reverb.flLateReverbDelay),
-            ('air_absorption_gain_hf', reverb.flAirAbsorptionGainHF),
-            ('room_rolloff_factor', reverb.flRoomRolloffFactor),
+            ('density', reverb.density),
+            ('diffusion', reverb.diffusion),
+            ('gain', reverb.gain),
+            ('gain_hf', reverb.gain_hf),
+            ('decay_time', reverb.decay_time),
+            ('decay_hf_ratio', reverb.decay_hf_ratio),
+            ('reflections_gain', reverb.reflections_gain),
+            ('reflections_delay', reverb.reflections_delay),
+            ('late_reverb_gain', reverb.late_reverb_gain),
+            ('late_reverb_delay', reverb.late_reverb_delay),
+            ('air_absorption_gain_hf', reverb.air_absorption_gain_hf),
+            ('room_rolloff_factor', reverb.room_rolloff_factor),
         ):
             effect.parameters[param] = value
-        effect.parameters["decay_hf_limit"] = reverb.iDecayHFLimit
+        effect.parameters["decay_hf_limit"] = reverb.decay_hf_limit
         self.reverb_slot.refresh()
 
     def apply_reverb(self) -> None:
@@ -444,10 +337,11 @@ class OpenALBackend:
 
         average = 0.0
         length = np.zeros((3,), dtype=np.float32)
+        origin = sound_c.system.listener.origin
         for direction in _REVERB_DIRECTIONS:
-            trace = collision.world.box_trace(sound_c.listener_origin, direction, _ZERO, _ZERO,
-                                          0, shared.MASK_DEADSOLID)
-            shared.VectorSubtract(trace.endpos, sound_c.listener_origin, length)
+            trace = collision.world.box_trace(origin, direction, _ZERO, _ZERO, 0,
+                                              shared.MASK_DEADSOLID)
+            shared.VectorSubtract(trace.endpos, origin, length)
             average += shared_c.VectorLength(length)
         average /= 5  # five, as down is near to us
 
@@ -457,7 +351,7 @@ class OpenALBackend:
                 break
 
     def _update_reverb_cvar(self) -> None:
-        cv = sound_c.s_reverb_preset
+        cv = sound_c.system.cvars.reverb_preset
         if not cv.modified:
             return
         cv.modified = False
@@ -493,61 +387,59 @@ class OpenALBackend:
         if not self.underwater_enabled or self.underwater_filter is None:
             return
         self._set_direct_filter(None)
-        self.set_reverb(int(sound_c.s_reverb_preset.value))
+        self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
 
     def _update_underwater_cvars(self) -> None:
         if self.underwater_filter is None:
             return
 
         update = False
-        if sound_c.s_underwater.modified:
+        if sound_c.system.cvars.underwater.modified:
             update = True
-            sound_c.s_underwater.modified = False
-            self.underwater_enabled = int(sound_c.s_underwater.value) != 0
-        if sound_c.s_underwater_gain_hf.modified:
+            sound_c.system.cvars.underwater.modified = False
+            self.underwater_enabled = int(sound_c.system.cvars.underwater.value) != 0
+        if sound_c.system.cvars.underwater_gain_hf.modified:
             update = True
-            sound_c.s_underwater_gain_hf.modified = False
+            sound_c.system.cvars.underwater_gain_hf.modified = False
         if not update:
             return
 
-        gain_hf = min(max(sound_c.s_underwater_gain_hf.value, qal_h.AL_LOWPASS_MIN_GAINHF),
-                      qal_h.AL_LOWPASS_MAX_GAINHF)
+        gain_hf = min(max(sound_c.system.cvars.underwater_gain_hf.value, LOWPASS_MIN_GAIN_HF),
+                      LOWPASS_MAX_GAIN_HF)
         self.underwater_filter.parameters["gain_hf"] = gain_hf
 
-        under = self.underwater_enabled and sound_c.snd_is_underwater
+        under = self.underwater_enabled and sound_c.system.underwater
         self._set_direct_filter(self.underwater_filter if under else None)
 
     # -- channels ---------------------------------------------------------
 
-    def _spatialize(self, ch: sound_local.channel_t) -> None:
+    def _spatialize(self, ch: Channel) -> None:
         """Moves a channel's source to where its sound comes from."""
         if _from_listener(ch):
             return  # relative, at the listener (see start_channel())
         assert ch.voice is not None
         source = ch.voice.source
 
-        origin = np.zeros((3,), dtype=np.float32)
         if ch.fixed_origin:
-            shared.VectorCopy(ch.origin, origin)
-            ch.voice.position = al_vector(origin)
+            ch.voice.position = al_vector(ch.origin)
             return
 
-        sound_c.GetEntitySoundOrigin(ch.entnum, sound_c.listener_origin, origin)
+        origin = sound_c.system.entity_sound_origin(ch.entity)
         ch.voice.position = al_vector(origin)
 
-        if sound_c.s_doppler.value:
-            velocity = cl_entities.entity_sound_velocity(ch.entnum)
+        if sound_c.system.cvars.doppler.value:
+            velocity = cl_entities.entity_sound_velocity(ch.entity)
             shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
             source.velocity = al_vector(velocity)
 
         occluded = False
-        strength = sound_c.s_occlusion_strength.value
-        if not sound_c.snd_is_underwater and strength and self.occlusion_filter is not None:
-            trace = collision.world.box_trace(origin, sound_c.listener_origin, _ZERO, _ZERO,
+        strength = sound_c.system.cvars.occlusion_strength.value
+        if not sound_c.system.underwater and strength and self.occlusion_filter is not None:
+            trace = collision.world.box_trace(origin, sound_c.system.listener.origin, _ZERO, _ZERO,
                                           0, shared.MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
-                shared.VectorSubtract(origin, sound_c.listener_origin, distance)
+                shared.VectorSubtract(origin, sound_c.system.listener.origin, distance)
                 dist = shared_c.VectorLength(distance)
 
                 gain = 1.0 - ((dist / 1000) * (1.0 - strength))
@@ -556,73 +448,73 @@ class OpenALBackend:
                 # high frequencies fade with distance, but keep enough for
                 # HRTF's spatial cues
                 gain_hf = 1.0 - (0.5 * strength * min(dist / 1000.0, 1.0))
-                gain_hf = min(max(gain_hf, qal_h.AL_LOWPASS_MIN_GAINHF),
-                              qal_h.AL_LOWPASS_MAX_GAINHF)
+                gain_hf = min(max(gain_hf, LOWPASS_MIN_GAIN_HF),
+                              LOWPASS_MAX_GAIN_HF)
                 self.occlusion_filter.parameters["gain_hf"] = float(gain_hf)
                 source.direct_filter = self.occlusion_filter
                 occluded = True
 
         reverb = False
         if not occluded:
-            if not sound_c.snd_is_underwater and self.occlusion_filter is not None:
+            if not sound_c.system.underwater and self.occlusion_filter is not None:
                 source.direct_filter = None
-            if sound_c.s_reverb_preset.value != -1 and self.reverb_slot is not None:
+            if sound_c.system.cvars.reverb_preset.value != -1 and self.reverb_slot is not None:
                 source.set_send(0, self.reverb_slot)
                 reverb = True
         if not reverb and self.reverb_slot is not None:
             source.set_send(0, None)
 
-    def _configure_channel(self, ch: sound_local.channel_t, voice: al.Voice) -> None:
+    def _configure_channel(self, ch: Channel, voice: al.Voice) -> None:
         ch.voice = voice
         source = voice.source
-        source.reference_distance = sound_local.SOUND_FULLVOLUME
+        source.reference_distance = SOUND_FULLVOLUME
         source.max_distance = 8192
-        source.rolloff_factor = ch.dist_mult * (8192 - sound_local.SOUND_FULLVOLUME)
-        if (self.underwater_enabled and sound_c.snd_is_underwater
+        source.rolloff_factor = ch.dist_mult * (8192 - SOUND_FULLVOLUME)
+        if (self.underwater_enabled and sound_c.system.underwater
                 and self.underwater_filter is not None):
             source.direct_filter = self.underwater_filter
         self._spatialize(ch)
 
-    def _play(self, ch: sound_local.channel_t) -> None:
-        if sound_c.s_show.value > 1:
+    def _play(self, ch: Channel) -> None:
+        if sound_c.system.cvars.show.value > 1:
             clientserver.printf(f"AL_PlayChannel: {ch.sfx.name}\n")
         self.audio.configure_voice = lambda voice: self._configure_channel(ch, voice)
         try:
-            ch.voice = self.audio.play(ch.sfx.cache.sound, gain=min(ch.oal_vol, 1.0),
-                                       looping=bool(ch.autosound), relative=_from_listener(ch))
+            ch.voice = self.audio.play(ch.sfx.cache.sound, gain=min(ch.volume, 1.0),
+                                       looping=bool(ch.auto_sound), relative=_from_listener(ch))
         except (al.ALLError, al.ResourceInUseError):
             self.stop_channel(ch)  # don't keep a broken channel
         finally:
             self.audio.configure_voice = None
 
-    def start_channel(self, ch: sound_local.channel_t, volume: float, master: float) -> None:
-        ch.oal_vol = volume * master  # clamped to 1.0 in _play()
+    def start_channel(self, ch: Channel, volume: float, master: float) -> None:
+        ch.volume = volume * master  # clamped to 1.0 in _play()
         self._play(ch)
 
-    def stop_channel(self, ch: sound_local.channel_t) -> None:
-        if sound_c.s_show.value > 1:
+    def stop_channel(self, ch: Channel) -> None:
+        if sound_c.system.cvars.show.value > 1:
             clientserver.printf("{}: {}\n".format("AL_StopChannel", ch.sfx.name))
         if ch.voice is not None:
             ch.voice.stop()
         ch.clear()
 
-    def _active_channels(self) -> Iterator[sound_local.channel_t]:
-        return (ch for ch in sound_c.channels[:sound_c.s_numchannels] if ch.sfx)
+    def _active_channels(self) -> Iterator[Channel]:
+        return (ch for ch in sound_c.system.channels[:sound_c.system.num_channels] if ch.sfx)
 
     def stop_all_channels(self) -> None:
         for ch in list(self._active_channels()):
             self.stop_channel(ch)
-        sound_c.s_rawend = 0
+        sound_c.system.raw_end = 0
         self._stream_die()
 
     def playsound_start(self, timeofs: float, volume: float, painted: int) -> tuple[int, float]:
         return int(painted + timeofs * 1000), volume  # OpenAL counts in milliseconds
 
     def _find_looping_sound(
-        self, entnum: int, sfx: sound_local.sfx_t,
-    ) -> sound_local.channel_t | None:
+        self, entnum: int, sfx: Sfx,
+    ) -> Channel | None:
         for ch in self._active_channels():
-            if ch.autosound and ch.entnum == entnum and ch.sfx is sfx:
+            if ch.auto_sound and ch.entity == entnum and ch.sfx is sfx:
                 return ch
         return None
 
@@ -631,16 +523,13 @@ class OpenALBackend:
         cl = cl_main.cl
         if (cl_main.cls.state != client_h.ConnectionState.ACTIVE
                 or (cl_main.client.cvars.paused.value and cl_main.client.cvars.audiopaused.value)
-                or not sound_c.s_ambient.value):
+                or not sound_c.system.cvars.ambient.value):
             return
 
-        sounds = [0] * shared.MAX_EDICTS
-        sound_c.S_BuildSoundList(sounds)
-
-        for i in range(cl.frame.num_entities):
-            if not sounds[i]:
+        for i, sound in enumerate(sound_c.system.build_sound_list()):
+            if not sound:
                 continue
-            sfx = cl.sound_precache[sounds[i]]
+            sfx = cl.sound_precache[sound]
             if not sfx or not sfx.cache:
                 continue  # bad sound effect
             sc = sfx.cache
@@ -650,23 +539,23 @@ class OpenALBackend:
 
             ch = self._find_looping_sound(ent.number, sfx)
             if ch:
-                ch.autoframe = self.frame_count
-                ch.end = sound_c.paintedtime + sc.length
+                ch.auto_frame = self.frame_count
+                ch.end = sound_c.system.painted_time + sc.length
                 continue
 
-            ch = sound_c.S_PickChannel(0, 0)
+            ch = sound_c.system.pick_channel(0, 0)
             if not ch:
                 continue
 
-            ch.autosound = True  # removed next frame unless still there
-            ch.autoframe = self.frame_count
+            ch.auto_sound = True  # removed next frame unless still there
+            ch.auto_frame = self.frame_count
             ch.sfx = sfx
-            ch.entnum = ent.number
+            ch.entity = ent.number
             ch.master_vol = 1
-            ch.dist_mult = sound_local.SOUND_LOOPATTENUATE
-            ch.end = sound_c.paintedtime + sc.length
+            ch.dist_mult = SOUND_LOOPATTENUATE
+            ch.end = sound_c.system.painted_time + sc.length
             # looping sounds play at full volume (SDL_AddLoopSounds() uses 255)
-            ch.oal_vol = sound_c.s_volume.value
+            ch.volume = sound_c.system.cvars.volume.value
             self._play(ch)
 
     # -- raw samples (music, cinematics) ------------------------------------
@@ -712,7 +601,7 @@ class OpenALBackend:
         self.stream_source.gain = min(volume, 1.0)
         self.stream_source.queue_buffers([buffer])
         self.stream_queued += 1
-        sound_c.s_rawend += samples  # as S_RawSamples() keeps it
+        sound_c.system.raw_end += samples  # as S_RawSamples() keeps it
 
     def unqueue_raw_samples(self) -> None:
         """Drops the queued raw samples (music stops on silence)."""
@@ -721,7 +610,7 @@ class OpenALBackend:
     # -- every frame ------------------------------------------------------
 
     def update(self) -> None:
-        sound_c.paintedtime = cl_main.cls.realtime
+        sound_c.system.painted_time = cl_main.cls.realtime
 
         # Without an output device skip the frame, after paintedtime moved
         # on: otherwise sound and game drift apart.
@@ -730,16 +619,16 @@ class OpenALBackend:
 
         # the listener
         listener = self.context.listener
-        listener.position = al_vector(sound_c.listener_origin)
-        listener.orientation = (al_vector(sound_c.listener_forward),
-                                al_vector(sound_c.listener_up))
+        listener.position = al_vector(sound_c.system.listener.origin)
+        listener.orientation = (al_vector(sound_c.system.listener.forward),
+                                al_vector(sound_c.system.listener.up))
 
-        if sound_c.s_reverb_preset.value == -2:
+        if sound_c.system.cvars.reverb_preset.value == -2:
             self.apply_reverb()
-        elif sound_c.s_reverb_preset.value >= 0:
-            self.set_reverb(int(sound_c.s_reverb_preset.value))
+        elif sound_c.system.cvars.reverb_preset.value >= 0:
+            self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
 
-        if sound_c.s_doppler.value:
+        if sound_c.system.cvars.doppler.value:
             velocity = cl_entities.view_velocity()
             shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
             listener.velocity = al_vector(velocity)
@@ -747,8 +636,8 @@ class OpenALBackend:
         self.audio.update()
         # the channels: drop the finished ones and move the others
         for ch in list(self._active_channels()):
-            if ch.autosound:
-                if ch.autoframe != self.frame_count:
+            if ch.auto_sound:
+                if ch.auto_frame != self.frame_count:
                     self.stop_channel(ch)  # looping sounds are added again each frame
                     continue
             else:
@@ -756,19 +645,20 @@ class OpenALBackend:
                     self.stop_channel(ch)
                     continue
 
-            if sound_c.s_show.value:
+            if sound_c.system.cvars.show.value:
                 clientserver.printf(f"{ch.master_vol:3} {ch.sfx.name}\n")
             self._spatialize(ch)
 
         self.frame_count += 1
 
         self._add_loop_sounds()
-        ogg.OGG_Stream()  # the music
+        music.player.stream()  # the music
         self._stream_update()
 
         # start the playsounds that are due
-        while sound_c.s_pendingplays and sound_c.s_pendingplays[0].begin <= sound_c.paintedtime:
-            sound_c.S_IssuePlaysound(sound_c.s_pendingplays[0])
+        system = sound_c.system
+        while system.pending_plays and system.pending_plays[0].begin <= system.painted_time:
+            system.issue(system.pending_plays[0])
 
         self._update_underwater_cvars()
         self._update_reverb_cvar()

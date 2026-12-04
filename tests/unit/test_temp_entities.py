@@ -86,7 +86,7 @@ def test_parse_reads_a_puff(monkeypatch):
 
 def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch):
     monkeypatch.setattr(cl_main.cl, "time", 1000)
-    monkeypatch.setattr(cl_tempentities.sound_c, "S_StartSound", lambda *args: None)
+    monkeypatch.setattr(cl_tempentities.sound_c.system, "start_sound", lambda *args: None)
     tents = cl_tempentities.TempEntities()
     tents.models["lightning"] = model = object()
 

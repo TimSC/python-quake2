@@ -37,7 +37,7 @@ def init() -> None:
 
 def out_of_band(sock: int, adr: Any, data: bytes) -> None:
     """A datagram outside a channel: its sequence is -1."""
-    network.NET_SendPacket(sock, struct.pack("<l", -1) + data, adr)
+    network.net.send_packet(sock, struct.pack("<l", -1) + data, adr)
 
 
 def out_of_band_print(sock: int, adr: Any, text: str | bytes, *args: Any) -> None:
@@ -58,11 +58,11 @@ def transmit(chan: net_channel.NetChannel, data: bytes | bytearray) -> None:
     packet = chan.build_packet(data, frame.state.curtime, int(qport.value))
     if packet is None:
         clientserver.printf(
-            f"{network.NET_AdrToString(chan.remote_address)}:Outgoing message overflow\n")
+            f"{network.address_to_string(chan.remote_address)}:Outgoing message overflow\n")
         return
     if packet.dumped_unreliable:
         clientserver.printf("Netchan_Transmit: dumped unreliable\n")
-    network.NET_SendPacket(chan.sock, packet.data, chan.remote_address)
+    network.net.send_packet(chan.sock, packet.data, chan.remote_address)
 
     if showpackets.value != 0:
         size, sequence = len(packet.data), chan.outgoing_sequence - 1
@@ -91,12 +91,12 @@ def process(chan: net_channel.NetChannel, msg: SizeBuffer) -> bool:
 
     if not header.accepted:
         if showdrop.value:
-            address = network.NET_AdrToString(chan.remote_address)
+            address = network.address_to_string(chan.remote_address)
             clientserver.printf(f"{address}:Out of order packet {header.sequence:d} at "
                                     f"{chan.incoming_sequence:d}\n")
         return False
     if header.dropped > 0 and showdrop.value:
-        address = network.NET_AdrToString(chan.remote_address)
+        address = network.address_to_string(chan.remote_address)
         clientserver.printf(
             f"{address}:Dropped {header.dropped:d} packets at {header.sequence:d}\n")
     return True

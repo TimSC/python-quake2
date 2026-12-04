@@ -32,14 +32,12 @@ import math
 import numpy as np
 import OpenGL.GL as GL
 
+from client.refresh import ref_shared
+from client.refresh.files import images as files_images
+from client.refresh.gl3 import gl3_image, gl3_main, gl3_misc
+from client.refresh.gl3.header import hmm, local, model
 from common import clientserver
 from common.header import shared
-from client.refresh import ref_shared
-from client.refresh.files import stb as files_stb
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model
-from client.refresh.gl3.header import hmm
-from client.refresh.gl3 import gl3_main, gl3_image, gl3_misc
 
 #include "header/local.h"
 
@@ -91,7 +89,7 @@ def R_SubdividePolygon(numverts, verts, warpface): #int, float *, msurface_t *
 
 	if numverts > 60:
 
-		clientserver.error(shared.ERR_DROP, "numverts = {}".format(numverts))
+		clientserver.error(shared.ERR_DROP, f"numverts = {numverts}")
 
 	R_BoundPoly(numverts, verts, mins, maxs)
 
@@ -318,7 +316,7 @@ def GL3_SetSky(name, rotate, axis): #const char *, float, vec3_t
 
 		#gl3image_t	*image;
 
-		image = files_stb.GetSkyImage(skyname, suf[i],
+		image = files_images.sky_image(skyname, suf[i],
 			gl3_main.r_palettedtexture.value, gl3_image.GL3_FindImage)
 
 		if image is None:

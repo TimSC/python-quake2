@@ -36,7 +36,6 @@ from client.refresh.gl1 import gl1_image, gl1_main
 from client.refresh.gl1.header import model
 from common.header import shared
 
-
 MAX_VERTICES	= 16384
 MAX_INDICES 	= (MAX_VERTICES * 4)
 
@@ -45,7 +44,7 @@ MAX_TEXTURE_UNITS	= 2
 MAX_LIGHTMAPS	= 128
 
 
-class buffered_draw_t(object):
+class buffered_draw_t:
 
 	def __init__(self):
 		pass
@@ -60,7 +59,7 @@ buf_flash		= 5
 buf_shadow		= 6
 
 
-class glbuffer_t(object):
+class glbuffer_t:
 
 	def __init__(self):
 
@@ -395,7 +394,7 @@ def R_SetBufferIndices(primitive, vertices_num): #GLenum, GLuint
 			idx_ptr += 3
 	else:
 		from common import clientserver
-		clientserver.dprintf("{}: no such primitive {}\n".format(__name__, primitive))
+		clientserver.dprintf(f"{__name__}: no such primitive {primitive}\n")
 		return
 
 	# GLBUFFER_VERTEX() must be called as many times as vertices_num

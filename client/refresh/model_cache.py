@@ -47,7 +47,7 @@ def _error(message: str) -> None:
 
 
 def _print(text: str) -> None:
-    _print(text)
+    _lazy.clientserver.printf("%s", text)
 
 
 @dataclass(slots=True)
@@ -98,7 +98,7 @@ class ModelCache:
         if cluster == -1 or model.vis is None:
             return self.novis
         vis = model.vis  # q2data.bsp.Visibility: data is the whole lump
-        return _lazy.files_pvs.Mod_DecompressVis(
+        return _lazy.files_pvs.decompress_vis(
             vis.data[int(vis.offsets[cluster, q2bsp.VisType.PVS]):], (vis.num_clusters + 7) >> 3)
 
     def list_command(self) -> None:
@@ -117,7 +117,7 @@ class ModelCache:
         _print(f"Total resident: {total}\n")
         free = self.has_free_space()
         _print(f"Used {used} of {self.max_used} models"
-                                f"{', has free space' if free else ''}.\n")
+               f"{', has free space' if free else ''}.\n")
 
     def free(self, mod: Any) -> None:
         mod.reset()
@@ -150,8 +150,8 @@ class ModelCache:
                 texinfo.image.registration_sequence = self.registration_sequence
         else:
             # numframes is unused for SP2 but set anyway
-            mod.numframes = _lazy.files_models.Mod_ReLoadSkins(
-                mod.skins, self.hooks.find_image, mod.extradata, mod.type.value)
+            mod.numframes = _lazy.files_models.reload_skins(
+                mod.skins, self.hooks.find_image, mod.extradata)
         return mod
 
     def end_registration(self, image_has_free_space: Callable[[], bool],
@@ -203,15 +203,18 @@ class ModelCache:
         header = self.hooks.header
         ident = bytes(buf[:4])
         if ident in (q2md2.MD2_IDENT, q2sp2.SP2_IDENT):
-            type_ = [0]
             loaders = _lazy.files_models
+            data = bytes(buf[:length])
             if ident == q2md2.MD2_IDENT:
-                mod.extradata = loaders.Mod_LoadMD2(name, buf, length, mod.mins, mod.maxs,
-                                                    mod.skins, self.hooks.find_image, type_)
+                mod.extradata = loaders.load_md2(name, data, mod.skins, self.hooks.find_image)
+                if mod.extradata is not None:
+                    mod.type = header.modtype_t.mod_alias
+                    mod.mins[:] = -32
+                    mod.maxs[:] = 32
             else:
-                mod.extradata = loaders.Mod_LoadSP2(name, buf, length, mod.skins,
-                                                    self.hooks.find_image, type_)
-            mod.type = header.modtype_t(type_[0])
+                mod.extradata = loaders.load_sp2(name, data, mod.skins, self.hooks.find_image)
+                if mod.extradata is not None:
+                    mod.type = header.modtype_t.mod_sprite
             if mod.extradata is None:
                 _error(f"Mod_ForName: Failed to load {name}")
         elif ident == q2bsp.BSP_IDENT:
@@ -233,32 +236,27 @@ class ModelCache:
         mod.type = self.hooks.header.modtype_t.mod_brush
         name, base, lump = mod.name, buffer, q2bsp.Lump
 
-        # The shared lump loaders fill one-element lists (the C's out pointers).
-        def load(loader: Callable, lump_index: lump, *extra: Any) -> tuple[Any, Any]:
-            out, count = [None], [0]
-            loader(name, out, count, base, lumps[lump_index], *extra)
-            return out[0], count[0]
-
         loaders = _lazy.files_models
-        mod.vertexes, mod.numvertexes = load(loaders.Mod_LoadVertexes, lump.VERTICES, 0)
-        mod.edges, mod.numedges = load(loaders.Mod_LoadEdges, lump.EDGES, 1)
-        mod.surfedges, mod.numsurfedges = load(loaders.Mod_LoadSurfedges, lump.SURF_EDGES, 0)
-        lightdata = [None]
-        _lazy.files_models.Mod_LoadLighting(lightdata, base, lumps[lump.LIGHTING])
-        mod.lightdata = lightdata[0]
-        mod.planes, mod.numplanes = load(_lazy.files_models.Mod_LoadPlanes, lump.PLANES, 0)
-        mod.texinfo, mod.numtexinfo = load(_lazy.files_models.Mod_LoadTexinfo, lump.TEXINFO,
-                                           self.hooks.find_image, self.hooks.notexture(), 0)
+        mod.vertexes = loaders.load_vertexes(name, base, lumps[lump.VERTICES])
+        mod.numvertexes = len(mod.vertexes)
+        # one more edge, as Yamagi's (for the software renderer's sky box)
+        mod.edges = loaders.load_edges(name, base, lumps[lump.EDGES], 1)
+        mod.numedges = len(mod.edges) - 1
+        mod.surfedges = loaders.load_surfedges(name, base, lumps[lump.SURF_EDGES])
+        mod.numsurfedges = len(mod.surfedges)
+        mod.lightdata = loaders.load_lighting(base, lumps[lump.LIGHTING])
+        mod.planes = loaders.load_planes(name, base, lumps[lump.PLANES])
+        mod.numplanes = len(mod.planes)
+        mod.texinfo = loaders.load_texinfo(name, base, lumps[lump.TEXINFO],
+                                           self.hooks.find_image, self.hooks.notexture())
+        mod.numtexinfo = len(mod.texinfo)
         self._load_faces(mod, base, lumps[lump.FACES])
         self._load_marksurfaces(mod, base, lumps[lump.LEAF_FACES])
-        vis = [None]
-        _lazy.files_models.Mod_LoadVisibility(vis, base, lumps[lump.VISIBILITY])
-        mod.vis = vis[0]
+        mod.vis = loaders.load_visibility(base, lumps[lump.VISIBILITY])
         self._load_leafs(mod, base, lumps[lump.LEAFS])
-        nodes, num_nodes = [None], [0]
-        _lazy.files_models.Mod_LoadNodes(name, mod.planes, mod.numplanes, mod.leafs, mod.numleafs,
-                                   nodes, num_nodes, base, lumps[lump.NODES])
-        mod.nodes, mod.numnodes = nodes[0], num_nodes[0]
+        mod.nodes = loaders.load_nodes(name, mod.planes, mod.leafs, mod.numleafs, base,
+                                       lumps[lump.NODES])
+        mod.numnodes = len(mod.nodes)
         self._load_submodels(mod, base, lumps[lump.MODELS])
         mod.numframes = 2  # regular and alternate animation
 
@@ -281,7 +279,7 @@ class ModelCache:
                 out.mins[j] = row.mins[j] - 1
                 out.maxs[j] = row.maxs[j] + 1
                 out.origin[j] = row.origin[j]
-            out.radius = _lazy.files_pvs.Mod_RadiusFromBounds(out.mins, out.maxs)
+            out.radius = _lazy.files_pvs.radius_from_bounds(out.mins, out.maxs)
             out.firstnode = row.headnode
             out.firstmodelsurface = row.firstface
             out.nummodelsurfaces = row.numfaces

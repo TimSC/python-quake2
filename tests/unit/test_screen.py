@@ -25,10 +25,10 @@ def test_calc_vrect(viewsize, expected):
 def drawing(monkeypatch):
     """Records the 2D drawing, on a 640x480 screen at scale 1, in a level."""
     calls = []
-    for name in ("Draw_PicScaled", "Draw_CharScaled", "Draw_Fill"):
+    for name in ("draw_pic_scaled", "draw_char_scaled", "draw_fill"):
         monkeypatch.setattr(vid, name, lambda *args, name=name: calls.append((name,) + args))
-    monkeypatch.setattr(vid, "Draw_GetPicSize", lambda name: (24, 24))
-    monkeypatch.setattr(vid, "viddef", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(vid, "pic_size", lambda name: (24, 24))
+    monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(cl_console, "draw_string",
                         lambda x, y, text, scale: calls.append(("string", x, y, text)))
     monkeypatch.setattr(cl_console, "draw_alt_string",
@@ -42,7 +42,7 @@ def drawing(monkeypatch):
 
 
 def pics(calls):
-    return [(call[1], call[2], call[3]) for call in calls if call[0] == "Draw_PicScaled"]
+    return [(call[1], call[2], call[3]) for call in calls if call[0] == "draw_pic_scaled"]
 
 
 def test_layout_positions_and_pictures(drawing):
@@ -71,7 +71,7 @@ def test_layout_strings(drawing):
     cl_screen.execute_layout('xv 0 yv 0 string "hi there" string2 alt cstring centred')
     assert ("string", 160, 120, "hi there") in drawing
     assert ("alt", 160, 120, "alt") in drawing
-    centred = [call for call in drawing if call[0] == "Draw_CharScaled"]
+    centred = [call for call in drawing if call[0] == "draw_char_scaled"]
     assert centred[0][1] == int(160 + (320 - 7 * 8) / 2)  # "centred" in 320
 
 

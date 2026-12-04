@@ -26,16 +26,18 @@
 from __future__ import annotations
 
 import math
+
 import numpy as np
 import OpenGL.GL as GL
-from client.refresh.gl1 import gl1_main, gl1_image, gl1_buffer
-from common import clientserver
+
 from client.refresh import ref_shared
-from client.refresh.gl1.header import model
 from client.refresh.files import surf as files_surf
-from q2data import bsp as q2bsp
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main
+from client.refresh.gl1.header import model
+from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
+from q2data import bsp as q2bsp
 
 #include "header/local.h"
 
@@ -152,7 +154,7 @@ def R_PushDlights ():
 	r_dlightframecount = gl1_main.r_framecount + 1	# because the count hasn't
 											#  advanced yet for this frame
 	for i in range(gl1_main.r_newrefdef.num_dlights):
-		files_surf.R_MarkLights ( gl1_main.r_newrefdef.dlights[i], 1<<i,
+		files_surf.mark_lights( gl1_main.r_newrefdef.dlights[i], 1<<i,
 			gl1_main.r_worldmodel.nodes[0], r_dlightframecount, R_MarkSurfaceLights )
 
 
@@ -298,19 +300,19 @@ def R_LightPoint (currententity, p, color): #entity_t *, vec3_t, vec3_t
 	vec3_t		dist;
 	float		add;
 	"""
-	
+
 	if gl1_main.r_worldmodel.lightdata is None or not currententity:
-	
+
 		color[0] = color[1] = color[2] = 1.0
 		return
-	
+
 	end = np.zeros((3,), dtype=np.float32)
 	end[0] = p[0]
 	end[1] = p[1]
 	end[2] = p[2] - 2048
-	
+
 	r = R_RecursiveLightPoint (gl1_main.r_worldmodel.nodes[0], p, end)
-	
+
 	if r == -1:
 		shared.VectorClear (color) # VectorCopy (vec3_origin, color)
 	else:
@@ -322,7 +324,7 @@ def R_LightPoint (currententity, p, color): #entity_t *, vec3_t, vec3_t
 	dist = np.zeros((3,), dtype=np.float32)
 	dlights = gl1_main.r_newrefdef.dlights
 	for lnum in range(gl1_main.r_newrefdef.num_dlights):
-	
+
 		dl = dlights[lnum]
 		shared.VectorSubtract (currententity.origin,
 						dl.origin,
@@ -331,7 +333,7 @@ def R_LightPoint (currententity, p, color): #entity_t *, vec3_t, vec3_t
 		add *= (1.0/256)
 		if add > 0:
 			shared_c.VectorMA (color, add, dl.color, color)
-	
+
 	shared_c.VectorScale (color, gl1_main.r_modulate.value, color)
 
 
@@ -358,7 +360,7 @@ def R_AddDynamicLights (surf): #msurface_t *
 	tex = surf.texinfo
 
 	for lnum in range(gl1_main.r_newrefdef.num_dlights):
-	
+
 		if not (surf.dlightbits & (1<<lnum) ):
 			continue		# not lit by this light
 
@@ -375,10 +377,10 @@ def R_AddDynamicLights (surf): #msurface_t *
 		fminlight = frad - fminlight
 
 		for i in range(3):
-		
+
 			impact[i] = dl.origin[i] - \
 					surf.plane.normal[i]*fdist
-		
+
 		local[0] = shared.DotProduct (impact, tex.vecs[0]) + tex.vecs[0][3] - surf.texturemins[0]
 		local[1] = shared.DotProduct (impact, tex.vecs[1]) + tex.vecs[1][3] - surf.texturemins[1]
 
@@ -400,7 +402,7 @@ def R_AddDynamicLights (surf): #msurface_t *
 
 		pfBL = s_blocklights[:tmax * smax * 3].reshape((tmax, smax, 3))
 		pfBL += add[:, :, None] * np.asarray(dl.color, dtype=np.float32)
-		
+
 
 def R_SetCacheState(surf): #msurface_t *
 

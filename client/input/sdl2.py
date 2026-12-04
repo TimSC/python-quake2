@@ -25,8 +25,8 @@ from client.vid import vid
 from client.header import client as client_h
 from client.header import keyboard as kb
 from client import cl_keyboard, cl_input, cl_main
-from client.sound import ogg
-from client.sound.header import vorbis
+from client.sound import music
+from client.sound.music import MusicStatus
 from client.sound import sound as sound_c
 # isort: on
 
@@ -335,10 +335,10 @@ class InputBackend:
         if grab == 3:
             want_grab = windowed
         else:
-            want_grab = vid.vid_fullscreen.value or grab == 1 or (grab == 2 and windowed)
+            want_grab = vid.video.cvars.fullscreen.value or grab == 1 or (grab == 2 and windowed)
         if self.mouse_avail:
             vid.glimp_sdl2.GLimp_GrabInput(want_grab)
-        self.frame_time = system.Sys_Milliseconds()
+        self.frame_time = system.milliseconds()
 
     def _key(self, keysym: Any, down: bool) -> None:
         scancode, keycode = keysym.scancode, keysym.sym
@@ -368,18 +368,18 @@ class InputBackend:
             cl_keyboard.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
                 cvar.Cvar_SetValue("paused", 1)
-            if _ogg_paused_with_game() and ogg.OGG_Status() == vorbis.PLAY:
+            if _ogg_paused_with_game() and music.player.status == MusicStatus.PLAY:
                 cmdparser.Cbuf_AddText("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                sound_c.S_Activate(False)
+                sound_c.system.activate(False)
         elif kind == sdl.SDL_WINDOWEVENT_FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
                 cvar.Cvar_SetValue("paused", 0)
-            if (_ogg_paused_with_game() and ogg.OGG_Status() == vorbis.PAUSE
+            if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
                     and paused.value == 0):
                 cmdparser.Cbuf_AddText("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                sound_c.S_Activate(True)
+                sound_c.system.activate(True)
         elif kind == sdl.SDL_WINDOWEVENT_MOVED:
             # the window may be on another display: ask SDL for the refresh
             # rate again
@@ -387,7 +387,7 @@ class InputBackend:
         elif kind == sdl.SDL_WINDOWEVENT_SHOWN:
             if cl_main.client.cvars.unpaused_scvis.value > 0:
                 cvar.Cvar_SetValue("paused", 0)
-            if (_ogg_paused_with_game() and ogg.OGG_Status() == vorbis.PAUSE
+            if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
                     and paused.value == 0):
                 cmdparser.Cbuf_AddText("ogg toggle\n")
 

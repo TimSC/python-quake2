@@ -38,9 +38,9 @@ from client import (
 from client.curl import download
 from client.header import client as client_h
 from client.menu import menu, multiplayer
-from client.sound import ogg
+from client.sound import music
 from client.sound import sound as sound_c
-from client.sound.header import vorbis
+from client.sound.music import MusicStatus
 from client.vid import vid
 from common import (
     argproc,
@@ -56,6 +56,7 @@ from common import (
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
+from common.sizebuf import SizeBuffer
 
 CA = client_h.ConnectionState
 SETENV_SIZE = 999  # the C's buffer, less its \0
@@ -75,8 +76,6 @@ SERVER_COMMANDS = (
     "notarget", "noclip", "invuse", "invprev", "invnext", "invdrop", "weapnext", "weapprev",
     "listentities", "teleport", "spawnentity", "spawnonstart", "cycleweap",
 )
-from common.sizebuf import SizeBuffer
-
 
 # The process's one client, as the window and the console are the process's;
 # cl and cls are its level and persistent state, for the code that still uses
@@ -88,7 +87,7 @@ cls = client.persistent
 
 def clear_state() -> None:
     """Wipes the level's state, for a new level or a disconnect."""
-    sound_c.S_StopAllSounds()
+    sound_c.system.stop_all_sounds()
     cl_effects.clear_effects()
     cl_tempentities.temp_entities.clear()
     cl.reset()
@@ -202,7 +201,7 @@ def _setenv() -> None:
 
 
 def _toggle_music(playing: int) -> None:
-    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and ogg.OGG_Status() == playing:
+    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == playing:
         cmdparser.Cbuf_AddText("ogg toggle\n")
 
 
@@ -213,9 +212,9 @@ def _pause() -> None:
         return
     cvar.Cvar_SetValue("paused", not client.cvars.paused.value)
     if client.cvars.paused.value == 0:
-        _toggle_music(vorbis.PAUSE)  # play
+        _toggle_music(MusicStatus.PAUSE)  # play
     elif client.cvars.paused.value == 1:
-        _toggle_music(vorbis.PLAY)  # pause
+        _toggle_music(MusicStatus.PLAY)  # pause
 
 
 def quit_game() -> None:
@@ -263,12 +262,12 @@ def _userinfo() -> None:
 
 def snd_restart() -> None:
     """snd_restart: restarts the sound system, for new settings, and reloads the sounds."""
-    ogg.OGG_SaveState()
-    sound_c.S_Shutdown()
-    sound_c.S_Init()
+    music.player.save_state()
+    sound_c.system.shutdown()
+    sound_c.system.init()
     cl_parse.register_sounds()
-    ogg.OGG_InitTrackList()
-    ogg.OGG_RecoverState()
+    music.player.init_track_list()
+    music.player.recover_state()
 
 
 def _precache() -> None:
@@ -315,7 +314,7 @@ COMMANDS = {
 def _init_local() -> None:
     """Registers the client's cvars and commands."""
     cls.state = CA.DISCONNECTED
-    cls.realtime = system.Sys_Milliseconds()
+    cls.realtime = system.milliseconds()
     cl_input.init()
 
     def get(name: str, default: str, flags: int = 0) -> Any:
@@ -451,7 +450,7 @@ def _log_frame_time() -> None:
     """log_stats: each frame's time in a level (the first is 0)."""
     if cls.state != CA.ACTIVE:
         return
-    now = system.Sys_Milliseconds()
+    now = system.milliseconds()
     if frame.state.log_stats_file:
         last = client.log_stats_time
         frame.state.log_stats_file.write(f"{now - last if last else 0}\n")
@@ -474,7 +473,7 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     cls.realtime = frame.state.curtime
     cl.time += timedelta // 1000
     if timedelta > 5000000:
-        cls.netchan.last_received = system.Sys_Milliseconds()  # don't time out after a pause
+        cls.netchan.last_received = system.milliseconds()  # don't time out after a pause
     client.power_sounds = 0
 
     # don't throttle too much while connecting and loading
@@ -504,18 +503,18 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
         download.http.run()
 
     if renderframe:
-        vid.VID_CheckChanges()
+        vid.video.check_changes()
         cl_prediction.predict_movement()
         if not cl.refresh_prepped and cls.state == CA.ACTIVE:
             cl_view.prep_refresh()
 
         if frame.cvars.host_speeds.value:
-            frame.state.time_before_ref = system.Sys_Milliseconds()
+            frame.state.time_before_ref = system.milliseconds()
         cl_screen.update_screen()
         if frame.cvars.host_speeds.value:
-            frame.state.time_after_ref = system.Sys_Milliseconds()
+            frame.state.time_after_ref = system.milliseconds()
 
-        sound_c.S_Update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
+        sound_c.system.update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
 
         # advance the local effects for the next frame
         cl_lights.dynamic_lights.run(cl.time, cls.render_frame_time)
@@ -532,9 +531,9 @@ def init() -> None:
         return  # no client
     # all archived variables will now be loaded
     cl_console.init()
-    sound_c.S_Init()
+    sound_c.system.init()
     cl_screen.init()
-    vid.VID_Init()
+    vid.video.init()
     sdl2.backend.init()
     cl_view.init()
     netchan.net_message.init(common_h.MAX_MSGLEN)
@@ -554,9 +553,9 @@ def shutdown() -> None:
     download.http.cleanup(True)
     write_configuration()
     cl_keyboard.write_history()
-    ogg.OGG_Stop()
-    sound_c.S_Shutdown()
+    music.player.stop()
+    sound_c.system.shutdown()
     sdl2.backend.shutdown()
-    vid.VID_Shutdown()
+    vid.video.shutdown()
     client.clear_entities()
     menu.free()

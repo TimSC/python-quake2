@@ -75,7 +75,7 @@ def CommonAllocBlock (allocated, alloc_width, alloc_height, w, h, x, y): #int []
 				best2 = allocated[i + j]
 
 		if valid:
-		
+
 			# this is a valid spot
 			x[0] = i
 			y[0] = best = best2
@@ -106,7 +106,7 @@ def Scrap_AllocBlock (w, h, x, y, pic, scrap_offset): #unsigned, unsigned, int [
 	for texnum in range(scrap_offset, MAX_SCRAPS):
 		if CommonAllocBlock( scrap_allocated[texnum], SCRAP_WIDTH, SCRAP_HEIGHT,
 			w, h, x, y ):
-		
+
 			#k, i = 0, 0 #size_t, size_t
 
 			x[0] += 1 # jump the border

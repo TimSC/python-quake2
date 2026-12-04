@@ -79,7 +79,7 @@ def _hooks() -> EngineHooks:
 
     def milliseconds() -> int:
         from backends.unix import system
-        return system.Sys_Milliseconds()
+        return system.milliseconds()
 
     def forward_to_server() -> None:
         from client import cl_network

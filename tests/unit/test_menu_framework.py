@@ -127,12 +127,12 @@ def test_text_size(text, size):
 
 def test_draw_menu_draws_items_cursor_and_status_bar(monkeypatch):
     calls = []
-    monkeypatch.setattr(qmenu.vid, "Draw_CharScaled",
+    monkeypatch.setattr(qmenu.vid, "draw_char_scaled",
                         lambda x, y, ch, scale: calls.append(("char", x, y, ch)))
-    monkeypatch.setattr(qmenu.vid, "Draw_Fill", lambda *args: calls.append(("fill",) + args))
-    monkeypatch.setattr(qmenu.vid, "viddef", SimpleNamespace(width=320, height=240))
+    monkeypatch.setattr(qmenu.vid, "draw_fill", lambda *args: calls.append(("fill",) + args))
+    monkeypatch.setattr(qmenu.vid, "display", SimpleNamespace(width=320, height=240))
     monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
-    monkeypatch.setattr(qmenu.system, "Sys_Milliseconds", lambda: 0)
+    monkeypatch.setattr(qmenu.system, "milliseconds", lambda: 0)
     menu = make_menu(qmenu.Action(type=T.ACTION, name="go", x=0, y=10,
                                   flags=qmenu.ItemFlags.LEFT_JUSTIFY, statusbar="hi"))
     menu.x, menu.y = 100, 20

@@ -495,7 +495,7 @@ def write_bindings(f: TextIO) -> None:
 
 
 def _history_path() -> str:
-    folder = misc.binary_dir() if frame.state.is_portable else system.Sys_GetHomeDir()
+    folder = misc.binary_dir() if frame.state.is_portable else system.home_dir()
     return f"{folder}console_history.txt"
 
 
@@ -595,7 +595,7 @@ def key_event(key: int, down: bool, special: bool) -> None:
     also sent as a character (to ``char_event``).
     """
     cls = cl_main.cls
-    time = system.Sys_Milliseconds()
+    time = system.milliseconds()
     key = _with_alt_selector(key)
     keys.down[key] = down
 

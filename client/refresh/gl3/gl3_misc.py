@@ -31,7 +31,7 @@ import numpy as np
 import OpenGL.GL as GL
 
 from client.refresh import ref_shared
-from client.refresh.gl3 import gl3_main, gl3_image
+from client.refresh.gl3 import gl3_image, gl3_main
 
 #include "header/local.h"
 

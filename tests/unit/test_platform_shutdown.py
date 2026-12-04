@@ -18,7 +18,7 @@ def test_main_always_shuts_down_on_frame_thread(monkeypatch, failure) -> None:
     monkeypatch.setattr(sys, "argv", ["main.py"])
     monkeypatch.setattr(system.frame, "init", lambda: None)
     monkeypatch.setattr(system.cvar, "Cvar_Get", lambda *args: None)
-    monkeypatch.setattr(system, "nostdout", None)
+    monkeypatch.setattr(system.platform, "nostdout", None)
 
     def frame() -> None:
         events.append(("frame", threading.get_ident()))

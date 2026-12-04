@@ -28,10 +28,10 @@ from __future__ import annotations
 import OpenGL.GL as GL
 
 from backends import sdl
+from client.refresh.gl1 import gl1_buffer, gl1_main
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
-from client.refresh.gl1 import gl1_main, gl1_buffer
 
 """
 #include "header/local.h"
@@ -120,14 +120,14 @@ def RI_PrepareForWindow()->int: #void (returns int)
 
 		if sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 1) < 0:
 
-			clientserver.printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
+			clientserver.printf(f"MSAA is unsupported: {sdl.SDL_GetError()}\n")
 			gl1_main.ri.Cvar_SetValue ("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
 
 		elif sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, msaa_samples) < 0:
 
-			clientserver.printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
+			clientserver.printf(f"MSAA {msaa_samples}x is unsupported: {sdl.SDL_GetError()}\n")
 			gl1_main.ri.Cvar_SetValue("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
@@ -185,7 +185,7 @@ def RI_UpdateGamma(): #void
 	sdl.SDL_CalculateGammaRamp(gamma, ramp)
 	if sdl.SDL_SetWindowGammaRamp(window, ramp, ramp, ramp) != 0:
 
-		clientserver.printf("Setting gamma failed: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"Setting gamma failed: {sdl.SDL_GetError()}\n")
 	#endif
 
 """
@@ -265,7 +265,7 @@ def RI_InitContext(win)->bool: #void* (returns int)
 	# Window title - set here so we can display renderer name in it.
 	#ifdef YQ2_GL1_GLES
 	#else
-	title = "{} {} - OpenGL 1.4".format(common_h.APPNAME, common_h.YQ2VERSION) # Q2PORT: APPNAME, the C has "Yamagi Quake II"
+	title = f"{common_h.APPNAME} {common_h.YQ2VERSION} - OpenGL 1.4" # Q2PORT: APPNAME, the C has "Yamagi Quake II"
 	#endif
 	sdl.SDL_SetWindowTitle(window, title)
 

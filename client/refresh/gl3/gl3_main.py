@@ -35,20 +35,28 @@ import numpy as np
 import OpenGL.GL as GL
 from OpenGL.GL.EXT.texture_filter_anisotropic import GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
 
+from client import ref
+from client.refresh import renderer
+from client.refresh.files import models as files_models
+from client.refresh.files import pcx as files_pcx
+from client.refresh.files import surf as files_surf
+from client.refresh.gl3 import (
+	gl3_draw,
+	gl3_image,
+	gl3_light,
+	gl3_mesh,
+	gl3_misc,
+	gl3_model,
+	gl3_sdl,
+	gl3_shaders,
+	gl3_surf,
+	gl3_warp,
+)
+from client.refresh.gl3.header import hmm, local, model
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
-from client import ref
-from client.refresh import renderer
-from client.refresh import ref_shared
-from client.refresh.files import pcx as files_pcx
-from client.refresh.files import models as files_models
-from client.refresh.files import surf as files_surf
-from client.refresh.gl3.header import local
-from client.refresh.gl3.header import model
-from client.refresh.gl3.header import hmm
-from client.refresh.gl3 import gl3_draw, gl3_image, gl3_light, gl3_mesh, gl3_misc, gl3_model, gl3_sdl, gl3_shaders, gl3_surf, gl3_warp
 
 #include "../ref_shared.h"
 #include "header/local.h"
@@ -168,7 +176,7 @@ transModelMats = [] #static Mat4Array_t
 UINT16_MAX = 65535
 
 # the 2D/3D state of the C's vid (ref_shared.h: viddef_t vid)
-class viddef_t(object):
+class viddef_t:
 
 	def __init__(self):
 
@@ -245,10 +253,10 @@ def GL3_Strings(show_ext): #qboolean
 	Printf_Ext = clientserver.printf if show_ext else clientserver.dprintf
 	#GLint i, numExtensions;
 
-	clientserver.printf("GL_VENDOR: {}\n".format(gl3config.vendor_string))
-	clientserver.printf("GL_RENDERER: {}\n".format(gl3config.renderer_string))
-	clientserver.printf("GL_VERSION: {}\n".format(gl3config.version_string))
-	clientserver.printf("GL_SHADING_LANGUAGE_VERSION: {}\n".format(gl3config.glsl_version_string))
+	clientserver.printf(f"GL_VENDOR: {gl3config.vendor_string}\n")
+	clientserver.printf(f"GL_RENDERER: {gl3config.renderer_string}\n")
+	clientserver.printf(f"GL_VERSION: {gl3config.version_string}\n")
+	clientserver.printf(f"GL_SHADING_LANGUAGE_VERSION: {gl3config.glsl_version_string}\n")
 
 	numExtensions = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
 
@@ -259,7 +267,7 @@ def GL3_Strings(show_ext): #qboolean
 
 	Printf_Ext("\n")
 
-	clientserver.printf("GL_NUM_EXTENSIONS: {}\n".format(numExtensions))
+	clientserver.printf(f"GL_NUM_EXTENSIONS: {numExtensions}\n")
 
 def GL3_Strings_f(): #void
 
@@ -368,7 +376,7 @@ rserr_unknown = 2
 
 def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (returns int, *pwidth, *pheight)
 
-	clientserver.printf("Setting mode {}:".format(int(mode)))
+	clientserver.printf(f"Setting mode {int(mode)}:")
 
 	# mode -1 is not in the vid mode table - so we keep the values in pwidth
 	#   and pheight and don't even try to look up the mode info
@@ -393,7 +401,7 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 
 		pwidth, pheight = w, h
 
-	clientserver.printf(" {}x{} (vid_fullscreen {})\n".format(pwidth, pheight, int(fullscreen)))
+	clientserver.printf(f" {pwidth}x{pheight} (vid_fullscreen {int(fullscreen)})\n")
 
 	# Q2PORT: the C's GLimp_InitGraphics() can change the size through the
 	# pointers; the port's returns only the result
@@ -477,7 +485,7 @@ def GL3_SetMode(): #void (returns qboolean)
 
 			if gl_msaa_samples.value != 0.0:
 
-				clientserver.printf("gl_msaa_samples was {} - will try again with gl_msaa_samples = 0\n".format(int(gl_msaa_samples.value)))
+				clientserver.printf(f"gl_msaa_samples was {int(gl_msaa_samples.value)} - will try again with gl_msaa_samples = 0\n")
 				ri.Cvar_SetValue("r_msaa_samples", 0.0)
 				gl_msaa_samples.modified = False
 
@@ -523,7 +531,7 @@ def GL3_Init(): #void (returns qboolean)
 	# Q2PORT: the C's sizeof(float) != sizeof(GLfloat) check is moot here,
 	# the port packs float32 numpy arrays
 
-	files_pcx.GetPCXPalette (None, gl3_draw.d_8to24table)
+	gl3_draw.d_8to24table[:] = files_pcx.load_palette()
 	#free(colormap);
 
 	transModelMats.clear() # da_clear(transModelMats)
@@ -576,7 +584,7 @@ def GL3_Init(): #void (returns qboolean)
 
 		gl3config.max_anisotropy = float(GL.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
 
-		clientserver.printf("Max level: {}x\n".format(int(gl3config.max_anisotropy)))
+		clientserver.printf(f"Max level: {int(gl3config.max_anisotropy)}x\n")
 
 	else:
 
@@ -593,7 +601,7 @@ def GL3_Init(): #void (returns qboolean)
 
 		else:
 
-			clientserver.printf("and enabled with gl3_debugcontext = {}\n".format(int(gl3_debugcontext.value)))
+			clientserver.printf(f"and enabled with gl3_debugcontext = {int(gl3_debugcontext.value)}\n")
 
 	else:
 
@@ -923,7 +931,7 @@ def GL3_Add3DdrawCmdToBatch(verts, numVerts, drawMode, drawCmd): #const gl3_3D_v
 
 	if numVerts > UINT16_MAX:
 
-		clientserver.printf("WARNING: Discarding a draw command with {} vertices (max {} allowed)!\n".format(numVerts, UINT16_MAX))
+		clientserver.printf(f"WARNING: Discarding a draw command with {numVerts} vertices (max {UINT16_MAX} allowed)!\n")
 		return
 
 	if vtxBufCount+numVerts > UINT16_MAX:
@@ -975,7 +983,7 @@ def GL3_Add3DdrawCmdToBatch(verts, numVerts, drawMode, drawCmd): #const gl3_3D_v
 
 	else:
 
-		clientserver.printf("GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{:x}\n".format(drawMode))
+		clientserver.printf(f"GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{drawMode:x}\n")
 		return
 
 	vtxBuf.append(verts[:numVerts]) # da_addn(vtxBuf, verts, numVerts)
@@ -1078,7 +1086,7 @@ def GL3_DrawSpriteModel(e, currentmodel): #entity_t *, gl3model_t *
 	#   a single polygon without a surface cache
 	psprite = currentmodel.extradata
 
-	e.frame %= psprite.numframes
+	e.frame %= psprite.num_frames
 	frame = psprite.frames[e.frame]
 
 	# normal sprite
@@ -1344,7 +1352,7 @@ def SetupFrame(): #void
 
 		gl3_oldviewcluster = gl3_viewcluster
 		gl3_oldviewcluster2 = gl3_viewcluster2
-		leaf = files_models.Mod_PointInLeaf(gl3_origin, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
+		leaf = files_models.point_in_leaf(gl3_origin, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
 		gl3_viewcluster = gl3_viewcluster2 = leaf.cluster
 
 		# check above and below so crossing solid water doesn't draw wrong
@@ -1355,7 +1363,7 @@ def SetupFrame(): #void
 
 			shared.VectorCopy(gl3_origin, temp)
 			temp[2] -= 16
-			leaf = files_models.Mod_PointInLeaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
+			leaf = files_models.point_in_leaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
 
 			if (not (leaf.contents & shared.CONTENTS_SOLID) and
 				(leaf.cluster != gl3_viewcluster2)):
@@ -1369,7 +1377,7 @@ def SetupFrame(): #void
 
 			shared.VectorCopy(gl3_origin, temp)
 			temp[2] += 16
-			leaf = files_models.Mod_PointInLeaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
+			leaf = files_models.point_in_leaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
 
 			if (not (leaf.contents & shared.CONTENTS_SOLID) and
 				(leaf.cluster != gl3_viewcluster2)):
@@ -1543,7 +1551,7 @@ def SetupGL(): #void
 			fbState = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
 			if fbState != GL.GL_FRAMEBUFFER_COMPLETE:
 
-				clientserver.printf("GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{:x}\n".format(fbState))
+				clientserver.printf(f"GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{fbState:x}\n")
 				gl3state.ppFBtexWidth = -1 # to try again next frame; TODO: maybe give up?
 				gl3state.ppFBObound = False
 				GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
@@ -1638,7 +1646,7 @@ def GL3_RenderView(fd): #refdef_t *
 
 	SetupFrame()
 
-	files_surf.R_SetFrustum(vup, vpn, vright, gl3_origin,
+	files_surf.set_frustum(vup, vpn, vright, gl3_origin,
 		r_newrefdef.fov_x, r_newrefdef.fov_y, frustum)
 
 	SetupGL()
@@ -1663,9 +1671,7 @@ def GL3_RenderView(fd): #refdef_t *
 
 	if r_speeds.value:
 
-		clientserver.printf("{:4} wpoly {:4} epoly {} tex {} lmaps\n".format(
-				c_brush_polys, c_alias_polys, gl3_surf.c_visible_textures,
-				gl3_surf.c_visible_lightmaps))
+		clientserver.printf(f"{c_brush_polys:4} wpoly {c_alias_polys:4} epoly {gl3_surf.c_visible_textures} tex {gl3_surf.c_visible_lightmaps} lmaps\n")
 
 	# Q2PORT: the C's #if 0 // TODO: stereo stuff block is not ported
 

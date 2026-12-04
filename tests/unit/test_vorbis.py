@@ -1,6 +1,4 @@
-"""Exercise the SoundFile adapter without game data or an audio device."""
-
-from __future__ import annotations
+"""The Ogg Vorbis decoder (SoundFile), without game data or an audio device."""
 
 import io
 import unittest
@@ -8,7 +6,7 @@ import unittest
 import numpy as np
 import soundfile
 
-from client.sound.header import stb_vorbis
+from client.sound.vorbis import INVALID_STREAM, VorbisError, VorbisStream
 
 
 class VorbisTests(unittest.TestCase):
@@ -24,47 +22,41 @@ class VorbisTests(unittest.TestCase):
         self.expected, _ = soundfile.read(io.BytesIO(self.encoded), dtype="int16", always_2d=True)
 
     def test_stream_seek_and_eof(self) -> None:
-        error = [-1]
-        decoder = stb_vorbis.stb_vorbis_open_memory(self.encoded, len(self.encoded), error, None)
-        self.assertEqual(error[0], 0)
+        decoder = VorbisStream.from_bytes(self.encoded)
         self.assertEqual((decoder.sample_rate, decoder.channels), (self.rate, 2))
-        self.assertEqual(stb_vorbis.stb_vorbis_stream_length_in_samples(decoder), len(self.data))
+        self.assertEqual(len(decoder), len(self.data))
         try:
             chunks = []
             buffer = np.full(257, -12345, dtype=np.int16)
             while True:
-                frames = stb_vorbis.stb_vorbis_get_samples_short_interleaved(
-                    decoder, 2, buffer, len(buffer)
-                )
+                frames = decoder.read(buffer)
                 self.assertEqual(buffer[-1], -12345)  # incomplete frames stay untouched
                 if frames == 0:
                     break
                 chunks.append(buffer[: frames * 2].copy())
             np.testing.assert_array_equal(np.concatenate(chunks), self.expected.reshape(-1))
-            self.assertEqual(stb_vorbis.stb_vorbis_get_sample_offset(decoder), len(self.data))
-            self.assertEqual(stb_vorbis.stb_vorbis_seek_frame(decoder, 123), 1)
-            self.assertEqual(stb_vorbis.stb_vorbis_get_sample_offset(decoder), 123)
-            frames = stb_vorbis.stb_vorbis_get_samples_short_interleaved(decoder, 2, buffer, 256)
+            self.assertEqual(decoder.tell(), len(self.data))
+            self.assertTrue(decoder.seek(123))
+            self.assertEqual(decoder.tell(), 123)
+            frames = decoder.read(buffer[:256])
             np.testing.assert_array_equal(
                 buffer[: frames * 2], self.expected[123 : 123 + frames].reshape(-1)
             )
-            self.assertEqual(stb_vorbis.stb_vorbis_seek_frame(decoder, -1), 0)
+            self.assertFalse(decoder.seek(-1))
         finally:
-            stb_vorbis.stb_vorbis_close(decoder)
+            decoder.close()
         self.assertTrue(decoder.handle.closed)
 
     def test_handle_ownership_and_invalid_input(self) -> None:
         for owned in (False, True):
             for data in (self.encoded, b"not an ogg file"):
                 handle = io.BytesIO(data)
-                error = [-1]
-                decoder = stb_vorbis.stb_vorbis_open_file(handle, owned, error, None)
                 if data == self.encoded:
-                    self.assertEqual(error[0], 0)
-                    stb_vorbis.stb_vorbis_close(decoder)
+                    VorbisStream(handle, owned).close()
                 else:
-                    self.assertIsNone(decoder)
-                    self.assertEqual(error[0], stb_vorbis.VORBIS_invalid_stream)
+                    with self.assertRaises(VorbisError) as caught:
+                        VorbisStream(handle, owned)
+                    self.assertEqual(caught.exception.code, INVALID_STREAM)
                 self.assertEqual(handle.closed, owned)
                 handle.close()
 
@@ -73,19 +65,14 @@ class VorbisTests(unittest.TestCase):
             handle = io.BytesIO()
             soundfile.write(handle, self.data[:, 0], self.rate, format=format_, subtype=subtype)
             handle.seek(0)
-            error = [-1]
-            decoder = stb_vorbis.stb_vorbis_open_file(handle, True, error, None)
             if format_ == "OGG":
+                decoder = VorbisStream(handle, True)
                 self.assertEqual(decoder.channels, 1)
-                buffer = np.zeros(100, dtype=np.int16)
-                self.assertEqual(
-                    stb_vorbis.stb_vorbis_get_samples_short_interleaved(decoder, 1, buffer, 100),
-                    100,
-                )
-                stb_vorbis.stb_vorbis_close(decoder)
+                self.assertEqual(decoder.read(np.zeros(100, dtype=np.int16)), 100)
+                decoder.close()
             else:
-                self.assertIsNone(decoder)
-                self.assertEqual(error[0], stb_vorbis.VORBIS_invalid_stream)
+                with self.assertRaises(VorbisError):
+                    VorbisStream(handle, True)
             self.assertTrue(handle.closed)
 
 

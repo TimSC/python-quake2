@@ -46,18 +46,18 @@ import pytest
     """
     backend = OpenALBackend.start()
     try:
-        sfx = local.sfx_t()
+        sfx = Sfx()
         sfx.name = 'generated'
-        info = local.wavinfo_t()
+        info = WavInfo()
         info.samples, info.width, info.channels, info.rate = 100, 2, 1, 22050
-        info.loopstart = -1
+        info.loop_start = -1
         cache = backend.upload_sfx(sfx, info, bytes(200), 255, 0, 0, 0, 0)
         assert cache.size == 200 and cache.length == 4
         assert isinstance(cache.sound, al.Sound)
-        ch = local.channel_t()
-        sound.channels = [ch]
-        sound.s_numchannels = 1
-        ch.sfx, ch.entnum = sfx, -1
+        ch = Channel()
+        sound.system.channels = [ch]
+        sound.system.num_channels = 1
+        ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
         voice, source = ch.voice, ch.voice.source
         assert voice.sound is cache.sound
@@ -67,9 +67,9 @@ import pytest
         backend.stop_channel(ch)
         assert voice.closed and source.closed and ch.sfx is None
         # New voices must inherit underwater filtering before playback starts.
-        sound.snd_is_underwater = True
+        sound.system.underwater = True
         backend._update_underwater_cvars()
-        ch.sfx, ch.entnum = sfx, -1
+        ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
         assert ch.voice.source.direct_filter is backend.underwater_filter
         backend.stop_channel(ch)
@@ -82,23 +82,21 @@ import pytest
     import numpy as np
     backend = OpenALBackend.start()
     try:
-        ch = local.channel_t()
+        ch = Channel()
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
                                              sample_rate=22050)
         ch.voice = backend.audio.play(asset, looping=True)
-        ch.entnum, ch.dist_mult = 2, 0.001
+        ch.entity, ch.dist_mult = 2, 0.001
         origin, velocity = (100, 200, 300), (1, 2, 3)
-        def get_origin(ent, listener, out):
-            out[:] = origin
-        with patch.object(sound, 'GetEntitySoundOrigin',
-                          side_effect=get_origin), \
+        with patch.object(sound.system, 'entity_sound_origin',
+                          return_value=np.array(origin, dtype=np.float32)), \
              patch('client.sound.openal.cl_entities.entity_sound_velocity',
                    side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
             backend._spatialize(ch)
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
             assert ch.voice.source.get_send(0)[0] is backend.reverb_slot
-            sound.s_occlusion_strength.value = 0.5
+            sound.system.cvars.occlusion_strength.value = 0.5
             with patch('client.sound.openal.collision.world.box_trace',
                        return_value=SimpleNamespace(fraction=0.5)):
                 backend._spatialize(ch)
@@ -151,13 +149,14 @@ import pytest
         backend = OpenALBackend.start()
         assert backend is not None
         assert backend.reverb_slot is None and backend.underwater_filter is None
-        ch = local.channel_t()
+        ch = Channel()
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
                                              sample_rate=22050)
         ch.voice = backend.audio.play(asset, looping=True)
-        ch.entnum, ch.dist_mult = 2, 0.001
-        sound.s_doppler.value = 0
-        with patch.object(sound, 'GetEntitySoundOrigin'):
+        ch.entity, ch.dist_mult = 2, 0.001
+        sound.system.cvars.doppler.value = 0
+        with patch.object(sound.system, 'entity_sound_origin',
+                          return_value=np.zeros(3, dtype=np.float32)):
             backend._spatialize(ch)
         backend.underwater()
         backend.overwater()
@@ -189,17 +188,17 @@ import pytest
     try:
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
                                              sample_rate=22050)
-        ch = local.channel_t()
+        ch = Channel()
         ch.sfx = SimpleNamespace(name='generated')
         ch.voice = backend.audio.play(asset, looping=True)
         source = ch.voice.source
         source.stop()
-        sound.channels, sound.s_numchannels = [ch], 1
-        sound.s_pendingplays = []
-        sound.s_doppler.value = 0
+        sound.system.channels, sound.system.num_channels = [ch], 1
+        sound.system.pending_plays = []
+        sound.system.cvars.doppler.value = 0
         with (
             patch.object(backend, '_add_loop_sounds'),
-            patch('client.sound.openal.ogg.OGG_Stream'),
+            patch('client.sound.openal.music.player.stream'),
         ):
             backend.update()
         assert source.closed and ch.sfx is None
@@ -211,7 +210,7 @@ import pytest
     import io
     import numpy as np
     import soundfile
-    from client.sound.header import stb_vorbis as vorbis
+    from client.sound.vorbis import VorbisStream
 
     encoded = io.BytesIO()
     samples = np.sin(np.arange(4096) * 0.1).astype(np.float32) * 0.25
@@ -223,13 +222,10 @@ import pytest
         assert backend is not None
         decoder = None
         try:
-            error = [-1]
-            decoder = vorbis.stb_vorbis_open_memory(data, len(data), error, None)
-            assert decoder is not None and error[0] == 0
+            decoder = VorbisStream.from_bytes(data)
             buffer = np.zeros(1024, dtype=np.int16)
             while True:
-                count = vorbis.stb_vorbis_get_samples_short_interleaved(
-                    decoder, decoder.channels, buffer, len(buffer))
+                count = decoder.read(buffer)
                 if not count:
                     break
                 backend.raw_samples(count, decoder.sample_rate, 2, decoder.channels,
@@ -243,7 +239,7 @@ import pytest
             assert finished.code == 0
         finally:
             if decoder is not None:
-                vorbis.stb_vorbis_close(decoder)
+                decoder.close()
             backend.shutdown()
         assert decoder.handle.closed
         assert backend.context.closed and backend.device.closed
@@ -261,16 +257,17 @@ from unittest.mock import patch
 import pytest
 import openal_py as al
 from client.sound import sound
-from client.sound.header import local
+import numpy as np
 from client.sound.openal import OpenALBackend
+from client.sound.sfx import Channel, Sfx, WavInfo
 from common import cvar, cmdparser
-for name, value in {
-    's_doppler': 1, 's_underwater': 1, 's_underwater_gain_hf': 0.25,
-    's_reverb_preset': 0, 's_show': 0, 's_occlusion_strength': 0,
-}.items():
-    setattr(sound, name, SimpleNamespace(value=value, modified=True))
-sound.channels = []
-sound.s_numchannels = 0
+sound.system.cvars = SimpleNamespace(**{
+    name: SimpleNamespace(value=value, modified=True) for name, value in {
+        'doppler': 1, 'underwater': 1, 'underwater_gain_hf': 0.25, 'reverb_preset': 0,
+        'show': 0, 'occlusion_strength': 0, 'volume': 1, 'ambient': 1,
+    }.items()})
+sound.system.channels = []
+sound.system.num_channels = 0
 """
     result = subprocess.run(
         [sys.executable, "-c", preamble + textwrap.dedent(scenario)],

@@ -27,12 +27,13 @@
 
 from __future__ import annotations
 
-import numpy as np
 from enum import Enum
+
+import numpy as np
 from OpenGL import GL
-from q2data import bsp as q2bsp
-from common.header import shared
+
 from client.refresh.gl3.header import hmm
+from q2data import bsp as q2bsp
 
 # always using RGBA now, GLES3 on RPi4 doesn't work otherwise
 # and I think all modern GPUs prefer 4byte pixels over 3bytes
@@ -59,7 +60,7 @@ GL3_ATTRIB_LIGHTFLAGS = _attr.GL3_ATTRIB_LIGHTFLAGS.value
 
 # for stats: gl3_num3Ddraws etc. are in gl3_draw (gl3_draw.c defines them)
 
-class gl3config_t(object):
+class gl3config_t:
 
 	def __init__(self):
 		self.renderer_string = None #const char *
@@ -73,7 +74,7 @@ class gl3config_t(object):
 		self.stencil = False #qboolean, do we have a stencil buffer?
 		self.max_anisotropy = 0.0 #float
 
-class gl3ShaderInfo_t(object):
+class gl3ShaderInfo_t:
 
 	def __init__(self):
 		self.shaderProgram = 0 #GLuint
@@ -113,7 +114,7 @@ LIGHTMAP_BYTES = 4
 MAX_LIGHTMAPS = 4
 MAX_LIGHTMAPS_PER_SURFACE = q2bsp.MAX_LIGHTMAPS # 4
 
-class gl3state_t(object):
+class gl3state_t:
 
 	def __init__(self):
 		self.prev_mode = 0 #int
@@ -194,7 +195,7 @@ _gl3_shaderNames = ("si2D", "si2Dtinted", "si2Dcolor", "si2DpostProcess", "si2Dp
 _gl3_numShaders = len(_gl3_shaderNames) # 1 + ((offsetof(gl3state_t, siParticle) - offsetof(gl3state_t, si2D)) / sizeof(gl3ShaderInfo_t))
 
 # drawcommands using gl3_3D_vtx_t, for batching
-class gl3drawCmd_t(object):
+class gl3drawCmd_t:
 
 	def __init__(self):
 		# Q2PORT: all zero, as the C's {0}; GL3_CreateDrawCmd() sets the sane defaults
@@ -284,7 +285,7 @@ gl3_identityMat4 = hmm.HMM_Mat4d (1.0) #const hmm_mat4
 MAX_GL3TEXTURES = 1024
 
 # NOTE: struct image_s* is what re.RegisterSkin() etc return so no gl3image_s!
-class gl3image_t(object):
+class gl3image_t:
 
 	def __init__(self):
 		self.name = "" #char [MAX_QPATH], game path, including extension
@@ -302,7 +303,7 @@ class gl3image_t(object):
 		self.has_alpha = False #qboolean
 		self.is_lava = False #qboolean, DG: added for lava brightness hack
 
-class gl3lightmapstate_t(object):
+class gl3lightmapstate_t:
 
 	def __init__(self):
 		self.current_lightmap_texture = 0 #int, index into gl3state.lightmap_textureIDs[]

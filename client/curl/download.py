@@ -170,7 +170,7 @@ class HttpDownloads:
         for handle in self.handles:
             if handle.file:
                 handle.file.close()
-                system.Sys_Remove(handle.file_path)
+                system.remove(handle.file_path)
                 handle.file = None
             handle.buffer = None
             if handle.curl:
@@ -386,7 +386,7 @@ class HttpDownloads:
             if handle.file:
                 handle.file.close()
                 handle.file = None
-                system.Sys_Remove(handle.file_path)
+                system.remove(handle.file_path)
             if self.pending_count:
                 self.pending_count -= 1
             return
@@ -429,7 +429,7 @@ class HttpDownloads:
                 if is_pak(entry.path):
                     self.downloading_pak = False
                 if is_file:
-                    system.Sys_Remove(handle.file_path)
+                    system.remove(handle.file_path)
                 _remove_handle(self.multi, handle.curl)
                 self._remove_from_queue(entry)
                 handle.entry = None
@@ -447,7 +447,7 @@ class HttpDownloads:
         elif not broken:
             clientserver.printf("HTTP download: cURL error - %s\n", error)
             if is_file:
-                system.Sys_Remove(handle.file_path)
+                system.remove(handle.file_path)
                 is_file = False
             _remove_handle(self.multi, handle.curl)
             self._remove_from_queue(entry)
@@ -458,7 +458,7 @@ class HttpDownloads:
             if is_pak(entry.path):
                 self.downloading_pak = False
             if is_file:
-                system.Sys_Remove(handle.file_path)
+                system.remove(handle.file_path)
                 is_file = False
             _remove_handle(self.multi, handle.curl)
             # the C removes the entry first when already aborting, so as not
@@ -469,7 +469,7 @@ class HttpDownloads:
 
         if is_file:
             final = f"{filesystem.gamedir()}/{entry.path}"
-            system.Sys_Rename(handle.file_path, final)
+            system.rename(handle.file_path, final)
             if is_pak(final):
                 # it may hold files still queued
                 filesystem.fs.add_pak_from_gamedir(entry.path)

@@ -28,9 +28,9 @@ def test_first_shown_keeps_the_selection_in_view():
 
 def test_draw_inventory_lists_the_items(monkeypatch):
     chars = []
-    monkeypatch.setattr(vid, "Draw_CharScaled", lambda x, y, ch, scale: chars.append((y, ch)))
-    monkeypatch.setattr(vid, "Draw_PicScaled", lambda *args: None)
-    monkeypatch.setattr(vid, "viddef", SimpleNamespace(width=640, height=480))
+    monkeypatch.setattr(vid, "draw_char_scaled", lambda x, y, ch, scale: chars.append((y, ch)))
+    monkeypatch.setattr(vid, "draw_pic_scaled", lambda *args: None)
+    monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(cl_screen, "hud_scale", lambda: 1.0)
     monkeypatch.setattr(cl_screen, "dirty_screen", lambda: None)
     keys = cl_keyboard.Keys()

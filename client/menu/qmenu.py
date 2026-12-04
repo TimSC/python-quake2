@@ -192,7 +192,7 @@ def item_names(item: ListItem) -> list[str]:
 
 def _blink() -> int:
     """1 or 0, changing every 250 ms: the cursors' blink."""
-    return int(system.Sys_Milliseconds() / 250) & 1
+    return int(system.milliseconds() / 250) & 1
 
 
 # --- text and boxes
@@ -201,34 +201,34 @@ def _blink() -> int:
 def draw_character(cx: float, cy: float, num: int) -> None:
     """A character at a position in 320x240, centred on a larger screen."""
     scale = cl_screen.menu_scale()
-    vid.Draw_CharScaled(cx + (int(vid.viddef.width - 320 * scale) >> 1),
-                        cy + (int(vid.viddef.height - 240 * scale) >> 1), num, scale)
+    vid.draw_char_scaled(cx + (int(vid.display.width - 320 * scale) >> 1),
+                        cy + (int(vid.display.height - 240 * scale) >> 1), num, scale)
 
 
 def draw_string(x: float, y: float, string: str) -> None:
     scale = cl_screen.menu_scale()
     for i, c in enumerate(string):
-        vid.Draw_CharScaled(x + i * 8 * scale, y * scale, ord(c), scale)
+        vid.draw_char_scaled(x + i * 8 * scale, y * scale, ord(c), scale)
 
 
 def draw_string_dark(x: float, y: float, string: str) -> None:
     """A string in the font's other colour."""
     scale = cl_screen.menu_scale()
     for i, c in enumerate(string):
-        vid.Draw_CharScaled(x + i * 8 * scale, y * scale, ord(c) + 128, scale)
+        vid.draw_char_scaled(x + i * 8 * scale, y * scale, ord(c) + 128, scale)
 
 
 def draw_string_r2l(x: float, y: float, string: str) -> None:
     """A string ending at x."""
     scale = cl_screen.menu_scale()
     for i, c in enumerate(reversed(string)):
-        vid.Draw_CharScaled(x - i * 8 * scale, y * scale, ord(c), scale)
+        vid.draw_char_scaled(x - i * 8 * scale, y * scale, ord(c), scale)
 
 
 def draw_string_r2l_dark(x: float, y: float, string: str) -> None:
     scale = cl_screen.menu_scale()
     for i, c in enumerate(reversed(string)):
-        vid.Draw_CharScaled(x - i * 8 * scale, y * scale, ord(c) + 128, scale)
+        vid.draw_char_scaled(x - i * 8 * scale, y * scale, ord(c) + 128, scale)
 
 
 def draw_text_box(x: int, y: int, width: int, lines: int) -> None:
@@ -276,7 +276,7 @@ def draw_popup(x: int, y: int, popup: Popup) -> None:
         return
     if 0 < popup.endtime < cl_main.cls.realtime:
         return
-    if not vid.R_EndWorldRenderpass():
+    if not vid.end_world_renderpass():
         return
     width, height = text_size(popup.string)
     if width:
@@ -297,7 +297,7 @@ def _draw_bitmap(item: Bitmap) -> None:
         picture = item.name
     if picture:
         scale = cl_screen.menu_scale()
-        vid.Draw_PicScaled(item.x * scale, item.y * scale, picture, scale)
+        vid.draw_pic_scaled(item.x * scale, item.y * scale, picture, scale)
 
 
 def _draw_action(item: Action) -> None:
@@ -339,18 +339,18 @@ def _draw_field(item: Field) -> None:
 
     # the box: its ends, then its middle
     right = x + 24 * scale + item.visible_length * (8 * scale)
-    vid.Draw_CharScaled(x + 16 * scale, (y - 4) * scale, 18, scale)
-    vid.Draw_CharScaled(x + 16 * scale, (y + 4) * scale, 24, scale)
-    vid.Draw_CharScaled(right, (y - 4) * scale, 20, scale)
-    vid.Draw_CharScaled(right, (y + 4) * scale, 26, scale)
+    vid.draw_char_scaled(x + 16 * scale, (y - 4) * scale, 18, scale)
+    vid.draw_char_scaled(x + 16 * scale, (y + 4) * scale, 24, scale)
+    vid.draw_char_scaled(right, (y - 4) * scale, 20, scale)
+    vid.draw_char_scaled(right, (y + 4) * scale, 26, scale)
     for i in range(item.visible_length):
-        vid.Draw_CharScaled(x + 24 * scale + i * 8 * scale, (y - 4) * scale, 19, scale)
-        vid.Draw_CharScaled(x + 24 * scale + i * 8 * scale, (y + 4) * scale, 25, scale)
+        vid.draw_char_scaled(x + 24 * scale + i * 8 * scale, (y - 4) * scale, 19, scale)
+        vid.draw_char_scaled(x + 24 * scale + i * 8 * scale, (y + 4) * scale, 25, scale)
 
     draw_string(x + 24 * scale, y, shown)
     if item_at_cursor(item.parent) is item and _blink():
         offset = min(item.cursor, item.visible_length)
-        vid.Draw_CharScaled(x + 24 * scale + offset * (8 * scale), y * scale, 11, scale)
+        vid.draw_char_scaled(x + 24 * scale + offset * (8 * scale), y * scale, 11, scale)
 
 
 def reset_field_cursor(menu: MenuFramework) -> None:
@@ -414,7 +414,7 @@ def _draw_list(item: ListItem) -> None:
     scale = cl_screen.menu_scale()
     x, y = item.position()
     draw_string_r2l_dark(x + LCOLUMN_OFFSET * scale, y, item.name)
-    vid.Draw_Fill(x - 112, y + item.curvalue * 10 * scale + 10 * scale, 128, 10, 16)
+    vid.draw_fill(x - 112, y + item.curvalue * 10 * scale + 10 * scale, 128, 10, 16)
     for name in item_names(item):
         draw_string_r2l_dark(x + LCOLUMN_OFFSET * scale, y, name)
         y += 10 * scale
@@ -453,12 +453,12 @@ def _draw_slider(item: Slider) -> None:
         draw_string_r2l_dark(x + LCOLUMN_OFFSET * scale, y, item.name)
 
     # the bar's ends and middle (as many as the C's float count runs)
-    vid.Draw_CharScaled(right, y * scale, 128, scale)
+    vid.draw_char_scaled(right, y * scale, 128, scale)
     i = 0
     while i < SLIDER_RANGE * scale:
-        vid.Draw_CharScaled(right + i * 8 + 8, y * scale, 129, scale)
+        vid.draw_char_scaled(right + i * 8 + 8, y * scale, 129, scale)
         i += 1
-    vid.Draw_CharScaled(right + i * 8 + 8, y * scale, 130, scale)
+    vid.draw_char_scaled(right + i * 8 + 8, y * scale, 130, scale)
 
     if item.cvar:
         value = cvar.Cvar_VariableValue(item.cvar)
@@ -466,7 +466,7 @@ def _draw_slider(item: Slider) -> None:
             value = -value
         fraction = ((clamp_cvar(item.minvalue, item.maxvalue, value) - item.minvalue)
                     / (item.maxvalue - item.minvalue))
-        vid.Draw_CharScaled(right + int((SLIDER_RANGE * scale - 1) * 8 * fraction) + 8,
+        vid.draw_char_scaled(right + int((SLIDER_RANGE * scale - 1) * 8 * fraction) + 8,
                             y * scale, 131, scale)
         text = ((item.printformat or "%.1f") % (value,))[:4]  # the C's 5 byte buffer
         draw_string(right + (SLIDER_RANGE + 2) * scale * 8, y, text)
@@ -565,7 +565,7 @@ def center_menu(menu: MenuFramework) -> None:
     """Centres the menu down the screen, by its last item."""
     scale = cl_screen.menu_scale()
     height = menu.items[-1].y + 10
-    menu.y = int((vid.viddef.height / scale - height) / 2)
+    menu.y = int((vid.display.height / scale - height) / 2)
 
 
 def set_status_bar(menu: MenuFramework, text: str | None) -> None:
@@ -574,13 +574,13 @@ def set_status_bar(menu: MenuFramework, text: str | None) -> None:
 
 def _draw_status_bar(text: str | None) -> None:
     scale = cl_screen.menu_scale()
-    width, height = vid.viddef.width, vid.viddef.height
+    width, height = vid.display.width, vid.display.height
     if text:
         column = int(width / 2 - int(len(text) * 8 / 2) * scale)
-        vid.Draw_Fill(0, height - 8 * scale, width, 8 * scale, 4)
+        vid.draw_fill(0, height - 8 * scale, width, 8 * scale, 4)
         draw_string(column, height / scale - 8, text)
     else:
-        vid.Draw_Fill(0, height - 8 * scale, width, 8 * scale, 0)
+        vid.draw_fill(0, height - 8 * scale, width, 8 * scale, 0)
 
 
 def draw_menu(menu: MenuFramework) -> None:
@@ -601,7 +601,7 @@ def draw_menu(menu: MenuFramework) -> None:
             x = menu.x + (item.x / scale - 24 + item.cursor_offset) * scale
         else:
             x = menu.x + item.cursor_offset * scale  # (the C's, though it looks off)
-        vid.Draw_CharScaled(x, (menu.y + item.y) * scale, 12 + _blink(), scale)
+        vid.draw_char_scaled(x, (menu.y + item.y) * scale, 12 + _blink(), scale)
 
     if item and item.statusbarfunc:
         item.statusbarfunc(item)

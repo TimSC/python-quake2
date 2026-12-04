@@ -453,7 +453,7 @@ def parse_download() -> None:
         cls.force_packet = True
         return
     cls.download.close()
-    if system.Sys_Rename(download_path(cls.download_temp_name), download_path(cls.download_name)):
+    if not system.rename(download_path(cls.download_temp_name), download_path(cls.download_name)):
         clientserver.printf("failed to rename.\n")
     cls.download = None
     cls.download_percent = 0

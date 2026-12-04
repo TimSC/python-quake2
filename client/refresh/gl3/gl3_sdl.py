@@ -35,10 +35,10 @@ import OpenGL.GL as GL
 from OpenGL.GL.ARB import debug_output
 
 from backends import sdl
+from client.refresh.gl3 import gl3_main
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
-from client.refresh.gl3 import gl3_main
 
 #include "header/local.h"
 # Q2PORT: SDL is backends/sdl.py, the SDL calls done with pyglet
@@ -90,7 +90,7 @@ def DebugCallback(source, type_, id_, severity, length, message, userParam): #GL
 	message = ctypes.string_at(message, length).decode("latin-1")
 
 	# use PRINT_ALL - this is only called with gl3_debugcontext != 0 anyway.
-	clientserver.printf("GLDBG {} {} {}: {}\n".format(sourceStr, typeStr, severityStr, message))
+	clientserver.printf(f"GLDBG {sourceStr} {typeStr} {severityStr}: {message}\n")
 
 # Q2PORT: the ctypes function pointer to DebugCallback given to the driver;
 # kept here so it isn't garbage collected while the driver can call it
@@ -197,14 +197,14 @@ def GL3_PrepareForWindow(): #void (returns int)
 
 		if sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 1) < 0:
 
-			clientserver.printf("MSAA is unsupported: {}\n".format(sdl.SDL_GetError()))
+			clientserver.printf(f"MSAA is unsupported: {sdl.SDL_GetError()}\n")
 			gl3_main.ri.Cvar_SetValue ("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
 
 		elif sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, msaa_samples) < 0:
 
-			clientserver.printf("MSAA {}x is unsupported: {}\n".format(msaa_samples, sdl.SDL_GetError()))
+			clientserver.printf(f"MSAA {msaa_samples}x is unsupported: {sdl.SDL_GetError()}\n")
 			gl3_main.ri.Cvar_SetValue("r_msaa_samples", 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLEBUFFERS, 0)
 			sdl.SDL_GL_SetAttribute(sdl.SDL_GL_MULTISAMPLESAMPLES, 0)
@@ -238,7 +238,7 @@ def GL3_InitContext(win): #void* (returns int)
 
 	if context is None:
 
-		clientserver.printf("GL3_InitContext(): Creating OpenGL Context failed: {}\n".format(sdl.SDL_GetError()))
+		clientserver.printf(f"GL3_InitContext(): Creating OpenGL Context failed: {sdl.SDL_GetError()}\n")
 
 		window = None
 
@@ -273,13 +273,13 @@ def GL3_InitContext(win): #void* (returns int)
 	minor = GL.glGetIntegerv(GL.GL_MINOR_VERSION)
 	if major < 3 or (major == 3 and minor < 2):
 
-		clientserver.printf("GL3_InitContext(): ERROR: glad only got GL version {}.{}!\n".format(major, minor))
+		clientserver.printf(f"GL3_InitContext(): ERROR: glad only got GL version {major}.{minor}!\n")
 
 		return False
 
 	else:
 
-		clientserver.printf("Successfully loaded OpenGL function pointers using glad, got version {}.{}!\n".format(major, minor))
+		clientserver.printf(f"Successfully loaded OpenGL function pointers using glad, got version {major}.{minor}!\n")
 
 	# Q2PORT: pyglet can return a compatibility context on Windows even when
 	# core was requested. There gl_PointCoord needs point sprites enabled;
@@ -308,7 +308,7 @@ def GL3_InitContext(win): #void* (returns int)
 		#endif
 
 	# Window title - set here so we can display renderer name in it.
-	title = "{} {} - OpenGL 3.2".format(common_h.APPNAME, common_h.YQ2VERSION) # Q2PORT: APPNAME, the C has "Yamagi Quake II"
+	title = f"{common_h.APPNAME} {common_h.YQ2VERSION} - OpenGL 3.2" # Q2PORT: APPNAME, the C has "Yamagi Quake II"
 	sdl.SDL_SetWindowTitle(window, title)
 
 	#if SDL_VERSION_ATLEAST(2, 26, 0)

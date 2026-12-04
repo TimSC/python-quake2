@@ -1795,12 +1795,116 @@ should land together.
     parts, the listings, the mods, links).
   - **Done, `backends/generic/misc.py`:** `binary_dir()` (cached), the C's
     `Sys_GetBinaryDir`; the empty `Sys_SetupFPU` is gone.
+  - **Done, the leftovers nothing used:** `client/x86.py` (id's timer
+    asm), `client/cl_image.py` (cl_cin has its own copy),
+    `client/header/console.py`, `client/vid/header/` (`ref.py` became
+    `client/ref.py`; `vid.py`'s `vrect_t` is `cl_screen.Rect`),
+    `client/menu/header/qmenu.py`, `client/curl/header/`. `main.py` and
+    `ref_dispatch.py` are PEP 8; the gyro header is `client/input/gyro.py`
+    (the menu's ranges, `GyroSpace` and `LocalRoll`).
+  - **Done, the renderers' file loaders** (`client/refresh/files/`, used by
+    both renderers and the model cache):
+    - **`images.py`** (Yamagi's stb.c and wal.c, `stb.py` and `wal.py`
+      gone): `load_image` (with retexturing), `load_rgba`, `find_pic`,
+      `sky_image`, `wall_texture`, `palette_to_rgba`, `flood_fill_skin`,
+      `scale2x`/`scale3x`, `smooth_color_image`, `resize`.
+    - **`pcx.py`:** `load_pcx` returns a `PcxImage`, `pcx_size`,
+      `load_palette` returns the palette (the renderers assign it into
+      their `d_8to24table`), `with_extension`.
+    - **`models.py`:** `load_md2` (an `AliasModel` of `AliasFrame`s),
+      `load_sp2` (a `Sprite` of `SpriteFrame`s, `num_frames`),
+      `reload_skins`, and the brush lumps as returned lists (`load_planes`,
+      `load_texinfo`, `load_nodes`, ...); `point_in_leaf`. The leaf
+      numbering for the software renderer is gone (its result was dropped).
+    - **`surf.py`:** `texture_animation`, `area_visible`, `mark_lights`,
+      `cull_box`, `set_frustum`. **`pvs.py`:** `decompress_vis`,
+      `radius_from_bounds`.
+    - **Found:** the port's `BOX_ON_PLANE_SIDE` gave 0/1/3 for an axial
+      plane where the C gives 1/2/3; unreachable, as the frustum's planes
+      are never axial. `model_cache._print` called itself, so `modellist`
+      recursed until Python stopped it: fixed, with a test.
+    - **Checked:** the pixel functions against the old ones on 2,700
+      random images, every MD2 and SP2 of pak0 and the vis, planes and
+      texinfo of four maps against the old loaders; gl1 and gl3 frames of
+      a scripted base1 game on a fake clock (41 each, pixel-identical to
+      the last commit); 20 unit tests (`test_renderer_files`) and a
+      `modellist` test.
+  - **Done, the sound system:** `client/sound/` is PEP 8 throughout.
+    - **`sound.py`:** a `SoundSystem` (`sound.system`, the process's, as
+      there is one audio device) with the cvars (`SoundCvars`), the
+      channels, the playsounds, the known sounds, the listener and the
+      backend: `register`, `begin_registration`/`end_registration`,
+      `load_sound`, `start_sound`, `start_local_sound`, `stop_all_sounds`,
+      `pick_channel`, `issue`, `build_sound_list` (returns the list),
+      `entity_sound_origin` (returns the origin), `raw_samples`, `update`,
+      `activate`, `init`, `shutdown`; `started` replaces `sound_started`
+      (SDL never started). The samples' statistics are functions
+      (`sound_volume`, `sound_statistics`, `is_short_silence`).
+    - **`sfx.py`** (in place of `header/local.py`): `Sfx`, `SfxCache`,
+      `PlaySound`, `Channel`, `WavInfo`.
+    - **`reverb_presets.py`** (in place of `header/qal.py`): the 113
+      `ReverbPreset`s, checked equal to the old ones.
+    - **`vorbis.py`** (in place of `header/stb_vorbis.py`): a
+      `VorbisStream` that raises `VorbisError` (stb_vorbis's error number
+      stays in the music's messages).
+    - **`music.py`:** the player is `music.player` and `MusicStatus` is an
+      `IntEnum`; `ogg.py`, a layer of the C's `OGG_*` names, is gone, and
+      `header/vorbis.py` with it. `wave.read_wav_info`.
+    - **Checked:** the statistics against the old code on 2,000 random
+      sounds and the 500 of pak0; a scripted base1 game with sound on
+      (OpenAL's null driver) against the last commit: the time, every
+      queued sound, every sound known, the `s_show` "Issue" lines and the
+      console log the same (the channels end in real time, so aren't
+      compared); 10 unit tests (`test_sound_system`), and the OpenAL and
+      Vorbis tests updated.
+  - **Done, the platform layer:** `backends/unix/system.py` in PEP 8: the
+    clock (`microseconds`, `milliseconds`, `sleep`), the terminal
+    (`console_input`, `console_output`), `error` and `quit_game`, the
+    directories and files (`home_dir`, `make_dir`, `find_files` in place of
+    the FindFirst/Next/Close state, `rename` returning whether it did,
+    `remove`, `remove_dir`, `realpath` returning the path or None), the
+    game (`get_game_api`, `unload_game`) and `main`; its state is a
+    `Platform` (`system.platform`: the config directory, nostdout, stdin,
+    the clock's start). The unused library loading, `Sys_Init`,
+    `Sys_CpuPause` and the second binary dir are gone. **Changed on
+    purpose:** `main.py` exits with `main`'s status, so a bad `-datadir` or
+    `-cfgdir` exits 1, as Yamagi's (it was 0). **Checked:** the fake-clock
+    game and its console log against the last commit (identical); 8 unit
+    tests (`test_platform`).
+  - **Done, the network:** `backends/unix/network.py` in PEP 8: a `Network`
+    (`network.net`, the process's, as its sockets bind the game's ports)
+    with `get_packet` (returns the sender, or None), `send_packet`,
+    `config`, `is_local`, `sleep`, `shutdown`; the loopbacks are deques;
+    the address helpers are functions (`address_to_string`,
+    `host_to_string`, `string_to_address`, `same_address`, `same_host`,
+    `to_socket_address`, `from_socket_address`). The errno global is gone
+    (the exception's is used); the unused IPX sockets too. **Checked:** 13
+    address forms give the same addresses, strings, socket addresses and
+    messages as before; the download test (a dedicated server over UDP);
+    10 unit tests (`test_network`, with real UDP on the local host).
+  - **Done, the video layer:** `client/vid/vid.py` in PEP 8: a `Video`
+    (`vid.video`: the cvars as a `VideoCvars`, the loaded `renderer`, the
+    restart a renderer asked for; `init`, `shutdown`, `check_changes` with
+    the fallback order as a table, `request_restart`) and a `Display`
+    (`vid.display`, the C's `viddef`); the client's calls on the renderer
+    are PEP 8 functions (`draw_char_scaled`, `pic_size`, `register_model`,
+    `end_frame`, ...) at their 230 calls; `MODES` (`VideoMode`s),
+    `mode_size`, `write_screenshot`, `renderer_cvar` for the code that may
+    run before video starts. **Found:** `cl_cin` registered a cvar named
+    `vid.vid_renderer` (an earlier rename gone wrong) when it ran before
+    video started; it uses `renderer_cvar` now. **Checked:** gl1 and gl3
+    frames of the scripted game (41 each) pixel-identical to the last
+    commit, the fake-clock game and its console log, the sound-on game,
+    the engine suite, the cinematic and timedemo (45.2 fps against 45.0,
+    both with the buffer swap stubbed: the monitor was off, and the driver
+    then allows one swap a second).
   - **Left:** `common`'s `shared` and its `shared` header (the vector and
     string helpers, about 500 calls through `shared_c` alone, most of them
     filling output vectors whose types the callers' rounding depends on:
-    each caller needs its own check); the client's renderers, sound,
-    video, `cl_image`; the backends (`sdl`, `unix/network`,
-    `unix/system`, `generic/misc`); `main.py`.
+    each caller needs its own check); the renderers (gl1, gl3,
+    `ref_shared` and their headers); the window (`glimp_sdl2.py`, the
+    renderers' `*_sdl.py`, and `backends/sdl.py`, an SDL 2 API over pyglet
+    that keeps those files' C calls).
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi
