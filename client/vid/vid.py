@@ -15,7 +15,7 @@ from PIL import Image
 from client import cl_keyboard, cl_main, cl_tempentities, ref
 from client.refresh import renderer
 from client.sound import sound as sound_c
-from client.vid import glimp_sdl2
+from client.vid.window import game_window
 from common import clientserver, cmdparser, cvar, filesystem
 from common.header import shared
 from common.shared import shared as shared_c
@@ -164,7 +164,7 @@ class Video:
     def shutdown_renderer(self) -> None:
         if self.renderer is not None:
             self.renderer.shutdown()
-            glimp_sdl2.GLimp_ShutdownGraphics()
+            game_window.shutdown_graphics()
             self.renderer = None
             cl_tempentities.temp_entities.clear_models()
 
@@ -244,13 +244,13 @@ class Video:
         cmdparser.Cmd_AddCommand("vid_listmodes", _list_modes_command)
         cmdparser.Cmd_AddCommand("r_listmodes", _list_modes_command)  # as r_mode
         # the window system's support, not the renderer
-        if not glimp_sdl2.GLimp_Init():
+        if not game_window.init():
             clientserver.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
         self.check_changes()
 
     def shutdown(self) -> None:
         self.shutdown_renderer()
-        glimp_sdl2.GLimp_Shutdown()
+        game_window.shutdown()
 
 
 def renderer_cvar() -> Any:
@@ -264,11 +264,6 @@ def renderer_cvar() -> Any:
 def has_renderer(name: str) -> bool:
     """The renderers are modules here: gl1 and gl3."""
     return name in ("gl1", "gl3")
-
-
-def _new_window(width: int, height: int) -> None:
-    display.width = width
-    display.height = height
 
 
 def _print(print_level: int, message: Any) -> None:
@@ -302,10 +297,9 @@ def _renderer_imports() -> ref.RefImport:
     # id's imports, which the old renderer code still reads
     ri.Com_VPrintf = clientserver.vprintf
     ri.Con_Printf = _print
-    ri.Vid_NewWindow = _new_window
     # Yamagi's, for gl3
-    ri.GLimp_InitGraphics = glimp_sdl2.GLimp_InitGraphics
-    ri.GLimp_GetDesktopMode = glimp_sdl2.GLimp_GetDesktopMode
+    ri.GLimp_InitGraphics = game_window.init_graphics
+    ri.GLimp_GetDesktopMode = game_window.desktop_mode
     return ri
 
 
@@ -421,4 +415,4 @@ def is_vsync_active() -> bool:
 
 def refresh_rate() -> float:
     """The display's refresh rate (only asked with vsync on)."""
-    return glimp_sdl2.GLimp_GetRefreshRate()
+    return game_window.get_refresh_rate()

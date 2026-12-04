@@ -258,7 +258,7 @@ def DrawAliasFrameLerp(paliashdr, entity, shadelight): #dmdl_t *, entity_t*, vec
 
 	LerpVerts(colorOnly, paliashdr.num_xyz, v, ov, verts, lerp, move, frontv, backv)
 
-	assert model_h.gl3_alias_vtx_t.itemsize == 9*4, "invalid gl3_alias_vtx_t size"
+	assert model_h.ALIAS_VERTEX.itemsize == 9*4, "invalid gl3_alias_vtx_t size"
 
 	# all the triangle fans and triangle strips of this model will be converted to
 	# just triangles: the vertices stay the same and are batched in vtxBuf,
@@ -276,7 +276,7 @@ def DrawAliasFrameLerp(paliashdr, entity, shadelight): #dmdl_t *, entity_t*, vec
 		paliashdr.glcmds_tris = GL3_AliasGLCmdsTris(paliashdr.glcmds_counts)
 
 	index_xyz = paliashdr.glcmds_xyz # of all the vertices
-	vtx = np.zeros(len(index_xyz), dtype=model_h.gl3_alias_vtx_t) # vtxBuf
+	vtx = np.zeros(len(index_xyz), dtype=model_h.ALIAS_VERTEX) # vtxBuf
 
 	if colorOnly:
 
@@ -403,7 +403,7 @@ def DrawAliasShadow(shadowInfo): #gl3_shadowinfo_t*
 
 			type_ = GL.GL_TRIANGLE_STRIP
 
-		buf = np.zeros(count, dtype=model_h.gl3_alias_vtx_t)
+		buf = np.zeros(count, dtype=model_h.ALIAS_VERTEX)
 
 		for i in range(count):
 
@@ -460,7 +460,7 @@ def CullAliasModel(bbox, e): #vec3_t [8], entity_t * (returns qboolean)
 
 	model = e.model
 
-	paliashdr = model.extradata
+	paliashdr = model.extra_data
 
 	if (e.frame >= paliashdr.num_frames) or (e.frame < 0):
 
@@ -567,7 +567,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 			return
 
 	model = entity.model
-	paliashdr = model.extradata
+	paliashdr = model.extra_data
 
 	# get lighting information
 	if (entity.flags &
@@ -714,7 +714,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 
 			GL.glCullFace(GL.GL_BACK)
 
-		uni3D[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.HMM_MultiplyMat4(projMat, gl3_main.gl3state.viewMat3D).flatten()
+		uni3D[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.multiply(projMat, gl3_main.gl3state.viewMat3D).flatten()
 
 
 	#glPushMatrix();
@@ -746,7 +746,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 
 	if skin is None:
 
-		skin = gl3_misc.gl3_notexture # fallback...
+		skin = gl3_misc.notexture # fallback...
 
 	gl3_image.GL3_Bind(skin.texnum)
 
@@ -832,9 +832,9 @@ def GL3_DrawAliasShadows(): #void
 		# don't rotate shadows on ungodly axes
 		#glTranslatef(e->origin[0], e->origin[1], e->origin[2]);
 		#glRotatef(e->angles[1], 0, 0, 1);
-		rotTransMat = hmm.HMM_Rotate(e.angles[1], hmm.HMM_Vec3(0, 0, 1))
+		rotTransMat = hmm.rotate(e.angles[1], hmm.vec3(0, 0, 1))
 		rotTransMat[3][0:3] = e.origin # VectorCopy(e->origin, rotTransMat.Elements[3])
-		uni3D[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.HMM_MultiplyMat4(oldMat, rotTransMat).flatten()
+		uni3D[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.multiply(oldMat, rotTransMat).flatten()
 		gl3_shaders.GL3_UpdateUBO3D()
 
 		DrawAliasShadow(si)

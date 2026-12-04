@@ -593,4 +593,4 @@ def GL3_EndFrame(): #void
 
 	# Q2PORT: the C's YQ2_GL3_GLES glInvalidateFramebuffer block is not the desktop port
 
-	gl3_sdl.GL3_SwapWindow()
+	gl3_sdl.swap_window()

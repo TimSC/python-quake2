@@ -993,9 +993,9 @@ def initShader3D (shaderInfo, vertSrc, fragSrc): #gl3ShaderInfo_t *, const char 
 
 	lmScalesLoc = GL.glGetUniformLocation (prog, b"lmScales")
 	if lmScalesLoc != -1:
-		shaderInfo.lmScales[0] = hmm.HMM_Vec4 (1.0, 1.0, 1.0, 1.0)
+		shaderInfo.lmScales[0] = hmm.vec4(1.0, 1.0, 1.0, 1.0)
 		for i in range(1, 4):
-			shaderInfo.lmScales[i] = hmm.HMM_Vec4 (0.0, 0.0, 0.0, 0.0)
+			shaderInfo.lmScales[i] = hmm.vec4(0.0, 0.0, 0.0, 0.0)
 		GL.glUniform4fv (lmScalesLoc, 4, shaderInfo.lmScales.reshape (16))
 
 	shaderInfo.shaderProgram = prog
@@ -1019,10 +1019,10 @@ def initUBOs (): #void
 	gl3state.uniCommonData[4:8] = [1, 1, 1, 1] # color
 
 	# the matrix will be set to something more useful later, before being used
-	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = hmm.HMM_Mat4 ().flatten (order="F")
+	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = hmm.matrix().flatten (order="F")
 
 	# the matrices will be set to something more useful later, before being used
-	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.HMM_Mat4 ().flatten (order="F")
+	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.matrix().flatten (order="F")
 	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = local.gl3_identityMat4.flatten (order="F")
 	gl3state.uni3DData[local.UNI3D_SCROLL] = 0.0
 	gl3state.uni3DData[local.UNI3D_TIME] = 0.0

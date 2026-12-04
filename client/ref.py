@@ -150,7 +150,6 @@ class RefImport:
     Cvar_SetValue: Any = None  # noqa: N815
     Vid_GetModeInfo: Any = None  # noqa: N815
     Vid_MenuInit: Any = None  # noqa: N815
-    Vid_NewWindow: Any = None  # noqa: N815
     Vid_WriteScreenshot: Any = None  # noqa: N815
     Vid_RequestRestart: Any = None  # noqa: N815
     GLimp_InitGraphics: Any = None  # noqa: N815

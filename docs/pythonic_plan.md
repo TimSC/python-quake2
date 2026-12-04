@@ -1898,13 +1898,107 @@ should land together.
     the engine suite, the cinematic and timedemo (45.2 fps against 45.0,
     both with the buffer swap stubbed: the monitor was off, and the driver
     then allows one swap a second).
+  - **Done, the window layer:** `backends/sdl.py` (an SDL 2 API over pyglet)
+    and `client/vid/glimp_sdl2.py` are gone.
+    - **`backends/windowing.py`:** the `WindowSystem` (`windowing.system`,
+      the process's: pyglet has one display connection and one event loop)
+      with the displays and their modes (`DisplayMode`), `create_window`,
+      the cursor and relative mouse, the event queue (`poll`, a generator;
+      the events are dataclasses: `KeyEvent`, `TextEvent`,
+      `MouseMotionEvent`, `MouseButtonEvent`, `MouseWheelEvent`,
+      `WindowEvent`, `QuitEvent`) and the clipboard; a `Window` (its
+      fullscreen mode, display mode, icon, swap, drawable size, swap
+      interval, X11 gamma ramp); the GL attributes are a `GLAttributes`;
+      failures raise `WindowError` (SDL's return codes are gone).
+    - **`backends/keys.py`:** `Scancode`, `Keycode`, `KeyMod` and
+      `MouseButton`, SDL's values (generated from the old module and
+      checked equal), which the input code maps to Quake II's keys.
+    - **`client/vid/window.py`:** the `GameWindow` (`window.game_window`):
+      `init`, `init_graphics` (the MSAA and 640x480 fallbacks), the
+      exclusive fullscreen mode checks and `vid_rate`, `shutdown_graphics`,
+      `grab_input`, `get_refresh_rate`, `desktop_mode`. The unused display
+      index list, `glw_state` and the port's extra `Vid_NewWindow` call
+      (which set the size the C had just set) are gone.
+    - **`client/refresh/gl_context.py`:** what gl1 and gl3 share: the
+      window attributes, a `GLContext` (vsync, drawable size, swap, MSAA and
+      stencil checks). `gl1_sdl.py` and `gl3_sdl.py` are PEP 8
+      (`prepare_for_window`, `init_context`, `set_vsync`, `end_frame`,
+      `update_gamma`, `get_proc_address`, `swap_window`). The C's
+      fallbacks for attributes SDL refused are gone: pyglet takes any.
+    - **The icon** is `q2icon64.PIXELS` (hex bytes).
+    - **Checked:** the fake-clock game and its console log (identical, the
+      video start's messages included), gl1 and gl3 frames (41 each,
+      pixel-identical), timedemo with the real swap (42.6 fps against
+      42.8), the engine suite (`cin_play`, `vidrestart_shot`,
+      `menu_settings_test`); 12 unit tests (`test_window`: keys, events,
+      modes, gamma, the GL config, the fallbacks with a fake window
+      system). Fullscreen, gamma and focus still want a look by eye.
+  - **Done, the renderers' model structures:** `ref_shared.py` in PEP 8:
+    `ImageType` and `ModelType` (`ImageType.PIC`, `ModelType.BRUSH`, ...),
+    and the brush model's slotted dataclasses, one set for both renderers:
+    `Model` (with `reset`), `Surface`, `Node`, `Leaf`, `TexInfo`,
+    `Vertex`, `Edge`. Their fields are PEP 8 at every use (`num_leafs`,
+    `first_node`, `vis_frame`, `texture_mins`, `lightmap_texture`,
+    `mark_surfaces`, `extra_data`, ...; the leaf's `firstmarksurface`, a
+    slice, is `mark_surfaces`). The renderers' headers keep only what
+    differs: gl1's `Poly` (rows of floats, `VERTEX_SIZE`), gl3's `Poly`
+    and its vertex records (`BRUSH_VERTEX`, `ALIAS_VERTEX`). The model
+    cache makes `Model`s and `Surface`s itself (its `header` and
+    `new_model` hooks are gone). The unused `r_newrefdef` and `vid` of
+    `ref_shared` are gone. **Checked:** gl1 and gl3 frames on base1 and
+    base3 (41 each, pixel-identical), the engine suite, timedemo.
+  - **Done, the block allocator:** the four copies of Quake II's
+    AllocBlock (gl1's and gl3's scraps and lightmaps) are one
+    `BlockAllocator` (`client/refresh/block_alloc.py`); a column's slice
+    `max` replaces the C's inner loop, the same placements (checked against
+    the C's loop on 200,000 random blocks). `gl1_scrap.py` is PEP 8: a
+    `Scraps` (`gl1_scrap.scraps`: `alloc`, `take_upload`, `clear`).
+    **Checked:** gl1 and gl3 frames (identical); 3 unit tests
+    (`test_block_alloc`).
+  - **Done, small renderer modules:**
+    - **gl1's `qgl.py`** (with `header/qgl.py`, gone): the extension
+      constants, and the extension functions as an `Extensions`
+      (`qgl.extensions.active_texture`, ..., `reset`).
+    - **gl3's `header/hmm.py`:** `matrix`, `multiply`, `orthographic`,
+      `perspective`, `translate`, `rotate`, `normalize`, `vec3`, `vec4`,
+      `to_radians`; HandmadeMath's sin and cos are `math`'s.
+    - **`gl1_misc.py` and `gl3_misc.py`:** `init_particle_texture`,
+      `screenshot`, `set_default_state` (gl1's `print_strings`); gl3's
+      textures are `gl3_misc.notexture` and `particle_texture`. What they
+      shared is in `ref_shared` (`no_texture_pixels`, `particle_pixels`, as
+      the C fills them: the tables transposed) and `gl_context`
+      (`read_screenshot`).
+    - **Checked:** gl1 and gl3 frames; 2 unit tests
+      (`test_renderer_textures`, against the C's fill loops).
+  - **Done, the lightmaps:** `gl1_lightmap.py` and `gl3_lightmap.py` in
+    PEP 8 (`init_block`, `upload_block`, `create_surface_lightmap`,
+    `build_polygon_from_surface`, `begin_building_lightmaps`,
+    `end_building_lightmaps`; gl1's `alloc_block` returns the place or
+    None, and its lightmap buffers' `alloc_lightmap_buffer`,
+    `free_lightmap_buffers`). The polygon's corners, which both computed
+    the same way, are `files.surf.polygon_vertices` (the C's float32
+    arithmetic, in its order). **Checked:** gl1 and gl3 frames, and gl1's
+    with `gl1_multitexture 0` (the dynamic lightmap), identical.
+  - **Done, gl1's draw buffer:** `gl1_buffer.py` in PEP 8: a `DrawBuffer`
+    (`gl1_buffer.buffer`: `add_vertex`, `add_tex_coord`,
+    `add_multi_tex_coord`, `add_color`, `update`, `apply`, `add_2d_quad`,
+    `set_indices`, `set_triangle_indices`, `reset`; the arrays are
+    `vertices`, `tex_coords`, `colors`, `indices` with their `*_end`
+    positions, and `lightmap_copy`) and a `BufferType` `IntEnum`. The
+    per-vertex methods write element by element (faster than numpy slices
+    of tuples). **Checked:** gl1 frames, also with `gl1_multitexture 0`
+    (identical); unit tests. **Not yet checked:** timedemo (the run was
+    stopped); it is a hot path, so run it before building on this.
+  - **Found, not a code problem:** the frame comparisons have two
+    variants a run, from either tree, with the same texture uploads and
+    the same scenes (both logged): the driver's. The entity sort by
+    address (`cl_view.sort_entities`, as the C's by pointer) was suspected
+    and isn't the cause; it stays.
   - **Left:** `common`'s `shared` and its `shared` header (the vector and
     string helpers, about 500 calls through `shared_c` alone, most of them
     filling output vectors whose types the callers' rounding depends on:
     each caller needs its own check); the renderers (gl1, gl3,
-    `ref_shared` and their headers); the window (`glimp_sdl2.py`, the
-    renderers' `*_sdl.py`, and `backends/sdl.py`, an SDL 2 API over pyglet
-    that keeps those files' C calls).
+    `ref_shared` and their headers).
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

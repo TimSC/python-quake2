@@ -52,7 +52,7 @@ from openal_py import SourceState
 
 from backends.unix import system
 from client import cl_main
-from client.refresh.gl1 import gl1_sdl  # the gl1 frame swap (Yamagi's RI_EndFrame)
+from client.refresh.gl1 import gl1_sdl  # the gl1 frame swap (gl1_sdl.end_frame)
 from client.sound import music
 from client.sound import sound as sound_c
 from client.sound.music import MusicStatus
@@ -61,7 +61,7 @@ from common import cmdparser, cvar
 
 st = {"t0": None, "step": 0}
 
-oe = gl1_sdl.RI_EndFrame
+oe = gl1_sdl.end_frame
 def EF():
 	if cl_main.cls.state.name == "ACTIVE":
 		if st["t0"] is None:
@@ -128,5 +128,5 @@ def EF():
 			sys.stdout.flush()
 			raise SystemExit(0) # system.main shuts down playback before exiting
 	return oe()
-gl1_sdl.RI_EndFrame = EF
+gl1_sdl.end_frame = EF
 system.main()

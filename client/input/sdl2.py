@@ -17,11 +17,15 @@ from typing import Any
 # isort: off
 # in the order the old module had: the client's modules import each other in
 # a cycle that only resolves with the common modules loaded first
-from backends import sdl
+from backends import windowing
+from backends.keys import Keycode, KeyMod, MouseButton, Scancode
+from backends.windowing import (KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent,
+                                QuitEvent, TextEvent, WindowError, WindowEvent, WindowEventKind)
 from backends.unix import system
 from common.header import shared
 from common import clientserver, cmdparser, cvar
 from client.vid import vid
+from client.vid.window import game_window
 from client.header import client as client_h
 from client.header import keyboard as kb
 from client import cl_keyboard, cl_input, cl_main
@@ -115,28 +119,28 @@ CVARS: tuple[tuple[str, str, int], ...] = (
 
 # SDL's keycodes that aren't the key's character, as Quake II's keys
 KEYCODES: dict[int, int] = {
-    sdl.SDLK_TAB: kb.K_TAB, sdl.SDLK_RETURN: kb.K_ENTER, sdl.SDLK_ESCAPE: kb.K_ESCAPE,
-    sdl.SDLK_BACKSPACE: kb.K_BACKSPACE, sdl.SDLK_RGUI: kb.K_SUPER, sdl.SDLK_LGUI: kb.K_SUPER,
-    sdl.SDLK_CAPSLOCK: kb.K_CAPSLOCK, sdl.SDLK_POWER: kb.K_POWER, sdl.SDLK_PAUSE: kb.K_PAUSE,
-    sdl.SDLK_UP: kb.K_UPARROW, sdl.SDLK_DOWN: kb.K_DOWNARROW, sdl.SDLK_LEFT: kb.K_LEFTARROW,
-    sdl.SDLK_RIGHT: kb.K_RIGHTARROW, sdl.SDLK_RALT: kb.K_ALT, sdl.SDLK_LALT: kb.K_ALT,
-    sdl.SDLK_LCTRL: kb.K_CTRL, sdl.SDLK_RCTRL: kb.K_CTRL,
-    sdl.SDLK_LSHIFT: kb.K_SHIFT, sdl.SDLK_RSHIFT: kb.K_SHIFT,
-    sdl.SDLK_INSERT: kb.K_INS, sdl.SDLK_DELETE: kb.K_DEL, sdl.SDLK_PAGEDOWN: kb.K_PGDN,
-    sdl.SDLK_PAGEUP: kb.K_PGUP, sdl.SDLK_HOME: kb.K_HOME, sdl.SDLK_END: kb.K_END,
-    **{getattr(sdl, f"SDLK_F{n}"): getattr(kb, f"K_F{n}") for n in range(1, 16)},
-    sdl.SDLK_KP_7: kb.K_KP_HOME, sdl.SDLK_KP_8: kb.K_KP_UPARROW, sdl.SDLK_KP_9: kb.K_KP_PGUP,
-    sdl.SDLK_KP_4: kb.K_KP_LEFTARROW, sdl.SDLK_KP_5: kb.K_KP_5,
-    sdl.SDLK_KP_6: kb.K_KP_RIGHTARROW, sdl.SDLK_KP_1: kb.K_KP_END,
-    sdl.SDLK_KP_2: kb.K_KP_DOWNARROW, sdl.SDLK_KP_3: kb.K_KP_PGDN,
-    sdl.SDLK_KP_ENTER: kb.K_KP_ENTER, sdl.SDLK_KP_0: kb.K_KP_INS,
-    sdl.SDLK_KP_PERIOD: kb.K_KP_DEL, sdl.SDLK_KP_DIVIDE: kb.K_KP_SLASH,
-    sdl.SDLK_KP_MINUS: kb.K_KP_MINUS, sdl.SDLK_KP_PLUS: kb.K_KP_PLUS,
-    sdl.SDLK_NUMLOCKCLEAR: kb.K_KP_NUMLOCK, sdl.SDLK_KP_MULTIPLY: kb.K_KP_STAR,
-    sdl.SDLK_KP_EQUALS: kb.K_KP_EQUALS, sdl.SDLK_APPLICATION: kb.K_COMPOSE,
-    sdl.SDLK_MODE: kb.K_MODE, sdl.SDLK_HELP: kb.K_HELP, sdl.SDLK_PRINTSCREEN: kb.K_PRINT,
-    sdl.SDLK_SYSREQ: kb.K_SYSREQ, sdl.SDLK_SCROLLLOCK: kb.K_SCROLLOCK,
-    sdl.SDLK_MENU: kb.K_MENU, sdl.SDLK_UNDO: kb.K_UNDO,
+    Keycode.TAB: kb.K_TAB, Keycode.RETURN: kb.K_ENTER, Keycode.ESCAPE: kb.K_ESCAPE,
+    Keycode.BACKSPACE: kb.K_BACKSPACE, Keycode.RGUI: kb.K_SUPER, Keycode.LGUI: kb.K_SUPER,
+    Keycode.CAPSLOCK: kb.K_CAPSLOCK, Keycode.POWER: kb.K_POWER, Keycode.PAUSE: kb.K_PAUSE,
+    Keycode.UP: kb.K_UPARROW, Keycode.DOWN: kb.K_DOWNARROW, Keycode.LEFT: kb.K_LEFTARROW,
+    Keycode.RIGHT: kb.K_RIGHTARROW, Keycode.RALT: kb.K_ALT, Keycode.LALT: kb.K_ALT,
+    Keycode.LCTRL: kb.K_CTRL, Keycode.RCTRL: kb.K_CTRL,
+    Keycode.LSHIFT: kb.K_SHIFT, Keycode.RSHIFT: kb.K_SHIFT,
+    Keycode.INSERT: kb.K_INS, Keycode.DELETE: kb.K_DEL, Keycode.PAGEDOWN: kb.K_PGDN,
+    Keycode.PAGEUP: kb.K_PGUP, Keycode.HOME: kb.K_HOME, Keycode.END: kb.K_END,
+    **{Keycode[f"F{n}"]: getattr(kb, f"K_F{n}") for n in range(1, 16)},
+    Keycode.KP_7: kb.K_KP_HOME, Keycode.KP_8: kb.K_KP_UPARROW, Keycode.KP_9: kb.K_KP_PGUP,
+    Keycode.KP_4: kb.K_KP_LEFTARROW, Keycode.KP_5: kb.K_KP_5,
+    Keycode.KP_6: kb.K_KP_RIGHTARROW, Keycode.KP_1: kb.K_KP_END,
+    Keycode.KP_2: kb.K_KP_DOWNARROW, Keycode.KP_3: kb.K_KP_PGDN,
+    Keycode.KP_ENTER: kb.K_KP_ENTER, Keycode.KP_0: kb.K_KP_INS,
+    Keycode.KP_PERIOD: kb.K_KP_DEL, Keycode.KP_DIVIDE: kb.K_KP_SLASH,
+    Keycode.KP_MINUS: kb.K_KP_MINUS, Keycode.KP_PLUS: kb.K_KP_PLUS,
+    Keycode.NUMLOCKCLEAR: kb.K_KP_NUMLOCK, Keycode.KP_MULTIPLY: kb.K_KP_STAR,
+    Keycode.KP_EQUALS: kb.K_KP_EQUALS, Keycode.APPLICATION: kb.K_COMPOSE,
+    Keycode.MODE: kb.K_MODE, Keycode.HELP: kb.K_HELP, Keycode.PRINTSCREEN: kb.K_PRINT,
+    Keycode.SYSREQ: kb.K_SYSREQ, Keycode.SCROLLLOCK: kb.K_SCROLLOCK,
+    Keycode.MENU: kb.K_MENU, Keycode.UNDO: kb.K_UNDO,
 }
 
 # The scancodes of keys with no keycode Quake II knows (a layout's own
@@ -149,22 +153,21 @@ SCANCODE_NAMES = (
     "THOUSANDSSEPARATOR", "DECIMALSEPARATOR", "CURRENCYUNIT", "CURRENCYSUBUNIT",
 )
 SCANCODES: dict[int, int] = {
-    getattr(sdl, f"SDL_SCANCODE_{name}"): getattr(kb, f"K_SC_{name}") for name in SCANCODE_NAMES
+    Scancode[name]: getattr(kb, f"K_SC_{name}") for name in SCANCODE_NAMES
 }
 
 MOUSE_BUTTONS: dict[int, int] = {
-    sdl.SDL_BUTTON_LEFT: kb.K_MOUSE1, sdl.SDL_BUTTON_MIDDLE: kb.K_MOUSE3,
-    sdl.SDL_BUTTON_RIGHT: kb.K_MOUSE2, sdl.SDL_BUTTON_X1: kb.K_MOUSE4,
-    sdl.SDL_BUTTON_X2: kb.K_MOUSE5,
+    MouseButton.LEFT: kb.K_MOUSE1, MouseButton.MIDDLE: kb.K_MOUSE3,
+    MouseButton.RIGHT: kb.K_MOUSE2, MouseButton.X1: kb.K_MOUSE4,
+    MouseButton.X2: kb.K_MOUSE5,
 }
 
 # modifiers that stop the console key opening the console
-CONSOLE_KEY_MODIFIERS = (sdl.KMOD_CAPS | sdl.KMOD_SHIFT | sdl.KMOD_ALT | sdl.KMOD_CTRL
-                         | sdl.KMOD_GUI)
+CONSOLE_KEY_MODIFIERS = KeyMod.CAPS | KeyMod.SHIFT | KeyMod.ALT | KeyMod.CTRL | KeyMod.GUI
 
 
 def translate_keycode(keycode: int) -> int:
-    """Quake II's key for an SDL keycode; 0 if it has none."""
+    """Quake II's key for a keycode; 0 if it has none."""
     return KEYCODES.get(keycode, 0)
 
 
@@ -175,19 +178,22 @@ def translate_scancode(scancode: int) -> int:
 def number_row_key(scancode: int) -> int | None:
     """The number row's keys as their digits, whatever the layout says (AZERTY
     keyboards have no digits there: https://bugzilla.libsdl.org/show_bug.cgi?id=3188)."""
-    if not sdl.SDL_SCANCODE_1 <= scancode <= sdl.SDL_SCANCODE_0:
+    if not Scancode.DIGIT_1 <= scancode <= Scancode.DIGIT_0:
         return None
-    # SDL's order is 1 to 9, then 0
-    return ord("0") if scancode == sdl.SDL_SCANCODE_0 else ord("1") + scancode - sdl.SDL_SCANCODE_1
+    # the scancodes go 1 to 9, then 0
+    return ord("0") if scancode == Scancode.DIGIT_0 else ord("1") + scancode - Scancode.DIGIT_1
 
 
 def numpad_is_on() -> bool:
-    return bool(sdl.SDL_GetModState() & sdl.KMOD_NUM)
+    return bool(windowing.system.mod_state & KeyMod.NUM)
 
 
 def get_clipboard_text(size: int) -> str:
     """The clipboard's text, cut to fit the C's buffer of size."""
-    text = sdl.SDL_GetClipboardText()
+    try:
+        text = windowing.system.clipboard_text()
+    except WindowError:
+        return ""
     if not text or text[0] == "\0":
         return ""
     return text[:size - 2]  # the C copies size - 1 with its terminator
@@ -195,12 +201,16 @@ def get_clipboard_text(size: int) -> str:
 
 def set_clipboard_text(text: str) -> bool:
     """Whether the text went on the clipboard."""
-    return sdl.SDL_SetClipboardText(text) == 0
+    try:
+        windowing.system.set_clipboard_text(text)
+    except WindowError:
+        return False
+    return True
 
 
 def flush_queue() -> None:
     """Drops the pending events and lets every key up."""
-    sdl.SDL_FlushEvents(sdl.SDL_FIRSTEVENT, sdl.SDL_LASTEVENT)
+    windowing.system.flush_events()
     cl_keyboard.keys.mark_all_up()
     backend.joy_alt_selector = False
 
@@ -279,7 +289,6 @@ class InputBackend:
         cmdparser.Cmd_AddCommand("-mlook", self._mlook_up)
         cmdparser.Cmd_AddCommand("+joyaltselector", lambda: self._set_joy_alt_selector(True))
         cmdparser.Cmd_AddCommand("-joyaltselector", lambda: self._set_joy_alt_selector(False))
-        sdl.SDL_StartTextInput()
         clientserver.printf("------------------------------------\n\n")
 
     def shutdown(self) -> None:
@@ -299,35 +308,35 @@ class InputBackend:
 
     def update(self) -> None:
         """Reads the window's events; called every frame."""
-        event = sdl.SDL_Event()
-        while sdl.SDL_PollEvent(event):
-            if event.type == sdl.SDL_MOUSEWHEEL:
-                key = kb.K_MWHEELUP if event.wheel.y > 0 else kb.K_MWHEELDOWN
-                cl_keyboard.key_event(key, True, True)
-                cl_keyboard.key_event(key, False, True)
-            elif event.type in (sdl.SDL_MOUSEBUTTONDOWN, sdl.SDL_MOUSEBUTTONUP):
-                key = MOUSE_BUTTONS.get(event.button.button)
-                if key is None:
-                    # as the C: the rest of the frame's events wait, and
-                    # the grab and frame time aren't updated
-                    return
-                cl_keyboard.key_event(key, event.type == sdl.SDL_MOUSEBUTTONDOWN, True)
-            elif event.type == sdl.SDL_MOUSEMOTION:
-                if (cl_main.cls.key_dest == client_h.KeyDest.GAME
-                        and int(cl_main.client.cvars.paused.value) == 0):
-                    self.mouse_x += event.motion.xrel
-                    self.mouse_y += event.motion.yrel
-            elif event.type == sdl.SDL_TEXTINPUT:
-                char = ord(event.text.text[0]) if event.text.text else 0
-                # not the console key's character ("^" or "`")
-                if ord(" ") <= char <= ord("~") and char != self.console_keycode:
-                    cl_keyboard.char_event(char)
-            elif event.type in (sdl.SDL_KEYDOWN, sdl.SDL_KEYUP):
-                self._key(event.key.keysym, event.type == sdl.SDL_KEYDOWN)
-            elif event.type == sdl.SDL_WINDOWEVENT:
-                self._window_event(event.window.event)
-            elif event.type == sdl.SDL_QUIT:
-                clientserver.quit_game()
+        for event in windowing.system.poll():
+            match event:
+                case MouseWheelEvent():
+                    key = kb.K_MWHEELUP if event.y > 0 else kb.K_MWHEELDOWN
+                    cl_keyboard.key_event(key, True, True)
+                    cl_keyboard.key_event(key, False, True)
+                case MouseButtonEvent():
+                    key = MOUSE_BUTTONS.get(event.button)
+                    if key is None:
+                        # as the C: the rest of the frame's events wait, and
+                        # the grab and frame time aren't updated
+                        return
+                    cl_keyboard.key_event(key, event.down, True)
+                case MouseMotionEvent():
+                    if (cl_main.cls.key_dest == client_h.KeyDest.GAME
+                            and int(cl_main.client.cvars.paused.value) == 0):
+                        self.mouse_x += event.dx
+                        self.mouse_y += event.dy
+                case TextEvent():
+                    char = ord(event.text[0]) if event.text else 0
+                    # not the console key's character ("^" or "`")
+                    if ord(" ") <= char <= ord("~") and char != self.console_keycode:
+                        cl_keyboard.char_event(char)
+                case KeyEvent():
+                    self._key(event)
+                case WindowEvent():
+                    self._window_event(event.kind)
+                case QuitEvent():
+                    clientserver.quit_game()
 
         # grab the mouse, or let it go when the console or a menu opens;
         # SDL returns at once when there's nothing to do
@@ -337,34 +346,34 @@ class InputBackend:
         else:
             want_grab = vid.video.cvars.fullscreen.value or grab == 1 or (grab == 2 and windowed)
         if self.mouse_avail:
-            vid.glimp_sdl2.GLimp_GrabInput(want_grab)
+            game_window.grab_input(bool(want_grab))
         self.frame_time = system.milliseconds()
 
-    def _key(self, keysym: Any, down: bool) -> None:
-        scancode, keycode = keysym.scancode, keysym.sym
+    def _key(self, event: KeyEvent) -> None:
+        scancode, keycode, down = event.scancode, event.keycode, event.down
         digit = number_row_key(scancode)
         if digit is not None:
             cl_keyboard.key_event(digit, down, False)
-        elif scancode == sdl.SDL_SCANCODE_GRAVE and keycode not in (ord("'"), ord('"')):
+        elif scancode == Scancode.GRAVE and keycode not in (ord("'"), ord('"')):
             # the key under Escape opens the console, unless it types a
             # quote (Brazilian keyboards) or a modifier is down (numlock is
             # a modifier too, so not just mod == 0)
-            if not keysym.mod & CONSOLE_KEY_MODIFIERS:
+            if not event.mod & CONSOLE_KEY_MODIFIERS:
                 cl_keyboard.key_event(kb.K_CONSOLE, down, True)
                 self.console_keycode = keycode
-        elif sdl.SDLK_SPACE <= keycode < sdl.SDLK_DELETE:
+        elif Keycode.SPACE <= keycode < Keycode.DELETE:
             cl_keyboard.key_event(keycode, down, False)
         else:
             key = translate_keycode(keycode) or translate_scancode(scancode)
             if key:
                 cl_keyboard.key_event(key, down, True)
             else:
-                clientserver.dprintf(f"Pressed unknown key with SDL_Keycode {keycode}, "
-                                         f"SDL_Scancode {int(scancode)}.\n")
+                clientserver.dprintf(f"Pressed unknown key with SDL_Keycode {int(keycode)}, "
+                                     f"SDL_Scancode {int(scancode)}.\n")
 
-    def _window_event(self, kind: int) -> None:
+    def _window_event(self, kind: WindowEventKind) -> None:
         paused = cl_main.client.cvars.paused
-        if kind == sdl.SDL_WINDOWEVENT_FOCUS_LOST:
+        if kind == WindowEventKind.FOCUS_LOST:
             cl_keyboard.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
                 cvar.Cvar_SetValue("paused", 1)
@@ -372,7 +381,7 @@ class InputBackend:
                 cmdparser.Cbuf_AddText("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 sound_c.system.activate(False)
-        elif kind == sdl.SDL_WINDOWEVENT_FOCUS_GAINED:
+        elif kind == WindowEventKind.FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
                 cvar.Cvar_SetValue("paused", 0)
             if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
@@ -380,11 +389,10 @@ class InputBackend:
                 cmdparser.Cbuf_AddText("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 sound_c.system.activate(True)
-        elif kind == sdl.SDL_WINDOWEVENT_MOVED:
-            # the window may be on another display: ask SDL for the refresh
-            # rate again
-            vid.glimp_sdl2.glimp_refreshRate = -1.0
-        elif kind == sdl.SDL_WINDOWEVENT_SHOWN:
+        elif kind == WindowEventKind.MOVED:
+            # the window may be on another display: ask for its refresh rate again
+            game_window.refresh_rate = -1.0
+        elif kind == WindowEventKind.SHOWN:
             if cl_main.client.cvars.unpaused_scvis.value > 0:
                 cvar.Cvar_SetValue("paused", 0)
             if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE

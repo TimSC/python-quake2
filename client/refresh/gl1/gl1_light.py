@@ -33,7 +33,6 @@ import OpenGL.GL as GL
 from client.refresh import ref_shared
 from client.refresh.files import surf as files_surf
 from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main
-from client.refresh.gl1.header import model
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -58,15 +57,15 @@ def R_RenderDlight(light): #dlight_t * (static)
 	clr = [0, 0, 0]
 	vtx = [0.0, 0.0, 0.0]
 
-	gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, 18)
+	gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, 18)
 
 	for i in range(3):
 
 		vtx[i] = light.origin[i] - gl1_main.vpn[i] * rad
 		clr[i] = int(light.color[i] * 51)	# 255 * 0.2 = 51
 
-	gl1_buffer.GLBUFFER_VERTEX( vtx[0], vtx[1], vtx[2] )
-	gl1_buffer.GLBUFFER_COLOR( clr[0], clr[1], clr[2], 255 )
+	gl1_buffer.buffer.add_vertex( vtx[0], vtx[1], vtx[2] )
+	gl1_buffer.buffer.add_color( clr[0], clr[1], clr[2], 255 )
 
 	for i in range(16, -1, -1):
 
@@ -77,8 +76,8 @@ def R_RenderDlight(light): #dlight_t * (static)
 			vtx[j] = light.origin[j] + gl1_main.vright[j] * math.cos(a) * rad \
 				+ gl1_main.vup[j] * math.sin(a) * rad
 
-		gl1_buffer.GLBUFFER_VERTEX( vtx[0], vtx[1], vtx[2] )
-		gl1_buffer.GLBUFFER_COLOR( 0, 0, 0, 255 )
+		gl1_buffer.buffer.add_vertex( vtx[0], vtx[1], vtx[2] )
+		gl1_buffer.buffer.add_color( 0, 0, 0, 255 )
 
 def R_RenderDlights(): #void
 
@@ -91,7 +90,7 @@ def R_RenderDlights(): #void
 
 		return
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_flash, 0, 0, 0, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.FLASH, 0, 0, 0, 1)
 
 	# because the count hasn't advanced yet for this frame
 	r_dlightframecount = gl1_main.r_framecount + 1
@@ -106,7 +105,7 @@ def R_RenderDlights(): #void
 
 		R_RenderDlight(gl1_main.r_newrefdef.dlights[i])
 
-	gl1_buffer.R_ApplyGLBuffer()
+	gl1_buffer.buffer.apply()
 
 	GL.glColor4f(1, 1, 1, 1)
 	GL.glDisable(GL.GL_BLEND)
@@ -123,22 +122,22 @@ def R_MarkSurfaceLights (light, bit, node, lightframecount): #dlight_t *, int, m
 
 	# mark the polygons
 	surfaces = gl1_main.r_worldmodel.surfaces
-	for i in range(node.numsurfaces):
+	for i in range(node.num_surfaces):
 
 		#int sidebit;
 		#float dist;
-		surf = surfaces[node.firstsurface + i]
+		surf = surfaces[node.first_surface + i]
 		dist = shared.DotProduct (light.origin, surf.plane.normal) - surf.plane.dist
 		if dist >= 0:
 			sidebit = 0
 		else:
-			sidebit = model.SURF_PLANEBACK
-		if (surf.flags & model.SURF_PLANEBACK) != sidebit:
+			sidebit = ref_shared.SURF_PLANEBACK
+		if (surf.flags & ref_shared.SURF_PLANEBACK) != sidebit:
 			continue
-		if surf.dlightframe != lightframecount:
-			surf.dlightbits = 0
-			surf.dlightframe = lightframecount
-		surf.dlightbits |= bit
+		if surf.dlight_frame != lightframecount:
+			surf.dlight_bits = 0
+			surf.dlight_frame = lightframecount
+		surf.dlight_bits |= bit
 
 
 def R_PushDlights ():
@@ -225,11 +224,11 @@ def R_RecursiveLightPoint (node, start, end): #mnode_t *, vec3_t, vec3_t (return
 
 	surfaces = gl1_main.r_worldmodel.surfaces # r_worldmodel->surfaces + node->firstsurface
 
-	for i in range(node.numsurfaces):
+	for i in range(node.num_surfaces):
 
-		surf = surfaces[node.firstsurface + i]
+		surf = surfaces[node.first_surface + i]
 
-		if surf.flags & (model.SURF_DRAWTURB | model.SURF_DRAWSKY):
+		if surf.flags & (ref_shared.SURF_DRAWTURB | ref_shared.SURF_DRAWSKY):
 
 			continue # no lightmaps
 
@@ -238,13 +237,13 @@ def R_RecursiveLightPoint (node, start, end): #mnode_t *, vec3_t, vec3_t (return
 		s = int(shared.DotProduct(mid, tex.vecs[0]) + tex.vecs[0][3])
 		t = int(shared.DotProduct(mid, tex.vecs[1]) + tex.vecs[1][3])
 
-		if ((s < surf.texturemins[0]) or
-			(t < surf.texturemins[1])):
+		if ((s < surf.texture_mins[0]) or
+			(t < surf.texture_mins[1])):
 
 			continue
 
-		ds = s - surf.texturemins[0]
-		dt = t - surf.texturemins[1]
+		ds = s - surf.texture_mins[0]
+		dt = t - surf.texture_mins[1]
 
 		if (ds > surf.extents[0]) or (dt > surf.extents[1]):
 
@@ -301,7 +300,7 @@ def R_LightPoint (currententity, p, color): #entity_t *, vec3_t, vec3_t
 	float		add;
 	"""
 
-	if gl1_main.r_worldmodel.lightdata is None or not currententity:
+	if gl1_main.r_worldmodel.light_data is None or not currententity:
 
 		color[0] = color[1] = color[2] = 1.0
 		return
@@ -361,7 +360,7 @@ def R_AddDynamicLights (surf): #msurface_t *
 
 	for lnum in range(gl1_main.r_newrefdef.num_dlights):
 
-		if not (surf.dlightbits & (1<<lnum) ):
+		if not (surf.dlight_bits & (1<<lnum) ):
 			continue		# not lit by this light
 
 		dl = gl1_main.r_newrefdef.dlights[lnum]
@@ -381,8 +380,8 @@ def R_AddDynamicLights (surf): #msurface_t *
 			impact[i] = dl.origin[i] - \
 					surf.plane.normal[i]*fdist
 
-		local[0] = shared.DotProduct (impact, tex.vecs[0]) + tex.vecs[0][3] - surf.texturemins[0]
-		local[1] = shared.DotProduct (impact, tex.vecs[1]) + tex.vecs[1][3] - surf.texturemins[1]
+		local[0] = shared.DotProduct (impact, tex.vecs[0]) + tex.vecs[0][3] - surf.texture_mins[0]
+		local[1] = shared.DotProduct (impact, tex.vecs[1]) + tex.vecs[1][3] - surf.texture_mins[1]
 
 		# Q2PORT: the C's loops over t and s, done for all the texels at once with
 		# numpy (the per texel python loop was slow):
@@ -529,7 +528,7 @@ def R_BuildLightMap(surf, dest, stride): #msurface_t *, byte *, int
 				maps += 1
 
 		# add all the dynamic lights
-		if surf.dlightframe == gl1_main.r_framecount:
+		if surf.dlight_frame == gl1_main.r_framecount:
 
 			R_AddDynamicLights(surf)
 

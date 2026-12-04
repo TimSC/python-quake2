@@ -33,7 +33,7 @@ import OpenGL.GL as GL
 from OpenGL.GL import glGetString
 
 from client import ref
-from client.refresh import renderer
+from client.refresh import ref_shared, renderer
 from client.refresh.files import models as files_models
 from client.refresh.files import pcx as files_pcx
 from client.refresh.files import surf as files_surf
@@ -52,8 +52,6 @@ from client.refresh.gl1 import (
 	gl1_warp,
 	qgl,
 )
-from client.refresh.gl1.header import model
-from client.refresh.gl1.header import qgl as qgl_h
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
@@ -317,7 +315,7 @@ def R_DrawSpriteModel(currententity, currentmodel): #entity_t *, const model_t *
 	gl1_image.R_EnableMultitexture(False)
 	# don't even bother culling, because it's just
 	# a single polygon without a surface cache
-	psprite = currentmodel.extradata
+	psprite = currentmodel.extra_data
 
 	currententity.frame %= psprite.num_frames
 	frame = psprite.frames[currententity.frame]
@@ -477,11 +475,11 @@ def R_DrawEntitiesOnList(): #void
 				R_DrawNullModel(currententity)
 				continue
 
-			if currentmodel.type == model.modtype_t.mod_alias:
+			if currentmodel.type == ref_shared.ModelType.ALIAS:
 				gl1_mesh.R_DrawAliasModel(currententity, currentmodel)
-			elif currentmodel.type == model.modtype_t.mod_brush:
+			elif currentmodel.type == ref_shared.ModelType.BRUSH:
 				gl1_surf.R_DrawBrushModel(currententity, currentmodel)
-			elif currentmodel.type == model.modtype_t.mod_sprite:
+			elif currentmodel.type == ref_shared.ModelType.SPRITE:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
 				clientserver.error(shared.ERR_DROP, "Bad modeltype")
@@ -512,11 +510,11 @@ def R_DrawEntitiesOnList(): #void
 				R_DrawNullModel(currententity)
 				continue
 
-			if currentmodel.type == model.modtype_t.mod_alias:
+			if currentmodel.type == ref_shared.ModelType.ALIAS:
 				gl1_mesh.R_DrawAliasModel(currententity, currentmodel)
-			elif currentmodel.type == model.modtype_t.mod_brush:
+			elif currentmodel.type == ref_shared.ModelType.BRUSH:
 				gl1_surf.R_DrawBrushModel(currententity, currentmodel)
-			elif currentmodel.type == model.modtype_t.mod_sprite:
+			elif currentmodel.type == ref_shared.ModelType.SPRITE:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
 				clientserver.error(shared.ERR_DROP, "Bad modeltype")
@@ -1075,17 +1073,17 @@ def R_RenderView(fd): #refdef_t * (static)
 			GL.glStencilOp(GL.GL_INVERT, GL.GL_KEEP, GL.GL_KEEP)
 			GL.glStencilFunc(GL.GL_NEVER, 1, 1)
 
-			gl_buf = gl1_buffer.gl_buf
+			gl_buf = gl1_buffer.buffer
 
 			if gl_state.stereo_mode == STEREO_MODE_ROW_INTERLEAVED or gl_state.stereo_mode == STEREO_MODE_PIXEL_INTERLEAVED:
 
 				for y in range(0, vid.height + 1, 2):
 
-					gl_buf.vtx[gl_buf.vt    ] = 0
-					gl_buf.vtx[gl_buf.vt + 1] = y - 0.5
-					gl_buf.vtx[gl_buf.vt + 2] = vid.width
-					gl_buf.vtx[gl_buf.vt + 3] = y - 0.5
-					gl_buf.vt += 4
+					gl_buf.vertices[gl_buf.vertex_end    ] = 0
+					gl_buf.vertices[gl_buf.vertex_end + 1] = y - 0.5
+					gl_buf.vertices[gl_buf.vertex_end + 2] = vid.width
+					gl_buf.vertices[gl_buf.vertex_end + 3] = y - 0.5
+					gl_buf.vertex_end += 4
 
 				flip_eyes ^= (client_y & 1)
 
@@ -1093,19 +1091,19 @@ def R_RenderView(fd): #refdef_t * (static)
 
 				for x in range(0, vid.width + 1, 2):
 
-					gl_buf.vtx[gl_buf.vt    ] = x - 0.5
-					gl_buf.vtx[gl_buf.vt + 1] = 0
-					gl_buf.vtx[gl_buf.vt + 2] = x - 0.5
-					gl_buf.vtx[gl_buf.vt + 3] = vid.height
-					gl_buf.vt += 4
+					gl_buf.vertices[gl_buf.vertex_end    ] = x - 0.5
+					gl_buf.vertices[gl_buf.vertex_end + 1] = 0
+					gl_buf.vertices[gl_buf.vertex_end + 2] = x - 0.5
+					gl_buf.vertices[gl_buf.vertex_end + 3] = vid.height
+					gl_buf.vertex_end += 4
 
 				flip_eyes ^= (client_x & 1)
 
 			GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
-			GL.glVertexPointer(2, GL.GL_FLOAT, 0, gl_buf.vtx)
-			GL.glDrawArrays(GL.GL_LINES, 0, gl_buf.vt // 2)
+			GL.glVertexPointer(2, GL.GL_FLOAT, 0, gl_buf.vertices)
+			GL.glDrawArrays(GL.GL_LINES, 0, gl_buf.vertex_end // 2)
 			GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
-			gl_buf.vt = 0
+			gl_buf.vertex_end = 0
 
 			GL.glStencilMask(0)
 			GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
@@ -1232,14 +1230,14 @@ RI_RenderFrame
 """
 def RI_RenderFrame(fd): #refdef_t * (static)
 
-	gl1_buffer.R_ApplyGLBuffer()	# menu rendering when needed
+	gl1_buffer.buffer.apply()	# menu rendering when needed
 	R_RenderView(fd)
 	R_SetLightLevel(None)
 	R_SetGL2D()
 
 def R_Strings_f(): #void (static)
 
-	gl1_misc.R_Strings(True)
+	gl1_misc.print_strings(True)
 
 #ifdef YQ2_GL1_GLES
 #define ONLY_ENABLED_IN_GL1   "0"
@@ -1353,7 +1351,7 @@ def R_Register(): #void
 	gl1_waterwarp = ri.Cvar_Get( "gl1_waterwarp", "1.0", shared.CVAR_ARCHIVE )
 
 	ri.Cmd_AddCommand("imagelist", gl1_image.R_ImageList_f)
-	ri.Cmd_AddCommand("screenshot", gl1_misc.R_ScreenShot)
+	ri.Cmd_AddCommand("screenshot", gl1_misc.screenshot)
 	ri.Cmd_AddCommand("modellist", gl1_model.Mod_Modellist_f)
 	ri.Cmd_AddCommand("gl_strings", R_Strings_f)
 
@@ -1434,18 +1432,18 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 	#   window. Instead use the drawable size when the user wants
 	#   native resolution (the fullscreen window fills the screen)
 	#   and use the requested resolution in all other cases.
-	if gl1_sdl.IsHighDPIaware:
+	if gl1_sdl.context.high_dpi_aware:
 
 		if vid_fullscreen.value != 2:
 
-			pwidth, pheight = gl1_sdl.RI_GetDrawableSize()
+			pwidth, pheight = gl1_sdl.context.drawable_size()
 
 		else:
 
 			if r_mode.value == -2:
 
 				# User requested native resolution.
-				pwidth, pheight = gl1_sdl.RI_GetDrawableSize()
+				pwidth, pheight = gl1_sdl.context.drawable_size()
 
 	return rserr_ok, pwidth, pheight
 
@@ -1556,7 +1554,7 @@ def RI_Init(): #void (returns qboolean)
 	R_Register()
 
 	# initialize our QGL dynamic bindings
-	qgl.QGL_Init()
+	qgl.extensions.reset()
 
 	# set our "safe" mode
 	gl_state.prev_mode = 4
@@ -1565,7 +1563,7 @@ def RI_Init(): #void (returns qboolean)
 	# create the window and set up the context
 	if not R_SetMode():
 
-		qgl.QGL_Shutdown()
+		qgl.extensions.reset()
 		clientserver.printf("ref_gl1::{} - could not R_SetMode()\n".format("RI_Init"))
 		return False
 
@@ -1581,7 +1579,7 @@ def RI_Init(): #void (returns qboolean)
 	gl_config.num_extensions    = shared_c.Word_Count(gl_config.extensions_string)
 
 	clientserver.printf("\nOpenGL features:\n")
-	gl1_misc.R_Strings(False)
+	gl1_misc.print_strings(False)
 
 	# sscanf(gl_config.version_string, "%d.%d", &gl_config.major_version, &gl_config.minor_version);
 	try:
@@ -1592,7 +1590,7 @@ def RI_Init(): #void (returns qboolean)
 	if ( refresher == rf_opengl14 and
 		gl_config.major_version == 1 and gl_config.minor_version < 4 ):
 
-		qgl.QGL_Shutdown()
+		qgl.extensions.reset()
 		clientserver.printf("Support for OpenGL 1.4 is not available\n")
 
 		return False
@@ -1608,24 +1606,24 @@ def RI_Init(): #void (returns qboolean)
 		"GL_ARB_point_parameters" in gl_config.extensions_string or
 		"GL_EXT_point_parameters" in gl_config.extensions_string ):	# should exist for all OGL 1.4 hw...
 
-		qgl.qglPointParameterf = gl1_sdl.RI_GetProcAddress ( "glPointParameterf" )
-		qgl.qglPointParameterfv = gl1_sdl.RI_GetProcAddress ( "glPointParameterfv" )
+		qgl.extensions.point_parameterf = gl1_sdl.get_proc_address( "glPointParameterf" )
+		qgl.extensions.point_parameterfv = gl1_sdl.get_proc_address( "glPointParameterfv" )
 
-		if not qgl.qglPointParameterf or not qgl.qglPointParameterfv:
+		if not qgl.extensions.point_parameterf or not qgl.extensions.point_parameterfv:
 
-			qgl.qglPointParameterf = gl1_sdl.RI_GetProcAddress ( "glPointParameterfARB" )
-			qgl.qglPointParameterfv = gl1_sdl.RI_GetProcAddress ( "glPointParameterfvARB" )
+			qgl.extensions.point_parameterf = gl1_sdl.get_proc_address( "glPointParameterfARB" )
+			qgl.extensions.point_parameterfv = gl1_sdl.get_proc_address( "glPointParameterfvARB" )
 
-		if not qgl.qglPointParameterf or not qgl.qglPointParameterfv:
+		if not qgl.extensions.point_parameterf or not qgl.extensions.point_parameterfv:
 
-			qgl.qglPointParameterf = gl1_sdl.RI_GetProcAddress ( "glPointParameterfEXT" )
-			qgl.qglPointParameterfv = gl1_sdl.RI_GetProcAddress ( "glPointParameterfvEXT" )
+			qgl.extensions.point_parameterf = gl1_sdl.get_proc_address( "glPointParameterfEXT" )
+			qgl.extensions.point_parameterfv = gl1_sdl.get_proc_address( "glPointParameterfvEXT" )
 
 	gl_config.pointparameters = False
 
 	if gl1_pointparameters.value:
 
-		if qgl.qglPointParameterf and qgl.qglPointParameterfv:
+		if qgl.extensions.point_parameterf and qgl.extensions.point_parameterfv:
 
 			gl_config.pointparameters = True
 			clientserver.printf("Okay\n")
@@ -1646,13 +1644,13 @@ def RI_Init(): #void (returns qboolean)
 	if ("GL_EXT_paletted_texture" in gl_config.extensions_string and
 		"GL_EXT_shared_texture_palette" in gl_config.extensions_string):
 
-		qgl.qglColorTableEXT = gl1_sdl.RI_GetProcAddress ("glColorTableEXT")
+		qgl.extensions.color_table = gl1_sdl.get_proc_address("glColorTableEXT")
 
 	gl_config.palettedtexture = False
 
 	if gl1_palettedtexture.value:
 
-		if qgl.qglColorTableEXT:
+		if qgl.extensions.color_table:
 
 			gl_config.palettedtexture = True
 			clientserver.printf("Okay\n")
@@ -1673,7 +1671,7 @@ def RI_Init(): #void (returns qboolean)
 	if "GL_EXT_texture_filter_anisotropic" in gl_config.extensions_string:
 
 		gl_config.anisotropic = True
-		gl_config.max_anisotropy = float(GL.glGetFloatv(qgl_h.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
+		gl_config.max_anisotropy = float(GL.glGetFloatv(qgl.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
 
 		clientserver.printf(f"{int(gl_config.max_anisotropy)}x\n")
 
@@ -1710,17 +1708,17 @@ def RI_Init(): #void (returns qboolean)
 
 	if refresher == rf_opengles10 or "GL_ARB_multitexture" in gl_config.extensions_string:
 
-		qgl.qglActiveTexture = gl1_sdl.RI_GetProcAddress ("glActiveTexture")
-		qgl.qglClientActiveTexture = gl1_sdl.RI_GetProcAddress ("glClientActiveTexture")
+		qgl.extensions.active_texture = gl1_sdl.get_proc_address("glActiveTexture")
+		qgl.extensions.client_active_texture = gl1_sdl.get_proc_address("glClientActiveTexture")
 
-		if not qgl.qglActiveTexture or not qgl.qglClientActiveTexture:
+		if not qgl.extensions.active_texture or not qgl.extensions.client_active_texture:
 
-			qgl.qglActiveTexture = gl1_sdl.RI_GetProcAddress ("glActiveTextureARB")
-			qgl.qglClientActiveTexture = gl1_sdl.RI_GetProcAddress ("glClientActiveTextureARB")
+			qgl.extensions.active_texture = gl1_sdl.get_proc_address("glActiveTextureARB")
+			qgl.extensions.client_active_texture = gl1_sdl.get_proc_address("glClientActiveTextureARB")
 
 	if gl1_multitexture.value:
 
-		if qgl.qglActiveTexture and qgl.qglClientActiveTexture:
+		if qgl.extensions.active_texture and qgl.extensions.client_active_texture:
 
 			gl_config.multitexture = True
 			clientserver.printf("Okay\n")
@@ -1784,14 +1782,14 @@ def RI_Init(): #void (returns qboolean)
 	# ----
 
 	R_ResetClearColor()
-	gl1_misc.R_SetDefaultState()
+	gl1_misc.set_default_state()
 
-	gl1_scrap.Scrap_Init()
+	gl1_scrap.scraps.clear()
 	gl1_image.R_InitImages()
 	gl1_model.Mod_Init()
-	gl1_misc.R_InitParticleTexture()
+	gl1_misc.init_particle_texture()
 	gl1_draw.Draw_InitLocal()
-	gl1_buffer.R_ResetGLBuffer()
+	gl1_buffer.buffer.reset()
 
 	return True
 
@@ -1802,16 +1800,16 @@ def RI_Shutdown(): #void
 	ri.Cmd_RemoveCommand("imagelist")
 	ri.Cmd_RemoveCommand("gl_strings")
 
-	gl1_lightmap.LM_FreeLightmapBuffers()
+	gl1_lightmap.free_lightmap_buffers()
 	gl1_model.Mod_FreeAll()
 
 	gl1_image.R_ShutdownImages()
 
 	# shutdown OS specific OpenGL stuff like contexts, etc.
-	gl1_sdl.RI_ShutdownContext()
+	gl1_sdl.context.shutdown()
 
 	# shutdown our QGL subsystem
-	qgl.QGL_Shutdown()
+	qgl.extensions.reset()
 
 def RI_BeginFrame(camera_separation): #float
 
@@ -1833,7 +1831,7 @@ def RI_BeginFrame(camera_separation): #float
 	if vid_gamma.modified:
 
 		vid_gamma.modified = False
-		gl1_sdl.RI_UpdateGamma()
+		gl1_sdl.update_gamma()
 
 	# Clamp overbrightbits
 	if gl1_overbrightbits.modified:
@@ -1902,7 +1900,7 @@ def RI_BeginFrame(camera_separation): #float
 
 			# particles aren't drawn as GL_POINTS, but as textured triangles
 			# => update particle texture to look square - or circle-ish
-			gl1_misc.R_InitParticleTexture()
+			gl1_misc.init_particle_texture()
 
 		gl1_particle_square.modified = False
 
@@ -1950,7 +1948,7 @@ def RI_BeginFrame(camera_separation): #float
 	if r_vsync.modified:
 
 		r_vsync.modified = False
-		gl1_sdl.RI_SetVsync()
+		gl1_sdl.set_vsync()
 
 	# clear screen if desired
 	R_Clear()
@@ -2128,11 +2126,11 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 	return renderer.Renderer(
 		init=RI_Init,
 		shutdown=RI_Shutdown,
-		prepare_for_window=gl1_sdl.RI_PrepareForWindow,
-		init_context=gl1_sdl.RI_InitContext,
-		get_drawable_size=gl1_sdl.RI_GetDrawableSize,
-		shutdown_context=gl1_sdl.RI_ShutdownContext,
-		is_vsync_active=gl1_sdl.RI_IsVSyncActive,
+		prepare_for_window=gl1_sdl.prepare_for_window,
+		init_context=gl1_sdl.init_context,
+		get_drawable_size=gl1_sdl.context.drawable_size,
+		shutdown_context=gl1_sdl.context.shutdown,
+		is_vsync_active=gl1_sdl.context.is_vsync_active,
 		begin_registration=gl1_model.RI_BeginRegistration,
 		register_model=gl1_model.RI_RegisterModel,
 		register_skin=gl1_image.RI_RegisterSkin,
@@ -2152,7 +2150,7 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 		set_palette=RI_SetPalette,
 		begin_frame=RI_BeginFrame,
 		end_world_renderpass=RI_EndWorldRenderpass,
-		end_frame=gl1_sdl.RI_EndFrame,
+		end_frame=gl1_sdl.end_frame,
 	)
 
 #ifdef DEBUG

@@ -36,7 +36,7 @@ import OpenGL.GL as GL
 from OpenGL.GL.EXT.texture_filter_anisotropic import GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
 
 from client import ref
-from client.refresh import renderer
+from client.refresh import ref_shared, renderer
 from client.refresh.files import models as files_models
 from client.refresh.files import pcx as files_pcx
 from client.refresh.files import surf as files_surf
@@ -194,17 +194,17 @@ def rotAroundAxisZYX(aroundZdeg, aroundYdeg, aroundXdeg): #float, float, float (
 
 	# Naming of variables is consistent with http://planning.cs.uiuc.edu/node102.html
 	# and https://de.wikipedia.org/wiki/Roll-Nick-Gier-Winkel#.E2.80.9EZY.E2.80.B2X.E2.80.B3-Konvention.E2.80.9C
-	alpha = hmm.HMM_ToRadians(aroundZdeg)
-	beta = hmm.HMM_ToRadians(aroundYdeg)
-	gamma = hmm.HMM_ToRadians(aroundXdeg)
+	alpha = hmm.to_radians(aroundZdeg)
+	beta = hmm.to_radians(aroundYdeg)
+	gamma = hmm.to_radians(aroundXdeg)
 
-	sinA = hmm.HMM_SinF(alpha)
-	cosA = hmm.HMM_CosF(alpha)
+	sinA = math.sin(alpha)
+	cosA = math.cos(alpha)
 	# TODO: or sincosf(alpha, &sinA, &cosA); ?? (not a standard function)
-	sinB = hmm.HMM_SinF(beta)
-	cosB = hmm.HMM_CosF(beta)
-	sinG = hmm.HMM_SinF(gamma)
-	cosG = hmm.HMM_CosF(gamma)
+	sinB = math.sin(beta)
+	cosB = math.cos(beta)
+	sinG = math.sin(gamma)
+	cosG = math.cos(gamma)
 
 	ret = np.array([
 		[ cosA*cosB,                  sinA*cosB,                   -sinB,    0 ], # first *column*
@@ -226,7 +226,7 @@ def GL3_RotateUni3DforEntity(e): #entity_t *
 		transMat[3][i] = e.origin[i] # set translation
 
 	modelMat = gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16].reshape(4, 4)
-	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.HMM_MultiplyMat4(modelMat, transMat).flatten()
+	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.multiply(modelMat, transMat).flatten()
 
 	gl3_shaders.GL3_UpdateUBO3D()
 
@@ -358,7 +358,7 @@ def GL3_Register(): #void
 	"""
 
 	ri.Cmd_AddCommand("imagelist", gl3_image.GL3_ImageList_f)
-	ri.Cmd_AddCommand("screenshot", gl3_misc.GL3_ScreenShot)
+	ri.Cmd_AddCommand("screenshot", gl3_misc.screenshot)
 	ri.Cmd_AddCommand("modellist", gl3_model.GL3_Mod_Modellist_f)
 	ri.Cmd_AddCommand("gl_strings", GL3_Strings_f)
 
@@ -439,18 +439,18 @@ def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (re
 	#   window. Instead use the drawable size when the user wants
 	#   native resolution (the fullscreen window fills the screen)
 	#   and use the requested resolution in all other cases.
-	if gl3_sdl.IsHighDPIaware:
+	if gl3_sdl.context.high_dpi_aware:
 
 		if vid_fullscreen.value != 2:
 
-			pwidth, pheight = gl3_sdl.GL3_GetDrawableSize()
+			pwidth, pheight = gl3_sdl.context.drawable_size()
 
 		else:
 
 			if r_mode.value == -2:
 
 				# User requested native resolution.
-				pwidth, pheight = gl3_sdl.GL3_GetDrawableSize()
+				pwidth, pheight = gl3_sdl.context.drawable_size()
 
 	return rserr_ok, pwidth, pheight
 
@@ -614,7 +614,7 @@ def GL3_Init(): #void (returns qboolean)
 			gl3state.lightmap_textureIDs[i][j] = int(ids[i*local.MAX_LIGHTMAPS_PER_SURFACE + j])
 
 	GL3_ResetClearColor()
-	gl3_misc.GL3_SetDefaultState()
+	gl3_misc.set_default_state()
 
 	if gl3_shaders.GL3_InitShaders():
 
@@ -631,7 +631,7 @@ def GL3_Init(): #void (returns qboolean)
 
 	gl3_model.GL3_Mod_Init()
 
-	gl3_misc.GL3_InitParticleTexture()
+	gl3_misc.init_particle_texture()
 
 	gl3_draw.GL3_Draw_InitLocal()
 
@@ -681,7 +681,7 @@ def GL3_Shutdown(): #void
 	transModelMats.clear()
 
 	# shutdown OS specific OpenGL stuff like contexts, etc.
-	gl3_sdl.GL3_ShutdownContext()
+	gl3_sdl.context.shutdown()
 
 	# Q2PORT: the C unloads the renderer library after this, so gl3state is zero
 	# again when it's next loaded. The python module stays loaded: reset what
@@ -1015,7 +1015,7 @@ def GL3_DrawBeam(e): #entity_t *
 	oldorigin = np.zeros(3, dtype=np.float32)
 	origin = np.zeros(3, dtype=np.float32)
 
-	verts = np.zeros(NUM_BEAM_SEGS*4, dtype=model.gl3_3D_vtx_t) #gl3_3D_vtx_t [NUM_BEAM_SEGS*4]
+	verts = np.zeros(NUM_BEAM_SEGS*4, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [NUM_BEAM_SEGS*4]
 	#unsigned int pointb;
 
 	oldorigin[0] = e.oldorigin[0]
@@ -1074,7 +1074,7 @@ def GL3_DrawBeam(e): #entity_t *
 def GL3_DrawSpriteModel(e, currentmodel): #entity_t *, gl3model_t *
 
 	alpha = 1.0
-	verts = np.zeros(4, dtype=model.gl3_3D_vtx_t) #gl3_3D_vtx_t [4]
+	verts = np.zeros(4, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [4]
 	#dsprframe_t *frame;
 	#float *up, *right;
 	#dsprite_t *psprite;
@@ -1084,7 +1084,7 @@ def GL3_DrawSpriteModel(e, currentmodel): #entity_t *, gl3model_t *
 
 	# don't even bother culling, because it's just
 	#   a single polygon without a surface cache
-	psprite = currentmodel.extradata
+	psprite = currentmodel.extra_data
 
 	e.frame %= psprite.num_frames
 	frame = psprite.frames[e.frame]
@@ -1103,7 +1103,7 @@ def GL3_DrawSpriteModel(e, currentmodel): #entity_t *, gl3model_t *
 	skin = currentmodel.skins[e.frame]
 	if skin is None:
 
-		skin = gl3_misc.gl3_notexture # fallback...
+		skin = gl3_misc.notexture # fallback...
 
 	drawCmd.texnum = skin.texnum
 
@@ -1173,7 +1173,7 @@ def GL3_DrawNullModel(currententity): #entity_t *
 
 	local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3DcolorOnly)
 
-	vtxA = np.zeros(6, dtype=model.gl3_3D_vtx_t) #gl3_3D_vtx_t [6]
+	vtxA = np.zeros(6, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [6]
 	vtxA["pos"] = [
 		(0, 0, -16),
 		(16 * math.cos( 0 * math.pi / 2 ), 16 * math.sin( 0 * math.pi / 2 ), 0),
@@ -1185,7 +1185,7 @@ def GL3_DrawNullModel(currententity): #entity_t *
 
 	GL3_Add3DdrawCmdToBatch(vtxA, 6, GL.GL_TRIANGLE_FAN, drawCmd)
 
-	vtxB = np.zeros(6, dtype=model.gl3_3D_vtx_t) #gl3_3D_vtx_t [6]
+	vtxB = np.zeros(6, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [6]
 	vtxB[0]["pos"] = (0, 0, 16)
 	vtxB[1:] = vtxA[5:0:-1] # vtxA[5], vtxA[4], vtxA[3], vtxA[2], vtxA[1]
 
@@ -1271,11 +1271,11 @@ def _drawEntity(currententity): # Q2PORT: the loop body both passes of GL3_DrawE
 			GL3_DrawNullModel(currententity)
 			return
 
-		if currentmodel.type == model.modtype_t.mod_alias:
+		if currentmodel.type == ref_shared.ModelType.ALIAS:
 			gl3_mesh.GL3_DrawAliasModel(currententity)
-		elif currentmodel.type == model.modtype_t.mod_brush:
+		elif currentmodel.type == ref_shared.ModelType.BRUSH:
 			gl3_surf.GL3_DrawBrushModel(currententity, currentmodel)
-		elif currentmodel.type == model.modtype_t.mod_sprite:
+		elif currentmodel.type == ref_shared.ModelType.SPRITE:
 			GL3_DrawSpriteModel(currententity, currentmodel)
 		else:
 			clientserver.error(shared.ERR_DROP, "Bad modeltype")
@@ -1414,7 +1414,7 @@ def GL3_SetGL2D(): #void
 
 	GL.glViewport(x, y, w, h)
 
-	transMatr = hmm.HMM_Orthographic(0, vid.width, vid.height, 0, -99999, 99999)
+	transMatr = hmm.orthographic(0, vid.width, vid.height, 0, -99999, 99999)
 
 	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = transMatr.flatten() # gl3state.uni2DData.transMat4 = transMatr; [col][row], see hmm.py
 
@@ -1429,16 +1429,16 @@ def GL3_SetGL2D(): #void
 """
 def rotAroundAxisXYZ(aroundXdeg, aroundYdeg, aroundZdeg): #float, float, float (returns hmm_mat4)
 
-	alpha = hmm.HMM_ToRadians(aroundXdeg)
-	beta = hmm.HMM_ToRadians(aroundYdeg)
-	gamma = hmm.HMM_ToRadians(aroundZdeg)
+	alpha = hmm.to_radians(aroundXdeg)
+	beta = hmm.to_radians(aroundYdeg)
+	gamma = hmm.to_radians(aroundZdeg)
 
-	sinA = hmm.HMM_SinF(alpha)
-	cosA = hmm.HMM_CosF(alpha)
-	sinB = hmm.HMM_SinF(beta)
-	cosB = hmm.HMM_CosF(beta)
-	sinG = hmm.HMM_SinF(gamma)
-	cosG = hmm.HMM_CosF(gamma)
+	sinA = math.sin(alpha)
+	cosA = math.cos(alpha)
+	sinB = math.sin(beta)
+	cosB = math.cos(beta)
+	sinG = math.sin(gamma)
+	cosG = math.cos(gamma)
 
 	ret = np.array([
 		[  cosB*cosG,  sinA*sinB*cosG + cosA*sinG, -cosA*sinB*cosG + sinA*sinG, 0 ], # first *column*
@@ -1583,17 +1583,17 @@ def SetupGL(): #void
 		# now rotate by view angles
 		rotMat = rotAroundAxisXYZ(-r_newrefdef.viewangles[2], -r_newrefdef.viewangles[0], -r_newrefdef.viewangles[1])
 
-		viewMat = hmm.HMM_MultiplyMat4( viewMat, rotMat )
+		viewMat = hmm.multiply( viewMat, rotMat )
 
 		# .. and apply translation for current position
-		trans = hmm.HMM_Vec3(-r_newrefdef.vieworg[0], -r_newrefdef.vieworg[1], -r_newrefdef.vieworg[2])
-		viewMat = hmm.HMM_MultiplyMat4( viewMat, hmm.HMM_Translate(trans) )
+		trans = hmm.vec3(-r_newrefdef.vieworg[0], -r_newrefdef.vieworg[1], -r_newrefdef.vieworg[2])
+		viewMat = hmm.multiply( viewMat, hmm.translate(trans) )
 
 		gl3state.viewMat3D = viewMat
 
 	# just use one projection-view-matrix (premultiplied here)
 	# so we have one less mat4 multiplication in the 3D shaders
-	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.HMM_MultiplyMat4(gl3state.projMat3D, gl3state.viewMat3D).flatten()
+	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.multiply(gl3state.projMat3D, gl3state.viewMat3D).flatten()
 
 	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = gl3_identityMat4.flatten()
 
@@ -1851,7 +1851,7 @@ def GL3_BeginFrame(camera_separation): #float
 	if r_vsync.modified:
 
 		r_vsync.modified = False
-		gl3_sdl.GL3_SetVsync()
+		gl3_sdl.set_vsync()
 
 	# clear screen if desired
 	GL3_Clear()
@@ -1905,11 +1905,11 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 	return renderer.Renderer(
 		init=GL3_Init,
 		shutdown=GL3_Shutdown,
-		prepare_for_window=gl3_sdl.GL3_PrepareForWindow,
-		init_context=gl3_sdl.GL3_InitContext,
-		get_drawable_size=gl3_sdl.GL3_GetDrawableSize,
-		shutdown_context=gl3_sdl.GL3_ShutdownContext,
-		is_vsync_active=gl3_sdl.GL3_IsVsyncActive,
+		prepare_for_window=gl3_sdl.prepare_for_window,
+		init_context=gl3_sdl.init_context,
+		get_drawable_size=gl3_sdl.context.drawable_size,
+		shutdown_context=gl3_sdl.context.shutdown,
+		is_vsync_active=gl3_sdl.context.is_vsync_active,
 		begin_registration=gl3_model.GL3_BeginRegistration,
 		register_model=gl3_model.GL3_RegisterModel,
 		register_skin=gl3_image.GL3_RegisterSkin,

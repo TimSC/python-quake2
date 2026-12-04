@@ -133,15 +133,15 @@ def R_DrawAliasGLCmds(currententity, paliashdr, verts, alpha): # Q2PORT: entity_
 	xyz = paliashdr.glcmds_xyz # index_xyz of each vertex
 	num = len(xyz)
 
-	if not gl1_buffer.R_SetBufferIndicesTris(paliashdr.glcmds_tris, num):
+	if not gl1_buffer.buffer.set_triangle_indices(paliashdr.glcmds_tris, num):
 
 		return False
 
-	gl_buf = gl1_buffer.gl_buf
+	gl_buf = gl1_buffer.buffer
 
 	# GLBUFFER_VERTEX(lerp[index_xyz][0], lerp[index_xyz][1], lerp[index_xyz][2])
-	gl_buf.vtx[gl_buf.vt:gl_buf.vt + num * 3] = s_lerped[xyz, :3].ravel()
-	gl_buf.vt += num * 3
+	gl_buf.vertices[gl_buf.vertex_end:gl_buf.vertex_end + num * 3] = s_lerped[xyz, :3].ravel()
+	gl_buf.vertex_end += num * 3
 
 	if (currententity.flags &
 		(shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE)):
@@ -159,8 +159,8 @@ def R_DrawAliasGLCmds(currententity, paliashdr, verts, alpha): # Q2PORT: entity_
 	else:
 
 		# GLBUFFER_SINGLETEX(tex[0], tex[1]), texture coordinates come from the draw list
-		gl_buf.tex[0][gl_buf.tx:gl_buf.tx + num * 2] = paliashdr.glcmds_st.ravel()
-		gl_buf.tx += num * 2
+		gl_buf.tex_coords[0][gl_buf.tex_end:gl_buf.tex_end + num * 2] = paliashdr.glcmds_st.ravel()
+		gl_buf.tex_end += num * 2
 
 		# normals and vertexes come from the frame list
 		l = shadedots[verts[xyz, 3]]
@@ -174,10 +174,10 @@ def R_DrawAliasGLCmds(currententity, paliashdr, verts, alpha): # Q2PORT: entity_
 		rgb = np.frombuffer(gl1_light.minlight, dtype=np.uint8)[rgb]
 
 	# GLBUFFER_COLOR(idx[0], idx[1], idx[2], alpha * 255)
-	clr = gl_buf.clr[gl_buf.cl:gl_buf.cl + num * 4].reshape((num, 4))
+	clr = gl_buf.colors[gl_buf.color_end:gl_buf.color_end + num * 4].reshape((num, 4))
 	clr[:, :3] = np.frombuffer(gl1_image.gammatable, dtype=np.uint8)[rgb]
 	clr[:, 3] = int(alpha * 255) & 0xff
-	gl_buf.cl += num * 4
+	gl_buf.color_end += num * 4
 
 	return True
 
@@ -270,11 +270,11 @@ def R_DrawAliasFrameLerp(currententity, paliashdr, backlerp): #entity_t *, dmdl_
 		if count < 0:
 
 			count = -count
-			gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, count)
+			gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, count)
 
 		else:
 
-			gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_STRIP, count)
+			gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_STRIP, count)
 
 		if (currententity.flags &
 			(shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE)):
@@ -284,7 +284,7 @@ def R_DrawAliasFrameLerp(currententity, paliashdr, backlerp): #entity_t *, dmdl_
 				index_xyz = order[o + 2]
 				o += 3
 
-				gl1_buffer.GLBUFFER_VERTEX(lerped[index_xyz][0],
+				gl1_buffer.buffer.add_vertex(lerped[index_xyz][0],
 					lerped[index_xyz][1], lerped[index_xyz][2])
 
 				for i in range(3):
@@ -298,7 +298,7 @@ def R_DrawAliasFrameLerp(currententity, paliashdr, backlerp): #entity_t *, dmdl_
 
 						idx[i] = gl1_light.minlight[idx[i]]
 
-				gl1_buffer.GLBUFFER_COLOR(idx[0], idx[1], idx[2], int(alpha * 255))
+				gl1_buffer.buffer.add_color(idx[0], idx[1], idx[2], int(alpha * 255))
 
 				count -= 1
 				if not count: # while (--count);
@@ -318,10 +318,10 @@ def R_DrawAliasFrameLerp(currententity, paliashdr, backlerp): #entity_t *, dmdl_
 				# normals and vertexes come from the frame list
 				l = shadedots_l[lightnormalindex[index_xyz]]
 
-				gl1_buffer.GLBUFFER_VERTEX(lerped[index_xyz][0],
+				gl1_buffer.buffer.add_vertex(lerped[index_xyz][0],
 					lerped[index_xyz][1], lerped[index_xyz][2])
 
-				gl1_buffer.GLBUFFER_SINGLETEX(tex0, tex1)
+				gl1_buffer.buffer.add_tex_coord(tex0, tex1)
 
 				for i in range(3):
 
@@ -334,7 +334,7 @@ def R_DrawAliasFrameLerp(currententity, paliashdr, backlerp): #entity_t *, dmdl_
 
 						idx[i] = gl1_light.minlight[idx[i]]
 
-				gl1_buffer.GLBUFFER_COLOR(idx[0], idx[1], idx[2], int(alpha * 255))
+				gl1_buffer.buffer.add_color(idx[0], idx[1], idx[2], int(alpha * 255))
 
 				count -= 1
 				if not count: # while (--count);
@@ -358,7 +358,7 @@ def R_DrawAliasShadow(currententity, paliashdr, posenum): #entity_t *, dmdl_t *,
 	o = 0 # Q2PORT: an index into order
 	height = -lheight + 0.1
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_shadow, 0, 0, 0, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.SHADOW, 0, 0, 0, 1)
 
 	# stencilbuffer shadows
 	if stencilt:
@@ -382,11 +382,11 @@ def R_DrawAliasShadow(currententity, paliashdr, posenum): #entity_t *, dmdl_t *,
 		if count < 0:
 
 			count = -count
-			gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, count)
+			gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, count)
 
 		else:
 
-			gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_STRIP, count)
+			gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_STRIP, count)
 
 		while True:
 
@@ -397,7 +397,7 @@ def R_DrawAliasShadow(currententity, paliashdr, posenum): #entity_t *, dmdl_t *,
 			point[1] -= shadevector[1] * (point[2] + lheight)
 			point[2] = height
 
-			gl1_buffer.GLBUFFER_VERTEX( point[0], point[1], point[2] )
+			gl1_buffer.buffer.add_vertex( point[0], point[1], point[2] )
 
 			o += 3
 
@@ -405,7 +405,7 @@ def R_DrawAliasShadow(currententity, paliashdr, posenum): #entity_t *, dmdl_t *,
 			if not count: # while (--count);
 				break
 
-	gl1_buffer.R_ApplyGLBuffer()
+	gl1_buffer.buffer.apply()
 
 	# stencilbuffer shadows
 	if stencilt:
@@ -431,7 +431,7 @@ def R_CullAliasModel(currentmodel, bbox, e): #const model_t *, vec3_t [8], entit
 	maxs = np.zeros((3,), dtype=np.float32)
 	vectors = [np.zeros((3,), dtype=np.float32) for _ in range(3)]
 
-	paliashdr = currentmodel.extradata
+	paliashdr = currentmodel.extra_data
 
 	if (e.frame >= paliashdr.num_frames) or (e.frame < 0):
 
@@ -540,7 +540,7 @@ def R_DrawAliasModel(currententity, currentmodel): #entity_t *, const model_t *
 
 			return
 
-	paliashdr = currentmodel.extradata
+	paliashdr = currentmodel.extra_data
 
 	# get lighting information
 	if (currententity.flags &
@@ -713,9 +713,9 @@ def R_DrawAliasModel(currententity, currentmodel): #entity_t *, const model_t *
 
 		currententity.backlerp = 0
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_alias, skin.texnum, 0, currententity.flags, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.ALIAS, skin.texnum, 0, currententity.flags, 1)
 	R_DrawAliasFrameLerp(currententity, paliashdr, currententity.backlerp)
-	gl1_buffer.R_ApplyGLBuffer()
+	gl1_buffer.buffer.apply()
 
 	gl1_image.R_TexEnv(GL.GL_REPLACE)
 	GL.glShadeModel(GL.GL_FLAT)

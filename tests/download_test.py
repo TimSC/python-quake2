@@ -59,7 +59,7 @@ from backends.unix import system
 from client import cl_main
 from client.refresh.gl1 import gl1_sdl
 t0 = time.time()
-oe = gl1_sdl.RI_EndFrame
+oe = gl1_sdl.end_frame
 def EF():
 	gamedir = os.path.join(client_home, "dltest")
 	if cl_main.cls.state.name == "ACTIVE" and cl_main.cl.configstrings[33] == "maps/dlbox.bsp":
@@ -71,6 +71,6 @@ def EF():
 	if time.time() - t0 > 60:
 		finish(False, "not in the level after 60 s, state %s" % cl_main.cls.state.name)
 	return oe()
-gl1_sdl.RI_EndFrame = EF
+gl1_sdl.end_frame = EF
 time.sleep(4)  # the server's start
 system.main()

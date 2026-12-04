@@ -61,7 +61,7 @@ BACKFACE_EPSILON = 0.01
 #extern int numgl3textures;
 
 def _offsetof(field): # Q2PORT: offsetof(gl3_3D_vtx_t, field), as the pointer PyOpenGL needs
-	return ctypes.c_void_p(model.gl3_3D_vtx_t.fields[field][1])
+	return ctypes.c_void_p(model.BRUSH_VERTEX.fields[field][1])
 
 def GL3_SurfInit(): #void
 
@@ -74,7 +74,7 @@ def GL3_SurfInit(): #void
 	gl3_main.gl3state.vbo3D = GL.glGenBuffers(1)
 	local.GL3_BindVBO(gl3_main.gl3state.vbo3D)
 
-	stride = model.gl3_3D_vtx_t.itemsize # sizeof(gl3_3D_vtx_t)
+	stride = model.BRUSH_VERTEX.itemsize # sizeof(gl3_3D_vtx_t)
 
 	# Q2PORT: the offsets must be ctypes.c_void_p, PyOpenGL turns a plain int into a pointer to a temporary
 	GL.glEnableVertexAttribArray(local.GL3_ATTRIB_POSITION)
@@ -152,13 +152,13 @@ def GL3_SurfShutdown(): #void
 def SetLightFlags(surf): #msurface_t *
 
 	lightFlags = 0
-	if surf.dlightframe == gl3_main.gl3_framecount:
+	if surf.dlight_frame == gl3_main.gl3_framecount:
 
-		lightFlags = surf.dlightbits & 0xffffffff
+		lightFlags = surf.dlight_bits & 0xffffffff
 
 	verts = surf.polys[0].vertices
 
-	numVerts = surf.polys[0].numverts
+	numVerts = surf.polys[0].num_verts
 	verts["lightFlags"][:numVerts] = lightFlags # for each of the numVerts: verts[i].lightFlags = lightFlags
 
 def SetAllLightFlags(surf): #msurface_t *
@@ -167,14 +167,14 @@ def SetAllLightFlags(surf): #msurface_t *
 
 	verts = surf.polys[0].vertices
 
-	numVerts = surf.polys[0].numverts
+	numVerts = surf.polys[0].num_verts
 	verts["lightFlags"][:numVerts] = lightFlags
 
 def GL3_DrawGLPoly(fa, drawCmd): #msurface_t *, gl3drawCmd_t
 
 	p = fa.polys[0]
 
-	gl3_main.GL3_Add3DdrawCmdToBatch(p.vertices, p.numverts, GL.GL_TRIANGLE_FAN, drawCmd)
+	gl3_main.GL3_Add3DdrawCmdToBatch(p.vertices, p.num_verts, GL.GL_TRIANGLE_FAN, drawCmd)
 
 def GL3_DrawGLFlowingPoly(fa, drawCmd): #msurface_t *, gl3drawCmd_t
 
@@ -192,7 +192,7 @@ def GL3_DrawGLFlowingPoly(fa, drawCmd): #msurface_t *, gl3drawCmd_t
 	drawCmd.scroll = scroll
 	drawCmd.flags |= local.DCFlag_UseScroll
 
-	gl3_main.GL3_Add3DdrawCmdToBatch(p.vertices, p.numverts, GL.GL_TRIANGLE_FAN, drawCmd)
+	gl3_main.GL3_Add3DdrawCmdToBatch(p.vertices, p.num_verts, GL.GL_TRIANGLE_FAN, drawCmd)
 
 LINE_VTX_COUNT = (256 * 6)
 
@@ -218,16 +218,16 @@ def DrawTriangleOutlines(): #void
 
 	curr_vtx = 0
 
-	vtx = np.zeros(LINE_VTX_COUNT, dtype=model.gl3_3D_vtx_t) # memset(vtx, 0, sizeof(vtx))
+	vtx = np.zeros(LINE_VTX_COUNT, dtype=model.BRUSH_VERTEX) # memset(vtx, 0, sizeof(vtx))
 	for surf in gl3_main.gl3_worldmodel.surfaces:
 
-		if surf.visframe != gl3_main.gl3_framecount:
+		if surf.vis_frame != gl3_main.gl3_framecount:
 
 			continue
 
 		for p in surf.polys: # for (p = surf->polys; p != NULL; p = p->chain)
 
-			for j in range(2, p.numverts):
+			for j in range(2, p.num_verts):
 
 				if curr_vtx > (LINE_VTX_COUNT - 6):
 
@@ -264,13 +264,13 @@ def RenderBrushPoly(currententity, fa, drawCmd): #entity_t *, msurface_t *, gl3d
 	image = files_surf.texture_animation(currententity, fa.texinfo)
 	drawCmd.texnum = image.texnum
 
-	if fa.flags & model.SURF_DRAWTURB:
+	if fa.flags & ref_shared.SURF_DRAWTURB:
 
 		gl3_warp.GL3_EmitWaterPolys(fa, drawCmd)
 		return
 
 
-	drawCmd.lmtexnum = fa.lightmaptexturenum
+	drawCmd.lmtexnum = fa.lightmap_texture
 
 	# Any dynamic lights on this surface?
 	# TODO: maybe put lightstyles into a uniform (it's just 256 vec4)
@@ -321,7 +321,7 @@ def GL3_DrawAlphaSurfaces(): #void
 
 			drawCmd.alpha = 1.0
 
-		if s.flags & model.SURF_DRAWTURB:
+		if s.flags & ref_shared.SURF_DRAWTURB:
 
 			gl3_warp.GL3_EmitWaterPolys(s, drawCmd)
 
@@ -390,7 +390,7 @@ def RenderLightmappedPoly(currententity, surf, drawCmd): #entity_t *, msurface_t
 	gl3_main.c_brush_polys += 1
 
 	drawCmd.texnum = image.texnum
-	drawCmd.lmtexnum = surf.lightmaptexturenum
+	drawCmd.lmtexnum = surf.lightmap_texture
 
 	if surf.texinfo.flags & shared.SURF_FLOWING:
 
@@ -414,7 +414,7 @@ def DrawInlineBModel(currententity, currentmodel, drawCmd): #entity_t *, gl3mode
 	for k in range(gl3_main.r_newrefdef.num_dlights):
 
 		lt = gl3_main.r_newrefdef.dlights[k]
-		files_surf.mark_lights(lt, 1 << k, currentmodel.nodes[currentmodel.firstnode],
+		files_surf.mark_lights(lt, 1 << k, currentmodel.nodes[currentmodel.first_node],
 			gl3_light.r_dlightframecount, gl3_light.GL3_MarkSurfaceLights)
 
 	if currententity.flags & shared.RF_TRANSLUCENT:
@@ -426,9 +426,9 @@ def DrawInlineBModel(currententity, currentmodel, drawCmd): #entity_t *, gl3mode
 		"""
 
 	# draw texture
-	for i in range(currentmodel.nummodelsurfaces):
+	for i in range(currentmodel.num_model_surfaces):
 
-		psurf = currentmodel.surfaces[currentmodel.firstmodelsurface + i]
+		psurf = currentmodel.surfaces[currentmodel.first_model_surface + i]
 
 		# find which side of the node we are on
 		pplane = psurf.plane
@@ -436,15 +436,15 @@ def DrawInlineBModel(currententity, currentmodel, drawCmd): #entity_t *, gl3mode
 		dot = shared.DotProduct(modelorg, pplane.normal) - pplane.dist
 
 		# draw the polygon
-		if (((psurf.flags & model.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
-			(not (psurf.flags & model.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
+		if (((psurf.flags & ref_shared.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
+			(not (psurf.flags & ref_shared.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
 
 			if psurf.texinfo.flags & (shared.SURF_TRANS33 | shared.SURF_TRANS66):
 
 				# add to the translucent chain
 				gl3_alpha_surfaces.append(psurf)
 
-			elif not (psurf.flags & model.SURF_DRAWTURB):
+			elif not (psurf.flags & ref_shared.SURF_DRAWTURB):
 
 				SetAllLightFlags(psurf)
 				RenderLightmappedPoly(currententity, psurf, drawCmd)
@@ -461,7 +461,7 @@ def GL3_DrawBrushModel(e, currentmodel): #entity_t *, gl3model_t *
 	#int i;
 	#qboolean rotated;
 
-	if currentmodel.nummodelsurfaces == 0:
+	if currentmodel.num_model_surfaces == 0:
 
 		return
 
@@ -534,7 +534,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 
 		return # solid
 
-	if node.visframe != gl3_main.gl3_visframecount:
+	if node.vis_frame != gl3_main.gl3_visframecount:
 
 		return
 
@@ -552,9 +552,9 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 		if not files_surf.area_visible(gl3_main.r_newrefdef.areabits, pleaf):
 			return # not visible
 
-		for mark in pleaf.firstmarksurface[:pleaf.nummarksurfaces]:
+		for mark in pleaf.mark_surfaces[:pleaf.num_mark_surfaces]:
 
-			mark.visframe = gl3_main.gl3_framecount
+			mark.vis_frame = gl3_main.gl3_framecount
 
 		return
 
@@ -579,22 +579,22 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 	else:
 
 		side = 1
-		sidebit = model.SURF_PLANEBACK
+		sidebit = ref_shared.SURF_PLANEBACK
 
 	# recurse down the children, front side first
 	RecursiveWorldNode(currententity, node.children[side])
 
 	# draw stuff
 	surfaces = gl3_main.gl3_worldmodel.surfaces
-	for c in range(node.numsurfaces):
+	for c in range(node.num_surfaces):
 
-		surf = surfaces[node.firstsurface + c]
+		surf = surfaces[node.first_surface + c]
 
-		if surf.visframe != gl3_main.gl3_framecount:
+		if surf.vis_frame != gl3_main.gl3_framecount:
 
 			continue
 
-		if (surf.flags & model.SURF_PLANEBACK) != sidebit:
+		if (surf.flags & ref_shared.SURF_PLANEBACK) != sidebit:
 
 			continue # wrong side
 
@@ -698,13 +698,13 @@ def GL3_MarkLeaves(): #void
 	if gl3_main.r_novis.value or (gl3_main.gl3_viewcluster == -1) or worldmodel.vis is None:
 
 		# mark everything
-		for i in range(worldmodel.numleafs):
+		for i in range(worldmodel.num_leafs):
 
-			worldmodel.leafs[i].visframe = gl3_main.gl3_visframecount
+			worldmodel.leafs[i].vis_frame = gl3_main.gl3_visframecount
 
-		for i in range(worldmodel.numnodes):
+		for i in range(worldmodel.num_nodes):
 
-			worldmodel.nodes[i].visframe = gl3_main.gl3_visframecount
+			worldmodel.nodes[i].vis_frame = gl3_main.gl3_visframecount
 
 		return
 
@@ -718,8 +718,8 @@ def GL3_MarkLeaves(): #void
 		# it can read past a row's (numclusters + 7) >> 3 bytes; the port's
 		# Mod_DecompressVis returns just the row, so both are padded with zeros
 		# (those bits are past the last cluster and never tested)
-		c = (worldmodel.numleafs + 31) // 32
-		fatvis = bytearray(vis[:(worldmodel.numleafs + 7) // 8]) # memcpy(fatvis, vis, (gl3_worldmodel->numleafs + 7) / 8)
+		c = (worldmodel.num_leafs + 31) // 32
+		fatvis = bytearray(vis[:(worldmodel.num_leafs + 7) // 8]) # memcpy(fatvis, vis, (gl3_worldmodel->numleafs + 7) / 8)
 		fatvis.extend(b"\0" * (c * 4 - len(fatvis)))
 		vis = gl3_model.GL3_Mod_ClusterPVS(gl3_main.gl3_viewcluster2, worldmodel)
 		vis = bytes(vis) + b"\0" * max(0, c * 4 - len(vis))
@@ -730,7 +730,7 @@ def GL3_MarkLeaves(): #void
 
 		vis = fatvis
 
-	for i in range(worldmodel.numleafs):
+	for i in range(worldmodel.num_leafs):
 
 		leaf = worldmodel.leafs[i]
 
@@ -746,11 +746,11 @@ def GL3_MarkLeaves(): #void
 
 			while True:
 
-				if node.visframe == gl3_main.gl3_visframecount:
+				if node.vis_frame == gl3_main.gl3_visframecount:
 
 					break
 
-				node.visframe = gl3_main.gl3_visframecount
+				node.vis_frame = gl3_main.gl3_visframecount
 				node = node.parent
 
 				if node is None:

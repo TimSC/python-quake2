@@ -1,9 +1,8 @@
-"""The shared model cache, with gl1's model classes and stand-in renderer hooks."""
+"""The shared model cache, with stand-in renderer hooks."""
 
 import pytest
 
-from client.refresh import model_cache
-from client.refresh.gl1.header import model
+from client.refresh import model_cache, ref_shared
 from q2data import bsp, md2
 from tests.unit.builders import box_room, cube_model
 
@@ -21,7 +20,6 @@ class Renderer:
         self.files = files
         self.events: list[str] = []
         self.cache = model_cache.ModelCache(model_cache.ModelHooks(
-            header=model, new_model=model.model_t,
             find_image=lambda name, kind: Image(name),
             notexture=lambda: Image("notexture"),
             subdivide_surface=lambda mod, surface: self.events.append("subdivide"),
@@ -48,13 +46,13 @@ def renderer() -> Renderer:
 def test_world_loads(renderer):
     world = renderer.cache.begin_registration("box")
     assert world is renderer.cache.known[0]
-    assert world.type == model.modtype_t.mod_brush
-    assert (world.numsurfaces, world.numleafs, world.numnodes, world.numsubmodels) == (6, 7, 6, 1)
+    assert world.type == ref_shared.ModelType.BRUSH
+    assert (world.num_surfaces, world.num_leafs, world.num_nodes, world.num_submodels) == (6, 7, 6, 1)
     assert renderer.events == ["begin"] + ["lightmap", "polygon"] * 6 + ["end"]
     surface = world.surfaces[0]
     assert surface.texinfo.image.name == "textures/e1u1/floor1_1.wal"
     assert surface.extents == [256, 256]
-    assert world.leafs[6].nummarksurfaces == 6  # the room's empty leaf sees its six walls
+    assert world.leafs[6].num_mark_surfaces == 6  # the room's empty leaf sees its six walls
 
 
 def test_world_is_kept_for_the_same_map(renderer):
@@ -65,7 +63,7 @@ def test_world_is_kept_for_the_same_map(renderer):
 def test_models_and_inline_models(renderer):
     world = renderer.cache.begin_registration("box")
     cube = renderer.cache.register("models/cube/tris.md2", world)
-    assert cube.type == model.modtype_t.mod_alias
+    assert cube.type == ref_shared.ModelType.ALIAS
     assert cube.registration_sequence == renderer.cache.registration_sequence
     assert renderer.cache.register("models/cube/tris.md2", world) is cube  # cached
     assert renderer.cache.register("models/missing.md2", world) is None

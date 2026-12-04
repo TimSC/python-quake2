@@ -214,10 +214,10 @@ def R_SubdividePolygon(numverts: int, verts: np.ndarray): #int, float * (array [
 		return
 
 	# add a point in the center to help keep warp valid
-	poly = model.glpoly_t() # Hunk_Alloc(sizeof(glpoly_t) + ((numverts - 4) + 2) * VERTEXSIZE * sizeof(float));
-	poly.verts = np.zeros((numverts + 2, model.VERTEXSIZE), dtype=np.float32)
+	poly = model.Poly() # Hunk_Alloc(sizeof(glpoly_t) + ((numverts - 4) + 2) * VERTEXSIZE * sizeof(float));
+	poly.verts = np.zeros((numverts + 2, model.VERTEX_SIZE), dtype=np.float32)
 	warpface.polys.insert(0, poly) # poly->next = warpface->polys; warpface->polys = poly;
-	poly.numverts = numverts + 2
+	poly.num_verts = numverts + 2
 	total = np.zeros((3,), dtype=np.float32) # VectorClear(total);
 	total_s = 0
 	total_t = 0
@@ -247,7 +247,7 @@ def R_SubdividePolygon(numverts: int, verts: np.ndarray): #int, float * (array [
  * boundaries so that turbulent and sky warps
  * can be done reasonably.
 """
-def R_SubdivideSurface(loadmodel: model.model_t, fa: model.msurface_t): #model_t *, msurface_t *
+def R_SubdivideSurface(loadmodel: ref_shared.Model, fa: model.msurface_t): #model_t *, msurface_t *
 
 	global warpface
 
@@ -265,9 +265,9 @@ def R_SubdivideSurface(loadmodel: model.model_t, fa: model.msurface_t): #model_t
 	# convert edges back to a normal polygon
 	numverts = 0
 
-	for i in range(fa.numedges):
+	for i in range(fa.num_edges):
 
-		lindex = int(loadmodel.surfedges[fa.firstedge + i])
+		lindex = int(loadmodel.surfedges[fa.first_edge + i])
 
 		if lindex > 0:
 
@@ -308,8 +308,8 @@ def R_EmitWaterPolys(fa: model.msurface_t): #msurface_t *
 	for bp in fa.polys:
 
 		p = bp
-		nv = p.numverts
-		gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, nv)
+		nv = p.num_verts
+		gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, nv)
 
 		for v in p.verts[:nv].tolist():
 
@@ -319,8 +319,8 @@ def R_EmitWaterPolys(fa: model.msurface_t): #msurface_t *
 			s = os + r_turbsin[int((ot * 0.125 + rdt) * TURBSCALE) & 255] + scroll
 			t = ot + r_turbsin[int((os * 0.125 + rdt) * TURBSCALE) & 255]
 
-			gl1_buffer.GLBUFFER_VERTEX( v[0], v[1], v[2] )
-			gl1_buffer.GLBUFFER_SINGLETEX( s * (1.0 / 64), t * (1.0 / 64) )
+			gl1_buffer.buffer.add_vertex( v[0], v[1], v[2] )
+			gl1_buffer.buffer.add_tex_coord( s * (1.0 / 64), t * (1.0 / 64) )
 
 def R_DrawSkyPolygon(nump: int, vecs: np.ndarray): #int, vec3_t (array [nump][3])
 
@@ -543,9 +543,9 @@ def R_AddSkySurface(fa: model.msurface_t): #msurface_t *
 	# calculate vertex values for sky box
 	for p in fa.polys:
 
-		verts = p.verts[:p.numverts, :3] - gl1_main.r_origin # VectorSubtract(p->verts[i], r_origin, verts[i]);
+		verts = p.verts[:p.num_verts, :3] - gl1_main.r_origin # VectorSubtract(p->verts[i], r_origin, verts[i]);
 
-		R_ClipSkyPolygon(p.numverts, verts, 0)
+		R_ClipSkyPolygon(p.num_verts, verts, 0)
 
 def R_ClearSkyBox(): #void
 

@@ -32,6 +32,7 @@ import OpenGL.GL as GL
 from OpenGL.GL.EXT.texture_filter_anisotropic import GL_TEXTURE_MAX_ANISOTROPY_EXT
 
 from client.refresh import ref_shared
+from client.refresh.block_alloc import BlockAllocator
 from client.refresh.files import images as files_images
 from client.refresh.gl3 import gl3_draw, gl3_main, gl3_misc, gl3_model
 from client.refresh.gl3.header import local
@@ -69,7 +70,7 @@ image_max = 0 #static int
 SCRAP_WIDTH = 1024
 SCRAP_HEIGHT = 1024
 
-scrap_allocated = [0] * SCRAP_WIDTH #static short [SCRAP_WIDTH]
+scrap_blocks = BlockAllocator(SCRAP_WIDTH, SCRAP_HEIGHT) # the C's scrap_allocated
 gl3_scrap_texnum = 0 #static GLuint
 # static unsigned scrap_texels[SCRAP_WIDTH * SCRAP_HEIGHT]; as RGBA bytes, a row per scanline
 scrap_texels = np.zeros((SCRAP_HEIGHT, SCRAP_WIDTH * 4), dtype=np.uint8)
@@ -79,7 +80,7 @@ def GL3_Scrap_Init(): #void
 
 	global gl3_scrap_texnum
 
-	scrap_allocated[:] = [0] * SCRAP_WIDTH # empty
+	scrap_blocks.clear() # empty
 	scrap_texels[:] = 0 # transparent
 
 	gl3_scrap_texnum = GL.glGenTextures(1)
@@ -91,42 +92,15 @@ def GL3_Scrap_AllocBlock(w, h, pic): #int, int, int *, int *, const unsigned * (
 
 	global gl3_scrap_dirty
 
-	x, y = 0, 0
-
 	w += 2 # add an empty border to all sides
 	h += 2
 
-	best = SCRAP_HEIGHT
+	place = scrap_blocks.alloc(w, h)
+	if place is None:
 
-	for i in range(SCRAP_WIDTH - w):
+		return -1, 0, 0
 
-		best2 = 0
-
-		j = 0
-		while j < w:
-
-			if scrap_allocated[i + j] >= best:
-
-				break
-
-			if scrap_allocated[i + j] > best2:
-
-				best2 = scrap_allocated[i + j]
-
-			j += 1
-
-		if j == w:
-			# this is a valid spot
-			x = i
-			y = best = best2
-
-	if best + h > SCRAP_HEIGHT:
-
-		return -1, x, y
-
-	for i in range(w):
-
-		scrap_allocated[x + i] = best + h
+	x, y = place
 
 	x += 1 # jump the border
 	y += 1
@@ -186,7 +160,7 @@ def GL3_TextureMode(string): #char *
 
 		nolerp = False
 		# r_2D_unfiltered and gl_nolerp_list allow rendering stuff unfiltered even if gl_filter_* is filtered
-		if unfiltered2D and glt.type == ref_shared.imagetype_t.it_pic:
+		if unfiltered2D and glt.type == ref_shared.ImageType.PIC:
 
 			# exception to that exception: stuff on the r_lerp_list
 			nolerp = (lerplist is None) or (glt.name not in lerplist)
@@ -199,7 +173,7 @@ def GL3_TextureMode(string): #char *
 
 			continue # don't bother changing anything if texture was already set
 
-		if (glt.type != ref_shared.imagetype_t.it_pic) and (glt.type != ref_shared.imagetype_t.it_sky): # mipmapped texture
+		if (glt.type != ref_shared.ImageType.PIC) and (glt.type != ref_shared.ImageType.SKY): # mipmapped texture
 
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
@@ -355,7 +329,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 	nolerp = False
 	default2Dnolerp = gl3_main.r_2D_unfiltered.value != 0.0
-	if default2Dnolerp and type == ref_shared.imagetype_t.it_pic:
+	if default2Dnolerp and type == ref_shared.ImageType.PIC:
 
 		# if r_2D_unfiltered is true(ish), nolerp should usually be true,
 		# *unless* the texture is on the r_lerp_list
@@ -402,7 +376,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 	if bits == 8:
 		pic = bytearray(pic[:width * height])
 
-	if (type == ref_shared.imagetype_t.it_skin) and (bits == 8):
+	if (type == ref_shared.ImageType.SKIN) and (bits == 8):
 
 		files_images.flood_fill_skin(pic, width, height, gl3_draw.d_8to24table)
 
@@ -437,7 +411,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 	nonscrap = True
 
 	# load little pics into the scrap
-	if (nolerp == default2Dnolerp and (image.type == ref_shared.imagetype_t.it_pic) and
+	if (nolerp == default2Dnolerp and (image.type == ref_shared.ImageType.PIC) and
 		(image.width <= 128) and (image.height <= 128)):
 
 		x, y = 0, 0
@@ -515,18 +489,18 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 					files_images.scale2x(pic, image_converted, width, height)
 
 				image.has_alpha = GL3_Upload8(image_converted, width * scale, height * scale,
-							(image.type != ref_shared.imagetype_t.it_pic and image.type != ref_shared.imagetype_t.it_sky))
+							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
 				#free(image_converted);
 
 			else:
 
 				image.has_alpha = GL3_Upload8(pic, width, height,
-							(image.type != ref_shared.imagetype_t.it_pic and image.type != ref_shared.imagetype_t.it_sky))
+							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
 
 		else:
 
 			image.has_alpha = GL3_Upload32(pic, width, height,
-						(image.type != ref_shared.imagetype_t.it_pic and image.type != ref_shared.imagetype_t.it_sky))
+						(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
 
 		image.sl = 0
 		image.sh = 1
@@ -610,7 +584,7 @@ def GL3_FindImage(originname, type): #const char *, imagetype_t (returns gl3imag
 
 def GL3_RegisterSkin(name): #const char * (returns gl3image_t *)
 
-	return GL3_FindImage(name, ref_shared.imagetype_t.it_skin)
+	return GL3_FindImage(name, ref_shared.ImageType.SKIN)
 
 """
  * Any image that was not touched on
@@ -620,8 +594,8 @@ def GL3_RegisterSkin(name): #const char * (returns gl3image_t *)
 def GL3_FreeUnusedImages(): #void
 
 	# never free r_notexture or particle texture
-	gl3_misc.gl3_notexture.registration_sequence = gl3_model.cache.registration_sequence
-	gl3_misc.gl3_particletexture.registration_sequence = gl3_model.cache.registration_sequence
+	gl3_misc.notexture.registration_sequence = gl3_model.cache.registration_sequence
+	gl3_misc.particle_texture.registration_sequence = gl3_model.cache.registration_sequence
 
 	for i in range(numgl3textures):
 
@@ -635,7 +609,7 @@ def GL3_FreeUnusedImages(): #void
 
 			continue # free image_t slot
 
-		if image.type == ref_shared.imagetype_t.it_pic:
+		if image.type == ref_shared.ImageType.PIC:
 
 			continue # don't free pics
 
@@ -733,11 +707,11 @@ def GL3_ImageList_f(): #void
 		texels += w*h
 
 		imageType = {
-			ref_shared.imagetype_t.it_skin: 'M',
-			ref_shared.imagetype_t.it_sprite: 'S',
-			ref_shared.imagetype_t.it_wall: 'W',
-			ref_shared.imagetype_t.it_pic: 'P',
-			ref_shared.imagetype_t.it_sky: 'Y',
+			ref_shared.ImageType.SKIN: 'M',
+			ref_shared.ImageType.SPRITE: 'S',
+			ref_shared.ImageType.WALL: 'W',
+			ref_shared.ImageType.PIC: 'P',
+			ref_shared.ImageType.SKY: 'Y',
 		}.get(image.type, '?')
 		isScrap = 'S' if image.scrap else ' '
 		isLava = 'L' if image.is_lava else ' '

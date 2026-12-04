@@ -19,7 +19,7 @@ def texture_animation(entity: Any, texinfo: Any) -> Any:
     """The image of an animated texture for the entity's frame."""
     if not texinfo.next or not entity:
         return texinfo.image
-    for _ in range(entity.frame % texinfo.numframes):
+    for _ in range(entity.frame % texinfo.num_frames):
         texinfo = texinfo.next
     return texinfo.image
 
@@ -77,3 +77,27 @@ def set_frustum(vup: Any, vpn: Any, vright: Any, origin: Any, fov_x: float, fov_
         plane.signbits = sum(1 << j for j in range(3) if plane.normal[j] < 0)
         # BoxOnPlaneSide reads the normal as a list: once a frame, not a call
         plane.normal_l = plane.normal.tolist()
+
+
+def polygon_vertices(brush: Any, surface: Any, block_width: int,
+                     block_height: int) -> list[tuple[Any, Any, Any, Any, Any]]:
+    """The surface's corners as (position, s, t, lightmap s, lightmap t): the
+    texture's coordinates over its size, and the lightmap's at the texel's
+    centre in a block_width x block_height block. The arithmetic is the C's,
+    in float32 (the positions and texture vectors are)."""
+    texinfo = surface.texinfo
+    vecs = texinfo.vecs
+    out = []
+    for i in range(surface.num_edges):
+        edge_number = brush.surfedges[surface.first_edge + i]
+        if edge_number > 0:
+            position = brush.vertexes[brush.edges[edge_number].v[0]].position
+        else:
+            position = brush.vertexes[brush.edges[-edge_number].v[1]].position
+        s = shared.DotProduct(position, vecs[0]) + vecs[0][3]
+        t = shared.DotProduct(position, vecs[1]) + vecs[1][3]
+        lightmap_s = (s - surface.texture_mins[0] + surface.light_s * 16 + 8) / (block_width * 16)
+        lightmap_t = (t - surface.texture_mins[1] + surface.light_t * 16 + 8) / (block_height * 16)
+        out.append((position, s / texinfo.image.width, t / texinfo.image.height,
+                    lightmap_s, lightmap_t))
+    return out

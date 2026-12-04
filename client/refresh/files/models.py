@@ -23,7 +23,7 @@ from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
 from q2data import sp2 as q2sp2
 
-FindImage = Callable[[str, ref_shared.imagetype_t], Any]
+FindImage = Callable[[str, ref_shared.ImageType], Any]
 
 
 @dataclass(slots=True)
@@ -128,7 +128,7 @@ def load_md2(name: str, data: bytes, skins: list[Any], find_image: FindImage) ->
 
     skin_names = md2.skins[:num_skins]
     for i, skin in enumerate(skin_names):
-        skins[i] = find_image(skin, ref_shared.imagetype_t.it_skin)
+        skins[i] = find_image(skin, ref_shared.ImageType.SKIN)
 
     return AliasModel(
         skin_width=header.skin_width, skin_height=header.skin_height, num_skins=num_skins,
@@ -181,7 +181,7 @@ def load_sp2(name: str, data: bytes, skins: list[Any], find_image: FindImage) ->
                             name, sprite.num_frames, q2md2.MAX_SKINS)
         sprite.num_frames = q2md2.MAX_SKINS
     for i in range(sprite.num_frames):
-        skins[i] = find_image(sprite.frames[i].name, ref_shared.imagetype_t.it_sprite)
+        skins[i] = find_image(sprite.frames[i].name, ref_shared.ImageType.SPRITE)
     return sprite
 
 
@@ -190,11 +190,11 @@ def reload_skins(skins: list[Any], find_image: FindImage, model: Any) -> int:
     returns its frame count, 0 for other models."""
     if isinstance(model, Sprite):
         for i in range(model.num_frames):
-            skins[i] = find_image(model.frames[i].name, ref_shared.imagetype_t.it_sprite)
+            skins[i] = find_image(model.frames[i].name, ref_shared.ImageType.SPRITE)
         return model.num_frames
     if isinstance(model, AliasModel):
         for i in range(model.num_skins):
-            skins[i] = find_image(model.skin_names[i], ref_shared.imagetype_t.it_skin)
+            skins[i] = find_image(model.skin_names[i], ref_shared.ImageType.SKIN)
         return model.num_frames
     return 0
 
@@ -241,24 +241,24 @@ def lump_rows(error: str, base: bytes, info: q2bsp.LumpInfo,
     return rows
 
 
-def load_vertexes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.mvertex_t]:
+def load_vertexes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.Vertex]:
     out = []
     for row in lump_rows(_funny_size("Mod_LoadVertexes", name), base, info, q2bsp.Lump.VERTICES):
-        vertex = ref_shared.mvertex_t()
+        vertex = ref_shared.Vertex()
         vertex.position[:] = row.point
         out.append(vertex)
     return out
 
 
 def load_edges(name: str, base: bytes, info: q2bsp.LumpInfo,
-               extra: int) -> list[ref_shared.medge_t]:
+               extra: int) -> list[ref_shared.Edge]:
     """The edges, and `extra` empty ones after them."""
     out = []
     for row in lump_rows(_funny_size("Mod_LoadEdges", name), base, info, q2bsp.Lump.EDGES):
-        edge = ref_shared.medge_t()
+        edge = ref_shared.Edge()
         edge.v[0], edge.v[1] = row.v[0], row.v[1]
         out.append(edge)
-    out += [ref_shared.medge_t() for _ in range(extra)]
+    out += [ref_shared.Edge() for _ in range(extra)]
     return out
 
 
@@ -290,12 +290,12 @@ def load_planes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[shared.cpl
 
 
 def load_texinfo(name: str, base: bytes, info: q2bsp.LumpInfo, find_image: FindImage,
-                 notexture: Any) -> list[ref_shared.mtexinfo_t]:
+                 notexture: Any) -> list[ref_shared.TexInfo]:
     """The texture infos, each with its image and its animation chain."""
     rows = lump_rows(_funny_size("Mod_LoadTexinfo", name), base, info, q2bsp.Lump.TEXINFO)
     out = []
     for row in rows:
-        texinfo = ref_shared.mtexinfo_t()
+        texinfo = ref_shared.TexInfo()
         texinfo.vecs[:, :] = row.vecs
         texinfo.flags = row.flags
         image = images.wall_texture(row.texture, find_image)
@@ -308,22 +308,22 @@ def load_texinfo(name: str, base: bytes, info: q2bsp.LumpInfo, find_image: FindI
         texinfo.next = out[row.nexttexinfo] if row.nexttexinfo > 0 else None
     # the animation's frames: around the chain back to the start
     for texinfo in out:
-        texinfo.numframes = 1
+        texinfo.num_frames = 1
         step = texinfo.next
         while step is not None and step is not texinfo:
-            texinfo.numframes += 1
+            texinfo.num_frames += 1
             step = step.next
     return out
 
 
-def load_nodes(name: str, planes: list[shared.cplane_t], leafs: list[ref_shared.mleaf_t],
-               num_leafs: int, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.mnode_t]:
+def load_nodes(name: str, planes: list[shared.cplane_t], leafs: list[ref_shared.Leaf],
+               num_leafs: int, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.Node]:
     """The nodes, linked to their children (nodes and leafs) and their parents."""
     rows = lump_rows(_funny_size("Mod_LoadNodes", name), base, info, q2bsp.Lump.NODES)
     num_nodes = len(rows)
     nodes = []
     for row in rows:
-        node = ref_shared.mnode_t()
+        node = ref_shared.Node()
         # floats, as the C's float minmaxs: numpy shorts made culling slower
         node.minmaxs[0:3] = [float(v) for v in row.mins]
         node.minmaxs[3:6] = [float(v) for v in row.maxs]
@@ -331,8 +331,8 @@ def load_nodes(name: str, planes: list[shared.cplane_t], leafs: list[ref_shared.
             clientserver.error(shared.ERR_DROP, "%s: Incorrect %i < %i planenum.\n",
                                "Mod_LoadNodes", row.planenum, len(planes))
         node.plane = planes[row.planenum]
-        node.firstsurface = row.firstface
-        node.numsurfaces = row.numfaces
+        node.first_surface = row.firstface
+        node.num_surfaces = row.numfaces
         node.contents = ref_shared.CONTENTS_NODE
         for child in row.children:
             if child >= 0:
@@ -351,7 +351,7 @@ def load_nodes(name: str, planes: list[shared.cplane_t], leafs: list[ref_shared.
     return nodes
 
 
-def _set_parents(root: ref_shared.mnode_t) -> None:
+def _set_parents(root: ref_shared.Node) -> None:
     root.parent = None
     stack = [root]
     while stack:

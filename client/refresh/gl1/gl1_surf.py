@@ -30,6 +30,7 @@ import OpenGL.GL as GL
 
 from client import ref
 from client.refresh import ref_shared
+from client.refresh.block_alloc import BlockAllocator
 from client.refresh.files import surf as files_surf
 from client.refresh.gl1 import (
 	gl1_buffer,
@@ -40,7 +41,6 @@ from client.refresh.gl1 import (
 	gl1_model,
 	gl1_warp,
 )
-from client.refresh.gl1.header import model
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -71,7 +71,7 @@ class gllightmapstate_t: # from header/local.h
 
 		self.lightmap_surfaces = [[] for _ in range(MAX_LIGHTMAPS)] #msurface_t *[MAX_LIGHTMAPS], Q2PORT: each lightmapchain is a list
 
-		self.allocated = [0] * BLOCK_WIDTH #int [BLOCK_WIDTH]
+		self.blocks = BlockAllocator(BLOCK_WIDTH, BLOCK_HEIGHT) # the C's allocated
 
 		# the lightmap texture data needs to be kept in
 		# main memory so texsubimage can update properly
@@ -106,7 +106,7 @@ def R_DrawGLPoly(fa): #msurface_t * (static)
 	#float *v, scroll;
 
 	p = fa.polys[0] # fa->polys
-	nv = p.numverts
+	nv = p.num_verts
 
 	if fa.texinfo.flags & shared.SURF_FLOWING:
 
@@ -120,12 +120,12 @@ def R_DrawGLPoly(fa): #msurface_t * (static)
 
 		scroll = 0.0
 
-	gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, nv)
+	gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, nv)
 
 	for v in p.verts[:nv].tolist():
 
-		gl1_buffer.GLBUFFER_VERTEX( v[0], v[1], v[2] )
-		gl1_buffer.GLBUFFER_SINGLETEX( v[3] + scroll, v[4] )
+		gl1_buffer.buffer.add_vertex( v[0], v[1], v[2] )
+		gl1_buffer.buffer.add_tex_coord( v[3] + scroll, v[4] )
 
 def R_DrawTriangleOutlines(): #void (static)
 
@@ -148,7 +148,7 @@ def R_DrawTriangleOutlines(): #void (static)
 
 			for p in surf.polys:
 
-				for j in range(2, p.numverts):
+				for j in range(2, p.num_verts):
 
 					#GLfloat vtx[12];
 					#unsigned int k;
@@ -182,15 +182,15 @@ def R_DrawGLPolyChain(p, soffset, toffset): #glpoly_t * (Q2PORT: a list), float,
 
 			#float *v;
 
-			v = np.ascontiguousarray(poly.verts[:poly.numverts, 0:3])
-			tex = np.ascontiguousarray(poly.verts[:poly.numverts, 5:7])
+			v = np.ascontiguousarray(poly.verts[:poly.num_verts, 0:3])
+			tex = np.ascontiguousarray(poly.verts[:poly.num_verts, 5:7])
 
 			GL.glEnableClientState( GL.GL_VERTEX_ARRAY )
 			GL.glEnableClientState( GL.GL_TEXTURE_COORD_ARRAY )
 
 			GL.glVertexPointer( 3, GL.GL_FLOAT, 0, v ) # VERTEXSIZE*sizeof(GLfloat), v
 			GL.glTexCoordPointer( 2, GL.GL_FLOAT, 0, tex ) # VERTEXSIZE*sizeof(GLfloat), v+5
-			GL.glDrawArrays( GL.GL_TRIANGLE_FAN, 0, poly.numverts )
+			GL.glDrawArrays( GL.GL_TRIANGLE_FAN, 0, poly.num_verts )
 
 			GL.glDisableClientState( GL.GL_VERTEX_ARRAY )
 			GL.glDisableClientState( GL.GL_TEXTURE_COORD_ARRAY )
@@ -205,22 +205,22 @@ def R_DrawGLPolyChain(p, soffset, toffset): #glpoly_t * (Q2PORT: a list), float,
 			#int j;
 
 			#YQ2_VLA(GLfloat, tex, 2*p->numverts);
-			tex = np.empty((poly.numverts, 2), dtype=np.float32)
+			tex = np.empty((poly.num_verts, 2), dtype=np.float32)
 
 			#unsigned int index_tex = 0;
 
 			# tex[index_tex++] = v [ 5 ] - soffset; tex[index_tex++] = v [ 6 ] - toffset;
-			tex[:, 0] = poly.verts[:poly.numverts, 5] - soffset
-			tex[:, 1] = poly.verts[:poly.numverts, 6] - toffset
+			tex[:, 0] = poly.verts[:poly.num_verts, 5] - soffset
+			tex[:, 1] = poly.verts[:poly.num_verts, 6] - toffset
 
-			v = np.ascontiguousarray(poly.verts[:poly.numverts, 0:3]) # v = p->verts [ 0 ];
+			v = np.ascontiguousarray(poly.verts[:poly.num_verts, 0:3]) # v = p->verts [ 0 ];
 
 			GL.glEnableClientState( GL.GL_VERTEX_ARRAY )
 			GL.glEnableClientState( GL.GL_TEXTURE_COORD_ARRAY )
 
 			GL.glVertexPointer( 3, GL.GL_FLOAT, 0, v )
 			GL.glTexCoordPointer( 2, GL.GL_FLOAT, 0, tex )
-			GL.glDrawArrays( GL.GL_TRIANGLE_FAN, 0, poly.numverts )
+			GL.glDrawArrays( GL.GL_TRIANGLE_FAN, 0, poly.num_verts )
 
 			GL.glDisableClientState( GL.GL_VERTEX_ARRAY )
 			GL.glDisableClientState( GL.GL_TEXTURE_COORD_ARRAY )
@@ -239,7 +239,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 	#msurface_t *surf, *newdrawsurf = 0;
 
 	# don't bother if we're set to fullbright or multitexture is enabled
-	if gl1_main.gl_config.multitexture or gl1_main.r_fullbright.value or not gl1_main.r_worldmodel.lightdata:
+	if gl1_main.gl_config.multitexture or gl1_main.r_fullbright.value or not gl1_main.r_worldmodel.light_data:
 
 		return
 
@@ -290,7 +290,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 	# render dynamic lightmaps
 	if gl1_main.gl1_dynamic.value:
 
-		gl1_lightmap.LM_InitBlock()
+		gl1_lightmap.init_block()
 
 		gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + 0)
 
@@ -310,8 +310,10 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 			smax = (surf.extents[0] >> 4) + 1
 			tmax = (surf.extents[1] >> 4) + 1
 
-			ok, surf.dlight_s, surf.dlight_t = gl1_lightmap.LM_AllocBlock(smax, tmax)
-			if ok:
+			place = gl1_lightmap.alloc_block(smax, tmax)
+			if place is not None:
+
+				surf.dlight_s, surf.dlight_t = place
 
 				base = (surf.dlight_t * BLOCK_WIDTH +
 						surf.dlight_s) * LIGHTMAP_BYTES # base = gl_lms.lightmap_buffer[0] + ...
@@ -323,7 +325,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 				#msurface_t *drawsurf;
 
 				# upload what we have so far
-				gl1_lightmap.LM_UploadBlock(True)
+				gl1_lightmap.upload_block(True)
 
 				# draw all surfaces that use this lightmap
 				for drawsurf in chain[newdrawsurf:surf_i]:
@@ -343,15 +345,17 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 				newdrawsurf = surf_i # newdrawsurf = drawsurf;
 
 				# clear the block
-				gl1_lightmap.LM_InitBlock()
+				gl1_lightmap.init_block()
 
 				# try uploading the block now
-				ok, surf.dlight_s, surf.dlight_t = gl1_lightmap.LM_AllocBlock(smax, tmax)
-				if not ok:
+				place = gl1_lightmap.alloc_block(smax, tmax)
+				if place is None:
 
 					clientserver.error(shared.ERR_FATAL,
 							"{}: Consecutive calls to LM_AllocBlock({},{}) failed (dynamic)\n".format(
 							"R_BlendLightmaps", smax, tmax))
+
+				surf.dlight_s, surf.dlight_t = place
 
 				base = (surf.dlight_t * BLOCK_WIDTH +
 						surf.dlight_s) * LIGHTMAP_BYTES
@@ -361,7 +365,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 		# draw remainder of dynamic lightmaps that haven't been uploaded yet
 		if chain[newdrawsurf:]: # if (newdrawsurf)
 
-			gl1_lightmap.LM_UploadBlock(True)
+			gl1_lightmap.upload_block(True)
 
 		for surf in chain[newdrawsurf:]:
 
@@ -390,7 +394,7 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 
 	gl1_main.c_brush_polys += 1
 
-	if fa.flags & model.SURF_DRAWTURB:
+	if fa.flags & ref_shared.SURF_DRAWTURB:
 
 		gl1_warp.R_EmitWaterPolys(fa)
 		return
@@ -415,7 +419,7 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 		maps += 1
 
 	# dynamic this frame or dynamic previously
-	if dynamic or fa.dlightframe == gl1_main.r_framecount:
+	if dynamic or fa.dlight_frame == gl1_main.r_framecount:
 
 	#dynamic:
 
@@ -432,7 +436,7 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 		if (maps < q2bsp.MAX_LIGHTMAPS and
 			((fa.styles[maps] >= 32) or
 			 (fa.styles[maps] == 0)) and
-			  (fa.dlightframe != gl1_main.r_framecount)):
+			  (fa.dlight_frame != gl1_main.r_framecount)):
 
 			#unsigned temp[34 * 34];
 			#int smax, tmax;
@@ -444,12 +448,12 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 			gl1_light.R_BuildLightMap(fa, temp, smax * 4)
 			gl1_light.R_SetCacheState(fa)
 
-			gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + fa.lightmaptexturenum)
+			gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + fa.lightmap_texture)
 
 			GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, fa.light_s, fa.light_t,
 					smax, tmax, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE, bytes(temp[:smax * tmax * 4]))
 
-			gl_lms.lightmap_surfaces[fa.lightmaptexturenum].append(fa) # fa->lightmapchain = ...; ... = fa;
+			gl_lms.lightmap_surfaces[fa.lightmap_texture].append(fa) # fa->lightmapchain = ...; ... = fa;
 
 		else:
 
@@ -457,7 +461,7 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 
 	else:
 
-		gl_lms.lightmap_surfaces[fa.lightmaptexturenum].append(fa)
+		gl_lms.lightmap_surfaces[fa.lightmap_texture].append(fa)
 
 """
  * Draw water surfaces and windows.
@@ -491,9 +495,9 @@ def R_DrawAlphaSurfaces(): #void
 
 			alpha = 1.0
 
-		gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_alpha, s.texinfo.image.texnum, 0, 0, alpha)
+		gl1_buffer.buffer.update(gl1_buffer.BufferType.ALPHA, s.texinfo.image.texnum, 0, 0, alpha)
 
-		if s.flags & model.SURF_DRAWTURB:
+		if s.flags & ref_shared.SURF_DRAWTURB:
 
 			gl1_warp.R_EmitWaterPolys(s)
 
@@ -501,7 +505,7 @@ def R_DrawAlphaSurfaces(): #void
 
 			R_DrawGLPoly(s)
 
-	gl1_buffer.R_ApplyGLBuffer()	# Flush the last batched array
+	gl1_buffer.buffer.apply()	# Flush the last batched array
 
 	gl1_image.R_TexEnv(GL.GL_REPLACE)
 	GL.glColor4f(1, 1, 1, 1)
@@ -516,7 +520,7 @@ def R_RenderLightmappedPoly(surf): #msurface_t * (static)
 	#float scroll;
 	#float *v;
 	p = surf.polys[0]
-	nv = p.numverts
+	nv = p.num_verts
 
 	gl1_main.c_brush_polys += 1
 
@@ -532,12 +536,12 @@ def R_RenderLightmappedPoly(surf): #msurface_t * (static)
 
 		scroll = 0.0
 
-	gl1_buffer.R_SetBufferIndices(GL.GL_TRIANGLE_FAN, nv)
+	gl1_buffer.buffer.set_indices(GL.GL_TRIANGLE_FAN, nv)
 
 	for v in p.verts[:nv].tolist():
 
-		gl1_buffer.GLBUFFER_VERTEX( v[0], v[1], v[2] )
-		gl1_buffer.GLBUFFER_MULTITEX( v[3] + scroll, v[4], v[5], v[6] )
+		gl1_buffer.buffer.add_vertex( v[0], v[1], v[2] )
+		gl1_buffer.buffer.add_multi_tex_coord( v[3] + scroll, v[4], v[5], v[6] )
 
 # Add "adding" area to "obj"
 def R_JoinAreas(adding, obj): #lmrect_t *, lmrect_t * (static)
@@ -575,8 +579,8 @@ def R_RegenAllLightmaps(): #void (static)
 
 	if gl1_main.gl_config.tilerendering:
 
-		gl1_buffer.cur_lm_copy = (gl1_buffer.cur_lm_copy + 1) % MAX_LIGHTMAP_COPIES	# select the next lightmap copy
-		lmtex = MAX_LIGHTMAPS * gl1_buffer.cur_lm_copy	# ...and its corresponding texture
+		gl1_buffer.buffer.lightmap_copy = (gl1_buffer.buffer.lightmap_copy + 1) % MAX_LIGHTMAP_COPIES	# select the next lightmap copy
+		lmtex = MAX_LIGHTMAPS * gl1_buffer.buffer.lightmap_copy	# ...and its corresponding texture
 
 	else:
 
@@ -621,7 +625,7 @@ def R_RegenAllLightmaps(): #void (static)
 				map += 1
 
 			# Surface is considered to have dynamic lights if it had them in the previous frame
-			if not dynamic_surf and surf.dlightframe != gl1_main.r_framecount and not surf.dirty_lightmap:
+			if not dynamic_surf and surf.dlight_frame != gl1_main.r_framecount and not surf.dirty_lightmap:
 
 				continue	# no dynamic lights affect this surface in this frame
 
@@ -637,7 +641,7 @@ def R_RegenAllLightmaps(): #void (static)
 
 			gl1_light.R_BuildLightMap(surf, memoryview(gl_lms.lightmap_buffer[i])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
 
-			surf.dirty_lightmap = (surf.dlightframe == gl1_main.r_framecount)
+			surf.dirty_lightmap = (surf.dlight_frame == gl1_main.r_framecount)
 			if not surf.dirty_lightmap or gl1_main.gl_config.tilerendering:
 
 				map = 0
@@ -670,10 +674,10 @@ def R_RegenAllLightmaps(): #void (static)
 					apply_changes = True
 					R_JoinAreas(lmchange[i][k], best)
 
-			altered[i][gl1_buffer.cur_lm_copy] = affected_lightmap
+			altered[i][gl1_buffer.buffer.lightmap_copy] = affected_lightmap
 			if affected_lightmap:
 
-				lmchange[i][gl1_buffer.cur_lm_copy] = current	# + ...here
+				lmchange[i][gl1_buffer.buffer.lightmap_copy] = current	# + ...here
 
 			if not apply_changes:
 
@@ -734,12 +738,12 @@ def R_DrawTextureChains(): #void (static)
 
 			for s in reversed(image.texturechain):
 
-				gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_singletex, image.texnum, 0, s.flags, 1)
+				gl1_buffer.buffer.update(gl1_buffer.BufferType.SINGLE_TEX, image.texnum, 0, s.flags, 1)
 				R_RenderBrushPoly(s)
 
 			image.texturechain = []
 
-		gl1_buffer.R_ApplyGLBuffer()	# Flush the last batched array
+		gl1_buffer.buffer.apply()	# Flush the last batched array
 
 	else:	# multitexture
 
@@ -755,12 +759,12 @@ def R_DrawTextureChains(): #void (static)
 
 			for s in reversed(image.texturechain):
 
-				if not (s.flags & model.SURF_DRAWTURB):
+				if not (s.flags & ref_shared.SURF_DRAWTURB):
 
-					gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_mtex, image.texnum, s.lightmaptexturenum, 0, 1)
+					gl1_buffer.buffer.update(gl1_buffer.BufferType.MULTI_TEX, image.texnum, s.lightmap_texture, 0, 1)
 					R_RenderLightmappedPoly(s)
 
-		gl1_buffer.R_ApplyGLBuffer()
+		gl1_buffer.buffer.apply()
 
 		gl1_image.R_EnableMultitexture(False)	# force disabling, SURF_DRAWTURB surfaces may not exist
 
@@ -774,14 +778,14 @@ def R_DrawTextureChains(): #void (static)
 
 			for s in reversed(image.texturechain):
 
-				if s.flags & model.SURF_DRAWTURB:
+				if s.flags & ref_shared.SURF_DRAWTURB:
 
-					gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_singletex, image.texnum, 0, s.flags, 1)
+					gl1_buffer.buffer.update(gl1_buffer.BufferType.SINGLE_TEX, image.texnum, 0, s.flags, 1)
 					R_RenderBrushPoly(s)
 
 			image.texturechain = []
 
-		gl1_buffer.R_ApplyGLBuffer()
+		gl1_buffer.buffer.apply()
 
 def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t * (static)
 
@@ -799,7 +803,7 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 
 			lt = gl1_main.r_newrefdef.dlights[k]
 			files_surf.mark_lights(lt, 1 << k,
-				currentmodel.nodes[currentmodel.firstnode], # currentmodel->nodes + currentmodel->firstnode
+				currentmodel.nodes[currentmodel.first_node], # currentmodel->nodes + currentmodel->firstnode
 				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
 
 	if currententity.flags & shared.RF_TRANSLUCENT:
@@ -809,9 +813,9 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 		gl1_image.R_TexEnv(GL.GL_MODULATE)
 
 	# draw texture
-	for i in range(currentmodel.nummodelsurfaces):
+	for i in range(currentmodel.num_model_surfaces):
 
-		psurf = currentmodel.surfaces[currentmodel.firstmodelsurface + i]
+		psurf = currentmodel.surfaces[currentmodel.first_model_surface + i]
 
 		# find which side of the node we are on
 		pplane = psurf.plane
@@ -819,8 +823,8 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 		dot = shared.DotProduct(modelorg, pplane.normal) - pplane.dist
 
 		# draw the polygon
-		if (((psurf.flags & model.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
-			(not (psurf.flags & model.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
+		if (((psurf.flags & ref_shared.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
+			(not (psurf.flags & ref_shared.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
 
 			if psurf.texinfo.flags & (shared.SURF_TRANS33 | shared.SURF_TRANS66):
 
@@ -831,18 +835,18 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 
 				image = files_surf.texture_animation(currententity, psurf.texinfo)
 
-				if gl1_main.gl_config.multitexture and not (psurf.flags & model.SURF_DRAWTURB):
+				if gl1_main.gl_config.multitexture and not (psurf.flags & ref_shared.SURF_DRAWTURB):
 
 					# Dynamic lighting already generated in R_GetBrushesLighting()
-					gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_mtex, image.texnum, psurf.lightmaptexturenum, 0, 1)
+					gl1_buffer.buffer.update(gl1_buffer.BufferType.MULTI_TEX, image.texnum, psurf.lightmap_texture, 0, 1)
 					R_RenderLightmappedPoly(psurf)
 
 				else:
 
-					gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_singletex, image.texnum, 0, psurf.flags, 1)
+					gl1_buffer.buffer.update(gl1_buffer.BufferType.SINGLE_TEX, image.texnum, 0, psurf.flags, 1)
 					R_RenderBrushPoly(psurf)
 
-	gl1_buffer.R_ApplyGLBuffer()
+	gl1_buffer.buffer.apply()
 
 	if not (currententity.flags & shared.RF_TRANSLUCENT):
 
@@ -862,7 +866,7 @@ def R_DrawBrushModel(currententity, currentmodel): #entity_t *, const model_t *
 	mins = np.zeros((3,), dtype=np.float32)
 	maxs = np.zeros((3,), dtype=np.float32)
 
-	if currentmodel.nummodelsurfaces == 0:
+	if currentmodel.num_model_surfaces == 0:
 
 		return
 
@@ -946,7 +950,7 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 
 		return # solid
 
-	if node.visframe != gl1_main.r_visframecount:
+	if node.vis_frame != gl1_main.r_visframecount:
 
 		return
 
@@ -963,9 +967,9 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 		if not files_surf.area_visible(gl1_main.r_newrefdef.areabits, pleaf):
 			return	# not visible
 
-		for mark in pleaf.firstmarksurface[:pleaf.nummarksurfaces]:
+		for mark in pleaf.mark_surfaces[:pleaf.num_mark_surfaces]:
 
-			mark.visframe = gl1_main.r_framecount
+			mark.vis_frame = gl1_main.r_framecount
 
 		return
 
@@ -997,20 +1001,20 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 	else:
 
 		side = 1
-		sidebit = model.SURF_PLANEBACK
+		sidebit = ref_shared.SURF_PLANEBACK
 
 	# recurse down the children, front side first
 	R_RecursiveWorldNode(currententity, node.children[side])
 
 	# draw stuff
 	surfaces = gl1_main.r_worldmodel.surfaces
-	for surf in surfaces[node.firstsurface:node.firstsurface + node.numsurfaces]:
+	for surf in surfaces[node.first_surface:node.first_surface + node.num_surfaces]:
 
-		if surf.visframe != gl1_main.r_framecount:
+		if surf.vis_frame != gl1_main.r_framecount:
 
 			continue
 
-		if (surf.flags & model.SURF_PLANEBACK) != sidebit:
+		if (surf.flags & ref_shared.SURF_PLANEBACK) != sidebit:
 
 			continue # wrong side
 
@@ -1033,7 +1037,7 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 
 			if gl1_main.gl_config.multitexture and not (surf.texinfo.flags & shared.SURF_WARP):	# needed for R_RegenAllLightmaps()
 
-				gl_lms.lightmap_surfaces[surf.lightmaptexturenum].append(surf)
+				gl_lms.lightmap_surfaces[surf.lightmap_texture].append(surf)
 
 	# recurse down the back side
 	R_RecursiveWorldNode(currententity, node.children[1 - side]) # !side
@@ -1068,7 +1072,7 @@ def R_GetBrushesLighting(): #void (static)
 
 		currentmodel = currententity.model
 
-		if not currentmodel or currentmodel.type != model.modtype_t.mod_brush or currentmodel.nummodelsurfaces == 0:
+		if not currentmodel or currentmodel.type != ref_shared.ModelType.BRUSH or currentmodel.num_model_surfaces == 0:
 
 			continue
 
@@ -1094,15 +1098,15 @@ def R_GetBrushesLighting(): #void (static)
 
 			lt = gl1_main.r_newrefdef.dlights[k]
 			files_surf.mark_lights(lt, 1 << k,
-				currentmodel.nodes[currentmodel.firstnode], # currentmodel->nodes + currentmodel->firstnode
+				currentmodel.nodes[currentmodel.first_node], # currentmodel->nodes + currentmodel->firstnode
 				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
 
-		for k in range(currentmodel.nummodelsurfaces):
+		for k in range(currentmodel.num_model_surfaces):
 
-			surf = currentmodel.surfaces[currentmodel.firstmodelsurface + k]
+			surf = currentmodel.surfaces[currentmodel.first_model_surface + k]
 
 			if (surf.texinfo.flags & (shared.SURF_TRANS33 | shared.SURF_TRANS66 | shared.SURF_WARP)
-				or surf.flags & model.SURF_DRAWTURB or surf.lmchain_frame == gl1_main.r_framecount):
+				or surf.flags & ref_shared.SURF_DRAWTURB or surf.lightmap_chain_frame == gl1_main.r_framecount):
 
 				continue	# either not affected by light, or already in the chain
 
@@ -1110,11 +1114,11 @@ def R_GetBrushesLighting(): #void (static)
 			pplane = surf.plane
 			dot = shared.DotProduct(modelorg, pplane.normal) - pplane.dist
 
-			if (((surf.flags & model.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
-				(not (surf.flags & model.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
+			if (((surf.flags & ref_shared.SURF_PLANEBACK) and (dot < -BACKFACE_EPSILON)) or
+				(not (surf.flags & ref_shared.SURF_PLANEBACK) and (dot > BACKFACE_EPSILON))):
 
-				surf.lmchain_frame = gl1_main.r_framecount	# don't add this twice to the chain
-				gl_lms.lightmap_surfaces[surf.lightmaptexturenum].append(surf)
+				surf.lightmap_chain_frame = gl1_main.r_framecount	# don't add this twice to the chain
+				gl_lms.lightmap_surfaces[surf.lightmap_texture].append(surf)
 
 def R_DrawWorld(): #void
 
@@ -1182,13 +1186,13 @@ def R_MarkLeaves(): #void
 	if gl1_main.r_novis.value or (gl1_main.r_viewcluster == -1) or not r_worldmodel.vis:
 
 		# mark everything
-		for i in range(r_worldmodel.numleafs):
+		for i in range(r_worldmodel.num_leafs):
 
-			r_worldmodel.leafs[i].visframe = gl1_main.r_visframecount
+			r_worldmodel.leafs[i].vis_frame = gl1_main.r_visframecount
 
-		for i in range(r_worldmodel.numnodes):
+		for i in range(r_worldmodel.num_nodes):
 
-			r_worldmodel.nodes[i].visframe = gl1_main.r_visframecount
+			r_worldmodel.nodes[i].vis_frame = gl1_main.r_visframecount
 
 		return
 
@@ -1198,10 +1202,10 @@ def R_MarkLeaves(): #void
 	if gl1_main.r_viewcluster2 != gl1_main.r_viewcluster:
 
 		fatvis = bytearray(q2bsp.MAX_MAP_LEAFS // 8)
-		n = (r_worldmodel.numleafs + 7) // 8
+		n = (r_worldmodel.num_leafs + 7) // 8
 		fatvis[:n] = vis[:n] # memcpy(fatvis, vis, (r_worldmodel->numleafs + 7) / 8);
 		vis = gl1_model.Mod_ClusterPVS(gl1_main.r_viewcluster2, r_worldmodel)
-		c = (r_worldmodel.numleafs + 31) // 32
+		c = (r_worldmodel.num_leafs + 31) // 32
 
 		# ((int *)fatvis)[i] |= ((int *)vis)[i]; Q2PORT: OR'ing the bytes gives the same
 		for i in range(min(c * 4, len(vis))):
@@ -1210,7 +1214,7 @@ def R_MarkLeaves(): #void
 
 		vis = fatvis
 
-	for i in range(r_worldmodel.numleafs):
+	for i in range(r_worldmodel.num_leafs):
 
 		leaf = r_worldmodel.leafs[i]
 		cluster = leaf.cluster
@@ -1225,11 +1229,11 @@ def R_MarkLeaves(): #void
 
 			while True:
 
-				if node.visframe == gl1_main.r_visframecount:
+				if node.vis_frame == gl1_main.r_visframecount:
 
 					break
 
-				node.visframe = gl1_main.r_visframecount
+				node.vis_frame = gl1_main.r_visframecount
 				node = node.parent
 
 				if not node:

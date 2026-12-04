@@ -83,7 +83,7 @@ def test_load_image_by_format(files):
     files["pics/p.pcx"] = q2images.write_pcx(pattern(4, 2), gradient_palette())
     files["textures/w.wal"] = wal(16, 8)
     files["pics/t.png"] = png(3, 5, (1, 2, 3, 4))
-    kind = ref_shared.imagetype_t.it_pic
+    kind = ref_shared.ImageType.PIC
     p = images.load_image("pics/p.pcx", "pics/p", "pcx", kind, 0, record_pic)
     assert (p.width, p.height, p.bits) == (4, 2, 8)
     w = images.load_image("textures/w.wal", "textures/w", "wal", kind, 0, record_pic)
@@ -96,7 +96,7 @@ def test_load_image_by_format(files):
 def test_retexturing_takes_a_big_enough_replacement(files):
     files["textures/w.wal"] = wal(16, 8)
     files["textures/w.png"] = png(64, 32, (9, 9, 9, 255))
-    kind = ref_shared.imagetype_t.it_wall
+    kind = ref_shared.ImageType.WALL
     image = images.load_image("textures/w.wal", "textures/w", "wal", kind, 1, record_pic)
     # drawn at the original's size
     assert (image.width, image.real_width, image.height, image.real_height) == (64, 16, 32, 8)
@@ -189,7 +189,7 @@ def test_an_md2():
     model = models.load_md2("models/cube/tris.md2", md2.write_md2(cube_model()), skins,
                             find_image)
     assert (model.num_frames, model.num_xyz, model.num_skins) == (2, 8, 1)
-    assert skins[0] == ("models/test/skin.pcx", ref_shared.imagetype_t.it_skin)
+    assert skins[0] == ("models/test/skin.pcx", ref_shared.ImageType.SKIN)
     assert model.glcmds[-1] == 0 and len(model.glcmds_xyz) == sum(map(abs, model.glcmds_counts))
     assert model.frames[0].verts.shape == (8, 4)
     assert models.reload_skins(skins, find_image, model) == 2
@@ -208,7 +208,7 @@ def test_an_sp2():
     skins = [None] * 32
     sprite = models.load_sp2("sprites/s.sp2", data, skins, find_image)
     assert sprite.num_frames == 2 and sprite.frames[1].name == "sprites/s_b.pcx"
-    assert skins[1] == ("sprites/s_b.pcx", ref_shared.imagetype_t.it_sprite)
+    assert skins[1] == ("sprites/s_b.pcx", ref_shared.ImageType.SPRITE)
     assert models.reload_skins(skins, find_image, sprite) == 2
     assert models.reload_skins(skins, find_image, object()) == 0
 
@@ -240,9 +240,9 @@ def leaf(area):
 
 
 def test_texture_animation():
-    a = SimpleNamespace(image="a", numframes=3)
-    b = SimpleNamespace(image="b", numframes=3)
-    c = SimpleNamespace(image="c", numframes=3)
+    a = SimpleNamespace(image="a", num_frames=3)
+    b = SimpleNamespace(image="b", num_frames=3)
+    c = SimpleNamespace(image="c", num_frames=3)
     a.next, b.next, c.next = b, c, a
     assert surf.texture_animation(SimpleNamespace(frame=4), a) == "b"
     assert surf.texture_animation(None, a) == "a"

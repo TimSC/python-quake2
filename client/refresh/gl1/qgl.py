@@ -1,80 +1,51 @@
-"""
- * Copyright (C) 2013 Alejandro Ricoveri
- * Copyright (C) 1997-2001 Id Software, Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
- * 02111-1307, USA.
- *
- * =======================================================================
- *
- * This file implements the operating system binding of GL to QGL function
- * pointers.  When doing a port of Quake2 you must implement the following
- * two functions:
- *
- * QGL_Init() - loads libraries, assigns function pointers, etc.
- * QGL_Shutdown() - unloads libraries, NULLs function pointers
- *
- * This implementation should work for Windows and unixoid platforms,
- * other platforms may need an own implementation.
- *
- * =======================================================================
-"""
-from __future__ import annotations
+"""gl1's GL extensions (Yamagi's qgl.c and qgl.h): the extension functions
+the driver has, which gl1 calls when they are set, and the constants of
+the extensions and GL versions over 1.1 that it uses. PyOpenGL loads the
+functions; ``RI_Init`` sets them.
 
-"""
-#include "header/local.h"
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-# Q2PORT: PyOpenGL loads the GL entry points; RI_Init sets these to its
-# functions when the extension is there (None is the C's NULL)
+from collections.abc import Callable
+from dataclasses import dataclass, fields
+from typing import Any
 
-#
-# GL extensions
-#
-qglPointParameterf = None #void (APIENTRY *)(GLenum param, GLfloat value)
-qglPointParameterfv = None #void (APIENTRY *)(GLenum param, const GLfloat *value)
-qglColorTableEXT = None #void (APIENTRY *)(GLenum, GLenum, GLsizei, GLenum, GLenum, const GLvoid *)
-qglActiveTexture = None #void (APIENTRY *) (GLenum texture)
-qglClientActiveTexture = None #void (APIENTRY *) (GLenum texture)
-qglDiscardFramebufferEXT = None #void (APIENTRY *) (GLenum target, GLsizei numAttachments, const GLenum *attachments)
+# GL 1.4
+GL_POINT_SIZE_MIN = 0x8126
+GL_POINT_SIZE_MAX = 0x8127
+GL_POINT_DISTANCE_ATTENUATION = 0x8129
+GL_GENERATE_MIPMAP = 0x8191
 
-# =========================================================================
+# GL 1.3
+GL_TEXTURE0 = 0x84C0
+GL_TEXTURE1 = 0x84C1
+GL_MULTISAMPLE = 0x809D
+GL_COMBINE = 0x8570
+GL_RGB_SCALE = 0x8573
 
-def QGL_EXT_Reset(): #void (static)
+GL_SHARED_TEXTURE_PALETTE_EXT = 0x81FB  # EXT_shared_texture_palette
+GL_COLOR_INDEX8_EXT = 0x80E5  # EXT_paletted_texture
+GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE  # EXT_texture_filter_anisotropic
+GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FF
+GL_MULTISAMPLE_FILTER_HINT_NV = 0x8534  # NV_multisample_filter_hint
 
-	global qglPointParameterf, qglPointParameterfv, qglColorTableEXT, qglActiveTexture, \
-		qglClientActiveTexture, qglDiscardFramebufferEXT
+GLFunction = Callable[..., Any] | None
 
-	qglPointParameterf     = None
-	qglPointParameterfv    = None
-	qglColorTableEXT       = None
-	qglActiveTexture       = None
-	qglClientActiveTexture = None
-	qglDiscardFramebufferEXT = None
 
-# =========================================================================
+@dataclass(slots=True)
+class Extensions:
+    """The extension functions, None where the driver hasn't them."""
 
-def QGL_Shutdown(): #void
+    point_parameterf: GLFunction = None
+    point_parameterfv: GLFunction = None
+    color_table: GLFunction = None  # glColorTableEXT
+    active_texture: GLFunction = None
+    client_active_texture: GLFunction = None
+    discard_framebuffer: GLFunction = None  # GLES only
 
-	# Reset GL extension pointers
-	QGL_EXT_Reset()
+    def reset(self) -> None:
+        for f in fields(self):
+            setattr(self, f.name, None)
 
-# =========================================================================
 
-def QGL_Init(): #void
-
-	# Reset GL extension pointers
-	QGL_EXT_Reset()
+extensions = Extensions()

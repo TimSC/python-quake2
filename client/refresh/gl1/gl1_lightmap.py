@@ -1,371 +1,152 @@
+"""gl1's lightmaps (Yamagi's gl1_lightmap.c): packing the surfaces'
+lightmaps into blocks, their buffers and uploads, and the brush polygons
+with their texture and lightmap coordinates. Without multitexturing, block 0
+is the dynamic lightmap, rebuilt each frame for the dynamically lit surfaces.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
-Copyright (C) 1997-2001 Id Software, Inc.
 
-This program is free software; you can redistribute it and/or
-modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation; either version 2
-of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
-
-Lightmap handling
-#include "header/local.h"
-"""
-from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import OpenGL.GL as GL
 
 from client import ref
+from client.refresh import ref_shared
+from client.refresh.files import surf as files_surf
 from client.refresh.gl1 import gl1_image, gl1_light, gl1_main, gl1_surf
 from client.refresh.gl1.header import model
 from common import clientserver
 from common.header import shared
 
-# Meant for tile / deferred rendering platforms
-MAX_LIGHTMAP_COPIES = 3
+MAX_LIGHTMAP_COPIES = 3  # for tile (deferred) rendering platforms
 
-BLOCK_WIDTH	= 128
-BLOCK_HEIGHT	= 128
+BLOCK_WIDTH = 128
+BLOCK_HEIGHT = 128
 LIGHTMAP_BYTES = 4
 MAX_LIGHTMAPS = 128
 
 GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
 
-"""
-================
-LM_FreeLightmapBuffers
-================
-"""
-def LM_FreeLightmapBuffers():
-
-	for i in range(MAX_LIGHTMAPS):
-
-		if gl1_surf.gl_lms.lightmap_buffer[i]:
-
-			# the bytearrays are garbage-collected in Python
-			pass
-
-		gl1_surf.gl_lms.lightmap_buffer[i] = None
-
-
-"""
-================
-LM_AllocLightmapBuffer
-================
-"""
-def LM_AllocLightmapBuffer(buffer, clean): #int, qboolean
-
-	lightmap_size = BLOCK_WIDTH * BLOCK_HEIGHT * LIGHTMAP_BYTES
-
-	if not gl1_surf.gl_lms.lightmap_buffer[buffer]:
-
-		gl1_surf.gl_lms.lightmap_buffer[buffer] = bytearray(lightmap_size)
-
-	if not gl1_surf.gl_lms.lightmap_buffer[buffer]:
-
-		clientserver.error(shared.ERR_FATAL, "{}: Could not allocate lightmap buffer {}\n".format("LM_AllocLightmapBuffer", buffer) )
-
-	if clean:
-
-		for i in range(lightmap_size):
-			gl1_surf.gl_lms.lightmap_buffer[buffer][i] = 0
-
-
-"""
-================
-LM_InitBlock
-================
-"""
-def LM_InitBlock():
-
-	gl1_surf.gl_lms.allocated = [0] * BLOCK_WIDTH # memset( gl_lms.allocated, 0, sizeof(gl_lms.allocated) );
-
-	if gl1_main.gl_config.multitexture:
-
-		LM_AllocLightmapBuffer(gl1_surf.gl_lms.current_lightmap_texture, False)
-
-
-"""
-================
-LM_UploadBlock
-================
-"""
-def LM_UploadBlock(dynamic): #qboolean
-
-
-	#int height, i;
-	height = 0
-
-	texture = 0 if dynamic else gl1_surf.gl_lms.current_lightmap_texture
-	buffer = gl1_surf.gl_lms.current_lightmap_texture if gl1_main.gl_config.multitexture else 0
-
-	gl1_image.R_Bind( gl1_main.gl_state.lightmap_textures + texture )
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-
-	if dynamic:
-
-		for i in range(BLOCK_WIDTH):
-
-			if gl1_surf.gl_lms.allocated[i] > height:
-
-				height = gl1_surf.gl_lms.allocated[i]
-
-		GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, BLOCK_WIDTH,
-				height, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
-				bytes(gl1_surf.gl_lms.lightmap_buffer[buffer]))
-
-	else:
-		GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT,
-				BLOCK_WIDTH, BLOCK_HEIGHT,
-				0, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
-				bytes(gl1_surf.gl_lms.lightmap_buffer[buffer]))
-
-		if gl1_main.gl_config.tilerendering and buffer != 0:
-
-			# Upload to all lightmap copies
-			for i in range(1, MAX_LIGHTMAP_COPIES):
-
-				gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + (MAX_LIGHTMAPS * i) + texture)
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-				GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT,
-						BLOCK_WIDTH, BLOCK_HEIGHT,
-						0, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
-						bytes(gl1_surf.gl_lms.lightmap_buffer[buffer]))
-
-		gl1_surf.gl_lms.current_lightmap_texture += 1
-		if gl1_surf.gl_lms.current_lightmap_texture == MAX_LIGHTMAPS:
-
-			clientserver.error(shared.ERR_DROP, "{}: MAX_LIGHTMAPS exceeded\n".format("LM_UploadBlock") )
-
-
-"""
-================
-LM_AllocBlock
-
-returns a texture number and the position inside it
-================
-"""
-def LM_AllocBlock (w, h): #int, int (returns qboolean, int x, int y)
-
-	#int i, j, best, best2;
-	x = y = 0
-
-	best = BLOCK_HEIGHT
-
-	for i in range(BLOCK_WIDTH-w):
-
-		best2 = 0
-
-		for j in range(w):
-
-			if gl1_surf.gl_lms.allocated[i+j] >= best:
-				break
-			if gl1_surf.gl_lms.allocated[i+j] > best2:
-				best2 = gl1_surf.gl_lms.allocated[i+j]
-
-		else: # j == w
-			# this is a valid spot
-			x = i
-			y = best = best2
-
-	if best + h > BLOCK_HEIGHT:
-		return False, x, y
-
-	for i in range(w):
-		gl1_surf.gl_lms.allocated[x + i] = best + h
-
-	return True, x, y
-
-
-"""
-================
-LM_BuildPolygonFromSurface
-================
-"""
-def LM_BuildPolygonFromSurface(currentmodel, fa): #model_t *, msurface_t *
-
-	"""
-	int i, lindex, lnumverts;
-	medge_t		*pedges, *r_pedge;
-	float		*vec;
-	float		s, t;
-	glpoly_t	*poly;
-	vec3_t		total;
-	"""
-	total = np.zeros((3,), dtype=np.float32)
-
-	# reconstruct the polygon
-	pedges = currentmodel.edges
-	lnumverts = fa.numedges
-
-	shared.VectorClear (total)
-	#
-	# draw texture
-	#
-	poly = model.glpoly_t() # Hunk_Alloc (sizeof(glpoly_t) + (lnumverts-4) * VERTEXSIZE*sizeof(float));
-	poly.verts = np.zeros((lnumverts, model.VERTEXSIZE), dtype=np.float32)
-	poly.flags = fa.flags
-	fa.polys.insert(0, poly) # poly->next = fa->polys; fa->polys = poly;
-	poly.numverts = lnumverts
-
-	for i in range(lnumverts):
-
-		lindex = int(currentmodel.surfedges[fa.firstedge + i])
-
-		if lindex > 0:
-
-			r_pedge = pedges[lindex]
-			vec = currentmodel.vertexes[r_pedge.v[0]].position
-
-		else:
-
-			r_pedge = pedges[-lindex]
-			vec = currentmodel.vertexes[r_pedge.v[1]].position
-
-		s = shared.DotProduct (vec, fa.texinfo.vecs[0]) + fa.texinfo.vecs[0][3]
-		s /= fa.texinfo.image.width
-
-		t = shared.DotProduct (vec, fa.texinfo.vecs[1]) + fa.texinfo.vecs[1][3]
-		t /= fa.texinfo.image.height
-
-		shared.VectorAdd (total, vec, total)
-		poly.verts[i][:3] = vec # VectorCopy (vec, poly->verts[i]);
-		poly.verts[i][3] = s
-		poly.verts[i][4] = t
-
-		#
-		# lightmap texture coordinates
-		#
-		s = shared.DotProduct (vec, fa.texinfo.vecs[0]) + fa.texinfo.vecs[0][3]
-		s -= fa.texturemins[0]
-		s += fa.light_s*16
-		s += 8
-		s /= BLOCK_WIDTH*16 #fa->texinfo->texture->width;
-
-		t = shared.DotProduct (vec, fa.texinfo.vecs[1]) + fa.texinfo.vecs[1][3]
-		t -= fa.texturemins[1]
-		t += fa.light_t*16
-		t += 8
-		t /= BLOCK_HEIGHT*16 #fa->texinfo->texture->height;
-
-		poly.verts[i][5] = s
-		poly.verts[i][6] = t
-
-	poly.numverts = lnumverts
-
-
-"""
-================
-LM_CreateSurfaceLightmap
-================
-"""
-def LM_CreateSurfaceLightmap (surf): #msurface_t *
-
-	#int smax, tmax, buffer;
-	#byte	*base;
-
-	if surf.flags & (model.SURF_DRAWSKY|model.SURF_DRAWTURB):
-		return
-
-	smax = (surf.extents[0]>>4)+1
-	tmax = (surf.extents[1]>>4)+1
-
-	ok, surf.light_s, surf.light_t = LM_AllocBlock( smax, tmax )
-	if not ok:
-
-		LM_UploadBlock( False )
-		LM_InitBlock()
-
-		ok, surf.light_s, surf.light_t = LM_AllocBlock( smax, tmax )
-		if not ok:
-
-			clientserver.error(shared.ERR_FATAL, "{}: Consecutive calls to LM_AllocBlock({},{}) failed\n".format("LM_CreateSurfaceLightmap", smax, tmax) )
-
-	surf.lightmaptexturenum = gl1_surf.gl_lms.current_lightmap_texture
-	buffer = surf.lightmaptexturenum if gl1_main.gl_config.multitexture else 0
-
-	base = (surf.light_t * BLOCK_WIDTH + surf.light_s) * LIGHTMAP_BYTES
-
-	gl1_light.R_SetCacheState( surf )
-	gl1_light.R_BuildLightMap (surf, memoryview(gl1_surf.gl_lms.lightmap_buffer[buffer])[base:], BLOCK_WIDTH*LIGHTMAP_BYTES)
-
-
-"""
-================
-LM_BeginBuildingLightmaps
-================
-"""
-def LM_BeginBuildingLightmaps (m): #model_t *
-
-
-	"""
-	static lightstyle_t	lightstyles[MAX_LIGHTSTYLES];
-	int				i;
-	"""
-
-	gl1_surf.gl_lms.allocated = [0] * BLOCK_WIDTH # memset( gl_lms.allocated, 0, sizeof(gl_lms.allocated) );
-	LM_FreeLightmapBuffers()
-
-	gl1_main.r_framecount = 1		# no dlightcache
-
-	#
-	# setup the base lightstyles so the lightmaps won't have to be regenerated
-	# the first time they're seen
-	#
-	lightstyles = []
-	for i in range(shared.MAX_LIGHTSTYLES):
-
-		ls = ref.LightStyle()
-		ls.rgb[0] = 1
-		ls.rgb[1] = 1
-		ls.rgb[2] = 1
-		ls.white = 3
-		lightstyles.append(ls)
-
-	gl1_main.r_newrefdef.lightstyles = lightstyles
-
-	if not gl1_main.gl_state.lightmap_textures:
-
-		gl1_main.gl_state.lightmap_textures = gl1_image.TEXNUM_LIGHTMAPS
-
-	gl1_surf.gl_lms.current_lightmap_texture = 1
-
-	if gl1_main.gl_config.multitexture:
-
-		LM_AllocLightmapBuffer(gl1_surf.gl_lms.current_lightmap_texture, False)
-		return
-
-	# dynamic lightmap for classic rendering path (no multitexture)
-	LM_AllocLightmapBuffer(0, True)
-
-	# initialize the dynamic lightmap texture
-	gl1_image.R_Bind( gl1_main.gl_state.lightmap_textures + 0 )
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-	GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT,
-			BLOCK_WIDTH, BLOCK_HEIGHT,
-			0, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
-			bytes(gl1_surf.gl_lms.lightmap_buffer[0]))
-
-
-"""
-================
-LM_EndBuildingLightmaps
-================
-"""
-def LM_EndBuildingLightmaps ():
-
-
-	LM_UploadBlock( False )
+def free_lightmap_buffers() -> None:
+    gl1_surf.gl_lms.lightmap_buffer[:] = [None] * MAX_LIGHTMAPS
+
+
+def alloc_lightmap_buffer(buffer: int, clean: bool) -> None:
+    """Makes the buffer if it isn't there; clean empties it."""
+    buffers = gl1_surf.gl_lms.lightmap_buffer
+    size = BLOCK_WIDTH * BLOCK_HEIGHT * LIGHTMAP_BYTES
+    if not buffers[buffer]:
+        buffers[buffer] = bytearray(size)
+    elif clean:
+        buffers[buffer][:] = bytes(size)
+
+
+def init_block() -> None:
+    gl1_surf.gl_lms.blocks.clear()
+    if gl1_main.gl_config.multitexture:
+        alloc_lightmap_buffer(gl1_surf.gl_lms.current_lightmap_texture, False)
+
+
+def _upload(texture: int, data: bytes) -> None:
+    gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + texture)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, BLOCK_WIDTH, BLOCK_HEIGHT, 0,
+                    GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE, data)
+
+
+def upload_block(dynamic: bool) -> None:
+    """Uploads the block: the dynamic one's used rows, or the current one
+    (then the next block is current)."""
+    lms = gl1_surf.gl_lms
+    buffer = lms.current_lightmap_texture if gl1_main.gl_config.multitexture else 0
+    data = bytes(lms.lightmap_buffer[buffer])
+    if dynamic:
+        gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, BLOCK_WIDTH, max(lms.blocks.allocated),
+                           GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE, data)
+        return
+
+    texture = lms.current_lightmap_texture
+    _upload(texture, data)
+    if gl1_main.gl_config.tilerendering and buffer != 0:
+        for copy in range(1, MAX_LIGHTMAP_COPIES):
+            _upload(MAX_LIGHTMAPS * copy + texture, data)
+    lms.current_lightmap_texture += 1
+    if lms.current_lightmap_texture == MAX_LIGHTMAPS:
+        clientserver.error(shared.ERR_DROP, "LM_UploadBlock: MAX_LIGHTMAPS exceeded\n")
+
+
+def alloc_block(width: int, height: int) -> tuple[int, int] | None:
+    """A place in the current block, or None if it is full."""
+    return gl1_surf.gl_lms.blocks.alloc(width, height)
+
+
+def build_polygon_from_surface(brush: Any, surface: ref_shared.Surface) -> None:
+    """The surface's polygon: rows of xyz, the texture's st and the lightmap's st."""
+    corners = files_surf.polygon_vertices(brush, surface, BLOCK_WIDTH, BLOCK_HEIGHT)
+    poly = model.Poly()
+    poly.verts = np.zeros((len(corners), model.VERTEX_SIZE), dtype=np.float32)
+    poly.flags = surface.flags
+    poly.num_verts = len(corners)
+    surface.polys.insert(0, poly)
+    for row, (position, s, t, lightmap_s, lightmap_t) in zip(poly.verts, corners, strict=True):
+        row[:3] = position
+        row[3:7] = (s, t, lightmap_s, lightmap_t)
+
+
+def create_surface_lightmap(surface: ref_shared.Surface) -> None:
+    """Places the surface's lightmap in a block (the next if this one is full)
+    and builds it there."""
+    if surface.flags & (ref_shared.SURF_DRAWSKY | ref_shared.SURF_DRAWTURB):
+        return
+    width = (surface.extents[0] >> 4) + 1
+    height = (surface.extents[1] >> 4) + 1
+    place = alloc_block(width, height)
+    if place is None:
+        upload_block(False)
+        init_block()
+        place = alloc_block(width, height)
+        if place is None:
+            clientserver.error(shared.ERR_FATAL, "LM_CreateSurfaceLightmap: Consecutive calls "
+                               f"to LM_AllocBlock({width},{height}) failed\n")
+    surface.light_s, surface.light_t = place
+    surface.lightmap_texture = gl1_surf.gl_lms.current_lightmap_texture
+    buffer = surface.lightmap_texture if gl1_main.gl_config.multitexture else 0
+    base = (surface.light_t * BLOCK_WIDTH + surface.light_s) * LIGHTMAP_BYTES
+    gl1_light.R_SetCacheState(surface)
+    gl1_light.R_BuildLightMap(surface, memoryview(gl1_surf.gl_lms.lightmap_buffer[buffer])[base:],
+                              BLOCK_WIDTH * LIGHTMAP_BYTES)
+
+
+def begin_building_lightmaps(brush: Any) -> None:
+    lms = gl1_surf.gl_lms
+    lms.blocks.clear()
+    free_lightmap_buffers()
+    gl1_main.r_framecount = 1  # no dlight cache
+
+    # the base light styles, so the lightmaps aren't built again when first seen
+    styles = [ref.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
+    for style in styles:
+        style.rgb[:] = 1
+        style.white = 3
+    gl1_main.r_newrefdef.lightstyles = styles
+
+    if not gl1_main.gl_state.lightmap_textures:
+        gl1_main.gl_state.lightmap_textures = gl1_image.TEXNUM_LIGHTMAPS
+    lms.current_lightmap_texture = 1
+    if gl1_main.gl_config.multitexture:
+        alloc_lightmap_buffer(lms.current_lightmap_texture, False)
+        return
+
+    # the dynamic lightmap, for drawing without multitexturing
+    alloc_lightmap_buffer(0, True)
+    _upload(0, bytes(lms.lightmap_buffer[0]))
+
+
+def end_building_lightmaps() -> None:
+    upload_block(False)

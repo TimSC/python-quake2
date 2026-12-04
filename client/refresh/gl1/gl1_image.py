@@ -34,7 +34,6 @@ from client.refresh import ref_shared
 from client.refresh.files import images as files_images
 from client.refresh.files import pcx as files_pcx
 from client.refresh.gl1 import gl1_draw, gl1_light, gl1_main, gl1_model, gl1_scrap, qgl
-from client.refresh.gl1.header import qgl as qgl_h
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -44,8 +43,6 @@ from common.shared import shared as shared_c
 #include <limits.h>
 """
 
-# Q2PORT: imagetype_t is ref_shared.h's, as in the C (the shared loaders in files/ use it too)
-imagetype_t = ref_shared.imagetype_t
 
 # from header/local.h
 class image_t:
@@ -57,7 +54,7 @@ class image_t:
 	def clear(self): # memset (image, 0, sizeof(*image))
 
 		self.name = "" #char	[MAX_QPATH], game path, including extension
-		self.type = imagetype_t.it_skin #imagetype_t
+		self.type = ref_shared.ImageType.SKIN #imagetype_t
 		self.width, self.height = 0, 0 #int, source image
 		self.upload_width, self.upload_height = 0, 0 #int, after power of two and picmip
 		self.registration_sequence = 0 #int, 0 = free
@@ -176,7 +173,7 @@ def R_SetTexturePalette(palette): #const unsigned [256]
 			temptable[i * 3 + 1] = (palette[i] >> 8) & 0xff
 			temptable[i * 3 + 2] = (palette[i] >> 16) & 0xff
 
-		qgl.qglColorTableEXT(qgl_h.GL_SHARED_TEXTURE_PALETTE_EXT, GL.GL_RGB,
+		qgl.extensions.color_table(qgl.GL_SHARED_TEXTURE_PALETTE_EXT, GL.GL_RGB,
 				256, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, bytes(temptable))
 
 def R_SelectTexture(texture): #GLenum (static)
@@ -187,8 +184,8 @@ def R_SelectTexture(texture): #GLenum (static)
 	gl1_main.gl_state.currenttmu = texture - GL.GL_TEXTURE0
 	gl1_main.gl_state.currenttarget = texture
 
-	qgl.qglActiveTexture(texture)
-	qgl.qglClientActiveTexture(texture)
+	qgl.extensions.active_texture(texture)
+	qgl.extensions.client_active_texture(texture)
 
 lastmodes = [-1, -1] #static int [MAX_TEXTURE_UNITS], in R_TexEnv
 
@@ -310,7 +307,7 @@ def R_TextureMode(string): #const char *
 
 		nolerp = False
 		# r_2D_unfiltered and r_nolerp_list allow rendering stuff unfiltered even if gl_filter_* is filtered
-		if unfiltered2D and glt.type == imagetype_t.it_pic:
+		if unfiltered2D and glt.type == ref_shared.ImageType.PIC:
 
 			# exception to that exception: stuff on the r_lerp_list
 			nolerp = (lerplist is None) or (glt.name not in lerplist) # strstr(lerplist, glt->name) == NULL
@@ -323,7 +320,7 @@ def R_TextureMode(string): #const char *
 
 			continue	# don't bother changing anything if texture was already set
 
-		if (glt.type != imagetype_t.it_pic) and (glt.type != imagetype_t.it_sky): # mipmapped texture
+		if (glt.type != ref_shared.ImageType.PIC) and (glt.type != ref_shared.ImageType.SKY): # mipmapped texture
 
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
@@ -331,7 +328,7 @@ def R_TextureMode(string): #const char *
 			# Set anisotropic filter if supported and enabled
 			if gl1_main.gl_config.anisotropic and gl1_main.gl_anisotropic.value:
 
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl_h.GL_TEXTURE_MAX_ANISOTROPY_EXT,
+				GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_TEXTURE_MAX_ANISOTROPY_EXT,
 						int(shared.Q_max(gl1_main.gl_anisotropic.value, 1.0)))
 
 		else: # texture has no mipmaps
@@ -453,15 +450,15 @@ def R_ImageList_f(): #void
 
 		texels += w * h
 
-		if image.type == imagetype_t.it_skin:
+		if image.type == ref_shared.ImageType.SKIN:
 			imageType = 'M'
-		elif image.type == imagetype_t.it_sprite:
+		elif image.type == ref_shared.ImageType.SPRITE:
 			imageType = 'S'
-		elif image.type == imagetype_t.it_wall:
+		elif image.type == ref_shared.ImageType.WALL:
 			imageType = 'W'
-		elif image.type == imagetype_t.it_pic:
+		elif image.type == ref_shared.ImageType.PIC:
 			imageType = 'P'
-		elif image.type == imagetype_t.it_sky:
+		elif image.type == ref_shared.ImageType.SKY:
 			imageType = 'Y'
 		else:
 			imageType = '?'
@@ -577,11 +574,11 @@ def R_Upload32Native(data, width, height, mipmap): #unsigned *, size_t, size_t, 
 		samples = Q2_GL_ALPHA_FORMAT
 		comp = gl_tex_alpha_format
 
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl_h.GL_GENERATE_MIPMAP, mipmap)
+	GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_GENERATE_MIPMAP, mipmap)
 	GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, comp, width,
 			height, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE,
 			bytes(data[:c * 4]))
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl_h.GL_GENERATE_MIPMAP, False)
+	GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_GENERATE_MIPMAP, False)
 	return samples == Q2_GL_ALPHA_FORMAT
 
 def R_Upload32Soft(data, width, height, mipmap): #unsigned *, size_t, size_t, qboolean (returns qboolean) (static)
@@ -662,13 +659,13 @@ def R_Upload32Soft(data, width, height, mipmap): #unsigned *, size_t, size_t, qb
 
 		if not mipmap:
 
-			if (qgl.qglColorTableEXT and gl1_main.gl1_palettedtexture.value and
+			if (qgl.extensions.color_table and gl1_main.gl1_palettedtexture.value and
 				(samples == Q2_GL_SOLID_FORMAT)):
 
 				uploaded_paletted = True
 				R_BuildPalettedTexture(paletted_texture, data,
 						scaled_width, scaled_height)
-				GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl_h.GL_COLOR_INDEX8_EXT,
+				GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl.GL_COLOR_INDEX8_EXT,
 						scaled_width, scaled_height, 0, GL.GL_COLOR_INDEX,
 						GL.GL_UNSIGNED_BYTE, bytes(paletted_texture[:scaled_width * scaled_height]))
 
@@ -689,13 +686,13 @@ def R_Upload32Soft(data, width, height, mipmap): #unsigned *, size_t, size_t, qb
 
 	R_LightScaleTexture(scaled, scaled_width, scaled_height, not mipmap)
 
-	if (qgl.qglColorTableEXT and gl1_main.gl1_palettedtexture.value and
+	if (qgl.extensions.color_table and gl1_main.gl1_palettedtexture.value and
 		(samples == Q2_GL_SOLID_FORMAT)):
 
 		uploaded_paletted = True
 		R_BuildPalettedTexture(paletted_texture, scaled,
 				scaled_width, scaled_height)
-		GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl_h.GL_COLOR_INDEX8_EXT,
+		GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl.GL_COLOR_INDEX8_EXT,
 				scaled_width, scaled_height, 0, GL.GL_COLOR_INDEX,
 				GL.GL_UNSIGNED_BYTE, bytes(paletted_texture[:scaled_width * scaled_height]))
 
@@ -727,13 +724,13 @@ def R_Upload32Soft(data, width, height, mipmap): #unsigned *, size_t, size_t, qb
 
 			miplevel += 1
 
-			if (qgl.qglColorTableEXT and gl1_main.gl1_palettedtexture.value and
+			if (qgl.extensions.color_table and gl1_main.gl1_palettedtexture.value and
 				(samples == Q2_GL_SOLID_FORMAT)):
 
 				uploaded_paletted = True
 				R_BuildPalettedTexture(paletted_texture, scaled,
 						scaled_width, scaled_height)
-				GL.glTexImage2D(GL.GL_TEXTURE_2D, miplevel, qgl_h.GL_COLOR_INDEX8_EXT,
+				GL.glTexImage2D(GL.GL_TEXTURE_2D, miplevel, qgl.GL_COLOR_INDEX8_EXT,
 						scaled_width, scaled_height, 0, GL.GL_COLOR_INDEX,
 						GL.GL_UNSIGNED_BYTE, bytes(paletted_texture[:scaled_width * scaled_height]))
 
@@ -775,7 +772,7 @@ def R_Upload32(data, width, height, mipmap): #unsigned *, size_t, size_t, qboole
 
 	if mipmap and gl1_main.gl_config.anisotropic and gl1_main.gl_anisotropic.value:
 
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl_h.GL_TEXTURE_MAX_ANISOTROPY_EXT,
+		GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_TEXTURE_MAX_ANISOTROPY_EXT,
 				int(shared.Q_max(gl1_main.gl_anisotropic.value, 1.0)))
 
 	return res
@@ -787,7 +784,7 @@ def R_Upload8(data, width, height, mipmap, is_sky): #byte *, int, int, qboolean,
 
 	if gl1_main.gl_config.palettedtexture and is_sky:
 
-		GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl_h.GL_COLOR_INDEX8_EXT,
+		GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl.GL_COLOR_INDEX8_EXT,
 				width, height, 0, GL.GL_COLOR_INDEX, GL.GL_UNSIGNED_BYTE,
 				bytes(data[:width * height]))
 
@@ -823,7 +820,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 	nolerp = False
 
 	default2Dnolerp = gl1_main.r_2D_unfiltered.value != 0.0 #qboolean
-	if default2Dnolerp and type == imagetype_t.it_pic:
+	if default2Dnolerp and type == ref_shared.ImageType.PIC:
 
 		# if r_2D_unfiltered is true(ish), nolerp should usually be true,
 		# *unless* the texture is on the r_lerp_list
@@ -865,7 +862,7 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 	image.height = height
 	image.type = type
 
-	if (type == imagetype_t.it_skin) and (bits == 8):
+	if (type == ref_shared.ImageType.SKIN) and (bits == 8):
 
 		files_images.flood_fill_skin(pic, width, height, d_8to24table)
 
@@ -899,14 +896,14 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 
 	# load little pics into the scrap
 	nonscrap = True # Q2PORT: the C's goto nonscrap
-	if (image.type == imagetype_t.it_pic) and (width <= gl1_scrap.BLOCK_WIDTH) and (height <= gl1_scrap.BLOCK_HEIGHT):
+	if (image.type == ref_shared.ImageType.PIC) and (width <= gl1_scrap.BLOCK_WIDTH) and (height <= gl1_scrap.BLOCK_HEIGHT):
 
-		texnum = -1
-		x, y = [0], [0] #int x, y;
+		found = None
+		first = 0 if nolerp else gl1_scrap.MAX_SCRAPS_NOLERP
 
 		if bits == 32:
 
-			texnum = gl1_scrap.Scrap_AllocBlock(width, height, x, y, pic, 0 if nolerp else gl1_scrap.MAX_SCRAPS_NOLERP)
+			found = gl1_scrap.scraps.alloc(width, height, pic, first)
 
 		elif bits == 8:
 
@@ -915,15 +912,16 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 			trans = files_images.palette_to_rgba(pic, width, height, d_8to24table)
 			if trans is not None:
 
-				texnum = gl1_scrap.Scrap_AllocBlock(width, height, x, y, trans, 0 if nolerp else gl1_scrap.MAX_SCRAPS_NOLERP)
+				found = gl1_scrap.scraps.alloc(width, height, trans, first)
 				#free(trans);
 
 		else:
 
 			clientserver.error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits per pixel, only 8 and 32 supported!\n") # Sys_Error
 
-		if texnum != -1:
+		if found is not None:
 
+			texnum, x, y = found
 			nonscrap = False
 
 			if nolerp and texnum >= gl1_scrap.MAX_SCRAPS_NOLERP:
@@ -933,10 +931,10 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 			image.texnum = TEXNUM_SCRAPS + texnum
 			image.scrap = True
 			image.has_alpha = True
-			image.sl = x[0] / gl1_scrap.SCRAP_WIDTH
-			image.sh = (x[0] + width) / gl1_scrap.SCRAP_WIDTH
-			image.tl = y[0] / gl1_scrap.SCRAP_HEIGHT
-			image.th = (y[0] + height) / gl1_scrap.SCRAP_HEIGHT
+			image.sl = x / gl1_scrap.SCRAP_WIDTH
+			image.sh = (x + width) / gl1_scrap.SCRAP_WIDTH
+			image.tl = y / gl1_scrap.SCRAP_HEIGHT
+			image.th = (y + height) / gl1_scrap.SCRAP_HEIGHT
 			image.upload_width = width
 			image.upload_height = height
 
@@ -972,20 +970,20 @@ def R_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, 
 					files_images.scale2x(pic, image_converted, width, height)
 
 				image.has_alpha = R_Upload8(image_converted, width * scale, height * scale,
-							(image.type != imagetype_t.it_pic and image.type != imagetype_t.it_sky),
-							image.type == imagetype_t.it_sky)
+							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY),
+							image.type == ref_shared.ImageType.SKY)
 				#free(image_converted);
 
 			else:
 
 				image.has_alpha = R_Upload8(pic, width, height,
-							(image.type != imagetype_t.it_pic and image.type != imagetype_t.it_sky),
-							image.type == imagetype_t.it_sky)
+							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY),
+							image.type == ref_shared.ImageType.SKY)
 
 		else:
 
 			image.has_alpha = R_Upload32(pic, width, height,
-						(image.type != imagetype_t.it_pic and image.type != imagetype_t.it_sky))
+						(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
 
 		image.upload_width = upload_width # after power of 2 and scales
 		image.upload_height = upload_height
@@ -1076,7 +1074,7 @@ def R_FindImage(originname, type): #const char *, imagetype_t (returns image_t *
 
 def RI_RegisterSkin(name): #const char * (returns struct image_s *)
 
-	return R_FindImage(name, imagetype_t.it_skin)
+	return R_FindImage(name, ref_shared.ImageType.SKIN)
 
 """
  * Any image that was not touched on
@@ -1104,7 +1102,7 @@ def R_FreeUnusedImages(): #void
 
 			continue # free image_t slot
 
-		if image.type == imagetype_t.it_pic:
+		if image.type == ref_shared.ImageType.PIC:
 
 			continue # don't free pics
 
@@ -1157,7 +1155,7 @@ def R_InitImages(): #void
 	#endif
 	g = shared.Q_max(g, 0.1)
 
-	gl1_scrap.Scrap_Init()
+	gl1_scrap.scraps.clear()
 
 	gl1_model.cache.registration_sequence = 1
 	image_max = 0

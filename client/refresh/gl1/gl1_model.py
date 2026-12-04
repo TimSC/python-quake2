@@ -24,21 +24,18 @@
  * =======================================================================
 """
 
-from client.refresh import model_cache
+from client.refresh import model_cache, ref_shared
 from client.refresh.gl1 import gl1_image, gl1_lightmap, gl1_main, gl1_warp
-from client.refresh.gl1.header import model
 
 cache = model_cache.ModelCache(model_cache.ModelHooks(
-    header=model,
-    new_model=model.model_t,
     find_image=lambda *args: gl1_image.R_FindImage(*args),
     notexture=lambda: gl1_main.r_notexture,
     subdivide_surface=lambda mod, surface: gl1_warp.R_SubdivideSurface(mod, surface),
     fix_surface_sky=lambda: bool(gl1_main.r_fixsurfsky.value),
-    begin_lightmaps=lambda mod: gl1_lightmap.LM_BeginBuildingLightmaps(mod),
-    create_surface_lightmap=lambda surface: gl1_lightmap.LM_CreateSurfaceLightmap(surface),
-    build_polygon=lambda mod, surface: gl1_lightmap.LM_BuildPolygonFromSurface(mod, surface),
-    end_lightmaps=lambda: gl1_lightmap.LM_EndBuildingLightmaps(),
+    begin_lightmaps=lambda mod: gl1_lightmap.begin_building_lightmaps(mod),
+    create_surface_lightmap=lambda surface: gl1_lightmap.create_surface_lightmap(surface),
+    build_polygon=lambda mod, surface: gl1_lightmap.build_polygon_from_surface(mod, surface),
+    end_lightmaps=lambda: gl1_lightmap.end_building_lightmaps(),
     load_file=lambda name: gl1_main.ri.FS_LoadFile(name),
     free_file=lambda buf: gl1_main.ri.FS_FreeFile(buf),
     cvar_get=lambda *args: gl1_main.ri.Cvar_Get(*args),
@@ -49,7 +46,7 @@ def Mod_Init() -> None:  # noqa: N802
     cache.init()
 
 
-def Mod_ClusterPVS(cluster: int, model_: model.model_t):  # noqa: N802
+def Mod_ClusterPVS(cluster: int, model_: ref_shared.Model):  # noqa: N802
     return cache.cluster_pvs(cluster, model_)
 
 
@@ -68,7 +65,7 @@ def RI_BeginRegistration(map_name: str) -> None:  # noqa: N802
     gl1_main.r_viewcluster = -1
 
 
-def RI_RegisterModel(name: str) -> model.model_t | None:  # noqa: N802
+def RI_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
     return cache.register(name, gl1_main.r_worldmodel)
 
 

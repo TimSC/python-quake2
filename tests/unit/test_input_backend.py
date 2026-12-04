@@ -1,4 +1,4 @@
-"""The input backend: SDL's keys as Quake II's, the window's events and the mouse."""
+"""The input backend: the window's keys as Quake II's, its events and the mouse."""
 
 from types import SimpleNamespace
 
@@ -6,7 +6,8 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
-from backends import sdl
+from backends import windowing
+from backends.keys import Keycode, KeyMod, MouseButton, Scancode
 from client.header import keyboard as kb
 from client.input import sdl2
 from common.header import shared
@@ -29,9 +30,9 @@ def backend(monkeypatch):
 @pytest.fixture
 def events(monkeypatch, backend):
     """The queue update reads, and the keys and characters it passes on."""
-    queue = []
-    monkeypatch.setattr(sdl, "_events", queue)
-    monkeypatch.setattr(sdl, "_windows", [])
+    system = windowing.WindowSystem()  # no windows: only the queued events
+    monkeypatch.setattr(windowing, "system", system)
+    queue = system.events
     got = []
     monkeypatch.setattr(sdl2.cl_keyboard, "key_event",
                         lambda key, down, special: got.append((key, down)))
@@ -41,42 +42,37 @@ def events(monkeypatch, backend):
     monkeypatch.setattr(sdl2.cl_main.client, "cvars", SimpleNamespace(paused=value(0)))
     monkeypatch.setattr(sdl2.vid.video, "cvars",
                         sdl2.vid.VideoCvars(gamma=value(1), fullscreen=value(0), renderer=None))
-    monkeypatch.setattr(sdl2.vid.glimp_sdl2, "GLimp_GrabInput", lambda grab: None)
+    monkeypatch.setattr(sdl2.game_window, "grab_input", lambda grab: None)
     monkeypatch.setattr(sdl2.system, "milliseconds", lambda: 1234)
     return SimpleNamespace(queue=queue, got=got)
 
 
-def key_event(scancode, keycode, down=True, mod=0):
-    event = sdl.SDL_Event()
-    event.type = sdl.SDL_KEYDOWN if down else sdl.SDL_KEYUP
-    event.key.keysym.scancode, event.key.keysym.sym, event.key.keysym.mod = scancode, keycode, mod
-    return event
+def key_event(scancode, keycode, down=True, mod=KeyMod.NONE):
+    return windowing.KeyEvent(down, keycode, scancode, mod)
 
 
 def test_translations():
-    assert sdl2.translate_keycode(sdl.SDLK_F15) == kb.K_F15
-    assert sdl2.translate_keycode(sdl.SDLK_RSHIFT) == kb.K_SHIFT
+    assert sdl2.translate_keycode(Keycode.F15) == kb.K_F15
+    assert sdl2.translate_keycode(Keycode.RSHIFT) == kb.K_SHIFT
     assert sdl2.translate_keycode(ord("a")) == 0
-    assert sdl2.translate_scancode(sdl.SDL_SCANCODE_Q) == kb.K_SC_Q
-    assert sdl2.translate_scancode(sdl.SDL_SCANCODE_INTERNATIONAL9) == kb.K_SC_INTERNATIONAL9
-    assert [sdl2.number_row_key(sdl.SDL_SCANCODE_1 + i) for i in range(10)] == [
+    assert sdl2.translate_scancode(Scancode.Q) == kb.K_SC_Q
+    assert sdl2.translate_scancode(Scancode.INTERNATIONAL9) == kb.K_SC_INTERNATIONAL9
+    assert [sdl2.number_row_key(Scancode.DIGIT_1 + i) for i in range(10)] == [
         ord(c) for c in "1234567890"]
-    assert sdl2.number_row_key(sdl.SDL_SCANCODE_A) is None
+    assert sdl2.number_row_key(Scancode.A) is None
 
 
 def test_keys_and_text(events, backend):
     events.queue += [
-        key_event(sdl.SDL_SCANCODE_1, ord("&")),  # AZERTY's 1 key is still 1
-        key_event(sdl.SDL_SCANCODE_A, ord("q"), down=False),
-        key_event(sdl.SDL_SCANCODE_KP_ENTER, sdl.SDLK_KP_ENTER),
-        key_event(sdl.SDL_SCANCODE_GRAVE, ord("`")),  # the console key
-        key_event(sdl.SDL_SCANCODE_GRAVE, ord("`"), mod=sdl.KMOD_SHIFT),  # not with shift
-        key_event(sdl.SDL_SCANCODE_GRAVE, ord("'")),  # a quote on its own key: typed
+        key_event(Scancode.DIGIT_1, ord("&")),  # AZERTY's 1 key is still 1
+        key_event(Scancode.A, ord("q"), down=False),
+        key_event(Scancode.KP_ENTER, Keycode.KP_ENTER),
+        key_event(Scancode.GRAVE, ord("`")),  # the console key
+        key_event(Scancode.GRAVE, ord("`"), mod=KeyMod.SHIFT),  # not with shift
+        key_event(Scancode.GRAVE, ord("'")),  # a quote on its own key: typed
     ]
     for text in ("`", "x", "\x7f"):
-        event = sdl.SDL_Event()
-        event.type, event.text.text = sdl.SDL_TEXTINPUT, text
-        events.queue.append(event)
+        events.queue.append(windowing.TextEvent(text))
     backend.update()
     assert events.got == [(ord("1"), True), (ord("q"), False), (kb.K_KP_ENTER, True),
                           (kb.K_CONSOLE, True), (ord("'"), True), "x"]
@@ -85,10 +81,8 @@ def test_keys_and_text(events, backend):
 
 def test_unknown_mouse_button_stops_the_frame(events, backend):
     # as the C: the events after it wait for the next frame
-    for button in (sdl.SDL_BUTTON_X2, 99, sdl.SDL_BUTTON_LEFT):
-        event = sdl.SDL_Event()
-        event.type, event.button.button = sdl.SDL_MOUSEBUTTONDOWN, button
-        events.queue.append(event)
+    for button in (MouseButton.X2, 99, MouseButton.LEFT):
+        events.queue.append(windowing.MouseButtonEvent(True, button, 0, 0))
     backend.update()
     assert events.got == [(kb.K_MOUSE5, True)] and backend.frame_time == 0
     backend.update()
@@ -96,9 +90,7 @@ def test_unknown_mouse_button_stops_the_frame(events, backend):
 
 
 def test_wheel_presses_and_releases(events, backend):
-    event = sdl.SDL_Event()
-    event.type, event.wheel.y = sdl.SDL_MOUSEWHEEL, -1
-    events.queue.append(event)
+    events.queue.append(windowing.MouseWheelEvent(0, -1, 0.0, -1.0))
     backend.update()
     assert events.got == [(kb.K_MWHEELDOWN, True), (kb.K_MWHEELDOWN, False)]
 

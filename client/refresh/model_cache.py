@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from client.refresh import ref_shared
+from client.refresh.ref_shared import Model, ModelType
 from common.header import shared
 from q2data import FormatError
 from q2data import bsp as q2bsp
@@ -54,8 +56,6 @@ def _print(text: str) -> None:
 class ModelHooks:
     """The renderer-specific parts of model loading."""
 
-    header: ModuleType                       # model_t / msurface_t / modtype_t / SURF_*
-    new_model: Callable[[], Any]
     find_image: Callable[..., Any]
     notexture: Callable[[], Any]             # the image for missing textures
     subdivide_surface: Callable[[Any, Any], None]   # (model, surface): cut up warps
@@ -74,7 +74,7 @@ class ModelCache:
 
     def __init__(self, hooks: ModelHooks) -> None:
         self.hooks = hooks
-        self.known = [hooks.new_model() for _ in range(MAX_MOD_KNOWN)]
+        self.known = [Model() for _ in range(MAX_MOD_KNOWN)]
         self.num_known = 0
         self.max_used = 0
         self.registration_sequence = 0
@@ -112,8 +112,8 @@ class ModelCache:
                 used += 1
             if not mod.name:
                 continue
-            _print(f"{mod.extradatasize:8} : {mod.name} {in_use}\n")
-            total += mod.extradatasize
+            _print(f"{mod.extra_data_size:8} : {mod.name} {in_use}\n")
+            total += mod.extra_data_size
         _print(f"Total resident: {total}\n")
         free = self.has_free_space()
         _print(f"Used {used} of {self.max_used} models"
@@ -124,7 +124,7 @@ class ModelCache:
 
     def free_all(self) -> None:
         for mod in self.known[:self.num_known]:
-            if mod.extradatasize:
+            if mod.extra_data_size:
                 self.free(mod)
 
     # ---------------------------------------------------------- registration
@@ -145,13 +145,13 @@ class ModelCache:
         if mod is None:
             return None
         mod.registration_sequence = self.registration_sequence
-        if mod.type == self.hooks.header.modtype_t.mod_brush:
-            for texinfo in mod.texinfo[:mod.numtexinfo]:
+        if mod.type == ModelType.BRUSH:
+            for texinfo in mod.texinfo[:mod.num_texinfo]:
                 texinfo.image.registration_sequence = self.registration_sequence
         else:
             # numframes is unused for SP2 but set anyway
-            mod.numframes = _lazy.files_models.reload_skins(
-                mod.skins, self.hooks.find_image, mod.extradata)
+            mod.num_frames = _lazy.files_models.reload_skins(
+                mod.skins, self.hooks.find_image, mod.extra_data)
         return mod
 
     def end_registration(self, image_has_free_space: Callable[[], bool],
@@ -176,7 +176,7 @@ class ModelCache:
                 i = int(name[1:])
             except ValueError:
                 i = 0
-            if i < 1 or i >= parent.numsubmodels:
+            if i < 1 or i >= parent.num_submodels:
                 _error("Mod_ForName: bad inline model number")
             return parent.submodels[i]
 
@@ -200,29 +200,28 @@ class ModelCache:
             mod.name = None
             return None
 
-        header = self.hooks.header
         ident = bytes(buf[:4])
         if ident in (q2md2.MD2_IDENT, q2sp2.SP2_IDENT):
             loaders = _lazy.files_models
             data = bytes(buf[:length])
             if ident == q2md2.MD2_IDENT:
-                mod.extradata = loaders.load_md2(name, data, mod.skins, self.hooks.find_image)
-                if mod.extradata is not None:
-                    mod.type = header.modtype_t.mod_alias
+                mod.extra_data = loaders.load_md2(name, data, mod.skins, self.hooks.find_image)
+                if mod.extra_data is not None:
+                    mod.type = ModelType.ALIAS
                     mod.mins[:] = -32
                     mod.maxs[:] = 32
             else:
-                mod.extradata = loaders.load_sp2(name, data, mod.skins, self.hooks.find_image)
-                if mod.extradata is not None:
-                    mod.type = header.modtype_t.mod_sprite
-            if mod.extradata is None:
+                mod.extra_data = loaders.load_sp2(name, data, mod.skins, self.hooks.find_image)
+                if mod.extra_data is not None:
+                    mod.type = ModelType.SPRITE
+            if mod.extra_data is None:
                 _error(f"Mod_ForName: Failed to load {name}")
         elif ident == q2bsp.BSP_IDENT:
             self._load_brush_model(mod, buf)
         else:
             _error(f"Mod_ForName: unknown fileid for {name}")
 
-        mod.extradatasize = length  # the file size stands in for the C's hunk size
+        mod.extra_data_size = length  # the file size stands in for the C's hunk size
         self.hooks.free_file(buf)
         return mod
 
@@ -233,38 +232,38 @@ class ModelCache:
             lumps = q2bsp.read_header(buffer)
         except FormatError as err:
             _error(f"Mod_LoadBrushModel: {mod.name} {err}")
-        mod.type = self.hooks.header.modtype_t.mod_brush
+        mod.type = ModelType.BRUSH
         name, base, lump = mod.name, buffer, q2bsp.Lump
 
         loaders = _lazy.files_models
         mod.vertexes = loaders.load_vertexes(name, base, lumps[lump.VERTICES])
-        mod.numvertexes = len(mod.vertexes)
+        mod.num_vertexes = len(mod.vertexes)
         # one more edge, as Yamagi's (for the software renderer's sky box)
         mod.edges = loaders.load_edges(name, base, lumps[lump.EDGES], 1)
-        mod.numedges = len(mod.edges) - 1
+        mod.num_edges = len(mod.edges) - 1
         mod.surfedges = loaders.load_surfedges(name, base, lumps[lump.SURF_EDGES])
-        mod.numsurfedges = len(mod.surfedges)
-        mod.lightdata = loaders.load_lighting(base, lumps[lump.LIGHTING])
+        mod.num_surfedges = len(mod.surfedges)
+        mod.light_data = loaders.load_lighting(base, lumps[lump.LIGHTING])
         mod.planes = loaders.load_planes(name, base, lumps[lump.PLANES])
-        mod.numplanes = len(mod.planes)
+        mod.num_planes = len(mod.planes)
         mod.texinfo = loaders.load_texinfo(name, base, lumps[lump.TEXINFO],
                                            self.hooks.find_image, self.hooks.notexture())
-        mod.numtexinfo = len(mod.texinfo)
+        mod.num_texinfo = len(mod.texinfo)
         self._load_faces(mod, base, lumps[lump.FACES])
         self._load_marksurfaces(mod, base, lumps[lump.LEAF_FACES])
         mod.vis = loaders.load_visibility(base, lumps[lump.VISIBILITY])
         self._load_leafs(mod, base, lumps[lump.LEAFS])
-        mod.nodes = loaders.load_nodes(name, mod.planes, mod.leafs, mod.numleafs, base,
+        mod.nodes = loaders.load_nodes(name, mod.planes, mod.leafs, mod.num_leafs, base,
                                        lumps[lump.NODES])
-        mod.numnodes = len(mod.nodes)
+        mod.num_nodes = len(mod.nodes)
         self._load_submodels(mod, base, lumps[lump.MODELS])
-        mod.numframes = 2  # regular and alternate animation
+        mod.num_frames = 2  # regular and alternate animation
 
     def _load_submodels(self, mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
         rows = _lazy.files_models.lump_rows(f"Mod_LoadSubmodels: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.MODELS)
         mod.submodels = []
-        mod.numsubmodels = len(rows)
+        mod.num_submodels = len(rows)
         for i, row in enumerate(rows):
             # the first copies the world as its template, the others the first
             out = copy.copy(mod if i == 0 else mod.submodels[0])
@@ -280,22 +279,22 @@ class ModelCache:
                 out.maxs[j] = row.maxs[j] + 1
                 out.origin[j] = row.origin[j]
             out.radius = _lazy.files_pvs.radius_from_bounds(out.mins, out.maxs)
-            out.firstnode = row.headnode
-            out.firstmodelsurface = row.firstface
-            out.nummodelsurfaces = row.numfaces
-            out.numleafs = 0  # visleafs
-            if out.firstnode >= mod.numnodes:
+            out.first_node = row.headnode
+            out.first_model_surface = row.firstface
+            out.num_model_surfaces = row.numfaces
+            out.num_leafs = 0  # visleafs
+            if out.first_node >= mod.num_nodes:
                 _error(f"Mod_LoadSubmodels: Inline model {i} has bad firstnode")
             mod.submodels.append(out)
 
     @staticmethod
     def _surface_extents(mod: Any, surface: Any) -> None:
-        """Fill in surface.texturemins and surface.extents."""
+        """Fill in surface.texture_mins and surface.extents."""
         mins = [999999.0, 999999.0]
         maxs = [-99999.0, -99999.0]
         vecs = surface.texinfo.vecs
-        for i in range(surface.numedges):
-            e = mod.surfedges[surface.firstedge + i]
+        for i in range(surface.num_edges):
+            e = mod.surfedges[surface.first_edge + i]
             v = mod.vertexes[mod.edges[e].v[0] if e >= 0 else mod.edges[-e].v[1]].position
             for j in range(2):
                 value = v[0] * vecs[j][0] + v[1] * vecs[j][1] + v[2] * vecs[j][2] + vecs[j][3]
@@ -303,28 +302,28 @@ class ModelCache:
                 maxs[j] = max(maxs[j], value)
         for i in range(2):
             low, high = math.floor(mins[i] / 16), math.ceil(maxs[i] / 16)
-            surface.texturemins[i] = low * 16
+            surface.texture_mins[i] = low * 16
             surface.extents[i] = (high - low) * 16
 
     def _load_faces(self, mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
-        hooks, header = self.hooks, self.hooks.header
+        hooks = self.hooks
         rows = _lazy.files_models.lump_rows(f"Mod_LoadFaces: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.FACES)
         mod.surfaces = []
-        mod.numsurfaces = len(rows)
+        mod.num_surfaces = len(rows)
         hooks.begin_lightmaps(mod)
         for row in rows:
-            out = header.msurface_t()
+            out = ref_shared.Surface()
             mod.surfaces.append(out)
-            out.firstedge = row.firstedge
-            out.numedges = row.numedges
-            out.flags = header.SURF_PLANEBACK if row.side else 0
+            out.first_edge = row.firstedge
+            out.num_edges = row.numedges
+            out.flags = ref_shared.SURF_PLANEBACK if row.side else 0
             out.polys = []
 
-            if row.planenum < 0 or row.planenum >= mod.numplanes:
+            if row.planenum < 0 or row.planenum >= mod.num_planes:
                 _error(f"Mod_LoadFaces: Incorrect {row.planenum} planenum.")
             out.plane = mod.planes[row.planenum]
-            if row.texinfo < 0 or row.texinfo >= mod.numtexinfo:
+            if row.texinfo < 0 or row.texinfo >= mod.num_texinfo:
                 _error("Mod_LoadFaces: bad texinfo number")
             out.texinfo = mod.texinfo[row.texinfo]
             self._surface_extents(mod, out)
@@ -332,18 +331,18 @@ class ModelCache:
             # lighting info
             out.styles = list(row.styles)
             offset = row.lightofs
-            out.samples = None if offset == -1 else memoryview(mod.lightdata)[offset:]
+            out.samples = None if offset == -1 else memoryview(mod.light_data)[offset:]
 
             # drawing flags
             flags = out.texinfo.flags
             if flags & shared.SURF_WARP:
-                out.flags |= header.SURF_DRAWTURB
+                out.flags |= ref_shared.SURF_DRAWTURB
                 for i in range(2):
                     out.extents[i] = 16384
-                    out.texturemins[i] = -8192
+                    out.texture_mins[i] = -8192
                 hooks.subdivide_surface(mod, out)  # cut up the polygon for warps
             if hooks.fix_surface_sky() and flags & shared.SURF_SKY:
-                out.flags |= header.SURF_DRAWSKY
+                out.flags |= ref_shared.SURF_DRAWSKY
 
             # lightmaps and polygons
             if not flags & (shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66
@@ -355,14 +354,12 @@ class ModelCache:
 
     @staticmethod
     def _load_leafs(mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
-        from client.refresh import ref_shared
-
         rows = _lazy.files_models.lump_rows(f"Mod_LoadLeafs: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.LEAFS)
         mod.leafs = []
-        mod.numleafs = len(rows)
+        mod.num_leafs = len(rows)
         for row in rows:
-            out = ref_shared.mleaf_t()
+            out = ref_shared.Leaf()
             mod.leafs.append(out)
             for j in range(3):
                 # floats, as the C's float minmaxs (much faster in R_CullBox
@@ -373,10 +370,10 @@ class ModelCache:
             out.cluster = row.cluster
             out.area = row.area
             first = row.firstleafface & 0xFFFF
-            out.nummarksurfaces = row.numleaffaces & 0xFFFF
+            out.num_mark_surfaces = row.numleaffaces & 0xFFFF
             # a slice of the model's marksurfaces, the C's pointer into them
-            out.firstmarksurface = mod.marksurfaces[first:first + out.nummarksurfaces]
-            if first + out.nummarksurfaces > mod.nummarksurfaces:
+            out.mark_surfaces = mod.mark_surfaces[first:first + out.num_mark_surfaces]
+            if first + out.num_mark_surfaces > mod.num_mark_surfaces:
                 _error(f"Mod_LoadLeafs: wrong marksurfaces position in {mod.name}")
 
     @staticmethod
@@ -385,9 +382,9 @@ class ModelCache:
         numbers = _lazy.files_models.lump_records(
             f"Mod_LoadMarksurfaces: funny lump size in {mod.name}", base, lump,
             q2bsp.Lump.LEAF_FACES).astype(np.int16).tolist()
-        mod.marksurfaces = []
-        mod.nummarksurfaces = len(numbers)
+        mod.mark_surfaces = []
+        mod.num_mark_surfaces = len(numbers)
         for j in numbers:
-            if j < 0 or j >= mod.numsurfaces:
+            if j < 0 or j >= mod.num_surfaces:
                 _error("Mod_LoadMarksurfaces: bad surface number")
-            mod.marksurfaces.append(mod.surfaces[j])
+            mod.mark_surfaces.append(mod.surfaces[j])

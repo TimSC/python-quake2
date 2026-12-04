@@ -153,9 +153,9 @@ def R_SubdividePolygon(numverts, verts, warpface): #int, float *, msurface_t *
 		return
 
 	# add a point in the center to help keep warp valid
-	poly = model.glpoly_t(numverts + 2) # Hunk_Alloc(sizeof(glpoly_t) + ((numverts - 4) + 2) * sizeof(gl3_3D_vtx_t))
+	poly = model.Poly(numverts + 2) # Hunk_Alloc(sizeof(glpoly_t) + ((numverts - 4) + 2) * sizeof(gl3_3D_vtx_t))
 	warpface.polys.insert(0, poly) # poly->next = warpface->polys; warpface->polys = poly;
-	poly.numverts = numverts + 2
+	poly.num_verts = numverts + 2
 	total_s = 0
 	total_t = 0
 
@@ -199,9 +199,9 @@ def GL3_SubdivideSurface(fa, loadmodel): #msurface_t *, gl3model_t*
 	# convert edges back to a normal polygon
 	numverts = 0
 
-	for i in range(fa.numedges):
+	for i in range(fa.num_edges):
 
-		lindex = loadmodel.surfedges[fa.firstedge + i]
+		lindex = loadmodel.surfedges[fa.first_edge + i]
 
 		if lindex > 0:
 
@@ -247,7 +247,7 @@ def GL3_EmitWaterPolys(fa, drawCmd): #msurface_t *, gl3drawCmd_t
 
 	for bp in fa.polys: # for (bp = fa->polys; bp != NULL; bp = bp->next)
 
-		gl3_main.GL3_Add3DdrawCmdToBatch(bp.vertices, bp.numverts, GL.GL_TRIANGLE_FAN, drawCmd)
+		gl3_main.GL3_Add3DdrawCmdToBatch(bp.vertices, bp.num_verts, GL.GL_TRIANGLE_FAN, drawCmd)
 
 # ########### below: Sky-specific stuff ##########
 
@@ -323,7 +323,7 @@ def GL3_SetSky(name, rotate, axis): #const char *, float, vec3_t
 
 			clientserver.printf("{}: can't load {}:{} sky\n".format(
 				"GL3_SetSky", skyname, suf[i]))
-			image = gl3_misc.gl3_notexture
+			image = gl3_misc.notexture
 
 		sky_images[i] = image
 
@@ -535,9 +535,9 @@ def GL3_AddSkySurface(fa): #msurface_t *
 	# calculate vertex values for sky box
 	for p in fa.polys:
 
-		verts = (p.vertices["pos"][:p.numverts] - gl3_main.gl3_origin).astype(np.float32) # VectorSubtract(p->vertices[i].pos, gl3_origin, verts[i])
+		verts = (p.vertices["pos"][:p.num_verts] - gl3_main.gl3_origin).astype(np.float32) # VectorSubtract(p->vertices[i].pos, gl3_origin, verts[i])
 
-		ClipSkyPolygon(p.numverts, verts, 0)
+		ClipSkyPolygon(p.num_verts, verts, 0)
 
 def GL3_ClearSkyBox(): #void
 
@@ -624,13 +624,13 @@ def GL3_DrawSkyBox(): #void
 	# glPushMatrix();
 
 	# glTranslatef(gl3_origin[0], gl3_origin[1], gl3_origin[2]);
-	transl = hmm.HMM_Vec3(gl3_main.gl3_origin[0], gl3_main.gl3_origin[1], gl3_main.gl3_origin[2])
-	modMVmat = hmm.HMM_Translate(transl)
+	transl = hmm.vec3(gl3_main.gl3_origin[0], gl3_main.gl3_origin[1], gl3_main.gl3_origin[2])
+	modMVmat = hmm.translate(transl)
 	if skyrotate != 0.0:
 
 		# glRotatef(r_newrefdef.time * skyrotate, skyaxis[0], skyaxis[1], skyaxis[2]);
-		rotAxis = hmm.HMM_Vec3(skyaxis[0], skyaxis[1], skyaxis[2])
-		modMVmat = hmm.HMM_MultiplyMat4(modMVmat, hmm.HMM_Rotate(gl3_main.r_newrefdef.time * skyrotate, rotAxis))
+		rotAxis = hmm.vec3(skyaxis[0], skyaxis[1], skyaxis[2])
+		modMVmat = hmm.multiply(modMVmat, hmm.rotate(gl3_main.r_newrefdef.time * skyrotate, rotAxis))
 
 	gl3_main.GL3_SetDrawCmdTransMatrix(drawCmd, modMVmat)
 
@@ -641,7 +641,7 @@ def GL3_DrawSkyBox(): #void
 
 	for i in range(6):
 
-		skyVertices = np.zeros(4, dtype=model.gl3_3D_vtx_t) #gl3_3D_vtx_t [4]
+		skyVertices = np.zeros(4, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [4]
 
 		if skyrotate != 0.0:
 

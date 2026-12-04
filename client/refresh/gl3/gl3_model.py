@@ -25,21 +25,18 @@
  * =======================================================================
 """
 
-from client.refresh import model_cache
+from client.refresh import model_cache, ref_shared
 from client.refresh.gl3 import gl3_image, gl3_lightmap, gl3_main, gl3_misc, gl3_warp
-from client.refresh.gl3.header import model
 
 cache = model_cache.ModelCache(model_cache.ModelHooks(
-    header=model,
-    new_model=model.gl3model_t,
     find_image=lambda *args: gl3_image.GL3_FindImage(*args),
-    notexture=lambda: gl3_misc.gl3_notexture,
+    notexture=lambda: gl3_misc.notexture,
     subdivide_surface=lambda mod, surface: gl3_warp.GL3_SubdivideSurface(surface, mod),
     fix_surface_sky=lambda: bool(gl3_main.r_fixsurfsky.value),
-    begin_lightmaps=lambda mod: gl3_lightmap.GL3_LM_BeginBuildingLightmaps(mod),
-    create_surface_lightmap=lambda surface: gl3_lightmap.GL3_LM_CreateSurfaceLightmap(surface),
-    build_polygon=lambda mod, surface: gl3_lightmap.GL3_LM_BuildPolygonFromSurface(mod, surface),
-    end_lightmaps=lambda: gl3_lightmap.GL3_LM_EndBuildingLightmaps(),
+    begin_lightmaps=lambda mod: gl3_lightmap.begin_building_lightmaps(mod),
+    create_surface_lightmap=lambda surface: gl3_lightmap.create_surface_lightmap(surface),
+    build_polygon=lambda mod, surface: gl3_lightmap.build_polygon_from_surface(mod, surface),
+    end_lightmaps=lambda: gl3_lightmap.end_building_lightmaps(),
     load_file=lambda name: gl3_main.ri.FS_LoadFile(name),
     free_file=lambda buf: gl3_main.ri.FS_FreeFile(buf),
     cvar_get=lambda *args: gl3_main.ri.Cvar_Get(*args),
@@ -50,7 +47,7 @@ def GL3_Mod_Init() -> None:  # noqa: N802
     cache.init()
 
 
-def GL3_Mod_ClusterPVS(cluster: int, model_: model.gl3model_t):  # noqa: N802
+def GL3_Mod_ClusterPVS(cluster: int, model_: ref_shared.Model):  # noqa: N802
     return cache.cluster_pvs(cluster, model_)
 
 
@@ -70,7 +67,7 @@ def GL3_BeginRegistration(map_name: str) -> None:  # noqa: N802
     gl3_main.gl3_viewcluster = -1
 
 
-def GL3_RegisterModel(name: str) -> model.gl3model_t | None:  # noqa: N802
+def GL3_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
     return cache.register(name, gl3_main.gl3_worldmodel)
 
 

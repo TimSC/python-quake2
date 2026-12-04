@@ -33,7 +33,7 @@ from client import ref
 from client.refresh import ref_shared
 from client.refresh.files import surf as files_surf
 from client.refresh.gl3 import gl3_main, gl3_shaders, gl3_surf
-from client.refresh.gl3.header import local, model
+from client.refresh.gl3.header import local
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -55,17 +55,17 @@ def GL3_MarkSurfaceLights(light, bit, node, r_dlightframecount): #dlight_t *, in
 	#int			i;
 
 	# mark the polygons
-	for i in range(node.numsurfaces):
+	for i in range(node.num_surfaces):
 
-		surf = gl3_main.gl3_worldmodel.surfaces[node.firstsurface + i]
+		surf = gl3_main.gl3_worldmodel.surfaces[node.first_surface + i]
 
 		#int sidebit;
 		#float dist;
 
-		if surf.dlightframe != r_dlightframecount:
+		if surf.dlight_frame != r_dlightframecount:
 
-			surf.dlightbits = 0
-			surf.dlightframe = r_dlightframecount
+			surf.dlight_bits = 0
+			surf.dlight_frame = r_dlightframecount
 
 		dist = shared.DotProduct(light.origin, surf.plane.normal) - surf.plane.dist
 
@@ -75,13 +75,13 @@ def GL3_MarkSurfaceLights(light, bit, node, r_dlightframecount): #dlight_t *, in
 
 		else:
 
-			sidebit = model.SURF_PLANEBACK
+			sidebit = ref_shared.SURF_PLANEBACK
 
-		if (surf.flags & model.SURF_PLANEBACK) != sidebit:
+		if (surf.flags & ref_shared.SURF_PLANEBACK) != sidebit:
 
 			continue
 
-		surf.dlightbits |= bit
+		surf.dlight_bits |= bit
 
 def GL3_PushDlights(): #void
 
@@ -182,11 +182,11 @@ def RecursiveLightPoint(node, start, end): #mnode_t *, vec3_t, vec3_t (returns i
 	shared.VectorCopy(mid, lightspot)
 	lightplane = plane
 
-	for i in range(node.numsurfaces):
+	for i in range(node.num_surfaces):
 
-		surf = gl3_main.gl3_worldmodel.surfaces[node.firstsurface + i]
+		surf = gl3_main.gl3_worldmodel.surfaces[node.first_surface + i]
 
-		if surf.flags & (model.SURF_DRAWTURB | model.SURF_DRAWSKY):
+		if surf.flags & (ref_shared.SURF_DRAWTURB | ref_shared.SURF_DRAWSKY):
 
 			continue # no lightmaps
 
@@ -195,13 +195,13 @@ def RecursiveLightPoint(node, start, end): #mnode_t *, vec3_t, vec3_t (returns i
 		s = int(shared.DotProduct(mid, tex.vecs[0]) + tex.vecs[0][3]) # int, truncated as the C's
 		t = int(shared.DotProduct(mid, tex.vecs[1]) + tex.vecs[1][3])
 
-		if ((s < surf.texturemins[0]) or
-			(t < surf.texturemins[1])):
+		if ((s < surf.texture_mins[0]) or
+			(t < surf.texture_mins[1])):
 
 			continue
 
-		ds = s - surf.texturemins[0]
-		dt = t - surf.texturemins[1]
+		ds = s - surf.texture_mins[0]
+		dt = t - surf.texture_mins[1]
 
 		if (ds > surf.extents[0]) or (dt > surf.extents[1]):
 
@@ -254,7 +254,7 @@ def GL3_LightPoint(currententity, p, color): #entity_t *, vec3_t, vec3_t
 	dist = np.zeros(3, dtype=np.float32) #vec3_t
 	#float add;
 
-	if gl3_main.gl3_worldmodel.lightdata is None or currententity is None:
+	if gl3_main.gl3_worldmodel.light_data is None or currententity is None:
 
 		color[0] = color[1] = color[2] = 1.0
 		return

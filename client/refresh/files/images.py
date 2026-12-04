@@ -15,17 +15,16 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from client.refresh import ref_shared
+from client.refresh.ref_shared import ImageType
 from client.refresh.files import pcx
 from common import clientserver, filesystem
 from q2data import FormatError
 from q2data import images as q2images
 
 LoadPic = Callable[..., Any]
-FindImage = Callable[[str, ref_shared.imagetype_t], Any]
+FindImage = Callable[[str, ImageType], Any]
 Palette = Sequence[tuple[int, int, int, int]]
 
-ImageType = ref_shared.imagetype_t
 
 
 def _read(name: str) -> bytes | None:
@@ -172,22 +171,22 @@ def sky_image(sky: str, side: str, paletted: float, find_image: FindImage) -> An
     names = [f"env/{sky}{side}.pcx"] if paletted else []
     names += [f"env/{sky}{side}.tga", f"pics/Skies/{sky}{side}.m32",
               f"pics/Skies/{sky}{side}.m8"]
-    return _first_found(find_image, names, ImageType.it_sky)
+    return _first_found(find_image, names, ImageType.SKY)
 
 
 def find_pic(name: str, find_image: FindImage) -> Any:
     """A 2D picture by its short name (pics/<name>.pcx, or Heretic II's), or by
     its path after a slash."""
     if name[0] in "/\\":
-        return find_image(name[1:], ImageType.it_pic)
+        return find_image(name[1:], ImageType.PIC)
     return _first_found(find_image, [f"pics/{name}.pcx", f"pics/misc/{name}.m32",
-                                     f"pics/misc/{name}.m8"], ImageType.it_pic)
+                                     f"pics/misc/{name}.m8"], ImageType.PIC)
 
 
 def wall_texture(name: str, find_image: FindImage) -> Any:
     """A BSP surface's texture: .wal, or Heretic II's .m32 or .m8."""
     return _first_found(find_image, [f"textures/{name}.wal", f"textures/{name}.m32",
-                                     f"textures/{name}.m8"], ImageType.it_wall)
+                                     f"textures/{name}.m8"], ImageType.WALL)
 
 
 # --------------------------------------------------------------- pixels

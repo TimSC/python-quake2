@@ -1,136 +1,219 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Header shared between different refreshers (but not with client)
- *
- * =======================================================================
-"""
-from __future__ import annotations
+"""What the renderers share but the client doesn't (Yamagi's ref_shared.h):
+the image and model types, and the brush model's structures in memory
+(``Model``, ``Surface``, ``Node``, ``Leaf``, ``TexInfo``, ``Vertex``, ``Edge``).
 
+The renderers' polygons differ (gl1 keeps rows of floats, gl3 its vertex
+buffer's records), so each renderer's ``Poly`` is in its own header.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
+"""
+
+import dataclasses
+from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 import numpy as np
 
-from client import ref
+from q2data import bsp as q2bsp
+from q2data import md2 as q2md2
 
 
-# skins will be outline flood filled and mip mapped
-# pics and sprites with alpha will be outline flood filled
-# pic won't be mip mapped
-#
-# model skin
-# sprite frame
-# wall texture
-# pic
-class imagetype_t(Enum):
-	it_skin = 0
-	it_sprite = 1
-	it_wall = 2
-	it_pic = 3
-	it_sky = 4
+class ImageType(Enum):
+    """What an image is for. Skins, and pics and sprites with alpha, are
+    flood filled at their outline; skins and walls are mipmapped, pics not."""
+
+    SKIN = 0
+    SPRITE = 1
+    WALL = 2
+    PIC = 3
+    SKY = 4
 
 
-class modtype_t(Enum):
-	mod_bad = 0
-	mod_brush = 1
-	mod_sprite = 2
-	mod_alias = 3
+class ModelType(Enum):
+    BAD = 0
+    BRUSH = 1
+    SPRITE = 2
+    ALIAS = 3
 
 
 MAX_LBM_HEIGHT = 480
 
-# enum SIDE_FRONT = 0, SIDE_BACK = 1, SIDE_ON = 2
+# which side of a plane
 SIDE_FRONT = 0
 SIDE_BACK = 1
 SIDE_ON = 2
 
-# FIXME: differentiate from texinfo SURF_ flags
+# Surface.flags (not the texinfo's SURF_ flags)
 SURF_PLANEBACK = 0x02
-SURF_DRAWSKY = 0x04 # sky brush face
+SURF_DRAWSKY = 0x04  # a sky brush's face
 SURF_DRAWTURB = 0x10
 SURF_DRAWBACKGROUND = 0x40
 SURF_UNDERWATER = 0x80
 
-
-# in memory representation
-class mvertex_t:
-
-	def __init__(self):
-
-		self.position = np.zeros((3,), dtype=np.float32) #vec3_t
-
-
-class medge_t:
-
-	def __init__(self):
-
-		self.v = [0, 0] #unsigned short [2]
-		self.cachededgeoffset = 0 #unsigned int
-
-
-class mtexinfo_t:
-
-	def __init__(self):
-
-		self.vecs = np.zeros((2, 4), dtype=np.float32) #float [2][4]
-		self.flags = 0 #int
-		self.numframes = None # int
-		self.next = None #struct mtexinfo_s *, animation chain
-		self.image = None #struct image_s *
-
-
-CONTENTS_NODE = -1
-
-class mnode_t:
-
-	def __init__(self):
-
-		self.contents = -1 #int, CONTENTS_NODE, to differentiate from leafs
-		self.visframe = 0 #int, node needs to be traversed if current
-		self.minmaxs = [0.0] * 6 #float [6], for bounding box culling
-		self.parent = None #struct mnode_s *
-		self.plane = None #cplane_t *
-		self.children = [None, None] #struct mnode_s * [2]
-		self.firstsurface = 0 #unsigned short
-		self.numsurfaces = 0 #unsigned short
-
-
-class mleaf_t:
-
-	def __init__(self):
-
-		self.contents = 0 #int, CONTENTS_NODE, to differentiate from leafs
-		self.visframe = 0 #int, node needs to be traversed if current
-		self.minmaxs = [0.0] * 6 #float [6], for bounding box culling
-		self.parent = None #struct mnode_s *
-		self.cluster = 0 #int
-		self.area = 0 #int
-		self.firstmarksurface = [] #struct msurface_s **
-		self.nummarksurfaces = 0 #unsigned int
-		self.key = 0 #int, BSP sequence number for leaf's contents
-
-
-# screen size info
-r_newrefdef = ref.RefDef()
-vid = None #viddef_t, set by the platform layer
-
+CONTENTS_NODE = -1  # a node's contents, telling it from a leaf
 
 DLIGHT_CUTOFF = 64
+
+
+def _vec3() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+@dataclass(slots=True)
+class Vertex:
+    position: np.ndarray = field(default_factory=_vec3)
+
+
+@dataclass(slots=True)
+class Edge:
+    v: list[int] = field(default_factory=lambda: [0, 0])  # the vertices' numbers
+
+
+@dataclass(slots=True)
+class TexInfo:
+    vecs: np.ndarray = field(default_factory=lambda: np.zeros((2, 4), dtype=np.float32))
+    flags: int = 0
+    num_frames: int = 0  # of its animation
+    next: "TexInfo | None" = None  # the animation's next frame
+    image: Any = None
+
+
+@dataclass(slots=True)
+class Node:
+    """A node of the BSP tree. The walks take nodes and leafs alike: both
+    have contents, vis_frame, minmaxs and parent."""
+
+    contents: int = CONTENTS_NODE
+    vis_frame: int = 0  # traversed if it is the current frame's
+    minmaxs: list[float] = field(default_factory=lambda: [0.0] * 6)  # for culling
+    parent: "Node | None" = None
+    plane: Any = None
+    children: list[Any] = field(default_factory=lambda: [None, None])
+    first_surface: int = 0
+    num_surfaces: int = 0
+
+
+@dataclass(slots=True)
+class Leaf:
+    contents: int = 0
+    vis_frame: int = 0
+    minmaxs: list[float] = field(default_factory=lambda: [0.0] * 6)
+    parent: Node | None = None
+    cluster: int = 0
+    area: int = 0
+    mark_surfaces: list[Any] = field(default_factory=list)  # a slice of the model's
+    num_mark_surfaces: int = 0
+    key: int = 0  # the BSP sequence number of the leaf's contents
+
+
+@dataclass(slots=True)
+class Surface:
+    """A face of a brush model."""
+
+    vis_frame: int = 0  # drawn when its node is crossed in this frame
+    plane: Any = None
+    flags: int = 0
+    first_edge: int = 0  # in the model's surfedges: negative numbers are
+    num_edges: int = 0  # backwards edges
+    texture_mins: list[int] = field(default_factory=lambda: [0, 0])
+    extents: list[int] = field(default_factory=lambda: [0, 0])
+    light_s: int = 0  # in the lightmap
+    light_t: int = 0
+    dlight_s: int = 0  # in the dynamic lightmap
+    dlight_t: int = 0
+    polys: list[Any] = field(default_factory=list)  # several if warped
+    lightmap_chain_frame: int = 0  # gl1: not added twice to the lightmap chain
+    texinfo: TexInfo | None = None
+    dlight_frame: int = 0
+    dlight_bits: int = 0
+    dirty_lightmap: bool = False  # gl1: dynamic lights from the last frame
+    lightmap_texture: int = 0
+    styles: list[int] = field(default_factory=lambda: [0] * q2bsp.MAX_LIGHTMAPS)
+    cached_light: list[float] = field(  # gl1: the values in its lightmap
+        default_factory=lambda: [0.0] * q2bsp.MAX_LIGHTMAPS)
+    samples: Any = None  # its light data
+
+
+@dataclass(slots=True)
+class Model:
+    """A loaded model: a brush model (the world and its inline models), an
+    alias model or a sprite."""
+
+    name: str | None = None
+    registration_sequence: int = 0
+    type: ModelType = ModelType.BAD
+    num_frames: int = 0
+    flags: int = 0
+    mins: np.ndarray = field(default_factory=_vec3)  # what the model fills
+    maxs: np.ndarray = field(default_factory=_vec3)
+    radius: float = 0.0
+    clipbox: bool = False  # solid volume for clipping
+    clipmins: np.ndarray = field(default_factory=_vec3)
+    clipmaxs: np.ndarray = field(default_factory=_vec3)
+
+    # brush models
+    first_model_surface: int = 0
+    num_model_surfaces: int = 0
+    lightmap: int = 0  # only for submodels
+    num_submodels: int = 0
+    submodels: list["Model"] = field(default_factory=list)
+    num_planes: int = 0
+    planes: list[Any] = field(default_factory=list)
+    num_leafs: int = 0  # the visible leafs, not counting 0
+    leafs: list[Leaf] = field(default_factory=list)
+    num_vertexes: int = 0
+    vertexes: list[Vertex] | None = None
+    num_edges: int = 0
+    edges: list[Edge] | None = None
+    num_nodes: int = 0
+    first_node: int = 0
+    nodes: list[Node] = field(default_factory=list)
+    num_texinfo: int = 0
+    texinfo: list[TexInfo] = field(default_factory=list)
+    num_surfaces: int = 0
+    surfaces: list[Surface] = field(default_factory=list)
+    num_surfedges: int = 0
+    surfedges: list[int] | None = None
+    num_mark_surfaces: int = 0
+    mark_surfaces: list[Surface] = field(default_factory=list)
+    vis: Any = None
+    light_data: bytes | None = None
+
+    # alias models and sprites
+    skins: list[Any] = field(default_factory=lambda: [None] * q2md2.MAX_SKINS)
+    extra_data_size: int = 0
+    extra_data: Any = None  # the model's frames (an AliasModel or a Sprite)
+    origin: np.ndarray = field(default_factory=_vec3)  # submodels: for sounds or lights
+
+    def reset(self) -> None:
+        """Frees the slot: back to an empty model."""
+        empty = Model()
+        for f in dataclasses.fields(self):
+            setattr(self, f.name, getattr(empty, f.name))
+
+
+# The textures the renderers make themselves. The C fills them as
+# data[y][x] = table[x][y], so they are the tables transposed.
+
+# the corner of the texture for a missing one (red and black)
+_NO_TEXTURE = np.array([[0, 0, 0, 0],
+                        [0, 0, 1, 1],
+                        [0, 1, 1, 1],
+                        [0, 1, 1, 1]], dtype=np.uint8)
+
+
+def no_texture_pixels() -> bytes:
+    """The 8x8 RGBA texture drawn for missing ones."""
+    data = np.zeros((8, 8, 4), dtype=np.uint8)
+    data[..., 0] = np.tile(_NO_TEXTURE, (2, 2)).T * 255
+    data[..., 3] = 255
+    return data.tobytes()
+
+
+def particle_pixels(table: np.ndarray, scale: int) -> bytes:
+    """A white RGBA particle texture whose alpha is table (its levels times scale)."""
+    size = len(table)
+    data = np.full((size, size, 4), 255, dtype=np.uint8)
+    data[..., 3] = np.asarray(table, dtype=np.uint8).T * scale
+    return data.tobytes()

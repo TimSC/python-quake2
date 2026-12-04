@@ -32,6 +32,7 @@ from enum import Enum
 import numpy as np
 from OpenGL import GL
 
+from client.refresh.block_alloc import BlockAllocator
 from client.refresh.gl3.header import hmm
 from q2data import bsp as q2bsp
 
@@ -183,8 +184,8 @@ class gl3state_t:
 		self.uni3DUBO = 0 #GLuint
 		self.uniLightsUBO = 0 #GLuint
 
-		self.projMat3D = hmm.HMM_Mat4d (1.0) #hmm_mat4
-		self.viewMat3D = hmm.HMM_Mat4d (1.0) #hmm_mat4
+		self.projMat3D = hmm.matrix(1.0) #hmm_mat4
+		self.viewMat3D = hmm.matrix(1.0) #hmm_mat4
 
 # Q2PORT: the shader infos of gl3state_t in their order, si2D first and
 # siParticle last; the C does pointer arithmetic over them
@@ -280,7 +281,7 @@ DCFlag_UseScroll = 16
 DCFlag_UseLmStyles = 32
 DCFlag_UseLightScaleForTurb = 64
 
-gl3_identityMat4 = hmm.HMM_Mat4d (1.0) #const hmm_mat4
+gl3_identityMat4 = hmm.matrix(1.0) #const hmm_mat4
 
 MAX_GL3TEXTURES = 1024
 
@@ -307,7 +308,7 @@ class gl3lightmapstate_t:
 
 	def __init__(self):
 		self.current_lightmap_texture = 0 #int, index into gl3state.lightmap_textureIDs[]
-		self.allocated = [0] * BLOCK_WIDTH #int
+		self.blocks = BlockAllocator(BLOCK_WIDTH, BLOCK_HEIGHT) # the C's allocated
 		# byte lightmap_buffers[MAX_LIGHTMAPS_PER_SURFACE][4 * BLOCK_WIDTH * BLOCK_HEIGHT]
 		# the lightmap texture data needs to be kept in main memory so texsubimage can update properly
 		self.lightmap_buffers = [bytearray(4 * BLOCK_WIDTH * BLOCK_HEIGHT) for _ in range(MAX_LIGHTMAPS_PER_SURFACE)]

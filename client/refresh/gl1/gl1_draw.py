@@ -63,7 +63,7 @@ def Scrap_Update(): #void (static)
 
 		#unsigned *scrap_texels;
 
-		scrap_texels = gl1_scrap.Scrap_Upload(texnum)
+		scrap_texels = gl1_scrap.scraps.take_upload(texnum)
 		if scrap_texels is not None:
 
 			#size_t scrap_size;
@@ -124,9 +124,9 @@ def RDraw_CharScaled(x, y, num, scale): #int, int, int, float
 
 		Scrap_Update()
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_2d, draw_chars.texnum, 0, 0, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.TWO_D, draw_chars.texnum, 0, 0, 1)
 
-	gl1_buffer.R_Buffer2DQuad(x, y, x + scaledSize, y + scaledSize,
+	gl1_buffer.buffer.add_2d_quad(x, y, x + scaledSize, y + scaledSize,
 		draw_chars.sl + fcol * (draw_chars.sh - draw_chars.sl),
 		draw_chars.tl + frow * (draw_chars.th - draw_chars.tl),
 		draw_chars.sl + (fcol + size) * (draw_chars.sh - draw_chars.sl),
@@ -163,9 +163,9 @@ def RDraw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
 
 		Scrap_Update()
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_2d, gl.texnum, 0, 0, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.TWO_D, gl.texnum, 0, 0, 1)
 
-	gl1_buffer.R_Buffer2DQuad(x, y, x + w, y + h,
+	gl1_buffer.buffer.add_2d_quad(x, y, x + w, y + h,
 		gl.sl, gl.tl, gl.sh, gl.th)
 
 def RDraw_PicScaled(x, y, pic, factor): #int, int, const char *, float
@@ -185,8 +185,8 @@ def RDraw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 
 	if gl.texnum >= gl1_image.TEXNUM_SCRAPS and gl.texnum < gl1_image.TEXNUM_IMAGES:
 
-		gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_2d, gl.texnum, 0, 0, 1)
-		gl1_buffer.R_Buffer2DQuad(x, y, x + gl.width * factor, y + gl.height * factor,
+		gl1_buffer.buffer.update(gl1_buffer.BufferType.TWO_D, gl.texnum, 0, 0, 1)
+		gl1_buffer.buffer.add_2d_quad(x, y, x + gl.width * factor, y + gl.height * factor,
 			gl.sl, gl.tl, gl.sh, gl.th)
 		return
 
@@ -194,7 +194,7 @@ def RDraw_PicScaled(x, y, pic, factor): #int, int, const char *, float
 
 		Scrap_Update()
 
-	gl1_buffer.R_ApplyGLBuffer()	# respect drawing order
+	gl1_buffer.buffer.apply()	# respect drawing order
 
 	gl1_image.R_Bind(gl.texnum)
 
@@ -237,7 +237,7 @@ def RDraw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, float
 
 		Scrap_Update()
 
-	gl1_buffer.R_ApplyGLBuffer()
+	gl1_buffer.buffer.apply()
 
 	gl1_image.R_TexEnv(GL.GL_MODULATE)
 	GL.glColor4f(color[0], color[1], color[2], 1)
@@ -292,7 +292,7 @@ def RDraw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 
 		Scrap_Update()
 
-	gl1_buffer.R_UpdateGLBuffer(gl1_buffer.buf_2d, image.texnum, 0, 0, 1)
+	gl1_buffer.buffer.update(gl1_buffer.BufferType.TWO_D, image.texnum, 0, 0, 1)
 
 	for x2 in range(0, w, image.width):
 
@@ -323,7 +323,7 @@ def RDraw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
 			tile_th = image.tl + \
 				(image.th - image.tl) * (tile_h / image.height)
 
-			gl1_buffer.R_Buffer2DQuad(x + x2, y + y2,
+			gl1_buffer.buffer.add_2d_quad(x + x2, y + y2,
 				next_x,
 				next_y,
 				image.sl, image.tl,
@@ -373,7 +373,7 @@ def RDraw_Fill(x, y, w, h, c): #int, int, int, int, int
 
 def RDraw_FadeScreen(): #void
 
-	gl1_buffer.R_ApplyGLBuffer()	# draw what needs to be hidden
+	gl1_buffer.buffer.apply()	# draw what needs to be hidden
 	GL.glEnable(GL.GL_BLEND)
 	GL.glDisable(GL.GL_TEXTURE_2D)
 	GL.glColor4f(0, 0, 0, 0.8)
