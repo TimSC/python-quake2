@@ -1,596 +1,353 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- * Copyright (C) 2016-2017 Daniel Gibson
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Drawing of all images that are not textures
- *
- * =======================================================================
-"""
+"""gl3's 2D drawing (Yamagi's gl3_draw.c): pics, characters, fills, the
+cinematic frame and the post-processing quad; textured rectangles with the
+same texture are batched into one draw call. And the end of the frame.
 
-from __future__ import annotations
+Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
+GPL version 2 or later.
+"""
 
 import ctypes
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import OpenGL.GL as GL
 
+from client.refresh import ref_shared
 from client.refresh.files import images as files_images
 from client.refresh.gl3 import gl3_image, gl3_main, gl3_sdl, gl3_shaders
 from client.refresh.gl3.header import local
 from common import clientserver
 from common.header import shared
 
-#include "header/local.h"
-
-#include "header/DG_dynarr.h"
-
-d_8to24table = [(0, 0, 0, 0)] * 256 #unsigned [256], Q2PORT: (r, g, b, a) per entry, as files_pcx.load_palette gives it
-
-draw_chars = None #gl3image_t *
-
-vbo2D, ebo2D, vao2D, vao2Dcolor = 0, 0, 0, 0 #static GLuint, vao2D is for textured rendering, vao2Dcolor for color-only
-
-gl3_num3Ddraws, gl3_num2Ddraws, gl3_numBufferVtxData, gl3_numBufferUniforms = 0, 0, 0, 0 #int
-
-"""
-typedef struct gl3_drawVert2D_s {
-	float x, y, s, t;
-} gl3_drawVert2D;
-"""
-
-# DA_TYPEDEF(gl3_drawVert2D, Vtx2DArray_t);
-# DA_TYPEDEF(GLushort, UShortArray_t);
-# dynamic arrays to batch all consecutive 2D draws with same texture to reduce drawcalls
-# Q2PORT: python lists, 4 floats per gl3_drawVert2D in vtxBuf
-vtxBuf = [] #static Vtx2DArray_t
-idxBuf = [] #static UShortArray_t
-lastBatchTexture = 0 #static GLuint
-
 UINT16_MAX = 65535
-
-def GL3_Draw_InitLocal(): #void
-
-	global draw_chars, vbo2D, ebo2D, vao2D, vao2Dcolor
-
-	# load console characters
-	draw_chars = files_images.find_pic("conchars", gl3_image.GL3_FindImage)
-	if draw_chars is None:
-
-		clientserver.error(shared.ERR_FATAL, "{}: Couldn't load pics/conchars.pcx".format(
-			"GL3_Draw_InitLocal"))
-
-	# set up attribute layout for 2D textured rendering
-	vao2D = GL.glGenVertexArrays(1)
-	GL.glBindVertexArray(vao2D)
-
-	vbo2D = GL.glGenBuffers(1)
-	local.GL3_BindVBO(vbo2D)
-	ebo2D = GL.glGenBuffers(1)
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
-
-	GL.glEnableVertexAttribArray(local.GL3_ATTRIB_POSITION)
-	# Note: the glVertexAttribPointer() configuration is stored in the VAO, not the shader or sth
-	#       (that's why I use one VAO per 2D shader)
-	# Q2PORT: the offsets must be ctypes.c_void_p, PyOpenGL turns a plain int into a pointer to a temporary
-	GL.glVertexAttribPointer(local.GL3_ATTRIB_POSITION, 2, GL.GL_FLOAT, GL.GL_FALSE, 4*4, ctypes.c_void_p(0))
-
-	GL.glEnableVertexAttribArray(local.GL3_ATTRIB_TEXCOORD)
-	GL.glVertexAttribPointer(local.GL3_ATTRIB_TEXCOORD, 2, GL.GL_FLOAT, GL.GL_FALSE, 4*4, ctypes.c_void_p(2*4))
-
-	# set up attribute layout for 2D flat color rendering
-
-	vao2Dcolor = GL.glGenVertexArrays(1)
-	GL.glBindVertexArray(vao2Dcolor)
-
-	local.GL3_BindVBO(vbo2D) # yes, both VAOs share the same VBO
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2Dcolor.shaderProgram)
-
-	GL.glEnableVertexAttribArray(local.GL3_ATTRIB_POSITION)
-	GL.glVertexAttribPointer(local.GL3_ATTRIB_POSITION, 2, GL.GL_FLOAT, GL.GL_FALSE, 2*4, ctypes.c_void_p(0))
-
-	local.GL3_BindVAO(0)
-
-def GL3_Draw_ShutdownLocal(): #void
-
-	global vbo2D, ebo2D, vao2D, vao2Dcolor
-
-	GL.glDeleteBuffers(1, [ebo2D])
-	ebo2D = 0
-	GL.glDeleteBuffers(1, [vbo2D])
-	vbo2D = 0
-	GL.glDeleteVertexArrays(1, [vao2D])
-	vao2D = 0
-	GL.glDeleteVertexArrays(1, [vao2Dcolor])
-	vao2Dcolor = 0
-
-	vtxBuf.clear() # da_free(vtxBuf)
-	idxBuf.clear() # da_free(idxBuf)
-
-def GL3_DrawCurrent2Dbatch(): #void
-
-	global lastBatchTexture, gl3_numBufferVtxData, gl3_num2Ddraws
-
-	numVtx = len(vtxBuf) // 4 # da_count(vtxBuf)
-	if numVtx == 0:
-		return
-
-	if gl3_image.gl3_scrap_dirty:
-		gl3_image.GL3_Scrap_Upload()
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
-	gl3_image.GL3_Bind(lastBatchTexture)
-
-	local.GL3_BindVAO(vao2D)
-
-	# Note: while vao2D "remembers" its vbo for drawing, binding the vao does *not*
-	#       implicitly bind the vbo, so I need to explicitly bind it before glBufferData()
-	local.GL3_BindVBO(vbo2D)
-	vtx = np.array(vtxBuf, dtype=np.float32)
-	GL.glBufferData(GL.GL_ARRAY_BUFFER, vtx.nbytes, vtx, GL.GL_STREAM_DRAW)
-
-	local.GL3_BindEBO(ebo2D)
-	idx = np.array(idxBuf, dtype=np.uint16)
-	GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
-	GL.glDrawElements(GL.GL_TRIANGLES, len(idxBuf), GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(0))
-
-	gl3_numBufferVtxData += 1
-	gl3_num2Ddraws += 1
-
-	lastBatchTexture = 0
-	vtxBuf.clear() # da_clear(vtxBuf)
-	idxBuf.clear() # da_clear(idxBuf)
-
-def drawTexturedRectangle(texNum, x, y, w, h, sl, tl, sh, th): #GLuint, float, float, float, float, float, float, float, float
-
-	global lastBatchTexture
-
-	"""
-	 *  x,y+h      x+w,y+h
-	 * sl,th--------sh,th
-	 *  |             |
-	 *  |             |
-	 *  |             |
-	 * sl,tl--------sh,tl
-	 *  x,y        x+w,y
-	"""
-
-	if (lastBatchTexture != 0 and texNum != lastBatchTexture) or len(vtxBuf) // 4 + 4 > UINT16_MAX:
-		GL3_DrawCurrent2Dbatch()
-
-	lastBatchTexture = texNum
-
-	firstIdx = len(vtxBuf) // 4 # GLushort, da_count(vtxBuf)
-
-	# gl3_drawVert2D* addVtx = da_addn_uninit(vtxBuf, 4);
-	#               X,   Y,   S,  T
-	vtxBuf.extend((x,   y+h, sl, th,
-	               x,   y,   sl, tl,
-	               x+w, y+h, sh, th,
-	               x+w, y,   sh, tl))
-
-	# GLushort* addIdx = da_addn_uninit(idxBuf, 6);
-	idxBuf.extend((firstIdx,   # first triangle of rectangle
-	               firstIdx+1,
-	               firstIdx+2,
-	               firstIdx+1, # second triangle
-	               firstIdx+3,
-	               firstIdx+2))
-
-"""
- bind the texture before calling this
-"""
-def drawTexturedRectangleNow(x, y, w, h, sl, tl, sh, th): #float, float, float, float, float, float, float, float
-
-	global gl3_numBufferVtxData, gl3_num2Ddraws
-
-	"""
-	 *  x,y+h      x+w,y+h
-	 * sl,th--------sh,th
-	 *  |             |
-	 *  |             |
-	 *  |             |
-	 * sl,tl--------sh,tl
-	 *  x,y        x+w,y
-	"""
-
-	# in case some batched 2D draws are outstanding, draw them now
-	# to preserve draw order
-	GL3_DrawCurrent2Dbatch()
-
-	if gl3_image.gl3_scrap_dirty:
-		gl3_image.GL3_Scrap_Upload()
-
-	vBuf = np.array([ #gl3_drawVert2D [4]
-	#	  X,   Y,   S,  T
-		  x,   y+h, sl, th,
-		  x,   y,   sl, tl,
-		  x+w, y+h, sh, th,
-		  x+w, y,   sh, tl
-	], dtype=np.float32)
-
-	local.GL3_BindVAO(vao2D)
-
-	# Note: while vao2D "remembers" its vbo for drawing, binding the vao does *not*
-	#       implicitly bind the vbo, so I need to explicitly bind it before glBufferData()
-	local.GL3_BindVBO(vbo2D)
-	GL.glBufferData(GL.GL_ARRAY_BUFFER, vBuf.nbytes, vBuf, GL.GL_STREAM_DRAW)
-	GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
-	gl3_numBufferVtxData += 1
-	gl3_num2Ddraws += 1
-
-	#glMultiDrawArrays(mode, first, count, drawcount) ??
-
-"""
- * Draws one 8*8 graphics character with 0 being transparent.
- * It can be clipped to the top of the screen to allow the console to be
- * smoothly scrolled off.
-"""
-def GL3_Draw_CharScaled(x, y, num, scale): #int, int, int, float
-
-	#int row, col;
-	#float frow, fcol, size, scaledSize;
-	num &= 255
-
-	if (num & 127) == 32:
-
-		return # space
-
-	if y <= -8:
-
-		return # totally off screen
-
-	row = num >> 4
-	col = num & 15
-
-	frow = row * 0.0625
-	fcol = col * 0.0625
-	size = 0.0625
-
-	scaledSize = 8*scale
-
-	drawTexturedRectangle( draw_chars.texnum, x, y, scaledSize, scaledSize,
-	                       draw_chars.sl + fcol * (draw_chars.sh - draw_chars.sl),
-	                       draw_chars.tl + frow * (draw_chars.th - draw_chars.tl),
-	                       draw_chars.sl + (fcol + size) * (draw_chars.sh - draw_chars.sl),
-	                       draw_chars.tl + (frow + size) * (draw_chars.th - draw_chars.tl) )
-
-"""
- DG: copy of DrawStringScaled(), so we can draw some stats right here in the render DLL
-"""
-def GL3_DrawStringScaled(x, y, s, factor): #int, int, const char *, float
-
-	for ch in s:
-
-		GL3_Draw_CharScaled(x, y, ord(ch) ^ 0x80, factor)
-		x += 8*factor
-
-def GL3_Draw_FindPic(name): #const char * (returns gl3image_t *)
-
-	return files_images.find_pic(name, gl3_image.GL3_FindImage)
-
-def GL3_Draw_GetPicSize(pic): #int *, int *, const char * (returns w, h)
-
-	#gl3image_t *gl;
-
-	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
-
-	if gl is None:
-
-		return -1, -1
-
-	return gl.width, gl.height
-
-def GL3_Draw_StretchPic(x, y, w, h, pic): #int, int, int, int, const char *
-
-	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
-
-	if gl is None:
-
-		clientserver.printf(f"Can't find pic: {pic}\n")
-		return
-
-	drawTexturedRectangle(gl.texnum, x, y, w, h, gl.sl, gl.tl, gl.sh, gl.th)
-
-def GL3_Draw_PicScaled(x, y, pic, factor): #int, int, const char *, float
-
-	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
-	if gl is None:
-
-		clientserver.printf(f"Can't find pic: {pic}\n")
-		return
-
-	drawTexturedRectangle(gl.texnum, x, y, gl.width*factor, gl.height*factor, gl.sl, gl.tl, gl.sh, gl.th)
-
-def GL3_Draw_PicScaledCol(x, y, pic, factor, color): #int, int, const char *, float, const float[3]
-
-	gl = files_images.find_pic(pic, gl3_image.GL3_FindImage)
-	if gl is None:
-
-		clientserver.printf(f"Can't find pic: {pic}\n")
-		return
-
-	if gl3_image.gl3_scrap_dirty:
-		gl3_image.GL3_Scrap_Upload()
-
-	gl3_main.gl3state.uniCommonData[local.UNICOMMON_COLOR:local.UNICOMMON_COLOR + 4] = (color[0], color[1], color[2], 1.0)
-	gl3_shaders.GL3_UpdateUBOCommon()
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2Dtinted.shaderProgram)
-	gl3_image.GL3_Bind(gl.texnum)
-
-	# NOTE: this function (and this shader) are only used for the crosshair
-	#       so use the simple immediate (unbatched) draw function
-	drawTexturedRectangleNow(x, y, gl.width*factor, gl.height*factor, gl.sl, gl.tl, gl.sh, gl.th)
-
-	gl3_main.gl3state.uniCommonData[local.UNICOMMON_COLOR:local.UNICOMMON_COLOR + 4] = (1, 1, 1, 1)
-	gl3_shaders.GL3_UpdateUBOCommon()
-
-"""
- * This repeats a 64*64 tile graphic to fill
- * the screen around a sized down
- * refresh window.
-"""
-def GL3_Draw_TileClear(x, y, w, h, pic): #int, int, int, int, const char *
-
-	#const gl3image_t *image;
-	#int x2;
-
-	if w <= 0 or h <= 0:
-
-		return
-
-	image = files_images.find_pic(pic, gl3_image.GL3_FindImage)
-	if image is None:
-
-		clientserver.printf("{}(): Can't find pic: {}\n".format("GL3_Draw_TileClear", pic))
-		return
-
-	if gl3_image.gl3_scrap_dirty:
-
-		# Upload any pending scrap textures before rendering 2D elements
-		gl3_image.GL3_Scrap_Upload()
-
-	for x2 in range(0, w, image.width):
-
-		#int tile_w, y2;
-		#float tile_sh;
-
-		tile_w = (w - x2) if (x2 + image.width > w) else image.width
-		tile_sh = (image.sl +
-			(image.sh - image.sl) * (float(tile_w) / image.width))
-
-		for y2 in range(0, h, image.height):
-
-			#float tile_th;
-			#int tile_h;
-
-			tile_h = (h - y2) if (y2 + image.height > h) else image.height
-			tile_th = (image.tl +
-				(image.th - image.tl) * (float(tile_h) / image.height))
-
-			drawTexturedRectangle(image.texnum, x + x2, y + y2,
-				tile_w,
-				tile_h,
-				image.sl, image.tl,
-				tile_sh, tile_th
-			)
-
-def GL3_DrawFrameBufferObject(x, y, w, h, fboTexture, v_blend): #int, int, int, int, GLuint, const float[4]
-
-	underwater = (gl3_main.r_newrefdef.rdflags & shared.RDF_UNDERWATER) != 0
-	shader = gl3_main.gl3state.si2DpostProcessWater if underwater \
-	                                     else gl3_main.gl3state.si2DpostProcess
-	local.GL3_UseProgram(shader.shaderProgram)
-	gl3_image.GL3_Bind(fboTexture)
-
-	if underwater and shader.uniLmScalesOrTime != -1:
-
-		GL.glUniform1f(shader.uniLmScalesOrTime, gl3_main.r_newrefdef.time)
-
-	if shader.uniVblend != -1:
-
-		GL.glUniform4fv(shader.uniVblend, 1, np.array(v_blend, dtype=np.float32))
-
-	drawTexturedRectangleNow(x, y, w, h, 0, 1, 1, 0)
-
-"""
- * Fills a box of pixels with a single color
-"""
-def GL3_Draw_Fill(x, y, w, h, c): #int, int, int, int, int
-
-	global gl3_numBufferVtxData, gl3_num2Ddraws
-
-	"""
-	union
-	{
-		unsigned c;
-		byte v[4];
-	} color;
-	"""
-
-	if c < 0 or c > 255: # (unsigned)c > 255
-
-		clientserver.error(shared.ERR_FATAL, "Draw_Fill: bad color")
-
-	color = d_8to24table[c]
-
-	# in case some batched 2D draws are outstanding, draw them now
-	# to preserve draw order
-	GL3_DrawCurrent2Dbatch()
-
-	vBuf = np.array([ #GLfloat [8]
-	#	X,   Y
-		x,   y+h,
-		x,   y,
-		x+w, y+h,
-		x+w, y
-	], dtype=np.float32)
-
-	for i in range(3):
-
-		gl3_main.gl3state.uniCommonData[local.UNICOMMON_COLOR + i] = color[i] * (1.0/255.0)
-
-	gl3_main.gl3state.uniCommonData[local.UNICOMMON_COLOR + 3] = 1.0
-
-	gl3_shaders.GL3_UpdateUBOCommon()
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2Dcolor.shaderProgram)
-	local.GL3_BindVAO(vao2Dcolor)
-
-	local.GL3_BindVBO(vbo2D)
-	GL.glBufferData(GL.GL_ARRAY_BUFFER, vBuf.nbytes, vBuf, GL.GL_STREAM_DRAW)
-
-	GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
-
-	gl3_numBufferVtxData += 1
-	gl3_num2Ddraws += 1
-
-"""
- in GL1 this is called R_Flash() (which just calls R_PolyBlend())
- now implemented in 2D mode and called after SetGL2D() because
- it's pretty similar to GL3_Draw_FadeScreen()
-"""
-def GL3_Draw_Flash(color, x, y, w, h): #const float[4], float, float, float, float
-
-	global gl3_numBufferVtxData, gl3_num2Ddraws
-
-	if gl3_main.gl_polyblend.value == 0:
-
-		return
-
-	# in case some batched 2D draws are outstanding, draw them now
-	# to preserve draw order
-	GL3_DrawCurrent2Dbatch()
-
-	vBuf = np.array([ #GLfloat [8]
-	#	X,   Y
-		x,   y+h,
-		x,   y,
-		x+w, y+h,
-		x+w, y
-	], dtype=np.float32)
-
-	GL.glEnable(GL.GL_BLEND)
-
-	for i in range(4):
-		gl3_main.gl3state.uniCommonData[local.UNICOMMON_COLOR + i] = color[i]
-
-	gl3_shaders.GL3_UpdateUBOCommon()
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2Dcolor.shaderProgram)
-
-	local.GL3_BindVAO(vao2Dcolor)
-
-	local.GL3_BindVBO(vbo2D)
-	GL.glBufferData(GL.GL_ARRAY_BUFFER, vBuf.nbytes, vBuf, GL.GL_STREAM_DRAW)
-
-	GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
-
-	gl3_numBufferVtxData += 1
-	gl3_num2Ddraws += 1
-
-	GL.glDisable(GL.GL_BLEND)
-
-def GL3_Draw_FadeScreen(): #void
-
-	color = (0, 0, 0, 0.6)
-	GL3_Draw_Flash(color, 0, 0, gl3_main.vid.width, gl3_main.vid.height)
-
-def GL3_Draw_StretchRaw(x, y, w, h, cols, rows, data, bits=8): #int, int, int, int, int, int, const byte *, int
-
-	# Q2PORT: the port's refexport_t has no bits argument (the client only
-	# sends 8 bit frames), hence the default
-
-	#int i, j;
-
-	gl3_image.GL3_Bind(0)
-
-	#unsigned image32[320*240]; /* was 256 * 256, but we want a bit more space */
-
-	if bits == 32:
-
-		img = np.frombuffer(bytes(data[:cols * rows * 4]), dtype=np.uint8)
-
-	else:
-
-		# Q2PORT: the C's loop img[i] = gl3_rawpalette[data[i]] is a numpy
-		# table lookup; the result is passed as bytes (given the uint32 array,
-		# PyOpenGL would convert each value to one byte)
-		img = gl3_main.gl3_rawpalette[np.frombuffer(bytes(data[:cols * rows]), dtype=np.uint8)].view(np.uint8)
-
-	local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
-
-	#GLuint glTex;
-	glTex = GL.glGenTextures(1)
-	local.GL3_SelectTMU(GL.GL_TEXTURE0)
-	GL.glBindTexture(GL.GL_TEXTURE_2D, glTex)
-
-	GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, local.gl3_tex_solid_format,
-	             cols, rows, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, img)
-
-	# Note: gl_filter_min could be GL_*_MIPMAP_* so we can't use it for min filter here (=> no mipmaps)
-	#       but gl_filter_max (either GL_LINEAR or GL_NEAREST) should do the trick.
-	filter = gl3_image.gl_filter_max if (gl3_main.r_videos_unfiltered.value == 0) else GL.GL_NEAREST
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, filter)
-	GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, filter)
-
-	# NOTE: this is only used for videos and only called once per frame (or not at all)
-	drawTexturedRectangleNow(x, y, w, h, 0.0, 0.0, 1.0, 1.0)
-
-	GL.glDeleteTextures(1, [glTex])
-
-	gl3_image.GL3_Bind(0)
-
-"""
- * Called at the end of the frame, after 2D (UI) rendering is done.
- * Does some internal housekeeping, then swaps the buffers
- * and shows the next frame.
-"""
-def GL3_EndFrame(): #void
-
-	global gl3_num3Ddraws, gl3_num2Ddraws, gl3_numBufferVtxData, gl3_numBufferUniforms
-
-	GL3_DrawCurrent2Dbatch()
-
-	# by saving those values into a variable and setting them to 0 afterwards,
-	# gl3_show_draw_stats can include its own drawcalls (from previous frame)
-	num3D = gl3_num3Ddraws
-	num2D = gl3_num2Ddraws
-	numBufVtx = gl3_numBufferVtxData
-	numBufUni = gl3_numBufferUniforms
-	gl3_num3Ddraws = 0
-	gl3_num2Ddraws = 0
-	gl3_numBufferVtxData = 0
-	gl3_numBufferUniforms = 0
-
-	if gl3_main.gl3_show_draw_stats.value:
-
-		factor = 2.0 # TODO: like SCR_GetConsoleScale()
-		stbuf = f"3D drawcalls: {num3D} - 2D drawcalls: {num2D} - buffer vtx data: {numBufVtx} - buffer uniforms: {numBufUni}"[:127]
-
-		GL3_DrawStringScaled(10, 5, stbuf, factor)
-		GL3_DrawCurrent2Dbatch()
-
-	# Q2PORT: the C's YQ2_GL3_GLES glInvalidateFramebuffer block is not the desktop port
-
-	gl3_sdl.swap_window()
+FLOAT_SIZE = 4
+
+# the palette, (r, g, b, a) an entry (as files_pcx.load_palette gives it)
+palette: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)] * 256
+draw_chars: Any = None  # the console's characters
+
+
+@dataclass(slots=True)
+class DrawStats:
+    """The frame's draw calls and buffer uploads (gl3_show_draw_stats)."""
+
+    num_3d_draws: int = 0
+    num_2d_draws: int = 0
+    num_buffer_vertex_data: int = 0
+    num_buffer_uniforms: int = 0
+
+
+@dataclass(slots=True)
+class _Objects:
+    vbo: int = 0  # shared by both vertex arrays
+    ebo: int = 0
+    vao: int = 0  # for textured drawing: x, y, s, t
+    vao_color: int = 0  # for flat colours: x, y
+
+
+@dataclass(slots=True)
+class _Batch:
+    """Consecutive textured rectangles with one texture, drawn in one call."""
+
+    vertices: list[float] = field(default_factory=list)  # x, y, s, t each
+    indices: list[int] = field(default_factory=list)
+    texture: int = 0
+
+
+stats = DrawStats()
+_objects = _Objects()
+_batch = _Batch()
+
+
+def init_local() -> None:
+    """Loads the characters and makes the vertex arrays for 2D drawing."""
+    global draw_chars
+
+    draw_chars = files_images.find_pic("conchars", gl3_image.GL3_FindImage)
+    if draw_chars is None:
+        clientserver.error(shared.ERR_FATAL,
+                           "GL3_Draw_InitLocal: Couldn't load pics/conchars.pcx")
+    state = gl3_main.gl3state
+    # the attribute pointers' offsets must be c_void_p: PyOpenGL turns an int
+    # into a pointer to a temporary
+    _objects.vao = GL.glGenVertexArrays(1)
+    GL.glBindVertexArray(_objects.vao)
+    _objects.vbo = GL.glGenBuffers(1)
+    local.GL3_BindVBO(_objects.vbo)
+    _objects.ebo = GL.glGenBuffers(1)
+    local.GL3_UseProgram(state.si2D.shaderProgram)
+    stride = 4 * FLOAT_SIZE
+    GL.glEnableVertexAttribArray(local.GL3_ATTRIB_POSITION)
+    GL.glVertexAttribPointer(local.GL3_ATTRIB_POSITION, 2, GL.GL_FLOAT, GL.GL_FALSE, stride,
+                             ctypes.c_void_p(0))
+    GL.glEnableVertexAttribArray(local.GL3_ATTRIB_TEXCOORD)
+    GL.glVertexAttribPointer(local.GL3_ATTRIB_TEXCOORD, 2, GL.GL_FLOAT, GL.GL_FALSE, stride,
+                             ctypes.c_void_p(2 * FLOAT_SIZE))
+
+    _objects.vao_color = GL.glGenVertexArrays(1)
+    GL.glBindVertexArray(_objects.vao_color)
+    local.GL3_BindVBO(_objects.vbo)
+    local.GL3_UseProgram(state.si2Dcolor.shaderProgram)
+    GL.glEnableVertexAttribArray(local.GL3_ATTRIB_POSITION)
+    GL.glVertexAttribPointer(local.GL3_ATTRIB_POSITION, 2, GL.GL_FLOAT, GL.GL_FALSE,
+                             2 * FLOAT_SIZE, ctypes.c_void_p(0))
+    local.GL3_BindVAO(0)
+
+
+def shutdown_local() -> None:
+    GL.glDeleteBuffers(1, [_objects.ebo])
+    GL.glDeleteBuffers(1, [_objects.vbo])
+    GL.glDeleteVertexArrays(1, [_objects.vao])
+    GL.glDeleteVertexArrays(1, [_objects.vao_color])
+    _objects.ebo = _objects.vbo = _objects.vao = _objects.vao_color = 0
+    _batch.vertices.clear()
+    _batch.indices.clear()
+
+
+def _upload_vertices(vertices: np.ndarray) -> None:
+    # binding the vertex array doesn't bind its buffer: that is needed first
+    local.GL3_BindVBO(_objects.vbo)
+    GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL.GL_STREAM_DRAW)
+
+
+def flush_batch() -> None:
+    """Draws the batched rectangles."""
+    if not _batch.vertices:
+        return
+    if gl3_image.gl3_scrap_dirty:
+        gl3_image.GL3_Scrap_Upload()
+    local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
+    gl3_image.GL3_Bind(_batch.texture)
+    local.GL3_BindVAO(_objects.vao)
+    _upload_vertices(np.array(_batch.vertices, dtype=np.float32))
+    local.GL3_BindEBO(_objects.ebo)
+    indices = np.array(_batch.indices, dtype=np.uint16)
+    GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL.GL_STREAM_DRAW)
+    GL.glDrawElements(GL.GL_TRIANGLES, len(indices), GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(0))
+    stats.num_buffer_vertex_data += 1
+    stats.num_2d_draws += 1
+    _batch.texture = 0
+    _batch.vertices.clear()
+    _batch.indices.clear()
+
+
+def _rectangle(x: float, y: float, w: float, h: float, sl: float, tl: float, sh: float,
+               th: float) -> tuple[float, ...]:
+    """The corners as a strip: (x, y + h) with (sl, th), then (x, y),
+    (x + w, y + h) and (x + w, y)."""
+    return (x, y + h, sl, th,
+            x, y, sl, tl,
+            x + w, y + h, sh, th,
+            x + w, y, sh, tl)
+
+
+def _add_rectangle(texture: int, x: float, y: float, w: float, h: float, sl: float, tl: float,
+                   sh: float, th: float) -> None:
+    """A textured rectangle in the batch (drawn first if its texture differs)."""
+    count = len(_batch.vertices) // 4
+    if (_batch.texture != 0 and texture != _batch.texture) or count + 4 > UINT16_MAX:
+        flush_batch()
+        count = 0
+    _batch.texture = texture
+    _batch.vertices.extend(_rectangle(x, y, w, h, sl, tl, sh, th))
+    _batch.indices.extend((count, count + 1, count + 2, count + 1, count + 3, count + 2))
+
+
+def _draw_rectangle_now(x: float, y: float, w: float, h: float, sl: float, tl: float, sh: float,
+                        th: float) -> None:
+    """A rectangle with the texture bound now, after the batch (in order)."""
+    flush_batch()
+    if gl3_image.gl3_scrap_dirty:
+        gl3_image.GL3_Scrap_Upload()
+    local.GL3_BindVAO(_objects.vao)
+    _upload_vertices(np.array(_rectangle(x, y, w, h, sl, tl, sh, th), dtype=np.float32))
+    GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
+    stats.num_buffer_vertex_data += 1
+    stats.num_2d_draws += 1
+
+
+def draw_char_scaled(x: int, y: int, num: int, scale: float) -> None:
+    """An 8x8 character; one above the screen's top isn't drawn (the console
+    scrolls off)."""
+    coords = ref_shared.char_tex_coords(draw_chars, num)
+    if coords is None or y <= -8:
+        return
+    size = 8 * scale
+    _add_rectangle(draw_chars.texnum, x, y, size, size, *coords)
+
+
+def draw_string_scaled(x: float, y: float, text: str, factor: float) -> None:
+    """In the second (highlighted) half of the characters."""
+    for char in text:
+        draw_char_scaled(x, y, ord(char) ^ 0x80, factor)
+        x += 8 * factor
+
+
+def find_pic(name: str) -> Any:
+    return files_images.find_pic(name, gl3_image.GL3_FindImage)
+
+
+def pic_size(name: str) -> tuple[int, int]:
+    """(-1, -1) if there's no such pic."""
+    image = find_pic(name)
+    return (-1, -1) if image is None else (image.width, image.height)
+
+
+def _find_or_print(name: str) -> Any:
+    image = find_pic(name)
+    if image is None:
+        clientserver.printf(f"Can't find pic: {name}\n")
+    return image
+
+
+def draw_stretch_pic(x: int, y: int, w: int, h: int, name: str) -> None:
+    image = _find_or_print(name)
+    if image is not None:
+        _add_rectangle(image.texnum, x, y, w, h, image.sl, image.tl, image.sh, image.th)
+
+
+def draw_pic_scaled(x: int, y: int, name: str, factor: float) -> None:
+    image = _find_or_print(name)
+    if image is not None:
+        _add_rectangle(image.texnum, x, y, image.width * factor, image.height * factor,
+                       image.sl, image.tl, image.sh, image.th)
+
+
+def _set_color(rgba: tuple[float, float, float, float]) -> None:
+    data = gl3_main.gl3state.uniCommonData
+    data[local.UNICOMMON_COLOR:local.UNICOMMON_COLOR + 4] = rgba
+    gl3_shaders.GL3_UpdateUBOCommon()
+
+
+def draw_pic_scaled_col(x: int, y: int, name: str, factor: float, color: Any) -> None:
+    """A pic tinted with color (only the crosshair: drawn at once, unbatched)."""
+    image = _find_or_print(name)
+    if image is None:
+        return
+    if gl3_image.gl3_scrap_dirty:
+        gl3_image.GL3_Scrap_Upload()
+    _set_color((color[0], color[1], color[2], 1.0))
+    local.GL3_UseProgram(gl3_main.gl3state.si2Dtinted.shaderProgram)
+    gl3_image.GL3_Bind(image.texnum)
+    _draw_rectangle_now(x, y, image.width * factor, image.height * factor, image.sl, image.tl,
+                        image.sh, image.th)
+    _set_color((1, 1, 1, 1))
+
+
+def draw_tile_clear(x: int, y: int, w: int, h: int, name: str) -> None:
+    """Repeats a tile (64x64) over the rectangle, around a smaller view."""
+    if w <= 0 or h <= 0:
+        return
+    image = find_pic(name)
+    if image is None:
+        clientserver.printf(f"GL3_Draw_TileClear(): Can't find pic: {name}\n")
+        return
+    if gl3_image.gl3_scrap_dirty:
+        gl3_image.GL3_Scrap_Upload()
+    for x2 in range(0, w, image.width):
+        tile_w = w - x2 if x2 + image.width > w else image.width
+        tile_sh = image.sl + (image.sh - image.sl) * (float(tile_w) / image.width)
+        for y2 in range(0, h, image.height):
+            tile_h = h - y2 if y2 + image.height > h else image.height
+            tile_th = image.tl + (image.th - image.tl) * (float(tile_h) / image.height)
+            _add_rectangle(image.texnum, x + x2, y + y2, tile_w, tile_h, image.sl, image.tl,
+                           tile_sh, tile_th)
+
+
+def draw_frame_buffer_object(x: int, y: int, w: int, h: int, texture: int, blend: Any) -> None:
+    """The 3D view rendered to a texture, through the post-processing shader
+    (the underwater warp, the screen blend)."""
+    underwater = bool(gl3_main.r_newrefdef.rdflags & shared.RDF_UNDERWATER)
+    state = gl3_main.gl3state
+    shader = state.si2DpostProcessWater if underwater else state.si2DpostProcess
+    local.GL3_UseProgram(shader.shaderProgram)
+    gl3_image.GL3_Bind(texture)
+    if underwater and shader.uniLmScalesOrTime != -1:
+        GL.glUniform1f(shader.uniLmScalesOrTime, gl3_main.r_newrefdef.time)
+    if shader.uniVblend != -1:
+        GL.glUniform4fv(shader.uniVblend, 1, np.array(blend, dtype=np.float32))
+    _draw_rectangle_now(x, y, w, h, 0, 1, 1, 0)
+
+
+def _draw_color_rectangle(x: float, y: float, w: float, h: float,
+                          rgba: tuple[float, float, float, float]) -> None:
+    flush_batch()  # what is batched comes first
+    data = gl3_main.gl3state.uniCommonData
+    for i in range(4):
+        data[local.UNICOMMON_COLOR + i] = rgba[i]
+    gl3_shaders.GL3_UpdateUBOCommon()
+    local.GL3_UseProgram(gl3_main.gl3state.si2Dcolor.shaderProgram)
+    local.GL3_BindVAO(_objects.vao_color)
+    _upload_vertices(np.array((x, y + h, x, y, x + w, y + h, x + w, y), dtype=np.float32))
+    GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
+    stats.num_buffer_vertex_data += 1
+    stats.num_2d_draws += 1
+
+
+def draw_fill(x: int, y: int, w: int, h: int, c: int) -> None:
+    """A rectangle in palette colour c."""
+    if c < 0 or c > 255:
+        clientserver.error(shared.ERR_FATAL, "Draw_Fill: bad color")
+    color = palette[c]
+    _draw_color_rectangle(x, y, w, h, (color[0] * (1.0 / 255.0), color[1] * (1.0 / 255.0),
+                                       color[2] * (1.0 / 255.0), 1.0))
+
+
+def draw_flash(color: Any, x: float, y: float, w: float, h: float) -> None:
+    """The screen blend (gl1's R_Flash), drawn in 2D after the view."""
+    if gl3_main.gl_polyblend.value == 0:
+        return
+    flush_batch()  # without blending, as before
+    GL.glEnable(GL.GL_BLEND)
+    _draw_color_rectangle(x, y, w, h, (color[0], color[1], color[2], color[3]))
+    GL.glDisable(GL.GL_BLEND)
+
+
+def draw_fade_screen() -> None:
+    draw_flash((0, 0, 0, 0.6), 0, 0, gl3_main.vid.width, gl3_main.vid.height)
+
+
+def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data: Any,
+                     bits: int = 8) -> None:
+    """A cinematic frame (8 bits through the cinematic palette, or 32 bit RGBA),
+    in a texture made for it (only one a frame, for videos)."""
+    gl3_image.GL3_Bind(0)
+    if bits == 32:
+        pixels = np.frombuffer(bytes(data[:cols * rows * 4]), dtype=np.uint8)
+    else:
+        # as bytes: given the uint32 array, PyOpenGL would make each a byte
+        indices = np.frombuffer(bytes(data[:cols * rows]), dtype=np.uint8)
+        pixels = gl3_main.gl3_rawpalette[indices].view(np.uint8)
+    local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
+    texture = GL.glGenTextures(1)
+    local.GL3_SelectTMU(GL.GL_TEXTURE0)
+    GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
+    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, local.gl3_tex_solid_format, cols, rows, 0, GL.GL_RGBA,
+                    GL.GL_UNSIGNED_BYTE, pixels)
+    # gl_filter_min may be a mipmap filter, which a texture without mipmaps can't use
+    texture_filter = (gl3_image.gl_filter_max if gl3_main.r_videos_unfiltered.value == 0
+                      else GL.GL_NEAREST)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, texture_filter)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, texture_filter)
+    _draw_rectangle_now(x, y, w, h, 0.0, 0.0, 1.0, 1.0)
+    GL.glDeleteTextures(1, [texture])
+    gl3_image.GL3_Bind(0)
+
+
+def end_frame() -> None:
+    """Draws what is batched (and the draw stats, gl3_show_draw_stats), and
+    shows the frame."""
+    flush_batch()
+    # the stats are taken and cleared first, so the next frame's include
+    # the stats' own drawing
+    last = (stats.num_3d_draws, stats.num_2d_draws, stats.num_buffer_vertex_data,
+            stats.num_buffer_uniforms)
+    stats.num_3d_draws = stats.num_2d_draws = 0
+    stats.num_buffer_vertex_data = stats.num_buffer_uniforms = 0
+    if gl3_main.gl3_show_draw_stats.value:
+        text = (f"3D drawcalls: {last[0]} - 2D drawcalls: {last[1]} - buffer vtx data: "
+                f"{last[2]} - buffer uniforms: {last[3]}")[:127]
+        draw_string_scaled(10, 5, text, 2.0)
+        flush_batch()
+    gl3_sdl.swap_window()

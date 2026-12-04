@@ -217,3 +217,16 @@ def particle_pixels(table: np.ndarray, scale: int) -> bytes:
     data = np.full((size, size, 4), 255, dtype=np.uint8)
     data[..., 3] = np.asarray(table, dtype=np.uint8).T * scale
     return data.tobytes()
+
+
+def char_tex_coords(chars: Any, num: int) -> tuple[float, float, float, float] | None:
+    """The texture coordinates (left, top, right, bottom) of character num
+    (8 bits, the 16x16 grid of conchars), None for a space (which isn't drawn)."""
+    num &= 255
+    if num & 127 == 32:
+        return None
+    row, col = num >> 4, num & 15
+    frow, fcol, size = row * 0.0625, col * 0.0625, 0.0625
+    width, height = chars.sh - chars.sl, chars.th - chars.tl
+    return (chars.sl + fcol * width, chars.tl + frow * height,
+            chars.sl + (fcol + size) * width, chars.tl + (frow + size) * height)

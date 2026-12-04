@@ -353,7 +353,7 @@ def R_DrawAliasShadow(currententity, paliashdr, posenum): #entity_t *, dmdl_t *,
 	#int count;
 	point = [0.0, 0.0, 0.0]
 
-	lheight = currententity.origin[2] - gl1_light.lightspot[2]
+	lheight = currententity.origin[2] - gl1_light.lighting.spot[2]
 	order = paliashdr.glcmds # (int *)((byte *)paliashdr + paliashdr->ofs_glcmds)
 	o = 0 # Q2PORT: an index into order
 	height = -lheight + 0.1
@@ -580,7 +580,7 @@ def R_DrawAliasModel(currententity, currentmodel): #entity_t *, const model_t *
 
 	else:
 
-		gl1_light.R_LightPoint(currententity, currententity.origin, shadelight)
+		shadelight[:] = gl1_light.light_point(currententity, currententity.origin)
 
 		# player lighting hack for communication back to server
 		if currententity.flags & shared.RF_WEAPONMODEL:

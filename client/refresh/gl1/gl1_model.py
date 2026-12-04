@@ -30,7 +30,7 @@ from client.refresh.gl1 import gl1_image, gl1_lightmap, gl1_main, gl1_warp
 cache = model_cache.ModelCache(model_cache.ModelHooks(
     find_image=lambda *args: gl1_image.R_FindImage(*args),
     notexture=lambda: gl1_main.r_notexture,
-    subdivide_surface=lambda mod, surface: gl1_warp.R_SubdivideSurface(mod, surface),
+    subdivide_surface=lambda mod, surface: gl1_warp.subdivide_surface(mod, surface),
     fix_surface_sky=lambda: bool(gl1_main.r_fixsurfsky.value),
     begin_lightmaps=lambda mod: gl1_lightmap.begin_building_lightmaps(mod),
     create_surface_lightmap=lambda surface: gl1_lightmap.create_surface_lightmap(surface),

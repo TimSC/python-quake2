@@ -1989,6 +1989,48 @@ should land together.
     of tuples). **Checked:** gl1 frames, also with `gl1_multitexture 0`
     (identical); unit tests. **Not yet checked:** timedemo (the run was
     stopped); it is a hot path, so run it before building on this.
+  - **Done, the lighting:** what gl1 and gl3 did alike is
+    `client/refresh/light.py`: `mark_surface_lights` (gl1 clears a
+    surface's bits only if it faces the light, gl3 every surface of the
+    node, as their C) and a `PointLighting` (`trace`, `light_point`, which
+    returns the colour; `color`, `spot`, `plane` are the C's pointcolor,
+    lightspot and lightplane). `gl1_light.py` and `gl3_light.py` are PEP 8
+    on it (`push_dlights`, `light_point`, `build_lightmap`; gl1's
+    `render_dlights`, `set_cache_state`, `blocklights`, `minlight`; each
+    has `lighting` and `dlight_frame_count`). **Checked:** gl1 and gl3
+    frames, gl1's with `gl1_multitexture 0` and with `gl1_flashblend 1`
+    (identical); 3 unit tests (`test_light`). Timedemo not run (left to
+    the user, with gl1_buffer's).
+  - **Done, the 2D drawing:** `gl1_draw.py` and `gl3_draw.py` in PEP 8
+    (`init_local`, `draw_char_scaled`, `find_pic`, `pic_size`,
+    `draw_stretch_pic`, `draw_pic_scaled`, `draw_pic_scaled_col`,
+    `draw_tile_clear`, `draw_fill`, `draw_fade_screen`,
+    `draw_stretch_raw`; gl3's `flush_batch`, `draw_flash`,
+    `draw_frame_buffer_object`, `end_frame`, its palette as
+    `gl3_draw.palette` and its counters as a `DrawStats`,
+    `gl3_draw.stats`). The characters' texture coordinates are
+    `ref_shared.char_tex_coords`; gl1's 256x256 squeeze of a cinematic
+    (without non-power-of-two textures) is numpy, checked against the C's
+    loop. **Found on the way:** the lighting's step had sliced
+    `refdef.dlights`, which the menus' model view leaves None:
+    `light.dynamic_lights` guards it (the engine suite's
+    `menu_settings_test` caught it), and three of gl1_warp's annotations
+    still named `msurface_t` (`check_static`). **Checked:** gl1 and gl3
+    frames, the engine suite (`cin_play`, `menu_settings_test`), the
+    harnesses; 3 more unit tests.
+  - **Done, the warps and sky:** what gl1 and gl3 did alike is
+    `client/refresh/warp.py`: `surface_polygon`, `subdivide_polygon`
+    (returns the pieces, as positions and st with the centre first and the
+    first corner again last) and a `SkyBox` (`set`, `clear`,
+    `add_polygon`, which clips to the faces, `face_visible`, `show_all`,
+    `nothing_visible`). The sky box's corners stay each renderer's: gl1's C
+    works them out in doubles, gl3's in floats. gl3 now sums a sky
+    polygon's corners one by one, as the C and gl1, not with numpy's sum.
+    `gl1_warp.py` and `gl3_warp.py` are PEP 8 (`subdivide_surface`,
+    `emit_water_polys`, `add_sky_surface`, `clear_sky_box`,
+    `draw_sky_box`, `set_sky`; gl1's `turbsin`, `load_turbsin`).
+    **Checked:** gl1 and gl3 frames on base1, base3 and space (its sky
+    rotates), identical; 3 unit tests (`test_warp`).
   - **Found, not a code problem:** the frame comparisons have two
     variants a run, from either tree, with the same texture uploads and
     the same scenes (both logged): the driver's. The entity sort by
@@ -1997,8 +2039,13 @@ should land together.
   - **Left:** `common`'s `shared` and its `shared` header (the vector and
     string helpers, about 500 calls through `shared_c` alone, most of them
     filling output vectors whose types the callers' rounding depends on:
-    each caller needs its own check); the renderers (gl1, gl3,
-    `ref_shared` and their headers).
+    each caller needs its own check); the rest of the renderers, all in
+    the frame's path: gl1's `gl1_mesh`, `gl1_surf`, `gl1_image`,
+    `gl1_main`; gl3's `gl3_mesh`, `gl3_surf`, `gl3_image`, `gl3_shaders`,
+    `gl3_main` and `header/local.py`. **Before going on:** a timedemo of
+    gl1 and gl3 against the last commit, for `gl1_buffer`, the lighting,
+    the 2D drawing and the warps (each a frame path; their timedemo hasn't
+    been run).
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

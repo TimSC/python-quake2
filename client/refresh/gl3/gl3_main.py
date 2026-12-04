@@ -531,7 +531,7 @@ def GL3_Init(): #void (returns qboolean)
 	# Q2PORT: the C's sizeof(float) != sizeof(GLfloat) check is moot here,
 	# the port packs float32 numpy arrays
 
-	gl3_draw.d_8to24table[:] = files_pcx.load_palette()
+	gl3_draw.palette[:] = files_pcx.load_palette()
 	#free(colormap);
 
 	transModelMats.clear() # da_clear(transModelMats)
@@ -633,7 +633,7 @@ def GL3_Init(): #void (returns qboolean)
 
 	gl3_misc.init_particle_texture()
 
-	gl3_draw.GL3_Draw_InitLocal()
+	gl3_draw.init_local()
 
 	gl3_surf.GL3_SurfInit()
 
@@ -661,7 +661,7 @@ def GL3_Shutdown(): #void
 		gl3_mesh.GL3_ShutdownMeshes()
 		gl3_image.GL3_ShutdownImages()
 		gl3_surf.GL3_SurfShutdown()
-		gl3_draw.GL3_Draw_ShutdownLocal()
+		gl3_draw.shutdown_local()
 		gl3_shaders.GL3_ShutdownShaders()
 
 		# free the postprocessing FBO and its renderbuffer and texture
@@ -758,7 +758,7 @@ def GL3_Draw3DBatchesNow(): #void
 	GL.glBufferData(GL.GL_ARRAY_BUFFER, vtx.nbytes, vtx, GL.GL_STREAM_DRAW)
 	GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
 
-	gl3_draw.gl3_numBufferVtxData += 1
+	gl3_draw.stats.num_buffer_vertex_data += 1
 
 	# set curState to something that reflects the actual state, as far as possible,
 	# and otherwise makes sure it'll be set in the loop
@@ -864,7 +864,7 @@ def GL3_Draw3DBatchesNow(): #void
 		GL.glDrawElements(GL.GL_TRIANGLES, cmd.numElements, GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(elemOffset))
 		curState = cmd
 
-		gl3_draw.gl3_num3Ddraws += 1
+		gl3_draw.stats.num_3d_draws += 1
 
 	vtxBuf.clear() # da_clear(vtxBuf)
 	vtxBufCount = 0
@@ -1049,7 +1049,7 @@ def GL3_DrawBeam(e): #entity_t *
 
 	local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3DcolorOnly)
 
-	color = gl3_draw.d_8to24table[e.skinnum & 0xFF] # Q2PORT: (r, g, b, a), the C takes the bytes of LittleLong(d_8to24table[..])
+	color = gl3_draw.palette[e.skinnum & 0xFF] # Q2PORT: (r, g, b, a), the C takes the bytes of LittleLong(d_8to24table[..])
 	drawCmd.color[0] = color[0] & 0xFF
 	drawCmd.color[1] = color[1] & 0xFF
 	drawCmd.color[2] = color[2] & 0xFF
@@ -1159,7 +1159,7 @@ def GL3_DrawNullModel(currententity): #entity_t *
 
 	else:
 
-		gl3_light.GL3_LightPoint(currententity, currententity.origin, shadelight)
+		shadelight[:] = gl3_light.light_point(currententity, currententity.origin)
 
 	GL3_RotateForEntity(currententity, drawCmd)
 
@@ -1233,7 +1233,7 @@ def GL3_DrawParticles(): #void
 		# Q2PORT: the C's per-particle loop, done with numpy over all particles
 		particles = r_newrefdef.particles[:numParticles]
 		origins = np.array([p.origin for p in particles], dtype=np.float32)
-		colors = np.array([gl3_draw.d_8to24table[p.color & 0xFF] for p in particles], dtype=np.float32)
+		colors = np.array([gl3_draw.palette[p.color & 0xFF] for p in particles], dtype=np.float32)
 
 		buf["pos"] = origins # VectorCopy(p->origin, cur->pos);
 		buf["size"] = pointSize
@@ -1247,8 +1247,8 @@ def GL3_DrawParticles(): #void
 		local.GL3_BindVBO(gl3state.vboParticle)
 		GL.glBufferData(GL.GL_ARRAY_BUFFER, buf.nbytes, buf.view(np.uint8), GL.GL_STREAM_DRAW)
 		GL.glDrawArrays(GL.GL_POINTS, 0, numParticles)
-		gl3_draw.gl3_num3Ddraws += 1
-		gl3_draw.gl3_numBufferVtxData += 1
+		gl3_draw.stats.num_3d_draws += 1
+		gl3_draw.stats.num_buffer_vertex_data += 1
 
 		GL.glDisable(GL.GL_BLEND)
 		GL.glDepthMask(GL.GL_TRUE)
@@ -1638,7 +1638,7 @@ def GL3_RenderView(fd): #refdef_t *
 		c_brush_polys = 0
 		c_alias_polys = 0
 
-	gl3_light.GL3_PushDlights()
+	gl3_light.push_dlights()
 
 	if gl_finish.value:
 
@@ -1684,7 +1684,7 @@ def GL3_SetLightLevel(currententity): #entity_t *
 		return
 
 	# save off light value for server to look at
-	gl3_light.GL3_LightPoint(currententity, r_newrefdef.vieworg, shadelight)
+	shadelight[:] = gl3_light.light_point(currententity, r_newrefdef.vieworg)
 
 	# pick the greatest component, which should be the
 	# same as the mono value returned by software
@@ -1713,7 +1713,7 @@ def GL3_RenderFrame(fd): #refdef_t *
 	# in case some batched 2D draws are outstanding, draw them now
 	# to preserve draw order (I think here this is only relevant
 	# for the player model in the multiplayer player setup menu)
-	gl3_draw.GL3_DrawCurrent2Dbatch()
+	gl3_draw.flush_batch()
 
 	GL3_RenderView(fd)
 	GL3_SetLightLevel(None)
@@ -1730,11 +1730,11 @@ def GL3_RenderFrame(fd): #refdef_t *
 	if usedFBO:
 
 		# if we're actually drawing the world and using an FBO, render the FBO's texture
-		gl3_draw.GL3_DrawFrameBufferObject(x, y, r_newrefdef.width, r_newrefdef.height, gl3state.ppFBtex, v_blend)
+		gl3_draw.draw_frame_buffer_object(x, y, r_newrefdef.width, r_newrefdef.height, gl3state.ppFBtex, v_blend)
 
 	elif v_blend[3] != 0.0:
 
-		gl3_draw.GL3_Draw_Flash(v_blend, x, y, r_newrefdef.width, r_newrefdef.height)
+		gl3_draw.draw_flash(v_blend, x, y, r_newrefdef.width, r_newrefdef.height)
 
 
 def GL3_Clear(): #void
@@ -1874,9 +1874,9 @@ def GL3_SetPalette(palette): #const unsigned char *
 
 		for i in range(256):
 
-			rp[i * 4 + 0] = gl3_draw.d_8to24table[i][0] # LittleLong(d_8to24table[i]) & 0xff
-			rp[i * 4 + 1] = gl3_draw.d_8to24table[i][1]
-			rp[i * 4 + 2] = gl3_draw.d_8to24table[i][2]
+			rp[i * 4 + 0] = gl3_draw.palette[i][0] # LittleLong(d_8to24table[i]) & 0xff
+			rp[i * 4 + 1] = gl3_draw.palette[i][1]
+			rp[i * 4 + 2] = gl3_draw.palette[i][2]
 			rp[i * 4 + 3] = 0xff
 
 	GL.glClearColor(0, 0, 0, 0)
@@ -1913,21 +1913,21 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 		begin_registration=gl3_model.GL3_BeginRegistration,
 		register_model=gl3_model.GL3_RegisterModel,
 		register_skin=gl3_image.GL3_RegisterSkin,
-		set_sky=gl3_warp.GL3_SetSky,
+		set_sky=gl3_warp.set_sky,
 		end_registration=gl3_model.GL3_EndRegistration,
 		render_frame=GL3_RenderFrame,
-		find_pic=gl3_draw.GL3_Draw_FindPic,
-		pic_size=gl3_draw.GL3_Draw_GetPicSize,
-		draw_pic_scaled=gl3_draw.GL3_Draw_PicScaled,
-		draw_pic_scaled_col=gl3_draw.GL3_Draw_PicScaledCol,
-		draw_stretch_pic=gl3_draw.GL3_Draw_StretchPic,
-		draw_char_scaled=gl3_draw.GL3_Draw_CharScaled,
-		draw_tile_clear=gl3_draw.GL3_Draw_TileClear,
-		draw_fill=gl3_draw.GL3_Draw_Fill,
-		draw_fade_screen=gl3_draw.GL3_Draw_FadeScreen,
-		draw_stretch_raw=gl3_draw.GL3_Draw_StretchRaw,
+		find_pic=gl3_draw.find_pic,
+		pic_size=gl3_draw.pic_size,
+		draw_pic_scaled=gl3_draw.draw_pic_scaled,
+		draw_pic_scaled_col=gl3_draw.draw_pic_scaled_col,
+		draw_stretch_pic=gl3_draw.draw_stretch_pic,
+		draw_char_scaled=gl3_draw.draw_char_scaled,
+		draw_tile_clear=gl3_draw.draw_tile_clear,
+		draw_fill=gl3_draw.draw_fill,
+		draw_fade_screen=gl3_draw.draw_fade_screen,
+		draw_stretch_raw=gl3_draw.draw_stretch_raw,
 		set_palette=GL3_SetPalette,
 		begin_frame=GL3_BeginFrame,
 		end_world_renderpass=GL3_EndWorldRenderpass,
-		end_frame=gl3_draw.GL3_EndFrame,
+		end_frame=gl3_draw.end_frame,
 	)

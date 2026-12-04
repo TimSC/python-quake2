@@ -307,8 +307,8 @@ def DrawAliasFrameLerp(paliashdr, entity, shadelight): #dmdl_t *, entity_t*, vec
 	local.GL3_BindEBO(gl3_main.gl3state.eboAlias)
 	GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
 	GL.glDrawElements(GL.GL_TRIANGLES, len(idx), GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(0))
-	gl3_draw.gl3_num3Ddraws += 1
-	gl3_draw.gl3_numBufferVtxData += 1
+	gl3_draw.stats.num_3d_draws += 1
+	gl3_draw.stats.num_buffer_vertex_data += 1
 	# TODO ++gl3_numBufferIdxData ?
 
 def DrawAliasShadow(shadowInfo): #gl3_shadowinfo_t*
@@ -436,8 +436,8 @@ def DrawAliasShadow(shadowInfo): #gl3_shadowinfo_t*
 	local.GL3_BindEBO(gl3_main.gl3state.eboAlias)
 	GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
 	GL.glDrawElements(GL.GL_TRIANGLES, len(idxBuf), GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(0))
-	gl3_draw.gl3_num3Ddraws += 1
-	gl3_draw.gl3_numBufferVtxData += 1
+	gl3_draw.stats.num_3d_draws += 1
+	gl3_draw.stats.num_buffer_vertex_data += 1
 	# TODO ++gl3_numBufferIdxData ?
 
 # Q2PORT: for CullAliasModel(), which corners of the box take mins (else
@@ -607,7 +607,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 
 	else:
 
-		gl3_light.GL3_LightPoint(entity, entity.origin, shadelight)
+		shadelight[:] = gl3_light.light_point(entity, entity.origin)
 
 		# player lighting hack for communication back to server
 		if entity.flags & shared.RF_WEAPONMODEL:
@@ -792,7 +792,7 @@ def GL3_DrawAliasModel(entity): #entity_t *
 	if gl3_main.gl_shadows.value and gl3_main.gl3config.stencil and not (entity.flags & (shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW)):
 
 		si = gl3_shadowinfo_t() # = {0}
-		shared.VectorCopy(gl3_light.lightspot, si.lightspot)
+		shared.VectorCopy(gl3_light.lighting.spot, si.lightspot)
 		shared.VectorCopy(shadevector, si.shadevector)
 		si.paliashdr = paliashdr
 		si.entity = entity

@@ -400,7 +400,7 @@ def R_DrawNullModel(currententity): #entity_t *
 
 	else:
 
-		gl1_light.R_LightPoint(currententity, currententity.origin, shadelight)
+		shadelight[:] = gl1_light.light_point(currententity, currententity.origin)
 
 	gl1_image.R_EnableMultitexture(False)
 	GL.glPushMatrix()
@@ -1126,7 +1126,7 @@ def R_RenderView(fd): #refdef_t * (static)
 		c_brush_polys = 0
 		c_alias_polys = 0
 
-	gl1_light.R_PushDlights()
+	gl1_light.push_dlights()
 
 	if gl_finish.value:
 
@@ -1145,7 +1145,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	R_DrawEntitiesOnList()
 
-	gl1_light.R_RenderDlights()
+	gl1_light.render_dlights()
 
 	R_DrawParticles()
 
@@ -1202,7 +1202,7 @@ def R_SetLightLevel (currententity): #entity_t *
 
 	# save off light value for server to look at (BIG HACK!)
 
-	gl1_light.R_LightPoint (currententity, r_newrefdef.vieworg, shadelight)
+	shadelight[:] = gl1_light.light_point(currententity, r_newrefdef.vieworg)
 
 	# pick the greatest component, which should be the same
 	# as the mono value returned by software
@@ -1528,10 +1528,10 @@ def RI_Init(): #void (returns qboolean)
 
 	# Q2PORT: the C module is reloaded on every vid_restart, so its static
 	# r_turbsin starts out unscaled; this module stays loaded, so reload the table
-	gl1_warp.r_turbsin[:] = gl1_warp._LoadTurbsin()
+	gl1_warp.turbsin[:] = gl1_warp.load_turbsin()
 	for j in range(256):
 
-		gl1_warp.r_turbsin[j] *= 0.5
+		gl1_warp.turbsin[j] *= 0.5
 
 	# Q2PORT: likewise for R_EnableMultitexture's static state (the new context
 	# starts with multitexturing off), R_TexEnv's lastmodes and the zeroed
@@ -1788,7 +1788,7 @@ def RI_Init(): #void (returns qboolean)
 	gl1_image.R_InitImages()
 	gl1_model.Mod_Init()
 	gl1_misc.init_particle_texture()
-	gl1_draw.Draw_InitLocal()
+	gl1_draw.init_local()
 	gl1_buffer.buffer.reset()
 
 	return True
@@ -2134,19 +2134,19 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 		begin_registration=gl1_model.RI_BeginRegistration,
 		register_model=gl1_model.RI_RegisterModel,
 		register_skin=gl1_image.RI_RegisterSkin,
-		set_sky=gl1_warp.RI_SetSky,
+		set_sky=gl1_warp.set_sky,
 		end_registration=gl1_model.RI_EndRegistration,
 		render_frame=RI_RenderFrame,
-		find_pic=gl1_draw.RDraw_FindPic,
-		pic_size=gl1_draw.RDraw_GetPicSize,
-		draw_pic_scaled=gl1_draw.RDraw_PicScaled,
-		draw_pic_scaled_col=gl1_draw.RDraw_PicScaledCol,
-		draw_stretch_pic=gl1_draw.RDraw_StretchPic,
-		draw_char_scaled=gl1_draw.RDraw_CharScaled,
-		draw_tile_clear=gl1_draw.RDraw_TileClear,
-		draw_fill=gl1_draw.RDraw_Fill,
-		draw_fade_screen=gl1_draw.RDraw_FadeScreen,
-		draw_stretch_raw=gl1_draw.RDraw_StretchRaw,
+		find_pic=gl1_draw.find_pic,
+		pic_size=gl1_draw.pic_size,
+		draw_pic_scaled=gl1_draw.draw_pic_scaled,
+		draw_pic_scaled_col=gl1_draw.draw_pic_scaled_col,
+		draw_stretch_pic=gl1_draw.draw_stretch_pic,
+		draw_char_scaled=gl1_draw.draw_char_scaled,
+		draw_tile_clear=gl1_draw.draw_tile_clear,
+		draw_fill=gl1_draw.draw_fill,
+		draw_fade_screen=gl1_draw.draw_fade_screen,
+		draw_stretch_raw=gl1_draw.draw_stretch_raw,
 		set_palette=RI_SetPalette,
 		begin_frame=RI_BeginFrame,
 		end_world_renderpass=RI_EndWorldRenderpass,

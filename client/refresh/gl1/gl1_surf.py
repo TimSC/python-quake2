@@ -318,7 +318,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 				base = (surf.dlight_t * BLOCK_WIDTH +
 						surf.dlight_s) * LIGHTMAP_BYTES # base = gl_lms.lightmap_buffer[0] + ...
 
-				gl1_light.R_BuildLightMap(surf, memoryview(gl_lms.lightmap_buffer[0])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
+				gl1_light.build_lightmap(surf, memoryview(gl_lms.lightmap_buffer[0])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
 
 			else:
 
@@ -360,7 +360,7 @@ def R_BlendLightmaps(currentmodel): #const model_t * (static)
 				base = (surf.dlight_t * BLOCK_WIDTH +
 						surf.dlight_s) * LIGHTMAP_BYTES
 
-				gl1_light.R_BuildLightMap(surf, memoryview(gl_lms.lightmap_buffer[0])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
+				gl1_light.build_lightmap(surf, memoryview(gl_lms.lightmap_buffer[0])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
 
 		# draw remainder of dynamic lightmaps that haven't been uploaded yet
 		if chain[newdrawsurf:]: # if (newdrawsurf)
@@ -396,7 +396,7 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 
 	if fa.flags & ref_shared.SURF_DRAWTURB:
 
-		gl1_warp.R_EmitWaterPolys(fa)
+		gl1_warp.emit_water_polys(fa)
 		return
 
 	R_DrawGLPoly(fa)
@@ -445,8 +445,8 @@ def R_RenderBrushPoly(fa): #msurface_t * (static)
 			tmax = (fa.extents[1] >> 4) + 1
 			temp = bytearray(34 * 34 * 4)
 
-			gl1_light.R_BuildLightMap(fa, temp, smax * 4)
-			gl1_light.R_SetCacheState(fa)
+			gl1_light.build_lightmap(fa, temp, smax * 4)
+			gl1_light.set_cache_state(fa)
 
 			gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + fa.lightmap_texture)
 
@@ -499,7 +499,7 @@ def R_DrawAlphaSurfaces(): #void
 
 		if s.flags & ref_shared.SURF_DRAWTURB:
 
-			gl1_warp.R_EmitWaterPolys(s)
+			gl1_warp.emit_water_polys(s)
 
 		else:
 
@@ -639,7 +639,7 @@ def R_RegenAllLightmaps(): #void (static)
 
 			base = (current.top * BLOCK_WIDTH + current.left) * LIGHTMAP_BYTES # base = gl_lms.lightmap_buffer[i] + ...
 
-			gl1_light.R_BuildLightMap(surf, memoryview(gl_lms.lightmap_buffer[i])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
+			gl1_light.build_lightmap(surf, memoryview(gl_lms.lightmap_buffer[i])[base:], BLOCK_WIDTH * LIGHTMAP_BYTES)
 
 			surf.dirty_lightmap = (surf.dlight_frame == gl1_main.r_framecount)
 			if not surf.dirty_lightmap or gl1_main.gl_config.tilerendering:
@@ -649,7 +649,7 @@ def R_RegenAllLightmaps(): #void (static)
 
 					if (surf.styles[map] >= 32) or (surf.styles[map] == 0):
 
-						gl1_light.R_SetCacheState(surf)
+						gl1_light.set_cache_state(surf)
 						break
 
 					map += 1
@@ -804,7 +804,7 @@ def R_DrawInlineBModel(currententity, currentmodel): #entity_t *, const model_t 
 			lt = gl1_main.r_newrefdef.dlights[k]
 			files_surf.mark_lights(lt, 1 << k,
 				currentmodel.nodes[currentmodel.first_node], # currentmodel->nodes + currentmodel->firstnode
-				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
+				gl1_light.dlight_frame_count, gl1_light.mark_surface_lights)
 
 	if currententity.flags & shared.RF_TRANSLUCENT:
 
@@ -1021,7 +1021,7 @@ def R_RecursiveWorldNode(currententity, node): #entity_t *, mnode_t * (static)
 		if surf.texinfo.flags & shared.SURF_SKY:
 
 			# just adds to visible sky bounds
-			gl1_warp.R_AddSkySurface(surf)
+			gl1_warp.add_sky_surface(surf)
 
 		elif surf.texinfo.flags & (shared.SURF_TRANS33 | shared.SURF_TRANS66):
 
@@ -1099,7 +1099,7 @@ def R_GetBrushesLighting(): #void (static)
 			lt = gl1_main.r_newrefdef.dlights[k]
 			files_surf.mark_lights(lt, 1 << k,
 				currentmodel.nodes[currentmodel.first_node], # currentmodel->nodes + currentmodel->firstnode
-				gl1_light.r_dlightframecount, gl1_light.R_MarkSurfaceLights)
+				gl1_light.dlight_frame_count, gl1_light.mark_surface_lights)
 
 		for k in range(currentmodel.num_model_surfaces):
 
@@ -1143,13 +1143,13 @@ def R_DrawWorld(): #void
 	GL.glColor4f(1, 1, 1, 1)
 	gl_lms.lightmap_surfaces = [[] for _ in range(MAX_LIGHTMAPS)] # memset(gl_lms.lightmap_surfaces, 0, sizeof(gl_lms.lightmap_surfaces));
 
-	gl1_warp.R_ClearSkyBox()
+	gl1_warp.clear_sky_box()
 	R_RecursiveWorldNode(ent, gl1_main.r_worldmodel.nodes[0]) # r_worldmodel->nodes
 	R_GetBrushesLighting()
 	R_RegenAllLightmaps()
 	R_DrawTextureChains()
 	R_BlendLightmaps(gl1_main.r_worldmodel)
-	gl1_warp.R_DrawSkyBox()
+	gl1_warp.draw_sky_box()
 	R_DrawTriangleOutlines()
 
 """

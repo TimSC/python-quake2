@@ -284,7 +284,7 @@ def GL3_Upload8(data, width, height, mipmap): #const byte *, size_t, size_t, qbo
 	trans = None
 	#qboolean ret;
 
-	trans = files_images.palette_to_rgba(data, width, height, gl3_draw.d_8to24table)
+	trans = files_images.palette_to_rgba(data, width, height, gl3_draw.palette)
 	if trans is None:
 
 		return False
@@ -378,7 +378,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 	if (type == ref_shared.ImageType.SKIN) and (bits == 8):
 
-		files_images.flood_fill_skin(pic, width, height, gl3_draw.d_8to24table)
+		files_images.flood_fill_skin(pic, width, height, gl3_draw.palette)
 
 	# Normalize crosshair images to white so that color tinting via
 	#   multiplication produces the correct hue regardless of the
@@ -392,9 +392,9 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 
 		for i in range(255):
 
-			r = gl3_draw.d_8to24table[i][0]
-			g = gl3_draw.d_8to24table[i][1]
-			b = gl3_draw.d_8to24table[i][2]
+			r = gl3_draw.palette[i][0]
+			g = gl3_draw.palette[i][1]
+			b = gl3_draw.palette[i][2]
 			lum = 0.299 * r + 0.587 * g + 0.114 * b
 
 			if lum > best_lum:
@@ -420,7 +420,7 @@ def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type
 		# copy the texels into the scrap block
 		if bits == 8:
 
-			trans = files_images.palette_to_rgba(pic, width, height, gl3_draw.d_8to24table)
+			trans = files_images.palette_to_rgba(pic, width, height, gl3_draw.palette)
 			if trans is not None:
 
 				scrapnum, x, y = GL3_Scrap_AllocBlock(width, height, trans)

@@ -86,7 +86,7 @@ def create_surface_lightmap(surface: ref_shared.Surface) -> None:
                                f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
     surface.light_s, surface.light_t = place
     surface.lightmap_texture = gl3_surf.gl3_lms.current_lightmap_texture
-    gl3_light.GL3_BuildLightMap(
+    gl3_light.build_lightmap(
         surface, (surface.light_t * local.BLOCK_WIDTH + surface.light_s) * local.LIGHTMAP_BYTES,
         local.BLOCK_WIDTH * local.LIGHTMAP_BYTES)
 

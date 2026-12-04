@@ -1165,7 +1165,7 @@ def updateUBO (ubo, size, data): #GLuint, int, void *
 		_gl3state ().currentUBO = ubo
 		GL.glBindBuffer (GL.GL_UNIFORM_BUFFER, ubo)
 
-	gl3_draw.gl3_numBufferUniforms += 1
+	gl3_draw.stats.num_buffer_uniforms += 1
 
 	# this seems to be reasonably fast everywhere
 	GL.glBufferData (GL.GL_UNIFORM_BUFFER, size, data, GL.GL_DYNAMIC_DRAW)

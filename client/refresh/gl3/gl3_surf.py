@@ -266,7 +266,7 @@ def RenderBrushPoly(currententity, fa, drawCmd): #entity_t *, msurface_t *, gl3d
 
 	if fa.flags & ref_shared.SURF_DRAWTURB:
 
-		gl3_warp.GL3_EmitWaterPolys(fa, drawCmd)
+		gl3_warp.emit_water_polys(fa, drawCmd)
 		return
 
 
@@ -323,7 +323,7 @@ def GL3_DrawAlphaSurfaces(): #void
 
 		if s.flags & ref_shared.SURF_DRAWTURB:
 
-			gl3_warp.GL3_EmitWaterPolys(s, drawCmd)
+			gl3_warp.emit_water_polys(s, drawCmd)
 
 		elif s.texinfo.flags & shared.SURF_FLOWING:
 
@@ -415,7 +415,7 @@ def DrawInlineBModel(currententity, currentmodel, drawCmd): #entity_t *, gl3mode
 
 		lt = gl3_main.r_newrefdef.dlights[k]
 		files_surf.mark_lights(lt, 1 << k, currentmodel.nodes[currentmodel.first_node],
-			gl3_light.r_dlightframecount, gl3_light.GL3_MarkSurfaceLights)
+			gl3_light.dlight_frame_count, gl3_light.mark_surface_lights)
 
 	if currententity.flags & shared.RF_TRANSLUCENT:
 
@@ -601,7 +601,7 @@ def RecursiveWorldNode(currententity, node): #entity_t *, mnode_t *
 		if surf.texinfo.flags & shared.SURF_SKY:
 
 			# just adds to visible sky bounds
-			gl3_warp.GL3_AddSkySurface(surf)
+			gl3_warp.add_sky_surface(surf)
 
 		elif surf.texinfo.flags & (shared.SURF_TRANS33 | shared.SURF_TRANS66):
 
@@ -654,10 +654,10 @@ def GL3_DrawWorld(): #void
 
 	gl3_main.gl3state.currenttexture = -1
 
-	gl3_warp.GL3_ClearSkyBox()
+	gl3_warp.clear_sky_box()
 	RecursiveWorldNode(ent, gl3_main.gl3_worldmodel.nodes[0])
 	DrawTextureChains(ent)
-	gl3_warp.GL3_DrawSkyBox()
+	gl3_warp.draw_sky_box()
 	DrawTriangleOutlines()
 
 	# make sure all this is drawed

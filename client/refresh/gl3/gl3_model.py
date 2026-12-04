@@ -31,7 +31,7 @@ from client.refresh.gl3 import gl3_image, gl3_lightmap, gl3_main, gl3_misc, gl3_
 cache = model_cache.ModelCache(model_cache.ModelHooks(
     find_image=lambda *args: gl3_image.GL3_FindImage(*args),
     notexture=lambda: gl3_misc.notexture,
-    subdivide_surface=lambda mod, surface: gl3_warp.GL3_SubdivideSurface(surface, mod),
+    subdivide_surface=lambda mod, surface: gl3_warp.subdivide_surface(mod, surface),
     fix_surface_sky=lambda: bool(gl3_main.r_fixsurfsky.value),
     begin_lightmaps=lambda mod: gl3_lightmap.begin_building_lightmaps(mod),
     create_surface_lightmap=lambda surface: gl3_lightmap.create_surface_lightmap(surface),

@@ -118,8 +118,8 @@ def create_surface_lightmap(surface: ref_shared.Surface) -> None:
     surface.lightmap_texture = gl1_surf.gl_lms.current_lightmap_texture
     buffer = surface.lightmap_texture if gl1_main.gl_config.multitexture else 0
     base = (surface.light_t * BLOCK_WIDTH + surface.light_s) * LIGHTMAP_BYTES
-    gl1_light.R_SetCacheState(surface)
-    gl1_light.R_BuildLightMap(surface, memoryview(gl1_surf.gl_lms.lightmap_buffer[buffer])[base:],
+    gl1_light.set_cache_state(surface)
+    gl1_light.build_lightmap(surface, memoryview(gl1_surf.gl_lms.lightmap_buffer[buffer])[base:],
                               BLOCK_WIDTH * LIGHTMAP_BYTES)
 
 

@@ -1,7 +1,11 @@
 """The textures the renderers make themselves, filled as the C fills them."""
 
+from types import SimpleNamespace
+
+import numpy as np
+
 from client.refresh import ref_shared
-from client.refresh.gl1 import gl1_misc
+from client.refresh.gl1 import gl1_draw, gl1_misc
 from client.refresh.gl3 import gl3_misc
 
 NOTEX = [[0, 0, 0, 0], [0, 0, 1, 1], [0, 1, 1, 1], [0, 1, 1, 1]]
@@ -28,3 +32,31 @@ def test_particles():
             size, lambda x, y, table=table, scale=scale: (255, 255, 255, table[x][y] * scale))
     # gl1's dot is round: its corners fade
     assert gl1_misc._DOT[1][1] == 0 and gl1_misc._DOT[1][2] == 1 and gl1_misc._DOT[4][4] == 3
+
+
+def test_char_tex_coords():
+    chars = SimpleNamespace(sl=0.0, tl=0.0, sh=1.0, th=1.0)
+    assert ref_shared.char_tex_coords(chars, ord(" ")) is None
+    assert ref_shared.char_tex_coords(chars, ord(" ") | 128) is None
+    assert ref_shared.char_tex_coords(chars, 0x41) == (0.0625, 0.25, 0.125, 0.3125)
+    assert ref_shared.char_tex_coords(chars, 0x141) == (0.0625, 0.25, 0.125, 0.3125)  # 8 bits
+
+
+def test_cinematic_squeezed_to_256():
+    cols, rows = 320, 300
+    indices = np.arange(cols * rows, dtype=np.uint32) % 251
+    indices = indices.astype(np.uint8)
+    palette = np.arange(256, dtype=np.uint32) + 1000
+    hscale = rows / 256.0
+    expected = np.zeros(256 * 256, dtype=np.uint32)
+    for i in range(256):  # the C's loop
+        row = int(i * hscale)
+        if row > rows:
+            break
+        fracstep = cols * 0x10000 // 256
+        frac = fracstep >> 1
+        for j in range(256):
+            expected[i * 256 + j] = palette[indices[cols * row + (frac >> 16)]]
+            frac += fracstep
+    out = gl1_draw._resample_256(indices, palette, cols, rows, hscale)
+    assert (out.ravel() == expected).all()
