@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game import g_utils
-from game.header import local
-from game.header.game import SVF_MONSTER, Edict
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game import utils
+from quake2.game import local
+from quake2.game.edict import SVF_MONSTER, Edict
 
 
 def vec(*v):
@@ -31,7 +31,7 @@ def world(monkeypatch):
         sound=lambda ent, channel, sound, *a: log.append(("sound", sound)),
         soundindex=lambda name: name, configstring=lambda i, s: log.append(("cs", i, s)),
         unlinkentity=lambda ent: None, error=lambda fmt, *a: log.append(("error", fmt % a)))
-    main = g_utils.g_main
+    main = utils.main
     monkeypatch.setattr(main, "g_edicts", edicts, raising=False)
     monkeypatch.setattr(main, "glob", SimpleNamespace(num_edicts=4), raising=False)
     monkeypatch.setattr(main, "game", SimpleNamespace(maxclients=1, maxentities=12),
@@ -57,27 +57,27 @@ def test_find_ignores_case_and_unused(world):
     a = placed(world, 1, targetname="Door")
     placed(world, 2, targetname="door").inuse = False
     c = placed(world, 3, targetname="DOOR")
-    assert list(g_utils.find_all("targetname", "door")) == [a, c]
-    assert g_utils.find(a, "targetname", "door") is c
-    assert g_utils.find(None, "targetname", None) is None
+    assert list(utils.find_all("targetname", "door")) == [a, c]
+    assert utils.find(a, "targetname", "door") is c
+    assert utils.find(None, "targetname", None) is None
 
 
 def test_find_radius_by_the_centre(world):
     near = placed(world, 1, solid=1, mins=vec(-16, -16, 0), maxs=vec(16, 16, 64))
     near.s.origin[:] = (100, 0, -32)  # its centre is (100, 0, 0)
     placed(world, 2, solid=0)  # not solid: never found
-    assert g_utils.find_radius(None, vec(), 100) is near
-    assert g_utils.find_radius(None, vec(), 99) is None
+    assert utils.find_radius(None, vec(), 100) is near
+    assert utils.find_radius(None, vec(), 99) is None
 
 
 def test_a_delayed_use_waits(world):
     world.glob.num_edicts = 2
     source = placed(world, 1, delay=1.5, message="hi", target="t", killtarget="k")
     activator = placed(world, 0, svflags=0)
-    g_utils.use_targets(source, activator)
+    utils.use_targets(source, activator)
     delayed = world.edicts[2]
     assert delayed.classname == "DelayedUse" and delayed.nextthink == 11.5
-    assert delayed.think is g_utils.think_delay and delayed.activator is activator
+    assert delayed.think is utils.think_delay and delayed.activator is activator
     assert (delayed.message, delayed.target, delayed.killtarget) == ("hi", "t", "k")
     assert world.log == []  # nothing until it thinks
 
@@ -88,14 +88,14 @@ def test_using_targets(world):
     source = placed(world, 1, target="t", killtarget="k", message="Go", classname="trigger")
     secret = placed(world, 2, targetname="k", classname="target_secret")
     target = placed(world, 3, targetname="t", use=lambda *a: used.append(a))
-    g_utils.use_targets(source, activator)
+    utils.use_targets(source, activator)
     assert ("center", "Go") in world.log and ("sound", "misc/talk1.wav") in world.log
     assert not secret.inuse and secret.classname == "freed" and world.level.total_secrets == 1
     assert used == [(target, source, activator)]
     # a monster isn't shown the message
     world.log.clear()
     activator.svflags = SVF_MONSTER
-    g_utils.use_targets(source, activator)
+    utils.use_targets(source, activator)
     assert not [entry for entry in world.log if entry[0] == "center"]
 
 
@@ -103,14 +103,14 @@ def test_doors_leave_their_area_portals(world):
     used = []
     door = placed(world, 1, target="p", classname="func_door")
     placed(world, 2, targetname="p", classname="func_areaportal", use=used.append)
-    g_utils.use_targets(door, None)
+    utils.use_targets(door, None)
     assert used == []
 
 
 def test_the_last_goal_removed_stops_the_music(world):
     source = placed(world, 1, killtarget="g")
     placed(world, 2, targetname="g", classname="target_goal")
-    g_utils.use_targets(source, None)
+    utils.use_targets(source, None)
     assert world.level.total_goals == 1 and ("cs", shared.CS_CDTRACK, "0") in world.log
 
 
@@ -121,66 +121,66 @@ def test_the_last_goal_removed_stops_the_music(world):
     ((-1, -0.01, 0), (0, 181, 0)),  # -179.4 truncated to -179, then +360
 ])
 def test_vector_to_angles(vector, angles):
-    got = g_utils.vector_to_angles(vec(*vector))
+    got = utils.vector_to_angles(vec(*vector))
     assert got.dtype == np.float32 and list(got) == list(angles)
 
 
 def test_vector_to_yaw():
-    assert g_utils.vector_to_yaw(vec(0, 5, 0)) == 90
-    assert g_utils.vector_to_yaw(vec(0, -5, 0)) == -90  # as the C: not 270
-    assert g_utils.vector_to_yaw(vec(-1, -1, 0)) == 225
+    assert utils.vector_to_yaw(vec(0, 5, 0)) == 90
+    assert utils.vector_to_yaw(vec(0, -5, 0)) == -90  # as the C: not 270
+    assert utils.vector_to_yaw(vec(-1, -1, 0)) == 225
 
 
 def test_project_source():
-    got = g_utils.project_source(vec(10, 20, 30), vec(8, 4, 2), vec(1, 0, 0), vec(0, -1, 0))
+    got = utils.project_source(vec(10, 20, 30), vec(8, 4, 2), vec(1, 0, 0), vec(0, -1, 0))
     assert got.dtype == np.float32 and list(got) == [18, 16, 32]
 
 
 def test_set_movedir():
     ent = SimpleNamespace(s=SimpleNamespace(angles=vec(0, -1, 0)), movedir=vec())
-    g_utils.set_movedir(ent)
+    utils.set_movedir(ent)
     assert list(ent.movedir) == [0, 0, 1] and not ent.s.angles.any()
     ent.s.angles[:] = (0, -2, 0)
-    g_utils.set_movedir(ent)
+    utils.set_movedir(ent)
     assert list(ent.movedir) == [0, 0, -1]
     ent.s.angles[:] = (0, 90, 0)
-    g_utils.set_movedir(ent)
+    utils.set_movedir(ent)
     assert ent.movedir == pytest.approx([0, 1, 0], abs=1e-6)
 
 
 def test_spawn_waits_before_reusing(world):
     freed = placed(world, 2)
     placed(world, 3)
-    g_utils.free_edict(freed)
+    utils.free_edict(freed)
     assert not freed.inuse and freed.freetime == 10.0
-    new = g_utils.spawn()
+    new = utils.spawn()
     assert new is world.edicts[4] and world.glob.num_edicts == 5  # not the one just freed
     world.level.time = 10.6
-    assert g_utils.spawn() is freed and freed.classname == "noclass"
+    assert utils.spawn() is freed and freed.classname == "noclass"
 
 
 def test_when_full_the_recently_freed_are_used(world):
     world.glob.num_edicts = 12
     for i in range(2, 12):
         placed(world, i)
-    g_utils.free_edict(world.edicts[5])
-    assert g_utils.spawn_optional() is world.edicts[5]
-    assert g_utils.spawn_optional() is None
-    g_utils.spawn()
+    utils.free_edict(world.edicts[5])
+    assert utils.spawn_optional() is world.edicts[5]
+    assert utils.spawn_optional() is None
+    utils.spawn()
     assert world.log[-1] == ("error", "G_Spawn: no free edicts")
 
 
 def test_players_and_bodies_are_never_freed(world):
     player = placed(world, 1)
-    g_utils.free_edict(player)
+    utils.free_edict(player)
     assert player.inuse
     body = placed(world, 3)
-    world.monkeypatch.setattr(g_utils.g_main, "coop", SimpleNamespace(value=1), raising=False)
-    g_utils.free_edict(body)  # in the body queue
+    world.monkeypatch.setattr(utils.main, "coop", SimpleNamespace(value=1), raising=False)
+    utils.free_edict(body)  # in the body queue
     assert body.inuse
     last_body = 1 + local.BODY_QUEUE_SIZE
     other = placed(world, last_body + 1)
-    g_utils.free_edict(other)
+    utils.free_edict(other)
     assert not other.inuse
 
 
@@ -194,27 +194,27 @@ def test_the_dead_touch_no_triggers(world):
         out[:2] = [trigger, gone]
         return 2
 
-    world.monkeypatch.setattr(g_utils.g_main.gi, "box_edicts", box_edicts, raising=False)
+    world.monkeypatch.setattr(utils.main.gi, "box_edicts", box_edicts, raising=False)
     player = placed(world, 1, client=object(), health=0)
-    g_utils.touch_triggers(player)
+    utils.touch_triggers(player)
     assert touched == []
     player.health = 1
-    g_utils.touch_triggers(player)
+    utils.touch_triggers(player)
     assert touched == [(trigger, player, None, None)]
 
 
 def test_kill_box(world, monkeypatch):
     victims = [SimpleNamespace(solid=0), SimpleNamespace(solid=3)]
     hit = []
-    monkeypatch.setattr(g_utils.g_combat, "deal_damage",
+    monkeypatch.setattr(utils.combat, "deal_damage",
                         lambda target, *a: hit.append((target, a[5], a[8])))
     queue = list(victims)
-    world.monkeypatch.setattr(g_utils.g_main.gi, "trace",
+    world.monkeypatch.setattr(utils.main.gi, "trace",
                               lambda *a: SimpleNamespace(ent=queue.pop(0) if queue else None),
                               raising=False)
     ent = placed(world, 1, mins=vec(), maxs=vec())
     # the first dies (no longer solid), the second survives: no room
-    assert not g_utils.kill_box(ent)
+    assert not utils.kill_box(ent)
     assert hit == [(victims[0], 100000, local.MOD_TELEFRAG), (victims[1], 100000,
                                                               local.MOD_TELEFRAG)]
-    assert g_utils.kill_box(ent)
+    assert utils.kill_box(ent)

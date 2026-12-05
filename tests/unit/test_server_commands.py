@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.infostring import value_for_key
-from game import g_svcmds
-from game.player import client as p_client
+import quake2.platform.system  # noqa: F401
+from quake2.engine.infostring import value_for_key
+from quake2.game import server_commands
+from quake2.game.player import client as p_client
 
 
 @pytest.fixture
@@ -19,24 +19,24 @@ def sv(monkeypatch, tmp_path):
     gi = SimpleNamespace(cprintf=lambda ent, level, text: printed.append(text),
                          argc=lambda: len(args), argv=lambda i: args[i] if i < len(args) else "",
                          cvar=lambda name, value, flags: SimpleNamespace(string="mygame"))
-    monkeypatch.setattr(g_svcmds.g_main, "gi", gi, raising=False)
-    monkeypatch.setattr(g_svcmds.g_main, "filterban", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(g_svcmds, "ip_filters", g_svcmds.IpFilterList())
+    monkeypatch.setattr(server_commands.main, "gi", gi, raising=False)
+    monkeypatch.setattr(server_commands.main, "filterban", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(server_commands, "ip_filters", server_commands.IpFilterList())
     monkeypatch.chdir(tmp_path)
 
     def run(*words):
         args[:] = ["sv", *words]
         printed.clear()
-        g_svcmds.server_command()
+        server_commands.server_command()
         return "".join(printed)
 
     return SimpleNamespace(run=run, printed=printed)
 
 
 def test_parsing_a_filter():
-    f = g_svcmds.string_to_filter("192.168.0")
-    assert f == g_svcmds.IpFilter(mask=0x00FFFF, compare=0x00A8C0)
-    assert g_svcmds.string_to_filter("10.300.1.2").compare == 0x0201_2C0A  # 300 wraps, as C
+    f = server_commands.string_to_filter("192.168.0")
+    assert f == server_commands.IpFilter(mask=0x00FFFF, compare=0x00A8C0)
+    assert server_commands.string_to_filter("10.300.1.2").compare == 0x0201_2C0A  # 300 wraps, as C
 
 
 def test_bad_filters(sv):
@@ -45,16 +45,16 @@ def test_bad_filters(sv):
     assert sv.run("removeip") == "Usage:  sv removeip <ip-mask>\n"
     # a bad addip takes a slot, but leaves it free for the next
     sv.run("addip", "5.6")
-    assert len(g_svcmds.ip_filters.filters) == 1
+    assert len(server_commands.ip_filters.filters) == 1
 
 
 def test_banning(sv):
     sv.run("addip", "192.168")
-    filters = g_svcmds.ip_filters
+    filters = server_commands.ip_filters
     assert filters.is_banned("192.168.4.7:27901")
     assert not filters.is_banned("10.0.0.1")
     assert not filters.is_banned("loopback")
-    g_svcmds.g_main.filterban.value = 0  # only the filtered may come in
+    server_commands.main.filterban.value = 0  # only the filtered may come in
     assert not filters.is_banned("192.168.4.7:27901") and filters.is_banned("10.0.0.1")
 
 

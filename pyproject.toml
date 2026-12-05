@@ -59,4 +59,4 @@ select = ["E", "W", "F", "I", "UP", "B", "N"]
 
 [tool.ruff.lint.per-file-ignores]
 # the GLSL sources keep Yamagi's lines
-"client/refresh/gl3/gl3_shaders.py" = ["E501"]
+"quake2/client/renderer/gl3/shaders.py" = ["E501"]

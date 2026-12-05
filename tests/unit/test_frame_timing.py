@@ -1,6 +1,6 @@
 import pytest
 
-from common.frame_timing import SECOND, FrameClock, target_rates
+from quake2.engine.frame_timing import SECOND, FrameClock, target_rates
 
 
 @pytest.mark.parametrize("vsync, refresh, vid_maxfps, cl_maxfps, cl_async, expected", [

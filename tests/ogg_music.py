@@ -50,20 +50,20 @@ print("ogg: music staged in", MUSICDIR)
 
 from openal_py import SourceState
 
-from backends.unix import system
-from client import cl_main
-from client.refresh.gl1 import gl1_sdl  # the gl1 frame swap (gl1_sdl.end_frame)
-from client.sound import music
-from client.sound import sound as sound_c
-from client.sound.music import MusicStatus
-from client.sound.sfx import Sfx
-from common.engine import engine
+from quake2.platform import system
+from quake2.client import main
+from quake2.client.renderer.gl1 import sdl  # the gl1 frame swap (gl1_sdl.end_frame)
+from quake2.client.sound import music
+from quake2.client.sound import sound as sound_c
+from quake2.client.sound.music import MusicStatus
+from quake2.client.sound.sfx import Sfx
+from quake2.engine.engine import engine
 
 st = {"t0": None, "step": 0}
 
-oe = gl1_sdl.end_frame
+oe = sdl.end_frame
 def EF():
-	if cl_main.cls.state.name == "ACTIVE":
+	if main.cls.state.name == "ACTIVE":
 		if st["t0"] is None:
 			st["t0"] = time.time()
 		t = time.time() - st["t0"]
@@ -128,5 +128,5 @@ def EF():
 			sys.stdout.flush()
 			raise SystemExit(0) # system.main shuts down playback before exiting
 	return oe()
-gl1_sdl.end_frame = EF
+sdl.end_frame = EF
 system.main()

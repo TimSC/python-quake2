@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common import infostring
-from common.engine import engine
-from common.header import shared
-from game.header import local
-from game.player import client as p_client
+import quake2.platform.system  # noqa: F401
+from quake2.engine import infostring
+from quake2.engine.engine import engine
+from quake2.engine import shared
+from quake2.game import local
+from quake2.game.player import client as p_client
 
 
 def spot(x, classname="info_player_deathmatch"):
@@ -32,11 +32,11 @@ def world(monkeypatch):
         index = found.index(after) + 1
         return found[index] if index < len(found) else None
 
-    monkeypatch.setattr(p_client.g_utils, "find", find)
-    monkeypatch.setattr(p_client.g_main, "maxclients", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(p_client.g_main, "g_edicts", [None, *players], raising=False)
+    monkeypatch.setattr(p_client.utils, "find", find)
+    monkeypatch.setattr(p_client.main, "maxclients", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(p_client.main, "g_edicts", [None, *players], raising=False)
     printed = []
-    monkeypatch.setattr(p_client.g_main, "gi", SimpleNamespace(
+    monkeypatch.setattr(p_client.main, "gi", SimpleNamespace(
         bprintf=lambda level, text: printed.append(text)), raising=False)
     return SimpleNamespace(spots=spots, printed=printed, monkeypatch=monkeypatch)
 
@@ -59,7 +59,7 @@ def test_the_coop_respawn_state_is_a_copy(monkeypatch):
     client = SimpleNamespace(pers=local.ClientPersistent())
     client.pers.weapon = weapon
     client.pers.inventory[5] = 1
-    monkeypatch.setattr(p_client.g_main, "level", SimpleNamespace(framenum=7), raising=False)
+    monkeypatch.setattr(p_client.main, "level", SimpleNamespace(framenum=7), raising=False)
     p_client.init_client_resp(client)
     kept = client.resp.coop_respawn
     assert kept is not client.pers and kept.inventory == client.pers.inventory
@@ -79,10 +79,10 @@ def test_a_body_gets_its_own_state(monkeypatch):
     body = SimpleNamespace(s=shared.EntityState(), mins=vec(), maxs=vec(), absmin=vec(),
                            absmax=vec(), size=vec())
     edicts = [None, player, body]
-    monkeypatch.setattr(p_client.g_main, "g_edicts", edicts, raising=False)
-    monkeypatch.setattr(p_client.g_main, "maxclients", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(p_client.g_main, "level", SimpleNamespace(body_que=0), raising=False)
-    monkeypatch.setattr(p_client.g_main, "gi", SimpleNamespace(
+    monkeypatch.setattr(p_client.main, "g_edicts", edicts, raising=False)
+    monkeypatch.setattr(p_client.main, "maxclients", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(p_client.main, "level", SimpleNamespace(body_que=0), raising=False)
+    monkeypatch.setattr(p_client.main, "gi", SimpleNamespace(
         unlinkentity=lambda e: None, linkentity=lambda e: None), raising=False)
     p_client._copy_to_body_queue(player)
     # the port shared the player's state: the body moved with it, and it was renumbered
@@ -93,8 +93,8 @@ def test_a_body_gets_its_own_state(monkeypatch):
 
 
 def test_a_refused_client_gets_the_reason(monkeypatch):
-    monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(p_client.g_main, "filterban", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(p_client.main, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(p_client.main, "filterban", SimpleNamespace(value=1), raising=False)
     passwords = {"password": "secret"}
     monkeypatch.setattr(engine.cvars, "string", passwords.get)
     accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
@@ -116,10 +116,10 @@ def victim(name="Player", gender="male"):
     (local.MOD_BLASTER, "male", "Player killed himself.\n"),
 ])
 def test_obituaries_for_oneself(world, mod, gender, message):
-    world.monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=1),
+    world.monkeypatch.setattr(p_client.main, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "means_of_death", mod, raising=False)
+    world.monkeypatch.setattr(p_client.main, "coop", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(p_client.main, "means_of_death", mod, raising=False)
     player = victim(gender=gender)
     world_entity = None if mod == local.MOD_FALLING else player
     p_client.client_obituary(player, world_entity, world_entity)
@@ -127,10 +127,10 @@ def test_obituaries_for_oneself(world, mod, gender, message):
 
 
 def test_obituary_for_a_kill(world):
-    world.monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=1),
+    world.monkeypatch.setattr(p_client.main, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(p_client.g_main, "means_of_death", local.MOD_ROCKET, raising=False)
+    world.monkeypatch.setattr(p_client.main, "coop", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(p_client.main, "means_of_death", local.MOD_ROCKET, raising=False)
     player, killer = victim(), victim("Killer")
     p_client.client_obituary(player, killer, killer)
     assert world.printed == ["Player ate Killer's rocket\n"]

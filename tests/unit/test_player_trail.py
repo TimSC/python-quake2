@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from game.player import trail as p_trail
+import quake2.platform.system  # noqa: F401
+from quake2.game.player import trail as p_trail
 
 
 def marker():
@@ -18,11 +18,11 @@ def marker():
 @pytest.fixture
 def trail(monkeypatch):
     level = SimpleNamespace(time=0.0)
-    monkeypatch.setattr(p_trail.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(p_trail.g_main, "level", level, raising=False)
-    monkeypatch.setattr(p_trail.g_utils, "spawn", marker)
+    monkeypatch.setattr(p_trail.main, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(p_trail.main, "level", level, raising=False)
+    monkeypatch.setattr(p_trail.utils, "spawn", marker)
     seen = set()
-    monkeypatch.setattr(p_trail.g_ai, "visible", lambda monster, other: id(other) in seen)
+    monkeypatch.setattr(p_trail.ai, "visible", lambda monster, other: id(other) in seen)
     trail = p_trail.PlayerTrail()
     trail.init()
     return SimpleNamespace(trail=trail, level=level, seen=seen)
@@ -66,7 +66,7 @@ def test_a_monster_takes_the_first_marker_newer_than_its_last(trail):
 
 
 def test_no_trail_in_deathmatch(monkeypatch):
-    monkeypatch.setattr(p_trail.g_main, "deathmatch", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(p_trail.main, "deathmatch", SimpleNamespace(value=1), raising=False)
     trail = p_trail.PlayerTrail()
     trail.init()
     assert not trail.active and trail.pick_next(monster(0)) is None

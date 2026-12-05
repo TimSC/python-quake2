@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game.header import local
-from game.monster.misc import player as frames
-from game.player import view as p_view
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game import local
+from quake2.game.player import frames
+from quake2.game.player import view as p_view
 
 
 def test_add_blend_mixes_by_alpha():
@@ -75,3 +75,21 @@ def test_reversing_then_standing():
     assert animate(ent)[0] == frames.FRAME_pain103
     ent = player(frames.FRAME_pain101, local.ANIM_REVERSE, frames.FRAME_pain101)
     assert animate(ent) == (frames.FRAME_stand01, local.ANIM_BASIC, frames.FRAME_stand40)
+
+
+@pytest.mark.parametrize(("remaining", "shows"), [
+    (100.0, True),  # well before the end
+    (29.0, True),   # fading: 29 has bit 4 set
+    (28.5, True),   # truncated to 28, as the C's int: bit 4 set
+    (19.0, False),  # fading, bit 4 clear
+    (0.0, False),   # run out
+])
+def test_quad_shell_with_a_loaded_save_s_float_frame_numbers(monkeypatch, remaining, shows):
+    # a loaded save gives the client's frame numbers as floats (gclient_t's are)
+    monkeypatch.setattr(p_view.main, "level", SimpleNamespace(
+        time=10.0, framenum=100, intermissiontime=0), raising=False)
+    client = SimpleNamespace(quad_framenum=100 + remaining, invincible_framenum=0.0)
+    ent = SimpleNamespace(health=100, client=client, powerarmor_time=0, flags=0,
+                          s=SimpleNamespace(effects=0, renderfx=0))
+    p_view.view.set_client_effects(ent)
+    assert bool(ent.s.effects & shared.EF_QUAD) == shows

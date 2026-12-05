@@ -2,12 +2,12 @@ import copy
 
 import pytest
 
-from common import player_delta
-from common.header import common as common_h
-from common.header import shared
-from common.sizebuf import SizeBuffer
+from quake2.engine import player_delta
+from quake2.engine import protocol
+from quake2.engine import shared
+from quake2.engine.messages import SizeBuffer
 
-C = common_h
+C = protocol
 
 
 def new_buffer() -> SizeBuffer:

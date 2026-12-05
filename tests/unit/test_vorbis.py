@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 import soundfile
 
-from client.sound.vorbis import INVALID_STREAM, VorbisError, VorbisStream
+from quake2.client.sound.vorbis import INVALID_STREAM, VorbisError, VorbisStream
 
 
 class VorbisTests(unittest.TestCase):

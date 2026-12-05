@@ -5,14 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_keyboard, cl_main
-from client.header import client as client_h
-from client.header import keyboard as kb
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.client import keyboard as cl_keyboard, main
+from quake2.client import state
+from quake2.client import key_numbers as kb
+from quake2.engine.engine import engine
 
-KEY_DEST = client_h.KeyDest
-STATE = client_h.ConnectionState
+KEY_DEST = state.KeyDest
+STATE = state.ConnectionState
 
 
 @pytest.mark.parametrize(("key", "name"), [
@@ -102,10 +102,10 @@ def game(monkeypatch):
     monkeypatch.setattr(cl_keyboard, "keys", cl_keyboard.Keys())
     monkeypatch.setattr(cl_keyboard, "command_line", cl_keyboard.CommandLine())
     monkeypatch.setattr(cl_keyboard, "chat", cl_keyboard.Chat())
-    monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.GAME)
-    monkeypatch.setattr(cl_main.cls, "state", STATE.ACTIVE)
-    monkeypatch.setattr(cl_main.cls, "disable_screen", 0)
-    monkeypatch.setattr(cl_main, "cl", client_h.ClientState())
+    monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.GAME)
+    monkeypatch.setattr(main.cls, "state", STATE.ACTIVE)
+    monkeypatch.setattr(main.cls, "disable_screen", 0)
+    monkeypatch.setattr(main, "cl", state.ClientState())
     return added
 
 
@@ -127,7 +127,7 @@ def test_command_binding(game):
 
 
 def test_console_takes_its_keys(game, monkeypatch):
-    monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.CONSOLE)
+    monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.CONSOLE)
     cl_keyboard.keys.bind(ord("i"), "inven")
     cl_keyboard.keys.bind(kb.K_F1, "help")
     cl_keyboard.key_event(ord("i"), True, False)  # typed in the console instead
@@ -137,9 +137,9 @@ def test_console_takes_its_keys(game, monkeypatch):
 
 def test_console_enter_runs_the_line(game, monkeypatch):
     printed = []
-    monkeypatch.setattr(cl_keyboard.clientserver, "printf",
+    monkeypatch.setattr(cl_keyboard.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args))
-    monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.CONSOLE)
+    monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.CONSOLE)
     for c in "/echo hi":
         cl_keyboard.char_event(ord(c))
     cl_keyboard.key_event(kb.K_ENTER, True, True)
@@ -149,7 +149,7 @@ def test_console_enter_runs_the_line(game, monkeypatch):
 
 
 def test_ctrl_keys_in_the_console(game, monkeypatch):
-    monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.CONSOLE)
+    monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.CONSOLE)
     cl_keyboard.command_line.insert("abc")
     cl_keyboard.keys.down[kb.K_CTRL] = True
     cl_keyboard.key_event(ord("h"), True, False)  # backspace
@@ -159,7 +159,7 @@ def test_ctrl_keys_in_the_console(game, monkeypatch):
 
 
 def test_chat_line(game, monkeypatch):
-    monkeypatch.setattr(cl_main.cls, "key_dest", KEY_DEST.MESSAGE)
+    monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.MESSAGE)
     cl_keyboard.chat.team = True
     for c in "hix":
         cl_keyboard.char_event(ord(c))
@@ -168,7 +168,7 @@ def test_chat_line(game, monkeypatch):
     cl_keyboard.char_event(ord(">"))
     cl_keyboard.key_event(kb.K_ENTER, True, True)
     assert game == ['say_team "', ">hi", '"\n']
-    assert cl_main.cls.key_dest == KEY_DEST.GAME
+    assert main.cls.key_dest == KEY_DEST.GAME
 
 
 def test_escape_opens_the_menu(game, monkeypatch):

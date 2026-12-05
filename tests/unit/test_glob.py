@@ -2,7 +2,7 @@
 
 import pytest
 
-from common.glob import glob_match
+from quake2.engine.glob import glob_match
 
 
 @pytest.mark.parametrize("pattern, text, expected", [

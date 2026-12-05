@@ -2,7 +2,7 @@
 
 import pytest
 
-from backends.unix import system
+from quake2.platform import system
 
 
 @pytest.fixture

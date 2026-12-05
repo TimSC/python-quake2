@@ -3,8 +3,8 @@
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.menu import game_menu
+import quake2.platform.system  # noqa: F401
+from quake2.client.menu import game_menu
 
 
 @pytest.mark.parametrize(("text", "lines"), [

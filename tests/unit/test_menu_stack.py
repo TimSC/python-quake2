@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.header import keyboard as kb
-from client.menu import menu, qmenu
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.client import key_numbers as kb
+from quake2.client.menu import menu, qmenu
+from quake2.engine.engine import engine
 
 
 @pytest.fixture
@@ -19,8 +19,8 @@ def stack(monkeypatch):
     values = {"maxclients": 1.0}
     monkeypatch.setattr(engine.cvars, "value", lambda name: values.get(name, 0.0))
     monkeypatch.setattr(engine.cvars, "set", values.__setitem__)
-    monkeypatch.setattr(menu.clientserver, "server_state", lambda: 0)
-    monkeypatch.setattr(menu.cl_main, "cls", SimpleNamespace(key_dest=None, realtime=0))
+    monkeypatch.setattr(menu.printing, "server_state", lambda: 0)
+    monkeypatch.setattr(menu.main, "cls", SimpleNamespace(key_dest=None, realtime=0))
     monkeypatch.setattr(menu.cl_keyboard, "keys", SimpleNamespace(mark_all_up=lambda: None))
     monkeypatch.setattr(menu.sound_c.system, "start_local_sound", lambda sound: None)
     return stack
@@ -35,11 +35,11 @@ def test_push_and_pop(stack):
     menu.push_menu(a)
     menu.push_menu(b)
     assert stack.layers == [a, b] and menu.active_menu() is b
-    assert menu.cl_main.cls.key_dest == menu.client_h.KeyDest.MENU
+    assert menu.main.cls.key_dest == menu.state.KeyDest.MENU
     menu.pop_menu()
     assert menu.active_menu() is a
     menu.pop_menu()
-    assert stack.layers == [] and menu.cl_main.cls.key_dest == menu.client_h.KeyDest.GAME
+    assert stack.layers == [] and menu.main.cls.key_dest == menu.state.KeyDest.GAME
 
 
 def test_opening_the_active_menu_closes_it(stack):
@@ -78,7 +78,7 @@ def test_closing_calls_each_menus_close(stack):
 
 def test_eight_menus_at_most(stack, monkeypatch):
     printed = []
-    monkeypatch.setattr(menu.clientserver, "printf", printed.append)
+    monkeypatch.setattr(menu.printing, "printf", printed.append)
     for framework in frameworks(menu.MAX_MENU_DEPTH + 1):
         menu.push_menu(framework)
     assert len(stack.layers) == menu.MAX_MENU_DEPTH

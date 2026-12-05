@@ -2,7 +2,7 @@
 
 import sys
 
-from backends.unix import system
+from quake2.platform import system
 
 if __name__ == "__main__":
     sys.exit(system.main())

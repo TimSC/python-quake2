@@ -3,10 +3,10 @@ import os, sys, time
 os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from backends.unix import system
-from client import cl_cin
+from quake2.platform import system
+from quake2.client import cinematic
 st = {"n": 0, "t": 0.0, "t0": time.time(), "none": 0}
-cin = cl_cin.cinematic
+cin = cinematic.cinematic
 o = cin._next_frame
 def H():
 	t = time.perf_counter(); r = o(); st["t"] += time.perf_counter() - t

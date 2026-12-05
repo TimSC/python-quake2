@@ -7,14 +7,14 @@ import pytest
 from pyglet.window import key as pyglet_key
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from backends import windowing
-from backends.keys import Keycode, KeyMod, Scancode
-from backends.windowing import DisplayMode, Fullscreen, WindowError, WindowFlag
-from client.vid import window as game_window_module
-from common.engine import engine
-from common.engine import engine
-from common.cvars import CvarRegistry
+import quake2.platform.system  # noqa: F401
+from quake2.platform import windowing
+from quake2.platform.keys import Keycode, KeyMod, Scancode
+from quake2.platform.windowing import DisplayMode, Fullscreen, WindowError, WindowFlag
+from quake2.client.vid import window as game_window_module
+from quake2.engine.engine import engine
+from quake2.engine.engine import engine
+from quake2.engine.cvars import CvarRegistry
 
 
 def test_gamma_ramps():
@@ -164,7 +164,7 @@ def game(monkeypatch):
     registry = CvarRegistry()
     monkeypatch.setattr(engine, "cvars", registry)
     printed = []
-    monkeypatch.setattr(game_window_module.clientserver, "printf", printed.append)
+    monkeypatch.setattr(game_window_module.printing, "printf", printed.append)
     renderer = SimpleNamespace(prepare_for_window=lambda: WindowFlag.OPENGL,
                                init_context=lambda window: True,
                                get_drawable_size=lambda: (1, 1),

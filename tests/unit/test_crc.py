@@ -2,7 +2,7 @@
 
 import pytest
 
-from common import crc
+from quake2.engine import crc
 
 
 def test_the_ccitt_crc():

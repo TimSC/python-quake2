@@ -1,0 +1,416 @@
+"""The video layer between the client and the renderers (Yamagi's vid/vid.c):
+loading, restarting and falling back between the renderers, the video modes,
+screenshots, and the client's calls on the renderer, which do nothing while
+none is loaded.
+
+`video` and `display` are the process's, as there is one window.
+"""
+
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from PIL import Image
+
+from quake2.client import keyboard, main, scene, temp_entities
+from quake2.client.renderer import interface
+from quake2.client.sound import sound as sound_c
+from quake2.client.vid.window import game_window
+from quake2.engine import filesystem, printing, shared
+from quake2.engine import text as stringlib
+from quake2.engine.engine import engine
+
+# ------------------------------------------------------------ screenshots
+
+SCREENSHOT_FORMATS = ("tga", "bmp", "png", "jpg")
+
+
+def write_screenshot(width: int, height: int, comp: int, data: Any) -> None:
+    """The screenshot command: width x height pixels of comp bytes (RGB or
+    RGBA), row by row from the top left, as scrnshot/q2_NNNN.<format>.
+    "screenshot [format] [quality]": jpg quality 1-100, png compression 0-9.
+    """
+    image_format = 0
+    quality = 85
+    argc = engine.commands.argc()
+    if argc > 1:
+        requested = engine.commands.arg(1).lower()
+        if requested not in SCREENSHOT_FORMATS:
+            printing.printf("the (optional) second argument to 'screenshot' is the format, "
+                                "one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
+            return
+        image_format = SCREENSHOT_FORMATS.index(requested)
+        if argc > 2:
+            text = engine.commands.arg(2)
+            if any(c < "0" or c > "9" for c in text):
+                printing.printf("The (optional!) third argument to 'screenshot' is jpg "
+                                    "quality, a number between 1 and 100\n")
+                printing.printf("  or png compression level, between 0 and 9!\n")
+                return
+            quality = stringlib.parse_int(text)
+            if image_format == 2:
+                quality = min(max(quality, 0), 9)
+            elif image_format == 3:
+                quality = min(max(quality, 1), 100)
+
+    # the screenshots directory is made with the file system
+    ext = SCREENSHOT_FORMATS[image_format]
+    directory = f"{filesystem.gamedir()}/scrnshot"
+    name = next((f"q2_{i:04d}.{ext}" for i in range(10000)
+                 if not os.path.exists(f"{directory}/q2_{i:04d}.{ext}")), None)
+    if name is None:
+        printing.printf("SCR_ScreenShot_f: Couldn't create a file\n")
+        return
+    path = f"{directory}/{name}"
+    image = Image.frombytes("RGB" if comp == 3 else "RGBA", (width, height), bytes(data))
+    # Yamagi writes with stb_image_write; Pillow writes the same formats
+    try:
+        if image_format == 0:
+            image.save(path, "TGA", compression="tga_rle")
+        elif image_format == 1:
+            image.save(path, "BMP")
+        elif image_format == 2:
+            image.save(path, "PNG", compress_level=quality if quality < 10 else 7)
+        else:
+            image.convert("RGB").save(path, "JPEG", quality=quality)
+    except (OSError, ValueError):
+        printing.printf("SCR_ScreenShot_f: Couldn't write %s\n", name)
+        return
+    printing.printf("Wrote %s\n", name)
+
+
+# ---------------------------------------------------------------- modes
+
+
+@dataclass(frozen=True, slots=True)
+class VideoMode:
+    description: str
+    width: int
+    height: int
+
+
+_SIZES = ((320, 240), (400, 300), (512, 384), (640, 400), (640, 480), (800, 500), (800, 600),
+          (960, 720), (1024, 480), (1024, 640), (1024, 768), (1152, 768), (1152, 864),
+          (1280, 800), (1280, 720), (1280, 960), (1280, 1024), (1366, 768), (1440, 900),
+          (1600, 1200), (1680, 1050), (1920, 1080), (1920, 1200), (2048, 1536), (2560, 1080),
+          (2560, 1440), (2560, 1600), (3440, 1440), (3840, 1600), (3840, 2160), (4096, 2160),
+          (5120, 2880), (1600, 900))
+# r_mode's modes; the video menu's (videomenu.MODES) must match
+MODES = [VideoMode(f"Mode {i:2d}: {w:4d}x{h}" if w >= 1000 else f"Mode {i:2d}:  {w}x{h}", w, h)
+         for i, (w, h) in enumerate(_SIZES)]
+
+
+def _list_modes_command() -> None:
+    """vid_listmodes and r_listmodes."""
+    printing.printf("Supported video modes (r_mode):\n")
+    for mode in MODES:
+        printing.printf(f"  {mode.description}\n")
+    printing.printf("  Mode -1: r_customwidth x r_customheight\n")
+
+
+def mode_size(mode: int) -> tuple[int, int] | None:
+    """The width and height of an r_mode, None for an unknown one."""
+    if mode < 0 or mode >= len(MODES):
+        return None
+    return MODES[mode].width, MODES[mode].height
+
+
+def _mode_info(mode: int) -> tuple[bool, int, int]:
+    """The renderers' Vid_GetModeInfo: (known, width, height)."""
+    size = mode_size(mode)
+    return (False, 0, 0) if size is None else (True, *size)
+
+
+# ------------------------------------------------- loading the renderer
+
+# the order to fall back through when a renderer won't load
+RENDERER_ORDER = ("gl3", "gles3", "gl1", "gles1", "soft")
+
+
+@dataclass(slots=True)
+class Display:
+    """The size the client draws at."""
+
+    width: int = 0
+    height: int = 0
+
+
+@dataclass(slots=True)
+class VideoCvars:
+    gamma: Any
+    fullscreen: Any
+    renderer: Any
+
+
+class Video:
+    def __init__(self) -> None:
+        self.cvars: VideoCvars | None = None  # registered by init
+        # the loaded renderer's entry points, None when none is loaded
+        self.renderer: interface.Renderer | None = None
+        self.restart = scene.RestartKind.UNDEF  # a renderer's request
+
+    def request_restart(self, kind: scene.RestartKind) -> None:
+        """A renderer asks for a restart."""
+        self.restart = kind
+
+    def _restart_command(self) -> None:
+        """vid_restart."""
+        assert self.cvars is not None
+        if self.restart == scene.RestartKind.UNDEF:
+            self.cvars.fullscreen.modified = True
+        else:
+            self.restart = scene.RestartKind.FULL
+
+    def shutdown_renderer(self) -> None:
+        if self.renderer is not None:
+            self.renderer.shutdown()
+            game_window.shutdown_graphics()
+            self.renderer = None
+            temp_entities.temp_entities.clear_models()
+
+    def _load_renderer(self) -> bool:
+        """Loads and starts the renderer vid_renderer names."""
+        assert self.cvars is not None
+        self.shutdown_renderer()
+        printing.printf("----- refresher initialization -----\n")
+        name = self.cvars.renderer.string
+        library = f"ref_{name}.so"  # Yamagi's library: the messages name it
+        printing.printf(f"Loading library: {library}\n")
+        if not has_renderer(name):
+            printing.printf(f"Library {library} cannot be found!\n")
+            return False
+        # Yamagi loads the library; here the renderer is a module
+        from quake2.client.renderer import dispatch
+
+        loaded = dispatch.get_renderer().get_ref_api(_renderer_imports())
+        self.renderer = loaded
+        if loaded.api_version != interface.API_VERSION:
+            printing.printf(f"{library} has incompatible api_version {loaded.api_version}!\n")
+            self.shutdown_renderer()
+            return False
+        if not loaded.init():
+            self.shutdown_renderer()
+            printing.printf(f"ERROR: Loading {library} as rendering backend failed.\n")
+            printing.printf("------------------------------------\n\n")
+            return False
+        keyboard.keys.mark_all_up()  # no key stays down over the change
+        printing.printf(f"Successfully loaded {library} as rendering backend.\n")
+        printing.printf("------------------------------------\n\n")
+        return True
+
+    def check_changes(self) -> None:
+        """Restarts the renderer if one asked or vid_fullscreen changed,
+        falling back through the others if it won't load."""
+        assert self.cvars is not None
+        # renderers still use vid_fullscreen to ask for a restart
+        if self.restart == scene.RestartKind.UNDEF:
+            kind = scene.RestartKind.NO
+            if self.cvars.fullscreen.modified:
+                kind = scene.RestartKind.FULL
+                self.cvars.fullscreen.modified = False
+        else:
+            kind = self.restart
+            self.restart = scene.RestartKind.NO
+        if kind == scene.RestartKind.FULL:
+            # the sound would lose its timing while the client waits
+            sound_c.system.stop_all_sounds()
+            main.cl.refresh_prepped = False
+            main.cl.cinematic_palette_active = False
+            main.cls.disable_screen = True
+            while not self._load_renderer():
+                name = self.cvars.renderer.string
+                following = RENDERER_ORDER.index(name) + 1 if name in RENDERER_ORDER else 0
+                if following == len(RENDERER_ORDER):
+                    printing.error(shared.ERR_FATAL, "No usable renderer found!\n")
+                    return
+                printing.printf(f"Retrying with {RENDERER_ORDER[following]}...\n")
+                engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
+            main.cls.disable_screen = False
+        elif kind == scene.RestartKind.PARTIAL:
+            main.cl.refresh_prepped = False
+
+    def init(self) -> None:
+        # The port's default renderer is gl1 (Yamagi's is gl3). Q2_RENDERER
+        # forces one for the tests; it is set, as other modules register the
+        # cvar with its default first.
+        self.cvars = VideoCvars(
+            gamma=engine.cvars.get("vid_gamma", "1", shared.CVAR_ARCHIVE),
+            fullscreen=engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE),
+            renderer=engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE))
+        forced = os.environ.get("Q2_RENDERER", "")
+        if forced:
+            engine.cvars.set("vid_renderer", forced)
+        engine.commands.add_command("vid_restart", self._restart_command)
+        engine.commands.add_command("vid_listmodes", _list_modes_command)
+        engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
+        # the window system's support, not the renderer
+        if not game_window.init():
+            printing.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
+        self.check_changes()
+
+    def shutdown(self) -> None:
+        self.shutdown_renderer()
+        game_window.shutdown()
+
+
+def renderer_cvar() -> Any:
+    """vid_renderer, registered with its default if video hasn't started
+    (the menus and cinematics may ask first)."""
+    if video.cvars is not None:
+        return video.cvars.renderer
+    return engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE)
+
+
+def has_renderer(name: str) -> bool:
+    """The renderers are modules here: gl1 and gl3."""
+    return name in ("gl1", "gl3")
+
+
+def _print(print_level: int, message: Any) -> None:
+    if print_level == shared.PRINT_ALL:
+        printing.printf(str(message))
+    else:
+        printing.dprintf(str(message))
+
+
+def _renderer_imports() -> scene.RefImport:
+    """What the client gives a renderer."""
+    from quake2.client.menu import videomenu  # here: the menus need the client loaded
+
+    ri = scene.RefImport()
+    ri.add_command = engine.commands.add_command
+    ri.argc = engine.commands.argc
+    ri.argv = engine.commands.arg
+    ri.execute_text = engine.commands.execute_text
+    ri.remove_command = engine.commands.remove_command
+    ri.cvar_get = engine.cvars.get
+    ri.cvar_set = engine.cvars.set
+    ri.cvar_set_value = engine.cvars.set_value
+    ri.free_file = filesystem.free_file
+    ri.load_file = filesystem.load_file
+    ri.error = printing.error
+    ri.mode_info = _mode_info
+    ri.menu_init = videomenu.init
+    ri.write_screenshot = write_screenshot
+    ri.request_restart = video.request_restart
+    # console output (only some renderer messages)
+    ri.print = _print
+    # Yamagi's, for gl3
+    ri.init_graphics = game_window.init_graphics
+    ri.desktop_mode = game_window.desktop_mode
+    return ri
+
+
+# the process's, as there is one window
+video = Video()
+display = Display()
+
+
+# ---------------------------------------- the client's calls on the renderer
+
+
+def begin_registration(name: str) -> None:
+    if video.renderer is not None:
+        video.renderer.begin_registration(name)
+
+
+def register_model(name: str) -> Any:
+    return video.renderer.register_model(name) if video.renderer is not None else None
+
+
+def register_skin(name: str) -> Any:
+    return video.renderer.register_skin(name) if video.renderer is not None else None
+
+
+def set_sky(name: str, rotate: float, axis: Any) -> None:
+    if video.renderer is not None:
+        video.renderer.set_sky(name, rotate, axis)
+
+
+def end_registration() -> None:
+    if video.renderer is not None:
+        video.renderer.end_registration()
+
+
+def render_frame(refdef: Any) -> None:
+    if video.renderer is not None:
+        video.renderer.render_frame(refdef)
+
+
+def find_pic(name: str) -> Any:
+    return video.renderer.find_pic(name) if video.renderer is not None else None
+
+
+def pic_size(name: str) -> tuple[int, int]:
+    """(0, 0) without a renderer."""
+    return video.renderer.pic_size(name) if video.renderer is not None else (0, 0)
+
+
+def draw_stretch_pic(x: int, y: int, w: int, h: int, name: str) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_stretch_pic(x, y, w, h, name)
+
+
+def draw_pic_scaled(x: int, y: int, name: str, factor: float) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_pic_scaled(x, y, name, factor)
+
+
+def draw_pic_scaled_col(x: int, y: int, name: str, factor: float, color: Any) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_pic_scaled_col(x, y, name, factor, color)
+
+
+def draw_char_scaled(x: int, y: int, num: int, scale: float) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_char_scaled(x, y, num, scale)
+
+
+def draw_tile_clear(x: int, y: int, w: int, h: int, name: str) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_tile_clear(x, y, w, h, name)
+
+
+def draw_fill(x: int, y: int, w: int, h: int, color: int) -> None:
+    if video.renderer is not None:
+        video.renderer.draw_fill(x, y, w, h, color)
+
+
+def draw_fade_screen() -> None:
+    if video.renderer is not None:
+        video.renderer.draw_fade_screen()
+
+
+def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data: Any,
+                     bits: int) -> None:
+    """The cinematics' frames: 8 bit, so `bits` isn't passed on."""
+    if video.renderer is not None:
+        video.renderer.draw_stretch_raw(x, y, w, h, cols, rows, data)
+
+
+def set_palette(palette: Any) -> None:
+    if video.renderer is not None:
+        video.renderer.set_palette(palette)
+
+
+def begin_frame(camera_separation: float) -> None:
+    if video.renderer is not None:
+        video.renderer.begin_frame(camera_separation)
+
+
+def end_world_renderpass() -> bool:
+    return video.renderer.end_world_renderpass() if video.renderer is not None else False
+
+
+def end_frame() -> None:
+    if video.renderer is not None:
+        video.renderer.end_frame()
+
+
+def is_vsync_active() -> bool:
+    return video.renderer.is_vsync_active() if video.renderer is not None else False
+
+
+def refresh_rate() -> float:
+    """The display's refresh rate (only asked with vsync on)."""
+    return game_window.get_refresh_rate()

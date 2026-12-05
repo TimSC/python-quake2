@@ -35,8 +35,8 @@ The game kept running after every step. The plan, and what each step
 changed and how it was checked, are in
 [devdocs/pythonic_plan.md](devdocs/pythonic_plan.md). The second plan,
 [devdocs/pythonic_plan2.md](devdocs/pythonic_plan2.md), reorganizes the layout:
-the module files still carry Yamagi's names (`sv_main.py`, `gl3_draw.py`,
-...), some C-named layers remain, and much of the state is still in module
+the engine is one `quake2` package with modules named for what they hold;
+large files are still to be split, and much of the state is still in module
 globals.
 
 ## Other branches
@@ -180,13 +180,15 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
 
 | Folder | Contents |
 |---|---|
-| `common/` | engine core: console, cvars, commands, file system, collision, player movement, messages, network channel |
-| `server/` | the server: hosting games, entity updates, client connections |
-| `game/` | game logic: player, weapons, items, physics, triggers, monsters, save games |
-| `client/` | the client: input, prediction, effects, screen, menus, sound, downloads |
-| `client/refresh/` | the renderers (`gl1`, `gl3`) and their shared loaders (`files`) |
+| `main.py` | starts the game (as does `python -m quake2`) |
+| `quake2/engine/` | engine core: console, cvars, commands, file system, collision, player movement, messages, network channel |
+| `quake2/server/` | the server: hosting games, entity updates, client connections |
+| `quake2/game/` | game logic: player, weapons, items, physics, triggers, save games |
+| `quake2/game/monsters/` | the monsters, their frame numbers (`*_frames.py`), and their AI and movement |
+| `quake2/client/` | the client: input, prediction, effects, screen, menus, sound, downloads |
+| `quake2/client/renderer/` | the renderers (`gl1`, `gl3`) and their shared loaders (`files`) |
+| `quake2/platform/` | the platform layer: the system, networking, the window and input events (with pyglet, in place of SDL 2), and the key codes |
 | `q2data/` | the loading library: archives, maps, models, images, sounds, cinematics and demos |
-| `backends/` | the platform layer: the system, networking, the window and input events (with pyglet, in place of SDL 2), and the key codes |
 | `tests/` | unit tests, engine tests, and the C comparison harnesses |
 | `scripts/` | tools used while porting |
 | `devdocs/` | plans and notes |

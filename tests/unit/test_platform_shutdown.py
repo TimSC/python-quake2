@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from backends.unix import system
-from common.engine import engine
+from quake2.platform import system
+from quake2.engine.engine import engine
 
 
 @pytest.mark.parametrize(

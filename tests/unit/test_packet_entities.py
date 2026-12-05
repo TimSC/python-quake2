@@ -3,14 +3,14 @@
 import numpy as np
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common import entity_delta
-from common.header import common as common_h
-from common.header import shared
-from common.sizebuf import SizeBuffer
-from server import sv_entities
+import quake2.platform.system  # noqa: F401
+from quake2.engine import entity_delta
+from quake2.engine import protocol
+from quake2.engine import shared
+from quake2.engine.messages import SizeBuffer
+from quake2.server import entities
 
-U = common_h
+U = protocol
 
 
 def new_buffer(size: int = 4096) -> SizeBuffer:
@@ -29,7 +29,7 @@ def ent(number: int, x: float = 0.0, model: int = 1) -> shared.EntityState:
 
 def write(old, new, baselines=(), maxclients=1, size=4096):
     buf = new_buffer(size)
-    sv_entities.write_packet_entities(old, new, buf, list(baselines), maxclients)
+    entities.write_packet_entities(old, new, buf, list(baselines), maxclients)
     return buf
 
 
@@ -81,7 +81,7 @@ def test_new_entities_start_from_their_baseline():
 
 def test_remove_of_a_high_entity_number():
     buf = new_buffer()
-    sv_entities.write_remove(buf, 300)
+    entities.write_remove(buf, 300)
     assert bytes(buf.data[:buf.cursize]) == bytes(
         [U.U_REMOVE | U.U_MOREBITS1, U.U_NUMBER16 >> 8]) + (300).to_bytes(2, "little")
 
@@ -99,8 +99,8 @@ def test_players_always_get_their_old_origin():
 
 def test_the_list_stops_when_the_message_is_near_full():
     new = [ent(n, x=float(n)) for n in range(1, 400)]
-    buf = write([], new, size=common_h.MAX_MSGLEN)
-    assert buf.cursize <= common_h.MAX_MSGLEN
+    buf = write([], new, size=protocol.MAX_MSGLEN)
+    assert buf.cursize <= protocol.MAX_MSGLEN
     states, _ = read(buf, [])
     assert 0 < len(states) < len(new)
     assert all(np.isclose(s.origin[0], n) for n, s in states.items())

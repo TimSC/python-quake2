@@ -4,12 +4,12 @@ import struct
 import numpy as np
 import pytest
 
-from common import entity_delta
-from common.header import common as common_h
-from common.header import shared
-from common.sizebuf import SizeBuffer
+from quake2.engine import entity_delta
+from quake2.engine import protocol
+from quake2.engine import shared
+from quake2.engine.messages import SizeBuffer
 
-U = common_h
+U = protocol
 
 
 def new_buffer() -> SizeBuffer:

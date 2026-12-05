@@ -9,7 +9,11 @@ if [ -z "$PY" ]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-$PY -m pip wheel -q --no-deps --wheel-dir "$work/dist" .
+# build from a copy, so the build leaves nothing in the source tree
+mkdir "$work/src"
+cp -r pyproject.toml gnu.txt q2data "$work/src"
+rm -rf "$work/src/q2data/__pycache__"
+$PY -m pip wheel -q --no-deps --wheel-dir "$work/dist" "$work/src"
 base=$($PY -c 'import sys; print(sys._base_executable)')
 "$base" -m venv "$work/venv"
 "$work/venv/bin/pip" install -q "$work"/dist/q2data-*.whl pytest

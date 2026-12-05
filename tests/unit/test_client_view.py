@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_view, ref
+import quake2.platform.system  # noqa: F401
+from quake2.client import view, scene as ref
 
 
 def test_scene_keeps_copies_and_drops_what_is_past_full(monkeypatch):
     monkeypatch.setattr(ref, "MAX_ENTITIES", 2)
-    scene = cl_view.Scene()
+    scene = view.Scene()
     ent = ref.Entity()
     for frame in range(3):
         ent.frame = frame
@@ -22,7 +22,7 @@ def test_scene_keeps_copies_and_drops_what_is_past_full(monkeypatch):
 
 
 def test_scene_light_and_style():
-    scene = cl_view.Scene()
+    scene = view.Scene()
     scene.add_light(np.array([1, 2, 3], dtype=np.float32), 200, 1, 0.5, 0)
     light = scene.lights[0]
     assert (scene.num_lights, light.intensity) == (1, 200)
@@ -34,7 +34,7 @@ def test_scene_light_and_style():
 
 
 def test_sort_entities_groups_by_model_then_skin():
-    scene = cl_view.Scene()
+    scene = view.Scene()
     models = [object(), object()]
     skins = [object(), object()]
     for model, skin in [(0, 1), (1, 0), (0, 0), (1, 1), (0, 1)]:
@@ -47,10 +47,10 @@ def test_sort_entities_groups_by_model_then_skin():
 
 
 def test_sky_axis_stops_at_the_first_bad_number():
-    assert cl_view.sky_axis("0 1 0").tolist() == [0, 1, 0]
-    assert cl_view.sky_axis("1 x 1").tolist() == [1, 0, 0]
-    assert cl_view.sky_axis("").tolist() == [0, 0, 0]
+    assert view.sky_axis("0 1 0").tolist() == [0, 1, 0]
+    assert view.sky_axis("1 x 1").tolist() == [1, 0, 0]
+    assert view.sky_axis("").tolist() == [0, 0, 0]
 
 
 def test_calc_fov():
-    assert cl_view.calc_fov(90, 640, 480) == pytest.approx(math.degrees(2 * math.atan(0.75)))
+    assert view.calc_fov(90, 640, 480) == pytest.approx(math.degrees(2 * math.atan(0.75)))

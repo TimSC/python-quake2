@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from backends.unix import network
-from common.header.common import NetAddress, NetAddressType, NetSource
+from quake2.platform import network
+from quake2.engine.protocol import NetAddress, NetAddressType, NetSource
 
 
 def message() -> SimpleNamespace:

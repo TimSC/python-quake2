@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_keyboard
-from client.header import keyboard as kb
-from client.menu import controls, qmenu
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.client import keyboard as cl_keyboard
+from quake2.client import key_numbers as kb
+from quake2.client.menu import controls, qmenu
+from quake2.engine.engine import engine
 
 Filter = qmenu.KeyFilter
 
@@ -49,7 +49,7 @@ def test_which_keys_each_menu_binds(keys):
 def opened(monkeypatch, keys):
     """The binding menus, opened without drawing."""
     monkeypatch.setattr(controls.vid, "display", SimpleNamespace(width=640, height=480))
-    monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(qmenu.screen, "menu_scale", lambda: 1)
     monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
     inserted = []
     monkeypatch.setattr(engine.commands, "insert_text", inserted.append)

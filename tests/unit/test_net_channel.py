@@ -1,23 +1,23 @@
 import struct
 
-from common.header import common as common_h
-from common.net_channel import NetChannel
-from common.sizebuf import SizeBuffer
+from quake2.engine import protocol
+from quake2.engine.net_channel import NetChannel
+from quake2.engine.messages import SizeBuffer
 
-CLIENT, SERVER = common_h.NetSource.CLIENT, common_h.NetSource.SERVER
+CLIENT, SERVER = protocol.NetSource.CLIENT, protocol.NetSource.SERVER
 QPORT = 1234
 
 
 def pair() -> tuple[NetChannel, NetChannel]:
     client, server = NetChannel(), NetChannel()
-    client.setup(CLIENT, common_h.NetAddress(), QPORT, 0)
-    server.setup(SERVER, common_h.NetAddress(), QPORT, 0)
+    client.setup(CLIENT, protocol.NetAddress(), QPORT, 0)
+    server.setup(SERVER, protocol.NetAddress(), QPORT, 0)
     return client, server
 
 
 def deliver(packet: bytes, to: NetChannel, now: int = 0):
     msg = SizeBuffer()
-    msg.init(common_h.MAX_MSGLEN)
+    msg.init(protocol.MAX_MSGLEN)
     msg.write(packet)
     header = to.accept(msg, now)
     return header, bytes(msg.data[msg.readcount:msg.cursize])
@@ -89,7 +89,7 @@ def test_stale_and_duplicate_packets_are_rejected():
 def test_unreliable_data_that_does_not_fit_is_dropped():
     client, _ = pair()
     client.message.write(bytes(100))
-    packet = client.build_packet(bytes(common_h.MAX_MSGLEN - 50), 0, QPORT)
+    packet = client.build_packet(bytes(protocol.MAX_MSGLEN - 50), 0, QPORT)
     assert packet.reliable and packet.dumped_unreliable
     assert len(packet.data) == 10 + 100
 

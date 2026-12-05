@@ -3,19 +3,19 @@
 import numpy as np
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_lights, cl_particles, cl_view
+import quake2.platform.system  # noqa: F401
+from quake2.client import lights as cl_lights, particles, view
 
 
 def capture(monkeypatch, name):
     calls = []
-    monkeypatch.setattr(cl_view.scene, name, lambda *args: calls.append(args))
+    monkeypatch.setattr(view.scene, name, lambda *args: calls.append(args))
     return calls
 
 
 def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = cl_particles.ParticleSystem(count=3)
+    system = particles.ParticleSystem(count=3)
     made = [system.new() for _ in range(3)]
     assert system.full() and system.new() is None
     for i, p in enumerate(made):
@@ -28,7 +28,7 @@ def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
 
 def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = cl_particles.ParticleSystem(count=1)
+    system = particles.ParticleSystem(count=1)
     p = system.new()
     p.time, p.alpha, p.alphavel = 1000, 2.0, -0.5
     p.org[:] = (1, 2, 3)
@@ -42,16 +42,16 @@ def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
 
 def test_instant_particle_is_drawn_once(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = cl_particles.ParticleSystem(count=1)
+    system = particles.ParticleSystem(count=1)
     p = system.new()
-    p.alpha, p.alphavel = 1.0, cl_particles.INSTANT
+    p.alpha, p.alphavel = 1.0, particles.INSTANT
     system.add_to_view(0)
     system.add_to_view(10)
     assert len(added) == 1 and system.free == [p]
 
 
 def test_clear_frees_every_particle_in_order():
-    system = cl_particles.ParticleSystem(count=4)
+    system = particles.ParticleSystem(count=4)
     for _ in range(4):
         system.new()
     system.clear()

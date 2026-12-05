@@ -1,0 +1,555 @@
+"""The client's main loop, its cvars and commands (Yamagi's cl_main.c).
+
+``run_frame`` runs each frame of the client: reading the server's packets
+and the input, sending the move command, and drawing and sounding the
+frame. The client's state is ``client`` (see ``client.context``): ``cls``
+(across levels: the connection, the key destination, the download) and
+``cl`` (the level: wiped by ``clear_state``), with the entities the server
+sent.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
+"""
+
+import os
+from typing import Any
+
+from quake2.platform import system
+
+# The input backend first: the client's modules import each other in a
+# cycle that only resolves when it comes first
+from quake2.client.input import sdl2  # isort: skip
+from q2data import demo as q2demo
+from quake2.client import (
+    cinematic,
+    console,
+    context,
+    effects,
+    keyboard,
+    lights,
+    move_commands,
+    network,
+    parse,
+    prediction,
+    screen,
+    state,
+    temp_entities,
+    view,
+)
+from quake2.client import download as cl_download
+from quake2.client.curl import download
+from quake2.client.menu import menu, multiplayer
+from quake2.client.sound import music
+from quake2.client.sound import sound as sound_c
+from quake2.client.sound.music import MusicStatus
+from quake2.client.vid import vid
+from quake2.engine import (
+    collision,
+    entity_delta,
+    filesystem,
+    frame,
+    infostring,
+    netchan,
+    printing,
+    protocol,
+    shared,
+)
+from quake2.engine import text as stringlib
+from quake2.engine.engine import engine
+from quake2.engine.messages import SizeBuffer
+
+CA = state.ConnectionState
+SETENV_SIZE = 999  # the C's buffer, less its \0
+
+# The cvars a multiplayer server doesn't let the client change: (name, value)
+CHEAT_CVARS = (
+    ("timescale", "1"), ("timedemo", "0"), ("r_drawworld", "1"), ("cl_testlights", "0"),
+    ("r_fullbright", "0"), ("gl_drawflat", "0"), ("paused", "0"), ("fixedtime", "0"),
+    ("sw_draworder", "0"), ("r_lightmap", "0"), ("gl_saturatelighting", "0"),
+    ("cl_kickangles", "1"), ("g_footsteps", "1"), ("g_machinegun_norecoil", "0"),
+    ("g_swap_speed", "1"),
+)
+# Commands the server runs, added only so they complete in the console:
+# every unknown command goes to the server
+SERVER_COMMANDS = (
+    "wave", "inven", "kill", "use", "drop", "say", "say_team", "info", "prog", "give", "god",
+    "notarget", "noclip", "invuse", "invprev", "invnext", "invdrop", "weapnext", "weapprev",
+    "listentities", "teleport", "spawnentity", "spawnonstart", "cycleweap",
+)
+
+# The process's one client, as the window and the console are the process's;
+# cl and cls are its level and persistent state, for the code that still uses
+# the C names
+client = context.Client()
+cl = client.level
+cls = client.persistent
+
+
+def clear_state() -> None:
+    """Wipes the level's state, for a new level or a disconnect."""
+    sound_c.system.stop_all_sounds()
+    effects.clear_effects()
+    temp_entities.temp_entities.clear()
+    cl.reset()
+    client.clear_entities()
+    cls.netchan.message.clear()
+
+
+def write_demo_message() -> None:
+    """Records the packet just read, without its 8 bytes of sequencing."""
+    message = netchan.net_message
+    q2demo.write_block(cls.demo_file, message.data[8:message.cursize])
+
+
+def stop_recording() -> None:
+    """stop: ends the demo being recorded."""
+    if not cls.demo_recording:
+        printing.printf("Not recording a demo.\n")
+        return
+    q2demo.write_end(cls.demo_file)
+    cls.demo_file.close()
+    cls.demo_file = None
+    cls.demo_recording = False
+    printing.printf("Stopped demo.\n")
+
+
+def _record() -> None:
+    """record <name>: starts a demo, from the level's state as the server sent it."""
+    if engine.commands.argc() != 2:
+        printing.printf("record <demoname>\n")
+        return
+    if cls.demo_recording:
+        printing.printf("Already recording.\n")
+        return
+    # a server can stuff this command: keep the file in the game directory
+    if ".." in engine.commands.arg(1):
+        printing.printf("Refusing to record to a path with ..\n")
+        return
+    if cls.state != CA.ACTIVE:
+        printing.printf("You must be in a level to record.\n")
+        return
+
+    name = f"{filesystem.gamedir()}/demos/{engine.commands.arg(1)}.dm2"
+    printing.printf("recording to %s.\n", name)
+    filesystem.create_path(name)
+    try:
+        cls.demo_file = open(name, "wb")
+    except OSError:
+        cls.demo_file = None
+        printing.printf("ERROR: couldn't open.\n")
+        return
+    cls.demo_recording = True
+    cls.demo_waiting = True  # record from the next full (not delta) frame
+
+    buf = SizeBuffer()
+    buf.init(protocol.MAX_MSGLEN)
+
+    def flush_if_short_of(room: int) -> None:
+        if buf.cursize + room > buf.maxsize:
+            q2demo.write_block(cls.demo_file, buf.data[:buf.cursize])
+            buf.cursize = 0
+
+    svc = protocol.SvcOp
+    buf.write_byte(svc.SERVERDATA)
+    buf.write_long(protocol.PROTOCOL_VERSION)
+    buf.write_long(0x10000 + cl.server_count)
+    buf.write_byte(1)  # demos are always attract loops
+    buf.write_string(cl.gamedir.encode("ascii"))
+    buf.write_short(cl.player_number)
+    buf.write_string(cl.configstrings[shared.CS_NAME].encode("ascii"))
+
+    for i, configstring in enumerate(cl.configstrings[:shared.MAX_CONFIGSTRINGS]):
+        if configstring:
+            flush_if_short_of(len(configstring) + 32)
+            buf.write_byte(svc.CONFIGSTRING)
+            buf.write_config_string(i, configstring)
+
+    for entity in client.entities:
+        if entity.baseline.modelindex:
+            flush_if_short_of(64)
+            buf.write_byte(svc.SPAWNBASELINE)
+            entity_delta.write_delta(None, entity.baseline, buf, True, True)
+
+    buf.write_byte(svc.STUFFTEXT)
+    buf.write_string(b"precache\n")
+    q2demo.write_block(cls.demo_file, buf.data[:buf.cursize])
+
+
+def _setenv() -> None:
+    """setenv <name> [value ...]: sets an environment variable, or prints it."""
+    argc = engine.commands.argc()
+    if argc > 2:
+        # as the C's putenv("name=v1 v2 "): each word with a space after it
+        text = (engine.commands.arg(1) + "=" + "".join(
+            engine.commands.arg(i) + " " for i in range(2, argc)))[:SETENV_SIZE]
+        variable, _, value = text.partition("=")
+        try:
+            os.environ[variable] = value
+        except (OSError, ValueError) as error:
+            printing.printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
+    elif argc == 2:
+        value = os.getenv(engine.commands.arg(1))
+        if value:
+            printing.printf("%s=%s\n", engine.commands.arg(1), value)
+        else:
+            printing.printf("%s undefined\n", engine.commands.arg(1))
+
+
+def _toggle_music(playing: int) -> None:
+    if engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == playing:
+        engine.commands.add_text("ogg toggle\n")
+
+
+def _pause() -> None:
+    """pause: toggles the pause, in a single player game only."""
+    if engine.cvars.value("maxclients") > 1 or not printing.server_state():
+        engine.cvars.set_value("paused", 0)
+        return
+    engine.cvars.set_value("paused", not client.cvars.paused.value)
+    if client.cvars.paused.value == 0:
+        _toggle_music(MusicStatus.PAUSE)  # play
+    elif client.cvars.paused.value == 1:
+        _toggle_music(MusicStatus.PLAY)  # pause
+
+
+def quit_game() -> None:
+    network.disconnect()
+    printing.quit_game()
+
+
+def parse_status_message() -> None:
+    """A server's answer to a ping: printed, and added to the menu's server list."""
+    status = netchan.net_message.read_string()
+    printing.printf("%s\n", status)
+    multiplayer.join_server.add_server(netchan.net_from, status)
+
+
+def _skins() -> None:
+    """skins: loads (or downloads) every player's model and skin again."""
+    for i in range(shared.MAX_CLIENTS):
+        player = cl.configstrings[shared.CS_PLAYERSKINS + i]
+        if not player:
+            continue
+        printing.printf("client %i: %s\n", i, player)
+        screen.update_screen()
+        sdl2.backend.update()  # keep the window responding
+        parse.parse_clientinfo(i)
+
+
+# The models gender_auto knows: the others are "none"
+MODEL_GENDERS = {"male": "male", "cyborg": "male", "female": "female", "crackhor": "female"}
+
+
+def fix_up_gender() -> None:
+    """Sets gender from the skin's model (gender_auto), unless gender was set itself."""
+    if not client.cvars.gender_auto.value:
+        return
+    if not client.cvars.gender.modified:
+        model = client.cvars.skin.string[:79].split("/", 1)[0]
+        engine.cvars.set("gender", MODEL_GENDERS.get(model.lower(), "none"))
+    client.cvars.gender.modified = False
+
+
+def _userinfo() -> None:
+    printing.printf("User info settings:\n")
+    infostring.print_info(engine.cvars.user_info())
+
+
+def snd_restart() -> None:
+    """snd_restart: restarts the sound system, for new settings, and reloads the sounds."""
+    music.player.save_state()
+    sound_c.system.shutdown()
+    sound_c.system.init()
+    parse.register_sounds()
+    music.player.init_track_list()
+    music.player.recover_state()
+
+
+def _precache() -> None:
+    """precache <spawncount>: the server's last word before the level starts.
+
+    Without the count (old demos), it just loads the level.
+    """
+    if engine.commands.argc() < 2:
+        collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
+        parse.register_sounds()
+        view.prep_refresh()
+        return
+    cl_download.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
+
+
+def _current_map() -> None:
+    printing.printf("%s\n", cl.configstrings[shared.CS_MODELS + 1])
+
+
+# The client's commands, in the C's order (cmdlist lists them so)
+COMMANDS = {
+    "cmd": network.COMMANDS["cmd"],
+    "pause": _pause,
+    "pingservers": network.COMMANDS["pingservers"],
+    "skins": _skins,
+    "userinfo": _userinfo,
+    "snd_restart": snd_restart,
+    "changing": network.COMMANDS["changing"],
+    "disconnect": network.COMMANDS["disconnect"],
+    "record": _record,
+    "stop": stop_recording,
+    "quit": quit_game,
+    "connect": network.COMMANDS["connect"],
+    "reconnect": network.COMMANDS["reconnect"],
+    "rcon": network.COMMANDS["rcon"],
+    "packet": network.COMMANDS["packet"],
+    "setenv": _setenv,
+    "precache": _precache,
+    "download": cl_download.download_command,
+    "currentmap": _current_map,
+}
+
+
+def _init_local() -> None:
+    """Registers the client's cvars and commands."""
+    cls.state = CA.DISCONNECTED
+    cls.realtime = system.milliseconds()
+    move_commands.init()
+
+    def get(name: str, default: str, flags: int = 0) -> Any:
+        return engine.cvars.get(name, default, flags)
+
+    archive = shared.CVAR_ARCHIVE
+    userinfo = shared.CVAR_USERINFO | shared.CVAR_ARCHIVE
+    cinematic.cinematic.force43 = get("cin_force43", "1", archive)
+    # (in the C's order: it decides the order cvarlist lists them)
+    add_blend = get("cl_blend", "1")
+    add_lights = get("cl_lights", "1")
+    add_particles = get("cl_particles", "1")
+    add_entities = get("cl_entities", "1")
+    kickangles = get("cl_kickangles", "1")
+    gun = get("cl_gun", "2", archive)
+    footsteps = get("cl_footsteps", "1")
+    noskins = get("cl_noskins", "0")
+    predict = get("cl_predict", "1")
+    showfps = get("cl_showfps", "0", archive)
+    showspeed = get("cl_showspeed", "0", archive)
+    laseralpha = get("cl_laseralpha", "0.3")
+    nodownload_list = get("cl_nodownload_list", "", archive)
+    movement = move_commands.controls.cvars
+    movement.upspeed = get("cl_upspeed", "200")
+    movement.forwardspeed = get("cl_forwardspeed", "200")
+    movement.sidespeed = get("cl_sidespeed", "200")
+    movement.yawspeed = get("cl_yawspeed", "140")
+    movement.pitchspeed = get("cl_pitchspeed", "150")
+    movement.anglespeedkey = get("cl_anglespeedkey", "1.5")
+    movement.run = get("cl_run", "0", archive)
+    shownet = get("cl_shownet", "0")
+    showmiss = get("cl_showmiss", "0")
+    showclamp = get("showclamp", "0")
+    timeout = get("cl_timeout", "120")
+    paused = get("paused", "0")
+    loadpaused = get("cl_loadpaused", "1", archive)
+    audiopaused = get("cl_audiopaused", "1", archive)
+    unpaused_scvis = get("cl_unpaused_scvis", "1", archive)
+    gl1_stereo = get("gl1_stereo", "0", archive)
+    gl1_stereo_separation = get("gl1_stereo_separation", "1", archive)
+    gl1_stereo_convergence = get("gl1_stereo_convergence", "1.4", archive)
+    rcon_password = get("rcon_password", "")
+    rcon_address = get("rcon_address", "")
+    lightlevel = get("r_lightlevel", "0")
+    r1q2_lightstyle = get("cl_r1q2_lightstyle", "1", archive)
+    limitsparksounds = get("cl_limitsparksounds", "0", archive)
+    name = get("name", "unnamed", userinfo)
+    skin = get("skin", "male/grunt", userinfo)
+    rate = get("rate", "8000", userinfo)
+    hand = get("hand", "0", userinfo)
+    fov = get("fov", "90", userinfo)
+    horplus = get("horplus", "1", archive)
+    windowed_mouse = get("windowed_mouse", "1", userinfo)
+    gender = get("gender", "male", userinfo)
+    gender_auto = get("gender_auto", "1", archive)
+    gender.modified = False
+    # these userinfo cvars only need to exist
+    get("password", "", shared.CVAR_USERINFO)
+    get("spectator", "0", shared.CVAR_USERINFO)
+    vwep = get("cl_vwep", "1", archive)
+    client.cvars = context.ClientCvars(
+        add_blend=add_blend, add_lights=add_lights, add_particles=add_particles,
+        add_entities=add_entities, kickangles=kickangles, gun=gun, footsteps=footsteps,
+        noskins=noskins, predict=predict, showfps=showfps, showspeed=showspeed,
+        laseralpha=laseralpha, nodownload_list=nodownload_list, shownet=shownet,
+        showmiss=showmiss, showclamp=showclamp, timeout=timeout, paused=paused,
+        loadpaused=loadpaused, audiopaused=audiopaused, unpaused_scvis=unpaused_scvis,
+        gl1_stereo=gl1_stereo, gl1_stereo_separation=gl1_stereo_separation,
+        gl1_stereo_convergence=gl1_stereo_convergence, rcon_password=rcon_password,
+        rcon_address=rcon_address, lightlevel=lightlevel, r1q2_lightstyle=r1q2_lightstyle,
+        limitsparksounds=limitsparksounds, vwep=vwep, name=name, skin=skin, rate=rate,
+        hand=hand, fov=fov, horplus=horplus, windowed_mouse=windowed_mouse, gender=gender,
+        gender_auto=gender_auto)
+
+    download.http.cvars = download.HttpCvars(
+        verifypeer=get("cl_http_verifypeer", "1", archive),
+        proxy=get("cl_http_proxy", "", archive),
+        filelists=get("cl_http_filelists", "1"),
+        downloads=get("cl_http_downloads", "1", archive),
+        max_connections=get("cl_http_max_connections", "4"),
+        show_dw_progress=get("cl_http_show_dw_progress", "0"),
+        bw_limit_rate=get("cl_http_bw_limit_rate", "0"),
+        bw_limit_tmout=get("cl_http_bw_limit_tmout", "0"))
+
+    for command_name, command in COMMANDS.items():
+        engine.commands.add_command(command_name, command)
+    for command_name in SERVER_COMMANDS:
+        engine.commands.add_command(command_name, None)
+
+
+def write_configuration() -> None:
+    """Writes the binds and the archived cvars to config.cfg."""
+    if cls.state == CA.UNINITIALIZED:
+        return
+    path = f"{filesystem.gamedir()}/config.cfg"[:shared.MAX_OSPATH - 1]
+    try:
+        with open(path, "w") as f:
+            f.write("// generated by quake, do not modify\n")
+            keyboard.write_bindings(f)
+    except OSError:
+        printing.printf("Couldn't write config.cfg.\n")
+        return
+    engine.cvars.write_archived(path)
+
+
+def _fix_cvar_cheats() -> None:
+    """Puts the cheat cvars back to their values, in a multiplayer game."""
+    maxclients = cl.configstrings[shared.CS_MAXCLIENTS]
+    if maxclients == "1" or not maxclients:
+        return  # single player can cheat
+    if not client.cheat_cvars:
+        client.cheat_cvars.extend(engine.cvars.get(name, value, 0) for name, value in CHEAT_CVARS)
+    for (name, value), var in zip(CHEAT_CVARS, client.cheat_cvars, strict=True):
+        if var.string != value:
+            engine.cvars.set(name, value)
+
+
+def _update_windowed_mouse() -> None:
+    """Frees the mouse in the menu and the console, and while not in a level."""
+    if cls.disable_screen:
+        return
+    keydest = state.KeyDest
+    free = (cls.key_dest in (keydest.MENU, keydest.CONSOLE)
+            or (cls.key_dest == keydest.GAME
+                and (cls.state != CA.ACTIVE or not cl.refresh_prepped)))
+    if free and client.cvars.windowed_mouse.value:
+        engine.cvars.set_value("windowed_mouse", 0)
+    elif not free and not client.cvars.windowed_mouse.value:
+        engine.cvars.set_value("windowed_mouse", 1)
+
+
+def _log_frame_time() -> None:
+    """log_stats: each frame's time in a level (the first is 0)."""
+    if cls.state != CA.ACTIVE:
+        return
+    now = system.milliseconds()
+    if frame.state.log_stats_file:
+        last = client.log_stats_time
+        frame.state.log_stats_file.write(f"{now - last if last else 0}\n")
+    client.log_stats_time = now
+
+
+def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: bool,
+              renderframe: bool) -> None:
+    """One frame of the client.
+
+    A packet frame reads the server and sends the move command; a render
+    frame draws and sounds. The deltas are the microseconds since each kind
+    last ran.
+    """
+    if frame.cvars.dedicated.value:
+        return
+
+    cls.net_frame_time = min(packetdelta / 1000000.0, 0.5)  # don't extrapolate too far
+    cls.render_frame_time = min(renderdelta / 1000000.0, 0.5)
+    cls.realtime = frame.state.curtime
+    cl.time += timedelta // 1000
+    if timedelta > 5000000:
+        cls.netchan.last_received = system.milliseconds()  # don't time out after a pause
+    client.power_sounds = 0
+
+    # don't throttle too much while connecting and loading
+    if not frame.cvars.timedemo.value and cls.state == CA.CONNECTED and packetdelta > 100000:
+        packetframe = True
+    if cls.state == CA.CONNECTED:
+        download.http.run()  # more often while connecting
+
+    if packetframe or renderframe:
+        network.read_packets()
+        _update_windowed_mouse()
+        sdl2.backend.update()
+        engine.commands.execute()
+        _fix_cvar_cheats()
+        if cls.state.value > CA.CONNECTING.value:
+            move_commands.refresh_cmd()
+        else:
+            move_commands.refresh_move()
+
+    if cls.force_packet or engine.cvars.userinfo_modified:
+        packetframe = True
+        cls.force_packet = False
+
+    if packetframe:
+        move_commands.send_cmd()
+        network.check_for_resend()
+        download.http.run()
+
+    if renderframe:
+        vid.video.check_changes()
+        prediction.predict_movement()
+        if not cl.refresh_prepped and cls.state == CA.ACTIVE:
+            view.prep_refresh()
+
+        if frame.cvars.host_speeds.value:
+            frame.state.time_before_ref = system.milliseconds()
+        screen.update_screen()
+        if frame.cvars.host_speeds.value:
+            frame.state.time_after_ref = system.milliseconds()
+
+        sound_c.system.update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
+
+        # advance the local effects for the next frame
+        lights.dynamic_lights.run(cl.time, cls.render_frame_time)
+        lights.light_styles.run(cl.time)
+        cinematic.cinematic.run()
+        screen.run_console()
+        cls.frame_count += 1
+        if frame.cvars.log_stats.value:
+            _log_frame_time()
+
+
+def init() -> None:
+    if frame.cvars.dedicated.value:
+        return  # no client
+    # all archived variables will now be loaded
+    console.init()
+    sound_c.system.init()
+    screen.init()
+    vid.video.init()
+    sdl2.backend.init()
+    view.init()
+    netchan.net_message.init(protocol.MAX_MSGLEN)
+    menu.init()
+    download.http.init()
+    cls.disable_screen = True  # don't draw yet
+    _init_local()
+    engine.commands.execute()
+    keyboard.read_history()
+
+
+def shutdown() -> None:
+    if client.shut_down:
+        printing.printf("recursive shutdown\n")
+        return
+    client.shut_down = True
+    download.http.cleanup(True)
+    write_configuration()
+    keyboard.write_history()
+    music.player.stop()
+    sound_c.system.shutdown()
+    sdl2.backend.shutdown()
+    vid.video.shutdown()
+    client.clear_entities()
+    menu.free()

@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.menu import multiplayer
-from common.engine import engine
-from common.engine import engine
-from common.cvars import CvarRegistry
-from common.header import shared
+import quake2.platform.system  # noqa: F401
+from quake2.client.menu import multiplayer
+from quake2.engine.engine import engine
+from quake2.engine.engine import engine
+from quake2.engine.cvars import CvarRegistry
+from quake2.engine import shared
 
 
 @pytest.fixture
@@ -96,7 +96,7 @@ def test_starting_a_server(cvars, commands, rules):
 
 
 def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
-    monkeypatch.setattr(multiplayer.clientserver, "server_state", lambda: 1)
+    monkeypatch.setattr(multiplayer.printing, "server_state", lambda: 1)
     menu = multiplayer.StartServerMenu()
     menu.maps = ["Bunker\nBUNK1"]
     menu.rules.curvalue = 1

@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.header import keyboard as kb
-from client.menu import qmenu
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.client import key_numbers as kb
+from quake2.client.menu import qmenu
+from quake2.engine.engine import engine
 
 T = qmenu.ItemType
 
@@ -132,7 +132,7 @@ def test_draw_menu_draws_items_cursor_and_status_bar(monkeypatch):
                         lambda x, y, ch, scale: calls.append(("char", x, y, ch)))
     monkeypatch.setattr(qmenu.vid, "draw_fill", lambda *args: calls.append(("fill",) + args))
     monkeypatch.setattr(qmenu.vid, "display", SimpleNamespace(width=320, height=240))
-    monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(qmenu.screen, "menu_scale", lambda: 1)
     monkeypatch.setattr(qmenu.system, "milliseconds", lambda: 0)
     menu = make_menu(qmenu.Action(type=T.ACTION, name="go", x=0, y=10,
                                   flags=qmenu.ItemFlags.LEFT_JUSTIFY, statusbar="hi"))

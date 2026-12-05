@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_console, cl_main
-from client.header import client as client_h
-from client.vid import vid
+import quake2.platform.system  # noqa: F401
+from quake2.client import console as cl_console, main
+from quake2.client import state
+from quake2.client.vid import vid
 
 
 def make_console(width=10):
@@ -86,8 +86,8 @@ def drawing(monkeypatch):
     monkeypatch.setattr(vid, "draw_char_scaled",
                         lambda x, y, ch, scale: calls.append((x, y, ch)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=320, height=240))
-    monkeypatch.setattr(cl_console.cl_screen, "console_scale", lambda: 1)
-    monkeypatch.setattr(cl_console.cl_screen, "add_dirty_point", lambda x, y: None)
+    monkeypatch.setattr(cl_console.screen, "console_scale", lambda: 1)
+    monkeypatch.setattr(cl_console.screen, "add_dirty_point", lambda x, y: None)
     console = make_console(38)
     console.notifytime = SimpleNamespace(value=3)
     monkeypatch.setattr(cl_console, "console", console)
@@ -95,8 +95,8 @@ def drawing(monkeypatch):
 
 
 def test_draw_notify_and_chat(drawing, monkeypatch):
-    monkeypatch.setattr(cl_main.cls, "realtime", 1000)
-    monkeypatch.setattr(cl_main.cls, "key_dest", client_h.KeyDest.MESSAGE)
+    monkeypatch.setattr(main.cls, "realtime", 1000)
+    monkeypatch.setattr(main.cls, "key_dest", state.KeyDest.MESSAGE)
     monkeypatch.setattr(cl_console.cl_keyboard, "chat", cl_console.cl_keyboard.Chat("yo"))
     cl_console.console.write("hi\n", 900)
     cl_console.draw_notify()

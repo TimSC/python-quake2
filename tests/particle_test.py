@@ -14,17 +14,18 @@ os.environ.setdefault("Q2PORT_NOMOUSE", "1")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.argv = ["main.py"] + sys.argv[1:]
 
-from backends.unix import system
+from quake2.platform import system
 import OpenGL.GL as GL
-from common.header import shared
-from client import cl_main
-from client.refresh.gl3 import gl3_main
-from game.player import client as p_client
+from quake2.engine import shared
+from quake2.client import main
+from quake2.client.renderer.gl3 import main as gl3_main
+from quake2.client.renderer.gl3 import entities
+from quake2.game.player import client as p_client
 
 t0 = None
 particle_frames = 0
 visible_frames = 0
-draw_particles = gl3_main.draw_particles
+draw_particles = entities.draw_particles
 client_think = p_client.client_think
 
 
@@ -50,7 +51,7 @@ def ClientThink(ent, ucmd):
 
 	global t0
 
-	if cl_main.cls.state.name == "ACTIVE":
+	if main.cls.state.name == "ACTIVE":
 
 		if t0 is None:
 			t0 = time.monotonic()
@@ -67,6 +68,6 @@ def ClientThink(ent, ucmd):
 	client_think(ent, ucmd)
 
 
-gl3_main.draw_particles = DrawParticles
+entities.draw_particles = DrawParticles
 p_client.client_think = ClientThink
 system.main()

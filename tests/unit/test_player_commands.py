@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game import g_cmds, g_items
-from game.header import local
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game import commands, items
+from quake2.game import local
 
 
 class Edict(SimpleNamespace):
@@ -19,7 +19,7 @@ class Edict(SimpleNamespace):
 
 
 def player(name="Player", skin="male/grunt"):
-    inventory = [0] * len(g_items.items)
+    inventory = [0] * len(items.items)
     pers = SimpleNamespace(inventory=inventory, selected_item=-1, weapon=None, lastweapon=None,
                            netname=name, userinfo=f"\\skin\\{skin}", connected=True,
                            helpchanged=1)
@@ -45,7 +45,7 @@ def game(monkeypatch):
         argc=lambda: len(args), argv=lambda i: args[i] if i < len(args) else "",
         args=lambda: " ".join(args[1:]), imageindex=lambda name: 7,
         cvar_forceset=lambda *a: None, unicast=lambda ent, reliable: None)
-    main = g_cmds.g_main
+    main = commands.main
     you = player()
     edicts = [Edict(), you]
     for name, value in (("gi", gi), ("deathmatch", SimpleNamespace(value=0)),
@@ -62,12 +62,12 @@ def game(monkeypatch):
                         ("level", SimpleNamespace(time=10.0, intermissiontime=0, framenum=0)),
                         ("g_edicts", edicts)):
         monkeypatch.setattr(main, name, value, raising=False)
-    g_items.items.reset()
+    items.items.reset()
 
     def run(*words, ent=you):
         args[:] = list(words)
         printed.clear()
-        g_cmds.client_command(ent)
+        commands.client_command(ent)
         return [text for _, _, text in printed]
 
     return SimpleNamespace(run=run, you=you, printed=printed, edicts=edicts,
@@ -81,7 +81,7 @@ def test_cheats_in_single_player_only(game):
     assert game.run("noclip") == ["noclip ON\n"]
     assert game.you.movetype == local.MOVETYPE_NOCLIP
     game.main.coop.value = 1
-    assert game.run("god") == [g_cmds.CHEATS_OFF]
+    assert game.run("god") == [commands.CHEATS_OFF]
 
 
 def test_give(game):
@@ -90,11 +90,11 @@ def test_give(game):
     assert you.health == 1
     game.run("give", "health")
     assert you.health == 100
-    shells = g_items.items.index(g_items.find_item("Shells"))
+    shells = items.items.index(items.find_item("Shells"))
     game.run("give", "shells", "33")
     assert you.client.pers.inventory[shells] == 33
     game.run("give", "armor")
-    body = g_items.items.index(g_items.find_item("Body Armor"))
+    body = items.items.index(items.find_item("Body Armor"))
     assert you.client.pers.inventory[body] == 200
     assert game.run("give", "frobnicator") == ["unknown item\n"]
 
@@ -103,10 +103,10 @@ def test_the_inventory_selection(game):
     you = game.you
     inventory = you.client.pers.inventory
     for name in ("Shotgun", "Quad Damage", "Machinegun"):
-        inventory[g_items.items.index(g_items.find_item(name))] = 1
-    shotgun = g_items.items.index(g_items.find_item("Shotgun"))
-    machinegun = g_items.items.index(g_items.find_item("Machinegun"))
-    quad = g_items.items.index(g_items.find_item("Quad Damage"))
+        inventory[items.items.index(items.find_item(name))] = 1
+    shotgun = items.items.index(items.find_item("Shotgun"))
+    machinegun = items.items.index(items.find_item("Machinegun"))
+    quad = items.items.index(items.find_item("Quad Damage"))
     game.run("invnext")
     assert you.client.pers.selected_item == shotgun
     game.run("invnextw")
@@ -123,9 +123,9 @@ def test_weapnext_wraps_through_the_weapons(game, monkeypatch):
     you = game.you
     inventory = you.client.pers.inventory
     names = ("Blaster", "Shotgun", "Railgun")
-    weapons = [g_items.find_item(name) for name in names]
+    weapons = [items.find_item(name) for name in names]
     for weapon in weapons:
-        inventory[g_items.items.index(weapon)] = 1
+        inventory[items.items.index(weapon)] = 1
     used = []
     for weapon in weapons:
         monkeypatch.setattr(weapon, "use", lambda ent, item: (
@@ -141,13 +141,13 @@ def test_weapnext_wraps_through_the_weapons(game, monkeypatch):
 def test_cycleweap_and_prefweap(game, monkeypatch):
     you = game.you
     inventory = you.client.pers.inventory
-    shotgun = g_items.find_item("Shotgun")
-    railgun = g_items.find_item("Railgun")
+    shotgun = items.find_item("Shotgun")
+    railgun = items.find_item("Railgun")
     for weapon in (shotgun, railgun):
-        inventory[g_items.items.index(weapon)] = 1
+        inventory[items.items.index(weapon)] = 1
         monkeypatch.setattr(weapon, "use", lambda ent, item: setattr(ent.client, "newweapon",
                                                                      item))
-    shells = g_items.items.index(g_items.find_item("Shells"))
+    shells = items.items.index(items.find_item("Shells"))
     inventory[shells] = 5
     # the railgun has no slugs: the shotgun
     game.run("prefweap", "weapon_railgun", "weapon_shotgun")
@@ -183,7 +183,7 @@ def test_unknown_commands_are_said(game):
 ])
 def test_teams(game, dmflags, same):
     game.main.dmflags.value = dmflags
-    assert g_cmds.on_same_team(player(skin="male/grunt"), player(skin="male/viper")) == same
+    assert commands.on_same_team(player(skin="male/grunt"), player(skin="male/viper")) == same
 
 
 def test_waves(game):
@@ -198,7 +198,7 @@ def test_waves(game):
 def test_players_and_kill(game, monkeypatch):
     assert game.run("players") == ["  0 Player\n\n1 players\n"]
     died = []
-    monkeypatch.setattr(g_cmds.p_client, "player_die", lambda *a: died.append(a[3]))
+    monkeypatch.setattr(commands.p_client, "player_die", lambda *a: died.append(a[3]))
     game.you.client.respawn_time = 8.0
     game.run("kill")  # within five seconds of the respawn
     assert died == []

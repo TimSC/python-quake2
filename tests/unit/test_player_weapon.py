@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game.header import local
-from game.player import weapon as p_weapon
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game import local
+from quake2.game.player import weapon as p_weapon
 
 ITEMS = {name: SimpleNamespace(name=name) for name in (
     "slugs", "railgun", "cells", "hyperblaster", "bullets", "chaingun", "machinegun",
@@ -19,15 +19,15 @@ INDEX = {name: i for i, name in enumerate(ITEMS)}
 @pytest.fixture
 def game(monkeypatch):
     sounds = []
-    monkeypatch.setattr(p_weapon.g_main, "level", SimpleNamespace(time=10.0, framenum=100),
+    monkeypatch.setattr(p_weapon.main, "level", SimpleNamespace(time=10.0, framenum=100),
                         raising=False)
-    monkeypatch.setattr(p_weapon.g_main, "g_swap_speed", SimpleNamespace(value=1),
+    monkeypatch.setattr(p_weapon.main, "g_swap_speed", SimpleNamespace(value=1),
                         raising=False)
-    monkeypatch.setattr(p_weapon.g_main, "gi", SimpleNamespace(
+    monkeypatch.setattr(p_weapon.main, "gi", SimpleNamespace(
         sound=lambda ent, channel, sound, *a: sounds.append(sound),
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)
-    monkeypatch.setattr(p_weapon.g_items, "find_item", ITEMS.__getitem__)
+    monkeypatch.setattr(p_weapon.items, "find_item", ITEMS.__getitem__)
     monkeypatch.setattr(p_weapon.local, "item_index", lambda item: INDEX[item.name])
     return SimpleNamespace(sounds=sounds)
 

@@ -1,0 +1,69 @@
+"""User command deltas (clc_move, protocol 34), driven by one table.
+
+A byte of bits says which fields changed since the previous command; msec and
+the light level follow every time.
+"""
+
+from __future__ import annotations
+
+from quake2.engine import protocol, shared
+from quake2.engine.messages import SizeBuffer
+
+C = protocol
+
+# (attribute, index into it, bit, wire size in bytes) in wire order.
+FIELDS: tuple[tuple[str, int | None, int, int], ...] = (
+    ("angles", 0, C.CM_ANGLE1, 2),
+    ("angles", 1, C.CM_ANGLE2, 2),
+    ("angles", 2, C.CM_ANGLE3, 2),
+    ("forwardmove", None, C.CM_FORWARD, 2),
+    ("sidemove", None, C.CM_SIDE, 2),
+    ("upmove", None, C.CM_UP, 2),
+    ("buttons", None, C.CM_BUTTONS, 1),
+    ("impulse", None, C.CM_IMPULSE, 1),
+)
+ALWAYS = ("msec", "lightlevel")  # bytes, sent every time
+COPIED = ("msec", "buttons", "forwardmove", "sidemove", "upmove", "impulse", "lightlevel")
+
+
+def _get(cmd: shared.UserCmd, attr: str, index: int | None) -> int:
+    value = getattr(cmd, attr)
+    return value if index is None else value[index]
+
+
+def write_delta(msg: SizeBuffer, from_: shared.UserCmd,
+                cmd: shared.UserCmd) -> None:
+    bits = 0
+    for attr, index, bit, _ in FIELDS:
+        if _get(cmd, attr, index) != _get(from_, attr, index):
+            bits |= bit
+    msg.write_byte(bits)
+    for attr, index, bit, size in FIELDS:
+        if bits & bit:
+            write = SizeBuffer.write_short if size == 2 else SizeBuffer.write_byte
+            write(msg, _get(cmd, attr, index))
+    for attr in ALWAYS:
+        msg.write_byte(getattr(cmd, attr))
+
+
+def read_delta(msg: SizeBuffer, from_: shared.UserCmd,
+               move: shared.UserCmd) -> None:
+    """Read a command into ``move``: ``from_`` plus the changes.
+
+    The byte fields are masked to 0..255, as the C's byte fields store them
+    (reading past the end of the message gives -1).
+    """
+    for attr in COPIED:
+        setattr(move, attr, getattr(from_, attr))
+    move.angles[:] = from_.angles[:]
+
+    bits = msg.read_byte()
+    for attr, index, bit, size in FIELDS:
+        if bits & bit:
+            value = msg.read_short() if size == 2 else msg.read_byte() & 0xFF
+            if index is None:
+                setattr(move, attr, value)
+            else:
+                getattr(move, attr)[index] = value
+    for attr in ALWAYS:
+        setattr(move, attr, msg.read_byte() & 0xFF)

@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common import collision
-from common.header import shared
+import quake2.platform.system  # noqa: F401
+from quake2.engine import collision
+from quake2.engine import shared
 from q2data import bsp as q2bsp
 
 SOLID = shared.CONTENTS_SOLID

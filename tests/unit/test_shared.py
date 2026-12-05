@@ -6,8 +6,8 @@ info-string helpers, and the structs' copies."""
 import numpy as np
 import pytest
 
-from common import infostring, mathlib, stringlib
-from common.header import shared
+from quake2.engine import infostring, vectors, text as stringlib
+from quake2.engine import shared
 
 
 def _hex(vector: np.ndarray) -> list[str]:
@@ -39,84 +39,84 @@ def _vec(*values: float) -> np.ndarray:
 def test_angle_vectors_are_the_cs_floats(angles: tuple[float, float, float], forward: list[str],
                                          right: list[str], up: list[str]) -> None:
     out = [np.zeros(3, dtype=np.float32) for _ in range(3)]
-    mathlib.angle_vectors(_vec(*angles), *out)
+    vectors.angle_vectors(_vec(*angles), *out)
     assert [_hex(v) for v in out] == [forward, right, up]
     # any of them may be left out
     only_right = np.zeros(3, dtype=np.float32)
-    mathlib.angle_vectors(_vec(*angles), None, only_right, None)
+    vectors.angle_vectors(_vec(*angles), None, only_right, None)
     assert _hex(only_right) == right
 
 
 def test_normalize_and_length() -> None:
     v = _vec(3, 4, 12)
-    length = mathlib.vector_normalize(v)
+    length = vectors.vector_normalize(v)
     assert type(length) is np.float32 and float(length) == 13.0
     assert _hex(v) == ["0x1.d89d8c0000000p-3", "0x1.3b13b20000000p-2", "0x1.d89d8c0000000p-1"]
     zero = _vec(0, 0, 0)
-    assert mathlib.vector_normalize(zero) == 0 and not zero.any()
-    length = mathlib.vector_length(_vec(1.1, 2.2, 3.3))
+    assert vectors.vector_normalize(zero) == 0 and not zero.any()
+    length = vectors.vector_length(_vec(1.1, 2.2, 3.3))
     assert type(length) is np.float32 and float(length).hex() == "0x1.0769a40000000p+2"
     out = np.zeros(3, dtype=np.float32)
-    assert mathlib.vector_normalize_to(_vec(0, 0, 2), out) == 2.0
+    assert vectors.vector_normalize_to(_vec(0, 0, 2), out) == 2.0
     assert out.tolist() == [0, 0, 1]
 
 
 def test_scaled_adds_write_into_the_output() -> None:
     out = np.zeros(3, dtype=np.float32)
-    mathlib.vector_ma(_vec(1, 2, 3), 0.1, _vec(0.3, 0.7, 1.9), out)
+    vectors.vector_ma(_vec(1, 2, 3), 0.1, _vec(0.3, 0.7, 1.9), out)
     assert _hex(out) == ["0x1.07ae140000000p+0", "0x1.08f5c20000000p+1", "0x1.9851ec0000000p+1"]
-    mathlib.vector_scale(_vec(0.3, 0.7, 1.9), 1 / 3, out)
+    vectors.vector_scale(_vec(0.3, 0.7, 1.9), 1 / 3, out)
     assert _hex(out) == ["0x1.99999c0000000p-4", "0x1.ddddde0000000p-3", "0x1.4444440000000p-1"]
     # the output may be an input, and keeps its type
     v = _vec(1, 2, 3)
-    mathlib.vector_ma(v, 2, v, v)
+    vectors.vector_ma(v, 2, v, v)
     assert v.dtype == np.float32 and v.tolist() == [3, 6, 9]
 
 
 def test_small_vector_operations() -> None:
     out = np.zeros(3, dtype=np.float32)
-    mathlib.vector_add(_vec(1, 2, 3), _vec(4, 5, 6), out)
+    vectors.vector_add(_vec(1, 2, 3), _vec(4, 5, 6), out)
     assert out.tolist() == [5, 7, 9]
-    mathlib.vector_subtract(_vec(1, 2, 3), _vec(4, 5, 6), out)
+    vectors.vector_subtract(_vec(1, 2, 3), _vec(4, 5, 6), out)
     assert out.tolist() == [-3, -3, -3]
-    mathlib.vector_copy(_vec(7, 8, 9), out)
+    vectors.vector_copy(_vec(7, 8, 9), out)
     assert out.tolist() == [7, 8, 9]
-    mathlib.vector_negate(_vec(1, -2, 3), out)
+    vectors.vector_negate(_vec(1, -2, 3), out)
     assert out.tolist() == [-1, 2, -3]
-    mathlib.vector_set(out, 1, 2, 3)
+    vectors.vector_set(out, 1, 2, 3)
     assert out.tolist() == [1, 2, 3]
-    mathlib.vector_clear(out)
+    vectors.vector_clear(out)
     assert out.tolist() == [0, 0, 0]
-    assert mathlib.dot_product(_vec(1, 2, 3), _vec(4, 5, 6)) == 32
-    mathlib.cross_product(_vec(1, 0, 0), _vec(0, 1, 0), out)
+    assert vectors.dot_product(_vec(1, 2, 3), _vec(4, 5, 6)) == 32
+    vectors.cross_product(_vec(1, 0, 0), _vec(0, 1, 0), out)
     assert out.tolist() == [0, 0, 1]
-    assert mathlib.vectors_equal(_vec(1, 2, 3), [1, 2, 3])
-    assert not mathlib.vectors_equal(_vec(1, 2, 3), _vec(1, 2, 4))
-    mathlib.closest_point_on_bounds(_vec(-5, 1, 9), _vec(0, 0, 0), _vec(4, 4, 4), out)
+    assert vectors.vectors_equal(_vec(1, 2, 3), [1, 2, 3])
+    assert not vectors.vectors_equal(_vec(1, 2, 3), _vec(1, 2, 4))
+    vectors.closest_point_on_bounds(_vec(-5, 1, 9), _vec(0, 0, 0), _vec(4, 4, 4), out)
     assert out.tolist() == [0, 1, 4]
 
 
 def test_angles() -> None:
-    assert [mathlib.angle_mod(a) for a in (0, 359.99, -1, 720.5)] == [
+    assert [vectors.angle_mod(a) for a in (0, 359.99, -1, 720.5)] == [
         0.0, 359.989013671875, 359.000244140625, 0.4998779296875]
     # the short way round
-    assert [mathlib.lerp_angle(a, b, f) for a, b, f in ((350, 10, 0.5), (10, 350, 0.25),
+    assert [vectors.lerp_angle(a, b, f) for a, b, f in ((350, 10, 0.5), (10, 350, 0.25),
                                                        (0, 90, 0.5))] == [360.0, 5.0, 45.0]
     angles = np.zeros(3, dtype=np.float32)
-    mathlib.vector_to_angles(_vec(1, 1, 1), angles)
+    vectors.vector_to_angles(_vec(1, 1, 1), angles)
     assert _hex(angles) == ["-0x1.1a1d780000000p+5", "0x1.6800000000000p+5", "0x0.0p+0"]
-    mathlib.vector_to_angles(_vec(0, 0, -5), angles)
+    vectors.vector_to_angles(_vec(0, 0, -5), angles)
     assert angles.tolist() == [-270, 0, 0]
-    assert mathlib.angle_to_short(90) == 16384 and mathlib.angle_to_short(-90) == 49152
-    assert mathlib.short_to_angle(16384) == 90.0
-    assert mathlib.to_short(49152) == -16384 and mathlib.to_short(-32769) == 32767
+    assert vectors.angle_to_short(90) == 16384 and vectors.angle_to_short(-90) == 49152
+    assert vectors.short_to_angle(16384) == 90.0
+    assert vectors.to_short(49152) == -16384 and vectors.to_short(-32769) == 32767
 
 
 def test_rotations() -> None:
     point = np.zeros(3, dtype=np.float32)
-    mathlib.rotate_point_around_vector(point, _vec(0, 0, 1), _vec(1, 0, 0), 90)
+    vectors.rotate_point_around_vector(point, _vec(0, 0, 1), _vec(1, 0, 0), 90)
     assert _hex(point) == ["0x1.1a62640000000p-54", "0x1.0000000000000p+0", "0x0.0p+0"]
-    mathlib.perpendicular_vector(point, _vec(0, 0, 1))
+    vectors.perpendicular_vector(point, _vec(0, 0, 1))
     assert point.tolist() == [1, 0, 0]
 
 
@@ -132,18 +132,18 @@ def _plane(normal: tuple[float, float, float], dist: float, type_: int) -> share
 def test_box_on_plane_side() -> None:
     mins, maxs = _vec(-1, -1, -1), _vec(1, 1, 1)
     # axial: in front, behind, across
-    assert mathlib.box_on_plane_side(mins, maxs, _plane((1, 0, 0), -2, 0)) == 1
-    assert mathlib.box_on_plane_side(mins, maxs, _plane((0, 1, 0), 2, 1)) == 2
-    assert mathlib.box_on_plane_side(mins, maxs, _plane((0, 0, 1), 0, 2)) == 3
+    assert vectors.box_on_plane_side(mins, maxs, _plane((1, 0, 0), -2, 0)) == 1
+    assert vectors.box_on_plane_side(mins, maxs, _plane((0, 1, 0), 2, 1)) == 2
+    assert vectors.box_on_plane_side(mins, maxs, _plane((0, 0, 1), 0, 2)) == 3
     # any other plane, by its sign bits
     diagonal = (-0.6, 0.8, 0.0)
-    assert mathlib.box_on_plane_side(mins, maxs, _plane(diagonal, -2, 3)) == 1
-    assert mathlib.box_on_plane_side(mins, maxs, _plane(diagonal, 2, 3)) == 2
-    assert mathlib.box_on_plane_side(mins, maxs, _plane(diagonal, 0, 3)) == 3
+    assert vectors.box_on_plane_side(mins, maxs, _plane(diagonal, -2, 3)) == 1
+    assert vectors.box_on_plane_side(mins, maxs, _plane(diagonal, 2, 3)) == 2
+    assert vectors.box_on_plane_side(mins, maxs, _plane(diagonal, 0, 3)) == 3
     # lists, as the renderer's frustum planes keep their normals
     plane = _plane(diagonal, 0.5, 3)
     plane.normal_l = list(diagonal)
-    assert mathlib.box_on_plane_side([0, 0, 0], [1, 1, 1], plane) == 3
+    assert vectors.box_on_plane_side([0, 0, 0], [1, 1, 1], plane) == 3
 
 
 def test_parse() -> None:
@@ -200,8 +200,8 @@ def test_paths() -> None:
 
 
 def test_powers_of_two() -> None:
-    assert [mathlib.next_pow2(i) for i in (0, 1, 5, 64, 2**31 + 1)] == [1, 1, 8, 64, 0]
-    assert mathlib.next_pow2_above(64) == 128
+    assert [vectors.next_pow2(i) for i in (0, 1, 5, 64, 2**31 + 1)] == [1, 1, 8, 64, 0]
+    assert vectors.next_pow2_above(64) == 128
 
 
 def test_info_strings() -> None:

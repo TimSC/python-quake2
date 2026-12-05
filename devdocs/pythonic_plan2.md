@@ -505,8 +505,7 @@ by accident.
     - gl1 frames identical (41 of 41). The first gl3 run differed in every
       frame by 200 to 600 pixels: the driver's second variant, noted in the
       first plan. A second run was identical (41 of 41).
-- [ ] **4. `q2data`: one library, used everywhere:** the code is done; the
-  full checks are not yet run.
+- [x] **4. `q2data`: one library, used everywhere:** done.
   - **The engine reads through `q2data`:**
     - demos: `q2data.demo`'s `read_block(read)` and `write_block` /
       `write_end` (functions over an open file, not a `DemoReader` class);
@@ -532,11 +531,96 @@ by accident.
     `pyproject.toml`, in `requirements-dev.txt`) passes; the tests are in
     `tests/q2data/` with `builders.py`; `scripts/test_q2data_wheel.sh`
     passes (76 tests against the installed wheel).
-  - **Checked so far:** the unit tests (960), ruff, mypy, the wheel,
-    `cin_play` (82 frames).
-  - **To check:** the engine suite, the harnesses, the fake-clock game log,
-    a demo recorded on the fake clock byte for byte against the old tree,
-    gl1 and gl3 frames, and the timedemo.
-- [ ] 5. Rename and move: the package layout
-- [ ] 6. Split the large files
+  - **Checked:**
+    - the unit tests (960), ruff, mypy, and the wheel's tests;
+    - the engine suite (only `static`'s known 14; `check_static` learned
+      `def f[T]`), the harnesses;
+    - the fake-clock game log and console log on base1 identical;
+    - a demo recorded on the fake clock identical to the old tree's, byte
+      for byte (40221 bytes);
+    - `cin_play` (82 frames);
+    - gl1 and gl3 frames identical (41 of 41 each);
+    - the timedemo: 78.6 fps against 78.3 before.
+- [x] **5. Rename and move: the package layout:** done, in two checked
+  parts.
+  - **(a) One package:** `backends`, `client`, `common`, `game` and `server`
+    moved under `quake2/`. `python -m quake2` starts the game; `main.py` is
+    the thin launcher. `binary_dir()` (where `-portable` files go) is the
+    directory holding the package, so it is the same however the game is
+    started.
+  - **(b) Names:**
+    - `quake2/engine/` (was `common/`), `quake2/platform/` (was
+      `backends/` and `backends/unix/`), `quake2/client/renderer/` (was
+      `client/refresh/`), `quake2/game/monsters/` (was `game/monster/<name>/`,
+      one module per monster plus `<name>_frames.py`);
+    - the `cl_`, `sv_`, `g_`, `gl1_` and `gl3_` prefixes are gone
+      (`client/main.py`, `server/send.py`, `game/items.py`,
+      `renderer/gl3/draw.py`, ...);
+    - the `header/` packages are gone: `engine/protocol.py` and
+      `engine/shared.py`, `client/state.py`, `client/key_numbers.py`,
+      `server/state.py`, `game/edict.py` and `game/local.py`,
+      `renderer/gl1/polygons.py`, `renderer/gl3/vertices.py`, `state.py`
+      and `hmm.py`;
+    - and: `argproc` → `command_line`, `clientserver` → `printing`,
+      `mathlib` → `vectors`, `pmove` → `player_movement`, `sizebuf` →
+      `messages`, `stringlib` → `text`, `cl_input` → `move_commands`,
+      `ref` → `scene`, `ref_dispatch` → `dispatch`, `ref_shared` →
+      `renderer/shared`, `refresh/renderer` → `renderer/interface`,
+      `sv_game` → `game_imports`, `g_ai` → `monsters/ai`, `g_monster` →
+      `monsters/common`, `monster/frames` → `monsters/animation`,
+      `monster/misc/move` → `monsters/movement`, `monster/misc/player` →
+      `player/frames`, and the `float` monster → `floater` (its class is
+      `monster_floater`; `float` shadowed the builtin).
+  - **How:** a token- and ast-based script rewrote every import, the names
+    the modules are used by, and module-path strings (the `SPAWNS` and
+    `names.SAVED` tables now name modules relative to `quake2.game`). A
+    module imported by its old C-style name took its new name unless that
+    name was already used in the file; then the old name stays as an alias
+    (about 70 imports: `text as stringlib`, `shared as ref_shared`,
+    `state as client_h`, ...). They go when those files are reworked.
+  - **Left from the sketch:** the deeper sub-packages (`engine/console/`,
+    `engine/protocol/`, `engine/net/`, `game/entities/`) were not made: each
+    would hold two or three modules. Step 6's splits may justify them. There
+    is no installed entry point: `pyproject.toml` packages `q2data` only, and
+    the engine is not installable yet.
+  - **Found on the way:** loading a save made while quad damage or
+    invulnerability was running crashed (`remaining & 4` on a float); the
+    C's `int` truncation is kept now, with a unit test. The `yquake2`
+    branch has it too (`devdocs/yquake2_fixes.md`).
+  - `tests/check_static.py` skips `__main__.py`, and `__main__.py` has a
+    `__name__` guard: importing it started a full game, with sound.
+  - **Checked (each part):** the unit tests (965), ruff, the engine suite
+    (only `static`'s known 14), the harnesses; the fake-clock game log and
+    console log on base1 identical; a demo recorded on the fake clock
+    identical byte for byte; gl1 and gl3 frames identical (41 of 41 each);
+    the timedemo as fast (64 fps against 62, the machine busy); a save made
+    by the tree before (b), loaded by both trees: the next 190 game frames
+    identical.
+- [ ] 6. Split the large files (in progress)
+  - **Done:**
+    - `game/func.py`: the machinery to `movers.py`, doors (with water and
+      secret doors) to `doors.py`, trains to `trains.py`; `func.py` keeps
+      plats, rotating brushes, buttons, timers, conveyors and the killbox.
+    - `game/misc.py`: gibs, debris and explosions to `gibs.py`, the clock
+      to `clock.py`, the decorations to `props.py`.
+    - `client/effects.py`: `muzzle_flashes.py` and `entity_effects.py`.
+    - `renderer/gl1/main.py`: `entities.py` (models, sprites, beams,
+      particles), `stereo.py`, `startup.py` (modes, extensions, init and
+      shut down). The state stays in `main.py`; the new modules use it as
+      `main.state`, `main.cvars`.
+    - `renderer/gl3/main.py`: `batching.py` (the draw command batches),
+      `entities.py`, `startup.py`, as gl1's.
+  - **Left:** `engine/shared.py` (constants, enums, dataclasses) and
+    `game/player/client.py`; then the step's full checks (fake-clock game
+    log, demo, cross-tree save, timedemo pairs per renderer).
+  - **How:** a scope-aware script moves line ranges and qualifies the
+    names that cross (`gibs.throw_debris`, `main.state`), leaving locals
+    alone. Modules that import `main` use module imports, not
+    from-imports, so the import order still works; `misc` imports `trains`
+    in a function, as `trains` imports it through `movers`.
+  - **Checked so far:** the unit tests (965), ruff; every module imported
+    first in its own process (only the 9 that already failed: they need
+    the platform layer first); after the game splits, the fake-clock game
+    log and a cross-tree save identical; after the renderer splits, gl1
+    and gl3 frames identical (41 of 41), and gl1's stereo modes 2, 3 and 6.
 - [ ] 7. Objects instead of singletons

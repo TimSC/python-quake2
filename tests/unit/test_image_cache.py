@@ -1,7 +1,7 @@
 """The image bookkeeping both renderers share."""
 
-from client.refresh import image_cache
-from client.refresh.ref_shared import ImageType
+from quake2.client.renderer import image_cache
+from quake2.client.renderer.shared import ImageType
 
 
 class Image:
@@ -81,7 +81,7 @@ def c_mip_map(pic, width, height):
 def test_gl1_mipmaps_as_the_c():
     import random
 
-    from client.refresh.gl1 import gl1_image
+    from quake2.client.renderer.gl1 import image as gl1_image
 
     rng = random.Random(3)
     # (1 texel wide levels read past the end, in the C too: not tested)

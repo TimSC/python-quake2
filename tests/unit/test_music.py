@@ -1,6 +1,6 @@
 import pytest
 
-from client.sound.music import GameType, gog_track
+from quake2.client.sound.music import GameType, gog_track
 
 
 @pytest.mark.parametrize("track, game, expected", [

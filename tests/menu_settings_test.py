@@ -7,13 +7,13 @@ sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import OpenGL.GL as GL
 from PIL import Image
-from backends.unix import system
-from client.vid import window as game_window_module
-from client.refresh.gl1 import gl1_sdl, gl1_buffer # the gl1 frame swap (gl1_sdl.end_frame)
-from client import cl_main
-from client.header import keyboard as keyboard_h
-from client.menu import controls, menu, qmenu, videomenu
-from common.engine import engine
+from quake2.platform import system
+from quake2.client.vid import window as game_window_module
+from quake2.client.renderer.gl1 import sdl, buffer # the gl1 frame swap (gl1_sdl.end_frame)
+from quake2.client import main
+from quake2.client import key_numbers
+from quake2.client.menu import controls, menu, qmenu, videomenu
+from quake2.engine.engine import engine
 OUT = os.environ.get("OUT", "/tmp/q2tests")
 st = {"t0": None, "step": 0, "menus": None, "frames": 0}
 
@@ -28,7 +28,7 @@ MENUS = ["menu_main", "menu_game", "menu_loadgame", "menu_savegame", "menu_multi
 def shot(name):
 	vp = GL.glGetIntegerv(GL.GL_VIEWPORT); w, h = int(vp[2]), int(vp[3])
 	GL.glReadBuffer(GL.GL_BACK)
-	gl1_buffer.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
+	buffer.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
 	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
 
 def slide(item, dir_):
@@ -38,9 +38,9 @@ def slide(item, dir_):
 	else: qmenu.slide_list(item, dir_)
 	return before, (engine.cvars.value(cv) if cv else item.curvalue)
 
-oe = gl1_sdl.end_frame
+oe = sdl.end_frame
 def EF():
-	if cl_main.cls.state.name == "ACTIVE":
+	if main.cls.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time()
 		t = time.time() - st["t0"]
 		s = st["step"]
@@ -66,9 +66,9 @@ def EF():
 			slide(controls.options.always_run, -1)
 			# walk the menu with the keys
 			m = menu.active_menu(); c0 = m.cursor
-			menu.keydown(keyboard_h.K_DOWNARROW); menu.keydown(keyboard_h.K_DOWNARROW)
+			menu.keydown(key_numbers.K_DOWNARROW); menu.keydown(key_numbers.K_DOWNARROW)
 			print("ms: options cursor %d -> %d after two down arrows" % (c0, m.cursor))
-			menu.keydown(keyboard_h.K_ESCAPE)
+			menu.keydown(key_numbers.K_ESCAPE)
 			print("ms: after escape the menu depth is %d" % len(menu.stack.layers))
 			menu.force_menu_off()
 			videomenu.open_menu()
@@ -78,8 +78,8 @@ def EF():
 			videomenu.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
-			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), cl_main.cls.key_dest.name))
+			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), main.cls.key_dest.name))
 			sys.stdout.flush(); os._exit(0)
 	return oe()
-gl1_sdl.end_frame = EF
+sdl.end_frame = EF
 system.main()

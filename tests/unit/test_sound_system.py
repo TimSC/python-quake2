@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import backends.unix.system  # noqa: F401  (the engine imports it first)
-from client.sound import sound
-from client.sound.sfx import SfxCache, WavInfo
+import quake2.platform.system  # noqa: F401  (the engine imports it first)
+from quake2.client.sound import sound
+from quake2.client.sound.sfx import SfxCache, WavInfo
 
 
 class Backend:
@@ -56,8 +56,8 @@ def system(monkeypatch):
                                                        lerp_origin=np.zeros(3, np.float32))
                                        for _ in range(8)],
                              max_clients=lambda: 1)
-    monkeypatch.setattr(sound.cl_main, "client", client)
-    monkeypatch.setattr(sound.cl_main, "cl", SimpleNamespace(player_number=0,
+    monkeypatch.setattr(sound.main, "client", client)
+    monkeypatch.setattr(sound.main, "cl", SimpleNamespace(player_number=0,
                                                              model_clip=[None] * 4))
     wav = bytes(44) + bytes([128] * 200)
     monkeypatch.setattr(sound.filesystem, "load_file",
@@ -133,8 +133,8 @@ def test_stop_all_sounds(system):
 
 
 def test_a_player_sound_falls_back_to_male(system, monkeypatch):
-    monkeypatch.setattr(sound.common_h, "file_exists", lambda name: False)
-    monkeypatch.setattr(sound.cl_main.cl, "configstrings",
+    monkeypatch.setattr(sound.protocol, "file_exists", lambda name: False)
+    monkeypatch.setattr(sound.main.cl, "configstrings",
                         {sound.shared.CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
     sfx = system._register_sexed(1, "*jump1.wav")
     assert (sfx.name, sfx.true_name) == ("#players/female/jump1.wav",

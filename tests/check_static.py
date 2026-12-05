@@ -29,7 +29,8 @@ def package_files():
 		dn[:] = [d for d in dn if d not in SKIP_DIRS and not d.startswith(".") and not os.path.exists(os.path.join(dp, d, "pyvenv.cfg"))]
 		if rel == ".": continue
 		for f in fs:
-			if f.endswith(".py"): out.append(os.path.join(rel, f))
+			# __main__.py starts the game when imported without its guard
+			if f.endswith(".py") and f != "__main__.py": out.append(os.path.join(rel, f))
 	return sorted(out)
 
 
@@ -37,6 +38,7 @@ def bound_in(fn):
 	local = {a.arg for a in fn.args.args + fn.args.kwonlyargs + fn.args.posonlyargs}
 	if fn.args.vararg: local.add(fn.args.vararg.arg)
 	if fn.args.kwarg: local.add(fn.args.kwarg.arg)
+	local.update(t.name for t in getattr(fn, "type_params", ()))  # def f[T](...)
 	for n in ast.walk(fn):
 		if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)): local.add(n.id)
 		elif isinstance(n, (ast.Import, ast.ImportFrom)):

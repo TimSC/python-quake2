@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from backends import windowing
-from backends.keys import Keycode, KeyMod, MouseButton, Scancode
-from client.header import keyboard as kb
-from client.input import sdl2
-from common.header import shared
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.platform import windowing
+from quake2.platform.keys import Keycode, KeyMod, MouseButton, Scancode
+from quake2.client import key_numbers as kb
+from quake2.client.input import sdl2
+from quake2.engine import shared
+from quake2.engine.engine import engine
 
 
 def value(v):
@@ -38,9 +38,9 @@ def events(monkeypatch, backend):
     monkeypatch.setattr(sdl2.cl_keyboard, "key_event",
                         lambda key, down, special: got.append((key, down)))
     monkeypatch.setattr(sdl2.cl_keyboard, "char_event", lambda c: got.append(chr(c)))
-    monkeypatch.setattr(sdl2.cl_main, "cls", SimpleNamespace(
-        key_dest=sdl2.client_h.KeyDest.GAME))
-    monkeypatch.setattr(sdl2.cl_main.client, "cvars", SimpleNamespace(paused=value(0)))
+    monkeypatch.setattr(sdl2.main, "cls", SimpleNamespace(
+        key_dest=sdl2.state.KeyDest.GAME))
+    monkeypatch.setattr(sdl2.main.client, "cvars", SimpleNamespace(paused=value(0)))
     monkeypatch.setattr(sdl2.vid.video, "cvars",
                         sdl2.vid.VideoCvars(gamma=value(1), fullscreen=value(0), renderer=None))
     monkeypatch.setattr(sdl2.game_window, "grab_input", lambda grab: None)
@@ -99,9 +99,9 @@ def test_wheel_presses_and_releases(events, backend):
 @pytest.fixture
 def view(monkeypatch):
     cl = SimpleNamespace(viewangles=[0.0, 0.0, 0.0])
-    monkeypatch.setattr(sdl2.cl_main, "cl", cl)
+    monkeypatch.setattr(sdl2.main, "cl", cl)
     held = set()
-    monkeypatch.setattr(sdl2.cl_input, "controls", SimpleNamespace(held=held.__contains__))
+    monkeypatch.setattr(sdl2.move_commands, "controls", SimpleNamespace(held=held.__contains__))
     return SimpleNamespace(angles=cl.viewangles, held=held)
 
 

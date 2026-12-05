@@ -7,21 +7,21 @@ sx, sy, sz, yaw, fwd, secs = [float(v) for v in sys.argv[1:7]]
 sys.argv = ["main.py"] + sys.argv[7:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
-from backends.unix import system
-from client import cl_main
+from quake2.platform import system
+from quake2.client import main
 pass
-from game import g_main
-from common.mathlib import angle_to_short
-from common.mathlib import to_short
-from common.header import shared
-from server import sv_world
-from game.player import client as p_client
-from client import cl_main
+from quake2.game import main as g_main
+from quake2.engine.vectors import angle_to_short
+from quake2.engine.vectors import to_short
+from quake2.engine import shared
+from quake2.server import world
+from quake2.game.player import client as p_client
+from quake2.client import main
 
 st = {"phase": 0, "t0": None, "n": 0, "last": None}
 o_think = p_client.client_think
 def ClientThink(ent, ucmd):
-	if cl_main.cls.state.name == "ACTIVE":
+	if main.cls.state.name == "ACTIVE":
 		if st["phase"] == 0:
 			# teleport
 			for i in range(3):
@@ -39,7 +39,7 @@ def ClientThink(ent, ucmd):
 	if st["phase"] == 1:
 		st["n"] += 1
 		mins = ent.mins; maxs = ent.maxs
-		tr = sv_world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, shared.MASK_PLAYERSOLID)
+		tr = world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, shared.MASK_PLAYERSOLID)
 		ge = ent.groundentity
 		row = ([round(float(x), 1) for x in ent.s.origin], ge.classname if ge else None, bool(tr.startsolid), tr.ent.classname if tr.startsolid and tr.ent else "")
 		if row != st["last"] or st["n"] % 20 == 0:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from common import md4
+from quake2.engine import md4
 
 
 @pytest.mark.parametrize("data, digest", [

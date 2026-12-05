@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import backends.unix.system  # noqa: F401  (the engine imports it first)
-from client.refresh import ref_shared
-from client.refresh.files import images, models, pcx, pvs, surf
-from common import filesystem
-from common.header import shared
+import quake2.platform.system  # noqa: F401  (the engine imports it first)
+from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.files import images, models, pcx, pvs, surf
+from quake2.engine import filesystem
+from quake2.engine import shared
 from q2data import pcx as q2pcx
 from q2data import wal as q2wal
 from q2data import md2, sp2

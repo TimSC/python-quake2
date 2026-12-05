@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common import filesystem
-from common.engine import engine
+import quake2.platform.system  # noqa: F401
+from quake2.engine import filesystem
+from quake2.engine.engine import engine
 from q2data import archives
 
 
@@ -19,7 +19,7 @@ def cvar(value=""):
 @pytest.fixture
 def fs(tmp_path, monkeypatch):
     printed = []
-    monkeypatch.setattr(filesystem.clientserver, "printf",
+    monkeypatch.setattr(filesystem.printing, "printf",
                         lambda fmt, *a: printed.append(fmt % a if a else fmt))
     base = tmp_path / "baseq2"
     (base / "maps").mkdir(parents=True)

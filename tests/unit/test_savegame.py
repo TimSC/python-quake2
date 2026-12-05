@@ -6,12 +6,14 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from game import g_func, g_items, g_main
-from game.header import local
-from game.header.game import Edict, GameClient
-from game.monster.soldier import soldier
-from game.savegame import savegame
+import quake2.platform.system  # noqa: F401
+from quake2.game import func, items, main
+from quake2.game import doors
+from quake2.game import movers
+from quake2.game import local
+from quake2.game.edict import Edict, GameClient
+from quake2.game.monsters import soldier
+from quake2.game.savegame import savegame
 
 
 class SaveError(Exception):
@@ -35,74 +37,74 @@ def game(monkeypatch, tmp_path):
                         ("glob", SimpleNamespace(num_edicts=4, edicts=edicts, max_edicts=8)),
                         ("maxclients", SimpleNamespace(value=1)),
                         ("maxentities", SimpleNamespace(value=8))):
-        monkeypatch.setattr(g_main, name, value, raising=False)
+        monkeypatch.setattr(main, name, value, raising=False)
     monkeypatch.setattr(savegame, "_by_name", None)
     monkeypatch.setattr(savegame, "_names_by_list", {})
     return SimpleNamespace(freed=freed, tmp=tmp_path)
 
 
 def test_a_level_read_back(game):
-    door, target = g_main.g_edicts[2], g_main.g_edicts[3]
+    door, target = main.g_edicts[2], main.g_edicts[3]
     for ent in (door, target):
         ent.inuse = True
     door.classname = "func_door"
     door.s.origin[:] = (1.5, -2, 300)
     door.speed = 200.0
     door.target = "gate"
-    door.think = g_func.move_done  # saved as Move_Done
-    door.moveinfo.endfunc = g_func.door_hit_top
+    door.think = movers.move_done  # saved as Move_Done
+    door.moveinfo.endfunc = doors.door_hit_top
     door.moveinfo.remaining_distance = 12.5
     door.enemy = target
     door.monsterinfo.currentmove = soldier.soldier_move_stand1
-    door.item = g_items.find_item("Shells")
+    door.item = items.find_item("Shells")
     target.classname = "path_corner"
-    g_main.level.time = 42.5
-    g_main.level.changemap = "base2"
-    g_main.level.sight_client = target
+    main.level.time = 42.5
+    main.level.changemap = "base2"
+    main.level.sight_client = target
 
     path = str(game.tmp / "base1.sv2")
     savegame.write_level(path)
-    for ent in g_main.g_edicts:
+    for ent in main.g_edicts:
         ent.clear()
-    local.reset(g_main.level)
+    local.reset(main.level)
     savegame.read_level(path)
 
-    door, target = g_main.g_edicts[2], g_main.g_edicts[3]
+    door, target = main.g_edicts[2], main.g_edicts[3]
     assert game.freed == [local.TAG_LEVEL]
     assert door.inuse and door.classname == "func_door" and door.target == "gate"
     assert list(door.s.origin) == [1.5, -2, 300] and door.speed == 200.0
-    assert door.think is g_func.move_done and door.moveinfo.endfunc is g_func.door_hit_top
+    assert door.think is movers.move_done and door.moveinfo.endfunc is doors.door_hit_top
     assert door.moveinfo.remaining_distance == 12.5
-    assert door.enemy is target and door.item is g_items.find_item("Shells")
+    assert door.enemy is target and door.item is items.find_item("Shells")
     assert door.monsterinfo.currentmove is soldier.soldier_move_stand1
-    assert target.classname == "path_corner" and not g_main.g_edicts[4].inuse
-    level = g_main.level
+    assert target.classname == "path_corner" and not main.g_edicts[4].inuse
+    level = main.level
     assert level.time == 42.5 and level.changemap == "base2" and level.sight_client is target
     assert level.pic_health == 7
 
 
 def test_a_game_read_back(game):
-    client = g_main.game.clients[0]
+    client = main.game.clients[0]
     client.pers.netname = "Player"
-    client.pers.weapon = g_items.find_item("Shotgun")
-    client.pers.inventory[local.item_index(g_items.find_item("Shells"))] = 25
-    client.resp.coop_respawn.weapon = g_items.find_item("Blaster")
-    g_main.game.helpmessage1 = "Find the exit"
+    client.pers.weapon = items.find_item("Shotgun")
+    client.pers.inventory[local.item_index(items.find_item("Shells"))] = 25
+    client.resp.coop_respawn.weapon = items.find_item("Blaster")
+    main.game.helpmessage1 = "Find the exit"
 
     path = str(game.tmp / "game.ssv")
     savegame.write_game(path, True)
-    g_main.game.clients = [GameClient()]
-    g_main.game.helpmessage1 = ""
+    main.game.clients = [GameClient()]
+    main.game.helpmessage1 = ""
     savegame.read_game(path)
 
-    client = g_main.game.clients[0]
+    client = main.game.clients[0]
     assert game.freed == [local.TAG_GAME]
-    assert g_main.game.helpmessage1 == "Find the exit" and g_main.game.autosaved
-    assert client.pers.netname == "Player" and client.pers.weapon is g_items.find_item("Shotgun")
-    assert client.pers.inventory[local.item_index(g_items.find_item("Shells"))] == 25
+    assert main.game.helpmessage1 == "Find the exit" and main.game.autosaved
+    assert client.pers.netname == "Player" and client.pers.weapon is items.find_item("Shotgun")
+    assert client.pers.inventory[local.item_index(items.find_item("Shells"))] == 25
     # the coop respawn's weapon, since the third version of the save games
-    assert client.resp.coop_respawn.weapon is g_items.find_item("Blaster")
-    assert client.ammo_index == local.item_index(g_items.find_item("Shells"))
+    assert client.resp.coop_respawn.weapon is items.find_item("Blaster")
+    assert client.ammo_index == local.item_index(items.find_item("Shells"))
 
 
 def test_an_incompatible_save_is_refused(game):

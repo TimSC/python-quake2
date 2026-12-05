@@ -3,8 +3,8 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import numpy as np
 pass
-from common import filesystem
-from common import collision
+from quake2.engine import filesystem
+from quake2.engine import collision
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d

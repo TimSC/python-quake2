@@ -55,22 +55,22 @@ def finish(ok, message):
 
 sys.argv = ["main.py"] + args + ["-cfgdir", ".yq2py-dltest", "+set", "s_initsound", "0", "+set", "vid_pauseonfocuslost", "1",
 	"+set", "vid_renderer", "gl1", "+connect", "127.0.0.1:%d" % port]
-from backends.unix import system
-from client import cl_main
-from client.refresh.gl1 import gl1_sdl
+from quake2.platform import system
+from quake2.client import main
+from quake2.client.renderer.gl1 import sdl
 t0 = time.time()
-oe = gl1_sdl.end_frame
+oe = sdl.end_frame
 def EF():
 	gamedir = os.path.join(client_home, "dltest")
-	if cl_main.cls.state.name == "ACTIVE" and cl_main.cl.configstrings[33] == "maps/dlbox.bsp":
+	if main.cls.state.name == "ACTIVE" and main.cl.configstrings[33] == "maps/dlbox.bsp":
 		got_map = open(os.path.join(gamedir, "maps", "dlbox.bsp"), "rb").read() == map_bytes
 		got_sound = open(os.path.join(gamedir, "sound", "dltest", "beep.wav"), "rb").read() == sound_bytes
 		no_missing = not os.path.exists(os.path.join(gamedir, "sound", "dltest", "missing.wav"))
 		finish(got_map and got_sound and no_missing,
 			"in the level; map %s, sound %s, missing skipped %s" % (got_map, got_sound, no_missing))
 	if time.time() - t0 > 60:
-		finish(False, "not in the level after 60 s, state %s" % cl_main.cls.state.name)
+		finish(False, "not in the level after 60 s, state %s" % main.cls.state.name)
 	return oe()
-gl1_sdl.end_frame = EF
+sdl.end_frame = EF
 time.sleep(4)  # the server's start
 system.main()

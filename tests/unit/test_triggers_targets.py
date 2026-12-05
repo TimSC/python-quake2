@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game import g_items, g_target, g_trigger
-from game.header import local
-from game.header.game import SOLID_NOT, SOLID_TRIGGER, SVF_MONSTER, SVF_NOCLIENT
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game import items, target as g_target, trigger as g_trigger
+from quake2.game import local
+from quake2.game.edict import SOLID_NOT, SOLID_TRIGGER, SVF_MONSTER, SVF_NOCLIENT
 
 
 def vec(*values):
@@ -42,16 +42,16 @@ def game(monkeypatch):
                             ("dmflags", SimpleNamespace(value=0)),
                             ("st", SimpleNamespace(gravity=None, height=0, item=None,
                                                    noise=None))):
-            monkeypatch.setattr(module.g_main, name, value, raising=False)
+            monkeypatch.setattr(module.main, name, value, raising=False)
     freed, used, damaged = [], [], []
     for module in (g_trigger, g_target):
-        monkeypatch.setattr(module.g_utils, "free_edict", freed.append)
-        monkeypatch.setattr(module.g_utils, "use_targets",
+        monkeypatch.setattr(module.utils, "free_edict", freed.append)
+        monkeypatch.setattr(module.utils, "use_targets",
                             lambda ent, activator: used.append((ent, activator)))
-        monkeypatch.setattr(module.g_combat, "deal_damage",
+        monkeypatch.setattr(module.combat, "deal_damage",
                             lambda target, inflictor, attacker, *a: damaged.append((target, a)))
     return SimpleNamespace(log=log, level=level, freed=freed, used=used, damaged=damaged,
-                           main=g_trigger.g_main, monkeypatch=monkeypatch)
+                           main=g_trigger.main, monkeypatch=monkeypatch)
 
 
 def entity(**fields):
@@ -157,7 +157,7 @@ def test_a_toggled_hurt_starts_off(game):
 def test_a_push_throws_and_whistles(game):
     push = entity(spawnflags=g_trigger.PUSH_ONCE)
     push.s.angles[:] = (0, 90, 0)
-    game.monkeypatch.setattr(g_trigger.g_utils, "set_movedir",
+    game.monkeypatch.setattr(g_trigger.utils, "set_movedir",
                              lambda ent: ent.movedir.__setitem__(slice(None), (0, 1, 0)))
     g_trigger.spawn_trigger_push(push)
     client = SimpleNamespace(oldvelocity=vec())
@@ -278,7 +278,7 @@ def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
             normal=vec(-1, 0, 0)))
 
     game.main.gi.trace = trace
-    monkeypatch.setattr(g_target.g_utils, "set_movedir", lambda ent: None)
+    monkeypatch.setattr(g_target.utils, "set_movedir", lambda ent: None)
     g_target.target_laser_start(laser)
     assert laser.s.skinnum == 0xF3F3F1F1  # the first colour's flag (8)
     assert [target for target, _ in game.damaged] == [monster]
@@ -307,7 +307,7 @@ def test_an_earthquake_shakes_the_players_on_the_ground(game, monkeypatch):
 
 def test_items_for_keys(game):
     game.main.st.item = "key_blue_key"
-    g_items.items.reset()
+    items.items.reset()
     trigger = entity(target="door")
     g_trigger.spawn_trigger_key(trigger)
     assert trigger.item.pickup_name == "Blue Key" and trigger.use is g_trigger.trigger_key_use

@@ -1,0 +1,192 @@
+"""The engine's printing and errors (Yamagi's common/clientserver.c): every
+message goes to the console, the terminal and the log file (or to a remote
+command's reply while one runs); an error drops the game to the console, or
+ends the process.
+
+The format strings are the C's printf ones (``%s``, ``%i``): the messages,
+the console's and the log's, stay the C's.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
+"""
+
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from quake2.client import console, main, network
+from quake2.engine import errors, filesystem, frame, shared
+from quake2.platform import system
+from quake2.server import main as sv_main
+
+MAXPRINTMSG = 4096
+
+# the unprintable characters, as the terminal and the log show them
+UNPRINTABLE = {c: " " for c in range(32) if c < ord("\t") or c > ord("\r")}
+UNPRINTABLE.update({0x10: "[", 0x11: "]", 0x1D: "-", 0x1F: "-", 0x1E: "="})
+
+
+class ConsoleOutput:
+    """Where the printing goes. One for the process, as the C's: there's one
+    console, one terminal and one log, whether the client or the server
+    prints."""
+
+    def __init__(self) -> None:
+        self.logfile: Any = None
+        self.logfile_active: Any = None  # the logfile cvar: 1 buffered, 2 flushed, 3 appended
+        self.color_terminal: Any = None  # the colorterminal cvar
+        # a remote command's reply (rcon, sv's status): the text is gathered
+        # and flushed in packets
+        self.rd_target = 0
+        self.rd_buffer: str | None = None
+        self.rd_buffersize = 0
+        self.rd_flush: Callable[[int, str], None] | None = None
+
+    def begin_redirect(self, target: int, buffersize: int,
+                       flush: Callable[[int, str], None]) -> None:
+        if not target or not buffersize or flush is None:
+            return
+        self.rd_target = target
+        self.rd_buffer = ""
+        self.rd_buffersize = buffersize
+        self.rd_flush = flush
+
+    def end_redirect(self) -> None:
+        self.rd_flush(self.rd_target, self.rd_buffer)
+        self.rd_target = 0
+        self.rd_buffer = None
+        self.rd_buffersize = 0
+        self.rd_flush = None
+
+    def vprintf(self, print_level: int, fmt: str, args: tuple) -> None:
+        if print_level == shared.PRINT_DEVELOPER and (frame.cvars.developer is None
+                                                      or not frame.cvars.developer.value):
+            return  # don't confuse non-developers with techie stuff...
+        msg = (fmt % args) if args else fmt
+        msg = msg[:MAXPRINTMSG - 1]
+
+        if self.rd_target:
+            if len(msg) + len(self.rd_buffer) > self.rd_buffersize - 1:
+                self.rd_flush(self.rd_target, self.rd_buffer)
+                self.rd_buffer = ""
+            self.rd_buffer += msg
+            return
+
+        console.console_print(msg)
+
+        # the terminal: the colour marker skipped where it shows colours, the
+        # unprintable characters replaced
+        colour_marker = msg[:1] in ("\x01", "\x02")
+        skip = 1 if colour_marker and self.color_terminal is not None \
+            and self.color_terminal.value else 0
+        msg = msg[:skip] + msg[skip:].translate(UNPRINTABLE)
+        system.console_output(msg)
+        self._log(msg)
+
+    def _log(self, msg: str) -> None:
+        if self.logfile_active is None or not self.logfile_active.value:
+            return
+        if msg[:1] in ("\x01", "\x02"):
+            msg = " " + msg[1:]  # remove the colour marker
+        if self.logfile is None:
+            name = f"{filesystem.gamedir()}/qconsole.log"
+            try:
+                self.logfile = open(name, "a" if self.logfile_active.value > 2 else "w")
+            except OSError:
+                self.logfile = None
+        if self.logfile is not None:
+            self.logfile.write(msg)
+            if self.logfile_active.value > 1:
+                self.logfile.flush()  # force it to save every time
+
+    def close_log(self) -> None:
+        if self.logfile is not None:
+            self.logfile.close()
+            self.logfile = None
+
+
+output = ConsoleOutput()
+
+_server_state = 0  # Com_SetServerState's: the process's, as the C's global
+_error_message = ""  # the last error's, for a recursive one
+_error_recursive = False
+
+
+def begin_redirect(target: int, buffersize: int, flush: Callable[[int, str], None]) -> None:
+    output.begin_redirect(target, buffersize, flush)
+
+
+def end_redirect() -> None:
+    output.end_redirect()
+
+
+def vprintf(print_level: int, fmt: str, args: tuple) -> None:
+    output.vprintf(print_level, fmt, args)
+
+
+def printf(fmt: str, *args: Any) -> None:
+    """Printed everywhere: the console, the terminal, the log."""
+    output.vprintf(shared.PRINT_ALL, fmt, args)
+
+
+def dprintf(fmt: str, *args: Any) -> None:
+    """Printed only with the developer cvar set."""
+    output.vprintf(shared.PRINT_DEVELOPER, fmt, args)
+
+
+def mdprintf(fmt: str, *args: Any) -> None:
+    """Printed only with the modder or the developer cvar set."""
+    if ((frame.cvars.modder is None or not frame.cvars.modder.value)
+            and (frame.cvars.developer is None or not frame.cvars.developer.value)):
+        return
+    printf("%s", ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1])
+
+
+def print_byte_order() -> None:
+    """The start-up's report of the machine's byte order (the C's
+    Swap_Init, which the engine and each renderer call)."""
+    printf("Byte ordering: %s endian\n\n", sys.byteorder)
+
+
+def error(code: int, fmt: str, *args: Any) -> None:
+    """An error: a disconnect or a drop shuts the server and the client's
+    game down and raises (the frame loop catches it, as the C's longjmp);
+    a fatal one ends the process."""
+    global _error_message, _error_recursive
+
+    if _error_recursive:
+        system.error(f"recursive error after: {_error_message}")
+    _error_recursive = True
+    msg = ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1]
+    _error_message = msg
+
+    if code == shared.ERR_DISCONNECT:
+        network.drop()
+        _error_recursive = False
+        raise errors.DisconnectError(msg)
+    if code == shared.ERR_DROP:
+        printf("********************\nERROR: %s\n********************\n", msg)
+        sv_main.shutdown(f"Server crashed: {msg}\n", False)
+        network.drop()
+        _error_recursive = False
+        raise errors.DropError(msg)
+
+    sv_main.shutdown(f"Server fatal crashed: {msg}\n", False)
+    main.shutdown()
+    output.close_log()
+    system.error(msg)
+    _error_recursive = False
+
+
+def quit_game() -> None:
+    printf("\n----------- shutting down ----------\n")
+    sv_main.shutdown("Server quit\n", False)
+    system.quit_game()
+
+
+def server_state() -> int:
+    return _server_state
+
+
+def set_server_state(state: int) -> None:
+    global _server_state
+    _server_state = state

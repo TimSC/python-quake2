@@ -2,7 +2,7 @@
 
 import pytest
 
-from client.refresh import model_cache, ref_shared
+from quake2.client.renderer import model_cache, shared
 from q2data import bsp, md2
 from tests.q2data.builders import box_room, cube_model
 
@@ -46,7 +46,7 @@ def renderer() -> Renderer:
 def test_world_loads(renderer):
     world = renderer.cache.begin_registration("box")
     assert world is renderer.cache.known[0]
-    assert world.type == ref_shared.ModelType.BRUSH
+    assert world.type == shared.ModelType.BRUSH
     assert (world.num_surfaces, world.num_leafs, world.num_nodes, world.num_submodels) == (6, 7, 6, 1)
     assert renderer.events == ["begin"] + ["lightmap", "polygon"] * 6 + ["end"]
     surface = world.surfaces[0]
@@ -63,7 +63,7 @@ def test_world_is_kept_for_the_same_map(renderer):
 def test_models_and_inline_models(renderer):
     world = renderer.cache.begin_registration("box")
     cube = renderer.cache.register("models/cube/tris.md2", world)
-    assert cube.type == ref_shared.ModelType.ALIAS
+    assert cube.type == shared.ModelType.ALIAS
     assert cube.registration_sequence == renderer.cache.registration_sequence
     assert renderer.cache.register("models/cube/tris.md2", world) is cube  # cached
     assert renderer.cache.register("models/missing.md2", world) is None
@@ -77,10 +77,10 @@ def test_pvs_without_vis_sees_everything(renderer):
 
 
 def test_modellist(renderer, monkeypatch):
-    from common import clientserver
+    from quake2.engine import printing
 
     printed: list[str] = []
-    monkeypatch.setattr(clientserver, "printf", lambda fmt, *args: printed.append(fmt % args))
+    monkeypatch.setattr(printing, "printf", lambda fmt, *args: printed.append(fmt % args))
     world = renderer.cache.begin_registration("box")
     renderer.cache.register("models/cube/tris.md2", world)
     renderer.cache.list_command()

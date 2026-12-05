@@ -1,9 +1,9 @@
 """The save games' name table: every name the save games store is in it, and
 finds its function or move."""
 
-import backends.unix.system  # noqa: F401
-from game.monster.frames import Move
-from game.savegame.tables import functions, names
+import quake2.platform.system  # noqa: F401
+from quake2.game.monsters.animation import Move
+from quake2.game.savegame.tables import functions, names
 
 
 def saved_function_names():
@@ -26,5 +26,5 @@ def test_the_table_finds_each_one():
 
 def test_a_renamed_function_keeps_its_saved_name(monkeypatch):
     monkeypatch.setitem(names.RENAMED, "Touch_Item", "drop_item")
-    from game import g_items
-    assert names.resolve()["Touch_Item"] is g_items.drop_item
+    from quake2.game import items
+    assert names.resolve()["Touch_Item"] is items.drop_item

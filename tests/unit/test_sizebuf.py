@@ -1,9 +1,9 @@
 """SZ_Print: strings appended to a message join over their terminating 0, as the C."""
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import common as common_h
-from common.sizebuf import SizeBuffer
+import quake2.platform.system  # noqa: F401
+from quake2.engine import protocol
+from quake2.engine.messages import SizeBuffer
 
 
 def message(*parts):
@@ -85,7 +85,7 @@ def test_the_signed_and_unsigned_longs():
 def test_a_direction_is_its_nearest_normal():
     import numpy as np
 
-    from common import sizebuf
+    from quake2.engine import messages
 
     buf = buffer()
     up = np.array([0, 0, 1], dtype=np.float32)
@@ -94,6 +94,6 @@ def test_a_direction_is_its_nearest_normal():
     buf.begin_reading()
     out = np.zeros(3, dtype=np.float32)
     buf.read_dir(out)
-    assert out[2] > 0.99 and len(sizebuf.VERTEX_NORMALS) == common_h.NUMVERTEXNORMALS
+    assert out[2] > 0.99 and len(messages.VERTEX_NORMALS) == protocol.NUMVERTEXNORMALS
     assert buf.read_byte() == 0
-    assert sizebuf.config_string_size("abc") == 7
+    assert messages.config_string_size("abc") == 7

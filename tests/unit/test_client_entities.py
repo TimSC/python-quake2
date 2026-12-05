@@ -5,9 +5,9 @@ import math
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client import cl_entities
-from common.header import shared
+import quake2.platform.system  # noqa: F401
+from quake2.client import entities
+from quake2.engine import shared
 
 
 @pytest.mark.parametrize(("effects", "time", "expected"), [
@@ -18,11 +18,11 @@ from common.header import shared
     (0, 1500, 7),  # its own frame
 ])
 def test_animation_frame(effects, time, expected):
-    assert cl_entities.animation_frame(effects, 7, time) == expected
+    assert entities.animation_frame(effects, 7, time) == expected
 
 
 def test_powerups_become_shells():
-    effects, renderfx = cl_entities.powerup_shells(shared.EF_QUAD | shared.EF_PENT | 1, 0)
+    effects, renderfx = entities.powerup_shells(shared.EF_QUAD | shared.EF_PENT | 1, 0)
     assert effects == shared.EF_COLOR_SHELL | 1
     assert renderfx == shared.RF_SHELL_RED | shared.RF_SHELL_BLUE
 
@@ -40,11 +40,11 @@ def test_powerups_become_shells():
      shared.RF_SHELL_GREEN),
 ])
 def test_rogue_shell_colors(shells, expected):
-    assert cl_entities.rogue_shell_colors(shells) == expected
+    assert entities.rogue_shell_colors(shells) == expected
 
 
 def test_adapt_fov_keeps_4_3_and_widens_16_9():
-    assert cl_entities.adapt_fov(90, 640, 480) == pytest.approx(90)
+    assert entities.adapt_fov(90, 640, 480) == pytest.approx(90)
     expected = math.degrees(2 * math.atan(16 / 9 * 0.75))
-    assert cl_entities.adapt_fov(90, 1920, 1080) == pytest.approx(expected)
-    assert cl_entities.adapt_fov(90, 0, 480) == 90
+    assert entities.adapt_fov(90, 1920, 1080) == pytest.approx(expected)
+    assert entities.adapt_fov(90, 0, 480) == 90

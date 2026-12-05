@@ -4,24 +4,25 @@ os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
-from backends.unix import system
-from client import cl_main
-from game import g_main, g_utils, g_spawn, g_ai
-from game.header import local
-from game.monster import frames
-from game.monster.brain import brain as m_brain
-from game.monster.chick import chick as m_chick
-from game.monster.flipper import flipper as m_flipper
-from game.monster.float import float as m_float
-from game.monster.gladiator import gladiator as m_gladiator
-from game.monster.hover import hover as m_hover
-from game.monster.insane import insane as m_insane
-from game.monster.medic import medic as m_medic
-from game.monster.mutant import mutant as m_mutant
-from game.monster.parasite import parasite as m_parasite
-from game.monster.supertank import supertank as m_supertank
-from game.monster.tank import tank as m_tank
-from client import cl_main
+from quake2.platform import system
+from quake2.client import main
+from quake2.game import main as g_main, utils, spawn
+from quake2.game.monsters import ai
+from quake2.game import local
+from quake2.game.monsters import animation
+from quake2.game.monsters import brain as m_brain
+from quake2.game.monsters import chick as m_chick
+from quake2.game.monsters import flipper as m_flipper
+from quake2.game.monsters import floater as m_float
+from quake2.game.monsters import gladiator as m_gladiator
+from quake2.game.monsters import hover as m_hover
+from quake2.game.monsters import insane as m_insane
+from quake2.game.monsters import medic as m_medic
+from quake2.game.monsters import mutant as m_mutant
+from quake2.game.monsters import parasite as m_parasite
+from quake2.game.monsters import supertank as m_supertank
+from quake2.game.monsters import tank as m_tank
+from quake2.client import main
 
 SPAWNS = [("monster_brain", 0), ("monster_chick", 0), ("monster_flipper", 0), ("monster_floater", 0), ("monster_gladiator", 0),
 	("monster_hover", 0), ("misc_insane", 0), ("misc_insane", 4), ("misc_insane", 8), ("misc_insane", 16), ("monster_medic", 0),
@@ -45,10 +46,10 @@ def guard(label, fn, *a):
 def mons():
 	return [(e, c) for e, c in st["ents"] if e.inuse and e.classname == c]	# a freed edict may be reused by another entity
 
-o = cl_main.run_frame
+o = main.run_frame
 def CL_Frame(*args):
 	o(*args)
-	if cl_main.cls.state.name != "ACTIVE": return
+	if main.cls.state.name != "ACTIVE": return
 	if st["t0"] is None: st["t0"] = time.time()
 	t = time.time() - st["t0"]
 	player = g_main.g_edicts[1]
@@ -61,13 +62,13 @@ def CL_Frame(*args):
 		i = len(st["ents"])
 		if t < 1 + 0.4 * i: return
 		for i, (cls, flags) in [(i, SPAWNS[i])]:
-			e = g_utils.spawn()
+			e = utils.spawn()
 			e.classname = cls
 			e.spawnflags = flags
 			ang = i * (2 * np.pi / len(SPAWNS))
 			for j, v in enumerate((player.s.origin[0] + 160 * np.cos(ang), player.s.origin[1] + 160 * np.sin(ang), player.s.origin[2] + 8)):
 				e.s.origin[j] = v
-			guard("spawn " + cls, g_spawn.call_spawn, e)
+			guard("spawn " + cls, spawn.call_spawn, e)
 			st["ents"].append((e, cls))
 		if len(st["ents"]) < len(SPAWNS): return
 		print("mon: spawned", [(c, e.inuse, e.health) for e, c in st["ents"]])
@@ -91,7 +92,7 @@ def CL_Frame(*args):
 		for e, cls in [todo.pop(0)]:
 			mod = MODS[cls]
 			for k, v in sorted(vars(mod).items()):
-				if isinstance(v, frames.Move):
+				if isinstance(v, animation.Move):
 					for i, fr in enumerate(v.frames[:v.last_frame - v.first_frame + 1]):
 						if fr.think and e.inuse:
 							e.enemy = player
@@ -108,7 +109,7 @@ def CL_Frame(*args):
 	elif st["phase"] == 3:
 		# cycle each monster through all its moves, letting the game run them
 		for e, cls in mons():
-			moves = st["moves"].setdefault(id(e), [v for k, v in sorted(vars(MODS[cls]).items()) if isinstance(v, frames.Move)])
+			moves = st["moves"].setdefault(id(e), [v for k, v in sorted(vars(MODS[cls]).items()) if isinstance(v, animation.Move)])
 			if moves and int((t - st["mt"]) * 4) < len(moves) * 1:
 				idx = int((t - st["mt"]) * 4) % len(moves)
 				if e.monsterinfo.currentmove is not moves[idx]:
@@ -133,9 +134,9 @@ def CL_Frame(*args):
 	elif st["phase"] == 6 and t - st["dt"] > 4:
 		print("mon: finished calls %d errors %d" % (st["calls"], st["errors"]))
 		sys.stdout.flush(); os._exit(0)
-cl_main.run_frame = CL_Frame
+main.run_frame = CL_Frame
 import ast as _ast
-FILES = ["game/monster/%s/%s.py" % (m, m) for m in ("brain","chick","flipper","float","gladiator","hover","insane","medic","mutant","parasite","supertank","tank")]
+FILES = ["quake2/game/monsters/%s.py" % m for m in ("brain","chick","flipper","floater","gladiator","hover","insane","medic","mutant","parasite","supertank","tank")]
 called = set()
 def prof(frame, event, arg):
 	if event == "call":

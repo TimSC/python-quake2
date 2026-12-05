@@ -1,7 +1,7 @@
 import pytest
 
-from common.cvars import CvarRegistry, format_value, is_float
-from common.header import shared
+from quake2.engine.cvars import CvarRegistry, format_value, is_float
+from quake2.engine import shared
 
 
 class Engine:

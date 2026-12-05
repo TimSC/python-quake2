@@ -3,7 +3,7 @@ against the C itself; these are its first numbers)."""
 
 import pytest
 
-from common import rand
+from quake2.engine import rand
 
 
 def test_a_fresh_generator():

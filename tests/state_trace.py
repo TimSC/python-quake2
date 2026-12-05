@@ -3,19 +3,19 @@ import os, sys, collections
 os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from backends.unix import system
-from client import cl_main, cl_parse
-from server import sv_entities, sv_send
-from client import cl_main
-from common.sizebuf import SizeBuffer
+from quake2.platform import system
+from quake2.client import main, parse
+from quake2.server import entities, send
+from quake2.client import main
+from quake2.engine.messages import SizeBuffer
 seen = {"state": None, "n": 0}
 msgs = collections.Counter()
 calls = collections.Counter()
-orig_frame = cl_main.run_frame
+orig_frame = main.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	seen["n"] += 1
-	st = (cl_main.cls.state, cl_main.cls.key_dest, cl_main.cl.refresh_prepped, cl_main.cls.disable_screen)
+	st = (main.cls.state, main.cls.key_dest, main.cl.refresh_prepped, main.cls.disable_screen)
 	if st != seen["state"]:
 		print("state_trace: frame %d state %s key_dest %s refresh_prepped %s disable_screen %s" % (seen["n"], st[0].name, st[1].name, st[2], st[3]))
 		seen["state"] = st
@@ -26,15 +26,15 @@ def CL_Frame(*args):
 		print("state_trace: %ds frame %d calls %s" % (seen["next"]-10, seen["n"], dict(calls)))
 	if time.time() - seen["t0"] > 40:
 		sys.stdout.flush(); os._exit(0)
-cl_main.run_frame = CL_Frame
+main.run_frame = CL_Frame
 orig_rb = SizeBuffer.read_byte
 for name in ("parse_frame",):
-	o = getattr(cl_parse, name)
+	o = getattr(parse, name)
 	def w(*a, _o=o, _n=name):
 		calls[_n] += 1; return _o(*a)
-	setattr(cl_parse, name, w)
+	setattr(parse, name, w)
 for name in ("write_frame_to_client", "build_client_frame", "_send_client_datagram"):
-	mod = sv_entities if hasattr(sv_entities, name) else sv_send
+	mod = entities if hasattr(entities, name) else send
 	o = getattr(mod, name)
 	def w(*a, _o=o, _n=name):
 		calls[_n] += 1; return _o(*a)

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from common.header import shared
-from game.player import hud
+import quake2.platform.system  # noqa: F401
+from quake2.engine import shared
+from quake2.game.player import hud
 
 
 @pytest.fixture
@@ -18,12 +18,12 @@ def written(monkeypatch):
                          write_string=lambda s: out.append(("string", s)),
                          write_short=lambda v: out.append(("short", v)),
                          imageindex=lambda name: f"image:{name}")
-    monkeypatch.setattr(hud.g_main, "gi", gi, raising=False)
+    monkeypatch.setattr(hud.main, "gi", gi, raising=False)
     level = SimpleNamespace(framenum=1200, time=10.0, level_name="The Outer Base",
                             killed_monsters=3, total_monsters=22, found_goals=1,
                             total_goals=2, found_secrets=0, total_secrets=3,
                             intermissiontime=0, pic_health="image:i_health")
-    monkeypatch.setattr(hud.g_main, "level", level, raising=False)
+    monkeypatch.setattr(hud.main, "level", level, raising=False)
     return SimpleNamespace(out=out, level=level, monkeypatch=monkeypatch)
 
 
@@ -33,8 +33,8 @@ def players(written, scores, spectators=()):
                for i, score in enumerate(scores)]
     edicts = [None] + [SimpleNamespace(inuse=True) for _ in scores]
     game = SimpleNamespace(maxclients=len(scores), clients=clients)
-    written.monkeypatch.setattr(hud.g_main, "game", game, raising=False)
-    written.monkeypatch.setattr(hud.g_main, "g_edicts", edicts, raising=False)
+    written.monkeypatch.setattr(hud.main, "game", game, raising=False)
+    written.monkeypatch.setattr(hud.main, "g_edicts", edicts, raising=False)
     return edicts
 
 
@@ -62,8 +62,8 @@ def test_scoreboard_twelve_at_most_in_two_columns(written):
 
 
 def test_help_computer(written, monkeypatch):
-    monkeypatch.setattr(hud.g_main, "skill", SimpleNamespace(value=1.0), raising=False)
-    monkeypatch.setattr(hud.g_main, "game", SimpleNamespace(helpmessage1="Find the key",
+    monkeypatch.setattr(hud.main, "skill", SimpleNamespace(value=1.0), raising=False)
+    monkeypatch.setattr(hud.main, "game", SimpleNamespace(helpmessage1="Find the key",
                                                             helpmessage2=""), raising=False)
     hud.help_computer_message(SimpleNamespace())
     layout = written.out[1][1]
@@ -72,12 +72,12 @@ def test_help_computer(written, monkeypatch):
 
 
 def test_set_stats(written, monkeypatch):
-    items = hud.g_items
+    items = hud.items
     monkeypatch.setattr(items, "power_armor_type", lambda ent: 0)
     monkeypatch.setattr(items, "armor_index", lambda ent: 0)
     monkeypatch.setattr(items, "get_item_by_index", lambda index: None)
     monkeypatch.setattr(items.items, "items", [None, SimpleNamespace(icon="a_shells")])
-    monkeypatch.setattr(hud.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(hud.main, "deathmatch", SimpleNamespace(value=0), raising=False)
     client = SimpleNamespace(
         ammo_index=1, pickup_msg_time=0.0, quad_framenum=0, invincible_framenum=1500,
         enviro_framenum=1300, breather_framenum=0, showscores=False, showhelp=True,

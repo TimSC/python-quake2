@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.curl import download
+import quake2.platform.system  # noqa: F401
+from quake2.client.curl import download
 
 
 def value(v, string=""):
@@ -31,17 +31,17 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(fs, "create_path",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
     monkeypatch.setattr(fs.fs, "add_pak_from_gamedir", lambda path: log.append(f"pak {path}"))
-    monkeypatch.setattr(download.common_h, "file_exists", lambda path: False)
-    monkeypatch.setattr(download.cl_download, "check_or_download",
+    monkeypatch.setattr(download.protocol, "file_exists", lambda path: False)
+    monkeypatch.setattr(download.download, "check_or_download",
                         lambda path: log.append(f"check {path}"))
-    monkeypatch.setattr(download.cl_download, "request_next_download",
+    monkeypatch.setattr(download.download, "request_next_download",
                         lambda: log.append("next"))
-    monkeypatch.setattr(download.cl_download, "precacher",
+    monkeypatch.setattr(download.download, "precacher",
                         SimpleNamespace(reset=lambda: log.append("reset")))
-    monkeypatch.setattr(download.cl_main, "cls", SimpleNamespace(
+    monkeypatch.setattr(download.main, "cls", SimpleNamespace(
         state=download.client_h.ConnectionState.CONNECTED))
     printed = []
-    monkeypatch.setattr(download.clientserver, "printf",
+    monkeypatch.setattr(download.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
     monkeypatch.setattr(download.qcurl, "initialized", True)
     http = download.HttpDownloads()

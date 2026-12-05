@@ -90,14 +90,14 @@ import pytest
         origin, velocity = (100, 200, 300), (1, 2, 3)
         with patch.object(sound.system, 'entity_sound_origin',
                           return_value=np.array(origin, dtype=np.float32)), \
-             patch('client.sound.openal.cl_entities.entity_sound_velocity',
+             patch('quake2.client.sound.openal.entities.entity_sound_velocity',
                    side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
             backend._spatialize(ch)
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
             assert ch.voice.source.get_send(0)[0] is backend.reverb_slot
             sound.system.cvars.occlusion_strength.value = 0.5
-            with patch('client.sound.openal.collision.world.box_trace',
+            with patch('quake2.client.sound.openal.collision.world.box_trace',
                        return_value=SimpleNamespace(fraction=0.5)):
                 backend._spatialize(ch)
             assert ch.voice.source.direct_filter is backend.occlusion_filter
@@ -198,7 +198,7 @@ import pytest
         sound.system.cvars.doppler.value = 0
         with (
             patch.object(backend, '_add_loop_sounds'),
-            patch('client.sound.openal.music.player.stream'),
+            patch('quake2.client.sound.openal.music.player.stream'),
         ):
             backend.update()
         assert source.closed and ch.sfx is None
@@ -210,7 +210,7 @@ import pytest
     import io
     import numpy as np
     import soundfile
-    from client.sound.vorbis import VorbisStream
+    from quake2.client.sound.vorbis import VorbisStream
 
     encoded = io.BytesIO()
     samples = np.sin(np.arange(4096) * 0.1).astype(np.float32) * 0.25
@@ -256,11 +256,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 import openal_py as al
-from client.sound import sound
+from quake2.client.sound import sound
 import numpy as np
-from client.sound.openal import OpenALBackend
-from client.sound.sfx import Channel, Sfx, WavInfo
-from common.engine import engine
+from quake2.client.sound.openal import OpenALBackend
+from quake2.client.sound.sfx import Channel, Sfx, WavInfo
+from quake2.engine.engine import engine
 sound.system.cvars = SimpleNamespace(**{
     name: SimpleNamespace(value=value, modified=True) for name, value in {
         'doppler': 1, 'underwater': 1, 'underwater_gain_hf': 0.25, 'reverb_preset': 0,

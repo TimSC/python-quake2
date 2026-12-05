@@ -3,21 +3,21 @@ import os, sys, time
 os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from backends.unix import system
-from client import cl_main
+from quake2.platform import system
+from quake2.client import main
 pass
-from game import g_main, g_weapon, g_utils
-from game.player import client as p_client
-from client import cl_main
-from client.header import client as client_h
+from quake2.game import main as g_main, weapon, utils
+from quake2.game.player import client as p_client
+from quake2.client import main
+from quake2.client import state
 
 st = {"t0": None, "bolts": {}, "seq": 0, "fired": 0}
 def T(): return time.time() - st["t0"] if st["t0"] else 0
 
 pass
-from common.header import shared
-from server import sv_entities
-from server import sv_init
+from quake2.engine import shared
+from quake2.server import entities
+from quake2.server import init
 o_tr = g_main.gi
 _trace_log = []
 def wrap_trace():
@@ -28,7 +28,7 @@ def wrap_trace():
 			print("fire: %.2f bolt trace hit fraction %.3f startsolid %s ent %s (edict %s inuse %s) plane %s" % (T(), r.fraction, r.startsolid, r.ent.classname if r.ent else None, g_main.g_edicts.index(r.ent) if r.ent in g_main.g_edicts else "?", r.ent.inuse if r.ent else None, r.plane.normal))
 		return r
 	g_main.gi.trace = tr
-o_fb = g_weapon.fire_blaster
+o_fb = weapon.fire_blaster
 def fire_blaster(self, start, dir, damage, speed, effect, hyper):
 	n_before = g_main.glob.num_edicts
 	o_fb(self, start, dir, damage, speed, effect, hyper)
@@ -43,20 +43,20 @@ def fire_blaster(self, start, dir, damage, speed, effect, hyper):
 			break
 	else:
 		print("fire: %.2f fire_blaster called but no live bolt found (freed immediately?)" % T())
-g_weapon.fire_blaster = fire_blaster
+weapon.fire_blaster = fire_blaster
 
-o_free = g_utils.free_edict
+o_free = utils.free_edict
 def free_edict(ed):
 	for k, b in st["bolts"].items():
 		if b["alive"] and b["id"] == id(ed):
 			b["alive"] = False; b["end"] = T()
 			print("fire: %.2f bolt %d freed after %.2fs sent-in-frames %d received %d" % (T(), k, b["end"] - b["t"], b["sent"], b["recv"]))
 	return o_free(ed)
-g_utils.free_edict = free_edict
+utils.free_edict = free_edict
 
 o_think = p_client.client_think
 def ClientThink(ent, ucmd):
-	if cl_main.cls.state.name == "ACTIVE":
+	if main.cls.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time(); wrap_trace()
 		if T() > 1 and T() < 5:
 			ucmd.buttons |= shared.BUTTON_ATTACK
@@ -66,28 +66,28 @@ def ClientThink(ent, ucmd):
 		sys.stdout.flush(); os._exit(0)
 p_client.client_think = ClientThink
 
-o_build = sv_entities.build_client_frame
+o_build = entities.build_client_frame
 def SV_BuildClientFrame(cl):
 	o_build(cl)
-	frame = cl.frames[sv_init.sv.framenum & 15]
+	frame = cl.frames[init.sv.framenum & 15]
 	nums = set()
 	for i in range(frame.num_entities):
-		s = sv_init.svs.client_entities[(frame.first_entity + i) % sv_init.svs.num_client_entities]
+		s = init.svs.client_entities[(frame.first_entity + i) % init.svs.num_client_entities]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["sent"] += 1
-sv_entities.build_client_frame = SV_BuildClientFrame
+entities.build_client_frame = SV_BuildClientFrame
 
-o_cf = cl_main.run_frame
+o_cf = main.run_frame
 def CL_Frame(*args):
 	o_cf(*args)
-	if cl_main.cls.state.name != "ACTIVE": return
-	fr = cl_main.cl.frame
+	if main.cls.state.name != "ACTIVE": return
+	fr = main.cl.frame
 	nums = set()
 	for i in range(fr.num_entities):
-		s = cl_main.client.parse_entities[(fr.parse_entities + i) & (client_h.MAX_PARSE_ENTITIES - 1)]
+		s = main.client.parse_entities[(fr.parse_entities + i) & (state.MAX_PARSE_ENTITIES - 1)]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["recv"] += 1
-cl_main.run_frame = CL_Frame
+main.run_frame = CL_Frame
 system.main()

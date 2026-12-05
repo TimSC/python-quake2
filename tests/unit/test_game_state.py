@@ -4,10 +4,10 @@ structures, the field tables the spawns and the save games share."""
 import numpy as np
 
 # imported the way the game imports the server (through the platform layer)
-import backends.unix.system  # noqa: F401
-from game.header import local
-from game.header.game import SOLID_NOT, Edict, GameClient, Solid
-from game.savegame.tables import fields, functions, names
+import quake2.platform.system  # noqa: F401
+from quake2.game import local
+from quake2.game.edict import SOLID_NOT, Edict, GameClient, Solid
+from quake2.game.savegame.tables import fields, functions, names
 
 
 def test_an_entity_cleared_in_place():
@@ -97,10 +97,10 @@ def test_every_header_name_the_game_uses_is_there():
     import ast
     import pathlib
 
-    from game.header import game
+    from quake2.game import edict
 
-    modules = {"local": local, "game_h": game}
-    root = pathlib.Path(__file__).resolve().parents[2] / "game"
+    modules = {"local": local, "game_h": edict}
+    root = pathlib.Path(__file__).resolve().parents[2] / "quake2" / "game"
     missing = set()
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):

@@ -2,7 +2,7 @@
 
 import pytest
 
-from common import zone
+from quake2.engine import zone
 
 
 class Fatal(Exception):
@@ -12,12 +12,12 @@ class Fatal(Exception):
 @pytest.fixture
 def memory(monkeypatch):
     printed = []
-    monkeypatch.setattr(zone.clientserver, "printf", lambda fmt, *a: printed.append(fmt % a))
+    monkeypatch.setattr(zone.printing, "printf", lambda fmt, *a: printed.append(fmt % a))
 
     def error(code, fmt, *a):
         raise Fatal(fmt % a)
 
-    monkeypatch.setattr(zone.clientserver, "error", error)
+    monkeypatch.setattr(zone.printing, "error", error)
     memory = zone.Zone()
     memory.printed = printed
     return memory

@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.menu import videomenu
-from common.engine import engine
-from common.engine import engine
-from common.cvars import CvarRegistry
-from common.header import shared
+import quake2.platform.system  # noqa: F401
+from quake2.client.menu import videomenu
+from quake2.engine.engine import engine
+from quake2.engine.engine import engine
+from quake2.engine.cvars import CvarRegistry
+from quake2.engine import shared
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def video(monkeypatch):
         renderer=registry.get("vid_renderer", "gl1", 0)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(vid, "has_renderer", lambda name: name in ("gl1", "gl3"))
-    monkeypatch.setattr(videomenu.qmenu.cl_screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(videomenu.qmenu.screen, "menu_scale", lambda: 1)
     commands = []
     monkeypatch.setattr(engine.commands, "add_text", commands.append)
     monkeypatch.setattr(videomenu.menu, "force_menu_off", lambda: None)

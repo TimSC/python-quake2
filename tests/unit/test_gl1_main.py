@@ -3,9 +3,9 @@
 import pytest
 
 # imported the way the game imports them (see test_renderer)
-import backends.unix.system  # noqa: F401
-from client.refresh.gl1 import gl1_main
-from client.refresh.gl1.gl1_main import SpecialBuffer, StereoMode
+import quake2.platform.system  # noqa: F401
+from quake2.client.renderer.gl1 import main, startup, stereo
+from quake2.client.renderer.gl1.main import SpecialBuffer, StereoMode
 
 
 @pytest.mark.parametrize(("mode", "buffer"), [
@@ -20,7 +20,7 @@ from client.refresh.gl1.gl1_main import SpecialBuffer, StereoMode
     (9.0, SpecialBuffer.NONE),  # gl1_stereo out of range
 ])
 def test_special_buffers(mode: float, buffer: SpecialBuffer) -> None:
-    assert gl1_main.special_buffer(mode) is buffer
+    assert main.special_buffer(mode) is buffer
 
 
 # The C's switch falls through from the letter's case to the last, so a
@@ -38,7 +38,7 @@ def test_special_buffers(mode: float, buffer: SpecialBuffer) -> None:
     ("yy", [1 | 2, 1 | 2]),  # the bits neither has go to both
 ])
 def test_anaglyph_colors(names: str, colors: list[int]) -> None:
-    assert gl1_main._anaglyph_colors(names) == colors
+    assert stereo._anaglyph_colors(names) == colors
 
 
 @pytest.mark.parametrize(("version", "parsed"), [
@@ -48,4 +48,4 @@ def test_anaglyph_colors(names: str, colors: list[int]) -> None:
     ("", (0, 0)),
 ])
 def test_version(version: str, parsed: tuple[int, int]) -> None:
-    assert gl1_main._version(version) == parsed
+    assert startup._version(version) == parsed

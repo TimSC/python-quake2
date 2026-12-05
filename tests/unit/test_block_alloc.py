@@ -3,8 +3,8 @@ gl1's scraps."""
 
 import random
 
-from client.refresh.block_alloc import BlockAllocator
-from client.refresh.gl1 import gl1_scrap
+from quake2.client.renderer.block_alloc import BlockAllocator
+from quake2.client.renderer.gl1 import scrap
 
 
 def reference_alloc(allocated, width, height, w, h):
@@ -51,14 +51,14 @@ def test_as_the_c_does():
 
 
 def test_scraps_copy_the_pic_inside_a_border():
-    scraps = gl1_scrap.Scraps()
+    scraps = scrap.Scraps()
     pic = bytes(range(2 * 3 * 4))  # 2x3 RGBA
-    assert scraps.alloc(2, 3, pic, gl1_scrap.MAX_SCRAPS_NOLERP) == (2, 1, 1)
+    assert scraps.alloc(2, 3, pic, scrap.MAX_SCRAPS_NOLERP) == (2, 1, 1)
     texels = scraps.take_upload(2)
-    row = gl1_scrap.SCRAP_WIDTH * 4
+    row = scrap.SCRAP_WIDTH * 4
     assert texels[row + 4:row + 12] == pic[:8]
     assert texels[3 * row + 4:3 * row + 12] == pic[16:24]
     assert scraps.take_upload(2) is None  # uploaded
     assert scraps.alloc(255, 8, bytes(255 * 8 * 4), 0) is None  # too wide with its border
     scraps.clear()
-    assert scraps.blocks[2].allocated == [0] * gl1_scrap.SCRAP_WIDTH
+    assert scraps.blocks[2].allocated == [0] * scrap.SCRAP_WIDTH

@@ -3,7 +3,7 @@
 
 import numpy as np
 
-from client.refresh import warp
+from quake2.client.renderer import warp
 
 VECS = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], dtype=np.float32)  # s = x, t = y
 

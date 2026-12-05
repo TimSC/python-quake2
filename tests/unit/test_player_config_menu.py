@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.menu import player_config
-from common.engine import engine
-from common.cvars import CvarRegistry
+import quake2.platform.system  # noqa: F401
+from quake2.client.menu import player_config
+from quake2.engine.engine import engine
+from quake2.engine.cvars import CvarRegistry
 
 FILES = {
     "players/*": ["players/cyborg/tris.md2", "players/female/a.pcx", "players/male/tris.md2",
@@ -27,7 +27,7 @@ def files(monkeypatch):
         found = FILES.get(pattern, [])
         return list(found)
     monkeypatch.setattr(player_config.filesystem, "list_files", list_files)
-    monkeypatch.setattr(player_config.common_h, "file_exists",
+    monkeypatch.setattr(player_config.protocol, "file_exists",
                         lambda path: path.endswith("tris.md2") and "female" not in path)
 
 

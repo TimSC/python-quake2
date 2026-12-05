@@ -5,12 +5,12 @@ import copy
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
-import backends.unix.system  # noqa: F401
-from client.header import client as client_h
+import quake2.platform.system  # noqa: F401
+from quake2.client import state
 
 
 def test_reset_wipes_all_but_the_view_angles_array():
-    cl = client_h.ClientState()
+    cl = state.ClientState()
     angles = cl.viewangles
     angles[:] = (10, 20, 30)
     cl.configstrings[5] = "maps/base1.bsp"
@@ -24,7 +24,7 @@ def test_reset_wipes_all_but_the_view_angles_array():
 
 
 def test_clearing_a_frame_leaves_its_copies_alone():
-    frame = client_h.Frame(valid=True, server_frame=7)
+    frame = state.Frame(valid=True, server_frame=7)
     frame.player_state.fov = 90
     kept = copy.copy(frame)
     frame.clear()
@@ -33,14 +33,14 @@ def test_clearing_a_frame_leaves_its_copies_alone():
 
 
 def test_lists_are_not_shared():
-    a, b = client_h.ClientState(), client_h.ClientState()
+    a, b = state.ClientState(), state.ClientState()
     a.inventory[0] = 5
     a.client_info[0].weapon_models[0] = "model"
     assert b.inventory[0] == 0 and b.client_info[0].weapon_models[0] is None
-    assert len(a.cmds) == client_h.CMD_BACKUP
+    assert len(a.cmds) == state.CMD_BACKUP
 
 
 def test_fields_are_fixed():
     # slots: a misspelt field is an error, not a new attribute
     with pytest.raises(AttributeError):
-        client_h.ClientStatic().servername = "x"
+        state.ClientStatic().servername = "x"

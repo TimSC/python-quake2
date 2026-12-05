@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from client.refresh import light, ref_shared
+from quake2.client.renderer import light, shared
 
 
 def plane(normal, dist):
@@ -13,13 +13,13 @@ def plane(normal, dist):
 
 
 def surface(normal, flags=0):
-    return ref_shared.Surface(plane=plane(normal, 0.0), flags=flags, dlight_frame=1,
+    return shared.Surface(plane=plane(normal, 0.0), flags=flags, dlight_frame=1,
                               dlight_bits=0b100)
 
 
 def test_mark_surface_lights():
     lamp = SimpleNamespace(origin=np.array([0, 0, 10], dtype=np.float32))
-    facing, behind = surface([0, 0, 1]), surface([0, 0, 1], ref_shared.SURF_PLANEBACK)
+    facing, behind = surface([0, 0, 1]), surface([0, 0, 1], shared.SURF_PLANEBACK)
     node = SimpleNamespace(first_surface=0, num_surfaces=2)
     light.mark_surface_lights([facing, behind], lamp, 0b1, node, 2, reset_all=False)
     assert facing.dlight_bits == 0b1 and facing.dlight_frame == 2

@@ -257,3 +257,11 @@ Found later:
   `SV_SetMaster_f`): the port is set with `BigShort(PORT_MASTER)`, but the
   port's `BigShort` unpacks bytes, so an int raises `TypeError`. The C wants
   the default master port in network order: `socket.htons(PORT_MASTER)`.
+- [ ] **Loading a save during quad damage or invulnerability crashes**
+  (`game/player/view.py`, `G_SetClientEffects`): a loaded save gives the
+  client's `quad_framenum` and `invincible_framenum` as floats (the C's
+  `gclient_t` has them as floats), and `remaining & 4` raises `TypeError`
+  on the first frame. The C's `remaining` is an `int`: write
+  `remaining = int(ent.client.quad_framenum - g_main.level.framenum)` (and
+  the same for `invincible_framenum`), as `SV_CalcBlend` already does.
+  Found 2026-12-05 by loading a save made with the quad running.

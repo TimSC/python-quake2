@@ -1,6 +1,6 @@
-from common.engine import Engine, EngineHooks
-from common.engine import engine
-from common.header import shared
+from quake2.engine.engine import Engine, EngineHooks
+from quake2.engine.engine import engine
+from quake2.engine import shared
 
 
 def make_engine():

@@ -1,0 +1,360 @@
+"""The video menu: renderer, mode, scaling and the renderers' own settings.
+
+Which settings it shows depends on the renderer; a new renderer needs its
+entries here.
+"""
+
+from enum import Enum, auto
+
+from quake2.client.menu import menu, qmenu
+from quake2.client.vid import vid
+from quake2.engine import shared
+from quake2.engine.engine import engine
+
+T = qmenu.ItemType
+
+
+class RendererKind(Enum):
+    """The renderer families, each with its own settings in the menu."""
+
+    CUSTOM = auto()
+    GL1 = auto()  # gl1 and gles1
+    GL3 = auto()  # gl3 and gles3
+    GL4 = auto()
+    VK = auto()
+    SOFT = auto()
+
+
+# The renderers the menu knows, in its order: (spin control name, vid_renderer)
+RENDERERS = [
+    ("[OpenGL 1.4]", "gl1"),
+    ("[OpenGL ES1]", "gles1"),
+    ("[OpenGL 3.2]", "gl3"),
+    ("[OpenGL ES3]", "gles3"),
+    ("[OpenGL 4.6]", "gl4"),
+    ("[Vulkan    ]", "vk"),
+    ("[Software  ]", "soft"),
+]
+
+RENDERER_KINDS = {
+    "gl1": RendererKind.GL1, "gles1": RendererKind.GL1,
+    "gl3": RendererKind.GL3, "gles3": RendererKind.GL3,
+    "gl4": RendererKind.GL4, "vk": RendererKind.VK, "soft": RendererKind.SOFT,
+}
+
+# (r_mode, name), sorted by name; must match vid.MODES
+MODES = [
+    (0, "[320 240   ]"), (1, "[400 300   ]"), (2, "[512 384   ]"),
+    (3, "[640 400   ]"), (4, "[640 480   ]"), (5, "[800 500   ]"),
+    (6, "[800 600   ]"), (7, "[960 720   ]"), (8, "[1024 480  ]"),
+    (9, "[1024 640  ]"), (10, "[1024 768  ]"), (11, "[1152 768  ]"),
+    (12, "[1152 864  ]"), (13, "[1280 800  ]"), (14, "[1280 720  ]"),
+    (15, "[1280 960  ]"), (16, "[1280 1024 ]"), (17, "[1366 768  ]"),
+    (18, "[1440 900  ]"), (32, "[1600 900  ]"), (19, "[1600 1200 ]"),
+    (20, "[1680 1050 ]"), (21, "[1920 1080 ]"), (22, "[1920 1200 ]"),
+    (23, "[2048 1536 ]"), (24, "[2560 1080 ]"), (25, "[2560 1440 ]"),
+    (26, "[2560 1600 ]"), (27, "[3440 1440 ]"), (28, "[3840 1600 ]"),
+    (29, "[3840 2160 ]"), (30, "[4096 2160 ]"), (31, "[5120 2880 ]"),
+]
+
+CUSTOM_MODE_NAME = "[Custom    ]"
+AUTO_MODE_NAME = "[Auto      ]"
+MODE_NAMES = [name for _, name in MODES] + [AUTO_MODE_NAME, CUSTOM_MODE_NAME]
+
+UISCALE_NAMES = ["auto", "1x", "2x", "3x", "4x", "5x", "6x", "custom"]
+ONOFF_NAMES = ["off", "on"]
+YESNO_NAMES = ["no", "yes"]
+FULLSCREEN_NAMES = ["no", "native fullscreen", "fullscreen window"]
+POW2_NAMES = ["off", "2x", "4x", "8x", "16x"]
+# the menu's names for GL_FILTERS, and "custom" for any other gl_texturemode
+FILTER_NAMES = ["pixelated", "linear", "standard", "trilinear", "custom"]
+GL_FILTERS = ["GL_NEAREST", "GL_LINEAR", "GL_LINEAR_MIPMAP_NEAREST", "GL_LINEAR_MIPMAP_LINEAR"]
+
+# the custom choice is the last of a list
+CUSTOM_MODE = len(MODE_NAMES) - 1
+CUSTOM_UISCALE = len(UISCALE_NAMES) - 1
+
+
+def mode_position(mode: float) -> int:
+    """Where r_mode is in the menu's list (640x400 if it isn't there)."""
+    for position, (number, _) in enumerate(MODES):
+        if number == mode:
+            return position
+    return 3
+
+
+def pow2_position(value: float) -> int:
+    """The highest power of two in POW2_NAMES not above value (0: off)."""
+    position = 0
+    while position + 1 < len(POW2_NAMES) and 2 ** (position + 1) <= value:
+        position += 1
+    return position
+
+
+def current_renderer() -> RendererKind:
+    return RENDERER_KINDS.get(vid.renderer_cvar().string.lower(), RendererKind.CUSTOM)
+
+
+def _slider(name: str, cvar_name: str, low: float, high: float, step: float = 0.0,
+            whole: bool = False) -> qmenu.Slider:
+    return qmenu.Slider(type=T.SLIDER, name=name, cvar=cvar_name, minvalue=low, maxvalue=high,
+                        slidestep=step, printformat="%.0f" if whole else None)
+
+
+def _spin(name: str) -> qmenu.ListItem:
+    return qmenu.ListItem(type=T.SPINCONTROL, name=name)
+
+
+class VideoMenu:
+    """The menu and its items, kept between openings as the C's statics are.
+
+    A renderer's own items keep their values while another renderer runs,
+    and are applied again if the cvar they were read from is still known.
+    """
+
+    def __init__(self) -> None:
+        self.menu = qmenu.MenuFramework()
+        self.renderers: list[str] = []  # the vid_renderer of each available renderer
+        self.renderer = _spin("renderer")
+        self.mode = _spin("video mode")
+        self.brightness = _slider("brightness", "vid_gamma", 0.1, 2.0)
+        self.brightness.callback = self._restart_needed_for_gles1
+        self.fov = _slider("field of view", "fov", 60, 120, 1, whole=True)
+        self.gl1_intensity = _slider("color intensity", "gl1_intensity", 1.0, 10.0)
+        self.gl1_intensity.callback = self._restart_needed
+        self.gl1_overbrightbits = _slider("overbrights", "gl1_overbrightbits", 0, 2, 1, whole=True)
+        self.gl1_minlight = _slider("min. light level", "gl1_minlight", 0, 32, 4, whole=True)
+        self.gl1_minlight.callback = self._restart_needed
+        self.gl3_intensity = _slider("color intensity", "gl3_intensity", 0.1, 5.0)
+        self.gl3_overbrightbits = _slider("overbrights", "gl3_overbrightbits", 0.1, 5.0)
+        self.gl3_colorlight = _spin("color light")
+        self.gl4_intensity = _slider("color intensity", "gl4_intensity", 0.1, 5.0)
+        self.gl4_overbrightbits = _slider("overbrights", "gl4_overbrightbits", 0.1, 5.0)
+        self.gl4_colorlight = _spin("color light")
+        self.gl4_bloom = _spin("bloom")
+        self.vk_intensity = _slider("color intensity", "vk_intensity", 0, 5, 1, whole=True)
+        self.vk_overbrightbits = _slider("overbrights", "vk_overbrightbits", 0.1, 5.0)
+        self.vk_dynamic = _spin("dynamic light")
+        self.uiscale = _spin("ui scale")
+        self.fullscreen = _spin("fullscreen")
+        self.vsync = _spin("vertical sync")
+        self.anisotropic = _spin("aniso filtering")
+        self.msaa = _spin("multisampling")
+        self.filter = _spin("texture filter")
+        self.filter.callback = self._apply_filter
+        self.defaults = qmenu.Action(type=T.ACTION, name="reset to default",
+                                     callback=lambda _: self.build())
+        self.apply = qmenu.Action(type=T.ACTION, name="apply", callback=self.apply_changes)
+        # the renderers' cvars, once their items have been shown; the gl1
+        # menu forgets gl3's, as the C does
+        self.gl3_colorlight_cvar: shared.Cvar | None = None
+        self.gl4_colorlight_cvar: shared.Cvar | None = None
+        self.gl4_bloom_cvar: shared.Cvar | None = None
+
+    def _current_renderer_index(self) -> int:
+        """The renderer list's entry for vid_renderer (the custom one if unknown)."""
+        if vid.video.cvars.renderer.string in self.renderers:
+            return self.renderers.index(vid.video.cvars.renderer.string)
+        return len(self.renderers)
+
+    def _renderer_items(self, kind: RendererKind) -> list[qmenu.MenuItem]:
+        """The renderer's own items, with their values read from its cvars."""
+        if kind == RendererKind.GL3:
+            self.gl3_colorlight_cvar = engine.cvars.get("gl3_colorlight", "1", shared.CVAR_ARCHIVE)
+            self.gl3_colorlight.itemnames = YESNO_NAMES
+            self.gl3_colorlight.curvalue = int(self.gl3_colorlight_cvar.value != 0)
+            return [self.gl3_intensity, self.gl3_overbrightbits, self.gl3_colorlight]
+        if kind == RendererKind.GL4:
+            self.gl4_colorlight_cvar = engine.cvars.get("gl4_colorlight", "1", shared.CVAR_ARCHIVE)
+            self.gl4_colorlight.itemnames = YESNO_NAMES
+            self.gl4_colorlight.curvalue = int(self.gl4_colorlight_cvar.value != 0)
+            self.gl4_bloom_cvar = engine.cvars.get("r_bloom", "1", shared.CVAR_ARCHIVE)
+            self.gl4_bloom.itemnames = YESNO_NAMES
+            self.gl4_bloom.curvalue = int(self.gl4_bloom_cvar.value != 0)
+            return [self.gl4_intensity, self.gl4_overbrightbits, self.gl4_colorlight,
+                    self.gl4_bloom]
+        if kind == RendererKind.VK:
+            vk_dynamic = engine.cvars.get("vk_dynamic", "1", shared.CVAR_ARCHIVE)
+            self.vk_dynamic.itemnames = YESNO_NAMES
+            self.vk_dynamic.curvalue = int(vk_dynamic.value != 0)
+            return [self.vk_intensity, self.vk_overbrightbits, self.vk_dynamic]
+        if kind == RendererKind.GL1:
+            self.gl3_colorlight_cvar = None
+            return [self.gl1_intensity, self.gl1_overbrightbits, self.gl1_minlight]
+        return []
+
+    def _uiscale_position(self) -> int:
+        hud = engine.cvars.get("r_hudscale", "-1", shared.CVAR_ARCHIVE).value
+        others = [engine.cvars.get(name, "-1", shared.CVAR_ARCHIVE).value
+                  for name in ("r_consolescale", "r_menuscale", "crosshair_scale")]
+        if any(hud != value for value in others):
+            return CUSTOM_UISCALE
+        if hud < 0:
+            return 0
+        if 0 < hud < CUSTOM_UISCALE and hud == int(hud):
+            return int(hud)
+        return CUSTOM_UISCALE
+
+    def _filter_position(self, kind: RendererKind) -> int | None:
+        """The filter list's names and choice, for the renderers that have one."""
+        if kind in (RendererKind.GL3, RendererKind.GL1):
+            self.filter.itemnames = FILTER_NAMES
+            mode = engine.cvars.string("gl_texturemode").lower()
+            filters = [name.lower() for name in GL_FILTERS]
+            return filters.index(mode) if mode in filters else len(GL_FILTERS)
+        if kind == RendererKind.SOFT:
+            self.filter.itemnames = ONOFF_NAMES
+            return int(engine.cvars.string("sw_texture_filtering") == "1")
+        return None
+
+    def build(self) -> None:
+        """Lays the menu out for the current renderer, from the cvars."""
+        r_mode = engine.cvars.get("r_mode", "4", 0)
+        engine.cvars.get("vid_displayindex", "0", shared.CVAR_ARCHIVE)
+        r_vsync = engine.cvars.get("r_vsync", "1", shared.CVAR_ARCHIVE)
+        anisotropic = engine.cvars.get("r_anisotropic", "0", shared.CVAR_ARCHIVE)
+        msaa = engine.cvars.get("r_msaa_samples", "0", shared.CVAR_ARCHIVE)
+        kind = current_renderer()
+
+        available = [(name, renderer) for name, renderer in RENDERERS
+                     if vid.has_renderer(renderer)]
+        self.renderers = [renderer for _, renderer in available]
+        # the custom renderer last: shown, but the menu can't set it
+        self.renderer.itemnames = [name for name, _ in available] + [CUSTOM_MODE_NAME]
+        self.renderer.curvalue = self._current_renderer_index()
+
+        self.mode.itemnames = MODE_NAMES
+        if r_mode.value >= 0:
+            self.mode.curvalue = mode_position(r_mode.value)
+        elif r_mode.value == -2:
+            self.mode.curvalue = CUSTOM_MODE - 1  # auto
+        else:
+            self.mode.curvalue = CUSTOM_MODE
+
+        self.uiscale.itemnames = UISCALE_NAMES
+        self.uiscale.curvalue = self._uiscale_position()
+        self.fullscreen.itemnames = FULLSCREEN_NAMES
+        self.fullscreen.curvalue = int(vid.video.cvars.fullscreen.value)
+        self.vsync.itemnames = YESNO_NAMES
+        self.vsync.curvalue = int(r_vsync.value != 0)
+        self.anisotropic.itemnames = POW2_NAMES
+        self.anisotropic.curvalue = pow2_position(anisotropic.value)
+        self.msaa.itemnames = POW2_NAMES
+        self.msaa.curvalue = pow2_position(msaa.value)
+        filter_position = self._filter_position(kind)
+        self.filter.curvalue = filter_position or 0
+
+        items: list[qmenu.MenuItem] = [self.renderer, self.mode, self.brightness, self.fov]
+        items += self._renderer_items(kind)
+        items += [self.uiscale, self.fullscreen, self.vsync, self.anisotropic, self.msaa]
+        if filter_position is not None:
+            items.append(self.filter)
+
+        self.menu.x = int(vid.display.width * 0.50)
+        self.menu.items.clear()
+        self.menu.banner = "m_banner_video"
+        y = 30
+        for item in items:
+            item.x, item.y = 0, y
+            y += 10
+        # a gap before the actions
+        self.defaults.x, self.defaults.y = 0, y + 10
+        self.apply.x, self.apply.y = 0, y + 20
+        for item in [*items, self.defaults, self.apply]:
+            qmenu.add_item(self.menu, item)
+        qmenu.set_status_bar(self.menu, None)
+        qmenu.center_menu(self.menu)
+        self.menu.x -= 8
+
+    def _restart_needed(self, _: object) -> None:
+        qmenu.set_status_bar(self.menu, "apply required")
+
+    def _restart_needed_for_gles1(self, _: object) -> None:
+        # Yamagi says so under SDL3 too; gles1 needs a restart for gamma
+        if vid.renderer_cvar().string.lower() == "gles1":
+            self._restart_needed(None)
+
+    def _apply_filter(self, _: object) -> None:
+        kind = current_renderer()
+        if kind in (RendererKind.GL3, RendererKind.GL1):
+            if self.filter.curvalue < len(GL_FILTERS):
+                engine.cvars.set("gl_texturemode", GL_FILTERS[self.filter.curvalue])
+        elif kind == RendererKind.SOFT and self.filter.curvalue in (0, 1):
+            engine.cvars.set("sw_texture_filtering", str(self.filter.curvalue))
+
+    def _set_power_of_two(self, name: str, item: qmenu.ListItem) -> bool:
+        """Sets r_anisotropic or r_msaa_samples from its list; True if it changed."""
+        value = 0.0 if item.curvalue == 0 else 2.0 ** item.curvalue
+        if engine.cvars.value(name) == value:
+            return False
+        engine.cvars.set_value(name, value)
+        return True
+
+    def apply_changes(self, _: object = None) -> None:
+        """Sets the cvars from the menu, restarting the renderer if needed."""
+        restart = False
+
+        # the custom renderer can't be set: the menu doesn't know its name
+        if (self.renderer.curvalue != self._current_renderer_index()
+                and self.renderer.curvalue != len(self.renderers)):
+            engine.cvars.set("vid_renderer", self.renderers[self.renderer.curvalue])
+            restart = True
+
+        mode_name = MODE_NAMES[self.mode.curvalue]
+        if mode_name == AUTO_MODE_NAME:
+            engine.cvars.set_value("r_mode", -2)
+        elif mode_name == CUSTOM_MODE_NAME:
+            engine.cvars.set_value("r_mode", -1)
+        else:
+            engine.cvars.set_value("r_mode", MODES[self.mode.curvalue][0])
+        restart = True  # Yamagi restarts for any mode, even the same one
+
+        if self.uiscale.curvalue == 0:
+            engine.cvars.set_value("r_hudscale", -1)
+        elif self.uiscale.curvalue < CUSTOM_UISCALE:
+            engine.cvars.set_value("r_hudscale", self.uiscale.curvalue)
+        if self.uiscale.curvalue != CUSTOM_UISCALE:
+            hud = engine.cvars.value("r_hudscale")
+            for name in ("r_consolescale", "r_menuscale", "crosshair_scale"):
+                engine.cvars.set_value(name, hud)
+
+        if vid.video.cvars.fullscreen.value != self.fullscreen.curvalue:
+            engine.cvars.set_value("vid_fullscreen", self.fullscreen.curvalue)
+            restart = True
+        if self.fullscreen.curvalue == 2:
+            engine.cvars.set_value("r_mode", -2.0)
+
+        if engine.cvars.value("r_vsync") != self.vsync.curvalue:
+            engine.cvars.set_value("r_vsync", self.vsync.curvalue)
+            restart = True
+
+        for var, item, name in ((self.gl3_colorlight_cvar, self.gl3_colorlight, "gl3_colorlight"),
+                                (self.gl4_colorlight_cvar, self.gl4_colorlight, "gl4_colorlight"),
+                                (self.gl4_bloom_cvar, self.gl4_bloom, "r_bloom")):
+            if var is not None and var.value != item.curvalue:
+                engine.cvars.set_value(name, item.curvalue)
+
+        restart |= self._set_power_of_two("r_anisotropic", self.anisotropic)
+        restart |= self._set_power_of_two("r_msaa_samples", self.msaa)
+
+        if restart:
+            engine.commands.add_text("vid_restart\n")
+        menu.force_menu_off()
+
+
+# The one video menu (module state, as the other menus, until the client
+# object holds them)
+video = VideoMenu()
+
+
+def init() -> None:
+    """Builds the menu (the renderers call it, as the C's VID_MenuInit)."""
+    video.build()
+
+
+def open_menu() -> None:
+    """The menu_video command."""
+    video.build()
+    video.menu.draw = menu.default_draw
+    video.menu.key = menu.default_key
+    menu.push_menu(video.menu)

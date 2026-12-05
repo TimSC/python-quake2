@@ -1,8 +1,8 @@
 import pytest
 
-from common.commands import BUFFER_SIZE, CommandSystem, tokenize_line
-from common.engine import engine
-from common.header import common as common_h
+from quake2.engine.commands import BUFFER_SIZE, CommandSystem, tokenize_line
+from quake2.engine.engine import engine
+from quake2.engine import protocol
 
 
 class Engine:
@@ -162,9 +162,9 @@ def test_defer(engine):
 
 
 def test_execute_text(engine):
-    engine.system.execute_text(common_h.EXEC_NOW, "say now")
-    engine.system.execute_text(common_h.EXEC_APPEND, "say append\n")
-    engine.system.execute_text(common_h.EXEC_INSERT, "say insert\n")
+    engine.system.execute_text(protocol.EXEC_NOW, "say now")
+    engine.system.execute_text(protocol.EXEC_APPEND, "say append\n")
+    engine.system.execute_text(protocol.EXEC_INSERT, "say insert\n")
     engine.system.execute()
     assert engine.ran == [["say", "now"], ["say", "insert"], ["say", "append"]]
 
