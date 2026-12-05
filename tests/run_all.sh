@@ -13,10 +13,14 @@ export PYGAME_HIDE_SUPPORT_PROMPT=1
 export Q2PORT_NOMOUSE=1	# no mouse capture while the tests run
 export Q2PORT_NOFOCUS=1	# the game windows don't take the focus
 NOPAUSE="+set vid_pauseonfocuslost 1"	# nor pause when it goes elsewhere
+# nor wait for the display: with vsync on, a blanked monitor lets the driver
+# swap about once a second, and the cinematic (which shows one frame a client
+# frame when it falls behind, as Yamagi's) then outlasts cin_play's timeout
+NOVSYNC="+set r_vsync 0"
 NOSOUND="+set s_initsound 0"	# don't open the audio device while the tests run
 # own config dir (~/.yq2py-tests), so the runs neither read nor overwrite the
 # player's config and saves; gl1, as the tests hook its frame swap
-CFG="-cfgdir .yq2py-tests +set vid_renderer gl1 $NOPAUSE"
+CFG="-cfgdir .yq2py-tests +set vid_renderer gl1 $NOPAUSE $NOVSYNC"
 AUDIO=${AUDIO:-0}		# run the ogg_music (audio) test only when AUDIO=1
 fail=0
 # the game tests need the (proprietary) game data; without it they are skipped
