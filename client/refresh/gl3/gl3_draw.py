@@ -64,7 +64,7 @@ def init_local() -> None:
     """Loads the characters and makes the vertex arrays for 2D drawing."""
     global draw_chars
 
-    draw_chars = files_images.find_pic("conchars", gl3_image.GL3_FindImage)
+    draw_chars = files_images.find_pic("conchars", gl3_image.find_image)
     if draw_chars is None:
         clientserver.error(shared.ERR_FATAL,
                            "GL3_Draw_InitLocal: Couldn't load pics/conchars.pcx")
@@ -115,10 +115,10 @@ def flush_batch() -> None:
     """Draws the batched rectangles."""
     if not _batch.vertices:
         return
-    if gl3_image.gl3_scrap_dirty:
-        gl3_image.GL3_Scrap_Upload()
+    if gl3_image.scrap_dirty:
+        gl3_image.scrap_upload()
     local.GL3_UseProgram(gl3_main.gl3state.si2D.shaderProgram)
-    gl3_image.GL3_Bind(_batch.texture)
+    gl3_image.bind(_batch.texture)
     local.GL3_BindVAO(_objects.vao)
     _upload_vertices(np.array(_batch.vertices, dtype=np.float32))
     local.GL3_BindEBO(_objects.ebo)
@@ -158,8 +158,8 @@ def _draw_rectangle_now(x: float, y: float, w: float, h: float, sl: float, tl: f
                         th: float) -> None:
     """A rectangle with the texture bound now, after the batch (in order)."""
     flush_batch()
-    if gl3_image.gl3_scrap_dirty:
-        gl3_image.GL3_Scrap_Upload()
+    if gl3_image.scrap_dirty:
+        gl3_image.scrap_upload()
     local.GL3_BindVAO(_objects.vao)
     _upload_vertices(np.array(_rectangle(x, y, w, h, sl, tl, sh, th), dtype=np.float32))
     GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
@@ -185,7 +185,7 @@ def draw_string_scaled(x: float, y: float, text: str, factor: float) -> None:
 
 
 def find_pic(name: str) -> Any:
-    return files_images.find_pic(name, gl3_image.GL3_FindImage)
+    return files_images.find_pic(name, gl3_image.find_image)
 
 
 def pic_size(name: str) -> tuple[int, int]:
@@ -217,7 +217,7 @@ def draw_pic_scaled(x: int, y: int, name: str, factor: float) -> None:
 def _set_color(rgba: tuple[float, float, float, float]) -> None:
     data = gl3_main.gl3state.uniCommonData
     data[local.UNICOMMON_COLOR:local.UNICOMMON_COLOR + 4] = rgba
-    gl3_shaders.GL3_UpdateUBOCommon()
+    gl3_shaders.update_ubo_common()
 
 
 def draw_pic_scaled_col(x: int, y: int, name: str, factor: float, color: Any) -> None:
@@ -225,11 +225,11 @@ def draw_pic_scaled_col(x: int, y: int, name: str, factor: float, color: Any) ->
     image = _find_or_print(name)
     if image is None:
         return
-    if gl3_image.gl3_scrap_dirty:
-        gl3_image.GL3_Scrap_Upload()
+    if gl3_image.scrap_dirty:
+        gl3_image.scrap_upload()
     _set_color((color[0], color[1], color[2], 1.0))
     local.GL3_UseProgram(gl3_main.gl3state.si2Dtinted.shaderProgram)
-    gl3_image.GL3_Bind(image.texnum)
+    gl3_image.bind(image.texnum)
     _draw_rectangle_now(x, y, image.width * factor, image.height * factor, image.sl, image.tl,
                         image.sh, image.th)
     _set_color((1, 1, 1, 1))
@@ -243,8 +243,8 @@ def draw_tile_clear(x: int, y: int, w: int, h: int, name: str) -> None:
     if image is None:
         clientserver.printf(f"GL3_Draw_TileClear(): Can't find pic: {name}\n")
         return
-    if gl3_image.gl3_scrap_dirty:
-        gl3_image.GL3_Scrap_Upload()
+    if gl3_image.scrap_dirty:
+        gl3_image.scrap_upload()
     for x2 in range(0, w, image.width):
         tile_w = w - x2 if x2 + image.width > w else image.width
         tile_sh = image.sl + (image.sh - image.sl) * (float(tile_w) / image.width)
@@ -262,7 +262,7 @@ def draw_frame_buffer_object(x: int, y: int, w: int, h: int, texture: int, blend
     state = gl3_main.gl3state
     shader = state.si2DpostProcessWater if underwater else state.si2DpostProcess
     local.GL3_UseProgram(shader.shaderProgram)
-    gl3_image.GL3_Bind(texture)
+    gl3_image.bind(texture)
     if underwater and shader.uniLmScalesOrTime != -1:
         GL.glUniform1f(shader.uniLmScalesOrTime, gl3_main.r_newrefdef.time)
     if shader.uniVblend != -1:
@@ -276,7 +276,7 @@ def _draw_color_rectangle(x: float, y: float, w: float, h: float,
     data = gl3_main.gl3state.uniCommonData
     for i in range(4):
         data[local.UNICOMMON_COLOR + i] = rgba[i]
-    gl3_shaders.GL3_UpdateUBOCommon()
+    gl3_shaders.update_ubo_common()
     local.GL3_UseProgram(gl3_main.gl3state.si2Dcolor.shaderProgram)
     local.GL3_BindVAO(_objects.vao_color)
     _upload_vertices(np.array((x, y + h, x, y, x + w, y + h, x + w, y), dtype=np.float32))
@@ -312,7 +312,7 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
                      bits: int = 8) -> None:
     """A cinematic frame (8 bits through the cinematic palette, or 32 bit RGBA),
     in a texture made for it (only one a frame, for videos)."""
-    gl3_image.GL3_Bind(0)
+    gl3_image.bind(0)
     if bits == 32:
         pixels = np.frombuffer(bytes(data[:cols * rows * 4]), dtype=np.uint8)
     else:
@@ -332,7 +332,7 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, texture_filter)
     _draw_rectangle_now(x, y, w, h, 0.0, 0.0, 1.0, 1.0)
     GL.glDeleteTextures(1, [texture])
-    gl3_image.GL3_Bind(0)
+    gl3_image.bind(0)
 
 
 def end_frame() -> None:

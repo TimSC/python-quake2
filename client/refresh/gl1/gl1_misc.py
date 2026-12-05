@@ -28,10 +28,10 @@ _SQUARE[1:9, 1:9] = 3
 def init_particle_texture() -> None:
     """The particles' texture and the one for missing textures."""
     table = _SQUARE if gl1_main.gl1_particle_square.value else _DOT
-    gl1_main.r_particletexture = gl1_image.R_LoadPic(
+    gl1_main.r_particletexture = gl1_image.load_pic(
         "***particle***", bytearray(ref_shared.particle_pixels(table, 85)), 16, 0, 16, 0,
         16 * 16, ref_shared.ImageType.SPRITE, 32)
-    gl1_main.r_notexture = gl1_image.R_LoadPic(
+    gl1_main.r_notexture = gl1_image.load_pic(
         "***r_notexture***", bytearray(ref_shared.no_texture_pixels()), 8, 0, 8, 0, 8 * 8,
         ref_shared.ImageType.WALL, 32)
 
@@ -72,9 +72,9 @@ def set_default_state() -> None:
     GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
     GL.glShadeModel(GL.GL_FLAT)
 
-    gl1_image.R_TextureMode(gl1_main.gl_texturemode.string)
-    gl1_image.R_TextureAlphaMode(gl1_main.gl1_texturealphamode.string)
-    gl1_image.R_TextureSolidMode(gl1_main.gl1_texturesolidmode.string)
+    gl1_image.texture_mode(gl1_main.gl_texturemode.string)
+    gl1_image.texture_alpha_mode(gl1_main.gl1_texturealphamode.string)
+    gl1_image.texture_solid_mode(gl1_main.gl1_texturesolidmode.string)
 
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl1_image.gl_filter_min)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl1_image.gl_filter_max)
@@ -82,7 +82,7 @@ def set_default_state() -> None:
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_REPEAT)
 
     GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-    gl1_image.R_TexEnv(GL.GL_REPLACE)
+    gl1_image.tex_env(GL.GL_REPLACE)
 
     if gl1_main.gl_config.pointparameters:
         point = qgl.extensions
@@ -101,8 +101,8 @@ def set_default_state() -> None:
     if gl1_main.gl_config.palettedtexture:
         GL.glEnable(qgl.GL_SHARED_TEXTURE_PALETTE_EXT)
         # the palette as the C's packed unsigneds
-        gl1_image.R_SetTexturePalette([c[0] | (c[1] << 8) | (c[2] << 16) | (c[3] << 24)
-                                       for c in gl1_image.d_8to24table])
+        gl1_image.set_texture_palette([c[0] | (c[1] << 8) | (c[2] << 16) | (c[3] << 24)
+                                       for c in gl1_image.palette])
 
     if gl1_main.gl_msaa_samples.value:
         GL.glEnable(qgl.GL_MULTISAMPLE)

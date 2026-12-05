@@ -5,6 +5,8 @@ culling against it."""
 from collections.abc import Callable, Sequence
 from typing import Any
 
+import numpy as np
+
 from client.refresh import ref_shared
 from common.header import shared
 from common.shared import shared as shared_c
@@ -101,3 +103,90 @@ def polygon_vertices(brush: Any, surface: Any, block_width: int,
         out.append((position, s / texinfo.image.width, t / texinfo.image.height,
                     lightmap_s, lightmap_t))
     return out
+
+
+BACKFACE_EPSILON = 0.01
+
+
+def brush_model_bounds(entity: Any, model: Any) -> tuple[bool, np.ndarray, np.ndarray]:
+    """(rotated, mins, maxs): a turned brush model's box is its radius around
+    its origin."""
+    mins = np.zeros(3, dtype=np.float32)
+    maxs = np.zeros(3, dtype=np.float32)
+    angles = entity.angles
+    rotated = bool(angles[0] or angles[1] or angles[2])
+    if rotated:
+        for i in range(3):
+            mins[i] = entity.origin[i] - model.radius
+            maxs[i] = entity.origin[i] + model.radius
+    else:
+        shared.VectorAdd(entity.origin, model.mins, mins)
+        shared.VectorAdd(entity.origin, model.maxs, maxs)
+    return rotated, mins, maxs
+
+
+def view_in_model(vieworg: Any, entity: Any, rotated: bool) -> np.ndarray:
+    """The view's origin in the brush model's own space."""
+    origin = np.zeros(3, dtype=np.float32)
+    shared.VectorSubtract(vieworg, entity.origin, origin)
+    if rotated:
+        temp = origin.copy()
+        forward = np.zeros(3, dtype=np.float32)
+        right = np.zeros(3, dtype=np.float32)
+        up = np.zeros(3, dtype=np.float32)
+        shared_c.AngleVectors(entity.angles, forward, right, up)
+        origin[0] = shared.DotProduct(temp, forward)
+        origin[1] = -shared.DotProduct(temp, right)
+        origin[2] = shared.DotProduct(temp, up)
+    return origin
+
+
+def faces_view(surface: Any, origin: Any) -> bool:
+    """Whether the surface's front is towards origin (by more than the epsilon)."""
+    plane = surface.plane
+    dot = shared.DotProduct(origin, plane.normal) - plane.dist
+    if surface.flags & ref_shared.SURF_PLANEBACK:
+        return dot < -BACKFACE_EPSILON
+    return dot > BACKFACE_EPSILON
+
+
+def plane_side(origin: Any, plane: Any) -> float:
+    """origin's distance from the plane (axial planes without the product)."""
+    if plane.type == q2bsp.PlaneType.X:
+        return origin[0] - plane.dist
+    if plane.type == q2bsp.PlaneType.Y:
+        return origin[1] - plane.dist
+    if plane.type == q2bsp.PlaneType.Z:
+        return origin[2] - plane.dist
+    return shared.DotProduct(origin, plane.normal) - plane.dist
+
+
+def mark_leaves(world: Any, frame: int, cluster: int, cluster2: int,
+                cluster_pvs: Callable[[int, Any], Any], everything: bool) -> None:
+    """Gives frame (vis_frame) to the leaves the view's clusters see, and to
+    the nodes above them; everything (no vis) to all. Two clusters (the view
+    in water at a boundary) see what either does."""
+    if everything or world.vis is None:
+        for leaf in world.leafs[:world.num_leafs]:
+            leaf.vis_frame = frame
+        for node in world.nodes[:world.num_nodes]:
+            node.vis_frame = frame
+        return
+    vis = cluster_pvs(cluster, world)
+    if cluster2 != cluster:
+        # the C ORs ints of the two rows; bytes give the same
+        both = bytearray(q2bsp.MAX_MAP_LEAFS // 8)
+        n = (world.num_leafs + 7) // 8
+        both[:n] = vis[:n]
+        other = cluster_pvs(cluster2, world)
+        for i in range(min(((world.num_leafs + 31) // 32) * 4, len(other))):
+            both[i] |= other[i]
+        vis = both
+    for leaf in world.leafs[:world.num_leafs]:
+        leaf_cluster = leaf.cluster
+        if leaf_cluster == -1 or not vis[leaf_cluster >> 3] & (1 << (leaf_cluster & 7)):
+            continue
+        node = leaf
+        while node is not None and node.vis_frame != frame:
+            node.vis_frame = frame
+            node = node.parent

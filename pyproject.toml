@@ -29,3 +29,7 @@ extend-exclude = [
 [tool.ruff.lint]
 # pycodestyle, pyflakes, import order, pyupgrade, bugbear, naming
 select = ["E", "W", "F", "I", "UP", "B", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+# the GLSL sources keep Yamagi's lines
+"client/refresh/gl3/gl3_shaders.py" = ["E501"]

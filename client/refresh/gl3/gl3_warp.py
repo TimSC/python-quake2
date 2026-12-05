@@ -113,5 +113,5 @@ def draw_sky_box() -> None:
 
 
 def set_sky(name: str, rotate: float, axis: Any) -> None:
-    sky.set(name, rotate, axis, gl3_image.GL3_FindImage, gl3_main.r_palettedtexture.value,
+    sky.set(name, rotate, axis, gl3_image.find_image, gl3_main.r_palettedtexture.value,
             gl3_misc.notexture, "GL3_SetSky")

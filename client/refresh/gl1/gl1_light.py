@@ -190,6 +190,6 @@ def build_lightmap(surface: ref_shared.Surface, dest: Any, stride: int) -> None:
     if gl1_main.gl_state.minlight_set:
         rgb = np.frombuffer(minlight, dtype=np.uint8)[rgb]
     out = np.ndarray((height, width, 4), dtype=np.uint8, buffer=dest, strides=(stride, 4, 1))
-    out[:, :, 0:3] = np.frombuffer(gl1_image.gammatable, dtype=np.uint8)[rgb].reshape(
+    out[:, :, 0:3] = np.frombuffer(gl1_image.gamma_table, dtype=np.uint8)[rgb].reshape(
         (height, width, 3))
     out[:, :, 3] = alpha.reshape((height, width))

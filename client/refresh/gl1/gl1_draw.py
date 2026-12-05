@@ -22,7 +22,7 @@ draw_chars: Any = None  # the console's characters
 def init_local() -> None:
     global draw_chars
 
-    draw_chars = files_images.find_pic("conchars", gl1_image.R_FindImage)
+    draw_chars = files_images.find_pic("conchars", gl1_image.find_image)
     if not draw_chars:
         clientserver.error(shared.ERR_FATAL, "Draw_InitLocal: Couldn't load pics/conchars.pcx")
 
@@ -37,8 +37,8 @@ def _update_scraps() -> None:
         texels = gl1_scrap.scraps.take_upload(texnum)
         if texels is None:
             continue
-        gl1_image.R_Bind(gl1_image.TEXNUM_SCRAPS + texnum)
-        gl1_image.R_Upload32(bytearray(texels), gl1_scrap.SCRAP_WIDTH, gl1_scrap.SCRAP_HEIGHT,
+        gl1_image.bind(gl1_image.TEXNUM_SCRAPS + texnum)
+        gl1_image.upload_32(bytearray(texels), gl1_scrap.SCRAP_WIDTH, gl1_scrap.SCRAP_HEIGHT,
                              False)
         if unfiltered or texnum < gl1_scrap.MAX_SCRAPS_NOLERP:
             texture_filter = GL.GL_NEAREST
@@ -86,7 +86,7 @@ def draw_char_scaled(x: int, y: int, num: int, scale: float) -> None:
 
 
 def find_pic(name: str) -> Any:
-    return files_images.find_pic(name, gl1_image.R_FindImage)
+    return files_images.find_pic(name, gl1_image.find_image)
 
 
 def pic_size(name: str) -> tuple[int, int]:
@@ -117,7 +117,7 @@ def draw_pic_scaled(x: int, y: int, name: str, factor: float) -> None:
     if image.scrap:
         _update_scraps()
     gl1_buffer.buffer.apply()  # in order
-    gl1_image.R_Bind(image.texnum)
+    gl1_image.bind(image.texnum)
     _draw_quad_now(x, y, w, h, coords)
 
 
@@ -130,13 +130,13 @@ def draw_pic_scaled_col(x: int, y: int, name: str, factor: float, color: Any) ->
     if image.scrap:
         _update_scraps()
     gl1_buffer.buffer.apply()
-    gl1_image.R_TexEnv(GL.GL_MODULATE)
+    gl1_image.tex_env(GL.GL_MODULATE)
     GL.glColor4f(color[0], color[1], color[2], 1)
-    gl1_image.R_Bind(image.texnum)
+    gl1_image.bind(image.texnum)
     _draw_quad_now(x, y, image.width * factor, image.height * factor,
                    (image.sl, image.tl, image.sh, image.th))
     GL.glColor4f(1, 1, 1, 1)
-    gl1_image.R_TexEnv(GL.GL_REPLACE)
+    gl1_image.tex_env(GL.GL_REPLACE)
 
 
 def draw_tile_clear(x: int, y: int, w: int, h: int, name: str) -> None:
@@ -165,7 +165,7 @@ def draw_fill(x: int, y: int, w: int, h: int, c: int) -> None:
         clientserver.error(shared.ERR_FATAL, "RDraw_Fill: bad color")
         return
     GL.glDisable(GL.GL_TEXTURE_2D)
-    color = gl1_image.d_8to24table[c]
+    color = gl1_image.palette[c]
     GL.glColor4f(color[0] / 255.0, color[1] / 255.0, color[2] / 255.0, 1)
     _draw_quad_now(x, y, w, h, None)
     GL.glColor4f(1, 1, 1, 1)
@@ -203,7 +203,7 @@ def _resample_256(indices: np.ndarray, palette: np.ndarray, cols: int, rows: int
 def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data: Any,
                      bits: int = 8) -> None:
     """A cinematic frame (8 bits through the cinematic palette, or 32 bit RGBA)."""
-    gl1_image.R_Bind(0)
+    gl1_image.bind(0)
     config = gl1_main.gl_config
     full = config.npottextures or rows <= 256 or bits == 32
     if full:

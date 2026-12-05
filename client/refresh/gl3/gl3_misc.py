@@ -35,7 +35,7 @@ def set_default_state() -> None:
 
     GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)  # GLES's only mode
 
-    gl3_image.GL3_TextureMode(gl3_main.gl_texturemode.string)
+    gl3_image.texture_mode(gl3_main.gl_texturemode.string)
 
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl3_image.gl_filter_min)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl3_image.gl_filter_max)
@@ -52,10 +52,10 @@ def init_particle_texture() -> None:
     """The particles' texture and the one for missing textures."""
     global notexture, particle_texture
 
-    particle_texture = gl3_image.GL3_LoadPic(
+    particle_texture = gl3_image.load_pic(
         "***particle***", ref_shared.particle_pixels(_DOT, 255), 8, 0, 8, 0, 8 * 8,
         ref_shared.ImageType.SPRITE, 32)
-    notexture = gl3_image.GL3_LoadPic(
+    notexture = gl3_image.load_pic(
         "***r_notexture***", ref_shared.no_texture_pixels(), 8, 0, 8, 0, 8 * 8,
         ref_shared.ImageType.WALL, 32)
 

@@ -96,7 +96,7 @@ def draw_sky_box() -> None:
     for i in range(6):
         if not sky.face_visible(i):
             continue
-        gl1_image.R_Bind(sky.images[warp.SKY_TEXTURE_ORDER[i]].texnum)
+        gl1_image.bind(sky.images[warp.SKY_TEXTURE_ORDER[i]].texnum)
         s0, t0 = float(sky.mins[0][i]), float(sky.mins[1][i])
         s1, t1 = float(sky.maxs[0][i]), float(sky.maxs[1][i])
         corners = [_sky_vertex(s, t, i) for s, t in ((s0, t0), (s0, t1), (s1, t1), (s1, t0))]
@@ -113,5 +113,5 @@ def draw_sky_box() -> None:
 
 
 def set_sky(name: str, rotate: float, axis: Any) -> None:
-    sky.set(name, rotate, axis, gl1_image.R_FindImage, gl1_main.gl_config.palettedtexture,
+    sky.set(name, rotate, axis, gl1_image.find_image, gl1_main.gl_config.palettedtexture,
             gl1_main.r_notexture, "RI_SetSky")

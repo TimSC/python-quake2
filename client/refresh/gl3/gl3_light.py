@@ -50,7 +50,7 @@ def push_dlights() -> None:
     assert ref.MAX_DLIGHTS == 32
     if refdef.num_dlights < ref.MAX_DLIGHTS:
         data[refdef.num_dlights * 8:ref.MAX_DLIGHTS * 8] = 0
-    gl3_shaders.GL3_UpdateUBOLights()
+    gl3_shaders.update_ubo_lights()
 
 
 def light_point(entity: Any, point: Any) -> np.ndarray:

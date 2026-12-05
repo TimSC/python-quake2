@@ -2031,6 +2031,62 @@ should land together.
     `draw_sky_box`, `set_sky`; gl1's `turbsin`, `load_turbsin`).
     **Checked:** gl1 and gl3 frames on base1, base3 and space (its sky
     rotates), identical; 3 unit tests (`test_warp`).
+  - **Timedemo, for `gl1_buffer`, the lighting, the 2D drawing and the
+    warps:** gl1 57.2 fps against 57.1 for the commit before them, gl3
+    (with `r_vsync 0`, else it is held at 60) 104.4 against 103.5, the
+    trees' runs taken in turn. The buffer compares its types as plain ints.
+  - **Done, the alias models:** what gl1 and gl3 did alike is
+    `client/refresh/mesh.py`: `cull_alias_model` (returns whether it is
+    culled and the box), `shade_light` (shells, full light, the light
+    point and the weapon's `r_lightlevel`, minlight, glow, gl1's overbright,
+    IR goggles), `shade_dots`, `shade_vector`, `select_skin`,
+    `check_frames`, `frame_lerp`, `lerp_vertices` and the normals' dot table.
+    `gl1_mesh.py` and `gl3_mesh.py` are PEP 8 (`draw_alias_model`; gl3's
+    `draw_alias_shadows`, `reset_shadow_alias_models`,
+    `shutdown_meshes`); the light, dots and shadow vector are passed, not
+    module globals. Their fans and strips stay each renderer's (their C
+    orders the strips' triangles differently). **Checked:** gl1 and gl3
+    frames, also with `gl_shadows 1` and `gl_lefthand 1`, identical;
+    timedemo (`r_vsync 0`, the trees in turn) gl1 78.1 against 78.0 fps,
+    gl3 106.9 against 106.5; 5 unit tests (`test_mesh`).
+  - **Done, the world and brush models:** `gl1_surf.py` and `gl3_surf.py`
+    in PEP 8 (`draw_world`, `draw_brush_model`, `draw_alpha_surfaces`,
+    `mark_leaves`; gl3's `surf_init`, `surf_shutdown`). What they did
+    alike is in `files/surf.py`: `brush_model_bounds`, `view_in_model`,
+    `faces_view` (the back-face test), `plane_side`, `mark_leaves` (the PVS,
+    with two clusters ORed). gl1's lightmap state is a `LightmapState`, its
+    changed areas `_Rect`s (`join`). **Checked:** gl1 frames on base1 and
+    base3, with and without multitexturing, identical; gl3's on base1
+    identical and on base3 each frame one of the runs' (the driver's
+    variants); the engine suite; timedemo gl1 76.8 against 76.5 fps, gl3
+    105.4 against 102.9.
+  - **Done, the images:** what gl1 and gl3 did alike is
+    `client/refresh/image_cache.py`: an `ImageCache` (the slots, `find`,
+    `free_slot`, `free_unused`, `has_free_space`, `shutdown`), the texture
+    modes' table, `unfiltered` (r_2D_unfiltered and the lerp lists),
+    `whiten_crosshair`, `is_npot`. `gl1_image.py` and `gl3_image.py` are PEP
+    8 (`bind`, `texture_mode`, `load_pic`, `find_image`, `register_skin`,
+    `free_unused_images`, `image_has_free_space`, `image_list_command`,
+    `shutdown_images`; gl1's `tex_env`, `mbind`, `select_texture`,
+    `enable_multitexture`, `reset_texture_state`, `upload_32`,
+    `init_images`, its `Image` and `palette`/`gamma_table`; gl3's
+    `bind_lightmap`, `scrap_init`, `scrap_upload`). gl1's uploads return an
+    `Upload` (alpha, the uploaded size, paletted), not module globals.
+    **Checked:** gl1 and gl3 frames, gl1's also with multitexturing off,
+    `r_scale8bittextures 1`, `r_2D_unfiltered 1`, and without
+    non-power-of-two textures (forced: the resizing and hand-made
+    mipmaps), identical; timedemo gl1 78.2 against 78.1 fps, gl3 106.2
+    against 105.7; 5 unit tests (`test_image_cache`; gl1's mipmaps
+    against the C's loop).
+  - **Done, gl3's shaders:** `gl3_shaders.py` in PEP 8 (`init_shaders`,
+    `recreate_shaders`, `shutdown_shaders`, `update_ubo_common`,
+    `update_ubo_2d`, `update_ubo_3d`, `update_ubo_lights`); the GLSL sources
+    are UPPER_CASE constants, unchanged (checked equal; `pyproject.toml` lets
+    their long lines be), the uniform block checks one `_bind_block`, the
+    seventeen programs a table. **Changed on purpose:** the uniform buffers
+    are made at their size in bytes (the port gave their count of floats;
+    each update made them whole anyway). **Checked:** gl3 frames,
+    identical, no warnings.
   - **Found, not a code problem:** the frame comparisons have two
     variants a run, from either tree, with the same texture uploads and
     the same scenes (both logged): the driver's. The entity sort by
@@ -2040,12 +2096,8 @@ should land together.
     string helpers, about 500 calls through `shared_c` alone, most of them
     filling output vectors whose types the callers' rounding depends on:
     each caller needs its own check); the rest of the renderers, all in
-    the frame's path: gl1's `gl1_mesh`, `gl1_surf`, `gl1_image`,
-    `gl1_main`; gl3's `gl3_mesh`, `gl3_surf`, `gl3_image`, `gl3_shaders`,
-    `gl3_main` and `header/local.py`. **Before going on:** a timedemo of
-    gl1 and gl3 against the last commit, for `gl1_buffer`, the lighting,
-    the 2D drawing and the warps (each a frame path; their timedemo hasn't
-    been run).
+    the frame's path: gl1's
+    `gl1_main`; gl3's `gl3_main` and `header/local.py`.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

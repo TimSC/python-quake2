@@ -228,7 +228,7 @@ def GL3_RotateUni3DforEntity(e): #entity_t *
 	modelMat = gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16].reshape(4, 4)
 	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.multiply(modelMat, transMat).flatten()
 
-	gl3_shaders.GL3_UpdateUBO3D()
+	gl3_shaders.update_ubo_3d()
 
 """
  if replaceTransModelMat is true, the existing value of drawCmd->transModelMat
@@ -357,7 +357,7 @@ def GL3_Register(): #void
 #endif // 0
 	"""
 
-	ri.Cmd_AddCommand("imagelist", gl3_image.GL3_ImageList_f)
+	ri.Cmd_AddCommand("imagelist", gl3_image.image_list_command)
 	ri.Cmd_AddCommand("screenshot", gl3_misc.screenshot)
 	ri.Cmd_AddCommand("modellist", gl3_model.GL3_Mod_Modellist_f)
 	ri.Cmd_AddCommand("gl_strings", GL3_Strings_f)
@@ -616,7 +616,7 @@ def GL3_Init(): #void (returns qboolean)
 	GL3_ResetClearColor()
 	gl3_misc.set_default_state()
 
-	if gl3_shaders.GL3_InitShaders():
+	if gl3_shaders.init_shaders():
 
 		clientserver.printf("Loading shaders succeeded.\n")
 
@@ -627,7 +627,7 @@ def GL3_Init(): #void (returns qboolean)
 
 	gl3_model.cache.registration_sequence = 1 # from R_InitImages() (everything else from there shouldn't be needed anymore)
 
-	gl3_image.GL3_Scrap_Init()
+	gl3_image.scrap_init()
 
 	gl3_model.GL3_Mod_Init()
 
@@ -635,7 +635,7 @@ def GL3_Init(): #void (returns qboolean)
 
 	gl3_draw.init_local()
 
-	gl3_surf.GL3_SurfInit()
+	gl3_surf.surf_init()
 
 	gl3state.ppFBO = GL.glGenFramebuffers(1)
 	# the rest for the FBO is done dynamically in GL3_RenderView() so it can
@@ -658,11 +658,11 @@ def GL3_Shutdown(): #void
 	if gl3state.si2D.shaderProgram != 0:
 
 		gl3_model.GL3_Mod_FreeAll()
-		gl3_mesh.GL3_ShutdownMeshes()
-		gl3_image.GL3_ShutdownImages()
-		gl3_surf.GL3_SurfShutdown()
+		gl3_mesh.shutdown_meshes()
+		gl3_image.shutdown_images()
+		gl3_surf.surf_shutdown()
 		gl3_draw.shutdown_local()
-		gl3_shaders.GL3_ShutdownShaders()
+		gl3_shaders.shutdown_shaders()
 
 		# free the postprocessing FBO and its renderbuffer and texture
 		if gl3state.ppFBrbo != 0:
@@ -790,9 +790,9 @@ def GL3_Draw3DBatchesNow(): #void
 			local.GL3_UseProgram( shader.shaderProgram )
 
 		if cmd.texnum != gl3state.currenttexture:
-			gl3_image.GL3_Bind(cmd.texnum)
+			gl3_image.bind(cmd.texnum)
 		if cmd.lmtexnum >= 0:
-			gl3_image.GL3_BindLightmap(cmd.lmtexnum)
+			gl3_image.bind_lightmap(cmd.lmtexnum)
 
 		if (flags & local.DCFlag_DisableDepthMask) != (curFlags & local.DCFlag_DisableDepthMask):
 			GL.glDepthMask((flags & local.DCFlag_DisableDepthMask) == 0)
@@ -845,7 +845,7 @@ def GL3_Draw3DBatchesNow(): #void
 				gl3state.uniCommonData[local.UNICOMMON_COLOR + 1] = cmd.color[1] * (1.0/255.0)
 				gl3state.uniCommonData[local.UNICOMMON_COLOR + 2] = cmd.color[2] * (1.0/255.0)
 				gl3state.uniCommonData[local.UNICOMMON_COLOR + 3] = cmd.alpha
-				gl3_shaders.GL3_UpdateUBOCommon()
+				gl3_shaders.update_ubo_common()
 
 		elif (flags & local.DCFlag_Blend) and cmd.alpha != gl3state.uni3DData[local.UNI3D_ALPHA]:
 
@@ -858,7 +858,7 @@ def GL3_Draw3DBatchesNow(): #void
 			updateUni3D = True
 
 		if updateUni3D:
-			gl3_shaders.GL3_UpdateUBO3D()
+			gl3_shaders.update_ubo_3d()
 
 		elemOffset = cmd.idxBufOffset * 2 # sizeof(GLushort)
 		GL.glDrawElements(GL.GL_TRIANGLES, cmd.numElements, GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(elemOffset))
@@ -877,7 +877,7 @@ def GL3_Draw3DBatchesNow(): #void
 	if curState.transModelMatIdx != 0:
 
 		gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = gl3_identityMat4.flatten()
-		gl3_shaders.GL3_UpdateUBO3D()
+		gl3_shaders.update_ubo_3d()
 
 	curFlags = curState.flags
 	if curFlags & local.DCFlag_Blend:
@@ -1272,9 +1272,9 @@ def _drawEntity(currententity): # Q2PORT: the loop body both passes of GL3_DrawE
 			return
 
 		if currentmodel.type == ref_shared.ModelType.ALIAS:
-			gl3_mesh.GL3_DrawAliasModel(currententity)
+			gl3_mesh.draw_alias_model(currententity)
 		elif currentmodel.type == ref_shared.ModelType.BRUSH:
-			gl3_surf.GL3_DrawBrushModel(currententity, currentmodel)
+			gl3_surf.draw_brush_model(currententity, currentmodel)
 		elif currentmodel.type == ref_shared.ModelType.SPRITE:
 			GL3_DrawSpriteModel(currententity, currentmodel)
 		else:
@@ -1286,7 +1286,7 @@ def GL3_DrawEntitiesOnList(): #void
 
 		return
 
-	gl3_mesh.GL3_ResetShadowAliasModels()
+	gl3_mesh.reset_shadow_alias_models()
 
 	# draw non-transparent first
 	for i in range(r_newrefdef.num_entities):
@@ -1323,7 +1323,7 @@ def GL3_DrawEntitiesOnList(): #void
 
 	GL.glDepthMask(GL.GL_FALSE)
 
-	gl3_mesh.GL3_DrawAliasShadows()
+	gl3_mesh.draw_alias_shadows()
 
 	GL.glDepthMask(GL.GL_TRUE) # back to writing
 
@@ -1418,7 +1418,7 @@ def GL3_SetGL2D(): #void
 
 	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = transMatr.flatten() # gl3state.uni2DData.transMat4 = transMatr; [col][row], see hmm.py
 
-	gl3_shaders.GL3_UpdateUBO2D()
+	gl3_shaders.update_ubo_2d()
 
 	GL.glDisable(GL.GL_DEPTH_TEST)
 	GL.glDisable(GL.GL_CULL_FACE)
@@ -1531,12 +1531,12 @@ def SetupGL(): #void
 
 			gl3state.ppFBtexWidth = w
 			gl3state.ppFBtexHeight = h
-			gl3_image.GL3_Bind(gl3state.ppFBtex)
+			gl3_image.bind(gl3state.ppFBtex)
 			# create texture for FBO with size of the viewport
 			GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, w, h, 0, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, None)
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR )
 			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-			gl3_image.GL3_Bind(0)
+			gl3_image.bind(0)
 			# attach it to currently bound FBO
 			GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, gl3state.ppFBtex, 0)
 
@@ -1599,7 +1599,7 @@ def SetupGL(): #void
 
 	gl3state.uni3DData[local.UNI3D_TIME] = r_newrefdef.time
 
-	gl3_shaders.GL3_UpdateUBO3D()
+	gl3_shaders.update_ubo_3d()
 
 	# set drawing parms
 	if r_cull.value:
@@ -1651,9 +1651,9 @@ def GL3_RenderView(fd): #refdef_t *
 
 	SetupGL()
 
-	gl3_surf.GL3_MarkLeaves() # done here so we know if we're in water
+	gl3_surf.mark_leaves() # done here so we know if we're in water
 
-	gl3_surf.GL3_DrawWorld()
+	gl3_surf.draw_world()
 
 	GL3_DrawEntitiesOnList()
 
@@ -1662,7 +1662,7 @@ def GL3_RenderView(fd): #refdef_t *
 
 	GL3_DrawParticles()
 
-	gl3_surf.GL3_DrawAlphaSurfaces()
+	gl3_surf.draw_alpha_surfaces()
 
 	# make sure all remaining batched 3D stuff is drawn
 	GL3_Draw3DBatchesNow()
@@ -1786,7 +1786,7 @@ def GL3_BeginFrame(camera_separation): #float
 		gl3state.uniCommonData[local.UNICOMMON_GAMMA] = 1.0/vid_gamma.value
 		gl3state.uniCommonData[local.UNICOMMON_INTENSITY] = gl3_intensity.value
 		gl3state.uniCommonData[local.UNICOMMON_INTENSITY2D] = gl3_intensity_2D.value
-		gl3_shaders.GL3_UpdateUBOCommon()
+		gl3_shaders.update_ubo_common()
 
 	# in GL3, overbrightbits can have any positive value
 	if gl3_overbrightbits.modified:
@@ -1798,19 +1798,19 @@ def GL3_BeginFrame(camera_separation): #float
 			ri.Cvar_Set("gl3_overbrightbits", "0")
 
 		gl3state.uni3DData[local.UNI3D_OVERBRIGHTBITS] = 1.0 if (gl3_overbrightbits.value <= 0.0) else gl3_overbrightbits.value
-		gl3_shaders.GL3_UpdateUBO3D()
+		gl3_shaders.update_ubo_3d()
 
 	if gl3_particle_fade_factor.modified:
 
 		gl3_particle_fade_factor.modified = False
 		gl3state.uni3DData[local.UNI3D_PARTICLEFADEFATOR] = gl3_particle_fade_factor.value
-		gl3_shaders.GL3_UpdateUBO3D()
+		gl3_shaders.update_ubo_3d()
 
 	if gl3_particle_square.modified or gl3_colorlight.modified:
 
 		gl3_particle_square.modified = False
 		gl3_colorlight.modified = False
-		gl3_shaders.GL3_RecreateShaders()
+		gl3_shaders.recreate_shaders()
 
 
 	# go into 2D mode
@@ -1840,7 +1840,7 @@ def GL3_BeginFrame(camera_separation): #float
 	    or gl_nolerp_list.modified or r_lerp_list.modified
 		or r_2D_unfiltered.modified or r_videos_unfiltered.modified):
 
-		gl3_image.GL3_TextureMode(gl_texturemode.string)
+		gl3_image.texture_mode(gl_texturemode.string)
 		gl_texturemode.modified = False
 		gl_anisotropic.modified = False
 		gl_nolerp_list.modified = False
@@ -1912,7 +1912,7 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 		is_vsync_active=gl3_sdl.context.is_vsync_active,
 		begin_registration=gl3_model.GL3_BeginRegistration,
 		register_model=gl3_model.GL3_RegisterModel,
-		register_skin=gl3_image.GL3_RegisterSkin,
+		register_skin=gl3_image.register_skin,
 		set_sky=gl3_warp.set_sky,
 		end_registration=gl3_model.GL3_EndRegistration,
 		render_frame=GL3_RenderFrame,

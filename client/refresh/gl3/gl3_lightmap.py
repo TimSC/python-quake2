@@ -34,7 +34,7 @@ def upload_block() -> None:
     """Uploads the current block's lightmaps (one a light style, each in its
     own texture unit) and moves to the next block."""
     lms = gl3_surf.gl3_lms
-    gl3_image.GL3_BindLightmap(lms.current_lightmap_texture)
+    gl3_image.bind_lightmap(lms.current_lightmap_texture)
     for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
         local.GL3_SelectTMU(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)

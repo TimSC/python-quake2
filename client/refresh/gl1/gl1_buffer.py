@@ -21,6 +21,10 @@ MAX_INDICES = MAX_VERTICES * 4
 MAX_TEXTURE_UNITS = 2
 MAX_LIGHTMAPS = 128
 
+# the members as plain ints for the per-surface checks: looking an enum's
+# member up on its class costs more than the comparison
+_TWO_D, _SINGLE_TEX, _MULTI_TEX, _ALPHA, _ALIAS, _FLASH, _SHADOW = range(7)
+
 SHELLS = (shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
           | shared.RF_SHELL_DOUBLE | shared.RF_SHELL_HALF_DAM)
 
@@ -87,7 +91,7 @@ class DrawBuffer:
     def add_color(self, r: int, g: int, b: int, a: int) -> None:
         """Through the gamma table; the alpha's low byte, as the C's GLubyte
         (an ex_poly explosion past frame 16 has a negative alpha: -15 is 241)."""
-        gamma, colors, end = gl1_image.gammatable, self.colors, self.color_end
+        gamma, colors, end = gl1_image.gamma_table, self.colors, self.color_end
         colors[end] = gamma[r]
         colors[end + 1] = gamma[g]
         colors[end + 2] = gamma[b]
@@ -98,10 +102,10 @@ class DrawBuffer:
                flags: int, alpha: float) -> None:
         """The state for what comes next; a change draws what is buffered first."""
         if (self.type != type_ or self.textures[0] != color_texture
-                or (gl1_main.gl_config.multitexture and type_ == BufferType.MULTI_TEX
+                or (type_ == _MULTI_TEX and gl1_main.gl_config.multitexture
                     and self.textures[1] != lightmap_texture)
-                or (type_ in (BufferType.SINGLE_TEX, BufferType.ALIAS) and self.flags != flags)
-                or (type_ == BufferType.ALPHA and self.alpha != alpha)):
+                or ((type_ == _SINGLE_TEX or type_ == _ALIAS) and self.flags != flags)
+                or (type_ == _ALPHA and self.alpha != alpha)):
             self.apply()
             self.type = type_
             self.textures[0] = color_texture
@@ -117,21 +121,22 @@ class DrawBuffer:
         vertex_size = 3
         texture = True
         multi_tex = alpha = color = alias = texenv_set = False
-        if self.type == BufferType.TWO_D:
+        kind = self.type
+        if kind == _TWO_D:
             vertex_size = 2
-        elif self.type == BufferType.MULTI_TEX:
+        elif kind == _MULTI_TEX:
             multi_tex = True
-        elif self.type == BufferType.ALPHA:
+        elif kind == _ALPHA:
             alpha = True
-        elif self.type == BufferType.ALIAS:
+        elif kind == _ALIAS:
             alias = color = True
-        elif self.type == BufferType.FLASH:
+        elif kind == _FLASH:
             color = True
             texture = False
-        elif self.type == BufferType.SHADOW:
+        elif kind == _SHADOW:
             texture = False
 
-        gl1_image.R_EnableMultitexture(multi_tex)
+        gl1_image.enable_multitexture(multi_tex)
         flags = self.flags
         if alias:
             texture = self._begin_alias(flags) and texture
@@ -148,10 +153,10 @@ class DrawBuffer:
             # no overbright on the scene but warps lit right, 2 and 4 have it
             # on the scene but not on warps (they'd oversaturate).
             if gl1_main.gl1_overbrightbits.value:
-                gl1_image.R_TexEnv(GL.GL_COMBINE)
+                gl1_image.tex_env(GL.GL_COMBINE)
                 GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, 1)
             else:
-                gl1_image.R_TexEnv(GL.GL_MODULATE)
+                gl1_image.tex_env(GL.GL_MODULATE)
                 GL.glColor4f(inverse_intensity, inverse_intensity, inverse_intensity, 1.0)
 
         GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
@@ -162,17 +167,17 @@ class DrawBuffer:
                 lightmap = gl1_main.gl_state.lightmap_textures + self.textures[1]
                 if gl1_main.gl_config.tilerendering:
                     lightmap += MAX_LIGHTMAPS * self.lightmap_copy  # this frame's copy
-                gl1_image.R_MBind(GL.GL_TEXTURE1, lightmap)
+                gl1_image.mbind(GL.GL_TEXTURE1, lightmap)
                 if gl1_main.gl1_overbrightbits.value:
-                    gl1_image.R_TexEnv(GL.GL_COMBINE)
+                    gl1_image.tex_env(GL.GL_COMBINE)
                     GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE,
                                  int(gl1_main.gl1_overbrightbits.value))
                 GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
                 GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, self.tex_coords[1])
                 # unit 0: the colour texture
-                gl1_image.R_MBind(GL.GL_TEXTURE0, self.textures[0])
+                gl1_image.mbind(GL.GL_TEXTURE0, self.textures[0])
             else:
-                gl1_image.R_Bind(self.textures[0])
+                gl1_image.bind(self.textures[0])
             GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
             GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, self.tex_coords[0])
         if color:
@@ -188,7 +193,7 @@ class DrawBuffer:
             GL.glDisableClientState(GL.GL_TEXTURE_COORD_ARRAY)
         GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
         if texenv_set:
-            gl1_image.R_TexEnv(GL.GL_REPLACE)
+            gl1_image.tex_env(GL.GL_REPLACE)
         if alias:
             self._end_alias(flags)
         self.reset()
@@ -212,7 +217,7 @@ class DrawBuffer:
             if gl1_main.gl_lefthand.value == 1.0:
                 GL.glCullFace(GL.GL_BACK)
         GL.glShadeModel(GL.GL_SMOOTH)
-        gl1_image.R_TexEnv(GL.GL_MODULATE)
+        gl1_image.tex_env(GL.GL_MODULATE)
         if flags & shared.RF_TRANSLUCENT:
             GL.glEnable(GL.GL_BLEND)
         if flags & SHELLS:
@@ -226,7 +231,7 @@ class DrawBuffer:
             GL.glEnable(GL.GL_TEXTURE_2D)
         if flags & shared.RF_TRANSLUCENT:
             GL.glDisable(GL.GL_BLEND)
-        gl1_image.R_TexEnv(GL.GL_REPLACE)
+        gl1_image.tex_env(GL.GL_REPLACE)
         GL.glShadeModel(GL.GL_FLAT)
         if flags & shared.RF_WEAPONMODEL:
             GL.glMatrixMode(GL.GL_PROJECTION)

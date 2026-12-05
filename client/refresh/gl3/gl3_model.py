@@ -29,7 +29,7 @@ from client.refresh import model_cache, ref_shared
 from client.refresh.gl3 import gl3_image, gl3_lightmap, gl3_main, gl3_misc, gl3_warp
 
 cache = model_cache.ModelCache(model_cache.ModelHooks(
-    find_image=lambda *args: gl3_image.GL3_FindImage(*args),
+    find_image=lambda *args: gl3_image.find_image(*args),
     notexture=lambda: gl3_misc.notexture,
     subdivide_surface=lambda mod, surface: gl3_warp.subdivide_surface(mod, surface),
     fix_surface_sky=lambda: bool(gl3_main.r_fixsurfsky.value),
@@ -72,4 +72,4 @@ def GL3_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
 
 
 def GL3_EndRegistration() -> None:  # noqa: N802
-    cache.end_registration(gl3_image.GL3_ImageHasFreeSpace, gl3_image.GL3_FreeUnusedImages)
+    cache.end_registration(gl3_image.image_has_free_space, gl3_image.free_unused_images)

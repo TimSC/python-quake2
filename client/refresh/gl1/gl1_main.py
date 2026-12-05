@@ -312,7 +312,7 @@ def R_DrawSpriteModel(currententity, currentmodel): #entity_t *, const model_t *
 	alpha = 1.0
 	point = np.zeros((4, 3), dtype=np.float32)
 
-	gl1_image.R_EnableMultitexture(False)
+	gl1_image.enable_multitexture(False)
 	# don't even bother culling, because it's just
 	# a single polygon without a surface cache
 	psprite = currentmodel.extra_data
@@ -339,9 +339,9 @@ def R_DrawSpriteModel(currententity, currentmodel): #entity_t *, const model_t *
 
 		skin = r_notexture # fallback...
 
-	gl1_image.R_Bind(skin.texnum)
+	gl1_image.bind(skin.texnum)
 
-	gl1_image.R_TexEnv(GL.GL_MODULATE)
+	gl1_image.tex_env(GL.GL_MODULATE)
 
 	if alpha == 1.0:
 
@@ -381,7 +381,7 @@ def R_DrawSpriteModel(currententity, currentmodel): #entity_t *, const model_t *
 	GL.glDisableClientState( GL.GL_TEXTURE_COORD_ARRAY )
 
 	GL.glDisable(GL.GL_ALPHA_TEST)
-	gl1_image.R_TexEnv(GL.GL_REPLACE)
+	gl1_image.tex_env(GL.GL_REPLACE)
 
 	if alpha != 1.0:
 
@@ -402,7 +402,7 @@ def R_DrawNullModel(currententity): #entity_t *
 
 		shadelight[:] = gl1_light.light_point(currententity, currententity.origin)
 
-	gl1_image.R_EnableMultitexture(False)
+	gl1_image.enable_multitexture(False)
 	GL.glPushMatrix()
 	R_RotateForEntity(currententity)
 
@@ -476,9 +476,9 @@ def R_DrawEntitiesOnList(): #void
 				continue
 
 			if currentmodel.type == ref_shared.ModelType.ALIAS:
-				gl1_mesh.R_DrawAliasModel(currententity, currentmodel)
+				gl1_mesh.draw_alias_model(currententity, currentmodel)
 			elif currentmodel.type == ref_shared.ModelType.BRUSH:
-				gl1_surf.R_DrawBrushModel(currententity, currentmodel)
+				gl1_surf.draw_brush_model(currententity, currentmodel)
 			elif currentmodel.type == ref_shared.ModelType.SPRITE:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
@@ -511,23 +511,23 @@ def R_DrawEntitiesOnList(): #void
 				continue
 
 			if currentmodel.type == ref_shared.ModelType.ALIAS:
-				gl1_mesh.R_DrawAliasModel(currententity, currentmodel)
+				gl1_mesh.draw_alias_model(currententity, currentmodel)
 			elif currentmodel.type == ref_shared.ModelType.BRUSH:
-				gl1_surf.R_DrawBrushModel(currententity, currentmodel)
+				gl1_surf.draw_brush_model(currententity, currentmodel)
 			elif currentmodel.type == ref_shared.ModelType.SPRITE:
 				R_DrawSpriteModel(currententity, currentmodel)
 			else:
 				clientserver.error(shared.ERR_DROP, "Bad modeltype")
 
 	GL.glDepthMask(GL.GL_TRUE) # back to writing
-	gl1_image.R_EnableMultitexture(False)
+	gl1_image.enable_multitexture(False)
 
 def _ParticleArrays(num_particles, particles, colortable): # Q2PORT: shared by both particle draws
 	# The C fills vtx and clr per particle; here numpy arrays of the origins and
 	# the colours (gammatable[color[0..2]], p->alpha * 255) of all particles
 	origins = np.array([particles[i].origin for i in range(num_particles)], dtype=np.float32).reshape(num_particles, 3)
 	table = np.array(colortable, dtype=np.uint8) # (r, g, b, a) per entry
-	gt = np.frombuffer(bytes(gl1_image.gammatable), dtype=np.uint8)
+	gt = np.frombuffer(bytes(gl1_image.gamma_table), dtype=np.uint8)
 	clr = np.empty((num_particles, 4), dtype=np.uint8)
 	idx = np.array([particles[i].color & 0xFF for i in range(num_particles)], dtype=np.intp)
 	clr[:, :3] = gt[table[idx, :3]]
@@ -555,10 +555,10 @@ def R_DrawParticles2(num_particles, particles, colortable): #int, const particle
 	up = np.zeros((3,), dtype=np.float32)
 	right = np.zeros((3,), dtype=np.float32)
 
-	gl1_image.R_Bind(r_particletexture.texnum)
+	gl1_image.bind(r_particletexture.texnum)
 	GL.glDepthMask(GL.GL_FALSE) # no z buffering
 	GL.glEnable(GL.GL_BLEND)
-	gl1_image.R_TexEnv(GL.GL_MODULATE)
+	gl1_image.tex_env(GL.GL_MODULATE)
 
 	shared_c.VectorScale( vup, 1.5, up )
 	shared_c.VectorScale( vright, 1.5, right )
@@ -599,7 +599,7 @@ def R_DrawParticles2(num_particles, particles, colortable): #int, const particle
 	GL.glDisable(GL.GL_BLEND)
 	GL.glColor4f(1, 1, 1, 1)
 	GL.glDepthMask(GL.GL_TRUE) # back to normal Z buffering
-	gl1_image.R_TexEnv(GL.GL_REPLACE)
+	gl1_image.tex_env(GL.GL_REPLACE)
 
 	#YQ2_VLAFREE(vtx);
 	#YQ2_VLAFREE(tex);
@@ -636,7 +636,7 @@ def R_DrawParticles(): #void
 		GL.glPointSize(gl1_particle_size.value * r_newrefdef.height / 480.0)
 
 		# Q2PORT: the C's per-particle loop, done with numpy over all particles
-		vtx, clr = _ParticleArrays(r_newrefdef.num_particles, r_newrefdef.particles, gl1_image.d_8to24table)
+		vtx, clr = _ParticleArrays(r_newrefdef.num_particles, r_newrefdef.particles, gl1_image.palette)
 
 		GL.glEnableClientState( GL.GL_VERTEX_ARRAY )
 		GL.glEnableClientState( GL.GL_COLOR_ARRAY )
@@ -659,7 +659,7 @@ def R_DrawParticles(): #void
 	else:
 
 		R_DrawParticles2(r_newrefdef.num_particles,
-				r_newrefdef.particles, gl1_image.d_8to24table)
+				r_newrefdef.particles, gl1_image.palette)
 
 def R_PolyBlend(): #void
 
@@ -1139,9 +1139,9 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	R_SetupGL()
 
-	gl1_surf.R_MarkLeaves() # done here so we know if we're in water
+	gl1_surf.mark_leaves() # done here so we know if we're in water
 
-	gl1_surf.R_DrawWorld()
+	gl1_surf.draw_world()
 
 	R_DrawEntitiesOnList()
 
@@ -1149,7 +1149,7 @@ def R_RenderView(fd): #refdef_t * (static)
 
 	R_DrawParticles()
 
-	gl1_surf.R_DrawAlphaSurfaces()
+	gl1_surf.draw_alpha_surfaces()
 
 	R_Flash()
 
@@ -1350,7 +1350,7 @@ def R_Register(): #void
 
 	gl1_waterwarp = ri.Cvar_Get( "gl1_waterwarp", "1.0", shared.CVAR_ARCHIVE )
 
-	ri.Cmd_AddCommand("imagelist", gl1_image.R_ImageList_f)
+	ri.Cmd_AddCommand("imagelist", gl1_image.image_list_command)
 	ri.Cmd_AddCommand("screenshot", gl1_misc.screenshot)
 	ri.Cmd_AddCommand("modellist", gl1_model.Mod_Modellist_f)
 	ri.Cmd_AddCommand("gl_strings", R_Strings_f)
@@ -1536,8 +1536,7 @@ def RI_Init(): #void (returns qboolean)
 	# Q2PORT: likewise for R_EnableMultitexture's static state (the new context
 	# starts with multitexturing off), R_TexEnv's lastmodes and the zeroed
 	# gl_config / gl_state (the bound textures are those of the old context)
-	gl1_image.R_EnableMultitexture_active = False
-	gl1_image.lastmodes[:] = [-1, -1]
+	gl1_image.reset_texture_state()
 	global gl_config, gl_state
 	gl_config = glconfig_t()
 	gl_state = glstate_t()
@@ -1548,7 +1547,7 @@ def RI_Init(): #void (returns qboolean)
 	#ifdef DEBUG
 	#endif
 
-	gl1_image.d_8to24table[:] = files_pcx.load_palette() # GetPCXPalette (&colormap, d_8to24table);
+	gl1_image.palette[:] = files_pcx.load_palette() # GetPCXPalette (&colormap, d_8to24table);
 	#free(colormap);
 
 	R_Register()
@@ -1785,7 +1784,7 @@ def RI_Init(): #void (returns qboolean)
 	gl1_misc.set_default_state()
 
 	gl1_scrap.scraps.clear()
-	gl1_image.R_InitImages()
+	gl1_image.init_images()
 	gl1_model.Mod_Init()
 	gl1_misc.init_particle_texture()
 	gl1_draw.init_local()
@@ -1803,7 +1802,7 @@ def RI_Shutdown(): #void
 	gl1_lightmap.free_lightmap_buffers()
 	gl1_model.Mod_FreeAll()
 
-	gl1_image.R_ShutdownImages()
+	gl1_image.shutdown_images()
 
 	# shutdown OS specific OpenGL stuff like contexts, etc.
 	gl1_sdl.context.shutdown()
@@ -1927,7 +1926,7 @@ def RI_BeginFrame(camera_separation): #float
 	    or gl_nolerp_list.modified or r_lerp_list.modified
 		or r_2D_unfiltered.modified or r_videos_unfiltered.modified):
 
-		gl1_image.R_TextureMode(gl_texturemode.string)
+		gl1_image.texture_mode(gl_texturemode.string)
 		gl_texturemode.modified = False
 		gl_anisotropic.modified = False
 		gl_nolerp_list.modified = False
@@ -1937,12 +1936,12 @@ def RI_BeginFrame(camera_separation): #float
 
 	if gl1_texturealphamode.modified:
 
-		gl1_image.R_TextureAlphaMode(gl1_texturealphamode.string)
+		gl1_image.texture_alpha_mode(gl1_texturealphamode.string)
 		gl1_texturealphamode.modified = False
 
 	if gl1_texturesolidmode.modified:
 
-		gl1_image.R_TextureSolidMode(gl1_texturesolidmode.string)
+		gl1_image.texture_solid_mode(gl1_texturesolidmode.string)
 		gl1_texturesolidmode.modified = False
 
 	if r_vsync.modified:
@@ -1973,9 +1972,9 @@ def RI_SetPalette (palette): #const unsigned char *
 		for i in range(256):
 
 			c = [0, 0, 0, 0]
-			c[0] = gl1_image.gammatable[palette[i*3+0]]
-			c[1] = gl1_image.gammatable[palette[i*3+1]]
-			c[2] = gl1_image.gammatable[palette[i*3+2]]
+			c[0] = gl1_image.gamma_table[palette[i*3+0]]
+			c[1] = gl1_image.gamma_table[palette[i*3+1]]
+			c[2] = gl1_image.gamma_table[palette[i*3+2]]
 			c[3] = 0xff
 			r_rawpalette[i] = struct.unpack("<L", struct.pack("<BBBB", *c))[0]
 
@@ -1983,10 +1982,10 @@ def RI_SetPalette (palette): #const unsigned char *
 
 		for i in range(256):
 
-			c = gl1_image.d_8to24table[i]
+			c = gl1_image.palette[i]
 			r_rawpalette[i] = struct.unpack("<L", struct.pack("<BBBB", c[0], c[1], c[2], 0xff))[0]
 
-	gl1_image.R_SetTexturePalette( r_rawpalette )
+	gl1_image.set_texture_palette( r_rawpalette )
 
 	GL.glClearColor (0,0,0,0)
 	GL.glClear (GL.GL_COLOR_BUFFER_BIT)
@@ -2048,19 +2047,19 @@ def R_DrawBeam(e): #entity_t *
 		shared.VectorAdd(start_points[i], origin, start_points[i])
 		shared.VectorAdd(start_points[i], direction, end_points[i])
 
-	gl1_image.R_EnableMultitexture(False)
+	gl1_image.enable_multitexture(False)
 	GL.glDisable(GL.GL_TEXTURE_2D)
 	GL.glEnable(GL.GL_BLEND)
 	GL.glDepthMask(GL.GL_FALSE)
 
-	col = gl1_image.d_8to24table[e.skinnum & 0xFF] # Q2PORT: (r, g, b, a), the C takes the bytes of LittleLong(d_8to24table[...])
+	col = gl1_image.palette[e.skinnum & 0xFF] # Q2PORT: (r, g, b, a), the C takes the bytes of LittleLong(d_8to24table[...])
 	clr[0] = col[0]
 	clr[1] = col[1]
 	clr[2] = col[2]
 	clr[3] = int(e.alpha * 255)
 
-	GL.glColor4ub(gl1_image.gammatable[clr[0]], gl1_image.gammatable[clr[1]],
-		gl1_image.gammatable[clr[2]], clr[3])
+	GL.glColor4ub(gl1_image.gamma_table[clr[0]], gl1_image.gamma_table[clr[1]],
+		gl1_image.gamma_table[clr[2]], clr[3])
 
 	for i in range(NUM_BEAM_SEGS):
 
@@ -2133,7 +2132,7 @@ def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
 		is_vsync_active=gl1_sdl.context.is_vsync_active,
 		begin_registration=gl1_model.RI_BeginRegistration,
 		register_model=gl1_model.RI_RegisterModel,
-		register_skin=gl1_image.RI_RegisterSkin,
+		register_skin=gl1_image.register_skin,
 		set_sky=gl1_warp.set_sky,
 		end_registration=gl1_model.RI_EndRegistration,
 		render_frame=RI_RenderFrame,

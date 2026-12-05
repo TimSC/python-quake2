@@ -50,7 +50,7 @@ def init_block() -> None:
 
 
 def _upload(texture: int, data: bytes) -> None:
-    gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures + texture)
+    gl1_image.bind(gl1_main.gl_state.lightmap_textures + texture)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
     GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, BLOCK_WIDTH, BLOCK_HEIGHT, 0,
@@ -64,7 +64,7 @@ def upload_block(dynamic: bool) -> None:
     buffer = lms.current_lightmap_texture if gl1_main.gl_config.multitexture else 0
     data = bytes(lms.lightmap_buffer[buffer])
     if dynamic:
-        gl1_image.R_Bind(gl1_main.gl_state.lightmap_textures)
+        gl1_image.bind(gl1_main.gl_state.lightmap_textures)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, BLOCK_WIDTH, max(lms.blocks.allocated),

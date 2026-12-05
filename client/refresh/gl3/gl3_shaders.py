@@ -1,81 +1,41 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- * Copyright (C) 2016-2017 Daniel Gibson
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Shaders for the OpenGL3 refresher.
- *
- * =======================================================================
-"""
+"""gl3's shaders (Yamagi's gl3_shaders.c): the GLSL sources, compiling and
+linking them, their uniform blocks, and the uniform buffers they read.
 
-from __future__ import annotations
+Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
+GPL version 2 or later.
+"""
 
 import ctypes
+from typing import Any
 
 from OpenGL import GL
 
-
-def _ri (): #refimport_t (lazy, avoids circular import at module load)
-
-	from client.refresh.gl3 import gl3_main
-	return gl3_main.ri
-
-
-def _shared ():
-
-	from common.header import shared
-	return shared
-
-
-def _gl3main (): #gl3_main module (lazy, avoids circular import at module load)
-
-	from client.refresh.gl3 import gl3_main
-	return gl3_main
-
-
-def _gl3state (): #gl3state_t (from gl3_main)
-
-	return _gl3main ().gl3state
 from client.refresh.gl3 import gl3_draw
 from client.refresh.gl3.header import hmm, local
+from common.header import shared
 
-# cvars
-gl_msaa_samples = None #cvar_t *
-gl3_colorlight = None #cvar_t *
-gl3_particle_square = None #cvar_t *
-gl3_overbrightbits = None #cvar_t *
-gl3_particle_fade_factor = None #cvar_t *
-gl3_intensity = None #cvar_t *
-gl3_intensity_2D = None #cvar_t *
-vid_gamma = None #cvar_t *
+# the uniform buffers' binding points
+BINDING_UNICOMMON = 0
+BINDING_UNI2D = 1
+BINDING_UNI3D = 2
+BINDING_UNILIGHTS = 3
 
-# UBO binding points (enum)
-GL3_BINDINGPOINT_UNICOMMON = 0
-GL3_BINDINGPOINT_UNI2D = 1
-GL3_BINDINGPOINT_UNI3D = 2
-GL3_BINDINGPOINT_UNILIGHTS = 3
+FLOAT_SIZE = 4
+GLSL_VERSION = "#version 150\n"  # desktop GL
 
 
-# ############## GLSL shader sources (extracted from the C MULTILINE_STRING) #####################
+def _main() -> Any:
+    from client.refresh.gl3 import gl3_main  # here: gl3_main imports this module
+    return gl3_main
 
-vertexSrc2D = """
+
+def _warning(text: str) -> None:
+    _main().ri.Con_Printf(shared.PRINT_ALL, text)
+
+
+# The GLSL sources
+
+VERTEX_2D = """
 		in vec2 position; // GL3_ATTRIB_POSITION
 		in vec2 texCoord; // GL3_ATTRIB_TEXCOORD
 
@@ -94,7 +54,7 @@ vertexSrc2D = """
 		}
 """
 
-fragmentSrc2D = """
+FRAGMENT_2D = """
 		in vec2 passTexCoord;
 
 		// for UBO shared between all shaders (incl. 2D)
@@ -127,7 +87,7 @@ fragmentSrc2D = """
 		}
 """
 
-fragmentSrc2Dtinted = """
+FRAGMENT_2D_TINTED = """
 		in vec2 passTexCoord;
 
 		// for UBO shared between all shaders (incl. 2D)
@@ -161,7 +121,7 @@ fragmentSrc2Dtinted = """
 		}
 """
 
-fragmentSrc2Dpostprocess = """
+FRAGMENT_2D_POSTPROCESS = """
 		in vec2 passTexCoord;
 
 		uniform sampler2D tex;
@@ -181,7 +141,7 @@ fragmentSrc2Dpostprocess = """
 		}
 """
 
-fragmentSrc2DpostprocessWater = """
+FRAGMENT_2D_POSTPROCESS_WATER = """
 		in vec2 passTexCoord;
 
 		const float PI = 3.14159265358979323846;
@@ -220,7 +180,7 @@ fragmentSrc2DpostprocessWater = """
 		}
 """
 
-vertexSrc2Dcolor = """
+VERTEX_2D_COLOR = """
 		in vec2 position; // GL3_ATTRIB_POSITION
 
 		// for UBO shared between 2D shaders
@@ -235,7 +195,7 @@ vertexSrc2Dcolor = """
 		}
 """
 
-fragmentSrc2Dcolor = """
+FRAGMENT_2D_COLOR = """
 		// for UBO shared between all shaders (incl. 2D)
 		layout (std140) uniform uniCommon
 		{
@@ -256,7 +216,7 @@ fragmentSrc2Dcolor = """
 		}
 """
 
-vertexCommon3D = """
+VERTEX_COMMON_3D = """
 		in vec3 position;   // GL3_ATTRIB_POSITION
 		in vec2 texCoord;   // GL3_ATTRIB_TEXCOORD
 		in vec2 lmTexCoord; // GL3_ATTRIB_LMTEXCOORD
@@ -283,7 +243,7 @@ vertexCommon3D = """
 		};
 """
 
-fragmentCommon3D = """
+FRAGMENT_COMMON_3D = """
 		in vec2 passTexCoord;
 
 		out vec4 outColor;
@@ -314,7 +274,7 @@ fragmentCommon3D = """
 		};
 """
 
-vertexSrc3D = """
+VERTEX_3D = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		void main()
@@ -324,7 +284,7 @@ vertexSrc3D = """
 		}
 """
 
-vertexSrc3Dflow = """
+VERTEX_3D_FLOW = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		void main()
@@ -334,7 +294,7 @@ vertexSrc3Dflow = """
 		}
 """
 
-vertexSrc3Dlm = """
+VERTEX_3D_LM = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		out vec2 passLMcoord;
@@ -356,7 +316,7 @@ vertexSrc3Dlm = """
 		}
 """
 
-vertexSrc3DlmFlow = """
+VERTEX_3D_LM_FLOW = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		out vec2 passLMcoord;
@@ -378,7 +338,7 @@ vertexSrc3DlmFlow = """
 		}
 """
 
-fragmentSrc3D = """
+FRAGMENT_3D = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -394,7 +354,7 @@ fragmentSrc3D = """
 		}
 """
 
-fragmentSrc3Dwater = """
+FRAGMENT_3D_WATER = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -416,7 +376,7 @@ fragmentSrc3Dwater = """
 		}
 """
 
-fragmentSrc3Dlm = """
+FRAGMENT_3D_LM = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		struct DynLight { // gl3UniDynLight in C
@@ -502,7 +462,7 @@ fragmentSrc3Dlm = """
 		}
 """
 
-fragmentSrc3DlmNoColor = """
+FRAGMENT_3D_LM_NO_COLOR = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		struct DynLight { // gl3UniDynLight in C
@@ -591,7 +551,7 @@ fragmentSrc3DlmNoColor = """
 		}
 """
 
-fragmentSrc3Dcolor = """
+FRAGMENT_3D_COLOR = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		void main()
@@ -605,7 +565,7 @@ fragmentSrc3Dcolor = """
 		}
 """
 
-fragmentSrc3Dsky = """
+FRAGMENT_3D_SKY = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -623,7 +583,7 @@ fragmentSrc3Dsky = """
 		}
 """
 
-fragmentSrc3Dsprite = """
+FRAGMENT_3D_SPRITE = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -639,7 +599,7 @@ fragmentSrc3Dsprite = """
 		}
 """
 
-fragmentSrc3DspriteAlpha = """
+FRAGMENT_3D_SPRITE_ALPHA = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -659,7 +619,7 @@ fragmentSrc3DspriteAlpha = """
 		}
 """
 
-vertexSrc3Dwater = """
+VERTEX_3D_WATER = """
 		// it gets attributes and uniforms from vertexCommon3D
 		void main()
 		{
@@ -669,7 +629,7 @@ vertexSrc3Dwater = """
 		}
 """
 
-vertexSrcAlias = """
+VERTEX_ALIAS = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		out vec4 passColor;
@@ -682,7 +642,7 @@ vertexSrcAlias = """
 		}
 """
 
-fragmentSrcAlias = """
+FRAGMENT_ALIAS = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		uniform sampler2D tex;
@@ -703,7 +663,7 @@ fragmentSrcAlias = """
 		}
 """
 
-fragmentSrcAliasColor = """
+FRAGMENT_ALIAS_COLOR = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		in vec4 passColor;
@@ -720,7 +680,7 @@ fragmentSrcAliasColor = """
 		}
 """
 
-vertexSrcParticles = """
+VERTEX_PARTICLES = """
 		// it gets attributes and uniforms from vertexCommon3D
 
 		out vec4 passColor;
@@ -737,7 +697,7 @@ vertexSrcParticles = """
 		}
 """
 
-fragmentSrcParticles = """
+FRAGMENT_PARTICLES = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		in vec4 passColor;
@@ -762,7 +722,7 @@ fragmentSrcParticles = """
 		}
 """
 
-fragmentSrcParticlesSquare = """
+FRAGMENT_PARTICLES_SQUARE = """
 		// it gets attributes and uniforms from fragmentCommon3D
 
 		in vec4 passColor;
@@ -784,408 +744,291 @@ fragmentSrcParticlesSquare = """
 # ############## shader compile / link / init #####################
 
 
-def CompileShader (shaderType, shaderSrc, shaderSrc2): #GLenum, const char *, const char * (returns GLuint)
-
-	shader = GL.glCreateShader (shaderType)
-
-	# desktop GL
-	version = "#version 150\n"
-
-	sources = [version, shaderSrc]
-	if shaderSrc2 is not None:
-		sources.append (shaderSrc2)
-
-	GL.glShaderSource (shader, sources) # Q2PORT: PyOpenGL takes the string list, not a count + array
-	GL.glCompileShader (shader)
-
-	_s = GL.glGetShaderiv (shader, GL.GL_COMPILE_STATUS)
-	status = _s [0] if isinstance (_s, (list, tuple)) else _s # Q2PORT: PyOpenGL returns a list or a scalar
-	if status != GL.GL_TRUE:
-		shaderTypeStr = "Vertex" if shaderType == GL.GL_VERTEX_SHADER else "Fragment"
-		_ri ().Sys_Error (_shared ().ERR_FATAL, f"ERROR: Compiling {shaderTypeStr} Shader failed: {GL.glGetShaderInfoLog (shader)}\n") # Q2PORT: PyOpenGL returns the log string
-
-	return shader
-
-
-def CreateShaderProgram (numShaders, shaders): #int, GLuint * (returns GLuint)
-
-	shaderProgram = GL.glCreateProgram ()
-	if shaderProgram == 0:
-		_ri ().Sys_Error (_shared ().ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
-
-	for i in range(numShaders):
-		GL.glAttachShader (shaderProgram, shaders[i])
-
-	# make sure all shaders use the same attribute locations for common attributes
-	# (so the same VAO can easily be used with different shaders)
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_POSITION, b"position")
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_TEXCOORD, b"texCoord")
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_LMTEXCOORD, b"lmTexCoord")
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_COLOR, b"vertColor")
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_NORMAL, b"normal")
-	GL.glBindAttribLocation (shaderProgram, local.GL3_ATTRIB_LIGHTFLAGS, b"lightFlags")
-
-	GL.glLinkProgram (shaderProgram)
-
-	_s = GL.glGetProgramiv (shaderProgram, GL.GL_LINK_STATUS)
-	status = _s [0] if isinstance (_s, (list, tuple)) else _s # Q2PORT: PyOpenGL returns a list or a scalar
-	if status != GL.GL_TRUE:
-		_ri ().Sys_Error (_shared ().ERR_FATAL, f"ERROR: Linking shader program failed: {GL.glGetProgramInfoLog (shaderProgram)}\n") # Q2PORT: PyOpenGL returns the log string
-
-	for i in range(numShaders):
-		# after linking, they don't need to be attached anymore
-		GL.glDetachShader (shaderProgram, shaders[i])
-
-	return shaderProgram
-
-
-def initShader2D (shaderInfo, vertSrc, fragSrc, uniCommonRequired): #gl3ShaderInfo_t *, const char *, const char *, qboolean (returns qboolean)
-
-	shaders2D = [0, 0]
-	prog = 0
-
-	if shaderInfo.shaderProgram != 0:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: calling initShader2D for gl3ShaderInfo_t that already has a shaderProgram!\n")
-		GL.glDeleteProgram (shaderInfo.shaderProgram)
-
-	shaderInfo.shaderProgram = 0
-	shaderInfo.uniLmScalesOrTime = -1
-	shaderInfo.uniVblend = -1
-
-	shaders2D[0] = CompileShader (GL.GL_VERTEX_SHADER, vertSrc, None)
-	if shaders2D[0] == 0:
-		return False
-
-	shaders2D[1] = CompileShader (GL.GL_FRAGMENT_SHADER, fragSrc, None)
-	if shaders2D[1] == 0:
-		GL.glDeleteShader (shaders2D[0])
-		return False
-
-	prog = CreateShaderProgram (2, shaders2D)
-
-	if prog == 0:
-		return False
-
-	shaderInfo.shaderProgram = prog
-	local.GL3_UseProgram (prog)
-
-	# bind the buffer objects to the uniform blocks
-	blockIndex = GL.GL_INVALID_INDEX
-	if uniCommonRequired:
-		blockIndex = GL.glGetUniformBlockIndex (prog, b"uniCommon")
-
-	if blockIndex != GL.GL_INVALID_INDEX:
-		_ub = (ctypes.c_int * 1) () # Q2PORT: PyOpenGL needs a ctypes buffer, not a list
-		GL.glGetActiveUniformBlockiv (prog, blockIndex, GL.GL_UNIFORM_BLOCK_DATA_SIZE, _ub) # Q2PORT: PyOpenGL writes into a buffer list
-		blockSize = _ub [0]
-		if blockSize != 8 * 4: # sizeof(gl3state.uniCommonData)
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uniCommon'\n")
-			return False
-		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNICOMMON)
-	elif uniCommonRequired:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Couldn't find uniform block index 'uniCommon'\n")
-		return False
-
-	blockIndex = GL.glGetUniformBlockIndex (prog, b"uni2D")
-	if blockIndex != GL.GL_INVALID_INDEX:
-		_ub = (ctypes.c_int * 1) () # Q2PORT: PyOpenGL needs a ctypes buffer, not a list
-		GL.glGetActiveUniformBlockiv (prog, blockIndex, GL.GL_UNIFORM_BLOCK_DATA_SIZE, _ub) # Q2PORT: PyOpenGL writes into a buffer list
-		blockSize = _ub [0]
-		if blockSize != 16 * 4: # sizeof(gl3state.uni2DData)
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uni2D'\n")
-			return False
-		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNI2D)
-	else:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Couldn't find uniform block index 'uni2D'\n")
-		return False
-
-	shaderInfo.uniLmScalesOrTime = GL.glGetUniformLocation (prog, b"time")
-	if shaderInfo.uniLmScalesOrTime != -1:
-		GL.glUniform1f (shaderInfo.uniLmScalesOrTime, 0.0)
-
-	shaderInfo.uniVblend = GL.glGetUniformLocation (prog, b"v_blend")
-	if shaderInfo.uniVblend != -1:
-		GL.glUniform4f (shaderInfo.uniVblend, 0, 0, 0, 0)
-
-	return True
-
-
-def initShader3D (shaderInfo, vertSrc, fragSrc): #gl3ShaderInfo_t *, const char *, const char * (returns qboolean)
-
-	shaders3D = [0, 0]
-	prog = 0
-	i = 0
-
-	if shaderInfo.shaderProgram != 0:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: calling initShader3D for gl3ShaderInfo_t that already has a shaderProgram!\n")
-		GL.glDeleteProgram (shaderInfo.shaderProgram)
-
-	shaderInfo.shaderProgram = 0
-	shaderInfo.uniLmScalesOrTime = -1
-	shaderInfo.uniVblend = -1
-
-	shaders3D[0] = CompileShader (GL.GL_VERTEX_SHADER, vertexCommon3D, vertSrc)
-	if shaders3D[0] == 0:
-		return False
-
-	shaders3D[1] = CompileShader (GL.GL_FRAGMENT_SHADER, fragmentCommon3D, fragSrc)
-	if shaders3D[1] == 0:
-		GL.glDeleteShader (shaders3D[0])
-		return False
-
-	prog = CreateShaderProgram (2, shaders3D)
-
-	if prog == 0:
-		return False
-
-	local.GL3_UseProgram (prog)
-
-	blockIndex = GL.glGetUniformBlockIndex (prog, b"uniCommon")
-	if blockIndex != GL.GL_INVALID_INDEX:
-		_ub = (ctypes.c_int * 1) () # Q2PORT: PyOpenGL needs a ctypes buffer, not a list
-		GL.glGetActiveUniformBlockiv (prog, blockIndex, GL.GL_UNIFORM_BLOCK_DATA_SIZE, _ub) # Q2PORT: PyOpenGL writes into a buffer list
-		blockSize = _ub [0]
-		if blockSize != 8 * 4:
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uniCommon'\n")
-			return False
-		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNICOMMON)
-	else:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Couldn't find uniform block index 'uniCommon'\n")
-		return False
-
-	blockIndex = GL.glGetUniformBlockIndex (prog, b"uni3D")
-	if blockIndex != GL.GL_INVALID_INDEX:
-		_ub = (ctypes.c_int * 1) () # Q2PORT: PyOpenGL needs a ctypes buffer, not a list
-		GL.glGetActiveUniformBlockiv (prog, blockIndex, GL.GL_UNIFORM_BLOCK_DATA_SIZE, _ub) # Q2PORT: PyOpenGL writes into a buffer list
-		blockSize = _ub [0]
-		if blockSize != 40 * 4:
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uni3D'\n")
-			_ri ().Con_Printf (_shared ().PRINT_ALL, f"         driver says {blockSize}, we expect {40 * 4}\n")
-			return False
-		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNI3D)
-	else:
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Couldn't find uniform block index 'uni3D'\n")
-		return False
-
-	blockIndex = GL.glGetUniformBlockIndex (prog, b"uniLights")
-	if blockIndex != GL.GL_INVALID_INDEX:
-		_ub = (ctypes.c_int * 1) () # Q2PORT: PyOpenGL needs a ctypes buffer, not a list
-		GL.glGetActiveUniformBlockiv (prog, blockIndex, GL.GL_UNIFORM_BLOCK_DATA_SIZE, _ub) # Q2PORT: PyOpenGL writes into a buffer list
-		blockSize = _ub [0]
-		if blockSize != 260 * 4:
-			_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: OpenGL driver disagrees with us about UBO size of 'uniLights'\n")
-			_ri ().Con_Printf (_shared ().PRINT_ALL, f"         OpenGL says {blockSize}, we say {260 * 4}\n")
-			return False
-		GL.glUniformBlockBinding (prog, blockIndex, GL3_BINDINGPOINT_UNILIGHTS)
-	# else: as uniLights is only used in the LM shaders, it's ok if it's missing
-
-	# make sure texture is GL_TEXTURE0
-	texLoc = GL.glGetUniformLocation (prog, b"tex")
-	if texLoc != -1:
-		GL.glUniform1i (texLoc, 0)
-
-	# ..  and the 4 lightmap textures use GL_TEXTURE1..4
-	for i in range(4):
-		lmName = f"lightmap{i}"
-		lmLoc = GL.glGetUniformLocation (prog, lmName.encode ())
-		if lmLoc != -1:
-			GL.glUniform1i (lmLoc, i + 1) # lightmap0 belongs to GL_TEXTURE1, lightmap1 to GL_TEXTURE2 etc
-
-	lmScalesLoc = GL.glGetUniformLocation (prog, b"lmScales")
-	if lmScalesLoc != -1:
-		shaderInfo.lmScales[0] = hmm.vec4(1.0, 1.0, 1.0, 1.0)
-		for i in range(1, 4):
-			shaderInfo.lmScales[i] = hmm.vec4(0.0, 0.0, 0.0, 0.0)
-		GL.glUniform4fv (lmScalesLoc, 4, shaderInfo.lmScales.reshape (16))
-
-	shaderInfo.shaderProgram = prog
-
-	# I think the shaders aren't needed anymore once they're linked into the program
-	GL.glDeleteShader (shaders3D[0])
-	GL.glDeleteShader (shaders3D[1])
-
-	return True
-
-
-def initUBOs (): #void
-
-	gl3_main = None
-	from client.refresh.gl3 import gl3_main as _gl3_main
-	gl3state = _gl3_main.gl3state
-
-	gl3state.uniCommonData[local.UNICOMMON_GAMMA] = 1.0 / _gl3main ().vid_gamma.value
-	gl3state.uniCommonData[local.UNICOMMON_INTENSITY] = _gl3main ().gl3_intensity.value
-	gl3state.uniCommonData[local.UNICOMMON_INTENSITY2D] = _gl3main ().gl3_intensity_2D.value
-	gl3state.uniCommonData[4:8] = [1, 1, 1, 1] # color
-
-	# the matrix will be set to something more useful later, before being used
-	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = hmm.matrix().flatten (order="F")
-
-	# the matrices will be set to something more useful later, before being used
-	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.matrix().flatten (order="F")
-	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = local.gl3_identityMat4.flatten (order="F")
-	gl3state.uni3DData[local.UNI3D_SCROLL] = 0.0
-	gl3state.uni3DData[local.UNI3D_TIME] = 0.0
-	gl3state.uni3DData[local.UNI3D_ALPHA] = 1.0
-	# gl3_overbrightbits 0 means "no scaling" which is equivalent to multiplying with 1
-	gl3state.uni3DData[local.UNI3D_OVERBRIGHTBITS] = 1.0 if _gl3main ().gl3_overbrightbits.value <= 0.0 else _gl3main ().gl3_overbrightbits.value
-	gl3state.uni3DData[local.UNI3D_PARTICLEFADEFATOR] = _gl3main ().gl3_particle_fade_factor.value
-	gl3state.uni3DData[local.UNI3D_LIGHTSCALEFORTURB] = 1.0
-
-	def _gen_ubo(data):
-		buf = GL.glGenBuffers (1)
-		GL.glBindBuffer (GL.GL_UNIFORM_BUFFER, buf)
-		GL.glBufferData (GL.GL_UNIFORM_BUFFER, len(data), data, GL.GL_DYNAMIC_DRAW)
-		return buf
-
-	gl3state.uniCommonUBO = _gen_ubo (gl3state.uniCommonData)
-	GL.glBindBufferBase (GL.GL_UNIFORM_BUFFER, GL3_BINDINGPOINT_UNICOMMON, gl3state.uniCommonUBO)
-	gl3state.uni2DUBO = _gen_ubo (gl3state.uni2DData)
-	GL.glBindBufferBase (GL.GL_UNIFORM_BUFFER, GL3_BINDINGPOINT_UNI2D, gl3state.uni2DUBO)
-	gl3state.uni3DUBO = _gen_ubo (gl3state.uni3DData)
-	GL.glBindBufferBase (GL.GL_UNIFORM_BUFFER, GL3_BINDINGPOINT_UNI3D, gl3state.uni3DUBO)
-	gl3state.uniLightsUBO = _gen_ubo (gl3state.uniLightsData)
-	GL.glBindBufferBase (GL.GL_UNIFORM_BUFFER, GL3_BINDINGPOINT_UNILIGHTS, gl3state.uniLightsUBO)
-
-	gl3state.currentUBO = gl3state.uniLightsUBO
-
-
-def createShaders (): #void (returns qboolean)
-
-	if not initShader2D (_gl3state ().si2D, vertexSrc2D, fragmentSrc2D, True):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for textured 2D rendering!\n")
-		return False
-
-	if not initShader2D (_gl3state ().si2Dtinted, vertexSrc2D, fragmentSrc2Dtinted, True):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for tinted 2D rendering!\n")
-		return False
-
-	if not initShader2D (_gl3state ().si2Dcolor, vertexSrc2Dcolor, fragmentSrc2Dcolor, True):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for color-only 2D rendering!\n")
-		return False
-
-	if not initShader2D (_gl3state ().si2DpostProcess, vertexSrc2D, fragmentSrc2Dpostprocess, False):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program to render framebuffer object!\n")
-		return False
-
-	if not initShader2D (_gl3state ().si2DpostProcessWater, vertexSrc2D, fragmentSrc2DpostprocessWater, False):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program to render framebuffer object under water!\n")
-		return False
-
-	lightmappedFrag = fragmentSrc3DlmNoColor if _gl3main ().gl3_colorlight.value == 0.0 else fragmentSrc3Dlm # Q2PORT: the cvar lives in gl3_main
-
-	if not initShader3D (_gl3state ().si3Dlm, vertexSrc3Dlm, lightmappedFrag):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for textured 3D rendering with lightmap!\n")
-		return False
-	if not initShader3D (_gl3state ().si3Dtrans, vertexSrc3D, fragmentSrc3D):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for rendering translucent 3D things!\n")
-		return False
-	if not initShader3D (_gl3state ().si3DcolorOnly, vertexSrc3D, fragmentSrc3Dcolor):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for flat-colored 3D rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3Dturb, vertexSrc3Dwater, fragmentSrc3Dwater):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for water rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3DlmFlow, vertexSrc3DlmFlow, lightmappedFrag):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for scrolling textured 3D rendering with lightmap!\n")
-		return False
-	if not initShader3D (_gl3state ().si3DtransFlow, vertexSrc3Dflow, fragmentSrc3D):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for scrolling textured translucent 3D rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3Dsky, vertexSrc3D, fragmentSrc3Dsky):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for sky rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3Dsprite, vertexSrc3D, fragmentSrc3Dsprite):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for sprite rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3DspriteAlpha, vertexSrc3D, fragmentSrc3DspriteAlpha):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for alpha-tested sprite rendering!\n")
-		return False
-	if not initShader3D (_gl3state ().si3Dalias, vertexSrcAlias, fragmentSrcAlias):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for rendering textured models!\n")
-		return False
-	if not initShader3D (_gl3state ().si3DaliasColor, vertexSrcAlias, fragmentSrcAliasColor):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for rendering flat-colored models!\n")
-		return False
-
-	particleFrag = fragmentSrcParticles
-	if _gl3main ().gl3_particle_square.value != 0.0: # Q2PORT: the cvar lives in gl3_main
-		particleFrag = fragmentSrcParticlesSquare
-
-	if not initShader3D (_gl3state ().siParticle, vertexSrcParticles, particleFrag):
-		_ri ().Con_Printf (_shared ().PRINT_ALL, "WARNING: Failed to create shader program for rendering particles!\n")
-		return False
-
-	_gl3state ().currentShaderProgram = 0
-
-	return True
-
-
-def GL3_InitShaders (): #void (returns qboolean)
-
-	initUBOs ()
-
-	return createShaders ()
-
-
-def deleteShaders (): #void
-
-	for si in [_gl3state ().si2D, _gl3state ().si2Dtinted, _gl3state ().si2Dcolor,
-	            _gl3state ().si2DpostProcess, _gl3state ().si2DpostProcessWater,
-	            _gl3state ().si3Dlm, _gl3state ().si3Dtrans, _gl3state ().si3DcolorOnly,
-	            _gl3state ().si3Dturb, _gl3state ().si3DlmFlow, _gl3state ().si3DtransFlow,
-	            _gl3state ().si3Dsky, _gl3state ().si3Dsprite, _gl3state ().si3DspriteAlpha,
-	            _gl3state ().si3Dalias, _gl3state ().si3DaliasColor, _gl3state ().siParticle]:
-		if si.shaderProgram != 0:
-			GL.glDeleteProgram (si.shaderProgram)
-		si.shaderProgram = 0
-		si.uniVblend = -1
-		si.uniLmScalesOrTime = -1
-
-
-def GL3_ShutdownShaders (): #void
-
-	deleteShaders ()
-
-	# let's (ab)use the fact that all 4 UBO handles are consecutive fields of the gl3state struct
-	GL.glDeleteBuffers (4, [_gl3state ().uniCommonUBO, _gl3state ().uni2DUBO, _gl3state ().uni3DUBO, _gl3state ().uniLightsUBO])
-	_gl3state ().uniCommonUBO = _gl3state ().uni2DUBO = _gl3state ().uni3DUBO = _gl3state ().uniLightsUBO = 0
-
-
-def GL3_RecreateShaders (): #void (returns qboolean)
-
-	# delete and recreate the existing shaders (but not the UBOs)
-	deleteShaders ()
-	return createShaders ()
-
-
-def updateUBO (ubo, size, data): #GLuint, int, void *
-
-	if _gl3state ().currentUBO != ubo:
-		_gl3state ().currentUBO = ubo
-		GL.glBindBuffer (GL.GL_UNIFORM_BUFFER, ubo)
-
-	gl3_draw.stats.num_buffer_uniforms += 1
-
-	# this seems to be reasonably fast everywhere
-	GL.glBufferData (GL.GL_UNIFORM_BUFFER, size, data, GL.GL_DYNAMIC_DRAW)
-
-
-def GL3_UpdateUBOCommon (): #void
-
-	updateUBO (_gl3state ().uniCommonUBO, len(_gl3state ().uniCommonData) * 4, _gl3state ().uniCommonData)
-
-
-def GL3_UpdateUBO2D (): #void
-
-	updateUBO (_gl3state ().uni2DUBO, len(_gl3state ().uni2DData) * 4, _gl3state ().uni2DData)
-
-
-def GL3_UpdateUBO3D (): #void
-
-	updateUBO (_gl3state ().uni3DUBO, len(_gl3state ().uni3DData) * 4, _gl3state ().uni3DData)
-
-
-def GL3_UpdateUBOLights (): #void
-
-	updateUBO (_gl3state ().uniLightsUBO, len(_gl3state ().uniLightsData) * 4, _gl3state ().uniLightsData)
+def compile_shader(kind: int, source: str, source2: str | None) -> int:
+    shader = GL.glCreateShader(kind)
+    sources = [GLSL_VERSION, source] + ([source2] if source2 is not None else [])
+    GL.glShaderSource(shader, sources)
+    GL.glCompileShader(shader)
+    status = GL.glGetShaderiv(shader, GL.GL_COMPILE_STATUS)
+    if isinstance(status, (list, tuple)):  # PyOpenGL gives a list or a number
+        status = status[0]
+    if status != GL.GL_TRUE:
+        kind_name = "Vertex" if kind == GL.GL_VERTEX_SHADER else "Fragment"
+        _main().ri.Sys_Error(shared.ERR_FATAL, f"ERROR: Compiling {kind_name} Shader failed: "
+                             f"{GL.glGetShaderInfoLog(shader)}\n")
+    return shader
+
+
+def create_shader_program(shaders: list[int]) -> int:
+    """The program of the shaders, with the attributes in the same places in
+    every program (so one vertex array serves several)."""
+    program = GL.glCreateProgram()
+    if program == 0:
+        _main().ri.Sys_Error(shared.ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
+    for shader in shaders:
+        GL.glAttachShader(program, shader)
+    for location, name in ((local.GL3_ATTRIB_POSITION, b"position"),
+                           (local.GL3_ATTRIB_TEXCOORD, b"texCoord"),
+                           (local.GL3_ATTRIB_LMTEXCOORD, b"lmTexCoord"),
+                           (local.GL3_ATTRIB_COLOR, b"vertColor"),
+                           (local.GL3_ATTRIB_NORMAL, b"normal"),
+                           (local.GL3_ATTRIB_LIGHTFLAGS, b"lightFlags")):
+        GL.glBindAttribLocation(program, location, name)
+    GL.glLinkProgram(program)
+    status = GL.glGetProgramiv(program, GL.GL_LINK_STATUS)
+    if isinstance(status, (list, tuple)):
+        status = status[0]
+    if status != GL.GL_TRUE:
+        _main().ri.Sys_Error(shared.ERR_FATAL, "ERROR: Linking shader program failed: "
+                             f"{GL.glGetProgramInfoLog(program)}\n")
+    for shader in shaders:
+        GL.glDetachShader(program, shader)  # not needed once linked
+    return program
+
+
+def _bind_block(program: int, name: str, binding: int, size: int, required: bool,
+                mismatch_detail: str = "") -> bool:
+    """Binds the program's uniform block to its buffer, if the driver agrees
+    on its size; False (with a warning) if not, or if a required one is
+    missing. mismatch_detail ({0} the driver's size, {1} ours) follows the
+    size warning."""
+    index = GL.glGetUniformBlockIndex(program, name.encode())
+    if index == GL.GL_INVALID_INDEX:
+        if required:
+            _warning(f"WARNING: Couldn't find uniform block index '{name}'\n")
+            return False
+        return True
+    block_size = (ctypes.c_int * 1)()  # PyOpenGL needs a ctypes buffer
+    GL.glGetActiveUniformBlockiv(program, index, GL.GL_UNIFORM_BLOCK_DATA_SIZE, block_size)
+    if block_size[0] != size:
+        _warning(f"WARNING: OpenGL driver disagrees with us about UBO size of '{name}'\n")
+        if mismatch_detail:
+            _warning(mismatch_detail.format(block_size[0], size))
+        return False
+    GL.glUniformBlockBinding(program, index, binding)
+    return True
+
+
+def _start_shader(info: Any, vertex: tuple[str, str | None], fragment: tuple[str, str | None],
+                  caller: str) -> list[int] | None:
+    if info.shaderProgram != 0:
+        _warning(f"WARNING: calling {caller} for gl3ShaderInfo_t that already has a "
+                 "shaderProgram!\n")
+        GL.glDeleteProgram(info.shaderProgram)
+    info.shaderProgram = 0
+    info.uniLmScalesOrTime = -1
+    info.uniVblend = -1
+    vertex_shader = compile_shader(GL.GL_VERTEX_SHADER, *vertex)
+    if vertex_shader == 0:
+        return None
+    fragment_shader = compile_shader(GL.GL_FRAGMENT_SHADER, *fragment)
+    if fragment_shader == 0:
+        GL.glDeleteShader(vertex_shader)
+        return None
+    return [vertex_shader, fragment_shader]
+
+
+def init_shader_2d(info: Any, vertex: str, fragment: str, common_required: bool) -> bool:
+    shaders = _start_shader(info, (vertex, None), (fragment, None), "initShader2D")
+    if shaders is None:
+        return False
+    program = create_shader_program(shaders)
+    if program == 0:
+        return False
+    info.shaderProgram = program
+    local.GL3_UseProgram(program)
+    if common_required and not _bind_block(program, "uniCommon", BINDING_UNICOMMON,
+                                           8 * FLOAT_SIZE, True):
+        return False
+    if not _bind_block(program, "uni2D", BINDING_UNI2D, 16 * FLOAT_SIZE, True):
+        return False
+    info.uniLmScalesOrTime = GL.glGetUniformLocation(program, b"time")
+    if info.uniLmScalesOrTime != -1:
+        GL.glUniform1f(info.uniLmScalesOrTime, 0.0)
+    info.uniVblend = GL.glGetUniformLocation(program, b"v_blend")
+    if info.uniVblend != -1:
+        GL.glUniform4f(info.uniVblend, 0, 0, 0, 0)
+    return True
+
+
+def init_shader_3d(info: Any, vertex: str, fragment: str) -> bool:
+    shaders = _start_shader(info, (VERTEX_COMMON_3D, vertex), (FRAGMENT_COMMON_3D, fragment),
+                            "initShader3D")
+    if shaders is None:
+        return False
+    program = create_shader_program(shaders)
+    if program == 0:
+        return False
+    local.GL3_UseProgram(program)
+    if not (_bind_block(program, "uniCommon", BINDING_UNICOMMON, 8 * FLOAT_SIZE, True)
+            and _bind_block(program, "uni3D", BINDING_UNI3D, 40 * FLOAT_SIZE, True,
+                            "         driver says {0}, we expect {1}\n")
+            # only the lightmapped shaders have uniLights
+            and _bind_block(program, "uniLights", BINDING_UNILIGHTS, 260 * FLOAT_SIZE, False,
+                            "         OpenGL says {0}, we say {1}\n")):
+        return False
+    # the texture in unit 0, the four lightmaps in units 1 to 4
+    location = GL.glGetUniformLocation(program, b"tex")
+    if location != -1:
+        GL.glUniform1i(location, 0)
+    for i in range(4):
+        location = GL.glGetUniformLocation(program, f"lightmap{i}".encode())
+        if location != -1:
+            GL.glUniform1i(location, i + 1)
+    location = GL.glGetUniformLocation(program, b"lmScales")
+    if location != -1:
+        info.lmScales[0] = hmm.vec4(1.0, 1.0, 1.0, 1.0)
+        for i in range(1, 4):
+            info.lmScales[i] = hmm.vec4(0.0, 0.0, 0.0, 0.0)
+        GL.glUniform4fv(location, 4, info.lmScales.reshape(16))
+    info.shaderProgram = program
+    for shader in shaders:
+        GL.glDeleteShader(shader)  # not needed once linked
+    return True
+
+
+def init_ubos() -> None:
+    """The uniform buffers, with their first values (the matrices are set
+    before they are used)."""
+    gl3_main = _main()
+    state = gl3_main.gl3state
+    common = state.uniCommonData
+    common[local.UNICOMMON_GAMMA] = 1.0 / gl3_main.vid_gamma.value
+    common[local.UNICOMMON_INTENSITY] = gl3_main.gl3_intensity.value
+    common[local.UNICOMMON_INTENSITY2D] = gl3_main.gl3_intensity_2D.value
+    common[4:8] = [1, 1, 1, 1]  # the colour
+    state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = hmm.matrix().flatten(order="F")
+    uni3d = state.uni3DData
+    uni3d[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.matrix().flatten(order="F")
+    uni3d[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = local.gl3_identityMat4.flatten(order="F")
+    uni3d[local.UNI3D_SCROLL] = 0.0
+    uni3d[local.UNI3D_TIME] = 0.0
+    uni3d[local.UNI3D_ALPHA] = 1.0
+    # gl3_overbrightbits 0 is no scaling: times 1
+    overbright = gl3_main.gl3_overbrightbits.value
+    uni3d[local.UNI3D_OVERBRIGHTBITS] = 1.0 if overbright <= 0.0 else overbright
+    uni3d[local.UNI3D_PARTICLEFADEFATOR] = gl3_main.gl3_particle_fade_factor.value
+    uni3d[local.UNI3D_LIGHTSCALEFORTURB] = 1.0
+
+    def make_buffer(data: Any, binding: int) -> int:
+        buffer = GL.glGenBuffers(1)
+        GL.glBindBuffer(GL.GL_UNIFORM_BUFFER, buffer)
+        # the whole size (the port gave the C's sizeof as the count of floats)
+        GL.glBufferData(GL.GL_UNIFORM_BUFFER, data.nbytes, data, GL.GL_DYNAMIC_DRAW)
+        GL.glBindBufferBase(GL.GL_UNIFORM_BUFFER, binding, buffer)
+        return buffer
+
+    state.uniCommonUBO = make_buffer(state.uniCommonData, BINDING_UNICOMMON)
+    state.uni2DUBO = make_buffer(state.uni2DData, BINDING_UNI2D)
+    state.uni3DUBO = make_buffer(state.uni3DData, BINDING_UNI3D)
+    state.uniLightsUBO = make_buffer(state.uniLightsData, BINDING_UNILIGHTS)
+    state.currentUBO = state.uniLightsUBO
+
+
+def _shader_table(gl3_main: Any) -> list[tuple[str, str, str, bool | None, str]]:
+    """(the state's field, vertex, fragment, 2D: whether uniCommon is needed
+    / 3D: None, what the warning says it is for)."""
+    lightmapped = FRAGMENT_3D_LM_NO_COLOR if gl3_main.gl3_colorlight.value == 0.0 \
+        else FRAGMENT_3D_LM
+    particles = FRAGMENT_PARTICLES_SQUARE if gl3_main.gl3_particle_square.value != 0.0 \
+        else FRAGMENT_PARTICLES
+    return [
+        ("si2D", VERTEX_2D, FRAGMENT_2D, True, "for textured 2D rendering"),
+        ("si2Dtinted", VERTEX_2D, FRAGMENT_2D_TINTED, True, "for tinted 2D rendering"),
+        ("si2Dcolor", VERTEX_2D_COLOR, FRAGMENT_2D_COLOR, True, "for color-only 2D rendering"),
+        ("si2DpostProcess", VERTEX_2D, FRAGMENT_2D_POSTPROCESS, False,
+         "to render framebuffer object"),
+        ("si2DpostProcessWater", VERTEX_2D, FRAGMENT_2D_POSTPROCESS_WATER, False,
+         "to render framebuffer object under water"),
+        ("si3Dlm", VERTEX_3D_LM, lightmapped, None, "for textured 3D rendering with lightmap"),
+        ("si3Dtrans", VERTEX_3D, FRAGMENT_3D, None, "for rendering translucent 3D things"),
+        ("si3DcolorOnly", VERTEX_3D, FRAGMENT_3D_COLOR, None, "for flat-colored 3D rendering"),
+        ("si3Dturb", VERTEX_3D_WATER, FRAGMENT_3D_WATER, None, "for water rendering"),
+        ("si3DlmFlow", VERTEX_3D_LM_FLOW, lightmapped, None,
+         "for scrolling textured 3D rendering with lightmap"),
+        ("si3DtransFlow", VERTEX_3D_FLOW, FRAGMENT_3D, None,
+         "for scrolling textured translucent 3D rendering"),
+        ("si3Dsky", VERTEX_3D, FRAGMENT_3D_SKY, None, "for sky rendering"),
+        ("si3Dsprite", VERTEX_3D, FRAGMENT_3D_SPRITE, None, "for sprite rendering"),
+        ("si3DspriteAlpha", VERTEX_3D, FRAGMENT_3D_SPRITE_ALPHA, None,
+         "for alpha-tested sprite rendering"),
+        ("si3Dalias", VERTEX_ALIAS, FRAGMENT_ALIAS, None, "for rendering textured models"),
+        ("si3DaliasColor", VERTEX_ALIAS, FRAGMENT_ALIAS_COLOR, None,
+         "for rendering flat-colored models"),
+        ("siParticle", VERTEX_PARTICLES, particles, None, "for rendering particles"),
+    ]
+
+
+def create_shaders() -> bool:
+    gl3_main = _main()
+    state = gl3_main.gl3state
+    for field_name, vertex, fragment, common_required, purpose in _shader_table(gl3_main):
+        info = getattr(state, field_name)
+        if common_required is None:
+            made = init_shader_3d(info, vertex, fragment)
+        else:
+            made = init_shader_2d(info, vertex, fragment, common_required)
+        if not made:
+            _warning(f"WARNING: Failed to create shader program {purpose}!\n")
+            return False
+    state.currentShaderProgram = 0
+    return True
+
+
+def init_shaders() -> bool:
+    init_ubos()
+    return create_shaders()
+
+
+def _delete_shaders() -> None:
+    state = _main().gl3state
+    for field_name, *_ in _shader_table(_main()):
+        info = getattr(state, field_name)
+        if info.shaderProgram != 0:
+            GL.glDeleteProgram(info.shaderProgram)
+        info.shaderProgram = 0
+        info.uniVblend = -1
+        info.uniLmScalesOrTime = -1
+
+
+def shutdown_shaders() -> None:
+    _delete_shaders()
+    state = _main().gl3state
+    GL.glDeleteBuffers(4, [state.uniCommonUBO, state.uni2DUBO, state.uni3DUBO,
+                           state.uniLightsUBO])
+    state.uniCommonUBO = state.uni2DUBO = state.uni3DUBO = state.uniLightsUBO = 0
+
+
+def recreate_shaders() -> bool:
+    """The shaders again (not the uniform buffers)."""
+    _delete_shaders()
+    return create_shaders()
+
+
+def _update_ubo(buffer: int, data: Any) -> None:
+    state = _main().gl3state
+    if state.currentUBO != buffer:
+        state.currentUBO = buffer
+        GL.glBindBuffer(GL.GL_UNIFORM_BUFFER, buffer)
+    gl3_draw.stats.num_buffer_uniforms += 1
+    GL.glBufferData(GL.GL_UNIFORM_BUFFER, len(data) * FLOAT_SIZE, data, GL.GL_DYNAMIC_DRAW)
+
+
+def update_ubo_common() -> None:
+    state = _main().gl3state
+    _update_ubo(state.uniCommonUBO, state.uniCommonData)
+
+
+def update_ubo_2d() -> None:
+    state = _main().gl3state
+    _update_ubo(state.uni2DUBO, state.uni2DData)
+
+
+def update_ubo_3d() -> None:
+    state = _main().gl3state
+    _update_ubo(state.uni3DUBO, state.uni3DData)
+
+
+def update_ubo_lights() -> None:
+    state = _main().gl3state
+    _update_ubo(state.uniLightsUBO, state.uniLightsData)

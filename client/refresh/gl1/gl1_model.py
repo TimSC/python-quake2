@@ -28,7 +28,7 @@ from client.refresh import model_cache, ref_shared
 from client.refresh.gl1 import gl1_image, gl1_lightmap, gl1_main, gl1_warp
 
 cache = model_cache.ModelCache(model_cache.ModelHooks(
-    find_image=lambda *args: gl1_image.R_FindImage(*args),
+    find_image=lambda *args: gl1_image.find_image(*args),
     notexture=lambda: gl1_main.r_notexture,
     subdivide_surface=lambda mod, surface: gl1_warp.subdivide_surface(mod, surface),
     fix_surface_sky=lambda: bool(gl1_main.r_fixsurfsky.value),
@@ -70,4 +70,4 @@ def RI_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
 
 
 def RI_EndRegistration() -> None:  # noqa: N802
-    cache.end_registration(gl1_image.R_ImageHasFreeSpace, gl1_image.R_FreeUnusedImages)
+    cache.end_registration(gl1_image.image_has_free_space, gl1_image.free_unused_images)

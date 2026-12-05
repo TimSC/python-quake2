@@ -1,723 +1,329 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- * Copyright (C) 2016-2017 Daniel Gibson
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Texture handling for OpenGL3
- *
- * =======================================================================
+"""gl3's images (Yamagi's gl3_image.c): the texture filters, binding,
+uploading, loading pics (the small ones into the scrap), finding them by
+name and freeing them.
+
+Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
+GPL version 2 or later.
 """
 
-from __future__ import annotations
+from typing import Any
 
 import numpy as np
 import OpenGL.GL as GL
 from OpenGL.GL.EXT.texture_filter_anisotropic import GL_TEXTURE_MAX_ANISOTROPY_EXT
 
-from client.refresh import ref_shared
+from client.refresh import image_cache, ref_shared
 from client.refresh.block_alloc import BlockAllocator
 from client.refresh.files import images as files_images
 from client.refresh.gl3 import gl3_draw, gl3_main, gl3_misc, gl3_model
 from client.refresh.gl3.header import local
 from common import clientserver
 from common.header import shared
-from common.shared import shared as shared_c
-
-#include "header/local.h"
-
-class glmode_t:
-
-	def __init__(self, name, minimize, maximize):
-
-		self.name = name #char *
-		self.minimize, self.maximize = minimize, maximize #int
-
-modes = [ #glmode_t []
-	glmode_t("GL_NEAREST", GL.GL_NEAREST, GL.GL_NEAREST),
-	glmode_t("GL_LINEAR", GL.GL_LINEAR, GL.GL_LINEAR),
-	glmode_t("GL_NEAREST_MIPMAP_NEAREST", GL.GL_NEAREST_MIPMAP_NEAREST, GL.GL_NEAREST),
-	glmode_t("GL_LINEAR_MIPMAP_NEAREST", GL.GL_LINEAR_MIPMAP_NEAREST, GL.GL_LINEAR),
-	glmode_t("GL_NEAREST_MIPMAP_LINEAR", GL.GL_NEAREST_MIPMAP_LINEAR, GL.GL_NEAREST),
-	glmode_t("GL_LINEAR_MIPMAP_LINEAR", GL.GL_LINEAR_MIPMAP_LINEAR, GL.GL_LINEAR)
-]
-
-gl_filter_min = GL.GL_LINEAR_MIPMAP_NEAREST #int
-gl_filter_max = GL.GL_LINEAR #int
-
-gl3textures = [] #gl3image_t [MAX_GL3TEXTURES]
-for i in range(local.MAX_GL3TEXTURES):
-	gl3textures.append(local.gl3image_t())
-numgl3textures = 0 #int
-image_max = 0 #static int
 
 SCRAP_WIDTH = 1024
 SCRAP_HEIGHT = 1024
+MAX_SCRAP_PIC = 128  # the largest pic put in the scrap
 
-scrap_blocks = BlockAllocator(SCRAP_WIDTH, SCRAP_HEIGHT) # the C's scrap_allocated
-gl3_scrap_texnum = 0 #static GLuint
-# static unsigned scrap_texels[SCRAP_WIDTH * SCRAP_HEIGHT]; as RGBA bytes, a row per scanline
+gl_filter_min = GL.GL_LINEAR_MIPMAP_NEAREST
+gl_filter_max = GL.GL_LINEAR
+images = image_cache.ImageCache(local.gl3image_t, local.MAX_GL3TEXTURES)
+
+# the scrap: one texture of the small pics, RGBA rows
+scrap_blocks = BlockAllocator(SCRAP_WIDTH, SCRAP_HEIGHT)
+scrap_texture = 0
 scrap_texels = np.zeros((SCRAP_HEIGHT, SCRAP_WIDTH * 4), dtype=np.uint8)
-gl3_scrap_dirty = False #qboolean
-
-def GL3_Scrap_Init(): #void
-
-	global gl3_scrap_texnum
-
-	scrap_blocks.clear() # empty
-	scrap_texels[:] = 0 # transparent
-
-	gl3_scrap_texnum = GL.glGenTextures(1)
-
-"""
- returns a texture number (relative to g3_scrap_texnum) and the position inside it
-"""
-def GL3_Scrap_AllocBlock(w, h, pic): #int, int, int *, int *, const unsigned * (returns int, x, y)
-
-	global gl3_scrap_dirty
-
-	w += 2 # add an empty border to all sides
-	h += 2
-
-	place = scrap_blocks.alloc(w, h)
-	if place is None:
-
-		return -1, 0, 0
-
-	x, y = place
-
-	x += 1 # jump the border
-	y += 1
-
-	# Q2PORT: the C memcpy's a row of w-2 texels at a time; here the RGBA bytes
-	# of the whole block are copied at once
-	src = np.frombuffer(bytes(pic[:(w - 2) * (h - 2) * 4]), dtype=np.uint8).reshape(h - 2, (w - 2) * 4)
-	scrap_texels[y:y + h - 2, x * 4:(x + w - 2) * 4] = src
-
-	gl3_scrap_dirty = True
-
-	return 0, x, y
-
-def GL3_TextureMode(string): #char *
-
-	global gl_filter_min, gl_filter_max
-
-	num_modes = len(modes)
-
-	i = 0
-	while i < num_modes:
-
-		if modes[i].name.lower() == string.lower(): # !Q_stricmp(modes[i].name, string)
-
-			break
-
-		i += 1
-
-	if i == num_modes:
-
-		clientserver.printf(f"bad filter name '{string}' (probably from gl_texturemode)\n")
-		return
-
-	gl_filter_min = modes[i].minimize
-	gl_filter_max = modes[i].maximize
-
-	# clamp selected anisotropy
-	if gl3_main.gl3config.anisotropic:
-
-		if gl3_main.gl_anisotropic.value > gl3_main.gl3config.max_anisotropy:
-
-			gl3_main.ri.Cvar_SetValue("r_anisotropic", gl3_main.gl3config.max_anisotropy)
-
-	else:
-
-		gl3_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
-
-	nolerplist = gl3_main.gl_nolerp_list.string
-	lerplist = gl3_main.r_lerp_list.string
-	unfiltered2D = gl3_main.r_2D_unfiltered.value != 0
-	local.GL3_SelectTMU(GL.GL_TEXTURE0)
-
-	# change all the existing texture objects
-	for i in range(numgl3textures):
-
-		glt = gl3textures[i]
-
-		nolerp = False
-		# r_2D_unfiltered and gl_nolerp_list allow rendering stuff unfiltered even if gl_filter_* is filtered
-		if unfiltered2D and glt.type == ref_shared.ImageType.PIC:
-
-			# exception to that exception: stuff on the r_lerp_list
-			nolerp = (lerplist is None) or (glt.name not in lerplist)
-
-		elif nolerplist is not None and glt.name in nolerplist:
-
-			nolerp = True
-
-		if not GL3_Bind(glt.texnum):
-
-			continue # don't bother changing anything if texture was already set
-
-		if (glt.type != ref_shared.ImageType.PIC) and (glt.type != ref_shared.ImageType.SKY): # mipmapped texture
-
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
-
-			# Set anisotropic filter if supported and enabled
-			if gl3_main.gl3config.anisotropic and gl3_main.gl_anisotropic.value:
-
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, int(max(gl3_main.gl_anisotropic.value, 1.0)))
-
-		else: # texture has no mipmaps
-
-			if nolerp:
-
-				# this texture shouldn't be filtered at all (no gl_nolerp_list or r_2D_unfiltered case)
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-
-			else:
-
-				# we can't use gl_filter_min which might be GL_*_MIPMAP_*
-				# also, there's no anisotropic filtering for textures w/o mipmaps
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_max)
-				GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
-
-def GL3_Bind(texnum): #GLuint (returns qboolean)
-
-	#extern gl3image_t *draw_chars;
-
-	if gl3_main.gl_nobind.value and gl3_draw.draw_chars is not None: # performance evaluation option
-
-		texnum = gl3_draw.draw_chars.texnum
-
-	if gl3_main.gl3state.currenttexture == texnum:
-
-		return False
-
-	gl3_main.gl3state.currenttexture = texnum
-	local.GL3_SelectTMU(GL.GL_TEXTURE0)
-	GL.glBindTexture(GL.GL_TEXTURE_2D, texnum)
-	return True
-
-def GL3_BindLightmap(lightmapnum): #int
-
-	if lightmapnum < 0 or lightmapnum >= local.MAX_LIGHTMAPS:
-
-		clientserver.printf(f"WARNING: Invalid lightmapnum {lightmapnum} used!\n")
-		return
-
-	if gl3_main.gl3state.currentlightmap == lightmapnum:
-
-		return
-
-	gl3_main.gl3state.currentlightmap = lightmapnum
-	for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
-
-		# this assumes that GL_TEXTURE<i+1> = GL_TEXTURE<i> + 1
-		# at least for GL_TEXTURE0 .. GL_TEXTURE31 that's true
-		local.GL3_SelectTMU(GL.GL_TEXTURE1+i)
-		GL.glBindTexture(GL.GL_TEXTURE_2D, gl3_main.gl3state.lightmap_textureIDs[lightmapnum][i])
-
-"""
- * Returns has_alpha
-"""
-def GL3_Upload32(data, width, height, mipmap): #unsigned *, int, int, qboolean (returns qboolean)
-
-	#qboolean res;
-
-	c = width * height
-	comp = local.gl3_tex_solid_format
-	samples = local.gl3_solid_format
-
-	# Q2PORT: data is the RGBA bytes (or a uint8 numpy array of them); the C's
-	# scan over every 4th byte for an alpha != 255 is a numpy test
-	pixels = np.frombuffer(data, dtype=np.uint8, count=c * 4) if not isinstance(data, np.ndarray) else data.reshape(-1)[:c * 4]
-	if np.any(pixels[3::4] != 255):
-
-		samples = local.gl3_alpha_format
-		comp = local.gl3_tex_alpha_format
-
-	GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, comp, width, height,
-	             0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, pixels)
-
-	res = (samples == local.gl3_alpha_format)
-
-	if mipmap:
-
-		# TODO: some hardware may require mipmapping disabled for NPOT textures!
-		GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
-
-	else: # if the texture has no mipmaps, we can't use gl_filter_min which might be GL_*_MIPMAP_*
-
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_max)
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
-
-	if mipmap and gl3_main.gl3config.anisotropic and gl3_main.gl_anisotropic.value:
-
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, int(max(gl3_main.gl_anisotropic.value, 1.0)))
-
-	return res
-
-"""
- * Returns has_alpha
-"""
-def GL3_Upload8(data, width, height, mipmap): #const byte *, size_t, size_t, qboolean (returns qboolean)
-
-	trans = None
-	#qboolean ret;
-
-	trans = files_images.palette_to_rgba(data, width, height, gl3_draw.palette)
-	if trans is None:
-
-		return False
-
-	ret = GL3_Upload32(trans, width, height, mipmap)
-	#free(trans);
-	return ret
-
-def GL3_Scrap_Upload(): #void
-
-	global gl3_scrap_dirty
-
-	GL3_Bind(gl3_scrap_texnum)
-
-	GL3_Upload32(scrap_texels, SCRAP_WIDTH, SCRAP_HEIGHT, False)
-
-	if gl3_main.r_2D_unfiltered.value != 0:
-
-		# 2D textures shouldn't be filtered by default (r_2D_unfiltered),
-		# so the scrap shouldn't be filtered
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-
-	else: # 2D textures should be filtered by default => filter the scrap
-
-		# we can't use gl_filter_min which might be GL_*_MIPMAP_*
-		# also, there's no anisotropic filtering for textures w/o mipmaps
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_max)
-		GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
-
-	gl3_scrap_dirty = False
-
-"""
- * This is also used as an entry point for the generated r_notexture
-"""
-def GL3_LoadPic(name, pic, width, realwidth, height, realheight, data_size, type, bits): #char *, byte *, int, int, int, int, size_t, imagetype_t, int (returns gl3image_t *)
-
-	global numgl3textures
-
-	image = None
-	texNum = 0
-
-	nolerp = False
-	default2Dnolerp = gl3_main.r_2D_unfiltered.value != 0.0
-	if default2Dnolerp and type == ref_shared.ImageType.PIC:
-
-		# if r_2D_unfiltered is true(ish), nolerp should usually be true,
-		# *unless* the texture is on the r_lerp_list
-		nolerp = (gl3_main.r_lerp_list.string is None) or (name not in gl3_main.r_lerp_list.string)
-
-	elif gl3_main.gl_nolerp_list is not None and gl3_main.gl_nolerp_list.string is not None:
-
-		nolerp = name in gl3_main.gl_nolerp_list.string
-
-	# find a free gl3image_t
-	i = 0
-	while i < numgl3textures:
-
-		if gl3textures[i].texnum == 0:
-
-			break
-
-		i += 1
-
-	if i == numgl3textures:
-
-		if numgl3textures == local.MAX_GL3TEXTURES:
-
-			clientserver.error(shared.ERR_DROP, "MAX_GLTEXTURES")
-			return None
-
-		numgl3textures += 1
-
-	image = gl3textures[i]
-
-	if len(name) >= shared.MAX_QPATH: # sizeof(image->name)
-
-		clientserver.error(shared.ERR_DROP, "{}: \"{}\" is too long".format("GL3_LoadPic", name))
-		return None
-
-	image.name = name
-	image.registration_sequence = gl3_model.cache.registration_sequence
-
-	image.width = width
-	image.height = height
-	image.type = type
-
-	# Q2PORT: R_FloodFillSkin and the crosshair fix below change the pic in place
-	if bits == 8:
-		pic = bytearray(pic[:width * height])
-
-	if (type == ref_shared.ImageType.SKIN) and (bits == 8):
-
-		files_images.flood_fill_skin(pic, width, height, gl3_draw.palette)
-
-	# Normalize crosshair images to white so that color tinting via
-	#   multiplication produces the correct hue regardless of the
-	#   original palette color used in the crosshair PCX.
-	if bits == 8 and (name == "pics/ch1.pcx" or
-			name == "pics/ch2.pcx" or
-			name == "pics/ch3.pcx"):
-
-		best = 0
-		best_lum = 0
-
-		for i in range(255):
-
-			r = gl3_draw.palette[i][0]
-			g = gl3_draw.palette[i][1]
-			b = gl3_draw.palette[i][2]
-			lum = 0.299 * r + 0.587 * g + 0.114 * b
-
-			if lum > best_lum:
-
-				best_lum = lum
-				best = i
-
-		for i in range(width * height):
-
-			if pic[i] != 255:
-
-				pic[i] = best
-
-	nonscrap = True
-
-	# load little pics into the scrap
-	if (nolerp == default2Dnolerp and (image.type == ref_shared.ImageType.PIC) and
-		(image.width <= 128) and (image.height <= 128)):
-
-		x, y = 0, 0
-		nonscrap = False
-
-		# copy the texels into the scrap block
-		if bits == 8:
-
-			trans = files_images.palette_to_rgba(pic, width, height, gl3_draw.palette)
-			if trans is not None:
-
-				scrapnum, x, y = GL3_Scrap_AllocBlock(width, height, trans)
-				#free(trans);
-				if scrapnum == -1:
-					nonscrap = True # goto nonscrap;
-
-			else:
-
-				gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: Couldn't convert texture '{name}' to 32bit?!\n")
-				return None
-
-		elif bits == 32:
-
-			scrapnum, x, y = GL3_Scrap_AllocBlock(image.width, image.height, pic)
-			if scrapnum == -1:
-
-				nonscrap = True # goto nonscrap;
-
-		else:
-
-			gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits per pixel, only 8 and 32 supported!\n")
-			return None
-
-		if not nonscrap:
-
-			image.texnum = gl3_scrap_texnum
-			image.scrap = True
-			image.has_alpha = True
-			image.sl = float(x) / SCRAP_WIDTH
-			image.sh = float(x + image.width) / SCRAP_WIDTH
-			image.tl = float(y) / SCRAP_HEIGHT
-			image.th = float(y + image.height) / SCRAP_HEIGHT
-
-	if nonscrap:
-
-		#nonscrap:
-
-		image.is_lava = ("lava" in name)
-		image.scrap = False
-
-		texNum = GL.glGenTextures(1)
-
-		image.texnum = texNum
-
-		local.GL3_SelectTMU(GL.GL_TEXTURE0)
-		GL3_Bind(texNum)
-
-		if bits == 8:
-
-			# resize 8bit images only when we forced such logic
-			if gl3_main.r_scale8bittextures.value:
-
-				#byte *image_converted;
-				scale = 2
-
-				# scale 3 times if lerp image
-				if not nolerp and (gl3_main.vid.height >= 240 * 3):
-					scale = 3
-
-				image_converted = bytearray(width * height * scale * scale)
-
-				if scale == 3:
-					files_images.scale3x(pic, image_converted, width, height)
-				else:
-					files_images.scale2x(pic, image_converted, width, height)
-
-				image.has_alpha = GL3_Upload8(image_converted, width * scale, height * scale,
-							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
-				#free(image_converted);
-
-			else:
-
-				image.has_alpha = GL3_Upload8(pic, width, height,
-							(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
-
-		else:
-
-			image.has_alpha = GL3_Upload32(pic, width, height,
-						(image.type != ref_shared.ImageType.PIC and image.type != ref_shared.ImageType.SKY))
-
-		image.sl = 0
-		image.sh = 1
-		image.tl = 0
-		image.th = 1
-
-		if nolerp:
-
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-
-	if realwidth and realheight:
-
-		if (realwidth <= image.width) and (realheight <= image.height):
-
-			image.width = realwidth
-			image.height = realheight
-
-		else:
-
-			clientserver.dprintf(
-					f"Warning, image '{name}' has hi-res replacement smaller than the original! ({image.width} x {image.height}) < ({realwidth} x {realheight})\n")
-
-	return image
-
-"""
- * Finds or loads the given image or NULL
-"""
-def GL3_FindImage(originname, type): #const char *, imagetype_t (returns gl3image_t *)
-
-	#char namewe[256], name[256] = {0};
-	#gl3image_t *image;
-	#const char* ext;
-	#size_t len;
-	#int i;
-
-	if originname is None:
-
-		return None
-
-	name = originname[:255] # Q_strlcpy(name, originname, sizeof(name))
-
-	# fix backslashes
-	name = name.replace("\\", "/") # Q_replacebackslash(name)
-
-	ext = shared_c.COM_FileExtension(name)
-	if not ext:
-
-		# file has no extension
-		return None
-
-	# Remove the extension
-	len_ = len(name) - len(ext) - 1 # (ext - name) - 1
-	if (len_ < 1) or (len_ > 256 - 1):
-
-		clientserver.dprintf("{}: Bad filename {}\n".format("GL3_FindImage", name))
-		return None
-
-	namewe = name[:len_]
-
-	# look for it
-	for i in range(numgl3textures):
-
-		image = gl3textures[i]
-		if name == image.name:
-
-			image.registration_sequence = gl3_model.cache.registration_sequence
-			return image
-
-	#
-	# load the pic from disk
-	#
-	image = files_images.load_image(name, namewe, ext, type,
-		gl3_main.r_retexturing.value, GL3_LoadPic)
-
-	if image is None and gl3_main.r_validation.value:
-
-		clientserver.printf("{}: can't load {}\n".format("GL3_FindImage", name))
-
-	return image
-
-def GL3_RegisterSkin(name): #const char * (returns gl3image_t *)
-
-	return GL3_FindImage(name, ref_shared.ImageType.SKIN)
-
-"""
- * Any image that was not touched on
- * this registration sequence
- * will be freed.
-"""
-def GL3_FreeUnusedImages(): #void
-
-	# never free r_notexture or particle texture
-	gl3_misc.notexture.registration_sequence = gl3_model.cache.registration_sequence
-	gl3_misc.particle_texture.registration_sequence = gl3_model.cache.registration_sequence
-
-	for i in range(numgl3textures):
-
-		image = gl3textures[i]
-
-		if image.registration_sequence == gl3_model.cache.registration_sequence:
-
-			continue # used this sequence
-
-		if not image.registration_sequence:
-
-			continue # free image_t slot
-
-		if image.type == ref_shared.ImageType.PIC:
-
-			continue # don't free pics
-
-		# free it
-		GL.glDeleteTextures(1, [image.texnum])
-		image.__init__() # memset(image, 0, sizeof(*image))
-
-def GL3_ImageHasFreeSpace(): #void (returns qboolean)
-
-	global image_max
-
-	used = 0
-
-	for i in range(numgl3textures):
-
-		image = gl3textures[i]
-
-		if not image.name:
-			continue
-		if image.registration_sequence == gl3_model.cache.registration_sequence:
-
-			used += 1
-
-	if image_max < used:
-
-		image_max = used
-
-	# should same size of free slots as currently used
-	return (numgl3textures + used) < local.MAX_GL3TEXTURES
-
-def GL3_ShutdownImages(): #void
-
-	for i in range(numgl3textures):
-
-		image = gl3textures[i]
-
-		if not image.registration_sequence:
-
-			continue # free image_t slot
-
-		# free it
-		GL.glDeleteTextures(1, [image.texnum])
-		image.__init__() # memset(image, 0, sizeof(*image))
-
-	GL.glDeleteTextures(1, [gl3_scrap_texnum])
-
-def IsNPOT(v): #int (returns qboolean)
-
-	uv = v & 0xffffffff
-	# just try all the power of two values between 1 and 1 << 15 (32k)
-	for i in range(16):
-
-		pot = (1 << i)
-		if uv & pot:
-
-			return uv != pot
-
-	return True
-
-def GL3_ImageList_f(): #void
-
-	formatstrings = [
-		"RGB ",
-		"RGBA"
-	]
-
-	potstrings = [
-		" POT", "NPOT"
-	]
-
-	clientserver.printf("------------------\n")
-	texels = 0
-	used = 0
-
-	for i in range(numgl3textures):
-
-		image = gl3textures[i]
-
-		in_use = ""
-		isNPOT = False
-		if image.texnum == 0:
-
-			continue
-
-		if image.registration_sequence == gl3_model.cache.registration_sequence:
-
-			in_use = "*"
-			used += 1
-
-		w = image.width
-		h = image.height
-
-		isNPOT = IsNPOT(w) or IsNPOT(h)
-
-		texels += w*h
-
-		imageType = {
-			ref_shared.ImageType.SKIN: 'M',
-			ref_shared.ImageType.SPRITE: 'S',
-			ref_shared.ImageType.WALL: 'W',
-			ref_shared.ImageType.PIC: 'P',
-			ref_shared.ImageType.SKY: 'Y',
-		}.get(image.type, '?')
-		isScrap = 'S' if image.scrap else ' '
-		isLava = 'L' if image.is_lava else ' '
-
-		clientserver.printf(f"{isScrap}{imageType}{isLava} {w:3} {h:3} {formatstrings[int(image.has_alpha)]} {potstrings[int(isNPOT)]}: {image.name} {in_use}\n")
-
-	clientserver.printf(f"Total texel count (not counting mipmaps): {texels}\n")
-	freeup = GL3_ImageHasFreeSpace()
-	clientserver.printf("Used {} of {} images{}.\n".format(used, image_max, ", has free space" if freeup else ""))
+scrap_dirty = False
+
+
+def scrap_init() -> None:
+    global scrap_texture
+
+    scrap_blocks.clear()
+    scrap_texels[:] = 0  # transparent
+    scrap_texture = GL.glGenTextures(1)
+
+
+def _scrap_alloc(width: int, height: int, pic: Any) -> tuple[int, int] | None:
+    """Copies an RGBA pic into the scrap, inside a one texel border: its place."""
+    global scrap_dirty
+
+    place = scrap_blocks.alloc(width + 2, height + 2)
+    if place is None:
+        return None
+    x, y = place[0] + 1, place[1] + 1
+    rows = np.frombuffer(bytes(pic[:width * height * 4]), dtype=np.uint8)
+    scrap_texels[y:y + height, x * 4:(x + width) * 4] = rows.reshape(height, width * 4)
+    scrap_dirty = True
+    return x, y
+
+
+def _unfiltered_texture() -> None:
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
+
+
+def _filtered_without_mipmaps() -> None:
+    # gl_filter_min may be a mipmap filter; and no anisotropy without mipmaps
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_max)
+    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
+
+
+def _anisotropy() -> None:
+    if gl3_main.gl3config.anisotropic and gl3_main.gl_anisotropic.value:
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                           int(max(gl3_main.gl_anisotropic.value, 1.0)))
+
+
+def texture_mode(name: str) -> None:
+    """gl_texturemode: the filters, for every texture loaded too."""
+    global gl_filter_min, gl_filter_max
+
+    mode = image_cache.lookup_mode(image_cache.TEXTURE_MODES, name)
+    if mode is None:
+        clientserver.printf(f"bad filter name '{name}' (probably from gl_texturemode)\n")
+        return
+    gl_filter_min, gl_filter_max = mode
+    # the anisotropy within what the driver has
+    config = gl3_main.gl3config
+    if config.anisotropic:
+        if gl3_main.gl_anisotropic.value > config.max_anisotropy:
+            gl3_main.ri.Cvar_SetValue("r_anisotropic", config.max_anisotropy)
+    else:
+        gl3_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
+
+    nolerp_list = gl3_main.gl_nolerp_list.string
+    lerp_list = gl3_main.r_lerp_list.string
+    unfiltered_2d = gl3_main.r_2D_unfiltered.value != 0
+    local.GL3_SelectTMU(GL.GL_TEXTURE0)
+    for image in images.loaded():
+        nolerp = image_cache.unfiltered(image.name, image.type, unfiltered_2d, lerp_list,
+                                        nolerp_list)
+        if not bind(image.texnum):
+            continue  # bound already: left as it is
+        if image.type not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY):
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
+            _anisotropy()
+        elif nolerp:
+            _unfiltered_texture()
+        else:
+            _filtered_without_mipmaps()
+
+
+def bind(texture: int) -> bool:
+    """Binds the texture in unit 0; False if it was bound already."""
+    if gl3_main.gl_nobind.value and gl3_draw.draw_chars is not None:
+        texture = gl3_draw.draw_chars.texnum  # for timing without binds
+    state = gl3_main.gl3state
+    if state.currenttexture == texture:
+        return False
+    state.currenttexture = texture
+    local.GL3_SelectTMU(GL.GL_TEXTURE0)
+    GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
+    return True
+
+
+def bind_lightmap(number: int) -> None:
+    """A lightmap block's textures (one a light style) in units 1 to 4."""
+    if number < 0 or number >= local.MAX_LIGHTMAPS:
+        clientserver.printf(f"WARNING: Invalid lightmapnum {number} used!\n")
+        return
+    state = gl3_main.gl3state
+    if state.currentlightmap == number:
+        return
+    state.currentlightmap = number
+    for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
+        local.GL3_SelectTMU(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
+        GL.glBindTexture(GL.GL_TEXTURE_2D, state.lightmap_textureIDs[number][i])
+
+
+def upload_32(data: Any, width: int, height: int, mipmap: bool) -> bool:
+    """RGBA texels into the bound texture; whether any is translucent."""
+    count = width * height
+    if isinstance(data, np.ndarray):
+        pixels = data.reshape(-1)[:count * 4]
+    else:
+        pixels = np.frombuffer(data, dtype=np.uint8, count=count * 4)
+    has_alpha = bool(np.any(pixels[3::4] != 255))
+    texture_format = local.gl3_tex_alpha_format if has_alpha else local.gl3_tex_solid_format
+    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, texture_format, width, height, 0, GL.GL_RGBA,
+                    GL.GL_UNSIGNED_BYTE, pixels)
+    if mipmap:
+        GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl_filter_min)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl_filter_max)
+        _anisotropy()
+    else:
+        _filtered_without_mipmaps()
+    return has_alpha
+
+
+def upload_8(data: Any, width: int, height: int, mipmap: bool) -> bool:
+    """Palette indices, as RGBA; whether any is translucent."""
+    rgba = files_images.palette_to_rgba(data, width, height, gl3_draw.palette)
+    if rgba is None:
+        return False
+    return upload_32(rgba, width, height, mipmap)
+
+
+def scrap_upload() -> None:
+    """The scrap's texture, unfiltered with r_2D_unfiltered."""
+    global scrap_dirty
+
+    bind(scrap_texture)
+    upload_32(scrap_texels, SCRAP_WIDTH, SCRAP_HEIGHT, False)
+    if gl3_main.r_2D_unfiltered.value != 0:
+        _unfiltered_texture()
+    else:
+        _filtered_without_mipmaps()
+    scrap_dirty = False
+
+
+def _load_into_scrap(image: Any, name: str, pic: Any, width: int, height: int,
+                     bits: int) -> bool:
+    """The pic into the scrap; False if there's no room."""
+    if bits == 8:
+        pic = files_images.palette_to_rgba(pic, width, height, gl3_draw.palette)
+        if pic is None:
+            gl3_main.ri.Sys_Error(shared.ERR_FATAL,
+                                  f"Error: Couldn't convert texture '{name}' to 32bit?!\n")
+    elif bits != 32:
+        gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits "
+                              "per pixel, only 8 and 32 supported!\n")
+    place = _scrap_alloc(width, height, pic)
+    if place is None:
+        return False
+    x, y = place
+    image.texnum = scrap_texture
+    image.scrap = True
+    image.has_alpha = True
+    image.sl = float(x) / SCRAP_WIDTH
+    image.sh = float(x + image.width) / SCRAP_WIDTH
+    image.tl = float(y) / SCRAP_HEIGHT
+    image.th = float(y + image.height) / SCRAP_HEIGHT
+    return True
+
+
+def load_pic(name: str, pic: Any, width: int, real_width: int, height: int, real_height: int,
+             data_size: int, kind: ref_shared.ImageType, bits: int) -> Any:
+    """An image from 8 bit (palette) or 32 bit (RGBA) texels; real_width and
+    real_height are the original's size, for a high resolution replacement."""
+    unfiltered_2d = gl3_main.r_2D_unfiltered.value != 0.0
+    nolerp_list = gl3_main.gl_nolerp_list.string if gl3_main.gl_nolerp_list is not None \
+        else None
+    nolerp = image_cache.unfiltered(name, kind, unfiltered_2d, gl3_main.r_lerp_list.string,
+                                    nolerp_list)
+    _, image = images.free_slot("MAX_GLTEXTURES")
+    if len(name) >= shared.MAX_QPATH:
+        clientserver.error(shared.ERR_DROP, f'GL3_LoadPic: "{name}" is too long')
+        return None
+    image.name = name
+    image.registration_sequence = gl3_model.cache.registration_sequence
+    image.width = width
+    image.height = height
+    image.type = kind
+
+    if bits == 8:
+        pic = bytearray(pic[:width * height])  # changed in place below
+        if kind == ref_shared.ImageType.SKIN:
+            files_images.flood_fill_skin(pic, width, height, gl3_draw.palette)
+        image_cache.whiten_crosshair(name, pic, width, height, gl3_draw.palette)
+
+    # small pics in the scrap (when filtered as the scrap is)
+    in_scrap = (nolerp == unfiltered_2d and kind == ref_shared.ImageType.PIC
+                and width <= MAX_SCRAP_PIC and height <= MAX_SCRAP_PIC
+                and _load_into_scrap(image, name, pic, width, height, bits))
+    if not in_scrap:
+        image.is_lava = "lava" in name
+        image.scrap = False
+        image.texnum = GL.glGenTextures(1)
+        local.GL3_SelectTMU(GL.GL_TEXTURE0)
+        bind(image.texnum)
+        mipmap = kind not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY)
+        if bits == 8 and gl3_main.r_scale8bittextures.value:
+            # 8 bit images scaled up (three times for filtered ones at 720 lines)
+            scale = 3 if not nolerp and gl3_main.vid.height >= 240 * 3 else 2
+            scaled = bytearray(width * height * scale * scale)
+            if scale == 3:
+                files_images.scale3x(pic, scaled, width, height)
+            else:
+                files_images.scale2x(pic, scaled, width, height)
+            image.has_alpha = upload_8(scaled, width * scale, height * scale, mipmap)
+        elif bits == 8:
+            image.has_alpha = upload_8(pic, width, height, mipmap)
+        else:
+            image.has_alpha = upload_32(pic, width, height, mipmap)
+        image.sl, image.sh, image.tl, image.th = 0, 1, 0, 1
+        if nolerp:
+            _unfiltered_texture()
+
+    if real_width and real_height:
+        if real_width <= image.width and real_height <= image.height:
+            image.width = real_width
+            image.height = real_height
+        else:
+            clientserver.dprintf(
+                f"Warning, image '{name}' has hi-res replacement smaller than the original! "
+                f"({image.width} x {image.height}) < ({real_width} x {real_height})\n")
+    return image
+
+
+def find_image(name: str | None, kind: ref_shared.ImageType) -> Any:
+    """The image of a name, loaded if it isn't (None if it can't be)."""
+    def load(full_name: str, base: str, ext: str) -> Any:
+        return files_images.load_image(full_name, base, ext, kind,
+                                       gl3_main.r_retexturing.value, load_pic)
+
+    return images.find(name, kind, gl3_model.cache.registration_sequence, load,
+                       bool(gl3_main.r_validation.value), "GL3_FindImage")
+
+
+def register_skin(name: str) -> Any:
+    return find_image(name, ref_shared.ImageType.SKIN)
+
+
+def _delete_texture(image: Any) -> None:
+    GL.glDeleteTextures(1, [image.texnum])
+
+
+def free_unused_images() -> None:
+    """Frees what the level didn't register (not the pics, the missing
+    texture or the particles')."""
+    images.free_unused(gl3_model.cache.registration_sequence,
+                       [gl3_misc.notexture, gl3_misc.particle_texture], _delete_texture)
+
+
+def image_has_free_space() -> bool:
+    return images.has_free_space(gl3_model.cache.registration_sequence)
+
+
+def shutdown_images() -> None:
+    images.shutdown(_delete_texture)
+    GL.glDeleteTextures(1, [scrap_texture])
+
+
+def image_list_command() -> None:
+    """imagelist: the loaded images (scrap, type, lava, size, alpha, power of two)."""
+    sequence = gl3_model.cache.registration_sequence
+    clientserver.printf("------------------\n")
+    texels = used = 0
+    for image in images.loaded():
+        if image.texnum == 0:
+            continue
+        in_use = ""
+        if image.registration_sequence == sequence:
+            in_use = "*"
+            used += 1
+        w, h = image.width, image.height
+        npot = image_cache.is_npot(w) or image_cache.is_npot(h)
+        texels += w * h
+        kind = image_cache.TYPE_LETTERS.get(image.type, "?")
+        scrap = "S" if image.scrap else " "
+        lava = "L" if image.is_lava else " "
+        texture_format = "RGBA" if image.has_alpha else "RGB "
+        clientserver.printf(f"{scrap}{kind}{lava} {w:3} {h:3} {texture_format} "
+                            f"{'NPOT' if npot else ' POT'}: {image.name} {in_use}\n")
+    clientserver.printf(f"Total texel count (not counting mipmaps): {texels}\n")
+    free = image_has_free_space()
+    clientserver.printf(f"Used {used} of {images.max_used} images"
+                        f"{', has free space' if free else ''}.\n")
