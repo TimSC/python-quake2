@@ -17,7 +17,7 @@ import OpenGL.GL as GL
 from client.refresh import image_cache, ref_shared
 from client.refresh.files import images as files_images
 from client.refresh.files import pcx as files_pcx
-from client.refresh.gl1 import gl1_draw, gl1_light, gl1_main, gl1_model, gl1_scrap, qgl
+from client.refresh.gl1 import gl1_draw, gl1_light, gl1_main, gl1_misc, gl1_model, gl1_scrap, qgl
 from common import clientserver
 from common.header import shared
 from common.shared import shared as shared_c
@@ -87,7 +87,7 @@ _multitexture_on = False
 
 def set_texture_palette(packed: list[int]) -> None:
     """The shared palette of paletted textures (packed as the C's unsigneds)."""
-    if gl1_main.gl_config.palettedtexture:
+    if gl1_main.config.paletted_texture:
         table = bytearray(768)
         for i in range(256):
             table[i * 3:i * 3 + 3] = (packed[i] & 0xFF, (packed[i] >> 8) & 0xFF,
@@ -97,17 +97,17 @@ def set_texture_palette(packed: list[int]) -> None:
 
 
 def select_texture(unit: int) -> None:
-    state = gl1_main.gl_state
-    if not gl1_main.gl_config.multitexture or state.currenttarget == unit:
+    state = gl1_main.state
+    if not gl1_main.config.multitexture or state.current_target == unit:
         return
-    state.currenttmu = unit - GL.GL_TEXTURE0
-    state.currenttarget = unit
+    state.current_tmu = unit - GL.GL_TEXTURE0
+    state.current_target = unit
     qgl.extensions.active_texture(unit)
     qgl.extensions.client_active_texture(unit)
 
 
 def tex_env(mode: int) -> None:
-    unit = gl1_main.gl_state.currenttmu
+    unit = gl1_main.state.current_tmu
     if mode != _texture_env[unit]:
         GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_TEXTURE_ENV_MODE, mode)
         _texture_env[unit] = mode
@@ -115,21 +115,21 @@ def tex_env(mode: int) -> None:
 
 def bind(texture: int) -> bool:
     """Binds in the current unit; False if it was bound already."""
-    if gl1_main.gl_nobind.value and gl1_draw.draw_chars:
+    if gl1_main.cvars.gl_nobind.value and gl1_draw.draw_chars:
         texture = gl1_draw.draw_chars.texnum  # for timing without binds
-    state = gl1_main.gl_state
-    if state.currenttextures[state.currenttmu] == texture:
+    state = gl1_main.state
+    if state.current_textures[state.current_tmu] == texture:
         return False
-    state.currenttextures[state.currenttmu] = texture
+    state.current_textures[state.current_tmu] = texture
     GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
     return True
 
 
 def mbind(unit: int, texture: int) -> None:
     """Binds in the unit."""
-    if unit != gl1_main.gl_state.currenttarget:
+    if unit != gl1_main.state.current_target:
         select_texture(unit)
-    if gl1_main.gl_state.currenttextures[unit - GL.GL_TEXTURE0] != texture:
+    if gl1_main.state.current_textures[unit - GL.GL_TEXTURE0] != texture:
         bind(texture)
 
 
@@ -137,13 +137,13 @@ def enable_multitexture(enable: bool) -> None:
     """Unit 1 (the lightmaps) on or off."""
     global _multitexture_on
 
-    if not gl1_main.gl_config.multitexture or enable == _multitexture_on:
+    if not gl1_main.config.multitexture or enable == _multitexture_on:
         return
     _multitexture_on = enable
     select_texture(GL.GL_TEXTURE1)
-    if enable and not gl1_main.r_fullbright.value:
+    if enable and not gl1_main.cvars.r_fullbright.value:
         GL.glEnable(GL.GL_TEXTURE_2D)
-        tex_env(GL.GL_REPLACE if gl1_main.gl_lightmap.value else GL.GL_MODULATE)
+        tex_env(GL.GL_REPLACE if gl1_main.cvars.r_lightmap.value else GL.GL_MODULATE)
     else:
         GL.glDisable(GL.GL_TEXTURE_2D)
         tex_env(GL.GL_REPLACE)
@@ -171,9 +171,9 @@ def _filtered_without_mipmaps() -> None:
 
 
 def _anisotropy() -> None:
-    if gl1_main.gl_config.anisotropic and gl1_main.gl_anisotropic.value:
+    if gl1_main.config.anisotropic and gl1_main.cvars.r_anisotropic.value:
         GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                           int(shared.Q_max(gl1_main.gl_anisotropic.value, 1.0)))
+                           int(shared.Q_max(gl1_main.cvars.r_anisotropic.value, 1.0)))
 
 
 def texture_mode(name: str) -> None:
@@ -185,16 +185,16 @@ def texture_mode(name: str) -> None:
         clientserver.printf(f"bad filter name '{name}'\n")
         return
     gl_filter_min, gl_filter_max = mode
-    config = gl1_main.gl_config
+    config = gl1_main.config
     if config.anisotropic:
-        if gl1_main.gl_anisotropic.value > config.max_anisotropy:
+        if gl1_main.cvars.r_anisotropic.value > config.max_anisotropy:
             gl1_main.ri.Cvar_SetValue("r_anisotropic", config.max_anisotropy)
     else:
         gl1_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
 
-    nolerp_list = gl1_main.gl_nolerp_list.string
-    lerp_list = gl1_main.r_lerp_list.string
-    unfiltered_2d = gl1_main.r_2D_unfiltered.value != 0
+    nolerp_list = gl1_main.cvars.r_nolerp_list.string
+    lerp_list = gl1_main.cvars.r_lerp_list.string
+    unfiltered_2d = gl1_main.cvars.r_2d_unfiltered.value != 0
     for image in images.loaded():
         nolerp = image_cache.unfiltered(image.name, image.type, unfiltered_2d, lerp_list,
                                         nolerp_list)
@@ -300,7 +300,7 @@ def _mip_map(pic: bytearray, width: int, height: int) -> None:
 def _paletted(pic: Any, width: int, height: int) -> bytes:
     """RGBA texels as the 8 bit palette's (through the 16 to 8 bit table)."""
     out = bytearray(width * height)
-    table = gl1_main.gl_state.d_16to8table
+    table = gl1_main.state.table_16_to_8
     for i in range(width * height):
         r, g, b = (pic[i * 4] >> 3) & 31, (pic[i * 4 + 1] >> 2) & 63, (pic[i * 4 + 2] >> 3) & 31
         out[i] = table[r | (g << 5) | (b << 11)]
@@ -329,10 +329,10 @@ def _scaled_size(size: int, mipmap: bool) -> int:
     """The power of two (rounded down with gl1_round_down, smaller by
     gl1_picmip) a texture is uploaded at, 1 to 256."""
     scaled = shared_c.NextPow2(size)
-    if gl1_main.gl1_round_down.value and scaled > size and mipmap:
+    if gl1_main.cvars.gl1_round_down.value and scaled > size and mipmap:
         scaled >>= 1
     if mipmap:
-        scaled >>= int(gl1_main.gl1_picmip.value)
+        scaled >>= int(gl1_main.cvars.gl1_picmip.value)
     return min(max(scaled, 1), 256)
 
 
@@ -344,7 +344,7 @@ def _upload_soft(data: Any, width: int, height: int, mipmap: bool) -> Upload:
     count = width * height
     has_alpha = _has_alpha(data, count)
     texture_format = gl_tex_alpha_format if has_alpha else gl_tex_solid_format
-    paletted = bool(qgl.extensions.color_table and gl1_main.gl1_palettedtexture.value
+    paletted = bool(qgl.extensions.color_table and gl1_main.cvars.r_palettedtextures.value
                     and not has_alpha)
 
     def upload(level: int, pic: Any, w: int, h: int) -> None:
@@ -380,9 +380,9 @@ def _upload_soft(data: Any, width: int, height: int, mipmap: bool) -> Upload:
 
 def upload_32(data: Any, width: int, height: int, mipmap: bool) -> Upload:
     """RGBA texels into the bound texture, with its filters."""
-    if gl1_main.r_scale8bittextures.value:
+    if gl1_main.cvars.r_scale8bittextures.value:
         files_images.smooth_color_image(data, width * height, width)
-    if gl1_main.gl_config.npottextures:
+    if gl1_main.config.npot_textures:
         result = _upload_native(data, width, height, mipmap)
     else:
         result = _upload_soft(data, width, height, mipmap)
@@ -397,7 +397,7 @@ def upload_32(data: Any, width: int, height: int, mipmap: bool) -> Upload:
 
 def _upload_8(data: Any, width: int, height: int, mipmap: bool, is_sky: bool) -> Upload:
     """Palette indices: paletted for the sky where the driver can, else as RGBA."""
-    if gl1_main.gl_config.palettedtexture and is_sky:
+    if gl1_main.config.paletted_texture and is_sky:
         GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, qgl.GL_COLOR_INDEX8_EXT, width, height, 0,
                         GL.GL_COLOR_INDEX, GL.GL_UNSIGNED_BYTE, bytes(data[:width * height]))
         _filtered_without_mipmaps()
@@ -443,10 +443,10 @@ def load_pic(name: str, pic: Any, width: int, real_width: int, height: int, real
              data_size: int, kind: ref_shared.ImageType, bits: int) -> Any:
     """An image from 8 bit (palette) or 32 bit (RGBA) texels; real_width and
     real_height are the original's size, for a high resolution replacement."""
-    nolerp_list = gl1_main.gl_nolerp_list.string if gl1_main.gl_nolerp_list is not None \
+    nolerp_list = gl1_main.cvars.r_nolerp_list.string if gl1_main.cvars.r_nolerp_list is not None \
         else None
-    nolerp = image_cache.unfiltered(name, kind, gl1_main.r_2D_unfiltered.value != 0.0,
-                                    gl1_main.r_lerp_list.string, nolerp_list)
+    nolerp = image_cache.unfiltered(name, kind, gl1_main.cvars.r_2d_unfiltered.value != 0.0,
+                                    gl1_main.cvars.r_lerp_list.string, nolerp_list)
     slot, image = images.free_slot("R_LoadPic: MAX_GLTEXTURES")
     if len(name) >= shared.MAX_QPATH:
         clientserver.error(shared.ERR_DROP, f'R_LoadPic: "{name}" is too long')
@@ -470,7 +470,7 @@ def load_pic(name: str, pic: Any, width: int, real_width: int, height: int, real
         bind(image.texnum)
         mipmap = kind not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY)
         is_sky = kind == ref_shared.ImageType.SKY
-        if bits == 8 and gl1_main.r_scale8bittextures.value:
+        if bits == 8 and gl1_main.cvars.r_scale8bittextures.value:
             # 8 bit images scaled up (three times for filtered ones at 720 lines)
             scale = 3 if not nolerp and gl1_main.vid.height >= 240 * 3 else 2
             if height == 0:
@@ -508,10 +508,10 @@ def find_image(name: str | None, kind: ref_shared.ImageType) -> Any:
     """The image of a name, loaded if it isn't (None if it can't be)."""
     def load(full_name: str, base: str, ext: str) -> Any:
         return files_images.load_image(full_name, base, ext, kind,
-                                       gl1_main.r_retexturing.value, load_pic)
+                                       gl1_main.cvars.r_retexturing.value, load_pic)
 
     return images.find(name, kind, gl1_model.cache.registration_sequence, load,
-                       gl1_main.r_validation.value > 0, "R_FindImage")
+                       gl1_main.cvars.r_validation.value > 0, "R_FindImage")
 
 
 def register_skin(name: str) -> Any:
@@ -526,7 +526,7 @@ def free_unused_images() -> None:
     """Frees what the level didn't register (not the pics, the missing
     texture or the particles')."""
     images.free_unused(gl1_model.cache.registration_sequence,
-                       [gl1_main.r_notexture, gl1_main.r_particletexture], _delete_texture)
+                       [gl1_misc.notexture, gl1_misc.particle_texture], _delete_texture)
 
 
 def image_has_free_space() -> bool:
@@ -545,13 +545,13 @@ def init_images() -> None:
     intensity = gl1_main.ri.Cvar_Get("gl1_intensity", "2", shared.CVAR_ARCHIVE)
     if intensity.value <= 1:
         gl1_main.ri.Cvar_Set("gl1_intensity", "1")
-    state = gl1_main.gl_state
+    state = gl1_main.state
     state.sw_gamma = gamma
     state.inverse_intensity = gamma / intensity.value
     palette[:] = files_pcx.load_palette()
-    if gl1_main.gl_config.palettedtexture:
-        _, state.d_16to8table = gl1_main.ri.FS_LoadFile("pics/16to8.dat")
-        if not state.d_16to8table:
+    if gl1_main.config.paletted_texture:
+        _, state.table_16_to_8 = gl1_main.ri.FS_LoadFile("pics/16to8.dat")
+        if not state.table_16_to_8:
             clientserver.error(shared.ERR_FATAL, "R_InitImages: Couldn't load pics/16to8.pcx")
 
     if gamma == 1:
@@ -566,7 +566,7 @@ def init_images() -> None:
 
     # the minimum light level (gl1_minlight), for the lightmaps (a
     # vid_restart applies it to those loaded)
-    least = shared.Q_clamp(gl1_main.gl1_minlight.value, 0, 255)
+    least = shared.Q_clamp(gl1_main.cvars.gl1_minlight.value, 0, 255)
     state.minlight_set = least != 0
     for i in range(256):
         if state.minlight_set:

@@ -102,7 +102,7 @@ class DrawBuffer:
                flags: int, alpha: float) -> None:
         """The state for what comes next; a change draws what is buffered first."""
         if (self.type != type_ or self.textures[0] != color_texture
-                or (type_ == _MULTI_TEX and gl1_main.gl_config.multitexture
+                or (type_ == _MULTI_TEX and gl1_main.config.multitexture
                     and self.textures[1] != lightmap_texture)
                 or ((type_ == _SINGLE_TEX or type_ == _ALIAS) and self.flags != flags)
                 or (type_ == _ALPHA and self.alpha != alpha)):
@@ -141,7 +141,7 @@ class DrawBuffer:
         if alias:
             texture = self._begin_alias(flags) and texture
 
-        inverse_intensity = gl1_main.gl_state.inverse_intensity
+        inverse_intensity = gl1_main.state.inverse_intensity
         if alpha:
             # the textures are scaled up for a better lighting range: scale back
             GL.glColor4f(inverse_intensity, inverse_intensity, inverse_intensity, self.alpha)
@@ -152,7 +152,7 @@ class DrawBuffer:
             # that would break the global state: 0 keeps the old look, 1 has
             # no overbright on the scene but warps lit right, 2 and 4 have it
             # on the scene but not on warps (they'd oversaturate).
-            if gl1_main.gl1_overbrightbits.value:
+            if gl1_main.cvars.gl1_overbrightbits.value:
                 gl1_image.tex_env(GL.GL_COMBINE)
                 GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, 1)
             else:
@@ -164,14 +164,14 @@ class DrawBuffer:
         if texture:
             if multi_tex:
                 # unit 1: the lightmap
-                lightmap = gl1_main.gl_state.lightmap_textures + self.textures[1]
-                if gl1_main.gl_config.tilerendering:
+                lightmap = gl1_main.state.lightmap_textures + self.textures[1]
+                if gl1_main.config.tile_rendering:
                     lightmap += MAX_LIGHTMAPS * self.lightmap_copy  # this frame's copy
                 gl1_image.mbind(GL.GL_TEXTURE1, lightmap)
-                if gl1_main.gl1_overbrightbits.value:
+                if gl1_main.cvars.gl1_overbrightbits.value:
                     gl1_image.tex_env(GL.GL_COMBINE)
                     GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE,
-                                 int(gl1_main.gl1_overbrightbits.value))
+                                 int(gl1_main.cvars.gl1_overbrightbits.value))
                 GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
                 GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, self.tex_coords[1])
                 # unit 0: the colour texture
@@ -203,18 +203,18 @@ class DrawBuffer:
         """The models' state; whether they are textured (shells aren't)."""
         if flags & shared.RF_DEPTHHACK:
             # the view's weapon in a shorter depth range, not to poke into walls
-            near, far = gl1_main.gldepthmin, gl1_main.gldepthmax
+            near, far = gl1_main.view.depth_min, gl1_main.view.depth_max
             GL.glDepthRange(near, near + 0.3 * (far - near))
         if flags & shared.RF_WEAPONMODEL:
             GL.glMatrixMode(GL.GL_PROJECTION)
             GL.glPushMatrix()
             GL.glLoadIdentity()
-            if gl1_main.gl_lefthand.value == 1.0:
+            if gl1_main.cvars.hand.value == 1.0:
                 GL.glScalef(-1, 1, 1)
-            gun_fov = gl1_main.r_gunfov.value
-            gl1_main.R_SetPerspective(gl1_main.r_newrefdef.fov_y if gun_fov < 0 else gun_fov)
+            gun_fov = gl1_main.cvars.r_gunfov.value
+            gl1_main.set_perspective(gl1_main.view.refdef.fov_y if gun_fov < 0 else gun_fov)
             GL.glMatrixMode(GL.GL_MODELVIEW)
-            if gl1_main.gl_lefthand.value == 1.0:
+            if gl1_main.cvars.hand.value == 1.0:
                 GL.glCullFace(GL.GL_BACK)
         GL.glShadeModel(GL.GL_SMOOTH)
         gl1_image.tex_env(GL.GL_MODULATE)
@@ -237,10 +237,10 @@ class DrawBuffer:
             GL.glMatrixMode(GL.GL_PROJECTION)
             GL.glPopMatrix()
             GL.glMatrixMode(GL.GL_MODELVIEW)
-            if gl1_main.gl_lefthand.value == 1.0:
+            if gl1_main.cvars.hand.value == 1.0:
                 GL.glCullFace(GL.GL_FRONT)
         if flags & shared.RF_DEPTHHACK:
-            GL.glDepthRange(gl1_main.gldepthmin, gl1_main.gldepthmax)
+            GL.glDepthRange(gl1_main.view.depth_min, gl1_main.view.depth_max)
 
     def add_2d_quad(self, left: float, top: float, right: float, bottom: float, tex_left: float,
                     tex_top: float, tex_right: float, tex_bottom: float) -> None:

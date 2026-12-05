@@ -45,12 +45,12 @@ def alloc_lightmap_buffer(buffer: int, clean: bool) -> None:
 
 def init_block() -> None:
     gl1_surf.gl_lms.blocks.clear()
-    if gl1_main.gl_config.multitexture:
+    if gl1_main.config.multitexture:
         alloc_lightmap_buffer(gl1_surf.gl_lms.current_lightmap_texture, False)
 
 
 def _upload(texture: int, data: bytes) -> None:
-    gl1_image.bind(gl1_main.gl_state.lightmap_textures + texture)
+    gl1_image.bind(gl1_main.state.lightmap_textures + texture)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
     GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, BLOCK_WIDTH, BLOCK_HEIGHT, 0,
@@ -61,10 +61,10 @@ def upload_block(dynamic: bool) -> None:
     """Uploads the block: the dynamic one's used rows, or the current one
     (then the next block is current)."""
     lms = gl1_surf.gl_lms
-    buffer = lms.current_lightmap_texture if gl1_main.gl_config.multitexture else 0
+    buffer = lms.current_lightmap_texture if gl1_main.config.multitexture else 0
     data = bytes(lms.lightmap_buffer[buffer])
     if dynamic:
-        gl1_image.bind(gl1_main.gl_state.lightmap_textures)
+        gl1_image.bind(gl1_main.state.lightmap_textures)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, BLOCK_WIDTH, max(lms.blocks.allocated),
@@ -73,7 +73,7 @@ def upload_block(dynamic: bool) -> None:
 
     texture = lms.current_lightmap_texture
     _upload(texture, data)
-    if gl1_main.gl_config.tilerendering and buffer != 0:
+    if gl1_main.config.tile_rendering and buffer != 0:
         for copy in range(1, MAX_LIGHTMAP_COPIES):
             _upload(MAX_LIGHTMAPS * copy + texture, data)
     lms.current_lightmap_texture += 1
@@ -116,7 +116,7 @@ def create_surface_lightmap(surface: ref_shared.Surface) -> None:
                                f"to LM_AllocBlock({width},{height}) failed\n")
     surface.light_s, surface.light_t = place
     surface.lightmap_texture = gl1_surf.gl_lms.current_lightmap_texture
-    buffer = surface.lightmap_texture if gl1_main.gl_config.multitexture else 0
+    buffer = surface.lightmap_texture if gl1_main.config.multitexture else 0
     base = (surface.light_t * BLOCK_WIDTH + surface.light_s) * LIGHTMAP_BYTES
     gl1_light.set_cache_state(surface)
     gl1_light.build_lightmap(surface, memoryview(gl1_surf.gl_lms.lightmap_buffer[buffer])[base:],
@@ -127,19 +127,19 @@ def begin_building_lightmaps(brush: Any) -> None:
     lms = gl1_surf.gl_lms
     lms.blocks.clear()
     free_lightmap_buffers()
-    gl1_main.r_framecount = 1  # no dlight cache
+    gl1_main.view.frame_count = 1  # no dlight cache
 
     # the base light styles, so the lightmaps aren't built again when first seen
     styles = [ref.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
     for style in styles:
         style.rgb[:] = 1
         style.white = 3
-    gl1_main.r_newrefdef.lightstyles = styles
+    gl1_main.view.refdef.lightstyles = styles
 
-    if not gl1_main.gl_state.lightmap_textures:
-        gl1_main.gl_state.lightmap_textures = gl1_image.TEXNUM_LIGHTMAPS
+    if not gl1_main.state.lightmap_textures:
+        gl1_main.state.lightmap_textures = gl1_image.TEXNUM_LIGHTMAPS
     lms.current_lightmap_texture = 1
-    if gl1_main.gl_config.multitexture:
+    if gl1_main.config.multitexture:
         alloc_lightmap_buffer(lms.current_lightmap_texture, False)
         return
 

@@ -10,7 +10,7 @@ import numpy as np
 import OpenGL.GL as GL
 
 from client.refresh import mesh
-from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_light, gl1_main
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_light, gl1_main, gl1_misc
 from common.header import shared
 from q2data import md2 as q2md2
 
@@ -40,7 +40,7 @@ def fan_strip_triangles(counts: list[int]) -> np.ndarray:
 
 def _vertex_colors(rgb: np.ndarray) -> np.ndarray:
     """Light levels (0 to 255) through minlight, if set, and the gamma table."""
-    if gl1_main.gl_state.minlight_set:
+    if gl1_main.state.minlight_set:
         rgb = np.frombuffer(gl1_light.minlight, dtype=np.uint8)[rgb]
     return np.frombuffer(gl1_image.gamma_table, dtype=np.uint8)[rgb]
 
@@ -91,7 +91,7 @@ def _buffer_fans(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
     normals = verts[:, 3].tolist()
     dots_list = dots.tolist()
     light_list = light.tolist()
-    minlight = gl1_light.minlight if gl1_main.gl_state.minlight_set else None
+    minlight = gl1_light.minlight if gl1_main.state.minlight_set else None
     color_only = entity.flags & mesh.COLOR_SHELLS
     order = header.glcmds
     o = 0
@@ -135,9 +135,9 @@ def _draw_shadow(entity: Any, header: Any, vector: np.ndarray) -> None:
     """The model flattened onto the floor below it (where the light point
     found it), along vector."""
     # no stencil test in the interleaved stereo modes
-    stencil = (gl1_main.gl_state.stencil and gl1_main.gl1_stencilshadow.value
-               and (gl1_main.gl_state.stereo_mode < gl1_main.STEREO_MODE_ROW_INTERLEAVED
-                    or gl1_main.gl_state.stereo_mode > gl1_main.STEREO_MODE_PIXEL_INTERLEAVED))
+    stencil = (gl1_main.state.stencil and gl1_main.cvars.gl1_stencilshadow.value
+               and (gl1_main.state.stereo_mode < gl1_main.StereoMode.ROW_INTERLEAVED
+                    or gl1_main.state.stereo_mode > gl1_main.StereoMode.PIXEL_INTERLEAVED))
     lheight = entity.origin[2] - gl1_light.lighting.spot[2]
     height = -lheight + 0.1
     buffer = gl1_buffer.buffer
@@ -188,27 +188,27 @@ def draw_alias_model(entity: Any, model: Any) -> None:
     box = np.zeros((8, 3), dtype=np.float32)
     weapon = entity.flags & shared.RF_WEAPONMODEL
     if not weapon:
-        culled, box = mesh.cull_alias_model(model, entity, gl1_main.frustum)
+        culled, box = mesh.cull_alias_model(model, entity, gl1_main.view.frustum)
         if culled:
             return
-    elif gl1_main.gl_lefthand.value == 2:
+    elif gl1_main.cvars.hand.value == 2:
         return
     header = model.extra_data
 
-    light = mesh.shade_light(entity, gl1_light.light_point, gl1_main.r_newrefdef,
-                             gl1_main.r_lightlevel, gl1_main.gl1_overbrightbits.value)
+    light = mesh.shade_light(entity, gl1_light.light_point, gl1_main.view.refdef,
+                             gl1_main.cvars.r_lightlevel, gl1_main.cvars.gl1_overbrightbits.value)
     dots = mesh.shade_dots(entity)
     vector = mesh.shade_vector(entity)
-    gl1_main.c_alias_polys += header.num_tris
+    gl1_main.view.alias_polys += header.num_tris
 
     GL.glPushMatrix()
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
-    gl1_main.R_RotateForEntity(entity)
+    gl1_main.rotate_for_entity(entity)
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
 
-    skin = mesh.select_skin(entity, model, gl1_main.r_notexture)
+    skin = mesh.select_skin(entity, model, gl1_misc.notexture)
     mesh.check_frames(entity, model)
-    if not gl1_main.r_lerpmodels.value:
+    if not gl1_main.cvars.r_lerpmodels.value:
         entity.backlerp = 0
     buffer = gl1_buffer.buffer
     buffer.update(gl1_buffer.BufferType.ALIAS, skin.texnum, 0, entity.flags, 1)
@@ -218,10 +218,10 @@ def draw_alias_model(entity: Any, model: Any) -> None:
     GL.glShadeModel(GL.GL_FLAT)
     GL.glPopMatrix()
 
-    if gl1_main.gl_showbbox.value:
+    if gl1_main.cvars.gl_showbbox.value:
         _draw_box(box)
 
-    if gl1_main.gl_shadows.value and not entity.flags & (
+    if gl1_main.cvars.r_shadows.value and not entity.flags & (
             shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW):
         GL.glPushMatrix()
         # not turned on the other axes

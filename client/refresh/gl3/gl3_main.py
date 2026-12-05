@@ -1,35 +1,17 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- * Copyright (C) 2016-2017 Daniel Gibson
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Refresher setup and main part of the frame generation, for OpenGL3
- *
- * =======================================================================
-"""
+"""The gl3 renderer's set-up and the frame (Yamagi's gl3_main.c): its cvars,
+the video mode, the 3D draw batches, the view's matrices, the entities,
+beams, sprites and particles, and the entry points the client calls.
 
-from __future__ import annotations
+Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
+GPL version 2 or later.
+"""
 
 import copy
 import ctypes
 import math
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any
 
 import numpy as np
 import OpenGL.GL as GL
@@ -41,1893 +23,1270 @@ from client.refresh.files import models as files_models
 from client.refresh.files import pcx as files_pcx
 from client.refresh.files import surf as files_surf
 from client.refresh.gl3 import (
-	gl3_draw,
-	gl3_image,
-	gl3_light,
-	gl3_mesh,
-	gl3_misc,
-	gl3_model,
-	gl3_sdl,
-	gl3_shaders,
-	gl3_surf,
-	gl3_warp,
+    gl3_draw,
+    gl3_image,
+    gl3_light,
+    gl3_mesh,
+    gl3_misc,
+    gl3_model,
+    gl3_sdl,
+    gl3_shaders,
+    gl3_surf,
+    gl3_warp,
 )
 from client.refresh.gl3.header import hmm, local, model
+from client.refresh.gl3.header.local import DrawCommand, DrawFlag
 from common import clientserver
 from common.header import common as common_h
 from common.header import shared
 from common.shared import shared as shared_c
 
-#include "../ref_shared.h"
-#include "header/local.h"
-
-#define HANDMADE_MATH_IMPLEMENTATION
-#include "header/HandmadeMath.h"
-
-#define DG_DYNARR_IMPLEMENTATION
-#include "header/DG_dynarr.h"
-
 REF_VERSION = "Yamagi Quake II OpenGL3 Refresher"
 
-ri = None #refimport_t
-
-gl3config = local.gl3config_t() #gl3config_t
-gl3state = local.gl3state_t() #gl3state_t
-
-# unsigned gl3_rawpalette[256]; Q2PORT: a uint32 numpy array, RGBA bytes in memory order
-gl3_rawpalette = np.zeros(256, dtype=np.uint32)
-
-gl3_worldmodel = None #gl3model_t *
-
-gl3depthmin, gl3depthmax = 0.0, 1.0 #float
-
-frustum = [] #cplane_t [4]
-for i in range(4):
-	frustum.append(shared.cplane_t())
-
-# view origin
-vup = np.zeros((3,), dtype=np.float32) #vec3_t
-vpn = np.zeros((3,), dtype=np.float32) #vec3_t
-vright = np.zeros((3,), dtype=np.float32) #vec3_t
-gl3_origin = np.zeros((3,), dtype=np.float32) #vec3_t
-
-gl3_visframecount = 0 #int, bumped when going to a new PVS
-gl3_framecount = 0 #int, used for dlight push checking
-
-c_brush_polys, c_alias_polys = 0, 0 #int
-
-v_blend = [0.0, 0.0, 0.0, 0.0] #static float [4], final blending color
-
-gl3_viewcluster, gl3_viewcluster2, gl3_oldviewcluster, gl3_oldviewcluster2 = 0, 0, 0, 0 #int
-
-gl3_identityMat4 = local.gl3_identityMat4 #const hmm_mat4
-
-gl_msaa_samples = None #cvar_t *
-r_vsync = None #cvar_t *
-r_retexturing = None #cvar_t *
-r_scale8bittextures = None #cvar_t *
-vid_fullscreen = None #cvar_t *
-r_mode = None #cvar_t *
-r_customwidth = None #cvar_t *
-r_customheight = None #cvar_t *
-vid_gamma = None #cvar_t *
-gl_anisotropic = None #cvar_t *
-gl_texturemode = None #cvar_t *
-gl_drawbuffer = None #cvar_t *
-r_clear = None #cvar_t *
-gl3_particle_size = None #cvar_t *
-gl3_particle_fade_factor = None #cvar_t *
-gl3_particle_square = None #cvar_t *
-gl3_colorlight = None #cvar_t *
-gl_polyblend = None #cvar_t *
-
-gl_lefthand = None #cvar_t *
-r_gunfov = None #cvar_t *
-r_farsee = None #cvar_t *
-
-gl3_intensity = None #cvar_t *
-gl3_intensity_2D = None #cvar_t *
-r_lightlevel = None #cvar_t *
-gl3_overbrightbits = None #cvar_t *
-
-r_norefresh = None #cvar_t *
-r_drawentities = None #cvar_t *
-r_drawworld = None #cvar_t *
-gl_nolerp_list = None #cvar_t *
-r_lerp_list = None #cvar_t *
-r_2D_unfiltered = None #cvar_t *
-r_videos_unfiltered = None #cvar_t *
-gl_nobind = None #cvar_t *
-gl_showtris = None #cvar_t *
-r_lockpvs = None #cvar_t *
-r_novis = None #cvar_t *
-r_speeds = None #cvar_t *
-gl_finish = None #cvar_t *
-
-r_cull = None #cvar_t *
-gl_zfix = None #cvar_t *
-r_fullbright = None #cvar_t *
-r_modulate = None #cvar_t *
-gl_lightmap = None #cvar_t *
-gl_shadows = None #cvar_t *
-gl3_debugcontext = None #cvar_t *
-r_fixsurfsky = None #cvar_t *
-r_palettedtexture = None #cvar_t *
-r_validation = None #cvar_t *
-gl3_usefbo = None #cvar_t *
-
-gl3_show_draw_stats = None #cvar_t *
-
-gl_znear = None #static cvar_t *
-
-# DA_TYPEDEF(gl3_3D_vtx_t, Vtx3DArray_t);
-# DA_TYPEDEF(GLushort, UShortArray_t);
-# DA_TYPEDEF(gl3drawCmd_t, DrawCommandArray_t);
-# DA_TYPEDEF(hmm_mat4, Mat4Array_t);
-# dynamic arrays to batch all consecutive 3D draws (with gl3_3D_vtx_t) with same texture to reduce drawcalls
-# Q2PORT: vtxBuf is a list of gl3_3D_vtx_t numpy arrays (vtxBufCount vertices
-# in all), joined when the batch is drawn; idxBuf is a list of ints
-vtxBuf = [] #static Vtx3DArray_t
-vtxBufCount = 0
-idxBuf = [] #static UShortArray_t
-drawCmds = [] #static DrawCommandArray_t
-transModelMats = [] #static Mat4Array_t
-
-UINT16_MAX = 65535
-
-# the 2D/3D state of the C's vid (ref_shared.h: viddef_t vid)
-class viddef_t:
-
-	def __init__(self):
-
-		self.width, self.height = 0, 0 #int, coordinates from main game
-
-vid = viddef_t() #viddef_t
-
-r_newrefdef = ref.RefDef() #refdef_t
-
-"""
- Yaw-Pitch-Roll
- equivalent to R_z * R_y * R_x where R_x is the trans matrix for rotating around X axis for aroundXdeg
-"""
-def rotAroundAxisZYX(aroundZdeg, aroundYdeg, aroundXdeg): #float, float, float (returns hmm_mat4)
-
-	# Naming of variables is consistent with http://planning.cs.uiuc.edu/node102.html
-	# and https://de.wikipedia.org/wiki/Roll-Nick-Gier-Winkel#.E2.80.9EZY.E2.80.B2X.E2.80.B3-Konvention.E2.80.9C
-	alpha = hmm.to_radians(aroundZdeg)
-	beta = hmm.to_radians(aroundYdeg)
-	gamma = hmm.to_radians(aroundXdeg)
-
-	sinA = math.sin(alpha)
-	cosA = math.cos(alpha)
-	# TODO: or sincosf(alpha, &sinA, &cosA); ?? (not a standard function)
-	sinB = math.sin(beta)
-	cosB = math.cos(beta)
-	sinG = math.sin(gamma)
-	cosG = math.cos(gamma)
-
-	ret = np.array([
-		[ cosA*cosB,                  sinA*cosB,                   -sinB,    0 ], # first *column*
-		[ cosA*sinB*sinG - sinA*cosG, sinA*sinB*sinG + cosA*cosG, cosB*sinG, 0 ],
-		[ cosA*sinB*cosG + sinA*sinG, sinA*sinB*cosG - cosA*sinG, cosB*cosG, 0 ],
-		[  0,                          0,                          0,        1 ]
-	], dtype=np.float32)
-
-	return ret
-
-def GL3_RotateUni3DforEntity(e): #entity_t *
-
-	# angles: pitch (around y), yaw (around z), roll (around x)
-	# rot matrices to be multiplied in order Z, Y, X (yaw, pitch, roll)
-	transMat = rotAroundAxisZYX(e.angles[1], -e.angles[0], -e.angles[2])
-
-	for i in range(3):
-
-		transMat[3][i] = e.origin[i] # set translation
-
-	modelMat = gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16].reshape(4, 4)
-	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = hmm.multiply(modelMat, transMat).flatten()
-
-	gl3_shaders.update_ubo_3d()
-
-"""
- if replaceTransModelMat is true, the existing value of drawCmd->transModelMat
- is ignored and it's replaced with the one calculated here (otherwise they're multiplied)
-"""
-def GL3_RotateForEntity(e, drawCmd): #entity_t *, gl3drawCmd_t*
-
-	# TODO: shortcut for "not rotated at all"?
-
-	# angles: pitch (around y), yaw (around z), roll (around x)
-	# rot matrices to be multiplied in order Z, Y, X (yaw, pitch, roll)
-	transMat = rotAroundAxisZYX(e.angles[1], -e.angles[0], -e.angles[2])
-
-	for i in range(3):
-
-		transMat[3][i] = e.origin[i] # set translation
-
-	GL3_SetDrawCmdTransMatrix(drawCmd, transMat)
-
-def GL3_Strings(show_ext): #qboolean
-
-	Printf_Ext = clientserver.printf if show_ext else clientserver.dprintf
-	#GLint i, numExtensions;
-
-	clientserver.printf(f"GL_VENDOR: {gl3config.vendor_string}\n")
-	clientserver.printf(f"GL_RENDERER: {gl3config.renderer_string}\n")
-	clientserver.printf(f"GL_VERSION: {gl3config.version_string}\n")
-	clientserver.printf(f"GL_SHADING_LANGUAGE_VERSION: {gl3config.glsl_version_string}\n")
-
-	numExtensions = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
-
-	Printf_Ext("GL_EXTENSIONS:")
-	for i in range(numExtensions):
-
-		Printf_Ext(" {}".format(GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii")))
-
-	Printf_Ext("\n")
-
-	clientserver.printf(f"GL_NUM_EXTENSIONS: {numExtensions}\n")
-
-def GL3_Strings_f(): #void
-
-	GL3_Strings(True)
-
-def GL3_Register(): #void
-
-	global gl_lefthand, r_gunfov, r_farsee, gl_drawbuffer, r_vsync, gl_msaa_samples, r_retexturing, \
-		r_scale8bittextures, gl3_debugcontext, r_mode, r_customwidth, r_customheight, gl3_particle_size, \
-		gl3_particle_fade_factor, gl3_particle_square, gl3_colorlight, gl_polyblend, r_norefresh, \
-		r_drawentities, r_drawworld, r_fullbright, r_fixsurfsky, r_palettedtexture, r_validation, \
-		gl_nolerp_list, r_lerp_list, r_2D_unfiltered, r_videos_unfiltered, gl_nobind, gl_showtris, \
-		gl_texturemode, gl_anisotropic, vid_fullscreen, vid_gamma, gl3_intensity, gl3_intensity_2D, \
-		r_lightlevel, gl3_overbrightbits, gl_lightmap, gl_shadows, r_modulate, gl_zfix, r_clear, r_cull, \
-		r_lockpvs, r_novis, r_speeds, gl_finish, gl_znear, gl3_usefbo, gl3_show_draw_stats
-
-	gl_lefthand = ri.Cvar_Get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
-	r_gunfov = ri.Cvar_Get("r_gunfov", "80", shared.CVAR_ARCHIVE)
-	r_farsee = ri.Cvar_Get("r_farsee", "0", shared.CVAR_LATCH | shared.CVAR_ARCHIVE)
-
-	gl_drawbuffer = ri.Cvar_Get("gl_drawbuffer", "GL_BACK", 0)
-	r_vsync = ri.Cvar_Get("r_vsync", "1", shared.CVAR_ARCHIVE)
-	gl_msaa_samples = ri.Cvar_Get ( "r_msaa_samples", "0", shared.CVAR_ARCHIVE )
-	r_retexturing = ri.Cvar_Get("r_retexturing", "1", shared.CVAR_ARCHIVE)
-	r_scale8bittextures = ri.Cvar_Get("r_scale8bittextures", "0", shared.CVAR_ARCHIVE)
-	gl3_debugcontext = ri.Cvar_Get("gl3_debugcontext", "0", 0)
-	r_mode = ri.Cvar_Get("r_mode", "4", shared.CVAR_ARCHIVE)
-	r_customwidth = ri.Cvar_Get("r_customwidth", "1024", shared.CVAR_ARCHIVE)
-	r_customheight = ri.Cvar_Get("r_customheight", "768", shared.CVAR_ARCHIVE)
-	gl3_particle_size = ri.Cvar_Get("gl3_particle_size", "40", shared.CVAR_ARCHIVE)
-	gl3_particle_fade_factor = ri.Cvar_Get("gl3_particle_fade_factor", "1.2", shared.CVAR_ARCHIVE)
-	gl3_particle_square = ri.Cvar_Get("gl3_particle_square", "0", shared.CVAR_ARCHIVE)
-	# if set to 0, lights (from lightmaps, dynamic lights and on models) are white instead of colored
-	gl3_colorlight = ri.Cvar_Get("gl3_colorlight", "1", shared.CVAR_ARCHIVE)
-	gl_polyblend = ri.Cvar_Get("gl_polyblend", "1", shared.CVAR_ARCHIVE)
-
-	r_norefresh = ri.Cvar_Get("r_norefresh", "0", 0)
-	r_drawentities = ri.Cvar_Get("r_drawentities", "1", 0)
-	r_drawworld = ri.Cvar_Get("r_drawworld", "1", 0)
-	r_fullbright = ri.Cvar_Get("r_fullbright", "0", 0)
-	r_fixsurfsky = ri.Cvar_Get("r_fixsurfsky", "0", shared.CVAR_ARCHIVE)
-	r_palettedtexture = ri.Cvar_Get("r_palettedtexture", "0", 0)
-	r_validation = ri.Cvar_Get("r_validation", "0", shared.CVAR_ARCHIVE)
-
-	# don't bilerp characters and crosshairs
-	gl_nolerp_list = ri.Cvar_Get("r_nolerp_list", "pics/conchars.pcx pics/ch1.pcx pics/ch2.pcx pics/ch3.pcx", shared.CVAR_ARCHIVE)
-	# textures that should always be filtered, even if r_2D_unfiltered or an unfiltered gl mode is used
-	r_lerp_list = ri.Cvar_Get("r_lerp_list", "", shared.CVAR_ARCHIVE)
-	# don't bilerp any 2D elements
-	r_2D_unfiltered = ri.Cvar_Get("r_2D_unfiltered", "0", shared.CVAR_ARCHIVE)
-	# don't bilerp videos
-	r_videos_unfiltered = ri.Cvar_Get("r_videos_unfiltered", "0", shared.CVAR_ARCHIVE)
-	gl_nobind = ri.Cvar_Get("gl_nobind", "0", 0)
-	gl_showtris = ri.Cvar_Get("gl_showtris", "0", 0)
-
-	gl_texturemode = ri.Cvar_Get("gl_texturemode", "GL_LINEAR_MIPMAP_NEAREST", shared.CVAR_ARCHIVE)
-	gl_anisotropic = ri.Cvar_Get("r_anisotropic", "0", shared.CVAR_ARCHIVE)
-
-	vid_fullscreen = ri.Cvar_Get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
-	vid_gamma = ri.Cvar_Get("vid_gamma", "1.2", shared.CVAR_ARCHIVE)
-	gl3_intensity = ri.Cvar_Get("gl3_intensity", "1.5", shared.CVAR_ARCHIVE)
-	gl3_intensity_2D = ri.Cvar_Get("gl3_intensity_2D", "1.5", shared.CVAR_ARCHIVE)
-
-	r_lightlevel = ri.Cvar_Get("r_lightlevel", "0", 0)
-	gl3_overbrightbits = ri.Cvar_Get("gl3_overbrightbits", "1.3", shared.CVAR_ARCHIVE)
-
-	gl_lightmap = ri.Cvar_Get("r_lightmap", "0", 0)
-	gl_shadows = ri.Cvar_Get("r_shadows", "0", shared.CVAR_ARCHIVE)
-
-	r_modulate = ri.Cvar_Get("r_modulate", "1", shared.CVAR_ARCHIVE)
-	gl_zfix = ri.Cvar_Get("gl_zfix", "0", 0)
-	r_clear = ri.Cvar_Get("r_clear", "0", 0)
-	r_cull = ri.Cvar_Get("r_cull", "1", 0)
-	r_lockpvs = ri.Cvar_Get("r_lockpvs", "0", 0)
-	r_novis = ri.Cvar_Get("r_novis", "0", 0)
-	r_speeds = ri.Cvar_Get("r_speeds", "0", 0)
-	gl_finish = ri.Cvar_Get("gl_finish", "0", shared.CVAR_ARCHIVE)
-	gl_znear = ri.Cvar_Get("gl_znear", "4", shared.CVAR_ARCHIVE)
-
-	gl3_usefbo = ri.Cvar_Get("gl3_usefbo", "1", shared.CVAR_ARCHIVE) # use framebuffer object for postprocess effects (water)
-
-	gl3_show_draw_stats = ri.Cvar_Get("gl3_show_draw_stats", "0", shared.CVAR_ARCHIVE)
-
-	"""
-#if 0 // TODO!
-	(the gl1 cvars of the C's #if 0 block are not ported, as in the C)
-#endif // 0
-	"""
-
-	ri.Cmd_AddCommand("imagelist", gl3_image.image_list_command)
-	ri.Cmd_AddCommand("screenshot", gl3_misc.screenshot)
-	ri.Cmd_AddCommand("modellist", gl3_model.GL3_Mod_Modellist_f)
-	ri.Cmd_AddCommand("gl_strings", GL3_Strings_f)
-
-"""
- * Changes the video mode
-"""
-
-# the following is only used in the next to functions,
-# no need to put it in a header
-rserr_ok = 0
-
-rserr_invalid_mode = 1
-
-rserr_unknown = 2
-
-def SetMode_impl(pwidth, pheight, mode, fullscreen): #int *, int *, int, int (returns int, *pwidth, *pheight)
-
-	clientserver.printf(f"Setting mode {int(mode)}:")
-
-	# mode -1 is not in the vid mode table - so we keep the values in pwidth
-	#   and pheight and don't even try to look up the mode info
-	if mode >= 0:
-
-		ok, w, h = ri.Vid_GetModeInfo(int(mode))
-		if not ok:
-
-			clientserver.printf(" invalid mode\n")
-			return rserr_invalid_mode, pwidth, pheight
-
-		pwidth, pheight = w, h
-
-	# We trying to get resolution from desktop
-	if mode == -2:
-
-		ok, w, h = ri.GLimp_GetDesktopMode()
-		if not ok:
-
-			clientserver.printf(" can't detect mode\n" )
-			return rserr_invalid_mode, pwidth, pheight
-
-		pwidth, pheight = w, h
-
-	clientserver.printf(f" {pwidth}x{pheight} (vid_fullscreen {int(fullscreen)})\n")
-
-	# Q2PORT: the C's GLimp_InitGraphics() can change the size through the
-	# pointers; the port's returns only the result
-	if not ri.GLimp_InitGraphics(int(fullscreen), pwidth, pheight):
-
-		return rserr_invalid_mode, pwidth, pheight
-
-	if mode == -2 or fullscreen:
-
-		local.GL3_BindVBO(0)
-
-	# This is totally obscure: For some strange reasons the renderer
-	#   maintains two(!) representations of the resolution. One comes
-	#   from the client and is saved in r_newrefdef. The other one
-	#   is determined here and saved in vid. Several calculations take
-	#   both representations into account.
-	#
-	#   The values will always be the same. The GLimp_InitGraphics()
-	#   call above communicates the requested resolution to the client
-	#   where it ends up in the vid subsystem and the vid system writes
-	#   it into r_newrefdef.
-	#
-	#   We can't avoid the client roundtrip, because we can get the
-	#   real size of the drawable (which can differ from the resolution
-	#   due to high dpi awareness) only after the render context was
-	#   created by GLimp_InitGraphics() and need to communicate it
-	#   somehow to the client. So we just overwrite the values saved
-	#   in vid with a call to GL3_GetDrawableSize(), just like the
-	#   client does. This makes sure that both values are the same
-	#   and everything is okay.
-	#
-	#   We also need to take the special case fullscreen window into
-	#   account. With the fullscreen windows we cannot use the
-	#   drawable size, it would scale all cases to the size of the
-	#   window. Instead use the drawable size when the user wants
-	#   native resolution (the fullscreen window fills the screen)
-	#   and use the requested resolution in all other cases.
-	if gl3_sdl.context.high_dpi_aware:
-
-		if vid_fullscreen.value != 2:
-
-			pwidth, pheight = gl3_sdl.context.drawable_size()
-
-		else:
-
-			if r_mode.value == -2:
-
-				# User requested native resolution.
-				pwidth, pheight = gl3_sdl.context.drawable_size()
-
-	return rserr_ok, pwidth, pheight
-
-def GL3_SetMode(): #void (returns qboolean)
-
-	#int err;
-	#int fullscreen;
-
-	fullscreen = int(vid_fullscreen.value)
-
-	# a bit hackish approach to enable custom resolutions:
-	#   Glimp_SetMode needs these values set for mode -1
-	vid.width = int(r_customwidth.value)
-	vid.height = int(r_customheight.value)
-
-	err, vid.width, vid.height = SetMode_impl(vid.width, vid.height, r_mode.value, fullscreen)
-	if err == rserr_ok:
-
-		if r_mode.value == -1:
-
-			gl3state.prev_mode = 4 # safe default for custom mode
-
-		else:
-
-			gl3state.prev_mode = int(r_mode.value)
-
-	else:
-
-		if err == rserr_invalid_mode:
-
-			clientserver.printf("ref_gl3::GL3_SetMode() - invalid mode\n")
-
-			if gl_msaa_samples.value != 0.0:
-
-				clientserver.printf(f"gl_msaa_samples was {int(gl_msaa_samples.value)} - will try again with gl_msaa_samples = 0\n")
-				ri.Cvar_SetValue("r_msaa_samples", 0.0)
-				gl_msaa_samples.modified = False
-
-				err, vid.width, vid.height = SetMode_impl(vid.width, vid.height, r_mode.value, 0)
-				if err == rserr_ok:
-
-					return True
-
-			if r_mode.value == gl3state.prev_mode:
-
-				# trying again would result in a crash anyway, give up already
-				# (this would happen if your initing fails at all and your resolution already was 640x480)
-				return False
-
-			ri.Cvar_SetValue("r_mode", gl3state.prev_mode)
-			r_mode.modified = False
-
-		# try setting it back to something safe
-		err, vid.width, vid.height = SetMode_impl(vid.width, vid.height, gl3state.prev_mode, 0)
-		if err != rserr_ok:
-
-			clientserver.printf("ref_gl3::GL3_SetMode() - could not revert to safe mode\n")
-			return False
-
-	return True
-
-def GL3_ResetClearColor(): #void
-
-	# Q2PORT: the C's YQ2_GL3_GLES branch is not the desktop port
-	GL.glClearColor(1, 0, 0.5, 0.5)
-
-def GL3_Init(): #void (returns qboolean)
-
-	global transModelMats
-
-	#byte *colormap;
-
-	shared_c.Swap_Init() # FIXME: for fucks sake, this doesn't have to be done at runtime!
-
-	clientserver.printf("Refresh: " + REF_VERSION + "\n")
-	clientserver.printf("Client: " + common_h.YQ2VERSION + "\n\n")
-
-	# Q2PORT: the C's sizeof(float) != sizeof(GLfloat) check is moot here,
-	# the port packs float32 numpy arrays
-
-	gl3_draw.palette[:] = files_pcx.load_palette()
-	#free(colormap);
-
-	transModelMats.clear() # da_clear(transModelMats)
-	transModelMats.append(gl3_identityMat4) # element 0 is always the identity matrix
-
-	GL3_Register()
-
-	# set our "safe" mode
-	gl3state.prev_mode = 4
-	#gl_state.stereo_mode = gl1_stereo->value;
-
-	# create the window and set up the context
-	if not GL3_SetMode():
-
-		clientserver.printf("ref_gl3::R_Init() - could not R_SetMode()\n")
-		return False
-
-	ri.Vid_MenuInit()
-
-	# get our various GL strings
-	# Q2PORT: PyOpenGL returns bytes
-	gl3config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "replace")
-	gl3config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "replace")
-	gl3config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "replace")
-	gl3config.glsl_version_string = GL.glGetString(GL.GL_SHADING_LANGUAGE_VERSION).decode("ascii", "replace")
-
-	clientserver.printf("\nOpenGL features:\n")
-	GL3_Strings(False)
-
-	"""
-	if (gl_config.major_version < 3)
-	{
-		// if (gl_config.major_version == 3 && gl_config.minor_version < 2)
-		{
-			QGL_Shutdown();
-			Com_Printf("Support for OpenGL 3.2 is not available\n");
-
-			return false;
-		}
-	}
-	"""
-
-	clientserver.printf("\nProbing for OpenGL extensions:\n")
-
-
-	# Anisotropic
-	clientserver.printf(" - Anisotropic Filtering: ")
-
-	if gl3config.anisotropic:
-
-		gl3config.max_anisotropy = float(GL.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
-
-		clientserver.printf(f"Max level: {int(gl3config.max_anisotropy)}x\n")
-
-	else:
-
-		gl3config.max_anisotropy = 0.0
-
-		clientserver.printf("Not supported\n")
-
-	if gl3config.debug_output:
-
-		clientserver.printf(" - OpenGL Debug Output: Supported ")
-		if gl3_debugcontext.value == 0.0:
-
-			clientserver.printf("(but disabled with gl3_debugcontext = 0)\n")
-
-		else:
-
-			clientserver.printf(f"and enabled with gl3_debugcontext = {int(gl3_debugcontext.value)}\n")
-
-	else:
-
-		clientserver.printf(" - OpenGL Debug Output: Not Supported\n")
-
-	# generate texture handles for all possible lightmaps
-	ids = GL.glGenTextures(local.MAX_LIGHTMAPS*local.MAX_LIGHTMAPS_PER_SURFACE)
-	for i in range(local.MAX_LIGHTMAPS):
-		for j in range(local.MAX_LIGHTMAPS_PER_SURFACE):
-			gl3state.lightmap_textureIDs[i][j] = int(ids[i*local.MAX_LIGHTMAPS_PER_SURFACE + j])
-
-	GL3_ResetClearColor()
-	gl3_misc.set_default_state()
-
-	if gl3_shaders.init_shaders():
-
-		clientserver.printf("Loading shaders succeeded.\n")
-
-	else:
-
-		clientserver.printf("Loading shaders failed.\n")
-		return False
-
-	gl3_model.cache.registration_sequence = 1 # from R_InitImages() (everything else from there shouldn't be needed anymore)
-
-	gl3_image.scrap_init()
-
-	gl3_model.GL3_Mod_Init()
-
-	gl3_misc.init_particle_texture()
-
-	gl3_draw.init_local()
-
-	gl3_surf.surf_init()
-
-	gl3state.ppFBO = GL.glGenFramebuffers(1)
-	# the rest for the FBO is done dynamically in GL3_RenderView() so it can
-	# take the viewsize into account (enforce that by setting invalid size)
-	gl3state.ppFBtexWidth = gl3state.ppFBtexHeight = -1
-
-	clientserver.printf("\n")
-	return True
-
-def GL3_Shutdown(): #void
-
-	ri.Cmd_RemoveCommand("modellist")
-	ri.Cmd_RemoveCommand("screenshot")
-	ri.Cmd_RemoveCommand("imagelist")
-	ri.Cmd_RemoveCommand("gl_strings")
-
-	# only call all these if we have an OpenGL context and the gl function pointers
-	# randomly chose one function that should always be there to test..
-	# Q2PORT: if(glDeleteBuffers != NULL): the shaders exist if the context did
-	if gl3state.si2D.shaderProgram != 0:
-
-		gl3_model.GL3_Mod_FreeAll()
-		gl3_mesh.shutdown_meshes()
-		gl3_image.shutdown_images()
-		gl3_surf.surf_shutdown()
-		gl3_draw.shutdown_local()
-		gl3_shaders.shutdown_shaders()
-
-		# free the postprocessing FBO and its renderbuffer and texture
-		if gl3state.ppFBrbo != 0:
-			GL.glDeleteRenderbuffers(1, [gl3state.ppFBrbo])
-		if gl3state.ppFBtex != 0:
-			GL.glDeleteTextures(1, [gl3state.ppFBtex])
-		if gl3state.ppFBO != 0:
-			GL.glDeleteFramebuffers(1, [gl3state.ppFBO])
-		gl3state.ppFBrbo = gl3state.ppFBtex = gl3state.ppFBO = 0
-		gl3state.ppFBObound = False
-		gl3state.ppFBtexWidth = gl3state.ppFBtexHeight = -1
-
-	vtxBuf.clear() # da_free(vtxBuf)
-	idxBuf.clear()
-	drawCmds.clear()
-	transModelMats.clear()
-
-	# shutdown OS specific OpenGL stuff like contexts, etc.
-	gl3_sdl.context.shutdown()
-
-	# Q2PORT: the C unloads the renderer library after this, so gl3state is zero
-	# again when it's next loaded. The python module stays loaded: reset what
-	# gl3state caches about the GL context's bindings, as the new context has
-	# nothing bound. Otherwise GL3_BindVBO() etc. skip binding the new context's
-	# objects that got the same ids as the old ones (a GLError on vid_restart).
-	fresh = local.gl3state_t()
-	gl3state.currenttexture = fresh.currenttexture
-	gl3state.currentlightmap = fresh.currentlightmap
-	gl3state.currenttmu = fresh.currenttmu
-	gl3state.currentVAO = fresh.currentVAO
-	gl3state.currentVBO = fresh.currentVBO
-	gl3state.currentEBO = fresh.currentEBO
-	gl3state.currentShaderProgram = fresh.currentShaderProgram
-	gl3state.currentUBO = fresh.currentUBO
-
-def colorsEqual(c1, c2): #const byte [3], const byte [3] (returns qboolean)
-
-	return c1[0] == c2[0] and c1[1] == c2[1] and c1[2] == c2[2]
-
-def lmstylesEqual(st1, st2): #const byte [MAXLIGHTMAPS], const byte [MAXLIGHTMAPS] (returns qboolean)
-
-	for i in range(files_h_MAXLIGHTMAPS):
-
-		astyle = st1[i]
-		if astyle != st2[i]:
-			return False
-		# 255 indicates that this and the remaining styles can be ignored
-		# (still needed to check first if a and b agree about ignoring it)
-		if astyle == 255:
-			break
-
-	return True
-
-files_h_MAXLIGHTMAPS = local.MAX_LIGHTMAPS_PER_SURFACE # MAXLIGHTMAPS
-
-def UpdateLMscales(lmScales, si): #const hmm_vec4 [MAX_LIGHTMAPS_PER_SURFACE], gl3ShaderInfo_t*
-
-	hasChanged = False
-
-	for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
-
-		if hasChanged:
-
-			si.lmScales[i] = lmScales[i]
-
-		elif (si.lmScales[i][0] != lmScales[i][0]
-		        or si.lmScales[i][1] != lmScales[i][1]
-		        or si.lmScales[i][2] != lmScales[i][2]
-		        or si.lmScales[i][3] != lmScales[i][3] ):
-
-			si.lmScales[i] = lmScales[i]
-			hasChanged = True
-
-	if hasChanged:
-
-		GL.glUniform4fv(si.uniLmScalesOrTime, local.MAX_LIGHTMAPS_PER_SURFACE, si.lmScales)
-
-def GL3_Draw3DBatchesNow(): #void
-
-	global vtxBufCount
-
-	if len(drawCmds) == 0:
-		return
-
-	local.GL3_BindVAO(gl3state.vao3D)
-	local.GL3_BindVBO(gl3state.vbo3D)
-	local.GL3_BindEBO(gl3state.ebo3D)
-
-	# Q2PORT: vtxBuf is a list of record arrays; join them as bytes, as joining
-	# the record arrays makes numpy merge their field types for each one (slow)
-	vtx = np.concatenate([b.view(np.uint8) for b in vtxBuf])
-	idx = np.array(idxBuf, dtype=np.uint16)
-	GL.glBufferData(GL.GL_ARRAY_BUFFER, vtx.nbytes, vtx, GL.GL_STREAM_DRAW)
-	GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, idx.nbytes, idx, GL.GL_STREAM_DRAW)
-
-	gl3_draw.stats.num_buffer_vertex_data += 1
-
-	# set curState to something that reflects the actual state, as far as possible,
-	# and otherwise makes sure it'll be set in the loop
-	curState = local.GL3_CreateDrawCmd()
-
-	curState.texnum = gl3state.currenttexture
-	curState.lmtexnum = gl3state.currentlightmap
-	curState.alpha = float(gl3state.uni3DData[local.UNI3D_ALPHA])
-	curState.scroll = float(gl3state.uni3DData[local.UNI3D_SCROLL])
-	curState.lightScaleForTurb = float(gl3state.uni3DData[local.UNI3D_LIGHTSCALEFORTURB])
-
-	# for the next two the approach is setting a value that
-	# is different from the one in the first drawCmd, to make sure
-	# the corresponding state is set in the first iteration
-	curState.flags = ~drawCmds[0].flags & 0xff # just the opposite flags of the first element
-	curState.transModelMatIdx = drawCmds[0].transModelMatIdx + 1
-
-	shader = None
-
-	for cmd in drawCmds:
-
-		flags = cmd.flags
-		curFlags = curState.flags
-		updateUni3D = False
-
-		if cmd.shaderIdx != curState.shaderIdx:
-
-			shader = local.GL3_GetDrawCmdShader(cmd)
-			local.GL3_UseProgram( shader.shaderProgram )
-
-		if cmd.texnum != gl3state.currenttexture:
-			gl3_image.bind(cmd.texnum)
-		if cmd.lmtexnum >= 0:
-			gl3_image.bind_lightmap(cmd.lmtexnum)
-
-		if (flags & local.DCFlag_DisableDepthMask) != (curFlags & local.DCFlag_DisableDepthMask):
-			GL.glDepthMask((flags & local.DCFlag_DisableDepthMask) == 0)
-
-		if (flags & local.DCFlag_Blend) != (curFlags & local.DCFlag_Blend):
-
-			if flags & local.DCFlag_Blend:
-				GL.glEnable(GL.GL_BLEND)
-			else:
-				GL.glDisable(GL.GL_BLEND)
-
-		if (flags & local.DCFlag_PolyOffsetFill) != (curFlags & local.DCFlag_PolyOffsetFill):
-
-			if flags & local.DCFlag_PolyOffsetFill:
-				GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
-			else:
-				GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
-
-		if (flags & local.DCFlag_UseScroll) and cmd.scroll != gl3state.uni3DData[local.UNI3D_SCROLL]:
-
-			gl3state.uni3DData[local.UNI3D_SCROLL] = cmd.scroll
-			updateUni3D = True
-
-		if ((flags & local.DCFlag_UseLightScaleForTurb)
-		   and cmd.lightScaleForTurb != gl3state.uni3DData[local.UNI3D_LIGHTSCALEFORTURB]):
-
-			gl3state.uni3DData[local.UNI3D_LIGHTSCALEFORTURB] = cmd.lightScaleForTurb
-			updateUni3D = True
-
-		if (flags & local.DCFlag_UseLmStyles) and not lmstylesEqual(cmd.styles, curState.styles):
-
-			lmScales = np.zeros((local.MAX_LIGHTMAPS_PER_SURFACE, 4), dtype=np.float32) #hmm_vec4 [MAX_LIGHTMAPS_PER_SURFACE] = {0}
-			lmScales[0] = (1.0, 1.0, 1.0, 1.0)
-			map_ = 0
-			while map_ < local.MAX_LIGHTMAPS_PER_SURFACE and cmd.styles[map_] != 255:
-
-				lmScales[map_][0] = r_newrefdef.lightstyles[cmd.styles[map_]].rgb[0]
-				lmScales[map_][1] = r_newrefdef.lightstyles[cmd.styles[map_]].rgb[1]
-				lmScales[map_][2] = r_newrefdef.lightstyles[cmd.styles[map_]].rgb[2]
-				lmScales[map_][3] = 1.0
-				map_ += 1
-
-			UpdateLMscales(lmScales, shader)
-
-		if flags & local.DCFlag_UseColor:
-
-			if cmd.alpha != curState.alpha or not colorsEqual(cmd.color, curState.color):
-
-				gl3state.uniCommonData[local.UNICOMMON_COLOR + 0] = cmd.color[0] * (1.0/255.0)
-				gl3state.uniCommonData[local.UNICOMMON_COLOR + 1] = cmd.color[1] * (1.0/255.0)
-				gl3state.uniCommonData[local.UNICOMMON_COLOR + 2] = cmd.color[2] * (1.0/255.0)
-				gl3state.uniCommonData[local.UNICOMMON_COLOR + 3] = cmd.alpha
-				gl3_shaders.update_ubo_common()
-
-		elif (flags & local.DCFlag_Blend) and cmd.alpha != gl3state.uni3DData[local.UNI3D_ALPHA]:
-
-			gl3state.uni3DData[local.UNI3D_ALPHA] = cmd.alpha
-			updateUni3D = True
-
-		if cmd.transModelMatIdx != curState.transModelMatIdx:
-
-			gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = transModelMats[cmd.transModelMatIdx].flatten()
-			updateUni3D = True
-
-		if updateUni3D:
-			gl3_shaders.update_ubo_3d()
-
-		elemOffset = cmd.idxBufOffset * 2 # sizeof(GLushort)
-		GL.glDrawElements(GL.GL_TRIANGLES, cmd.numElements, GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(elemOffset))
-		curState = cmd
-
-		gl3_draw.stats.num_3d_draws += 1
-
-	vtxBuf.clear() # da_clear(vtxBuf)
-	vtxBufCount = 0
-	idxBuf.clear()
-	drawCmds.clear()
-
-	del transModelMats[1:] # da_setcount(transModelMats, 1); keep index 0 (identity matrix)
-
-	# restore sane default for other draw operations (models, particles, 2D)
-	if curState.transModelMatIdx != 0:
-
-		gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = gl3_identityMat4.flatten()
-		gl3_shaders.update_ubo_3d()
-
-	curFlags = curState.flags
-	if curFlags & local.DCFlag_Blend:
-		GL.glDisable(GL.GL_BLEND)
-	if curFlags & local.DCFlag_DisableDepthMask:
-		GL.glDepthMask(GL.GL_TRUE)
-
-	if curFlags & local.DCFlag_PolyOffsetFill:
-		GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
-
-def drawStateEqual(a, b): #const gl3drawCmd_t*, const gl3drawCmd_t* (returns qboolean)
-
-	if ( a.flags != b.flags or a.shaderIdx != b.shaderIdx
-	   or a.texnum != b.texnum or a.lmtexnum != b.lmtexnum
-	   or a.transModelMatIdx != b.transModelMatIdx ):
-		return False
-
-	flags = a.flags # at this point we know the flags are identical
-
-	if (flags & local.DCFlag_UseScroll) and a.scroll != b.scroll:
-		return False
-
-	if (flags & local.DCFlag_UseLightScaleForTurb) and a.lightScaleForTurb != b.lightScaleForTurb:
-		return False
-
-	if (flags & local.DCFlag_UseColor) and not colorsEqual(a.color, b.color):
-		return False
-
-	if a.alpha != b.alpha:
-		return False
-
-	if (flags & local.DCFlag_UseLmStyles) and not lmstylesEqual(a.styles, b.styles):
-		return False
-
-	return True
-
-def GL3_SetDrawCmdTransMatrix(drawCmd, mat): #gl3drawCmd_t*, hmm_mat4
-
-	idx = len(transModelMats)
-	transModelMats.append(mat)
-	drawCmd.transModelMatIdx = idx
-
-"""
- assumes gl3state.v[ab]o3D are bound
- buffers and draws gl3_3D_vtx_t vertices
- drawMode is something like GL_TRIANGLE_STRIP or GL_TRIANGLE_FAN or whatever
-"""
-def GL3_Add3DdrawCmdToBatch(verts, numVerts, drawMode, drawCmd): #const gl3_3D_vtx_t*, int, GLenum, gl3drawCmd_t
-
-	global vtxBufCount
-
-	if numVerts > UINT16_MAX:
-
-		clientserver.printf(f"WARNING: Discarding a draw command with {numVerts} vertices (max {UINT16_MAX} allowed)!\n")
-		return
-
-	if vtxBufCount+numVerts > UINT16_MAX:
-
-		GL3_Draw3DBatchesNow()
-
-	# Q2PORT: the C gets the drawCmd by value
-	byValue = local.gl3drawCmd_t()
-	byValue.copy(drawCmd)
-	drawCmd = byValue
-
-	nextVtxIdx = vtxBufCount
-	drawCmd.idxBufOffset = len(idxBuf)
-	assert drawCmd.shaderIdx != -1
-
-	# translate triangle fan/strip to just triangle indices
-	if drawMode == GL.GL_TRIANGLE_FAN:
-
-		for i in range(1, numVerts-1):
-
-			idxBuf.extend((nextVtxIdx, nextVtxIdx+i, nextVtxIdx+i+1))
-
-	elif drawMode == GL.GL_TRIANGLE_STRIP:
-
-		i = 1
-		while i < numVerts-2:
-
-			# add two triangles at once, because the vertex order is different
-			# for odd vs even triangles
-			idxBuf.extend((nextVtxIdx + i-1,
-			               nextVtxIdx + i,
-			               nextVtxIdx + i+1,
-
-			               nextVtxIdx + i,
-			               nextVtxIdx + i+2,
-			               nextVtxIdx + i+1))
-			i += 2
-
-		# add remaining triangle, if any
-		if i < numVerts-1:
-
-			idxBuf.extend((nextVtxIdx + i-1,
-			               nextVtxIdx + i,
-			               nextVtxIdx + i+1))
-
-	elif drawMode == GL.GL_TRIANGLES:
-
-		idxBuf.extend(range(nextVtxIdx, nextVtxIdx + numVerts))
-
-	else:
-
-		clientserver.printf(f"GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{drawMode:x}\n")
-		return
-
-	vtxBuf.append(verts[:numVerts]) # da_addn(vtxBuf, verts, numVerts)
-	vtxBufCount += numVerts
-
-	numAddedIndices = len(idxBuf) - drawCmd.idxBufOffset
-
-	lastDrawCmd = drawCmds[-1] if drawCmds else None # da_lastptr(drawCmds)
-	if lastDrawCmd is not None and drawStateEqual(lastDrawCmd, drawCmd):
-
-		lastDrawCmd.numElements += numAddedIndices
-
-	else:
-
-		drawCmd.numElements = numAddedIndices
-		drawCmds.append(drawCmd)
-
-def GL3_DrawBeam(e): #entity_t *
-
-	NUM_BEAM_SEGS = 6
-
-	drawCmd = local.GL3_CreateDrawCmd()
-
-	perpvec = np.zeros(3, dtype=np.float32) #vec3_t
-	direction = np.zeros(3, dtype=np.float32)
-	normalized_direction = np.zeros(3, dtype=np.float32)
-	start_points = np.zeros((NUM_BEAM_SEGS, 3), dtype=np.float32) #vec3_t [NUM_BEAM_SEGS]
-	end_points = np.zeros((NUM_BEAM_SEGS, 3), dtype=np.float32)
-	oldorigin = np.zeros(3, dtype=np.float32)
-	origin = np.zeros(3, dtype=np.float32)
-
-	verts = np.zeros(NUM_BEAM_SEGS*4, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [NUM_BEAM_SEGS*4]
-	#unsigned int pointb;
-
-	oldorigin[0] = e.oldorigin[0]
-	oldorigin[1] = e.oldorigin[1]
-	oldorigin[2] = e.oldorigin[2]
-
-	origin[0] = e.origin[0]
-	origin[1] = e.origin[1]
-	origin[2] = e.origin[2]
-
-	normalized_direction[0] = direction[0] = oldorigin[0] - origin[0]
-	normalized_direction[1] = direction[1] = oldorigin[1] - origin[1]
-	normalized_direction[2] = direction[2] = oldorigin[2] - origin[2]
-
-	if shared_c.VectorNormalize(normalized_direction) == 0:
-
-		return
-
-	shared_c.PerpendicularVector(perpvec, normalized_direction)
-	shared_c.VectorScale(perpvec, e.frame / 2, perpvec)
-
-	for i in range(6):
-
-		shared_c.RotatePointAroundVector(start_points[i], normalized_direction, perpvec,
-		                        (360.0 / NUM_BEAM_SEGS) * i)
-		start_points[i] += origin # VectorAdd(start_points[i], origin, start_points[i])
-		end_points[i] = start_points[i] + direction # VectorAdd(start_points[i], direction, end_points[i])
-
-	#glDisable(GL_TEXTURE_2D);
-	drawCmd.flags |= (local.DCFlag_Blend | local.DCFlag_DisableDepthMask | local.DCFlag_UseColor)
-
-	local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3DcolorOnly)
-
-	color = gl3_draw.palette[e.skinnum & 0xFF] # Q2PORT: (r, g, b, a), the C takes the bytes of LittleLong(d_8to24table[..])
-	drawCmd.color[0] = color[0] & 0xFF
-	drawCmd.color[1] = color[1] & 0xFF
-	drawCmd.color[2] = color[2] & 0xFF
-	drawCmd.alpha = e.alpha
-
-
-
-	for i in range(NUM_BEAM_SEGS):
-
-		verts[4*i+0]["pos"] = start_points[i]
-		verts[4*i+1]["pos"] = end_points[i]
-
-		pointb = ( i + 1 ) % NUM_BEAM_SEGS
-
-		verts[4*i+2]["pos"] = start_points[pointb]
-		verts[4*i+3]["pos"] = end_points[pointb]
-
-
-	GL3_Add3DdrawCmdToBatch(verts, NUM_BEAM_SEGS*4, GL.GL_TRIANGLE_STRIP, drawCmd)
-
-
-def GL3_DrawSpriteModel(e, currentmodel): #entity_t *, gl3model_t *
-
-	alpha = 1.0
-	verts = np.zeros(4, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [4]
-	#dsprframe_t *frame;
-	#float *up, *right;
-	#dsprite_t *psprite;
-	#gl3image_t *skin;
-
-	drawCmd = local.GL3_CreateDrawCmd()
-
-	# don't even bother culling, because it's just
-	#   a single polygon without a surface cache
-	psprite = currentmodel.extra_data
-
-	e.frame %= psprite.num_frames
-	frame = psprite.frames[e.frame]
-
-	# normal sprite
-	up = vup
-	right = vright
-
-	if e.flags & shared.RF_TRANSLUCENT:
-
-		drawCmd.flags |= local.DCFlag_DisableDepthMask
-		alpha = e.alpha
-
-	drawCmd.alpha = alpha
-
-	skin = currentmodel.skins[e.frame]
-	if skin is None:
-
-		skin = gl3_misc.notexture # fallback...
-
-	drawCmd.texnum = skin.texnum
-
-	if alpha == 1.0:
-
-		# use shader with alpha test
-		local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3DspriteAlpha)
-
-	else:
-
-		drawCmd.flags |= local.DCFlag_Blend
-
-		local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3Dsprite)
-
-	verts[0]["texCoord"] = (0, 1)
-	verts[1]["texCoord"] = (0, 0)
-	verts[2]["texCoord"] = (1, 0)
-	verts[3]["texCoord"] = (1, 1)
-
-	pos = np.zeros(3, dtype=np.float32)
-
-	shared_c.VectorMA( e.origin, -frame.origin_y, up, pos )
-	shared_c.VectorMA( pos, -frame.origin_x, right, pos )
-	verts[0]["pos"] = pos
-
-	shared_c.VectorMA( e.origin, frame.height - frame.origin_y, up, pos )
-	shared_c.VectorMA( pos, -frame.origin_x, right, pos )
-	verts[1]["pos"] = pos
-
-	shared_c.VectorMA( e.origin, frame.height - frame.origin_y, up, pos )
-	shared_c.VectorMA( pos, frame.width - frame.origin_x, right, pos )
-	verts[2]["pos"] = pos
-
-	shared_c.VectorMA( e.origin, -frame.origin_y, up, pos )
-	shared_c.VectorMA( pos, frame.width - frame.origin_x, right, pos )
-	verts[3]["pos"] = pos
-
-
-	GL3_Add3DdrawCmdToBatch(verts, 4, GL.GL_TRIANGLE_FAN, drawCmd)
-
-
-def GL3_DrawNullModel(currententity): #entity_t *
-
-	shadelight = np.zeros(3, dtype=np.float32) #vec3_t
-	drawCmd = local.GL3_CreateDrawCmd()
-
-	if currententity.flags & shared.RF_TRANSLUCENT:
-		drawCmd.flags |= local.DCFlag_DisableDepthMask
-
-	if currententity.flags & shared.RF_FULLBRIGHT:
-
-		shadelight[0] = shadelight[1] = shadelight[2] = 1.0
-
-	else:
-
-		shadelight[:] = gl3_light.light_point(currententity, currententity.origin)
-
-	GL3_RotateForEntity(currententity, drawCmd)
-
-	drawCmd.alpha = 1.0
-	for i in range(3):
-
-		c = int(shadelight[i] * 255.0)
-		drawCmd.color[i] = c & 255
-
-	drawCmd.flags |= local.DCFlag_UseColor
-
-	local.GL3_SetDrawCmdShader(drawCmd, gl3state.si3DcolorOnly)
-
-	vtxA = np.zeros(6, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [6]
-	vtxA["pos"] = [
-		(0, 0, -16),
-		(16 * math.cos( 0 * math.pi / 2 ), 16 * math.sin( 0 * math.pi / 2 ), 0),
-		(16 * math.cos( 1 * math.pi / 2 ), 16 * math.sin( 1 * math.pi / 2 ), 0),
-		(16 * math.cos( 2 * math.pi / 2 ), 16 * math.sin( 2 * math.pi / 2 ), 0),
-		(16 * math.cos( 3 * math.pi / 2 ), 16 * math.sin( 3 * math.pi / 2 ), 0),
-		(16 * math.cos( 4 * math.pi / 2 ), 16 * math.sin( 4 * math.pi / 2 ), 0)
-	]
-
-	GL3_Add3DdrawCmdToBatch(vtxA, 6, GL.GL_TRIANGLE_FAN, drawCmd)
-
-	vtxB = np.zeros(6, dtype=model.BRUSH_VERTEX) #gl3_3D_vtx_t [6]
-	vtxB[0]["pos"] = (0, 0, 16)
-	vtxB[1:] = vtxA[5:0:-1] # vtxA[5], vtxA[4], vtxA[3], vtxA[2], vtxA[1]
-
-	GL3_Add3DdrawCmdToBatch(vtxB, 6, GL.GL_TRIANGLE_FAN, drawCmd)
-
-
-# part_vtx: GLfloat pos[3]; GLfloat size; GLfloat dist; GLfloat color[4];
-part_vtx = np.dtype([("pos", "<f4", 3), ("size", "<f4"), ("dist", "<f4"), ("color", "<f4", 4)])
-assert part_vtx.itemsize == 9*4, "invalid part_vtx size" # remember to update GL3_SurfInit() if this changes!
-
-def GL3_DrawParticles(): #void
-
-	# TODO: stereo
-	#qboolean stereo_split_tb = ((gl_state.stereo_mode == STEREO_SPLIT_VERTICAL) && gl_state.camera_separation);
-	#qboolean stereo_split_lr = ((gl_state.stereo_mode == STEREO_SPLIT_HORIZONTAL) && gl_state.camera_separation);
-
-	#if (!(stereo_split_tb || stereo_split_lr))
-	if True:
-
-		numParticles = r_newrefdef.num_particles
-		#YQ2_ALIGNAS_TYPE(unsigned) byte color[4];
-		#const particle_t *p;
-		# assume the size looks good with window height 480px and scale according to real resolution
-		pointSize = gl3_particle_size.value * float(r_newrefdef.height)/480.0
-
-		# Don't try to draw particles if there aren't any.
-		if numParticles == 0:
-
-			return
-
-		buf = np.zeros(numParticles, dtype=part_vtx) #YQ2_VLA(part_vtx, buf, numParticles);
-
-		# TODO: viewOrg could be in UBO
-		viewOrg = np.array(r_newrefdef.vieworg, dtype=np.float32) #vec3_t
-
-		GL.glDepthMask(GL.GL_FALSE)
-		GL.glEnable(GL.GL_BLEND)
-
-		# GLES doesn't have this, maybe it's always enabled? (https://gamedev.stackexchange.com/a/15528 says it works)
-		# luckily we don't use glPointSize() but set gl_PointSize in shader anyway
-		GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
-
-		local.GL3_UseProgram(gl3state.siParticle.shaderProgram)
-
-		# Q2PORT: the C's per-particle loop, done with numpy over all particles
-		particles = r_newrefdef.particles[:numParticles]
-		origins = np.array([p.origin for p in particles], dtype=np.float32)
-		colors = np.array([gl3_draw.palette[p.color & 0xFF] for p in particles], dtype=np.float32)
-
-		buf["pos"] = origins # VectorCopy(p->origin, cur->pos);
-		buf["size"] = pointSize
-		buf["dist"] = np.linalg.norm(viewOrg - origins, axis=1) # VectorLength(offset), offset between viewOrg and particle position
-
-		buf["color"][:, 0:3] = colors[:, 0:3] * (1.0/255.0)
-
-		buf["color"][:, 3] = [p.alpha for p in particles]
-
-		local.GL3_BindVAO(gl3state.vaoParticle)
-		local.GL3_BindVBO(gl3state.vboParticle)
-		GL.glBufferData(GL.GL_ARRAY_BUFFER, buf.nbytes, buf.view(np.uint8), GL.GL_STREAM_DRAW)
-		GL.glDrawArrays(GL.GL_POINTS, 0, numParticles)
-		gl3_draw.stats.num_3d_draws += 1
-		gl3_draw.stats.num_buffer_vertex_data += 1
-
-		GL.glDisable(GL.GL_BLEND)
-		GL.glDepthMask(GL.GL_TRUE)
-		GL.glDisable(GL.GL_PROGRAM_POINT_SIZE)
-
-		#YQ2_VLAFREE(buf);
-
-def _drawEntity(currententity): # Q2PORT: the loop body both passes of GL3_DrawEntitiesOnList share
-
-	if currententity.flags & shared.RF_BEAM:
-
-		GL3_DrawBeam(currententity)
-
-	else:
-
-		currentmodel = currententity.model
-
-		if currentmodel is None:
-
-			GL3_DrawNullModel(currententity)
-			return
-
-		if currentmodel.type == ref_shared.ModelType.ALIAS:
-			gl3_mesh.draw_alias_model(currententity)
-		elif currentmodel.type == ref_shared.ModelType.BRUSH:
-			gl3_surf.draw_brush_model(currententity, currentmodel)
-		elif currentmodel.type == ref_shared.ModelType.SPRITE:
-			GL3_DrawSpriteModel(currententity, currentmodel)
-		else:
-			clientserver.error(shared.ERR_DROP, "Bad modeltype")
-
-def GL3_DrawEntitiesOnList(): #void
-
-	if not r_drawentities.value:
-
-		return
-
-	gl3_mesh.reset_shadow_alias_models()
-
-	# draw non-transparent first
-	for i in range(r_newrefdef.num_entities):
-
-		currententity = r_newrefdef.entities[i]
-
-		if currententity.flags & shared.RF_TRANSLUCENT:
-
-			continue # solid
-
-		_drawEntity(currententity)
-
-	# draw transparent entities
-	#   we could sort these if it ever
-	#   becomes a problem...
-
-	# make sure that drawing the solid entities is done first
-	GL3_Draw3DBatchesNow()
-
-	GL.glDepthMask(GL.GL_FALSE)
-
-	for i in range(r_newrefdef.num_entities):
-
-		currententity = r_newrefdef.entities[i]
-
-		if not (currententity.flags & shared.RF_TRANSLUCENT):
-
-			continue # solid
-
-		_drawEntity(currententity)
-
-	# make sure that drawing the entities is done before drawing the shadows
-	GL3_Draw3DBatchesNow()
-
-	GL.glDepthMask(GL.GL_FALSE)
-
-	gl3_mesh.draw_alias_shadows()
-
-	GL.glDepthMask(GL.GL_TRUE) # back to writing
-
-
-def SetupFrame(): #void
-
-	global gl3_framecount, gl3_oldviewcluster, gl3_oldviewcluster2, gl3_viewcluster, gl3_viewcluster2, c_brush_polys, c_alias_polys
-
-	#int i;
-	#mleaf_t *leaf;
-
-	gl3_framecount += 1
-
-	# build the transformation matrix for the given view angles
-	shared.VectorCopy(r_newrefdef.vieworg, gl3_origin)
-
-	shared_c.AngleVectors(r_newrefdef.viewangles, vpn, vright, vup)
-
-	# current viewcluster
-	if not (r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL):
-
-		if gl3_worldmodel is None:
-
-			clientserver.error(shared.ERR_DROP, "{}: bad world model".format("SetupFrame"))
-			return
-
-		gl3_oldviewcluster = gl3_viewcluster
-		gl3_oldviewcluster2 = gl3_viewcluster2
-		leaf = files_models.point_in_leaf(gl3_origin, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
-		gl3_viewcluster = gl3_viewcluster2 = leaf.cluster
-
-		# check above and below so crossing solid water doesn't draw wrong
-		if not leaf.contents:
-
-			# look down a bit
-			temp = np.zeros(3, dtype=np.float32) #vec3_t
-
-			shared.VectorCopy(gl3_origin, temp)
-			temp[2] -= 16
-			leaf = files_models.point_in_leaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
-
-			if (not (leaf.contents & shared.CONTENTS_SOLID) and
-				(leaf.cluster != gl3_viewcluster2)):
-
-				gl3_viewcluster2 = leaf.cluster
-
-		else:
-
-			# look up a bit
-			temp = np.zeros(3, dtype=np.float32) #vec3_t
-
-			shared.VectorCopy(gl3_origin, temp)
-			temp[2] += 16
-			leaf = files_models.point_in_leaf(temp, gl3_worldmodel.nodes[0]) # Q2PORT: the C's nodes pointer is the first (root) node
-
-			if (not (leaf.contents & shared.CONTENTS_SOLID) and
-				(leaf.cluster != gl3_viewcluster2)):
-
-				gl3_viewcluster2 = leaf.cluster
-
-	for i in range(4):
-
-		v_blend[i] = r_newrefdef.blend[i]
-
-	c_brush_polys = 0
-	c_alias_polys = 0
-
-	# clear out the portion of the screen that the NOWORLDMODEL defines
-	if r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL:
-
-		GL.glEnable(GL.GL_SCISSOR_TEST)
-		GL.glClearColor(0.3, 0.3, 0.3, 1)
-		GL.glScissor(r_newrefdef.x,
-				vid.height - r_newrefdef.height - r_newrefdef.y,
-				r_newrefdef.width, r_newrefdef.height)
-		GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
-		GL3_ResetClearColor()
-		GL.glDisable(GL.GL_SCISSOR_TEST)
-
-def GL3_SetGL2D(): #void
-
-	x = 0
-	w = vid.width
-	y = 0
-	h = vid.height
-
-	# Q2PORT: the C's #if 0 // TODO: stereo block is not ported
-
-	GL.glViewport(x, y, w, h)
-
-	transMatr = hmm.orthographic(0, vid.width, vid.height, 0, -99999, 99999)
-
-	gl3state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = transMatr.flatten() # gl3state.uni2DData.transMat4 = transMatr; [col][row], see hmm.py
-
-	gl3_shaders.update_ubo_2d()
-
-	GL.glDisable(GL.GL_DEPTH_TEST)
-	GL.glDisable(GL.GL_CULL_FACE)
-	GL.glDisable(GL.GL_BLEND)
-
-"""
- equivalent to R_x * R_y * R_z where R_x is the trans matrix for rotating around X axis for aroundXdeg
-"""
-def rotAroundAxisXYZ(aroundXdeg, aroundYdeg, aroundZdeg): #float, float, float (returns hmm_mat4)
-
-	alpha = hmm.to_radians(aroundXdeg)
-	beta = hmm.to_radians(aroundYdeg)
-	gamma = hmm.to_radians(aroundZdeg)
-
-	sinA = math.sin(alpha)
-	cosA = math.cos(alpha)
-	sinB = math.sin(beta)
-	cosB = math.cos(beta)
-	sinG = math.sin(gamma)
-	cosG = math.cos(gamma)
-
-	ret = np.array([
-		[  cosB*cosG,  sinA*sinB*cosG + cosA*sinG, -cosA*sinB*cosG + sinA*sinG, 0 ], # first *column*
-		[ -cosB*sinG, -sinA*sinB*sinG + cosA*cosG,  cosA*sinB*sinG + sinA*cosG, 0 ],
-		[  sinB,      -sinA*cosB,                   cosA*cosB,                  0 ],
-		[  0,          0,                           0,                          1 ]
-	], dtype=np.float32)
-
-	return ret
-
-"""
- equivalent to R_SetPerspective() but returning a matrix instead of setting internal OpenGL state
-"""
-def GL3_SetPerspective(fovy): #GLdouble (returns hmm_mat4)
-
-	# gluPerspective() / R_MYgluPerspective() style parameters
-	zNear = max(gl_znear.value, 0.1)
-	zFar = 8192.0 if r_farsee.value else 4096.0
-	aspect = float(r_newrefdef.width) / r_newrefdef.height
-
-	# calculation of left, right, bottom, top is from R_MYgluPerspective() of old gl backend
-	# which seems to be slightly different from the real gluPerspective()
-	# and thus also from HMM_Perspective()
-	#GLdouble left, right, bottom, top;
-	#float A, B, C, D;
-
-	top = zNear * math.tan(fovy * math.pi / 360.0)
-	right = top * aspect
-
-	bottom = -top
-	left = -right
-
-	# TODO:  stereo stuff
-	# left += - gl1_stereo_convergence->value * (2 * gl_state.camera_separation) / zNear;
-	# right += - gl1_stereo_convergence->value * (2 * gl_state.camera_separation) / zNear;
-
-	# the following emulates glFrustum(left, right, bottom, top, zNear, zFar)
-	# see https://www.khronos.org/registry/OpenGL-Refpages/gl2.1/xhtml/glFrustum.xml
-	#  or http://docs.gl/gl2/glFrustum#description (looks better in non-Firefox browsers)
-	A = (right+left)/(right-left)
-	B = (top+bottom)/(top-bottom)
-	C = -(zFar+zNear)/(zFar-zNear)
-	D = -(2.0*zFar*zNear)/(zFar-zNear)
-
-	ret = np.array([
-		[ (2.0*zNear)/(right-left), 0, 0, 0 ], # first *column*
-		[ 0, (2.0*zNear)/(top-bottom), 0, 0 ],
-		[ A, B, C, -1.0 ],
-		[ 0, 0, D, 0 ]
-	], dtype=np.float32)
-
-	return ret
-
-def SetupGL(): #void
-
-	#int x, x2, y2, y, w, h;
-
-	# set up viewport
-	x = math.floor(r_newrefdef.x * vid.width / float(vid.width))
-	x2 = math.ceil((r_newrefdef.x + r_newrefdef.width) * vid.width / float(vid.width))
-	y = math.floor(vid.height - r_newrefdef.y * vid.height / float(vid.height))
-	y2 = math.ceil(vid.height - (r_newrefdef.y + r_newrefdef.height) * vid.height / float(vid.height))
-
-	w = x2 - x
-	h = y - y2
-
-	# Q2PORT: the C's #if 0 // TODO: stereo stuff block is not ported
-
-	# set up the FBO accordingly, but only if actually rendering the world
-	# (=> don't use FBO when rendering the playermodel in the player menu)
-	# also, only do this when under water, because this has a noticeable overhead on some systems
-	if (gl3_usefbo.value and gl3state.ppFBO != 0
-		and (r_newrefdef.rdflags & (shared.RDF_NOWORLDMODEL|shared.RDF_UNDERWATER)) == shared.RDF_UNDERWATER):
-
-		GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, gl3state.ppFBO)
-		gl3state.ppFBObound = True
-		if gl3state.ppFBtex == 0:
-
-			gl3state.ppFBtexWidth = -1 # make sure we generate the texture storage below
-			gl3state.ppFBtex = GL.glGenTextures(1)
-
-		if gl3state.ppFBrbo == 0:
-
-			gl3state.ppFBtexWidth = -1 # make sure we generate the RBO storage below
-			gl3state.ppFBrbo = GL.glGenRenderbuffers(1)
-
-		# even if the FBO already has a texture and RBO, the viewport size
-		# might have changed so they need to be regenerated with the correct sizes
-		if gl3state.ppFBtexWidth != w or gl3state.ppFBtexHeight != h:
-
-			gl3state.ppFBtexWidth = w
-			gl3state.ppFBtexHeight = h
-			gl3_image.bind(gl3state.ppFBtex)
-			# create texture for FBO with size of the viewport
-			GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, w, h, 0, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, None)
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR )
-			GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-			gl3_image.bind(0)
-			# attach it to currently bound FBO
-			GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, gl3state.ppFBtex, 0)
-
-			# also create a renderbuffer object so the FBO has a stencil- and depth-buffer
-			GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, gl3state.ppFBrbo)
-			GL.glRenderbufferStorage(GL.GL_RENDERBUFFER, GL.GL_DEPTH24_STENCIL8, w, h)
-			GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, 0)
-			# attach it to the FBO
-			GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT,
-			                          GL.GL_RENDERBUFFER, gl3state.ppFBrbo)
-
-			fbState = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
-			if fbState != GL.GL_FRAMEBUFFER_COMPLETE:
-
-				clientserver.printf(f"GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{fbState:x}\n")
-				gl3state.ppFBtexWidth = -1 # to try again next frame; TODO: maybe give up?
-				gl3state.ppFBObound = False
-				GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
-
-		GL3_Clear() # clear the FBO that's bound now
-
-		GL.glViewport(0, 0, w, h) # this will be moved to the center later, so no x/y offset
-
-	else: # rendering directly (not to FBO for postprocessing)
-
-		GL.glViewport(x, y2, w, h)
-
-	# set up projection matrix (eye coordinates -> clip coordinates)
-	gl3state.projMat3D = GL3_SetPerspective(r_newrefdef.fov_y)
-
-	GL.glCullFace(GL.GL_FRONT)
-
-	# set up view matrix (world coordinates -> eye coordinates)
-	if True:
-
-		# first put Z axis going up
-		viewMat = np.array([
-			[  0, 0, -1, 0 ], # first *column* (the matrix is column-major)
-			[ -1, 0,  0, 0 ],
-			[  0, 1,  0, 0 ],
-			[  0, 0,  0, 1 ]
-		], dtype=np.float32)
-
-		# now rotate by view angles
-		rotMat = rotAroundAxisXYZ(-r_newrefdef.viewangles[2], -r_newrefdef.viewangles[0], -r_newrefdef.viewangles[1])
-
-		viewMat = hmm.multiply( viewMat, rotMat )
-
-		# .. and apply translation for current position
-		trans = hmm.vec3(-r_newrefdef.vieworg[0], -r_newrefdef.vieworg[1], -r_newrefdef.vieworg[2])
-		viewMat = hmm.multiply( viewMat, hmm.translate(trans) )
-
-		gl3state.viewMat3D = viewMat
-
-	# just use one projection-view-matrix (premultiplied here)
-	# so we have one less mat4 multiplication in the 3D shaders
-	gl3state.uni3DData[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.multiply(gl3state.projMat3D, gl3state.viewMat3D).flatten()
-
-	gl3state.uni3DData[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = gl3_identityMat4.flatten()
-
-	gl3state.uni3DData[local.UNI3D_TIME] = r_newrefdef.time
-
-	gl3_shaders.update_ubo_3d()
-
-	# set drawing parms
-	if r_cull.value:
-
-		GL.glEnable(GL.GL_CULL_FACE)
-
-	else:
-
-		GL.glDisable(GL.GL_CULL_FACE)
-
-	GL.glEnable(GL.GL_DEPTH_TEST)
-
-#extern int c_visible_lightmaps, c_visible_textures;
-
-"""
- * r_newrefdef must be set before the first call - FIXME: ?! it is set right here
-"""
-def GL3_RenderView(fd): #refdef_t *
-
-	global r_newrefdef, c_brush_polys, c_alias_polys
-
-	# Q2PORT: the C's #if 0 // TODO: keep stereo stuff? block is not ported
-
-	if r_norefresh.value:
-
-		return
-
-	r_newrefdef = copy.copy(fd) # r_newrefdef = *fd;
-
-	if gl3_worldmodel is None and not (r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL):
-
-		clientserver.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
-
-	if r_speeds.value:
-
-		c_brush_polys = 0
-		c_alias_polys = 0
-
-	gl3_light.push_dlights()
-
-	if gl_finish.value:
-
-		GL.glFinish()
-
-	SetupFrame()
-
-	files_surf.set_frustum(vup, vpn, vright, gl3_origin,
-		r_newrefdef.fov_x, r_newrefdef.fov_y, frustum)
-
-	SetupGL()
-
-	gl3_surf.mark_leaves() # done here so we know if we're in water
-
-	gl3_surf.draw_world()
-
-	GL3_DrawEntitiesOnList()
-
-	# kick the silly gl1_flashblend poly lights
-	# GL3_RenderDlights();
-
-	GL3_DrawParticles()
-
-	gl3_surf.draw_alpha_surfaces()
-
-	# make sure all remaining batched 3D stuff is drawn
-	GL3_Draw3DBatchesNow()
-
-	# Note: R_Flash() is now GL3_Draw_Flash() and called from GL3_RenderFrame()
-
-	if r_speeds.value:
-
-		clientserver.printf(f"{c_brush_polys:4} wpoly {c_alias_polys:4} epoly {gl3_surf.c_visible_textures} tex {gl3_surf.c_visible_lightmaps} lmaps\n")
-
-	# Q2PORT: the C's #if 0 // TODO: stereo stuff block is not ported
-
-def GL3_SetLightLevel(currententity): #entity_t *
-
-	shadelight = np.zeros(3, dtype=np.float32) #vec3_t = {0}
-
-	if r_newrefdef.rdflags & shared.RDF_NOWORLDMODEL:
-
-		return
-
-	# save off light value for server to look at
-	shadelight[:] = gl3_light.light_point(currententity, r_newrefdef.vieworg)
-
-	# pick the greatest component, which should be the
-	# same as the mono value returned by software
-	if shadelight[0] > shadelight[1]:
-
-		if shadelight[0] > shadelight[2]:
-
-			r_lightlevel.value = 150 * shadelight[0]
-
-		else:
-
-			r_lightlevel.value = 150 * shadelight[2]
-
-	else:
-
-		if shadelight[1] > shadelight[2]:
-
-			r_lightlevel.value = 150 * shadelight[1]
-
-		else:
-
-			r_lightlevel.value = 150 * shadelight[2]
-
-def GL3_RenderFrame(fd): #refdef_t *
-
-	# in case some batched 2D draws are outstanding, draw them now
-	# to preserve draw order (I think here this is only relevant
-	# for the player model in the multiplayer player setup menu)
-	gl3_draw.flush_batch()
-
-	GL3_RenderView(fd)
-	GL3_SetLightLevel(None)
-	usedFBO = gl3state.ppFBObound # if it was/is used this frame
-	if usedFBO:
-
-		GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0) # now render to default framebuffer
-		gl3state.ppFBObound = False
-
-	GL3_SetGL2D()
-
-	x = (vid.width - r_newrefdef.width)//2
-	y = (vid.height - r_newrefdef.height)//2
-	if usedFBO:
-
-		# if we're actually drawing the world and using an FBO, render the FBO's texture
-		gl3_draw.draw_frame_buffer_object(x, y, r_newrefdef.width, r_newrefdef.height, gl3state.ppFBtex, v_blend)
-
-	elif v_blend[3] != 0.0:
-
-		gl3_draw.draw_flash(v_blend, x, y, r_newrefdef.width, r_newrefdef.height)
-
-
-def GL3_Clear(): #void
-
-	global gl3depthmin, gl3depthmax
-
-	# Define which buffers need clearing
-	clearFlags = GL.GL_DEPTH_BUFFER_BIT
-
-	if r_clear.value:
-
-		clearFlags |= GL.GL_COLOR_BUFFER_BIT
-
-	# Stencilbuffer shadows
-	if gl_shadows.value and gl3config.stencil:
-
-		GL.glClearStencil(1)
-		clearFlags |= GL.GL_STENCIL_BUFFER_BIT
-
-	# Q2PORT: the C's #if 0 // TODO: stereo stuff and YQ2_GL3_GLES blocks are not ported
-
-	GL.glClear(clearFlags)
-
-	gl3depthmin = 0
-	gl3depthmax = 1
-	GL.glDepthFunc(GL.GL_LEQUAL)
-	GL.glDepthRange(gl3depthmin, gl3depthmax)
-
-	if gl_zfix.value:
-
-		if gl3depthmax > gl3depthmin:
-
-			GL.glPolygonOffset(0.05, 1)
-
-		else:
-
-			GL.glPolygonOffset(-0.05, -1)
-
-def GL3_BeginFrame(camera_separation): #float
-
-	# Q2PORT: the C's #if 0 // TODO: stereo stuff block is not ported
-
-	if vid_gamma.modified or gl3_intensity.modified or gl3_intensity_2D.modified:
-
-		vid_gamma.modified = False
-		gl3_intensity.modified = False
-		gl3_intensity_2D.modified = False
-
-		gl3state.uniCommonData[local.UNICOMMON_GAMMA] = 1.0/vid_gamma.value
-		gl3state.uniCommonData[local.UNICOMMON_INTENSITY] = gl3_intensity.value
-		gl3state.uniCommonData[local.UNICOMMON_INTENSITY2D] = gl3_intensity_2D.value
-		gl3_shaders.update_ubo_common()
-
-	# in GL3, overbrightbits can have any positive value
-	if gl3_overbrightbits.modified:
-
-		gl3_overbrightbits.modified = False
-
-		if gl3_overbrightbits.value < 0.0:
-
-			ri.Cvar_Set("gl3_overbrightbits", "0")
-
-		gl3state.uni3DData[local.UNI3D_OVERBRIGHTBITS] = 1.0 if (gl3_overbrightbits.value <= 0.0) else gl3_overbrightbits.value
-		gl3_shaders.update_ubo_3d()
-
-	if gl3_particle_fade_factor.modified:
-
-		gl3_particle_fade_factor.modified = False
-		gl3state.uni3DData[local.UNI3D_PARTICLEFADEFATOR] = gl3_particle_fade_factor.value
-		gl3_shaders.update_ubo_3d()
-
-	if gl3_particle_square.modified or gl3_colorlight.modified:
-
-		gl3_particle_square.modified = False
-		gl3_colorlight.modified = False
-		gl3_shaders.recreate_shaders()
-
-
-	# go into 2D mode
-
-	GL3_SetGL2D()
-
-	# draw buffer stuff
-	if gl_drawbuffer.modified:
-
-		gl_drawbuffer.modified = False
-
-
-		# Desktop GL
-		# TODO: stereo stuff
-		#if ((gl3state.camera_separation == 0) || gl3state.stereo_mode != STEREO_MODE_OPENGL)
-		if True:
-
-			drawBuffer = GL.GL_BACK
-			if shared_c.Q_stricmp(gl_drawbuffer.string, "GL_FRONT") == 0:
-
-				drawBuffer = GL.GL_FRONT
-
-			GL.glDrawBuffer(drawBuffer)
-
-	# texturemode stuff
-	if (gl_texturemode.modified or (gl3config.anisotropic and gl_anisotropic.modified)
-	    or gl_nolerp_list.modified or r_lerp_list.modified
-		or r_2D_unfiltered.modified or r_videos_unfiltered.modified):
-
-		gl3_image.texture_mode(gl_texturemode.string)
-		gl_texturemode.modified = False
-		gl_anisotropic.modified = False
-		gl_nolerp_list.modified = False
-		r_lerp_list.modified = False
-		r_2D_unfiltered.modified = False
-		r_videos_unfiltered.modified = False
-
-	if r_vsync.modified:
-
-		r_vsync.modified = False
-		gl3_sdl.set_vsync()
-
-	# clear screen if desired
-	GL3_Clear()
-
-def GL3_SetPalette(palette): #const unsigned char *
-
-	#int i;
-	rp = gl3_rawpalette.view(np.uint8) # byte *rp = (byte *)gl3_rawpalette;
-
-	if palette is not None:
-
-		for i in range(256):
-
-			rp[i * 4 + 0] = palette[i * 3 + 0]
-			rp[i * 4 + 1] = palette[i * 3 + 1]
-			rp[i * 4 + 2] = palette[i * 3 + 2]
-			rp[i * 4 + 3] = 0xff
-
-	else:
-
-		for i in range(256):
-
-			rp[i * 4 + 0] = gl3_draw.palette[i][0] # LittleLong(d_8to24table[i]) & 0xff
-			rp[i * 4 + 1] = gl3_draw.palette[i][1]
-			rp[i * 4 + 2] = gl3_draw.palette[i][2]
-			rp[i * 4 + 3] = 0xff
-
-	GL.glClearColor(0, 0, 0, 0)
-	GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-	GL3_ResetClearColor()
-
-"""
-=====================
-GL3_EndWorldRenderpass
-=====================
-"""
-def GL3_EndWorldRenderpass(): #void (returns qboolean)
-
-	return True
-
-def GetRefAPI(imp): #refimport_t (returns client.refresh.renderer.Renderer)
-
-	global ri
-
-	ri = imp
-
-	# Tell the client that we're unsing the
-	# new renderer restart API.
-	ri.Vid_RequestRestart(ref.RestartKind.NO)
-
-	return renderer.Renderer(
-		init=GL3_Init,
-		shutdown=GL3_Shutdown,
-		prepare_for_window=gl3_sdl.prepare_for_window,
-		init_context=gl3_sdl.init_context,
-		get_drawable_size=gl3_sdl.context.drawable_size,
-		shutdown_context=gl3_sdl.context.shutdown,
-		is_vsync_active=gl3_sdl.context.is_vsync_active,
-		begin_registration=gl3_model.GL3_BeginRegistration,
-		register_model=gl3_model.GL3_RegisterModel,
-		register_skin=gl3_image.register_skin,
-		set_sky=gl3_warp.set_sky,
-		end_registration=gl3_model.GL3_EndRegistration,
-		render_frame=GL3_RenderFrame,
-		find_pic=gl3_draw.find_pic,
-		pic_size=gl3_draw.pic_size,
-		draw_pic_scaled=gl3_draw.draw_pic_scaled,
-		draw_pic_scaled_col=gl3_draw.draw_pic_scaled_col,
-		draw_stretch_pic=gl3_draw.draw_stretch_pic,
-		draw_char_scaled=gl3_draw.draw_char_scaled,
-		draw_tile_clear=gl3_draw.draw_tile_clear,
-		draw_fill=gl3_draw.draw_fill,
-		draw_fade_screen=gl3_draw.draw_fade_screen,
-		draw_stretch_raw=gl3_draw.draw_stretch_raw,
-		set_palette=GL3_SetPalette,
-		begin_frame=GL3_BeginFrame,
-		end_world_renderpass=GL3_EndWorldRenderpass,
-		end_frame=gl3_draw.end_frame,
-	)
+MAX_BATCH_VERTICES = 65535  # the indices are 16 bits
+BEAM_SEGMENTS = 6
+
+ri: Any = None  # the client's imports (get_ref_api's)
+
+config = local.Config()
+state = local.State()
+
+# the palette SetPalette sets (a cinematic's, or the game's): RGBA bytes
+raw_palette = np.zeros(256, dtype=np.uint32)
+
+
+@dataclass(slots=True)
+class VideoSize:
+    """The window's drawable size (the C's vid)."""
+
+    width: int = 0
+    height: int = 0
+
+
+vid = VideoSize()
+
+
+@dataclass(slots=True)
+class Gl3Cvars:
+    """The renderer's cvars (made by register_cvars), by their names."""
+
+    hand: Any = None
+    r_gunfov: Any = None
+    r_farsee: Any = None
+    gl_drawbuffer: Any = None
+    r_vsync: Any = None
+    r_msaa_samples: Any = None
+    r_retexturing: Any = None
+    r_scale8bittextures: Any = None
+    gl3_debugcontext: Any = None
+    r_mode: Any = None
+    r_customwidth: Any = None
+    r_customheight: Any = None
+    gl3_particle_size: Any = None
+    gl3_particle_fade_factor: Any = None
+    gl3_particle_square: Any = None
+    gl3_colorlight: Any = None
+    gl_polyblend: Any = None
+    r_norefresh: Any = None
+    r_drawentities: Any = None
+    r_drawworld: Any = None
+    r_fullbright: Any = None
+    r_fixsurfsky: Any = None
+    r_palettedtexture: Any = None
+    r_validation: Any = None
+    r_nolerp_list: Any = None
+    r_lerp_list: Any = None
+    r_2d_unfiltered: Any = None
+    r_videos_unfiltered: Any = None
+    gl_nobind: Any = None
+    gl_showtris: Any = None
+    gl_texturemode: Any = None
+    r_anisotropic: Any = None
+    vid_fullscreen: Any = None
+    vid_gamma: Any = None
+    gl3_intensity: Any = None
+    gl3_intensity_2d: Any = None
+    r_lightlevel: Any = None
+    gl3_overbrightbits: Any = None
+    r_lightmap: Any = None
+    r_shadows: Any = None
+    r_modulate: Any = None
+    gl_zfix: Any = None
+    r_clear: Any = None
+    r_cull: Any = None
+    r_lockpvs: Any = None
+    r_novis: Any = None
+    r_speeds: Any = None
+    gl_finish: Any = None
+    gl_znear: Any = None
+    gl3_usefbo: Any = None
+    gl3_show_draw_stats: Any = None
+
+
+cvars = Gl3Cvars()
+
+_ARCHIVE = shared.CVAR_ARCHIVE
+# (the field, the cvar's name, its default, its flags)
+_CVARS = (
+    ("hand", "hand", "0", shared.CVAR_USERINFO | _ARCHIVE),
+    ("r_gunfov", "r_gunfov", "80", _ARCHIVE),
+    ("r_farsee", "r_farsee", "0", shared.CVAR_LATCH | _ARCHIVE),
+    ("gl_drawbuffer", "gl_drawbuffer", "GL_BACK", 0),
+    ("r_vsync", "r_vsync", "1", _ARCHIVE),
+    ("r_msaa_samples", "r_msaa_samples", "0", _ARCHIVE),
+    ("r_retexturing", "r_retexturing", "1", _ARCHIVE),
+    ("r_scale8bittextures", "r_scale8bittextures", "0", _ARCHIVE),
+    ("gl3_debugcontext", "gl3_debugcontext", "0", 0),
+    ("r_mode", "r_mode", "4", _ARCHIVE),
+    ("r_customwidth", "r_customwidth", "1024", _ARCHIVE),
+    ("r_customheight", "r_customheight", "768", _ARCHIVE),
+    ("gl3_particle_size", "gl3_particle_size", "40", _ARCHIVE),
+    ("gl3_particle_fade_factor", "gl3_particle_fade_factor", "1.2", _ARCHIVE),
+    ("gl3_particle_square", "gl3_particle_square", "0", _ARCHIVE),
+    # 0: the lights (lightmaps, dynamic lights, on models) are white
+    ("gl3_colorlight", "gl3_colorlight", "1", _ARCHIVE),
+    ("gl_polyblend", "gl_polyblend", "1", _ARCHIVE),
+    ("r_norefresh", "r_norefresh", "0", 0),
+    ("r_drawentities", "r_drawentities", "1", 0),
+    ("r_drawworld", "r_drawworld", "1", 0),
+    ("r_fullbright", "r_fullbright", "0", 0),
+    ("r_fixsurfsky", "r_fixsurfsky", "0", _ARCHIVE),
+    ("r_palettedtexture", "r_palettedtexture", "0", 0),
+    ("r_validation", "r_validation", "0", _ARCHIVE),
+    # the characters and crosshairs aren't filtered
+    ("r_nolerp_list", "r_nolerp_list",
+     "pics/conchars.pcx pics/ch1.pcx pics/ch2.pcx pics/ch3.pcx", _ARCHIVE),
+    # always filtered, even with r_2D_unfiltered or an unfiltered texture mode
+    ("r_lerp_list", "r_lerp_list", "", _ARCHIVE),
+    ("r_2d_unfiltered", "r_2D_unfiltered", "0", _ARCHIVE),  # no 2D is filtered
+    ("r_videos_unfiltered", "r_videos_unfiltered", "0", _ARCHIVE),
+    ("gl_nobind", "gl_nobind", "0", 0),
+    ("gl_showtris", "gl_showtris", "0", 0),
+    ("gl_texturemode", "gl_texturemode", "GL_LINEAR_MIPMAP_NEAREST", _ARCHIVE),
+    ("r_anisotropic", "r_anisotropic", "0", _ARCHIVE),
+    ("vid_fullscreen", "vid_fullscreen", "0", _ARCHIVE),
+    ("vid_gamma", "vid_gamma", "1.2", _ARCHIVE),
+    ("gl3_intensity", "gl3_intensity", "1.5", _ARCHIVE),
+    ("gl3_intensity_2d", "gl3_intensity_2D", "1.5", _ARCHIVE),
+    ("r_lightlevel", "r_lightlevel", "0", 0),
+    ("gl3_overbrightbits", "gl3_overbrightbits", "1.3", _ARCHIVE),
+    ("r_lightmap", "r_lightmap", "0", 0),
+    ("r_shadows", "r_shadows", "0", _ARCHIVE),
+    ("r_modulate", "r_modulate", "1", _ARCHIVE),
+    ("gl_zfix", "gl_zfix", "0", 0),
+    ("r_clear", "r_clear", "0", 0),
+    ("r_cull", "r_cull", "1", 0),
+    ("r_lockpvs", "r_lockpvs", "0", 0),
+    ("r_novis", "r_novis", "0", 0),
+    ("r_speeds", "r_speeds", "0", 0),
+    ("gl_finish", "gl_finish", "0", _ARCHIVE),
+    ("gl_znear", "gl_znear", "4", _ARCHIVE),
+    # a framebuffer object for the post-processing (the water's warp)
+    ("gl3_usefbo", "gl3_usefbo", "1", _ARCHIVE),
+    ("gl3_show_draw_stats", "gl3_show_draw_stats", "0", _ARCHIVE),
+)
+
+
+def _vector() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+@dataclass(slots=True)
+class View:
+    """The world and the frame being drawn: the refdef, where the view is,
+    what is visible from it, and the frame's counts."""
+
+    world_model: Any = None
+    refdef: ref.RefDef = field(default_factory=ref.RefDef)
+    origin: np.ndarray = field(default_factory=_vector)
+    forward: np.ndarray = field(default_factory=_vector)
+    right: np.ndarray = field(default_factory=_vector)
+    up: np.ndarray = field(default_factory=_vector)
+    frustum: list[Any] = field(default_factory=lambda: [shared.cplane_t() for _ in range(4)])
+    # the view's PVS clusters (two, when the view is near water), and last frame's
+    cluster: int = 0
+    cluster2: int = 0
+    old_cluster: int = 0
+    old_cluster2: int = 0
+    vis_frame_count: int = 0  # bumped when the PVS changes
+    frame_count: int = 0  # for the dynamic lights' marks
+    depth_min: float = 0.0
+    depth_max: float = 1.0
+    blend: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])  # the flash
+    brush_polys: int = 0  # r_speeds
+    alias_polys: int = 0
+
+
+view = View()
+
+# the vertices of the 3D batches
+BRUSH_VERTEX = model.BRUSH_VERTEX
+
+
+def _styles_equal(a: list[int], b: list[int]) -> bool:
+    """Whether two surfaces' light styles agree (up to the first 255, which
+    ends them)."""
+    for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
+        style = a[i]
+        if style != b[i]:
+            return False
+        if style == 255:
+            break
+    return True
+
+
+def _same_draw_state(a: DrawCommand, b: DrawCommand) -> bool:
+    """Whether b can be drawn in the same call as a."""
+    if (a.flags != b.flags or a.shader is not b.shader or a.texnum != b.texnum
+            or a.lightmap != b.lightmap or a.model_matrix != b.model_matrix):
+        return False
+    flags = a.flags
+    if flags & DrawFlag.USE_SCROLL and a.scroll != b.scroll:
+        return False
+    if (flags & DrawFlag.USE_LIGHT_SCALE_FOR_TURB
+            and a.light_scale_for_turb != b.light_scale_for_turb):
+        return False
+    if flags & DrawFlag.USE_COLOR and a.color != b.color:
+        return False
+    if a.alpha != b.alpha:
+        return False
+    return not (flags & DrawFlag.USE_LIGHTMAP_STYLES and not _styles_equal(a.styles, b.styles))
+
+
+def _update_lm_scales(scales: np.ndarray, shader: local.ShaderInfo) -> None:
+    """The lightmaps' scales into the program's uniform, when they changed."""
+    changed = False
+    for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
+        if changed:
+            shader.lm_scales[i] = scales[i]
+        elif (shader.lm_scales[i][0] != scales[i][0] or shader.lm_scales[i][1] != scales[i][1]
+              or shader.lm_scales[i][2] != scales[i][2]
+              or shader.lm_scales[i][3] != scales[i][3]):
+            shader.lm_scales[i] = scales[i]
+            changed = True
+    if changed:
+        GL.glUniform4fv(shader.uni_lm_scales_or_time, local.MAX_LIGHTMAPS_PER_SURFACE,
+                        shader.lm_scales)
+
+
+class Batch:
+    """Consecutive 3D draws (of BRUSH_VERTEX vertices), with their fans and
+    strips as triangles, joined into as few draw calls as their state
+    allows."""
+
+    def __init__(self) -> None:
+        self.vertices: list[np.ndarray] = []
+        self.vertex_count = 0
+        self.indices: list[int] = []
+        self.commands: list[DrawCommand] = []
+        self.model_matrices: list[np.ndarray] = []
+
+    def reset(self) -> None:
+        """Empty; the first model matrix is the identity."""
+        self.clear()
+        self.model_matrices[:] = [local.IDENTITY]
+
+    def clear(self) -> None:
+        self.vertices.clear()
+        self.vertex_count = 0
+        self.indices.clear()
+        self.commands.clear()
+        self.model_matrices.clear()
+
+    def set_model_matrix(self, command: DrawCommand, matrix: np.ndarray) -> None:
+        command.model_matrix = len(self.model_matrices)
+        self.model_matrices.append(matrix)
+
+    def add(self, vertices: np.ndarray, count: int, mode: int, command: DrawCommand) -> None:
+        """Adds a fan, strip or triangles of the vertices, drawn with a copy of
+        the command's state."""
+        if count > MAX_BATCH_VERTICES:
+            clientserver.printf(f"WARNING: Discarding a draw command with {count} vertices "
+                                f"(max {MAX_BATCH_VERTICES} allowed)!\n")
+            return
+        if self.vertex_count + count > MAX_BATCH_VERTICES:
+            self.draw()
+        command = command.copy()
+        first = self.vertex_count
+        indices = self.indices
+        command.index_offset = len(indices)
+        assert command.shader is not None
+        if mode == GL.GL_TRIANGLE_FAN:
+            for i in range(1, count - 1):
+                indices.extend((first, first + i, first + i + 1))
+        elif mode == GL.GL_TRIANGLE_STRIP:
+            # two triangles at once, as odd and even ones turn differently
+            i = 1
+            while i < count - 2:
+                indices.extend((first + i - 1, first + i, first + i + 1,
+                                first + i, first + i + 2, first + i + 1))
+                i += 2
+            if i < count - 1:
+                indices.extend((first + i - 1, first + i, first + i + 1))
+        elif mode == GL.GL_TRIANGLES:
+            indices.extend(range(first, first + count))
+        else:
+            clientserver.printf(
+                f"GL3_BufferAndDraw3D(): WARNING: Unsupported drawmode 0x{mode:x}\n")
+            return
+        self.vertices.append(vertices[:count])
+        self.vertex_count += count
+        added = len(indices) - command.index_offset
+        commands = self.commands
+        if commands and _same_draw_state(commands[-1], command):
+            commands[-1].element_count += added
+        else:
+            command.element_count = added
+            commands.append(command)
+
+    def draw(self) -> None:
+        """Draws what is batched, setting only the state that changes between
+        the commands, and empties the batch."""
+        commands = self.commands
+        if not commands:
+            return
+        state.bind_vao(state.vao_3d)
+        state.bind_vbo(state.vbo_3d)
+        state.bind_ebo(state.ebo_3d)
+
+        # joined as bytes: joining the record arrays makes numpy merge their
+        # field types for each one (slow)
+        vertices = np.concatenate([v.view(np.uint8) for v in self.vertices])
+        indices = np.array(self.indices, dtype=np.uint16)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL.GL_STREAM_DRAW)
+        GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL.GL_STREAM_DRAW)
+        gl3_draw.stats.num_buffer_vertex_data += 1
+
+        uni_3d = state.uni_3d
+        uni_common = state.uni_common
+        lightstyles = view.refdef.lightstyles
+        # the state as it is, as far as known; the flags and the matrix differ
+        # from the first command's, so that they are set for it
+        current = DrawCommand()
+        current.texnum = state.current_texture
+        current.lightmap = state.current_lightmap
+        current.alpha = float(uni_3d[local.UNI_3D_ALPHA])
+        current.scroll = float(uni_3d[local.UNI_3D_SCROLL])
+        current.light_scale_for_turb = float(uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB])
+        current.flags = ~commands[0].flags & 0xFF
+        current.model_matrix = commands[0].model_matrix + 1
+        shader = None
+
+        for command in commands:
+            flags = command.flags
+            changed = flags ^ current.flags
+            update_3d = False
+
+            if command.shader is not current.shader:
+                shader = command.shader
+                state.use_program(shader.program)
+            if command.texnum != state.current_texture:
+                gl3_image.bind(command.texnum)
+            if command.lightmap >= 0:
+                gl3_image.bind_lightmap(command.lightmap)
+
+            if changed & DrawFlag.DISABLE_DEPTH_MASK:
+                GL.glDepthMask((flags & DrawFlag.DISABLE_DEPTH_MASK) == 0)
+            if changed & DrawFlag.BLEND:
+                if flags & DrawFlag.BLEND:
+                    GL.glEnable(GL.GL_BLEND)
+                else:
+                    GL.glDisable(GL.GL_BLEND)
+            if changed & DrawFlag.POLYGON_OFFSET_FILL:
+                if flags & DrawFlag.POLYGON_OFFSET_FILL:
+                    GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+                else:
+                    GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+
+            if flags & DrawFlag.USE_SCROLL and command.scroll != uni_3d[local.UNI_3D_SCROLL]:
+                uni_3d[local.UNI_3D_SCROLL] = command.scroll
+                update_3d = True
+            if (flags & DrawFlag.USE_LIGHT_SCALE_FOR_TURB and command.light_scale_for_turb
+                    != uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB]):
+                uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB] = command.light_scale_for_turb
+                update_3d = True
+
+            if (flags & DrawFlag.USE_LIGHTMAP_STYLES
+                    and not _styles_equal(command.styles, current.styles)):
+                scales = np.zeros((local.MAX_LIGHTMAPS_PER_SURFACE, 4), dtype=np.float32)
+                scales[0] = (1.0, 1.0, 1.0, 1.0)
+                for i, style in enumerate(command.styles):
+                    if style == 255:
+                        break
+                    rgb = lightstyles[style].rgb
+                    scales[i] = (rgb[0], rgb[1], rgb[2], 1.0)
+                _update_lm_scales(scales, shader)
+
+            if flags & DrawFlag.USE_COLOR:
+                if command.alpha != current.alpha or command.color != current.color:
+                    color = command.color
+                    start = local.UNI_COMMON_COLOR
+                    uni_common[start] = color[0] * (1.0 / 255.0)
+                    uni_common[start + 1] = color[1] * (1.0 / 255.0)
+                    uni_common[start + 2] = color[2] * (1.0 / 255.0)
+                    uni_common[start + 3] = command.alpha
+                    gl3_shaders.update_ubo_common()
+            elif flags & DrawFlag.BLEND and command.alpha != uni_3d[local.UNI_3D_ALPHA]:
+                uni_3d[local.UNI_3D_ALPHA] = command.alpha
+                update_3d = True
+
+            if command.model_matrix != current.model_matrix:
+                uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = \
+                    self.model_matrices[command.model_matrix].flatten()
+                update_3d = True
+
+            if update_3d:
+                gl3_shaders.update_ubo_3d()
+
+            GL.glDrawElements(GL.GL_TRIANGLES, command.element_count, GL.GL_UNSIGNED_SHORT,
+                              ctypes.c_void_p(command.index_offset * 2))  # 16-bit indices
+            current = command
+            gl3_draw.stats.num_3d_draws += 1
+
+        self.vertices.clear()
+        self.vertex_count = 0
+        self.indices.clear()
+        self.commands.clear()
+        del self.model_matrices[1:]  # the identity stays
+
+        # back to the defaults for the other drawing (models, particles, 2D)
+        if current.model_matrix != 0:
+            uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
+            gl3_shaders.update_ubo_3d()
+        if current.flags & DrawFlag.BLEND:
+            GL.glDisable(GL.GL_BLEND)
+        if current.flags & DrawFlag.DISABLE_DEPTH_MASK:
+            GL.glDepthMask(GL.GL_TRUE)
+        if current.flags & DrawFlag.POLYGON_OFFSET_FILL:
+            GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+
+
+batch = Batch()
+
+
+def rotation_zyx(around_z: float, around_y: float, around_x: float) -> np.ndarray:
+    """Yaw, pitch and roll: R_z * R_y * R_x, in degrees (the names as
+    http://planning.cs.uiuc.edu/node102.html)."""
+    alpha = hmm.to_radians(around_z)
+    beta = hmm.to_radians(around_y)
+    gamma = hmm.to_radians(around_x)
+    sin_a, cos_a = math.sin(alpha), math.cos(alpha)
+    sin_b, cos_b = math.sin(beta), math.cos(beta)
+    sin_g, cos_g = math.sin(gamma), math.cos(gamma)
+    return np.array([  # by columns
+        [cos_a * cos_b, sin_a * cos_b, -sin_b, 0],
+        [cos_a * sin_b * sin_g - sin_a * cos_g, sin_a * sin_b * sin_g + cos_a * cos_g,
+         cos_b * sin_g, 0],
+        [cos_a * sin_b * cos_g + sin_a * sin_g, sin_a * sin_b * cos_g - cos_a * sin_g,
+         cos_b * cos_g, 0],
+        [0, 0, 0, 1],
+    ], dtype=np.float32)
+
+
+def rotation_xyz(around_x: float, around_y: float, around_z: float) -> np.ndarray:
+    """R_x * R_y * R_z, in degrees."""
+    alpha = hmm.to_radians(around_x)
+    beta = hmm.to_radians(around_y)
+    gamma = hmm.to_radians(around_z)
+    sin_a, cos_a = math.sin(alpha), math.cos(alpha)
+    sin_b, cos_b = math.sin(beta), math.cos(beta)
+    sin_g, cos_g = math.sin(gamma), math.cos(gamma)
+    return np.array([  # by columns
+        [cos_b * cos_g, sin_a * sin_b * cos_g + cos_a * sin_g,
+         -cos_a * sin_b * cos_g + sin_a * sin_g, 0],
+        [-cos_b * sin_g, -sin_a * sin_b * sin_g + cos_a * cos_g,
+         cos_a * sin_b * sin_g + sin_a * cos_g, 0],
+        [sin_b, -sin_a * cos_b, cos_a * cos_b, 0],
+        [0, 0, 0, 1],
+    ], dtype=np.float32)
+
+
+def entity_matrix(entity: Any) -> np.ndarray:
+    """The entity's model matrix: turned by its angles (pitch about y, yaw
+    about z, roll about x), then moved to its origin."""
+    matrix = rotation_zyx(entity.angles[1], -entity.angles[0], -entity.angles[2])
+    for i in range(3):
+        matrix[3][i] = entity.origin[i]
+    return matrix
+
+
+def rotate_uni3d_for_entity(entity: Any) -> None:
+    """uni3D's model matrix times the entity's."""
+    model_slice = slice(local.UNI_3D_MODEL, local.UNI_3D_MODEL + 16)
+    model_matrix = state.uni_3d[model_slice].reshape(4, 4)
+    state.uni_3d[model_slice] = hmm.multiply(model_matrix, entity_matrix(entity)).flatten()
+    gl3_shaders.update_ubo_3d()
+
+
+def rotate_for_entity(entity: Any, command: DrawCommand) -> None:
+    """The command's model matrix is the entity's."""
+    batch.set_model_matrix(command, entity_matrix(entity))
+
+
+def print_strings(show_extensions: bool) -> None:
+    """The GL strings; the extensions too, else only to the developer."""
+    print_extensions = clientserver.printf if show_extensions else clientserver.dprintf
+    clientserver.printf(f"GL_VENDOR: {config.vendor_string}\n")
+    clientserver.printf(f"GL_RENDERER: {config.renderer_string}\n")
+    clientserver.printf(f"GL_VERSION: {config.version_string}\n")
+    clientserver.printf(f"GL_SHADING_LANGUAGE_VERSION: {config.glsl_version_string}\n")
+    count = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
+    print_extensions("GL_EXTENSIONS:")
+    for i in range(count):
+        print_extensions(" {}".format(GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii")))
+    print_extensions("\n")
+    clientserver.printf(f"GL_NUM_EXTENSIONS: {count}\n")
+
+
+def strings_command() -> None:
+    """gl_strings"""
+    print_strings(True)
+
+
+def register_cvars() -> None:
+    """The cvars and the commands."""
+    for name, cvar_name, default, flags in _CVARS:
+        setattr(cvars, name, ri.Cvar_Get(cvar_name, default, flags))
+    ri.Cmd_AddCommand("imagelist", gl3_image.image_list_command)
+    ri.Cmd_AddCommand("screenshot", gl3_misc.screenshot)
+    ri.Cmd_AddCommand("modellist", gl3_model.GL3_Mod_Modellist_f)
+    ri.Cmd_AddCommand("gl_strings", strings_command)
+
+
+class ModeResult(IntEnum):
+    OK = 0
+    INVALID_MODE = 1
+    UNKNOWN = 2
+
+
+def _try_mode(width: int, height: int, mode: float,
+              fullscreen: int) -> tuple[ModeResult, int, int]:
+    """Makes the window in the mode (-1: the given size; -2: the desktop's),
+    and the drawable's size."""
+    clientserver.printf(f"Setting mode {int(mode)}:")
+    if mode >= 0:
+        ok, w, h = ri.Vid_GetModeInfo(int(mode))
+        if not ok:
+            clientserver.printf(" invalid mode\n")
+            return ModeResult.INVALID_MODE, width, height
+        width, height = w, h
+    if mode == -2:
+        ok, w, h = ri.GLimp_GetDesktopMode()
+        if not ok:
+            clientserver.printf(" can't detect mode\n")
+            return ModeResult.INVALID_MODE, width, height
+        width, height = w, h
+    clientserver.printf(f" {width}x{height} (vid_fullscreen {int(fullscreen)})\n")
+
+    if not ri.GLimp_InitGraphics(int(fullscreen), width, height):
+        return ModeResult.INVALID_MODE, width, height
+    if mode == -2 or fullscreen:
+        state.bind_vbo(0)
+
+    # The renderer has the size twice: the client's (in the refdef) and
+    # vid's. They are the same: the window's size goes to the client, which
+    # puts it in the refdef. But with high DPI the drawable can differ from
+    # the size asked for, and is known only now that there's a context, so
+    # vid takes the drawable's size as the client does. A fullscreen window
+    # (vid_fullscreen 2) takes it only for the desktop's mode; otherwise it
+    # would scale every mode to the window.
+    if gl3_sdl.context.high_dpi_aware:
+        if cvars.vid_fullscreen.value != 2 or cvars.r_mode.value == -2:
+            width, height = gl3_sdl.context.drawable_size()
+    return ModeResult.OK, width, height
+
+
+def set_mode() -> bool:
+    """The window in r_mode; else without multisampling; else in the last
+    mode that worked."""
+    fullscreen = int(cvars.vid_fullscreen.value)
+    r_mode = cvars.r_mode
+    # mode -1 takes the custom size
+    vid.width = int(cvars.r_customwidth.value)
+    vid.height = int(cvars.r_customheight.value)
+
+    result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, fullscreen)
+    if result == ModeResult.OK:
+        state.prev_mode = 4 if r_mode.value == -1 else int(r_mode.value)  # 4: safe for custom
+        return True
+
+    if result == ModeResult.INVALID_MODE:
+        clientserver.printf("ref_gl3::GL3_SetMode() - invalid mode\n")
+        msaa = cvars.r_msaa_samples
+        if msaa.value != 0.0:
+            clientserver.printf(f"gl_msaa_samples was {int(msaa.value)} - will try again "
+                                "with gl_msaa_samples = 0\n")
+            ri.Cvar_SetValue("r_msaa_samples", 0.0)
+            msaa.modified = False
+            result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, 0)
+            if result == ModeResult.OK:
+                return True
+        if r_mode.value == state.prev_mode:
+            # trying again would crash anyway (it already failed in the safe mode)
+            return False
+        ri.Cvar_SetValue("r_mode", state.prev_mode)
+        r_mode.modified = False
+
+    # back to something safe
+    result, vid.width, vid.height = _try_mode(vid.width, vid.height, state.prev_mode, 0)
+    if result != ModeResult.OK:
+        clientserver.printf("ref_gl3::GL3_SetMode() - could not revert to safe mode\n")
+        return False
+    return True
+
+
+def reset_clear_color() -> None:
+    GL.glClearColor(1, 0, 0.5, 0.5)
+
+
+def init() -> bool:
+    shared_c.Swap_Init()
+    clientserver.printf("Refresh: " + REF_VERSION + "\n")
+    clientserver.printf("Client: " + common_h.YQ2VERSION + "\n\n")
+
+    gl3_draw.palette[:] = files_pcx.load_palette()
+    batch.reset()
+    register_cvars()
+
+    state.prev_mode = 4  # safe
+    if not set_mode():
+        clientserver.printf("ref_gl3::R_Init() - could not R_SetMode()\n")
+        return False
+    ri.Vid_MenuInit()
+
+    config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "replace")
+    config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "replace")
+    config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "replace")
+    config.glsl_version_string = GL.glGetString(
+        GL.GL_SHADING_LANGUAGE_VERSION).decode("ascii", "replace")
+    clientserver.printf("\nOpenGL features:\n")
+    print_strings(False)
+
+    clientserver.printf("\nProbing for OpenGL extensions:\n")
+    clientserver.printf(" - Anisotropic Filtering: ")
+    if config.anisotropic:
+        config.max_anisotropy = float(GL.glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
+        clientserver.printf(f"Max level: {int(config.max_anisotropy)}x\n")
+    else:
+        config.max_anisotropy = 0.0
+        clientserver.printf("Not supported\n")
+    if config.debug_output:
+        clientserver.printf(" - OpenGL Debug Output: Supported ")
+        debug_context = cvars.gl3_debugcontext.value
+        if debug_context == 0.0:
+            clientserver.printf("(but disabled with gl3_debugcontext = 0)\n")
+        else:
+            clientserver.printf(f"and enabled with gl3_debugcontext = {int(debug_context)}\n")
+    else:
+        clientserver.printf(" - OpenGL Debug Output: Not Supported\n")
+
+    # the textures of every lightmap there can be
+    per_lightmap = local.MAX_LIGHTMAPS_PER_SURFACE
+    ids = GL.glGenTextures(local.MAX_LIGHTMAPS * per_lightmap)
+    for i in range(local.MAX_LIGHTMAPS):
+        for j in range(per_lightmap):
+            state.lightmap_texture_ids[i][j] = int(ids[i * per_lightmap + j])
+
+    reset_clear_color()
+    gl3_misc.set_default_state()
+    if gl3_shaders.init_shaders():
+        clientserver.printf("Loading shaders succeeded.\n")
+    else:
+        clientserver.printf("Loading shaders failed.\n")
+        return False
+
+    gl3_model.cache.registration_sequence = 1
+    gl3_image.scrap_init()
+    gl3_model.GL3_Mod_Init()
+    gl3_misc.init_particle_texture()
+    gl3_draw.init_local()
+    gl3_surf.surf_init()
+
+    # its texture and renderbuffer are made in setup_gl, at the view's size
+    state.fbo = GL.glGenFramebuffers(1)
+    state.fbo_width = state.fbo_height = -1
+    clientserver.printf("\n")
+    return True
+
+
+def shutdown() -> None:
+    for command in ("modellist", "screenshot", "imagelist", "gl_strings"):
+        ri.Cmd_RemoveCommand(command)
+
+    # the GL objects only exist if the context did (and with it the shaders)
+    if state.shaders.two_d.program != 0:
+        gl3_model.GL3_Mod_FreeAll()
+        gl3_mesh.shutdown_meshes()
+        gl3_image.shutdown_images()
+        gl3_surf.surf_shutdown()
+        gl3_draw.shutdown_local()
+        gl3_shaders.shutdown_shaders()
+        if state.fbo_renderbuffer != 0:
+            GL.glDeleteRenderbuffers(1, [state.fbo_renderbuffer])
+        if state.fbo_texture != 0:
+            GL.glDeleteTextures(1, [state.fbo_texture])
+        if state.fbo != 0:
+            GL.glDeleteFramebuffers(1, [state.fbo])
+        state.fbo_renderbuffer = state.fbo_texture = state.fbo = 0
+        state.fbo_bound = False
+        state.fbo_width = state.fbo_height = -1
+
+    batch.clear()
+    gl3_sdl.context.shutdown()
+    # The C unloads the renderer here, so its state is zero when it's loaded
+    # again; this module stays. The new context has nothing bound, and objects
+    # with the old ones' ids would not be bound (a GLError on vid_restart).
+    state.forget_bindings()
+
+
+def draw_beam(entity: Any) -> None:
+    """A beam: a tube from the entity's origin to its old origin, as wide
+    as its frame, in its skin's palette colour."""
+    command = DrawCommand()
+    origin = np.array(entity.origin[:3], dtype=np.float32)
+    direction = np.array(entity.oldorigin[:3], dtype=np.float32) - origin
+    normalized = direction.copy()
+    if shared_c.VectorNormalize(normalized) == 0:
+        return
+    perpendicular = _vector()
+    shared_c.PerpendicularVector(perpendicular, normalized)
+    shared_c.VectorScale(perpendicular, entity.frame / 2, perpendicular)
+
+    starts = np.zeros((BEAM_SEGMENTS, 3), dtype=np.float32)
+    for i in range(BEAM_SEGMENTS):
+        shared_c.RotatePointAroundVector(starts[i], normalized, perpendicular,
+                                         (360.0 / BEAM_SEGMENTS) * i)
+        starts[i] += origin
+    ends = starts + direction
+
+    command.flags |= DrawFlag.BLEND | DrawFlag.DISABLE_DEPTH_MASK | DrawFlag.USE_COLOR
+    command.shader = state.shaders.color_only
+    color = gl3_draw.palette[entity.skinnum & 0xFF]
+    command.color = [color[0] & 0xFF, color[1] & 0xFF, color[2] & 0xFF]
+    command.alpha = entity.alpha
+
+    vertices = np.zeros(BEAM_SEGMENTS * 4, dtype=BRUSH_VERTEX)
+    following = (np.arange(BEAM_SEGMENTS) + 1) % BEAM_SEGMENTS
+    positions = vertices["pos"]
+    positions[0::4] = starts
+    positions[1::4] = ends
+    positions[2::4] = starts[following]
+    positions[3::4] = ends[following]
+    batch.add(vertices, BEAM_SEGMENTS * 4, GL.GL_TRIANGLE_STRIP, command)
+
+
+def draw_sprite_model(entity: Any, sprite_model: Any) -> None:
+    """A sprite: its frame's quad, facing the view (never culled: it's one
+    polygon without a surface cache)."""
+    command = DrawCommand()
+    sprite = sprite_model.extra_data
+    entity.frame %= sprite.num_frames
+    frame = sprite.frames[entity.frame]
+    up, right = view.up, view.right
+
+    alpha = 1.0
+    if entity.flags & shared.RF_TRANSLUCENT:
+        command.flags |= DrawFlag.DISABLE_DEPTH_MASK
+        alpha = entity.alpha
+    command.alpha = alpha
+    skin = sprite_model.skins[entity.frame] or gl3_misc.notexture
+    command.texnum = skin.texnum
+    if alpha == 1.0:
+        command.shader = state.shaders.sprite_alpha  # alpha-tested
+    else:
+        command.flags |= DrawFlag.BLEND
+        command.shader = state.shaders.sprite
+
+    vertices = np.zeros(4, dtype=BRUSH_VERTEX)
+    vertices["texCoord"] = ((0, 1), (0, 0), (1, 0), (1, 1))
+    position = _vector()
+    corners = ((-frame.origin_y, -frame.origin_x),
+               (frame.height - frame.origin_y, -frame.origin_x),
+               (frame.height - frame.origin_y, frame.width - frame.origin_x),
+               (-frame.origin_y, frame.width - frame.origin_x))
+    for i, (along_up, along_right) in enumerate(corners):
+        shared_c.VectorMA(entity.origin, along_up, up, position)
+        shared_c.VectorMA(position, along_right, right, position)
+        vertices[i]["pos"] = position
+    batch.add(vertices, 4, GL.GL_TRIANGLE_FAN, command)
+
+
+# the null model: a double pyramid, its fans' points
+_NULL_RING = [(16 * math.cos(i * math.pi / 2), 16 * math.sin(i * math.pi / 2), 0)
+              for i in range(5)]
+
+
+def draw_null_model(entity: Any) -> None:
+    """An entity without a model: a small double pyramid in its light."""
+    command = DrawCommand()
+    if entity.flags & shared.RF_TRANSLUCENT:
+        command.flags |= DrawFlag.DISABLE_DEPTH_MASK
+    light = _vector()
+    if entity.flags & shared.RF_FULLBRIGHT:
+        light[:] = 1.0
+    else:
+        light[:] = gl3_light.light_point(entity, entity.origin)
+    rotate_for_entity(entity, command)
+    command.alpha = 1.0
+    command.color = [int(light[i] * 255.0) & 255 for i in range(3)]
+    command.flags |= DrawFlag.USE_COLOR
+    command.shader = state.shaders.color_only
+
+    below = np.zeros(6, dtype=BRUSH_VERTEX)
+    below["pos"] = [(0, 0, -16), *_NULL_RING]
+    batch.add(below, 6, GL.GL_TRIANGLE_FAN, command)
+    above = np.zeros(6, dtype=BRUSH_VERTEX)
+    above[0]["pos"] = (0, 0, 16)
+    above[1:] = below[5:0:-1]
+    batch.add(above, 6, GL.GL_TRIANGLE_FAN, command)
+
+
+# a particle's vertex: its position, size, distance from the view and colour
+PARTICLE_VERTEX = np.dtype([("pos", "<f4", 3), ("size", "<f4"), ("dist", "<f4"),
+                            ("color", "<f4", 4)])
+assert PARTICLE_VERTEX.itemsize == 9 * 4  # gl3_surf.surf_init's attributes depend on it
+
+
+def draw_particles() -> None:
+    """The refdef's particles, as points sized in the shader."""
+    refdef = view.refdef
+    count = refdef.num_particles
+    # the size looks right 480 pixels high; scaled to the real height
+    point_size = cvars.gl3_particle_size.value * float(refdef.height) / 480.0
+    if count == 0:
+        return
+    vertices = np.zeros(count, dtype=PARTICLE_VERTEX)
+    view_origin = np.array(refdef.vieworg, dtype=np.float32)
+
+    GL.glDepthMask(GL.GL_FALSE)
+    GL.glEnable(GL.GL_BLEND)
+    # GLES hasn't this (it may be always on); the shader sets gl_PointSize
+    GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
+    state.use_program(state.shaders.particle.program)
+
+    particles = refdef.particles[:count]
+    origins = np.array([p.origin for p in particles], dtype=np.float32)
+    colors = np.array([gl3_draw.palette[p.color & 0xFF] for p in particles], dtype=np.float32)
+    vertices["pos"] = origins
+    vertices["size"] = point_size
+    vertices["dist"] = np.linalg.norm(view_origin - origins, axis=1)
+    vertices["color"][:, 0:3] = colors[:, 0:3] * (1.0 / 255.0)
+    vertices["color"][:, 3] = [p.alpha for p in particles]
+
+    state.bind_vao(state.vao_particle)
+    state.bind_vbo(state.vbo_particle)
+    GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices.view(np.uint8),
+                    GL.GL_STREAM_DRAW)
+    GL.glDrawArrays(GL.GL_POINTS, 0, count)
+    gl3_draw.stats.num_3d_draws += 1
+    gl3_draw.stats.num_buffer_vertex_data += 1
+
+    GL.glDisable(GL.GL_BLEND)
+    GL.glDepthMask(GL.GL_TRUE)
+    GL.glDisable(GL.GL_PROGRAM_POINT_SIZE)
+
+
+def _draw_entity(entity: Any) -> None:
+    if entity.flags & shared.RF_BEAM:
+        draw_beam(entity)
+        return
+    entity_model = entity.model
+    if entity_model is None:
+        draw_null_model(entity)
+    elif entity_model.type == ref_shared.ModelType.ALIAS:
+        gl3_mesh.draw_alias_model(entity)
+    elif entity_model.type == ref_shared.ModelType.BRUSH:
+        gl3_surf.draw_brush_model(entity, entity_model)
+    elif entity_model.type == ref_shared.ModelType.SPRITE:
+        draw_sprite_model(entity, entity_model)
+    else:
+        clientserver.error(shared.ERR_DROP, "Bad modeltype")
+
+
+def draw_entities() -> None:
+    """The solid entities, then the translucent ones (unsorted), then the
+    models' shadows."""
+    if not cvars.r_drawentities.value:
+        return
+    gl3_mesh.reset_shadow_alias_models()
+    entities = view.refdef.entities[:view.refdef.num_entities]
+    for entity in entities:
+        if not entity.flags & shared.RF_TRANSLUCENT:
+            _draw_entity(entity)
+    batch.draw()  # the solid ones first
+
+    GL.glDepthMask(GL.GL_FALSE)
+    for entity in entities:
+        if entity.flags & shared.RF_TRANSLUCENT:
+            _draw_entity(entity)
+    batch.draw()  # the entities before their shadows
+
+    GL.glDepthMask(GL.GL_FALSE)
+    gl3_mesh.draw_alias_shadows()
+    GL.glDepthMask(GL.GL_TRUE)
+
+
+def _other_cluster(point: np.ndarray) -> None:
+    """The point's cluster as the second, when it's in a different one that
+    isn't solid."""
+    leaf = files_models.point_in_leaf(point, view.world_model.nodes[0])
+    if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != view.cluster2:
+        view.cluster2 = leaf.cluster
+
+
+def setup_frame() -> None:
+    """The view's vectors and PVS clusters, and the frame's counts; clears
+    the view of a refdef without a world (the player menu's model)."""
+    refdef = view.refdef
+    view.frame_count += 1
+    view.origin[:] = refdef.vieworg
+    shared_c.AngleVectors(refdef.viewangles, view.forward, view.right, view.up)
+
+    if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if view.world_model is None:
+            clientserver.error(shared.ERR_DROP, "SetupFrame: bad world model")
+            return
+        view.old_cluster = view.cluster
+        view.old_cluster2 = view.cluster2
+        leaf = files_models.point_in_leaf(view.origin, view.world_model.nodes[0])
+        view.cluster = view.cluster2 = leaf.cluster
+        # also the cluster a little below (in the open) or above, so that
+        # crossing solid water doesn't draw wrong
+        point = view.origin.copy()
+        point[2] += -16 if not leaf.contents else 16
+        _other_cluster(point)
+
+    view.blend[:] = refdef.blend[:4]
+    view.brush_polys = 0
+    view.alias_polys = 0
+
+    if refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        GL.glEnable(GL.GL_SCISSOR_TEST)
+        GL.glClearColor(0.3, 0.3, 0.3, 1)
+        GL.glScissor(refdef.x, vid.height - refdef.height - refdef.y, refdef.width, refdef.height)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+        reset_clear_color()
+        GL.glDisable(GL.GL_SCISSOR_TEST)
+
+
+def set_gl_2d() -> None:
+    """Drawing in 2D: the whole window, in its pixels."""
+    GL.glViewport(0, 0, vid.width, vid.height)
+    matrix = hmm.orthographic(0, vid.width, vid.height, 0, -99999, 99999)
+    state.uni_2d[local.UNI_2D_TRANSFORM:local.UNI_2D_TRANSFORM + 16] = matrix.flatten()
+    gl3_shaders.update_ubo_2d()
+    GL.glDisable(GL.GL_DEPTH_TEST)
+    GL.glDisable(GL.GL_CULL_FACE)
+    GL.glDisable(GL.GL_BLEND)
+
+
+def perspective(fov_y: float) -> np.ndarray:
+    """The projection: glFrustum's matrix, with the old gl backend's
+    left/right/top/bottom (not quite gluPerspective's)."""
+    z_near = max(cvars.gl_znear.value, 0.1)
+    z_far = 8192.0 if cvars.r_farsee.value else 4096.0
+    aspect = float(view.refdef.width) / view.refdef.height
+    top = z_near * math.tan(fov_y * math.pi / 360.0)
+    right = top * aspect
+    bottom = -top
+    left = -right
+    a = (right + left) / (right - left)
+    b = (top + bottom) / (top - bottom)
+    c = -(z_far + z_near) / (z_far - z_near)
+    d = -(2.0 * z_far * z_near) / (z_far - z_near)
+    return np.array([  # by columns
+        [(2.0 * z_near) / (right - left), 0, 0, 0],
+        [0, (2.0 * z_near) / (top - bottom), 0, 0],
+        [a, b, c, -1.0],
+        [0, 0, d, 0],
+    ], dtype=np.float32)
+
+
+def _bind_post_process_fbo(width: int, height: int) -> None:
+    """Draws to the framebuffer object, (re)made at the view's size."""
+    GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, state.fbo)
+    state.fbo_bound = True
+    if state.fbo_texture == 0:
+        state.fbo_width = -1  # the storage is made below
+        state.fbo_texture = GL.glGenTextures(1)
+    if state.fbo_renderbuffer == 0:
+        state.fbo_width = -1
+        state.fbo_renderbuffer = GL.glGenRenderbuffers(1)
+
+    if state.fbo_width != width or state.fbo_height != height:
+        state.fbo_width = width
+        state.fbo_height = height
+        gl3_image.bind(state.fbo_texture)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, width, height, 0, GL.GL_RGB,
+                        GL.GL_UNSIGNED_BYTE, None)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        gl3_image.bind(0)
+        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D,
+                                  state.fbo_texture, 0)
+        # its depth and stencil buffer
+        GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, state.fbo_renderbuffer)
+        GL.glRenderbufferStorage(GL.GL_RENDERBUFFER, GL.GL_DEPTH24_STENCIL8, width, height)
+        GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, 0)
+        GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT,
+                                     GL.GL_RENDERBUFFER, state.fbo_renderbuffer)
+        status = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
+        if status != GL.GL_FRAMEBUFFER_COMPLETE:
+            clientserver.printf(
+                f"GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{status:x}\n")
+            state.fbo_width = -1  # to try again next frame
+            state.fbo_bound = False
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+    clear()
+
+
+def setup_gl() -> None:
+    """The viewport (or the framebuffer object, under water), the projection
+    and view matrices, and the 3D state."""
+    refdef = view.refdef
+    x = math.floor(refdef.x * vid.width / float(vid.width))
+    x2 = math.ceil((refdef.x + refdef.width) * vid.width / float(vid.width))
+    y = math.floor(vid.height - refdef.y * vid.height / float(vid.height))
+    y2 = math.ceil(vid.height - (refdef.y + refdef.height) * vid.height / float(vid.height))
+    w = x2 - x
+    h = y - y2
+
+    # the framebuffer object only for the world under water (it costs on
+    # some systems; not for the player menu's model)
+    if (cvars.gl3_usefbo.value and state.fbo != 0
+            and refdef.rdflags & (shared.RDF_NOWORLDMODEL | shared.RDF_UNDERWATER)
+            == shared.RDF_UNDERWATER):
+        _bind_post_process_fbo(w, h)
+        GL.glViewport(0, 0, w, h)  # it's put at the view's place when drawn
+    else:
+        GL.glViewport(x, y2, w, h)
+
+    state.projection_matrix = perspective(refdef.fov_y)
+    GL.glCullFace(GL.GL_FRONT)
+
+    # the view: z up, turned by the view's angles, moved to its origin
+    view_matrix = np.array([  # by columns
+        [0, 0, -1, 0],
+        [-1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 0, 1],
+    ], dtype=np.float32)
+    angles = refdef.viewangles
+    view_matrix = hmm.multiply(view_matrix, rotation_xyz(-angles[2], -angles[0], -angles[1]))
+    origin = refdef.vieworg
+    view_matrix = hmm.multiply(view_matrix,
+                               hmm.translate(hmm.vec3(-origin[0], -origin[1], -origin[2])))
+    state.view_matrix = view_matrix
+
+    # one matrix for the projection and view, one multiplication less in
+    # the shaders
+    uni_3d = state.uni_3d
+    uni_3d[local.UNI_3D_PROJECTION_VIEW:local.UNI_3D_PROJECTION_VIEW + 16] = \
+        hmm.multiply(state.projection_matrix, view_matrix).flatten()
+    uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
+    uni_3d[local.UNI_3D_TIME] = refdef.time
+    gl3_shaders.update_ubo_3d()
+
+    if cvars.r_cull.value:
+        GL.glEnable(GL.GL_CULL_FACE)
+    else:
+        GL.glDisable(GL.GL_CULL_FACE)
+    GL.glEnable(GL.GL_DEPTH_TEST)
+
+
+def render_view(refdef: Any) -> None:
+    if cvars.r_norefresh.value:
+        return
+    view.refdef = copy.copy(refdef)
+    if view.world_model is None and not view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        clientserver.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
+    r_speeds = cvars.r_speeds.value
+    if r_speeds:
+        view.brush_polys = 0
+        view.alias_polys = 0
+
+    gl3_light.push_dlights()
+    if cvars.gl_finish.value:
+        GL.glFinish()
+    setup_frame()
+    files_surf.set_frustum(view.up, view.forward, view.right, view.origin,
+                           view.refdef.fov_x, view.refdef.fov_y, view.frustum)
+    setup_gl()
+    gl3_surf.mark_leaves()  # here, so that it's known whether the view is in water
+    gl3_surf.draw_world()
+    draw_entities()
+    draw_particles()
+    gl3_surf.draw_alpha_surfaces()
+    batch.draw()  # what is still batched
+    # the flash (the C's R_Flash) is drawn by render_frame
+
+    if r_speeds:
+        clientserver.printf(f"{view.brush_polys:4} wpoly {view.alias_polys:4} epoly "
+                            f"{gl3_surf.c_visible_textures} tex "
+                            f"{gl3_surf.c_visible_lightmaps} lmaps\n")
+
+
+def set_light_level() -> None:
+    """r_lightlevel, for the server: the brightest of the light at the
+    view (as the software renderer's mono value)."""
+    if view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        return
+    light = _vector()
+    light[:] = gl3_light.light_point(None, view.refdef.vieworg)
+    if light[0] > light[1]:
+        brightest = light[0] if light[0] > light[2] else light[2]
+    else:
+        brightest = light[1] if light[1] > light[2] else light[2]
+    cvars.r_lightlevel.value = 150 * brightest
+
+
+def render_frame(refdef: Any) -> None:
+    # batched 2D first, to keep the order (the player menu's model)
+    gl3_draw.flush_batch()
+    render_view(refdef)
+    set_light_level()
+    used_fbo = state.fbo_bound
+    if used_fbo:
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)  # the default framebuffer again
+        state.fbo_bound = False
+    set_gl_2d()
+
+    refdef = view.refdef
+    x = (vid.width - refdef.width) // 2
+    y = (vid.height - refdef.height) // 2
+    if used_fbo:
+        gl3_draw.draw_frame_buffer_object(x, y, refdef.width, refdef.height, state.fbo_texture,
+                                          view.blend)
+    elif view.blend[3] != 0.0:
+        gl3_draw.draw_flash(view.blend, x, y, refdef.width, refdef.height)
+
+
+def clear() -> None:
+    """Clears the depth buffer (the colour too with r_clear, the stencil for
+    the shadows), and sets the depth range."""
+    flags = GL.GL_DEPTH_BUFFER_BIT
+    if cvars.r_clear.value:
+        flags |= GL.GL_COLOR_BUFFER_BIT
+    if cvars.r_shadows.value and config.stencil:
+        GL.glClearStencil(1)
+        flags |= GL.GL_STENCIL_BUFFER_BIT
+    GL.glClear(flags)
+
+    view.depth_min = 0
+    view.depth_max = 1
+    GL.glDepthFunc(GL.GL_LEQUAL)
+    GL.glDepthRange(view.depth_min, view.depth_max)
+    if cvars.gl_zfix.value:
+        if view.depth_max > view.depth_min:
+            GL.glPolygonOffset(0.05, 1)
+        else:
+            GL.glPolygonOffset(-0.05, -1)
+
+
+def begin_frame(camera_separation: float) -> None:
+    """What the changed cvars change, then 2D and a clear screen."""
+    vid_gamma, intensity, intensity_2d = (cvars.vid_gamma, cvars.gl3_intensity,
+                                          cvars.gl3_intensity_2d)
+    if vid_gamma.modified or intensity.modified or intensity_2d.modified:
+        vid_gamma.modified = intensity.modified = intensity_2d.modified = False
+        state.uni_common[local.UNI_COMMON_GAMMA] = 1.0 / vid_gamma.value
+        state.uni_common[local.UNI_COMMON_INTENSITY] = intensity.value
+        state.uni_common[local.UNI_COMMON_INTENSITY_2D] = intensity_2d.value
+        gl3_shaders.update_ubo_common()
+
+    # any positive overbright bits
+    overbright = cvars.gl3_overbrightbits
+    if overbright.modified:
+        overbright.modified = False
+        if overbright.value < 0.0:
+            ri.Cvar_Set("gl3_overbrightbits", "0")
+        state.uni_3d[local.UNI_3D_OVERBRIGHT_BITS] = \
+            1.0 if overbright.value <= 0.0 else overbright.value
+        gl3_shaders.update_ubo_3d()
+
+    fade = cvars.gl3_particle_fade_factor
+    if fade.modified:
+        fade.modified = False
+        state.uni_3d[local.UNI_3D_PARTICLE_FADE_FACTOR] = fade.value
+        gl3_shaders.update_ubo_3d()
+
+    if cvars.gl3_particle_square.modified or cvars.gl3_colorlight.modified:
+        cvars.gl3_particle_square.modified = False
+        cvars.gl3_colorlight.modified = False
+        gl3_shaders.recreate_shaders()
+
+    set_gl_2d()
+
+    draw_buffer = cvars.gl_drawbuffer
+    if draw_buffer.modified:
+        draw_buffer.modified = False
+        front = shared_c.Q_stricmp(draw_buffer.string, "GL_FRONT") == 0
+        GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
+
+    filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,
+                 cvars.r_lerp_list, cvars.r_2d_unfiltered, cvars.r_videos_unfiltered)
+    if (cvars.gl_texturemode.modified or (config.anisotropic and cvars.r_anisotropic.modified)
+            or any(cvar.modified for cvar in filtering[2:])):
+        gl3_image.texture_mode(cvars.gl_texturemode.string)
+        for cvar in filtering:
+            cvar.modified = False
+
+    if cvars.r_vsync.modified:
+        cvars.r_vsync.modified = False
+        gl3_sdl.set_vsync()
+
+    clear()
+
+
+def set_palette(palette: Any) -> None:
+    """The palette for the raw (cinematic) pictures: the given one, or the
+    game's for None; and a black screen."""
+    rgba = raw_palette.view(np.uint8).reshape(256, 4)
+    if palette is not None:
+        rgba[:, :3] = np.frombuffer(bytes(palette[:768]), dtype=np.uint8).reshape(256, 3)
+    else:
+        rgba[:, :3] = np.array(gl3_draw.palette, dtype=np.uint8)[:, :3]
+    rgba[:, 3] = 0xFF
+    GL.glClearColor(0, 0, 0, 0)
+    GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+    reset_clear_color()
+
+
+def end_world_renderpass() -> bool:
+    return True
+
+
+def get_ref_api(imports: Any) -> renderer.Renderer:
+    global ri
+    ri = imports
+    # the client is told the renderer uses the new restart API
+    ri.Vid_RequestRestart(ref.RestartKind.NO)
+    return renderer.Renderer(
+        init=init,
+        shutdown=shutdown,
+        prepare_for_window=gl3_sdl.prepare_for_window,
+        init_context=gl3_sdl.init_context,
+        get_drawable_size=gl3_sdl.context.drawable_size,
+        shutdown_context=gl3_sdl.context.shutdown,
+        is_vsync_active=gl3_sdl.context.is_vsync_active,
+        begin_registration=gl3_model.GL3_BeginRegistration,
+        register_model=gl3_model.GL3_RegisterModel,
+        register_skin=gl3_image.register_skin,
+        set_sky=gl3_warp.set_sky,
+        end_registration=gl3_model.GL3_EndRegistration,
+        render_frame=render_frame,
+        find_pic=gl3_draw.find_pic,
+        pic_size=gl3_draw.pic_size,
+        draw_pic_scaled=gl3_draw.draw_pic_scaled,
+        draw_pic_scaled_col=gl3_draw.draw_pic_scaled_col,
+        draw_stretch_pic=gl3_draw.draw_stretch_pic,
+        draw_char_scaled=gl3_draw.draw_char_scaled,
+        draw_tile_clear=gl3_draw.draw_tile_clear,
+        draw_fill=gl3_draw.draw_fill,
+        draw_fade_screen=gl3_draw.draw_fade_screen,
+        draw_stretch_raw=gl3_draw.draw_stretch_raw,
+        set_palette=set_palette,
+        begin_frame=begin_frame,
+        end_world_renderpass=end_world_renderpass,
+        end_frame=gl3_draw.end_frame,
+    )

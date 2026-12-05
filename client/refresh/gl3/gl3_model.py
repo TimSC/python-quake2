@@ -32,7 +32,7 @@ cache = model_cache.ModelCache(model_cache.ModelHooks(
     find_image=lambda *args: gl3_image.find_image(*args),
     notexture=lambda: gl3_misc.notexture,
     subdivide_surface=lambda mod, surface: gl3_warp.subdivide_surface(mod, surface),
-    fix_surface_sky=lambda: bool(gl3_main.r_fixsurfsky.value),
+    fix_surface_sky=lambda: bool(gl3_main.cvars.r_fixsurfsky.value),
     begin_lightmaps=lambda mod: gl3_lightmap.begin_building_lightmaps(mod),
     create_surface_lightmap=lambda surface: gl3_lightmap.create_surface_lightmap(surface),
     build_polygon=lambda mod, surface: gl3_lightmap.build_polygon_from_surface(mod, surface),
@@ -61,14 +61,14 @@ def GL3_Mod_FreeAll() -> None:  # noqa: N802
 
 def GL3_BeginRegistration(map_name: str) -> None:  # noqa: N802
     """Specifies the model that will be used as the world."""
-    gl3_main.gl3_oldviewcluster = -1  # force markleafs
-    gl3_main.gl3state.currentlightmap = -1
-    gl3_main.gl3_worldmodel = cache.begin_registration(map_name)
-    gl3_main.gl3_viewcluster = -1
+    gl3_main.view.old_cluster = -1  # force markleafs
+    gl3_main.state.current_lightmap = -1
+    gl3_main.view.world_model = cache.begin_registration(map_name)
+    gl3_main.view.cluster = -1
 
 
 def GL3_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
-    return cache.register(name, gl3_main.gl3_worldmodel)
+    return cache.register(name, gl3_main.view.world_model)
 
 
 def GL3_EndRegistration() -> None:  # noqa: N802

@@ -32,7 +32,7 @@ def _update_scraps() -> None:
     (r_2D_unfiltered), nor are the first scraps; the others are, with
     gl_filter_max (gl_filter_min may be a mipmap filter, and the scraps
     have no mipmaps)."""
-    unfiltered = gl1_main.r_2D_unfiltered.value != 0.0
+    unfiltered = gl1_main.cvars.r_2d_unfiltered.value != 0.0
     for texnum in range(gl1_scrap.MAX_SCRAPS):
         texels = gl1_scrap.scraps.take_upload(texnum)
         if texels is None:
@@ -204,8 +204,8 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
                      bits: int = 8) -> None:
     """A cinematic frame (8 bits through the cinematic palette, or 32 bit RGBA)."""
     gl1_image.bind(0)
-    config = gl1_main.gl_config
-    full = config.npottextures or rows <= 256 or bits == 32
+    config = gl1_main.config
+    full = config.npot_textures or rows <= 256 or bits == 32
     if full:
         tex = (0.0, 0.0, 1.0, 1.0)
         hscale = 1.0
@@ -215,7 +215,7 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
         bottom = rows * hscale / 256 - 1.0 / 512.0
         tex = (1.0 / 512.0, 1.0 / 512.0, 511.0 / 512.0, bottom)
 
-    if config.palettedtexture and bits != 32:
+    if config.paletted_texture and bits != 32:
         # GL_EXT_paletted_texture: no current driver has it, so it isn't ported
         raise NotImplementedError("paletted textures")
     solid = gl1_image.gl_tex_solid_format
@@ -223,7 +223,7 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
         GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, solid, cols, rows, 0, GL.GL_RGBA,
                         GL.GL_UNSIGNED_BYTE, bytes(data))
     else:
-        raw_palette = np.array(gl1_main.r_rawpalette, dtype=np.uint32)
+        raw_palette = np.array(gl1_main.raw_palette, dtype=np.uint32)
         indices = np.frombuffer(bytes(data), dtype=np.uint8)
         if full:
             # the frame as it is: 320x240 text in videos stays readable
@@ -236,7 +236,7 @@ def draw_stretch_raw(x: int, y: int, w: int, h: int, cols: int, rows: int, data:
                             GL.GL_UNSIGNED_BYTE, image.view(np.uint8))
 
     # gl_filter_min may be a mipmap filter, which a texture without mipmaps can't use
-    texture_filter = (gl1_image.gl_filter_max if gl1_main.r_videos_unfiltered.value == 0
+    texture_filter = (gl1_image.gl_filter_max if gl1_main.cvars.r_videos_unfiltered.value == 0
                       else GL.GL_NEAREST)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, texture_filter)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, texture_filter)

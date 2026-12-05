@@ -182,7 +182,7 @@ class Video:
         # Yamagi loads the library; here the renderer is a module
         from client.refresh import ref_dispatch
 
-        loaded = ref_dispatch.get_renderer().GetRefAPI(_renderer_imports())
+        loaded = ref_dispatch.get_renderer().get_ref_api(_renderer_imports())
         self.renderer = loaded
         if loaded.api_version != renderer.API_VERSION:
             clientserver.printf(f"{library} has incompatible api_version {loaded.api_version}!\n")

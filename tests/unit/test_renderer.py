@@ -9,7 +9,7 @@ from client.refresh import renderer
 
 
 class Imports:
-    """The renderer imports GetRefAPI uses."""
+    """The renderer imports get_ref_api uses."""
 
     def __init__(self) -> None:
         self.restart_requests = []
@@ -23,7 +23,7 @@ def test_renderers_provide_every_entry_point(module):
     import importlib
     main = importlib.import_module(module)
     imports = Imports()
-    re = main.GetRefAPI(imports)
+    re = main.get_ref_api(imports)
     assert isinstance(re, renderer.Renderer)
     assert re.api_version == renderer.API_VERSION
     for field in dataclasses.fields(renderer.Renderer):

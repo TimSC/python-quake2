@@ -35,7 +35,7 @@ def set_default_state() -> None:
 
     GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)  # GLES's only mode
 
-    gl3_image.texture_mode(gl3_main.gl_texturemode.string)
+    gl3_image.texture_mode(gl3_main.cvars.gl_texturemode.string)
 
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, gl3_image.gl_filter_min)
     GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, gl3_image.gl_filter_max)
@@ -44,7 +44,7 @@ def set_default_state() -> None:
 
     GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
 
-    if gl3_main.gl_msaa_samples.value:
+    if gl3_main.cvars.r_msaa_samples.value:
         GL.glEnable(GL.GL_MULTISAMPLE)
 
 

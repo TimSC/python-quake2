@@ -103,7 +103,7 @@ def _scroll(surface: ref_shared.Surface) -> float:
     """A flowing texture's offset now (0 for the others)."""
     if not surface.texinfo.flags & shared.SURF_FLOWING:
         return 0.0
-    time = gl1_main.r_newrefdef.time
+    time = gl1_main.view.refdef.time
     scroll = -64 * ((time / 40.0) - int(time / 40.0))
     return -64.0 if scroll == 0.0 else scroll
 
@@ -125,7 +125,7 @@ def _render_lightmapped_poly(surface: ref_shared.Surface) -> None:
     """The surface's polygon into the buffer, with its lightmap's coordinates too."""
     poly = surface.polys[0]
     count = poly.num_verts
-    gl1_main.c_brush_polys += 1
+    gl1_main.view.brush_polys += 1
     scroll = _scroll(surface)
     buffer = gl1_buffer.buffer
     buffer.set_indices(GL.GL_TRIANGLE_FAN, count)
@@ -137,7 +137,7 @@ def _render_lightmapped_poly(surface: ref_shared.Surface) -> None:
 
 def _draw_triangle_outlines() -> None:
     """gl_showtris: the lit surfaces' triangles, in white, through walls."""
-    if not gl1_main.gl_showtris.value:
+    if not gl1_main.cvars.gl_showtris.value:
         return
     GL.glDisable(GL.GL_TEXTURE_2D)
     GL.glDisable(GL.GL_DEPTH_TEST)
@@ -179,9 +179,10 @@ def _draw_poly_chain(polys: list[Any], s_offset: float, t_offset: float) -> None
 
 
 def _overbright() -> None:
-    if gl1_main.gl1_overbrightbits.value:
+    if gl1_main.cvars.gl1_overbrightbits.value:
         gl1_image.tex_env(GL.GL_COMBINE)
-        GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, int(gl1_main.gl1_overbrightbits.value))
+        overbright = int(gl1_main.cvars.gl1_overbrightbits.value)
+        GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, overbright)
 
 
 def _draw_dynamic_chain(surfaces: list[ref_shared.Surface]) -> None:
@@ -206,17 +207,17 @@ def _blend_lightmaps(brush: Any) -> None:
     and started again whenever it fills)."""
     global c_visible_lightmaps
 
-    if gl1_main.gl_config.multitexture or gl1_main.r_fullbright.value or \
-            not gl1_main.r_worldmodel.light_data:
+    if gl1_main.config.multitexture or gl1_main.cvars.r_fullbright.value or \
+            not gl1_main.view.world_model.light_data:
         return
     GL.glDepthMask(GL.GL_FALSE)
-    if not gl1_main.gl_lightmap.value:  # unless only the lightmaps are shown
+    if not gl1_main.cvars.r_lightmap.value:  # unless only the lightmaps are shown
         GL.glEnable(GL.GL_BLEND)
-        if gl1_main.gl1_saturatelighting.value:
+        if gl1_main.cvars.gl1_saturatelighting.value:
             GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE)
         else:
             GL.glBlendFunc(GL.GL_ZERO, GL.GL_SRC_COLOR)
-    world = brush is gl1_main.r_worldmodel
+    world = brush is gl1_main.view.world_model
     if world:
         c_visible_lightmaps = 0
 
@@ -225,15 +226,15 @@ def _blend_lightmaps(brush: Any) -> None:
             continue
         if world:
             c_visible_lightmaps += 1
-        gl1_image.bind(gl1_main.gl_state.lightmap_textures + i)
+        gl1_image.bind(gl1_main.state.lightmap_textures + i)
         for surface in reversed(gl_lms.lightmap_surfaces[i]):
             if surface.polys:
                 _overbright()
                 _draw_poly_chain(surface.polys, 0, 0)
 
-    if gl1_main.gl1_dynamic.value:
+    if gl1_main.cvars.gl1_dynamic.value:
         gl1_lightmap.init_block()
-        gl1_image.bind(gl1_main.gl_state.lightmap_textures)
+        gl1_image.bind(gl1_main.state.lightmap_textures)
         if world:
             c_visible_lightmaps += 1
         chain = list(reversed(gl_lms.lightmap_surfaces[0]))  # in the C's order
@@ -266,7 +267,7 @@ def _blend_lightmaps(brush: Any) -> None:
 def _first_changed_style(surface: ref_shared.Surface) -> tuple[int, bool]:
     """(index, changed): the first of the surface's styles whose level is not
     the one its lightmap was built with, else the number of styles."""
-    styles = gl1_main.r_newrefdef.lightstyles
+    styles = gl1_main.view.refdef.lightstyles
     i = 0
     while i < q2bsp.MAX_LIGHTMAPS and surface.styles[i] != 255:
         if styles[surface.styles[i]].white != surface.cached_light[i]:
@@ -279,17 +280,17 @@ def _render_brush_poly(surface: ref_shared.Surface) -> None:
     """A surface without multitexturing: its polygon, and its lightmap into
     a chain for the blending (rebuilt first if its light changed: in place
     for a changing style, else in the dynamic block)."""
-    gl1_main.c_brush_polys += 1
+    gl1_main.view.brush_polys += 1
     if surface.flags & ref_shared.SURF_DRAWTURB:
         gl1_warp.emit_water_polys(surface)
         return
     _draw_poly(surface)
-    if gl1_main.gl_config.multitexture:
+    if gl1_main.config.multitexture:
         return  # lit already
 
     i, changed = _first_changed_style(surface)
-    framecount = gl1_main.r_framecount
-    dynamic = ((changed or surface.dlight_frame == framecount) and gl1_main.gl1_dynamic.value
+    framecount = gl1_main.view.frame_count
+    dynamic = ((changed or surface.dlight_frame == framecount) and gl1_main.cvars.gl1_dynamic.value
                and not surface.texinfo.flags & UNLIT)
     if not dynamic:
         gl_lms.lightmap_surfaces[surface.lightmap_texture].append(surface)
@@ -301,7 +302,7 @@ def _render_brush_poly(surface: ref_shared.Surface) -> None:
         temp = bytearray(34 * 34 * 4)
         gl1_light.build_lightmap(surface, temp, width * 4)
         gl1_light.set_cache_state(surface)
-        gl1_image.bind(gl1_main.gl_state.lightmap_textures + surface.lightmap_texture)
+        gl1_image.bind(gl1_main.state.lightmap_textures + surface.lightmap_texture)
         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, surface.light_s, surface.light_t, width, height,
                            GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
                            bytes(temp[:width * height * 4]))
@@ -312,12 +313,12 @@ def _render_brush_poly(surface: ref_shared.Surface) -> None:
 
 def draw_alpha_surfaces() -> None:
     """The water and windows, back to front, at their translucency."""
-    GL.glLoadMatrixf(gl1_main.r_world_matrix)  # the world's matrix again
+    GL.glLoadMatrixf(gl1_main.view.world_matrix)  # the world's matrix again
     GL.glEnable(GL.GL_BLEND)
     gl1_image.tex_env(GL.GL_MODULATE)
     buffer = gl1_buffer.buffer
     for surface in reversed(alpha_surfaces):
-        gl1_main.c_brush_polys += 1
+        gl1_main.view.brush_polys += 1
         flags = surface.texinfo.flags
         alpha = 0.33 if flags & shared.SURF_TRANS33 else 0.66 if flags & shared.SURF_TRANS66 \
             else 1.0
@@ -337,16 +338,17 @@ def _regen_all_lightmaps() -> None:
     """With multitexturing: the lightmaps the dynamic lights (or changed
     styles) touch, rebuilt and their changed areas uploaded (with tile
     rendering, into this frame's copy, with the last frames' changes too)."""
-    config = gl1_main.gl_config
-    if not config.multitexture or gl1_main.r_fullbright.value or not gl1_main.gl1_dynamic.value:
+    config = gl1_main.config
+    cvars = gl1_main.cvars
+    if not config.multitexture or cvars.r_fullbright.value or not cvars.gl1_dynamic.value:
         return
     buffer = gl1_buffer.buffer
-    if config.tilerendering:
+    if config.tile_rendering:
         buffer.lightmap_copy = (buffer.lightmap_copy + 1) % MAX_LIGHTMAP_COPIES
         texture_offset = MAX_LIGHTMAPS * buffer.lightmap_copy
     else:
         texture_offset = 0
-    framecount = gl1_main.r_framecount
+    framecount = gl1_main.view.frame_count
     pixelstore_set = False
     for i in range(1, MAX_LIGHTMAPS):
         if not gl_lms.lightmap_surfaces[i] or not gl_lms.lightmap_buffer[i]:
@@ -369,7 +371,7 @@ def _regen_all_lightmaps() -> None:
             gl1_light.build_lightmap(surface, memoryview(gl_lms.lightmap_buffer[i])[base:],
                                      BLOCK_WIDTH * LIGHTMAP_BYTES)
             surface.dirty_lightmap = surface.dlight_frame == framecount
-            if not surface.dirty_lightmap or config.tilerendering:
+            if not surface.dirty_lightmap or config.tile_rendering:
                 for style in surface.styles[:q2bsp.MAX_LIGHTMAPS]:
                     if style == 255:
                         break
@@ -378,9 +380,9 @@ def _regen_all_lightmaps() -> None:
                         break
             best.join(current)
 
-        if not config.tilerendering and not affected:
+        if not config.tile_rendering and not affected:
             continue
-        if config.tilerendering:
+        if config.tile_rendering:
             # the last frames' changes too, so the copies agree
             apply_changes = affected
             saved = _Rect(best.top, best.bottom, best.left, best.right)
@@ -398,7 +400,7 @@ def _regen_all_lightmaps() -> None:
             GL.glPixelStorei(GL.GL_UNPACK_ROW_LENGTH, BLOCK_WIDTH)
             pixelstore_set = True
         base = (best.top * BLOCK_WIDTH + best.left) * LIGHTMAP_BYTES
-        gl1_image.bind(gl1_main.gl_state.lightmap_textures + i + texture_offset)
+        gl1_image.bind(gl1_main.state.lightmap_textures + i + texture_offset)
         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, best.left, best.top, best.right - best.left,
                            best.bottom - best.top, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
                            bytes(gl_lms.lightmap_buffer[i][base:]))
@@ -419,7 +421,7 @@ def _draw_texture_chains() -> None:
     c_visible_textures = 0
     buffer = gl1_buffer.buffer
     single, multi = gl1_buffer.BufferType.SINGLE_TEX, gl1_buffer.BufferType.MULTI_TEX
-    if not gl1_main.gl_config.multitexture:
+    if not gl1_main.config.multitexture:
         for image in _visible_textures():
             c_visible_textures += 1
             for surface in reversed(image.texturechain):
@@ -448,15 +450,15 @@ def _draw_texture_chains() -> None:
 
 
 def _mark_brush_lights(brush: Any) -> None:
-    refdef = gl1_main.r_newrefdef
+    refdef = gl1_main.view.refdef
     for k in range(refdef.num_dlights):
         files_surf.mark_lights(refdef.dlights[k], 1 << k, brush.nodes[brush.first_node],
                                gl1_light.dlight_frame_count, gl1_light.mark_surface_lights)
 
 
 def _draw_inline_model(entity: Any, brush: Any) -> None:
-    config = gl1_main.gl_config
-    if not config.multitexture and not gl1_main.gl1_flashblend.value:
+    config = gl1_main.config
+    if not config.multitexture and not gl1_main.cvars.gl1_flashblend.value:
         _mark_brush_lights(brush)  # with multitexturing, done for the regeneration
     translucent = entity.flags & shared.RF_TRANSLUCENT
     if translucent:
@@ -491,25 +493,25 @@ def _draw_inline_model(entity: Any, brush: Any) -> None:
 def draw_brush_model(entity: Any, brush: Any) -> None:
     if brush.num_model_surfaces == 0:
         return
-    gl1_main.gl_state.currenttextures[0] = gl1_main.gl_state.currenttextures[1] = -1
+    gl1_main.state.current_textures[0] = gl1_main.state.current_textures[1] = -1
     rotated, mins, maxs = files_surf.brush_model_bounds(entity, brush)
-    if gl1_main.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.frustum):
+    if gl1_main.cvars.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.view.frustum):
         return
-    if gl1_main.gl_zfix.value:
+    if gl1_main.cvars.gl_zfix.value:
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
     GL.glColor4f(1, 1, 1, 1)
     gl_lms.clear_surfaces()
-    modelorg[:] = files_surf.view_in_model(gl1_main.r_newrefdef.vieworg, entity, rotated)
+    modelorg[:] = files_surf.view_in_model(gl1_main.view.refdef.vieworg, entity, rotated)
     GL.glPushMatrix()
     entity.angles[0] = -entity.angles[0]
     entity.angles[2] = -entity.angles[2]
-    gl1_main.R_RotateForEntity(entity)
+    gl1_main.rotate_for_entity(entity)
     entity.angles[0] = -entity.angles[0]
     entity.angles[2] = -entity.angles[2]
-    gl1_image.tex_env(GL.GL_REPLACE if gl1_main.gl_lightmap.value else GL.GL_MODULATE)
+    gl1_image.tex_env(GL.GL_REPLACE if gl1_main.cvars.r_lightmap.value else GL.GL_MODULATE)
     _draw_inline_model(entity, brush)
     GL.glPopMatrix()
-    if gl1_main.gl_zfix.value:
+    if gl1_main.cvars.gl_zfix.value:
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
 
@@ -519,16 +521,16 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
     wait."""
     if node.contents == shared.CONTENTS_SOLID:
         return
-    if node.vis_frame != gl1_main.r_visframecount:
+    if node.vis_frame != gl1_main.view.vis_frame_count:
         return
-    if gl1_main.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6],
-                                                     gl1_main.frustum):
+    if gl1_main.cvars.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6],
+                                                     gl1_main.view.frustum):
         return
     if node.contents != ref_shared.CONTENTS_NODE:
         # a leaf: its surfaces, if its area is connected (doors)
-        if files_surf.area_visible(gl1_main.r_newrefdef.areabits, node):
+        if files_surf.area_visible(gl1_main.view.refdef.areabits, node):
             for mark in node.mark_surfaces[:node.num_mark_surfaces]:
-                mark.vis_frame = gl1_main.r_framecount
+                mark.vis_frame = gl1_main.view.frame_count
         return
 
     if files_surf.plane_side(modelorg, node.plane) >= 0:
@@ -537,9 +539,9 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
         side, side_bit = 1, ref_shared.SURF_PLANEBACK
     _recursive_world_node(entity, node.children[side])
 
-    multitexture = gl1_main.gl_config.multitexture
-    framecount = gl1_main.r_framecount
-    surfaces = gl1_main.r_worldmodel.surfaces
+    multitexture = gl1_main.config.multitexture
+    framecount = gl1_main.view.frame_count
+    surfaces = gl1_main.view.world_model.surfaces
     for surface in surfaces[node.first_surface:node.first_surface + node.num_surfaces]:
         if surface.vis_frame != framecount:
             continue
@@ -564,11 +566,11 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
 def _brush_lighting() -> None:
     """With multitexturing: the visible brush models' lit surfaces into the
     lightmap chains too, for their regeneration (R_GetBrushesLighting)."""
-    if (not gl1_main.gl_config.multitexture or not gl1_main.r_drawentities.value
-            or gl1_main.gl1_flashblend.value):
+    if (not gl1_main.config.multitexture or not gl1_main.cvars.r_drawentities.value
+            or gl1_main.cvars.gl1_flashblend.value):
         return
-    refdef = gl1_main.r_newrefdef
-    framecount = gl1_main.r_framecount
+    refdef = gl1_main.view.refdef
+    framecount = gl1_main.view.frame_count
     for entity in refdef.entities[:refdef.num_entities]:
         if entity.flags & shared.RF_BEAM:
             continue
@@ -577,7 +579,7 @@ def _brush_lighting() -> None:
                 or brush.num_model_surfaces == 0):
             continue
         _, mins, maxs = files_surf.brush_model_bounds(entity, brush)
-        if gl1_main.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.frustum):
+        if gl1_main.cvars.r_cull.value and files_surf.cull_box(mins, maxs, gl1_main.view.frustum):
             continue
         _mark_brush_lights(brush)
         first = brush.first_model_surface
@@ -593,37 +595,37 @@ def _brush_lighting() -> None:
 
 
 def draw_world() -> None:
-    refdef = gl1_main.r_newrefdef
-    if not gl1_main.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
+    refdef = gl1_main.view.refdef
+    if not gl1_main.cvars.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
         return
     modelorg[:] = refdef.vieworg[:3]
     world_entity = ref.Entity()
     world_entity.frame = int(refdef.time * 2)  # the world's textures animate on their own
-    gl1_main.gl_state.currenttextures[0] = gl1_main.gl_state.currenttextures[1] = -1
+    gl1_main.state.current_textures[0] = gl1_main.state.current_textures[1] = -1
     GL.glColor4f(1, 1, 1, 1)
     gl_lms.clear_surfaces()
     gl1_warp.clear_sky_box()
-    _recursive_world_node(world_entity, gl1_main.r_worldmodel.nodes[0])
+    _recursive_world_node(world_entity, gl1_main.view.world_model.nodes[0])
     _brush_lighting()
     _regen_all_lightmaps()
     _draw_texture_chains()
-    _blend_lightmaps(gl1_main.r_worldmodel)
+    _blend_lightmaps(gl1_main.view.world_model)
     gl1_warp.draw_sky_box()
     _draw_triangle_outlines()
 
 
 def mark_leaves() -> None:
     """Marks the leaves and nodes in the view cluster's PVS, when it changed."""
-    if (gl1_main.r_oldviewcluster == gl1_main.r_viewcluster
-            and gl1_main.r_oldviewcluster2 == gl1_main.r_viewcluster2
-            and not gl1_main.r_novis.value and gl1_main.r_viewcluster != -1):
+    if (gl1_main.view.old_cluster == gl1_main.view.cluster
+            and gl1_main.view.old_cluster2 == gl1_main.view.cluster2
+            and not gl1_main.cvars.r_novis.value and gl1_main.view.cluster != -1):
         return
-    if gl1_main.r_lockpvs.value:
+    if gl1_main.cvars.r_lockpvs.value:
         return  # to walk about and see where the PVS ends
-    gl1_main.r_visframecount += 1
-    gl1_main.r_oldviewcluster = gl1_main.r_viewcluster
-    gl1_main.r_oldviewcluster2 = gl1_main.r_viewcluster2
-    files_surf.mark_leaves(gl1_main.r_worldmodel, gl1_main.r_visframecount,
-                           gl1_main.r_viewcluster, gl1_main.r_viewcluster2,
+    gl1_main.view.vis_frame_count += 1
+    gl1_main.view.old_cluster = gl1_main.view.cluster
+    gl1_main.view.old_cluster2 = gl1_main.view.cluster2
+    files_surf.mark_leaves(gl1_main.view.world_model, gl1_main.view.vis_frame_count,
+                           gl1_main.view.cluster, gl1_main.view.cluster2,
                            gl1_model.Mod_ClusterPVS,
-                           bool(gl1_main.r_novis.value) or gl1_main.r_viewcluster == -1)
+                           bool(gl1_main.cvars.r_novis.value) or gl1_main.view.cluster == -1)

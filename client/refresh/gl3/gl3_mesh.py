@@ -69,11 +69,11 @@ def fan_strip_triangles(counts: list[int]) -> np.ndarray:
 
 
 def _upload_and_draw(vertices: np.ndarray, indices: np.ndarray) -> None:
-    state = gl3_main.gl3state
-    local.GL3_BindVAO(state.vaoAlias)
-    local.GL3_BindVBO(state.vboAlias)
+    state = gl3_main.state
+    state.bind_vao(state.vao_alias)
+    state.bind_vbo(state.vbo_alias)
     GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL.GL_STREAM_DRAW)
-    local.GL3_BindEBO(state.eboAlias)
+    state.bind_ebo(state.ebo_alias)
     GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL.GL_STREAM_DRAW)
     GL.glDrawElements(GL.GL_TRIANGLES, len(indices), GL.GL_UNSIGNED_SHORT, ctypes.c_void_p(0))
     gl3_draw.stats.num_3d_draws += 1
@@ -88,10 +88,10 @@ def _draw_frame_lerp(entity: Any, header: Any, light: np.ndarray) -> None:
     frame = header.frames[entity.frame]
     oldframe = header.frames[entity.oldframe]
     alpha = entity.alpha * 0.666 if entity.flags & shared.RF_TRANSLUCENT else 1.0
-    state = gl3_main.gl3state
-    local.GL3_UseProgram(state.si3DaliasColor.shaderProgram if color_only
-                         else state.si3Dalias.shaderProgram)
-    if gl3_main.gl3_colorlight.value == 0.0:
+    state = gl3_main.state
+    state.use_program(state.shaders.alias_color.program if color_only
+                         else state.shaders.alias.program)
+    if gl3_main.cvars.gl3_colorlight.value == 0.0:
         light[:] = 0.333333 * (light[0] + light[1] + light[2])
 
     move, front, back = mesh.frame_lerp(entity, frame, oldframe, entity.backlerp)
@@ -154,42 +154,42 @@ def draw_alias_model(entity: Any) -> None:
     model = entity.model
     weapon = entity.flags & shared.RF_WEAPONMODEL
     if not weapon:
-        if mesh.cull_alias_model(model, entity, gl3_main.frustum)[0]:
+        if mesh.cull_alias_model(model, entity, gl3_main.view.frustum)[0]:
             return
-    elif gl3_main.gl_lefthand.value == 2:
+    elif gl3_main.cvars.hand.value == 2:
         return
     header = model.extra_data
 
     # gl3 applies the overbright bits in its shader
-    light = mesh.shade_light(entity, gl3_light.light_point, gl3_main.r_newrefdef,
-                             gl3_main.r_lightlevel, 0)
+    light = mesh.shade_light(entity, gl3_light.light_point, gl3_main.view.refdef,
+                             gl3_main.cvars.r_lightlevel, 0)
     vector = mesh.shade_vector(entity)
-    gl3_main.c_alias_polys += header.num_tris
+    gl3_main.view.alias_polys += header.num_tris
 
     if entity.flags & shared.RF_DEPTHHACK:
         # the view's weapon in a shorter depth range, not to poke into walls
-        near, far = gl3_main.gl3depthmin, gl3_main.gl3depthmax
+        near, far = gl3_main.view.depth_min, gl3_main.view.depth_max
         GL.glDepthRange(near, near + 0.3 * (far - near))
 
-    uni3d = gl3_main.gl3state.uni3DData
-    projview = slice(local.UNI3D_PROJVIEW, local.UNI3D_PROJVIEW + 16)
-    model_matrix = slice(local.UNI3D_MODEL, local.UNI3D_MODEL + 16)
+    uni3d = gl3_main.state.uni_3d
+    projview = slice(local.UNI_3D_PROJECTION_VIEW, local.UNI_3D_PROJECTION_VIEW + 16)
+    model_matrix = slice(local.UNI_3D_MODEL, local.UNI_3D_MODEL + 16)
     saved_projview = None
     if weapon:
         saved_projview = uni3d[projview].copy()
         # the weapon in its own field of view (r_gunfov), not distorted at wide views
-        gun_fov = gl3_main.r_gunfov.value
-        projection = gl3_main.GL3_SetPerspective(
-            gl3_main.r_newrefdef.fov_y if gun_fov < 0 else gun_fov)
-        if gl3_main.gl_lefthand.value == 1.0:
+        gun_fov = gl3_main.cvars.r_gunfov.value
+        projection = gl3_main.perspective(
+            gl3_main.view.refdef.fov_y if gun_fov < 0 else gun_fov)
+        if gl3_main.cvars.hand.value == 1.0:
             # left-handed: the projection's x mirrored
             projection[0] = -projection[0]
             GL.glCullFace(GL.GL_BACK)
-        uni3d[projview] = hmm.multiply(projection, gl3_main.gl3state.viewMat3D).flatten()
+        uni3d[projview] = hmm.multiply(projection, gl3_main.state.view_matrix).flatten()
 
     saved_model = uni3d[model_matrix].copy()
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
-    gl3_main.GL3_RotateUni3DforEntity(entity)
+    gl3_main.rotate_uni3d_for_entity(entity)
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
 
     skin = mesh.select_skin(entity, model, gl3_misc.notexture)
@@ -201,16 +201,16 @@ def draw_alias_model(entity: Any) -> None:
 
     if weapon:
         uni3d[projview] = saved_projview
-        if gl3_main.gl_lefthand.value == 1.0:
+        if gl3_main.cvars.hand.value == 1.0:
             GL.glCullFace(GL.GL_FRONT)
     uni3d[model_matrix] = saved_model
     gl3_shaders.update_ubo_3d()
     if entity.flags & shared.RF_TRANSLUCENT:
         GL.glDisable(GL.GL_BLEND)
     if entity.flags & shared.RF_DEPTHHACK:
-        GL.glDepthRange(gl3_main.gl3depthmin, gl3_main.gl3depthmax)
+        GL.glDepthRange(gl3_main.view.depth_min, gl3_main.view.depth_max)
 
-    if (gl3_main.gl_shadows.value and gl3_main.gl3config.stencil and not entity.flags & (
+    if (gl3_main.cvars.r_shadows.value and gl3_main.config.stencil and not entity.flags & (
             shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW)):
         _shadows.append(_Shadow(entity, header, gl3_light.lighting.spot.copy(), vector))
 
@@ -223,13 +223,13 @@ def draw_alias_shadows() -> None:
     """The frame's shadows, after the world, through the stencil."""
     if not _shadows:
         return
-    state = gl3_main.gl3state
-    uni3d = state.uni3DData
-    model_matrix = slice(local.UNI3D_MODEL, local.UNI3D_MODEL + 16)
+    state = gl3_main.state
+    uni3d = state.uni_3d
+    model_matrix = slice(local.UNI_3D_MODEL, local.UNI_3D_MODEL + 16)
     saved = uni3d[model_matrix].reshape(4, 4).copy()
     GL.glEnable(GL.GL_BLEND)
-    local.GL3_UseProgram(state.si3DaliasColor.shaderProgram)
-    if gl3_main.gl3config.stencil:
+    state.use_program(state.shaders.alias_color.program)
+    if gl3_main.config.stencil:
         GL.glEnable(GL.GL_STENCIL_TEST)
         GL.glStencilFunc(GL.GL_EQUAL, 1, 2)
         GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_INCR)
@@ -241,7 +241,7 @@ def draw_alias_shadows() -> None:
         uni3d[model_matrix] = hmm.multiply(saved, matrix).flatten()
         gl3_shaders.update_ubo_3d()
         _draw_shadow(shadow)
-    if gl3_main.gl3config.stencil:
+    if gl3_main.config.stencil:
         GL.glDisable(GL.GL_STENCIL_TEST)
     GL.glDisable(GL.GL_BLEND)
     uni3d[model_matrix] = saved.flatten()

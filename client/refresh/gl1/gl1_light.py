@@ -33,10 +33,10 @@ def _render_dlight(dlight: Any) -> None:
     buffer = gl1_buffer.buffer
     radius = dlight.intensity * 0.35
     buffer.set_indices(GL.GL_TRIANGLE_FAN, 18)
-    centre = [dlight.origin[i] - gl1_main.vpn[i] * radius for i in range(3)]
+    centre = [dlight.origin[i] - gl1_main.view.forward[i] * radius for i in range(3)]
     buffer.add_vertex(*centre)
     buffer.add_color(*(int(dlight.color[i] * 51) for i in range(3)), 255)  # 255 * 0.2
-    vright, vup = gl1_main.vright, gl1_main.vup
+    vright, vup = gl1_main.view.right, gl1_main.view.up
     for i in range(16, -1, -1):
         a = i / 16.0 * math.pi * 2
         buffer.add_vertex(*(dlight.origin[j] + vright[j] * math.cos(a) * radius
@@ -48,17 +48,17 @@ def render_dlights() -> None:
     """gl1_flashblend: the dynamic lights drawn as blobs."""
     global dlight_frame_count
 
-    if not gl1_main.gl1_flashblend.value:
+    if not gl1_main.cvars.gl1_flashblend.value:
         return
     buffer = gl1_buffer.buffer
     buffer.update(gl1_buffer.BufferType.FLASH, 0, 0, 0, 1)
-    dlight_frame_count = gl1_main.r_framecount + 1  # the frame hasn't advanced yet
+    dlight_frame_count = gl1_main.view.frame_count + 1  # the frame hasn't advanced yet
     GL.glDepthMask(GL.GL_FALSE)
     GL.glDisable(GL.GL_TEXTURE_2D)
     GL.glShadeModel(GL.GL_SMOOTH)
     GL.glEnable(GL.GL_BLEND)
     GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE)
-    refdef = gl1_main.r_newrefdef
+    refdef = gl1_main.view.refdef
     for dlight in light.dynamic_lights(refdef):
         _render_dlight(dlight)
     buffer.apply()
@@ -70,7 +70,7 @@ def render_dlights() -> None:
 
 
 def mark_surface_lights(dlight: Any, bit: int, node: Any, frame: int) -> None:
-    light.mark_surface_lights(gl1_main.r_worldmodel.surfaces, dlight, bit, node, frame,
+    light.mark_surface_lights(gl1_main.view.world_model.surfaces, dlight, bit, node, frame,
                               reset_all=False)
 
 
@@ -78,19 +78,19 @@ def push_dlights() -> None:
     """Marks the surfaces each dynamic light reaches (not with flash blending)."""
     global dlight_frame_count
 
-    if gl1_main.gl1_flashblend.value:
+    if gl1_main.cvars.gl1_flashblend.value:
         return
-    dlight_frame_count = gl1_main.r_framecount + 1  # the frame hasn't advanced yet
-    refdef = gl1_main.r_newrefdef
-    root = gl1_main.r_worldmodel.nodes[0]
+    dlight_frame_count = gl1_main.view.frame_count + 1  # the frame hasn't advanced yet
+    refdef = gl1_main.view.refdef
+    root = gl1_main.view.world_model.nodes[0]
     for i, dlight in enumerate(light.dynamic_lights(refdef)):
         files_surf.mark_lights(dlight, 1 << i, root, dlight_frame_count, mark_surface_lights)
 
 
 def light_point(entity: Any, point: Any) -> np.ndarray:
     """The light on an entity at point (lighting.spot is where it was found)."""
-    return lighting.light_point(gl1_main.r_worldmodel, entity, point, gl1_main.r_newrefdef,
-                                gl1_main.r_modulate.value)
+    return lighting.light_point(gl1_main.view.world_model, entity, point, gl1_main.view.refdef,
+                                gl1_main.cvars.r_modulate.value)
 
 
 def _add_dynamic_lights(surface: ref_shared.Surface) -> None:
@@ -102,7 +102,7 @@ def _add_dynamic_lights(surface: ref_shared.Surface) -> None:
     height = (surface.extents[1] >> 4) + 1
     texinfo, plane = surface.texinfo, surface.plane
     impact = np.zeros(3, dtype=np.float32)
-    refdef = gl1_main.r_newrefdef
+    refdef = gl1_main.view.refdef
     for number, dlight in enumerate(light.dynamic_lights(refdef)):
         if not surface.dlight_bits & (1 << number):
             continue
@@ -128,7 +128,7 @@ def _add_dynamic_lights(surface: ref_shared.Surface) -> None:
 
 def set_cache_state(surface: ref_shared.Surface) -> None:
     """Remembers the light styles' levels the surface's lightmap was built with."""
-    styles = gl1_main.r_newrefdef.lightstyles
+    styles = gl1_main.view.refdef.lightstyles
     for i, style in enumerate(surface.styles[:q2bsp.MAX_LIGHTMAPS]):
         if style == 255:
             break
@@ -156,8 +156,8 @@ def build_lightmap(surface: ref_shared.Surface, dest: Any, stride: int) -> None:
             if style == 255:
                 break
             styles.append(style)
-        light_styles = gl1_main.r_newrefdef.lightstyles
-        modulate = gl1_main.r_modulate.value
+        light_styles = gl1_main.view.refdef.lightstyles
+        modulate = gl1_main.cvars.r_modulate.value
         if len(styles) != 1:
             block[:] = 0
         for i, style in enumerate(styles):
@@ -172,7 +172,7 @@ def build_lightmap(surface: ref_shared.Surface, dest: Any, stride: int) -> None:
                 block[:] = lit
             else:
                 block += lit
-        if surface.dlight_frame == gl1_main.r_framecount:
+        if surface.dlight_frame == gl1_main.view.frame_count:
             _add_dynamic_lights(surface)
 
     # as bytes: negative light is 0; a texel over 255 is scaled down to it
@@ -187,7 +187,7 @@ def build_lightmap(surface: ref_shared.Surface, dest: Any, stride: int) -> None:
         rgb[over] = (rgb[over].astype(np.float32) * t[:, None]).astype(np.int32)
         alpha = brightest.copy()
         alpha[over] = (brightest[over].astype(np.float32) * t).astype(np.int32)
-    if gl1_main.gl_state.minlight_set:
+    if gl1_main.state.minlight_set:
         rgb = np.frombuffer(minlight, dtype=np.uint8)[rgb]
     out = np.ndarray((height, width, 4), dtype=np.uint8, buffer=dest, strides=(stride, 4, 1))
     out[:, :, 0:3] = np.frombuffer(gl1_image.gamma_table, dtype=np.uint8)[rgb].reshape(

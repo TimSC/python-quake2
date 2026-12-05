@@ -25,13 +25,13 @@
 """
 
 from client.refresh import model_cache, ref_shared
-from client.refresh.gl1 import gl1_image, gl1_lightmap, gl1_main, gl1_warp
+from client.refresh.gl1 import gl1_image, gl1_lightmap, gl1_main, gl1_misc, gl1_warp
 
 cache = model_cache.ModelCache(model_cache.ModelHooks(
     find_image=lambda *args: gl1_image.find_image(*args),
-    notexture=lambda: gl1_main.r_notexture,
+    notexture=lambda: gl1_misc.notexture,
     subdivide_surface=lambda mod, surface: gl1_warp.subdivide_surface(mod, surface),
-    fix_surface_sky=lambda: bool(gl1_main.r_fixsurfsky.value),
+    fix_surface_sky=lambda: bool(gl1_main.cvars.r_fixsurfsky.value),
     begin_lightmaps=lambda mod: gl1_lightmap.begin_building_lightmaps(mod),
     create_surface_lightmap=lambda surface: gl1_lightmap.create_surface_lightmap(surface),
     build_polygon=lambda mod, surface: gl1_lightmap.build_polygon_from_surface(mod, surface),
@@ -60,13 +60,13 @@ def Mod_FreeAll() -> None:  # noqa: N802
 
 def RI_BeginRegistration(map_name: str) -> None:  # noqa: N802
     """Specifies the model that will be used as the world."""
-    gl1_main.r_oldviewcluster = -1  # force markleafs
-    gl1_main.r_worldmodel = cache.begin_registration(map_name)
-    gl1_main.r_viewcluster = -1
+    gl1_main.view.old_cluster = -1  # force markleafs
+    gl1_main.view.world_model = cache.begin_registration(map_name)
+    gl1_main.view.cluster = -1
 
 
 def RI_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
-    return cache.register(name, gl1_main.r_worldmodel)
+    return cache.register(name, gl1_main.view.world_model)
 
 
 def RI_EndRegistration() -> None:  # noqa: N802

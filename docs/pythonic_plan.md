@@ -2087,6 +2087,79 @@ should land together.
     are made at their size in bytes (the port gave their count of floats;
     each update made them whole anyway). **Checked:** gl3 frames,
     identical, no warnings.
+  - **Done, gl3's main module and its header:** `gl3_main.py` and
+    `gl3/header/local.py` in PEP 8.
+    - **The header:** `Config`, `ShaderInfo`, `Shaders` (the seventeen
+      programs by name, in the order they are made), `State` (what is bound,
+      the post-processing framebuffer, the vertex arrays, the uniform
+      buffers; `use_program`, `bind_vao`, `bind_vbo`, `bind_ebo`,
+      `select_tmu` and `forget_bindings` are its methods, so the modules no
+      longer import `gl3_main` on each call), `DrawCommand` (it holds its
+      `ShaderInfo`, not an index into the state), `Image`, `LightmapState`,
+      `Attribute` (an `IntEnum`), and the uniform buffers' indices.
+    - **`DrawFlag` is a class of plain ints, not an `IntFlag`:** the
+      flags are tested for each draw command, and `IntFlag`'s operators are
+      about thirty times slower (0.6 against 0.02 µs).
+    - **The main module:** its state is `config`, `state`, `cvars` (a
+      `Gl3Cvars`, fields named after the cvars, made from a table), `view`
+      (a `View`: the world model, the refdef, the view's vectors, frustum,
+      PVS clusters and frame counts), `vid` and the 3D `batch` (a `Batch`:
+      `add`, `draw`, `set_model_matrix`). Functions: `init`, `shutdown`,
+      `set_mode`, `begin_frame`, `render_frame`, `render_view`,
+      `draw_entities`, `draw_beam`, `draw_sprite_model`, `draw_null_model`,
+      `draw_particles`, `perspective`, `entity_matrix`, `set_palette`.
+    - **The entry point** is `get_ref_api` in both renderers (and at its
+      caller in `client/vid/vid.py`).
+    - **Checked:**
+      - gl3 frames identical on base1, base3 and space, with `r_shadows 1`
+        and `hand 1`, and with every view as if under water (the
+        post-processing framebuffer);
+      - `gl_strings`, `imagelist`, `modellist`, `r_speeds`, the shader and
+        filter cvars, `vid_restart` and `screenshot` run cleanly;
+      - gl1 frames identical;
+      - timedemo (`r_vsync 0`, the trees in turn) gl3 63.8 against 60.4
+        fps;
+      - 6 unit tests (`test_gl3_batch`: the fans' and strips' triangles,
+        joining draws, the copies, the entity matrix).
+  - **Done, gl1's main module:** `gl1_main.py` in PEP 8, laid out as
+    gl3's.
+    - **Its state:** `config` (a `Config`: the GL strings and what is
+      used: `npot_textures`, `paletted_texture`, `point_parameters`,
+      `multitexture`, `tile_rendering`, ...), `state` (a `State`:
+      `current_textures`, `current_tmu`, `table_16_to_8`, the stereo eye,
+      ...), `cvars` (a `Gl1Cvars` from a table), `view` (a `View`, with
+      the world's matrix and gl1_ztrick's frame), `vid`, `raw_palette`.
+      Both are made again by `init`, as the C's are zero when the renderer
+      is loaded again.
+    - **Stereo:** `StereoMode` and `SpecialBuffer` are `IntEnum`s;
+      `special_buffer`, `_anaglyph_colors`, `_interleave_stencil`, and
+      `_begin_stereo_eye`/`_end_stereo_eye` around `render_view`.
+      `begin_frame` calls `set_gl_2d` (the C repeated it inline, with a
+      FIXME).
+    - **The rest:** `_probe_extensions` (the extensions' report as before,
+      line for line), `_draw_arrays` (the client-side arrays each draw
+      enabled and disabled), `draw_sprite_model`, `draw_null_model`,
+      `draw_beam`, `draw_particles` and `draw_particle_triangles`,
+      `poly_blend`, `set_perspective`, `clear`, `set_palette`.
+    - **Moved:** the missing-texture and particle images are
+      `gl1_misc.notexture` and `gl1_misc.particle_texture`, as in gl3.
+    - **Kept from the C:** the anaglyph letters' switch falls through,
+      so a letter's colour bits are its count from the end of "BGCRMY",
+      not what the C's comments say ("r" is green and blue, "c" red). The
+      eyes are taken the other way round too (the first letter is the
+      right eye's), so the default "rc" still gives a red left eye and a
+      cyan right one. It's what players see; the unit tests record it.
+    - **Checked:**
+      - gl1 frames identical on base1 and base3; with multitexturing and
+        point parameters off; with `r_shadows 1`, `gl1_stencilshadow 1`,
+        `hand 1` and `gl1_ztrick 1`; under water (`gl1_waterwarp`); in
+        the stereo modes 2, 3, 5 and 6 (each changing the picture);
+      - the start-up's console output identical;
+      - the console commands, the filter and particle cvars, a stereo
+        change restarting the video, and `screenshot` run cleanly;
+      - timedemo (`r_vsync 0`, the trees in turn) 45.0–45.6 fps against
+        44.7–45.2;
+      - 19 unit tests (`test_gl1_main`).
   - **Found, not a code problem:** the frame comparisons have two
     variants a run, from either tree, with the same texture uploads and
     the same scenes (both logged): the driver's. The entity sort by
@@ -2095,9 +2168,7 @@ should land together.
   - **Left:** `common`'s `shared` and its `shared` header (the vector and
     string helpers, about 500 calls through `shared_c` alone, most of them
     filling output vectors whose types the callers' rounding depends on:
-    each caller needs its own check); the rest of the renderers, all in
-    the frame's path: gl1's
-    `gl1_main`; gl3's `gl3_main` and `header/local.py`.
+    each caller needs its own check). The renderers are all PEP 8 now.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

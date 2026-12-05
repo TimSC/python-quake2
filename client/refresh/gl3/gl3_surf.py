@@ -30,7 +30,7 @@ modelorg = np.zeros(3, dtype=np.float32)  # the view, in the model being drawn
 # the translucent surfaces, drawn last, back to front (the walk is front to
 # back: the C prepends to its chain, this appends and is walked reversed)
 alpha_surfaces: list[ref_shared.Surface] = []
-gl3_lms = local.gl3lightmapstate_t()
+gl3_lms = local.LightmapState()
 
 
 def _offset(field: str) -> ctypes.c_void_p:
@@ -46,51 +46,51 @@ def _attribute(index: int, size: int, stride: int, offset: Any) -> None:
 def surf_init() -> None:
     """The vertex arrays: the world's (BRUSH_VERTEX), the models' (x, y, z,
     s, t, rgba) and the particles' (x, y, z, size, distance, rgba)."""
-    state = gl3_main.gl3state
-    state.vao3D = GL.glGenVertexArrays(1)
-    local.GL3_BindVAO(state.vao3D)
-    state.vbo3D = GL.glGenBuffers(1)
-    local.GL3_BindVBO(state.vbo3D)
+    state = gl3_main.state
+    state.vao_3d = GL.glGenVertexArrays(1)
+    state.bind_vao(state.vao_3d)
+    state.vbo_3d = GL.glGenBuffers(1)
+    state.bind_vbo(state.vbo_3d)
     stride = model.BRUSH_VERTEX.itemsize
-    _attribute(local.GL3_ATTRIB_POSITION, 3, stride, ctypes.c_void_p(0))
-    _attribute(local.GL3_ATTRIB_TEXCOORD, 2, stride, _offset("texCoord"))
-    _attribute(local.GL3_ATTRIB_LMTEXCOORD, 2, stride, _offset("lmTexCoord"))
-    _attribute(local.GL3_ATTRIB_NORMAL, 3, stride, _offset("normal"))
-    GL.glEnableVertexAttribArray(local.GL3_ATTRIB_LIGHTFLAGS)
-    GL.glVertexAttribIPointer(local.GL3_ATTRIB_LIGHTFLAGS, 1, GL.GL_UNSIGNED_INT, stride,
+    _attribute(local.Attribute.POSITION, 3, stride, ctypes.c_void_p(0))
+    _attribute(local.Attribute.TEX_COORD, 2, stride, _offset("texCoord"))
+    _attribute(local.Attribute.LIGHTMAP_COORD, 2, stride, _offset("lmTexCoord"))
+    _attribute(local.Attribute.NORMAL, 3, stride, _offset("normal"))
+    GL.glEnableVertexAttribArray(local.Attribute.LIGHT_FLAGS)
+    GL.glVertexAttribIPointer(local.Attribute.LIGHT_FLAGS, 1, GL.GL_UNSIGNED_INT, stride,
                               _offset("lightFlags"))
-    state.ebo3D = GL.glGenBuffers(1)
+    state.ebo_3d = GL.glGenBuffers(1)
 
     stride = 9 * FLOAT_SIZE
-    state.vaoAlias = GL.glGenVertexArrays(1)
-    local.GL3_BindVAO(state.vaoAlias)
-    state.vboAlias = GL.glGenBuffers(1)
-    local.GL3_BindVBO(state.vboAlias)
-    _attribute(local.GL3_ATTRIB_POSITION, 3, stride, ctypes.c_void_p(0))
-    _attribute(local.GL3_ATTRIB_TEXCOORD, 2, stride, ctypes.c_void_p(3 * FLOAT_SIZE))
-    _attribute(local.GL3_ATTRIB_COLOR, 4, stride, ctypes.c_void_p(5 * FLOAT_SIZE))
-    state.eboAlias = GL.glGenBuffers(1)
+    state.vao_alias = GL.glGenVertexArrays(1)
+    state.bind_vao(state.vao_alias)
+    state.vbo_alias = GL.glGenBuffers(1)
+    state.bind_vbo(state.vbo_alias)
+    _attribute(local.Attribute.POSITION, 3, stride, ctypes.c_void_p(0))
+    _attribute(local.Attribute.TEX_COORD, 2, stride, ctypes.c_void_p(3 * FLOAT_SIZE))
+    _attribute(local.Attribute.COLOR, 4, stride, ctypes.c_void_p(5 * FLOAT_SIZE))
+    state.ebo_alias = GL.glGenBuffers(1)
 
-    state.vaoParticle = GL.glGenVertexArrays(1)
-    local.GL3_BindVAO(state.vaoParticle)
-    state.vboParticle = GL.glGenBuffers(1)
-    local.GL3_BindVBO(state.vboParticle)
-    _attribute(local.GL3_ATTRIB_POSITION, 3, stride, ctypes.c_void_p(0))
+    state.vao_particle = GL.glGenVertexArrays(1)
+    state.bind_vao(state.vao_particle)
+    state.vbo_particle = GL.glGenBuffers(1)
+    state.bind_vbo(state.vbo_particle)
+    _attribute(local.Attribute.POSITION, 3, stride, ctypes.c_void_p(0))
     # the texture coordinates carry the point's size and distance
-    _attribute(local.GL3_ATTRIB_TEXCOORD, 2, stride, ctypes.c_void_p(3 * FLOAT_SIZE))
-    _attribute(local.GL3_ATTRIB_COLOR, 4, stride, ctypes.c_void_p(5 * FLOAT_SIZE))
+    _attribute(local.Attribute.TEX_COORD, 2, stride, ctypes.c_void_p(3 * FLOAT_SIZE))
+    _attribute(local.Attribute.COLOR, 4, stride, ctypes.c_void_p(5 * FLOAT_SIZE))
 
 
 def surf_shutdown() -> None:
-    state = gl3_main.gl3state
-    GL.glDeleteBuffers(1, [state.ebo3D])
-    GL.glDeleteBuffers(1, [state.vbo3D])
-    GL.glDeleteVertexArrays(1, [state.vao3D])
-    state.ebo3D = state.vbo3D = state.vao3D = 0
-    GL.glDeleteBuffers(1, [state.eboAlias])
-    GL.glDeleteBuffers(1, [state.vboAlias])
-    GL.glDeleteVertexArrays(1, [state.vaoAlias])
-    state.eboAlias = state.vboAlias = state.vaoAlias = 0
+    state = gl3_main.state
+    GL.glDeleteBuffers(1, [state.ebo_3d])
+    GL.glDeleteBuffers(1, [state.vbo_3d])
+    GL.glDeleteVertexArrays(1, [state.vao_3d])
+    state.ebo_3d = state.vbo_3d = state.vao_3d = 0
+    GL.glDeleteBuffers(1, [state.ebo_alias])
+    GL.glDeleteBuffers(1, [state.vbo_alias])
+    GL.glDeleteVertexArrays(1, [state.vao_alias])
+    state.ebo_alias = state.vbo_alias = state.vao_alias = 0
 
 
 def _set_light_flags(surface: ref_shared.Surface, flags: int) -> None:
@@ -100,40 +100,40 @@ def _set_light_flags(surface: ref_shared.Surface, flags: int) -> None:
 
 
 def _dlight_flags(surface: ref_shared.Surface) -> int:
-    if surface.dlight_frame == gl3_main.gl3_framecount:
+    if surface.dlight_frame == gl3_main.view.frame_count:
         return surface.dlight_bits & 0xFFFFFFFF
     return 0
 
 
 def _draw_poly(surface: ref_shared.Surface, draw_cmd: Any) -> None:
     poly = surface.polys[0]
-    gl3_main.GL3_Add3DdrawCmdToBatch(poly.vertices, poly.num_verts, GL.GL_TRIANGLE_FAN,
+    gl3_main.batch.add(poly.vertices, poly.num_verts, GL.GL_TRIANGLE_FAN,
                                      draw_cmd)
 
 
 def _draw_flowing_poly(surface: ref_shared.Surface, draw_cmd: Any) -> None:
     """A poly whose texture flows (the shader scrolls it)."""
-    time = gl3_main.r_newrefdef.time
+    time = gl3_main.view.refdef.time
     scroll = -64.0 * ((time / 40.0) - int(time / 40.0))
     if scroll == 0.0:
         scroll = -64.0
     draw_cmd.scroll = scroll
-    draw_cmd.flags |= local.DCFlag_UseScroll
+    draw_cmd.flags |= local.DrawFlag.USE_SCROLL
     _draw_poly(surface, draw_cmd)
 
 
 def _draw_triangle_outlines() -> None:
     """gl_showtris: the visible world's triangles, in white, through walls."""
-    if not gl3_main.gl_showtris.value:
+    if not gl3_main.cvars.gl_showtris.value:
         return
-    gl3_main.GL3_Draw3DBatchesNow()
-    state = gl3_main.gl3state
+    gl3_main.batch.draw()
+    state = gl3_main.state
     GL.glDisable(GL.GL_DEPTH_TEST)
-    GL.glUseProgram(state.si3DcolorOnly.shaderProgram)
-    state.uniCommonData[local.UNICOMMON_COLOR:local.UNICOMMON_COLOR + 4] = (1.0, 1.0, 1.0, 1.0)
+    GL.glUseProgram(state.shaders.color_only.program)
+    state.uni_common[local.UNI_COMMON_COLOR:local.UNI_COMMON_COLOR + 4] = (1.0, 1.0, 1.0, 1.0)
     gl3_shaders.update_ubo_common()
-    local.GL3_BindVAO(state.vao3D)
-    local.GL3_BindVBO(state.vbo3D)
+    state.bind_vao(state.vao_3d)
+    state.bind_vbo(state.vbo_3d)
 
     vertices = np.zeros(LINE_VERTEX_COUNT, dtype=model.BRUSH_VERTEX)
     count = 0
@@ -143,8 +143,8 @@ def _draw_triangle_outlines() -> None:
                         GL.GL_STREAM_DRAW)
         GL.glDrawArrays(GL.GL_LINES, 0, count)
 
-    for surface in gl3_main.gl3_worldmodel.surfaces:
-        if surface.vis_frame != gl3_main.gl3_framecount:
+    for surface in gl3_main.view.world_model.surfaces:
+        if surface.vis_frame != gl3_main.view.frame_count:
             continue
         for poly in surface.polys:
             pos = poly.vertices["pos"]
@@ -165,7 +165,7 @@ def _draw_triangle_outlines() -> None:
 def _render_brush_poly(entity: Any, surface: ref_shared.Surface, draw_cmd: Any) -> None:
     """A surface with its texture (its animation's frame for the entity) and
     lightmaps; a warped one through the turbulence shader."""
-    gl3_main.c_brush_polys += 1
+    gl3_main.view.brush_polys += 1
     image = files_surf.texture_animation(entity, surface.texinfo)
     draw_cmd.texnum = image.texnum
     if surface.flags & ref_shared.SURF_DRAWTURB:
@@ -176,15 +176,15 @@ def _render_brush_poly(entity: Any, surface: ref_shared.Surface, draw_cmd: Any) 
 
 def _render_lightmapped(surface: ref_shared.Surface, draw_cmd: Any) -> None:
     """With its lightmaps, one a light style (the shader mixes them)."""
-    draw_cmd.lmtexnum = surface.lightmap_texture
+    draw_cmd.lightmap = surface.lightmap_texture
     draw_cmd.styles = list(surface.styles)
-    draw_cmd.flags |= local.DCFlag_UseLmStyles
-    state = gl3_main.gl3state
+    draw_cmd.flags |= local.DrawFlag.USE_LIGHTMAP_STYLES
+    state = gl3_main.state
     if surface.texinfo.flags & shared.SURF_FLOWING:
-        local.GL3_SetDrawCmdShader(draw_cmd, state.si3DlmFlow)
+        draw_cmd.shader = state.shaders.lightmapped_flow
         _draw_flowing_poly(surface, draw_cmd)
     else:
-        local.GL3_SetDrawCmdShader(draw_cmd, state.si3Dlm)
+        draw_cmd.shader = state.shaders.lightmapped
         _draw_poly(surface, draw_cmd)
 
 
@@ -192,22 +192,22 @@ def draw_alpha_surfaces() -> None:
     """The water and windows, back to front."""
     global alpha_surfaces
 
-    draw_cmd = local.GL3_CreateDrawCmd()
-    draw_cmd.flags |= local.DCFlag_Blend
-    state = gl3_main.gl3state
+    draw_cmd = local.DrawCommand()
+    draw_cmd.flags |= local.DrawFlag.BLEND
+    state = gl3_main.state
     for surface in reversed(alpha_surfaces):
         draw_cmd.texnum = surface.texinfo.image.texnum
-        gl3_main.c_brush_polys += 1
+        gl3_main.view.brush_polys += 1
         flags = surface.texinfo.flags
         draw_cmd.alpha = (0.333 if flags & shared.SURF_TRANS33
                           else 0.666 if flags & shared.SURF_TRANS66 else 1.0)
         if surface.flags & ref_shared.SURF_DRAWTURB:
             gl3_warp.emit_water_polys(surface, draw_cmd)
         elif flags & shared.SURF_FLOWING:
-            local.GL3_SetDrawCmdShader(draw_cmd, state.si3DtransFlow)
+            draw_cmd.shader = state.shaders.translucent_flow
             _draw_flowing_poly(surface, draw_cmd)
         else:
-            local.GL3_SetDrawCmdShader(draw_cmd, state.si3Dtrans)
+            draw_cmd.shader = state.shaders.translucent
             _draw_poly(surface, draw_cmd)
     alpha_surfaces = []
 
@@ -217,25 +217,25 @@ def _draw_texture_chains(entity: Any) -> None:
     global c_visible_textures
 
     c_visible_textures = 0
-    draw_cmd = local.GL3_CreateDrawCmd()
+    draw_cmd = local.DrawCommand()
     for image in gl3_image.images.loaded():
-        if not image.registration_sequence or not image.texturechain:
+        if not image.registration_sequence or not image.texture_chain:
             continue
         c_visible_textures += 1
-        for surface in reversed(image.texturechain):
+        for surface in reversed(image.texture_chain):
             _set_light_flags(surface, _dlight_flags(surface))
             _render_brush_poly(entity, surface, draw_cmd)
-        image.texturechain = None
+        image.texture_chain = None
 
 
 def _draw_inline_model(entity: Any, brush: Any, draw_cmd: Any) -> None:
-    refdef = gl3_main.r_newrefdef
+    refdef = gl3_main.view.refdef
     for k in range(refdef.num_dlights):
         files_surf.mark_lights(refdef.dlights[k], 1 << k, brush.nodes[brush.first_node],
                                gl3_light.dlight_frame_count, gl3_light.mark_surface_lights)
     if entity.flags & shared.RF_TRANSLUCENT:
         # (gl1 draws these at a quarter: here the surfaces' own alpha)
-        draw_cmd.flags |= local.DCFlag_Blend
+        draw_cmd.flags |= local.DrawFlag.BLEND
     first = brush.first_model_surface
     for surface in brush.surfaces[first:first + brush.num_model_surfaces]:
         if not files_surf.faces_view(surface, modelorg):
@@ -244,7 +244,7 @@ def _draw_inline_model(entity: Any, brush: Any, draw_cmd: Any) -> None:
             alpha_surfaces.append(surface)
         elif not surface.flags & ref_shared.SURF_DRAWTURB:
             _set_light_flags(surface, 0xFFFFFFFF)  # all the lights: they weren't marked
-            gl3_main.c_brush_polys += 1
+            gl3_main.view.brush_polys += 1
             image = files_surf.texture_animation(entity, surface.texinfo)
             draw_cmd.texnum = image.texnum
             _render_lightmapped(surface, draw_cmd)
@@ -255,18 +255,18 @@ def _draw_inline_model(entity: Any, brush: Any, draw_cmd: Any) -> None:
 def draw_brush_model(entity: Any, brush: Any) -> None:
     if brush.num_model_surfaces == 0:
         return
-    draw_cmd = local.GL3_CreateDrawCmd()
+    draw_cmd = local.DrawCommand()
     if entity.flags & shared.RF_TRANSLUCENT:
-        draw_cmd.flags |= local.DCFlag_DisableDepthMask
+        draw_cmd.flags |= local.DrawFlag.DISABLE_DEPTH_MASK
     rotated, mins, maxs = files_surf.brush_model_bounds(entity, brush)
-    if gl3_main.r_cull.value and files_surf.cull_box(mins, maxs, gl3_main.frustum):
+    if gl3_main.cvars.r_cull.value and files_surf.cull_box(mins, maxs, gl3_main.view.frustum):
         return
-    if gl3_main.gl_zfix.value:
-        draw_cmd.flags |= local.DCFlag_PolyOffsetFill
-    modelorg[:] = files_surf.view_in_model(gl3_main.r_newrefdef.vieworg, entity, rotated)
+    if gl3_main.cvars.gl_zfix.value:
+        draw_cmd.flags |= local.DrawFlag.POLYGON_OFFSET_FILL
+    modelorg[:] = files_surf.view_in_model(gl3_main.view.refdef.vieworg, entity, rotated)
     entity.angles[0] = -entity.angles[0]
     entity.angles[2] = -entity.angles[2]
-    gl3_main.GL3_RotateForEntity(entity, draw_cmd)
+    gl3_main.rotate_for_entity(entity, draw_cmd)
     entity.angles[0] = -entity.angles[0]
     entity.angles[2] = -entity.angles[2]
     _draw_inline_model(entity, brush, draw_cmd)
@@ -277,16 +277,16 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
     by texture; the sky widens the sky box, the translucent wait."""
     if node.contents == shared.CONTENTS_SOLID:
         return
-    if node.vis_frame != gl3_main.gl3_visframecount:
+    if node.vis_frame != gl3_main.view.vis_frame_count:
         return
-    if gl3_main.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6],
-                                                     gl3_main.frustum):
+    if gl3_main.cvars.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6],
+                                                     gl3_main.view.frustum):
         return
     if node.contents != ref_shared.CONTENTS_NODE:
         # a leaf: its surfaces, if its area is connected (doors)
-        if files_surf.area_visible(gl3_main.r_newrefdef.areabits, node):
+        if files_surf.area_visible(gl3_main.view.refdef.areabits, node):
             for mark in node.mark_surfaces[:node.num_mark_surfaces]:
-                mark.vis_frame = gl3_main.gl3_framecount
+                mark.vis_frame = gl3_main.view.frame_count
         return
 
     if files_surf.plane_side(modelorg, node.plane) >= 0:
@@ -295,9 +295,9 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
         side, side_bit = 1, ref_shared.SURF_PLANEBACK
     _recursive_world_node(entity, node.children[side])
 
-    surfaces = gl3_main.gl3_worldmodel.surfaces
+    surfaces = gl3_main.view.world_model.surfaces
     for surface in surfaces[node.first_surface:node.first_surface + node.num_surfaces]:
-        if surface.vis_frame != gl3_main.gl3_framecount:
+        if surface.vis_frame != gl3_main.view.frame_count:
             continue
         if surface.flags & ref_shared.SURF_PLANEBACK != side_bit:
             continue  # the other side
@@ -309,41 +309,41 @@ def _recursive_world_node(entity: Any, node: Any) -> None:
             surface.texinfo.image = files_surf.texture_animation(entity, surface.texinfo)
         else:
             image = files_surf.texture_animation(entity, surface.texinfo)
-            if image.texturechain is None:
-                image.texturechain = []
-            image.texturechain.append(surface)
+            if image.texture_chain is None:
+                image.texture_chain = []
+            image.texture_chain.append(surface)
 
     _recursive_world_node(entity, node.children[1 - side])
 
 
 def draw_world() -> None:
-    refdef = gl3_main.r_newrefdef
-    if not gl3_main.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
+    refdef = gl3_main.view.refdef
+    if not gl3_main.cvars.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
         return
     modelorg[:] = refdef.vieworg[:3]
     world_entity = ref.Entity()
     world_entity.frame = int(refdef.time * 2)  # the world's textures animate on their own
-    gl3_main.gl3state.currenttexture = -1
+    gl3_main.state.current_texture = -1
     gl3_warp.clear_sky_box()
-    _recursive_world_node(world_entity, gl3_main.gl3_worldmodel.nodes[0])
+    _recursive_world_node(world_entity, gl3_main.view.world_model.nodes[0])
     _draw_texture_chains(world_entity)
     gl3_warp.draw_sky_box()
     _draw_triangle_outlines()
-    gl3_main.GL3_Draw3DBatchesNow()
+    gl3_main.batch.draw()
 
 
 def mark_leaves() -> None:
     """Marks the leaves and nodes in the view cluster's PVS, when it changed."""
-    if (gl3_main.gl3_oldviewcluster == gl3_main.gl3_viewcluster
-            and gl3_main.gl3_oldviewcluster2 == gl3_main.gl3_viewcluster2
-            and not gl3_main.r_novis.value and gl3_main.gl3_viewcluster != -1):
+    if (gl3_main.view.old_cluster == gl3_main.view.cluster
+            and gl3_main.view.old_cluster2 == gl3_main.view.cluster2
+            and not gl3_main.cvars.r_novis.value and gl3_main.view.cluster != -1):
         return
-    if gl3_main.r_lockpvs.value:
+    if gl3_main.cvars.r_lockpvs.value:
         return  # to walk about and see where the PVS ends
-    gl3_main.gl3_visframecount += 1
-    gl3_main.gl3_oldviewcluster = gl3_main.gl3_viewcluster
-    gl3_main.gl3_oldviewcluster2 = gl3_main.gl3_viewcluster2
-    files_surf.mark_leaves(gl3_main.gl3_worldmodel, gl3_main.gl3_visframecount,
-                           gl3_main.gl3_viewcluster, gl3_main.gl3_viewcluster2,
+    gl3_main.view.vis_frame_count += 1
+    gl3_main.view.old_cluster = gl3_main.view.cluster
+    gl3_main.view.old_cluster2 = gl3_main.view.cluster2
+    files_surf.mark_leaves(gl3_main.view.world_model, gl3_main.view.vis_frame_count,
+                           gl3_main.view.cluster, gl3_main.view.cluster2,
                            gl3_model.GL3_Mod_ClusterPVS,
-                           bool(gl3_main.r_novis.value) or gl3_main.gl3_viewcluster == -1)
+                           bool(gl3_main.cvars.r_novis.value) or gl3_main.view.cluster == -1)

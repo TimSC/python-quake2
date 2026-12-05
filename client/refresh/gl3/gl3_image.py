@@ -26,7 +26,7 @@ MAX_SCRAP_PIC = 128  # the largest pic put in the scrap
 
 gl_filter_min = GL.GL_LINEAR_MIPMAP_NEAREST
 gl_filter_max = GL.GL_LINEAR
-images = image_cache.ImageCache(local.gl3image_t, local.MAX_GL3TEXTURES)
+images = image_cache.ImageCache(local.Image, local.MAX_TEXTURES)
 
 # the scrap: one texture of the small pics, RGBA rows
 scrap_blocks = BlockAllocator(SCRAP_WIDTH, SCRAP_HEIGHT)
@@ -69,9 +69,9 @@ def _filtered_without_mipmaps() -> None:
 
 
 def _anisotropy() -> None:
-    if gl3_main.gl3config.anisotropic and gl3_main.gl_anisotropic.value:
+    if gl3_main.config.anisotropic and gl3_main.cvars.r_anisotropic.value:
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                           int(max(gl3_main.gl_anisotropic.value, 1.0)))
+                           int(max(gl3_main.cvars.r_anisotropic.value, 1.0)))
 
 
 def texture_mode(name: str) -> None:
@@ -84,17 +84,17 @@ def texture_mode(name: str) -> None:
         return
     gl_filter_min, gl_filter_max = mode
     # the anisotropy within what the driver has
-    config = gl3_main.gl3config
+    config = gl3_main.config
     if config.anisotropic:
-        if gl3_main.gl_anisotropic.value > config.max_anisotropy:
+        if gl3_main.cvars.r_anisotropic.value > config.max_anisotropy:
             gl3_main.ri.Cvar_SetValue("r_anisotropic", config.max_anisotropy)
     else:
         gl3_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
 
-    nolerp_list = gl3_main.gl_nolerp_list.string
-    lerp_list = gl3_main.r_lerp_list.string
-    unfiltered_2d = gl3_main.r_2D_unfiltered.value != 0
-    local.GL3_SelectTMU(GL.GL_TEXTURE0)
+    nolerp_list = gl3_main.cvars.r_nolerp_list.string
+    lerp_list = gl3_main.cvars.r_lerp_list.string
+    unfiltered_2d = gl3_main.cvars.r_2d_unfiltered.value != 0
+    gl3_main.state.select_tmu(GL.GL_TEXTURE0)
     for image in images.loaded():
         nolerp = image_cache.unfiltered(image.name, image.type, unfiltered_2d, lerp_list,
                                         nolerp_list)
@@ -112,13 +112,13 @@ def texture_mode(name: str) -> None:
 
 def bind(texture: int) -> bool:
     """Binds the texture in unit 0; False if it was bound already."""
-    if gl3_main.gl_nobind.value and gl3_draw.draw_chars is not None:
+    if gl3_main.cvars.gl_nobind.value and gl3_draw.draw_chars is not None:
         texture = gl3_draw.draw_chars.texnum  # for timing without binds
-    state = gl3_main.gl3state
-    if state.currenttexture == texture:
+    state = gl3_main.state
+    if state.current_texture == texture:
         return False
-    state.currenttexture = texture
-    local.GL3_SelectTMU(GL.GL_TEXTURE0)
+    state.current_texture = texture
+    state.select_tmu(GL.GL_TEXTURE0)
     GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
     return True
 
@@ -128,13 +128,13 @@ def bind_lightmap(number: int) -> None:
     if number < 0 or number >= local.MAX_LIGHTMAPS:
         clientserver.printf(f"WARNING: Invalid lightmapnum {number} used!\n")
         return
-    state = gl3_main.gl3state
-    if state.currentlightmap == number:
+    state = gl3_main.state
+    if state.current_lightmap == number:
         return
-    state.currentlightmap = number
+    state.current_lightmap = number
     for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
-        local.GL3_SelectTMU(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
-        GL.glBindTexture(GL.GL_TEXTURE_2D, state.lightmap_textureIDs[number][i])
+        state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
+        GL.glBindTexture(GL.GL_TEXTURE_2D, state.lightmap_texture_ids[number][i])
 
 
 def upload_32(data: Any, width: int, height: int, mipmap: bool) -> bool:
@@ -145,7 +145,7 @@ def upload_32(data: Any, width: int, height: int, mipmap: bool) -> bool:
     else:
         pixels = np.frombuffer(data, dtype=np.uint8, count=count * 4)
     has_alpha = bool(np.any(pixels[3::4] != 255))
-    texture_format = local.gl3_tex_alpha_format if has_alpha else local.gl3_tex_solid_format
+    texture_format = local.TEX_ALPHA_FORMAT if has_alpha else local.TEX_SOLID_FORMAT
     GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, texture_format, width, height, 0, GL.GL_RGBA,
                     GL.GL_UNSIGNED_BYTE, pixels)
     if mipmap:
@@ -172,7 +172,7 @@ def scrap_upload() -> None:
 
     bind(scrap_texture)
     upload_32(scrap_texels, SCRAP_WIDTH, SCRAP_HEIGHT, False)
-    if gl3_main.r_2D_unfiltered.value != 0:
+    if gl3_main.cvars.r_2d_unfiltered.value != 0:
         _unfiltered_texture()
     else:
         _filtered_without_mipmaps()
@@ -208,10 +208,10 @@ def load_pic(name: str, pic: Any, width: int, real_width: int, height: int, real
              data_size: int, kind: ref_shared.ImageType, bits: int) -> Any:
     """An image from 8 bit (palette) or 32 bit (RGBA) texels; real_width and
     real_height are the original's size, for a high resolution replacement."""
-    unfiltered_2d = gl3_main.r_2D_unfiltered.value != 0.0
-    nolerp_list = gl3_main.gl_nolerp_list.string if gl3_main.gl_nolerp_list is not None \
+    unfiltered_2d = gl3_main.cvars.r_2d_unfiltered.value != 0.0
+    nolerp_list = gl3_main.cvars.r_nolerp_list.string if gl3_main.cvars.r_nolerp_list is not None \
         else None
-    nolerp = image_cache.unfiltered(name, kind, unfiltered_2d, gl3_main.r_lerp_list.string,
+    nolerp = image_cache.unfiltered(name, kind, unfiltered_2d, gl3_main.cvars.r_lerp_list.string,
                                     nolerp_list)
     _, image = images.free_slot("MAX_GLTEXTURES")
     if len(name) >= shared.MAX_QPATH:
@@ -237,10 +237,10 @@ def load_pic(name: str, pic: Any, width: int, real_width: int, height: int, real
         image.is_lava = "lava" in name
         image.scrap = False
         image.texnum = GL.glGenTextures(1)
-        local.GL3_SelectTMU(GL.GL_TEXTURE0)
+        gl3_main.state.select_tmu(GL.GL_TEXTURE0)
         bind(image.texnum)
         mipmap = kind not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY)
-        if bits == 8 and gl3_main.r_scale8bittextures.value:
+        if bits == 8 and gl3_main.cvars.r_scale8bittextures.value:
             # 8 bit images scaled up (three times for filtered ones at 720 lines)
             scale = 3 if not nolerp and gl3_main.vid.height >= 240 * 3 else 2
             scaled = bytearray(width * height * scale * scale)
@@ -272,10 +272,10 @@ def find_image(name: str | None, kind: ref_shared.ImageType) -> Any:
     """The image of a name, loaded if it isn't (None if it can't be)."""
     def load(full_name: str, base: str, ext: str) -> Any:
         return files_images.load_image(full_name, base, ext, kind,
-                                       gl3_main.r_retexturing.value, load_pic)
+                                       gl3_main.cvars.r_retexturing.value, load_pic)
 
     return images.find(name, kind, gl3_model.cache.registration_sequence, load,
-                       bool(gl3_main.r_validation.value), "GL3_FindImage")
+                       bool(gl3_main.cvars.r_validation.value), "GL3_FindImage")
 
 
 def register_skin(name: str) -> Any:

@@ -1,353 +1,275 @@
-"""
- * Copyright (C) 1997-2001 Id Software, Inc.
- * Copyright (C) 2016-2017 Daniel Gibson
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or (at
- * your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- *
- * See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307,
- * USA.
- *
- * =======================================================================
- *
- * Local header for the OpenGL3 refresher.
- *
- * =======================================================================
+"""What the gl3 renderer's modules share (Yamagi's gl3 header/local.h): its
+configuration, its GL state, the uniform buffers' layouts, the 3D draw
+commands, its images and its lightmaps' state.
+
+Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
+GPL version 2 or later.
 """
 
-from __future__ import annotations
-
-from enum import Enum
+from dataclasses import dataclass, field, fields
+from enum import IntEnum
+from typing import Any
 
 import numpy as np
 from OpenGL import GL
 
 from client.refresh.block_alloc import BlockAllocator
 from client.refresh.gl3.header import hmm
+from client.refresh.ref_shared import ImageType
 from q2data import bsp as q2bsp
 
-# always using RGBA now, GLES3 on RPi4 doesn't work otherwise
-# and I think all modern GPUs prefer 4byte pixels over 3bytes
-gl3_solid_format = GL.GL_RGBA
-gl3_alpha_format = GL.GL_RGBA
-gl3_tex_solid_format = GL.GL_RGBA
-gl3_tex_alpha_format = GL.GL_RGBA
+# always RGBA: GLES3 on the Raspberry Pi 4 needs it, and modern GPUs prefer
+# four bytes a pixel to three
+TEX_SOLID_FORMAT = GL.GL_RGBA
+TEX_ALPHA_FORMAT = GL.GL_RGBA
 
-# attribute locations for vertex shaders
-class _attr(Enum):
-	GL3_ATTRIB_POSITION = 0
-	GL3_ATTRIB_TEXCOORD = 1 # for normal texture
-	GL3_ATTRIB_LMTEXCOORD = 2 # for lightmap
-	GL3_ATTRIB_COLOR = 3 # per-vertex color
-	GL3_ATTRIB_NORMAL = 4 # vertex normal
-	GL3_ATTRIB_LIGHTFLAGS = 5 # uint, each set bit means "dyn light i affects this surface"
+MAX_TEXTURES = 1024
 
-GL3_ATTRIB_POSITION = _attr.GL3_ATTRIB_POSITION.value
-GL3_ATTRIB_TEXCOORD = _attr.GL3_ATTRIB_TEXCOORD.value
-GL3_ATTRIB_LMTEXCOORD = _attr.GL3_ATTRIB_LMTEXCOORD.value
-GL3_ATTRIB_COLOR = _attr.GL3_ATTRIB_COLOR.value
-GL3_ATTRIB_NORMAL = _attr.GL3_ATTRIB_NORMAL.value
-GL3_ATTRIB_LIGHTFLAGS = _attr.GL3_ATTRIB_LIGHTFLAGS.value
-
-# for stats: gl3_num3Ddraws etc. are in gl3_draw (gl3_draw.c defines them)
-
-class gl3config_t:
-
-	def __init__(self):
-		self.renderer_string = None #const char *
-		self.vendor_string = None #const char *
-		self.version_string = None #const char *
-		self.glsl_version_string = None #const char *
-		self.major_version = 0 #int
-		self.minor_version = 0 #int
-		self.anisotropic = False #qboolean, is GL_EXT_texture_filter_anisotropic supported?
-		self.debug_output = False #qboolean, is GL_ARB_debug_output supported?
-		self.stencil = False #qboolean, do we have a stencil buffer?
-		self.max_anisotropy = 0.0 #float
-
-class gl3ShaderInfo_t:
-
-	def __init__(self):
-		self.shaderProgram = 0 #GLuint
-		self.uniVblend = -1 #GLint
-		self.uniLmScalesOrTime = -1 #GLint, for 3D it's lmScales, for 2D underwater PP it's time
-		self.lmScales = np.zeros((4, 4), dtype=np.float32) #hmm_vec4 [4]
-
-# ---- UBO data: std140 layouts as flat float32 numpy arrays ----
-
-# gl3UniCommon_t: gamma intensity intensity2D _padding color(4) = 8 floats
-UNICOMMON_GAMMA = 0
-UNICOMMON_INTENSITY = 1
-UNICOMMON_INTENSITY2D = 2
-UNICOMMON_COLOR = 4 # vec4 at [4..7]
-
-# gl3Uni2D_t: transMat4 = 16 floats
-UNI2D_TRANS = 0
-
-# gl3Uni3D_t: transProjViewMat4 transModelMat4 scroll time alpha overbrightbits
-#            particleFadeFactor lightScaleForTurb _padding[2] = 40 floats
-UNI3D_PROJVIEW = 0 # mat4 at [0..15]
-UNI3D_MODEL = 16 # mat4 at [16..31]
-UNI3D_SCROLL = 32
-UNI3D_TIME = 33
-UNI3D_ALPHA = 34
-UNI3D_OVERBRIGHTBITS = 35
-UNI3D_PARTICLEFADEFATOR = 36
-UNI3D_LIGHTSCALEFORTURB = 37
-
-# gl3UniLights_t: dynLights[32]{origin(3) _pad color(4)} numDynLights _padding[3] = 260 floats
-UNILIGHTS_NUM = 256 # dynLights[i] at [i*8 .. i*8+7]; origin [0..2], color [4..7]
-
-# ---- lightmap block layout ----
+# the lightmaps' blocks
 BLOCK_WIDTH = 1024
 BLOCK_HEIGHT = 512
 LIGHTMAP_BYTES = 4
 MAX_LIGHTMAPS = 4
-MAX_LIGHTMAPS_PER_SURFACE = q2bsp.MAX_LIGHTMAPS # 4
+MAX_LIGHTMAPS_PER_SURFACE = q2bsp.MAX_LIGHTMAPS  # the light styles a surface has
 
-class gl3state_t:
+IDENTITY = hmm.matrix(1.0)
 
-	def __init__(self):
-		self.prev_mode = 0 #int
-		self.fullscreen = False #qboolean
-		# each lightmap consists of 4 sub-lightmaps allowing changing shadows on the same surface
-		# most surfaces only have one really and the remaining are filled with dummy data
-		# GLuint lightmap_textureIDs[MAX_LIGHTMAPS][MAX_LIGHTMAPS_PER_SURFACE]
-		self.lightmap_textureIDs = [[0] * MAX_LIGHTMAPS_PER_SURFACE for _ in range(MAX_LIGHTMAPS)]
-		self.currenttexture = 0 #GLuint, bound to GL_TEXTURE0
-		self.currentlightmap = 0 #int, lightmap_textureIDs[currentlightmap] bound to GL_TEXTURE1
-		self.currenttmu = 0 #GLuint, GL_TEXTURE0 or GL_TEXTURE1
 
-		# FBO for postprocess effects (like under-water-warping)
-		self.ppFBO = 0 #GLuint
-		self.ppFBtex = 0 #GLuint, ppFBO's texture for color buffer
-		self.ppFBtexWidth = 0 #int
-		self.ppFBtexHeight = 0 #int
-		self.ppFBrbo = 0 #GLuint, ppFBO's renderbuffer object for depth and stencil buffer
-		self.ppFBObound = False #qboolean, is it currently bound (rendered to)?
+class Attribute(IntEnum):
+    """The vertex shaders' attribute locations (the same in every program)."""
 
-		self.currentVAO = 0 #GLuint
-		self.currentVBO = 0 #GLuint
-		self.currentEBO = 0 #GLuint
-		self.currentShaderProgram = 0 #GLuint
-		self.currentUBO = 0 #GLuint
+    POSITION = 0
+    TEX_COORD = 1  # the texture's
+    LIGHTMAP_COORD = 2
+    COLOR = 3  # per vertex
+    NORMAL = 4
+    LIGHT_FLAGS = 5  # a uint: bit i set when dynamic light i lights the surface
 
-		# NOTE: make sure si2D is always the first shaderInfo
-		self.si2D = gl3ShaderInfo_t() # shader for rendering 2D with textures
-		self.si2Dtinted = gl3ShaderInfo_t() # shader for rendering 2D with textures and color tinting
-		self.si2Dcolor = gl3ShaderInfo_t() # shader for rendering 2D with flat colors
-		self.si2DpostProcess = gl3ShaderInfo_t() # shader to render postprocess FBO, when *not* underwater
-		self.si2DpostProcessWater = gl3ShaderInfo_t() # shader to apply water-warp postprocess effect
 
-		self.si3Dlm = gl3ShaderInfo_t() # a regular opaque face (e.g. from brush) with lightmap
-		self.si3Dtrans = gl3ShaderInfo_t() # transparent is always w/o lightmap
-		self.si3DcolorOnly = gl3ShaderInfo_t() # used for beams - no lightmaps
-		self.si3Dturb = gl3ShaderInfo_t() # for water etc - always without lightmap
-		self.si3DlmFlow = gl3ShaderInfo_t() # for flowing/scrolling things with lightmap (conveyor, ..?)
-		self.si3DtransFlow = gl3ShaderInfo_t() # for transparent flowing/scrolling things (=> no lightmap)
-		self.si3Dsky = gl3ShaderInfo_t() # guess what..
-		self.si3Dsprite = gl3ShaderInfo_t() # for sprites
-		self.si3DspriteAlpha = gl3ShaderInfo_t() # for sprites with alpha-testing
+# The uniform buffers, std140, as flat float32 arrays: each value's index.
+# uniCommon: gamma, intensity, intensity2D, padding, colour (8 floats)
+UNI_COMMON_GAMMA = 0
+UNI_COMMON_INTENSITY = 1
+UNI_COMMON_INTENSITY_2D = 2
+UNI_COMMON_COLOR = 4  # a vec4
+UNI_COMMON_SIZE = 8
+# uni2D: the transformation (16 floats)
+UNI_2D_TRANSFORM = 0
+UNI_2D_SIZE = 16
+# uni3D: the projection and view, the model's matrix, then the scalars
+# (40 floats with the padding)
+UNI_3D_PROJECTION_VIEW = 0  # a mat4
+UNI_3D_MODEL = 16  # a mat4
+UNI_3D_SCROLL = 32
+UNI_3D_TIME = 33
+UNI_3D_ALPHA = 34
+UNI_3D_OVERBRIGHT_BITS = 35
+UNI_3D_PARTICLE_FADE_FACTOR = 36
+UNI_3D_LIGHT_SCALE_FOR_TURB = 37
+UNI_3D_SIZE = 40
+# uniLights: 32 dynamic lights of 8 floats (origin, padding, colour), then
+# their count (and padding): 260 floats
+UNI_LIGHTS_COUNT = 256
+UNI_LIGHTS_SIZE = 260
 
-		self.si3Dalias = gl3ShaderInfo_t() # for models
-		self.si3DaliasColor = gl3ShaderInfo_t() # for models w/ flat colors
 
-		# NOTE: make sure siParticle is always the last shaderInfo
-		self.siParticle = gl3ShaderInfo_t() # for particles. surprising, right?
+@dataclass(slots=True)
+class Config:
+    """What the GL context offers."""
 
-		self.vao3D = 0 #GLuint, for brushes etc, using 10 floats and one uint as vertex input
-		self.vbo3D = 0 #GLuint
-		self.ebo3D = 0 #GLuint
-		self.vaoAlias = 0 #GLuint, for models, using 9 floats as (x,y,z, s,t, r,g,b,a)
-		self.vboAlias = 0 #GLuint
-		self.eboAlias = 0 #GLuint
-		self.vaoParticle = 0 #GLuint, for particles, using 9 floats (x,y,z, size,distance, r,g,b,a)
-		self.vboParticle = 0 #GLuint
+    renderer_string: str = ""
+    vendor_string: str = ""
+    version_string: str = ""
+    glsl_version_string: str = ""
+    major_version: int = 0
+    minor_version: int = 0
+    anisotropic: bool = False  # GL_EXT_texture_filter_anisotropic
+    debug_output: bool = False  # GL_ARB_debug_output
+    stencil: bool = False  # whether there's a stencil buffer
+    max_anisotropy: float = 0.0
 
-		# UBOs and their data
-		self.uniCommonData = np.zeros(8, dtype=np.float32) #gl3UniCommon_t
-		self.uni2DData = np.zeros(16, dtype=np.float32) #gl3Uni2D_t
-		self.uni3DData = np.zeros(40, dtype=np.float32) #gl3Uni3D_t
-		self.uniLightsData = np.zeros(260, dtype=np.float32) #gl3UniLights_t
-		self.uniCommonUBO = 0 #GLuint
-		self.uni2DUBO = 0 #GLuint
-		self.uni3DUBO = 0 #GLuint
-		self.uniLightsUBO = 0 #GLuint
 
-		self.projMat3D = hmm.matrix(1.0) #hmm_mat4
-		self.viewMat3D = hmm.matrix(1.0) #hmm_mat4
+@dataclass(slots=True)
+class ShaderInfo:
+    """A shader program and its uniforms' locations."""
 
-# Q2PORT: the shader infos of gl3state_t in their order, si2D first and
-# siParticle last; the C does pointer arithmetic over them
-_gl3_shaderNames = ("si2D", "si2Dtinted", "si2Dcolor", "si2DpostProcess", "si2DpostProcessWater",
-	"si3Dlm", "si3Dtrans", "si3DcolorOnly", "si3Dturb", "si3DlmFlow", "si3DtransFlow", "si3Dsky",
-	"si3Dsprite", "si3DspriteAlpha", "si3Dalias", "si3DaliasColor", "siParticle")
+    program: int = 0
+    uni_vblend: int = -1
+    uni_lm_scales_or_time: int = -1  # 3D: the lightmaps' scales; the water's: the time
+    lm_scales: np.ndarray = field(default_factory=lambda: np.zeros((4, 4), dtype=np.float32))
 
-_gl3_numShaders = len(_gl3_shaderNames) # 1 + ((offsetof(gl3state_t, siParticle) - offsetof(gl3state_t, si2D)) / sizeof(gl3ShaderInfo_t))
 
-# drawcommands using gl3_3D_vtx_t, for batching
-class gl3drawCmd_t:
+@dataclass(slots=True)
+class Shaders:
+    """The programs, in the order they are made."""
 
-	def __init__(self):
-		# Q2PORT: all zero, as the C's {0}; GL3_CreateDrawCmd() sets the sane defaults
-		self.texnum = 0 #GLuint
-		self.lmtexnum = 0 #signed char
-		self.shaderIdx = 0 #signed char
-		self.transModelMatIdx = 0 #unsigned short, index into gl3_main.c transModelMats; 0 always is identity
-		self.scroll = 0.0 #float, for gl3state.uni3DData.scroll
-		self.lightScaleForTurb = 0.0 #float
-		self.alpha = 0.0 #float, either part of color or for gl3state.uni3DData.alpha
-		self.color = [0, 0, 0] #byte [3], for uniCommonData.color; its alpha chan is in .alpha
-		self.flags = 0 #byte, gl3drawCmd_Flags
-		self.styles = [0] * q2bsp.MAX_LIGHTMAPS #byte, indexes into r_newrefdef.lightstyles[]; 255 means "ignore"
-		# the following are set in GL3_BufferAndDraw3D()
-		self.idxBufOffset = 0 #int
-		self.numElements = 0 #int, in index buffer
+    two_d: ShaderInfo = field(default_factory=ShaderInfo)  # textured
+    two_d_tinted: ShaderInfo = field(default_factory=ShaderInfo)
+    two_d_color: ShaderInfo = field(default_factory=ShaderInfo)  # flat colours
+    post_process: ShaderInfo = field(default_factory=ShaderInfo)  # the FBO, not under water
+    post_process_water: ShaderInfo = field(default_factory=ShaderInfo)  # the FBO under water
+    lightmapped: ShaderInfo = field(default_factory=ShaderInfo)  # opaque faces
+    translucent: ShaderInfo = field(default_factory=ShaderInfo)  # never lightmapped
+    color_only: ShaderInfo = field(default_factory=ShaderInfo)  # beams
+    turbulent: ShaderInfo = field(default_factory=ShaderInfo)  # water and the like
+    lightmapped_flow: ShaderInfo = field(default_factory=ShaderInfo)  # scrolling
+    translucent_flow: ShaderInfo = field(default_factory=ShaderInfo)
+    sky: ShaderInfo = field(default_factory=ShaderInfo)
+    sprite: ShaderInfo = field(default_factory=ShaderInfo)
+    sprite_alpha: ShaderInfo = field(default_factory=ShaderInfo)  # alpha-tested
+    alias: ShaderInfo = field(default_factory=ShaderInfo)  # models
+    alias_color: ShaderInfo = field(default_factory=ShaderInfo)  # models in flat colours
+    particle: ShaderInfo = field(default_factory=ShaderInfo)
 
-	def copy(self, obj):
+    def all(self) -> list[tuple[str, ShaderInfo]]:
+        return [(f.name, getattr(self, f.name)) for f in fields(self)]
 
-		# Q2PORT: struct assignment, so the arrays are copied by value (copy.copy()
-		# with list() of the arrays did the same, much more slowly)
-		self.texnum = obj.texnum
-		self.lmtexnum = obj.lmtexnum
-		self.shaderIdx = obj.shaderIdx
-		self.transModelMatIdx = obj.transModelMatIdx
-		self.scroll = obj.scroll
-		self.lightScaleForTurb = obj.lightScaleForTurb
-		self.alpha = obj.alpha
-		self.color = list(obj.color)
-		self.flags = obj.flags
-		self.styles = list(obj.styles)
-		self.idxBufOffset = obj.idxBufOffset
-		self.numElements = obj.numElements
 
-def GL3_CreateDrawCmd(): #void (returns gl3drawCmd_t)
+class State:
+    """The GL state the renderer keeps: what is bound (so it's bound only
+    when it changes), the post-processing framebuffer, the programs, the
+    vertex arrays and the uniform buffers."""
 
-	ret = gl3drawCmd_t() # = {0}
-	ret.alpha = 1.0
-	ret.styles = [255, 0, 0, 0] # ret.styles[0] = 255; the rest stay 0
-	ret.lmtexnum = -1
-	ret.shaderIdx = -1
-	# the other values can remain 0/NULL
+    def __init__(self) -> None:
+        self.prev_mode = 0  # the last mode that worked
+        # each lightmap has a texture for each of a surface's light styles
+        self.lightmap_texture_ids = [[0] * MAX_LIGHTMAPS_PER_SURFACE
+                                     for _ in range(MAX_LIGHTMAPS)]
+        self.forget_bindings()
 
-	return ret
+        # the framebuffer for post-processing (the water's warp)
+        self.fbo = 0
+        self.fbo_texture = 0  # its colour buffer
+        self.fbo_width = 0
+        self.fbo_height = 0
+        self.fbo_renderbuffer = 0  # its depth and stencil buffer
+        self.fbo_bound = False  # whether it's being drawn to
 
-def GL3_SetDrawCmdShader(drawCmd, shader): #gl3drawCmd_t*, const gl3ShaderInfo_t*
+        self.shaders = Shaders()
 
-	from client.refresh.gl3 import gl3_main
-	if shader is None:
+        self.vao_3d = 0  # brushes and the like: 10 floats and a uint a vertex
+        self.vbo_3d = 0
+        self.ebo_3d = 0
+        self.vao_alias = 0  # models: 9 floats (x, y, z, s, t, r, g, b, a)
+        self.vbo_alias = 0
+        self.ebo_alias = 0
+        self.vao_particle = 0  # 9 floats (x, y, z, size, distance, r, g, b, a)
+        self.vbo_particle = 0
 
-		drawCmd.shaderIdx = -1
-		return
+        self.uni_common = np.zeros(UNI_COMMON_SIZE, dtype=np.float32)
+        self.uni_2d = np.zeros(UNI_2D_SIZE, dtype=np.float32)
+        self.uni_3d = np.zeros(UNI_3D_SIZE, dtype=np.float32)
+        self.uni_lights = np.zeros(UNI_LIGHTS_SIZE, dtype=np.float32)
+        self.ubo_common = 0
+        self.ubo_2d = 0
+        self.ubo_3d = 0
+        self.ubo_lights = 0
 
-	offset = -1 # ptrdiff_t offset = shader - &gl3state.si2D;
-	for i, name in enumerate(_gl3_shaderNames):
-		if getattr(gl3_main.gl3state, name) is shader:
-			offset = i
-			break
-	if offset >= 0 and offset < _gl3_numShaders:
+        self.projection_matrix = hmm.matrix(1.0)
+        self.view_matrix = hmm.matrix(1.0)
 
-		drawCmd.shaderIdx = offset
+    def forget_bindings(self) -> None:
+        """Nothing is bound (a new context's state)."""
+        self.current_texture = 0  # on unit 0
+        self.current_lightmap = 0  # its textures on units 1 to 4
+        self.current_tmu = 0
+        self.current_vao = 0
+        self.current_vbo = 0
+        self.current_ebo = 0
+        self.current_program = 0
+        self.current_ubo = 0
 
-	else:
+    def use_program(self, program: int) -> None:
+        if program != self.current_program:
+            self.current_program = program
+            GL.glUseProgram(program)
 
-		assert False, "invalid shader!"
-		drawCmd.shaderIdx = -1
+    def bind_vao(self, vao: int) -> None:
+        if vao != self.current_vao:
+            self.current_vao = vao
+            GL.glBindVertexArray(vao)
 
-def GL3_GetDrawCmdShader(drawCmd): #const gl3drawCmd_t* (returns gl3ShaderInfo_t*)
+    def bind_vbo(self, vbo: int) -> None:
+        if vbo != self.current_vbo:
+            self.current_vbo = vbo
+            GL.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo)
 
-	from client.refresh.gl3 import gl3_main
-	shaderIdx = drawCmd.shaderIdx
-	if shaderIdx < 0 or shaderIdx >= _gl3_numShaders: # because it's unsigned this also handles shaderIdx -1
-		return None
-	return getattr(gl3_main.gl3state, _gl3_shaderNames[shaderIdx]) # &gl3state.si2D + shaderIdx
+    def bind_ebo(self, ebo: int) -> None:
+        if ebo != self.current_ebo:
+            self.current_ebo = ebo
+            GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, ebo)
 
-# for gl3drawCmd_t::flags
-DCFlag_DisableDepthMask = 1 # glDepthMask() - GL_FALSE if bit is set
-DCFlag_Blend = 2 # GL_BLEND (glEnable/glDisable)
-DCFlag_PolyOffsetFill = 4 # GL_POLYGON_OFFSET_FILL (glEnable/glDisable) - for gl_zfix
-DCFlag_UseColor = 8
-DCFlag_UseScroll = 16
-DCFlag_UseLmStyles = 32
-DCFlag_UseLightScaleForTurb = 64
+    def select_tmu(self, tmu: int) -> None:
+        if self.current_tmu != tmu:
+            GL.glActiveTexture(tmu)
+            self.current_tmu = tmu
 
-gl3_identityMat4 = hmm.matrix(1.0) #const hmm_mat4
 
-MAX_GL3TEXTURES = 1024
+class DrawFlag:
+    """A draw command's state switches. Plain ints, not an IntFlag: they are
+    tested for each draw command, where IntFlag's operators are some thirty
+    times slower."""
 
-# NOTE: struct image_s* is what re.RegisterSkin() etc return so no gl3image_s!
-class gl3image_t:
+    DISABLE_DEPTH_MASK = 1  # glDepthMask(GL_FALSE)
+    BLEND = 2
+    POLYGON_OFFSET_FILL = 4  # for gl_zfix
+    USE_COLOR = 8
+    USE_SCROLL = 16
+    USE_LIGHTMAP_STYLES = 32
+    USE_LIGHT_SCALE_FOR_TURB = 64
 
-	def __init__(self):
-		self.name = "" #char [MAX_QPATH], game path, including extension
-		self.type = 0 #imagetype_t
-		self.width = 0 #int, source image
-		self.height = 0 #int
-		self.registration_sequence = 0 #int, 0 = free
-		self.texturechain = None #msurface_t, for sort-by-texture world drawing
-		self.texnum = 0 #GLuint, gl texture binding
-		self.sl = 0.0 #float, 0,0 - 1,1 unless part of the scrap
-		self.tl = 0.0
-		self.sh = 0.0
-		self.th = 0.0
-		self.scrap = False #qboolean
-		self.has_alpha = False #qboolean
-		self.is_lava = False #qboolean, DG: added for lava brightness hack
 
-class gl3lightmapstate_t:
+@dataclass(slots=True)
+class DrawCommand:
+    """A batched 3D draw: its state, and its indices in the batch."""
 
-	def __init__(self):
-		self.current_lightmap_texture = 0 #int, index into gl3state.lightmap_textureIDs[]
-		self.blocks = BlockAllocator(BLOCK_WIDTH, BLOCK_HEIGHT) # the C's allocated
-		# byte lightmap_buffers[MAX_LIGHTMAPS_PER_SURFACE][4 * BLOCK_WIDTH * BLOCK_HEIGHT]
-		# the lightmap texture data needs to be kept in main memory so texsubimage can update properly
-		self.lightmap_buffers = [bytearray(4 * BLOCK_WIDTH * BLOCK_HEIGHT) for _ in range(MAX_LIGHTMAPS_PER_SURFACE)]
+    texnum: int = 0
+    lightmap: int = -1  # none
+    shader: ShaderInfo | None = None
+    model_matrix: int = 0  # into the batch's matrices; 0 is the identity
+    scroll: float = 0.0
+    light_scale_for_turb: float = 0.0
+    alpha: float = 1.0  # the colour's alpha, or uni3D's
+    color: list[int] = field(default_factory=lambda: [0, 0, 0])
+    flags: int = 0  # DrawFlag
+    # into the refdef's light styles; 255 ends them
+    styles: list[int] = field(default_factory=lambda: [255, 0, 0, 0])
+    # set when it's batched
+    index_offset: int = 0
+    element_count: int = 0
 
-# ---- inline helpers (from local.h) ----
-# Q2PORT: these reference gl3state, which is defined by the gl3_main module.
-# To avoid a circular import at module load, look it up at call time.
+    def copy(self) -> "DrawCommand":
+        return DrawCommand(self.texnum, self.lightmap, self.shader, self.model_matrix,
+                           self.scroll, self.light_scale_for_turb, self.alpha, list(self.color),
+                           self.flags, list(self.styles), self.index_offset, self.element_count)
 
-def GL3_UseProgram (shaderProgram): #GLuint
 
-	from client.refresh.gl3 import gl3_main
-	if shaderProgram != gl3_main.gl3state.currentShaderProgram:
-		gl3_main.gl3state.currentShaderProgram = shaderProgram
-		GL.glUseProgram (shaderProgram)
+@dataclass(slots=True)
+class Image:
+    """A texture (what RegisterSkin and the like return)."""
 
-def GL3_BindVAO (vao): #GLuint
+    name: str = ""  # its game path, with the extension
+    type: ImageType | int = 0
+    width: int = 0  # the source image's
+    height: int = 0
+    registration_sequence: int = 0  # 0: the slot is free
+    texture_chain: list[Any] | None = None  # the world's surfaces this frame
+    texnum: int = 0  # the GL texture
+    sl: float = 0.0  # its part of the texture: 0, 0 to 1, 1 unless in the scrap
+    tl: float = 0.0
+    sh: float = 0.0
+    th: float = 0.0
+    scrap: bool = False
+    has_alpha: bool = False
+    is_lava: bool = False  # drawn brighter
 
-	from client.refresh.gl3 import gl3_main
-	if vao != gl3_main.gl3state.currentVAO:
-		gl3_main.gl3state.currentVAO = vao
-		GL.glBindVertexArray (vao)
 
-def GL3_BindVBO (vbo): #GLuint
+class LightmapState:
+    """The lightmaps being built: the block being filled, and its pixels
+    (kept, so that the dynamic lights can update parts of them)."""
 
-	from client.refresh.gl3 import gl3_main
-	if vbo != gl3_main.gl3state.currentVBO:
-		gl3_main.gl3state.currentVBO = vbo
-		GL.glBindBuffer (GL.GL_ARRAY_BUFFER, vbo)
-
-def GL3_BindEBO (ebo): #GLuint
-
-	from client.refresh.gl3 import gl3_main
-	if ebo != gl3_main.gl3state.currentEBO:
-		gl3_main.gl3state.currentEBO = ebo
-		GL.glBindBuffer (GL.GL_ELEMENT_ARRAY_BUFFER, ebo)
-
-def GL3_SelectTMU (tmu): #GLenum
-
-	from client.refresh.gl3 import gl3_main
-	if gl3_main.gl3state.currenttmu != tmu:
-		GL.glActiveTexture (tmu)
-		gl3_main.gl3state.currenttmu = tmu
+    def __init__(self) -> None:
+        self.current_lightmap_texture = 0  # into State.lightmap_texture_ids
+        self.blocks = BlockAllocator(BLOCK_WIDTH, BLOCK_HEIGHT)
+        self.lightmap_buffers = [bytearray(LIGHTMAP_BYTES * BLOCK_WIDTH * BLOCK_HEIGHT)
+                                 for _ in range(MAX_LIGHTMAPS_PER_SURFACE)]

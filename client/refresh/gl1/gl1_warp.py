@@ -14,7 +14,7 @@ import numpy as np
 import OpenGL.GL as GL
 
 from client.refresh import ref_shared, warp
-from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main
+from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main, gl1_misc
 from client.refresh.gl1.header import model
 from common.header import shared
 
@@ -48,7 +48,7 @@ def subdivide_surface(brush: Any, surface: ref_shared.Surface) -> None:
 
 def emit_water_polys(surface: ref_shared.Surface) -> None:
     """The surface's pieces, their texture warped with time (and flowing)."""
-    time = gl1_main.r_newrefdef.time
+    time = gl1_main.view.refdef.time
     scroll = 0
     if surface.texinfo.flags & shared.SURF_FLOWING:
         scroll = -64 * ((time * 0.5) - int(time * 0.5))
@@ -66,7 +66,7 @@ def emit_water_polys(surface: ref_shared.Surface) -> None:
 
 def add_sky_surface(surface: ref_shared.Surface) -> None:
     for poly in surface.polys:
-        sky.add_polygon(poly.verts[:poly.num_verts, :3] - gl1_main.r_origin)
+        sky.add_polygon(poly.verts[:poly.num_verts, :3] - gl1_main.view.origin)
 
 
 def clear_sky_box() -> None:
@@ -76,7 +76,7 @@ def clear_sky_box() -> None:
 def _sky_vertex(s: float, t: float, axis: int) -> tuple[list[float], tuple[float, float]]:
     """A corner of a face at (s, t) from -1 to 1, in doubles as gl1's C (gl3's
     is float32), and its texture coordinates."""
-    distance = 2300 if gl1_main.r_farsee.value == 0 else 4096
+    distance = 2300 if gl1_main.cvars.r_farsee.value == 0 else 4096
     b = (s * distance, t * distance, distance)
     v = [-b[-k - 1] if k < 0 else b[k - 1] for k in warp.ST_TO_VEC[axis]]
     s = min(max((s + 1) * 0.5, sky.st_min), sky.st_max)
@@ -88,9 +88,9 @@ def draw_sky_box() -> None:
     if sky.rotate and sky.nothing_visible():
         return
     GL.glPushMatrix()
-    origin = gl1_main.r_origin
+    origin = gl1_main.view.origin
     GL.glTranslatef(origin[0], origin[1], origin[2])
-    GL.glRotatef(gl1_main.r_newrefdef.time * sky.rotate, sky.axis[0], sky.axis[1], sky.axis[2])
+    GL.glRotatef(gl1_main.view.refdef.time * sky.rotate, sky.axis[0], sky.axis[1], sky.axis[2])
     if sky.rotate:
         sky.show_all()
     for i in range(6):
@@ -113,5 +113,5 @@ def draw_sky_box() -> None:
 
 
 def set_sky(name: str, rotate: float, axis: Any) -> None:
-    sky.set(name, rotate, axis, gl1_image.find_image, gl1_main.gl_config.palettedtexture,
-            gl1_main.r_notexture, "RI_SetSky")
+    sky.set(name, rotate, axis, gl1_image.find_image, gl1_main.config.paletted_texture,
+            gl1_misc.notexture, "RI_SetSky")

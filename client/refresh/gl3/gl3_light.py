@@ -24,7 +24,7 @@ lighting = light.PointLighting()
 
 
 def mark_surface_lights(dlight: Any, bit: int, node: Any, frame: int) -> None:
-    light.mark_surface_lights(gl3_main.gl3_worldmodel.surfaces, dlight, bit, node, frame,
+    light.mark_surface_lights(gl3_main.view.world_model.surfaces, dlight, bit, node, frame,
                               reset_all=True)
 
 
@@ -34,11 +34,11 @@ def push_dlights() -> None:
     intensity for each."""
     global dlight_frame_count
 
-    dlight_frame_count = gl3_main.gl3_framecount + 1  # the frame hasn't advanced yet
-    refdef = gl3_main.r_newrefdef
-    data = gl3_main.gl3state.uniLightsData
-    data.view(np.uint32)[local.UNILIGHTS_NUM] = refdef.num_dlights  # a GLuint among the floats
-    world_nodes = gl3_main.gl3_worldmodel.nodes
+    dlight_frame_count = gl3_main.view.frame_count + 1  # the frame hasn't advanced yet
+    refdef = gl3_main.view.refdef
+    data = gl3_main.state.uni_lights
+    data.view(np.uint32)[local.UNI_LIGHTS_COUNT] = refdef.num_dlights  # a GLuint among the floats
+    world_nodes = gl3_main.view.world_model.nodes
     for i, dlight in enumerate(light.dynamic_lights(refdef)):
         files_surf.mark_lights(dlight, 1 << i, world_nodes[0], dlight_frame_count,
                                mark_surface_lights)
@@ -55,8 +55,8 @@ def push_dlights() -> None:
 
 def light_point(entity: Any, point: Any) -> np.ndarray:
     """The light on an entity at point (lighting.spot is where it was found)."""
-    return lighting.light_point(gl3_main.gl3_worldmodel, entity, point, gl3_main.r_newrefdef,
-                                gl3_main.r_modulate.value)
+    return lighting.light_point(gl3_main.view.world_model, entity, point, gl3_main.view.refdef,
+                                gl3_main.cvars.r_modulate.value)
 
 
 def build_lightmap(surface: ref_shared.Surface, offset: int, stride: int) -> None:

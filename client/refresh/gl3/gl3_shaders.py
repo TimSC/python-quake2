@@ -767,12 +767,12 @@ def create_shader_program(shaders: list[int]) -> int:
         _main().ri.Sys_Error(shared.ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
     for shader in shaders:
         GL.glAttachShader(program, shader)
-    for location, name in ((local.GL3_ATTRIB_POSITION, b"position"),
-                           (local.GL3_ATTRIB_TEXCOORD, b"texCoord"),
-                           (local.GL3_ATTRIB_LMTEXCOORD, b"lmTexCoord"),
-                           (local.GL3_ATTRIB_COLOR, b"vertColor"),
-                           (local.GL3_ATTRIB_NORMAL, b"normal"),
-                           (local.GL3_ATTRIB_LIGHTFLAGS, b"lightFlags")):
+    for location, name in ((local.Attribute.POSITION, b"position"),
+                           (local.Attribute.TEX_COORD, b"texCoord"),
+                           (local.Attribute.LIGHTMAP_COORD, b"lmTexCoord"),
+                           (local.Attribute.COLOR, b"vertColor"),
+                           (local.Attribute.NORMAL, b"normal"),
+                           (local.Attribute.LIGHT_FLAGS, b"lightFlags")):
         GL.glBindAttribLocation(program, location, name)
     GL.glLinkProgram(program)
     status = GL.glGetProgramiv(program, GL.GL_LINK_STATUS)
@@ -811,13 +811,13 @@ def _bind_block(program: int, name: str, binding: int, size: int, required: bool
 
 def _start_shader(info: Any, vertex: tuple[str, str | None], fragment: tuple[str, str | None],
                   caller: str) -> list[int] | None:
-    if info.shaderProgram != 0:
+    if info.program != 0:
         _warning(f"WARNING: calling {caller} for gl3ShaderInfo_t that already has a "
                  "shaderProgram!\n")
-        GL.glDeleteProgram(info.shaderProgram)
-    info.shaderProgram = 0
-    info.uniLmScalesOrTime = -1
-    info.uniVblend = -1
+        GL.glDeleteProgram(info.program)
+    info.program = 0
+    info.uni_lm_scales_or_time = -1
+    info.uni_vblend = -1
     vertex_shader = compile_shader(GL.GL_VERTEX_SHADER, *vertex)
     if vertex_shader == 0:
         return None
@@ -835,19 +835,19 @@ def init_shader_2d(info: Any, vertex: str, fragment: str, common_required: bool)
     program = create_shader_program(shaders)
     if program == 0:
         return False
-    info.shaderProgram = program
-    local.GL3_UseProgram(program)
+    info.program = program
+    _main().state.use_program(program)
     if common_required and not _bind_block(program, "uniCommon", BINDING_UNICOMMON,
                                            8 * FLOAT_SIZE, True):
         return False
     if not _bind_block(program, "uni2D", BINDING_UNI2D, 16 * FLOAT_SIZE, True):
         return False
-    info.uniLmScalesOrTime = GL.glGetUniformLocation(program, b"time")
-    if info.uniLmScalesOrTime != -1:
-        GL.glUniform1f(info.uniLmScalesOrTime, 0.0)
-    info.uniVblend = GL.glGetUniformLocation(program, b"v_blend")
-    if info.uniVblend != -1:
-        GL.glUniform4f(info.uniVblend, 0, 0, 0, 0)
+    info.uni_lm_scales_or_time = GL.glGetUniformLocation(program, b"time")
+    if info.uni_lm_scales_or_time != -1:
+        GL.glUniform1f(info.uni_lm_scales_or_time, 0.0)
+    info.uni_vblend = GL.glGetUniformLocation(program, b"v_blend")
+    if info.uni_vblend != -1:
+        GL.glUniform4f(info.uni_vblend, 0, 0, 0, 0)
     return True
 
 
@@ -859,7 +859,7 @@ def init_shader_3d(info: Any, vertex: str, fragment: str) -> bool:
     program = create_shader_program(shaders)
     if program == 0:
         return False
-    local.GL3_UseProgram(program)
+    _main().state.use_program(program)
     if not (_bind_block(program, "uniCommon", BINDING_UNICOMMON, 8 * FLOAT_SIZE, True)
             and _bind_block(program, "uni3D", BINDING_UNI3D, 40 * FLOAT_SIZE, True,
                             "         driver says {0}, we expect {1}\n")
@@ -877,11 +877,11 @@ def init_shader_3d(info: Any, vertex: str, fragment: str) -> bool:
             GL.glUniform1i(location, i + 1)
     location = GL.glGetUniformLocation(program, b"lmScales")
     if location != -1:
-        info.lmScales[0] = hmm.vec4(1.0, 1.0, 1.0, 1.0)
+        info.lm_scales[0] = hmm.vec4(1.0, 1.0, 1.0, 1.0)
         for i in range(1, 4):
-            info.lmScales[i] = hmm.vec4(0.0, 0.0, 0.0, 0.0)
-        GL.glUniform4fv(location, 4, info.lmScales.reshape(16))
-    info.shaderProgram = program
+            info.lm_scales[i] = hmm.vec4(0.0, 0.0, 0.0, 0.0)
+        GL.glUniform4fv(location, 4, info.lm_scales.reshape(16))
+    info.program = program
     for shader in shaders:
         GL.glDeleteShader(shader)  # not needed once linked
     return True
@@ -891,24 +891,24 @@ def init_ubos() -> None:
     """The uniform buffers, with their first values (the matrices are set
     before they are used)."""
     gl3_main = _main()
-    state = gl3_main.gl3state
-    common = state.uniCommonData
-    common[local.UNICOMMON_GAMMA] = 1.0 / gl3_main.vid_gamma.value
-    common[local.UNICOMMON_INTENSITY] = gl3_main.gl3_intensity.value
-    common[local.UNICOMMON_INTENSITY2D] = gl3_main.gl3_intensity_2D.value
+    state = gl3_main.state
+    common = state.uni_common
+    common[local.UNI_COMMON_GAMMA] = 1.0 / gl3_main.cvars.vid_gamma.value
+    common[local.UNI_COMMON_INTENSITY] = gl3_main.cvars.gl3_intensity.value
+    common[local.UNI_COMMON_INTENSITY_2D] = gl3_main.cvars.gl3_intensity_2d.value
     common[4:8] = [1, 1, 1, 1]  # the colour
-    state.uni2DData[local.UNI2D_TRANS:local.UNI2D_TRANS + 16] = hmm.matrix().flatten(order="F")
-    uni3d = state.uni3DData
-    uni3d[local.UNI3D_PROJVIEW:local.UNI3D_PROJVIEW + 16] = hmm.matrix().flatten(order="F")
-    uni3d[local.UNI3D_MODEL:local.UNI3D_MODEL + 16] = local.gl3_identityMat4.flatten(order="F")
-    uni3d[local.UNI3D_SCROLL] = 0.0
-    uni3d[local.UNI3D_TIME] = 0.0
-    uni3d[local.UNI3D_ALPHA] = 1.0
+    state.uni_2d[local.UNI_2D_TRANSFORM:local.UNI_2D_TRANSFORM + 16] = hmm.matrix().flatten(order="F")
+    uni3d = state.uni_3d
+    uni3d[local.UNI_3D_PROJECTION_VIEW:local.UNI_3D_PROJECTION_VIEW + 16] = hmm.matrix().flatten(order="F")
+    uni3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten(order="F")
+    uni3d[local.UNI_3D_SCROLL] = 0.0
+    uni3d[local.UNI_3D_TIME] = 0.0
+    uni3d[local.UNI_3D_ALPHA] = 1.0
     # gl3_overbrightbits 0 is no scaling: times 1
-    overbright = gl3_main.gl3_overbrightbits.value
-    uni3d[local.UNI3D_OVERBRIGHTBITS] = 1.0 if overbright <= 0.0 else overbright
-    uni3d[local.UNI3D_PARTICLEFADEFATOR] = gl3_main.gl3_particle_fade_factor.value
-    uni3d[local.UNI3D_LIGHTSCALEFORTURB] = 1.0
+    overbright = gl3_main.cvars.gl3_overbrightbits.value
+    uni3d[local.UNI_3D_OVERBRIGHT_BITS] = 1.0 if overbright <= 0.0 else overbright
+    uni3d[local.UNI_3D_PARTICLE_FADE_FACTOR] = gl3_main.cvars.gl3_particle_fade_factor.value
+    uni3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB] = 1.0
 
     def make_buffer(data: Any, binding: int) -> int:
         buffer = GL.glGenBuffers(1)
@@ -918,52 +918,52 @@ def init_ubos() -> None:
         GL.glBindBufferBase(GL.GL_UNIFORM_BUFFER, binding, buffer)
         return buffer
 
-    state.uniCommonUBO = make_buffer(state.uniCommonData, BINDING_UNICOMMON)
-    state.uni2DUBO = make_buffer(state.uni2DData, BINDING_UNI2D)
-    state.uni3DUBO = make_buffer(state.uni3DData, BINDING_UNI3D)
-    state.uniLightsUBO = make_buffer(state.uniLightsData, BINDING_UNILIGHTS)
-    state.currentUBO = state.uniLightsUBO
+    state.ubo_common = make_buffer(state.uni_common, BINDING_UNICOMMON)
+    state.ubo_2d = make_buffer(state.uni_2d, BINDING_UNI2D)
+    state.ubo_3d = make_buffer(state.uni_3d, BINDING_UNI3D)
+    state.ubo_lights = make_buffer(state.uni_lights, BINDING_UNILIGHTS)
+    state.current_ubo = state.ubo_lights
 
 
 def _shader_table(gl3_main: Any) -> list[tuple[str, str, str, bool | None, str]]:
-    """(the state's field, vertex, fragment, 2D: whether uniCommon is needed
+    """(the Shaders field, vertex, fragment, 2D: whether uniCommon is needed
     / 3D: None, what the warning says it is for)."""
-    lightmapped = FRAGMENT_3D_LM_NO_COLOR if gl3_main.gl3_colorlight.value == 0.0 \
+    lightmapped = FRAGMENT_3D_LM_NO_COLOR if gl3_main.cvars.gl3_colorlight.value == 0.0 \
         else FRAGMENT_3D_LM
-    particles = FRAGMENT_PARTICLES_SQUARE if gl3_main.gl3_particle_square.value != 0.0 \
+    particles = FRAGMENT_PARTICLES_SQUARE if gl3_main.cvars.gl3_particle_square.value != 0.0 \
         else FRAGMENT_PARTICLES
     return [
-        ("si2D", VERTEX_2D, FRAGMENT_2D, True, "for textured 2D rendering"),
-        ("si2Dtinted", VERTEX_2D, FRAGMENT_2D_TINTED, True, "for tinted 2D rendering"),
-        ("si2Dcolor", VERTEX_2D_COLOR, FRAGMENT_2D_COLOR, True, "for color-only 2D rendering"),
-        ("si2DpostProcess", VERTEX_2D, FRAGMENT_2D_POSTPROCESS, False,
+        ("two_d", VERTEX_2D, FRAGMENT_2D, True, "for textured 2D rendering"),
+        ("two_d_tinted", VERTEX_2D, FRAGMENT_2D_TINTED, True, "for tinted 2D rendering"),
+        ("two_d_color", VERTEX_2D_COLOR, FRAGMENT_2D_COLOR, True, "for color-only 2D rendering"),
+        ("post_process", VERTEX_2D, FRAGMENT_2D_POSTPROCESS, False,
          "to render framebuffer object"),
-        ("si2DpostProcessWater", VERTEX_2D, FRAGMENT_2D_POSTPROCESS_WATER, False,
+        ("post_process_water", VERTEX_2D, FRAGMENT_2D_POSTPROCESS_WATER, False,
          "to render framebuffer object under water"),
-        ("si3Dlm", VERTEX_3D_LM, lightmapped, None, "for textured 3D rendering with lightmap"),
-        ("si3Dtrans", VERTEX_3D, FRAGMENT_3D, None, "for rendering translucent 3D things"),
-        ("si3DcolorOnly", VERTEX_3D, FRAGMENT_3D_COLOR, None, "for flat-colored 3D rendering"),
-        ("si3Dturb", VERTEX_3D_WATER, FRAGMENT_3D_WATER, None, "for water rendering"),
-        ("si3DlmFlow", VERTEX_3D_LM_FLOW, lightmapped, None,
+        ("lightmapped", VERTEX_3D_LM, lightmapped, None, "for textured 3D rendering with lightmap"),
+        ("translucent", VERTEX_3D, FRAGMENT_3D, None, "for rendering translucent 3D things"),
+        ("color_only", VERTEX_3D, FRAGMENT_3D_COLOR, None, "for flat-colored 3D rendering"),
+        ("turbulent", VERTEX_3D_WATER, FRAGMENT_3D_WATER, None, "for water rendering"),
+        ("lightmapped_flow", VERTEX_3D_LM_FLOW, lightmapped, None,
          "for scrolling textured 3D rendering with lightmap"),
-        ("si3DtransFlow", VERTEX_3D_FLOW, FRAGMENT_3D, None,
+        ("translucent_flow", VERTEX_3D_FLOW, FRAGMENT_3D, None,
          "for scrolling textured translucent 3D rendering"),
-        ("si3Dsky", VERTEX_3D, FRAGMENT_3D_SKY, None, "for sky rendering"),
-        ("si3Dsprite", VERTEX_3D, FRAGMENT_3D_SPRITE, None, "for sprite rendering"),
-        ("si3DspriteAlpha", VERTEX_3D, FRAGMENT_3D_SPRITE_ALPHA, None,
+        ("sky", VERTEX_3D, FRAGMENT_3D_SKY, None, "for sky rendering"),
+        ("sprite", VERTEX_3D, FRAGMENT_3D_SPRITE, None, "for sprite rendering"),
+        ("sprite_alpha", VERTEX_3D, FRAGMENT_3D_SPRITE_ALPHA, None,
          "for alpha-tested sprite rendering"),
-        ("si3Dalias", VERTEX_ALIAS, FRAGMENT_ALIAS, None, "for rendering textured models"),
-        ("si3DaliasColor", VERTEX_ALIAS, FRAGMENT_ALIAS_COLOR, None,
+        ("alias", VERTEX_ALIAS, FRAGMENT_ALIAS, None, "for rendering textured models"),
+        ("alias_color", VERTEX_ALIAS, FRAGMENT_ALIAS_COLOR, None,
          "for rendering flat-colored models"),
-        ("siParticle", VERTEX_PARTICLES, particles, None, "for rendering particles"),
+        ("particle", VERTEX_PARTICLES, particles, None, "for rendering particles"),
     ]
 
 
 def create_shaders() -> bool:
     gl3_main = _main()
-    state = gl3_main.gl3state
+    state = gl3_main.state
     for field_name, vertex, fragment, common_required, purpose in _shader_table(gl3_main):
-        info = getattr(state, field_name)
+        info = getattr(state.shaders, field_name)
         if common_required is None:
             made = init_shader_3d(info, vertex, fragment)
         else:
@@ -971,7 +971,7 @@ def create_shaders() -> bool:
         if not made:
             _warning(f"WARNING: Failed to create shader program {purpose}!\n")
             return False
-    state.currentShaderProgram = 0
+    state.current_program = 0
     return True
 
 
@@ -981,22 +981,22 @@ def init_shaders() -> bool:
 
 
 def _delete_shaders() -> None:
-    state = _main().gl3state
+    state = _main().state
     for field_name, *_ in _shader_table(_main()):
-        info = getattr(state, field_name)
-        if info.shaderProgram != 0:
-            GL.glDeleteProgram(info.shaderProgram)
-        info.shaderProgram = 0
-        info.uniVblend = -1
-        info.uniLmScalesOrTime = -1
+        info = getattr(state.shaders, field_name)
+        if info.program != 0:
+            GL.glDeleteProgram(info.program)
+        info.program = 0
+        info.uni_vblend = -1
+        info.uni_lm_scales_or_time = -1
 
 
 def shutdown_shaders() -> None:
     _delete_shaders()
-    state = _main().gl3state
-    GL.glDeleteBuffers(4, [state.uniCommonUBO, state.uni2DUBO, state.uni3DUBO,
-                           state.uniLightsUBO])
-    state.uniCommonUBO = state.uni2DUBO = state.uni3DUBO = state.uniLightsUBO = 0
+    state = _main().state
+    GL.glDeleteBuffers(4, [state.ubo_common, state.ubo_2d, state.ubo_3d,
+                           state.ubo_lights])
+    state.ubo_common = state.ubo_2d = state.ubo_3d = state.ubo_lights = 0
 
 
 def recreate_shaders() -> bool:
@@ -1006,29 +1006,29 @@ def recreate_shaders() -> bool:
 
 
 def _update_ubo(buffer: int, data: Any) -> None:
-    state = _main().gl3state
-    if state.currentUBO != buffer:
-        state.currentUBO = buffer
+    state = _main().state
+    if state.current_ubo != buffer:
+        state.current_ubo = buffer
         GL.glBindBuffer(GL.GL_UNIFORM_BUFFER, buffer)
     gl3_draw.stats.num_buffer_uniforms += 1
     GL.glBufferData(GL.GL_UNIFORM_BUFFER, len(data) * FLOAT_SIZE, data, GL.GL_DYNAMIC_DRAW)
 
 
 def update_ubo_common() -> None:
-    state = _main().gl3state
-    _update_ubo(state.uniCommonUBO, state.uniCommonData)
+    state = _main().state
+    _update_ubo(state.ubo_common, state.uni_common)
 
 
 def update_ubo_2d() -> None:
-    state = _main().gl3state
-    _update_ubo(state.uni2DUBO, state.uni2DData)
+    state = _main().state
+    _update_ubo(state.ubo_2d, state.uni_2d)
 
 
 def update_ubo_3d() -> None:
-    state = _main().gl3state
-    _update_ubo(state.uni3DUBO, state.uni3DData)
+    state = _main().state
+    _update_ubo(state.ubo_3d, state.uni_3d)
 
 
 def update_ubo_lights() -> None:
-    state = _main().gl3state
-    _update_ubo(state.uniLightsUBO, state.uniLightsData)
+    state = _main().state
+    _update_ubo(state.ubo_lights, state.uni_lights)

@@ -36,7 +36,7 @@ def upload_block() -> None:
     lms = gl3_surf.gl3_lms
     gl3_image.bind_lightmap(lms.current_lightmap_texture)
     for i in range(local.MAX_LIGHTMAPS_PER_SURFACE):
-        local.GL3_SelectTMU(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
+        gl3_main.state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
         GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, local.BLOCK_WIDTH,
@@ -93,12 +93,12 @@ def create_surface_lightmap(surface: ref_shared.Surface) -> None:
 
 def begin_building_lightmaps(brush: Any) -> None:
     gl3_surf.gl3_lms.blocks.clear()
-    gl3_main.gl3_framecount = 1  # no dlight cache
+    gl3_main.view.frame_count = 1  # no dlight cache
     # the base light styles, so the lightmaps aren't built again when first seen
     for style in _full_light_styles:
         style.rgb[:] = 1
         style.white = 3
-    gl3_main.r_newrefdef.lightstyles = _full_light_styles
+    gl3_main.view.refdef.lightstyles = _full_light_styles
     gl3_surf.gl3_lms.current_lightmap_texture = 0
 
 

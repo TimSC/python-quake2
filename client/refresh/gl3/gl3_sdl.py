@@ -61,7 +61,7 @@ def swap_window() -> None:
 
 
 def set_vsync() -> None:
-    context.set_vsync(gl3_main.r_vsync.value)
+    context.set_vsync(gl3_main.cvars.r_vsync.value)
 
 
 def prepare_for_window() -> int:
@@ -69,13 +69,13 @@ def prepare_for_window() -> int:
     window's flags."""
     # pyglet loads libGL: gl3_libgl is registered (it is archived) but not used
     gl3_main.ri.Cvar_Get("gl3_libgl", "", shared.CVAR_ARCHIVE)
-    gl_context.set_window_attributes(int(gl3_main.gl_msaa_samples.value))
-    gl3_main.gl3config.stencil = True
+    gl_context.set_window_attributes(int(gl3_main.cvars.r_msaa_samples.value))
+    gl3_main.config.stencil = True
     attributes = windowing.system.gl_attributes
     attributes.major_version, attributes.minor_version = 3, 2
     attributes.profile = GLProfile.CORE
     attributes.forward_compatible = True
-    debug = gl3_main.gl3_debugcontext
+    debug = gl3_main.cvars.gl3_debugcontext
     attributes.debug = bool(debug is not None and debug.value)
     return WindowFlag.OPENGL
 
@@ -90,9 +90,9 @@ def init_context(window: Window) -> bool:
         return False
     if not context.create(window, "GL3_InitContext()"):
         return False
-    context.check_msaa(gl3_main.gl_msaa_samples.value)
-    if gl3_main.gl3config.stencil and not context.has_stencil():
-        gl3_main.gl3config.stencil = False
+    context.check_msaa(gl3_main.cvars.r_msaa_samples.value)
+    if gl3_main.config.stencil and not context.has_stencil():
+        gl3_main.config.stencil = False
     set_vsync()
 
     major = GL.glGetIntegerv(GL.GL_MAJOR_VERSION)
@@ -114,12 +114,12 @@ def init_context(window: Window) -> bool:
 
     count = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
     extensions = {GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii") for i in range(count)}
-    config = gl3_main.gl3config
+    config = gl3_main.config
     config.debug_output = "GL_ARB_debug_output" in extensions
     config.anisotropic = "GL_EXT_texture_filter_anisotropic" in extensions
     config.major_version, config.minor_version = major, minor
 
-    debug = gl3_main.gl3_debugcontext
+    debug = gl3_main.cvars.gl3_debugcontext
     if debug is not None and debug.value and config.debug_output:
         _debug_callback_pointer = debug_output.GLDEBUGPROCARB(debug_callback)
         debug_output.glDebugMessageCallbackARB(_debug_callback_pointer, None)

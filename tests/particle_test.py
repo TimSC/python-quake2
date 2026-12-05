@@ -24,7 +24,7 @@ from game.player import client as p_client
 t0 = None
 particle_frames = 0
 visible_frames = 0
-draw_particles = gl3_main.GL3_DrawParticles
+draw_particles = gl3_main.draw_particles
 client_think = p_client.client_think
 
 
@@ -32,7 +32,7 @@ def DrawParticles():
 
 	global particle_frames, visible_frames
 
-	if not gl3_main.r_newrefdef.num_particles:
+	if not gl3_main.view.refdef.num_particles:
 		return draw_particles()
 
 	query = int(GL.glGenQueries(1)[0])
@@ -67,6 +67,6 @@ def ClientThink(ent, ucmd):
 	client_think(ent, ucmd)
 
 
-gl3_main.GL3_DrawParticles = DrawParticles
+gl3_main.draw_particles = DrawParticles
 p_client.client_think = ClientThink
 system.main()

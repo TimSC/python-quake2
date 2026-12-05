@@ -17,21 +17,21 @@ out=os.environ.get("SHOT","/tmp/refshot.png"); CAP=int(os.environ.get("CAPFRAME"
 Q2CONSOLE=os.environ.get("Q2CONSOLE")
 if Q2CONSOLE:
     from client import cl_screen
-orv=gl1_main.R_RenderView
+orv=gl1_main.render_view
 def RV(fd):
     if done[0]:
         fd.vieworg[:] = frozen[0]; fd.viewangles[:] = frozen[1]
         fd.time = 0.0; fd.blend[:] = (0.0,0.0,0.0,0.0)
     return orv(fd)
-gl1_main.R_RenderView=RV
+gl1_main.render_view=RV
 oe=gl1_sdl.end_frame
 def EF():
     if cl_main.cls.state.name=="ACTIVE" and not done[0]:
         frame[0]+=1
         if frame[0]==CAP:
-            frozen[0]=np.array(gl1_main.r_newrefdef.vieworg,dtype=np.float32)
-            frozen[1]=np.array(gl1_main.r_newrefdef.viewangles,dtype=np.float32)
-            gl1_main.r_newrefdef.time=0.0; gl1_main.r_newrefdef.blend[:]=(0,0,0,0)
+            frozen[0]=np.array(gl1_main.view.refdef.vieworg,dtype=np.float32)
+            frozen[1]=np.array(gl1_main.view.refdef.viewangles,dtype=np.float32)
+            gl1_main.view.refdef.time=0.0; gl1_main.view.refdef.blend[:]=(0,0,0,0)
             if Q2CONSOLE:
                 cl_screen.screen.conlines=0.75
             vp=GL.glGetIntegerv(GL.GL_VIEWPORT); w,h=int(vp[2]),int(vp[3])
@@ -40,7 +40,7 @@ def EF():
             Image.frombytes("RGB",(w,h),GL.glReadPixels(0,0,w,h,GL.GL_RGB,GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(out)
             print("refshot %s -> %s" % (os.path.basename(out), out)); done[0]=True
             if os.environ.get("Q2LMDUMP"):
-                base=gl1_main.gl_state.lightmap_textures
+                base=gl1_main.state.lightmap_textures
                 for li in range(1,8):
                     GL.glBindTexture(GL.GL_TEXTURE_2D, base+li)
                     buf=GL.glGetTexImage(GL.GL_TEXTURE_2D,0,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE)
