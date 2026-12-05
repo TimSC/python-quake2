@@ -87,9 +87,9 @@ def texture_mode(name: str) -> None:
     config = gl3_main.config
     if config.anisotropic:
         if gl3_main.cvars.r_anisotropic.value > config.max_anisotropy:
-            gl3_main.ri.Cvar_SetValue("r_anisotropic", config.max_anisotropy)
+            gl3_main.ri.cvar_set_value("r_anisotropic", config.max_anisotropy)
     else:
-        gl3_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
+        gl3_main.ri.cvar_set_value("r_anisotropic", 0.0)
 
     nolerp_list = gl3_main.cvars.r_nolerp_list.string
     lerp_list = gl3_main.cvars.r_lerp_list.string
@@ -185,10 +185,10 @@ def _load_into_scrap(image: Any, name: str, pic: Any, width: int, height: int,
     if bits == 8:
         pic = files_images.palette_to_rgba(pic, width, height, gl3_draw.palette)
         if pic is None:
-            gl3_main.ri.Sys_Error(shared.ERR_FATAL,
+            gl3_main.ri.error(shared.ERR_FATAL,
                                   f"Error: Couldn't convert texture '{name}' to 32bit?!\n")
     elif bits != 32:
-        gl3_main.ri.Sys_Error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits "
+        gl3_main.ri.error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits "
                               "per pixel, only 8 and 32 supported!\n")
     place = _scrap_alloc(width, height, pic)
     if place is None:

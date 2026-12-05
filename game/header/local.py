@@ -21,8 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from common import rand
 from common.header import shared
-from common.shared import rand
 
 GAMEVERSION = "baseq2"
 

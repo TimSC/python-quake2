@@ -10,11 +10,67 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field, fields
 from enum import IntEnum, IntFlag
+from typing import Any
 
 import numpy as np
 
-from q2data.binary import ENCODING, read_records
+from q2data._binary import ENCODING, read_records, strings_field
 from q2data.errors import FormatError
+
+__all__ = [
+    "AREA",
+    "AREA_PORTAL",
+    "BRUSH",
+    "BRUSH_SIDE",
+    "BSP_IDENT",
+    "BSP_VERSION",
+    "Bsp",
+    "Contents",
+    "EDGE",
+    "FACE",
+    "HEADER",
+    "LEAF",
+    "LUMP_FIELDS",
+    "Lump",
+    "LumpInfo",
+    "MAX_LIGHTMAPS",
+    "MAX_MAP_AREAPORTALS",
+    "MAX_MAP_AREAS",
+    "MAX_MAP_BRUSHES",
+    "MAX_MAP_BRUSHSIDES",
+    "MAX_MAP_EDGES",
+    "MAX_MAP_ENTITIES",
+    "MAX_MAP_ENTSTRING",
+    "MAX_MAP_FACES",
+    "MAX_MAP_LEAFBRUSHES",
+    "MAX_MAP_LEAFFACES",
+    "MAX_MAP_LEAFS",
+    "MAX_MAP_LIGHTING",
+    "MAX_MAP_MODELS",
+    "MAX_MAP_NODES",
+    "MAX_MAP_PLANES",
+    "MAX_MAP_PORTALS",
+    "MAX_MAP_SURFEDGES",
+    "MAX_MAP_TEXINFO",
+    "MAX_MAP_VERTS",
+    "MAX_MAP_VISIBILITY",
+    "MODEL",
+    "NODE",
+    "PLANE",
+    "PlaneType",
+    "RECORD_LUMPS",
+    "SurfaceFlags",
+    "TEXINFO",
+    "VERTEX",
+    "VisType",
+    "Visibility",
+    "build_visibility",
+    "load_bsp",
+    "lump_records",
+    "read_header",
+    "texture_names",
+    "write_bsp",
+]
 
 BSP_IDENT = b"IBSP"
 BSP_VERSION = 38
@@ -117,20 +173,60 @@ class PlaneType(IntEnum):
 PLANE = np.dtype([("normal", "<f4", 3), ("dist", "<f4"), ("type", "<i4")])
 VERTEX = np.dtype([("point", "<f4", 3)])
 # children: negative numbers are -(leaf + 1)
-NODE = np.dtype([("plane", "<i4"), ("children", "<i4", 2), ("mins", "<i2", 3),
-                 ("maxs", "<i2", 3), ("first_face", "<u2"), ("num_faces", "<u2")])
-TEXINFO = np.dtype([("vecs", "<f4", (2, 4)), ("flags", "<i4"), ("value", "<i4"),
-                    ("texture", "S32"), ("next_texinfo", "<i4")])
-FACE = np.dtype([("plane", "<u2"), ("side", "<i2"), ("first_edge", "<i4"),
-                 ("num_edges", "<i2"), ("texinfo", "<i2"), ("styles", "u1", MAX_LIGHTMAPS),
-                 ("light_offset", "<i4")])
-LEAF = np.dtype([("contents", "<i4"), ("cluster", "<i2"), ("area", "<i2"),
-                 ("mins", "<i2", 3), ("maxs", "<i2", 3), ("first_leaf_face", "<u2"),
-                 ("num_leaf_faces", "<u2"), ("first_leaf_brush", "<u2"),
-                 ("num_leaf_brushes", "<u2")])
+NODE = np.dtype(
+    [
+        ("plane", "<i4"),
+        ("children", "<i4", 2),
+        ("mins", "<i2", 3),
+        ("maxs", "<i2", 3),
+        ("first_face", "<u2"),
+        ("num_faces", "<u2"),
+    ]
+)
+TEXINFO = np.dtype(
+    [
+        ("vecs", "<f4", (2, 4)),
+        ("flags", "<i4"),
+        ("value", "<i4"),
+        ("texture", "S32"),
+        ("next_texinfo", "<i4"),
+    ]
+)
+FACE = np.dtype(
+    [
+        ("plane", "<u2"),
+        ("side", "<i2"),
+        ("first_edge", "<i4"),
+        ("num_edges", "<i2"),
+        ("texinfo", "<i2"),
+        ("styles", "u1", MAX_LIGHTMAPS),
+        ("light_offset", "<i4"),
+    ]
+)
+LEAF = np.dtype(
+    [
+        ("contents", "<i4"),
+        ("cluster", "<i2"),
+        ("area", "<i2"),
+        ("mins", "<i2", 3),
+        ("maxs", "<i2", 3),
+        ("first_leaf_face", "<u2"),
+        ("num_leaf_faces", "<u2"),
+        ("first_leaf_brush", "<u2"),
+        ("num_leaf_brushes", "<u2"),
+    ]
+)
 EDGE = np.dtype([("v", "<u2", 2)])
-MODEL = np.dtype([("mins", "<f4", 3), ("maxs", "<f4", 3), ("origin", "<f4", 3),
-                  ("head_node", "<i4"), ("first_face", "<i4"), ("num_faces", "<i4")])
+MODEL = np.dtype(
+    [
+        ("mins", "<f4", 3),
+        ("maxs", "<f4", 3),
+        ("origin", "<f4", 3),
+        ("head_node", "<i4"),
+        ("first_face", "<i4"),
+        ("num_faces", "<i4"),
+    ]
+)
 BRUSH = np.dtype([("first_side", "<i4"), ("num_sides", "<i4"), ("contents", "<i4")])
 BRUSH_SIDE = np.dtype([("plane", "<u2"), ("texinfo", "<i2")])
 AREA = np.dtype([("num_area_portals", "<i4"), ("first_area_portal", "<i4")])
@@ -186,8 +282,9 @@ class Visibility:
         offsets = read_records(data, 4, num_clusters * 2, np.dtype("<i4"), "visibility offsets")
         return cls(data, offsets.reshape(num_clusters, 2))
 
-    def cluster_vis(self, cluster: int, kind: VisType = VisType.PVS, num_clusters:
-                    int | None = None) -> np.ndarray:
+    def cluster_vis(
+        self, cluster: int, kind: VisType = VisType.PVS, num_clusters: int | None = None
+    ) -> np.ndarray:
         """Decompress one cluster's PVS or PHS into a bool array per cluster."""
         count = self.num_clusters if num_clusters is None else num_clusters
         row_bytes = (count + 7) >> 3
@@ -205,8 +302,10 @@ class Visibility:
             run = data[pos + 1] if pos + 1 < len(data) else 0
             out.extend(b"\0" * run)
             pos += 2
-        bits = np.unpackbits(np.frombuffer(bytes(out[:row_bytes]).ljust(row_bytes, b"\0"),
-                                           dtype=np.uint8), bitorder="little")
+        bits = np.unpackbits(
+            np.frombuffer(bytes(out[:row_bytes]).ljust(row_bytes, b"\0"), dtype=np.uint8),
+            bitorder="little",
+        )
         return bits[:count].astype(bool)
 
 
@@ -239,8 +338,10 @@ class Bsp:
     area_portals: np.ndarray = field(default_factory=lambda: _empty(AREA_PORTAL))
 
     def texture_names(self) -> list[str]:
-        return [name.decode(ENCODING) for name in
-                (bytes(t).split(b"\0", 1)[0] for t in self.texinfo["texture"])]
+        return [
+            name.decode(ENCODING)
+            for name in (bytes(t).split(b"\0", 1)[0] for t in self.texinfo["texture"])
+        ]
 
 
 # Lump number -> Bsp attribute, in lump order.
@@ -276,16 +377,15 @@ def lump_records(data: bytes, info: LumpInfo, lump: Lump) -> np.ndarray:
     dtype = RECORD_LUMPS[lump]
     if info.length % dtype.itemsize:
         raise FormatError(f"funny lump size in {lump.name.lower()}")
-    return read_records(data, info.offset, info.length // dtype.itemsize, dtype,
-                        lump.name.lower())
+    return read_records(data, info.offset, info.length // dtype.itemsize, dtype, lump.name.lower())
 
 
 def load_bsp(data: bytes) -> Bsp:
     """Parse a whole map file."""
     lumps = read_header(data)
-    values: dict[str, object] = {}
+    values: dict[str, Any] = {}  # Bsp's fields, by name
     for lump, info in zip(Lump, lumps, strict=True):
-        raw = data[info.offset:info.offset + info.length]
+        raw = data[info.offset : info.offset + info.length]
         name = LUMP_FIELDS[lump]
         if lump in RECORD_LUMPS:
             values[name] = lump_records(data, info, lump)
@@ -324,8 +424,7 @@ def write_bsp(bsp: Bsp) -> bytes:
     return HEADER.pack(*header_values) + bytes(body)
 
 
-def build_visibility(rows: list[list[int]], phs_rows: list[list[int]] | None = None
-                     ) -> Visibility:
+def build_visibility(rows: list[list[int]], phs_rows: list[list[int]] | None = None) -> Visibility:
     """Make a visibility lump from per-cluster lists of visible clusters.
 
     Rows are stored uncompressed except for runs of zero bytes, as the map
@@ -361,3 +460,8 @@ def _compress_row(visible: list[int], count: int) -> bytes:
             i += 1
         out += bytes((0, run))
     return bytes(out)
+
+
+def texture_names(texinfo: np.ndarray) -> list[str]:
+    """The texture names of TEXINFO records."""
+    return strings_field(texinfo, "texture")

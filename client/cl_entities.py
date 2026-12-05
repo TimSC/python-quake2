@@ -25,10 +25,10 @@ from client import (
 )
 from client.header import client as client_h
 from client.vid import vid
-from common import clientserver, cvar, frame, mathlib, stringlib
+from common import clientserver, frame, mathlib, rand, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from common.shared import rand
 
 # beams lerp only after this many frames, so a new one doesn't sweep in
 LASERLERP_NSKIPS = 2
@@ -343,7 +343,8 @@ def add_packet_entities(server_frame: client_h.Frame) -> None:
 
 def _game_is_rogue() -> bool:
     """Whether the game is Rogue's (the mission pack with its own shell colors)."""
-    return cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO).string == "rogue"
+    game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    return game.string == "rogue"
 
 
 def _add_view_weapon(ps: shared.PlayerState, ops: shared.PlayerState) -> None:

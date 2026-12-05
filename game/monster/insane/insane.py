@@ -9,8 +9,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
+from common import rand
 from common.header.shared import ATTN_IDLE, CHAN_VOICE
-from common.shared import rand
 from game import g_main
 from game.g_ai import ai_move, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -233,7 +233,7 @@ def insane_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
             self.monsterinfo.currentmove = insane_move_stand_death
 
 
-def SP_misc_insane(self: Any) -> None:  # noqa: N802
+def spawn_misc_insane(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

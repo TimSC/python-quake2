@@ -12,6 +12,7 @@ from common.header import shared
 from game import g_spawn
 from game.header import local
 from game.header.game import Edict
+from q2data import entities as q2entities
 
 
 def test_new_lines_in_strings():
@@ -50,10 +51,25 @@ def test_parsing_fields(game):
 
 def test_parsing_an_entity(game):
     ent = Edict()
-    data = '{ "classname" "light" "_color" "1 0 0" "style" "3" } {'
-    cursor = g_spawn.parse_edict(data, ent, 1)
+    data = '{ "classname" "light" "_color" "1 0 0" "style" "3" }'
+    (entity,) = q2entities.parse_entities(data)
+    g_spawn.load_fields(entity, ent)
     assert ent.classname == "light" and ent.style == 3
-    assert data[cursor:].strip() == "{"  # after the closing brace
+
+
+@pytest.mark.parametrize(("data", "message"), [
+    ('"x" "y"', "ED_LoadFromFile: found x when expecting {"),
+    ('{ "classname" "light"', "ED_ParseEntity: EOF without closing brace"),
+    ('{ "classname" }', "ED_ParseEntity: closing brace without data"),
+])
+def test_entity_string_errors(game, data, message):
+    def error(fmt, *args):
+        raise RuntimeError(fmt % args)
+
+    game.monkeypatch.setattr(g_spawn.g_main.gi, "error", error, raising=False)
+    with pytest.raises(RuntimeError) as raised:
+        list(g_spawn._entities(data))
+    assert str(raised.value) == message
 
 
 @pytest.mark.parametrize(("deathmatch", "skill", "flags", "left_out"), [
@@ -137,7 +153,7 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
     monkeypatch.setattr(g_items, "precache_item", lambda item: None)
     world = Edict()
     world.sounds = 4
-    g_spawn.SP_worldspawn(world)
+    g_spawn.spawn_worldspawn(world)
     assert any(m.startswith("#") for m in models) == view_weapons
     assert configstrings[shared.CS_CDTRACK] == "4" and configstrings[shared.CS_SKY] == "unit1_"
     assert configstrings[shared.CS_LIGHTS + 63] == "a"

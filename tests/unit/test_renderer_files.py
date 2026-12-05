@@ -13,9 +13,10 @@ from client.refresh import ref_shared
 from client.refresh.files import images, models, pcx, pvs, surf
 from common import filesystem
 from common.header import shared
-from q2data import images as q2images
+from q2data import pcx as q2pcx
+from q2data import wal as q2wal
 from q2data import md2, sp2
-from tests.unit.builders import cube_model, gradient_palette, pattern
+from tests.q2data.builders import cube_model, gradient_palette, pattern
 
 PALETTE = [(i, 255 - i, i // 2, 0 if i == 255 else 255) for i in range(256)]
 
@@ -42,7 +43,7 @@ def record_pic(name, pixels, width, real_width, height, real_height, size, kind,
 
 
 def test_a_pcx_and_its_palette(files):
-    files["pics/colormap.pcx"] = q2images.write_pcx(pattern(8, 4), gradient_palette())
+    files["pics/colormap.pcx"] = q2pcx.write_pcx(pattern(8, 4), gradient_palette())
     picture = pcx.load_pcx("pics/colormap")  # the extension is added
     assert (picture.width, picture.height) == (8, 4)
     assert bytes(picture.pixels) == pattern(8, 4).tobytes()
@@ -54,7 +55,7 @@ def test_a_pcx_and_its_palette(files):
 
 
 def test_only_the_baseq2_quit_screen_is_fixed(files):
-    files["pics/quit.pcx"] = q2images.write_pcx(np.zeros((240, 320), np.uint8),
+    files["pics/quit.pcx"] = q2pcx.write_pcx(np.zeros((240, 320), np.uint8),
                                                 gradient_palette())
     picture = pcx.load_pcx("pics/quit.pcx")
     assert not any(picture.pixels)  # another file: its checksum differs
@@ -75,12 +76,12 @@ def png(width: int, height: int, color: tuple[int, int, int, int]) -> bytes:
 
 
 def wal(width: int, height: int) -> bytes:
-    return q2images.write_wal(q2images.Wal("w", width, height, "", 0, 0, 0,
+    return q2wal.write_wal(q2wal.Wal("w", width, height, "", 0, 0, 0,
                                            [np.full((height, width), 7, np.uint8)]))
 
 
 def test_load_image_by_format(files):
-    files["pics/p.pcx"] = q2images.write_pcx(pattern(4, 2), gradient_palette())
+    files["pics/p.pcx"] = q2pcx.write_pcx(pattern(4, 2), gradient_palette())
     files["textures/w.wal"] = wal(16, 8)
     files["pics/t.png"] = png(3, 5, (1, 2, 3, 4))
     kind = ref_shared.ImageType.PIC
@@ -203,8 +204,8 @@ def test_a_broken_md2_is_refused():
 
 
 def test_an_sp2():
-    data = sp2.write_sp2(sp2.Sprite([sp2.SpriteFrame(32, 16, 8, 4, "sprites/s_a.pcx"),
-                                     sp2.SpriteFrame(32, 16, 8, 4, "sprites/s_b.pcx")]))
+    data = sp2.write_sp2(sp2.Sp2([sp2.Sp2Frame(32, 16, 8, 4, "sprites/s_a.pcx"),
+                                     sp2.Sp2Frame(32, 16, 8, 4, "sprites/s_b.pcx")]))
     skins = [None] * 32
     sprite = models.load_sp2("sprites/s.sp2", data, skins, find_image)
     assert sprite.num_frames == 2 and sprite.frames[1].name == "sprites/s_b.pcx"

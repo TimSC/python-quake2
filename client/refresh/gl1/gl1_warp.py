@@ -6,8 +6,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-import os
-import re
 from typing import Any
 
 import numpy as np
@@ -16,17 +14,15 @@ import OpenGL.GL as GL
 from client.refresh import ref_shared, warp
 from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main, gl1_misc
 from client.refresh.gl1.header import model
+from client.refresh.gl1.warp_sine import WARP_SINE
 from common.header import shared
 
 TURBSCALE = 256.0 / (2 * math.pi)
 
 
 def load_turbsin() -> list[float]:
-    """The warp's sine table (warpsin.h, the C's r_turbsin)."""
-    with open(os.path.join(os.path.dirname(__file__), "warpsin.h")) as f:
-        text = f.read()
-    text = text[text.index("*/") + 2:]  # after the licence
-    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", text)]
+    """The warp's sine table, fresh (RI_Init may halve it)."""
+    return list(WARP_SINE)
 
 
 turbsin = load_turbsin()  # halved by RI_Init with gl1's scaled turbulence

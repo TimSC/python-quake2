@@ -8,7 +8,8 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from common import filesystem
-from q2data import pak as q2pak
+from common.engine import engine
+from q2data import archives
 
 
 def cvar(value=""):
@@ -22,7 +23,7 @@ def fs(tmp_path, monkeypatch):
                         lambda fmt, *a: printed.append(fmt % a if a else fmt))
     base = tmp_path / "baseq2"
     (base / "maps").mkdir(parents=True)
-    (base / "pak0.pak").write_bytes(q2pak.write_pak({
+    (base / "pak0.pak").write_bytes(archives.write_pak({
         "maps/base1.bsp": b"from the pak",
         "pics/Colormap.pcx": b"palette",
     }))
@@ -75,15 +76,15 @@ def test_the_mods(fs, tmp_path):
     for mod in ("zzz", "xatrix", "nopak"):
         (tmp_path / mod).mkdir()
     for mod in ("zzz", "xatrix"):
-        (tmp_path / mod / "pak0.pak").write_bytes(q2pak.write_pak({"a": b"1"}))
+        (tmp_path / mod / "pak0.pak").write_bytes(archives.write_pak({"a": b"1"}))
     fs.raw_paths = [filesystem.RawPath(str(tmp_path))]
     assert fs.list_mods() == ["baseq2", "xatrix", "zzz"]
 
 
 def test_links(fs, monkeypatch):
     args = ["link", "maps/", "other/"]
-    monkeypatch.setattr(filesystem.cmdparser, "Cmd_Argc", lambda: len(args))
-    monkeypatch.setattr(filesystem.cmdparser, "Cmd_Argv", lambda i: args[i])
+    monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
+    monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     fs.link_command()
     assert [(link.from_, link.to) for link in fs.links] == [("maps/", "other/")]
     args[2] = ""

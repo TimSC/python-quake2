@@ -7,20 +7,22 @@ from dataclasses import dataclass
 
 from q2data.errors import FormatError
 
+__all__ = ["Wav", "WavHeader", "load_wav", "read_wav_header", "write_wav"]
+
 
 @dataclass(slots=True)
-class WavInfo:
+class WavHeader:
     rate: int
-    width: int        # bytes per sample
+    width: int  # bytes per sample
     channels: int
-    loop_start: int   # -1 when the sound doesn't loop
-    samples: int      # data bytes / width, as Quake II counts them (not per channel)
+    loop_start: int  # -1 when the sound doesn't loop
+    samples: int  # data bytes / width, as Quake II counts them (not per channel)
     data_offset: int  # where the samples start in the file
 
     def sample_bytes(self, data: bytes) -> bytes:
         """The raw sample data."""
         size = self.samples * self.width
-        return data[self.data_offset:self.data_offset + size]
+        return data[self.data_offset : self.data_offset + size]
 
 
 class _Chunks:
@@ -47,27 +49,27 @@ class _Chunks:
                 return None
             chunk = self.last
             self.last = chunk + 8 + ((length + 1) & ~1)
-            if data[chunk:chunk + 4] == name:
+            if data[chunk : chunk + 4] == name:
                 return chunk
 
 
 def _short(data: bytes, pos: int) -> int:
     if pos + 2 > len(data):
         raise FormatError("truncated header")
-    return struct.unpack_from("<h", data, pos)[0]
+    return int(struct.unpack_from("<h", data, pos)[0])
 
 
 def _long(data: bytes, pos: int) -> int:
     if pos + 4 > len(data):
         raise FormatError("truncated header")
-    return struct.unpack_from("<i", data, pos)[0]
+    return int(struct.unpack_from("<i", data, pos)[0])
 
 
-def read_wav_info(data: bytes) -> WavInfo:
-    """Parse the header chunks of a WAV file."""
+def read_wav_header(data: bytes) -> WavHeader:
+    """The format, loop and sample range of a WAV file, from its chunks."""
     chunks = _Chunks(data)
     riff = chunks.find(b"RIFF")
-    if riff is None or data[riff + 8:riff + 12] != b"WAVE":
+    if riff is None or data[riff + 8 : riff + 12] != b"WAVE":
         raise FormatError("Missing RIFF/WAVE chunks")
     chunks.start = riff + 12
 
@@ -89,8 +91,11 @@ def read_wav_info(data: bytes) -> WavInfo:
     if cue is not None:
         loop_start = _long(data, cue + 32)
         listing = chunks.find_next(b"LIST")
-        if listing is not None and listing + 32 <= len(data) and \
-                data[listing + 28:listing + 32] == b"mark":
+        if (
+            listing is not None
+            and listing + 32 <= len(data)
+            and data[listing + 28 : listing + 32] == b"mark"
+        ):
             loop_samples = loop_start + _long(data, listing + 24)
 
     data_chunk = chunks.find(b"data")
@@ -101,13 +106,27 @@ def read_wav_info(data: bytes) -> WavInfo:
         if samples < loop_samples:
             raise FormatError("has a bad loop length")
         samples = loop_samples
-    return WavInfo(rate, width, channels, loop_start, samples, data_chunk + 8)
+    return WavHeader(rate, width, channels, loop_start, samples, data_chunk + 8)
+
+
+@dataclass(slots=True)
+class Wav:
+    """A WAV file's header and its samples (little-endian PCM)."""
+
+    header: WavHeader
+    samples: bytes
+
+
+def load_wav(data: bytes) -> Wav:
+    header = read_wav_header(data)
+    return Wav(header, header.sample_bytes(data))
 
 
 def write_wav(samples: bytes, rate: int, width: int, channels: int) -> bytes:
     """A plain PCM WAV file."""
-    fmt = struct.pack("<hhiihh", 1, channels, rate, rate * width * channels,
-                      width * channels, width * 8)
+    fmt = struct.pack(
+        "<hhiihh", 1, channels, rate, rate * width * channels, width * channels, width * 8
+    )
     body = b"WAVE" + b"fmt " + struct.pack("<i", len(fmt)) + fmt
     body += b"data" + struct.pack("<i", len(samples)) + samples
     if len(samples) & 1:

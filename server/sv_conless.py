@@ -14,10 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from backends.unix import network
-from common import clientserver, cmdparser, frame, infostring, netchan, stringlib
+from common import clientserver, frame, infostring, netchan, rand, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from common.shared import rand
 from server import sv_init, sv_main, sv_send
 from server.header import server as server_h
 
@@ -208,7 +208,7 @@ def _remote_command(req: Request) -> None:
     if not valid:
         clientserver.printf("Bad rcon_password.\n")
     else:
-        cmdparser.Cmd_ExecuteString(rcon_command(req.args))
+        engine.commands.execute_string(rcon_command(req.args))
     clientserver.end_redirect()
 
 
@@ -223,15 +223,15 @@ COMMANDS: dict[str, Callable[[Request], None]] = {
 }
 
 
-def SV_ConnectionlessPacket() -> None:  # noqa: N802
+def connectionless_packet() -> None:
     """Handles the connectionless packet in net_message, from net_from."""
     msg = netchan.net_message
     msg.begin_reading()
     msg.read_long()  # the -1 marker
 
     line = msg.read_string_line()
-    cmdparser.Cmd_TokenizeString(line, False)
-    args = [cmdparser.Cmd_Argv(i) for i in range(cmdparser.Cmd_Argc())]
+    engine.commands.tokenize(line, False)
+    args = [engine.commands.arg(i) for i in range(engine.commands.argc())]
 
     # the packet as the C string rcon prints; untrusted, so latin-1
     packet_text = bytes(msg.data[4:msg.cursize]).split(b"\0", 1)[0].decode("latin-1")

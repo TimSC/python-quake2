@@ -545,11 +545,11 @@ def strings_command() -> None:
 def register_cvars() -> None:
     """The cvars and the commands."""
     for name, cvar_name, default, flags in _CVARS:
-        setattr(cvars, name, ri.Cvar_Get(cvar_name, default, flags))
-    ri.Cmd_AddCommand("imagelist", gl3_image.image_list_command)
-    ri.Cmd_AddCommand("screenshot", gl3_misc.screenshot)
-    ri.Cmd_AddCommand("modellist", gl3_model.GL3_Mod_Modellist_f)
-    ri.Cmd_AddCommand("gl_strings", strings_command)
+        setattr(cvars, name, ri.cvar_get(cvar_name, default, flags))
+    ri.add_command("imagelist", gl3_image.image_list_command)
+    ri.add_command("screenshot", gl3_misc.screenshot)
+    ri.add_command("modellist", gl3_model.model_list_command)
+    ri.add_command("gl_strings", strings_command)
 
 
 class ModeResult(IntEnum):
@@ -564,20 +564,20 @@ def _try_mode(width: int, height: int, mode: float,
     and the drawable's size."""
     clientserver.printf(f"Setting mode {int(mode)}:")
     if mode >= 0:
-        ok, w, h = ri.Vid_GetModeInfo(int(mode))
+        ok, w, h = ri.mode_info(int(mode))
         if not ok:
             clientserver.printf(" invalid mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     if mode == -2:
-        ok, w, h = ri.GLimp_GetDesktopMode()
+        ok, w, h = ri.desktop_mode()
         if not ok:
             clientserver.printf(" can't detect mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     clientserver.printf(f" {width}x{height} (vid_fullscreen {int(fullscreen)})\n")
 
-    if not ri.GLimp_InitGraphics(int(fullscreen), width, height):
+    if not ri.init_graphics(int(fullscreen), width, height):
         return ModeResult.INVALID_MODE, width, height
     if mode == -2 or fullscreen:
         state.bind_vbo(0)
@@ -615,7 +615,7 @@ def set_mode() -> bool:
         if msaa.value != 0.0:
             clientserver.printf(f"gl_msaa_samples was {int(msaa.value)} - will try again "
                                 "with gl_msaa_samples = 0\n")
-            ri.Cvar_SetValue("r_msaa_samples", 0.0)
+            ri.cvar_set_value("r_msaa_samples", 0.0)
             msaa.modified = False
             result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, 0)
             if result == ModeResult.OK:
@@ -623,7 +623,7 @@ def set_mode() -> bool:
         if r_mode.value == state.prev_mode:
             # trying again would crash anyway (it already failed in the safe mode)
             return False
-        ri.Cvar_SetValue("r_mode", state.prev_mode)
+        ri.cvar_set_value("r_mode", state.prev_mode)
         r_mode.modified = False
 
     # back to something safe
@@ -651,7 +651,7 @@ def init() -> bool:
     if not set_mode():
         clientserver.printf("ref_gl3::R_Init() - could not R_SetMode()\n")
         return False
-    ri.Vid_MenuInit()
+    ri.menu_init()
 
     config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "replace")
     config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "replace")
@@ -696,7 +696,7 @@ def init() -> bool:
 
     gl3_model.cache.registration_sequence = 1
     gl3_image.scrap_init()
-    gl3_model.GL3_Mod_Init()
+    gl3_model.init_models()
     gl3_misc.init_particle_texture()
     gl3_draw.init_local()
     gl3_surf.surf_init()
@@ -710,11 +710,11 @@ def init() -> bool:
 
 def shutdown() -> None:
     for command in ("modellist", "screenshot", "imagelist", "gl_strings"):
-        ri.Cmd_RemoveCommand(command)
+        ri.remove_command(command)
 
     # the GL objects only exist if the context did (and with it the shaders)
     if state.shaders.two_d.program != 0:
-        gl3_model.GL3_Mod_FreeAll()
+        gl3_model.free_all_models()
         gl3_mesh.shutdown_meshes()
         gl3_image.shutdown_images()
         gl3_surf.surf_shutdown()
@@ -1198,7 +1198,7 @@ def begin_frame(camera_separation: float) -> None:
     if overbright.modified:
         overbright.modified = False
         if overbright.value < 0.0:
-            ri.Cvar_Set("gl3_overbrightbits", "0")
+            ri.cvar_set("gl3_overbrightbits", "0")
         state.uni_3d[local.UNI_3D_OVERBRIGHT_BITS] = \
             1.0 if overbright.value <= 0.0 else overbright.value
         gl3_shaders.update_ubo_3d()
@@ -1259,7 +1259,7 @@ def get_ref_api(imports: Any) -> renderer.Renderer:
     global ri
     ri = imports
     # the client is told the renderer uses the new restart API
-    ri.Vid_RequestRestart(ref.RestartKind.NO)
+    ri.request_restart(ref.RestartKind.NO)
     return renderer.Renderer(
         init=init,
         shutdown=shutdown,
@@ -1268,11 +1268,11 @@ def get_ref_api(imports: Any) -> renderer.Renderer:
         get_drawable_size=gl3_sdl.context.drawable_size,
         shutdown_context=gl3_sdl.context.shutdown,
         is_vsync_active=gl3_sdl.context.is_vsync_active,
-        begin_registration=gl3_model.GL3_BeginRegistration,
-        register_model=gl3_model.GL3_RegisterModel,
+        begin_registration=gl3_model.begin_registration,
+        register_model=gl3_model.register_model,
         register_skin=gl3_image.register_skin,
         set_sky=gl3_warp.set_sky,
-        end_registration=gl3_model.GL3_EndRegistration,
+        end_registration=gl3_model.end_registration,
         render_frame=render_frame,
         find_pic=gl3_draw.find_pic,
         pic_size=gl3_draw.pic_size,

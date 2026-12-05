@@ -7,9 +7,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
-from common import stringlib
+from common import rand, stringlib
 from common.header import shared
-from common.shared import rand
 from game import g_items, g_main, g_utils
 from game.header import local
 from game.header.game import SOLID_NOT

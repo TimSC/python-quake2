@@ -30,7 +30,7 @@ def _main() -> Any:
 
 
 def _warning(text: str) -> None:
-    _main().ri.Con_Printf(shared.PRINT_ALL, text)
+    _main().ri.print(shared.PRINT_ALL, text)
 
 
 # The GLSL sources
@@ -754,7 +754,7 @@ def compile_shader(kind: int, source: str, source2: str | None) -> int:
         status = status[0]
     if status != GL.GL_TRUE:
         kind_name = "Vertex" if kind == GL.GL_VERTEX_SHADER else "Fragment"
-        _main().ri.Sys_Error(shared.ERR_FATAL, f"ERROR: Compiling {kind_name} Shader failed: "
+        _main().ri.error(shared.ERR_FATAL, f"ERROR: Compiling {kind_name} Shader failed: "
                              f"{GL.glGetShaderInfoLog(shader)}\n")
     return shader
 
@@ -764,7 +764,7 @@ def create_shader_program(shaders: list[int]) -> int:
     every program (so one vertex array serves several)."""
     program = GL.glCreateProgram()
     if program == 0:
-        _main().ri.Sys_Error(shared.ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
+        _main().ri.error(shared.ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
     for shader in shaders:
         GL.glAttachShader(program, shader)
     for location, name in ((local.Attribute.POSITION, b"position"),
@@ -779,7 +779,7 @@ def create_shader_program(shaders: list[int]) -> int:
     if isinstance(status, (list, tuple)):
         status = status[0]
     if status != GL.GL_TRUE:
-        _main().ri.Sys_Error(shared.ERR_FATAL, "ERROR: Linking shader program failed: "
+        _main().ri.error(shared.ERR_FATAL, "ERROR: Linking shader program failed: "
                              f"{GL.glGetProgramInfoLog(program)}\n")
     for shader in shaders:
         GL.glDetachShader(program, shader)  # not needed once linked

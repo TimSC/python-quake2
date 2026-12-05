@@ -1,0 +1,542 @@
+# Pythonic branch plan, part 2: the layout
+
+`devdocs/pythonic_plan.md` reworked the code inside every file into PEP 8 and
+idiomatic Python. The layout around it is still the C's: file names and
+folders follow Yamagi's source files, C-named compatibility layers remain,
+and much of the state lives in module-level singletons. This plan reorganizes
+the project so that its structure is Pythonic too: merging, splitting and
+renaming modules, functions, classes and variables.
+
+The rules of the first plan still hold (see `AGENTS.md`, and the Fixed
+interfaces table in `devdocs/pythonic_plan.md`):
+
+1. **External interfaces stay the same:** the protocol, game data and map
+   formats, entity keys and class names, save games, demos, console commands
+   and cvars, the command line, the files the game writes, and what the player
+   sees and hears.
+2. **The game keeps working after every step,** and the timedemo doesn't get
+   slower.
+
+## What is still C-shaped
+
+Measured on 2026-12-05.
+
+### Dead C files
+
+42 tracked C files outside the reference checkouts are leftovers of id's 3.21
+source, and nothing reads them:
+
+- `client/`: `adivtab.h`, `asm_i386.h`, `block16.h`, `block8.h`,
+  `cdaudio.h`, `console.h`, `input.h`, `keys.h`, `qmenu.h`, `screen.h`,
+  `sound.h`, `vid.h`;
+- `client/refresh/gl1/`: `anorms.h`, `gl_local.h`, `qgl.h`;
+- `game/`: `g_local.h`, `game.def`, `game.dsp`, and the 22 `m_*.h` files;
+- `server/server.h`.
+
+These are exceptions and stay until they are replaced:
+
+- `client/refresh/gl1/warpsin.h`, which `gl1_warp.py` parses at startup;
+- `client/refresh/gl1/anormtab.h`, which `client/refresh/mesh.py` parses;
+- `client/anorms.json`, which `common/sizebuf.py` reads from the client's
+  folder.
+
+`tests/harness/stubs.h` belongs to the C harnesses and stays.
+
+### C-named compatibility layers
+
+- **`common/cvar.py`:** `Cvar_Get`, `Cvar_Set` and the rest are a thin layer
+  over `common.cvars.CvarRegistry`. There are 264 calls in 39 files.
+- **`common/cmdparser.py`:** `Cmd_*` (135 calls in 21 files) and `Cbuf_*`
+  (61 calls in 18 files) are a thin layer over
+  `common.commands.CommandSystem`.
+- **`client/ref.py`:** `RefImport`'s fields are the C's names (`Sys_Error`,
+  `Cmd_AddCommand`, ...).
+- **`common/engine.py`:** it still describes itself as reached "through
+  `common.engine.engine` until their callers are given the engine".
+- **Lint exemptions:** these layers account for most of the 183
+  `noqa: N8xx` comments. Most of the rest are the `SP_*` spawn functions
+  and gl1/gl3's `Mod_*`.
+
+### Names and folders from the C
+
+- **Module prefixes:** modules still carry their C file's prefix where the
+  package already gives the context: `server/sv_*.py`, `client/cl_*.py`,
+  `game/g_*.py`, `client/refresh/gl1/gl1_*.py` and
+  `client/refresh/gl3/gl3_*.py`.
+- **`header/` packages:**
+  - `common/header/common.py` and `shared.py`;
+  - `server/header/server.py`;
+  - `client/header/client.py` and `keyboard.py`;
+  - `game/header/game.py` and `local.py`;
+  - the renderers' `header/`.
+
+  Because these share their names with packages, about 115 imports alias
+  them (`common_h`, `client_h`, `game_h`, `server_h`).
+- **Monsters:** each has a folder with two modules, such as
+  `game/monster/soldier/soldier.py` and `soldier_h.py` (its frame numbers).
+  `boss3/` holds three monsters.
+- **Misplaced modules:**
+  - the player's animation frames are in `game/monster/misc/player.py`;
+  - monster movement is in `game/monster/misc/move.py`;
+  - `common/shared/` holds only `flash.py` and `rand.py`;
+  - `backends/generic/misc.py` is 15 lines.
+
+### Splits that follow C files rather than ideas
+
+**Pairs and trios that are one thing:**
+
+- `common/net_channel.py` and `common/netchan.py` (the channel, and its
+  sending side);
+- `common/cvar.py` and `common/cvars.py`;
+- `common/cmdparser.py` and `common/commands.py`;
+- `common/frame.py`, `common/frame_timing.py` and `common/engine.py` (the
+  engine and its loop);
+- `common/argproc.py` and the command line handling in `frame.py`;
+- `client/sound/wave.py` and `q2data.wav` (see `q2data` below).
+
+**gl1 and gl3 duplicates:** lines in common with their counterpart, by
+`difflib`:
+
+| Module | Lines | In common |
+|---|---|---|
+| `gl1_model` / `gl3_model` | 73 / 75 | 46 |
+| `gl1_lightmap` / `gl3_lightmap` | 152 / 106 | 51 |
+| `gl1_image` / `gl3_image` | 579 / 329 | 152 |
+| `gl1_surf` / `gl3_surf` | 631 / 349 | 120 |
+| `gl1_warp` / `gl3_warp` | 117 / 117 | 44 |
+
+`gl1_sdl` and `gl3_sdl` are thin layers over `refresh/gl_context.py`.
+
+**Files that hold several things:**
+
+| File | Lines | Holds |
+|---|---|---|
+| `game/g_misc.py` | 1429 | gibs and debris, the `misc_*` and some `func_*` entities, `path_corner`, `point_combat`, `viewthing`, ... |
+| `game/g_func.py` | 1335 | every mover: plats, doors, buttons, trains, rotating, water, timers, killbox, ... |
+| `client/refresh/gl3/gl3_main.py` | 1291 | cvars, init and shutdown, frame setup, the post-processing framebuffer, entity drawing |
+| `client/refresh/gl1/gl1_main.py` | 1281 | the same for gl1 |
+| `client/cl_effects.py` | 1218 | muzzle flashes, entity effects, particle effects |
+| `game/player/client.py` | 1128 | |
+| `common/header/shared.py` | 887 | constants, enums and the shared dataclasses |
+
+### Module-level singletons
+
+About 30 engine objects are module globals, reached by importing the module:
+
+- **the client:** `cl_main.client`, `cl_view.view` and `scene`,
+  `cl_screen.screen`, `cl_console.console`, `cl_lights.light_styles` and
+  `dynamic_lights`, `cl_tempentities.temp_entities`;
+- **sound:** `client.sound.sound.system`;
+- **the renderers:**
+  - `gl1_main.ri`, `vid`, `config`, `state` and `view`;
+  - `gl1_surf.gl_lms`, `gl1_image.images`, `gl1_warp.sky`;
+  - gl3's equivalents;
+- **the game:** `g_main.gi`, `glob`, `game`, `level` and `st`;
+  `g_ai.last_check`;
+- **the window:** `backends.windowing.system`;
+- **the engine:** `common.engine.engine`.
+
+`AGENTS.md` says state belongs to objects that are passed in. The window
+system is the one true process-wide singleton.
+
+The monsters' `Move` and `Sounds` objects are module-level data, not state,
+and stay.
+
+### `q2data`
+
+The library works, and it is installable, but it grew one format at a time:
+
+- **The engine doesn't use all of it.** The engine still does some of
+  `q2data`'s work itself, so a file format is read in two places:
+  - **Entity strings:** `game/g_spawn.py` parses them with
+    `common.stringlib.parse_token`, while `q2data.entities` has its own
+    tokenizer (`tokens`) and `parse_entities`, which only the tests use. The
+    two tokenizers differ: `parse_token` stops at a NUL and empties a token
+    longer than the C's buffer, and `tokens` doesn't.
+  - **Demos:** `client/cl_main.py` writes the blocks with its own
+    `struct.pack`, and `server/sv_send.py` reads them with its own reads,
+    while `q2data.demo` (`iter_demo_blocks`, `write_demo`) is used only by
+    the tests.
+  - **Cinematics:** `client/cl_cin.py` reads the header and the frame
+    commands itself (`_read_long`, its own `struct.unpack`), and uses only
+    `q2data.cinematic`'s Huffman tables, not its `CinematicReader`. It also
+    checks the PCX identifier by hand before calling `q2data.images`.
+  - **Sounds:** `client/sound/wave.py` is a C-style module (its docstring
+    is still the C banner) around `q2data.wav`.
+- **Inconsistent names for the same job:**
+  - **Loading from bytes:** `load_pcx`, `load_wal`, `load_md2`, `load_sp2`
+    and `load_bsp`, but also `read_wav_info`, `iter_demo_blocks`,
+    `parse_entities`, and the `CinematicReader` class.
+  - **Headers:** `bsp.read_header` and `md2.read_header` share a name in
+    different modules; `images.read_pcx_header` doesn't follow it.
+  - **Sizes:** `wal_size`, `mip_texture_size(data, kind)` and `image_size`.
+  - **Main classes:** some are named for the format (`Bsp`, `Md2`, `Wal`)
+    and some for the content (`Sprite`, `Image`, `MipTexture`, `WavInfo`).
+- **C names in the records:**
+  - `md2.TRIANGLE`'s `index_xyz` and `index_st`, `TRI_VERTEX`'s `v`, and
+    `ST_VERT`'s `s` and `t`;
+  - `Md2.num_xyz`;
+  - `Bsp.pop`, and `leafs` beside `leaf_faces`.
+- **Modules that hold several formats:**
+  - `images.py` (414 lines) holds PCX, WAL, Heretic II's M8 and M32, the
+    palette, and Pillow's formats;
+  - `pak.py` holds the `Archive` protocol and the zip archives (`.pk3`) as
+    well as `.pak`.
+- **No public API at the top:**
+  - `q2data/__init__.py` exports only `FormatError`, and no module declares
+    `__all__`;
+  - `binary.py` is an internal helper, but it is public and the engine's
+    `collision.py` imports it;
+  - there is no `__version__`.
+- **Inputs:** `AGENTS.md` says `q2data` takes "bytes, paths, or a `q2data`
+  `FileSystem`", but every loader takes only bytes.
+- **Checking and formatting:**
+  - `ruff format --check` would reformat 10 of its 13 files;
+  - the package ships `py.typed`, but nothing runs a type checker on it.
+- **Its tests:**
+  - they sit among the engine's in `tests/unit/` (`test_bsp`,
+    `test_entities`, `test_filesystem`, `test_images`, `test_pak`,
+    `test_models`, `test_sound_cinematic_demo`);
+  - they share `tests/unit/builders.py` with the engine's tests;
+  - nothing runs them against an installed copy.
+
+## What constrains the renaming
+
+- **Save games** store callbacks and monster moves by name, through the
+  tables in `game/savegame/tables/` (`functions.py`, and `names.py`, which
+  says where each name's function is). A Python function may be renamed or
+  moved if its table entry is updated. The stored names (`soldier_die`,
+  `soldier_move_stand1`) don't change. Save games also read struct fields
+  by name (`game/savegame/layout.py`), so those fields keep their C names
+  unless the layout gets a mapping from stored name to attribute.
+- **Spawn functions** are found from the entity's class name. `SP_*` can
+  become ordinary names, with an explicit class-name → function table.
+- **Fixed names:** console commands, cvars and entity class names don't
+  change, wherever the code that registers them moves.
+- **The C reference:** every reworked module's docstring names the Yamagi
+  file it comes from. That docstring, rather than the file name, is how code
+  is matched with the C from now on. The `yquake2` branch keeps the
+  file-for-file layout for side-by-side reading.
+
+## Steps
+
+Cheapest and most valuable first. Each step lands whole, with every caller
+updated in the same change.
+
+1. **Delete the dead C files**
+   - Remove the 42 files listed under Dead C files.
+   - Turn `warpsin.h` and `anormtab.h` into Python tables beside the code
+     that uses them, and move `anorms.json`'s table into `common` (next to
+     `sizebuf`), as a Python table.
+   - Check: the unit tests; the gl1 and gl3 frames identical (the warp and
+     model shading use the tables).
+2. **Remove the compatibility layers**
+   - Callers use the engine's `CvarRegistry` and `CommandSystem` directly;
+     delete `common/cvar.py` and `common/cmdparser.py`.
+   - Give `RefImport` ordinary names, and gl1/gl3's `Mod_*` too.
+   - Replace `SP_*` with ordinary names and a class-name table.
+   - Remove the `noqa: N8xx` comments that no longer apply.
+   - Check: the unit tests; the fake-clock game log identical; console
+     commands, `cvarlist` and `exec` of a config unchanged.
+3. **Merge what belongs together**
+   - **To merge:**
+     - `argproc.info_print` into `infostring`, with the other info string
+       functions;
+     - `backends/generic/misc.py` (`binary_dir`) into
+       `backends/unix/system.py`, and `backends/generic/` goes;
+     - `common/shared/` (`flash.py`, `rand.py`) into `common/`, and the
+       package goes.
+   - **Looked at, and left apart (2026-12-05):**
+     - **`net_channel` and `netchan`:** `net_channel` is the channel itself,
+       with no engine imports, and unit tested on its own. `netchan` is the
+       engine's side: the socket, the cvars (`showpackets`, `showdrop`,
+       `qport`), the console output and the frame time. Merging would give
+       the pure module the engine's imports, and an import cycle through
+       `frame`. Better names come in step 5.
+     - **`frame`, `frame_timing` and `engine`:** the same layering.
+       `engine.py` is imported by almost every module, and `frame.py`
+       imports the client and the server. Moving the loop into `Engine`
+       needs the subsystems passed in, which is step 7's work.
+       `frame_timing` stays a pure, tested helper.
+     - **`gl1_model` and `gl3_model`:** the shared code is already in
+       `client/refresh/model_cache.py`. What is left (75 lines each) is each
+       renderer's wiring of that cache. It goes when the renderers become
+       classes (step 7).
+     - **The other gl1 and gl3 pairs (images, lightmaps, surfaces, warps):**
+       the shared work is already in `client/refresh/` (`image_cache`,
+       `light`, `warp`, `mesh`, `files/`). The lines they still have in common
+       are small GL-call helpers (texture filters, the registration
+       bookkeeping) bound to each renderer's own module state. A shared base
+       class takes them in step 7.
+     - **The monsters' frame numbers (`soldier_h.py`, ...):** 4839 lines of
+       generated constants, 250 to 500 per monster. Pasted into the monster
+       modules, they would bury the code. They stay separate tables, and step 5
+       names them for what they are.
+   - Check: as for 2.
+4. **`q2data`: one library, used everywhere**
+   - **One way to do each job:** the engine reads every format through
+     `q2data`.
+     - Entity strings: `g_spawn` uses `q2data.entities`. First make it one
+       tokenizer, with `parse_token`'s C behaviour (the NUL, the token
+       length limit) and unit tests for both.
+     - Demos: `cl_main`, `sv_send` and `sv_init` use `q2data.demo`, as a
+       reader over an open file, block by block, and a writer.
+     - Cinematics: `cl_cin` uses `CinematicReader` (made able to read from
+       an open file as the frames are needed).
+     - Sounds: `client/sound/wave.py` goes; its callers use `q2data.wav`.
+     - Pictures: the PCX check moves into `q2data.images`.
+   - **One naming scheme:**
+     - `load_<format>(data) -> <Format>` reads bytes;
+     - `write_<format>(<Format>) -> bytes` writes them;
+     - `read_<format>_header(data)` reads a header;
+     - `<format>_size(data)` gives a size without decoding;
+     - a reader class streams (`DemoReader`, `CinematicReader`).
+     So `read_wav_info` becomes `load_wav` (returning `Wav`, with its
+     samples), and `iter_demo_blocks` a `DemoReader`. Each module's main
+     class is named for its format (`Bsp`, `Md2`, `Sp2`, `Wal`, `Pcx`,
+     `Wav`), with a docstring saying what it holds.
+   - **Field names that say what they are:**
+     - `md2`'s `index_xyz` and `index_st` become `vertex_indices` and
+       `texcoord_indices`, and `v` becomes `position`;
+     - `num_xyz` becomes `num_vertices`;
+     - `Bsp.pop` gets a name and a comment;
+     - `leafs` becomes `leaves`, with `leaf_faces` and `leaf_brushes`
+       unchanged.
+     The on-disk layouts (the dtypes' types, order and sizes) don't change.
+   - **Modules split by format:**
+     - `images.py` becomes `image.py` (the `Image` they all return),
+       `pcx.py` (with `colormap.pcx`'s palette), `wal.py`, `miptex.py` (M8
+       and M32), and `pictures.py` (TGA, PNG and JPG through Pillow);
+     - `pak.py` becomes `archives.py` (the `Archive` protocol, `.pak` and
+       zip archives);
+     - `binary.py` becomes the private `_binary.py`, and `collision.py`
+       stops importing it.
+   - **A public API:**
+     - each module declares `__all__`;
+     - `q2data/__init__.py` re-exports the main classes, the loaders and the
+       writers, so `from q2data import load_bsp, FileSystem` works;
+     - add `__version__`, matching `pyproject.toml`.
+   - **Inputs:** keep the loaders bytes-only, and give `FileSystem` the
+     convenience instead, e.g. `fs.load(name, load_md2)`. Correct the
+     "bytes, paths, or a FileSystem" line in `AGENTS.md` to match.
+   - **Quality:**
+     - `ruff format` the package;
+     - run mypy (strict) or pyright on it, and add the checker to
+       `requirements-dev.txt`;
+     - move its tests to `tests/q2data/`, with their own fixture builders
+       built only on `q2data`'s writers;
+     - add a script that builds the wheel, installs it in a new virtualenv
+       and runs those tests there (as was done by hand for step 9 of the
+       first plan).
+   - **Version:** bump `q2data`'s version (renamed functions break its
+     users); the engine is its only user so far.
+   - Check: the `q2data` tests against the installed wheel; the unit tests;
+     the fake-clock game log identical (entity spawning); demos recorded
+     before the step play the same, and a new recording matches the old byte
+     for byte; cinematics play (`tests/cin_play.py`); the gl1 and gl3 frames
+     identical; the timedemo (the demo reader and the model loaders are on
+     its path).
+   - This step is independent of the others: it can be done at any time,
+     and it is small enough to do early.
+5. **Rename and move: the package layout**
+   - Drop the prefixes (`sv_`, `cl_`, `g_`, `gl1_`, `gl3_`) and flatten the
+     `header/` packages into modules named for what they hold (`state.py`,
+     `protocol.py`, `constants.py`, ...), so the `*_h` aliases go.
+   - Move the engine under one `quake2` package, with `python -m quake2` and
+     an entry point. This is the step 9 item the first plan put off. Doing
+     it here means every import is rewritten once, not twice. `main.py`
+     stays as a thin launcher.
+   - Update the save-game name tables (`names.py`) for every moved function.
+   - Check: everything above, plus loading saves made before the step, and
+     demos recorded before it.
+   - **Target layout** (a sketch; settle the names while doing it):
+
+     ```
+     quake2/
+       engine/            (common/) engine.py: the Engine and its loop
+         console/         commands.py, cvars.py, printing.py (clientserver)
+         protocol/        constants.py (header/common), messages.py (sizebuf),
+                          entity_delta.py, player_delta.py, usercmd_delta.py
+         net/             channel.py, addresses
+         collision.py, player_movement.py (pmove), filesystem.py,
+         vectors.py (mathlib), text.py (stringlib), infostring.py,
+         random.py, crc.py, md4.py
+       server/            commands.py, connectionless.py, entities.py, game.py,
+                          send.py, world.py, save.py, state.py (header/server)
+       client/            effects.py, prediction.py, parse.py, screen.py, view.py,
+                          state.py (header/client), menu/, sound/, input/, vid/
+         renderer/        (refresh/) the shared models, images, light, warp
+           gl1/  gl3/     draw.py, images.py, surfaces.py, ...
+       game/
+         entities/        movers, doors, trains, gibs and debris, misc,
+                          targets.py, triggers.py, turret.py
+         monsters/        soldier.py, ... (frames inside), movement.py, ai.py
+         player/          client.py, weapon.py, view.py, hud.py, frames.py
+         savegame/
+       platform/          (backends/) system.py, network.py, windowing.py, keys.py
+     q2data/              unchanged
+     ```
+6. **Split the large files**
+   - `g_misc` and `g_func` by entity family.
+   - `gl1_main` and `gl3_main` by responsibility.
+   - `cl_effects`: muzzle flashes, entity effects and particles.
+   - `header/shared.py`: constants, enums and dataclasses.
+   - `game/player/client.py` where it divides cleanly.
+   - Check: as for 2 and 3.
+7. **Objects instead of singletons**
+   - Each renderer becomes a class (`GL1Renderer`, `GL3Renderer`) that owns
+     its state, cache and sky; the client holds the one in use.
+   - The client's screen, view, console, lights, temp entities and sound
+     system hang off the `Client` object and are passed in. The game's
+     `game`, `level`, `gi` and spawn temporaries hang off one game object.
+   - The `Engine` is passed to the subsystems instead of imported.
+   - The window system stays a process-wide singleton, with a comment
+     saying why.
+   - This is the largest step, and the one with real design work. Do it
+     one subsystem at a time, renderers first; the earlier steps are mostly
+     mechanical.
+   - Check: everything, with timedemo pairs for each renderer (attribute
+     lookups through an object instead of a module global must not make
+     the frame slower).
+
+## Checks for every step
+
+- `env/bin/python -m pytest tests/unit`.
+- `tests/run_all.sh` and `tests/harness/run.sh`, with the game data.
+- The fake-clock game log on base1 compared with the tree before the step.
+- gl1 and gl3 frames compared with the tree before the step.
+- `timedemo` (`+demomap demo1.dm2 +timedemo 1`, `r_vsync 0`), in pairs,
+  for anything in a frame path.
+- `ruff check .`.
+
+Renames are done with token-based scripts, not text search and replace, so
+that strings (cvar names, command names, save-game names) are never touched
+by accident.
+
+## Risks
+
+- **Save games:** a moved or renamed callback that misses its table entry
+  breaks loading only for saves that use it. Load saves made before each
+  step, on several maps, mid-fight.
+- **Hidden name lookups:** `getattr` and string-keyed tables (save games,
+  spawn functions, the menus, the console commands) don't show up as
+  imports. Search for them before each rename.
+- **Speed:** moving hot-path state from module globals to objects, and
+  merging renderer modules, can slow the frame. Measure each step.
+- **Churn:** steps 3, 5 and 6 touch most files. Each lands whole, and nothing
+  else rides along in the same change.
+
+## Progress
+
+- [x] **1. Delete the dead C files:** done.
+  - 42 files deleted: the id 3.21 headers in `client/`, `client/refresh/gl1/`
+    and `game/` (with all 24 `m_*.h`), `game.def`, `game.dsp` and
+    `server/server.h`.
+  - The three tables read at startup are Python modules now:
+    - `client/refresh/gl1/warp_sine.py` (`WARP_SINE`, was `warpsin.h`);
+    - `client/refresh/normal_dots.py` (`NORMAL_DOTS`, was `anormtab.h`);
+    - `common/vertex_normals.py` (`VERTEX_NORMALS`, was
+      `client/anorms.json`).
+
+    The numbers are written exactly as they were in the files, so the
+    values are identical: checked against the old parsers, bit for bit.
+  - **Checked:**
+    - the unit tests;
+    - the fake-clock game log on base1 identical;
+    - gl1 and gl3 frames identical on base1 (41 of 41 each).
+- [x] **2. Remove the compatibility layers:** done.
+  - **`common/cvar.py` and `common/cmdparser.py` are gone.** Their callers
+    use `engine.cvars` (`CvarRegistry`) and `engine.commands`
+    (`CommandSystem`), as `engine.cvars.get(...)` and
+    `engine.commands.add_text(...)`.
+    - The calls were rewritten by a token-based script, so strings and
+      comments were untouched.
+    - Tests patch the registries' methods (`monkeypatch.setattr(engine.cvars,
+      "get", ...)`) or swap in a registry (`monkeypatch.setattr(engine,
+      "cvars", registry)`).
+  - **What the shims did themselves moved:**
+    - the cvars' console commands: `Engine.register_cvar_commands`;
+    - the command line's `+set` and `+` commands: `frame.add_early_commands`
+      and `frame.add_late_commands`;
+    - map name completion: `cl_keyboard`;
+    - `CvarRegistry.user_info()` and `server_info()`;
+    - `Cvar_ForceSet`: `engine.cvars.set(name, value, force=True)`.
+  - **`RefImport`** has snake_case fields (`error`, `add_command`,
+    `cvar_get`, `load_file`, `mode_info`, ...), and the two unused ones
+    (`Com_VPrintf`, `FS_Gamedir`) are gone.
+  - **Other renames:**
+    - the `SP_<classname>` spawn functions are `spawn_<classname>`; the
+      `SPAWNS` table maps class names to them as before;
+    - gl1's and gl3's `Mod_*`, `RI_*` and `GL3_*` model functions are
+      `init_models`, `cluster_pvs`, `model_list_command`,
+      `free_all_models`, `begin_registration`, `register_model` and
+      `end_registration`;
+    - the server's `SV_Init`, `SV_Frame`, `SV_Shutdown`,
+      `SV_ConnectionlessPacket`, `SV_Nextserver` and
+      `SV_InitOperatorCommands` are `init`, `run_frame`, `shutdown`,
+      `connectionless_packet`, `next_server` and `init_operator_commands`.
+    - The save games' `SP_CreateCoopSpots`-style names were left: they are
+      stored names, already mapped in `names.py`.
+  - **Lint exemptions:** the `noqa` comments ruff reported unused (RUF100)
+    are gone: 151 of them. The one `noqa: N8xx` left in the engine is a save
+    game field (`savedFlags`).
+  - **Unchanged:** the console messages that name C functions
+    (`"Cbuf_AddText: overflow"`, ...). They are output, which stays the
+    same.
+  - **Checked:**
+    - the unit tests (952), the engine suite (only `static`'s known 14), the
+      harnesses (cmharness 4001 lines and pmharness 14290 lines match);
+    - the fake-clock game log and the console log on base1 identical;
+    - gl1 and gl3 frames identical (41 of 41 each).
+- [x] **3. Merge what belongs together:** done, with the merges the step
+  lists. The pairs it leaves apart, and why, are under step 3.
+  - `common/shared/` is gone:
+    - `rand.py` is `common/rand.py`;
+    - `flash.py` is `common/monster_flashes.py`, and the monsters import
+      `MONSTER_FLASH_OFFSET` from it by name.
+  - `backends/generic/` is gone: `binary_dir` is in `common/filesystem.py`,
+    the module that uses it for the search path. `cl_keyboard` calls it
+    there.
+  - `argproc.info_print` is `infostring.print_info`.
+  - **Checked:**
+    - the unit tests, the engine suite (only `static`'s known 14), the
+      harnesses;
+    - the fake-clock game log and the console log on base1 identical;
+    - gl1 frames identical (41 of 41). The first gl3 run differed in every
+      frame by 200 to 600 pixels: the driver's second variant, noted in the
+      first plan. A second run was identical (41 of 41).
+- [ ] **4. `q2data`: one library, used everywhere:** the code is done; the
+  full checks are not yet run.
+  - **The engine reads through `q2data`:**
+    - demos: `q2data.demo`'s `read_block(read)` and `write_block` /
+      `write_end` (functions over an open file, not a `DemoReader` class);
+    - cinematics: `cl_cin` plays from a `CinematicReader` reading the open
+      file as frames are needed. Quake II's errors are kept: a bad frame size
+      drops to the console; the file ending mid-frame is fatal (`FS_Read`);
+    - entity strings: one tokenizer, `q2data.entities.next_token` (Quake II's
+      COM_Parse, with the NUL and the token length limit);
+      `stringlib.parse_token` calls it, and `g_spawn` spawns from
+      `iter_entities`, one entity at a time, with the old messages;
+    - sounds: `client/sound/wave.py` is gone (`q2data.wav`);
+    - pictures: `q2data.pcx.is_pcx`.
+  - **Modules:** `images.py` is split into `image.py`, `pcx.py` (with the
+    palette), `wal.py`, `miptex.py` and `pictures.py`; `pak.py` is
+    `archives.py`; `binary.py` is `_binary.py`. There is no `Pcx` class:
+    `load_pcx` returns an `Image`.
+  - **Names:** `md2`'s fields (`vertex_indices`, `texcoord_indices`,
+    `position`, `num_vertices`), `Sp2`/`Sp2Frame`, `WavHeader`/`load_wav`.
+  - **API:** `__all__` in every module; `q2data/__init__.py` re-exports the
+    main classes, loaders and writers; `__version__` and `pyproject.toml`
+    are 0.2.0; `FileSystem.load(name, loader)`.
+  - **Quality:** `ruff format`; mypy (strict, configured in
+    `pyproject.toml`, in `requirements-dev.txt`) passes; the tests are in
+    `tests/q2data/` with `builders.py`; `scripts/test_q2data_wheel.sh`
+    passes (76 tests against the installed wheel).
+  - **Checked so far:** the unit tests (960), ruff, mypy, the wheel,
+    `cin_play` (82 frames).
+  - **To check:** the engine suite, the harnesses, the fake-clock game log,
+    a demo recorded on the fake clock byte for byte against the old tree,
+    gl1 and gl3 frames, and the timedemo.
+- [ ] 5. Rename and move: the package layout
+- [ ] 6. Split the large files
+- [ ] 7. Objects instead of singletons

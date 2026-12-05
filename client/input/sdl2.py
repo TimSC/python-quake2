@@ -23,7 +23,8 @@ from backends.windowing import (KeyEvent, MouseButtonEvent, MouseMotionEvent, Mo
                                 QuitEvent, TextEvent, WindowError, WindowEvent, WindowEventKind)
 from backends.unix import system
 from common.header import shared
-from common import clientserver, cmdparser, cvar
+from common.engine import engine
+from common import clientserver
 from client.vid import vid
 from client.vid.window import game_window
 from client.header import client as client_h
@@ -216,7 +217,7 @@ def flush_queue() -> None:
 
 
 def _ogg_paused_with_game() -> bool:
-    return cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and not cl_main.cl.attract_loop
+    return engine.cvars.value("ogg_pausewithgame") == 1 and not cl_main.cl.attract_loop
 
 
 @dataclass(slots=True, frozen=True)
@@ -282,18 +283,18 @@ class InputBackend:
         clientserver.printf("------- input initialization -------\n")
         self.mouse_x = self.mouse_y = 0.0
         for name, default, flags in CVARS:
-            self.cvars[name] = cvar.Cvar_Get(name, default, flags)
+            self.cvars[name] = engine.cvars.get(name, default, flags)
         self.mouse_avail = bool(self.cvars["in_mouse"].value) and not os.environ.get(
             "Q2PORT_NOMOUSE")
-        cmdparser.Cmd_AddCommand("+mlook", self._mlook_down)
-        cmdparser.Cmd_AddCommand("-mlook", self._mlook_up)
-        cmdparser.Cmd_AddCommand("+joyaltselector", lambda: self._set_joy_alt_selector(True))
-        cmdparser.Cmd_AddCommand("-joyaltselector", lambda: self._set_joy_alt_selector(False))
+        engine.commands.add_command("+mlook", self._mlook_down)
+        engine.commands.add_command("-mlook", self._mlook_up)
+        engine.commands.add_command("+joyaltselector", lambda: self._set_joy_alt_selector(True))
+        engine.commands.add_command("-joyaltselector", lambda: self._set_joy_alt_selector(False))
         clientserver.printf("------------------------------------\n\n")
 
     def shutdown(self) -> None:
         for name in ("+mlook", "-mlook", "+joyaltselector", "-joyaltselector"):
-            cmdparser.Cmd_RemoveCommand(name)
+            engine.commands.remove_command(name)
         clientserver.printf("Shutting down input.\n")
 
     def _set_joy_alt_selector(self, down: bool) -> None:
@@ -376,17 +377,17 @@ class InputBackend:
         if kind == WindowEventKind.FOCUS_LOST:
             cl_keyboard.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
-                cvar.Cvar_SetValue("paused", 1)
+                engine.cvars.set_value("paused", 1)
             if _ogg_paused_with_game() and music.player.status == MusicStatus.PLAY:
-                cmdparser.Cbuf_AddText("ogg toggle\n")
+                engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 sound_c.system.activate(False)
         elif kind == WindowEventKind.FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
-                cvar.Cvar_SetValue("paused", 0)
+                engine.cvars.set_value("paused", 0)
             if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
                     and paused.value == 0):
-                cmdparser.Cbuf_AddText("ogg toggle\n")
+                engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 sound_c.system.activate(True)
         elif kind == WindowEventKind.MOVED:
@@ -394,10 +395,10 @@ class InputBackend:
             game_window.refresh_rate = -1.0
         elif kind == WindowEventKind.SHOWN:
             if cl_main.client.cvars.unpaused_scvis.value > 0:
-                cvar.Cvar_SetValue("paused", 0)
+                engine.cvars.set_value("paused", 0)
             if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
                     and paused.value == 0):
-                cmdparser.Cbuf_AddText("ogg toggle\n")
+                engine.commands.add_text("ogg toggle\n")
 
     def move(self, cmd: shared.UserCmd) -> None:
         """Adds the mouse's motion to the command: turning, and moving with
@@ -452,11 +453,11 @@ class InputBackend:
             return
         preset = JOY_PRESETS[index]
         pitch_sign = math.copysign(1.0, self.cvars["joy_pitchspeed"].value)
-        cvar.Cvar_SetValue("joy_yawspeed", preset.yawspeed)
-        cvar.Cvar_SetValue("joy_pitchspeed", preset.pitchspeed * pitch_sign)
-        cvar.Cvar_SetValue("joy_extra_yawspeed", preset.extra_yawspeed)
-        cvar.Cvar_SetValue("joy_extra_pitchspeed", preset.extra_pitchspeed)
-        cvar.Cvar_SetValue("joy_ramp_time", preset.ramp_time)
+        engine.cvars.set_value("joy_yawspeed", preset.yawspeed)
+        engine.cvars.set_value("joy_pitchspeed", preset.pitchspeed * pitch_sign)
+        engine.cvars.set_value("joy_extra_yawspeed", preset.extra_yawspeed)
+        engine.cvars.set_value("joy_extra_pitchspeed", preset.extra_pitchspeed)
+        engine.cvars.set_value("joy_ramp_time", preset.ramp_time)
 
     def match_joy_preset(self) -> bool:
         """Sets joy_sensitivity to the preset the speeds are, if any."""
@@ -469,7 +470,7 @@ class InputBackend:
                     and _close(preset.extra_yawspeed, value["joy_extra_yawspeed"])
                     and _close(preset.extra_pitchspeed, value["joy_extra_pitchspeed"])
                     and _close(preset.ramp_time, value["joy_ramp_time"])):
-                cvar.Cvar_SetValue("joy_sensitivity", index)
+                engine.cvars.set_value("joy_sensitivity", index)
                 self.cvars["joy_sensitivity"].modified = False
                 return True
         return False

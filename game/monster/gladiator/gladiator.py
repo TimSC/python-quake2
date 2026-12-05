@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -20,7 +20,7 @@ from common.header.shared import (
     CHAN_WEAPON,
     MZ2_GLADIATOR_RAILGUN_1,
 )
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -124,7 +124,7 @@ def gladiator_gun(self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_GLADIATOR_RAILGUN_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_GLADIATOR_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
     mathlib.vector_subtract(self.pos1, start, dir)
@@ -208,7 +208,7 @@ def gladiator_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
     self.monsterinfo.currentmove = gladiator_move_death
 
 
-def SP_monster_gladiator(self: Any) -> None:  # noqa: N802
+def spawn_monster_gladiator(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

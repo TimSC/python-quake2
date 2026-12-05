@@ -11,6 +11,7 @@ from backends.keys import Keycode, KeyMod, MouseButton, Scancode
 from client.header import keyboard as kb
 from client.input import sdl2
 from common.header import shared
+from common.engine import engine
 
 
 def value(v):
@@ -144,7 +145,7 @@ def test_no_mouse(backend, view):
 
 def test_joy_presets(backend, monkeypatch):
     set_values = {}
-    monkeypatch.setattr(sdl2.cvar, "Cvar_SetValue", set_values.__setitem__)
+    monkeypatch.setattr(engine.cvars, "set_value", set_values.__setitem__)
     for name, number in (("joy_yawspeed", 240), ("joy_pitchspeed", -200),
                          ("joy_extra_yawspeed", 220), ("joy_extra_pitchspeed", 0),
                          ("joy_ramp_time", 0.3)):

@@ -9,13 +9,32 @@ picture, and the sound for that frame (14 frames per second).
 from __future__ import annotations
 
 import heapq
+import io
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from q2data.errors import FormatError
+
+__all__ = [
+    "COMMAND_END",
+    "COMMAND_FRAME",
+    "COMMAND_PALETTE",
+    "COUNTS_SIZE",
+    "CinematicFrame",
+    "CinematicHeader",
+    "CinematicReader",
+    "FRAMES_PER_SECOND",
+    "HEADER",
+    "HuffmanTables",
+    "LONG_CODE",
+    "LOOKUP_BITS",
+    "MAX_COMPRESSED",
+    "frame_sample_count",
+    "write_cinematic",
+]
 
 FRAMES_PER_SECOND = 14
 HEADER = struct.Struct("<5i")
@@ -26,8 +45,8 @@ COMMAND_FRAME = 0
 COMMAND_PALETTE = 1
 COMMAND_END = 2
 
-LOOKUP_BITS = 12   # bits decoded per table lookup
-LONG_CODE = -1     # table entry for a code longer than LOOKUP_BITS
+LOOKUP_BITS = 12  # bits decoded per table lookup
+LONG_CODE = -1  # table entry for a code longer than LOOKUP_BITS
 
 
 @dataclass(slots=True)
@@ -35,16 +54,16 @@ class CinematicHeader:
     width: int
     height: int
     sound_rate: int
-    sound_width: int     # bytes per sample
+    sound_width: int  # bytes per sample
     sound_channels: int
 
 
 @dataclass(slots=True)
 class CinematicFrame:
     number: int
-    pixels: np.ndarray            # (height, width) uint8 palette indices
-    palette: np.ndarray | None    # (256, 3) uint8 when this frame changes it
-    samples: bytes                # little-endian PCM for this frame
+    pixels: np.ndarray  # (height, width) uint8 palette indices
+    palette: np.ndarray | None  # (256, 3) uint8 when this frame changes it
+    samples: bytes  # little-endian PCM for this frame
     warnings: list[str] = field(default_factory=list)
 
 
@@ -92,7 +111,7 @@ class HuffmanTables:
             while stack:
                 node, bits, length = stack.pop()
                 if node < 256:
-                    row[bits::1 << length] = node | (length << 8)
+                    row[bits :: 1 << length] = node | (length << 8)
                     continue
                 if length == bits_per_lookup:
                     row[bits] = LONG_CODE
@@ -128,13 +147,13 @@ class HuffmanTables:
         bits = np.concatenate((bits.astype(np.int32), np.zeros(lookup_bits, np.int32)))
         windows = np.zeros(len(bits) - lookup_bits, dtype=np.int32)
         for i in range(lookup_bits):
-            windows |= bits[i:i + len(windows)] << i
+            windows |= bits[i : i + len(windows)] << i
         window = windows.tolist()
 
         lookup, nodes, roots = self.lookup, self.nodes, self.roots
         out = bytearray(count)
-        pos = 0        # bits read
-        tree = 0       # the previous symbol's tree, << lookup_bits
+        pos = 0  # bits read
+        tree = 0  # the previous symbol's tree, << lookup_bits
         n = 0
         while n < count:
             try:
@@ -193,26 +212,36 @@ def frame_sample_count(frame: int, rate: int) -> int:
 
 
 class CinematicReader:
-    """Reads a cinematic frame by frame from bytes."""
+    """Reads a cinematic frame by frame, as it plays, with ``read(size)`` (a
+    file's, or the engine's); ``from_bytes`` reads one in memory.
 
-    def __init__(self, data: bytes) -> None:
-        if len(data) < HEADER.size + COUNTS_SIZE:
-            raise FormatError("too short to be a cinematic")
-        self.data = data
-        self.header = CinematicHeader(*HEADER.unpack_from(data))
-        counts = np.frombuffer(data, np.uint8, COUNTS_SIZE, HEADER.size)
+    The end of the file where a command word is due ends the cinematic, as
+    Quake II; anywhere else it raises ``FormatError("truncated cinematic")``.
+    """
+
+    def __init__(self, read: Callable[[int], bytes]) -> None:
+        self._read = read
+        start = self._read_exact(HEADER.size + COUNTS_SIZE)
+        self.header = CinematicHeader(*HEADER.unpack_from(start))
+        counts = np.frombuffer(start, np.uint8, COUNTS_SIZE, HEADER.size)
         self.tables = HuffmanTables(counts)
-        self.pos = HEADER.size + COUNTS_SIZE
         self.frame = 0
 
-    def _read(self, size: int) -> bytes:
-        chunk = self.data[self.pos:self.pos + size]
-        self.pos += len(chunk)
-        return chunk
+    @classmethod
+    def from_bytes(cls, data: bytes) -> CinematicReader:
+        return cls(io.BytesIO(data).read)
+
+    def _read_exact(self, size: int) -> bytes:
+        data = bytes(self._read(size))
+        if len(data) != size:
+            raise FormatError("truncated cinematic")
+        return data
 
     def next_frame(self) -> CinematicFrame | None:
         """The next frame, or None at the end."""
         command = self._read(4)
+        if not command:
+            command = self._read(4)  # one more try, as Quake II (for a CD)
         if len(command) != 4:
             return None
         (command_value,) = struct.unpack("<i", command)
@@ -220,23 +249,24 @@ class CinematicReader:
             return None
         palette = None
         if command_value == COMMAND_PALETTE:
-            raw = self._read(768)
-            palette = np.frombuffer(raw.ljust(768, b"\0"), np.uint8).reshape(256, 3).copy()
-        size_raw = self._read(4)
-        if len(size_raw) != 4:
-            return None
-        (size,) = struct.unpack("<i", size_raw)
+            palette = np.frombuffer(self._read_exact(768), np.uint8).reshape(256, 3).copy()
+        (size,) = struct.unpack("<i", self._read_exact(4))
         if size > MAX_COMPRESSED or size < 1:
             raise FormatError("Bad compressed frame size")
-        compressed = self._read(size)
+        compressed = self._read_exact(size)
         header = self.header
         count = frame_sample_count(self.frame, header.sound_rate)
-        samples = self._read(count * header.sound_width * header.sound_channels)
+        samples = self._read_exact(count * header.sound_width * header.sound_channels)
         pixels, warnings = self.tables.decompress(compressed)
         needed = header.width * header.height
         picture = np.frombuffer(pixels[:needed].ljust(needed, b"\0"), np.uint8)
-        frame = CinematicFrame(self.frame, picture.reshape(header.height, header.width).copy(),
-                               palette, samples, warnings)
+        frame = CinematicFrame(
+            self.frame,
+            picture.reshape(header.height, header.width).copy(),
+            palette,
+            samples,
+            warnings,
+        )
         self.frame += 1
         return frame
 
@@ -245,9 +275,11 @@ class CinematicReader:
             yield frame
 
 
-def write_cinematic(header: CinematicHeader, frames: list[tuple[np.ndarray, np.ndarray | None,
-                                                                 bytes]],
-                    counts: np.ndarray | None = None) -> bytes:
+def write_cinematic(
+    header: CinematicHeader,
+    frames: list[tuple[np.ndarray, np.ndarray | None, bytes]],
+    counts: np.ndarray | None = None,
+) -> bytes:
     """Build a cinematic from (pixels, palette or None, samples) per frame.
 
     Without ``counts`` every byte pair counts once, which gives every symbol an
@@ -256,8 +288,15 @@ def write_cinematic(header: CinematicHeader, frames: list[tuple[np.ndarray, np.n
     if counts is None:
         counts = np.ones((256, 256), dtype=np.uint8)
     tables = HuffmanTables(counts)
-    out = bytearray(HEADER.pack(header.width, header.height, header.sound_rate,
-                                header.sound_width, header.sound_channels))
+    out = bytearray(
+        HEADER.pack(
+            header.width,
+            header.height,
+            header.sound_rate,
+            header.sound_width,
+            header.sound_channels,
+        )
+    )
     out += np.asarray(counts, np.uint8).tobytes()
     for pixels, palette, samples in frames:
         if palette is None:

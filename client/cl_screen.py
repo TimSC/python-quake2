@@ -23,8 +23,9 @@ from client.menu import menu
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, pmove, stringlib
+from common import clientserver, pmove, stringlib
 from common import frame as common_frame
+from common.engine import engine
 from common.header import shared
 
 STAT_MINUS = 10  # the minus sign's picture in NUMBER_PICS
@@ -285,9 +286,9 @@ def calc_vrect(width: int, height: int, viewsize: float) -> tuple[int, int, int,
 def _calc_vrect() -> None:
     viewsize = screen.cvars.viewsize
     if viewsize.value < 40:
-        cvar.Cvar_Set("viewsize", "40")
+        engine.cvars.set("viewsize", "40")
     if viewsize.value > 100:
-        cvar.Cvar_Set("viewsize", "100")
+        engine.cvars.set("viewsize", "100")
     vrect = screen.vrect
     vrect.x, vrect.y, vrect.width, vrect.height = calc_vrect(
         vid.display.width, vid.display.height, viewsize.value)
@@ -324,7 +325,7 @@ def run_console() -> None:
     conspeed = screen.cvars.conspeed
     # it must be positive
     if conspeed.value < 0.1:
-        cvar.Cvar_Set("scr_conspeed", "0.1")
+        engine.cvars.set("scr_conspeed", "0.1")
     # half the screen when it's open
     screen.conlines = 0.5 if cl_main.cls.key_dest == client_h.KeyDest.CONSOLE else 0
     step = conspeed.value * cl_main.cls.render_frame_time
@@ -393,7 +394,7 @@ def _timerefresh() -> None:
     if cl_main.cls.state != client_h.ConnectionState.ACTIVE:
         return
     start = system.milliseconds()
-    if cmdparser.Cmd_Argc() == 2:
+    if engine.commands.argc() == 2:
         # without page flipping
         for _ in range(1000):
             vid.begin_frame(0)
@@ -952,22 +953,22 @@ def update_screen() -> None:
 
 def _sky() -> None:
     """sky <name> [rotate [axis x y z]]: changes the sky."""
-    argc = cmdparser.Cmd_Argc()
+    argc = engine.commands.argc()
     if argc < 2:
         clientserver.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
         return
-    rotate = float(stringlib.parse_float(cmdparser.Cmd_Argv(2))) if argc > 2 else 0
+    rotate = float(stringlib.parse_float(engine.commands.arg(2))) if argc > 2 else 0
     axis = np.array([0, 0, 1], dtype=np.float32)
     if argc == 6:
         for i in range(3):
-            axis[i] = float(stringlib.parse_float(cmdparser.Cmd_Argv(3 + i)))
-    vid.set_sky(cmdparser.Cmd_Argv(1), rotate, axis)
+            axis[i] = float(stringlib.parse_float(engine.commands.arg(3 + i)))
+    vid.set_sky(engine.commands.arg(1), rotate, axis)
 
 
 def _resize_view(step: int) -> Callable[[], None]:
     """sizeup, sizedown: the view 10% bigger or smaller."""
     def command() -> None:
-        cvar.Cvar_SetValue("viewsize", screen.cvars.viewsize.value + step)
+        engine.cvars.set_value("viewsize", screen.cvars.viewsize.value + step)
     return command
 
 
@@ -982,7 +983,7 @@ COMMANDS = {
 
 def init() -> None:
     def get(name: str, default: str, flags: int = 0) -> Any:
-        return cvar.Cvar_Get(name, default, flags)
+        return engine.cvars.get(name, default, flags)
 
     screen.cvars = ScreenCvars(
         viewsize=get("viewsize", "100", shared.CVAR_ARCHIVE),
@@ -1002,5 +1003,5 @@ def init() -> None:
         menuscale=get("r_menuscale", "-1", shared.CVAR_ARCHIVE),
     )
     for name, command in COMMANDS.items():
-        cmdparser.Cmd_AddCommand(name, command)
+        engine.commands.add_command(name, command)
     screen.initialized = True

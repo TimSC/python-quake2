@@ -8,7 +8,8 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client.menu import multiplayer
-from common import cvar
+from common.engine import engine
+from common.engine import engine
 from common.cvars import CvarRegistry
 from common.header import shared
 
@@ -16,7 +17,7 @@ from common.header import shared
 @pytest.fixture
 def commands(monkeypatch):
     sent = []
-    monkeypatch.setattr(multiplayer.cmdparser, "Cbuf_AddText", sent.append)
+    monkeypatch.setattr(engine.commands, "add_text", sent.append)
     monkeypatch.setattr(multiplayer.menu, "force_menu_off", lambda: None)
     return sent
 
@@ -74,7 +75,7 @@ def test_maps_in_the_folder_are_added_once(monkeypatch):
 @pytest.fixture
 def cvars(monkeypatch):
     registry = CvarRegistry()
-    monkeypatch.setattr(cvar, "registry", registry)
+    monkeypatch.setattr(engine, "cvars", registry)
     monkeypatch.setattr(multiplayer.menu, "is_game", lambda name: False)
     return registry
 

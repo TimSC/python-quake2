@@ -49,8 +49,8 @@ if [ -z "$ONLY" ] || echo " $ONLY " | grep -q " unit "; then
 	ok=1
 	for u in tests/unit_*.py; do [ -e "$u" ] || continue; $PY "$u" > "$OUT/$(basename $u .py).log" 2>&1 || { echo "FAIL $(basename $u .py)  (log: $OUT/$(basename $u .py).log)"; ok=0; fail=1; }; done
 	# pytest unit tests (no game data needed)
-	if [ -d tests/unit ]; then
-		$PY -m pytest -q tests/unit > "$OUT/pytest.log" 2>&1
+	if [ -d tests/unit ] || [ -d tests/q2data ]; then
+		$PY -m pytest -q > "$OUT/pytest.log" 2>&1  # tests/unit and tests/q2data
 		rc=$?
 		# exit code 5: no tests collected yet
 		if [ $rc != 0 ] && [ $rc != 5 ]; then echo "FAIL pytest  (log: $OUT/pytest.log)"; ok=0; fail=1; fi

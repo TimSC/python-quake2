@@ -37,9 +37,7 @@ from client.sound import sound as sound_c
 from client.vid import vid
 from common import (
     clientserver,
-    cmdparser,
     collision,
-    cvar,
     entity_delta,
     filesystem,
     mathlib,
@@ -47,6 +45,7 @@ from common import (
     player_delta,
     stringlib,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -289,7 +288,7 @@ def _enter_game() -> None:
 
     if cl_main.client.paused_at_load:
         if cl_main.client.cvars.loadpaused.value == 1:
-            cvar.Cvar_Set("paused", "0")
+            engine.cvars.set("paused", "0")
         cl_main.client.paused_at_load = False
 
 
@@ -363,7 +362,7 @@ def parse_server_data() -> None:
     cl.gamedir = gamedir[:shared.MAX_QPATH - 1]
     current = filesystem.fs.game.string
     if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
-        cvar.Cvar_Set("game", gamedir)
+        engine.cvars.set("game", gamedir)
 
     cl.player_number = msg.read_short()
     levelname = msg.read_string()
@@ -576,11 +575,11 @@ def _centerprint() -> None:
 def _stufftext() -> None:
     text = (_msg()).read_string()
     clientserver.dprintf("stufftext: %s\n", text)
-    cmdparser.Cbuf_AddText(text)
+    engine.commands.add_text(text)
 
 
 def _serverdata() -> None:
-    cmdparser.Cbuf_Execute()  # the stuffed commands first
+    engine.commands.execute()  # the stuffed commands first
     parse_server_data()
 
 

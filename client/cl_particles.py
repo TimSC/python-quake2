@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from client import cl_main, cl_view, ref
-from common.shared import rand
+from common import rand
 
 GRAVITY = 40
 # a particle's alphavel for one drawn for a single frame

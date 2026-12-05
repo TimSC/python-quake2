@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, MZ2_CHICK_ROCKET_1
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -229,7 +229,7 @@ def chick_rocket(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_CHICK_ROCKET_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_CHICK_ROCKET_1],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
@@ -306,7 +306,7 @@ def chick_sight(self: Any, other: Any) -> None:
     g_main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def SP_monster_chick(self: Any) -> None:  # noqa: N802
+def spawn_monster_chick(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

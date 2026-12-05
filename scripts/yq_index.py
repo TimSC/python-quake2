@@ -4,7 +4,7 @@ Index the C sources of id's Quake II (quake2-original/) and Yamagi Quake II
 file it belongs in.
 
 Used by the yquake2 branch tools (yq_map.py, yq_diff.py, yq_move.py). See
-docs/yquake2_plan.md.
+devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "q2data"
-version = "0.1.0"
+version = "0.2.0"
 description = "Read and write Quake II data files: BSP, MD2, SP2, images, PAK/PK3, WAV, cinematics and demos."
 readme = { text = "Read and write Quake II data files, as dataclasses with numpy arrays. Depends only on numpy and Pillow.", content-type = "text/plain" }
 requires-python = ">=3.12"
@@ -23,17 +23,24 @@ packages = ["q2data"]
 q2data = ["py.typed"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit"]
+testpaths = ["tests/unit", "tests/q2data"]
 # the repository root, so tests import the packages without installing them
 pythonpath = ["."]
 addopts = "-ra"
+
+[tool.mypy]
+# q2data is checked strictly (`python -m mypy`); the engine is not yet typed
+# well enough to be
+python_version = "3.12"
+files = ["q2data"]
+strict = true
 
 [tool.ruff]
 target-version = "py312"
 line-length = 99
 # Code not yet reworked still follows the old C-port style (tabs, C names),
 # so it is excluded until its step converts it; remove a path from this list
-# when its rework is done (see docs/pythonic_plan.md).
+# when its rework is done (see devdocs/pythonic_plan.md).
 extend-exclude = [
     "scripts",
     "tests/*.py",

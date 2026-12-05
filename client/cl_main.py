@@ -11,7 +11,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import os
-import struct
 from typing import Any
 
 from backends.unix import system
@@ -43,20 +42,20 @@ from client.sound import sound as sound_c
 from client.sound.music import MusicStatus
 from client.vid import vid
 from common import (
-    argproc,
     clientserver,
-    cmdparser,
     collision,
-    cvar,
     entity_delta,
     filesystem,
     frame,
+    infostring,
     netchan,
     stringlib,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
+from q2data import demo as q2demo
 
 CA = client_h.ConnectionState
 SETENV_SIZE = 999  # the C's buffer, less its \0
@@ -95,15 +94,10 @@ def clear_state() -> None:
     cls.netchan.message.clear()
 
 
-def _write_demo_block(data: bytes | bytearray) -> None:
-    cls.demo_file.write(struct.pack("<i", len(data)))
-    cls.demo_file.write(data)
-
-
 def write_demo_message() -> None:
     """Records the packet just read, without its 8 bytes of sequencing."""
     message = netchan.net_message
-    _write_demo_block(message.data[8:message.cursize])
+    q2demo.write_block(cls.demo_file, message.data[8:message.cursize])
 
 
 def stop_recording() -> None:
@@ -111,7 +105,7 @@ def stop_recording() -> None:
     if not cls.demo_recording:
         clientserver.printf("Not recording a demo.\n")
         return
-    cls.demo_file.write(struct.pack("<i", -1))
+    q2demo.write_end(cls.demo_file)
     cls.demo_file.close()
     cls.demo_file = None
     cls.demo_recording = False
@@ -120,25 +114,25 @@ def stop_recording() -> None:
 
 def _record() -> None:
     """record <name>: starts a demo, from the level's state as the server sent it."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("record <demoname>\n")
         return
     if cls.demo_recording:
         clientserver.printf("Already recording.\n")
         return
     # a server can stuff this command: keep the file in the game directory
-    if ".." in cmdparser.Cmd_Argv(1):
+    if ".." in engine.commands.arg(1):
         clientserver.printf("Refusing to record to a path with ..\n")
         return
     if cls.state != CA.ACTIVE:
         clientserver.printf("You must be in a level to record.\n")
         return
 
-    name = f"{filesystem.gamedir()}/demos/{cmdparser.Cmd_Argv(1)}.dm2"
+    name = f"{filesystem.gamedir()}/demos/{engine.commands.arg(1)}.dm2"
     clientserver.printf("recording to %s.\n", name)
     filesystem.create_path(name)
     try:
-        cls.demo_file = open(name, "wb")  # noqa: SIM115 (open until stop)
+        cls.demo_file = open(name, "wb")
     except OSError:
         cls.demo_file = None
         clientserver.printf("ERROR: couldn't open.\n")
@@ -151,7 +145,7 @@ def _record() -> None:
 
     def flush_if_short_of(room: int) -> None:
         if buf.cursize + room > buf.maxsize:
-            _write_demo_block(buf.data[:buf.cursize])
+            q2demo.write_block(cls.demo_file, buf.data[:buf.cursize])
             buf.cursize = 0
 
     svc = common_h.SvcOp
@@ -177,40 +171,40 @@ def _record() -> None:
 
     buf.write_byte(svc.STUFFTEXT)
     buf.write_string(b"precache\n")
-    _write_demo_block(buf.data[:buf.cursize])
+    q2demo.write_block(cls.demo_file, buf.data[:buf.cursize])
 
 
 def _setenv() -> None:
     """setenv <name> [value ...]: sets an environment variable, or prints it."""
-    argc = cmdparser.Cmd_Argc()
+    argc = engine.commands.argc()
     if argc > 2:
         # as the C's putenv("name=v1 v2 "): each word with a space after it
-        text = (cmdparser.Cmd_Argv(1) + "=" + "".join(
-            cmdparser.Cmd_Argv(i) + " " for i in range(2, argc)))[:SETENV_SIZE]
+        text = (engine.commands.arg(1) + "=" + "".join(
+            engine.commands.arg(i) + " " for i in range(2, argc)))[:SETENV_SIZE]
         variable, _, value = text.partition("=")
         try:
             os.environ[variable] = value
         except (OSError, ValueError) as error:
             clientserver.printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
     elif argc == 2:
-        value = os.getenv(cmdparser.Cmd_Argv(1))
+        value = os.getenv(engine.commands.arg(1))
         if value:
-            clientserver.printf("%s=%s\n", cmdparser.Cmd_Argv(1), value)
+            clientserver.printf("%s=%s\n", engine.commands.arg(1), value)
         else:
-            clientserver.printf("%s undefined\n", cmdparser.Cmd_Argv(1))
+            clientserver.printf("%s undefined\n", engine.commands.arg(1))
 
 
 def _toggle_music(playing: int) -> None:
-    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == playing:
-        cmdparser.Cbuf_AddText("ogg toggle\n")
+    if engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == playing:
+        engine.commands.add_text("ogg toggle\n")
 
 
 def _pause() -> None:
     """pause: toggles the pause, in a single player game only."""
-    if cvar.Cvar_VariableValue("maxclients") > 1 or not clientserver.server_state():
-        cvar.Cvar_SetValue("paused", 0)
+    if engine.cvars.value("maxclients") > 1 or not clientserver.server_state():
+        engine.cvars.set_value("paused", 0)
         return
-    cvar.Cvar_SetValue("paused", not client.cvars.paused.value)
+    engine.cvars.set_value("paused", not client.cvars.paused.value)
     if client.cvars.paused.value == 0:
         _toggle_music(MusicStatus.PAUSE)  # play
     elif client.cvars.paused.value == 1:
@@ -251,13 +245,13 @@ def fix_up_gender() -> None:
         return
     if not client.cvars.gender.modified:
         model = client.cvars.skin.string[:79].split("/", 1)[0]
-        cvar.Cvar_Set("gender", MODEL_GENDERS.get(model.lower(), "none"))
+        engine.cvars.set("gender", MODEL_GENDERS.get(model.lower(), "none"))
     client.cvars.gender.modified = False
 
 
 def _userinfo() -> None:
     clientserver.printf("User info settings:\n")
-    argproc.info_print(cvar.Cvar_Userinfo())
+    infostring.print_info(engine.cvars.user_info())
 
 
 def snd_restart() -> None:
@@ -275,12 +269,12 @@ def _precache() -> None:
 
     Without the count (old demos), it just loads the level.
     """
-    if cmdparser.Cmd_Argc() < 2:
+    if engine.commands.argc() < 2:
         collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
         cl_parse.register_sounds()
         cl_view.prep_refresh()
         return
-    cl_download.precacher.start(stringlib.parse_int(cmdparser.Cmd_Argv(1)))
+    cl_download.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
 
 
 def _current_map() -> None:
@@ -318,7 +312,7 @@ def _init_local() -> None:
     cl_input.init()
 
     def get(name: str, default: str, flags: int = 0) -> Any:
-        return cvar.Cvar_Get(name, default, flags)
+        return engine.cvars.get(name, default, flags)
 
     archive = shared.CVAR_ARCHIVE
     userinfo = shared.CVAR_USERINFO | shared.CVAR_ARCHIVE
@@ -400,9 +394,9 @@ def _init_local() -> None:
         bw_limit_tmout=get("cl_http_bw_limit_tmout", "0"))
 
     for command_name, command in COMMANDS.items():
-        cmdparser.Cmd_AddCommand(command_name, command)
+        engine.commands.add_command(command_name, command)
     for command_name in SERVER_COMMANDS:
-        cmdparser.Cmd_AddCommand(command_name, None)
+        engine.commands.add_command(command_name, None)
 
 
 def write_configuration() -> None:
@@ -417,7 +411,7 @@ def write_configuration() -> None:
     except OSError:
         clientserver.printf("Couldn't write config.cfg.\n")
         return
-    cvar.Cvar_WriteVariables(path)
+    engine.cvars.write_archived(path)
 
 
 def _fix_cvar_cheats() -> None:
@@ -426,10 +420,10 @@ def _fix_cvar_cheats() -> None:
     if maxclients == "1" or not maxclients:
         return  # single player can cheat
     if not client.cheat_cvars:
-        client.cheat_cvars.extend(cvar.Cvar_Get(name, value, 0) for name, value in CHEAT_CVARS)
+        client.cheat_cvars.extend(engine.cvars.get(name, value, 0) for name, value in CHEAT_CVARS)
     for (name, value), var in zip(CHEAT_CVARS, client.cheat_cvars, strict=True):
         if var.string != value:
-            cvar.Cvar_Set(name, value)
+            engine.cvars.set(name, value)
 
 
 def _update_windowed_mouse() -> None:
@@ -441,9 +435,9 @@ def _update_windowed_mouse() -> None:
             or (cls.key_dest == keydest.GAME
                 and (cls.state != CA.ACTIVE or not cl.refresh_prepped)))
     if free and client.cvars.windowed_mouse.value:
-        cvar.Cvar_SetValue("windowed_mouse", 0)
+        engine.cvars.set_value("windowed_mouse", 0)
     elif not free and not client.cvars.windowed_mouse.value:
-        cvar.Cvar_SetValue("windowed_mouse", 1)
+        engine.cvars.set_value("windowed_mouse", 1)
 
 
 def _log_frame_time() -> None:
@@ -486,14 +480,14 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
         cl_network.read_packets()
         _update_windowed_mouse()
         sdl2.backend.update()
-        cmdparser.Cbuf_Execute()
+        engine.commands.execute()
         _fix_cvar_cheats()
         if cls.state.value > CA.CONNECTING.value:
             cl_input.refresh_cmd()
         else:
             cl_input.refresh_move()
 
-    if cls.force_packet or cvar.registry.userinfo_modified:
+    if cls.force_packet or engine.cvars.userinfo_modified:
         packetframe = True
         cls.force_packet = False
 
@@ -541,7 +535,7 @@ def init() -> None:
     download.http.init()
     cls.disable_screen = True  # don't draw yet
     _init_local()
-    cmdparser.Cbuf_Execute()
+    engine.commands.execute()
     cl_keyboard.read_history()
 
 

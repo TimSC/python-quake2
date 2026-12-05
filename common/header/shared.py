@@ -417,7 +417,7 @@ MZ_NUKE2 = 37
 MZ_NUKE4 = 38
 MZ_NUKE8 = 39
 
-# the monsters' muzzle flashes (their offsets are in common.shared.flash)
+# the monsters' muzzle flashes (their offsets are in common.monster_flashes)
 MZ2_TANK_BLASTER_1 = 1
 MZ2_TANK_BLASTER_2 = 2
 MZ2_TANK_BLASTER_3 = 3

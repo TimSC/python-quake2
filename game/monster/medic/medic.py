@@ -25,7 +25,7 @@ from common.header.shared import (
     Multicast,
     TempEvent,
 )
-from common.shared import flash
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main, g_spawn
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk, check_attack, found_target
 from game.g_misc import throw_gib, throw_head
@@ -204,7 +204,7 @@ def medic_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MEDIC_BLASTER_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_MEDIC_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
@@ -391,7 +391,7 @@ def medic_checkattack(self: Any) -> bool:
     return check_attack(self)
 
 
-def SP_monster_medic(self: Any) -> None:  # noqa: N802
+def spawn_monster_medic(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

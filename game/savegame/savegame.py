@@ -149,7 +149,7 @@ def _write_int(f: BinaryIO, value: int) -> None:
 
 def _open(filename: str, mode: str, caller: str) -> BinaryIO | None:
     try:
-        return open(filename, mode)  # noqa: SIM115 (closed by the callers' with)
+        return open(filename, mode)
     except OSError:
         _error("%s: Couldn't open %s", caller, filename)
         return None

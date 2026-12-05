@@ -2,8 +2,10 @@
 
 This repository is a Quake II engine in Python with the features of Yamagi
 Quake II. It started as a line-by-line port of the C. On this branch it is
-being reworked into ordinary, idiomatic Python, one step at a time. The plan
-and the order of the steps are in `docs/pythonic_plan.md`. Read it before
+being reworked into ordinary, idiomatic Python, one step at a time. The
+first plan (the code inside each file) is `devdocs/pythonic_plan.md`; the
+second (the layout: merging, splitting and renaming modules, and objects
+instead of singletons) is `devdocs/pythonic_plan2.md`. Read them before
 starting a step.
 
 ## The two rules that don't change
@@ -28,7 +30,7 @@ APIs and algorithms.
 
 ## Workflow
 
-1. Pick the next step from `docs/pythonic_plan.md`.
+1. Pick the next step from `devdocs/pythonic_plan2.md`.
 2. Make sure tests cover the behaviour you are about to change. Add unit
    tests first where they are missing.
 3. Rework the code.
@@ -38,7 +40,9 @@ APIs and algorithms.
    - **Unconverted code you only touch:** match its existing style; leave
      the reformatting for its own step.
 4. **Run the tests:**
-   - `env/bin/python -m pytest tests/unit`, always;
+   - `env/bin/python -m pytest` (`tests/unit` and `tests/q2data`), always;
+   - `env/bin/python -m mypy` (`q2data`, strict) and `ruff check`, always;
+   - `scripts/test_q2data_wheel.sh`, when `q2data` changes;
    - `tests/run_all.sh` and `tests/harness/run.sh`, when the game data is
      available;
    - `timedemo` (`+demomap demo1.dm2 +timedemo 1`) for anything in a frame
@@ -59,6 +63,27 @@ Python way, not by translating it line by line.
   - `UPPER_CASE` for constants.
 
   Format and lint with ruff (set up in `pyproject.toml`).
+- **PEP 20 (The Zen of Python, `import this`):** follow it as a whole when
+  choosing how to write something. In this codebase that means:
+  - *Explicit is better than implicit:* state is passed in, not reached
+    through globals; behaviour kept from Quake II is written out and
+    commented, not left to an accident of the code.
+  - *Simple is better than complex; flat is better than nested:* return
+    early, and prefer a table, loop or small helper to a deep chain of
+    branches.
+  - *Readability counts:* names and docstrings say what a thing is, as
+    the Names rule asks.
+  - *Errors should never pass silently:* raise the engine's exceptions or
+    `q2data`'s, and catch only specific ones, as Errors and output asks.
+  - *In the face of ambiguity, refuse the temptation to guess:* check
+    Yamagi's C, or a test, instead of guessing at Quake II's behaviour.
+  - *There should be one obvious way to do it:* one helper, one loader, one
+    table for a job, not a copy for each caller.
+  - *Practicality beats purity:* the two fixed rules (the external
+    interfaces, and the game keeps working) and the timedemo come first.
+    Where exact Quake II behaviour or speed needs less idiomatic code (float32
+    rounding, output vectors on a hot path), keep it, and say why in a
+    comment.
 - **Python 3.12:** every file has type hints on its functions and public
   attributes, checked with pyright or mypy. `from __future__ import
   annotations` is not needed.
@@ -121,7 +146,8 @@ The self-contained loading library (step 1 of the plan).
 
 - **Dependencies:** only numpy and Pillow. It never imports the engine,
   pyglet or OpenGL, and has no global state.
-- **Input:** bytes, paths, or a `q2data` `FileSystem`.
+- **Input:** bytes, or a name in a `q2data` `FileSystem`
+  (`FileSystem.load(name, loader)`).
 - **Output:** dataclasses with numpy arrays.
 - **Writers:** each format has one, where tests need it to build fixtures.
 - **Engine-only structures** (collision trees, GPU buffers, texture
@@ -129,8 +155,10 @@ The self-contained loading library (step 1 of the plan).
 
 ## Tests
 
-- **Unit tests** go in `tests/unit/` and run with `pytest`
-  (`env/bin/python -m pytest tests/unit`).
+- **Unit tests** go in `tests/unit/` (the engine's) and `tests/q2data/`
+  (`q2data`'s, which use only `q2data` and its fixture builders in
+  `tests/q2data/builders.py`, so they also run against the installed
+  wheel). Both run with `env/bin/python -m pytest`.
   - They must never read the proprietary game data, nor depend on
     `quake2data` being present.
   - They build their fixtures in code with the `q2data` writers: tiny
@@ -178,12 +206,12 @@ reading the `yquake2` branch and this branch's older commits:
 - unported C kept in `"""` blocks;
 - port-only changes marked `Q2PORT`.
 
-Two traces of it remain on purpose:
+Two traces of it remain until `devdocs/pythonic_plan2.md` removes them:
 - **Module layout:** the engine's file names still follow Yamagi's (`sv_main.py`,
-  `gl3_draw.py`, ...), which keeps them easy to match with the C.
+  `gl3_draw.py`, ...). Each module's docstring names its C file.
 - **Import aliases:** the header modules are imported as `common_h`,
   `client_h`, `game_h`, `server_h` (and `sound_c`), because their module names
   clash with the packages.
 
-`scripts/yq_*.py` and `docs/yquake2_plan.md` document that work. Don't add new
+`scripts/yq_*.py` and `devdocs/yquake2_plan.md` document that work. Don't add new
 code in that style.

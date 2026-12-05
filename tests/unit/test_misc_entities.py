@@ -83,12 +83,12 @@ def test_a_switchable_light(world):
     light.targetname = "lamp"
     light.style = 32
     light.spawnflags = g_misc.START_OFF
-    g_misc.SP_light(light)
+    g_misc.spawn_light(light)
     assert world.configstrings[shared.CS_LIGHTS + 32] == "a"
     light.use(light, None, None)
     assert world.configstrings[shared.CS_LIGHTS + 32] == "m"
     plain = Edict()
-    g_misc.SP_light(plain)  # no targetname: not needed
+    g_misc.spawn_light(plain)  # no targetname: not needed
     assert world.freed == [plain]
 
 
@@ -96,7 +96,7 @@ def test_a_toggled_wall(world, monkeypatch):
     monkeypatch.setattr(g_misc.g_utils, "kill_box", lambda ent: True)
     wall = Edict()
     wall.spawnflags = g_misc.WALL_START_ON
-    g_misc.SP_func_wall(wall)
+    g_misc.spawn_func_wall(wall)
     # START_ON needs TOGGLE, and a trigger spawn
     assert wall.spawnflags & g_misc.WALL_TOGGLE and wall.spawnflags & g_misc.WALL_TRIGGER_SPAWN
     assert "func_wall START_ON without TOGGLE\n" in world.log
@@ -144,7 +144,7 @@ def test_the_clock_counts_down_and_fires(world, monkeypatch):
     clock.style = g_misc.CLOCK_TYPE_MS
     clock.spawnflags = g_misc.FUNC_CLOCK_SF_DOWN
     clock.enemy = master
-    g_misc.SP_func_clock(clock)
+    g_misc.spawn_func_clock(clock)
     assert clock.health == 2 and clock.nextthink == 11.0
     g_misc.func_clock_think(clock)
     # " 0:02": blank, 0, colon, 0, 2
@@ -169,7 +169,7 @@ def test_the_teleporter(world, monkeypatch):
     monkeypatch.setattr(g_misc.g_utils, "find", lambda start, field, match: dest)
     disc = Edict()
     disc.target = "there"
-    g_misc.SP_misc_teleporter(disc)
+    g_misc.spawn_misc_teleporter(disc)
     trigger = world.spawned[0]
     assert trigger.touch is g_misc.teleporter_touch and trigger.owner is disc
     player = Edict()
@@ -187,5 +187,5 @@ def test_the_teleporter(world, monkeypatch):
 def test_a_dead_soldiers_pose(world):
     soldier = Edict()
     soldier.spawnflags = 8
-    g_misc.SP_misc_deadsoldier(soldier)
+    g_misc.spawn_misc_deadsoldier(soldier)
     assert soldier.s.frame == 3 and soldier.deadflag == local.DEAD_DEAD

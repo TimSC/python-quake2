@@ -14,7 +14,7 @@ class Imports:
     def __init__(self) -> None:
         self.restart_requests = []
 
-    def Vid_RequestRestart(self, value) -> None:  # noqa: N802
+    def request_restart(self, value) -> None:
         self.restart_requests.append(value)
 
 

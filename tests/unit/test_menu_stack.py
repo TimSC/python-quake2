@@ -8,6 +8,7 @@ import pytest
 import backends.unix.system  # noqa: F401
 from client.header import keyboard as kb
 from client.menu import menu, qmenu
+from common.engine import engine
 
 
 @pytest.fixture
@@ -16,8 +17,8 @@ def stack(monkeypatch):
     monkeypatch.setattr(menu, "stack", stack)
     monkeypatch.setattr(menu, "popup", qmenu.Popup())
     values = {"maxclients": 1.0}
-    monkeypatch.setattr(menu.cvar, "Cvar_VariableValue", lambda name: values.get(name, 0.0))
-    monkeypatch.setattr(menu.cvar, "Cvar_Set", values.__setitem__)
+    monkeypatch.setattr(engine.cvars, "value", lambda name: values.get(name, 0.0))
+    monkeypatch.setattr(engine.cvars, "set", values.__setitem__)
     monkeypatch.setattr(menu.clientserver, "server_state", lambda: 0)
     monkeypatch.setattr(menu.cl_main, "cls", SimpleNamespace(key_dest=None, realtime=0))
     monkeypatch.setattr(menu.cl_keyboard, "keys", SimpleNamespace(mark_all_up=lambda: None))

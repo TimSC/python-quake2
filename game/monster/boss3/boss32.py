@@ -29,7 +29,7 @@ from common.header.shared import (
     MZ2_MAKRON_BLASTER_1,
     MZ2_MAKRON_RAILGUN_1,
 )
-from common.shared import flash
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main, g_utils
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, visible
 from game.g_misc import throw_gib, throw_head
@@ -153,7 +153,7 @@ def makron_bfg(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_BFG],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_MAKRON_BFG],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
@@ -178,7 +178,7 @@ def makron_railgun(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_RAILGUN_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_MAKRON_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
     mathlib.vector_subtract(self.pos1, start, dir)
@@ -196,7 +196,7 @@ def makron_hyperblaster(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_MAKRON_BLASTER_1 + (self.s.frame - boss32_h.FRAME_attak405)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
@@ -420,7 +420,7 @@ def makron_precache() -> None:
     g_main.gi.modelindex("models/monsters/boss3/rider/tris.md2")
 
 
-def SP_monster_makron(self: Any) -> None:  # noqa: N802
+def spawn_monster_makron(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -460,7 +460,7 @@ def makron_spawn(self: Any) -> None:
     self.enemy = None
     oldenemy = self.oldenemy
     self.oldenemy = None
-    SP_monster_makron(self)
+    spawn_monster_makron(self)
     if self.think:
         self.think(self)
     # and re-link enemy state now that he's spawned

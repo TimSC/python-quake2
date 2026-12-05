@@ -4,7 +4,7 @@ import pytest
 
 from client.refresh import model_cache, ref_shared
 from q2data import bsp, md2
-from tests.unit.builders import box_room, cube_model
+from tests.q2data.builders import box_room, cube_model
 
 
 class Image:

@@ -14,9 +14,8 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
-from common.shared import rand
 from game import g_cmds, g_main, g_utils
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SOLID_TRIGGER, SVF_NOCLIENT
@@ -845,19 +844,19 @@ def _spawn_health(self: Any, classname: str) -> None:
 # the spawn functions keep their C names: the spawn table finds them by name
 
 
-def SP_item_health(self: Any) -> None:  # noqa: N802
+def spawn_item_health(self: Any) -> None:
     _spawn_health(self, "item_health")
 
 
-def SP_item_health_small(self: Any) -> None:  # noqa: N802
+def spawn_item_health_small(self: Any) -> None:
     _spawn_health(self, "item_health_small")
 
 
-def SP_item_health_large(self: Any) -> None:  # noqa: N802
+def spawn_item_health_large(self: Any) -> None:
     _spawn_health(self, "item_health_large")
 
 
-def SP_item_health_mega(self: Any) -> None:  # noqa: N802
+def spawn_item_health_mega(self: Any) -> None:
     _spawn_health(self, "item_health_mega")
 
 

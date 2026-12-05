@@ -7,8 +7,30 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from q2data.binary import decode_name, encode_name, read_records
+from q2data._binary import decode_name, encode_name, read_records
 from q2data.errors import FormatError
+
+__all__ = [
+    "FRAME_HEADER",
+    "FRAME_NAME_SIZE",
+    "HEADER",
+    "MAX_FRAMES",
+    "MAX_SKINS",
+    "MAX_TRIANGLES",
+    "MAX_VERTS",
+    "MD2_IDENT",
+    "MD2_VERSION",
+    "Md2",
+    "Md2Frame",
+    "Md2Header",
+    "SKIN_NAME_SIZE",
+    "TEXCOORD",
+    "TRIANGLE",
+    "VERTEX",
+    "load_md2",
+    "read_header",
+    "write_md2",
+]
 
 MD2_IDENT = b"IDP2"
 MD2_VERSION = 8
@@ -24,22 +46,23 @@ FRAME_NAME_SIZE = 16
 HEADER = struct.Struct("<4s16i")
 FRAME_HEADER = struct.Struct("<3f3f16s")
 
-ST_VERT = np.dtype([("s", "<i2"), ("t", "<i2")])
-TRIANGLE = np.dtype([("index_xyz", "<i2", 3), ("index_st", "<i2", 3)])
-# v: position scaled into the frame's box; normal: index into the normal table
-TRI_VERTEX = np.dtype([("v", "u1", 3), ("normal", "u1")])
+TEXCOORD = np.dtype([("s", "<i2"), ("t", "<i2")])  # in skin pixels
+TRIANGLE = np.dtype([("vertex_indices", "<i2", 3), ("texcoord_indices", "<i2", 3)])
+# position: scaled into the frame's box; normal: an index into the 162 normals
+VERTEX = np.dtype([("position", "u1", 3), ("normal", "u1")])
 
 
 @dataclass(slots=True)
 class Md2Frame:
     name: str
-    scale: np.ndarray       # (3,) float32: multiply the byte positions by this
-    translate: np.ndarray   # (3,) float32: then add this
-    verts: np.ndarray       # (num_xyz,) TRI_VERTEX
+    scale: np.ndarray  # (3,) float32: multiply the byte positions by this
+    translate: np.ndarray  # (3,) float32: then add this
+    vertices: np.ndarray  # (num_vertices,) VERTEX
 
     def positions(self) -> np.ndarray:
-        """Vertex positions in model space, (num_xyz, 3) float32."""
-        return self.verts["v"].astype(np.float32) * self.scale + self.translate
+        """Vertex positions in model space, (num_vertices, 3) float32."""
+        positions = self.vertices["position"].astype(np.float32)
+        return np.asarray(positions * self.scale + self.translate)
 
 
 @dataclass(slots=True)
@@ -47,7 +70,7 @@ class Md2:
     skin_width: int
     skin_height: int
     skins: list[str] = field(default_factory=list)
-    st: np.ndarray = field(default_factory=lambda: np.zeros(0, ST_VERT))
+    texcoords: np.ndarray = field(default_factory=lambda: np.zeros(0, TEXCOORD))
     triangles: np.ndarray = field(default_factory=lambda: np.zeros(0, TRIANGLE))
     frames: list[Md2Frame] = field(default_factory=list)
     # The GL command list as int32 words: a count (positive for a strip,
@@ -55,8 +78,8 @@ class Md2:
     glcmds: np.ndarray = field(default_factory=lambda: np.zeros(1, np.int32))
 
     @property
-    def num_xyz(self) -> int:
-        return len(self.frames[0].verts) if self.frames else 0
+    def num_vertices(self) -> int:
+        return len(self.frames[0].vertices) if self.frames else 0
 
 
 @dataclass(slots=True, frozen=True)
@@ -94,18 +117,24 @@ def read_header(data: bytes) -> Md2Header:
 
 def load_md2(data: bytes) -> Md2:
     header = read_header(data)
-    skins = [decode_name(data[header.ofs_skins + i * SKIN_NAME_SIZE:
-                              header.ofs_skins + (i + 1) * SKIN_NAME_SIZE])
-             for i in range(max(header.num_skins, 0))]
+    skins = [
+        decode_name(
+            data[
+                header.ofs_skins + i * SKIN_NAME_SIZE : header.ofs_skins + (i + 1) * SKIN_NAME_SIZE
+            ]
+        )
+        for i in range(max(header.num_skins, 0))
+    ]
     if header.ofs_skins + max(header.num_skins, 0) * SKIN_NAME_SIZE > len(data):
         raise FormatError("skins lie outside the file")
-    st = read_records(data, header.ofs_st, header.num_st, ST_VERT, "st vertices")
+    texcoords = read_records(data, header.ofs_st, header.num_st, TEXCOORD, "st vertices")
     triangles = read_records(data, header.ofs_tris, header.num_tris, TRIANGLE, "triangles")
-    glcmds = read_records(data, header.ofs_glcmds, header.num_glcmds, np.dtype("<i4"),
-                          "gl commands")
+    glcmds = read_records(
+        data, header.ofs_glcmds, header.num_glcmds, np.dtype("<i4"), "gl commands"
+    )
 
     frames: list[Md2Frame] = []
-    vert_bytes = header.num_xyz * TRI_VERTEX.itemsize
+    vert_bytes = header.num_xyz * VERTEX.itemsize
     if header.num_frames > 0 and header.frame_size < FRAME_HEADER.size + vert_bytes:
         raise FormatError("frame size is too small for its vertices")
     for i in range(max(header.num_frames, 0)):
@@ -113,25 +142,41 @@ def load_md2(data: bytes) -> Md2:
         if start + FRAME_HEADER.size > len(data):
             raise FormatError("frames lie outside the file")
         values = FRAME_HEADER.unpack_from(data, start)
-        verts = read_records(data, start + FRAME_HEADER.size, header.num_xyz, TRI_VERTEX,
-                             "frame vertices")
-        frames.append(Md2Frame(decode_name(values[6]), np.array(values[0:3], np.float32),
-                               np.array(values[3:6], np.float32), verts))
+        vertices = read_records(
+            data, start + FRAME_HEADER.size, header.num_xyz, VERTEX, "frame vertices"
+        )
+        frames.append(
+            Md2Frame(
+                decode_name(values[6]),
+                np.array(values[0:3], np.float32),
+                np.array(values[3:6], np.float32),
+                vertices,
+            )
+        )
 
-    return Md2(header.skin_width, header.skin_height, skins, st, triangles, frames,
-               glcmds.astype(np.int32))
+    return Md2(
+        header.skin_width,
+        header.skin_height,
+        skins,
+        texcoords,
+        triangles,
+        frames,
+        glcmds.astype(np.int32),
+    )
 
 
 def write_md2(model: Md2) -> bytes:
-    num_xyz = model.num_xyz
-    frame_size = FRAME_HEADER.size + num_xyz * TRI_VERTEX.itemsize
+    num_vertices = model.num_vertices
+    frame_size = FRAME_HEADER.size + num_vertices * VERTEX.itemsize
     skins = b"".join(encode_name(s, SKIN_NAME_SIZE) for s in model.skins)
     frames = b"".join(
-        FRAME_HEADER.pack(*map(float, f.scale), *map(float, f.translate),
-                          encode_name(f.name, FRAME_NAME_SIZE))
-        + np.ascontiguousarray(f.verts, TRI_VERTEX).tobytes()
-        for f in model.frames)
-    st = np.ascontiguousarray(model.st, ST_VERT).tobytes()
+        FRAME_HEADER.pack(
+            *map(float, f.scale), *map(float, f.translate), encode_name(f.name, FRAME_NAME_SIZE)
+        )
+        + np.ascontiguousarray(f.vertices, VERTEX).tobytes()
+        for f in model.frames
+    )
+    st = np.ascontiguousarray(model.texcoords, TEXCOORD).tobytes()
     tris = np.ascontiguousarray(model.triangles, TRIANGLE).tobytes()
     glcmds = np.asarray(model.glcmds, "<i4").tobytes()
 
@@ -141,8 +186,23 @@ def write_md2(model: Md2) -> bytes:
     ofs_frames = ofs_tris + len(tris)
     ofs_glcmds = ofs_frames + len(frames)
     ofs_end = ofs_glcmds + len(glcmds)
-    header = HEADER.pack(MD2_IDENT, MD2_VERSION, model.skin_width, model.skin_height,
-                         frame_size, len(model.skins), num_xyz, len(model.st),
-                         len(model.triangles), len(glcmds) // 4, len(model.frames),
-                         ofs_skins, ofs_st, ofs_tris, ofs_frames, ofs_glcmds, ofs_end)
+    header = HEADER.pack(
+        MD2_IDENT,
+        MD2_VERSION,
+        model.skin_width,
+        model.skin_height,
+        frame_size,
+        len(model.skins),
+        num_vertices,
+        len(model.texcoords),
+        len(model.triangles),
+        len(glcmds) // 4,
+        len(model.frames),
+        ofs_skins,
+        ofs_st,
+        ofs_tris,
+        ofs_frames,
+        ofs_glcmds,
+        ofs_end,
+    )
     return header + skins + st + tris + frames + glcmds

@@ -9,13 +9,12 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-import os
-import re
 from typing import Any
 
 import numpy as np
 
 from client import ref
+from client.refresh.normal_dots import NORMAL_DOTS
 from common import clientserver, mathlib, sizebuf
 from common.header import shared
 from q2data import md2 as q2md2
@@ -27,18 +26,9 @@ SHELLS = (shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
 COLOR_SHELLS = shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
 
 
-def _load_normal_dots() -> np.ndarray:
-    """Each vertex normal's dot product with the light, for each yaw
-    (anormtab.h, the C's r_avertexnormal_dots)."""
-    path = os.path.join(os.path.dirname(__file__), "gl1", "anormtab.h")
-    with open(path) as f:
-        text = f.read()
-    text = text[text.index("{"):]  # after the licence
-    values = [float(x) for x in re.findall(r"\d+\.\d+", text)]
-    return np.array(values, dtype=np.float32).reshape((SHADEDOT_QUANT, 256))
-
-
-VERTEX_NORMAL_DOTS = _load_normal_dots()
+# each vertex normal's dot product with the light, for each yaw
+VERTEX_NORMAL_DOTS = np.array(NORMAL_DOTS, dtype=np.float32)
+assert VERTEX_NORMAL_DOTS.shape == (SHADEDOT_QUANT, 256)
 
 # the bounding box's corners: corner i takes the mins on axis j when i & (1 << j)
 BOX_CORNER_MINS = ((np.arange(8)[:, None] >> np.arange(3)) & 1).astype(bool)

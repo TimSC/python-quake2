@@ -20,11 +20,10 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
 from common.header.shared import YAW
 from common.mathlib import ORIGIN, to_short
-from common.shared import rand
 from game import g_combat, g_func, g_main, g_monster, g_utils
 from game.header import local
 from game.header.game import (
@@ -131,7 +130,7 @@ def use_areaportal(ent: Any, other: Any, activator: Any) -> None:
     g_main.gi.set_area_portal_state(ent.style, ent.count)
 
 
-def SP_func_areaportal(ent: Any) -> None:  # noqa: N802
+def spawn_func_areaportal(ent: Any) -> None:
     if not ent:
         return
     ent.use = use_areaportal
@@ -397,7 +396,7 @@ def path_corner_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         other.ideal_yaw = g_utils.vector_to_yaw(v)
 
 
-def SP_path_corner(self: Any) -> None:  # noqa: N802
+def spawn_path_corner(self: Any) -> None:
     if not self:
         return
     if not self.targetname:
@@ -455,7 +454,7 @@ def point_combat_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         self.target = target
 
 
-def SP_point_combat(self: Any) -> None:  # noqa: N802
+def spawn_point_combat(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -478,7 +477,7 @@ def viewthing_think(ent: Any) -> None:
     ent.nextthink = g_main.level.time + FRAMETIME
 
 
-def SP_viewthing(ent: Any) -> None:  # noqa: N802
+def spawn_viewthing(ent: Any) -> None:
     if not ent:
         return
     g_main.gi.dprintf("viewthing spawned\n")
@@ -493,13 +492,13 @@ def SP_viewthing(ent: Any) -> None:  # noqa: N802
     ent.think = viewthing_think
 
 
-def SP_info_null(self: Any) -> None:  # noqa: N802
+def spawn_info_null(self: Any) -> None:
     """A point for the spotlights to aim at."""
     if self:
         g_utils.free_edict(self)
 
 
-def SP_info_notnull(self: Any) -> None:  # noqa: N802
+def spawn_info_notnull(self: Any) -> None:
     """A point for the lightning to aim at."""
     if not self:
         return
@@ -524,7 +523,7 @@ def light_use(self: Any, other: Any, activator: Any) -> None:
         self.spawnflags |= START_OFF
 
 
-def SP_light(self: Any) -> None:  # noqa: N802
+def spawn_light(self: Any) -> None:
     if not self:
         return
     # none in deathmatch: they'd send messages to everyone
@@ -560,7 +559,7 @@ def _animated(self: Any, slow: int, fast: int) -> None:
         self.s.effects |= shared.EF_ANIM_ALLFAST
 
 
-def SP_func_wall(self: Any) -> None:  # noqa: N802
+def spawn_func_wall(self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_PUSH
@@ -612,7 +611,7 @@ def func_object_use(self: Any, other: Any, activator: Any) -> None:
     func_object_release(self)
 
 
-def SP_func_object(self: Any) -> None:  # noqa: N802
+def spawn_func_object(self: Any) -> None:
     if not self:
         return
     g_main.gi.setmodel(self, self.model)
@@ -687,7 +686,7 @@ def func_explosive_spawn(self: Any, other: Any, activator: Any) -> None:
     g_main.gi.linkentity(self)
 
 
-def SP_func_explosive(self: Any) -> None:  # noqa: N802
+def spawn_func_explosive(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -775,7 +774,7 @@ def barrel_delay(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     self.activator = attacker
 
 
-def SP_misc_explobox(self: Any) -> None:  # noqa: N802
+def spawn_misc_explobox(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -822,7 +821,7 @@ def misc_blackhole_transparent(ent: Any) -> None:
     g_main.gi.linkentity(ent)
 
 
-def SP_misc_blackhole(ent: Any) -> None:  # noqa: N802
+def spawn_misc_blackhole(ent: Any) -> None:
     if not ent:
         return
     _prop(ent, (-64, -64, 0), (64, 64, 8), "models/objects/black/tris.md2", SOLID_NOT)
@@ -850,7 +849,7 @@ def _easter(ent: Any, mins: tuple[int, int, int], model: str, frames: tuple[int,
     g_main.gi.linkentity(ent)
 
 
-def SP_misc_eastertank(ent: Any) -> None:  # noqa: N802
+def spawn_misc_eastertank(ent: Any) -> None:
     if ent:
         _easter(ent, (-32, -32, -16), "models/monsters/tank/tris.md2", EASTERTANK_FRAMES,
                 misc_eastertank_think)
@@ -861,7 +860,7 @@ def misc_easterchick_think(self: Any) -> None:
         _loop_frames(self, EASTERCHICK_FRAMES)
 
 
-def SP_misc_easterchick(ent: Any) -> None:  # noqa: N802
+def spawn_misc_easterchick(ent: Any) -> None:
     if ent:
         _easter(ent, (-32, -32, 0), "models/monsters/bitch/tris.md2", EASTERCHICK_FRAMES,
                 misc_easterchick_think)
@@ -872,7 +871,7 @@ def misc_easterchick2_think(self: Any) -> None:
         _loop_frames(self, EASTERCHICK2_FRAMES)
 
 
-def SP_misc_easterchick2(ent: Any) -> None:  # noqa: N802
+def spawn_misc_easterchick2(ent: Any) -> None:
     if ent:
         _easter(ent, (-32, -32, 0), "models/monsters/bitch/tris.md2", EASTERCHICK2_FRAMES,
                 misc_easterchick2_think)
@@ -924,7 +923,7 @@ def commander_body_die(self: Any, inflictor: Any, attacker: Any, damage: int,
     self.deadflag = local.DEAD_DEAD
 
 
-def SP_monster_commander_body(self: Any) -> None:  # noqa: N802
+def spawn_monster_commander_body(self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_NONE
@@ -958,7 +957,7 @@ def misc_banner_think(ent: Any) -> None:
     ent.nextthink = g_main.level.time + FRAMETIME
 
 
-def SP_misc_banner(ent: Any) -> None:  # noqa: N802
+def spawn_misc_banner(ent: Any) -> None:
     if not ent:
         return
     ent.movetype = local.MOVETYPE_NONE
@@ -983,7 +982,7 @@ def misc_deadsoldier_die(self: Any, inflictor: Any, attacker: Any, damage: int,
     throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
 
 
-def SP_misc_deadsoldier(ent: Any) -> None:  # noqa: N802
+def spawn_misc_deadsoldier(ent: Any) -> None:
     if not ent:
         return
     if g_main.deathmatch.value:
@@ -1033,7 +1032,7 @@ def _flyby(ent: Any, model: str, use: Any) -> None:
     g_main.gi.linkentity(ent)
 
 
-def SP_misc_viper(ent: Any) -> None:  # noqa: N802
+def spawn_misc_viper(ent: Any) -> None:
     if not ent:
         return
     if not ent.target:
@@ -1043,7 +1042,7 @@ def SP_misc_viper(ent: Any) -> None:  # noqa: N802
     _flyby(ent, "models/ships/viper/tris.md2", misc_viper_use)
 
 
-def SP_misc_bigviper(ent: Any) -> None:  # noqa: N802
+def spawn_misc_bigviper(ent: Any) -> None:
     """The big viper of Paul's intro, standing still."""
     _prop(ent, (-176, -120, -24), (176, 120, 72), "models/ships/bigviper/tris.md2")
     g_main.gi.linkentity(ent)
@@ -1094,7 +1093,7 @@ def misc_viper_bomb_use(self: Any, other: Any, activator: Any) -> None:
     mathlib.vector_copy(viper.moveinfo.dir, self.moveinfo.dir)
 
 
-def SP_misc_viper_bomb(self: Any) -> None:  # noqa: N802
+def spawn_misc_viper_bomb(self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_NONE
@@ -1114,7 +1113,7 @@ def misc_strogg_ship_use(self: Any, other: Any, activator: Any) -> None:
         _flyby_use(self, other, activator)
 
 
-def SP_misc_strogg_ship(ent: Any) -> None:  # noqa: N802
+def spawn_misc_strogg_ship(ent: Any) -> None:
     if not ent:
         return
     if not ent.target:
@@ -1142,7 +1141,7 @@ def misc_satellite_dish_use(self: Any, other: Any, activator: Any) -> None:
     self.nextthink = g_main.level.time + FRAMETIME
 
 
-def SP_misc_satellite_dish(ent: Any) -> None:  # noqa: N802
+def spawn_misc_satellite_dish(ent: Any) -> None:
     if not ent:
         return
     _prop(ent, (-64, -64, 0), (64, 64, 128), "models/objects/satellite/tris.md2")
@@ -1157,12 +1156,12 @@ def _mine_light(ent: Any, model: str) -> None:
     g_main.gi.linkentity(ent)
 
 
-def SP_light_mine1(ent: Any) -> None:  # noqa: N802
+def spawn_light_mine1(ent: Any) -> None:
     if ent:
         _mine_light(ent, "models/objects/minelite/light1/tris.md2")
 
 
-def SP_light_mine2(ent: Any) -> None:  # noqa: N802
+def spawn_light_mine2(ent: Any) -> None:
     if ent:
         _mine_light(ent, "models/objects/minelite/light2/tris.md2")
 
@@ -1184,17 +1183,17 @@ def _misc_gib(ent: Any, model: str) -> None:
     g_main.gi.linkentity(ent)
 
 
-def SP_misc_gib_arm(ent: Any) -> None:  # noqa: N802
+def spawn_misc_gib_arm(ent: Any) -> None:
     if ent:
         _misc_gib(ent, "models/objects/gibs/arm/tris.md2")
 
 
-def SP_misc_gib_leg(ent: Any) -> None:  # noqa: N802
+def spawn_misc_gib_leg(ent: Any) -> None:
     if ent:
         _misc_gib(ent, "models/objects/gibs/leg/tris.md2")
 
 
-def SP_misc_gib_head(ent: Any) -> None:  # noqa: N802
+def spawn_misc_gib_head(ent: Any) -> None:
     if ent:
         _misc_gib(ent, "models/objects/gibs/head/tris.md2")
 
@@ -1212,7 +1211,7 @@ def _character_frame(c: str) -> int:
     return TARGET_CHAR_BLANK
 
 
-def SP_target_character(self: Any) -> None:  # noqa: N802
+def spawn_target_character(self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_PUSH
@@ -1237,7 +1236,7 @@ def target_string_use(self: Any, other: Any, activator: Any) -> None:
     _show_string(self.teammaster, self.message)
 
 
-def SP_target_string(self: Any) -> None:  # noqa: N802
+def spawn_target_string(self: Any) -> None:
     self.use = target_string_use
 
 
@@ -1336,7 +1335,7 @@ def func_clock_use(self: Any, other: Any, activator: Any) -> None:
     self.think(self)
 
 
-def SP_func_clock(self: Any) -> None:  # noqa: N802
+def spawn_func_clock(self: Any) -> None:
     if not self:
         return
     origin = g_utils.vtos(self.s.origin)
@@ -1391,7 +1390,7 @@ def teleporter_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     gi.linkentity(other)
 
 
-def SP_misc_teleporter(ent: Any) -> None:  # noqa: N802
+def spawn_misc_teleporter(ent: Any) -> None:
     if not ent:
         return
     if not ent.target:
@@ -1418,7 +1417,7 @@ def SP_misc_teleporter(ent: Any) -> None:  # noqa: N802
     gi.linkentity(trigger)
 
 
-def SP_misc_teleporter_dest(ent: Any) -> None:  # noqa: N802
+def spawn_misc_teleporter_dest(ent: Any) -> None:
     if not ent:
         return
     g_main.gi.setmodel(ent, "models/objects/dmspot/tris.md2")

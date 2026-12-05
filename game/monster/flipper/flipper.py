@@ -11,9 +11,9 @@ from typing import Any
 
 import numpy as np
 
+from common import rand
 from common.header import shared
 from common.header.shared import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
-from common.shared import rand
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -168,7 +168,7 @@ def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     self.monsterinfo.currentmove = flipper_move_death
 
 
-def SP_monster_flipper(self: Any) -> None:  # noqa: N802
+def spawn_monster_flipper(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

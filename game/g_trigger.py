@@ -119,7 +119,7 @@ def trigger_enable(self: Any, other: Any, activator: Any) -> None:
     g_main.gi.linkentity(self)
 
 
-def SP_trigger_multiple(ent: Any) -> None:  # noqa: N802
+def spawn_trigger_multiple(ent: Any) -> None:
     if not ent:
         return
     if ent.sounds in MULTI_SOUNDS:
@@ -141,7 +141,7 @@ def SP_trigger_multiple(ent: Any) -> None:  # noqa: N802
     g_main.gi.linkentity(ent)
 
 
-def SP_trigger_once(ent: Any) -> None:  # noqa: N802
+def spawn_trigger_once(ent: Any) -> None:
     """A trigger_multiple that fires once."""
     if not ent:
         return
@@ -153,7 +153,7 @@ def SP_trigger_once(ent: Any) -> None:  # noqa: N802
         g_main.gi.dprintf("fixed TRIGGERED flag on %s at %s\n", ent.classname,
                           g_utils.vtos(center))
     ent.wait = -1
-    SP_trigger_multiple(ent)
+    spawn_trigger_multiple(ent)
 
 
 def trigger_relay_use(self: Any, other: Any, activator: Any) -> None:
@@ -162,7 +162,7 @@ def trigger_relay_use(self: Any, other: Any, activator: Any) -> None:
     g_utils.use_targets(self, activator)
 
 
-def SP_trigger_relay(self: Any) -> None:  # noqa: N802
+def spawn_trigger_relay(self: Any) -> None:
     if not self:
         return
     self.use = trigger_relay_use
@@ -210,7 +210,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
     self.use = None
 
 
-def SP_trigger_key(self: Any) -> None:  # noqa: N802
+def spawn_trigger_key(self: Any) -> None:
     if not self:
         return
     gi, st = g_main.gi, g_main.st
@@ -251,7 +251,7 @@ def trigger_counter_use(self: Any, other: Any, activator: Any) -> None:
     multi_trigger(self)
 
 
-def SP_trigger_counter(self: Any) -> None:  # noqa: N802
+def spawn_trigger_counter(self: Any) -> None:
     if not self:
         return
     self.wait = -1
@@ -260,7 +260,7 @@ def SP_trigger_counter(self: Any) -> None:  # noqa: N802
     self.use = trigger_counter_use
 
 
-def SP_trigger_always(ent: Any) -> None:  # noqa: N802
+def spawn_trigger_always(ent: Any) -> None:
     """Fires at the level's start, after a delay so that its targets exist."""
     if not ent:
         return
@@ -286,7 +286,7 @@ def trigger_push_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         g_utils.free_edict(self)
 
 
-def SP_trigger_push(self: Any) -> None:  # noqa: N802
+def spawn_trigger_push(self: Any) -> None:
     if not self:
         return
     init_trigger(self)
@@ -331,7 +331,7 @@ def hurt_use(self: Any, other: Any, activator: Any) -> None:
         self.use = None
 
 
-def SP_trigger_hurt(self: Any) -> None:  # noqa: N802
+def spawn_trigger_hurt(self: Any) -> None:
     if not self:
         return
     init_trigger(self)
@@ -351,7 +351,7 @@ def trigger_gravity_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     other.gravity = self.gravity
 
 
-def SP_trigger_gravity(self: Any) -> None:  # noqa: N802
+def spawn_trigger_gravity(self: Any) -> None:
     if not self:
         return
     if g_main.st.gravity is None:
@@ -381,7 +381,7 @@ def trigger_monsterjump_touch(self: Any, other: Any, plane: Any, surf: Any) -> N
     other.velocity[2] = self.movedir[2]  # the height
 
 
-def SP_trigger_monsterjump(self: Any) -> None:  # noqa: N802
+def spawn_trigger_monsterjump(self: Any) -> None:
     if not self:
         return
     if not self.speed:

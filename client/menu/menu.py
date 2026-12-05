@@ -21,7 +21,8 @@ from client.sound import music
 from client.sound import sound as sound_c
 from client.sound.music import MusicStatus
 from client.vid import vid
-from common import clientserver, cmdparser, cvar
+from common import clientserver
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 
@@ -54,7 +55,7 @@ def active_menu() -> qmenu.MenuFramework | None:
 
 def is_game(name: str) -> bool:
     """Whether the game directory is name ("" is the base game)."""
-    game = cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
     return game.string == name or (name == common_h.BASEDIRNAME and game.string == "")
 
 
@@ -68,7 +69,7 @@ def draw_banner(name: str | None) -> None:
 
 
 def _ogg_paused_with_game(status: int) -> bool:
-    return (cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == status
+    return (engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == status
             and not cl_main.cl.attract_loop)
 
 
@@ -82,7 +83,7 @@ def force_menu_off() -> None:
     stack.layers.clear()
     cl_main.cls.key_dest = client_h.KeyDest.GAME
     cl_keyboard.keys.mark_all_up()
-    cvar.Cvar_Set("paused", "0")
+    engine.cvars.set("paused", "0")
 
 
 def pop_menu(silent: bool = False) -> None:
@@ -101,17 +102,17 @@ def pop_menu(silent: bool = False) -> None:
     if not stack.layers:
         force_menu_off()
         if _ogg_paused_with_game(MusicStatus.PAUSE):
-            cmdparser.Cbuf_AddText("ogg toggle\n")
+            engine.commands.add_text("ogg toggle\n")
 
 
 def push_menu(framework: qmenu.MenuFramework | None) -> None:
     """Opens a menu; opening the active one closes it."""
     if framework is None:
         return
-    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
-        cvar.Cvar_Set("paused", "1")
+    if engine.cvars.value("maxclients") == 1 and clientserver.server_state():
+        engine.cvars.set("paused", "1")
     if _ogg_paused_with_game(MusicStatus.PLAY):
-        cmdparser.Cbuf_AddText("ogg toggle\n")
+        engine.commands.add_text("ogg toggle\n")
     if active_menu() is framework:
         pop_menu()
         return
@@ -213,10 +214,10 @@ def init() -> None:
                 | multiplayer.COMMANDS | player_config.COMMANDS
                 | {"menu_video": videomenu.open_menu})
     for name, function in commands.items():
-        cmdparser.Cmd_AddCommand(name, function)
+        engine.commands.add_command(name, function)
     # the address book's cvars, so its entries are kept without opening it
     for index in range(client_h.NUM_ADDRESSBOOK_ENTRIES):
-        cvar.Cvar_Get(f"adr{index}", "", shared.CVAR_ARCHIVE)
+        engine.cvars.get(f"adr{index}", "", shared.CVAR_ARCHIVE)
     for i in range(NUM_CURSOR_FRAMES):
         name = f"m_cursor{i}"
         vid.find_pic(name)

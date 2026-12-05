@@ -20,7 +20,8 @@ from client.menu import menu
 from client.sound import music
 from client.sound.music import MusicStatus
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, filesystem
+from common import clientserver, filesystem
+from common.engine import engine
 from common.header import common as common_h
 
 INPUT_INDICATOR = ord("]")  # the prompt in front of the typed line
@@ -197,8 +198,8 @@ def draw_alt_string(x: float, y: float, text: str, scale: float) -> None:
 
 def _toggle_music(playing: int) -> None:
     """Pauses or resumes the music with the game, if ogg_pausewithgame."""
-    if cvar.Cvar_VariableValue("ogg_pausewithgame") == 1 and music.player.status == playing:
-        cmdparser.Cbuf_AddText("ogg toggle\n")
+    if engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == playing:
+        engine.commands.add_text("ogg toggle\n")
 
 
 def toggle_console() -> None:
@@ -206,10 +207,10 @@ def toggle_console() -> None:
     cl_screen.end_loading_plaque()
     cls = cl_main.cls
     if cl_main.cl.attract_loop:
-        cmdparser.Cbuf_AddText("killserver\n")
+        engine.commands.add_text("killserver\n")
         return
     if cls.state == client_h.ConnectionState.DISCONNECTED:
-        cmdparser.Cbuf_AddText("d1\n")  # start the demo loop again
+        engine.commands.add_text("d1\n")  # start the demo loop again
         return
 
     cl_keyboard.command_line.clear()
@@ -217,12 +218,12 @@ def toggle_console() -> None:
     was_down = cls.key_dest == client_h.KeyDest.CONSOLE
     menu.force_menu_off()  # (sets key_dest)
     if was_down:
-        cvar.Cvar_Set("paused", "0")
+        engine.cvars.set("paused", "0")
         _toggle_music(MusicStatus.PAUSE)
     else:
         cls.key_dest = client_h.KeyDest.CONSOLE
-        if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
-            cvar.Cvar_Set("paused", "1")
+        if engine.cvars.value("maxclients") == 1 and clientserver.server_state():
+            engine.cvars.set("paused", "1")
             _toggle_music(MusicStatus.PLAY)
 
 
@@ -245,18 +246,18 @@ def _message_mode(team: bool) -> None:
 
 def dump() -> None:
     """The condump command: writes the scrollback to <gamedir>/<name>.txt."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("usage: condump <filename>\n")
         return
     if console.linewidth >= 1024:
         clientserver.printf("con.linewidth too large!\n")
         return
     # a server can stuff this command: keep the file in the game directory
-    if ".." in cmdparser.Cmd_Argv(1):
+    if ".." in engine.commands.arg(1):
         clientserver.printf("Refusing to dump to a path with ..\n")
         return
 
-    name = f"{filesystem.gamedir()}/{cmdparser.Cmd_Argv(1)}.txt"
+    name = f"{filesystem.gamedir()}/{engine.commands.arg(1)}.txt"
     clientserver.printf("Dumped console text to %s.\n", name)
     filesystem.create_path(name)
     try:
@@ -280,9 +281,9 @@ def init() -> None:
     console.linewidth = -1
     check_resize()
     clientserver.printf("Console initialized.\n")
-    console.notifytime = cvar.Cvar_Get("con_notifytime", "3", 0)
+    console.notifytime = engine.cvars.get("con_notifytime", "3", 0)
     for name, command in COMMANDS.items():
-        cmdparser.Cmd_AddCommand(name, command)
+        engine.commands.add_command(name, command)
     console.initialized = True
 
 

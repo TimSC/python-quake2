@@ -37,29 +37,29 @@ cache = model_cache.ModelCache(model_cache.ModelHooks(
     create_surface_lightmap=lambda surface: gl3_lightmap.create_surface_lightmap(surface),
     build_polygon=lambda mod, surface: gl3_lightmap.build_polygon_from_surface(mod, surface),
     end_lightmaps=lambda: gl3_lightmap.end_building_lightmaps(),
-    load_file=lambda name: gl3_main.ri.FS_LoadFile(name),
-    free_file=lambda buf: gl3_main.ri.FS_FreeFile(buf),
-    cvar_get=lambda *args: gl3_main.ri.Cvar_Get(*args),
+    load_file=lambda name: gl3_main.ri.load_file(name),
+    free_file=lambda buf: gl3_main.ri.free_file(buf),
+    cvar_get=lambda *args: gl3_main.ri.cvar_get(*args),
 ))
 
 
-def GL3_Mod_Init() -> None:  # noqa: N802
+def init_models() -> None:
     cache.init()
 
 
-def GL3_Mod_ClusterPVS(cluster: int, model_: ref_shared.Model):  # noqa: N802
+def cluster_pvs(cluster: int, model_: ref_shared.Model):
     return cache.cluster_pvs(cluster, model_)
 
 
-def GL3_Mod_Modellist_f() -> None:  # noqa: N802
+def model_list_command() -> None:
     cache.list_command()
 
 
-def GL3_Mod_FreeAll() -> None:  # noqa: N802
+def free_all_models() -> None:
     cache.free_all()
 
 
-def GL3_BeginRegistration(map_name: str) -> None:  # noqa: N802
+def begin_registration(map_name: str) -> None:
     """Specifies the model that will be used as the world."""
     gl3_main.view.old_cluster = -1  # force markleafs
     gl3_main.state.current_lightmap = -1
@@ -67,9 +67,9 @@ def GL3_BeginRegistration(map_name: str) -> None:  # noqa: N802
     gl3_main.view.cluster = -1
 
 
-def GL3_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
+def register_model(name: str) -> ref_shared.Model | None:
     return cache.register(name, gl3_main.view.world_model)
 
 
-def GL3_EndRegistration() -> None:  # noqa: N802
+def end_registration() -> None:
     cache.end_registration(gl3_image.image_has_free_space, gl3_image.free_unused_images)

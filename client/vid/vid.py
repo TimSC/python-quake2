@@ -16,7 +16,8 @@ from client import cl_keyboard, cl_main, cl_tempentities, ref
 from client.refresh import renderer
 from client.sound import sound as sound_c
 from client.vid.window import game_window
-from common import clientserver, cmdparser, cvar, filesystem, stringlib
+from common import clientserver, filesystem, stringlib
+from common.engine import engine
 from common.header import shared
 
 # ------------------------------------------------------------ screenshots
@@ -31,16 +32,16 @@ def write_screenshot(width: int, height: int, comp: int, data: Any) -> None:
     """
     image_format = 0
     quality = 85
-    argc = cmdparser.Cmd_Argc()
+    argc = engine.commands.argc()
     if argc > 1:
-        requested = cmdparser.Cmd_Argv(1).lower()
+        requested = engine.commands.arg(1).lower()
         if requested not in SCREENSHOT_FORMATS:
             clientserver.printf("the (optional) second argument to 'screenshot' is the format, "
                                 "one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
             return
         image_format = SCREENSHOT_FORMATS.index(requested)
         if argc > 2:
-            text = cmdparser.Cmd_Argv(2)
+            text = engine.commands.arg(2)
             if any(c < "0" or c > "9" for c in text):
                 clientserver.printf("The (optional!) third argument to 'screenshot' is jpg "
                                     "quality, a number between 1 and 100\n")
@@ -223,7 +224,7 @@ class Video:
                     clientserver.error(shared.ERR_FATAL, "No usable renderer found!\n")
                     return
                 clientserver.printf(f"Retrying with {RENDERER_ORDER[following]}...\n")
-                cvar.Cvar_Set("vid_renderer", RENDERER_ORDER[following])
+                engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
             cl_main.cls.disable_screen = False
         elif kind == ref.RestartKind.PARTIAL:
             cl_main.cl.refresh_prepped = False
@@ -233,15 +234,15 @@ class Video:
         # forces one for the tests; it is set, as other modules register the
         # cvar with its default first.
         self.cvars = VideoCvars(
-            gamma=cvar.Cvar_Get("vid_gamma", "1", shared.CVAR_ARCHIVE),
-            fullscreen=cvar.Cvar_Get("vid_fullscreen", "0", shared.CVAR_ARCHIVE),
-            renderer=cvar.Cvar_Get("vid_renderer", "gl1", shared.CVAR_ARCHIVE))
+            gamma=engine.cvars.get("vid_gamma", "1", shared.CVAR_ARCHIVE),
+            fullscreen=engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE),
+            renderer=engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE))
         forced = os.environ.get("Q2_RENDERER", "")
         if forced:
-            cvar.Cvar_Set("vid_renderer", forced)
-        cmdparser.Cmd_AddCommand("vid_restart", self._restart_command)
-        cmdparser.Cmd_AddCommand("vid_listmodes", _list_modes_command)
-        cmdparser.Cmd_AddCommand("r_listmodes", _list_modes_command)  # as r_mode
+            engine.cvars.set("vid_renderer", forced)
+        engine.commands.add_command("vid_restart", self._restart_command)
+        engine.commands.add_command("vid_listmodes", _list_modes_command)
+        engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
         # the window system's support, not the renderer
         if not game_window.init():
             clientserver.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
@@ -257,7 +258,7 @@ def renderer_cvar() -> Any:
     (the menus and cinematics may ask first)."""
     if video.cvars is not None:
         return video.cvars.renderer
-    return cvar.Cvar_Get("vid_renderer", "gl1", shared.CVAR_ARCHIVE)
+    return engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE)
 
 
 def has_renderer(name: str) -> bool:
@@ -277,28 +278,26 @@ def _renderer_imports() -> ref.RefImport:
     from client.menu import videomenu  # here: the menus need the client loaded
 
     ri = ref.RefImport()
-    ri.Cmd_AddCommand = cmdparser.Cmd_AddCommand
-    ri.Cmd_Argc = cmdparser.Cmd_Argc
-    ri.Cmd_Argv = cmdparser.Cmd_Argv
-    ri.Cmd_ExecuteText = cmdparser.Cbuf_ExecuteText
-    ri.Cmd_RemoveCommand = cmdparser.Cmd_RemoveCommand
-    ri.Cvar_Get = cvar.Cvar_Get
-    ri.Cvar_Set = cvar.Cvar_Set
-    ri.Cvar_SetValue = cvar.Cvar_SetValue
-    ri.FS_FreeFile = filesystem.free_file
-    ri.FS_Gamedir = filesystem.gamedir
-    ri.FS_LoadFile = filesystem.load_file
-    ri.Sys_Error = clientserver.error
-    ri.Vid_GetModeInfo = _mode_info
-    ri.Vid_MenuInit = videomenu.init
-    ri.Vid_WriteScreenshot = write_screenshot
-    ri.Vid_RequestRestart = video.request_restart
-    # id's imports, which the old renderer code still reads
-    ri.Com_VPrintf = clientserver.vprintf
-    ri.Con_Printf = _print
+    ri.add_command = engine.commands.add_command
+    ri.argc = engine.commands.argc
+    ri.argv = engine.commands.arg
+    ri.execute_text = engine.commands.execute_text
+    ri.remove_command = engine.commands.remove_command
+    ri.cvar_get = engine.cvars.get
+    ri.cvar_set = engine.cvars.set
+    ri.cvar_set_value = engine.cvars.set_value
+    ri.free_file = filesystem.free_file
+    ri.load_file = filesystem.load_file
+    ri.error = clientserver.error
+    ri.mode_info = _mode_info
+    ri.menu_init = videomenu.init
+    ri.write_screenshot = write_screenshot
+    ri.request_restart = video.request_restart
+    # console output (only some renderer messages)
+    ri.print = _print
     # Yamagi's, for gl3
-    ri.GLimp_InitGraphics = game_window.init_graphics
-    ri.GLimp_GetDesktopMode = game_window.desktop_mode
+    ri.init_graphics = game_window.init_graphics
+    ri.desktop_mode = game_window.desktop_mode
     return ri
 
 

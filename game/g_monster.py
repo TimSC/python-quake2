@@ -13,9 +13,8 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
-from common.shared import rand
 from game import g_ai, g_combat, g_items, g_main, g_utils, g_weapon
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT

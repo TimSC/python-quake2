@@ -68,7 +68,7 @@ def prepare_for_window() -> int:
     """Sets the GL attributes for a 3.2 core, forward compatible context; the
     window's flags."""
     # pyglet loads libGL: gl3_libgl is registered (it is archived) but not used
-    gl3_main.ri.Cvar_Get("gl3_libgl", "", shared.CVAR_ARCHIVE)
+    gl3_main.ri.cvar_get("gl3_libgl", "", shared.CVAR_ARCHIVE)
     gl_context.set_window_attributes(int(gl3_main.cvars.r_msaa_samples.value))
     gl3_main.config.stencil = True
     attributes = windowing.system.gl_attributes

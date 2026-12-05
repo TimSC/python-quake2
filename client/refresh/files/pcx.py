@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from common import clientserver, filesystem, md4, stringlib
 from common.header import shared
 from q2data import FormatError
-from q2data import images as q2images
+from q2data import pcx as q2pcx
 
 # Jennell Jaquays' name, fixed in the quit screen: 98x11 palette indices of
 # baseq2's pics/quit.pcx, written at line 140, column 188 of its 320x240
@@ -113,7 +113,7 @@ def load_pcx(name: str) -> PcxImage | None:
         return None
     raw = bytes(raw)
     try:
-        image = q2images.load_pcx(raw)
+        image = q2pcx.load_pcx(raw)
     except FormatError as err:
         clientserver.printf("%s: %s %s\n", "PCX_Decode", filename, str(err))
         return None
@@ -138,7 +138,7 @@ def pcx_size(name: str) -> tuple[int, int] | None:
     if raw is None:
         return None
     try:
-        header = q2images.read_pcx_header(bytes(raw))
+        header = q2pcx.read_pcx_header(bytes(raw))
     except FormatError:
         return None
     return header.width, header.height

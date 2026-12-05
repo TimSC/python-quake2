@@ -9,7 +9,7 @@ from client.header import client as client_h
 from common.header import shared
 from q2data import md2
 
-from .builders import cube_model
+from tests.q2data.builders import cube_model
 
 
 @pytest.mark.parametrize("name", ["../x.pcx", "/etc/passwd", "c:x", ".hidden", "game.so",

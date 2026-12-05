@@ -1,7 +1,7 @@
 """The engine object: the subsystems an engine owns, wired together.
 
 It holds the cvars and the console commands so far; more subsystems move in
-as they are reworked (see docs/pythonic_plan.md, step 3). The old modules
+as they are reworked (see devdocs/pythonic_plan.md, step 3). The old modules
 reach it through ``common.engine.engine`` until their callers are given the
 engine directly.
 """
@@ -46,6 +46,13 @@ class Engine:
             cvar_names=lambda: [var.name for var in cvars.vars],
             load_file=hooks.load_file, milliseconds=hooks.milliseconds,
             forward_to_server=hooks.forward_to_server)
+
+    def register_cvar_commands(self) -> None:
+        """Clears the cvars, and adds their console commands (set, cvarlist, ...)."""
+        self.cvars.clear()
+        for name, command in self.cvars.commands().items():
+            self.commands.add_command(
+                name, lambda command=command: command(list(self.commands.argv)))
 
 
 def _hooks() -> EngineHooks:

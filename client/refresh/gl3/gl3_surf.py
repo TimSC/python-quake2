@@ -345,5 +345,5 @@ def mark_leaves() -> None:
     gl3_main.view.old_cluster2 = gl3_main.view.cluster2
     files_surf.mark_leaves(gl3_main.view.world_model, gl3_main.view.vis_frame_count,
                            gl3_main.view.cluster, gl3_main.view.cluster2,
-                           gl3_model.GL3_Mod_ClusterPVS,
+                           gl3_model.cluster_pvs,
                            bool(gl3_main.cvars.r_novis.value) or gl3_main.view.cluster == -1)

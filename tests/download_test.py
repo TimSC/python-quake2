@@ -8,7 +8,7 @@ os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from q2data import bsp, wav
-from tests.unit import builders
+from tests.q2data import builders
 
 args = sys.argv[1:]
 datadir = None

@@ -64,7 +64,7 @@ def system(monkeypatch):
                         lambda name: (len(wav), bytearray(wav)) if name.endswith(".wav")
                         else (-1, None))
     monkeypatch.setattr(sound.music, "load_as_wav", lambda name: (None, None))
-    monkeypatch.setattr(sound.wave, "read_wav_info",
+    monkeypatch.setattr(sound, "read_wav_info",
                         lambda name, data, size: WavInfo(rate=11025, width=1, channels=1,
                                                          loop_start=-1, samples=200,
                                                          data_offset=44))

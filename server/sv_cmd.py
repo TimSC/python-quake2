@@ -12,22 +12,21 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from __future__ import annotations
 
 import socket
-import struct
 
 from backends.unix import network
 from common import (
-    argproc,
     clientserver,
-    cmdparser,
-    cvar,
     filesystem,
     frame,
+    infostring,
     netchan,
     stringlib,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
+from q2data import demo as q2demo
 from server import sv_init, sv_main, sv_save, sv_send
 from server.header import server as server_h
 
@@ -52,21 +51,21 @@ def _set_master() -> None:
         clientserver.printf("Only dedicated servers use masters.\n")
         return
 
-    cvar.Cvar_Set("public", "1")  # listed in the masters
+    engine.cvars.set("public", "1")  # listed in the masters
 
     masters = sv_init.server.masters
     for i in range(1, server_h.MAX_MASTERS):
         masters[i] = common_h.NetAddress()
 
     slot = 1  # slot 0 is always the id master
-    for i in range(1, cmdparser.Cmd_Argc()):
+    for i in range(1, engine.commands.argc()):
         if slot == server_h.MAX_MASTERS:
             break
         # into the slot it goes to (the C parses into slot i, which leaves
         # a gap after a bad address)
-        adr = network.string_to_address(cmdparser.Cmd_Argv(i))
+        adr = network.string_to_address(engine.commands.arg(i))
         if adr is None:
-            clientserver.printf("Bad address: %s\n", cmdparser.Cmd_Argv(i))
+            clientserver.printf("Bad address: %s\n", engine.commands.arg(i))
             continue
         masters[slot] = adr
         if masters[slot].port == 0:
@@ -102,9 +101,9 @@ def find_client(who: str, clients: list) -> server_h.Client | str:
 
 def _set_player() -> bool:
     """Makes the client that argument 1 names the current one."""
-    if cmdparser.Cmd_Argc() < 2:
+    if engine.commands.argc() < 2:
         return False
-    who = cmdparser.Cmd_Argv(1)
+    who = engine.commands.arg(1)
     clients = sv_init.svs.clients[:sv_init.server.maxclients]
     found = find_client(who, clients)
 
@@ -122,10 +121,10 @@ def _set_player() -> bool:
 
 def _demo_map() -> None:
     """``demomap <demo.dm2>``: plays a demo (or a cinematic) on the server."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("USAGE: demomap <demoname.dm2>\n")
         return
-    sv_init.start_map(True, cmdparser.Cmd_Argv(1), False, False)
+    sv_init.start_map(True, engine.commands.arg(1), False, False)
 
 
 def _save_level_for_return() -> None:
@@ -172,10 +171,10 @@ def _game_map() -> None:
     save's levels; ``*inter.cin+jail`` clears them, plays inter.cin and
     goes to jail.bsp.
     """
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("USAGE: gamemap <map>\n")
         return
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     if len(name) >= shared.MAX_QPATH:
         clientserver.printf("gamemap is too long\n")
         return
@@ -200,12 +199,12 @@ def _game_map() -> None:
 
 def _map() -> None:
     """``map <map>``: goes to a map, with no save of the level being left."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("USAGE: map <mapname>\n")
         return
 
     # a level (not a picture, demo or cinematic) has to exist
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     if "." not in name and "$" not in name and name[:1] != "*":
         expanded = f"maps/{name}.bsp"
         if filesystem.load_file(expanded)[0] < 0:
@@ -228,7 +227,7 @@ def _kick() -> None:
     """``kick <slot or name>``."""
     if _no_server():
         return
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("Usage: kick <userid>\n")
         return
     if not _set_player():
@@ -279,12 +278,12 @@ def _status() -> None:
 
 def _console_say() -> None:
     """``say`` on a dedicated server's console."""
-    if cmdparser.Cmd_Argc() < 2:
+    if engine.commands.argc() < 2:
         return
     if _no_server():
         return
 
-    text = cmdparser.Cmd_Args()
+    text = engine.commands.args
     if text[:1] == '"':
         text = text[1:-1]
     text = f"console: {text}"[:SAY_SIZE - 1]
@@ -300,21 +299,21 @@ def _heartbeat() -> None:
 
 def _serverinfo() -> None:
     clientserver.printf("Server info settings:\n")
-    argproc.info_print(cvar.Cvar_Serverinfo())
+    infostring.print_info(engine.cvars.server_info())
 
 
 def _dump_user() -> None:
     """``dumpuser <slot or name>``: a client's info strings."""
     if _no_server():
         return
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("Usage: dumpuser <userid>\n")
         return
     if not _set_player():
         return
     clientserver.printf("userinfo\n")
     clientserver.printf("--------\n")
-    argproc.info_print(sv_init.server.client.userinfo)
+    infostring.print_info(sv_init.server.client.userinfo)
 
 
 def _signon_message() -> SizeBuffer | None:
@@ -327,7 +326,7 @@ def _signon_message() -> SizeBuffer | None:
     buf.write_long(common_h.PROTOCOL_VERSION)
     buf.write_long(sv_init.svs.spawncount)
     buf.write_byte(2)  # 2: a server demo (demos are always attract loops)
-    buf.write_string(cvar.Cvar_VariableString("gamedir"))
+    buf.write_string(engine.cvars.string("gamedir"))
     buf.write_short(-1)
     buf.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
 
@@ -347,7 +346,7 @@ def _server_record() -> None:
     For merging into demos.
     """
     svs = sv_init.svs
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("serverrecord <demoname>\n")
         return
     if svs.demofile:
@@ -356,7 +355,7 @@ def _server_record() -> None:
     if sv_init.sv.state != server_h.ServerState.GAME:
         clientserver.printf("You must be in a level to record.\n")
         return
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     if ".." in name or "/" in name or "\\" in name:
         clientserver.printf("Illegal filename.\n")
         return
@@ -378,8 +377,7 @@ def _server_record() -> None:
         return
 
     clientserver.dprintf("signon message length: %i\n", buf.cursize)
-    svs.demofile.write(struct.pack("<i", buf.cursize))
-    svs.demofile.write(bytes(buf.data[:buf.cursize]))
+    q2demo.write_block(svs.demofile, buf.data[:buf.cursize])
     # then one message a frame (sv_entities.record_demo_message)
 
 
@@ -396,7 +394,7 @@ def _kill_server() -> None:
     """Drops everyone, perhaps for a new game."""
     if not sv_init.svs.initialized:
         return
-    sv_main.SV_Shutdown("Server was killed.\n", False)
+    sv_main.shutdown("Server was killed.\n", False)
     network.net.config(False)  # closes the sockets
 
 
@@ -417,15 +415,15 @@ GAMEMODES = {  # (deathmatch, coop, singleplayer)
 
 def _gamemode() -> None:
     """``gamemode dm|coop|sp``, or ``gamemode ?`` for the current one."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("gamemode dm, coop or sp\ngamemode ? to print current info\n")
         return
 
-    arg = cmdparser.Cmd_Argv(1)
+    arg = engine.commands.arg(1)
     if arg[:1] == "?":
         modes = [mode for mode, name in (("dm", "deathmatch"), ("coop", "coop"),
                                          ("sp", "singleplayer"))
-                 if cvar.Cvar_VariableValue(name)]
+                 if engine.cvars.value(name)]
         clientserver.printf("%s\n", " ".join(modes) + " " if modes else "none")
         return
 
@@ -433,10 +431,10 @@ def _gamemode() -> None:
         clientserver.printf("unknown gamemode: '%s'\nspecify dm, coop or sp\n", arg)
         return
     for name, value in zip(("deathmatch", "coop", "singleplayer"), GAMEMODES[arg], strict=True):
-        cvar.Cvar_Set(name, value)
+        engine.cvars.set(name, value)
 
 
-def SV_InitOperatorCommands() -> None:  # noqa: N802
+def init_operator_commands() -> None:
     commands = [
         ("gamemode", _gamemode),
         ("heartbeat", _heartbeat),
@@ -461,4 +459,4 @@ def SV_InitOperatorCommands() -> None:  # noqa: N802
         ("sv", _server_command),
     ]
     for name, function in commands:
-        cmdparser.Cmd_AddCommand(name, function)
+        engine.commands.add_command(name, function)

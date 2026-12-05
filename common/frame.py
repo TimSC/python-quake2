@@ -15,20 +15,18 @@ from client.vid import vid
 from common import (
     argproc,
     clientserver,
-    cmdparser,
     collision,
-    cvar,
     errors,
     filesystem,
     frame_timing,
     netchan,
+    rand,
     stringlib,
     zone,
 )
 from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from common.shared import rand
 from server import sv_main
 
 HELP_ARGS = ("--help", "-h", "-help", "-?", "/?")
@@ -125,13 +123,51 @@ def check_for_help(argv: list[str]) -> bool:
     return True
 
 
+def add_early_commands(clear: bool) -> None:
+    """Queues the command line's "+set name value" (before the client and
+    server start), removing them from the arguments if clear."""
+    line = argproc.command_line
+    i = 0
+    while i < line.count:
+        if line.get(i) != "+set":
+            i += 1
+            continue
+        engine.commands.add_text(f"set {line.get(i + 1)} {line.get(i + 2)}\n")
+        if clear:
+            for j in range(i, i + 3):
+                line.clear(j)
+        i += 3
+
+
+def add_late_commands() -> bool:
+    """Queues the command line's other + commands (e.g. +map base1); each runs
+    to the next + or " -". Returns whether there were any."""
+    line = argproc.command_line
+    text = " ".join(line.get(i) for i in range(1, line.count))
+    if not text:
+        return False
+    found = False
+    i = 0
+    while i < len(text) - 1:
+        if text[i] == "+":
+            i += 1
+            j = i
+            while j < len(text) and text[j] != "+" and not (text[j] == "-" and text[j - 1] == " "):
+                j += 1
+            engine.commands.add_text(text[i:j] + "\n")
+            found = True
+            i = j - 1
+        i += 1
+    return found
+
+
 def exec_configs(game_start_up: bool) -> None:
     for name in ("default.cfg", "yq2.cfg", "config.cfg", "autoexec.cfg"):
-        cmdparser.Cbuf_AddText(f"exec {name}\n")
+        engine.commands.add_text(f"exec {name}\n")
     if game_start_up:
         # the command line's +set only at the start
-        cmdparser.Cbuf_AddEarlyCommands(True)
-    cmdparser.Cbuf_Execute()
+        add_early_commands(True)
+    engine.commands.execute()
 
 
 def init() -> None:
@@ -147,25 +183,25 @@ def init() -> None:
     # the early subsystems
     argproc.command_line.load(sys.argv)
     clientserver.print_byte_order()
-    cmdparser.Cbuf_Init()
-    cmdparser.Cmd_Init()
-    cvar.Cvar_Init()
+    engine.commands.text = ""
+    engine.commands.register_builtins()
+    engine.register_cvar_commands()
     cl_keyboard.init()
 
     # the early commands twice: a basedir or cddir before the configs, and
     # the other settings after them
-    cmdparser.Cbuf_AddEarlyCommands(False)
-    cmdparser.Cbuf_Execute()
+    add_early_commands(False)
+    engine.commands.execute()
 
     # the game the command line asked for
-    game_cvar = cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    game_cvar = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
     state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
 
     filesystem.fs.init()  # after the cvars
     exec_configs(True)
-    cmdparser.Cmd_AddCommand("z_stats", zone.memory.print_stats)
+    engine.commands.add_command("z_stats", zone.memory.print_stats)
 
-    get = cvar.Cvar_Get
+    get = engine.cvars.get
     cvars.cl_maxfps = get("cl_maxfps", "-1", shared.CVAR_ARCHIVE)
     cvars.developer = get("developer", "0", 0)
     cvars.fixedtime = get("fixedtime", "0", 0)
@@ -187,17 +223,17 @@ def init() -> None:
 
     # the client's "quit" isn't there when dedicated
     if cvars.dedicated.value:
-        cmdparser.Cmd_AddCommand("quit", clientserver.quit_game)
+        engine.commands.add_command("quit", clientserver.quit_game)
 
     # the late subsystems
     netchan.init()
-    sv_main.SV_Init()
+    sv_main.init()
     cl_main.init()
 
-    if not cmdparser.Cbuf_AddLateCommands():
+    if not add_late_commands():
         # the demo loop, or the dedicated server
-        cmdparser.Cbuf_AddText("dedicated_start\n" if cvars.dedicated.value else "d1\n")
-        cmdparser.Cbuf_Execute()
+        engine.commands.add_text("dedicated_start\n" if cvars.dedicated.value else "d1\n")
+        engine.commands.execute()
     else:
         # the user asked for something explicit: drop the loading plaque
         cl_screen.end_loading_plaque()
@@ -234,7 +270,7 @@ def _update_log_stats() -> None:
         state.log_stats_file = None
     if cvars.log_stats.value:
         try:
-            state.log_stats_file = open("stats.log", "w")  # noqa: SIM115 (open while logging)
+            state.log_stats_file = open("stats.log", "w")
         except OSError:
             state.log_stats_file = None
         if state.log_stats_file:
@@ -247,7 +283,7 @@ def run_frame(usec: int) -> None:
     (the C's longjmp to abortframe)."""
     # the signal handlers' quit
     if state.quit_next_frame:
-        cmdparser.Cbuf_AddText("quit")
+        engine.commands.add_text("quit")
     try:
         _update_log_stats()
 
@@ -268,9 +304,9 @@ def run_frame(usec: int) -> None:
         # 1 to 999 frames rendered a second (the client's frame time is a
         # millisecond at least), 250 packets
         if cvars.vid_maxfps.value > 999 or cvars.vid_maxfps.value < 1:
-            cvar.Cvar_SetValue("vid_maxfps", 999)
+            engine.cvars.set_value("vid_maxfps", 999)
         if cvars.cl_maxfps.value > 250:
-            cvar.Cvar_SetValue("cl_maxfps", 250)
+            engine.cvars.set_value("cl_maxfps", 250)
 
         vsync = vid.is_vsync_active()
         is_async = cvars.cl_async.value != 0.0
@@ -283,13 +319,13 @@ def run_frame(usec: int) -> None:
 
         # the dedicated server's terminal console
         while s := system.console_input():
-            cmdparser.Cbuf_AddText(f"{s}\n")
-        cmdparser.Cbuf_Execute()
+            engine.commands.add_text(f"{s}\n")
+        engine.commands.execute()
 
         speeds = cvars.host_speeds.value
         time_before = system.milliseconds() if speeds else 0
         if packetframe:
-            sv_main.SV_Frame(clock.server_delta)
+            sv_main.run_frame(clock.server_delta)
             clock.server_ran()
         time_between = system.milliseconds() if speeds else 0
         if packetframe or renderframe:

@@ -11,8 +11,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from __future__ import annotations
 
-import struct
-
 import numpy as np
 
 from common import clientserver, collision, filesystem, frame, mathlib, netchan
@@ -20,6 +18,8 @@ from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
 from game.header import game as game_h
+from q2data import FormatError
+from q2data import demo as q2demo
 from server import sv_entities, sv_init, sv_main, sv_user
 from server.header import server as server_h
 
@@ -266,7 +266,7 @@ def _demo_completed() -> None:
     if sv_init.sv.demofile:
         filesystem.close_file(sv_init.sv.demofile)
         sv_init.sv.demofile = 0
-    sv_user.SV_Nextserver()
+    sv_user.next_server()
 
 
 def _rate_drop(c: server_h.Client) -> bool:
@@ -285,17 +285,12 @@ def _next_demo_chunk() -> bytes | None:
     if sv_init.server.cvars.paused.value:
         return b""
 
-    data = filesystem.read_chunks(4, 1, sv_init.sv.demofile)
-    if len(data) != 4:
-        return None
-    n = struct.unpack("<i", data)[0]
-    if n == -1:
-        return None
-    if n > common_h.MAX_MSGLEN:
+    demofile = sv_init.sv.demofile
+    try:
+        return q2demo.read_block(lambda size: filesystem.read_chunks(size, 1, demofile))
+    except FormatError:
         clientserver.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
-
-    msg = filesystem.read_chunks(n, 1, sv_init.sv.demofile)
-    return msg if len(msg) == n else None
+        return None
 
 
 def _send_disconnect(c: server_h.Client) -> None:

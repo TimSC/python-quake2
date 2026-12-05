@@ -9,7 +9,8 @@ from client.header import client as client_h
 from client.header import keyboard as kb
 from client.menu import menu, qmenu
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, filesystem
+from common import clientserver, filesystem
+from common.engine import engine
 from common.header import common as common_h
 from server import sv_main
 
@@ -73,10 +74,10 @@ class ModsMenu:
             return
         if clientserver.server_state():
             # as killserver, but without latching the cvars
-            sv_main.SV_Shutdown("Server is changing games.\n", False)
+            sv_main.shutdown("Server is changing games.\n", False)
             network.net.config(False)
         # through the command buffer, so a running server has time to shut down
-        cmdparser.Cbuf_AddText(f"game {self.mods[index]}\n")
+        engine.commands.add_text(f"game {self.mods[index]}\n")
         menu.stack.start_demo_loop = True  # the demos of the new game
         menu.force_menu_off()
 
@@ -104,15 +105,15 @@ game = qmenu.MenuFramework()
 
 def _start_game(skill: str) -> qmenu.Hook:
     def callback(_: object) -> None:
-        cvar.Cvar_ForceSet("skill", skill)
+        engine.cvars.set("skill", skill, force=True)
         if cl_main.cls.state not in (client_h.ConnectionState.DISCONNECTED,
                                      client_h.ConnectionState.UNINITIALIZED):
             cl_network.disconnect()
         cl_main.cl.server_count = -1  # no updates; the cinematic starts
         menu.force_menu_off()
-        cvar.Cvar_SetValue("deathmatch", 0)
-        cvar.Cvar_SetValue("coop", 0)
-        cmdparser.Cbuf_AddText("loading ; killserver ; wait ; newgame\n")
+        engine.cvars.set_value("deathmatch", 0)
+        engine.cvars.set_value("coop", 0)
+        engine.commands.add_text("loading ; killserver ; wait ; newgame\n")
         cl_main.cls.key_dest = client_h.KeyDest.GAME
     return callback
 
@@ -234,7 +235,7 @@ class SaveMenu:
 
     def _load(self, item: qmenu.MenuItem) -> None:
         slot = item.localdata[0]
-        cmdparser.Cbuf_AddText("load quick\n" if slot == QUICKSAVE else f"load save{slot}\n")
+        engine.commands.add_text("load quick\n" if slot == QUICKSAVE else f"load save{slot}\n")
         menu.force_menu_off()
 
     def _save(self, item: qmenu.MenuItem) -> None:
@@ -245,7 +246,7 @@ class SaveMenu:
                               "select\nanother one.", 2000)
             qmenu.draw_popup(320, 240, menu.popup)
             return
-        cmdparser.Cbuf_AddText(f"save save{slot}\n")
+        engine.commands.add_text(f"save save{slot}\n")
         menu.force_menu_off()
 
     def _ask_delete(self) -> None:

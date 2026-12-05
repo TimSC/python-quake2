@@ -21,18 +21,17 @@ from backends.unix import network
 from client import cl_network, cl_screen
 from common import (
     clientserver,
-    cmdparser,
     collision,
-    cvar,
     filesystem,
     frame,
     mathlib,
     pmove,
+    rand,
     stringlib,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from common.shared import rand
 from server import context, sv_game, sv_main, sv_save, sv_send, sv_world
 from server.header import server as server_h
 
@@ -131,7 +130,7 @@ def create_baseline() -> None:
 
 def check_for_savegame(isautosave: bool) -> None:
     """Loads the level's state from the current save, if the level was visited."""
-    if server.cvars.noreload.value or cvar.Cvar_VariableValue("deathmatch"):
+    if server.cvars.noreload.value or engine.cvars.value("deathmatch"):
         return
 
     name = f"{filesystem.gamedir()}/save/current/{sv.name}.sav"
@@ -161,7 +160,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
                  attractloop: bool, loadgame: bool, isautosave: bool) -> None:
     """Changes the server to a new level, taking the connected clients along."""
     if attractloop:
-        cvar.Cvar_Set("paused", "0")
+        engine.cvars.set("paused", "0")
 
     clientserver.printf("------- server initialization ------\n")
     clientserver.dprintf("SpawnServer: %s\n", name)
@@ -180,7 +179,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     sv.attractloop = attractloop
 
     sv.configstrings[shared.CS_NAME] = name  # for levels that don't set a message
-    if cvar.Cvar_VariableValue("deathmatch"):
+    if engine.cvars.value("deathmatch"):
         airaccelerate = server.cvars.airaccelerate.value
         sv.configstrings[shared.CS_AIRACCEL] = f"{airaccelerate:g}"
         pmove.airaccelerate = airaccelerate
@@ -225,7 +224,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     create_baseline()
     check_for_savegame(isautosave)
 
-    cvar.Cvar_FullSet("mapname", sv.name, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+    engine.cvars.full_set("mapname", sv.name, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
     clientserver.printf("------------------------------------\n\n")
 
 
@@ -238,24 +237,24 @@ def choose_gamemode() -> int:
     ignored = []
 
     def clear(name: str, flags: int) -> None:
-        cvar.Cvar_FullSet(name, "0", flags)
+        engine.cvars.full_set(name, "0", flags)
         ignored.append(name)
 
-    if cvar.Cvar_VariableValue("deathmatch"):
-        if cvar.Cvar_VariableValue("coop"):
+    if engine.cvars.value("deathmatch"):
+        if engine.cvars.value("coop"):
             clear("coop", SERVERINFO_LATCH)
-        if cvar.Cvar_VariableValue("singleplayer"):
+        if engine.cvars.value("singleplayer"):
             clear("singleplayer", 0)
         choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
-    elif cvar.Cvar_VariableValue("coop"):
-        if cvar.Cvar_VariableValue("singleplayer"):
+    elif engine.cvars.value("coop"):
+        if engine.cvars.value("singleplayer"):
             clear("singleplayer", 0)
         choice, gamemode = "coop", server_h.GAMEMODE_COOP
-    elif frame.cvars.dedicated.value and not cvar.Cvar_VariableValue("singleplayer"):
-        cvar.Cvar_FullSet("deathmatch", "1", SERVERINFO_LATCH)
+    elif frame.cvars.dedicated.value and not engine.cvars.value("singleplayer"):
+        engine.cvars.full_set("deathmatch", "1", SERVERINFO_LATCH)
         choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
     else:
-        cvar.Cvar_FullSet("singleplayer", "1", SERVERINFO_LATCH)
+        engine.cvars.full_set("singleplayer", "1", SERVERINFO_LATCH)
         choice, gamemode = "singleplayer", server_h.GAMEMODE_SP
 
     if ignored:
@@ -281,18 +280,18 @@ def _maxclients_for(gamemode: int) -> str | None:
 def new_game() -> None:
     """A brand new game: the game mode, the client slots, the network and the game."""
     if svs.initialized:
-        sv_main.SV_Shutdown("Server restarted\n", True)  # the clients reconnect
+        sv_main.shutdown("Server restarted\n", True)  # the clients reconnect
     else:
         cl_network.drop()  # the local client is down
         cl_screen.begin_loading_plaque()
 
-    cvar.Cvar_GetLatchedVars()  # maxclients and the like
+    engine.cvars.apply_latched()  # maxclients and the like
     svs.initialized = True
 
     gamemode = choose_gamemode()
     maxclients = _maxclients_for(gamemode)
     if maxclients is not None:
-        cvar.Cvar_FullSet("maxclients", maxclients, SERVERINFO_LATCH)
+        engine.cvars.full_set("maxclients", maxclients, SERVERINFO_LATCH)
 
     svs.gamemode = gamemode
     svs.spawncount = rand.randk()
@@ -341,15 +340,15 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
     level = levelstring
     if "+" in level:
         level, following = level.split("+", 1)
-        cvar.Cvar_Set("nextserver", f'gamemap "{following}"')
+        engine.cvars.set("nextserver", f'gamemap "{following}"')
     else:
         # the next demo, if a list of demos is playing
-        cvar.Cvar_Set("nextserver", cvar.Cvar_VariableString("nextdemo"))
-        cvar.Cvar_Set("nextdemo", "")
+        engine.cvars.set("nextserver", engine.cvars.string("nextdemo"))
+        engine.cvars.set("nextdemo", "")
 
     # the end game screen in coop
-    if cvar.Cvar_VariableValue("coop") and stringlib.caseless_equal(level, "victory.pcx"):
-        cvar.Cvar_Set("nextserver", 'gamemap "*base1"')
+    if engine.cvars.value("coop") and stringlib.caseless_equal(level, "victory.pcx"):
+        engine.cvars.set("nextserver", 'gamemap "*base1"')
 
     level, _, spawnpoint = level.partition("$")
     if level[:1] == "*":
@@ -367,6 +366,6 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
             sv_send.send_client_messages()
             sv_send.send_prep_client_messages()
         spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)
-        cmdparser.Cbuf_CopyToDefer()
+        engine.commands.copy_to_defer()
 
     sv_send.broadcast_command("reconnect\n")

@@ -14,7 +14,8 @@ from client.input.gyro import GyroSpace, LocalRoll
 from client.menu import menu, qmenu
 from client.sound import music
 from client.vid import vid
-from common import clientserver, cmdparser, cvar
+from common import clientserver
+from common.engine import engine
 from common.header import shared
 
 T = qmenu.ItemType
@@ -241,7 +242,7 @@ class BindingMenu:
             if self.accepts(key):
                 if self.scope == Filter.CONTROLLER_ALT:
                     key += kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN  # its alt button
-                cmdparser.Cbuf_InsertText(
+                engine.commands.insert_text(
                     f'bind "{cl_keyboard.key_name(key)}" "{self._command(item)}"\n')
             self._set_status()
             capture.waiting = False
@@ -297,7 +298,7 @@ def open_sticks() -> None:
     joy_layout = sdl2.backend.cvar("joy_layout").value
     layouts = FLICK_STICK_LAYOUTS if sdl2.backend.show_gyro or joy_layout > 3 else STICK_LAYOUTS
     layout = spin("layout", layouts,
-                  lambda item: cvar.Cvar_SetValue("joy_layout", int(item.curvalue)))
+                  lambda item: engine.cvars.set_value("joy_layout", int(item.curvalue)))
     layout.curvalue = int(qmenu.clamp_cvar(0, len(layouts) - 1, joy_layout))
     rows: list[tuple[int, qmenu.MenuItem]] = [(0, layout)]
     title_x = int(48 * scale)
@@ -345,16 +346,16 @@ def calibration_finished() -> None:
 
 def _set_and_reopen_gyro(name: str) -> qmenu.Hook:
     def callback(item: qmenu.ListItem) -> None:
-        cvar.Cvar_SetValue(name, item.curvalue)
+        engine.cvars.set_value(name, item.curvalue)
         reopen(open_gyro)(None)
     return callback
 
 
 def _clamp_upper_threshold(_: object) -> None:
     # the upper threshold stays at or above the lower one
-    low = cvar.Cvar_VariableValue("gyro_accel_lower_thresh")
-    value = cvar.Cvar_VariableValue("gyro_accel_upper_thresh")
-    cvar.Cvar_SetValue("gyro_accel_upper_thresh",
+    low = engine.cvars.value("gyro_accel_lower_thresh")
+    value = engine.cvars.value("gyro_accel_upper_thresh")
+    engine.cvars.set_value("gyro_accel_upper_thresh",
                        qmenu.clamp_cvar(low, gyro_settings.ACCEL_THRESHOLD[1], value))
 
 
@@ -364,23 +365,23 @@ def open_gyro() -> None:
     gyro.x = int(vid.display.width * 0.50)
     gyro.items.clear()
     mode = spin("gyro mode", GYRO_MODES,
-                lambda item: cvar.Cvar_SetValue("gyro_mode", int(item.curvalue)))
+                lambda item: engine.cvars.set_value("gyro_mode", int(item.curvalue)))
     mode.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.backend.cvar("gyro_mode").value))
     space = spin("gyro space", GYRO_SPACES, _set_and_reopen_gyro("gyro_space"))
     space.curvalue = int(qmenu.clamp_cvar(GyroSpace.LOCAL, GyroSpace.WORLD,
-                                          cvar.Cvar_VariableValue("gyro_space")))
+                                          engine.cvars.value("gyro_space")))
     rows: list[tuple[int, qmenu.MenuItem]] = [(0, mode), (10, space)]
     if space.curvalue == GyroSpace.LOCAL:
         roll = spin("local roll", GYRO_LOCAL_ROLLS,
-                    lambda item: cvar.Cvar_SetValue("gyro_local_roll", item.curvalue))
+                    lambda item: engine.cvars.set_value("gyro_local_roll", item.curvalue))
         roll.curvalue = int(qmenu.clamp_cvar(LocalRoll.OFF, LocalRoll.INVERT,
-                                             cvar.Cvar_VariableValue("gyro_local_roll")))
+                                             engine.cvars.value("gyro_local_roll")))
         rows.append((10, roll))
     sensitivity = gyro_settings.SENSITIVITY
     tighten = gyro_settings.TIGHTEN_THRESHOLD
     smooth = gyro_settings.SMOOTH_THRESHOLD
     acceleration = spin("acceleration", ONOFF_NAMES, _set_and_reopen_gyro("gyro_acceleration"))
-    acceleration.curvalue = int(cvar.Cvar_VariableValue("gyro_acceleration") > 0)
+    acceleration.curvalue = int(engine.cvars.value("gyro_acceleration") > 0)
     rows += [
         (20, slider("yaw sensitivity", "gyro_yawsensitivity", *sensitivity, absolute=True)),
         (10, slider("pitch sensitivity", "gyro_pitchsensitivity", *sensitivity, absolute=True)),
@@ -423,13 +424,13 @@ def _apply_joy_preset(_: object) -> None:
 
 
 def _set_joy_advanced(item: qmenu.ListItem) -> None:
-    cvar.Cvar_SetValue("joy_advanced", item.curvalue)
+    engine.cvars.set_value("joy_advanced", item.curvalue)
     reopen(open_joy)(None)
 
 
 def _invert_joy_pitch(item: qmenu.ListItem) -> None:
-    speed = abs(cvar.Cvar_VariableValue("joy_pitchspeed"))
-    cvar.Cvar_SetValue("joy_pitchspeed", -speed if item.curvalue else speed)
+    speed = abs(engine.cvars.value("joy_pitchspeed"))
+    engine.cvars.set_value("joy_pitchspeed", -speed if item.curvalue else speed)
 
 
 def open_joy() -> None:
@@ -444,7 +445,7 @@ def open_joy() -> None:
         preset = spin("look sensitivity", CUSTOM_PRESET_NAMES, _apply_joy_preset)
         preset.curvalue = 1
     advanced = spin("show advanced", YESNO_NAMES, _set_joy_advanced)
-    advanced.curvalue = int(cvar.Cvar_VariableValue("joy_advanced") > 0)
+    advanced.curvalue = int(engine.cvars.value("joy_advanced") > 0)
     rows: list[tuple[int, qmenu.MenuItem]] = [(0, preset), (10, advanced)]
     if advanced.curvalue:
         # the speeds can make the settings match a preset, or stop matching
@@ -458,7 +459,7 @@ def open_joy() -> None:
             (10, slider("ramp time", "joy_ramp_time", 0.0, 1.0, 0.05, "%.2f", refresh)),
         ]
     invert = spin("invert pitch", YESNO_NAMES, _invert_joy_pitch)
-    invert.curvalue = int(cvar.Cvar_VariableValue("joy_pitchspeed") < 0)
+    invert.curvalue = int(engine.cvars.value("joy_pitchspeed") < 0)
     rows.append((10, invert))
     if sdl2.backend.show_haptic:
         rows.append((20, slider("rumble intensity", "joy_haptic_magnitude", 0.0, 2.0)))
@@ -526,37 +527,37 @@ class OptionsMenu:
 
     @staticmethod
     def _setter(name: str, item: Callable[[], qmenu.ListItem]) -> qmenu.Hook:
-        return lambda _: cvar.Cvar_SetValue(name, item().curvalue)
+        return lambda _: engine.cvars.set_value(name, item().curvalue)
 
     def read_values(self) -> None:
         """The items' values from the cvars."""
-        self.ogg_shuffle.curvalue = int(cvar.Cvar_VariableValue("ogg_shuffle"))
-        self.ogg_enable.curvalue = int(cvar.Cvar_VariableValue("ogg_enable") != 0)
-        self.sound_backend.curvalue = int(cvar.Cvar_VariableValue("s_openal") == 0)
+        self.ogg_shuffle.curvalue = int(engine.cvars.value("ogg_shuffle"))
+        self.ogg_enable.curvalue = int(engine.cvars.value("ogg_enable") != 0)
+        self.sound_backend.curvalue = int(engine.cvars.value("s_openal") == 0)
         self.always_run.curvalue = int(cl_input.controls.cvars.run.value != 0)
         self.invert_mouse.curvalue = int(sdl2.backend.cvar("m_pitch").value < 0)
         self.lookstrafe.curvalue = int(sdl2.backend.cvar("lookstrafe").value != 0)
         self.freelook.curvalue = int(sdl2.backend.cvar("freelook").value != 0)
         self.crosshair.curvalue = int(qmenu.clamp_cvar(0, 3, cl_view.view.cvars.crosshair.value))
         self.crosshair_color.curvalue = nearest_crosshair_color(tuple(  # type: ignore[arg-type]
-            cvar.Cvar_VariableValue(f"crosshair_color_{c}") for c in "rgb"))
+            engine.cvars.value(f"crosshair_color_{c}") for c in "rgb"))
 
     def _set_crosshair(self, _: object) -> None:
-        cvar.Cvar_SetValue("crosshair", float(self.crosshair.curvalue))
+        engine.cvars.set_value("crosshair", float(self.crosshair.curvalue))
 
     def _set_crosshair_color(self, _: object) -> None:
         index = self.crosshair_color.curvalue
         if not 0 <= index < len(CROSSHAIR_COLORS):
             index = 0
         for channel, value in zip("rgb", CROSSHAIR_COLORS[index][1], strict=True):
-            cvar.Cvar_SetValue(f"crosshair_color_{channel}", value)
+            engine.cvars.set_value(f"crosshair_color_{channel}", value)
 
     def _invert_mouse(self, _: object) -> None:
         pitch = abs(sdl2.backend.cvar("m_pitch").value)
-        cvar.Cvar_SetValue("m_pitch", -pitch if self.invert_mouse.curvalue else pitch)
+        engine.cvars.set_value("m_pitch", -pitch if self.invert_mouse.curvalue else pitch)
 
     def _enable_ogg(self, _: object) -> None:
-        cvar.Cvar_SetValue("ogg_enable", self.ogg_enable.curvalue)
+        engine.cvars.set_value("ogg_enable", self.ogg_enable.curvalue)
         if not self.ogg_enable.curvalue:
             music.player.shutdown()
             return
@@ -567,7 +568,7 @@ class OptionsMenu:
             music.player.play_track(cl_main.cl.configstrings[shared.CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
-        cvar.Cvar_Set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")
+        engine.cvars.set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")
         qmenu.start_popup(menu.popup, "Restarting the sound system. This\n"
                           "could take up to a minute, so\nplease be patient.", 2000)
         qmenu.draw_popup(320, 240, menu.popup)
@@ -575,9 +576,9 @@ class OptionsMenu:
         cl_main.snd_restart()
 
     def _reset_defaults(self, _: object) -> None:
-        cmdparser.Cbuf_AddText("exec default.cfg\n")
-        cmdparser.Cbuf_AddText("exec yq2.cfg\n")
-        cmdparser.Cbuf_Execute()
+        engine.commands.add_text("exec default.cfg\n")
+        engine.commands.add_text("exec yq2.cfg\n")
+        engine.commands.execute()
         self.read_values()
         self.ogg_shuffle.curvalue = 0
 
@@ -607,14 +608,14 @@ class OptionsMenu:
 def _go_to_console(_: object) -> None:
     cl_screen.end_loading_plaque()
     if cl_main.cl.attract_loop:
-        cmdparser.Cbuf_AddText("killserver\n")
+        engine.commands.add_text("killserver\n")
         return
     cl_keyboard.command_line.clear()
     cl_console.console.clear_notify()
     menu.force_menu_off()
     cl_main.cls.key_dest = client_h.KeyDest.CONSOLE
-    if cvar.Cvar_VariableValue("maxclients") == 1 and clientserver.server_state():
-        cvar.Cvar_Set("paused", "1")
+    if engine.cvars.value("maxclients") == 1 and clientserver.server_state():
+        engine.cvars.set("paused", "1")
 
 
 options = OptionsMenu()

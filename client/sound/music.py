@@ -16,6 +16,7 @@ import numpy as np
 
 from client.sound.sfx import WavInfo
 from client.sound.vorbis import VorbisError, VorbisStream
+from common.engine import engine
 
 MAX_TRACKS = 128
 
@@ -60,8 +61,7 @@ class _Engine:
         "sound_c": "client.sound.sound",
         "common_h": "common.header.common",
         "shared": "common.header.shared",
-        "rand": "common.shared.rand", "clientserver": "common.clientserver",
-        "cmdparser": "common.cmdparser", "cvar": "common.cvar",
+        "rand": "common.rand", "clientserver": "common.clientserver",
         "filesystem": "common.filesystem",
     }
 
@@ -108,7 +108,7 @@ class MusicPlayer:
         or the ReRelease's trackXX.ogg, in the raw search paths."""
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        game = E.cvar.Cvar_Get("game", "", E.shared.CVAR_LATCH | E.shared.CVAR_SERVERINFO).string
+        game = engine.cvars.get("game", "", E.shared.CVAR_LATCH | E.shared.CVAR_SERVERINFO).string
         base = E.common_h.BASEDIRNAME
         if game in ("", base):
             music_dirs = [base + "/music/", "music/"]  # baseq2/music/, the GOG music dir
@@ -381,26 +381,25 @@ class MusicPlayer:
             return
         # play_track() shuffles; switch shuffle off while recovering
         shuffle = self.shuffle.value
-        E.cvar.Cvar_SetValue("ogg_shuffle", 0)
+        engine.cvars.set_value("ogg_shuffle", 0)
         self.play_track(f"{self.saved_curfile}", False, True)
         self.file.seek(self.saved_numsamples)
         self.numsamples = self.saved_numsamples
-        E.cvar.Cvar_SetValue("ogg_shuffle", shuffle)
+        engine.cvars.set_value("ogg_shuffle", shuffle)
 
     # ------------------------------------------------------- start / stop
 
     def init(self) -> None:
-        cvar, shared = E.cvar, E.shared
-        self.pausewithgame = cvar.Cvar_Get("ogg_pausewithgame", "0", shared.CVAR_ARCHIVE)
-        self.shuffle = cvar.Cvar_Get("ogg_shuffle", "0", shared.CVAR_ARCHIVE)
-        self.ignoretrack0 = cvar.Cvar_Get("ogg_ignoretrack0", "0", shared.CVAR_ARCHIVE)
-        self.volume = cvar.Cvar_Get("ogg_volume", "0.7", shared.CVAR_ARCHIVE)
-        self.enabled = cvar.Cvar_Get("ogg_enable", "1", shared.CVAR_ARCHIVE)
+        shared = E.shared
+        self.pausewithgame = engine.cvars.get("ogg_pausewithgame", "0", shared.CVAR_ARCHIVE)
+        self.shuffle = engine.cvars.get("ogg_shuffle", "0", shared.CVAR_ARCHIVE)
+        self.ignoretrack0 = engine.cvars.get("ogg_ignoretrack0", "0", shared.CVAR_ARCHIVE)
+        self.volume = engine.cvars.get("ogg_volume", "0.7", shared.CVAR_ARCHIVE)
+        self.enabled = engine.cvars.get("ogg_enable", "1", shared.CVAR_ARCHIVE)
         if self.enabled.value != 1:
             return
-        cmdparser = E.cmdparser
-        cmdparser.Cmd_AddCommand("ogg", lambda: self.command(
-            [cmdparser.Cmd_Argv(i) for i in range(cmdparser.Cmd_Argc())]))
+        engine.commands.add_command("ogg", lambda: self.command(
+            [engine.commands.arg(i) for i in range(engine.commands.argc())]))
         self.curfile = -1
         self.numsamples = 0
         self.status = MusicStatus.STOP
@@ -414,7 +413,7 @@ class MusicPlayer:
         self.stop()
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        E.cmdparser.Cmd_RemoveCommand("ogg")
+        engine.commands.remove_command("ogg")
         self.started = False
 
 

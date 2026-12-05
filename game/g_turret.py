@@ -169,7 +169,7 @@ def turret_breach_finish_init(self: Any) -> None:
     self.think(self)
 
 
-def SP_turret_breach(self: Any) -> None:  # noqa: N802
+def spawn_turret_breach(self: Any) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
@@ -199,7 +199,7 @@ def SP_turret_breach(self: Any) -> None:  # noqa: N802
     g_main.gi.linkentity(self)
 
 
-def SP_turret_base(self: Any) -> None:  # noqa: N802
+def spawn_turret_base(self: Any) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
@@ -297,7 +297,7 @@ def turret_driver_link(self: Any) -> None:
     self.flags |= local.FL_TEAMSLAVE
 
 
-def SP_turret_driver(self: Any) -> None:  # noqa: N802
+def spawn_turret_driver(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

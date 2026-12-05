@@ -8,9 +8,9 @@ from PIL import Image
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client import cl_cin, cl_main
-from q2data import images
+from q2data import pcx
 
-from .builders import gradient_palette, pattern
+from tests.q2data.builders import gradient_palette, pattern
 
 
 def files(monkeypatch, contents):
@@ -22,7 +22,7 @@ def files(monkeypatch, contents):
 def test_load_still_pcx_keeps_its_palette(monkeypatch):
     pixels = pattern(8, 4)
     palette = gradient_palette()
-    files(monkeypatch, {"pics/a.pcx": images.write_pcx(pixels, palette)})
+    files(monkeypatch, {"pics/a.pcx": pcx.write_pcx(pixels, palette)})
     still = cl_cin.load_still("pics/a.pcx")
     assert (still.width, still.height, still.bits) == (8, 4, 8)
     assert still.pixels == pixels.tobytes() and still.palette == palette.tobytes()

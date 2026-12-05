@@ -7,7 +7,8 @@ from backends.unix import system
 from client import cl_main, cl_screen, cl_view, ref
 from client.menu import main_menu, menu, multiplayer, qmenu
 from client.vid import vid
-from common import clientserver, cvar, filesystem, mathlib, stringlib
+from common import clientserver, filesystem, mathlib, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 
@@ -92,7 +93,7 @@ def model_skins(directory: str) -> list[str]:
 
 def current_rate_index() -> int:
     """The rate's entry in RATES, or the "User defined" one after them."""
-    rate = int(cvar.Cvar_VariableValue("rate"))
+    rate = int(engine.cvars.value("rate"))
     return RATES.index(rate) if rate in RATES else len(RATES)
 
 
@@ -107,7 +108,7 @@ class PlayerConfigMenu:
         self.icon = qmenu.Bitmap(type=T.BITMAP, flags=F.INACTIVE, name="")
         self.model = self._spin(70, self._model_changed)
         self.skin = self._spin(94, self._skin_changed)
-        self.handedness = self._spin(118, lambda item: cvar.Cvar_SetValue(
+        self.handedness = self._spin(118, lambda item: engine.cvars.set_value(
             "hand", float(item.curvalue)))
         self.rate = self._spin(166, self._rate_changed)
 
@@ -161,17 +162,17 @@ class PlayerConfigMenu:
 
     def _rate_changed(self, _: object) -> None:
         if 0 <= self.rate.curvalue < len(RATES):
-            cvar.Cvar_SetValue("rate", RATES[self.rate.curvalue])
+            engine.cvars.set_value("rate", RATES[self.rate.curvalue])
 
     def _close(self, _: object) -> None:
-        cvar.Cvar_Set("name", self.name.buffer)
+        engine.cvars.set("name", self.name.buffer)
         model, skin = self.selected()
         if model and skin:
-            cvar.Cvar_Set("skin", f"{model}/{skin}"[:shared.MAX_QPATH - 1])
+            engine.cvars.set("skin", f"{model}/{skin}"[:shared.MAX_QPATH - 1])
         self.free()
 
     def build(self) -> None:
-        hand = cvar.Cvar_Get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
+        hand = engine.cvars.get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
         scale = cl_screen.menu_scale()
         if not self.scan():
             qmenu.start_popup(menu.popup, "No player models\nwere found", 3000)
@@ -187,7 +188,7 @@ class PlayerConfigMenu:
         skin_index = next((i for i, name in enumerate(skins)
                            if stringlib.caseless_equal(name, skin_name)), 0)
         if hand.value < 0 or hand.value > 2:
-            cvar.Cvar_SetValue("hand", 0)
+            engine.cvars.set_value("hand", 0)
 
         self.menu.x = int(vid.display.width / 2 - 95 * scale)
         self.menu.y = int(vid.display.height / (2 * scale) - 97)
@@ -217,10 +218,10 @@ class PlayerConfigMenu:
 
     def _animate(self, entities: list[ref.Entity], time: int) -> None:
         if not self.preview_start:
-            self.preview_start = cvar.Cvar_Get("cl_model_preview_start", "84",
+            self.preview_start = engine.cvars.get("cl_model_preview_start", "84",
                                                shared.CVAR_ARCHIVE)
         if not self.preview_end:
-            self.preview_end = cvar.Cvar_Get("cl_model_preview_end", "94", shared.CVAR_ARCHIVE)
+            self.preview_end = engine.cvars.get("cl_model_preview_end", "94", shared.CVAR_ARCHIVE)
         start, end = int(self.preview_start.value), int(self.preview_end.value)
         if start >= 0 and end > start:
             for entity in entities:

@@ -12,7 +12,8 @@ from backends import windowing
 from backends.keys import Keycode, KeyMod, Scancode
 from backends.windowing import DisplayMode, Fullscreen, WindowError, WindowFlag
 from client.vid import window as game_window_module
-from common import cvar
+from common.engine import engine
+from common.engine import engine
 from common.cvars import CvarRegistry
 
 
@@ -161,7 +162,7 @@ class FakeSystem:
 @pytest.fixture
 def game(monkeypatch):
     registry = CvarRegistry()
-    monkeypatch.setattr(cvar, "registry", registry)
+    monkeypatch.setattr(engine, "cvars", registry)
     printed = []
     monkeypatch.setattr(game_window_module.clientserver, "printf", printed.append)
     renderer = SimpleNamespace(prepare_for_window=lambda: WindowFlag.OPENGL,
@@ -196,21 +197,21 @@ def test_a_window_at_the_size_asked(game):
 
 def test_msaa_halved_before_the_mode_is_given_up(game):
     window, system = game.start(failures=3)
-    cvar.Cvar_Set("r_msaa_samples", "4")
-    cvar.Cvar_Set("r_mode", "8")
+    engine.cvars.set("r_msaa_samples", "4")
+    engine.cvars.set("r_mode", "8")
     assert window.init_graphics(1, 1024, 768)
     # 4x fails, then 2x, then 1x (0 samples), then 0 works
     assert [asked[3] for asked in system.asked] == [0, 2, 1, 0]
     assert "Reverting to fullscreen r_mode 8 (1024x768) with 2x MSAA.\n" in game.printed
-    assert cvar.Cvar_VariableValue("r_msaa_samples") == 0
+    assert engine.cvars.value("r_msaa_samples") == 0
 
 
 def test_falls_back_to_a_640x480_window(game):
     window, system = game.start(failures=1)
     assert window.init_graphics(2, 1024, 768)
     assert system.asked == [(1024, 768, Fullscreen.DESKTOP, 0), (640, 480, Fullscreen.WINDOWED, 0)]
-    assert cvar.Cvar_VariableValue("r_mode") == 4
-    assert cvar.Cvar_VariableValue("vid_fullscreen") == 0
+    assert engine.cvars.value("r_mode") == 4
+    assert engine.cvars.value("vid_fullscreen") == 0
     assert (game.display.width, game.display.height) == (640, 480)
 
 
@@ -230,5 +231,5 @@ def test_refresh_rate(game):
     assert window.init_graphics(0, 640, 480)
     window.refresh_rate = -1.0
     assert window.get_refresh_rate() == 60
-    cvar.Cvar_Set("vid_displayrefreshrate", "144")
+    engine.cvars.set("vid_displayrefreshrate", "144")
     assert window.get_refresh_rate() == 144

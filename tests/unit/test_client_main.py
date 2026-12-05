@@ -10,6 +10,7 @@ import backends.unix.system  # noqa: F401
 from client import cl_main, context
 from client.header import client as client_h
 from common.header import shared
+from common.engine import engine
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ def fake_cvar(string, modified=False):
 ])
 def test_gender_from_the_skin(monkeypatch, skin, modified, gender):
     set_to = []
-    monkeypatch.setattr(cl_main.cvar, "Cvar_Set", lambda name, value: set_to.append(value))
+    monkeypatch.setattr(engine.cvars, "set", lambda name, value: set_to.append(value))
     cvars = SimpleNamespace(gender_auto=fake_cvar("1"), gender=fake_cvar("male", modified),
                             skin=fake_cvar(skin))
     monkeypatch.setattr(cl_main.client, "cvars", cvars)
@@ -63,8 +64,8 @@ def test_gender_from_the_skin(monkeypatch, skin, modified, gender):
 
 def test_setenv_as_the_c(monkeypatch):
     args = ["setenv", "Q2_TEST_VAR", "a", "b"]
-    monkeypatch.setattr(cl_main.cmdparser, "Cmd_Argc", lambda: len(args))
-    monkeypatch.setattr(cl_main.cmdparser, "Cmd_Argv", lambda i: args[i])
+    monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
+    monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     monkeypatch.delenv("Q2_TEST_VAR", raising=False)
     cl_main._setenv()
     assert os.environ["Q2_TEST_VAR"] == "a b "  # each word with a space after it
@@ -84,9 +85,9 @@ def test_cheat_cvars_reset_in_multiplayer(monkeypatch):
     monkeypatch.setattr(cl_main, "cl", cl)
     values = {name: fake_cvar(value) for name, value in cl_main.CHEAT_CVARS}
     values["timescale"].string = "2"
-    monkeypatch.setattr(cl_main.cvar, "Cvar_Get", lambda name, value, flags: values[name])
+    monkeypatch.setattr(engine.cvars, "get", lambda name, value, flags: values[name])
     set_to = []
-    monkeypatch.setattr(cl_main.cvar, "Cvar_Set", lambda name, value: set_to.append((name, value)))
+    monkeypatch.setattr(engine.cvars, "set", lambda name, value: set_to.append((name, value)))
     cl.configstrings[shared.CS_MAXCLIENTS] = "1"
     cl_main._fix_cvar_cheats()  # single player can cheat
     cl.configstrings[shared.CS_MAXCLIENTS] = "8"

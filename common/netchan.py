@@ -11,7 +11,8 @@ import time
 from typing import Any
 
 from backends.unix import network
-from common import clientserver, cvar, frame, net_channel
+from common import clientserver, frame, net_channel
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -29,10 +30,10 @@ qport: Any = None
 
 def init() -> None:
     global showpackets, showdrop, qport
-    showpackets = cvar.Cvar_Get("showpackets", "0", 0)
-    showdrop = cvar.Cvar_Get("showdrop", "0", 0)
+    showpackets = engine.cvars.get("showpackets", "0", 0)
+    showdrop = engine.cvars.get("showdrop", "0", 0)
     # a port that should be nicely random
-    qport = cvar.Cvar_Get("qport", str(int(time.time()) & 0xFFFF), shared.CVAR_NOSET)
+    qport = engine.cvars.get("qport", str(int(time.time()) & 0xFFFF), shared.CVAR_NOSET)
 
 
 def out_of_band(sock: int, adr: Any, data: bytes) -> None:

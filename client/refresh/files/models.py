@@ -120,7 +120,7 @@ def load_md2(name: str, data: bytes, skins: list[Any], find_image: FindImage) ->
         num_skins = q2md2.MAX_SKINS
 
     frames = [AliasFrame(frame.scale, frame.translate, frame.name,
-                         frame.verts.view(np.uint8).reshape((header.num_xyz, 4)))
+                         frame.vertices.view(np.uint8).reshape((header.num_xyz, 4)))
               for frame in md2.frames]
     glcmds, counts, st, xyz = _decode_glcmds(md2.glcmds)
     if glcmds and glcmds[-1] != 0:

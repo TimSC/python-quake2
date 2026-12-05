@@ -57,7 +57,7 @@ from client.sound import music
 from client.sound import sound as sound_c
 from client.sound.music import MusicStatus
 from client.sound.sfx import Sfx
-from common import cmdparser, cvar
+from common.engine import engine
 
 st = {"t0": None, "step": 0}
 
@@ -94,7 +94,7 @@ def EF():
 			assert music.player.status == MusicStatus.PAUSE
 			music.player.toggle_playback()
 			assert music.player.status == MusicStatus.PLAY
-			cvar.Cvar_SetValue("ogg_volume", 0.5)
+			engine.cvars.set_value("ogg_volume", 0.5)
 			music.player.read() # the volume goes with the next samples (S_RawSamples)
 			gain = sound_c.system.backend.stream_source.gain
 			assert abs(gain - 0.5) < 0.01, f"volume {gain}"
@@ -110,7 +110,7 @@ def EF():
 			st["t0"] = time.time()
 		elif step == 2 and t > 1:
 			st["old_backend"] = sound_c.system.backend
-			cmdparser.Cbuf_AddText("snd_restart\n")
+			engine.commands.add_text("snd_restart\n")
 			st["step"] = 3
 			st["t0"] = time.time()
 		elif step == 3 and t > 2:

@@ -16,7 +16,7 @@ Anything it can't resolve or translate is marked "# FIXME c2py".
 The output still needs reading: C integer division, struct copies and
 pointer arithmetic aren't detected.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

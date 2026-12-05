@@ -7,7 +7,7 @@ a function is left alone there).
 usage: yq_alias.py module=local [...] [--dry-run]
   e.g. yq_alias.py common.header.shared=shared common.shared.shared=shared_c
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

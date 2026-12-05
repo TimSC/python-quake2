@@ -91,7 +91,7 @@ class ConsoleOutput:
         if self.logfile is None:
             name = f"{filesystem.gamedir()}/qconsole.log"
             try:
-                self.logfile = open(name, "a" if self.logfile_active.value > 2 else "w")  # noqa: SIM115 (open for the process)
+                self.logfile = open(name, "a" if self.logfile_active.value > 2 else "w")
             except OSError:
                 self.logfile = None
         if self.logfile is not None:
@@ -166,12 +166,12 @@ def error(code: int, fmt: str, *args: Any) -> None:
         raise errors.DisconnectError(msg)
     if code == shared.ERR_DROP:
         printf("********************\nERROR: %s\n********************\n", msg)
-        sv_main.SV_Shutdown(f"Server crashed: {msg}\n", False)
+        sv_main.shutdown(f"Server crashed: {msg}\n", False)
         cl_network.drop()
         _error_recursive = False
         raise errors.DropError(msg)
 
-    sv_main.SV_Shutdown(f"Server fatal crashed: {msg}\n", False)
+    sv_main.shutdown(f"Server fatal crashed: {msg}\n", False)
     cl_main.shutdown()
     output.close_log()
     system.error(msg)
@@ -180,7 +180,7 @@ def error(code: int, fmt: str, *args: Any) -> None:
 
 def quit_game() -> None:
     printf("\n----------- shutting down ----------\n")
-    sv_main.SV_Shutdown("Server quit\n", False)
+    sv_main.shutdown("Server quit\n", False)
     system.quit_game()
 
 

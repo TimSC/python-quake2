@@ -21,7 +21,8 @@ from client.header import client as client_h
 from client.sound import music, reverb_presets
 from client.sound import sound as sound_c
 from client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
-from common import clientserver, cmdparser, collision, cvar, mathlib
+from common import clientserver, collision, mathlib
+from common.engine import engine
 from common.header import shared
 
 # avg US male height / q2PlayerHeight = 1.764 / 56.0 = 0.0315
@@ -116,8 +117,8 @@ class OpenALBackend:
     @classmethod
     def start(cls) -> Self | None:
         """Open the device and sources; report failures through the console."""
-        selected = cvar.Cvar_Get("al_device", "", shared.CVAR_ARCHIVE)
-        driver = cvar.Cvar_Get("al_driver", "libopenal.so.1", shared.CVAR_ARCHIVE)
+        selected = engine.cvars.get("al_device", "", shared.CVAR_ARCHIVE)
+        driver = engine.cvars.get("al_driver", "libopenal.so.1", shared.CVAR_ARCHIVE)
         assert selected is not None and driver is not None
         if ".." in driver.string or any(c in driver.string for c in ":/\\"):
             clientserver.printf(
@@ -688,9 +689,9 @@ class OpenALBackend:
             if self.device.get_parameter("ALC_CONNECTED"):
                 return True
             self.disconnect_frames = 1
-        elif self.disconnect_frames < int(cvar.Cvar_VariableValue("cl_maxfps") * 2.5):
+        elif self.disconnect_frames < int(engine.cvars.value("cl_maxfps") * 2.5):
             self.disconnect_frames += 1
         else:
-            cmdparser.Cbuf_AddText("snd_restart\n")
+            engine.commands.add_text("snd_restart\n")
             self.disconnect_frames = 0
         return False

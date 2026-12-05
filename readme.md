@@ -33,9 +33,11 @@ What the player sees stays the same:
 
 The game kept running after every step. The plan, and what each step
 changed and how it was checked, are in
-[docs/pythonic_plan.md](docs/pythonic_plan.md). The module files still carry
-Yamagi's names (`sv_main.py`, `gl3_draw.py`, ...), so they are easy to match
-with the C.
+[devdocs/pythonic_plan.md](devdocs/pythonic_plan.md). The second plan,
+[devdocs/pythonic_plan2.md](devdocs/pythonic_plan2.md), reorganizes the layout:
+the module files still carry Yamagi's names (`sv_main.py`, `gl3_draw.py`,
+...), some C-named layers remain, and much of the state is still in module
+globals.
 
 ## Other branches
 
@@ -51,7 +53,7 @@ with it.
 On `yquake2`, a change made only in the Python (a fix, or something C does
 differently) is marked with a `Q2PORT` comment. Bugs found on this branch
 that `yquake2` shares are listed in
-[docs/yquake2_fixes.md](docs/yquake2_fixes.md).
+[devdocs/yquake2_fixes.md](devdocs/yquake2_fixes.md).
 
 ## Features
 
@@ -158,8 +160,12 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
   map, model, image and archive files.
 
   ```
-  env/bin/python -m pytest tests/unit
+  env/bin/python -m pytest
   ```
+
+  This runs the engine's tests (`tests/unit`) and `q2data`'s
+  (`tests/q2data`). `scripts/test_q2data_wheel.sh` runs `q2data`'s against
+  its installed wheel.
 
 - **Engine tests:** these need the game data. They play maps, fight
   monsters, save and load, and run a dedicated server. They also compare
@@ -183,7 +189,7 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
 | `backends/` | the platform layer: the system, networking, the window and input events (with pyglet, in place of SDL 2), and the key codes |
 | `tests/` | unit tests, engine tests, and the C comparison harnesses |
 | `scripts/` | tools used while porting |
-| `docs/` | plans and notes |
+| `devdocs/` | plans and notes |
 | `yquake2/` | a checkout of Yamagi Quake II, the reference for behaviour (not tracked) |
 | `quake2-original/` | id Software's 3.21 C source (not tracked) |
 

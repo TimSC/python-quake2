@@ -9,7 +9,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import re
 
-MAX_TOKEN_CHARS = 1024  # a token's buffer, with its terminator
+from q2data import entities
 
 _INT_PREFIX = re.compile(r"\s*([+-]?\d+)")
 _FLOAT_PREFIX = re.compile(r"\s*([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)")
@@ -17,45 +17,8 @@ _FLOAT_PREFIX = re.compile(r"\s*([+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)")
 
 def parse_token(data: str | None, cursor: int | None) -> tuple[str, int | None]:
     """The next token in data from cursor, and the cursor after it (None at
-    the end, with an empty token). Tokens are words or quoted strings;
-    whitespace (anything up to a space) and // comments are skipped. A
-    token the C's buffer can't hold is returned empty."""
-    if data is None or cursor is None:
-        return "", None
-    # the C's text ends at its terminator, or at a NUL in it
-    end = len(data)
-    while True:
-        while cursor < end and data[cursor] <= " ":
-            if data[cursor] == "\0":
-                return "", None
-            cursor += 1
-        if cursor >= end:
-            return "", None
-        if data[cursor] == "/" and data[cursor + 1:cursor + 2] == "/":
-            while cursor < end and data[cursor] != "\n":
-                cursor += 1
-            continue
-        break
-
-    if data[cursor] == '"':
-        # to the closing quote or the end; the cursor goes past either
-        start = cursor + 1
-        close = data.find('"', start)
-        stop = end if close < 0 else close
-        nul = data.find("\0", start, stop)
-        if nul >= 0:
-            stop = nul
-        token = data[start:stop]
-        cursor = stop + 1
-    else:
-        start = cursor
-        while cursor < end and data[cursor] > " ":
-            cursor += 1
-        token = data[start:cursor]
-    token = token[:MAX_TOKEN_CHARS]
-    if len(token) == MAX_TOKEN_CHARS:
-        token = ""
-    return token, cursor
+    the end, with an empty token): Quake II's parser, ``q2data``'s."""
+    return entities.next_token(data, cursor)
 
 
 def caseless_equal(a: str | None, b: str | None) -> bool:

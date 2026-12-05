@@ -36,38 +36,38 @@ cache = model_cache.ModelCache(model_cache.ModelHooks(
     create_surface_lightmap=lambda surface: gl1_lightmap.create_surface_lightmap(surface),
     build_polygon=lambda mod, surface: gl1_lightmap.build_polygon_from_surface(mod, surface),
     end_lightmaps=lambda: gl1_lightmap.end_building_lightmaps(),
-    load_file=lambda name: gl1_main.ri.FS_LoadFile(name),
-    free_file=lambda buf: gl1_main.ri.FS_FreeFile(buf),
-    cvar_get=lambda *args: gl1_main.ri.Cvar_Get(*args),
+    load_file=lambda name: gl1_main.ri.load_file(name),
+    free_file=lambda buf: gl1_main.ri.free_file(buf),
+    cvar_get=lambda *args: gl1_main.ri.cvar_get(*args),
 ))
 
 
-def Mod_Init() -> None:  # noqa: N802
+def init_models() -> None:
     cache.init()
 
 
-def Mod_ClusterPVS(cluster: int, model_: ref_shared.Model):  # noqa: N802
+def cluster_pvs(cluster: int, model_: ref_shared.Model):
     return cache.cluster_pvs(cluster, model_)
 
 
-def Mod_Modellist_f() -> None:  # noqa: N802
+def model_list_command() -> None:
     cache.list_command()
 
 
-def Mod_FreeAll() -> None:  # noqa: N802
+def free_all_models() -> None:
     cache.free_all()
 
 
-def RI_BeginRegistration(map_name: str) -> None:  # noqa: N802
+def begin_registration(map_name: str) -> None:
     """Specifies the model that will be used as the world."""
     gl1_main.view.old_cluster = -1  # force markleafs
     gl1_main.view.world_model = cache.begin_registration(map_name)
     gl1_main.view.cluster = -1
 
 
-def RI_RegisterModel(name: str) -> ref_shared.Model | None:  # noqa: N802
+def register_model(name: str) -> ref_shared.Model | None:
     return cache.register(name, gl1_main.view.world_model)
 
 
-def RI_EndRegistration() -> None:  # noqa: N802
+def end_registration() -> None:
     cache.end_registration(gl1_image.image_has_free_space, gl1_image.free_unused_images)

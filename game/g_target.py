@@ -71,7 +71,7 @@ def use_target_tent(ent: Any, other: Any, activator: Any) -> None:
     _temp_entity(ent.style, ent.s.origin, Multicast.PVS, ("write_position", ent.s.origin))
 
 
-def SP_target_temp_entity(ent: Any) -> None:  # noqa: N802
+def spawn_target_temp_entity(ent: Any) -> None:
     if not ent:
         return
     ent.use = use_target_tent
@@ -94,7 +94,7 @@ def use_target_speaker(ent: Any, other: Any, activator: Any) -> None:
                                ent.attenuation, 0)
 
 
-def SP_target_speaker(ent: Any) -> None:  # noqa: N802
+def spawn_target_speaker(ent: Any) -> None:
     if not ent:
         return
     noise = g_main.st.noise
@@ -148,7 +148,7 @@ def use_target_help(ent: Any, other: Any, activator: Any) -> None:
         ent.nextthink = HELP_THINK_DELAY
 
 
-def SP_target_help(ent: Any) -> None:  # noqa: N802
+def spawn_target_help(ent: Any) -> None:
     if not ent or _remove_in_deathmatch(ent):
         return
     if not ent.message:
@@ -177,7 +177,7 @@ def _counted(ent: Any) -> None:
     ent.svflags = SVF_NOCLIENT
 
 
-def SP_target_secret(ent: Any) -> None:  # noqa: N802
+def spawn_target_secret(ent: Any) -> None:
     if not ent or _remove_in_deathmatch(ent):
         return
     ent.use = use_target_secret
@@ -201,7 +201,7 @@ def use_target_goal(ent: Any, other: Any, activator: Any) -> None:
     g_utils.free_edict(ent)
 
 
-def SP_target_goal(ent: Any) -> None:  # noqa: N802
+def spawn_target_goal(ent: Any) -> None:
     if not ent or _remove_in_deathmatch(ent):
         return
     ent.use = use_target_goal
@@ -234,7 +234,7 @@ def use_target_explosion(self: Any, other: Any, activator: Any) -> None:
     self.nextthink = g_main.level.time + self.delay
 
 
-def SP_target_explosion(ent: Any) -> None:  # noqa: N802
+def spawn_target_explosion(ent: Any) -> None:
     if not ent:
         return
     ent.use = use_target_explosion
@@ -267,7 +267,7 @@ def use_target_changelevel(self: Any, other: Any, activator: Any) -> None:
     p_hud.begin_intermission(self)
 
 
-def SP_target_changelevel(ent: Any) -> None:  # noqa: N802
+def spawn_target_changelevel(ent: Any) -> None:
     if not ent:
         return
     if not ent.map:
@@ -296,7 +296,7 @@ def use_target_splash(self: Any, other: Any, activator: Any) -> None:
                                 local.MOD_SPLASH)
 
 
-def SP_target_splash(self: Any) -> None:  # noqa: N802
+def spawn_target_splash(self: Any) -> None:
     if not self:
         return
     self.use = use_target_splash
@@ -326,7 +326,7 @@ def use_target_spawner(self: Any, other: Any, activator: Any) -> None:
         ent.velocity[:] = self.movedir
 
 
-def SP_target_spawner(self: Any) -> None:  # noqa: N802
+def spawn_target_spawner(self: Any) -> None:
     if not self:
         return
     self.use = use_target_spawner
@@ -352,7 +352,7 @@ def use_target_blaster(self: Any, other: Any, activator: Any) -> None:
     g_main.gi.sound(self, shared.CHAN_VOICE, self.noise_index, 1, shared.ATTN_NORM, 0)
 
 
-def SP_target_blaster(self: Any) -> None:  # noqa: N802
+def spawn_target_blaster(self: Any) -> None:
     if not self:
         return
     self.use = use_target_blaster
@@ -376,7 +376,7 @@ def trigger_crosslevel_trigger_use(self: Any, other: Any, activator: Any) -> Non
     g_utils.free_edict(self)
 
 
-def SP_target_crosslevel_trigger(self: Any) -> None:  # noqa: N802
+def spawn_target_crosslevel_trigger(self: Any) -> None:
     if not self:
         return
     self.svflags = SVF_NOCLIENT
@@ -393,7 +393,7 @@ def target_crosslevel_target_think(self: Any) -> None:
         g_utils.free_edict(self)
 
 
-def SP_target_crosslevel_target(self: Any) -> None:  # noqa: N802
+def spawn_target_crosslevel_target(self: Any) -> None:
     if not self:
         return
     if not self.delay:
@@ -509,7 +509,7 @@ def target_laser_start(self: Any) -> None:
         target_laser_off(self)
 
 
-def SP_target_laser(self: Any) -> None:  # noqa: N802
+def spawn_target_laser(self: Any) -> None:
     if not self:
         return
     # it starts a second in, once everything else has spawned
@@ -565,7 +565,7 @@ def _valid_ramp(message: str | None) -> bool:
             and message[0] != message[1])
 
 
-def SP_target_lightramp(self: Any) -> None:  # noqa: N802
+def spawn_target_lightramp(self: Any) -> None:
     if not self:
         return
     if not _valid_ramp(self.message):
@@ -621,7 +621,7 @@ def target_earthquake_use(self: Any, other: Any, activator: Any) -> None:
     self.last_move_time = 0
 
 
-def SP_target_earthquake(self: Any) -> None:  # noqa: N802
+def spawn_target_earthquake(self: Any) -> None:
     if not self:
         return
     if not self.targetname:

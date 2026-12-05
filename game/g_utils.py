@@ -14,9 +14,8 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib, stringlib
+from common import mathlib, rand, stringlib
 from common.header import shared
-from common.shared import rand
 from game import g_combat, g_main
 from game.header import local
 from game.header.game import SOLID_NOT, SVF_MONSTER

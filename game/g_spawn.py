@@ -9,7 +9,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 import importlib
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from common import stringlib
@@ -18,117 +18,120 @@ from game import g_main, g_utils
 from game.header import game as game_h
 from game.header import local
 from game.savegame import savegame
+from q2data import FormatError
+from q2data import entities as q2entities
+from q2data.entities import Entity
 
 # each class name's spawn function, by the module that has it (looked up at
 # the first spawn, when every module is loaded); func_group is an info_null,
 # the tank commander a tank
 SPAWNS: dict[str, tuple[str, str]] = {
-    "item_health": ("game.g_items", "SP_item_health"),
-    "item_health_small": ("game.g_items", "SP_item_health_small"),
-    "item_health_large": ("game.g_items", "SP_item_health_large"),
-    "item_health_mega": ("game.g_items", "SP_item_health_mega"),
-    "info_player_start": ("game.player.client", "SP_info_player_start"),
-    "info_player_deathmatch": ("game.player.client", "SP_info_player_deathmatch"),
-    "info_player_coop": ("game.player.client", "SP_info_player_coop"),
-    "info_player_intermission": ("game.player.client", "SP_info_player_intermission"),
-    "func_plat": ("game.g_func", "SP_func_plat"),
-    "func_button": ("game.g_func", "SP_func_button"),
-    "func_door": ("game.g_func", "SP_func_door"),
-    "func_door_secret": ("game.g_func", "SP_func_door_secret"),
-    "func_door_rotating": ("game.g_func", "SP_func_door_rotating"),
-    "func_rotating": ("game.g_func", "SP_func_rotating"),
-    "func_train": ("game.g_func", "SP_func_train"),
-    "func_water": ("game.g_func", "SP_func_water"),
-    "func_conveyor": ("game.g_func", "SP_func_conveyor"),
-    "func_areaportal": ("game.g_misc", "SP_func_areaportal"),
-    "func_clock": ("game.g_misc", "SP_func_clock"),
-    "func_wall": ("game.g_misc", "SP_func_wall"),
-    "func_object": ("game.g_misc", "SP_func_object"),
-    "func_timer": ("game.g_func", "SP_func_timer"),
-    "func_explosive": ("game.g_misc", "SP_func_explosive"),
-    "func_killbox": ("game.g_func", "SP_func_killbox"),
-    "trigger_always": ("game.g_trigger", "SP_trigger_always"),
-    "trigger_once": ("game.g_trigger", "SP_trigger_once"),
-    "trigger_multiple": ("game.g_trigger", "SP_trigger_multiple"),
-    "trigger_relay": ("game.g_trigger", "SP_trigger_relay"),
-    "trigger_push": ("game.g_trigger", "SP_trigger_push"),
-    "trigger_hurt": ("game.g_trigger", "SP_trigger_hurt"),
-    "trigger_key": ("game.g_trigger", "SP_trigger_key"),
-    "trigger_counter": ("game.g_trigger", "SP_trigger_counter"),
-    "trigger_elevator": ("game.g_func", "SP_trigger_elevator"),
-    "trigger_gravity": ("game.g_trigger", "SP_trigger_gravity"),
-    "trigger_monsterjump": ("game.g_trigger", "SP_trigger_monsterjump"),
-    "target_temp_entity": ("game.g_target", "SP_target_temp_entity"),
-    "target_speaker": ("game.g_target", "SP_target_speaker"),
-    "target_explosion": ("game.g_target", "SP_target_explosion"),
-    "target_changelevel": ("game.g_target", "SP_target_changelevel"),
-    "target_secret": ("game.g_target", "SP_target_secret"),
-    "target_goal": ("game.g_target", "SP_target_goal"),
-    "target_splash": ("game.g_target", "SP_target_splash"),
-    "target_spawner": ("game.g_target", "SP_target_spawner"),
-    "target_blaster": ("game.g_target", "SP_target_blaster"),
-    "target_crosslevel_trigger": ("game.g_target", "SP_target_crosslevel_trigger"),
-    "target_crosslevel_target": ("game.g_target", "SP_target_crosslevel_target"),
-    "target_laser": ("game.g_target", "SP_target_laser"),
-    "target_help": ("game.g_target", "SP_target_help"),
-    "target_lightramp": ("game.g_target", "SP_target_lightramp"),
-    "target_earthquake": ("game.g_target", "SP_target_earthquake"),
-    "target_character": ("game.g_misc", "SP_target_character"),
-    "target_string": ("game.g_misc", "SP_target_string"),
-    "worldspawn": ("game.g_spawn", "SP_worldspawn"),
-    "viewthing": ("game.g_misc", "SP_viewthing"),
-    "light": ("game.g_misc", "SP_light"),
-    "light_mine1": ("game.g_misc", "SP_light_mine1"),
-    "light_mine2": ("game.g_misc", "SP_light_mine2"),
-    "info_null": ("game.g_misc", "SP_info_null"),
-    "func_group": ("game.g_misc", "SP_info_null"),
-    "info_notnull": ("game.g_misc", "SP_info_notnull"),
-    "path_corner": ("game.g_misc", "SP_path_corner"),
-    "point_combat": ("game.g_misc", "SP_point_combat"),
-    "misc_explobox": ("game.g_misc", "SP_misc_explobox"),
-    "misc_banner": ("game.g_misc", "SP_misc_banner"),
-    "misc_satellite_dish": ("game.g_misc", "SP_misc_satellite_dish"),
-    "misc_gib_arm": ("game.g_misc", "SP_misc_gib_arm"),
-    "misc_gib_leg": ("game.g_misc", "SP_misc_gib_leg"),
-    "misc_gib_head": ("game.g_misc", "SP_misc_gib_head"),
-    "misc_insane": ("game.monster.insane.insane", "SP_misc_insane"),
-    "misc_deadsoldier": ("game.g_misc", "SP_misc_deadsoldier"),
-    "misc_viper": ("game.g_misc", "SP_misc_viper"),
-    "misc_viper_bomb": ("game.g_misc", "SP_misc_viper_bomb"),
-    "misc_bigviper": ("game.g_misc", "SP_misc_bigviper"),
-    "misc_strogg_ship": ("game.g_misc", "SP_misc_strogg_ship"),
-    "misc_teleporter": ("game.g_misc", "SP_misc_teleporter"),
-    "misc_teleporter_dest": ("game.g_misc", "SP_misc_teleporter_dest"),
-    "misc_blackhole": ("game.g_misc", "SP_misc_blackhole"),
-    "misc_eastertank": ("game.g_misc", "SP_misc_eastertank"),
-    "misc_easterchick": ("game.g_misc", "SP_misc_easterchick"),
-    "misc_easterchick2": ("game.g_misc", "SP_misc_easterchick2"),
-    "monster_berserk": ("game.monster.berserker.berserker", "SP_monster_berserk"),
-    "monster_gladiator": ("game.monster.gladiator.gladiator", "SP_monster_gladiator"),
-    "monster_gunner": ("game.monster.gunner.gunner", "SP_monster_gunner"),
-    "monster_infantry": ("game.monster.infantry.infantry", "SP_monster_infantry"),
-    "monster_soldier_light": ("game.monster.soldier.soldier", "SP_monster_soldier_light"),
-    "monster_soldier": ("game.monster.soldier.soldier", "SP_monster_soldier"),
-    "monster_soldier_ss": ("game.monster.soldier.soldier", "SP_monster_soldier_ss"),
-    "monster_tank": ("game.monster.tank.tank", "SP_monster_tank"),
-    "monster_tank_commander": ("game.monster.tank.tank", "SP_monster_tank"),
-    "monster_medic": ("game.monster.medic.medic", "SP_monster_medic"),
-    "monster_flipper": ("game.monster.flipper.flipper", "SP_monster_flipper"),
-    "monster_chick": ("game.monster.chick.chick", "SP_monster_chick"),
-    "monster_parasite": ("game.monster.parasite.parasite", "SP_monster_parasite"),
-    "monster_flyer": ("game.monster.flyer.flyer", "SP_monster_flyer"),
-    "monster_brain": ("game.monster.brain.brain", "SP_monster_brain"),
-    "monster_floater": ("game.monster.float.float", "SP_monster_floater"),
-    "monster_hover": ("game.monster.hover.hover", "SP_monster_hover"),
-    "monster_mutant": ("game.monster.mutant.mutant", "SP_monster_mutant"),
-    "monster_supertank": ("game.monster.supertank.supertank", "SP_monster_supertank"),
-    "monster_boss2": ("game.monster.boss2.boss2", "SP_monster_boss2"),
-    "monster_boss3_stand": ("game.monster.boss3.boss3", "SP_monster_boss3_stand"),
-    "monster_jorg": ("game.monster.boss3.boss31", "SP_monster_jorg"),
-    "monster_commander_body": ("game.g_misc", "SP_monster_commander_body"),
-    "turret_breach": ("game.g_turret", "SP_turret_breach"),
-    "turret_base": ("game.g_turret", "SP_turret_base"),
-    "turret_driver": ("game.g_turret", "SP_turret_driver"),
+    "item_health": ("game.g_items", "spawn_item_health"),
+    "item_health_small": ("game.g_items", "spawn_item_health_small"),
+    "item_health_large": ("game.g_items", "spawn_item_health_large"),
+    "item_health_mega": ("game.g_items", "spawn_item_health_mega"),
+    "info_player_start": ("game.player.client", "spawn_info_player_start"),
+    "info_player_deathmatch": ("game.player.client", "spawn_info_player_deathmatch"),
+    "info_player_coop": ("game.player.client", "spawn_info_player_coop"),
+    "info_player_intermission": ("game.player.client", "spawn_info_player_intermission"),
+    "func_plat": ("game.g_func", "spawn_func_plat"),
+    "func_button": ("game.g_func", "spawn_func_button"),
+    "func_door": ("game.g_func", "spawn_func_door"),
+    "func_door_secret": ("game.g_func", "spawn_func_door_secret"),
+    "func_door_rotating": ("game.g_func", "spawn_func_door_rotating"),
+    "func_rotating": ("game.g_func", "spawn_func_rotating"),
+    "func_train": ("game.g_func", "spawn_func_train"),
+    "func_water": ("game.g_func", "spawn_func_water"),
+    "func_conveyor": ("game.g_func", "spawn_func_conveyor"),
+    "func_areaportal": ("game.g_misc", "spawn_func_areaportal"),
+    "func_clock": ("game.g_misc", "spawn_func_clock"),
+    "func_wall": ("game.g_misc", "spawn_func_wall"),
+    "func_object": ("game.g_misc", "spawn_func_object"),
+    "func_timer": ("game.g_func", "spawn_func_timer"),
+    "func_explosive": ("game.g_misc", "spawn_func_explosive"),
+    "func_killbox": ("game.g_func", "spawn_func_killbox"),
+    "trigger_always": ("game.g_trigger", "spawn_trigger_always"),
+    "trigger_once": ("game.g_trigger", "spawn_trigger_once"),
+    "trigger_multiple": ("game.g_trigger", "spawn_trigger_multiple"),
+    "trigger_relay": ("game.g_trigger", "spawn_trigger_relay"),
+    "trigger_push": ("game.g_trigger", "spawn_trigger_push"),
+    "trigger_hurt": ("game.g_trigger", "spawn_trigger_hurt"),
+    "trigger_key": ("game.g_trigger", "spawn_trigger_key"),
+    "trigger_counter": ("game.g_trigger", "spawn_trigger_counter"),
+    "trigger_elevator": ("game.g_func", "spawn_trigger_elevator"),
+    "trigger_gravity": ("game.g_trigger", "spawn_trigger_gravity"),
+    "trigger_monsterjump": ("game.g_trigger", "spawn_trigger_monsterjump"),
+    "target_temp_entity": ("game.g_target", "spawn_target_temp_entity"),
+    "target_speaker": ("game.g_target", "spawn_target_speaker"),
+    "target_explosion": ("game.g_target", "spawn_target_explosion"),
+    "target_changelevel": ("game.g_target", "spawn_target_changelevel"),
+    "target_secret": ("game.g_target", "spawn_target_secret"),
+    "target_goal": ("game.g_target", "spawn_target_goal"),
+    "target_splash": ("game.g_target", "spawn_target_splash"),
+    "target_spawner": ("game.g_target", "spawn_target_spawner"),
+    "target_blaster": ("game.g_target", "spawn_target_blaster"),
+    "target_crosslevel_trigger": ("game.g_target", "spawn_target_crosslevel_trigger"),
+    "target_crosslevel_target": ("game.g_target", "spawn_target_crosslevel_target"),
+    "target_laser": ("game.g_target", "spawn_target_laser"),
+    "target_help": ("game.g_target", "spawn_target_help"),
+    "target_lightramp": ("game.g_target", "spawn_target_lightramp"),
+    "target_earthquake": ("game.g_target", "spawn_target_earthquake"),
+    "target_character": ("game.g_misc", "spawn_target_character"),
+    "target_string": ("game.g_misc", "spawn_target_string"),
+    "worldspawn": ("game.g_spawn", "spawn_worldspawn"),
+    "viewthing": ("game.g_misc", "spawn_viewthing"),
+    "light": ("game.g_misc", "spawn_light"),
+    "light_mine1": ("game.g_misc", "spawn_light_mine1"),
+    "light_mine2": ("game.g_misc", "spawn_light_mine2"),
+    "info_null": ("game.g_misc", "spawn_info_null"),
+    "func_group": ("game.g_misc", "spawn_info_null"),
+    "info_notnull": ("game.g_misc", "spawn_info_notnull"),
+    "path_corner": ("game.g_misc", "spawn_path_corner"),
+    "point_combat": ("game.g_misc", "spawn_point_combat"),
+    "misc_explobox": ("game.g_misc", "spawn_misc_explobox"),
+    "misc_banner": ("game.g_misc", "spawn_misc_banner"),
+    "misc_satellite_dish": ("game.g_misc", "spawn_misc_satellite_dish"),
+    "misc_gib_arm": ("game.g_misc", "spawn_misc_gib_arm"),
+    "misc_gib_leg": ("game.g_misc", "spawn_misc_gib_leg"),
+    "misc_gib_head": ("game.g_misc", "spawn_misc_gib_head"),
+    "misc_insane": ("game.monster.insane.insane", "spawn_misc_insane"),
+    "misc_deadsoldier": ("game.g_misc", "spawn_misc_deadsoldier"),
+    "misc_viper": ("game.g_misc", "spawn_misc_viper"),
+    "misc_viper_bomb": ("game.g_misc", "spawn_misc_viper_bomb"),
+    "misc_bigviper": ("game.g_misc", "spawn_misc_bigviper"),
+    "misc_strogg_ship": ("game.g_misc", "spawn_misc_strogg_ship"),
+    "misc_teleporter": ("game.g_misc", "spawn_misc_teleporter"),
+    "misc_teleporter_dest": ("game.g_misc", "spawn_misc_teleporter_dest"),
+    "misc_blackhole": ("game.g_misc", "spawn_misc_blackhole"),
+    "misc_eastertank": ("game.g_misc", "spawn_misc_eastertank"),
+    "misc_easterchick": ("game.g_misc", "spawn_misc_easterchick"),
+    "misc_easterchick2": ("game.g_misc", "spawn_misc_easterchick2"),
+    "monster_berserk": ("game.monster.berserker.berserker", "spawn_monster_berserk"),
+    "monster_gladiator": ("game.monster.gladiator.gladiator", "spawn_monster_gladiator"),
+    "monster_gunner": ("game.monster.gunner.gunner", "spawn_monster_gunner"),
+    "monster_infantry": ("game.monster.infantry.infantry", "spawn_monster_infantry"),
+    "monster_soldier_light": ("game.monster.soldier.soldier", "spawn_monster_soldier_light"),
+    "monster_soldier": ("game.monster.soldier.soldier", "spawn_monster_soldier"),
+    "monster_soldier_ss": ("game.monster.soldier.soldier", "spawn_monster_soldier_ss"),
+    "monster_tank": ("game.monster.tank.tank", "spawn_monster_tank"),
+    "monster_tank_commander": ("game.monster.tank.tank", "spawn_monster_tank"),
+    "monster_medic": ("game.monster.medic.medic", "spawn_monster_medic"),
+    "monster_flipper": ("game.monster.flipper.flipper", "spawn_monster_flipper"),
+    "monster_chick": ("game.monster.chick.chick", "spawn_monster_chick"),
+    "monster_parasite": ("game.monster.parasite.parasite", "spawn_monster_parasite"),
+    "monster_flyer": ("game.monster.flyer.flyer", "spawn_monster_flyer"),
+    "monster_brain": ("game.monster.brain.brain", "spawn_monster_brain"),
+    "monster_floater": ("game.monster.float.float", "spawn_monster_floater"),
+    "monster_hover": ("game.monster.hover.hover", "spawn_monster_hover"),
+    "monster_mutant": ("game.monster.mutant.mutant", "spawn_monster_mutant"),
+    "monster_supertank": ("game.monster.supertank.supertank", "spawn_monster_supertank"),
+    "monster_boss2": ("game.monster.boss2.boss2", "spawn_monster_boss2"),
+    "monster_boss3_stand": ("game.monster.boss3.boss3", "spawn_monster_boss3_stand"),
+    "monster_jorg": ("game.monster.boss3.boss31", "spawn_monster_jorg"),
+    "monster_commander_body": ("game.g_misc", "spawn_monster_commander_body"),
+    "turret_breach": ("game.g_turret", "spawn_turret_breach"),
+    "turret_base": ("game.g_turret", "spawn_turret_base"),
+    "turret_driver": ("game.g_turret", "spawn_turret_driver"),
 }
 _spawn_functions: dict[str, Callable[[Any], None]] = {}
 
@@ -230,33 +233,16 @@ def parse_field(key: str, value: str, ent: Any) -> None:
         vector[2] = 0
 
 
-def parse_edict(data: str, ent: Any, cursor: int) -> int:
-    """One entity's keys, from the opening brace to the closing one; the
-    cursor after it. An empty entity is cleared."""
-    if not ent:
-        return None
-    gi = g_main.gi
-    init = False
+def load_fields(entity: Entity, ent: Any) -> None:
+    """Sets an edict's fields (and the spawn temporaries) from an entity's
+    keys. An empty entity is cleared."""
     local.reset(g_main.st)
-    while True:
-        keyname, cursor = stringlib.parse_token(data, cursor)
-        if keyname == "}":
-            break
-        if cursor is None:
-            gi.error("ED_ParseEntity: EOF without closing brace")
-        value, cursor = stringlib.parse_token(data, cursor)
-        if cursor is None:
-            gi.error("ED_ParseEntity: EOF without closing brace")
-        if value == "}":
-            gi.error("ED_ParseEntity: closing brace without data")
-        init = True
+    for key, value in entity.pairs:
         # keys starting with an underscore are the editors' comments
-        if keyname[0] == "_":
-            continue
-        parse_field(keyname, value, ent)
-    if not init:
+        if not key.startswith("_"):
+            parse_field(key, value, ent)
+    if not entity.pairs:
         ent.clear()
-    return cursor
 
 
 def _team_members(ent: Any) -> bool:
@@ -297,6 +283,16 @@ def _inhibited(ent: Any) -> bool:
     return any(skill == level and ent.spawnflags & flag for level, flag in SKILL_FLAGS)
 
 
+def _entities(text: str) -> Iterator[Entity]:
+    """The map's entities, one at a time (each spawns before a later one's
+    error), with Quake II's error messages."""
+    try:
+        yield from q2entities.iter_entities(text)
+    except FormatError as err:
+        where = "ED_LoadFromFile" if str(err).startswith("found") else "ED_ParseEntity"
+        g_main.gi.error("%s: %s", where, str(err))
+
+
 def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
     """A new level: the game's entities from the map's entity string."""
     if mapname is None or entities is None or spawnpoint is None:
@@ -322,16 +318,10 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
 
     ent = None
     inhibited = 0
-    cursor = 0
-    while True:
-        token, cursor = stringlib.parse_token(entities, cursor)
-        if cursor is None:
-            break
-        if token[0] != "{":
-            gi.error("ED_LoadFromFile: found %s when expecting {", token)
+    for entity in _entities(entities):
         # the first is the world
         ent = g_utils.spawn() if ent else g_main.g_edicts[0]
-        cursor = parse_edict(entities, ent, cursor)
+        load_fields(entity, ent)
         # Yamagi's map fix: command's trigger_once *27 isn't left out on hard
         if (stringlib.caseless_equal(level.mapname, "command")
                 and stringlib.caseless_equal(ent.classname, "trigger_once")
@@ -467,7 +457,7 @@ LIGHT_STYLES = {
 }
 
 
-def SP_worldspawn(self: Any) -> None:  # noqa: N802
+def spawn_worldspawn(self: Any) -> None:
     """The world: the level's name, sky, music, gravity and status bar, and
     the precaches every level has.
 

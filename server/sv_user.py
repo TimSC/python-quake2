@@ -15,18 +15,17 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from common import (
-    argproc,
     clientserver,
-    cmdparser,
     crc,
-    cvar,
     entity_delta,
     filesystem,
+    infostring,
     netchan,
     sizebuf,
     stringlib,
     usercmd_delta,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -52,16 +51,16 @@ def _stufftext(msg: SizeBuffer, text: str) -> None:
 
 
 def _arg_int(i: int) -> int:
-    return stringlib.parse_int(cmdparser.Cmd_Argv(i))
+    return stringlib.parse_int(engine.commands.arg(i))
 
 
 def _same_level() -> bool:
     """Whether the command's spawn count is this level's (not one changed while connecting)."""
-    return cmdparser.Cmd_Argc() > 1 and _arg_int(1) == sv_init.svs.spawncount
+    return engine.commands.argc() > 1 and _arg_int(1) == sv_init.svs.spawncount
 
 
 def _start_arg() -> int:
-    return max(_arg_int(2), 0) if cmdparser.Cmd_Argc() > 2 else 0
+    return max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
 
 
 def _begin_demo_server() -> None:
@@ -89,7 +88,7 @@ def _new(cl: server_h.Client) -> None:
     msg.write_long(common_h.PROTOCOL_VERSION)
     msg.write_long(sv_init.svs.spawncount)
     msg.write_byte(1 if sv.attractloop else 0)
-    msg.write_string(cvar.Cvar_VariableString("gamedir"))
+    msg.write_string(engine.cvars.string("gamedir"))
 
     playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
     msg.write_short(playernum)
@@ -230,7 +229,7 @@ def _begin(cl: server_h.Client) -> None:
 
     cl.state = CS.SPAWNED
     sv_init.server.game.client_begin(sv_init.server.player)
-    cmdparser.Cbuf_InsertFromDefer()
+    engine.commands.insert_from_defer()
 
 
 def _write_download_refusal(msg: SizeBuffer) -> None:
@@ -276,8 +275,8 @@ def download_allowed(name: str) -> bool:
 
 def _begin_download(cl: server_h.Client) -> None:
     """Starts a download (from an offset, to resume one)."""
-    name = cmdparser.Cmd_Argv(1)
-    offset = max(_arg_int(2), 0) if cmdparser.Cmd_Argc() > 2 else 0
+    name = engine.commands.arg(1)
+    offset = max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
 
     if not download_allowed(name):
         _write_download_refusal(cl.netchan.message)
@@ -307,19 +306,19 @@ def _disconnect(cl: server_h.Client) -> None:
 
 
 def _show_serverinfo(cl: server_h.Client) -> None:
-    argproc.info_print(cvar.Cvar_Serverinfo())
+    infostring.print_info(engine.cvars.server_info())
 
 
-def SV_Nextserver() -> None:  # noqa: N802
+def next_server() -> None:
     """Goes on to the nextserver cvar's command (after a cinematic, demo or end picture)."""
     sv = sv_init.sv
-    if sv.state == SS.GAME or (sv.state == SS.PIC and not cvar.Cvar_VariableValue("coop")):
+    if sv.state == SS.GAME or (sv.state == SS.PIC and not engine.cvars.value("coop")):
         return  # not while playing a normal game
 
     sv_init.svs.spawncount += 1  # so another doesn't sneak in
-    v = cvar.Cvar_VariableString("nextserver")
-    cmdparser.Cbuf_AddText(f"{v}\n" if v else "killserver\n")
-    cvar.Cvar_Set("nextserver", "")
+    v = engine.cvars.string("nextserver")
+    engine.commands.add_text(f"{v}\n" if v else "killserver\n")
+    engine.cvars.set("nextserver", "")
 
 
 def _nextserver(cl: server_h.Client) -> None:
@@ -328,7 +327,7 @@ def _nextserver(cl: server_h.Client) -> None:
         clientserver.dprintf("Nextserver() from wrong level, from %s\n", cl.name)
         return  # left over from the last server
     clientserver.dprintf("Nextserver() from %s\n", cl.name)
-    SV_Nextserver()
+    next_server()
 
 
 USER_COMMANDS: dict[str, Callable[[server_h.Client], None]] = {
@@ -349,10 +348,10 @@ USER_COMMANDS: dict[str, Callable[[server_h.Client], None]] = {
 def execute_user_command(cl: server_h.Client, text: str) -> None:
     """Runs a client's string command, or hands it to the game."""
     # no $cvar expansion: clients mustn't read the server's cvars
-    cmdparser.Cmd_TokenizeString(text, False)
+    engine.commands.tokenize(text, False)
     sv_init.server.set_client(cl)
 
-    handler = USER_COMMANDS.get(cmdparser.Cmd_Argv(0))
+    handler = USER_COMMANDS.get(engine.commands.arg(0))
     if handler is not None:
         handler(cl)
     elif sv_init.sv.state == SS.GAME:

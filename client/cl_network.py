@@ -23,7 +23,8 @@ from client.menu import menu
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, errors, frame, mathlib, netchan, stringlib
+from common import clientserver, errors, frame, mathlib, netchan, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from server import sv_main
@@ -61,7 +62,7 @@ def _write_stringcmd(text: str) -> None:
 def forward_to_server() -> None:
     """Sends a command the client doesn't know to the server."""
     cls = _cls()
-    name = cmdparser.Cmd_Argv(0)
+    name = engine.commands.arg(0)
     if cls.state.value <= CA.CONNECTED.value or name[:1] in ("-", "+"):
         clientserver.printf(f'Unknown command "{name}"\n')
         return
@@ -69,20 +70,20 @@ def forward_to_server() -> None:
     msg = cls.netchan.message
     msg.write_byte(STRINGCMD)
     msg.append_text(name)
-    if cmdparser.Cmd_Argc() > 1:
+    if engine.commands.argc() > 1:
         msg.append_text(" ")
-        msg.append_text(cmdparser.Cmd_Args())
+        msg.append_text(engine.commands.args)
 
 
 def _cmd_command() -> None:
     """``cmd ...``: sends the rest of the line to the server."""
     cls = _cls()
     if cls.state not in (CA.CONNECTED, CA.ACTIVE):
-        clientserver.printf(f'Can\'t "{cmdparser.Cmd_Argv(0)}", not connected\n')
+        clientserver.printf(f'Can\'t "{engine.commands.arg(0)}", not connected\n')
         return
-    if cmdparser.Cmd_Argc() > 1:  # not the command itself
+    if engine.commands.argc() > 1:  # not the command itself
         cls.netchan.message.write_byte(STRINGCMD)
-        cls.netchan.message.append_text(cmdparser.Cmd_Args())
+        cls.netchan.message.append_text(engine.commands.args)
 
 
 def drop() -> None:
@@ -105,10 +106,10 @@ def _send_connect_packet() -> None:
         cls.connect_time = 0
         return
 
-    qport = int(cvar.Cvar_VariableValue("qport"))
-    cvar.registry.userinfo_modified = False
+    qport = int(engine.cvars.value("qport"))
+    engine.cvars.userinfo_modified = False
     request = (f"connect {common_h.PROTOCOL_VERSION:d} {qport:d} {cls.challenge:d} "
-               f'"{cvar.Cvar_Userinfo()}"\n')
+               f'"{engine.cvars.user_info()}"\n')
     netchan.out_of_band_print(NS_CLIENT, adr, request)
 
 
@@ -138,19 +139,19 @@ def check_for_resend() -> None:
 
 def _connect_command() -> None:
     """``connect <server>``."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("usage: connect <server>\n")
         return
 
     if clientserver.server_state():
         # a local server stops first (this is how saved games reconnect)
-        sv_main.SV_Shutdown("Server quit\n", False)
+        sv_main.shutdown("Server quit\n", False)
 
     network.net.config(True)  # allow remote
     disconnect()
     cls = _cls()
     cls.state = CA.CONNECTING
-    cls.server_name = cmdparser.Cmd_Argv(1)
+    cls.server_name = engine.commands.arg(1)
     cls.connect_time = -99999  # check_for_resend() fires at once
 
 
@@ -164,7 +165,7 @@ def _rcon_command() -> None:
 
     network.net.config(True)  # allow remote
 
-    words = [cmdparser.Cmd_Argv(i) for i in range(1, cmdparser.Cmd_Argc())]
+    words = [engine.commands.arg(i) for i in range(1, engine.commands.argc())]
     message = b"\xff\xff\xff\xffrcon " + _encode(password) + b" " + \
         b"".join(_encode(word) + b" " for word in words)
 
@@ -232,7 +233,7 @@ def disconnect() -> None:
 
     cl_main.write_configuration()  # for the game or mod being left
     # back to the game the player chose (a server may have used another mod)
-    cvar.Cvar_Set("game", frame.state.user_given_game)
+    engine.cvars.set("game", frame.state.user_given_game)
 
 
 def _disconnect_command() -> None:
@@ -246,16 +247,16 @@ def packet_text(text: str) -> bytes:
 
 def _packet_command() -> None:
     """``packet <destination> <contents>``."""
-    if cmdparser.Cmd_Argc() != 3:
+    if engine.commands.argc() != 3:
         clientserver.printf("packet <destination> <contents>\n")
         return
 
     network.net.config(True)  # allow remote
-    adr = _address(cmdparser.Cmd_Argv(1))
+    adr = _address(engine.commands.arg(1))
     if adr is None:
         clientserver.printf("Bad address\n")
         return
-    network.net.send_packet(NS_CLIENT, packet_text(cmdparser.Cmd_Argv(2)), adr)
+    network.net.send_packet(NS_CLIENT, packet_text(engine.commands.arg(2)), adr)
 
 
 def _changing_command() -> None:
@@ -307,15 +308,15 @@ def ping_servers() -> None:
         adr.port = DEFAULT_PORT
         netchan.out_of_band_print(NS_CLIENT, adr, query)
 
-    if not cvar.Cvar_Get("noudp", "0", shared.CVAR_NOSET).value:
+    if not engine.cvars.get("noudp", "0", shared.CVAR_NOSET).value:
         ping(common_h.NetAddressType.BROADCAST)
         clientserver.printf("pinging multicast...\n")
         ping(common_h.NetAddressType.MULTICAST6)
-    if not cvar.Cvar_Get("noipx", "0", shared.CVAR_NOSET).value:
+    if not engine.cvars.get("noipx", "0", shared.CVAR_NOSET).value:
         ping(common_h.NetAddressType.BROADCAST_IPX)
 
     for i in range(client_h.NUM_ADDRESSBOOK_ENTRIES):
-        text = cvar.Cvar_VariableString(f"adr{i}")
+        text = engine.cvars.string(f"adr{i}")
         if not text:
             continue
         clientserver.printf(f"pinging {text}...\n")
@@ -335,8 +336,8 @@ def _client_connect() -> None:
 
     netchan.setup(NS_CLIENT, cls.netchan, netchan.net_from, cls.quake_port)
     server = network.address_to_string(cls.netchan.remote_address)
-    for i in range(1, cmdparser.Cmd_Argc()):
-        arg = cmdparser.Cmd_Argv(i)
+    for i in range(1, engine.commands.argc()):
+        arg = engine.commands.arg(i)
         if arg.startswith("dlserver="):
             download.http.referer = f"quake2://{server}"[:32 - 1]
             download.http.set_server(arg[len("dlserver="):])
@@ -349,10 +350,10 @@ def _client_connect() -> None:
     # was visited before). Com_ServerState() is 2 (ss_game) for a local
     # game that is not a demo or cinematic. The game is unpaused once we
     # join, unless it was paused already; cl_loadpaused 0 turns this off.
-    if clientserver.server_state() == 2 and cvar.Cvar_VariableValue("maxclients") <= 1:
+    if clientserver.server_state() == 2 and engine.cvars.value("maxclients") <= 1:
         if cl_main.client.cvars.loadpaused.value and not cl_main.client.cvars.paused.value:
             cl_main.client.paused_at_load = True
-            cvar.Cvar_Set("paused", "1")
+            engine.cvars.set("paused", "1")
 
     _write_stringcmd("new")
     cls.state = CA.CONNECTED
@@ -363,8 +364,8 @@ def _gui_command() -> None:
     if not network.net.is_local(netchan.net_from):
         clientserver.printf("Command packet from remote host.  Ignored.\n")
         return
-    cmdparser.Cbuf_AddText(netchan.net_message.read_string())
-    cmdparser.Cbuf_AddText("\n")
+    engine.commands.add_text(netchan.net_message.read_string())
+    engine.commands.add_text("\n")
 
 
 def _print() -> None:
@@ -376,12 +377,12 @@ def _ping() -> None:
 
 
 def _challenge() -> None:
-    _cls().challenge = stringlib.parse_int(cmdparser.Cmd_Argv(1))
+    _cls().challenge = stringlib.parse_int(engine.commands.arg(1))
     _send_connect_packet()
 
 
 def _echo() -> None:
-    netchan.out_of_band_print(NS_CLIENT, netchan.net_from, cmdparser.Cmd_Argv(1))
+    netchan.out_of_band_print(NS_CLIENT, netchan.net_from, engine.commands.arg(1))
 
 
 CONNECTIONLESS: dict[str, Callable[[], None]] = {
@@ -399,9 +400,9 @@ def _connectionless_packet() -> None:
     msg = netchan.net_message
     msg.begin_reading()
     msg.read_long()  # the -1
-    cmdparser.Cmd_TokenizeString(msg.read_string_line(), False)
+    engine.commands.tokenize(msg.read_string_line(), False)
 
-    name = cmdparser.Cmd_Argv(0)
+    name = engine.commands.arg(0)
     clientserver.printf(f"{network.address_to_string(netchan.net_from)}: {name}\n")
 
     handler = CONNECTIONLESS.get(name)

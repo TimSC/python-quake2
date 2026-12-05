@@ -6,6 +6,7 @@ from types import SimpleNamespace
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
 from common.header import common as common_h
+from common.engine import engine
 from server import sv_cmd
 
 
@@ -14,9 +15,9 @@ def test_setmaster_defaults_the_port(monkeypatch):
     printed = []
     pinged = []
     monkeypatch.setattr(sv_cmd.frame, "cvars", SimpleNamespace(dedicated=SimpleNamespace(value=1)))
-    monkeypatch.setattr(sv_cmd.cvar, "Cvar_Set", lambda name, value: None)
-    monkeypatch.setattr(sv_cmd.cmdparser, "Cmd_Argc", lambda: len(args))
-    monkeypatch.setattr(sv_cmd.cmdparser, "Cmd_Argv", lambda i: args[i])
+    monkeypatch.setattr(engine.cvars, "set", lambda name, value: None)
+    monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
+    monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     monkeypatch.setattr(sv_cmd.clientserver, "printf", lambda fmt, *a: printed.append(fmt % a))
     monkeypatch.setattr(sv_cmd.netchan, "out_of_band_print",
                         lambda source, address, text: pinged.append(address))

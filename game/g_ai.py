@@ -13,10 +13,9 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
 from common.mathlib import ORIGIN
-from common.shared import rand
 from game import g_main, g_monster, g_utils
 from game.header import local
 from game.header.game import SVF_MONSTER

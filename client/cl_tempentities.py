@@ -21,11 +21,10 @@ import numpy as np
 from client import cl_effects, cl_main, cl_particles, cl_view, ref
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, mathlib, netchan
+from common import clientserver, mathlib, netchan, rand
 from common.header import common as common_h
 from common.header import shared
 from common.header.shared import TempEvent
-from common.shared import rand
 from common.sizebuf import SizeBuffer
 
 MAX_EXPLOSIONS = 64

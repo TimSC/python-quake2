@@ -20,7 +20,8 @@ from client import cl_keyboard, cl_main, cl_screen
 from client.header import keyboard as kb
 from client.input import sdl2
 from client.vid import vid
-from common import clientserver, cvar, mathlib, stringlib
+from common import clientserver, mathlib, stringlib
+from common.engine import engine
 
 RCOLUMN_OFFSET = 16
 LCOLUMN_OFFSET = -16
@@ -428,7 +429,7 @@ def slide_slider(item: Slider, direction: int) -> bool:
     if not item.cvar:
         return False
     step = item.slidestep or 0.1
-    value = cvar.Cvar_VariableValue(item.cvar)
+    value = engine.cvars.value(item.cvar)
     sign = 1.0
     if item.abs and value < 0:
         value = -value
@@ -437,7 +438,7 @@ def slide_slider(item: Slider, direction: int) -> bool:
     if (value == item.minvalue and direction == -1) or (value == item.maxvalue and direction == 1):
         return False
     value += direction * step
-    cvar.Cvar_SetValue(item.cvar, clamp_cvar(item.minvalue, item.maxvalue, value) * sign)
+    engine.cvars.set_value(item.cvar, clamp_cvar(item.minvalue, item.maxvalue, value) * sign)
     if item.callback:
         item.callback(item)
     return True
@@ -459,7 +460,7 @@ def _draw_slider(item: Slider) -> None:
     vid.draw_char_scaled(right + i * 8 + 8, y * scale, 130, scale)
 
     if item.cvar:
-        value = cvar.Cvar_VariableValue(item.cvar)
+        value = engine.cvars.value(item.cvar)
         if item.abs and value < 0:
             value = -value
         fraction = ((clamp_cvar(item.minvalue, item.maxvalue, value) - item.minvalue)

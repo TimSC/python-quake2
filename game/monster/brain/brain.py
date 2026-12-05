@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from common import rand
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -19,7 +20,6 @@ from common.header.shared import (
     CHAN_VOICE,
     CHAN_WEAPON,
 )
-from common.shared import rand
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -274,7 +274,7 @@ def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
         self.monsterinfo.currentmove = brain_move_death2
 
 
-def SP_monster_brain(self: Any) -> None:  # noqa: N802
+def spawn_monster_brain(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

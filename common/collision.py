@@ -14,11 +14,11 @@ from typing import Any
 
 import numpy as np
 
-from common import clientserver, cvar, filesystem, mathlib, md4
+from common import clientserver, filesystem, mathlib, md4
 from common import crc as crc_mod
+from common.engine import engine
 from common.header import shared
 from q2data import FormatError
-from q2data import binary as q2binary
 from q2data import bsp as q2bsp
 
 DIST_EPSILON = 0.03125  # 1/32 epsilon to keep floating point happy
@@ -708,7 +708,7 @@ class CollisionModel:
         records, count = self._counted(lump_info, q2bsp.Lump.TEXINFO, q2bsp.MAX_MAP_TEXINFO,
                                        "Map with no surfaces", "Map has too many surfaces")
         self.numtexinfo = count
-        names = q2binary.strings_field(records, "texture")
+        names = q2bsp.texture_names(records)
         flags = records["flags"].tolist()
         values = records["value"].tolist()
         for i in range(count):
@@ -890,9 +890,9 @@ class CollisionModel:
         """The map and its inline models: the world's model and the map's
         checksum. The client loading the map the server has loaded keeps
         it."""
-        self.noareas = cvar.Cvar_Get("map_noareas", "0", 0)
+        self.noareas = engine.cvars.get("map_noareas", "0", 0)
         # the C's !Cvar_VariableValue ("flushmap"): kept unless flushmap is set
-        if self.map_name == name and (clientload or not cvar.Cvar_VariableValue("flushmap")):
+        if self.map_name == name and (clientload or not engine.cvars.value("flushmap")):
             if not clientload:
                 self._close_portals()
             return self.cmodels[0], self.last_checksum  # still have the right version

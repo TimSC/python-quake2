@@ -120,3 +120,16 @@ def set_value_for_key(s: str, key: str | None, value: str | None) -> str:
         _printf("Info string length exceeded\n")
         return s
     return s + pair
+
+
+def print_info(info: str) -> None:
+    """An info string's keys and values, the keys padded to 20."""
+    parts = info[1:].split("\\") if info.startswith("\\") else info.split("\\")
+    if len(parts) % 2 and parts[-1] == "":
+        parts.pop()  # nothing after the last value's separator
+    for i in range(0, len(parts), 2):
+        _printf("%s", parts[i].ljust(20))
+        if i + 1 >= len(parts):
+            _printf("MISSING VALUE\n")
+            return
+        _printf("%s\n", parts[i + 1])

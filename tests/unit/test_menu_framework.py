@@ -8,6 +8,7 @@ import pytest
 import backends.unix.system  # noqa: F401
 from client.header import keyboard as kb
 from client.menu import qmenu
+from common.engine import engine
 
 T = qmenu.ItemType
 
@@ -64,8 +65,8 @@ def test_an_empty_name_is_a_name():
 @pytest.fixture
 def cvars(monkeypatch):
     values = {}
-    monkeypatch.setattr(qmenu.cvar, "Cvar_VariableValue", lambda name: values.get(name, 0.0))
-    monkeypatch.setattr(qmenu.cvar, "Cvar_SetValue", values.__setitem__)
+    monkeypatch.setattr(engine.cvars, "value", lambda name: values.get(name, 0.0))
+    monkeypatch.setattr(engine.cvars, "set_value", values.__setitem__)
     return values
 
 

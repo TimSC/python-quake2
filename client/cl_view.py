@@ -28,7 +28,8 @@ from client import (
 from client.header import client as client_h
 from client.sound import music
 from client.vid import vid
-from common import clientserver, cmdparser, collision, cvar, frame, mathlib, stringlib
+from common import clientserver, collision, frame, mathlib, stringlib
+from common.engine import engine
 from common.header import shared
 
 
@@ -268,8 +269,8 @@ def calc_fov(fov_x: float, width: float, height: float) -> float:
 def _render_3d_crosshair() -> None:
     """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
     light there."""
-    crosshair_3d = cvar.Cvar_Get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
-    glow = cvar.Cvar_Get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
+    crosshair_3d = engine.cvars.get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
+    glow = engine.cvars.get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
     if not crosshair_3d.value and not glow.value:
         return
     cl = cl_main.cl
@@ -277,7 +278,7 @@ def _render_3d_crosshair() -> None:
     mathlib.vector_ma(cl.refdef.vieworg, 8192, cl.v_forward, end)
     hit = cl_prediction.trace(cl.refdef.vieworg, mathlib.ORIGIN, mathlib.ORIGIN, end)
     if glow.value:
-        colors = [cvar.Cvar_Get(f"crosshair_3d_glow_{c}", default, shared.CVAR_ARCHIVE).value
+        colors = [engine.cvars.get(f"crosshair_3d_glow_{c}", default, shared.CVAR_ARCHIVE).value
                   for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
         scene.add_light(hit.endpos, glow.value, *colors)
     if crosshair_3d.value:
@@ -397,10 +398,10 @@ def _gun_prev() -> None:
 
 
 def _gun_model() -> None:
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         view.gun_model = None
         return
-    view.gun_model = vid.register_model(f"models/{cmdparser.Cmd_Argv(1)}/tris.md2")
+    view.gun_model = vid.register_model(f"models/{engine.commands.arg(1)}/tris.md2")
 
 
 def _viewpos() -> None:
@@ -420,10 +421,10 @@ COMMANDS = {
 
 def init() -> None:
     for name, command in COMMANDS.items():
-        cmdparser.Cmd_AddCommand(name, command)
+        engine.commands.add_command(name, command)
 
     def get(name: str, default: str, flags: int = shared.CVAR_ARCHIVE) -> Any:
-        return cvar.Cvar_Get(name, default, flags)
+        return engine.cvars.get(name, default, flags)
 
     view.cvars = ViewCvars(
         crosshair=get("crosshair", "0"),

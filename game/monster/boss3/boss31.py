@@ -24,7 +24,7 @@ from common.header.shared import (
     MZ2_JORG_MACHINEGUN_L1,
     MZ2_JORG_MACHINEGUN_R1,
 )
-from common.shared import flash
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, visible
 from game.g_monster import monster_fire_bfg, monster_fire_bullet, walkmonster_start
@@ -190,7 +190,7 @@ def jorg_bfg(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_BFG_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_JORG_BFG_1],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
@@ -208,7 +208,7 @@ def jorg_firebullet_right(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_R1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_R1],
                            forward, right)
     mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
@@ -226,7 +226,7 @@ def jorg_firebullet_left(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_L1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_JORG_MACHINEGUN_L1],
                            forward, right)
     mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
@@ -326,7 +326,7 @@ def jorg_checkattack(self: Any) -> bool:
     return False
 
 
-def SP_monster_jorg(self: Any) -> None:  # noqa: N802
+def spawn_monster_jorg(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

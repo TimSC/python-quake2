@@ -26,7 +26,7 @@ from common.header.shared import (
     MZ2_BOSS2_ROCKET_3,
     MZ2_BOSS2_ROCKET_4,
 )
-from common.shared import flash
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, infront
 from game.g_monster import flymonster_start, monster_fire_bullet, monster_fire_rocket
@@ -82,7 +82,7 @@ def boss2_rocket(self: Any) -> None:
     mathlib.angle_vectors(self.s.angles, forward, right, up)
     for flash_number in (MZ2_BOSS2_ROCKET_1, MZ2_BOSS2_ROCKET_2, MZ2_BOSS2_ROCKET_3,
                          MZ2_BOSS2_ROCKET_4):
-        start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
+        start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
@@ -99,7 +99,7 @@ def _fire_bullet(self: Any, flash_number: int) -> None:
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
     mathlib.angle_vectors(self.s.angles, forward, right, up)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
     mathlib.vector_subtract(target, start, forward)
@@ -277,7 +277,7 @@ def boss2_checkattack(self: Any) -> bool:
     return False
 
 
-def SP_monster_boss2(self: Any) -> None:  # noqa: N802
+def spawn_monster_boss2(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

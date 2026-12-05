@@ -21,7 +21,7 @@ to every new module. References to moved symbols are rewritten everywhere,
 also inside the moved code, and assignments through "global" to symbols now
 in another module become attribute assignments on that module.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

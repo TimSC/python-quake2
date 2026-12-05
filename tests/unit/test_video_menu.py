@@ -7,7 +7,8 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client.menu import videomenu
-from common import cvar
+from common.engine import engine
+from common.engine import engine
 from common.cvars import CvarRegistry
 from common.header import shared
 
@@ -15,7 +16,7 @@ from common.header import shared
 @pytest.fixture
 def video(monkeypatch):
     registry = CvarRegistry()
-    monkeypatch.setattr(cvar, "registry", registry)
+    monkeypatch.setattr(engine, "cvars", registry)
     vid = videomenu.vid
     monkeypatch.setattr(vid.video, "cvars", vid.VideoCvars(
         gamma=registry.get("vid_gamma", "1", 0), fullscreen=registry.get("vid_fullscreen", "0", 0),
@@ -24,7 +25,7 @@ def video(monkeypatch):
     monkeypatch.setattr(vid, "has_renderer", lambda name: name in ("gl1", "gl3"))
     monkeypatch.setattr(videomenu.qmenu.cl_screen, "menu_scale", lambda: 1)
     commands = []
-    monkeypatch.setattr(videomenu.cmdparser, "Cbuf_AddText", commands.append)
+    monkeypatch.setattr(engine.commands, "add_text", commands.append)
     monkeypatch.setattr(videomenu.menu, "force_menu_off", lambda: None)
     menu = videomenu.VideoMenu()
     return SimpleNamespace(menu=menu, registry=registry, commands=commands)

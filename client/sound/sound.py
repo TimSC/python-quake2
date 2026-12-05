@@ -15,11 +15,14 @@ import numpy as np
 from client import cl_main
 from client.header import client as client_h
 from client.sound import backend as sound_backend
-from client.sound import music, openal, wave
+from client.sound import music, openal
 from client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
-from common import clientserver, cmdparser, cvar, filesystem, mathlib, stringlib
+from common import clientserver, filesystem, mathlib, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
+from q2data import FormatError
+from q2data import wav as q2wav
 
 # More sounds than a level can use, as nothing is freed during registration
 # until it's sure not to be needed
@@ -74,7 +77,7 @@ class SoundCvars:
 
     @classmethod
     def register(cls) -> "SoundCvars":
-        got = {name: cvar.Cvar_Get(name, value, flags) for name, value, flags in CVARS}
+        got = {name: engine.cvars.get(name, value, flags) for name, value, flags in CVARS}
         return cls(*(got["s_" + name] for name in (
             "volume", "show", "ambient", "underwater", "underwater_gain_hf", "doppler",
             "ps_sorting", "reverb_preset", "occlusion_strength", "feedback_kind")))
@@ -89,6 +92,36 @@ class Listener:
 
 
 # ---------------------------------------------------------- the samples
+
+
+def read_wav_info(name: str, data: bytes, length: int) -> WavInfo:
+    """The format and sample range of a WAV file.
+
+    A file that can't be read prints why and gives an empty info (0
+    channels), which the sound loader refuses. A loop longer than the sound
+    drops to the console, as in Quake II.
+    """
+    info = WavInfo()
+    if data is None:
+        return info
+    try:
+        parsed = q2wav.read_wav_header(bytes(data[:length]))
+    except FormatError as err:
+        message = str(err)
+        if message == "has a bad loop length":
+            clientserver.error(shared.ERR_DROP,
+                                   f"GetWavinfo: Sound {name} has a bad loop length")
+        clientserver.printf(message if message == "Invalid bits per sample"
+                                else message + "\n")
+        return info
+
+    info.rate = parsed.rate
+    info.width = parsed.width
+    info.channels = parsed.channels
+    info.loop_start = parsed.loop_start
+    info.samples = parsed.samples
+    info.data_offset = parsed.data_offset
+    return info
 
 
 def is_short_silence(info: WavInfo, data: bytes) -> bool:
@@ -268,7 +301,7 @@ class SoundSystem:
         if not data:
             size, data = filesystem.load_file(path)
             if data:
-                info = wave.read_wav_info(sfx.name, data, size)
+                info = read_wav_info(sfx.name, data, size)
         if not data:
             sfx.cache = None
             clientserver.dprintf("Couldn't load %s\n", path)
@@ -496,7 +529,7 @@ class SoundSystem:
         """Puts the playsound among the pending ones, as s_ps_sorting says."""
         assert self.cvars is not None
         if self._game is None:
-            self._game = cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+            self._game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
         mission_pack = self._game.string in ("", "rogue", "xatrix")
         sorting = self.cvars.ps_sorting.value
         pending = self.pending_plays
@@ -590,7 +623,7 @@ class SoundSystem:
         if not model:
             return None
         if not self._bsp_sound_pos:
-            self._bsp_sound_pos = cvar.Cvar_Get("s_bsp_soundpos", "1", shared.CVAR_ARCHIVE)
+            self._bsp_sound_pos = engine.cvars.get("s_bsp_soundpos", "1", shared.CVAR_ARCHIVE)
         if not self._bsp_sound_pos.value:
             return None
         origin = np.zeros(3, np.float32)
@@ -619,8 +652,8 @@ class SoundSystem:
 
     def _play_command(self) -> None:
         """play <sound> ...: the sounds, from the player."""
-        for i in range(1, cmdparser.Cmd_Argc()):
-            arg = cmdparser.Cmd_Argv(i)
+        for i in range(1, engine.commands.argc()):
+            arg = engine.commands.arg(i)
             name = arg[:256 - 5] + ".wav" if "." not in arg else arg[:255]
             if ".." in name or name[0] in "/\\":
                 clientserver.printf("Bad filename %s\n", name)
@@ -672,18 +705,18 @@ class SoundSystem:
 
     def init(self) -> None:
         clientserver.printf("\n------- sound initialization -------\n")
-        if not cvar.Cvar_Get("s_initsound", "1", 0).value:
+        if not engine.cvars.get("s_initsound", "1", 0).value:
             clientserver.printf("Not initializing.\n")
             clientserver.printf("------------------------------------\n\n")
             return
         self.cvars = SoundCvars.register()
-        cmdparser.Cmd_AddCommand("play", self._play_command)
-        cmdparser.Cmd_AddCommand("stopsound", self.stop_all_sounds)
-        cmdparser.Cmd_AddCommand("soundlist", self._list_command)
-        cmdparser.Cmd_AddCommand("soundinfo", self._info_command)
+        engine.commands.add_command("play", self._play_command)
+        engine.commands.add_command("stopsound", self.stop_all_sounds)
+        engine.commands.add_command("soundlist", self._list_command)
+        engine.commands.add_command("soundinfo", self._info_command)
         # OpenAL is the only backend (client/sound/backend.py): without it,
         # no sound
-        if cvar.Cvar_Get("s_openal", "1", shared.CVAR_ARCHIVE).value:
+        if engine.cvars.get("s_openal", "1", shared.CVAR_ARCHIVE).value:
             self.backend = openal.OpenALBackend.start()
         if self.backend is None:
             clientserver.printf(
@@ -716,7 +749,7 @@ class SoundSystem:
         self.backend = None
         self.num_channels = 0
         for name in ("soundlist", "soundinfo", "play", "stopsound"):
-            cmdparser.Cmd_RemoveCommand(name)
+            engine.commands.remove_command(name)
 
 
 # the process's sound system, as there is one audio device

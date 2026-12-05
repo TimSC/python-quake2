@@ -11,9 +11,8 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
-from common.shared import rand
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_combat import deal_damage
@@ -316,7 +315,7 @@ def mutant_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         self.monsterinfo.currentmove = mutant_move_death2
 
 
-def SP_monster_mutant(self: Any) -> None:  # noqa: N802
+def spawn_monster_mutant(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

@@ -14,7 +14,8 @@ from backends import windowing
 from backends.windowing import Fullscreen, Window, WindowError, WindowFlag
 from client.vid import vid
 from client.vid.icon import q2icon64
-from common import clientserver, cvar
+from common import clientserver
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 
@@ -43,7 +44,7 @@ class GameWindow:
         """Starts the window system, if it isn't, and lists the display's modes."""
         for name, default in (("vid_displayrefreshrate", "-1"), ("vid_displayindex", "0"),
                               ("vid_highdpiaware", "0"), ("vid_rate", "-1")):
-            self.cvars[name] = cvar.Cvar_Get(name, default, shared.CVAR_ARCHIVE)
+            self.cvars[name] = engine.cvars.get(name, default, shared.CVAR_ARCHIVE)
 
         system = windowing.system
         if system.started:
@@ -73,7 +74,7 @@ class GameWindow:
     def _clamp_display_index(self) -> None:
         index = self.cvars.get("vid_displayindex")
         if index is not None and not 0 <= index.value < self.num_displays:
-            cvar.Cvar_SetValue("vid_displayindex", 0)
+            engine.cvars.set_value("vid_displayindex", 0)
 
     def print_display_modes(self) -> None:
         display = self.window.display_index() if self.window else 0
@@ -102,7 +103,7 @@ class GameWindow:
                     self.window.set_fullscreen(kind)
                 except WindowError:
                     pass
-                cvar.Cvar_SetValue("vid_fullscreen", fullscreen)
+                engine.cvars.set_value("vid_fullscreen", fullscreen)
             if self.window.fullscreen:
                 return True
 
@@ -119,7 +120,7 @@ class GameWindow:
             return False  # the renderer said why
         flags = self._high_dpi_flags(WindowFlag(flags))
 
-        msaa = cvar.Cvar_Get("r_msaa_samples", "0", shared.CVAR_ARCHIVE)
+        msaa = engine.cvars.get("r_msaa_samples", "0", shared.CVAR_ARCHIVE)
         while (error := self._create_window(flags, kind, width, height)) is not None:
             if flags & WindowFlag.OPENGL and msaa.value:
                 samples = int(msaa.value)
@@ -128,17 +129,17 @@ class GameWindow:
                 clientserver.printf(f"SDL SetVideoMode failed: {error}\n")
                 clientserver.printf("Reverting to {} r_mode {} ({}x{}) with {}x MSAA.\n".format(
                     "fullscreen" if kind else "windowed",
-                    int(cvar.Cvar_VariableValue("r_mode")), width, height, samples))
-                cvar.Cvar_SetValue("r_msaa_samples", samples)
+                    int(engine.cvars.value("r_mode")), width, height, samples))
+                engine.cvars.set_value("r_msaa_samples", samples)
                 attributes = windowing.system.gl_attributes
                 attributes.multisample_buffers = 1 if samples > 0 else 0
                 attributes.multisample_samples = samples
             elif (width, height) != (640, 480) or kind:
                 clientserver.printf(f"SDL SetVideoMode failed: {error}\n")
                 clientserver.printf("Reverting to windowed r_mode 4 (640x480).\n")
-                cvar.Cvar_SetValue("r_mode", 4)
-                cvar.Cvar_SetValue("vid_fullscreen", 0)
-                cvar.Cvar_SetValue("vid_rate", -1)
+                engine.cvars.set_value("r_mode", 4)
+                engine.cvars.set_value("vid_fullscreen", 0)
+                engine.cvars.set_value("vid_rate", -1)
                 kind = Fullscreen.WINDOWED
                 requested = width, height = 640, 480
             else:
@@ -165,7 +166,7 @@ class GameWindow:
         # left as they are, broken. Without high dpi SDL may report a drawable
         # too small (counting the window's decorations), so the size asked for
         # is used.
-        r_mode = cvar.Cvar_Get("r_mode", "4", 0)
+        r_mode = engine.cvars.get("r_mode", "4", 0)
         if flags & WindowFlag.ALLOW_HIGHDPI and (kind != Fullscreen.DESKTOP
                                                  or r_mode.value == -2):
             vid.display.width, vid.display.height = vid.video.renderer.get_drawable_size()
@@ -253,7 +254,7 @@ class GameWindow:
         if closest is None:
             clientserver.printf(f"SDL was unable to find a mode close to "
                                 f"{width}x{height}@{wanted.refresh_rate}\n")
-            cvar.Cvar_SetValue("vid_rate", -1)
+            engine.cvars.set_value("vid_rate", -1)
             return
         clientserver.printf(f"User requested {width}x{height}@{wanted.refresh_rate}, setting "
                             f"closest mode {width}x{height}@{closest.refresh_rate}\n")
@@ -262,9 +263,9 @@ class GameWindow:
         except WindowError:
             clientserver.printf(f"Couldn't switch to mode {width}x{height}@"
                                 f"{closest.refresh_rate}, staying at current mode\n")
-            cvar.Cvar_SetValue("vid_rate", -1)
+            engine.cvars.set_value("vid_rate", -1)
         else:
-            cvar.Cvar_SetValue("vid_rate", closest.refresh_rate)
+            engine.cvars.set_value("vid_rate", closest.refresh_rate)
 
     def _window_size(self) -> tuple[int, int] | None:
         if self.window is None:

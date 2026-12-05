@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from backends.unix import system
+from common.engine import engine
 
 
 @pytest.mark.parametrize(
@@ -17,7 +18,7 @@ def test_main_always_shuts_down_on_frame_thread(monkeypatch, failure) -> None:
     events = []
     monkeypatch.setattr(sys, "argv", ["main.py"])
     monkeypatch.setattr(system.frame, "init", lambda: None)
-    monkeypatch.setattr(system.cvar, "Cvar_Get", lambda *args: None)
+    monkeypatch.setattr(engine.cvars, "get", lambda *args: None)
     monkeypatch.setattr(system.platform, "nostdout", None)
 
     def frame() -> None:

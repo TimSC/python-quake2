@@ -9,6 +9,7 @@ import backends.unix.system  # noqa: F401
 from client import cl_keyboard, cl_main
 from client.header import client as client_h
 from client.header import keyboard as kb
+from common.engine import engine
 
 KEY_DEST = client_h.KeyDest
 STATE = client_h.ConnectionState
@@ -96,7 +97,7 @@ def test_history_saves_without_repeats_and_loads():
 def game(monkeypatch):
     """A game in progress: records the commands keys add."""
     added = []
-    monkeypatch.setattr(cl_keyboard.cmdparser, "Cbuf_AddText", added.append)
+    monkeypatch.setattr(engine.commands, "add_text", added.append)
     monkeypatch.setattr(cl_keyboard.system, "milliseconds", lambda: 1234)
     monkeypatch.setattr(cl_keyboard, "keys", cl_keyboard.Keys())
     monkeypatch.setattr(cl_keyboard, "command_line", cl_keyboard.CommandLine())
@@ -179,8 +180,8 @@ def test_escape_opens_the_menu(game, monkeypatch):
 
 def test_bind_command_and_config(game, monkeypatch):
     args = ["bind", "SEMICOLON", "say", "hi"]
-    monkeypatch.setattr(cl_keyboard.cmdparser, "Cmd_Argc", lambda: len(args))
-    monkeypatch.setattr(cl_keyboard.cmdparser, "Cmd_Argv", lambda i: args[i])
+    monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
+    monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     cl_keyboard._bind()
     args[:] = ["bind", "x", "+forward"]
     cl_keyboard._bind()

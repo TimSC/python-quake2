@@ -270,7 +270,7 @@ def parasite_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     self.monsterinfo.currentmove = parasite_move_death
 
 
-def SP_monster_parasite(self: Any) -> None:  # noqa: N802
+def spawn_monster_parasite(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

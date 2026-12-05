@@ -323,11 +323,11 @@ raw_palette = [0] * 256  # set_palette's, packed RGBA
 def register_cvars() -> None:
     """The cvars and the commands."""
     for name, cvar_name, default, flags in _CVARS:
-        setattr(cvars, name, ri.Cvar_Get(cvar_name, default, flags))
-    ri.Cmd_AddCommand("imagelist", gl1_image.image_list_command)
-    ri.Cmd_AddCommand("screenshot", gl1_misc.screenshot)
-    ri.Cmd_AddCommand("modellist", gl1_model.Mod_Modellist_f)
-    ri.Cmd_AddCommand("gl_strings", strings_command)
+        setattr(cvars, name, ri.cvar_get(cvar_name, default, flags))
+    ri.add_command("imagelist", gl1_image.image_list_command)
+    ri.add_command("screenshot", gl1_misc.screenshot)
+    ri.add_command("modellist", gl1_model.model_list_command)
+    ri.add_command("gl_strings", strings_command)
 
 
 def strings_command() -> None:
@@ -906,19 +906,19 @@ def _try_mode(width: int, height: int, mode: float,
     and the drawable's size."""
     clientserver.printf(f"Setting mode {int(mode)}:")
     if mode >= 0:
-        ok, w, h = ri.Vid_GetModeInfo(int(mode))
+        ok, w, h = ri.mode_info(int(mode))
         if not ok:
             clientserver.printf(" invalid mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     if mode == -2:
-        ok, w, h = ri.GLimp_GetDesktopMode()
+        ok, w, h = ri.desktop_mode()
         if not ok:
             clientserver.printf(" can't detect mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     clientserver.printf(f" {width}x{height} (vid_fullscreen {int(fullscreen)})\n")
-    if not ri.GLimp_InitGraphics(int(fullscreen), width, height):
+    if not ri.init_graphics(int(fullscreen), width, height):
         return ModeResult.INVALID_MODE, width, height
 
     # The renderer has the size twice: the client's (in the refdef) and
@@ -954,7 +954,7 @@ def set_mode() -> bool:
         if msaa.value != 0.0:
             clientserver.printf(f"gl_msaa_samples was {int(msaa.value)} - will try again "
                                 "with gl_msaa_samples = 0\n")
-            ri.Cvar_SetValue("r_msaa_samples", 0.0)
+            ri.cvar_set_value("r_msaa_samples", 0.0)
             msaa.modified = False
             result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, 0)
             if result == ModeResult.OK:
@@ -962,7 +962,7 @@ def set_mode() -> bool:
         if r_mode.value == state.prev_mode:
             # trying again would crash anyway (it already failed in the safe mode)
             return False
-        ri.Cvar_SetValue("r_mode", state.prev_mode)
+        ri.cvar_set_value("r_mode", state.prev_mode)
         r_mode.modified = False
 
     # back to something safe
@@ -1080,7 +1080,7 @@ def init() -> bool:
         qgl.extensions.reset()
         clientserver.printf("ref_gl1::RI_Init - could not R_SetMode()\n")
         return False
-    ri.Vid_MenuInit()
+    ri.menu_init()
 
     config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "ignore")
     config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "ignore")
@@ -1103,7 +1103,7 @@ def init() -> bool:
     gl1_misc.set_default_state()
     gl1_scrap.scraps.clear()
     gl1_image.init_images()
-    gl1_model.Mod_Init()
+    gl1_model.init_models()
     gl1_misc.init_particle_texture()
     gl1_draw.init_local()
     gl1_buffer.buffer.reset()
@@ -1112,9 +1112,9 @@ def init() -> bool:
 
 def shutdown() -> None:
     for command in ("modellist", "screenshot", "imagelist", "gl_strings"):
-        ri.Cmd_RemoveCommand(command)
+        ri.remove_command(command)
     gl1_lightmap.free_lightmap_buffers()
-    gl1_model.Mod_FreeAll()
+    gl1_model.free_all_models()
     gl1_image.shutdown_images()
     gl1_sdl.context.shutdown()
     qgl.extensions.reset()
@@ -1131,7 +1131,7 @@ def begin_frame(camera_separation: float) -> None:
             state.stereo_mode = int(stereo)
         else:
             clientserver.printf("stereo supermode changed, restarting video!\n")
-            ri.Cmd_ExecuteText(common_h.EXEC_APPEND, "vid_restart\n")
+            ri.execute_text(common_h.EXEC_APPEND, "vid_restart\n")
 
     if cvars.vid_gamma.modified:
         cvars.vid_gamma.modified = False
@@ -1143,7 +1143,7 @@ def begin_frame(camera_separation: float) -> None:
         value = mathlib.clamp(int(overbright.value), 0, 4)
         if value == 3:
             value = 2
-        ri.Cvar_SetValue("gl1_overbrightbits", value)
+        ri.cvar_set_value("gl1_overbrightbits", value)
         overbright.modified = False
 
     set_gl_2d()
@@ -1249,7 +1249,7 @@ def get_ref_api(imports: Any) -> renderer.Renderer:
     global ri
     ri = imports
     # the client is told the renderer uses the new restart API
-    ri.Vid_RequestRestart(ref.RestartKind.NO)
+    ri.request_restart(ref.RestartKind.NO)
     return renderer.Renderer(
         init=init,
         shutdown=shutdown,
@@ -1258,11 +1258,11 @@ def get_ref_api(imports: Any) -> renderer.Renderer:
         get_drawable_size=gl1_sdl.context.drawable_size,
         shutdown_context=gl1_sdl.context.shutdown,
         is_vsync_active=gl1_sdl.context.is_vsync_active,
-        begin_registration=gl1_model.RI_BeginRegistration,
-        register_model=gl1_model.RI_RegisterModel,
+        begin_registration=gl1_model.begin_registration,
+        register_model=gl1_model.register_model,
         register_skin=gl1_image.register_skin,
         set_sky=gl1_warp.set_sky,
-        end_registration=gl1_model.RI_EndRegistration,
+        end_registration=gl1_model.end_registration,
         render_frame=render_frame,
         find_pic=gl1_draw.find_pic,
         pic_size=gl1_draw.pic_size,

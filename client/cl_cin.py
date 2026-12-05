@@ -9,7 +9,6 @@ it ends, the server is told to go on (``nextserver``).
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-import struct
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,20 +21,16 @@ from client.input import sdl2
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cvar, filesystem, stringlib
+from common import clientserver, filesystem, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from q2data import FormatError
+from q2data import FormatError, pictures
 from q2data import cinematic as q2cinematic
-from q2data import images as q2images
+from q2data import pcx as q2pcx
 
-FRAME_RATE = 14  # cinematic frames a second
-MAX_COMPRESSED = 0x20000
-PCX_IDENT = (0x05 << 8) + 0x0A
+FRAME_RATE = q2cinematic.FRAMES_PER_SECOND
 STILL_EXTENSIONS = (".pcx", ".tga", ".jpg", ".png")
-# the frame commands
-PALETTE_CHANGE = 1
-LAST_FRAME = 2
 INT_MAX = 2147483647
 
 
@@ -50,7 +45,7 @@ class StillImage:
 
 def _decode_pcx(name: str, data: bytes) -> StillImage | None:
     try:
-        image = q2images.load_pcx(data)
+        image = q2pcx.load_pcx(data)
     except FormatError as err:
         clientserver.printf("%s: %s %s\n", "PCX_Decode", name, str(err))
         return None
@@ -71,20 +66,15 @@ def load_still(filename: str) -> StillImage | None:
     if not raw or length <= 4:
         return None
     data = bytes(raw[:length])
-    ident = struct.unpack("<h", data[0:2])[0]
-    if stringlib.file_extension(filename) == "pcx" and ident == PCX_IDENT:
+    if stringlib.file_extension(filename) == "pcx" and q2pcx.is_pcx(data):
         return _decode_pcx(filename, data)
     try:
-        image = q2images.load_rgba(data)
+        image = pictures.load_picture(data)
     except FormatError as err:
         clientserver.dprintf("%s couldn't load data from %s: %s!\n",
                                  "SCR_LoadImageWithPalette", filename, str(err))
         return None
     return StillImage(image.pixels.tobytes(), image.width, image.height, 32)
-
-
-def _read_long(file: Any) -> int:
-    return struct.unpack("<I", filesystem.read(4, file))[0]
 
 
 def letterbox(screen_width: int, screen_height: int, width: int,
@@ -110,7 +100,7 @@ class Cinematic:
         self.color_bits = 8
         self.pic: bytes | None = None
         self.pic_pending: bytes | None = None
-        self.huffman: q2cinematic.HuffmanTables | None = None
+        self.reader: q2cinematic.CinematicReader | None = None
         self.restart_sound = False
         # when a key may skip it (keyboard input sets it; INT_MAX: not yet)
         self.abort_time = 0
@@ -127,7 +117,7 @@ class Cinematic:
         if cl.cinematic_file:
             filesystem.close_file(cl.cinematic_file)
             cl.cinematic_file = 0
-        self.huffman = None
+        self.reader = None
         # back down to 11 kHz sound if needed
         if self.restart_sound:
             self.restart_sound = False
@@ -140,47 +130,39 @@ class Cinematic:
         message.write_byte(common_h.ClcOp.STRINGCMD)
         message.append_text(f"nextserver {cl_main.cl.server_count}\n")
 
-    def decompress(self, data: bytes) -> bytes:
-        """A frame's pixels, from its Huffman-compressed data."""
-        pixels, warnings = self.huffman.decompress(data)
-        for warning in warnings:
-            clientserver.printf("%s", warning)
-        return pixels
-
     def _read_frame(self) -> bytes | None:
         """The next frame's pixels, playing its sound; None at the end."""
         cl = cl_main.cl
-        file = cl.cinematic_file
-        command = filesystem.read_chunks(4, 1, file)
-        if len(command) == 0:
-            # one more chance
-            command = filesystem.read_chunks(4, 1, file)
-        if len(command) != 4:
+        frame = self._next_frame()
+        if frame is None:
             return None
-        command = struct.unpack("<I", command)[0]
-        if command == LAST_FRAME:
-            return None
-        if command == PALETTE_CHANGE:
-            cl.cinematic_palette = filesystem.read(768, file)
+        if frame.palette is not None:
+            cl.cinematic_palette = frame.palette.tobytes()
             cl.cinematic_palette_active = 0
-
-        size = _read_long(file)
-        if size > MAX_COMPRESSED or size < 1:
-            clientserver.error(shared.ERR_DROP, "Bad compressed frame size")
-        compressed = filesystem.read(size, file)
-
-        # the frame's sound
-        start = int(cl.cinematic_frame * self.sound_rate / FRAME_RATE)
-        end = int((cl.cinematic_frame + 1) * self.sound_rate / FRAME_RATE)
-        count = end - start
-        samples = filesystem.read(count * self.sound_width * self.sound_channels, file)
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
+        count = q2cinematic.frame_sample_count(cl.cinematic_frame, self.sound_rate)
         sound_c.system.raw_samples(count, self.sound_rate, self.sound_width, self.sound_channels,
-                             samples, cvar.Cvar_VariableValue("s_volume"))
-
-        pixels = self.decompress(bytes(compressed[:size]))
+                                   frame.samples, engine.cvars.value("s_volume"))
+        for warning in frame.warnings:
+            clientserver.printf("%s", warning)
         cl.cinematic_frame += 1
-        return pixels
+        return frame.pixels.tobytes()
+
+    def _next_frame(self) -> q2cinematic.CinematicFrame | None:
+        try:
+            return self.reader.next_frame()
+        except FormatError as err:
+            self._read_error(err)
+            return None
+
+    @staticmethod
+    def _read_error(err: FormatError) -> None:
+        """Quake II's errors for a bad cinematic: a frame size out of range
+        drops to the console; the file ending mid-frame is fatal (FS_Read)."""
+        if str(err) == "Bad compressed frame size":
+            clientserver.error(shared.ERR_DROP, "Bad compressed frame size")
+        name = filesystem.fs.handle(cl_main.cl.cinematic_file).name
+        clientserver.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
 
     def run(self) -> None:
         """Moves on to the frame due now."""
@@ -261,7 +243,7 @@ class Cinematic:
         cl = cl_main.cl
         base = name[:len(name) - len(extension)]
         candidates = []
-        if cvar.Cvar_Get("r_retexturing", "1", shared.CVAR_ARCHIVE).value:
+        if engine.cvars.get("r_retexturing", "1", shared.CVAR_ARCHIVE).value:
             candidates = ["tga", "png", "jpg"]
         candidates.append(extension[1:])
         still = None
@@ -309,14 +291,16 @@ class Cinematic:
         self.color_bits = 8
         cl_main.cls.state = client_h.ConnectionState.ACTIVE
         file = cl.cinematic_file
-        self.width = _read_long(file)
-        self.height = _read_long(file)
-        self.sound_rate = _read_long(file)
-        self.sound_width = _read_long(file)
-        self.sound_channels = _read_long(file)
-        counts = filesystem.read(q2cinematic.COUNTS_SIZE, file)
-        self.huffman = q2cinematic.HuffmanTables(np.frombuffer(
-            bytes(counts).ljust(q2cinematic.COUNTS_SIZE, b"\0"), dtype=np.uint8))
+        try:
+            self.reader = q2cinematic.CinematicReader(
+                lambda size: filesystem.read_chunks(size, 1, file))
+        except FormatError as err:
+            self._read_error(err)
+            return
+        header = self.reader.header
+        self.width, self.height = header.width, header.height
+        self.sound_rate = header.sound_rate
+        self.sound_width, self.sound_channels = header.sound_width, header.sound_channels
         cl.cinematic_frame = 0
         self.pic = self._read_frame()
         cl.cinematic_time = system.milliseconds()

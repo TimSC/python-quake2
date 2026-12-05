@@ -10,9 +10,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
-from common.shared import rand
 from common.stringlib import caseless_equal
 from game import api, g_ai, g_cmds, g_misc, g_monster, g_phys, g_spawn, g_svcmds, g_utils
 from game.header import game as game_h

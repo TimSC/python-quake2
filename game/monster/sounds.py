@@ -6,8 +6,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
+from common import rand
 from common.header import shared
-from common.shared import rand
 from game import g_main
 
 

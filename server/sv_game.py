@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from backends.unix import system
 from client import cl_screen
-from common import clientserver, cmdparser, collision, cvar, mathlib, pmove, zone
+from common import clientserver, collision, mathlib, pmove, zone
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -223,13 +224,13 @@ def _game_imports() -> api.GameImports:
         "tag_malloc": tag_malloc,
         "tag_free": zone.memory.free,
         "free_tags": free_tags,
-        "cvar": cvar.Cvar_Get,
-        "cvar_set": cvar.Cvar_Set,
-        "cvar_forceset": cvar.Cvar_ForceSet,
-        "argc": cmdparser.Cmd_Argc,
-        "argv": cmdparser.Cmd_Argv,
-        "args": cmdparser.Cmd_Args,
-        "add_command_string": cmdparser.Cbuf_AddText,
+        "cvar": engine.cvars.get,
+        "cvar_set": engine.cvars.set,
+        "cvar_forceset": lambda name, value: engine.cvars.set(name, value, force=True),
+        "argc": engine.commands.argc,
+        "argv": engine.commands.arg,
+        "args": lambda: engine.commands.args,
+        "add_command_string": engine.commands.add_text,
         "debug_graph": cl_screen.debug_graph,
         "set_area_portal_state": collision.world.set_area_portal_state,
         "areas_connected": collision.world.areas_connected,

@@ -19,10 +19,10 @@ import numpy as np
 from client import cl_lights, cl_main, cl_particles, cl_tempentities
 from client.header import client as client_h
 from client.sound import sound as sound_c
-from common import clientserver, mathlib, netchan, sizebuf
+from common import clientserver, mathlib, netchan, rand, sizebuf
 from common.header import common as common_h
 from common.header import shared
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 
 GRAVITY = cl_particles.GRAVITY
 INSTANT = cl_particles.INSTANT
@@ -342,7 +342,7 @@ def add_monster_muzzle_flash() -> None:
     # where the flash is, from the monster's flash point table
     forward, right = _vector(), _vector()
     mathlib.angle_vectors(monster.current.angles, forward, right, None)
-    offset = flash.MONSTER_FLASH_OFFSET[flash_number]
+    offset = MONSTER_FLASH_OFFSET[flash_number]
     current = monster.current.origin
     origin = _vector()
     for i in range(3):

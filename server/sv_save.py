@@ -22,7 +22,8 @@ import shutil
 import time
 
 from backends.unix import system
-from common import clientserver, cmdparser, collision, cvar, filesystem
+from common import clientserver, collision, filesystem
+from common.engine import engine
 from common.header import shared
 from server import context, sv_init
 from server.header import server as server_h
@@ -196,7 +197,7 @@ def write_server_file(autosave: bool) -> None:
                     server_h.MAX_SAVE_TOKEN_CHARS))
 
     # the latched cvars: coop, skill, deathmatch...
-    for var in cvar.cvar_vars:
+    for var in engine.cvars.vars:
         if not var.flags & shared.CVAR_LATCH:
             continue
         if (len(var.name) >= shared.LATCH_CVAR_SAVELENGTH - 1
@@ -234,7 +235,7 @@ def read_server_file() -> None:
             break
         name, value = _c_string(data), _c_string(filesystem.read(CVAR_VALUE_SIZE, f))
         clientserver.dprintf("Set %s = %s\n", name, value)
-        cvar.Cvar_ForceSet(name, value)
+        engine.cvars.set(name, value, force=True)
     filesystem.close_file(f)
 
     sv_init.new_game()  # a fresh game, with these cvars
@@ -244,12 +245,12 @@ def read_server_file() -> None:
 
 def loadgame_command() -> None:
     """``load <name>``."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("USAGE: loadgame <directory>\n")
         return
 
     clientserver.printf("Loading game...\n")
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     if _bad_save_name(name):
         return
 
@@ -271,13 +272,13 @@ def savegame_command() -> None:
     if sv_init.sv.state != server_h.ServerState.GAME:
         clientserver.printf("You must be in a game to save.\n")
         return
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("USAGE: savegame <directory>\n")
         return
-    if cvar.Cvar_VariableValue("deathmatch"):
+    if engine.cvars.value("deathmatch"):
         clientserver.printf("Can't savegame in a deathmatch\n")
         return
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     if name == "current":
         clientserver.printf("Can't save to 'current'\n")
         return

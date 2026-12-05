@@ -11,7 +11,7 @@ from client.refresh.gl1 import gl1_sdl, gl1_buffer # the gl1 frame swap (gl1_sdl
 from client import cl_main
 pass
 from client.refresh.gl1 import gl1_main as gl_rmain
-from common import cmdparser
+from common.engine import engine
 from client import cl_main
 t0 = [None]; st = {"restart": False, "shot": False}
 oe = gl1_sdl.end_frame
@@ -20,7 +20,7 @@ def EF():
 		if t0[0] is None: t0[0] = time.time()
 		t = time.time() - t0[0]
 		if t > 2 and not st["restart"]:
-			cmdparser.Cbuf_AddText("vid_restart\n"); st["restart"] = True; t0[0] = time.time(); t = 0
+			engine.commands.add_text("vid_restart\n"); st["restart"] = True; t0[0] = time.time(); t = 0
 			print("vr: vid_restart issued")
 		elif st["restart"] and int(t) in (3, 6, 9, 12) and st.get("last") != int(t):
 			st["last"] = int(t)

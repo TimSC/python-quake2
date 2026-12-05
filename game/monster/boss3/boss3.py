@@ -37,7 +37,7 @@ def boss3_stand_think(ent: Any) -> None:
     ent.nextthink = g_main.level.time + local.FRAMETIME
 
 
-def SP_monster_boss3_stand(self: Any) -> None:  # noqa: N802
+def spawn_monster_boss3_stand(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

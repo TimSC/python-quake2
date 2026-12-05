@@ -11,10 +11,10 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
 from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_BLASTER
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -177,7 +177,7 @@ def soldier_fire(self: Any, flash_number: Any) -> None:
     else:
         flash_index = machinegun_flash[flash_number]
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_index], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_index], forward, right)
     if (flash_number == 5) or (flash_number == 6):
         aim[:] = forward
     else:
@@ -456,7 +456,7 @@ def soldier_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
         self.monsterinfo.currentmove = soldier_move_death6
 
 
-def SP_monster_soldier_x(self: Any) -> None:  # noqa: N802
+def spawn_monster_soldier_x(self: Any) -> None:
     if not self:
         return
     # Force recaching at next footstep to ensure
@@ -484,7 +484,7 @@ def SP_monster_soldier_x(self: Any) -> None:  # noqa: N802
     walkmonster_start(self)
 
 
-def SP_monster_soldier_light(self: Any) -> None:  # noqa: N802
+def spawn_monster_soldier_light(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -492,7 +492,7 @@ def SP_monster_soldier_light(self: Any) -> None:  # noqa: N802
         return
     self.health = 20
     self.gib_health = -30
-    SP_monster_soldier_x(self)
+    spawn_monster_soldier_x(self)
     sounds.load("pain_light", "death_light")
     footsteps.load()
     g_main.gi.modelindex("models/objects/laser/tris.md2")
@@ -501,7 +501,7 @@ def SP_monster_soldier_light(self: Any) -> None:  # noqa: N802
     self.s.skinnum = 0
 
 
-def SP_monster_soldier(self: Any) -> None:  # noqa: N802
+def spawn_monster_soldier(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -509,14 +509,14 @@ def SP_monster_soldier(self: Any) -> None:  # noqa: N802
         return
     self.health = 30
     self.gib_health = -30
-    SP_monster_soldier_x(self)
+    spawn_monster_soldier_x(self)
     sounds.load("pain", "death")
     footsteps.load()
     g_main.gi.soundindex("soldier/solatck1.wav")
     self.s.skinnum = 2
 
 
-def SP_monster_soldier_ss(self: Any) -> None:  # noqa: N802
+def spawn_monster_soldier_ss(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
@@ -524,7 +524,7 @@ def SP_monster_soldier_ss(self: Any) -> None:  # noqa: N802
         return
     self.health = 40
     self.gib_health = -30
-    SP_monster_soldier_x(self)
+    spawn_monster_soldier_x(self)
     sounds.load("pain_ss", "death_ss")
     footsteps.load()
     g_main.gi.soundindex("soldier/solatck3.wav")

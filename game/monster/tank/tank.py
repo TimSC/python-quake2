@@ -27,7 +27,7 @@ from common.header.shared import (
     MZ2_TANK_ROCKET_2,
     MZ2_TANK_ROCKET_3,
 )
-from common.shared import flash
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -167,7 +167,7 @@ def tank_blaster(self: Any) -> None:
         # FRAME_attak116
         flash_number = MZ2_TANK_BLASTER_3
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     mathlib.vector_subtract(end, start, dir)
@@ -193,7 +193,7 @@ def tank_rocket(self: Any) -> None:
         # FRAME_attak330
         flash_number = MZ2_TANK_ROCKET_3
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     mathlib.vector_subtract(vec, start, dir)
@@ -210,7 +210,7 @@ def tank_machine_gun(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_TANK_MACHINEGUN_1 + (self.s.frame - tank_h.FRAME_attak406)
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
@@ -331,7 +331,7 @@ def tank_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
     self.monsterinfo.currentmove = tank_move_death
 
 
-def SP_monster_tank(self: Any) -> None:  # noqa: N802
+def spawn_monster_tank(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

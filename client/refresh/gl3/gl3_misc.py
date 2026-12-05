@@ -62,4 +62,4 @@ def init_particle_texture() -> None:
 
 def screenshot() -> None:
     width, height = gl3_main.vid.width, gl3_main.vid.height
-    gl3_main.ri.Vid_WriteScreenshot(width, height, 3, gl_context.read_screenshot(width, height))
+    gl3_main.ri.write_screenshot(width, height, 3, gl_context.read_screenshot(width, height))

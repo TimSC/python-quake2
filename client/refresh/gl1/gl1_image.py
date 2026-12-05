@@ -187,9 +187,9 @@ def texture_mode(name: str) -> None:
     config = gl1_main.config
     if config.anisotropic:
         if gl1_main.cvars.r_anisotropic.value > config.max_anisotropy:
-            gl1_main.ri.Cvar_SetValue("r_anisotropic", config.max_anisotropy)
+            gl1_main.ri.cvar_set_value("r_anisotropic", config.max_anisotropy)
     else:
-        gl1_main.ri.Cvar_SetValue("r_anisotropic", 0.0)
+        gl1_main.ri.cvar_set_value("r_anisotropic", 0.0)
 
     nolerp_list = gl1_main.cvars.r_nolerp_list.string
     lerp_list = gl1_main.cvars.r_lerp_list.string
@@ -541,15 +541,15 @@ def init_images() -> None:
     gl1_scrap.scraps.clear()
     gl1_model.cache.registration_sequence = 1
     images.max_used = 0
-    intensity = gl1_main.ri.Cvar_Get("gl1_intensity", "2", shared.CVAR_ARCHIVE)
+    intensity = gl1_main.ri.cvar_get("gl1_intensity", "2", shared.CVAR_ARCHIVE)
     if intensity.value <= 1:
-        gl1_main.ri.Cvar_Set("gl1_intensity", "1")
+        gl1_main.ri.cvar_set("gl1_intensity", "1")
     state = gl1_main.state
     state.sw_gamma = gamma
     state.inverse_intensity = gamma / intensity.value
     palette[:] = files_pcx.load_palette()
     if gl1_main.config.paletted_texture:
-        _, state.table_16_to_8 = gl1_main.ri.FS_LoadFile("pics/16to8.dat")
+        _, state.table_16_to_8 = gl1_main.ri.load_file("pics/16to8.dat")
         if not state.table_16_to_8:
             clientserver.error(shared.ERR_FATAL, "R_InitImages: Couldn't load pics/16to8.pcx")
 

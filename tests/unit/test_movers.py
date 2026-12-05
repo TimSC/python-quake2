@@ -133,7 +133,7 @@ def test_an_accelerated_move_speeds_up_and_slows_down(world):
 def test_a_plat(world):
     plat = entity(mins=vec(-64, -64, 0), maxs=vec(64, 64, 100))
     plat.s.origin[:] = (0, 0, 200)
-    g_func.SP_func_plat(plat)
+    g_func.spawn_func_plat(plat)
     # it starts at the bottom: lowered by its height less the lip
     assert list(plat.pos2) == [0, 0, 108] and list(plat.s.origin) == [0, 0, 108]
     assert plat.moveinfo.state == g_func.STATE_BOTTOM
@@ -159,7 +159,7 @@ def test_a_plat(world):
 def test_a_coop_plat_waits_for_the_others(world, monkeypatch):
     monkeypatch.setattr(world.main, "coop", SimpleNamespace(value=1))
     plat = entity(mins=vec(-64, -64, 0), maxs=vec(64, 64, 100))
-    g_func.SP_func_plat(plat)
+    g_func.spawn_func_plat(plat)
     trigger = world.spawned[0]
     trigger.touch(trigger, player(), None, None)
     assert plat.moveinfo.state == g_func.STATE_BOTTOM
@@ -170,7 +170,7 @@ def test_a_coop_plat_waits_for_the_others(world, monkeypatch):
 
 def test_a_blocked_plat(world):
     plat = entity(mins=vec(-64, -64, 0), maxs=vec(64, 64, 100))
-    g_func.SP_func_plat(plat)
+    g_func.spawn_func_plat(plat)
     gib = entity(classname="gib")
     plat.blocked(plat, gib)
     # not a monster or a player: destroyed, and blown up if it's still there
@@ -184,7 +184,7 @@ def test_a_blocked_plat(world):
 def test_a_rotating_brush(world):
     wheel = entity(spawnflags=g_func.ROTATING_START_ON | g_func.ROTATING_X_AXIS
                    | g_func.ROTATING_TOUCH_PAIN | g_func.ROTATING_REVERSE)
-    g_func.SP_func_rotating(wheel)
+    g_func.spawn_func_rotating(wheel)
     assert list(wheel.avelocity) == [0, 0, -100] and wheel.touch is g_func.rotating_touch
     someone = player()
     wheel.touch(wheel, someone, None, None)
@@ -195,7 +195,7 @@ def test_a_rotating_brush(world):
 
 def test_a_button(world):
     button = entity(size=vec(12, 32, 32), target="lights")
-    g_func.SP_func_button(button)
+    g_func.spawn_func_button(button)
     # it moves its depth, less the lip
     assert list(button.pos2) == [8, 0, 0]
     assert button.touch is g_func.button_touch and button.moveinfo.speed == 40
@@ -213,7 +213,7 @@ def test_a_button(world):
 def door_team(world, **fields):
     doors = [entity(size=vec(64, 8, 128), team="pair", **fields) for _ in range(2)]
     for door in doors:
-        g_func.SP_func_door(door)
+        g_func.spawn_func_door(door)
     master, slave = doors
     master.teammaster = slave.teammaster = master
     master.teamchain = slave
@@ -249,7 +249,7 @@ def test_a_toggled_door_closes_when_used(world):
 
 def test_a_door_that_starts_open(world):
     door = entity(size=vec(64, 8, 128), spawnflags=g_func.DOOR_START_OPEN)
-    g_func.SP_func_door(door)
+    g_func.spawn_func_door(door)
     assert list(door.s.origin) == [56, 0, 0] and list(door.pos2) == [0, 0, 0]
     assert list(door.moveinfo.end_origin) == [0, 0, 0]
 
@@ -282,7 +282,7 @@ def test_a_team_arrives_together(world):
 
 def test_a_shootable_door(world):
     door = entity(size=vec(64, 8, 128), health=10)
-    g_func.SP_func_door(door)
+    g_func.spawn_func_door(door)
     assert door.die is g_func.door_killed and door.max_health == 10
     assert door.think is g_func.calc_move_speed
     door.health = -5
@@ -292,7 +292,7 @@ def test_a_shootable_door(world):
 
 def test_a_locked_door_says_why(world):
     door = entity(size=vec(64, 8, 128), targetname="locked", message="Locked")
-    g_func.SP_func_door(door)
+    g_func.spawn_func_door(door)
     door.touch(door, player(), None, None)
     door.touch(door, player(), None, None)  # five seconds before the next
     assert world.log.count(("center", "Locked")) == 1
@@ -300,7 +300,7 @@ def test_a_locked_door_says_why(world):
 
 def test_a_rotating_door(world):
     door = entity(classname="func_door_rotating")
-    g_func.SP_func_door_rotating(door)
+    g_func.spawn_func_door_rotating(door)
     assert "func_door_rotating at (0 0 0) with no distance set\n" in world.log
     assert list(door.moveinfo.end_angles) == [0, 90, 0]
     world.level.current_entity = door
@@ -313,7 +313,7 @@ def test_a_rotating_door(world):
 def test_moving_water_toggles(world):
     water = entity(size=vec(128, 128, 64), classname="func_water")
     water.s.angles[:] = (0, -1, 0)  # up
-    g_func.SP_func_water(water)
+    g_func.spawn_func_water(water)
     assert water.spawnflags & g_func.DOOR_TOGGLE and water.classname == "func_door"
     assert list(water.pos2) == [0, 0, 64] and water.moveinfo.speed == 25
 
@@ -327,7 +327,7 @@ def train_path(world):
     corners["c2"].s.origin[:] = (100, 200, 0)
     world.targets.update(corners)
     train = entity(classname="func_train", target="c1", mins=vec(-16, -16, -8))
-    g_func.SP_func_train(train)
+    g_func.spawn_func_train(train)
     return train, corners
 
 
@@ -373,7 +373,7 @@ def test_an_elevator_sends_a_standing_train(world):
     train, corners = train_path(world)
     elevator = entity(target="train", classname="trigger_elevator")
     world.targets["train"] = train
-    g_func.SP_trigger_elevator(elevator)
+    g_func.spawn_trigger_elevator(elevator)
     elevator.think(elevator)
     assert elevator.use is g_func.trigger_elevator_use and elevator.svflags == SVF_NOCLIENT
     train.nextthink = 0
@@ -386,7 +386,7 @@ def test_an_elevator_sends_a_standing_train(world):
 def test_a_timer(world, monkeypatch):
     monkeypatch.setattr(g_func.local, "crandom", lambda: 0.5)
     timer = entity(wait=1.0, random=2.0, target="spark", classname="func_timer")
-    g_func.SP_func_timer(timer)
+    g_func.spawn_func_timer(timer)
     assert timer.random == pytest.approx(0.9)
     assert "func_timer at (0 0 0) has random >= wait\n" in world.log
     someone = player()
@@ -398,7 +398,7 @@ def test_a_timer(world, monkeypatch):
 
 def test_a_conveyor(world):
     belt = entity()
-    g_func.SP_func_conveyor(belt)
+    g_func.spawn_func_conveyor(belt)
     assert (belt.speed, belt.count) == (0, 100)
     belt.use(belt, None, None)
     # without TOGGLE it runs once: its speed is forgotten when it starts
@@ -409,7 +409,7 @@ def test_a_conveyor(world):
 
 def test_a_secret_door(world):
     door = entity(size=vec(8, 64, 96), classname="func_door_secret")
-    g_func.SP_func_door_secret(door)
+    g_func.spawn_func_door_secret(door)
     # back along its angle, then to the right
     assert door.pos1 == pytest.approx([0, -64, 0]) and door.pos2 == pytest.approx([8, -64, 0])
     assert door.die is g_func.door_secret_die and door.classname == "func_door"
@@ -424,7 +424,7 @@ def test_a_secret_door(world):
 
 def test_a_secret_door_to_the_left(world):
     door = entity(size=vec(8, 64, 96), spawnflags=g_func.SECRET_1ST_LEFT)
-    g_func.SP_func_door_secret(door)
+    g_func.spawn_func_door_secret(door)
     assert door.pos1 == pytest.approx([0, 64, 0])
 
 
@@ -432,7 +432,7 @@ def test_the_kill_box(world, monkeypatch):
     killed = []
     monkeypatch.setattr(g_func.g_utils, "kill_box", killed.append)
     box = entity(count=2)
-    g_func.SP_func_killbox(box)
+    g_func.spawn_func_killbox(box)
     box.use(box, None, None)
     assert killed == [box] and box.think is None
     box.use(box, None, None)

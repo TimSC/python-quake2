@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import (
     ATTN_NORM,
     CHAN_VOICE,
@@ -22,7 +22,7 @@ from common.header.shared import (
     Multicast,
     TempEvent,
 )
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -150,7 +150,7 @@ def supertank_rocket(self: Any) -> None:
         # FRAME_attak2_14
         flash_number = MZ2_SUPERTANK_ROCKET_3
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
     mathlib.vector_subtract(vec, start, dir)
@@ -171,7 +171,7 @@ def supertank_machine_gun(self: Any) -> None:
     dir[1] = self.s.angles[1]
     dir[2] = 0
     mathlib.angle_vectors(dir, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         mathlib.vector_ma(vec, 0, self.enemy.velocity, vec)
@@ -271,7 +271,7 @@ def supertank_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
     self.monsterinfo.currentmove = supertank_move_death
 
 
-def SP_monster_supertank(self: Any) -> None:  # noqa: N802
+def spawn_monster_supertank(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

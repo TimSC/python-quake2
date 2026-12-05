@@ -8,14 +8,12 @@ the whole of it.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-import json
 import struct
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, vertex_normals
 from common.header import shared
 from common.header.common import NUMVERTEXNORMALS
 
@@ -27,8 +25,7 @@ _FLOAT = struct.Struct("<f")
 
 # the 162 directions a byte stands for (the models' normals, the particles'
 # and temporary entities' directions)
-_NORMALS_FILE = Path(__file__).resolve().parents[1] / "client" / "anorms.json"
-VERTEX_NORMALS = np.array(json.loads(_NORMALS_FILE.read_text()), dtype=np.float32)
+VERTEX_NORMALS = np.array(vertex_normals.VERTEX_NORMALS, dtype=np.float32)
 
 
 class SizeBuffer:

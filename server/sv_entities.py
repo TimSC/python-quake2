@@ -15,7 +15,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from __future__ import annotations
 
 import copy
-import struct
 from collections.abc import Sequence
 
 import numpy as np
@@ -25,6 +24,7 @@ from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
 from game.header import game as game_h
+from q2data import demo as q2demo
 from server import sv_init
 from server.header import server as server_h
 
@@ -270,5 +270,4 @@ def record_demo_message() -> None:
     buf.write(bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))
     svs.demo_multicast.clear()
 
-    svs.demofile.write(struct.pack("<i", buf.cursize))
-    svs.demofile.write(bytes(buf.data[:buf.cursize]))
+    q2demo.write_block(svs.demofile, buf.data[:buf.cursize])

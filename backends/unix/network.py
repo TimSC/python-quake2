@@ -20,7 +20,8 @@ from collections import deque
 from typing import Any
 
 from backends.unix import system
-from common import clientserver, cvar, frame, stringlib
+from common import clientserver, frame, stringlib
+from common.engine import engine
 from common.header import shared
 from common.header.common import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
 
@@ -309,8 +310,8 @@ class Network:
                     sockets[i] = None
 
     def _open(self) -> None:
-        port = cvar.Cvar_Get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
-        ip = cvar.Cvar_Get("ip", "localhost", shared.CVAR_NOSET)
+        port = engine.cvars.get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
+        ip = engine.cvars.get("ip", "localhost", shared.CVAR_NOSET)
         for sockets, family in ((self.ip6_sockets, socket.AF_INET6),
                                 (self.ip_sockets, socket.AF_INET)):
             for source, port_number in ((NetSource.SERVER, int(port.value)),
@@ -375,7 +376,7 @@ class Network:
     def _join_multicast(self, sock: socket.socket, source: NetSource) -> None:
         """+set multicast <interface>: the interface multicast goes out on,
         for the client and the server; the server joins Quake II's group."""
-        cv = cvar.Cvar_Get("multicast", "NULL", shared.CVAR_NOSET)
+        cv = engine.cvars.get("multicast", "NULL", shared.CVAR_NOSET)
         self.multicast_interface = cv.string if cv.string != "NULL" else None
         if self.multicast_interface is None:
             return

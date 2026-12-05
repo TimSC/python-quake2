@@ -13,7 +13,7 @@ from client.refresh.gl1 import gl1_sdl, gl1_buffer # the gl1 frame swap (gl1_sdl
 from client import cl_main
 from client.header import keyboard as keyboard_h
 from client.menu import controls, menu, qmenu, videomenu
-from common import cmdparser, cvar
+from common.engine import engine
 OUT = os.environ.get("OUT", "/tmp/q2tests")
 st = {"t0": None, "step": 0, "menus": None, "frames": 0}
 
@@ -33,10 +33,10 @@ def shot(name):
 
 def slide(item, dir_):
 	cv = item.cvar if item.type == qmenu.ItemType.SLIDER else None
-	before = cvar.Cvar_VariableValue(cv) if cv else item.curvalue
+	before = engine.cvars.value(cv) if cv else item.curvalue
 	if item.type == qmenu.ItemType.SLIDER: qmenu.slide_slider(item, dir_)
 	else: qmenu.slide_list(item, dir_)
-	return before, (cvar.Cvar_VariableValue(cv) if cv else item.curvalue)
+	return before, (engine.cvars.value(cv) if cv else item.curvalue)
 
 oe = gl1_sdl.end_frame
 def EF():
@@ -51,7 +51,7 @@ def EF():
 			if st["menus"]:
 				name = st["menus"].pop(0)
 				menu.force_menu_off()
-				cmdparser.commands.functions[name]()
+				engine.commands.functions[name]()
 				top = menu.active_menu()
 				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
 				if name == "menu_options": shot("options.png")
@@ -62,7 +62,7 @@ def EF():
 		elif s == 2:
 			controls.options.open()
 			print("ms: options volume %s -> %s" % slide(controls.options.sfx_volume, 1))
-			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(controls.options.always_run, 1), cvar.Cvar_VariableValue("cl_run")))
+			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(controls.options.always_run, 1), engine.cvars.value("cl_run")))
 			slide(controls.options.always_run, -1)
 			# walk the menu with the keys
 			m = menu.active_menu(); c0 = m.cursor
@@ -78,7 +78,7 @@ def EF():
 			videomenu.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
-			print("ms: after renderer restart: r_mode %s, key_dest %s" % (cvar.Cvar_VariableValue("r_mode"), cl_main.cls.key_dest.name))
+			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), cl_main.cls.key_dest.name))
 			sys.stdout.flush(); os._exit(0)
 	return oe()
 gl1_sdl.end_frame = EF

@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from common import rand
 from common.header import shared
 from common.header.shared import PITCH, ROLL, YAW
 from common.mathlib import (
@@ -21,7 +22,6 @@ from common.mathlib import (
     vector_ma,
     vector_normalize,
 )
-from common.shared import rand
 from game import g_combat, g_items, g_main
 from game.header import local
 from game.monster.misc import player as frames

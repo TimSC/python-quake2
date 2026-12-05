@@ -18,8 +18,7 @@ from PIL import Image
 from client.refresh.files import pcx
 from client.refresh.ref_shared import ImageType
 from common import clientserver, filesystem
-from q2data import FormatError
-from q2data import images as q2images
+from q2data import FormatError, miptex, pictures, wal
 
 LoadPic = Callable[..., Any]
 FindImage = Callable[[str, ImageType], Any]
@@ -42,12 +41,12 @@ def _load_wal(name: str, image_type: ImageType, load_pic: LoadPic) -> Any:
     if data is None:
         return None
     try:
-        wal = q2images.load_wal(data)
+        texture = wal.load_wal(data)
     except FormatError as err:
         clientserver.printf("LoadWal: can't load %s, %s\n", name, str(err))
         return None
-    pixels = bytearray(wal.pixels.tobytes())
-    return load_pic(name, pixels, wal.width, 0, wal.height, 0, len(pixels), image_type, 8)
+    pixels = bytearray(texture.pixels.tobytes())
+    return load_pic(name, pixels, texture.width, 0, texture.height, 0, len(pixels), image_type, 8)
 
 
 def _load_mip_texture(name: str, ext: str, image_type: ImageType, load_pic: LoadPic) -> Any:
@@ -57,7 +56,7 @@ def _load_mip_texture(name: str, ext: str, image_type: ImageType, load_pic: Load
     if data is None:
         return None
     try:
-        texture = q2images.load_m8(data) if ext == "m8" else q2images.load_m32(data)
+        texture = miptex.load_m8(data) if ext == "m8" else miptex.load_m32(data)
     except FormatError as err:
         reason = str(err)
         if reason == "wrong magic value":
@@ -81,8 +80,8 @@ def _texture_size(name: str, ext: str) -> tuple[int, int] | None:
         return None
     try:
         if ext == "wal":
-            return q2images.wal_size(data)
-        return q2images.mip_texture_size(data, ext)
+            return wal.wal_size(data)
+        return miptex.m8_size(data) if ext == "m8" else miptex.m32_size(data)
     except FormatError:
         return None
 
@@ -95,7 +94,7 @@ def load_rgba(name: str, ext: str) -> tuple[bytearray, int, int] | None:
     if raw is None:
         return None
     try:
-        image = q2images.load_rgba(raw)
+        image = pictures.load_picture(raw)
     except FormatError as err:
         clientserver.printf("%s couldn't load data from %s: %s!\n", "LoadSTB", filename, str(err))
         return None

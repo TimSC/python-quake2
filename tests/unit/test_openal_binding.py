@@ -174,8 +174,8 @@ import pytest
     backend = OpenALBackend.start()
     try:
         with patch.object(al.Device, 'get_parameter', return_value=0), \\
-             patch.object(cvar, 'Cvar_VariableValue', return_value=1), \\
-             patch.object(cmdparser, 'Cbuf_AddText') as commands:
+             patch.object(engine.cvars, 'value', return_value=1), \\
+             patch.object(engine.commands, 'add_text') as commands:
             assert not backend._recover_lost_device()
             assert not backend._recover_lost_device()
             assert not backend._recover_lost_device()
@@ -260,7 +260,7 @@ from client.sound import sound
 import numpy as np
 from client.sound.openal import OpenALBackend
 from client.sound.sfx import Channel, Sfx, WavInfo
-from common import cvar, cmdparser
+from common.engine import engine
 sound.system.cvars = SimpleNamespace(**{
     name: SimpleNamespace(value=value, modified=True) for name, value in {
         'doppler': 1, 'underwater': 1, 'underwater_gain_hf': 0.25, 'reverb_preset': 0,

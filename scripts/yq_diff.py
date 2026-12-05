@@ -8,7 +8,7 @@ usage:
   yq_diff.py --file <yquake2 .c file>  diff every function of a Yamagi file (path under yquake2/src)
   yq_diff.py --summary <dir>           one line per function of a Yamagi dir: same / guards only / changed / new
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

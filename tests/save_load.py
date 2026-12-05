@@ -7,7 +7,7 @@ sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backends.unix import system
 from client import cl_main
-from common import cmdparser
+from common.engine import engine
 from server import sv_init
 from game import g_main
 
@@ -46,12 +46,12 @@ def CL_Frame(*args):
 		sv_init.server.game.write_level = WriteLevel
 		sv_init.server.game.read_level = ReadLevel	# in case the load doesn't restart the game
 		print("save_load: saving")
-		cmdparser.Cbuf_AddText("save porttest\n")
+		engine.commands.add_text("save porttest\n")
 		st["phase"] = 2; st["t"] = now
 	elif st["phase"] == 2 and now - st["t"] > 2:
 		print("save_load: loading")
 		g_main.g_edicts[1].health = 100
-		cmdparser.Cbuf_AddText("load porttest\n")
+		engine.commands.add_text("load porttest\n")
 		st["phase"] = 3; st["t"] = now
 	elif st["phase"] == 3 and active and "loaded" in st:
 		print("save_load: back in game on %s, server state %s, loadgame %s" % (sv_init.sv.name, sv_init.sv.state.name, sv_init.sv.loadgame))

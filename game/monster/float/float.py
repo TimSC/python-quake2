@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -23,7 +23,7 @@ from common.header.shared import (
     TempEvent,
 )
 from common.mathlib import ORIGIN
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_combat import deal_damage
@@ -77,7 +77,7 @@ def floater_fire_blaster(self: Any) -> None:
     else:
         effect = 0
     mathlib.angle_vectors(self.s.angles, forward, right, None)
-    start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_FLOAT_BLASTER_1],
+    start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[MZ2_FLOAT_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
@@ -194,7 +194,7 @@ def floater_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     become_explosion1(self)
 
 
-def SP_monster_floater(self: Any) -> None:  # noqa: N802
+def spawn_monster_floater(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

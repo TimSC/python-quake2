@@ -132,25 +132,24 @@ class RestartKind(Enum):
 
 @dataclass(slots=True)
 class RefImport:
-    """The engine's functions the renderer calls, named as the C's (vid fills it)."""
+    """The engine's functions the renderer calls (vid fills it, as the C's
+    refimport_t)."""
 
-    Sys_Error: Any = None  # noqa: N815
-    Cmd_AddCommand: Any = None  # noqa: N815
-    Cmd_RemoveCommand: Any = None  # noqa: N815
-    Cmd_Argc: Any = None  # noqa: N815
-    Cmd_Argv: Any = None  # noqa: N815
-    Cmd_ExecuteText: Any = None  # noqa: N815
-    Com_VPrintf: Any = None  # noqa: N815
-    Con_Printf: Any = None  # noqa: N815
-    FS_LoadFile: Any = None  # noqa: N815
-    FS_FreeFile: Any = None  # noqa: N815
-    FS_Gamedir: Any = None  # noqa: N815
-    Cvar_Get: Any = None  # noqa: N815
-    Cvar_Set: Any = None  # noqa: N815
-    Cvar_SetValue: Any = None  # noqa: N815
-    Vid_GetModeInfo: Any = None  # noqa: N815
-    Vid_MenuInit: Any = None  # noqa: N815
-    Vid_WriteScreenshot: Any = None  # noqa: N815
-    Vid_RequestRestart: Any = None  # noqa: N815
-    GLimp_InitGraphics: Any = None  # noqa: N815
-    GLimp_GetDesktopMode: Any = None  # noqa: N815
+    error: Any = None
+    add_command: Any = None
+    remove_command: Any = None
+    argc: Any = None
+    argv: Any = None
+    execute_text: Any = None
+    print: Any = None
+    load_file: Any = None
+    free_file: Any = None
+    cvar_get: Any = None
+    cvar_set: Any = None
+    cvar_set_value: Any = None
+    mode_info: Any = None
+    menu_init: Any = None
+    write_screenshot: Any = None
+    request_restart: Any = None
+    init_graphics: Any = None
+    desktop_mode: Any = None

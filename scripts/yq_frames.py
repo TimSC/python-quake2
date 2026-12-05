@@ -9,7 +9,7 @@ entries, three to a line; a move as _mm(<header>.FRAME_first,
 <header>.FRAME_last, table, endfunc). The functions a rewritten table names
 must already exist in the module.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

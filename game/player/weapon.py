@@ -16,9 +16,8 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header import shared
-from common.shared import rand
 from game import g_items, g_main, g_utils, g_weapon
 from game.header import local
 from game.header.game import SVF_NOCLIENT

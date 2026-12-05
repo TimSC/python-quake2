@@ -19,15 +19,14 @@ from client.header import client as client_h
 from client.input import sdl2
 from common import (
     clientserver,
-    cmdparser,
     crc,
-    cvar,
     frame,
     mathlib,
     netchan,
     stringlib,
     usercmd_delta,
 )
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.mathlib import to_short
@@ -312,11 +311,11 @@ def send_cmd() -> None:
         return
 
     # the userinfo, when it has changed
-    if cvar.registry.userinfo_modified:
+    if engine.cvars.userinfo_modified:
         cl_main.fix_up_gender()
-        cvar.registry.userinfo_modified = False
+        engine.cvars.userinfo_modified = False
         cls.netchan.message.write_byte(common_h.ClcOp.USERINFO)
-        cls.netchan.message.write_string(cvar.Cvar_Userinfo().encode("ascii"))
+        cls.netchan.message.write_string(engine.cvars.user_info().encode("ascii"))
 
     if (cls.realtime > cl_cin.cinematic.abort_time and cl.cinematic_time > 0
             and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
@@ -373,8 +372,8 @@ def _button_command(name: str, down: bool) -> Any:
     button = controls.buttons[name]
 
     def command() -> None:
-        key = cmdparser.Cmd_Argv(1)
-        time = stringlib.parse_int(cmdparser.Cmd_Argv(2))
+        key = engine.commands.arg(1)
+        time = stringlib.parse_int(engine.commands.arg(2))
         if down:
             # no key: typed at the console, down until released
             button.press(stringlib.parse_int(key) if key else -1, time, sdl2.backend.frame_time)
@@ -384,7 +383,7 @@ def _button_command(name: str, down: bool) -> Any:
 
 
 def _impulse() -> None:
-    controls.impulse = stringlib.parse_int(cmdparser.Cmd_Argv(1))
+    controls.impulse = stringlib.parse_int(engine.commands.arg(1))
 
 
 def init() -> None:
@@ -398,6 +397,6 @@ def init() -> None:
     commands["+klook"] = _button_command("klook", True)
     commands["-klook"] = _button_command("klook", False)
     for command, function in commands.items():
-        cmdparser.Cmd_AddCommand(command, function)
-    controls.cvars.nodelta = cvar.Cvar_Get("cl_nodelta", "0", 0)
-    controls.cvars.centertime = cvar.Cvar_Get("cl_centertime", "180", shared.CVAR_ARCHIVE)
+        engine.commands.add_command(command, function)
+    controls.cvars.nodelta = engine.cvars.get("cl_nodelta", "0", 0)
+    controls.cvars.centertime = engine.cvars.get("cl_centertime", "180", shared.CVAR_ARCHIVE)

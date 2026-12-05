@@ -12,14 +12,14 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from backends.generic import misc
 from backends.unix import system
 from client import cl_cin, cl_console, cl_main, cl_screen
 from client.header import client as client_h
 from client.header import keyboard as kb
 from client.input import sdl2
 from client.menu import main_menu, menu
-from common import clientserver, cmdparser, cvar, frame, stringlib
+from common import clientserver, filesystem, frame, stringlib
+from common.engine import engine
 from common.header import shared
 
 _SCANCODE_KEYS = (
@@ -297,12 +297,12 @@ def _without_slash(text: str) -> str:
 
 
 def _complete_command() -> None:
-    cmd = cmdparser.Cmd_CompleteCommand(_without_slash(command_line.text))
+    cmd = engine.commands.complete(_without_slash(command_line.text))
     if not cmd:
         return
     command_line.lines[command_line.edit] = ("/" + cmd)[:kb.MAXCMDLINE - 1]
     command_line.cursor = len(cmd) + 1
-    if cmdparser.Cmd_IsComplete(cmd):
+    if engine.commands.is_complete(cmd):
         command_line.lines[command_line.edit] += " "
         command_line.cursor += 1
 
@@ -311,15 +311,43 @@ def _complete_map_name() -> None:
     text = _without_slash(command_line.text)
     if not text.startswith("map "):
         return
-    name = cmdparser.Cmd_CompleteMapCommand(text[4:])
+    name = _complete_map(text[4:])
     if name:
         command_line.set(f"/map {name}"[:kb.MAXCMDLINE - 1])
 
 
+def _complete_map(partial: str) -> str:
+    """A map name completed; with several matches, print them and return
+    their common prefix (ignoring case)."""
+    names = filesystem.list_files("maps/*.bsp", 0, 0)
+    result = ""
+    if not names:
+        return result
+    matches = []
+    for path in names:
+        name = path.rsplit("/", 1)[-1].split(".")[0]
+        if stringlib.caseless_equal(partial, name):
+            result = partial[:255]
+        elif partial.lower() == name[:len(partial)].lower():
+            matches.append(name)
+    if len(matches) == 1:
+        return matches[0][:255]
+    if len(matches) > 1:
+        clientserver.printf("\n=================\n\n")
+        matches.sort()
+        for name in matches:
+            clientserver.printf(f"{name}\n")
+        for j, c in enumerate(matches[0]):
+            if any(j >= len(m) or m[j].lower() != c.lower() for m in matches[1:]):
+                break
+            result = result[:j] + c
+    return result
+
+
 def _enter_command() -> None:
     """Runs the typed line: a command with or without a slash (no chat from the console)."""
-    cmdparser.Cbuf_AddText(_without_slash(command_line.text))
-    cmdparser.Cbuf_AddText("\n")
+    engine.commands.add_text(_without_slash(command_line.text))
+    engine.commands.add_text("\n")
     clientserver.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
     command_line.submit()
     if cl_main.cls.state == client_h.ConnectionState.DISCONNECTED:
@@ -349,7 +377,7 @@ def _end() -> None:
 def _console_ctrl_key(key: int) -> bool:
     """Ctrl+L clears the console, Ctrl+C and Ctrl+X copy (and cut) and Ctrl+V pastes."""
     if key == ord("l"):
-        cmdparser.Cbuf_AddText("clear\n")
+        engine.commands.add_text("clear\n")
     elif key in (ord("c"), ord("x")):
         if command_line.text:
             if not sdl2.set_clipboard_text(command_line.text):
@@ -403,9 +431,9 @@ def _chat_key(key: int) -> None:
     """Typing a chat message; enter says it, escape drops it."""
     cls = cl_main.cls
     if key in (kb.K_ENTER, kb.K_KP_ENTER):
-        cmdparser.Cbuf_AddText('say_team "' if chat.team else 'say "')
-        cmdparser.Cbuf_AddText(chat.text)
-        cmdparser.Cbuf_AddText('"\n')
+        engine.commands.add_text('say_team "' if chat.team else 'say "')
+        engine.commands.add_text(chat.text)
+        engine.commands.add_text('"\n')
         cls.key_dest = client_h.KeyDest.GAME
         chat.clear()
     elif key == kb.K_ESCAPE:
@@ -431,18 +459,18 @@ def _chat_key(key: int) -> None:
 
 
 def _bind() -> None:
-    argc = cmdparser.Cmd_Argc()
+    argc = engine.commands.argc()
     if argc < 2:
         clientserver.printf("bind <key> [command] : attach a command to a key\n")
         return
-    name = cmdparser.Cmd_Argv(1)
+    name = engine.commands.arg(1)
     key = key_number(name)
     if key == -1:
         clientserver.printf('"%s" isn\'t a valid key\n', name)
         return
     if key in UNBINDABLE_KEYS:
         # no warning for default.cfg's binds: it can't be changed
-        if cmdparser.commands.done_with_default_cfg:
+        if engine.commands.done_with_default_cfg:
             clientserver.printf('You can\'t bind the special key "%s"!\n', name)
         return
     if argc == 2:
@@ -451,17 +479,17 @@ def _bind() -> None:
         else:
             clientserver.printf('"%s" is not bound\n', name)
         return
-    command = " ".join(cmdparser.Cmd_Argv(i) for i in range(2, argc))
+    command = " ".join(engine.commands.arg(i) for i in range(2, argc))
     keys.bind(key, command[:BINDING_SIZE])
 
 
 def _unbind() -> None:
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("unbind <key> : remove commands from a key\n")
         return
-    key = key_number(cmdparser.Cmd_Argv(1))
+    key = key_number(engine.commands.arg(1))
     if key == -1:
-        clientserver.printf('"%s" isn\'t a valid key\n', cmdparser.Cmd_Argv(1))
+        clientserver.printf('"%s" isn\'t a valid key\n', engine.commands.arg(1))
         return
     keys.bind(key, "")
 
@@ -494,7 +522,7 @@ def write_bindings(f: TextIO) -> None:
 
 
 def _history_path() -> str:
-    folder = misc.binary_dir() if frame.state.is_portable else system.home_dir()
+    folder = filesystem.binary_dir() if frame.state.is_portable else system.home_dir()
     return f"{folder}console_history.txt"
 
 
@@ -528,9 +556,9 @@ def init() -> None:
     global cfg_unbindall
     command_line.lines[:] = [""] * kb.NUM_KEY_LINES
     command_line.cursor = 0
-    cfg_unbindall = cvar.Cvar_Get("cfg_unbindall", "1", shared.CVAR_ARCHIVE)
+    cfg_unbindall = engine.cvars.get("cfg_unbindall", "1", shared.CVAR_ARCHIVE)
     for name, command in COMMANDS.items():
-        cmdparser.Cmd_AddCommand(name, command)
+        engine.commands.add_command(name, command)
 
 
 def char_event(key: int) -> None:
@@ -563,7 +591,7 @@ def _escape() -> None:
     cls = cl_main.cls
     if cl_main.cl.frame.player_state.stats[shared.STAT_LAYOUTS] and (
             cls.key_dest == client_h.KeyDest.GAME):
-        cmdparser.Cbuf_AddText("cmd putaway\n")
+        engine.commands.add_text("cmd putaway\n")
     elif cls.key_dest == client_h.KeyDest.MESSAGE:
         _chat_key(kb.K_ESCAPE)
     elif cls.key_dest == client_h.KeyDest.MENU:
@@ -611,9 +639,9 @@ def key_event(key: int, down: bool, special: bool) -> None:
         keys.repeats[key] = 0
 
     if down and keys.down[kb.K_ALT] and key == kb.K_ENTER:
-        fullscreen = cvar.Cvar_Get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
-        cvar.Cvar_Set("vid_fullscreen", "0" if fullscreen.value else "1")
-        cmdparser.Cbuf_AddText("vid_restart\n")
+        fullscreen = engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
+        engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
+        engine.commands.add_text("vid_restart\n")
         return
 
     if key == kb.K_CONSOLE or (keys.down[kb.K_SHIFT] and key == kb.K_ESCAPE):
@@ -648,17 +676,17 @@ def key_event(key: int, down: bool, special: bool) -> None:
     if not down:
         binding = keys.bindings[key]
         if binding and binding[0] == "+":
-            cmdparser.Cbuf_AddText(f"-{binding[1:]} {key} {time}\n")
+            engine.commands.add_text(f"-{binding[1:]} {key} {time}\n")
         return
 
     if _runs_binding(key):
         binding = keys.bindings[key]
         if binding:
             if binding[0] == "+":
-                cmdparser.Cbuf_AddText(f"{binding} {key} {time}\n")  # the button's key and time
+                engine.commands.add_text(f"{binding} {key} {time}\n")  # the button's key and time
             else:
-                cmdparser.Cbuf_AddText(binding)
-                cmdparser.Cbuf_AddText("\n")
+                engine.commands.add_text(binding)
+                engine.commands.add_text("\n")
         return
 
     # Ctrl+letter in the console and the menu isn't sent as a character

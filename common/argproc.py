@@ -1,5 +1,4 @@
-"""The command line's arguments (Yamagi's COM_*Argv), and the info strings'
-printing.
+"""The command line's arguments (Yamagi's COM_*Argv).
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
@@ -38,15 +37,3 @@ class CommandLine:
 # The process's command line.
 command_line = CommandLine()
 
-
-def info_print(info: str) -> None:
-    """An info string's keys and values, the keys padded to 20."""
-    parts = info[1:].split("\\") if info.startswith("\\") else info.split("\\")
-    if len(parts) % 2 and parts[-1] == "":
-        parts.pop()  # nothing after the last value's separator
-    for i in range(0, len(parts), 2):
-        clientserver.printf("%s", parts[i].ljust(20))
-        if i + 1 >= len(parts):
-            clientserver.printf("MISSING VALUE\n")
-            return
-        clientserver.printf("%s\n", parts[i + 1])

@@ -22,7 +22,8 @@ from backends.unix import system
 from client import cl_download, cl_main
 from client.curl import qcurl
 from client.header import client as client_h
-from common import clientserver, cvar, filesystem, stringlib
+from common import clientserver, filesystem, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 
@@ -367,7 +368,7 @@ class HttpDownloads:
         curl.setopt(pycurl.MAXREDIRS, 5)
         curl.setopt(pycurl.NOPROGRESS, int(cvars.show_dw_progress.value != 1.0))
         curl.setopt(pycurl.XFERINFOFUNCTION, functools.partial(_progress, handle))
-        curl.setopt(pycurl.USERAGENT, cvar.Cvar_VariableString("version").encode("latin-1"))
+        curl.setopt(pycurl.USERAGENT, engine.cvars.string("version").encode("latin-1"))
         curl.setopt(pycurl.REFERER, self.referer.encode("latin-1"))
         curl.setopt(pycurl.URL, handle.url.encode("latin-1"))
         # the server chooses the URL: only HTTP(S), after redirects too (no

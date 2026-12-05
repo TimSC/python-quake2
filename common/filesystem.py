@@ -10,25 +10,33 @@ All of the game's reading goes through it; the first search path's directory
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+import functools
 import io
 import os
+import sys
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from backends.generic import misc
 from backends.unix import system
-from common import clientserver, cmdparser, cvar, frame, glob, stringlib
+from common import clientserver, frame, glob, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from q2data import FormatError
+from q2data import FormatError, archives
 from q2data import filesystem as q2fs
-from q2data import pak as q2pak
 
 MAX_HANDLES = 512
 MAX_MODS = 32
 MAX_PAKS = q2fs.MAX_PAKS
 FIRST_MODS = (common_h.BASEDIRNAME, "xatrix", "rogue", "ctf")  # listed first, in this order
+
+
+@functools.cache
+def binary_dir() -> str:
+    """The program's directory, with a trailing slash: main.py's (the C's
+    executable's), where the -portable files go."""
+    return os.path.dirname(os.path.abspath(sys.argv[0] if sys.argv and sys.argv[0] else ".")) + "/"
 
 
 class Mode(Enum):
@@ -104,7 +112,7 @@ def open_regular(path: str, mode: str) -> Any:
     if os.path.exists(path) and not os.path.isfile(path):
         return None
     try:
-        return open(path, mode)  # noqa: SIM115 (the caller closes it)
+        return open(path, mode)
     except OSError:
         return None
 
@@ -375,16 +383,16 @@ class EngineFileSystem:
         if not os.path.isfile(path):
             return None
         try:
-            archive = q2pak.PakArchive(path)
+            archive = archives.PakArchive(path)
         except OSError:
             return None
         except FormatError as err:
             reason = "is not a pack file" if str(err) == "not a pack file" else "is too short."
             clientserver.error(shared.ERR_FATAL, "%s: '%s' %s", "FS_LoadPAK", path, reason)
             return None
-        if len(archive) > q2pak.MAX_FILES_IN_PACK:
+        if len(archive) > archives.MAX_FILES_IN_PACK:
             clientserver.printf("%s: '%s' has %i > %i files\n", "FS_LoadPAK", path, len(archive),
-                                q2pak.MAX_FILES_IN_PACK)
+                                archives.MAX_FILES_IN_PACK)
         files = [PackFile(e.name[:shared.MAX_QPATH - 1], e.length, e.offset)
                  for e in archive.entries]
         return self._added(Pack(path[:shared.MAX_OSPATH - 1], archive, files=files))
@@ -393,7 +401,7 @@ class EngineFileSystem:
         if not os.path.isfile(path):
             return None
         try:
-            archive = q2pak.ZipArchive(path)
+            archive = archives.ZipArchive(path)
         except (OSError, FormatError):
             clientserver.error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3",
                                path)
@@ -412,11 +420,11 @@ class EngineFileSystem:
         return pack
 
     def _load_pack(self, path: str, reader: Any) -> Pack | None:
-        return self._load_pak(path) if reader is q2pak.PakArchive else self._load_pk3(path)
+        return self._load_pak(path) if reader is archives.PakArchive else self._load_pk3(path)
 
     def _free_search_paths(self, start: int, end: int) -> None:
         for search in self.search_paths[start:end]:
-            if search.pack is not None and isinstance(search.pack.archive, q2pak.ZipArchive):
+            if search.pack is not None and isinstance(search.pack.archive, archives.ZipArchive):
                 search.pack.archive.close()
         del self.search_paths[start:end]
 
@@ -533,16 +541,16 @@ class EngineFileSystem:
 
         # a renderer and sound restart, to purge their caches
         if frame.cvars.dedicated is not None and frame.cvars.dedicated.value != 1:
-            cmdparser.Cbuf_AddText("vid_restart\nsnd_restart\n")
+            engine.commands.add_text("vid_restart\nsnd_restart\n")
 
         if stringlib.caseless_equal(game, common_h.BASEDIRNAME):
-            cvar.Cvar_FullSet("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-            cvar.Cvar_FullSet("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+            engine.cvars.full_set("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+            engine.cvars.full_set("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
             # back to the generic search path's last directory
             self.gamedir = f"{self.raw_paths[0].path}/{common_h.BASEDIRNAME}"[
                 :shared.MAX_OSPATH - 1]
         else:
-            cvar.Cvar_FullSet("gamedir", game, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+            engine.cvars.full_set("gamedir", game, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
             for raw in self.raw_paths:
                 self._add_dir_to_search_path(f"{raw.path}/{game}", raw.create)
 
@@ -553,7 +561,7 @@ class EngineFileSystem:
         # the demo loop, when the menu asked for it: it's aliases, which
         # only see the new game from here
         if menu.stack.start_demo_loop:
-            cmdparser.Cbuf_AddText("d1\n")
+            engine.commands.add_text("d1\n")
             menu.stack.start_demo_loop = False
 
     def _add_raw_path(self, rawdir: str, create: bool, required: bool) -> None:
@@ -578,7 +586,7 @@ class EngineFileSystem:
             if home is not None:
                 self._add_raw_path(home, True, True)
         # the binary directory, required (the renderers load from it)
-        binary = misc.binary_dir()
+        binary = binary_dir()
         if binary != "":
             self._add_raw_path(binary, False, True)
         # the data directory, required: the user means it to work
@@ -588,13 +596,13 @@ class EngineFileSystem:
             self._add_raw_path(self.cddir.string, False, True)
 
     def init(self) -> None:
-        cmdparser.Cmd_AddCommand("path", self.path_command)
-        cmdparser.Cmd_AddCommand("link", self.link_command)
-        cmdparser.Cmd_AddCommand("dir", self.dir_command)
-        self.basedir = cvar.Cvar_Get("basedir", ".", shared.CVAR_NOSET)
-        self.cddir = cvar.Cvar_Get("cddir", "", shared.CVAR_NOSET)
-        self.game = cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
-        self.debug = cvar.Cvar_Get("fs_debug", "0", 0)
+        engine.commands.add_command("path", self.path_command)
+        engine.commands.add_command("link", self.link_command)
+        engine.commands.add_command("dir", self.dir_command)
+        self.basedir = engine.cvars.get("basedir", ".", shared.CVAR_NOSET)
+        self.cddir = engine.cvars.get("cddir", "", shared.CVAR_NOSET)
+        self.game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+        self.debug = engine.cvars.get("fs_debug", "0", 0)
         if self.basedir.string != ".":
             clientserver.printf("+set basedir is deprecated, use -datadir instead\n")
             self.datadir = self.basedir.string[:shared.MAX_OSPATH - 1]
@@ -688,10 +696,10 @@ class EngineFileSystem:
 
     def link_command(self) -> None:
         """``link <from> <to>``; an empty to deletes it."""
-        if cmdparser.Cmd_Argc() != 3:
+        if engine.commands.argc() != 3:
             clientserver.printf("USAGE: link <from> <to>\n")
             return
-        from_, to = cmdparser.Cmd_Argv(1), cmdparser.Cmd_Argv(2)
+        from_, to = engine.commands.arg(1), engine.commands.arg(2)
         for link in self.links:
             if link.from_ == from_:
                 if not to:
@@ -703,7 +711,7 @@ class EngineFileSystem:
 
     def dir_command(self) -> None:
         """``dir [wildcard]``: the files of each directory of the search path."""
-        wildcard = cmdparser.Cmd_Argv(1) if cmdparser.Cmd_Argc() > 1 else "*.*"
+        wildcard = engine.commands.arg(1) if engine.commands.argc() > 1 else "*.*"
         path = None
         while (path := self.next_path(path)) is not None:
             findname = f"{path}/{wildcard}"

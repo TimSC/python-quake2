@@ -11,7 +11,8 @@ import OpenGL.GL as GL
 
 from backends import windowing
 from backends.windowing import Window, WindowError, WindowFlag
-from common import clientserver, cvar
+from common import clientserver
+from common.engine import engine
 
 
 def set_window_attributes(msaa_samples: int) -> None:
@@ -52,7 +53,7 @@ class GLContext:
     def check_msaa(self, asked: float) -> None:
         """r_msaa_samples is set to the samples the context got."""
         if asked and self.window is not None:
-            cvar.Cvar_SetValue("r_msaa_samples", self.window.multisample_samples)
+            engine.cvars.set_value("r_msaa_samples", self.window.multisample_samples)
 
     def has_stencil(self) -> bool:
         return self.window is not None and self.window.stencil_size >= 8

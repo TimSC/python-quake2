@@ -7,7 +7,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import backends.unix.system  # noqa: F401
 from client.menu import player_config
-from common import cvar
+from common.engine import engine
 from common.cvars import CvarRegistry
 
 FILES = {
@@ -58,7 +58,7 @@ def test_scan_keeps_the_models_with_skins(files):
 def test_rate_index(monkeypatch, rate, index):
     registry = CvarRegistry()
     registry.get("rate", str(rate), 0)
-    monkeypatch.setattr(cvar, "registry", registry)
+    monkeypatch.setattr(engine, "cvars", registry)
     # any other rate is "User defined" (the port showed T1/LAN)
     assert player_config.current_rate_index() == index
     assert player_config.RATE_NAMES[index]

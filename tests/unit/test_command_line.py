@@ -2,7 +2,7 @@
 
 import pytest
 
-from common import argproc
+from common import argproc, clientserver, infostring
 
 
 def test_the_arguments():
@@ -15,12 +15,11 @@ def test_the_arguments():
 
 def test_an_info_string(monkeypatch):
     printed = []
-    monkeypatch.setattr(argproc.clientserver, "printf",
-                        lambda fmt, *a: printed.append(fmt % a))
-    argproc.info_print("\\name\\Player\\skin\\male/grunt\\")
+    monkeypatch.setattr(clientserver, "printf", lambda fmt, *a: printed.append(fmt % a))
+    infostring.print_info("\\name\\Player\\skin\\male/grunt\\")
     assert "".join(printed) == "name                Player\nskin                male/grunt\n"
     printed.clear()
-    argproc.info_print("\\hand")
+    infostring.print_info("\\hand")
     assert "".join(printed) == "hand                MISSING VALUE\n"
 
 

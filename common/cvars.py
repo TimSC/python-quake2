@@ -286,6 +286,12 @@ class CvarRegistry:
                 info = infostring.set_value_for_key(info, var.name, var.string)
         return info
 
+    def user_info(self) -> str:
+        return self.info_string(shared.CVAR_USERINFO)
+
+    def server_info(self) -> str:
+        return self.info_string(shared.CVAR_SERVERINFO)
+
     def write_archived(self, path: str) -> None:
         """Append "set name value" lines for the archived cvars."""
         with open(path, "a") as f:

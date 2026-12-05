@@ -11,8 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from common import rand
 from common.header import shared
-from common.shared import rand
 from game import g_main, g_misc, g_monster, g_utils, g_weapon
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.header import local
@@ -164,7 +164,7 @@ def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
         self.monsterinfo.currentmove = berserk_move_death2
 
 
-def SP_monster_berserk(self: Any) -> None:  # noqa: N802
+def spawn_monster_berserk(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:

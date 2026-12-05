@@ -9,6 +9,7 @@ import backends.unix.system  # noqa: F401
 from client import cl_keyboard
 from client.header import keyboard as kb
 from client.menu import controls, qmenu
+from common.engine import engine
 
 Filter = qmenu.KeyFilter
 
@@ -51,7 +52,7 @@ def opened(monkeypatch, keys):
     monkeypatch.setattr(qmenu.cl_screen, "menu_scale", lambda: 1)
     monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
     inserted = []
-    monkeypatch.setattr(controls.cmdparser, "Cbuf_InsertText", inserted.append)
+    monkeypatch.setattr(engine.commands, "insert_text", inserted.append)
     monkeypatch.setattr(controls, "capture", controls.KeyCapture())
     return inserted
 

@@ -19,7 +19,8 @@ from backends.unix import system
 from client import cl_main, cl_parse, cl_view
 from client.curl import download
 from client.header import client as client_h
-from common import clientserver, cmdparser, collision, cvar, filesystem, netchan, stringlib
+from common import clientserver, collision, filesystem, netchan, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from q2data import FormatError
@@ -385,7 +386,7 @@ def request_next_download() -> None:
     cl_parse.register_sounds()
     cl_view.prep_refresh()
     # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
-    cvar.registry.userinfo_modified = True
+    engine.cvars.userinfo_modified = True
     cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
     cls.netchan.message.write_string(f"begin {p.spawncount}\n")
     cls.force_packet = True
@@ -393,10 +394,10 @@ def request_next_download() -> None:
 
 def download_command() -> None:
     """download <filename>: asks the server for a file."""
-    if cmdparser.Cmd_Argc() != 2:
+    if engine.commands.argc() != 2:
         clientserver.printf("Usage: download <filename>\n")
         return
-    filename = cmdparser.Cmd_Argv(1)[:shared.MAX_OSPATH - 1]
+    filename = engine.commands.arg(1)[:shared.MAX_OSPATH - 1]
     if _filtered(filename):
         return
     cls = cl_main.cls

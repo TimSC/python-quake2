@@ -1,6 +1,7 @@
 import pytest
 
 from common.commands import BUFFER_SIZE, CommandSystem, tokenize_line
+from common.engine import engine
 from common.header import common as common_h
 
 

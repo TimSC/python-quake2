@@ -13,10 +13,10 @@ import struct
 import traceback
 
 from backends.unix import network, system
-from common import clientserver, cvar, errors, filesystem, frame, infostring, netchan, stringlib
+from common import clientserver, errors, filesystem, frame, infostring, netchan, rand, stringlib
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
-from common.shared import rand
 from server import context, sv_cmd, sv_conless, sv_entities, sv_game, sv_init, sv_send, sv_user
 from server.header import server as server_h
 
@@ -54,7 +54,7 @@ def drop_client(drop: server_h.Client) -> None:
 
 def status_string() -> str:
     """The server info and the players, for heartbeats and ``status`` replies."""
-    status = (cvar.Cvar_Serverinfo() + "\n")[:STATUS_SIZE - 1]
+    status = (engine.cvars.server_info() + "\n")[:STATUS_SIZE - 1]
     for cl in _clients():
         if cl.state in (CS.CONNECTED, CS.SPAWNED):
             frags = server_h.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
@@ -156,7 +156,7 @@ def _read_packets() -> None:
         # a connectionless packet starts with 0xffffffff
         if msg.cursize >= 4 and struct.unpack_from("<i", msg.data, 0)[0] == -1:
             try:
-                sv_conless.SV_ConnectionlessPacket()
+                sv_conless.connectionless_packet()
             except errors.DropError:
                 raise
             except Exception as err:
@@ -259,7 +259,7 @@ def optimizations() -> int:
     return int(cv.value) & server_h.OPTIMIZE_MASK_ALL
 
 
-def SV_Frame(usec: int) -> None:  # noqa: N802
+def run_frame(usec: int) -> None:
     cvars = context.server.cvars
     sv = sv_init.sv
     svs = sv_init.svs
@@ -352,11 +352,11 @@ def userinfo_changed(cl: server_h.Client) -> None:
     cl.rate = min(max(stringlib.parse_int(rate), 100), 15000) if rate else 5000
 
 
-def SV_Init() -> None:  # noqa: N802
+def init() -> None:
     """Sets the server up, once at start-up (not for each game)."""
-    sv_cmd.SV_InitOperatorCommands()
+    sv_cmd.init_operator_commands()
 
-    get = cvar.Cvar_Get
+    get = engine.cvars.get
     info_latch = shared.CVAR_SERVERINFO | shared.CVAR_LATCH
     optimize_sp = get("sv_optimize_sp_loadtime", "31", 0)
     optimize_mp = get("sv_optimize_mp_loadtime", "7", 0)
@@ -423,7 +423,7 @@ def clear_baselines() -> None:
     sv_init.sv.numbaselines = 0
 
 
-def SV_Shutdown(finalmsg: str, reconnect: bool) -> None:  # noqa: N802
+def shutdown(finalmsg: str, reconnect: bool) -> None:
     """Stops the server, when a game ends (and before quitting or a fatal error)."""
     if sv_init.svs.clients:
         _final_message(finalmsg, reconnect)

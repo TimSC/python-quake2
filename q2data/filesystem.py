@@ -3,9 +3,21 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from q2data.pak import Archive, PakArchive, ZipArchive
+from q2data.archives import Archive, PakArchive, ZipArchive
+
+__all__ = [
+    "ArchiveSpec",
+    "FileSystem",
+    "FoundFile",
+    "MAX_PAKS",
+    "PACK_TYPES",
+    "SearchPath",
+    "game_directory_archives",
+    "read_found",
+]
 
 MAX_PAKS = 100
 
@@ -31,7 +43,7 @@ class SearchPath:
 
     @property
     def name(self) -> str:
-        return self.directory if self.directory is not None else self.archive.path
+        return self.archive.path if self.archive is not None else str(self.directory)
 
 
 @dataclass(slots=True, frozen=True)
@@ -84,7 +96,9 @@ class FileSystem:
             if search_path.archive is not None:
                 if name in search_path.archive:
                     return FoundFile(name, search_path)
-            elif os.path.isfile(os.path.join(search_path.directory, name)):
+            elif search_path.directory is not None and os.path.isfile(
+                os.path.join(search_path.directory, name)
+            ):
                 return FoundFile(name, search_path)
         return None
 
@@ -97,6 +111,10 @@ class FileSystem:
         if found is None:
             raise FileNotFoundError(name)
         return read_found(found)
+
+    def load[T](self, name: str, loader: Callable[[bytes], T]) -> T:
+        """Read a file and load it, e.g. ``fs.load("maps/base1.bsp", load_bsp)``."""
+        return loader(self.read(name))
 
     def names(self) -> set[str]:
         """Every name in the archives of the search path (not loose files)."""
@@ -148,5 +166,8 @@ def game_directory_archives(directory: str) -> list[ArchiveSpec]:
 def read_found(found: FoundFile) -> bytes:
     if found.search_path.archive is not None:
         return found.search_path.archive.read(found.name)
-    with open(os.path.join(found.search_path.directory, found.name), "rb") as f:
+    directory = found.search_path.directory
+    if directory is None:
+        raise FileNotFoundError(found.name)
+    with open(os.path.join(directory, found.name), "rb") as f:
         return f.read()

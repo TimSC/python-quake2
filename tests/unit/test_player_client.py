@@ -8,6 +8,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
 from common import infostring
+from common.engine import engine
 from common.header import shared
 from game.header import local
 from game.player import client as p_client
@@ -95,7 +96,7 @@ def test_a_refused_client_gets_the_reason(monkeypatch):
     monkeypatch.setattr(p_client.g_main, "deathmatch", SimpleNamespace(value=0), raising=False)
     monkeypatch.setattr(p_client.g_main, "filterban", SimpleNamespace(value=1), raising=False)
     passwords = {"password": "secret"}
-    monkeypatch.setattr(p_client.cvar, "Cvar_VariableString", passwords.get)
+    monkeypatch.setattr(engine.cvars, "string", passwords.get)
     accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
     # the server reads rejmsg from the userinfo it gets back
     assert not accepted

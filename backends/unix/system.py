@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from client import cl_main
-from common import clientserver, cvar, filesystem, frame
+from common import clientserver, filesystem, frame
+from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from game import g_main
@@ -247,7 +248,7 @@ def main() -> int:
     if not _parse_options(sys.argv):
         return 1
     frame.init()
-    platform.nostdout = cvar.Cvar_Get("nostdout", "0", 0)
+    platform.nostdout = engine.cvars.get("nostdout", "0", 0)
     # Yamagi's init runs the main loop; here it returns first, so nostdout
     # is set. The music, the audio device and the window are released on
     # this thread, also when an interrupt or a test unwinds the loop.

@@ -15,12 +15,12 @@ from typing import Any
 
 import numpy as np
 
-from common import cvar, mathlib, pmove, stringlib
+from common import mathlib, pmove, rand, stringlib
+from common.engine import engine
 from common.header import shared
 from common.header.shared import PITCH, ROLL, YAW
 from common.infostring import set_value_for_key, value_for_key
 from common.mathlib import angle_to_short, short_to_angle, to_short
-from common.shared import rand
 from common.stringlib import caseless_equal
 from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_svcmds, g_utils
 from game.header import game as game_h
@@ -127,7 +127,7 @@ def _stuff(ent: Any, text: str) -> None:
 
 def _password_refused(cvar_name: str, given: str) -> bool:
     """Whether a password cvar is set (and not "none") and given isn't it."""
-    password = cvar.Cvar_VariableString(cvar_name) or ""
+    password = engine.cvars.string(cvar_name) or ""
     return bool(password) and password != "none" and password != given
 
 
@@ -196,7 +196,7 @@ def create_unnamed_spawn(self: Any) -> None:
         _create_unnamed_spawnpoint(self, mapname, spotname)
 
 
-def SP_info_player_start(self: Any) -> None:  # noqa: N802
+def spawn_info_player_start(self: Any) -> None:
     """QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32): a level's start."""
     if self is None:
         return
@@ -207,17 +207,17 @@ def SP_info_player_start(self: Any) -> None:  # noqa: N802
         self.nextthink = g_main.level.time + local.FRAMETIME
 
 
-def SP_info_player_deathmatch(self: Any) -> None:  # noqa: N802
+def spawn_info_player_deathmatch(self: Any) -> None:
     """QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
     if not int(g_main.deathmatch.value):
         g_utils.free_edict(self)
         return
-    g_misc.SP_misc_teleporter_dest(self)
+    g_misc.spawn_misc_teleporter_dest(self)
 
 
-def SP_info_player_coop(self: Any) -> None:  # noqa: N802
+def spawn_info_player_coop(self: Any) -> None:
     """QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
@@ -229,7 +229,7 @@ def SP_info_player_coop(self: Any) -> None:  # noqa: N802
         self.nextthink = g_main.level.time + local.FRAMETIME
 
 
-def SP_info_player_intermission(self: Any) -> None:  # noqa: N802
+def spawn_info_player_intermission(self: Any) -> None:
     """QUAKED info_player_intermission (1 0 1) (-16 -16 -24) (16 16 32)."""
 
 
@@ -694,7 +694,7 @@ def spectator_respawn(ent: Any) -> None:
         if _password_refused("spectator_password", value_for_key(pers.userinfo, "spectator")):
             _refuse_spectator_change(ent, "Spectator password incorrect.\n", False)
             return
-        if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
+        if _count_spectators() >= int(engine.cvars.value("maxspectators")):
             _refuse_spectator_change(ent, "Server spectator limit is full.", False)
             return
     elif _password_refused("password", value_for_key(pers.userinfo, "password")):
@@ -913,7 +913,7 @@ def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
     if int(g_main.deathmatch.value) and spectator and spectator != "0":
         if _password_refused("spectator_password", spectator):
             return _refused(userinfo, "Spectator password required or incorrect.")
-        if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
+        if _count_spectators() >= int(engine.cvars.value("maxspectators")):
             return _refused(userinfo, "Server spectator limit is full.")
     elif _password_refused("password", value_for_key(userinfo, "password")):
         return _refused(userinfo, "Password required or incorrect.")

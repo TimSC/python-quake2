@@ -480,7 +480,7 @@ def _tenth_or(value: float, default: float) -> float:
     return value * 0.1 if value else default
 
 
-def SP_func_plat(ent: Any) -> None:  # noqa: N802
+def spawn_func_plat(ent: Any) -> None:
     """Drawn at the top, so it lights right; it starts at the bottom, or at
     the top until triggered when something targets it."""
     ent.s.angles[:] = 0
@@ -559,7 +559,7 @@ def _rotation_axis(ent: Any, x_axis: int, y_axis: int, reverse: int) -> None:
         ent.movedir[:] = -ent.movedir
 
 
-def SP_func_rotating(ent: Any) -> None:  # noqa: N802
+def spawn_func_rotating(ent: Any) -> None:
     ent.solid = SOLID_BSP
     ent.movetype = local.MOVETYPE_STOP if ent.spawnflags & ROTATING_STOP else \
         local.MOVETYPE_PUSH
@@ -640,7 +640,7 @@ def button_killed(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
     _button_fire(self)
 
 
-def SP_func_button(ent: Any) -> None:  # noqa: N802
+def spawn_func_button(ent: Any) -> None:
     g_utils.set_movedir(ent)
     ent.movetype = local.MOVETYPE_STOP
     ent.solid = SOLID_BSP
@@ -838,7 +838,7 @@ def door_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
                     shared.ATTN_NORM, 0)
 
 
-def SP_func_door(ent: Any) -> None:  # noqa: N802
+def spawn_func_door(ent: Any) -> None:
     if ent.sounds != 1:
         _door_sounds(ent)
     g_utils.set_movedir(ent)
@@ -880,7 +880,7 @@ def SP_func_door(ent: Any) -> None:  # noqa: N802
     _door_start(ent)
 
 
-def SP_func_door_rotating(ent: Any) -> None:  # noqa: N802
+def spawn_func_door_rotating(ent: Any) -> None:
     """pos1 and pos2 are angles: "distance" degrees around the axis."""
     ent.s.angles[:] = 0
     _rotation_axis(ent, DOOR_X_AXIS, DOOR_Y_AXIS, DOOR_REVERSE)
@@ -924,7 +924,7 @@ def SP_func_door_rotating(ent: Any) -> None:  # noqa: N802
     _door_start(ent)
 
 
-def SP_func_water(self: Any) -> None:  # noqa: N802
+def spawn_func_water(self: Any) -> None:
     """A door that moves water; it toggles unless it has a wait."""
     g_utils.set_movedir(self)
     self.movetype = local.MOVETYPE_PUSH
@@ -1080,7 +1080,7 @@ def train_use(self: Any, other: Any, activator: Any) -> None:
         train_next(self)
 
 
-def SP_func_train(self: Any) -> None:  # noqa: N802
+def spawn_func_train(self: Any) -> None:
     self.movetype = local.MOVETYPE_PUSH
     self.s.angles[:] = 0
     self.blocked = train_blocked
@@ -1144,7 +1144,7 @@ def trigger_elevator_init(self: Any) -> None:
     self.svflags = SVF_NOCLIENT
 
 
-def SP_trigger_elevator(self: Any) -> None:  # noqa: N802
+def spawn_trigger_elevator(self: Any) -> None:
     self.think = trigger_elevator_init
     self.nextthink = g_main.level.time + FRAMETIME
 
@@ -1169,7 +1169,7 @@ def func_timer_use(self: Any, other: Any, activator: Any) -> None:
         func_timer_think(self)
 
 
-def SP_func_timer(self: Any) -> None:  # noqa: N802
+def spawn_func_timer(self: Any) -> None:
     if not self.wait:
         self.wait = 1.0
     self.use = func_timer_use
@@ -1201,7 +1201,7 @@ def func_conveyor_use(self: Any, other: Any, activator: Any) -> None:
         self.count = 0
 
 
-def SP_func_conveyor(self: Any) -> None:  # noqa: N802
+def spawn_func_conveyor(self: Any) -> None:
     if not self.speed:
         self.speed = 100
     if not self.spawnflags & CONVEYOR_START_ON:
@@ -1276,7 +1276,7 @@ def door_secret_die(self: Any, inflictor: Any, attacker: Any, damage: int, point
     door_secret_use(self, attacker, attacker)
 
 
-def SP_func_door_secret(ent: Any) -> None:  # noqa: N802
+def spawn_func_door_secret(ent: Any) -> None:
     _door_sounds(ent)
     ent.movetype = local.MOVETYPE_PUSH
     ent.solid = SOLID_BSP
@@ -1329,7 +1329,7 @@ def use_killbox(self: Any, other: Any, activator: Any) -> None:
         self.nextthink = g_main.level.time + 1
 
 
-def SP_func_killbox(ent: Any) -> None:  # noqa: N802
+def spawn_func_killbox(ent: Any) -> None:
     g_main.gi.setmodel(ent, ent.model)
     ent.use = use_killbox
     ent.svflags = SVF_NOCLIENT

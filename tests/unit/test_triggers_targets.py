@@ -72,7 +72,7 @@ def entity(**fields):
 
 def test_a_counter_fires_on_the_last_use(game):
     counter = entity()
-    g_trigger.SP_trigger_counter(counter)
+    g_trigger.spawn_trigger_counter(counter)
     player = entity()
     counter.use(counter, None, player)
     assert ("center", "1 more to go...") in game.log and game.used == []
@@ -119,18 +119,18 @@ def test_coop_takes_the_power_cube_from_everyone(game, monkeypatch):
 
 def test_a_trigger_gravity_without_gravity_goes(game):
     trigger = entity()
-    g_trigger.SP_trigger_gravity(trigger)  # the port crashed on it
+    g_trigger.spawn_trigger_gravity(trigger)  # the port crashed on it
     assert game.freed == [trigger]
     game.main.st.gravity = "200"
     other = entity()
-    g_trigger.SP_trigger_gravity(trigger)
+    g_trigger.spawn_trigger_gravity(trigger)
     trigger.touch(trigger, other, None, None)
     assert other.gravity == 200
 
 
 def test_slow_hurt_once_a_second(game):
     hurt = entity(spawnflags=g_trigger.HURT_SLOW | g_trigger.HURT_NO_PROTECTION)
-    g_trigger.SP_trigger_hurt(hurt)
+    g_trigger.spawn_trigger_hurt(hurt)
     victim = entity()
     hurt.touch(hurt, victim, None, None)
     hurt.touch(hurt, victim, None, None)
@@ -145,7 +145,7 @@ def test_slow_hurt_once_a_second(game):
 
 def test_a_toggled_hurt_starts_off(game):
     hurt = entity(spawnflags=g_trigger.HURT_START_OFF | g_trigger.HURT_TOGGLE)
-    g_trigger.SP_trigger_hurt(hurt)
+    g_trigger.spawn_trigger_hurt(hurt)
     assert hurt.solid == SOLID_NOT
     game.main.gi.box_edicts = lambda mins, maxs, out, size, area: 0
     hurt.use(hurt, None, None)
@@ -159,7 +159,7 @@ def test_a_push_throws_and_whistles(game):
     push.s.angles[:] = (0, 90, 0)
     game.monkeypatch.setattr(g_trigger.g_utils, "set_movedir",
                              lambda ent: ent.movedir.__setitem__(slice(None), (0, 1, 0)))
-    g_trigger.SP_trigger_push(push)
+    g_trigger.spawn_trigger_push(push)
     client = SimpleNamespace(oldvelocity=vec())
     player = entity(client=client, fly_sound_debounce_time=0.0)
     push.touch(push, player, None, None)
@@ -209,7 +209,7 @@ def test_a_new_unit_clears_the_cross_level_flags(game, monkeypatch):
 def test_a_light_ramp_and_back(game):
     light = entity(classname="light", style=32)
     ramp = entity(message="az", speed=1.0, target="lights", spawnflags=g_target.LIGHTRAMP_TOGGLE)
-    g_target.SP_target_lightramp(ramp)
+    g_target.spawn_target_lightramp(ramp)
     assert ramp.movedir[2] == pytest.approx(2.5)
     ramp.enemy = light
     ramp.use(ramp, None, None)
@@ -227,7 +227,7 @@ def test_a_light_ramp_and_back(game):
 @pytest.mark.parametrize("message", ["a", "abc", "aa", "aZ", None])
 def test_bad_light_ramps_go(game, message):
     ramp = entity(message=message, target="x", speed=1.0)
-    g_target.SP_target_lightramp(ramp)
+    g_target.spawn_target_lightramp(ramp)
     assert game.freed == [ramp]
 
 
@@ -255,12 +255,12 @@ def test_help_waits_while_the_level_loads(game, monkeypatch):
 def test_speakers(game):
     game.main.st.noise = "world/amb1"
     looped = entity(spawnflags=g_target.SPEAKER_LOOPED_ON)
-    g_target.SP_target_speaker(looped)
+    g_target.spawn_target_speaker(looped)
     assert looped.s.sound == "world/amb1.wav"
     looped.use(looped, None, None)
     assert looped.s.sound == 0
     reliable = entity(spawnflags=g_target.SPEAKER_RELIABLE, attenuation=-1)
-    g_target.SP_target_speaker(reliable)
+    g_target.spawn_target_speaker(reliable)
     assert reliable.attenuation == 0 and reliable.volume == 1.0
     reliable.use(reliable, None, None)
     assert game.log[-1] == ("sound", shared.CHAN_VOICE | shared.CHAN_RELIABLE, "world/amb1.wav")
@@ -291,7 +291,7 @@ def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
 
 def test_an_earthquake_shakes_the_players_on_the_ground(game, monkeypatch):
     quake = entity(targetname="q")
-    g_target.SP_target_earthquake(quake)
+    g_target.spawn_target_earthquake(quake)
     standing = entity(client=object(), groundentity=object(), mass=200)
     flying = entity(client=object(), groundentity=None, mass=200)
     monkeypatch.setattr(game.main, "g_edicts", [None, standing, flying], raising=False)
@@ -309,5 +309,5 @@ def test_items_for_keys(game):
     game.main.st.item = "key_blue_key"
     g_items.items.reset()
     trigger = entity(target="door")
-    g_trigger.SP_trigger_key(trigger)
+    g_trigger.spawn_trigger_key(trigger)
     assert trigger.item.pickup_name == "Blue Key" and trigger.use is g_trigger.trigger_key_use

@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common import mathlib
+from common import mathlib, rand
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -21,7 +21,7 @@ from common.header.shared import (
     MZ2_INFANTRY_MACHINEGUN_1,
     MZ2_INFANTRY_MACHINEGUN_2,
 )
-from common.shared import flash, rand
+from common.monster_flashes import MONSTER_FLASH_OFFSET
 from game import g_ai, g_main, g_monster
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -140,7 +140,7 @@ def infantry_machine_gun(self: Any) -> None:
     if self.s.frame == infantry_h.FRAME_attak111:
         flash_number = MZ2_INFANTRY_MACHINEGUN_1
         mathlib.angle_vectors(self.s.angles, forward, right, None)
-        start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
+        start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         if self.enemy:
             mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
@@ -152,7 +152,7 @@ def infantry_machine_gun(self: Any) -> None:
     else:
         flash_number = MZ2_INFANTRY_MACHINEGUN_2 + (self.s.frame - infantry_h.FRAME_death211)
         mathlib.angle_vectors(self.s.angles, forward, right, None)
-        start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
+        start = project_source(self.s.origin, MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         mathlib.vector_subtract(self.s.angles, aimangles[flash_number - MZ2_INFANTRY_MACHINEGUN_2],
                               vec)
@@ -293,7 +293,7 @@ def infantry_attack(self: Any) -> None:
         self.monsterinfo.currentmove = infantry_move_attack1
 
 
-def SP_monster_infantry(self: Any) -> None:  # noqa: N802
+def spawn_monster_infantry(self: Any) -> None:
     if not self:
         return
     if g_main.deathmatch.value:
