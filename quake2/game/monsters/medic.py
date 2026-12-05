@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
+from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_MEDIC_BLASTER_1
 from quake2.engine.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -22,7 +22,6 @@ from quake2.engine.shared import (
     EF_BLASTER,
     EF_HYPERBLASTER,
     MASK_SHOT,
-    MZ2_MEDIC_BLASTER_1,
     Multicast,
     TempEvent,
 )

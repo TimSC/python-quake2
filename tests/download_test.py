@@ -60,7 +60,7 @@ from quake2.client import main
 from quake2.client.renderer.gl1 import sdl
 t0 = time.time()
 oe = sdl.end_frame
-def EF():
+def EF(r):
 	gamedir = os.path.join(client_home, "dltest")
 	if main.cls.state.name == "ACTIVE" and main.cl.configstrings[33] == "maps/dlbox.bsp":
 		got_map = open(os.path.join(gamedir, "maps", "dlbox.bsp"), "rb").read() == map_bytes
@@ -70,7 +70,7 @@ def EF():
 			"in the level; map %s, sound %s, missing skipped %s" % (got_map, got_sound, no_missing))
 	if time.time() - t0 > 60:
 		finish(False, "not in the level after 60 s, state %s" % main.cls.state.name)
-	return oe()
+	return oe(r)
 sdl.end_frame = EF
 time.sleep(4)  # the server's start
 system.main()

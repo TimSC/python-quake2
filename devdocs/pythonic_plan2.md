@@ -596,8 +596,8 @@ by accident.
     the timedemo as fast (64 fps against 62, the machine busy); a save made
     by the tree before (b), loaded by both trees: the next 190 game frames
     identical.
-- [ ] 6. Split the large files (in progress)
-  - **Done:**
+- [x] **6. Split the large files:** done.
+  - **The splits:**
     - `game/func.py`: the machinery to `movers.py`, doors (with water and
       secret doors) to `doors.py`, trains to `trains.py`; `func.py` keeps
       plats, rotating brushes, buttons, timers, conveyors and the killbox.
@@ -607,20 +607,76 @@ by accident.
     - `renderer/gl1/main.py`: `entities.py` (models, sprites, beams,
       particles), `stereo.py`, `startup.py` (modes, extensions, init and
       shut down). The state stays in `main.py`; the new modules use it as
-      `main.state`, `main.cvars`.
+      `main.state`, `main.cvars` (step 7 replaces these with an object).
     - `renderer/gl3/main.py`: `batching.py` (the draw command batches),
       `entities.py`, `startup.py`, as gl1's.
-  - **Left:** `engine/shared.py` (constants, enums, dataclasses) and
-    `game/player/client.py`; then the step's full checks (fake-clock game
-    log, demo, cross-tree save, timedemo pairs per renderer).
+    - `game/player/client.py`: `spawn_points.py` (the spot entities, the
+      coop fixes, choosing a spot) and `death.py` (obituaries, the dropped
+      weapon, the death animations, the body queue). The save tables and
+      `SPAWNS` name the new modules; the saved names are unchanged.
+    - `engine/shared.py`: the monsters' muzzle flash numbers (`MZ2_*`,
+      210 lines) went to `engine/monster_flashes.py`, beside their offsets.
+  - **Not split, and why:** the rest of `engine/shared.py` (about 670
+    lines). It is the protocol's and the game API's namespace, used about
+    1900 times as `shared.X` in 170 files; splitting it into "constants,
+    enums and dataclasses" would group names by their Python kind, not by
+    what they are, and the topics in it (contents and surface flags, the
+    movement's types, entity effects, config strings) are each small. It
+    can be split by topic when a step needs it.
   - **How:** a scope-aware script moves line ranges and qualifies the
     names that cross (`gibs.throw_debris`, `main.state`), leaving locals
     alone. Modules that import `main` use module imports, not
     from-imports, so the import order still works; `misc` imports `trains`
     in a function, as `trains` imports it through `movers`.
-  - **Checked so far:** the unit tests (965), ruff; every module imported
-    first in its own process (only the 9 that already failed: they need
-    the platform layer first); after the game splits, the fake-clock game
-    log and a cross-tree save identical; after the renderer splits, gl1
-    and gl3 frames identical (41 of 41), and gl1's stereo modes 2, 3 and 6.
-- [ ] 7. Objects instead of singletons
+  - **Found on the way:** the script qualified `GIB_HEALTH` in
+    `player_die` as `client.GIB_HEALTH`, where `client` is a local (the
+    player's client). The engine suite's monster run caught it; there are
+    unit tests for `player_die` now, and a check that no qualified name is
+    shadowed by a local found no other case. `GIB_HEALTH`, `GIB_MODEL` and
+    the death animation counter belong to `death.py` now.
+  - **Checked:** the unit tests (967), ruff; every module imported first
+    in its own process (only the 9 that already failed: they need the
+    platform layer first); the engine suite (only `static`'s known 14), the
+    harnesses; the fake-clock game log and console log on base1 identical;
+    a fake-clock demo identical byte for byte; gl1 and gl3 frames identical
+    (41 of 41), and gl1's stereo modes 2, 3 and 6; a save made by the tree
+    before step 6, loaded by both trees: identical; the timedemo as fast
+    (gl1 44.8 to 45.7 fps against 45.2 to 45.7; gl3 65.3 to 65.6 against
+    64.5 to 65.2).
+- [ ] **7. Objects instead of singletons:** in progress.
+  - **Done, the renderers:** `Gl1Renderer` and `Gl3Renderer` (in each
+    renderer's `main.py`) own all the renderer's state: the client's
+    imports, the video size, config, state, cvars and view, the GL context,
+    the textures, the scrap, the lightmaps, the lights, the sky, the model
+    cache, the draw buffers and batches. `get_ref_api` makes a new one each
+    time the renderer is loaded, as Yamagi loads the library afresh, so
+    gl3's shutdown no longer has to forget its bindings by hand.
+    - The renderer's functions take it as their first argument, `r`; the
+      draw buffer (gl1) and the batch (gl3) keep a reference to theirs.
+      The client still holds only the `interface.Renderer` table, whose
+      entries are bound to the renderer with `functools.partial`.
+    - There is no module-level state left in either renderer but two
+      scratch buffers (the models' lerped vertices) and gl3's full-light
+      styles (always the same values).
+    - **How:** a script found the functions that use the state or call one
+      that does, gave them `r`, passed it at their call sites, and wrapped
+      the ones used as callbacks in `functools.partial`. gl3's shaders
+      reached `main` through a function and were done by hand.
+    - **Checked:** the unit tests (967), ruff; every module imported first
+      (the same 9); the engine suite (only `static`'s 14), the harnesses;
+      the fake-clock game and console logs, a demo byte for byte, and a
+      save from before step 7: identical; gl1 and gl3 frames identical
+      (41 of 41), and gl1's stereo modes 2, 3 and 6; the timedemo as fast
+      (gl1 44.9 to 45.2 fps against 45.0 to 45.4; gl3 65.3 to 65.7 against
+      65.4 to 66.0).
+    - **Note:** the engine suite runs gl1 only; a gl3 failure in shader
+      set-up showed only in the gl3 frame comparison. A gl3 run belongs in
+      the suite.
+  - **Left:** the client (`main.cl`, `cls`, the view, screen, console,
+    lights, temp entities, particles, menus, sound), the game (`gi`,
+    `game`, `level`, `st`, `last_check`), and the engine's (`fs`,
+    `frame`, `collision.world`, `net`, the command line, `printing`'s
+    output). Each is a large closure: most of the client's functions reach
+    `main.cl`. The game's callbacks (`think`, `touch`, ...) have fixed
+    signatures and names stored in save games, so they will need to reach
+    the game through the entity, not a new argument.

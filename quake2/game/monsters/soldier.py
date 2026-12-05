@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
+from quake2.engine import monster_flashes, rand, vectors
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
 from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_BLASTER
 from quake2.game import local, main
@@ -54,18 +54,14 @@ sounds = Sounds(idle="soldier/solidle1.wav", sight1="soldier/solsght1.wav",
 footsteps = Footsteps("player/step1.wav", "player/step2.wav", "player/step3.wav",
                       "player/step4.wav")
 
-blaster_flash = (shared.MZ2_SOLDIER_BLASTER_1, shared.MZ2_SOLDIER_BLASTER_2,
-                 shared.MZ2_SOLDIER_BLASTER_3, shared.MZ2_SOLDIER_BLASTER_4,
-                 shared.MZ2_SOLDIER_BLASTER_5, shared.MZ2_SOLDIER_BLASTER_6,
-                 shared.MZ2_SOLDIER_BLASTER_7, shared.MZ2_SOLDIER_BLASTER_8)
-shotgun_flash = (shared.MZ2_SOLDIER_SHOTGUN_1, shared.MZ2_SOLDIER_SHOTGUN_2,
-                 shared.MZ2_SOLDIER_SHOTGUN_3, shared.MZ2_SOLDIER_SHOTGUN_4,
-                 shared.MZ2_SOLDIER_SHOTGUN_5, shared.MZ2_SOLDIER_SHOTGUN_6,
-                 shared.MZ2_SOLDIER_SHOTGUN_7, shared.MZ2_SOLDIER_SHOTGUN_8)
-machinegun_flash = (shared.MZ2_SOLDIER_MACHINEGUN_1, shared.MZ2_SOLDIER_MACHINEGUN_2,
-                    shared.MZ2_SOLDIER_MACHINEGUN_3, shared.MZ2_SOLDIER_MACHINEGUN_4,
-                    shared.MZ2_SOLDIER_MACHINEGUN_5, shared.MZ2_SOLDIER_MACHINEGUN_6,
-                    shared.MZ2_SOLDIER_MACHINEGUN_7, shared.MZ2_SOLDIER_MACHINEGUN_8)
+def _flashes(weapon: str) -> tuple[int, ...]:
+    """The eight soldiers' flash numbers for the weapon, by skin."""
+    return tuple(getattr(monster_flashes, f"MZ2_SOLDIER_{weapon}_{i}") for i in range(1, 9))
+
+
+blaster_flash = _flashes("BLASTER")
+shotgun_flash = _flashes("SHOTGUN")
+machinegun_flash = _flashes("MACHINEGUN")
 
 
 def soldier_footstep(self: Any) -> None:

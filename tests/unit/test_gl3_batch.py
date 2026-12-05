@@ -15,7 +15,7 @@ from quake2.client.renderer.gl3 import state
 
 @pytest.fixture
 def batch() -> batching.Batch:
-    batch = batching.Batch()
+    batch = main.Gl3Renderer(None).batch
     batch.reset()
     return batch
 

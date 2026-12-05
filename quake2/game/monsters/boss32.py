@@ -12,7 +12,12 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import shared, vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
+from quake2.engine.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
+    MZ2_MAKRON_BFG,
+    MZ2_MAKRON_BLASTER_1,
+    MZ2_MAKRON_RAILGUN_1,
+)
 from quake2.engine.shared import (
     ATTN_NONE,
     ATTN_NORM,
@@ -25,9 +30,6 @@ from quake2.engine.shared import (
     CONTENTS_SLIME,
     CONTENTS_SOLID,
     EF_BLASTER,
-    MZ2_MAKRON_BFG,
-    MZ2_MAKRON_BLASTER_1,
-    MZ2_MAKRON_RAILGUN_1,
 )
 from quake2.game import edict, local, main, utils
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER

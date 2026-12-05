@@ -5,12 +5,12 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from enum import IntEnum
+from typing import TYPE_CHECKING
 
 import OpenGL.GL as GL
 
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.gl1 import (
-    buffer,
     draw,
     image,
     lightmap,
@@ -18,11 +18,13 @@ from quake2.client.renderer.gl1 import (
     misc,
     model,
     qgl,
-    scrap,
     sdl,
 )
 from quake2.client.renderer.gl1 import warp as gl1_warp
 from quake2.engine import printing, protocol, text
+
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl1.main import Gl1Renderer
 
 
 class ModeResult(IntEnum):
@@ -31,25 +33,25 @@ class ModeResult(IntEnum):
     UNKNOWN = 2
 
 
-def _try_mode(width: int, height: int, mode: float,
+def _try_mode(r: "Gl1Renderer", width: int, height: int, mode: float,
               fullscreen: int) -> tuple[ModeResult, int, int]:
     """Makes the window in the mode (-1: the given size; -2: the desktop's),
     and the drawable's size."""
     printing.printf(f"Setting mode {int(mode)}:")
     if mode >= 0:
-        ok, w, h = main.ri.mode_info(int(mode))
+        ok, w, h = r.ri.mode_info(int(mode))
         if not ok:
             printing.printf(" invalid mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     if mode == -2:
-        ok, w, h = main.ri.desktop_mode()
+        ok, w, h = r.ri.desktop_mode()
         if not ok:
             printing.printf(" can't detect mode\n")
             return ModeResult.INVALID_MODE, width, height
         width, height = w, h
     printing.printf(f" {width}x{height} (vid_fullscreen {int(fullscreen)})\n")
-    if not main.ri.init_graphics(int(fullscreen), width, height):
+    if not r.ri.init_graphics(int(fullscreen), width, height):
         return ModeResult.INVALID_MODE, width, height
 
     # The renderer has the size twice: the client's (in the refdef) and
@@ -59,46 +61,46 @@ def _try_mode(width: int, height: int, mode: float,
     # vid takes the drawable's size as the client does. A fullscreen window
     # (vid_fullscreen 2) takes it only for the desktop's mode; otherwise it
     # would scale every mode to the window.
-    if sdl.context.high_dpi_aware:
-        if main.cvars.vid_fullscreen.value != 2 or main.cvars.r_mode.value == -2:
-            width, height = sdl.context.drawable_size()
+    if r.context.high_dpi_aware:
+        if r.cvars.vid_fullscreen.value != 2 or r.cvars.r_mode.value == -2:
+            width, height = r.context.drawable_size()
     return ModeResult.OK, width, height
 
 
-def set_mode() -> bool:
+def set_mode(r: "Gl1Renderer") -> bool:
     """The window in r_mode; else without multisampling; else in the last
     mode that worked."""
-    vid = main.vid
-    fullscreen = int(main.cvars.vid_fullscreen.value)
-    r_mode = main.cvars.r_mode
+    vid = r.vid
+    fullscreen = int(r.cvars.vid_fullscreen.value)
+    r_mode = r.cvars.r_mode
     # mode -1 takes the custom size
-    vid.width = int(main.cvars.r_customwidth.value)
-    vid.height = int(main.cvars.r_customheight.value)
+    vid.width = int(r.cvars.r_customwidth.value)
+    vid.height = int(r.cvars.r_customheight.value)
 
-    result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, fullscreen)
+    result, vid.width, vid.height = _try_mode(r, vid.width, vid.height, r_mode.value, fullscreen)
     if result == ModeResult.OK:
-        main.state.prev_mode = 4 if r_mode.value == -1 else int(r_mode.value)  # 4: safe for custom
+        r.state.prev_mode = 4 if r_mode.value == -1 else int(r_mode.value)  # 4: safe for custom
         return True
 
     if result == ModeResult.INVALID_MODE:
         printing.printf("ref_gl::R_SetMode() - invalid mode\n")
-        msaa = main.cvars.r_msaa_samples
+        msaa = r.cvars.r_msaa_samples
         if msaa.value != 0.0:
             printing.printf(f"gl_msaa_samples was {int(msaa.value)} - will try again "
-                                "with gl_msaa_samples = 0\n")
-            main.ri.cvar_set_value("r_msaa_samples", 0.0)
+                            "with gl_msaa_samples = 0\n")
+            r.ri.cvar_set_value("r_msaa_samples", 0.0)
             msaa.modified = False
-            result, vid.width, vid.height = _try_mode(vid.width, vid.height, r_mode.value, 0)
+            result, vid.width, vid.height = _try_mode(r, vid.width, vid.height, r_mode.value, 0)
             if result == ModeResult.OK:
                 return True
-        if r_mode.value == main.state.prev_mode:
+        if r_mode.value == r.state.prev_mode:
             # trying again would crash anyway (it already failed in the safe mode)
             return False
-        main.ri.cvar_set_value("r_mode", main.state.prev_mode)
+        r.ri.cvar_set_value("r_mode", r.state.prev_mode)
         r_mode.modified = False
 
     # back to something safe
-    result, vid.width, vid.height = _try_mode(vid.width, vid.height, main.state.prev_mode, 0)
+    result, vid.width, vid.height = _try_mode(r, vid.width, vid.height, r.state.prev_mode, 0)
     if result != ModeResult.OK:
         printing.printf("ref_gl::R_SetMode() - could not revert to safe mode\n")
         return False
@@ -115,9 +117,9 @@ def _report(cvar_value: float, available: bool) -> bool:
     return available
 
 
-def _probe_extensions() -> None:
-    extensions = main.config.extensions_string
-    extension_functions = qgl.extensions
+def _probe_extensions(r: "Gl1Renderer") -> None:
+    extensions = r.config.extensions_string
+    extension_functions = r.extensions
 
     printing.printf(" - Point parameters: ")
     # should exist for all OpenGL 1.4 hardware
@@ -131,29 +133,29 @@ def _probe_extensions() -> None:
             found = [sdl.get_proc_address("glPointParameterfEXT"),
                      sdl.get_proc_address("glPointParameterfvEXT")]
         extension_functions.point_parameterf, extension_functions.point_parameterfv = found
-    main.config.point_parameters = _report(
-        main.cvars.gl1_pointparameters.value,
+    r.config.point_parameters = _report(
+        r.cvars.gl1_pointparameters.value,
         bool(extension_functions.point_parameterf and extension_functions.point_parameterfv))
 
     printing.printf(" - Paletted texture: ")
     if "GL_EXT_paletted_texture" in extensions and "GL_EXT_shared_texture_palette" in extensions:
         extension_functions.color_table = sdl.get_proc_address("glColorTableEXT")
-    main.config.paletted_texture = _report(main.cvars.r_palettedtextures.value,
-                                      bool(extension_functions.color_table))
+    r.config.paletted_texture = _report(r.cvars.r_palettedtextures.value,
+                                        bool(extension_functions.color_table))
 
     printing.printf(" - Anisotropic: ")
     if "GL_EXT_texture_filter_anisotropic" in extensions:
-        main.config.anisotropic = True
-        main.config.max_anisotropy = float(GL.glGetFloatv(qgl.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
-        printing.printf(f"{int(main.config.max_anisotropy)}x\n")
+        r.config.anisotropic = True
+        r.config.max_anisotropy = float(GL.glGetFloatv(qgl.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
+        printing.printf(f"{int(r.config.max_anisotropy)}x\n")
     else:
-        main.config.anisotropic = False
-        main.config.max_anisotropy = 0.0
+        r.config.anisotropic = False
+        r.config.max_anisotropy = 0.0
         printing.printf("Failed\n")
 
     printing.printf(" - Non power of two textures: ")
-    main.config.npot_textures = main.NPOT_EXTENSION in extensions
-    printing.printf("Okay\n" if main.config.npot_textures else "Failed\n")
+    r.config.npot_textures = main.NPOT_EXTENSION in extensions
+    printing.printf("Okay\n" if r.config.npot_textures else "Failed\n")
 
     printing.printf(" - Multitexturing: ")
     if "GL_ARB_multitexture" in extensions:
@@ -163,18 +165,18 @@ def _probe_extensions() -> None:
             found = [sdl.get_proc_address("glActiveTextureARB"),
                      sdl.get_proc_address("glClientActiveTextureARB")]
         extension_functions.active_texture, extension_functions.client_active_texture = found
-    main.config.multitexture = _report(
-        main.cvars.gl1_multitexture.value,
+    r.config.multitexture = _report(
+        r.cvars.gl1_multitexture.value,
         bool(extension_functions.active_texture and extension_functions.client_active_texture))
 
     # Tile-based rendering (gl1_tilerendering, for embedded and mobile GPUs):
     # copies of the lightmaps, so that one changed in the last frames isn't
     # used (needs multitexturing), and a whole clear each frame.
     printing.printf("Optimizations target: ")
-    main.config.tile_rendering = bool(main.config.multitexture
-                                      and main.cvars.gl1_tilerendering.value)
-    printing.printf("SBC / embedded (TBR)\n" if main.config.tile_rendering
-                        else "Desktop (IMR)\n")
+    r.config.tile_rendering = bool(r.config.multitexture
+                                   and r.cvars.gl1_tilerendering.value)
+    printing.printf("SBC / embedded (TBR)\n" if r.config.tile_rendering
+                    else "Desktop (IMR)\n")
 
 
 def _version(version_string: str) -> tuple[int, int]:
@@ -187,66 +189,66 @@ def _version(version_string: str) -> tuple[int, int]:
     return major, minor
 
 
-def init() -> bool:
+def init(r: "Gl1Renderer") -> bool:
     printing.print_byte_order()
     # The C loads the renderer again for each vid_restart; this module stays
     # loaded, so what the C has zero (or as compiled) when it's loaded is
     # set again here: the halved turbulence table, the texture state (the
     # new context has multitexturing off), the config and the state.
-    gl1_warp.turbsin[:] = gl1_warp.load_turbsin()
+    r.turbsin[:] = gl1_warp.load_turbsin()
     for j in range(256):
-        gl1_warp.turbsin[j] *= 0.5
-    image.reset_texture_state()
-    main.config = main.Config()
-    main.state = main.State()
+        r.turbsin[j] *= 0.5
+    image.reset_texture_state(r)
+    r.config = main.Config()
+    r.state = main.State()
 
     printing.printf("Refresh: " + main.REF_VERSION + "\n")
     printing.printf("Client: " + protocol.YQ2VERSION + "\n\n")
-    image.palette[:] = files_pcx.load_palette()
-    main.register_cvars()
-    qgl.extensions.reset()
+    r.palette[:] = files_pcx.load_palette()
+    main.register_cvars(r)
+    r.extensions.reset()
 
-    main.state.prev_mode = 4  # safe
-    main.state.stereo_mode = int(main.cvars.gl1_stereo.value)
-    if not set_mode():
-        qgl.extensions.reset()
+    r.state.prev_mode = 4  # safe
+    r.state.stereo_mode = int(r.cvars.gl1_stereo.value)
+    if not set_mode(r):
+        r.extensions.reset()
         printing.printf("ref_gl1::RI_Init - could not R_SetMode()\n")
         return False
-    main.ri.menu_init()
+    r.ri.menu_init()
 
-    main.config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "ignore")
-    main.config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "ignore")
-    main.config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "ignore")
-    main.config.extensions_string = GL.glGetString(GL.GL_EXTENSIONS).decode("ascii", "ignore")
-    main.config.num_extensions = text.word_count(main.config.extensions_string)
+    r.config.vendor_string = GL.glGetString(GL.GL_VENDOR).decode("ascii", "ignore")
+    r.config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "ignore")
+    r.config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "ignore")
+    r.config.extensions_string = GL.glGetString(GL.GL_EXTENSIONS).decode("ascii", "ignore")
+    r.config.num_extensions = text.word_count(r.config.extensions_string)
     printing.printf("\nOpenGL features:\n")
-    misc.print_strings(False)
+    misc.print_strings(r, False)
 
-    main.config.major_version, main.config.minor_version = _version(main.config.version_string)
-    if main.config.major_version == 1 and main.config.minor_version < 4:
-        qgl.extensions.reset()
+    r.config.major_version, r.config.minor_version = _version(r.config.version_string)
+    if r.config.major_version == 1 and r.config.minor_version < 4:
+        r.extensions.reset()
         printing.printf("Support for OpenGL 1.4 is not available\n")
         return False
 
     printing.printf("\nProbing for OpenGL extensions:\n")
-    _probe_extensions()
+    _probe_extensions(r)
 
-    main.reset_clear_color()
-    misc.set_default_state()
-    scrap.scraps.clear()
-    image.init_images()
-    model.init_models()
-    misc.init_particle_texture()
-    draw.init_local()
-    buffer.buffer.reset()
+    main.reset_clear_color(r)
+    misc.set_default_state(r)
+    r.scraps.clear()
+    image.init_images(r)
+    model.init_models(r)
+    misc.init_particle_texture(r)
+    draw.init_local(r)
+    r.buffer.reset()
     return True
 
 
-def shutdown() -> None:
+def shutdown(r: "Gl1Renderer") -> None:
     for command in ("modellist", "screenshot", "imagelist", "gl_strings"):
-        main.ri.remove_command(command)
-    lightmap.free_lightmap_buffers()
-    model.free_all_models()
-    image.shutdown_images()
-    sdl.context.shutdown()
-    qgl.extensions.reset()
+        r.ri.remove_command(command)
+    lightmap.free_lightmap_buffers(r)
+    model.free_all_models(r)
+    image.shutdown_images(r)
+    r.context.shutdown()
+    r.extensions.reset()

@@ -25,42 +25,18 @@ from quake2.game.edict import (
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME
 
 NEVER = 100000000  # a pause that lasts
-
-
 # spawnflags
 PATH_TELEPORT = 1
-
-
 COMBAT_HOLD = 1
-
-
 START_OFF = 1  # a light's
-
-
 WALL_TRIGGER_SPAWN = 1
-
-
 WALL_TOGGLE = 2
-
-
 WALL_START_ON = 4
-
-
 WALL_ANIMATED = 8
-
-
 WALL_ANIMATED_FAST = 16
-
-
 OBJECT_TRIGGER_SPAWN = 1
-
-
 EXPLOSIVE_TRIGGER_SPAWN = 1
-
-
 ANIMATED = 2  # an object's or explosive's
-
-
 ANIMATED_FAST = 4
 
 

@@ -1,21 +1,19 @@
-"""The players (Yamagi's player/client.c): their spawn points, connecting,
-entering the game and respawning, dying and the obituaries, the userinfo,
-and each command's movement (``client_think``).
+"""The players (Yamagi's player/client.c): connecting, entering the game
+and respawning, what a player keeps between levels, the userinfo, and each
+command's movement (``client_think``). The spawn points are in
+``spawn_points``, dying in ``death``.
 
-The spawn functions (``SP_info_player_start``, ...) and the callbacks the
-save games name (``player_pain``, ``player_die``, ``body_die``,
-``fix_coop_spots``, ...) keep their C names: the spawn and save tables
-find them by name.
+The callbacks the save games name keep their names: the save tables find
+them by name.
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-import math
 from typing import Any
 
 import numpy as np
 
-from quake2.engine import player_movement, rand, shared, vectors
+from quake2.engine import player_movement, shared, vectors
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.infostring import set_value_for_key, value_for_key
@@ -24,19 +22,16 @@ from quake2.engine.text import caseless_equal
 from quake2.engine.vectors import angle_to_short, short_to_angle, to_short
 from quake2.game import (
     chase,
-    commands,
     edict,
-    gibs,
     items,
     local,
     main,
-    misc,
     server_commands,
     utils,
 )
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT
 from quake2.game.monsters import ai
-from quake2.game.player import frames
+from quake2.game.player import death, spawn_points
 from quake2.game.player import hud as p_hud
 from quake2.game.player import trail as p_trail
 from quake2.game.player import view as p_view
@@ -46,84 +41,31 @@ PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
 NETNAME_SIZE = 16  # the C's buffer: names are cut to fit
 SPAWN_MINS = (-16, -16, -24)
 SPAWN_MAXS = (16, 16, 32)
-GIB_HEALTH = -40  # under it a body gibs
-GIB_MODEL = "models/objects/gibs/sm_meat/tris.md2"
-
-# the maps whose coop spots need fixing: the gross hack's
-COOP_SPOT_FIX_MAPS = ("jail2", "jail4", "mintro", "mine1", "mine2", "mine3", "mine4", "lab",
-                      "boss1", "fact1", "fact3", "waste1", "biggun", "space", "command",
-                      "power2", "strike", "city2")
-# maps with no unnamed info_player_start: (map, the spot to copy one from)
-UNNAMED_SPAWNS = (("mine1", "mintro"), ("mine2", "mine1"), ("mine3", "mine2a"),
-                  ("mine4", "mine3"), ("power2", "power1"), ("waste1", "power2"),
-                  ("waste2", "waste1"), ("city2", "city2NL"))
-# the obituaries for deaths no player caused
-WORLD_DEATHS = {
-    local.MOD_SUICIDE: "suicides", local.MOD_FALLING: "cratered",
-    local.MOD_CRUSH: "was squished", local.MOD_WATER: "sank like a rock",
-    local.MOD_SLIME: "melted", local.MOD_LAVA: "does a back flip into the lava",
-    local.MOD_EXPLOSIVE: "blew up", local.MOD_BARREL: "blew up",
-    local.MOD_EXIT: "found a way out", local.MOD_TARGET_LASER: "saw the light",
-    local.MOD_TARGET_BLASTER: "got blasted", local.MOD_BOMB: "was in the wrong place",
-    local.MOD_SPLASH: "was in the wrong place", local.MOD_TRIGGER_HURT: "was in the wrong place",
-}
-# killing oneself: the message, with the pronoun's three forms
-SUICIDES = {
-    local.MOD_HG_SPLASH: "tripped on {} own grenade",
-    local.MOD_G_SPLASH: "tripped on {} own grenade",
-    local.MOD_R_SPLASH: "blew {}self up",
-}
-PRONOUNS = {"tripped on {} own grenade": ("its", "her", "his"),
-            "blew {}self up": ("it", "her", "him"), "killed {}self": ("it", "her", "him")}
-# killed by a player: (message, what follows the killer's name)
-KILLS = {
-    local.MOD_BLASTER: ("was blasted by", ""), local.MOD_SHOTGUN: ("was gunned down by", ""),
-    local.MOD_SSHOTGUN: ("was blown away by", "'s super shotgun"),
-    local.MOD_MACHINEGUN: ("was machinegunned by", ""),
-    local.MOD_CHAINGUN: ("was cut in half by", "'s chaingun"),
-    local.MOD_GRENADE: ("was popped by", "'s grenade"),
-    local.MOD_G_SPLASH: ("was shredded by", "'s shrapnel"),
-    local.MOD_ROCKET: ("ate", "'s rocket"), local.MOD_R_SPLASH: ("almost dodged", "'s rocket"),
-    local.MOD_HYPERBLASTER: ("was melted by", "'s hyperblaster"),
-    local.MOD_RAILGUN: ("was railed by", ""),
-    local.MOD_BFG_LASER: ("saw the pretty lights from", "'s BFG"),
-    local.MOD_BFG_BLAST: ("was disintegrated by", "'s BFG blast"),
-    local.MOD_BFG_EFFECT: ("couldn't hide from", "'s BFG"),
-    local.MOD_HANDGRENADE: ("caught", "'s handgrenade"),
-    local.MOD_HG_SPLASH: ("didn't see", "'s handgrenade"),
-    local.MOD_HELD_GRENADE: ("feels", "'s pain"),
-    local.MOD_TELEFRAG: ("tried to invade", "'s personal space"),
-}
-# the standing death animations, taken in turn
-DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
-                    (frames.FRAME_death201, frames.FRAME_death206),
-                    (frames.FRAME_death301, frames.FRAME_death308))
 
 
 class Players:
-    """The C's file statics: the player being moved (for the movement's
-    traces) and the death animation counter, which goes round all players."""
+    """The C's file static: the player being moved (for the movement's
+    traces)."""
 
     def __init__(self) -> None:
         self.moving: Any = None
-        self.death_animation = 0
 
 
 players = Players()
 
 
-def _mapname_is(name: str) -> bool:
+def mapname_is(name: str) -> bool:
     return caseless_equal(main.level.mapname, name)
 
 
-def _number(ent: Any) -> int:
+def number(ent: Any) -> int:
     return main.g_edicts.index(ent)
 
 
 def _muzzle_flash(ent: Any, flash: int) -> None:
     gi = main.gi
     gi.write_byte(local.SVC_MUZZLEFLASH)
-    gi.write_short(_number(ent))
+    gi.write_short(number(ent))
     gi.write_byte(flash)
     gi.multicast(ent.s.origin, shared.Multicast.PVS)
 
@@ -147,281 +89,9 @@ def _count_spectators() -> int:
                if edicts[i].inuse and edicts[i].client.pers.spectator)
 
 
-def _player_edicts() -> list[Any]:
+def player_edicts() -> list[Any]:
     return [main.g_edicts[i] for i in range(1, int(main.maxclients.value) + 1)]
 
-
-# Spawn points
-
-def fix_coop_spots(self: Any) -> None:
-    """Gives a coop spot the name of the start it's by (an ugly fix of some maps)."""
-    if self is None:
-        return
-    spot = None
-    while True:
-        spot = utils.find(spot, "classname", "info_player_start")
-        if not spot:
-            return
-        if not spot.targetname:
-            continue
-        if vectors.vector_length(self.s.origin - spot.s.origin) < 550:
-            if not self.targetname or not caseless_equal(self.targetname, spot.targetname):
-                self.targetname = spot.targetname
-            return
-
-
-def create_coop_spots(self: Any) -> None:
-    """Security has no coop spots: three by the jail."""
-    if self is None or not _mapname_is("security"):
-        return
-    for x in (188 - 64, 188 + 64, 188 + 128):
-        spot = utils.spawn()
-        spot.classname = "info_player_coop"
-        spot.s.origin[0] = x
-        spot.s.origin[1] = -164
-        spot.s.origin[2] = 80
-        spot.targetname = "jail3"
-        spot.s.angles[1] = 90
-
-
-def _create_unnamed_spawnpoint(self: Any, mapname: str, spotname: str) -> None:
-    if not _mapname_is(mapname):
-        return
-    if not self.targetname or not caseless_equal(self.targetname, spotname):
-        return
-    spot = utils.spawn_optional()
-    if not spot:
-        return
-    spot.classname = "info_player_start"
-    vectors.vector_copy(self.s.origin, spot.s.origin)
-    spot.s.angles[1] = self.s.angles[1]
-
-
-def create_unnamed_spawn(self: Any) -> None:
-    """Some maps have no unnamed start, where a map loaded from the console
-    starts the player: one where the previous map's would put them."""
-    if self is None:
-        return
-    for mapname, spotname in UNNAMED_SPAWNS:
-        _create_unnamed_spawnpoint(self, mapname, spotname)
-
-
-def spawn_info_player_start(self: Any) -> None:
-    """QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32): a level's start."""
-    if self is None:
-        return
-    self.think = create_unnamed_spawn
-    self.nextthink = main.level.time + local.FRAMETIME
-    if main.coop.value and _mapname_is("security"):
-        self.think = create_coop_spots  # one of the gross, ugly, disgusting hacks
-        self.nextthink = main.level.time + local.FRAMETIME
-
-
-def spawn_info_player_deathmatch(self: Any) -> None:
-    """QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)."""
-    if self is None:
-        return
-    if not int(main.deathmatch.value):
-        utils.free_edict(self)
-        return
-    misc.spawn_misc_teleporter_dest(self)
-
-
-def spawn_info_player_coop(self: Any) -> None:
-    """QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)."""
-    if self is None:
-        return
-    if not int(main.coop.value):
-        utils.free_edict(self)
-        return
-    if any(_mapname_is(name) for name in COOP_SPOT_FIX_MAPS):
-        self.think = fix_coop_spots
-        self.nextthink = main.level.time + local.FRAMETIME
-
-
-def spawn_info_player_intermission(self: Any) -> None:
-    """QUAKED info_player_intermission (1 0 1) (-16 -16 -24) (16 16 32)."""
-
-
-def player_pain(self: Any, other: Any, kick: float, damage: int) -> None:
-    """The pain is the view's, at the frame's end (damage_feedback)."""
-
-
-# Deaths
-
-def _gender(ent: Any) -> str:
-    return value_for_key(ent.client.pers.userinfo, "gender")
-
-
-def is_female(ent: Any) -> bool:
-    if ent is None or not ent.client:
-        return False
-    gender = _gender(ent)
-    return "crakhor" in gender or gender[:1] in ("f", "F")
-
-
-def is_neutral(ent: Any) -> bool:
-    if ent is None or not ent.client:
-        return False
-    gender = _gender(ent)
-    return "crakhor" not in gender and gender[:1] not in ("f", "F", "m", "M")
-
-
-def _pronoun(ent: Any, message: str) -> str:
-    neutral, female, male = PRONOUNS[message]
-    return message.format(neutral if is_neutral(ent) else female if is_female(ent) else male)
-
-
-def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
-    """Who killed whom, to everyone, and the frags (in coop and deathmatch)."""
-    gi = main.gi
-    deathmatch = int(main.deathmatch.value)
-    if int(main.coop.value) and attacker and attacker.client:
-        main.means_of_death |= local.MOD_FRIENDLY_FIRE
-
-    if deathmatch or int(main.coop.value):
-        friendly_fire = bool(main.means_of_death & local.MOD_FRIENDLY_FIRE)
-        mod = main.means_of_death & ~local.MOD_FRIENDLY_FIRE
-        message = WORLD_DEATHS.get(mod)
-        if attacker == self:
-            if mod == local.MOD_HELD_GRENADE:
-                message = "tried to put the pin back in"
-            elif mod == local.MOD_BFG_BLAST:
-                message = "should have used a smaller gun"
-            else:
-                message = _pronoun(self, SUICIDES.get(mod, "killed {}self"))
-        if message:
-            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message}.\n")
-            if deathmatch:
-                self.client.resp.score -= 1
-            self.enemy = None
-            return
-
-        self.enemy = attacker
-        if attacker and attacker.client and mod in KILLS:
-            message, after = KILLS[mod]
-            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message} "
-                       f"{attacker.client.pers.netname}{after}\n")
-            if deathmatch:
-                attacker.client.resp.score += -1 if friendly_fire else 1
-            return
-
-    gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} died.\n")
-    if deathmatch:
-        self.client.resp.score -= 1
-
-
-def toss_client_weapon(self: Any) -> None:
-    """In deathmatch the dead drop their weapon, and the quad (DF_QUAD_DROP)."""
-    if self is None or not int(main.deathmatch.value):
-        return
-    client, level = self.client, main.level
-    item = client.pers.weapon
-    if not client.pers.inventory[client.ammo_index]:
-        item = None
-    if item and item.pickup_name == "Blaster":
-        item = None
-    quad = bool(int(main.dmflags.value) & shared.DF_QUAD_DROP) and (
-        client.quad_framenum > level.framenum + 10)
-    spread = 22.5 if item and quad else 0.0  # the two apart
-    if item:
-        client.v_angle[YAW] -= spread
-        drop = items.drop_item(self, item)
-        client.v_angle[YAW] += spread
-        drop.spawnflags = local.DROPPED_PLAYER_ITEM
-    if quad:
-        client.v_angle[YAW] += spread
-        drop = items.drop_item(self, items.find_item_by_classname("item_quad"))
-        client.v_angle[YAW] -= spread
-        drop.spawnflags |= local.DROPPED_PLAYER_ITEM
-        drop.touch = items.touch_item
-        drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
-        drop.think = utils.free_edict
-
-
-def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
-    """Turns the dead player's view to the killer (or what killed them)."""
-    if self is None:
-        return
-    world = main.g_edicts[0]
-    if attacker and attacker is not world and attacker is not self:
-        direction = attacker.s.origin - self.s.origin
-    elif inflictor and inflictor is not world and inflictor is not self:
-        direction = inflictor.s.origin - self.s.origin
-    else:
-        self.client.killer_yaw = self.s.angles[YAW]
-        return
-    if direction[0]:
-        self.client.killer_yaw = 180.0 / math.pi * math.atan2(direction[1], direction[0])
-    else:
-        self.client.killer_yaw = 0
-        if direction[1] > 0:
-            self.client.killer_yaw = 90
-        elif direction[1] < 0:
-            self.client.killer_yaw = -90
-    if self.client.killer_yaw < 0:
-        self.client.killer_yaw += 360
-
-
-def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
-    if self is None or inflictor is None or attacker is None:
-        return
-    client, gi = self.client, main.gi
-    vectors.vector_clear(self.avelocity)
-    self.takedamage = local.DAMAGE_YES
-    self.movetype = local.MOVETYPE_TOSS
-    self.s.modelindex2 = 0  # the weapon model goes
-    self.s.angles[0] = 0
-    self.s.angles[2] = 0
-    self.s.sound = 0
-    client.weapon_sound = 0
-    self.maxs[2] = -8
-    self.svflags |= edict.SVF_DEADMONSTER
-
-    if not self.deadflag:
-        client.respawn_time = main.level.time + 1.0
-        look_at_killer(self, inflictor, attacker)
-        client.ps.pmove.pm_type = shared.PmType.DEAD
-        client_obituary(self, inflictor, attacker)
-        toss_client_weapon(self)
-        if int(main.deathmatch.value):
-            commands.cmd_help(self)  # the scores
-        # the inventory goes; in coop the keys are kept for the respawn
-        for index in range(len(items.items)):
-            if int(main.coop.value) and items.items[index].flags & local.IT_KEY:
-                client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
-            client.pers.inventory[index] = 0
-
-    # and the powerups
-    client.quad_framenum = client.invincible_framenum = 0
-    client.breather_framenum = client.enviro_framenum = 0
-    self.flags &= ~local.FL_POWER_ARMOR
-
-    if self.health < GIB_HEALTH:
-        # the sound is played at the frame's end
-        self.sounds = gi.soundindex("misc/udeath.wav")
-        for _ in range(4):
-            gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
-        gibs.throw_client_head(self, damage)
-        self.takedamage = local.DAMAGE_NO
-    elif not self.deadflag:
-        players.death_animation = (players.death_animation + 1) % 3
-        client.anim_priority = local.ANIM_DEATH
-        if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
-            self.s.frame = frames.FRAME_crdeath1 - 1
-            client.anim_end = frames.FRAME_crdeath5
-        else:
-            first, last = DEATH_ANIMATIONS[players.death_animation]
-            self.s.frame = first - 1
-            client.anim_end = last
-        if not self.sounds:
-            self.sounds = gi.soundindex(f"*death{rand.randk() % 4 + 1}.wav")
-
-    self.deadflag = local.DEAD_DEAD
-    gi.linkentity(self)
-
-
-# What a player keeps
 
 def init_client_persistant(client: Any) -> None:
     """A new player's state: the blaster and full health."""
@@ -477,198 +147,6 @@ def _fetch_client_ent_data(ent: Any) -> None:
         ent.client.resp.score = pers.score
 
 
-# Choosing a spawn point
-
-def players_range_from_spot(spot: Any) -> float:
-    """The distance to the nearest living player."""
-    if spot is None:
-        return 0.0
-    best = 9999999
-    for player in _player_edicts():
-        if not player.inuse or player.health <= 0:
-            continue
-        distance = vectors.vector_length(spot.s.origin - player.s.origin)
-        if distance < best:
-            best = distance
-    return best
-
-
-def _deathmatch_spots(spot: Any = None) -> Any:
-    return utils.find(spot, "classname", "info_player_deathmatch")
-
-
-def select_random_deathmatch_spawn_point() -> Any:
-    """A random spot, but not the two nearest a player (with more than two)."""
-    spot = spot1 = spot2 = None
-    range1 = range2 = 99999
-    count = 0
-    while (spot := _deathmatch_spots(spot)):
-        count += 1
-        distance = players_range_from_spot(spot)
-        if distance < range1:
-            range1, spot1 = distance, spot
-        elif distance < range2:
-            range2, spot2 = distance, spot
-    if not count:
-        return None
-    if count <= 2:
-        spot1 = spot2 = None
-    else:
-        count -= bool(spot1) + bool(spot2)
-
-    selection = rand.randk() % count
-    spot = None
-    # the C's do { ... } while (selection--): the port stopped a spot early,
-    # and could pick one of the two nearest
-    while True:
-        spot = _deathmatch_spots(spot)
-        if spot is spot1 or spot is spot2:
-            selection += 1
-        if selection == 0:
-            return spot
-        selection -= 1
-
-
-def select_farthest_deathmatch_spawn_point() -> Any:
-    best_spot = None
-    best_distance = 0
-    spot = None
-    while (spot := _deathmatch_spots(spot)):
-        distance = players_range_from_spot(spot)
-        if distance > best_distance:
-            best_spot, best_distance = spot, distance
-    # a player on every spot: someone gets telefragged
-    return best_spot or _deathmatch_spots()
-
-
-def select_deathmatch_spawn_point() -> Any:
-    if int(main.dmflags.value) & shared.DF_SPAWN_FARTHEST:
-        return select_farthest_deathmatch_spawn_point()
-    return select_random_deathmatch_spawn_point()
-
-
-def select_coop_spawn_point(ent: Any) -> Any:
-    """The nth coop spot named for the spawn point, for the nth player; the
-    first player takes the normal start."""
-    if ent is None:
-        return None
-    index = _number(ent) - 1
-    if not index:
-        return None
-    spot = None
-    while True:  # four coop spots by each spawn point, it's assumed
-        spot = utils.find(spot, "classname", "info_player_coop")
-        if not spot:
-            return None
-        if caseless_equal(main.game.spawnpoint, spot.targetname or ""):
-            index -= 1
-            if not index:
-                return spot
-
-
-def _single_player_start() -> Any:
-    """The start named for the spawn point (an unnamed one without a spawn point)."""
-    spawnpoint = main.game.spawnpoint
-    spot = None
-    while (spot := utils.find(spot, "classname", "info_player_start")):
-        if not spawnpoint and not spot.targetname:
-            return spot
-        if spawnpoint and spot.targetname and caseless_equal(spawnpoint, spot.targetname):
-            return spot
-    if not spawnpoint:
-        # no unnamed one: any
-        spot = utils.find(None, "classname", "info_player_start")
-    if not spot:
-        main.gi.error(f"Couldn't find spawn point {spawnpoint}\n")
-    return spot
-
-
-def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
-    vectors.vector_clear(origin)
-    vectors.vector_clear(angles)
-    if ent is None:
-        return
-    spot = None
-    if int(main.deathmatch.value):
-        spot = select_deathmatch_spawn_point()
-    elif int(main.coop.value):
-        spot = select_coop_spawn_point(ent)
-    if not spot:
-        spot = _single_player_start()
-        if not spot:
-            return
-
-    # In coop, with no coop spot found (a map's bug, or a map loaded from
-    # the console), one within 550 units
-    if main.coop.value:
-        index = main.game.clients.index(ent.client)
-        if caseless_equal(spot.classname, "info_player_start") and index != 0:
-            counter = 0
-            while counter < 3:
-                # FIXME: as in the C, the search starts again each pass, so
-                # this never ends if the first coop spot is 550 or more away
-                coop_spot = utils.find(None, "classname", "info_player_coop")
-                if not coop_spot:
-                    break
-                distance = np.zeros(3, dtype=np.float32)
-                vectors.vector_subtract(coop_spot.s.origin, spot.s.origin, distance)
-                if vectors.vector_length(distance) < 550:
-                    if index == counter:
-                        spot = coop_spot
-                        break
-                    counter += 1
-
-    vectors.vector_copy(spot.s.origin, origin)
-    origin[2] += 9
-    vectors.vector_copy(spot.s.angles, angles)
-
-
-# The bodies the dead leave in coop and deathmatch
-
-def init_body_queue() -> None:
-    if main.deathmatch.value or main.coop.value:
-        main.level.body_que = 0
-        for _ in range(local.BODY_QUEUE_SIZE):
-            utils.spawn().classname = "bodyque"
-
-
-def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
-    if self is None or self.health >= GIB_HEALTH:
-        return
-    gi = main.gi
-    gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
-    for _ in range(4):
-        gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
-    self.s.origin[2] -= 48
-    gibs.throw_client_head(self, damage)
-    self.takedamage = local.DAMAGE_NO
-
-
-def _copy_to_body_queue(ent: Any) -> None:
-    """Leaves the player's body behind, in the next of the queue's bodies."""
-    level = main.level
-    body = main.g_edicts[int(main.maxclients.value) + level.body_que + 1]
-    level.body_que = (level.body_que + 1) % local.BODY_QUEUE_SIZE
-    main.gi.unlinkentity(ent)
-    main.gi.unlinkentity(body)
-    # a copy, as the C's struct assignment: the port shared the player's,
-    # so the body moved with the respawned player (and renumbered it)
-    body.s.copy_from(ent.s)
-    body.s.number = _number(body)
-    body.svflags = ent.svflags
-    for field in ("mins", "maxs", "absmin", "absmax", "size"):
-        vectors.vector_copy(getattr(ent, field), getattr(body, field))
-    body.solid = ent.solid
-    body.clipmask = ent.clipmask
-    body.owner = ent.owner
-    body.movetype = ent.movetype
-    body.die = body_die
-    body.takedamage = local.DAMAGE_YES
-    main.gi.linkentity(body)
-
-
-# Spawning and respawning
-
 def respawn(self: Any) -> None:
     """In coop and deathmatch a new player at a spawn point; in single player
     the load game menu."""
@@ -678,7 +156,7 @@ def respawn(self: Any) -> None:
         main.gi.add_command_string("menu_loadgame\n")  # the whole server starts again
         return
     if self.movetype != local.MOVETYPE_NOCLIP:
-        _copy_to_body_queue(self)  # spectators leave no body
+        death.copy_to_body_queue(self)  # spectators leave no body
     self.svflags &= ~edict.SVF_NOCLIENT
     put_client_in_server(self)
     self.s.event = shared.EntityEvent.PLAYER_TELEPORT
@@ -741,9 +219,9 @@ def put_client_in_server(ent: Any) -> None:
     spawn_origin = np.zeros(3, dtype=np.float32)
     spawn_angles = np.zeros(3, dtype=np.float32)
     # before the health is back up, so the farthest spot doesn't count this player
-    select_spawn_point(ent, spawn_origin, spawn_angles)
+    spawn_points.select_spawn_point(ent, spawn_origin, spawn_angles)
 
-    index = _number(ent) - 1
+    index = number(ent) - 1
     client = ent.client
     if int(main.deathmatch.value):
         # deathmatch wipes most of it each spawn
@@ -788,8 +266,8 @@ def put_client_in_server(ent: Any) -> None:
     ent.air_finished = main.level.time + 12
     ent.clipmask = shared.MASK_PLAYERSOLID
     ent.model = "players/male/tris.md2"
-    ent.pain = player_pain
-    ent.die = player_die
+    ent.pain = death.player_pain
+    ent.die = death.player_die
     ent.waterlevel = 0
     ent.watertype = 0
     ent.flags &= ~local.FL_NO_KNOCKBACK
@@ -809,7 +287,7 @@ def put_client_in_server(ent: Any) -> None:
     ent.s.modelindex = PLAYER_MODEL  # the skin's model
     ent.s.modelindex2 = 255  # the weapon's
     # the player's number; changing weapon adds the weapon's
-    ent.s.skinnum = _number(ent) - 1
+    ent.s.skinnum = number(ent) - 1
     ent.s.frame = 0
     vectors.vector_copy(spawn_origin, ent.s.origin)
     ent.s.origin[2] += 1  # off the ground
@@ -858,7 +336,7 @@ def client_begin(ent: Any) -> None:
     """The client is in: the player spawns (or takes its body from a save)."""
     if ent is None:
         return
-    ent.client = main.game.clients[_number(ent) - 1]
+    ent.client = main.game.clients[number(ent) - 1]
     if int(main.deathmatch.value):
         _client_begin_deathmatch(ent)
         return
@@ -896,7 +374,7 @@ def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
     spectator = value_for_key(userinfo, "spectator")
     pers.spectator = bool(int(main.deathmatch.value) and spectator and spectator != "0")
     # the name and skin in the player's configstring
-    main.gi.configstring(shared.CS_PLAYERSKINS + _number(ent) - 1,
+    main.gi.configstring(shared.CS_PLAYERSKINS + number(ent) - 1,
                            f"{pers.netname}\\{value_for_key(userinfo, 'skin')}")
     ent.client.ps.fov = _clamped_fov(userinfo)
     hand = value_for_key(userinfo, "hand")
@@ -928,7 +406,7 @@ def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
     elif _password_refused("password", value_for_key(userinfo, "password")):
         return _refused(userinfo, "Password required or incorrect.")
 
-    ent.client = main.game.clients[_number(ent) - 1]
+    ent.client = main.game.clients[number(ent) - 1]
     # a body waiting (a load) keeps its state; otherwise a new one
     if not ent.inuse:
         init_client_resp(ent.client)
@@ -953,10 +431,8 @@ def client_disconnect(ent: Any) -> None:
     ent.inuse = False
     ent.classname = "disconnected"
     ent.client.pers.connected = False
-    main.gi.configstring(shared.CS_PLAYERSKINS + _number(ent) - 1, "")
+    main.gi.configstring(shared.CS_PLAYERSKINS + number(ent) - 1, "")
 
-
-# The player's movement
 
 def _pmove_trace(start: Any, mins: Any, maxs: Any, end: Any) -> Any:
     """The movement's traces: the dead go through other bodies."""
@@ -1101,7 +577,7 @@ def client_think(ent: Any, ucmd: Any) -> None:
         else:
             client.ps.pmove.pm_flags &= ~shared.PMF_JUMP_HELD
 
-    for other in _player_edicts():
+    for other in player_edicts():
         if other.inuse and other.client.chase_target == ent:
             chase.update_chase_cam(other)
 

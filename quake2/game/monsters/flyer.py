@@ -13,16 +13,12 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import rand, text, vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
-from quake2.engine.shared import (
-    ATTN_IDLE,
-    ATTN_NORM,
-    CHAN_VOICE,
-    CHAN_WEAPON,
-    EF_HYPERBLASTER,
+from quake2.engine.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
     MZ2_FLYER_BLASTER_1,
     MZ2_FLYER_BLASTER_2,
 )
+from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_HYPERBLASTER
 from quake2.game import local, main
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.gibs import become_explosion1

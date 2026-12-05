@@ -21,15 +21,9 @@ from quake2.client.sound import sound as sound_c
 from quake2.engine import rand, shared, vectors
 
 GRAVITY = particles.GRAVITY
-
-
 INSTANT = particles.INSTANT
-
-
 # the colors of the teleport, widow and BFG-like bursts
 BURST_COLORS = (2 * 8, 13 * 8, 21 * 8, 18 * 8)
-
-
 NUKE_COLORS = (110, 112, 114, 116)
 
 

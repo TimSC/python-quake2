@@ -18,34 +18,34 @@ Q2CONSOLE=os.environ.get("Q2CONSOLE")
 if Q2CONSOLE:
     from quake2.client import screen
 orv=gl1_main.render_view
-def RV(fd):
+def RV(r, fd):
     if done[0]:
         fd.vieworg[:] = frozen[0]; fd.viewangles[:] = frozen[1]
         fd.time = 0.0; fd.blend[:] = (0.0,0.0,0.0,0.0)
-    return orv(fd)
+    return orv(r, fd)
 gl1_main.render_view=RV
 oe=sdl.end_frame
-def EF():
+def EF(r):
     if main.cls.state.name=="ACTIVE" and not done[0]:
         frame[0]+=1
         if frame[0]==CAP:
-            frozen[0]=np.array(gl1_main.view.refdef.vieworg,dtype=np.float32)
-            frozen[1]=np.array(gl1_main.view.refdef.viewangles,dtype=np.float32)
-            gl1_main.view.refdef.time=0.0; gl1_main.view.refdef.blend[:]=(0,0,0,0)
+            frozen[0]=np.array(r.view.refdef.vieworg,dtype=np.float32)
+            frozen[1]=np.array(r.view.refdef.viewangles,dtype=np.float32)
+            r.view.refdef.time=0.0; r.view.refdef.blend[:]=(0,0,0,0)
             if Q2CONSOLE:
                 screen.screen.conlines=0.75
             vp=GL.glGetIntegerv(GL.GL_VIEWPORT); w,h=int(vp[2]),int(vp[3])
             GL.glReadBuffer(GL.GL_BACK)
-            buffer.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
+            r.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
             Image.frombytes("RGB",(w,h),GL.glReadPixels(0,0,w,h,GL.GL_RGB,GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(out)
             print("refshot %s -> %s" % (os.path.basename(out), out)); done[0]=True
             if os.environ.get("Q2LMDUMP"):
-                base=gl1_main.state.lightmap_textures
+                base=r.state.lightmap_textures
                 for li in range(1,8):
                     GL.glBindTexture(GL.GL_TEXTURE_2D, base+li)
                     buf=GL.glGetTexImage(GL.GL_TEXTURE_2D,0,GL.GL_RGBA,GL.GL_UNSIGNED_BYTE)
                     a=np.frombuffer(buf,dtype=np.uint8).reshape(-1,4)[:,:3].astype(np.int32).mean()
                     print ("Q2LMDUMP lm%d mean=%.1f" % (li, a))
-    return oe()
+    return oe(r)
 sdl.end_frame=EF
 system.main()

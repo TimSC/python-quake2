@@ -1,0 +1,296 @@
+"""A player's death (from Yamagi's player/client.c): the obituaries, the
+dropped weapon, the death animations, and the bodies left behind in coop
+and deathmatch.
+
+Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
+"""
+
+import math
+from typing import Any
+
+from quake2.engine import rand, shared, vectors
+from quake2.engine.infostring import value_for_key
+from quake2.engine.shared import YAW
+from quake2.game import (
+    commands,
+    edict,
+    gibs,
+    items,
+    local,
+    main,
+    utils,
+)
+from quake2.game.player import client, frames
+
+GIB_HEALTH = -40  # under it a body gibs
+GIB_MODEL = "models/objects/gibs/sm_meat/tris.md2"
+
+
+class DeathAnimations:
+    """The C's file static: the standing death animation to play next,
+    which goes round all players."""
+
+    def __init__(self) -> None:
+        self.next = 0
+
+
+death_animations = DeathAnimations()
+# the obituaries for deaths no player caused
+WORLD_DEATHS = {
+    local.MOD_SUICIDE: "suicides", local.MOD_FALLING: "cratered",
+    local.MOD_CRUSH: "was squished", local.MOD_WATER: "sank like a rock",
+    local.MOD_SLIME: "melted", local.MOD_LAVA: "does a back flip into the lava",
+    local.MOD_EXPLOSIVE: "blew up", local.MOD_BARREL: "blew up",
+    local.MOD_EXIT: "found a way out", local.MOD_TARGET_LASER: "saw the light",
+    local.MOD_TARGET_BLASTER: "got blasted", local.MOD_BOMB: "was in the wrong place",
+    local.MOD_SPLASH: "was in the wrong place", local.MOD_TRIGGER_HURT: "was in the wrong place",
+}
+# killing oneself: the message, with the pronoun's three forms
+SUICIDES = {
+    local.MOD_HG_SPLASH: "tripped on {} own grenade",
+    local.MOD_G_SPLASH: "tripped on {} own grenade",
+    local.MOD_R_SPLASH: "blew {}self up",
+}
+PRONOUNS = {"tripped on {} own grenade": ("its", "her", "his"),
+            "blew {}self up": ("it", "her", "him"), "killed {}self": ("it", "her", "him")}
+# killed by a player: (message, what follows the killer's name)
+KILLS = {
+    local.MOD_BLASTER: ("was blasted by", ""), local.MOD_SHOTGUN: ("was gunned down by", ""),
+    local.MOD_SSHOTGUN: ("was blown away by", "'s super shotgun"),
+    local.MOD_MACHINEGUN: ("was machinegunned by", ""),
+    local.MOD_CHAINGUN: ("was cut in half by", "'s chaingun"),
+    local.MOD_GRENADE: ("was popped by", "'s grenade"),
+    local.MOD_G_SPLASH: ("was shredded by", "'s shrapnel"),
+    local.MOD_ROCKET: ("ate", "'s rocket"), local.MOD_R_SPLASH: ("almost dodged", "'s rocket"),
+    local.MOD_HYPERBLASTER: ("was melted by", "'s hyperblaster"),
+    local.MOD_RAILGUN: ("was railed by", ""),
+    local.MOD_BFG_LASER: ("saw the pretty lights from", "'s BFG"),
+    local.MOD_BFG_BLAST: ("was disintegrated by", "'s BFG blast"),
+    local.MOD_BFG_EFFECT: ("couldn't hide from", "'s BFG"),
+    local.MOD_HANDGRENADE: ("caught", "'s handgrenade"),
+    local.MOD_HG_SPLASH: ("didn't see", "'s handgrenade"),
+    local.MOD_HELD_GRENADE: ("feels", "'s pain"),
+    local.MOD_TELEFRAG: ("tried to invade", "'s personal space"),
+}
+# the standing death animations, taken in turn
+DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
+                    (frames.FRAME_death201, frames.FRAME_death206),
+                    (frames.FRAME_death301, frames.FRAME_death308))
+
+
+def player_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+    """The pain is the view's, at the frame's end (damage_feedback)."""
+
+
+def _gender(ent: Any) -> str:
+    return value_for_key(ent.client.pers.userinfo, "gender")
+
+
+def is_female(ent: Any) -> bool:
+    if ent is None or not ent.client:
+        return False
+    gender = _gender(ent)
+    return "crakhor" in gender or gender[:1] in ("f", "F")
+
+
+def is_neutral(ent: Any) -> bool:
+    if ent is None or not ent.client:
+        return False
+    gender = _gender(ent)
+    return "crakhor" not in gender and gender[:1] not in ("f", "F", "m", "M")
+
+
+def _pronoun(ent: Any, message: str) -> str:
+    neutral, female, male = PRONOUNS[message]
+    return message.format(neutral if is_neutral(ent) else female if is_female(ent) else male)
+
+
+def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
+    """Who killed whom, to everyone, and the frags (in coop and deathmatch)."""
+    gi = main.gi
+    deathmatch = int(main.deathmatch.value)
+    if int(main.coop.value) and attacker and attacker.client:
+        main.means_of_death |= local.MOD_FRIENDLY_FIRE
+
+    if deathmatch or int(main.coop.value):
+        friendly_fire = bool(main.means_of_death & local.MOD_FRIENDLY_FIRE)
+        mod = main.means_of_death & ~local.MOD_FRIENDLY_FIRE
+        message = WORLD_DEATHS.get(mod)
+        if attacker == self:
+            if mod == local.MOD_HELD_GRENADE:
+                message = "tried to put the pin back in"
+            elif mod == local.MOD_BFG_BLAST:
+                message = "should have used a smaller gun"
+            else:
+                message = _pronoun(self, SUICIDES.get(mod, "killed {}self"))
+        if message:
+            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message}.\n")
+            if deathmatch:
+                self.client.resp.score -= 1
+            self.enemy = None
+            return
+
+        self.enemy = attacker
+        if attacker and attacker.client and mod in KILLS:
+            message, after = KILLS[mod]
+            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message} "
+                       f"{attacker.client.pers.netname}{after}\n")
+            if deathmatch:
+                attacker.client.resp.score += -1 if friendly_fire else 1
+            return
+
+    gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} died.\n")
+    if deathmatch:
+        self.client.resp.score -= 1
+
+
+def toss_client_weapon(self: Any) -> None:
+    """In deathmatch the dead drop their weapon, and the quad (DF_QUAD_DROP)."""
+    if self is None or not int(main.deathmatch.value):
+        return
+    client, level = self.client, main.level
+    item = client.pers.weapon
+    if not client.pers.inventory[client.ammo_index]:
+        item = None
+    if item and item.pickup_name == "Blaster":
+        item = None
+    quad = bool(int(main.dmflags.value) & shared.DF_QUAD_DROP) and (
+        client.quad_framenum > level.framenum + 10)
+    spread = 22.5 if item and quad else 0.0  # the two apart
+    if item:
+        client.v_angle[YAW] -= spread
+        drop = items.drop_item(self, item)
+        client.v_angle[YAW] += spread
+        drop.spawnflags = local.DROPPED_PLAYER_ITEM
+    if quad:
+        client.v_angle[YAW] += spread
+        drop = items.drop_item(self, items.find_item_by_classname("item_quad"))
+        client.v_angle[YAW] -= spread
+        drop.spawnflags |= local.DROPPED_PLAYER_ITEM
+        drop.touch = items.touch_item
+        drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
+        drop.think = utils.free_edict
+
+
+def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
+    """Turns the dead player's view to the killer (or what killed them)."""
+    if self is None:
+        return
+    world = main.g_edicts[0]
+    if attacker and attacker is not world and attacker is not self:
+        direction = attacker.s.origin - self.s.origin
+    elif inflictor and inflictor is not world and inflictor is not self:
+        direction = inflictor.s.origin - self.s.origin
+    else:
+        self.client.killer_yaw = self.s.angles[YAW]
+        return
+    if direction[0]:
+        self.client.killer_yaw = 180.0 / math.pi * math.atan2(direction[1], direction[0])
+    else:
+        self.client.killer_yaw = 0
+        if direction[1] > 0:
+            self.client.killer_yaw = 90
+        elif direction[1] < 0:
+            self.client.killer_yaw = -90
+    if self.client.killer_yaw < 0:
+        self.client.killer_yaw += 360
+
+
+def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+    if self is None or inflictor is None or attacker is None:
+        return
+    client, gi = self.client, main.gi
+    vectors.vector_clear(self.avelocity)
+    self.takedamage = local.DAMAGE_YES
+    self.movetype = local.MOVETYPE_TOSS
+    self.s.modelindex2 = 0  # the weapon model goes
+    self.s.angles[0] = 0
+    self.s.angles[2] = 0
+    self.s.sound = 0
+    client.weapon_sound = 0
+    self.maxs[2] = -8
+    self.svflags |= edict.SVF_DEADMONSTER
+
+    if not self.deadflag:
+        client.respawn_time = main.level.time + 1.0
+        look_at_killer(self, inflictor, attacker)
+        client.ps.pmove.pm_type = shared.PmType.DEAD
+        client_obituary(self, inflictor, attacker)
+        toss_client_weapon(self)
+        if int(main.deathmatch.value):
+            commands.cmd_help(self)  # the scores
+        # the inventory goes; in coop the keys are kept for the respawn
+        for index in range(len(items.items)):
+            if int(main.coop.value) and items.items[index].flags & local.IT_KEY:
+                client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
+            client.pers.inventory[index] = 0
+
+    # and the powerups
+    client.quad_framenum = client.invincible_framenum = 0
+    client.breather_framenum = client.enviro_framenum = 0
+    self.flags &= ~local.FL_POWER_ARMOR
+
+    if self.health < GIB_HEALTH:
+        # the sound is played at the frame's end
+        self.sounds = gi.soundindex("misc/udeath.wav")
+        for _ in range(4):
+            gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        gibs.throw_client_head(self, damage)
+        self.takedamage = local.DAMAGE_NO
+    elif not self.deadflag:
+        death_animations.next = (death_animations.next + 1) % 3
+        client.anim_priority = local.ANIM_DEATH
+        if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
+            self.s.frame = frames.FRAME_crdeath1 - 1
+            client.anim_end = frames.FRAME_crdeath5
+        else:
+            first, last = DEATH_ANIMATIONS[death_animations.next]
+            self.s.frame = first - 1
+            client.anim_end = last
+        if not self.sounds:
+            self.sounds = gi.soundindex(f"*death{rand.randk() % 4 + 1}.wav")
+
+    self.deadflag = local.DEAD_DEAD
+    gi.linkentity(self)
+
+
+def init_body_queue() -> None:
+    if main.deathmatch.value or main.coop.value:
+        main.level.body_que = 0
+        for _ in range(local.BODY_QUEUE_SIZE):
+            utils.spawn().classname = "bodyque"
+
+
+def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+    if self is None or self.health >= GIB_HEALTH:
+        return
+    gi = main.gi
+    gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
+    for _ in range(4):
+        gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+    self.s.origin[2] -= 48
+    gibs.throw_client_head(self, damage)
+    self.takedamage = local.DAMAGE_NO
+
+
+def copy_to_body_queue(ent: Any) -> None:
+    """Leaves the player's body behind, in the next of the queue's bodies."""
+    level = main.level
+    body = main.g_edicts[int(main.maxclients.value) + level.body_que + 1]
+    level.body_que = (level.body_que + 1) % local.BODY_QUEUE_SIZE
+    main.gi.unlinkentity(ent)
+    main.gi.unlinkentity(body)
+    # a copy, as the C's struct assignment: the port shared the player's,
+    # so the body moved with the respawned player (and renumbered it)
+    body.s.copy_from(ent.s)
+    body.s.number = client.number(body)
+    body.svflags = ent.svflags
+    for field in ("mins", "maxs", "absmin", "absmax", "size"):
+        vectors.vector_copy(getattr(ent, field), getattr(body, field))
+    body.solid = ent.solid
+    body.clipmask = ent.clipmask
+    body.owner = ent.owner
+    body.movetype = ent.movetype
+    body.die = body_die
+    body.takedamage = local.DAMAGE_YES
+    main.gi.linkentity(body)

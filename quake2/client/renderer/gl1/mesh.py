@@ -4,7 +4,8 @@ lit per vertex, through the draw buffer, and its shadow.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+import functools
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import OpenGL.GL as GL
@@ -12,11 +13,15 @@ import OpenGL.GL as GL
 from q2data import md2 as q2md2
 from quake2.client.renderer import mesh
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
-from quake2.client.renderer.gl1 import entities, image, main, misc
+from quake2.client.renderer.gl1 import entities, image, main
 from quake2.client.renderer.gl1 import light as gl1_light
 from quake2.engine import shared, vectors
 
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl1.main import Gl1Renderer
+
 # the vertices between the frames (xyz and one more, the C's vec4_t)
+# (scratch, shared by every model: one buffer, not one per model a frame)
 _lerped = np.zeros((q2md2.MAX_VERTS, 4), dtype=np.float32)
 
 
@@ -40,14 +45,14 @@ def fan_strip_triangles(counts: list[int]) -> np.ndarray:
     return np.array(triangles, dtype=np.uint16)
 
 
-def _vertex_colors(rgb: np.ndarray) -> np.ndarray:
+def _vertex_colors(r: "Gl1Renderer", rgb: np.ndarray) -> np.ndarray:
     """Light levels (0 to 255) through minlight, if set, and the gamma table."""
-    if main.state.minlight_set:
-        rgb = np.frombuffer(gl1_light.minlight, dtype=np.uint8)[rgb]
-    return np.frombuffer(image.gamma_table, dtype=np.uint8)[rgb]
+    if r.state.minlight_set:
+        rgb = np.frombuffer(r.minlight, dtype=np.uint8)[rgb]
+    return np.frombuffer(r.gamma_table, dtype=np.uint8)[rgb]
 
 
-def _buffer_model(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
+def _buffer_model(r: "Gl1Renderer", entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
                   dots: np.ndarray, alpha: float) -> bool:
     """All the model's fans and strips into the draw buffer at once: the
     vertices, texture coordinates and colours the C's loop stores, in its
@@ -57,7 +62,7 @@ def _buffer_model(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray
         header.glcmds_tris = fan_strip_triangles(header.glcmds_counts)
     xyz = header.glcmds_xyz  # each vertex's index_xyz
     count = len(xyz)
-    buffer = gl1_buffer.buffer
+    buffer = r.buffer
     if not buffer.set_triangle_indices(header.glcmds_tris, count):
         return False
 
@@ -78,22 +83,22 @@ def _buffer_model(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray
 
     end = buffer.color_end
     colors = buffer.colors[end:end + count * 4].reshape((count, 4))
-    colors[:, :3] = _vertex_colors(rgb)
+    colors[:, :3] = _vertex_colors(r, rgb)
     colors[:, 3] = int(alpha * 255) & 0xFF
     buffer.color_end = end + count * 4
     return True
 
 
-def _buffer_fans(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
+def _buffer_fans(r: "Gl1Renderer", entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
                  dots: np.ndarray, alpha: float) -> None:
     """The model a fan or strip at a time, as the C (for a model too big for
     the buffer at once)."""
-    buffer = gl1_buffer.buffer
+    buffer = r.buffer
     lerped = _lerped.tolist()  # Python floats: numpy scalars per vertex are slow
     normals = verts[:, 3].tolist()
     dots_list = dots.tolist()
     light_list = light.tolist()
-    minlight = gl1_light.minlight if main.state.minlight_set else None
+    minlight = r.minlight if r.state.minlight_set else None
     color_only = entity.flags & mesh.COLOR_SHELLS
     order = header.glcmds
     o = 0
@@ -120,7 +125,8 @@ def _buffer_fans(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
             buffer.add_color(rgb[0], rgb[1], rgb[2], int(alpha * 255))
 
 
-def _draw_frame_lerp(entity: Any, header: Any, backlerp: float, light: np.ndarray,
+def _draw_frame_lerp(r: "Gl1Renderer", entity: Any, header: Any, backlerp: float,
+                     light: np.ndarray,
                      dots: np.ndarray) -> None:
     """The model between its old frame and its frame."""
     frame = header.frames[entity.frame]
@@ -129,20 +135,20 @@ def _draw_frame_lerp(entity: Any, header: Any, backlerp: float, light: np.ndarra
     move, front, back = mesh.frame_lerp(entity, frame, oldframe, backlerp)
     mesh.lerp_vertices(bool(entity.flags & mesh.SHELLS), header.num_xyz, frame, oldframe,
                        _lerped, move, front, back)
-    if not _buffer_model(entity, header, frame.verts, light, dots, alpha):
-        _buffer_fans(entity, header, frame.verts, light, dots, alpha)
+    if not _buffer_model(r, entity, header, frame.verts, light, dots, alpha):
+        _buffer_fans(r, entity, header, frame.verts, light, dots, alpha)
 
 
-def _draw_shadow(entity: Any, header: Any, vector: np.ndarray) -> None:
+def _draw_shadow(r: "Gl1Renderer", entity: Any, header: Any, vector: np.ndarray) -> None:
     """The model flattened onto the floor below it (where the light point
     found it), along vector."""
     # no stencil test in the interleaved stereo modes
-    stencil = (main.state.stencil and main.cvars.gl1_stencilshadow.value
-               and (main.state.stereo_mode < main.StereoMode.ROW_INTERLEAVED
-                    or main.state.stereo_mode > main.StereoMode.PIXEL_INTERLEAVED))
-    lheight = entity.origin[2] - gl1_light.lighting.spot[2]
+    stencil = (r.state.stencil and r.cvars.gl1_stencilshadow.value
+               and (r.state.stereo_mode < main.StereoMode.ROW_INTERLEAVED
+                    or r.state.stereo_mode > main.StereoMode.PIXEL_INTERLEAVED))
+    lheight = entity.origin[2] - r.lighting.spot[2]
     height = -lheight + 0.1
-    buffer = gl1_buffer.buffer
+    buffer = r.buffer
     buffer.update(gl1_buffer.BufferType.SHADOW, 0, 0, 0, 1)
     if stencil:
         GL.glEnable(GL.GL_STENCIL_TEST)
@@ -186,44 +192,44 @@ def _draw_box(box: np.ndarray) -> None:
     GL.glEnable(GL.GL_CULL_FACE)
 
 
-def draw_alias_model(entity: Any, model: Any) -> None:
+def draw_alias_model(r: "Gl1Renderer", entity: Any, model: Any) -> None:
     box = np.zeros((8, 3), dtype=np.float32)
     weapon = entity.flags & shared.RF_WEAPONMODEL
     if not weapon:
-        culled, box = mesh.cull_alias_model(model, entity, main.view.frustum)
+        culled, box = mesh.cull_alias_model(model, entity, r.view.frustum)
         if culled:
             return
-    elif main.cvars.hand.value == 2:
+    elif r.cvars.hand.value == 2:
         return
     header = model.extra_data
 
-    light = mesh.shade_light(entity, gl1_light.light_point, main.view.refdef,
-                             main.cvars.r_lightlevel, main.cvars.gl1_overbrightbits.value)
+    light = mesh.shade_light(entity, functools.partial(gl1_light.light_point, r), r.view.refdef,
+                             r.cvars.r_lightlevel, r.cvars.gl1_overbrightbits.value)
     dots = mesh.shade_dots(entity)
     vector = mesh.shade_vector(entity)
-    main.view.alias_polys += header.num_tris
+    r.view.alias_polys += header.num_tris
 
     GL.glPushMatrix()
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
     entities.rotate_for_entity(entity)
     entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
 
-    skin = mesh.select_skin(entity, model, misc.notexture)
+    skin = mesh.select_skin(entity, model, r.notexture)
     mesh.check_frames(entity, model)
-    if not main.cvars.r_lerpmodels.value:
+    if not r.cvars.r_lerpmodels.value:
         entity.backlerp = 0
-    buffer = gl1_buffer.buffer
+    buffer = r.buffer
     buffer.update(gl1_buffer.BufferType.ALIAS, skin.texnum, 0, entity.flags, 1)
-    _draw_frame_lerp(entity, header, entity.backlerp, light, dots)
+    _draw_frame_lerp(r, entity, header, entity.backlerp, light, dots)
     buffer.apply()
-    image.tex_env(GL.GL_REPLACE)
+    image.tex_env(r, GL.GL_REPLACE)
     GL.glShadeModel(GL.GL_FLAT)
     GL.glPopMatrix()
 
-    if main.cvars.gl_showbbox.value:
+    if r.cvars.gl_showbbox.value:
         _draw_box(box)
 
-    if main.cvars.r_shadows.value and not entity.flags & (
+    if r.cvars.r_shadows.value and not entity.flags & (
             shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW):
         GL.glPushMatrix()
         # not turned on the other axes
@@ -232,7 +238,7 @@ def draw_alias_model(entity: Any, model: Any) -> None:
         GL.glDisable(GL.GL_TEXTURE_2D)
         GL.glEnable(GL.GL_BLEND)
         GL.glColor4f(0, 0, 0, 0.5)
-        _draw_shadow(entity, header, vector)
+        _draw_shadow(r, entity, header, vector)
         GL.glEnable(GL.GL_TEXTURE_2D)
         GL.glDisable(GL.GL_BLEND)
         GL.glPopMatrix()

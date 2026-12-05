@@ -25,10 +25,10 @@ MENUS = ["menu_main", "menu_game", "menu_loadgame", "menu_savegame", "menu_multi
 	"menu_buttons", "menu_altbuttons", "menu_credits", "menu_mods",
 	"menu_quit"]
 
-def shot(name):
+def shot(r, name):
 	vp = GL.glGetIntegerv(GL.GL_VIEWPORT); w, h = int(vp[2]), int(vp[3])
 	GL.glReadBuffer(GL.GL_BACK)
-	buffer.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
+	r.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
 	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
 
 def slide(item, dir_):
@@ -39,7 +39,7 @@ def slide(item, dir_):
 	return before, (engine.cvars.value(cv) if cv else item.curvalue)
 
 oe = sdl.end_frame
-def EF():
+def EF(r):
 	if main.cls.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time()
 		t = time.time() - st["t0"]
@@ -54,7 +54,7 @@ def EF():
 				engine.commands.functions[name]()
 				top = menu.active_menu()
 				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
-				if name == "menu_options": shot("options.png")
+				if name == "menu_options": shot(r, "options.png")
 			else:
 				menu.force_menu_off()
 				print("ms: all menus opened")
@@ -74,12 +74,12 @@ def EF():
 			videomenu.open_menu()
 			print("ms: video fov %s -> %s" % slide(videomenu.video.fov, 1))
 			slide(videomenu.video.fov, -1)
-			shot("video.png")
+			shot(r, "video.png")
 			videomenu.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
 			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), main.cls.key_dest.name))
 			sys.stdout.flush(); os._exit(0)
-	return oe()
+	return oe(r)
 sdl.end_frame = EF
 system.main()

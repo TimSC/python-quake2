@@ -12,8 +12,8 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
-from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, EF_HYPERBLASTER, MZ2_HOVER_BLASTER_1
+from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_HOVER_BLASTER_1
+from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, EF_HYPERBLASTER
 from quake2.game import local, main
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.gibs import become_explosion1, throw_gib, throw_head

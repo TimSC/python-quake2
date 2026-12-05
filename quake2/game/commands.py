@@ -19,7 +19,7 @@ from quake2.engine.text import caseless_equal
 from quake2.engine.vectors import ORIGIN
 from quake2.game import chase, items, local, main, spawn, utils
 from quake2.game.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
-from quake2.game.player import client as p_client
+from quake2.game.player import death
 from quake2.game.player import frames as player_h
 from quake2.game.player import hud as p_hud
 
@@ -374,7 +374,7 @@ def cmd_kill(ent: Any) -> None:
     ent.flags &= ~local.FL_GODMODE
     ent.health = 0
     main.means_of_death = local.MOD_SUICIDE
-    p_client.player_die(ent, ent, ent, 100000, ORIGIN)
+    death.player_die(ent, ent, ent, 100000, ORIGIN)
 
 
 def cmd_putaway(ent: Any) -> None:

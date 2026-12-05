@@ -18,7 +18,6 @@ from quake2.platform import system
 import OpenGL.GL as GL
 from quake2.engine import shared
 from quake2.client import main
-from quake2.client.renderer.gl3 import main as gl3_main
 from quake2.client.renderer.gl3 import entities
 from quake2.game.player import client as p_client
 
@@ -29,16 +28,16 @@ draw_particles = entities.draw_particles
 client_think = p_client.client_think
 
 
-def DrawParticles():
+def DrawParticles(r):
 
 	global particle_frames, visible_frames
 
-	if not gl3_main.view.refdef.num_particles:
-		return draw_particles()
+	if not r.view.refdef.num_particles:
+		return draw_particles(r)
 
 	query = int(GL.glGenQueries(1)[0])
 	GL.glBeginQuery(GL.GL_SAMPLES_PASSED, query)
-	draw_particles()
+	draw_particles(r)
 	GL.glEndQuery(GL.GL_SAMPLES_PASSED)
 	samples = int(GL.glGetQueryObjectuiv(query, GL.GL_QUERY_RESULT))
 	GL.glDeleteQueries(1, [query])

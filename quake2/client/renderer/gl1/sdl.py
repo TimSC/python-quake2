@@ -6,23 +6,23 @@ Copyright (C) 2010 Yamagi Burmeister; (C) 1997-2001 Id Software, Inc.;
 GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import OpenGL.GL as GL
 
 from quake2.client.renderer import gl_context
-from quake2.client.renderer.gl1 import buffer, main
 from quake2.engine import printing, protocol, shared
 from quake2.platform import windowing
 from quake2.platform.windowing import Window, WindowError, WindowFlag
 
-context = gl_context.GLContext()
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl1.main import Gl1Renderer
 
 
-def end_frame() -> None:
+def end_frame(r: "Gl1Renderer") -> None:
     """Draws the buffered 2D text and shows the frame."""
-    buffer.buffer.apply()
-    context.swap()
+    r.buffer.apply()
+    r.context.swap()
 
 
 def get_proc_address(name: str) -> Any:
@@ -33,33 +33,33 @@ def get_proc_address(name: str) -> Any:
     return function
 
 
-def prepare_for_window() -> int:
+def prepare_for_window(r: "Gl1Renderer") -> int:
     """Sets the GL attributes; the window's flags."""
-    gl_context.set_window_attributes(int(main.cvars.r_msaa_samples.value))
-    main.state.stencil = True
+    gl_context.set_window_attributes(int(r.cvars.r_msaa_samples.value))
+    r.state.stencil = True
     return WindowFlag.OPENGL
 
 
-def set_vsync() -> None:
-    context.set_vsync(main.cvars.r_vsync.value)
+def set_vsync(r: "Gl1Renderer") -> None:
+    r.context.set_vsync(r.cvars.r_vsync.value)
 
 
-def update_gamma() -> None:
+def update_gamma(r: "Gl1Renderer") -> None:
     """vid_gamma as the display's gamma ramp (gl1 has no shader to do it)."""
-    assert context.window is not None
+    assert r.context.window is not None
     try:
-        context.window.set_gamma_ramp(windowing.gamma_ramp(main.cvars.vid_gamma.value))
+        r.context.window.set_gamma_ramp(windowing.gamma_ramp(r.cvars.vid_gamma.value))
     except WindowError as err:
         printing.printf(f"Setting gamma failed: {err}\n")
 
 
-def init_context(window: Window) -> bool:
+def init_context(r: "Gl1Renderer", window: Window) -> bool:
     """The window's context, which must be at least GL 1.4."""
     if window is None:
         printing.error(shared.ERR_FATAL,
-                           "RI_InitContext must not be called with NULL argument!")
+                       "RI_InitContext must not be called with NULL argument!")
         return False
-    if not context.create(window, "RI_InitContext"):
+    if not r.context.create(window, "RI_InitContext"):
         return False
 
     version = GL.glGetString(GL.GL_VERSION).decode("ascii", "ignore")
@@ -67,17 +67,17 @@ def init_context(window: Window) -> bool:
         major, minor = (int(x) for x in version.split(" ")[0].split(".")[:2])
     except ValueError:
         major, minor = 0, 0
-    main.config.major_version, main.config.minor_version = major, minor
+    r.config.major_version, r.config.minor_version = major, minor
     if (major, minor) < (1, 4):
         printing.printf(f"RI_InitContext: Got an OpenGL version {major}.{minor} context - "
-                            "need (at least) 1.4!\n")
+                        "need (at least) 1.4!\n")
         return False
 
-    context.check_msaa(main.cvars.r_msaa_samples.value)
-    set_vsync()
-    if main.state.stencil and not context.has_stencil():
-        main.state.stencil = False
-    main.cvars.vid_gamma.modified = True  # the ramp is set at the next frame
+    r.context.check_msaa(r.cvars.r_msaa_samples.value)
+    set_vsync(r)
+    if r.state.stencil and not r.context.has_stencil():
+        r.state.stencil = False
+    r.cvars.vid_gamma.modified = True  # the ramp is set at the next frame
     # the title has the renderer's name
     window.set_title(f"{protocol.APPNAME} {protocol.YQ2VERSION} - OpenGL 1.4")
     return True

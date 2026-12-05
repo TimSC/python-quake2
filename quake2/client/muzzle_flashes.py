@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from quake2.client import effects, lights, main, particles, state, temp_entities
 from quake2.client.sound import sound as sound_c
-from quake2.engine import netchan, printing, protocol, rand, shared, vectors
+from quake2.engine import monster_flashes, netchan, printing, protocol, rand, shared, vectors
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
 
 # the highest monster flash number the client knows
@@ -237,7 +237,7 @@ def _monster_flashes() -> dict[int, MonsterFlash]:
           "WIDOW2_BEAM_SWEEP_11"),
          MonsterFlash(_YELLOW, radius=(300.0, 100), duration=200)),
     ]
-    return {getattr(shared, "MZ2_" + name): kind
+    return {getattr(monster_flashes, "MZ2_" + name): kind
             for names, kind in groups for name in names.split()}
 
 def add_monster_muzzle_flash() -> None:

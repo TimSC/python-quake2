@@ -12,14 +12,8 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
-from quake2.engine.shared import (
-    ATTN_IDLE,
-    ATTN_NORM,
-    CHAN_BODY,
-    CHAN_VOICE,
-    CHAN_WEAPON,
-    EF_BLASTER,
+from quake2.engine.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
     MZ2_TANK_BLASTER_1,
     MZ2_TANK_BLASTER_2,
     MZ2_TANK_BLASTER_3,
@@ -27,6 +21,14 @@ from quake2.engine.shared import (
     MZ2_TANK_ROCKET_1,
     MZ2_TANK_ROCKET_2,
     MZ2_TANK_ROCKET_3,
+)
+from quake2.engine.shared import (
+    ATTN_IDLE,
+    ATTN_NORM,
+    CHAN_BODY,
+    CHAN_VOICE,
+    CHAN_WEAPON,
+    EF_BLASTER,
 )
 from quake2.game import local, main
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER

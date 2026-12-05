@@ -198,7 +198,7 @@ def test_waves(game):
 def test_players_and_kill(game, monkeypatch):
     assert game.run("players") == ["  0 Player\n\n1 players\n"]
     died = []
-    monkeypatch.setattr(commands.p_client, "player_die", lambda *a: died.append(a[3]))
+    monkeypatch.setattr(commands.death, "player_die", lambda *a: died.append(a[3]))
     game.you.client.respawn_time = 8.0
     game.run("kill")  # within five seconds of the respawn
     assert died == []

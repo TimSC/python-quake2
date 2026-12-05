@@ -28,10 +28,10 @@ SPAWNS: dict[str, tuple[str, str]] = {
     "item_health_small": ("items", "spawn_item_health_small"),
     "item_health_large": ("items", "spawn_item_health_large"),
     "item_health_mega": ("items", "spawn_item_health_mega"),
-    "info_player_start": ("player.client", "spawn_info_player_start"),
-    "info_player_deathmatch": ("player.client", "spawn_info_player_deathmatch"),
-    "info_player_coop": ("player.client", "spawn_info_player_coop"),
-    "info_player_intermission": ("player.client", "spawn_info_player_intermission"),
+    "info_player_start": ("player.spawn_points", "spawn_info_player_start"),
+    "info_player_deathmatch": ("player.spawn_points", "spawn_info_player_deathmatch"),
+    "info_player_coop": ("player.spawn_points", "spawn_info_player_coop"),
+    "info_player_intermission": ("player.spawn_points", "spawn_info_player_intermission"),
     "func_plat": ("func", "spawn_func_plat"),
     "func_button": ("func", "spawn_func_button"),
     "func_door": ("doors", "spawn_func_door"),
@@ -466,7 +466,7 @@ def spawn_worldspawn(self: Any) -> None:
     if not self:
         return
     from quake2.game import items  # g_items imports this module
-    from quake2.game.player import client as p_client
+    from quake2.game.player import death
 
     gi = main.gi
     st = main.st
@@ -476,7 +476,7 @@ def spawn_worldspawn(self: Any) -> None:
     self.inuse = True  # the world isn't spawned
     self.s.modelindex = 1  # the world's model is always the first
     # the dead players' bodies in multiplayer
-    p_client.init_body_queue()
+    death.init_body_queue()
     items.set_item_names()
     if st.nextmap:
         level.nextmap = st.nextmap

@@ -7,7 +7,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; (C) 2016-2017 Daniel Gibson;
 GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import OpenGL.GL as GL
@@ -15,9 +15,11 @@ import OpenGL.GL as GL
 from quake2.client import scene
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
-from quake2.client.renderer.gl3 import image, light, main, state, vertices
-from quake2.client.renderer.gl3 import surf as gl3_surf
+from quake2.client.renderer.gl3 import image, light, state, vertices
 from quake2.engine import printing, shared
+
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl3.main import Gl3Renderer
 
 GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
@@ -25,17 +27,17 @@ GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 _full_light_styles = [scene.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
 
 
-def init_block() -> None:
-    gl3_surf.gl3_lms.blocks.clear()
+def init_block(r: "Gl3Renderer") -> None:
+    r.lightmaps.blocks.clear()
 
 
-def upload_block() -> None:
+def upload_block(r: "Gl3Renderer") -> None:
     """Uploads the current block's lightmaps (one a light style, each in its
     own texture unit) and moves to the next block."""
-    lms = gl3_surf.gl3_lms
-    image.bind_lightmap(lms.current_lightmap_texture)
+    lms = r.lightmaps
+    image.bind_lightmap(r, lms.current_lightmap_texture)
     for i in range(state.MAX_LIGHTMAPS_PER_SURFACE):
-        main.state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
+        r.state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
         GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, state.BLOCK_WIDTH,
@@ -67,39 +69,39 @@ def build_polygon_from_surface(brush: Any, surface: ref_shared.Surface) -> None:
         vert["lightFlags"] = 0
 
 
-def create_surface_lightmap(surface: ref_shared.Surface) -> None:
+def create_surface_lightmap(r: "Gl3Renderer", surface: ref_shared.Surface) -> None:
     """Places the surface's lightmap in a block (the next if this one is full)
     and builds it there."""
     if surface.flags & (ref_shared.SURF_DRAWSKY | ref_shared.SURF_DRAWTURB):
         return
     width = (surface.extents[0] >> 4) + 1
     height = (surface.extents[1] >> 4) + 1
-    blocks = gl3_surf.gl3_lms.blocks
+    blocks = r.lightmaps.blocks
     place = blocks.alloc(width, height)
     if place is None:
-        upload_block()
-        init_block()
+        upload_block(r)
+        init_block(r)
         place = blocks.alloc(width, height)
         if place is None:
             printing.error(shared.ERR_FATAL,
-                               f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
+                           f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
     surface.light_s, surface.light_t = place
-    surface.lightmap_texture = gl3_surf.gl3_lms.current_lightmap_texture
+    surface.lightmap_texture = r.lightmaps.current_lightmap_texture
     light.build_lightmap(
-        surface, (surface.light_t * state.BLOCK_WIDTH + surface.light_s) * state.LIGHTMAP_BYTES,
+        r, surface, (surface.light_t * state.BLOCK_WIDTH + surface.light_s) * state.LIGHTMAP_BYTES,
         state.BLOCK_WIDTH * state.LIGHTMAP_BYTES)
 
 
-def begin_building_lightmaps(brush: Any) -> None:
-    gl3_surf.gl3_lms.blocks.clear()
-    main.view.frame_count = 1  # no dlight cache
+def begin_building_lightmaps(r: "Gl3Renderer", brush: Any) -> None:
+    r.lightmaps.blocks.clear()
+    r.view.frame_count = 1  # no dlight cache
     # the base light styles, so the lightmaps aren't built again when first seen
     for style in _full_light_styles:
         style.rgb[:] = 1
         style.white = 3
-    main.view.refdef.lightstyles = _full_light_styles
-    gl3_surf.gl3_lms.current_lightmap_texture = 0
+    r.view.refdef.lightstyles = _full_light_styles
+    r.lightmaps.current_lightmap_texture = 0
 
 
-def end_building_lightmaps() -> None:
-    upload_block()
+def end_building_lightmaps(r: "Gl3Renderer") -> None:
+    upload_block(r)

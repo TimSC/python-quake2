@@ -146,9 +146,9 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
                         ("level", SimpleNamespace(mapname="base1"))):
         monkeypatch.setattr(main, name, value, raising=False)
     from quake2.game import items
-    from quake2.game.player import client as p_client
+    from quake2.game.player import death
 
-    monkeypatch.setattr(p_client, "init_body_queue", lambda: None)
+    monkeypatch.setattr(death, "init_body_queue", lambda: None)
     monkeypatch.setattr(items, "set_item_names", lambda: None)
     monkeypatch.setattr(items, "precache_item", lambda item: None)
     world = Edict()

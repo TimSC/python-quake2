@@ -11,6 +11,7 @@ from quake2.client import effects, lights, main, particles
 from quake2.client import muzzle_flashes
 from quake2.engine import netchan
 from quake2.engine import shared
+from quake2.engine import monster_flashes
 from quake2.engine.messages import SizeBuffer
 
 
@@ -44,7 +45,7 @@ def test_every_monster_flash_name_is_a_flash_number():
     numbers = set(muzzle_flashes.MONSTER_FLASHES)
     assert len(numbers) == 203
     assert max(numbers) <= muzzle_flashes.MAX_MONSTER_FLASH
-    assert muzzle_flashes.MONSTER_FLASHES[shared.MZ2_TANK_ROCKET_1].color == (1, 0.5, 0.2)
+    assert muzzle_flashes.MONSTER_FLASHES[monster_flashes.MZ2_TANK_ROCKET_1].color == (1, 0.5, 0.2)
 
 
 def test_player_flashes_cover_the_weapons():
@@ -103,7 +104,7 @@ def test_monster_flash_with_a_random_sound(world, monkeypatch):
     monkeypatch.setattr(effects.temp_entities.temp_entities, "smoke_and_flash",
                         lambda origin: None)
     monkeypatch.setattr(netchan, "net_message",
-                        flash_message(5, shared.MZ2_TANK_MACHINEGUN_1))
+                        flash_message(5, monster_flashes.MZ2_TANK_MACHINEGUN_1))
     muzzle_flashes.add_monster_muzzle_flash()
     (_, _, sound, _, _), = world.sounds
     assert sound[:-5] == "tank/tnkatk2" and sound[-5] in "abcde"

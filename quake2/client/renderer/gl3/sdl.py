@@ -7,15 +7,18 @@ GPL version 2 or later.
 """
 
 import ctypes
+from typing import TYPE_CHECKING
 
 import OpenGL.GL as GL
 from OpenGL.GL.ARB import debug_output
 
 from quake2.client.renderer import gl_context
-from quake2.client.renderer.gl3 import main
 from quake2.engine import printing, protocol, shared
 from quake2.platform import windowing
 from quake2.platform.windowing import GLProfile, Window, WindowFlag
+
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl3.main import Gl3Renderer
 
 # not every GL header has it (the same value in GLES 3.2)
 DEBUG_SEVERITY_NOTIFICATION = 0x826B
@@ -29,11 +32,6 @@ DEBUG_SEVERITIES = {
     debug_output.GL_DEBUG_SEVERITY_MEDIUM_ARB: "Medium",
     debug_output.GL_DEBUG_SEVERITY_LOW_ARB: "Low",
 }
-
-context = gl_context.GLContext()
-# the callback given to the driver, kept so it isn't collected while the
-# driver may call it
-_debug_callback_pointer = None
 
 
 def _debug_name(value: int, names: tuple[str, ...], kind: str) -> str:
@@ -50,48 +48,47 @@ def debug_callback(source: int, type_: int, id_: int, severity: int, length: int
         return
     text = ctypes.string_at(message, length).decode("latin-1")
     printing.printf(f"GLDBG Source: {_debug_name(source, DEBUG_SOURCES, 'SOURCE')} "
-                        f"Type: {_debug_name(type_, DEBUG_TYPES, 'TYPE')} "
-                        f"Severity: {DEBUG_SEVERITIES.get(severity, 'Unknown')}: {text}\n")
+                    f"Type: {_debug_name(type_, DEBUG_TYPES, 'TYPE')} "
+                    f"Severity: {DEBUG_SEVERITIES.get(severity, 'Unknown')}: {text}\n")
 
 
-def swap_window() -> None:
-    context.swap()
+def swap_window(r: "Gl3Renderer") -> None:
+    r.context.swap()
 
 
-def set_vsync() -> None:
-    context.set_vsync(main.cvars.r_vsync.value)
+def set_vsync(r: "Gl3Renderer") -> None:
+    r.context.set_vsync(r.cvars.r_vsync.value)
 
 
-def prepare_for_window() -> int:
+def prepare_for_window(r: "Gl3Renderer") -> int:
     """Sets the GL attributes for a 3.2 core, forward compatible context; the
     window's flags."""
     # pyglet loads libGL: gl3_libgl is registered (it is archived) but not used
-    main.ri.cvar_get("gl3_libgl", "", shared.CVAR_ARCHIVE)
-    gl_context.set_window_attributes(int(main.cvars.r_msaa_samples.value))
-    main.config.stencil = True
+    r.ri.cvar_get("gl3_libgl", "", shared.CVAR_ARCHIVE)
+    gl_context.set_window_attributes(int(r.cvars.r_msaa_samples.value))
+    r.config.stencil = True
     attributes = windowing.system.gl_attributes
     attributes.major_version, attributes.minor_version = 3, 2
     attributes.profile = GLProfile.CORE
     attributes.forward_compatible = True
-    debug = main.cvars.gl3_debugcontext
+    debug = r.cvars.gl3_debugcontext
     attributes.debug = bool(debug is not None and debug.value)
     return WindowFlag.OPENGL
 
 
-def init_context(window: Window) -> bool:
+def init_context(r: "Gl3Renderer", window: Window) -> bool:
     """The window's context, which must be at least GL 3.2."""
-    global _debug_callback_pointer
 
     if window is None:
         printing.error(shared.ERR_FATAL,
-                           "R_InitContext() must not be called with NULL argument!")
+                       "R_InitContext() must not be called with NULL argument!")
         return False
-    if not context.create(window, "GL3_InitContext()"):
+    if not r.context.create(window, "GL3_InitContext()"):
         return False
-    context.check_msaa(main.cvars.r_msaa_samples.value)
-    if main.config.stencil and not context.has_stencil():
-        main.config.stencil = False
-    set_vsync()
+    r.context.check_msaa(r.cvars.r_msaa_samples.value)
+    if r.config.stencil and not r.context.has_stencil():
+        r.config.stencil = False
+    set_vsync(r)
 
     major = GL.glGetIntegerv(GL.GL_MAJOR_VERSION)
     minor = GL.glGetIntegerv(GL.GL_MINOR_VERSION)
@@ -101,7 +98,7 @@ def init_context(window: Window) -> bool:
         return False
     # the C loads its GL functions with glad; PyOpenGL has them
     printing.printf("Successfully loaded OpenGL function pointers using glad, got version "
-                        f"{major}.{minor}!\n")
+                    f"{major}.{minor}!\n")
 
     # pyglet can give a compatibility context on Windows though core was asked
     # for: there gl_PointCoord needs point sprites on, or the round particles'
@@ -112,15 +109,15 @@ def init_context(window: Window) -> bool:
 
     count = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
     extensions = {GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii") for i in range(count)}
-    config = main.config
+    config = r.config
     config.debug_output = "GL_ARB_debug_output" in extensions
     config.anisotropic = "GL_EXT_texture_filter_anisotropic" in extensions
     config.major_version, config.minor_version = major, minor
 
-    debug = main.cvars.gl3_debugcontext
+    debug = r.cvars.gl3_debugcontext
     if debug is not None and debug.value and config.debug_output:
-        _debug_callback_pointer = debug_output.GLDEBUGPROCARB(debug_callback)
-        debug_output.glDebugMessageCallbackARB(_debug_callback_pointer, None)
+        r.debug_callback = debug_output.GLDEBUGPROCARB(debug_callback)
+        debug_output.glDebugMessageCallbackARB(r.debug_callback, None)
         GL.glEnable(debug_output.GL_DEBUG_OUTPUT_SYNCHRONOUS_ARB)
 
     # the title has the renderer's name

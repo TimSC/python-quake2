@@ -59,4 +59,3 @@ class Scraps:
         return self.texels[texnum]
 
 
-scraps = Scraps()

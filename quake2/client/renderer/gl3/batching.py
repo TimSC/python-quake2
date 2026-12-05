@@ -5,16 +5,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import ctypes
+from typing import TYPE_CHECKING
 
 import numpy as np
 import OpenGL.GL as GL
 
-from quake2.client.renderer.gl3 import draw as gl3_draw
 from quake2.client.renderer.gl3 import image, main, shaders
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model
 from quake2.client.renderer.gl3.state import DrawCommand, DrawFlag
 from quake2.engine import printing
+
+if TYPE_CHECKING:
+    from quake2.client.renderer.gl3.main import Gl3Renderer
 
 # the vertices of the 3D batches
 BRUSH_VERTEX = model.BRUSH_VERTEX
@@ -35,13 +38,13 @@ def _styles_equal(a: list[int], b: list[int]) -> bool:
 def _same_draw_state(a: DrawCommand, b: DrawCommand) -> bool:
     """Whether b can be drawn in the same call as a."""
     if (a.flags != b.flags or a.shader is not b.shader or a.texnum != b.texnum
-            or a.lightmap != b.lightmap or a.model_matrix != b.model_matrix):
+        or a.lightmap != b.lightmap or a.model_matrix != b.model_matrix):
         return False
     flags = a.flags
     if flags & DrawFlag.USE_SCROLL and a.scroll != b.scroll:
         return False
     if (flags & DrawFlag.USE_LIGHT_SCALE_FOR_TURB
-            and a.light_scale_for_turb != b.light_scale_for_turb):
+        and a.light_scale_for_turb != b.light_scale_for_turb):
         return False
     if flags & DrawFlag.USE_COLOR and a.color != b.color:
         return False
@@ -71,7 +74,8 @@ class Batch:
     strips as triangles, joined into as few draw calls as their state
     allows."""
 
-    def __init__(self) -> None:
+    def __init__(self, r: "Gl3Renderer") -> None:
+        self.r = r  # the renderer it draws for
         self.vertices: list[np.ndarray] = []
         self.vertex_count = 0
         self.indices: list[int] = []
@@ -99,7 +103,7 @@ class Batch:
         the command's state."""
         if count > main.MAX_BATCH_VERTICES:
             printing.printf(f"WARNING: Discarding a draw command with {count} vertices "
-                                f"(max {main.MAX_BATCH_VERTICES} allowed)!\n")
+                            f"(max {main.MAX_BATCH_VERTICES} allowed)!\n")
             return
         if self.vertex_count + count > main.MAX_BATCH_VERTICES:
             self.draw()
@@ -142,9 +146,9 @@ class Batch:
         commands = self.commands
         if not commands:
             return
-        main.state.bind_vao(main.state.vao_3d)
-        main.state.bind_vbo(main.state.vbo_3d)
-        main.state.bind_ebo(main.state.ebo_3d)
+        self.r.state.bind_vao(self.r.state.vao_3d)
+        self.r.state.bind_vbo(self.r.state.vbo_3d)
+        self.r.state.bind_ebo(self.r.state.ebo_3d)
 
         # joined as bytes: joining the record arrays makes numpy merge their
         # field types for each one (slow)
@@ -152,16 +156,16 @@ class Batch:
         indices = np.array(self.indices, dtype=np.uint16)
         GL.glBufferData(GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL.GL_STREAM_DRAW)
         GL.glBufferData(GL.GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL.GL_STREAM_DRAW)
-        gl3_draw.stats.num_buffer_vertex_data += 1
+        self.r.draw_stats.num_buffer_vertex_data += 1
 
-        uni_3d = main.state.uni_3d
-        uni_common = main.state.uni_common
-        lightstyles = main.view.refdef.lightstyles
+        uni_3d = self.r.state.uni_3d
+        uni_common = self.r.state.uni_common
+        lightstyles = self.r.view.refdef.lightstyles
         # the state as it is, as far as known; the flags and the matrix differ
         # from the first command's, so that they are set for it
         current = DrawCommand()
-        current.texnum = main.state.current_texture
-        current.lightmap = main.state.current_lightmap
+        current.texnum = self.r.state.current_texture
+        current.lightmap = self.r.state.current_lightmap
         current.alpha = float(uni_3d[local.UNI_3D_ALPHA])
         current.scroll = float(uni_3d[local.UNI_3D_SCROLL])
         current.light_scale_for_turb = float(uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB])
@@ -176,11 +180,11 @@ class Batch:
 
             if command.shader is not current.shader:
                 shader = command.shader
-                main.state.use_program(shader.program)
-            if command.texnum != main.state.current_texture:
-                image.bind(command.texnum)
+                self.r.state.use_program(shader.program)
+            if command.texnum != self.r.state.current_texture:
+                image.bind(self.r, command.texnum)
             if command.lightmap >= 0:
-                image.bind_lightmap(command.lightmap)
+                image.bind_lightmap(self.r, command.lightmap)
 
             if changed & DrawFlag.DISABLE_DEPTH_MASK:
                 GL.glDepthMask((flags & DrawFlag.DISABLE_DEPTH_MASK) == 0)
@@ -199,12 +203,12 @@ class Batch:
                 uni_3d[local.UNI_3D_SCROLL] = command.scroll
                 update_3d = True
             if (flags & DrawFlag.USE_LIGHT_SCALE_FOR_TURB and command.light_scale_for_turb
-                    != uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB]):
+                != uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB]):
                 uni_3d[local.UNI_3D_LIGHT_SCALE_FOR_TURB] = command.light_scale_for_turb
                 update_3d = True
 
             if (flags & DrawFlag.USE_LIGHTMAP_STYLES
-                    and not _styles_equal(command.styles, current.styles)):
+                and not _styles_equal(command.styles, current.styles)):
                 scales = np.zeros((local.MAX_LIGHTMAPS_PER_SURFACE, 4), dtype=np.float32)
                 scales[0] = (1.0, 1.0, 1.0, 1.0)
                 for i, style in enumerate(command.styles):
@@ -222,7 +226,7 @@ class Batch:
                     uni_common[start + 1] = color[1] * (1.0 / 255.0)
                     uni_common[start + 2] = color[2] * (1.0 / 255.0)
                     uni_common[start + 3] = command.alpha
-                    shaders.update_ubo_common()
+                    shaders.update_ubo_common(self.r)
             elif flags & DrawFlag.BLEND and command.alpha != uni_3d[local.UNI_3D_ALPHA]:
                 uni_3d[local.UNI_3D_ALPHA] = command.alpha
                 update_3d = True
@@ -233,12 +237,12 @@ class Batch:
                 update_3d = True
 
             if update_3d:
-                shaders.update_ubo_3d()
+                shaders.update_ubo_3d(self.r)
 
             GL.glDrawElements(GL.GL_TRIANGLES, command.element_count, GL.GL_UNSIGNED_SHORT,
                               ctypes.c_void_p(command.index_offset * 2))  # 16-bit indices
             current = command
-            gl3_draw.stats.num_3d_draws += 1
+            self.r.draw_stats.num_3d_draws += 1
 
         self.vertices.clear()
         self.vertex_count = 0
@@ -249,7 +253,7 @@ class Batch:
         # back to the defaults for the other drawing (models, particles, 2D)
         if current.model_matrix != 0:
             uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
-            shaders.update_ubo_3d()
+            shaders.update_ubo_3d(self.r)
         if current.flags & DrawFlag.BLEND:
             GL.glDisable(GL.GL_BLEND)
         if current.flags & DrawFlag.DISABLE_DEPTH_MASK:
@@ -258,4 +262,3 @@ class Batch:
             GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
 
-batch = Batch()

@@ -48,4 +48,3 @@ class Extensions:
             setattr(self, f.name, None)
 
 
-extensions = Extensions()

@@ -12,16 +12,12 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import rand, vectors
-from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
-from quake2.engine.shared import (
-    ATTN_IDLE,
-    ATTN_NORM,
-    CHAN_BODY,
-    CHAN_VOICE,
-    CHAN_WEAPON,
+from quake2.engine.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
     MZ2_INFANTRY_MACHINEGUN_1,
     MZ2_INFANTRY_MACHINEGUN_2,
 )
+from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 from quake2.game import local, main
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
