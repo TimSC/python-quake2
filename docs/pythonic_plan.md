@@ -8,6 +8,11 @@ features (mostly), but not Yamagi's approach.
 The work is done step by step: the game stays runnable, and the tests pass,
 after every step.
 
+**Status (2026-12-05):** steps 0–9 are done, except the one item step 9 put
+off: moving the engine packages under one `quake2` package (and
+`python -m quake2`). The Progress section records what each step changed and
+how it was checked.
+
 ## Fixed: external interfaces
 
 These must not change. Each one needs a test before the code behind it is
@@ -89,8 +94,9 @@ trees, GPU buffers, texture caches, and sound buffers.
 ### The engine
 
 The existing packages (`common`, `server`, `client`, `game`, `backends`) stay
-where they are while they are reworked, so each step is a small diff. The
-final package layout is decided at the end (step 9).
+where they are while they are reworked, so each step is a small diff. Step 9
+left them at the repository root for now: moving them under one `quake2`
+package waits until the game is to be installed.
 
 - **Context objects instead of module globals:**
   - an `Engine`, holding the cvars, commands, console, `FileSystem`, timers,
@@ -202,7 +208,7 @@ Each step ends with the game running and the gates passing.
      monsters (data-driven); then save games (with the name tables).
 9. **Final layout and packaging**
    - Settle the package layout and entry points (`python -m quake2`).
-   - Make `q2data` installable on its own.
+   - Make `q2data` installable on its own (done: `pip install .`).
    - Clean up the docs.
 
 Steps 1–2 come first because they deliver the reusable loading library and
@@ -2218,7 +2224,45 @@ should land together.
         runs' noise), gl3 110–113 against 109–112;
       - 18 unit tests (`test_shared`: every helper, the float32 results
         bit for bit), which replace `tests/unit_shared.py`.
-- [ ] 9. Final layout and packaging
+- [ ] **9. Final layout and packaging**
+  - [x] **`q2data` installable on its own:** the root `pyproject.toml`
+    has the packaging metadata (`[project]`, setuptools, version 0.1.0,
+    Python 3.12 and later, GPL-2.0-or-later with `gnu.txt`), and it
+    packages `q2data` alone, with a `py.typed` marker. `pip install .`
+    from a checkout installs it; it depends on numpy and Pillow only.
+    - **Checked:** the wheel holds only `q2data`; installed into a new
+      virtualenv outside the repository, its 71 tests (`test_bsp`,
+      `test_entities`, `test_filesystem`, `test_images`, `test_pak`,
+      `test_models`, `test_sound_cinematic_demo`, with `builders.py`) pass
+      against the installed copy.
+  - [ ] **Package layout and entry points** (`python -m quake2`): put off
+    for now (decided 2026-12-05). The engine packages stay at the root and
+    run with `python main.py` from a checkout. Moving them under one
+    `quake2` package matters only once the game is to be installed (generic
+    top-level names like `common` and `game` would clash in
+    `site-packages`); when that happens, it is a step on its own, an import
+    rewrite and nothing else, checked with the game-log, frame and
+    timedemo comparisons.
+  - [x] **Docs cleaned up:**
+    - **`readme.md`:** says the rework is done, lists `q2data/`, and
+      describes `backends/` as it is now (the window and input events over
+      pyglet, the key codes; there is no `sdl.py`).
+    - **`AGENTS.md`:** the history section says all of the engine is
+      reworked, and names the two traces of the C port kept on purpose: the
+      Yamagi file names, and the `common_h`-style aliases of the header
+      modules (whose names clash with the packages).
+    - **`docs/gl3_notes.md`:** rewritten from the bring-up journal into
+      notes on the renderer as it is: the PyOpenGL pitfalls, the matrices,
+      the state cache, 2D batching (with Yamagi's flush quirk, kept), the
+      defaults and uploads that show in the pixels, the post-processing
+      framebuffer, the shaders, and checking by readback. Dropped: the
+      pygame buffer probes (the window is pyglet's), gl3's reliance on gl1
+      state (gone), the open si2D bug (it was the offsets of 1.1), and
+      scripts that no longer exist. Every name in it was checked against the
+      code.
+    - **`game/savegame/layout.py`:** the last `Q2PORT` comment in the
+      engine is gone. `Q2PORT_NOMOUSE` and `Q2PORT_NOFOCUS` stay: they are
+      environment variables the tests set.
 
 ## Following Yamagi
 

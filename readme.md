@@ -15,14 +15,15 @@ ChatGPT, Claude and qwen.
 ## This branch: a Pythonic rewrite
 
 The `pythonic` branch drops the rule that the Python mirrors the C. The code
-is reworked, step by step, into ordinary Python:
+has been reworked, step by step, into ordinary Python:
 
 - **Style:** PEP 8 names and layout, type hints, dataclasses and numpy.
 - **State:** objects instead of module-level global state.
 - **Repetition:** repetitive code folded into tables and helpers.
 - **Loading library:** a self-contained package, `q2data`, for reading
   Quake II data (PAK/PK3, maps, models, images, sounds). It can be used
-  without the engine.
+  without the engine. `pip install .` from a checkout installs it (and only
+  it, with numpy and Pillow); the game itself runs from the checkout.
 
 What the player sees stays the same:
 - the network protocol;
@@ -30,9 +31,11 @@ What the player sees stays the same:
 - save games and demos;
 - console commands, cvars and config files.
 
-The game keeps running after every step. The plan and the order of the
-steps are in [docs/pythonic_plan.md](docs/pythonic_plan.md). Until a part
-has been reworked, it still reads like the C it came from.
+The game kept running after every step. The plan, and what each step
+changed and how it was checked, are in
+[docs/pythonic_plan.md](docs/pythonic_plan.md). The module files still carry
+Yamagi's names (`sv_main.py`, `gl3_draw.py`, ...), so they are easy to match
+with the C.
 
 ## Other branches
 
@@ -176,7 +179,8 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
 | `game/` | game logic: player, weapons, items, physics, triggers, monsters, save games |
 | `client/` | the client: input, prediction, effects, screen, menus, sound, downloads |
 | `client/refresh/` | the renderers (`gl1`, `gl3`) and their shared loaders (`files`) |
-| `backends/` | the platform layer: the system, networking, and `sdl.py` (SDL 2's calls, done with pyglet) |
+| `q2data/` | the loading library: archives, maps, models, images, sounds, cinematics and demos |
+| `backends/` | the platform layer: the system, networking, the window and input events (with pyglet, in place of SDL 2), and the key codes |
 | `tests/` | unit tests, engine tests, and the C comparison harnesses |
 | `scripts/` | tools used while porting |
 | `docs/` | plans and notes |

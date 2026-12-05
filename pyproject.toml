@@ -1,3 +1,27 @@
+# Packaging: only the q2data library is installable for now
+# (`pip install .` from the repository root installs it and nothing else).
+# The engine is run from a checkout with `python main.py`; its packages
+# (common, client, server, game, backends) are deliberately left out.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "q2data"
+version = "0.1.0"
+description = "Read and write Quake II data files: BSP, MD2, SP2, images, PAK/PK3, WAV, cinematics and demos."
+readme = { text = "Read and write Quake II data files, as dataclasses with numpy arrays. Depends only on numpy and Pillow.", content-type = "text/plain" }
+requires-python = ">=3.12"
+license = "GPL-2.0-or-later"
+license-files = ["gnu.txt"]
+dependencies = ["numpy", "Pillow"]
+
+[tool.setuptools]
+packages = ["q2data"]
+
+[tool.setuptools.package-data]
+q2data = ["py.typed"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
 # the repository root, so tests import the packages without installing them

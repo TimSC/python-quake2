@@ -169,8 +169,8 @@ The self-contained loading library (step 1 of the plan).
 
 ## History: the C-port conventions
 
-Code that hasn't been reworked yet still follows the earlier rules, which
-help when reading it:
+All of the engine has been reworked. The earlier rules still help when
+reading the `yquake2` branch and this branch's older commits:
 - one `.py` file per Yamagi `.c` file, at the same path;
 - C names, order and globals;
 - tabs;
@@ -178,6 +178,12 @@ help when reading it:
 - unported C kept in `"""` blocks;
 - port-only changes marked `Q2PORT`.
 
-The module import names in that code (`common_h`, `sound_c`, ...) always
-mean the same C file. `scripts/yq_*.py` and
-`docs/yquake2_plan.md` document that work. Don't add new code in that style.
+Two traces of it remain on purpose:
+- **Module layout:** the engine's file names still follow Yamagi's (`sv_main.py`,
+  `gl3_draw.py`, ...), which keeps them easy to match with the C.
+- **Import aliases:** the header modules are imported as `common_h`,
+  `client_h`, `game_h`, `server_h` (and `sound_c`), because their module names
+  clash with the packages.
+
+`scripts/yq_*.py` and `docs/yquake2_plan.md` document that work. Don't add new
+code in that style.
