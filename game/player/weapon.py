@@ -16,9 +16,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_items, g_main, g_utils, g_weapon
 from game.header import local
 from game.header.game import SVF_NOCLIENT
@@ -28,7 +28,6 @@ from game.monster.misc import player as frames
 PLAYER_NOISE_SELF = 0
 PLAYER_NOISE_IMPACT = 1
 PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
 USHRT_MAX = 0xFFFF
 
 GRENADE_TIMER = 3.0
@@ -62,7 +61,7 @@ firing = Firing()
 def _vec(*values: float) -> np.ndarray:
     out = np.zeros(3, dtype=np.float32)
     if values:
-        shared.VectorSet(out, *values)
+        mathlib.vector_set(out, *values)
     return out
 
 
@@ -96,7 +95,7 @@ def _muzzle_flash(ent: Any, flash: int) -> None:
     gi.write_byte(local.SVC_MUZZLEFLASH)
     gi.write_short(g_main.g_edicts.index(ent))
     gi.write_byte(flash | firing.silenced)
-    gi.multicast(ent.s.origin, MULTICAST_PVS)
+    gi.multicast(ent.s.origin, shared.Multicast.PVS)
 
 
 def _no_ammo(ent: Any) -> None:
@@ -110,7 +109,7 @@ def _no_ammo(ent: Any) -> None:
 
 
 def _kick_back(ent: Any, forward: np.ndarray, amount: float) -> None:
-    shared_c.VectorScale(forward, -amount, ent.client.kick_origin)
+    mathlib.vector_scale(forward, -amount, ent.client.kick_origin)
     ent.client.kick_angles[0] = -amount
 
 
@@ -122,7 +121,7 @@ def project_source(ent: Any, distance: np.ndarray, forward: np.ndarray, right: n
     if not client:
         return
     offset = np.zeros(3, dtype=np.float32)
-    shared.VectorCopy(distance, offset)
+    mathlib.vector_copy(distance, offset)
     if client.pers.hand == local.LEFT_HANDED:
         offset[1] *= -1
     elif client.pers.hand == local.CENTER_HANDED:
@@ -133,11 +132,11 @@ def project_source(ent: Any, distance: np.ndarray, forward: np.ndarray, right: n
     if g_main.aimfix.value:
         start = _vec(ent.s.origin[0], ent.s.origin[1], ent.s.origin[2] + ent.viewheight)
         end = np.zeros(3, dtype=np.float32)
-        shared_c.VectorMA(start, 8192, forward, end)
+        mathlib.vector_ma(start, 8192, forward, end)
         trace = g_main.gi.trace(start, None, None, end, ent, shared.MASK_SHOT)
         if trace.fraction < 1:
-            shared.VectorSubtract(trace.endpos, result, forward)
-            shared_c.VectorNormalize(forward)
+            mathlib.vector_subtract(trace.endpos, result, forward)
+            mathlib.vector_normalize(forward)
 
 
 def _aim(ent: Any, x: float, y: float, z: float,
@@ -145,7 +144,7 @@ def _aim(ent: Any, x: float, y: float, z: float,
     """The shot's forward, right and start, from the view angles (or angles)
     and the offset x, y and z below the eyes."""
     forward, right, start = _vec(), _vec(), _vec()
-    shared_c.AngleVectors(ent.client.v_angle if angles is None else angles, forward, right, None)
+    mathlib.angle_vectors(ent.client.v_angle if angles is None else angles, forward, right, None)
     project_source(ent, _vec(x, y, ent.viewheight - z), forward, right, start)
     return forward, right, start
 
@@ -160,8 +159,8 @@ def _spawn_noise(who: Any, kind: int) -> Any:
         return None
     noise.classname = "player_noise"
     noise.spawnflags = kind
-    shared.VectorSet(noise.mins, -8, -8, -8)
-    shared.VectorSet(noise.maxs, 8, 8, 8)
+    mathlib.vector_set(noise.mins, -8, -8, -8)
+    mathlib.vector_set(noise.maxs, 8, 8, 8)
     noise.owner = who
     noise.svflags = SVF_NOCLIENT
     return noise
@@ -217,9 +216,9 @@ def player_noise(who: Any, where: Any, kind: int) -> None:
             return
         noise = level.sound2_entity = who.mynoise2
         level.sound2_entity_framenum = level.framenum
-    shared.VectorCopy(where, noise.s.origin)
-    shared.VectorSubtract(where, noise.maxs, noise.absmin)
-    shared.VectorAdd(where, noise.maxs, noise.absmax)
+    mathlib.vector_copy(where, noise.s.origin)
+    mathlib.vector_subtract(where, noise.maxs, noise.absmin)
+    mathlib.vector_add(where, noise.maxs, noise.absmax)
     noise.last_sound_time = level.time
     g_main.gi.linkentity(noise)
 
@@ -581,7 +580,7 @@ def rocket_launcher_fire(ent: Any) -> None:
         radius_damage *= 4
     # the kick from the view, before aimfix turns forward
     forward, right, start = _vec(), _vec(), _vec()
-    shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
+    mathlib.angle_vectors(ent.client.v_angle, forward, right, None)
     _kick_back(ent, forward, 2)
     ent.client.kick_angles[0] = -1
     project_source(ent, _vec(8, 8, ent.viewheight - 8), forward, right, start)
@@ -599,9 +598,9 @@ def blaster_fire(ent: Any, offset: Any, damage: int, hyper: bool, effect: int) -
     if firing.quad:
         damage *= 4
     forward, right, start = _vec(), _vec(), _vec()
-    shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
+    mathlib.angle_vectors(ent.client.v_angle, forward, right, None)
     muzzle = _vec(24, 8, ent.viewheight - 8)
-    shared.VectorAdd(muzzle, offset, muzzle)
+    mathlib.vector_add(muzzle, offset, muzzle)
     project_source(ent, muzzle, forward, right, start)
     _kick_back(ent, forward, 2)
     ent.client.kick_angles[0] = -1
@@ -613,7 +612,7 @@ def blaster_fire(ent: Any, offset: Any, damage: int, hyper: bool, effect: int) -
 def _blaster_fire(ent: Any) -> None:
     if ent is None:
         return
-    blaster_fire(ent, shared_c.vec3_origin, 15 if g_main.deathmatch.value else 10, False,
+    blaster_fire(ent, mathlib.ORIGIN, 15 if g_main.deathmatch.value else 10, False,
                  shared.EF_BLASTER)
     ent.client.ps.gunframe += 1
 
@@ -678,7 +677,7 @@ def machinegun_fire(ent: Any) -> None:
         client.machinegun_shots = min(client.machinegun_shots + 1, 9)
 
     angles = _vec()
-    shared.VectorAdd(client.v_angle, client.kick_angles, angles)
+    mathlib.vector_add(client.v_angle, client.kick_angles, angles)
     forward, _right, start = _aim(ent, 0, 8, 8, angles)
     g_weapon.fire_bullet(ent, start, forward, damage, kick, local.DEFAULT_BULLET_HSPREAD,
                          local.DEFAULT_BULLET_VSPREAD, local.MOD_MACHINEGUN)
@@ -735,7 +734,7 @@ def chaingun_fire(ent: Any) -> None:
 
     forward, right, up, start = _vec(), _vec(), _vec(), _vec()
     for _ in range(shots):
-        shared_c.AngleVectors(client.v_angle, forward, right, up)
+        mathlib.angle_vectors(client.v_angle, forward, right, up)
         side = 7 + local.crandom() * 4
         height = local.crandom() * 4
         project_source(ent, _vec(0, side, height + ent.viewheight - 8), forward, right, start)
@@ -755,7 +754,7 @@ def shotgun_fire(ent: Any) -> None:
     damage = 4
     kick = 8
     forward, right = _vec(), _vec()
-    shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
+    mathlib.angle_vectors(ent.client.v_angle, forward, right, None)
     _kick_back(ent, forward, 2)
     start = _vec()
     project_source(ent, _vec(0, 8, ent.viewheight - 8), forward, right, start)
@@ -779,7 +778,7 @@ def supershotgun_fire(ent: Any) -> None:
     damage = 6
     kick = 12
     forward, right = _vec(), _vec()
-    shared_c.AngleVectors(client.v_angle, forward, right, None)
+    mathlib.angle_vectors(client.v_angle, forward, right, None)
     _kick_back(ent, forward, 2)
     start = _vec()
     offset = _vec(0, 8, ent.viewheight - 8)
@@ -792,11 +791,11 @@ def supershotgun_fire(ent: Any) -> None:
     barrel[shared.ROLL] = client.v_angle[shared.ROLL]
     for turn in (-5, 5):
         barrel[shared.YAW] = client.v_angle[shared.YAW] + turn
-        shared_c.AngleVectors(barrel, forward, None, None)
+        mathlib.angle_vectors(barrel, forward, None, None)
         if g_main.aimfix.value:
-            shared_c.AngleVectors(barrel, forward, right, None)
+            mathlib.angle_vectors(barrel, forward, right, None)
             _kick_back(ent, forward, 2)
-            shared.VectorSet(offset, 0, 8, ent.viewheight - 8)
+            mathlib.vector_set(offset, 0, 8, ent.viewheight - 8)
             project_source(ent, offset, forward, right, start)
         g_weapon.fire_shotgun(ent, start, forward, damage, kick, local.DEFAULT_SHOTGUN_HSPREAD,
                               local.DEFAULT_SHOTGUN_VSPREAD, local.DEFAULT_SSHOTGUN_COUNT // 2,
@@ -815,7 +814,7 @@ def railgun_fire(ent: Any) -> None:
         damage *= 4
         kick *= 4
     forward, right = _vec(), _vec()
-    shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
+    mathlib.angle_vectors(ent.client.v_angle, forward, right, None)
     _kick_back(ent, forward, 3)
     start = _vec()
     project_source(ent, _vec(0, 7, ent.viewheight - 8), forward, right, start)
@@ -846,8 +845,8 @@ def bfg_fire(ent: Any) -> None:
     if firing.quad:
         damage *= 4
     forward, right = _vec(), _vec()
-    shared_c.AngleVectors(client.v_angle, forward, right, None)
-    shared_c.VectorScale(forward, -2, client.kick_origin)
+    mathlib.angle_vectors(client.v_angle, forward, right, None)
+    mathlib.vector_scale(forward, -2, client.kick_origin)
     # a big pitch kick, an inverse fall
     client.v_dmg_pitch = -40
     client.v_dmg_roll = local.crandom() * 8

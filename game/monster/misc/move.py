@@ -12,9 +12,10 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
+from common.mathlib import ORIGIN, angle_mod
 from common.shared import rand
-from common.shared.shared import anglemod, vec3_origin
 from game import g_main, g_utils
 from game.header import local
 
@@ -35,8 +36,8 @@ def check_bottom(ent: Any) -> bool:
     maxs = [0, 0, 0]
     start = [0, 0, 0]
     stop = [0, 0, 0]
-    shared.VectorAdd(ent.s.origin, ent.mins, mins)
-    shared.VectorAdd(ent.s.origin, ent.maxs, maxs)
+    mathlib.vector_add(ent.s.origin, ent.mins, mins)
+    mathlib.vector_add(ent.s.origin, ent.maxs, maxs)
     # all four corners over solid world: done
     start[2] = mins[2] - 1
     corners = [(x, y) for x in (0, 1) for y in (0, 1)]
@@ -52,13 +53,13 @@ def check_bottom(ent: Any) -> bool:
     start[0] = stop[0] = (mins[0] + maxs[0]) * 0.5
     start[1] = stop[1] = (mins[1] + maxs[1]) * 0.5
     stop[2] = start[2] - 2 * STEPSIZE
-    trace = gi.trace(start, vec3_origin, vec3_origin, stop, ent, shared.MASK_MONSTERSOLID)
+    trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, shared.MASK_MONSTERSOLID)
     if trace.fraction == 1.0:
         return False
     mid = bottom = trace.endpos[2]
     for x, y in corners:
         start[0], start[1] = stop[0], stop[1] = _corner(x, y, mins, maxs)
-        trace = gi.trace(start, vec3_origin, vec3_origin, stop, ent, shared.MASK_MONSTERSOLID)
+        trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, shared.MASK_MONSTERSOLID)
         if trace.fraction != 1.0 and trace.endpos[2] > bottom:
             bottom = trace.endpos[2]
         if trace.fraction == 1.0 or mid - trace.endpos[2] > STEPSIZE:
@@ -83,7 +84,7 @@ def _fly_step(ent: Any, move: Any, neworg: list, relink: bool) -> bool:
     first (if it has an enemy), then level."""
     gi = g_main.gi
     for attempt in range(2):
-        shared.VectorAdd(ent.s.origin, move, neworg)
+        mathlib.vector_add(ent.s.origin, move, neworg)
         if attempt == 0 and ent.enemy:
             if not ent.goalentity:
                 ent.goalentity = ent.enemy
@@ -110,7 +111,7 @@ def _fly_step(ent: Any, move: Any, neworg: list, relink: bool) -> bool:
             if not (_contents_below(ent, trace) & shared.MASK_WATER):
                 return False
         if trace.fraction == 1:
-            shared.VectorCopy(trace.endpos, ent.s.origin)
+            mathlib.vector_copy(trace.endpos, ent.s.origin)
             _relink(ent, relink)
             return True
         if not ent.enemy:
@@ -127,14 +128,14 @@ def move_step(ent: Any, move: Any, relink: bool) -> bool:
     oldorg = [0.0, 0.0, 0.0]
     neworg = [0.0, 0.0, 0.0]
     end = [0.0, 0.0, 0.0]
-    shared.VectorCopy(ent.s.origin, oldorg)
-    shared.VectorAdd(ent.s.origin, move, neworg)
+    mathlib.vector_copy(ent.s.origin, oldorg)
+    mathlib.vector_add(ent.s.origin, move, neworg)
     if ent.flags & (local.FL_SWIM | local.FL_FLY):
         return _fly_step(ent, move, neworg, relink)
     # down from a step above where it wants to be
     stepsize = STEPSIZE if not (ent.monsterinfo.aiflags & local.AI_NOSTEP) else 1
     neworg[2] += stepsize
-    shared.VectorCopy(neworg, end)
+    mathlib.vector_copy(neworg, end)
     end[2] -= stepsize * 2
     trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, shared.MASK_MONSTERSOLID)
     if trace.allsolid:
@@ -149,18 +150,18 @@ def move_step(ent: Any, move: Any, relink: bool) -> bool:
     if trace.fraction == 1:
         if ent.flags & local.FL_PARTIALGROUND:
             # the ground went from under it: it falls
-            shared.VectorAdd(ent.s.origin, move, ent.s.origin)
+            mathlib.vector_add(ent.s.origin, move, ent.s.origin)
             _relink(ent, relink)
             ent.groundentity = None
             return True
         return False  # off an edge
-    shared.VectorCopy(trace.endpos, ent.s.origin)
+    mathlib.vector_copy(trace.endpos, ent.s.origin)
     if not check_bottom(ent):
         if ent.flags & local.FL_PARTIALGROUND:
             # most of the floor went from under it, and it's getting off
             _relink(ent, relink)
             return True
-        shared.VectorCopy(oldorg, ent.s.origin)
+        mathlib.vector_copy(oldorg, ent.s.origin)
         return False
     ent.flags &= ~local.FL_PARTIALGROUND
     ent.groundentity = trace.ent
@@ -173,7 +174,7 @@ def change_yaw(ent: Any) -> None:
     """Turns towards the ideal yaw, by the yaw speed at most."""
     if not ent:
         return
-    current = anglemod(ent.s.angles[shared.YAW])
+    current = angle_mod(ent.s.angles[shared.YAW])
     ideal = ent.ideal_yaw
     if current == ideal:
         return
@@ -188,7 +189,7 @@ def change_yaw(ent: Any) -> None:
         move = min(move, speed)
     elif move < -speed:
         move = -speed
-    ent.s.angles[shared.YAW] = anglemod(current + move)
+    ent.s.angles[shared.YAW] = angle_mod(current + move)
 
 
 def _step_vector(yaw: float, dist: float) -> list:
@@ -204,12 +205,12 @@ def step_direction(ent: Any, yaw: float, dist: float) -> bool:
     ent.ideal_yaw = yaw
     change_yaw(ent)
     move = _step_vector(yaw, dist)
-    shared.VectorCopy(ent.s.origin, oldorigin)
+    mathlib.vector_copy(ent.s.origin, oldorigin)
     moved = move_step(ent, move, False)
     if moved:
         delta = ent.s.angles[shared.YAW] - ent.ideal_yaw
         if 45 < delta < 315:
-            shared.VectorCopy(oldorigin, ent.s.origin)  # not turned far enough to step
+            mathlib.vector_copy(oldorigin, ent.s.origin)  # not turned far enough to step
     g_main.gi.linkentity(ent)
     g_utils.touch_triggers(ent)
     return moved
@@ -222,8 +223,8 @@ def new_chase_dir(actor: Any, enemy: Any, dist: float) -> None:
         return
     d = np.zeros((3,), dtype=np.float32)
     # the old way snapped to 45 degrees: the port didn't truncate as the C
-    olddir = anglemod(int(actor.ideal_yaw / 45) * 45)
-    turnaround = anglemod(olddir - 180)
+    olddir = angle_mod(int(actor.ideal_yaw / 45) * 45)
+    turnaround = angle_mod(olddir - 180)
     deltax = enemy.s.origin[0] - actor.s.origin[0]
     deltay = enemy.s.origin[1] - actor.s.origin[1]
     d[1] = 0 if deltax > 10 else 180 if deltax < -10 else NO_DIRECTION

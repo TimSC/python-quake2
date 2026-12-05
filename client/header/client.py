@@ -41,7 +41,7 @@ class Frame:
     server_time: int = 0  # the server's time the frame is valid for (ms)
     delta_frame: int = 0
     area_bits: Any = field(default_factory=list)  # the visible areas, a bit each
-    player_state: shared.player_state_t = field(default_factory=shared.player_state_t)
+    player_state: shared.PlayerState = field(default_factory=shared.PlayerState)
     num_entities: int = 0
     parse_entities: int = 0  # unmasked index into the parse entities
 
@@ -55,10 +55,10 @@ class Frame:
 class ClientEntity:
     """An entity as the client knows it, between the server's frames."""
 
-    baseline: shared.entity_state_t = field(default_factory=shared.entity_state_t)
-    current: shared.entity_state_t = field(default_factory=shared.entity_state_t)
+    baseline: shared.EntityState = field(default_factory=shared.EntityState)
+    current: shared.EntityState = field(default_factory=shared.EntityState)
     # always valid, if only a copy of current
-    prev: shared.entity_state_t = field(default_factory=shared.entity_state_t)
+    prev: shared.EntityState = field(default_factory=shared.EntityState)
     server_frame: int = 0  # not the frame's: the entity isn't in it
     server_frame_created: int = 0  # set when the entity is made
     trail_count: int = 0  # for the diminishing grenade trails
@@ -91,10 +91,10 @@ class ClientState:
     force_refdef: bool = False  # vid changed: a paused refdef won't do
     parse_entities: int = 0  # unmasked index into the parse entities
 
-    cmd: shared.usercmd_t = field(default_factory=shared.usercmd_t)
+    cmd: shared.UserCmd = field(default_factory=shared.UserCmd)
     # each message sends several old commands
-    cmds: list[shared.usercmd_t] = field(
-        default_factory=lambda: [shared.usercmd_t() for _ in range(CMD_BACKUP)])
+    cmds: list[shared.UserCmd] = field(
+        default_factory=lambda: [shared.UserCmd() for _ in range(CMD_BACKUP)])
     cmd_time: list[int] = field(default_factory=lambda: [0] * CMD_BACKUP)  # for pings
     # for debug comparing against the server
     predicted_origins: list[np.ndarray] = field(
@@ -141,7 +141,7 @@ class ClientState:
     # what the configstrings registered; index 0 is no model
     model_draw: list[Any] = field(default_factory=lambda: [None] * shared.MAX_MODELS)
     model_clip: list[Any] = field(
-        default_factory=lambda: [shared.cmodel_t() for _ in range(shared.MAX_MODELS)])
+        default_factory=lambda: [shared.InlineModel() for _ in range(shared.MAX_MODELS)])
     sound_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_SOUNDS)
     image_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_IMAGES)
     client_info: list[ClientInfo] = field(

@@ -24,11 +24,11 @@ from common import (
     filesystem,
     netchan,
     sizebuf,
+    stringlib,
     usercmd_delta,
 )
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 from server import sv_init, sv_main
 from server.header import server as server_h
@@ -52,7 +52,7 @@ def _stufftext(msg: SizeBuffer, text: str) -> None:
 
 
 def _arg_int(i: int) -> int:
-    return shared_c.atoi(cmdparser.Cmd_Argv(i))
+    return stringlib.parse_int(cmdparser.Cmd_Argv(i))
 
 
 def _same_level() -> bool:
@@ -97,7 +97,7 @@ def _new(cl: server_h.Client) -> None:
 
     if sv.state == SS.GAME:
         server_h.client_number_edict(playernum).s.number = playernum + 1
-        cl.lastcmd = shared.usercmd_t()
+        cl.lastcmd = shared.UserCmd()
         _stufftext(msg, f"cmd configstrings {sv_init.svs.spawncount} 0\n")
 
 
@@ -359,7 +359,7 @@ def execute_user_command(cl: server_h.Client, text: str) -> None:
         sv_init.server.game.client_command(sv_init.server.player)
 
 
-def _client_think(cl: server_h.Client, cmd: shared.usercmd_t) -> None:
+def _client_think(cl: server_h.Client, cmd: shared.UserCmd) -> None:
     cl.command_msec -= cmd.msec
     if cl.command_msec < 0 and sv_init.server.cvars.enforcetime.value:
         clientserver.dprintf("command_msec underflow from %s\n", cl.name)
@@ -382,10 +382,10 @@ def _read_move(cl: server_h.Client, msg: SizeBuffer) -> bool:
             cl.frame_latency[cl.lastframe & (server_h.LATENCY_COUNTS - 1)] = \
                 sv_init.svs.realtime - cl.frames[cl.lastframe & common_h.UPDATE_MASK].senttime
 
-    oldest = shared.usercmd_t()
-    oldcmd = shared.usercmd_t()
-    newcmd = shared.usercmd_t()
-    usercmd_delta.read_delta(msg, shared.usercmd_t(), oldest)
+    oldest = shared.UserCmd()
+    oldcmd = shared.UserCmd()
+    newcmd = shared.UserCmd()
+    usercmd_delta.read_delta(msg, shared.UserCmd(), oldest)
     usercmd_delta.read_delta(msg, oldest, oldcmd)
     usercmd_delta.read_delta(msg, oldcmd, newcmd)
 

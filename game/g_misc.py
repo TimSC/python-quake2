@@ -20,11 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.header.shared import YAW
+from common.mathlib import ORIGIN, to_short
 from common.shared import rand
-from common.shared import shared as shared_c
-from common.shared.shared import TO_SHORT, vec3_origin
 from game import g_combat, g_func, g_main, g_monster, g_utils
 from game.header import local
 from game.header.game import (
@@ -39,7 +39,6 @@ from game.header.game import (
 from game.header.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC, SVC_TEMP_ENTITY
 from game.monster.misc import move as m_move
 
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
 NEVER = 100000000  # a pause that lasts
 
 # the gibs and debris thrown this frame: Yamagi's limits (MAX_GIBS,
@@ -98,7 +97,7 @@ def _temp_explosion(ent: Any, event: int) -> None:
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(event)
     gi.write_position(ent.s.origin)
-    gi.multicast(ent.s.origin, MULTICAST_PVS)
+    gi.multicast(ent.s.origin, shared.Multicast.PVS)
 
 
 def _loop_frames(self: Any, frames: tuple[int, int]) -> None:
@@ -116,8 +115,8 @@ def _prop(ent: Any, mins: tuple[int, int, int], maxs: tuple[int, int, int], mode
     # a still model
     ent.movetype = local.MOVETYPE_NONE
     ent.solid = solid
-    shared.VectorSet(ent.mins, *mins)
-    shared.VectorSet(ent.maxs, *maxs)
+    mathlib.vector_set(ent.mins, *mins)
+    mathlib.vector_set(ent.maxs, *maxs)
     ent.s.modelindex = g_main.gi.modelindex(model)
 
 
@@ -146,7 +145,7 @@ def velocity_for_damage(damage: int, v: Any) -> None:
     v[0] = 100.0 * local.crandom()
     v[1] = 100.0 * local.crandom()
     v[2] = 200.0 + 100.0 * local.random()
-    shared_c.VectorScale(v, 0.7 if damage < 50 else 1.2, v)
+    mathlib.vector_scale(v, 0.7 if damage < 50 else 1.2, v)
 
 
 def clip_gib_velocity(ent: Any) -> None:
@@ -186,7 +185,7 @@ def gib_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         g_main.gi.sound(self, shared.CHAN_VOICE, g_main.gi.soundindex("misc/fhit3.wav"), 1,
                         shared.ATTN_NORM, 0)
         normal_angles = g_utils.vector_to_angles(plane.normal)
-        shared_c.AngleVectors(normal_angles, None, right, None)
+        mathlib.angle_vectors(normal_angles, None, right, None)
         self.s.angles[:] = g_utils.vector_to_angles(right)
         if self.s.modelindex == g_main.sm_meat_index:
             self.s.frame += 1
@@ -223,8 +222,8 @@ def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> Non
     if not gib:
         return
     gibsthisframe += 1
-    shared_c.VectorScale(self.size, 0.5, size)
-    shared.VectorAdd(self.absmin, size, origin)
+    mathlib.vector_scale(self.size, 0.5, size)
+    mathlib.vector_add(self.absmin, size, origin)
     for i in range(3):
         gib.s.origin[i] = origin[i] + local.crandom() * size[i]
     g_main.gi.setmodel(gib, gibname)
@@ -237,7 +236,7 @@ def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> Non
     gib.health = 250
     scale = _gib_motion(gib, gib_type)
     velocity_for_damage(damage, damage_velocity)
-    shared_c.VectorMA(self.velocity, scale, damage_velocity, gib.velocity)
+    mathlib.vector_ma(self.velocity, scale, damage_velocity, gib.velocity)
     clip_gib_velocity(gib)
     _random_avelocity(gib, 600)
     gib.think = g_utils.free_edict
@@ -252,8 +251,8 @@ def throw_head(self: Any, gibname: str | None, damage: int, gib_type: int) -> No
     damage_velocity = np.zeros(3, dtype=np.float32)
     self.s.skinnum = 0
     self.s.frame = 0
-    shared.VectorClear(self.mins)
-    shared.VectorClear(self.maxs)
+    mathlib.vector_clear(self.mins)
+    mathlib.vector_clear(self.maxs)
     self.s.modelindex2 = 0
     g_main.gi.setmodel(self, gibname)
     self.solid = SOLID_BBOX
@@ -268,7 +267,7 @@ def throw_head(self: Any, gibname: str | None, damage: int, gib_type: int) -> No
     self.clipmask = shared.MASK_SHOT
     scale = _gib_motion(self, gib_type)
     velocity_for_damage(damage, damage_velocity)
-    shared_c.VectorMA(self.velocity, scale, damage_velocity, self.velocity)
+    mathlib.vector_ma(self.velocity, scale, damage_velocity, self.velocity)
     clip_gib_velocity(self)
     self.avelocity[YAW] = local.crandom() * 600
     self.think = g_utils.free_edict
@@ -290,8 +289,8 @@ def throw_client_head(self: Any, damage: int) -> None:
     self.s.origin[2] += 32
     self.s.frame = 0
     g_main.gi.setmodel(self, gibname)
-    shared.VectorSet(self.mins, -16, -16, 0)
-    shared.VectorSet(self.maxs, 16, 16, 16)
+    mathlib.vector_set(self.mins, -16, -16, 0)
+    mathlib.vector_set(self.maxs, 16, 16, 16)
     self.takedamage = DAMAGE_NO
     self.solid = SOLID_BBOX
     self.s.effects = shared.EF_GIB
@@ -300,7 +299,7 @@ def throw_client_head(self: Any, damage: int) -> None:
     self.clipmask = shared.MASK_SHOT
     self.movetype = local.MOVETYPE_BOUNCE
     velocity_for_damage(damage, damage_velocity)
-    shared.VectorAdd(self.velocity, damage_velocity, self.velocity)
+    mathlib.vector_add(self.velocity, damage_velocity, self.velocity)
     if self.client:  # the bodies in the queue have none
         self.client.anim_priority = local.ANIM_DEATH
         self.client.anim_end = self.s.frame
@@ -329,12 +328,12 @@ def throw_debris(self: Any, modelname: str | None, speed: float, origin: Any) ->
     if not chunk:
         return
     debristhisframe += 1
-    shared.VectorCopy(origin, chunk.s.origin)
+    mathlib.vector_copy(origin, chunk.s.origin)
     g_main.gi.setmodel(chunk, modelname)
     v[0] = 100 * local.crandom()
     v[1] = 100 * local.crandom()
     v[2] = 100 + 100 * local.crandom()
-    shared_c.VectorMA(self.velocity, speed, v, chunk.velocity)
+    mathlib.vector_ma(self.velocity, speed, v, chunk.velocity)
     chunk.movetype = local.MOVETYPE_BOUNCE
     chunk.solid = SOLID_NOT
     _random_avelocity(chunk, 600)
@@ -352,14 +351,14 @@ def throw_debris(self: Any, modelname: str | None, speed: float, origin: Any) ->
 def become_explosion1(self: Any) -> None:
     if not self:
         return
-    _temp_explosion(self, shared.temp_event_t.TE_EXPLOSION1.value)
+    _temp_explosion(self, shared.TempEvent.EXPLOSION1)
     g_utils.free_edict(self)
 
 
 def become_explosion2(self: Any) -> None:
     if not self:
         return
-    _temp_explosion(self, shared.temp_event_t.TE_EXPLOSION2.value)
+    _temp_explosion(self, shared.TempEvent.EXPLOSION2)
     g_utils.free_edict(self)
 
 
@@ -379,12 +378,12 @@ def path_corner_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     following = g_utils.pick_target(self.target) if self.target else None
     v = [0, 0, 0]
     if following and following.spawnflags & PATH_TELEPORT:
-        shared.VectorCopy(following.s.origin, v)
+        mathlib.vector_copy(following.s.origin, v)
         v[2] += following.mins[2]
         v[2] -= other.mins[2]
-        shared.VectorCopy(v, other.s.origin)
+        mathlib.vector_copy(v, other.s.origin)
         following = g_utils.pick_target(following.target)
-        other.s.event = shared.EV_OTHER_TELEPORT
+        other.s.event = shared.EntityEvent.OTHER_TELEPORT
     other.goalentity = other.movetarget = following
     if self.wait:
         other.monsterinfo.pausetime = g_main.level.time + self.wait
@@ -394,7 +393,7 @@ def path_corner_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         other.monsterinfo.pausetime = g_main.level.time + NEVER
         other.monsterinfo.stand(other)
     else:
-        shared.VectorSubtract(other.goalentity.s.origin, other.s.origin, v)
+        mathlib.vector_subtract(other.goalentity.s.origin, other.s.origin, v)
         other.ideal_yaw = g_utils.vector_to_yaw(v)
 
 
@@ -407,8 +406,8 @@ def SP_path_corner(self: Any) -> None:  # noqa: N802
         return
     self.solid = SOLID_TRIGGER
     self.touch = path_corner_touch
-    shared.VectorSet(self.mins, -8, -8, -8)
-    shared.VectorSet(self.maxs, 8, 8, 8)
+    mathlib.vector_set(self.mins, -8, -8, -8)
+    mathlib.vector_set(self.maxs, 8, 8, 8)
     self.svflags |= SVF_NOCLIENT
     g_main.gi.linkentity(self)
 
@@ -433,7 +432,7 @@ def point_combat_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         other.goalentity = other.movetarget = g_utils.pick_target(other.target)
         if other.goalentity:
             v = np.zeros(3, dtype=np.float32)
-            shared.VectorSubtract(other.goalentity.s.origin, other.s.origin, v)
+            mathlib.vector_subtract(other.goalentity.s.origin, other.s.origin, v)
             other.ideal_yaw = g_utils.vector_to_yaw(v)
         else:
             g_main.gi.dprintf("%s at %s target %s does not exist\n", self.classname,
@@ -464,8 +463,8 @@ def SP_point_combat(self: Any) -> None:  # noqa: N802
         return
     self.solid = SOLID_TRIGGER
     self.touch = point_combat_touch
-    shared.VectorSet(self.mins, -8, -8, -16)
-    shared.VectorSet(self.maxs, 8, 8, 16)
+    mathlib.vector_set(self.mins, -8, -8, -16)
+    mathlib.vector_set(self.maxs, 8, 8, 16)
     self.svflags = SVF_NOCLIENT
     g_main.gi.linkentity(self)
 
@@ -486,8 +485,8 @@ def SP_viewthing(ent: Any) -> None:  # noqa: N802
     ent.movetype = local.MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.renderfx = shared.RF_FRAMELERP
-    shared.VectorSet(ent.mins, -16, -16, -24)
-    shared.VectorSet(ent.maxs, 16, 16, 32)
+    mathlib.vector_set(ent.mins, -16, -16, -24)
+    mathlib.vector_set(ent.maxs, 16, 16, 32)
     ent.s.modelindex = g_main.gi.modelindex("models/objects/banner/tris.md2")
     g_main.gi.linkentity(ent)
     ent.nextthink = g_main.level.time + 0.5
@@ -504,8 +503,8 @@ def SP_info_notnull(self: Any) -> None:  # noqa: N802
     """A point for the lightning to aim at."""
     if not self:
         return
-    shared.VectorCopy(self.s.origin, self.absmin)
-    shared.VectorCopy(self.s.origin, self.absmax)
+    mathlib.vector_copy(self.s.origin, self.absmin)
+    mathlib.vector_copy(self.s.origin, self.absmax)
 
 
 # light: not drawn; a switchable one (a style of 32 and up) turns on and off
@@ -592,7 +591,7 @@ def func_object_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     # it squashes only what it falls on
     if not plane or plane.normal[2] < 1.0 or other.takedamage == DAMAGE_NO:
         return
-    g_combat.deal_damage(other, self, self, vec3_origin, self.s.origin, vec3_origin, self.dmg, 1,
+    g_combat.deal_damage(other, self, self, ORIGIN, self.s.origin, ORIGIN, self.dmg, 1,
                          0, local.MOD_CRUSH)
 
 
@@ -653,18 +652,18 @@ def func_explosive_explode(self: Any, inflictor: Any, attacker: Any, damage: int
     origin = [0, 0, 0]
     size = [0, 0, 0]
     # a brush model's origin is 0, 0, 0: its middle
-    shared_c.VectorScale(self.size, 0.5, size)
-    shared.VectorAdd(self.absmin, size, origin)
-    shared.VectorCopy(origin, self.s.origin)
+    mathlib.vector_scale(self.size, 0.5, size)
+    mathlib.vector_add(self.absmin, size, origin)
+    mathlib.vector_copy(origin, self.s.origin)
     self.takedamage = DAMAGE_NO
     if self.dmg:
         g_combat.deal_radius_damage(self, attacker, self.dmg, None, self.dmg + 40,
                                     local.MOD_EXPLOSIVE)
-    shared.VectorSubtract(self.s.origin, inflictor.s.origin, self.velocity)
-    shared_c.VectorNormalize(self.velocity)
-    shared_c.VectorScale(self.velocity, 150, self.velocity)
+    mathlib.vector_subtract(self.s.origin, inflictor.s.origin, self.velocity)
+    mathlib.vector_normalize(self.velocity)
+    mathlib.vector_scale(self.velocity, 150, self.velocity)
     # the chunks start toward the middle
-    shared_c.VectorScale(size, 0.5, size)
+    mathlib.vector_scale(size, 0.5, size)
     mass = self.mass or 75
     if mass >= 100:
         _chunks(self, origin, size, min(mass // 100, 8), "models/objects/debris1/tris.md2", 1)
@@ -677,7 +676,7 @@ def func_explosive_explode(self: Any, inflictor: Any, attacker: Any, damage: int
 
 
 def func_explosive_use(self: Any, other: Any, activator: Any) -> None:
-    func_explosive_explode(self, self, other, self.health, vec3_origin)
+    func_explosive_explode(self, self, other, self.health, ORIGIN)
 
 
 def func_explosive_spawn(self: Any, other: Any, activator: Any) -> None:
@@ -724,7 +723,7 @@ def barrel_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         return
     v = [0, 0, 0]
     ratio = float(other.mass) / float(self.mass)
-    shared.VectorSubtract(self.s.origin, other.s.origin, v)
+    mathlib.vector_subtract(self.s.origin, other.s.origin, v)
     m_move.walk_move(self, g_utils.vector_to_yaw(v), 20 * ratio * FRAMETIME)
 
 
@@ -741,8 +740,8 @@ def barrel_explode(self: Any) -> None:
     save = [0, 0, 0]
     g_combat.deal_radius_damage(self, self.activator, self.dmg, None, self.dmg + 40,
                                 local.MOD_BARREL)
-    shared.VectorCopy(self.s.origin, save)
-    shared_c.VectorMA(self.absmin, 0.5, self.size, self.s.origin)
+    mathlib.vector_copy(self.s.origin, save)
+    mathlib.vector_ma(self.absmin, 0.5, self.size, self.s.origin)
     # a few big chunks
     speed = 1.5 * float(self.dmg) / 200.0
     for _ in range(2):
@@ -750,7 +749,7 @@ def barrel_explode(self: Any) -> None:
     # the bottom corners
     speed = 1.75 * float(self.dmg) / 200.0
     for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
-        shared.VectorCopy(self.absmin, org)
+        mathlib.vector_copy(self.absmin, org)
         if dx:
             org[0] += self.size[0]
         if dy:
@@ -760,7 +759,7 @@ def barrel_explode(self: Any) -> None:
     speed = 2 * self.dmg / 200
     for _ in range(8):
         _barrel_chunk(self, "models/objects/debris2/tris.md2", speed, org)
-    shared.VectorCopy(save, self.s.origin)
+    mathlib.vector_copy(save, self.s.origin)
     if self.groundentity:
         become_explosion2(self)
     else:
@@ -788,8 +787,8 @@ def SP_misc_explobox(self: Any) -> None:  # noqa: N802
     self.movetype = local.MOVETYPE_STEP
     self.model = "models/objects/barrels/tris.md2"
     self.s.modelindex = g_main.gi.modelindex(self.model)
-    shared.VectorSet(self.mins, -16, -16, 0)
-    shared.VectorSet(self.maxs, 16, 16, 40)
+    mathlib.vector_set(self.mins, -16, -16, 0)
+    mathlib.vector_set(self.maxs, 16, 16, 40)
     if not self.mass:
         self.mass = 400
     if not self.health:
@@ -932,8 +931,8 @@ def SP_monster_commander_body(self: Any) -> None:  # noqa: N802
     self.solid = SOLID_BBOX
     self.model = "models/monsters/commandr/tris.md2"
     self.s.modelindex = g_main.gi.modelindex(self.model)
-    shared.VectorSet(self.mins, -32, -32, 0)
-    shared.VectorSet(self.maxs, 32, 32, 48)
+    mathlib.vector_set(self.mins, -32, -32, 0)
+    mathlib.vector_set(self.maxs, 32, 32, 48)
     self.use = commander_body_use
     self.takedamage = DAMAGE_YES
     self.s.renderfx |= shared.RF_FRAMELERP
@@ -995,8 +994,8 @@ def SP_misc_deadsoldier(ent: Any) -> None:  # noqa: N802
     ent.s.modelindex = g_main.gi.modelindex("models/deadbods/dude/tris.md2")
     ent.s.frame = next((frame for flag, frame in DEADSOLDIER_FRAMES if ent.spawnflags & flag),
                        0)
-    shared.VectorSet(ent.mins, -16, -16, 0)
-    shared.VectorSet(ent.maxs, 16, 16, 16)
+    mathlib.vector_set(ent.mins, -16, -16, 0)
+    mathlib.vector_set(ent.maxs, 16, 16, 16)
     ent.deadflag = local.DEAD_DEAD
     ent.takedamage = DAMAGE_YES
     ent.svflags |= SVF_MONSTER | SVF_DEADMONSTER
@@ -1024,8 +1023,8 @@ def _flyby(ent: Any, model: str, use: Any) -> None:
     ent.movetype = local.MOVETYPE_PUSH
     ent.solid = SOLID_NOT
     ent.s.modelindex = g_main.gi.modelindex(model)
-    shared.VectorSet(ent.mins, -16, -16, 0)
-    shared.VectorSet(ent.maxs, 16, 16, 32)
+    mathlib.vector_set(ent.mins, -16, -16, 0)
+    mathlib.vector_set(ent.maxs, 16, 16, 32)
     ent.think = g_func.func_train_find
     ent.nextthink = g_main.level.time + FRAMETIME
     ent.use = use
@@ -1070,7 +1069,7 @@ def misc_viper_bomb_prethink(self: Any) -> None:
     diff = self.timestamp - g_main.level.time
     if diff < -1.0:
         diff = -1.0
-    shared_c.VectorScale(self.moveinfo.dir, 1.0 + diff, v)
+    mathlib.vector_scale(self.moveinfo.dir, 1.0 + diff, v)
     v[2] = diff
     roll = self.s.angles[2]
     self.s.angles[:] = g_utils.vector_to_angles(v)
@@ -1090,9 +1089,9 @@ def misc_viper_bomb_use(self: Any, other: Any, activator: Any) -> None:
     self.activator = activator
     # it falls along the viper's way, at its speed
     viper = g_utils.find(None, "classname", "misc_viper")
-    shared_c.VectorScale(viper.moveinfo.dir, viper.moveinfo.speed, self.velocity)
+    mathlib.vector_scale(viper.moveinfo.dir, viper.moveinfo.speed, self.velocity)
     self.timestamp = g_main.level.time
-    shared.VectorCopy(viper.moveinfo.dir, self.moveinfo.dir)
+    mathlib.vector_copy(viper.moveinfo.dir, self.moveinfo.dir)
 
 
 def SP_misc_viper_bomb(self: Any) -> None:  # noqa: N802
@@ -1100,8 +1099,8 @@ def SP_misc_viper_bomb(self: Any) -> None:  # noqa: N802
         return
     self.movetype = local.MOVETYPE_NONE
     self.solid = SOLID_NOT
-    shared.VectorSet(self.mins, -8, -8, -8)
-    shared.VectorSet(self.maxs, 8, 8, 8)
+    mathlib.vector_set(self.mins, -8, -8, -8)
+    mathlib.vector_set(self.maxs, 8, 8, 8)
     self.s.modelindex = g_main.gi.modelindex("models/objects/bomb/tris.md2")
     if not self.dmg:
         self.dmg = 1000
@@ -1372,22 +1371,22 @@ def teleporter_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     client = other.client
     # unlinked, so it can't get in kill_box's way
     gi.unlinkentity(other)
-    shared.VectorCopy(dest.s.origin, other.s.origin)
-    shared.VectorCopy(dest.s.origin, other.s.old_origin)
+    mathlib.vector_copy(dest.s.origin, other.s.origin)
+    mathlib.vector_copy(dest.s.origin, other.s.old_origin)
     other.s.origin[2] += 10
     # still, a moment
-    shared.VectorClear(other.velocity)
+    mathlib.vector_clear(other.velocity)
     client.ps.pmove.pm_time = 160 >> 3
     client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
     # the splash, at the disc and on the player
-    self.owner.s.event = shared.EV_PLAYER_TELEPORT
-    other.s.event = shared.EV_PLAYER_TELEPORT
+    self.owner.s.event = shared.EntityEvent.PLAYER_TELEPORT
+    other.s.event = shared.EntityEvent.PLAYER_TELEPORT
     for i in range(3):
-        client.ps.pmove.delta_angles[i] = TO_SHORT(
-            shared.ANGLE2SHORT(dest.s.angles[i] - client.resp.cmd_angles[i]))
-    shared.VectorClear(other.s.angles)
-    shared.VectorClear(client.ps.viewangles)
-    shared.VectorClear(client.v_angle)
+        client.ps.pmove.delta_angles[i] = to_short(
+            mathlib.angle_to_short(dest.s.angles[i] - client.resp.cmd_angles[i]))
+    mathlib.vector_clear(other.s.angles)
+    mathlib.vector_clear(client.ps.viewangles)
+    mathlib.vector_clear(client.v_angle)
     g_utils.kill_box(other)
     gi.linkentity(other)
 
@@ -1405,17 +1404,17 @@ def SP_misc_teleporter(ent: Any) -> None:  # noqa: N802
     ent.s.effects = shared.EF_TELEPORTER
     ent.s.sound = gi.soundindex("world/amb10.wav")
     ent.solid = SOLID_BBOX
-    shared.VectorSet(ent.mins, -32, -32, -24)
-    shared.VectorSet(ent.maxs, 32, 32, -16)
+    mathlib.vector_set(ent.mins, -32, -32, -24)
+    mathlib.vector_set(ent.maxs, 32, 32, -16)
     gi.linkentity(ent)
     trigger = g_utils.spawn()
     trigger.touch = teleporter_touch
     trigger.solid = SOLID_TRIGGER
     trigger.target = ent.target
     trigger.owner = ent
-    shared.VectorCopy(ent.s.origin, trigger.s.origin)
-    shared.VectorSet(trigger.mins, -8, -8, 8)
-    shared.VectorSet(trigger.maxs, 8, 8, 24)
+    mathlib.vector_copy(ent.s.origin, trigger.s.origin)
+    mathlib.vector_set(trigger.mins, -8, -8, 8)
+    mathlib.vector_set(trigger.maxs, 8, 8, 24)
     gi.linkentity(trigger)
 
 
@@ -1425,6 +1424,6 @@ def SP_misc_teleporter_dest(ent: Any) -> None:  # noqa: N802
     g_main.gi.setmodel(ent, "models/objects/dmspot/tris.md2")
     ent.s.skinnum = 0
     ent.solid = SOLID_BBOX
-    shared.VectorSet(ent.mins, -32, -32, -24)
-    shared.VectorSet(ent.maxs, 32, 32, -16)
+    mathlib.vector_set(ent.mins, -32, -32, -24)
+    mathlib.vector_set(ent.maxs, 32, 32, -16)
     g_main.gi.linkentity(ent)

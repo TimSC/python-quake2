@@ -10,9 +10,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from client import cl_keyboard, cl_main, cl_screen
 from client.header import keyboard as keyboard_h
 from client.vid import vid
-from common import netchan
+from common import netchan, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 DISPLAY_ITEMS = 17
 
@@ -54,7 +53,7 @@ def _binding(command: str) -> str:
     """The name of the first key bound to ``command``, or ""."""
     for key in range(keyboard_h.K_LAST):
         bound = cl_keyboard.keys.bindings[key]
-        if bound and not shared_c.Q_stricmp(bound, command):
+        if bound and stringlib.caseless_equal(bound, command):
             return cl_keyboard.key_name(key)
     return ""
 

@@ -19,9 +19,8 @@ from client.header import client as client_h
 from client.header import keyboard as kb
 from client.input import sdl2
 from client.menu import main_menu, menu
-from common import clientserver, cmdparser, cvar, frame
+from common import clientserver, cmdparser, cvar, frame, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 _SCANCODE_KEYS = (
     "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z MINUS EQUALS LEFTBRACKET "
@@ -192,7 +191,7 @@ class CommandLine:
 
     def insert(self, text: str) -> None:
         """Inserts at the cursor, if it all fits."""
-        self.lines[self.edit], added = shared_c.Q_strins(self.text, text, self.cursor,
+        self.lines[self.edit], added = stringlib.insert(self.text, text, self.cursor,
                                                          kb.MAXCMDLINE)
         self.cursor += added
 
@@ -204,11 +203,11 @@ class CommandLine:
 
     def backspace(self) -> None:
         if self.cursor > 0:
-            self.lines[self.edit] = shared_c.Q_strdel(self.text, self.cursor - 1, 1)
+            self.lines[self.edit] = stringlib.delete(self.text, self.cursor - 1, 1)
             self.cursor -= 1
 
     def delete(self) -> None:
-        self.lines[self.edit] = shared_c.Q_strdel(self.text, self.cursor, 1)
+        self.lines[self.edit] = stringlib.delete(self.text, self.cursor, 1)
 
     def set(self, text: str) -> None:
         """Replaces the line, with the cursor at its end."""

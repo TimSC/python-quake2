@@ -42,12 +42,13 @@ from common import (
     cvar,
     entity_delta,
     filesystem,
+    mathlib,
     netchan,
     player_delta,
+    stringlib,
 )
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 
 SVC = common_h.SvcOp
@@ -99,13 +100,13 @@ def register_sounds() -> None:
     sound_c.system.end_registration()
 
 
-def _no_lerp(state: shared.entity_state_t, current: shared.entity_state_t) -> bool:
+def _no_lerp(state: shared.EntityState, current: shared.EntityState) -> bool:
     """Changes that mean the entity jumps instead of moving smoothly."""
     if (state.modelindex != current.modelindex or state.modelindex2 != current.modelindex2
             or state.modelindex3 != current.modelindex3
             or state.modelindex4 != current.modelindex4):
         return True
-    if state.event in (shared.EV_PLAYER_TELEPORT, shared.EV_OTHER_TELEPORT):
+    if state.event in (shared.EntityEvent.PLAYER_TELEPORT, shared.EntityEvent.OTHER_TELEPORT):
         return True
     return any(abs(int(state.origin[i] - current.origin[i])) > 512 for i in range(3))
 
@@ -126,18 +127,19 @@ def delta_entity(frame, newnum: int, old, bits: int) -> None:
     if ent.server_frame != cl.frame.server_frame - 1:
         # not in the last frame: start it fresh
         ent.trail_count = 1024  # for the diminishing rocket and grenade trails
-        ent.prev = shared.entity_state_t()
-        ent.prev.copy(state)  # so the lerp doesn't hurt anything
+        ent.prev = shared.EntityState()
+        ent.prev.copy_from(state)  # so the lerp doesn't hurt anything
         ent.server_frame_created = cl.frame.server_frame
-        start = state.origin if state.event == shared.EV_OTHER_TELEPORT else state.old_origin
-        shared.VectorCopy(start, ent.prev.origin)
-        shared.VectorCopy(start, ent.lerp_origin)
+        teleported = state.event == shared.EntityEvent.OTHER_TELEPORT
+        start = state.origin if teleported else state.old_origin
+        mathlib.vector_copy(start, ent.prev.origin)
+        mathlib.vector_copy(start, ent.lerp_origin)
     else:
         ent.prev = ent.current
 
     ent.server_frame = cl.frame.server_frame
-    ent.current = shared.entity_state_t()
-    ent.current.copy(state)
+    ent.current = shared.EntityState()
+    ent.current.copy_from(state)
 
 
 class _OldEntities:
@@ -230,7 +232,7 @@ def parse_playerstate(oldframe, newframe) -> None:
     state = newframe.player_state
     player_delta.read_delta(_msg(), state)
     if cl_main.cl.attract_loop:
-        state.pmove.pm_type = shared.pmtype_t.PM_FREEZE.value  # a demo plays
+        state.pmove.pm_type = shared.PmType.FREEZE  # a demo plays
 
 
 def _fire_entity_events(frame) -> None:
@@ -280,7 +282,7 @@ def _enter_game() -> None:
     cl.force_refdef = True
     for i in range(3):
         cl.predicted_origin[i] = cl.frame.player_state.pmove.origin[i] * 0.125
-    shared.VectorCopy(cl.frame.player_state.viewangles, cl.predicted_angles)
+    mathlib.vector_copy(cl.frame.player_state.viewangles, cl.predicted_angles)
     if cls.disable_server_count != cl.server_count and cl.refresh_prepped:
         cl_screen.end_loading_plaque()
     cl.sound_prepped = True
@@ -418,7 +420,7 @@ def load_clientinfo(ci, text: str) -> None:
             ci.model = vid.register_model("players/male/tris.md2")
 
         ci.skin = vid.register_skin(f"players/{model_name}/{skin_name}.pcx")
-        if not ci.skin and shared_c.Q_stricmp(model_name, "male"):
+        if not ci.skin and not stringlib.caseless_equal(model_name, "male"):
             # the male model may have the skin (CTF's skins)
             model_name = "male"
             ci.model = vid.register_model("players/male/tris.md2")
@@ -466,7 +468,7 @@ def parse_configstring() -> None:
     # the statusbar program runs over several configstrings; here it is
     # all in its first one
     if _in_range(index, shared.CS_STATUSBAR, shared.CS_STATUSBAR_END - shared.CS_STATUSBAR):
-        space = shared.CS_STATUSBAR_SPACE(index)
+        space = shared.statusbar_space(index)
         if len(text) >= space:
             clientserver.printf("%s: %i: statusbar code too long: %i > %i\n",
                                     "CL_ParseConfigString", index, len(text), space - 1)

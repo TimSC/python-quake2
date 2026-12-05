@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib, stringlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -23,7 +23,6 @@ from common.header.shared import (
     MZ2_FLYER_BLASTER_2,
 )
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import become_explosion1
@@ -119,11 +118,11 @@ def flyer_fire(self: Any, flash_number: Any) -> None:
         effect = EF_HYPERBLASTER
     else:
         effect = 0
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
-    shared.VectorSubtract(end, start, dir)
+    mathlib.vector_subtract(end, start, dir)
     monster_fire_blaster(self, start, dir, 1, 1000, flash_number, effect)
 
 
@@ -242,7 +241,7 @@ def SP_monster_flyer(self: Any) -> None:  # noqa: N802
         free_edict(self)
         return
     # fix a map bug in jail5.bsp
-    if not shared_c.Q_stricmp(g_main.level.mapname, "jail5") and (self.s.origin[2] == -104):
+    if stringlib.caseless_equal(g_main.level.mapname, "jail5") and (self.s.origin[2] == -104):
         self.targetname = self.target
         self.target = None
     sounds.load()

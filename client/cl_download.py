@@ -19,10 +19,9 @@ from backends.unix import system
 from client import cl_main, cl_parse, cl_view
 from client.curl import download
 from client.header import client as client_h
-from common import clientserver, cmdparser, collision, cvar, filesystem, netchan
+from common import clientserver, cmdparser, collision, cvar, filesystem, netchan, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import FormatError
 from q2data import md2 as q2md2
 from server import context
@@ -116,7 +115,7 @@ def _filtered(filename: str) -> bool:
         if not token:
             continue
         clientserver.printf("Token: %s\n", token)
-        if shared_c.Q_strcasestr(filename, token):
+        if stringlib.find_caseless(filename, token):
             clientserver.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
             return True
     # it exists, no need to download
@@ -129,7 +128,7 @@ def _request_download(name: str) -> None:
     cls.download_name = name
     # downloaded to a temporary name, renamed when done, so an interrupted
     # download leaves no runt file
-    cls.download_temp_name = shared_c.COM_StripExtension(name) + ".tmp"
+    cls.download_temp_name = stringlib.strip_extension(name) + ".tmp"
     try:
         partial = open(download_path(cls.download_temp_name), "r+b")
     except OSError:
@@ -373,7 +372,7 @@ def request_next_download() -> None:
         p.check = ENV_CNT + 1
     _, map_checksum = collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
     # the server's is a signed int
-    if map_checksum != shared_c.atoi(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
+    if map_checksum != stringlib.parse_int(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
         clientserver.error(shared.ERR_DROP,
                                "Local map version differs from server: %s != '%s'\n",
                                map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
@@ -403,7 +402,7 @@ def download_command() -> None:
     cls = cl_main.cls
     cls.download_name = filename
     clientserver.printf("Downloading %s\n", filename)
-    cls.download_temp_name = shared_c.COM_StripExtension(filename) + ".tmp"
+    cls.download_temp_name = stringlib.strip_extension(filename) + ".tmp"
     cls.netchan.message.write_byte(common_h.ClcOp.STRINGCMD)
     cls.netchan.message.write_string(f"download {filename}")
     cls.download_number += 1

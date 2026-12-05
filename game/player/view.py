@@ -12,9 +12,16 @@ from typing import Any
 import numpy as np
 
 from common.header import shared
-from common.header.shared import PITCH, ROLL, YAW, DotProduct, VectorAdd
+from common.header.shared import PITCH, ROLL, YAW
+from common.mathlib import (
+    ORIGIN,
+    angle_vectors,
+    dot_product,
+    vector_add,
+    vector_ma,
+    vector_normalize,
+)
 from common.shared import rand
-from common.shared.shared import AngleVectors, VectorMA, VectorNormalize, vec3_origin
 from game import g_combat, g_items, g_main
 from game.header import local
 from game.monster.misc import player as frames
@@ -92,7 +99,7 @@ class PlayerView:
 
     def calc_roll(self, velocity: Any) -> float:
         """The view's roll from moving sideways."""
-        side = DotProduct(velocity, self.right)
+        side = dot_product(velocity, self.right)
         sign = -1 if side < 0 else 1
         side = abs(side)
         value = float(g_main.sv_rollangle.value)
@@ -163,7 +170,7 @@ class PlayerView:
                                    (client.damage_armor, ARMOR_COLOR),
                                    (client.damage_blood, BLOOD_COLOR)):
             if taken:
-                VectorMA(color, taken / real_count, armor_color, color)
+                vector_ma(color, taken / real_count, armor_color, color)
         client.damage_blend[:] = color
 
         # the view's kick, away from the damage; none for a knockback of 0
@@ -175,9 +182,9 @@ class PlayerView:
             if kick > 50:
                 kick = 50
             away = client.damage_from - player.s.origin
-            VectorNormalize(away)
-            client.v_dmg_roll = kick * DotProduct(away, self.right) * 0.3
-            client.v_dmg_pitch = kick * -DotProduct(away, self.forward) * 0.3
+            vector_normalize(away)
+            client.v_dmg_roll = kick * dot_product(away, self.right) * 0.3
+            client.v_dmg_pitch = kick * -dot_product(away, self.forward) * 0.3
             client.v_dmg_time = level.time + local.DAMAGE_TIME
 
         client.damage_blood = client.damage_armor = client.damage_parmor = 0
@@ -209,8 +216,9 @@ class PlayerView:
             # a fall's kick
             angles[PITCH] += self._fall_ratio(client) * client.fall_value
             # moving
-            angles[PITCH] += DotProduct(ent.velocity, self.forward) * float(g_main.run_pitch.value)
-            angles[ROLL] += DotProduct(ent.velocity, self.right) * float(g_main.run_roll.value)
+            run_pitch = float(g_main.run_pitch.value)
+            angles[PITCH] += dot_product(ent.velocity, self.forward) * run_pitch
+            angles[ROLL] += dot_product(ent.velocity, self.right) * float(g_main.run_roll.value)
             # the bob, six times as much crouching
             ducked = client.ps.pmove.pm_flags & shared.PMF_DUCKED
             delta = self.bob_fracsin * float(g_main.bob_pitch.value) * self.xyspeed
@@ -228,7 +236,7 @@ class PlayerView:
         offset[2] += ent.viewheight
         offset[2] -= self._fall_ratio(client) * client.fall_value * 0.4
         offset[2] += min(self.bob_fracsin * self.xyspeed * float(g_main.bob_up.value), 6)
-        VectorAdd(offset, client.kick_origin, offset)
+        vector_add(offset, client.kick_origin, offset)
         np.clip(offset, VIEW_OFFSET_MIN, VIEW_OFFSET_MAX, out=offset)
         client.ps.viewoffset[:] = offset
 
@@ -276,7 +284,7 @@ class PlayerView:
         blend[0] = blend[1] = blend[2] = blend[3] = 0
 
         view = np.zeros(3, dtype=np.float32)
-        VectorAdd(ent.s.origin, client.ps.viewoffset, view)
+        vector_add(ent.s.origin, client.ps.viewoffset, view)
         contents = gi.pointcontents(view)
         if contents & LIQUIDS:
             client.ps.rdflags |= shared.RDF_UNDERWATER
@@ -336,7 +344,7 @@ class PlayerView:
         if delta < 1:
             return
         if delta < 15:
-            ent.s.event = shared.EV_FOOTSTEP
+            ent.s.event = shared.EntityEvent.FOOTSTEP
             return
 
         client.fall_value = delta * 0.5
@@ -344,10 +352,10 @@ class PlayerView:
             client.fall_value = 40
         client.fall_time = g_main.level.time + local.FALL_TIME
         if delta <= 30:
-            ent.s.event = shared.EV_FALLSHORT
+            ent.s.event = shared.EntityEvent.FALLSHORT
             return
         if ent.health > 0:
-            ent.s.event = shared.EV_FALLFAR if delta >= 55 else shared.EV_FALL
+            ent.s.event = shared.EntityEvent.FALLFAR if delta >= 55 else shared.EntityEvent.FALL
         ent.pain_debounce_time = g_main.level.time  # no normal pain sound
         damage = (delta - 30) / 2
         if damage < 1:
@@ -357,7 +365,7 @@ class PlayerView:
         if not int(g_main.deathmatch.value) or not (
                 int(g_main.dmflags.value) & shared.DF_NO_FALLING):
             world = g_main.g_edicts[0]
-            g_combat.deal_damage(ent, world, world, up, ent.s.origin, vec3_origin, damage, 0, 0,
+            g_combat.deal_damage(ent, world, world, up, ent.s.origin, ORIGIN, damage, 0, 0,
                               local.MOD_FALLING)
 
     def _sound(self, channel: int, name: str) -> None:
@@ -370,8 +378,8 @@ class PlayerView:
     def _hurt(self, damage: int, flags: int, means: int) -> None:
         # from the world (the port had the first player: in coop, a teammate)
         world = g_main.g_edicts[0]
-        g_combat.deal_damage(self.player, world, world, vec3_origin, self.player.s.origin,
-                          vec3_origin, damage, 0, flags, means)
+        g_combat.deal_damage(self.player, world, world, ORIGIN, self.player.s.origin,
+                          ORIGIN, damage, 0, flags, means)
 
     def world_effects(self) -> None:
         """Water: the splashes, gasps and drowning; lava and slime burn."""
@@ -492,7 +500,7 @@ class PlayerView:
         else:
             stepping = footsteps >= 3
         if stepping and int(self.client.bobtime + self.bob_move) != self.bob_cycle:
-            ent.s.event = shared.EV_FOOTSTEP
+            ent.s.event = shared.EntityEvent.FOOTSTEP
 
     def set_client_sound(self, ent: Any) -> None:
         """The help beep, and the player's own sound: frying, a weapon's hum."""
@@ -629,7 +637,7 @@ class PlayerView:
             p_hud.set_stats(ent)
             return
 
-        AngleVectors(client.v_angle, self.forward, self.right, self.up)
+        angle_vectors(client.v_angle, self.forward, self.right, self.up)
         self.world_effects()
 
         # the model's angles from the view's

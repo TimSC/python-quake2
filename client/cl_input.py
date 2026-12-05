@@ -3,7 +3,7 @@
 The movement keys are console commands in pairs (``+forward``,
 ``-forward``, ...), bound to keys; each pair drives a ``Button``, which
 keeps how long it was held this frame. Each frame ``refresh_cmd`` builds
-the frame's ``usercmd_t`` from the buttons and the mouse, and
+the frame's ``UserCmd`` from the buttons and the mouse, and
 ``send_cmd`` sends it to the server with the two before it (so one lost
 packet loses nothing).
 
@@ -23,12 +23,14 @@ from common import (
     crc,
     cvar,
     frame,
+    mathlib,
     netchan,
+    stringlib,
     usercmd_delta,
 )
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
+from common.mathlib import to_short
 from common.sizebuf import SizeBuffer
 
 # a button's state bits
@@ -37,11 +39,6 @@ IMPULSE_DOWN = 2  # pressed this frame
 IMPULSE_UP = 4  # released this frame
 # the most a frame's command covers (ms)
 MAX_FRAME_MSEC = 200
-
-
-def to_short(value: float) -> int:
-    """A value stored in one of the C's ``short`` fields: cut toward zero, to 16 bits."""
-    return ((int(value) + 0x8000) & 0xFFFF) - 0x8000
 
 
 @dataclass(slots=True)
@@ -186,12 +183,12 @@ def _adjust_angles() -> None:
         controls.center_progress = progress
 
 
-def _move(cmd: shared.usercmd_t, attr: str, amount: float) -> None:
+def _move(cmd: shared.UserCmd, attr: str, amount: float) -> None:
     """Adds to one of the command's moves, a short in the C, cut after each step."""
     setattr(cmd, attr, to_short(getattr(cmd, attr) + amount))
 
 
-def base_move(cmd: shared.usercmd_t) -> None:
+def base_move(cmd: shared.UserCmd) -> None:
     """Fills a fresh command from the movement keys."""
     _adjust_angles()
     cvars = controls.cvars
@@ -234,7 +231,7 @@ def clamp_pitch(pitch: float, delta_pitch: float) -> float:
     return pitch
 
 
-def _current_cmd() -> shared.usercmd_t:
+def _current_cmd() -> shared.UserCmd:
     return cl_main.cl.cmds[cl_main.cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)]
 
 
@@ -256,10 +253,10 @@ def refresh_cmd() -> None:
     sdl2.backend.move(cmd)
     # the angles, clamped for prediction
     viewangles = cl_main.cl.viewangles
-    delta_pitch = shared.SHORT2ANGLE(
+    delta_pitch = mathlib.short_to_angle(
         cl_main.cl.frame.player_state.pmove.delta_angles[shared.PITCH])
     viewangles[shared.PITCH] = clamp_pitch(viewangles[shared.PITCH], delta_pitch)
-    cmd.angles = [to_short(shared.ANGLE2SHORT(angle)) for angle in viewangles]
+    cmd.angles = [to_short(mathlib.angle_to_short(angle)) for angle in viewangles]
     # the time, for prediction
     ms = int(cl_main.cls.net_frame_time * 1000.0)
     cmd.msec = 100 if ms > 250 else ms
@@ -339,7 +336,7 @@ def send_cmd() -> None:
         buf.write_long(cl.frame.server_frame)
 
     # this command and the two before it, each a delta from the last
-    previous = shared.usercmd_t()
+    previous = shared.UserCmd()
     for back in (2, 1, 0):
         cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (client_h.CMD_BACKUP - 1)]
         usercmd_delta.write_delta(buf, previous, cmd)
@@ -356,7 +353,7 @@ def send_cmd() -> None:
 def center_view() -> None:
     """centerview: levels the view, at once or eased over cl_centertime ms."""
     viewangles = cl_main.cl.viewangles
-    delta_pitch = shared.SHORT2ANGLE(
+    delta_pitch = mathlib.short_to_angle(
         cl_main.cl.frame.player_state.pmove.delta_angles[shared.PITCH])
     if controls.cvars.centertime.value <= 0:
         # vanilla
@@ -377,17 +374,17 @@ def _button_command(name: str, down: bool) -> Any:
 
     def command() -> None:
         key = cmdparser.Cmd_Argv(1)
-        time = shared_c.atoi(cmdparser.Cmd_Argv(2))
+        time = stringlib.parse_int(cmdparser.Cmd_Argv(2))
         if down:
             # no key: typed at the console, down until released
-            button.press(shared_c.atoi(key) if key else -1, time, sdl2.backend.frame_time)
+            button.press(stringlib.parse_int(key) if key else -1, time, sdl2.backend.frame_time)
         else:
-            button.release(shared_c.atoi(key) if key else None, time)
+            button.release(stringlib.parse_int(key) if key else None, time)
     return command
 
 
 def _impulse() -> None:
-    controls.impulse = shared_c.atoi(cmdparser.Cmd_Argv(1))
+    controls.impulse = stringlib.parse_int(cmdparser.Cmd_Argv(1))
 
 
 def init() -> None:

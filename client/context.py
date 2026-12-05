@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from client.header import client as client_h
+from common import mathlib, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 ALLOC_ENTITIES_MIN = 32  # the entities list starts this long
 
@@ -76,7 +76,7 @@ class Client:
         self.cvars: ClientCvars = None  # type: ignore[assignment]  # made by cl_main.init
         self.entities: list[client_h.ClientEntity] = []  # by number, grown by alloc_entity
         # the entities of the last frames, for deltas
-        self.parse_entities = [shared.entity_state_t()
+        self.parse_entities = [shared.EntityState()
                                for _ in range(client_h.MAX_PARSE_ENTITIES)]
         # the power screen and shield impact sounds this frame: a shotgun
         # into a brain would play dozens
@@ -97,7 +97,7 @@ class Client:
         entities = self.entities
         if number >= len(entities):
             if entities or number >= ALLOC_ENTITIES_MIN:
-                size = int(shared_c.NextPow2gt(number))
+                size = int(mathlib.next_pow2_above(number))
             else:
                 size = ALLOC_ENTITIES_MIN
             entities.extend(client_h.ClientEntity() for _ in range(size - len(entities)))
@@ -105,5 +105,5 @@ class Client:
 
     def max_clients(self) -> int:
         """The players the server takes; 1 if its configstring is bad or empty."""
-        count = shared_c.atoi(self.level.configstrings[shared.CS_MAXCLIENTS])
+        count = stringlib.parse_int(self.level.configstrings[shared.CS_MAXCLIENTS])
         return min(count, shared.MAX_CLIENTS) if count > 0 else 1

@@ -16,7 +16,7 @@ import numpy as np
 
 from client.refresh import ref_shared
 from client.refresh.files import images
-from common import clientserver
+from common import clientserver, mathlib
 from common.header import shared
 from q2data import FormatError
 from q2data import bsp as q2bsp
@@ -277,10 +277,10 @@ def load_visibility(base: bytes, info: q2bsp.LumpInfo) -> q2bsp.Visibility | Non
     return q2bsp.Visibility.from_bytes(bytes(base[info.offset:info.offset + info.length]))
 
 
-def load_planes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[shared.cplane_t]:
+def load_planes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[shared.Plane]:
     out = []
     for row in lump_rows(_funny_size("Mod_LoadPlanes", name), base, info, q2bsp.Lump.PLANES):
-        plane = shared.cplane_t()
+        plane = shared.Plane()
         plane.normal[:] = row.normal
         plane.dist = row.dist
         plane.type = row.type
@@ -316,7 +316,7 @@ def load_texinfo(name: str, base: bytes, info: q2bsp.LumpInfo, find_image: FindI
     return out
 
 
-def load_nodes(name: str, planes: list[shared.cplane_t], leafs: list[ref_shared.Leaf],
+def load_nodes(name: str, planes: list[shared.Plane], leafs: list[ref_shared.Leaf],
                num_leafs: int, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.Node]:
     """The nodes, linked to their children (nodes and leafs) and their parents."""
     rows = lump_rows(_funny_size("Mod_LoadNodes", name), base, info, q2bsp.Lump.NODES)
@@ -369,7 +369,7 @@ def point_in_leaf(point: Any, node: Any) -> Any:
         clientserver.error(shared.ERR_DROP, "%s: bad node.\n", "Mod_PointInLeaf")
     while node.contents == ref_shared.CONTENTS_NODE:
         plane = node.plane
-        if shared.DotProduct(point, plane.normal) - plane.dist > 0:
+        if mathlib.dot_product(point, plane.normal) - plane.dist > 0:
             node = node.children[0]
         else:
             node = node.children[1]

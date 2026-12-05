@@ -14,9 +14,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_cmds, g_main, g_utils
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SOLID_TRIGGER, SVF_NOCLIENT
@@ -169,7 +169,7 @@ def do_respawn(ent: Any) -> None:
     ent.svflags &= ~SVF_NOCLIENT
     ent.solid = SOLID_TRIGGER
     g_main.gi.linkentity(ent)
-    ent.s.event = shared.EV_ITEM_RESPAWN  # the respawn effect
+    ent.s.event = shared.EntityEvent.ITEM_RESPAWN  # the respawn effect
 
 
 def set_respawn(ent: Any, delay: float) -> None:
@@ -654,14 +654,14 @@ def drop_item(ent: Any, item: Item | None) -> Any:
     forward = np.zeros(3, dtype=np.float32)
     right = np.zeros(3, dtype=np.float32)
     if ent.client:
-        shared_c.AngleVectors(ent.client.v_angle, forward, right, None)
+        mathlib.angle_vectors(ent.client.v_angle, forward, right, None)
         offset = np.array((24, 0, -16), dtype=np.float32)
         dropped.s.origin[:] = g_utils.project_source(ent.s.origin, offset, forward, right)
         trace = gi.trace(ent.s.origin, dropped.mins, dropped.maxs, dropped.s.origin, ent,
                          shared.CONTENTS_SOLID)
         dropped.s.origin[:] = trace.endpos
     else:
-        shared_c.AngleVectors(ent.s.angles, forward, right, None)
+        mathlib.angle_vectors(ent.s.angles, forward, right, None)
         dropped.s.origin[:] = ent.s.origin
     dropped.velocity[:] = forward * np.float32(100)
     dropped.velocity[2] = 300

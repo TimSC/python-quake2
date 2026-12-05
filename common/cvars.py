@@ -12,8 +12,8 @@ from __future__ import annotations
 import bisect
 from collections.abc import Callable
 
+from common import infostring, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 BASE_GAME = "baseq2"
 
@@ -92,7 +92,7 @@ def is_float(text: str) -> bool:
 
 def to_number(text: str) -> float:
     """C's strtod(text, NULL): the number at the start of text, else 0."""
-    return shared_c.atof(text)
+    return stringlib.parse_float(text)
 
 
 def format_value(value: float) -> str:
@@ -116,9 +116,9 @@ class CvarRegistry:
         self.server_running = server_running  # latched cvars wait while it runs
         self.game_changed = game_changed      # the game directory changed
         self.user_game_changed = user_game_changed  # the user set 'game' at the console
-        self.vars: list[shared.cvar_t] = []   # sorted by name
+        self.vars: list[shared.Cvar] = []   # sorted by name
         self._names: list[str] = []
-        self._by_name: dict[str, shared.cvar_t] = {}
+        self._by_name: dict[str, shared.Cvar] = {}
         self.userinfo_modified = False
 
     # ------------------------------------------------------------ lookup
@@ -132,7 +132,7 @@ class CvarRegistry:
             self.print(f"cvar {name} is deprecated, use {new} instead\n")
         return new
 
-    def find(self, name: str) -> shared.cvar_t | None:
+    def find(self, name: str) -> shared.Cvar | None:
         return self._by_name.get(name)
 
     def value(self, name: str) -> float:
@@ -153,8 +153,8 @@ class CvarRegistry:
 
     # ---------------------------------------------------------- creation
 
-    def _add(self, name: str, value: str, flags: int) -> shared.cvar_t:
-        var = shared.cvar_t()
+    def _add(self, name: str, value: str, flags: int) -> shared.Cvar:
+        var = shared.Cvar()
         var.name = name
         var.string = value
         var.default_string = value
@@ -177,12 +177,12 @@ class CvarRegistry:
                 return False
         return True
 
-    def _new(self, name: str, value: str | None, flags: int) -> shared.cvar_t | None:
+    def _new(self, name: str, value: str | None, flags: int) -> shared.Cvar | None:
         if value is None or not self._info_ok(name, value, flags):
             return None
         return self._add(name, _base_game(name, value), flags)
 
-    def get(self, name: str, value: str | None, flags: int) -> shared.cvar_t | None:
+    def get(self, name: str, value: str | None, flags: int) -> shared.Cvar | None:
         """The cvar, created with value if it doesn't exist. An existing one
         keeps its value, gains the flags and takes value as its default."""
         if value is None or not self._info_ok(name, value, flags):
@@ -198,7 +198,7 @@ class CvarRegistry:
 
     # ----------------------------------------------------------- setting
 
-    def set_var(self, var: shared.cvar_t, value: str, force: bool) -> shared.cvar_t:
+    def set_var(self, var: shared.Cvar, value: str, force: bool) -> shared.Cvar:
         """Change a cvar's value, honouring write protection and latching."""
         if var.flags & INFO_FLAGS and not valid_info(value):
             self.print("invalid info cvar value\n")
@@ -237,13 +237,13 @@ class CvarRegistry:
         var.value = to_number(value)
         return var
 
-    def set(self, name: str, value: str, force: bool = False) -> shared.cvar_t | None:
+    def set(self, name: str, value: str, force: bool = False) -> shared.Cvar | None:
         """Set a cvar by name, creating it (with no flags) if needed."""
         name = self.replacement(name)
         var = self.find(name)
         return self._new(name, value, 0) if var is None else self.set_var(var, value, force)
 
-    def full_set(self, name: str, value: str, flags: int) -> shared.cvar_t | None:
+    def full_set(self, name: str, value: str, flags: int) -> shared.Cvar | None:
         """Set a cvar and replace its flags."""
         name = self.replacement(name)
         var = self.find(name)
@@ -283,7 +283,7 @@ class CvarRegistry:
         info = ""
         for var in self.vars:
             if var.flags & flag:
-                info = shared_c.Info_SetValueForKey(info, var.name, var.string)
+                info = infostring.set_value_for_key(info, var.name, var.string)
         return info
 
     def write_archived(self, path: str) -> None:
@@ -338,7 +338,7 @@ class CvarRegistry:
             self.print(f' {var.name} "{var.string}"\n')
         self.print(f"{len(self.vars)} cvars\n")
 
-    def _named(self, args: list[str], usage: str) -> shared.cvar_t | None:
+    def _named(self, args: list[str], usage: str) -> shared.Cvar | None:
         if len(args) < 2:
             self.print(f"Usage: {args[0]} {usage}\n")
             return None
@@ -356,7 +356,7 @@ class CvarRegistry:
         if not is_float(var.string):
             self.print(f'"{var.name}" is "{var.string}", can\'t {args[0]}\n')
             return
-        step = shared_c.atof(args[2]) if len(args) > 2 else 1
+        step = stringlib.parse_float(args[2]) if len(args) > 2 else 1
         if args[0] == "dec":
             step = -step
         self.set_var(var, f"{var.value + step:f}", False)
@@ -387,7 +387,7 @@ class CvarRegistry:
                 self.print(f'"{var.name}" is "{var.string}", can\'t toggle\n')
             return
         for i, value in enumerate(values):
-            if not shared_c.Q_stricmp(var.string, value):
+            if stringlib.caseless_equal(var.string, value):
                 self.set_var(var, values[(i + 1) % len(values)], False)
                 return
         self.print(f'"{var.name}" is "{var.string}", can\'t cycle\n')

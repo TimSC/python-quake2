@@ -18,8 +18,8 @@ def new_buffer() -> SizeBuffer:
     return buf
 
 
-def state(**values) -> shared.entity_state_t:
-    s = shared.entity_state_t()
+def state(**values) -> shared.EntityState:
+    s = shared.EntityState()
     for name, value in values.items():
         if name in ("origin", "angles", "old_origin"):
             getattr(s, name)[:] = value
@@ -34,7 +34,7 @@ def round_trip(from_, to, force=True, new_entity=False):
     assert buf.cursize == entity_delta.delta_size(from_, to, force, new_entity)
     buf.begin_reading()
     number, bits = entity_delta.read_bits(buf)
-    out = shared.entity_state_t()
+    out = shared.EntityState()
     entity_delta.read_delta(from_, out, number, bits, buf)
     assert buf.readcount == buf.cursize
     return bytes(buf.data[:buf.cursize]), out
@@ -126,7 +126,7 @@ def test_malformed_both_frame_bits_reads_byte_then_short():
     buf.write_short(1234)     # the short frame, kept
     buf.begin_reading()
     number, read = entity_delta.read_bits(buf)
-    out = shared.entity_state_t()
+    out = shared.EntityState()
     entity_delta.read_delta(None, out, number, read, buf)
     assert (number, out.frame) == (9, 1234)
 

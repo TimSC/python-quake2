@@ -15,12 +15,13 @@ from typing import Any
 
 import numpy as np
 
-from common import cvar, pmove
+from common import cvar, mathlib, pmove, stringlib
 from common.header import shared
-from common.header.shared import ANGLE2SHORT, PITCH, ROLL, SHORT2ANGLE, YAW
+from common.header.shared import PITCH, ROLL, YAW
+from common.infostring import set_value_for_key, value_for_key
+from common.mathlib import angle_to_short, short_to_angle, to_short
 from common.shared import rand
-from common.shared import shared as shared_c
-from common.shared.shared import TO_SHORT, Info_SetValueForKey, Info_ValueForKey, Q_stricmp
+from common.stringlib import caseless_equal
 from game import g_ai, g_chase, g_cmds, g_items, g_main, g_misc, g_svcmds, g_utils
 from game.header import game as game_h
 from game.header import local
@@ -31,8 +32,6 @@ from game.player import trail as p_trail
 from game.player import view as p_view
 from game.player import weapon as p_weapon
 
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
-PM = shared.pmtype_t
 PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
 NETNAME_SIZE = 16  # the C's buffer: names are cut to fit
 SPAWN_MINS = (-16, -16, -24)
@@ -104,7 +103,7 @@ players = Players()
 
 
 def _mapname_is(name: str) -> bool:
-    return Q_stricmp(g_main.level.mapname, name) == 0
+    return caseless_equal(g_main.level.mapname, name)
 
 
 def _number(ent: Any) -> int:
@@ -116,7 +115,7 @@ def _muzzle_flash(ent: Any, flash: int) -> None:
     gi.write_byte(local.SVC_MUZZLEFLASH)
     gi.write_short(_number(ent))
     gi.write_byte(flash)
-    gi.multicast(ent.s.origin, MULTICAST_PVS)
+    gi.multicast(ent.s.origin, shared.Multicast.PVS)
 
 
 def _stuff(ent: Any, text: str) -> None:
@@ -155,8 +154,8 @@ def fix_coop_spots(self: Any) -> None:
             return
         if not spot.targetname:
             continue
-        if shared_c.VectorLength(self.s.origin - spot.s.origin) < 550:
-            if not self.targetname or Q_stricmp(self.targetname, spot.targetname) != 0:
+        if mathlib.vector_length(self.s.origin - spot.s.origin) < 550:
+            if not self.targetname or not caseless_equal(self.targetname, spot.targetname):
                 self.targetname = spot.targetname
             return
 
@@ -178,13 +177,13 @@ def create_coop_spots(self: Any) -> None:
 def _create_unnamed_spawnpoint(self: Any, mapname: str, spotname: str) -> None:
     if not _mapname_is(mapname):
         return
-    if not self.targetname or Q_stricmp(self.targetname, spotname) != 0:
+    if not self.targetname or not caseless_equal(self.targetname, spotname):
         return
     spot = g_utils.spawn_optional()
     if not spot:
         return
     spot.classname = "info_player_start"
-    shared.VectorCopy(self.s.origin, spot.s.origin)
+    mathlib.vector_copy(self.s.origin, spot.s.origin)
     spot.s.angles[1] = self.s.angles[1]
 
 
@@ -241,7 +240,7 @@ def player_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 # Deaths
 
 def _gender(ent: Any) -> str:
-    return Info_ValueForKey(ent.client.pers.userinfo, "gender")
+    return value_for_key(ent.client.pers.userinfo, "gender")
 
 
 def is_female(ent: Any) -> bool:
@@ -358,7 +357,7 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     if self is None or inflictor is None or attacker is None:
         return
     client, gi = self.client, g_main.gi
-    shared.VectorClear(self.avelocity)
+    mathlib.vector_clear(self.avelocity)
     self.takedamage = local.DAMAGE_YES
     self.movetype = local.MOVETYPE_TOSS
     self.s.modelindex2 = 0  # the weapon model goes
@@ -372,7 +371,7 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     if not self.deadflag:
         client.respawn_time = g_main.level.time + 1.0
         look_at_killer(self, inflictor, attacker)
-        client.ps.pmove.pm_type = PM.PM_DEAD.value
+        client.ps.pmove.pm_type = shared.PmType.DEAD
         client_obituary(self, inflictor, attacker)
         toss_client_weapon(self)
         if int(g_main.deathmatch.value):
@@ -478,7 +477,7 @@ def players_range_from_spot(spot: Any) -> float:
     for player in _player_edicts():
         if not player.inuse or player.health <= 0:
             continue
-        distance = shared_c.VectorLength(spot.s.origin - player.s.origin)
+        distance = mathlib.vector_length(spot.s.origin - player.s.origin)
         if distance < best:
             best = distance
     return best
@@ -551,7 +550,7 @@ def select_coop_spawn_point(ent: Any) -> Any:
         spot = g_utils.find(spot, "classname", "info_player_coop")
         if not spot:
             return None
-        if Q_stricmp(g_main.game.spawnpoint, spot.targetname or "") == 0:
+        if caseless_equal(g_main.game.spawnpoint, spot.targetname or ""):
             index -= 1
             if not index:
                 return spot
@@ -564,7 +563,7 @@ def _single_player_start() -> Any:
     while (spot := g_utils.find(spot, "classname", "info_player_start")):
         if not spawnpoint and not spot.targetname:
             return spot
-        if spawnpoint and spot.targetname and Q_stricmp(spawnpoint, spot.targetname) == 0:
+        if spawnpoint and spot.targetname and caseless_equal(spawnpoint, spot.targetname):
             return spot
     if not spawnpoint:
         # no unnamed one: any
@@ -575,8 +574,8 @@ def _single_player_start() -> Any:
 
 
 def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
-    shared.VectorClear(origin)
-    shared.VectorClear(angles)
+    mathlib.vector_clear(origin)
+    mathlib.vector_clear(angles)
     if ent is None:
         return
     spot = None
@@ -593,7 +592,7 @@ def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
     # the console), one within 550 units
     if g_main.coop.value:
         index = g_main.game.clients.index(ent.client)
-        if Q_stricmp(spot.classname, "info_player_start") == 0 and index != 0:
+        if caseless_equal(spot.classname, "info_player_start") and index != 0:
             counter = 0
             while counter < 3:
                 # FIXME: as in the C, the search starts again each pass, so
@@ -602,16 +601,16 @@ def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
                 if not coop_spot:
                     break
                 distance = np.zeros(3, dtype=np.float32)
-                shared.VectorSubtract(coop_spot.s.origin, spot.s.origin, distance)
-                if shared_c.VectorLength(distance) < 550:
+                mathlib.vector_subtract(coop_spot.s.origin, spot.s.origin, distance)
+                if mathlib.vector_length(distance) < 550:
                     if index == counter:
                         spot = coop_spot
                         break
                     counter += 1
 
-    shared.VectorCopy(spot.s.origin, origin)
+    mathlib.vector_copy(spot.s.origin, origin)
     origin[2] += 9
-    shared.VectorCopy(spot.s.angles, angles)
+    mathlib.vector_copy(spot.s.angles, angles)
 
 
 # The bodies the dead leave in coop and deathmatch
@@ -644,11 +643,11 @@ def _copy_to_body_queue(ent: Any) -> None:
     g_main.gi.unlinkentity(body)
     # a copy, as the C's struct assignment: the port shared the player's,
     # so the body moved with the respawned player (and renumbered it)
-    body.s.copy(ent.s)
+    body.s.copy_from(ent.s)
     body.s.number = _number(body)
     body.svflags = ent.svflags
     for field in ("mins", "maxs", "absmin", "absmax", "size"):
-        shared.VectorCopy(getattr(ent, field), getattr(body, field))
+        mathlib.vector_copy(getattr(ent, field), getattr(body, field))
     body.solid = ent.solid
     body.clipmask = ent.clipmask
     body.owner = ent.owner
@@ -672,7 +671,7 @@ def respawn(self: Any) -> None:
         _copy_to_body_queue(self)  # spectators leave no body
     self.svflags &= ~game_h.SVF_NOCLIENT
     put_client_in_server(self)
-    self.s.event = shared.EV_PLAYER_TELEPORT
+    self.s.event = shared.EntityEvent.PLAYER_TELEPORT
     # held in place briefly
     self.client.ps.pmove.pm_flags = shared.PMF_TIME_TELEPORT
     self.client.ps.pmove.pm_time = 14
@@ -692,13 +691,13 @@ def spectator_respawn(ent: Any) -> None:
         return
     pers = ent.client.pers
     if pers.spectator:
-        if _password_refused("spectator_password", Info_ValueForKey(pers.userinfo, "spectator")):
+        if _password_refused("spectator_password", value_for_key(pers.userinfo, "spectator")):
             _refuse_spectator_change(ent, "Spectator password incorrect.\n", False)
             return
         if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
             _refuse_spectator_change(ent, "Server spectator limit is full.", False)
             return
-    elif _password_refused("password", Info_ValueForKey(pers.userinfo, "password")):
+    elif _password_refused("password", value_for_key(pers.userinfo, "password")):
         _refuse_spectator_change(ent, "Password incorrect.\n", True)
         return
 
@@ -719,7 +718,7 @@ def spectator_respawn(ent: Any) -> None:
 def _clamped_fov(userinfo: str) -> int:
     if int(g_main.deathmatch.value) and int(g_main.dmflags.value) & shared.DF_FIXED_FOV:
         return 90
-    fov = shared_c.atoi(Info_ValueForKey(userinfo, "fov"))
+    fov = stringlib.parse_int(value_for_key(userinfo, "fov"))
     if fov < 1:
         return 90
     return min(fov, 160)
@@ -787,9 +786,9 @@ def put_client_in_server(ent: Any) -> None:
     ent.svflags = 0
     ent.mins[:] = SPAWN_MINS
     ent.maxs[:] = SPAWN_MAXS
-    shared.VectorClear(ent.velocity)
+    mathlib.vector_clear(ent.velocity)
 
-    client.ps = shared.player_state_t()
+    client.ps = shared.PlayerState()
     client = ent.client
     for axis in range(3):
         client.ps.pmove.origin[axis] = int(spawn_origin[axis] * 8)
@@ -802,18 +801,18 @@ def put_client_in_server(ent: Any) -> None:
     # the player's number; changing weapon adds the weapon's
     ent.s.skinnum = _number(ent) - 1
     ent.s.frame = 0
-    shared.VectorCopy(spawn_origin, ent.s.origin)
+    mathlib.vector_copy(spawn_origin, ent.s.origin)
     ent.s.origin[2] += 1  # off the ground
-    shared.VectorCopy(ent.s.origin, ent.s.old_origin)
+    mathlib.vector_copy(ent.s.origin, ent.s.old_origin)
 
     for axis in range(3):
-        client.ps.pmove.delta_angles[axis] = TO_SHORT(
-            ANGLE2SHORT(spawn_angles[axis] - client.resp.cmd_angles[axis]))
+        client.ps.pmove.delta_angles[axis] = to_short(
+            angle_to_short(spawn_angles[axis] - client.resp.cmd_angles[axis]))
     ent.s.angles[PITCH] = 0
     ent.s.angles[YAW] = spawn_angles[YAW]
     ent.s.angles[ROLL] = 0
-    shared.VectorCopy(ent.s.angles, client.ps.viewangles)
-    shared.VectorCopy(ent.s.angles, client.v_angle)
+    mathlib.vector_copy(ent.s.angles, client.ps.viewangles)
+    mathlib.vector_copy(ent.s.angles, client.v_angle)
 
     if client.pers.spectator:
         client.chase_target = None
@@ -857,8 +856,8 @@ def client_begin(ent: Any) -> None:
         # a body waiting, from a load: the client cleared its view angles on
         # connecting, which the deltas make up for
         for axis in range(3):
-            ent.client.ps.pmove.delta_angles[axis] = TO_SHORT(
-                ANGLE2SHORT(ent.client.ps.viewangles[axis]))
+            ent.client.ps.pmove.delta_angles[axis] = to_short(
+                angle_to_short(ent.client.ps.viewangles[axis]))
     else:
         # all new but the persistent state ClientConnect made
         g_utils.init_edict(ent)
@@ -882,17 +881,17 @@ def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
         userinfo = pers.userinfo
     if not isinstance(userinfo, str):  # the C's Info_Validate
         userinfo = "\\name\\badinfo\\skin\\male/grunt"
-    pers.netname = Info_ValueForKey(userinfo, "name")[:NETNAME_SIZE - 1]
+    pers.netname = value_for_key(userinfo, "name")[:NETNAME_SIZE - 1]
     # spectators in deathmatch only
-    spectator = Info_ValueForKey(userinfo, "spectator")
+    spectator = value_for_key(userinfo, "spectator")
     pers.spectator = bool(int(g_main.deathmatch.value) and spectator and spectator != "0")
     # the name and skin in the player's configstring
     g_main.gi.configstring(shared.CS_PLAYERSKINS + _number(ent) - 1,
-                           f"{pers.netname}\\{Info_ValueForKey(userinfo, 'skin')}")
+                           f"{pers.netname}\\{value_for_key(userinfo, 'skin')}")
     ent.client.ps.fov = _clamped_fov(userinfo)
-    hand = Info_ValueForKey(userinfo, "hand")
+    hand = value_for_key(userinfo, "hand")
     if hand:
-        pers.hand = shared_c.atoi(hand)
+        pers.hand = stringlib.parse_int(hand)
     if userinfo != pers.userinfo:
         pers.userinfo = userinfo[:shared.MAX_INFO_STRING - 1]
 
@@ -900,7 +899,7 @@ def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
 def _refused(userinfo: str, reason: str) -> tuple[bool, str]:
     # the server tells the client the reason (rejmsg); the port's game added
     # it to its own copy of the string, which the server never saw
-    return False, Info_SetValueForKey(userinfo, "rejmsg", reason)
+    return False, set_value_for_key(userinfo, "rejmsg", reason)
 
 
 def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
@@ -908,15 +907,15 @@ def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
     when it may not)."""
     if ent is None or userinfo is None:
         return False, userinfo
-    if g_svcmds.ip_filters.is_banned(Info_ValueForKey(userinfo, "ip")):
+    if g_svcmds.ip_filters.is_banned(value_for_key(userinfo, "ip")):
         return _refused(userinfo, "Banned.")
-    spectator = Info_ValueForKey(userinfo, "spectator")
+    spectator = value_for_key(userinfo, "spectator")
     if int(g_main.deathmatch.value) and spectator and spectator != "0":
         if _password_refused("spectator_password", spectator):
             return _refused(userinfo, "Spectator password required or incorrect.")
         if _count_spectators() >= int(cvar.Cvar_VariableValue("maxspectators")):
             return _refused(userinfo, "Server spectator limit is full.")
-    elif _password_refused("password", Info_ValueForKey(userinfo, "password")):
+    elif _password_refused("password", value_for_key(userinfo, "password")):
         return _refused(userinfo, "Password required or incorrect.")
 
     ent.client = g_main.game.clients[_number(ent) - 1]
@@ -957,7 +956,7 @@ def _pmove_trace(start: Any, mins: Any, maxs: Any, end: Any) -> Any:
 
 
 def _copy_pmove_state(state: Any) -> Any:
-    copy = shared.pmove_state_t()
+    copy = shared.PmoveState()
     copy.pm_type = state.pm_type
     copy.origin = state.origin.copy()
     copy.velocity = state.velocity.copy()
@@ -977,21 +976,21 @@ def _pmove_changed(state: Any, old: Any) -> bool:
 
 def _set_cmd_angles(client: Any, ucmd: Any) -> None:
     for axis in range(3):
-        client.resp.cmd_angles[axis] = SHORT2ANGLE(ucmd.angles[axis])
+        client.resp.cmd_angles[axis] = short_to_angle(ucmd.angles[axis])
 
 
 def _move(ent: Any, ucmd: Any) -> None:
     """Runs the player's movement, then touches what it moved into."""
     client = ent.client
-    pm = shared.pmove_t()
+    pm = shared.Pmove()
     if ent.movetype == local.MOVETYPE_NOCLIP:
-        client.ps.pmove.pm_type = PM.PM_SPECTATOR.value
+        client.ps.pmove.pm_type = shared.PmType.SPECTATOR
     elif ent.s.modelindex != PLAYER_MODEL:
-        client.ps.pmove.pm_type = PM.PM_GIB.value
+        client.ps.pmove.pm_type = shared.PmType.GIB
     elif ent.deadflag:
-        client.ps.pmove.pm_type = PM.PM_DEAD.value
+        client.ps.pmove.pm_type = shared.PmType.DEAD
     else:
-        client.ps.pmove.pm_type = PM.PM_NORMAL.value
+        client.ps.pmove.pm_type = shared.PmType.NORMAL
     client.ps.pmove.gravity = g_main.sv_gravity.value
     pm.s = client.ps.pmove
     for axis in range(3):
@@ -1009,8 +1008,8 @@ def _move(ent: Any, ucmd: Any) -> None:
     for axis in range(3):
         ent.s.origin[axis] = pm.s.origin[axis] * 0.125
         ent.velocity[axis] = pm.s.velocity[axis] * 0.125
-    shared.VectorCopy(pm.mins, ent.mins)
-    shared.VectorCopy(pm.maxs, ent.maxs)
+    mathlib.vector_copy(pm.mins, ent.mins)
+    mathlib.vector_copy(pm.maxs, ent.maxs)
     _set_cmd_angles(client, ucmd)
 
     if ent.groundentity and not pm.groundentity and pm.cmd.upmove >= 10 and pm.waterlevel == 0:
@@ -1028,8 +1027,8 @@ def _move(ent: Any, ucmd: Any) -> None:
         client.ps.viewangles[PITCH] = -15
         client.ps.viewangles[YAW] = client.killer_yaw
     else:
-        shared.VectorCopy(pm.viewangles, client.v_angle)
-        shared.VectorCopy(pm.viewangles, client.ps.viewangles)
+        mathlib.vector_copy(pm.viewangles, client.v_angle)
+        mathlib.vector_copy(pm.viewangles, client.ps.viewangles)
     g_main.gi.linkentity(ent)
     if ent.movetype != local.MOVETYPE_NOCLIP:
         g_utils.touch_triggers(ent)
@@ -1050,7 +1049,7 @@ def client_think(ent: Any, ucmd: Any) -> None:
     level, client = g_main.level, ent.client
     level.current_entity = ent
     if level.intermissiontime:
-        client.ps.pmove.pm_type = PM.PM_FREEZE.value
+        client.ps.pmove.pm_type = shared.PmType.FREEZE
         # the intermission may end after five seconds
         if level.time > level.intermissiontime + 5.0 and ucmd.buttons & shared.BUTTON_ANY:
             level.exitintermission = True

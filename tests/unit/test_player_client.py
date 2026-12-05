@@ -7,13 +7,14 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
+from common import infostring
 from common.header import shared
 from game.header import local
 from game.player import client as p_client
 
 
 def spot(x, classname="info_player_deathmatch"):
-    s = shared.entity_state_t()
+    s = shared.EntityState()
     s.origin[:] = (x, 0, 0)
     return SimpleNamespace(classname=classname, s=s, targetname=None)
 
@@ -67,14 +68,14 @@ def test_the_coop_respawn_state_is_a_copy(monkeypatch):
 
 
 def test_a_body_gets_its_own_state(monkeypatch):
-    player_s = shared.entity_state_t()
+    player_s = shared.EntityState()
     player_s.origin[:] = (1, 2, 3)
     player_s.number = 1
     vec = lambda: np.zeros(3, dtype=np.float32)  # noqa: E731
     player = SimpleNamespace(s=player_s, svflags=0, mins=vec(), maxs=vec(), absmin=vec(),
                              absmax=vec(), size=vec(), solid=2, clipmask=0, owner=None,
                              movetype=0)
-    body = SimpleNamespace(s=shared.entity_state_t(), mins=vec(), maxs=vec(), absmin=vec(),
+    body = SimpleNamespace(s=shared.EntityState(), mins=vec(), maxs=vec(), absmin=vec(),
                            absmax=vec(), size=vec())
     edicts = [None, player, body]
     monkeypatch.setattr(p_client.g_main, "g_edicts", edicts, raising=False)
@@ -98,7 +99,7 @@ def test_a_refused_client_gets_the_reason(monkeypatch):
     accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
     # the server reads rejmsg from the userinfo it gets back
     assert not accepted
-    assert p_client.Info_ValueForKey(userinfo, "rejmsg") == "Password required or incorrect."
+    assert infostring.value_for_key(userinfo, "rejmsg") == "Password required or incorrect."
 
 
 def victim(name="Player", gender="male"):

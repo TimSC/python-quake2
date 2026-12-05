@@ -17,20 +17,14 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
+from common.header.shared import Multicast, TempEvent
+from common.mathlib import ORIGIN
 from game import g_ai, g_cmds, g_items, g_main, g_monster, g_utils
 from game.header import local
 from game.header.game import SVF_MONSTER
 from game.header.local import SVC_TEMP_ENTITY
-
-TE_BLOOD = shared.temp_event_t.TE_BLOOD.value
-TE_SPARKS = shared.temp_event_t.TE_SPARKS.value
-TE_SCREEN_SPARKS = shared.temp_event_t.TE_SCREEN_SPARKS.value
-TE_SHIELD_SPARKS = shared.temp_event_t.TE_SHIELD_SPARKS.value
-TE_BULLET_SPARKS = shared.temp_event_t.TE_BULLET_SPARKS.value
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
 
 # what an explosion can hurt round a corner: the target's centre and four
 # points about it
@@ -47,7 +41,7 @@ ROCKET_JUMP_SCALE = 1600.0  # a player's own knockback: rocket jumps
 
 
 def _clear_shot(start: Any, end: Any, inflictor: Any) -> Any:
-    return g_main.gi.trace(start, vec3_origin, vec3_origin, end, inflictor, shared.MASK_SOLID)
+    return g_main.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
 
 
 def can_damage(target: Any, inflictor: Any) -> bool:
@@ -59,8 +53,8 @@ def can_damage(target: Any, inflictor: Any) -> bool:
     # a brush model's origin is 0, 0, 0: aim at its middle
     if target.movetype == local.MOVETYPE_PUSH:
         middle = np.zeros(3, dtype=np.float32)
-        shared.VectorAdd(target.absmin, target.absmax, middle)
-        shared_c.VectorScale(middle, 0.5, middle)
+        mathlib.vector_add(target.absmin, target.absmax, middle)
+        mathlib.vector_scale(middle, 0.5, middle)
         trace = _clear_shot(start, middle, inflictor)
         return trace.fraction == 1.0 or trace.ent is target
     if _clear_shot(start, target.s.origin, inflictor).fraction == 1.0:
@@ -103,7 +97,7 @@ def spawn_damage(kind: int, origin: Any, normal: Any) -> None:
     gi.write_byte(kind)
     gi.write_position(origin)
     gi.write_dir(normal)
-    gi.multicast(origin, MULTICAST_PVS)
+    gi.multicast(origin, Multicast.PVS)
 
 
 def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: int) -> int:
@@ -131,17 +125,17 @@ def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: i
         # the screen only stops what hits it from the front
         forward = np.zeros(3, dtype=np.float32)
         to_point = np.zeros(3, dtype=np.float32)
-        shared_c.AngleVectors(ent.s.angles, forward, None, None)
-        shared.VectorSubtract(point, ent.s.origin, to_point)
-        shared_c.VectorNormalize(to_point)
-        if shared.DotProduct(to_point, forward) <= 0.3:
+        mathlib.angle_vectors(ent.s.angles, forward, None, None)
+        mathlib.vector_subtract(point, ent.s.origin, to_point)
+        mathlib.vector_normalize(to_point)
+        if mathlib.dot_product(to_point, forward) <= 0.3:
             return 0
         damage_per_cell = 1
-        sparks = TE_SCREEN_SPARKS
+        sparks = TempEvent.SCREEN_SPARKS
         damage = int(damage / 3)
     else:
         damage_per_cell = 2
-        sparks = TE_SHIELD_SPARKS
+        sparks = TempEvent.SHIELD_SPARKS
         damage = int((2 * damage) / 3)
 
     saved = power * damage_per_cell
@@ -235,9 +229,9 @@ def _knockback(target: Any, direction: Any, knockback: float, scale: float) -> N
         return
     mass = float(MIN_MASS) if target.mass < MIN_MASS else float(target.mass)
     push = np.zeros(3, dtype=np.float32)
-    shared_c.VectorNormalize2(direction, push)
-    shared_c.VectorScale(push, scale * (knockback / mass), push)
-    shared.VectorAdd(target.velocity, push, target.velocity)
+    mathlib.vector_normalize_to(direction, push)
+    mathlib.vector_scale(push, scale * (knockback / mass), push)
+    mathlib.vector_add(target.velocity, push, target.velocity)
 
 
 def _friendly_fire(target: Any, attacker: Any, damage: int, mod: int) -> tuple[int, int]:
@@ -286,7 +280,7 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
     # easy mode takes half damage
     if g_main.skill.value == local.SKILL_EASY and g_main.deathmatch.value == 0 and client:
         damage = int(damage * 0.5) or 1
-    sparks = TE_BULLET_SPARKS if dflags & local.DAMAGE_BULLET else TE_SPARKS
+    sparks = TempEvent.BULLET_SPARKS if dflags & local.DAMAGE_BULLET else TempEvent.SPARKS
     # a surprised monster takes double
     if (not dflags & local.DAMAGE_RADIUS and target.svflags & SVF_MONSTER and attacker.client
             and not target.enemy and target.health > 0):
@@ -322,7 +316,7 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
 
     if take:
         living = target.svflags & SVF_MONSTER or client
-        spawn_damage(TE_BLOOD if living else sparks, point, normal)
+        spawn_damage(TempEvent.BLOOD if living else sparks, point, normal)
         target.health = target.health - take
         if target.health <= 0:
             if living:
@@ -338,7 +332,7 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
         client.damage_armor += armor_saved
         client.damage_blood += take
         client.damage_knockback += knockback
-        shared.VectorCopy(point, client.damage_from)
+        mathlib.vector_copy(point, client.damage_from)
 
 
 def deal_radius_damage(inflictor: Any, attacker: Any, damage: float, ignore: Any,
@@ -354,13 +348,13 @@ def deal_radius_damage(inflictor: Any, attacker: Any, damage: float, ignore: Any
     while (ent := g_utils.find_radius(ent, origin, radius)) is not None:
         if ent is ignore or not ent.takedamage:
             continue
-        shared.VectorAdd(ent.mins, ent.maxs, centre)
-        shared_c.VectorMA(ent.s.origin, 0.5, centre, centre)
-        shared.VectorSubtract(origin, centre, centre)
-        points = damage - 0.5 * shared_c.VectorLength(centre)
+        mathlib.vector_add(ent.mins, ent.maxs, centre)
+        mathlib.vector_ma(ent.s.origin, 0.5, centre, centre)
+        mathlib.vector_subtract(origin, centre, centre)
+        points = damage - 0.5 * mathlib.vector_length(centre)
         if ent is attacker:
             points = points * 0.5
         if points > 0 and can_damage(ent, inflictor):
-            shared.VectorSubtract(ent.s.origin, origin, direction)
-            deal_damage(ent, inflictor, attacker, direction, origin, vec3_origin, int(points),
+            mathlib.vector_subtract(ent.s.origin, origin, direction)
+            deal_damage(ent, inflictor, attacker, direction, origin, ORIGIN, int(points),
                         int(points), local.DAMAGE_RADIUS, mod)

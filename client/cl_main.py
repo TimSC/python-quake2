@@ -52,10 +52,10 @@ from common import (
     filesystem,
     frame,
     netchan,
+    stringlib,
 )
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 
 CA = client_h.ConnectionState
@@ -280,7 +280,7 @@ def _precache() -> None:
         cl_parse.register_sounds()
         cl_view.prep_refresh()
         return
-    cl_download.precacher.start(shared_c.atoi(cmdparser.Cmd_Argv(1)))
+    cl_download.precacher.start(stringlib.parse_int(cmdparser.Cmd_Argv(1)))
 
 
 def _current_map() -> None:

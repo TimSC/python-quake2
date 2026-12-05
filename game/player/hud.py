@@ -7,9 +7,9 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
+from common import stringlib
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_items, g_main, g_utils
 from game.header import local
 from game.header.game import SOLID_NOT
@@ -44,7 +44,7 @@ def move_client_to_intermission(ent: Any) -> None:
     for axis in range(3):
         client.ps.pmove.origin[axis] = level.intermission_origin[axis] * 8
     client.ps.viewangles[:] = level.intermission_angle
-    client.ps.pmove.pm_type = shared.pmtype_t.PM_FREEZE.value
+    client.ps.pmove.pm_type = shared.PmType.FREEZE
     client.ps.gunindex = 0
     client.ps.blend[3] = 0
     client.ps.rdflags &= ~shared.RDF_UNDERWATER
@@ -116,7 +116,7 @@ def begin_intermission(changelevel: Any) -> None:
     level.intermission_origin[:] = spot.s.origin
     level.intermission_angle[:] = spot.s.angles
     # in fact1 the intermission spot is in an area portal, which flickers
-    if not shared_c.Q_stricmp(level.mapname, "fact1"):
+    if stringlib.caseless_equal(level.mapname, "fact1"):
         level.intermission_origin[:] = (1037.0, 1100.0, 222.0)
 
     for player in _players():

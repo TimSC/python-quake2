@@ -8,11 +8,10 @@ from typing import Any
 import numpy as np
 
 from client.refresh import ref_shared
-from common.header import shared
-from common.shared import shared as shared_c
+from common import mathlib
 from q2data import bsp as q2bsp
 
-# what BoxOnPlaneSide returns: a bit for each side the box is on
+# what mathlib.box_on_plane_side returns: a bit for each side the box is on
 BOX_FRONT = 1
 BOX_BACK = 2
 
@@ -42,7 +41,7 @@ def mark_lights(light: Any, bit: int, node: Any, frame: int,
     """Gives `bit` (1 << the light's number) to the surfaces the light reaches."""
     while node.contents == ref_shared.CONTENTS_NODE:
         plane = node.plane
-        dist = shared.DotProduct(light.origin, plane.normal) - plane.dist
+        dist = mathlib.dot_product(light.origin, plane.normal) - plane.dist
         intensity = light.intensity
         if dist > intensity - ref_shared.DLIGHT_CUTOFF:
             node = node.children[0]
@@ -58,10 +57,10 @@ def cull_box(mins: Sequence[float], maxs: Sequence[float], frustum: Sequence[Any
     """Whether the box is wholly outside the view's frustum.
 
     The frustum's planes are never axial (set_frustum), so the C's
-    BOX_ON_PLANE_SIDE always goes to BoxOnPlaneSide.
+    BOX_ON_PLANE_SIDE always goes to mathlib.box_on_plane_side.
     """
     for plane in frustum[:4]:
-        if shared_c.BoxOnPlaneSide(mins, maxs, plane) == BOX_BACK:
+        if mathlib.box_on_plane_side(mins, maxs, plane) == BOX_BACK:
             return True
     return False
 
@@ -69,15 +68,15 @@ def cull_box(mins: Sequence[float], maxs: Sequence[float], frustum: Sequence[Any
 def set_frustum(vup: Any, vpn: Any, vright: Any, origin: Any, fov_x: float, fov_y: float,
                 frustum: Sequence[Any]) -> None:
     """The view's four side planes, the forward vector turned by half the fov."""
-    shared_c.RotatePointAroundVector(frustum[0].normal, vup, vpn, -(90 - fov_x / 2))  # right
-    shared_c.RotatePointAroundVector(frustum[1].normal, vup, vpn, 90 - fov_x / 2)  # left
-    shared_c.RotatePointAroundVector(frustum[2].normal, vright, vpn, 90 - fov_y / 2)  # up
-    shared_c.RotatePointAroundVector(frustum[3].normal, vright, vpn, -(90 - fov_y / 2))  # down
+    mathlib.rotate_point_around_vector(frustum[0].normal, vup, vpn, -(90 - fov_x / 2))  # right
+    mathlib.rotate_point_around_vector(frustum[1].normal, vup, vpn, 90 - fov_x / 2)  # left
+    mathlib.rotate_point_around_vector(frustum[2].normal, vright, vpn, 90 - fov_y / 2)  # up
+    mathlib.rotate_point_around_vector(frustum[3].normal, vright, vpn, -(90 - fov_y / 2))  # down
     for plane in frustum[:4]:
         plane.type = q2bsp.PlaneType.ANY_Z
-        plane.dist = shared.DotProduct(origin, plane.normal)
+        plane.dist = mathlib.dot_product(origin, plane.normal)
         plane.signbits = sum(1 << j for j in range(3) if plane.normal[j] < 0)
-        # BoxOnPlaneSide reads the normal as a list: once a frame, not a call
+        # box_on_plane_side reads the normal as a list: once a frame, not a call
         plane.normal_l = plane.normal.tolist()
 
 
@@ -96,8 +95,8 @@ def polygon_vertices(brush: Any, surface: Any, block_width: int,
             position = brush.vertexes[brush.edges[edge_number].v[0]].position
         else:
             position = brush.vertexes[brush.edges[-edge_number].v[1]].position
-        s = shared.DotProduct(position, vecs[0]) + vecs[0][3]
-        t = shared.DotProduct(position, vecs[1]) + vecs[1][3]
+        s = mathlib.dot_product(position, vecs[0]) + vecs[0][3]
+        t = mathlib.dot_product(position, vecs[1]) + vecs[1][3]
         lightmap_s = (s - surface.texture_mins[0] + surface.light_s * 16 + 8) / (block_width * 16)
         lightmap_t = (t - surface.texture_mins[1] + surface.light_t * 16 + 8) / (block_height * 16)
         out.append((position, s / texinfo.image.width, t / texinfo.image.height,
@@ -120,31 +119,31 @@ def brush_model_bounds(entity: Any, model: Any) -> tuple[bool, np.ndarray, np.nd
             mins[i] = entity.origin[i] - model.radius
             maxs[i] = entity.origin[i] + model.radius
     else:
-        shared.VectorAdd(entity.origin, model.mins, mins)
-        shared.VectorAdd(entity.origin, model.maxs, maxs)
+        mathlib.vector_add(entity.origin, model.mins, mins)
+        mathlib.vector_add(entity.origin, model.maxs, maxs)
     return rotated, mins, maxs
 
 
 def view_in_model(vieworg: Any, entity: Any, rotated: bool) -> np.ndarray:
     """The view's origin in the brush model's own space."""
     origin = np.zeros(3, dtype=np.float32)
-    shared.VectorSubtract(vieworg, entity.origin, origin)
+    mathlib.vector_subtract(vieworg, entity.origin, origin)
     if rotated:
         temp = origin.copy()
         forward = np.zeros(3, dtype=np.float32)
         right = np.zeros(3, dtype=np.float32)
         up = np.zeros(3, dtype=np.float32)
-        shared_c.AngleVectors(entity.angles, forward, right, up)
-        origin[0] = shared.DotProduct(temp, forward)
-        origin[1] = -shared.DotProduct(temp, right)
-        origin[2] = shared.DotProduct(temp, up)
+        mathlib.angle_vectors(entity.angles, forward, right, up)
+        origin[0] = mathlib.dot_product(temp, forward)
+        origin[1] = -mathlib.dot_product(temp, right)
+        origin[2] = mathlib.dot_product(temp, up)
     return origin
 
 
 def faces_view(surface: Any, origin: Any) -> bool:
     """Whether the surface's front is towards origin (by more than the epsilon)."""
     plane = surface.plane
-    dot = shared.DotProduct(origin, plane.normal) - plane.dist
+    dot = mathlib.dot_product(origin, plane.normal) - plane.dist
     if surface.flags & ref_shared.SURF_PLANEBACK:
         return dot < -BACKFACE_EPSILON
     return dot > BACKFACE_EPSILON
@@ -158,7 +157,7 @@ def plane_side(origin: Any, plane: Any) -> float:
         return origin[1] - plane.dist
     if plane.type == q2bsp.PlaneType.Z:
         return origin[2] - plane.dist
-    return shared.DotProduct(origin, plane.normal) - plane.dist
+    return mathlib.dot_product(origin, plane.normal) - plane.dist
 
 
 def mark_leaves(world: Any, frame: int, cluster: int, cluster2: int,

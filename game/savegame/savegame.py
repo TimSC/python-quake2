@@ -22,9 +22,9 @@ from typing import Any, BinaryIO
 
 import numpy as np
 
+from common import stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from game import g_cmds, g_items, g_main
 from game.header import game as game_h
 from game.header import local
@@ -157,13 +157,13 @@ def _open(filename: str, mode: str, caller: str) -> BinaryIO | None:
 
 def find_spawntemp_field(key: str) -> Any:
     """A map key that's a spawn temporary (g_main.st), or None."""
-    return next((f for f in fields.SPAWN_TEMP if not shared_c.Q_strcasecmp(f.name, key)), None)
+    return next((f for f in fields.SPAWN_TEMP if stringlib.caseless_equal(f.name, key)), None)
 
 
 def find_spawn_field(key: str) -> Any:
     """A map key that's an entity's field, or None."""
     return next((f for f in fields.ENTITY
-                 if not f.flags & local.FFL_NOSPAWN and not shared_c.Q_strcasecmp(f.name, key)),
+                 if not f.flags & local.FFL_NOSPAWN and stringlib.caseless_equal(f.name, key)),
                 None)
 
 

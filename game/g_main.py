@@ -10,9 +10,10 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import Any
 
+from common import mathlib
 from common.header import shared
 from common.shared import rand
-from common.shared.shared import Q_stricmp
+from common.stringlib import caseless_equal
 from game import api, g_ai, g_cmds, g_misc, g_monster, g_phys, g_spawn, g_svcmds, g_utils
 from game.header import game as game_h
 from game.header import local
@@ -135,7 +136,7 @@ def _next_in_map_list(maps: list[str]) -> str | None:
     # the map after this one in sv_maplist (round to the first), or None if
     # it isn't there; a list of only this map gives the map as it's named now
     for i, name in enumerate(maps):
-        if Q_stricmp(name, level.mapname) == 0:
+        if caseless_equal(name, level.mapname):
             if i + 1 < len(maps):
                 return maps[i + 1]
             return maps[0] if i else level.mapname
@@ -169,9 +170,9 @@ def check_need_pass() -> None:
         return
     password.modified = spectator_password.modified = False
     need = 0
-    if password.string and Q_stricmp(password.string, "none") != 0:
+    if password.string and not caseless_equal(password.string, "none"):
         need |= NEEDPASS_PLAYER
-    if spectator_password.string and Q_stricmp(spectator_password.string, "none") != 0:
+    if spectator_password.string and not caseless_equal(spectator_password.string, "none"):
         need |= NEEDPASS_SPECTATOR
     gi.cvar_set("needpass", f"{need}")
 
@@ -226,7 +227,7 @@ def run_frame() -> None:
         if not ent.inuse:
             continue
         level.current_entity = ent
-        shared.VectorCopy(ent.s.origin, ent.s.old_origin)
+        mathlib.vector_copy(ent.s.origin, ent.s.old_origin)
         # off a ground entity that moved
         ground = ent.groundentity
         if ground and ground.linkcount != ent.groundentity_linkcount:

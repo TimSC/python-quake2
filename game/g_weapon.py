@@ -16,19 +16,16 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
+from common.header.shared import Multicast, TempEvent
+from common.mathlib import ORIGIN
 from common.shared import rand
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
 from game import g_ai, g_combat, g_main, g_misc, g_utils
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER
 from game.header.local import SVC_TEMP_ENTITY
 from game.player import weapon as p_weapon
-
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
-MULTICAST_PHS = shared.multicast_t.MULTICAST_PHS.value
-TE = shared.temp_event_t
 
 HYPERBLASTER_BOLT = 1  # a bolt's spawnflag
 HAND_GRENADE = 1  # a grenade's spawnflags
@@ -63,14 +60,14 @@ def check_dodge(self: Any, start: Any, direction: Any, speed: float) -> None:
     if g_main.skill.value == local.SKILL_EASY and local.random() > 0.25:
         return
     end = [0, 0, 0]
-    shared_c.VectorMA(start, SHOT_RANGE, direction, end)
+    mathlib.vector_ma(start, SHOT_RANGE, direction, end)
     tr = g_main.gi.trace(start, None, None, end, self, shared.MASK_SHOT)
     target = tr.ent
     if (target and target.svflags & SVF_MONSTER and target.health > 0
             and target.monsterinfo.dodge and g_ai.infront(target, self)):
         to_target = [0, 0, 0]
-        shared.VectorSubtract(tr.endpos, start, to_target)
-        eta = (shared_c.VectorLength(to_target) - target.maxs[0]) / speed
+        mathlib.vector_subtract(tr.endpos, start, to_target)
+        eta = (mathlib.vector_length(to_target) - target.maxs[0]) / speed
         target.monsterinfo.dodge(target, self, eta)
 
 
@@ -85,8 +82,8 @@ def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
     up = [0, 0, 0]
     point = [0, 0, 0]
     direction = [0, 0, 0]
-    shared.VectorSubtract(enemy.s.origin, self.s.origin, direction)
-    reach = shared_c.VectorLength(direction)
+    mathlib.vector_subtract(enemy.s.origin, self.s.origin, direction)
+    reach = mathlib.vector_length(direction)
     if reach > aim[0]:
         return False
     if self.mins[0] < aim[1] < self.maxs[0]:
@@ -95,7 +92,7 @@ def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
     else:
         # from the side: out to the edge of its box
         aim[1] = enemy.mins[0] if aim[1] < 0 else enemy.maxs[0]
-    shared_c.VectorMA(self.s.origin, reach, direction, point)
+    mathlib.vector_ma(self.s.origin, reach, direction, point)
     tr = g_main.gi.trace(self.s.origin, None, None, point, self, shared.MASK_SHOT)
     if tr.fraction < 1:
         if not tr.ent.takedamage:
@@ -104,22 +101,22 @@ def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
         if tr.ent.svflags & SVF_MONSTER or tr.ent.client:
             tr.ent = enemy
 
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
-    shared_c.VectorMA(self.s.origin, reach, forward, point)
-    shared_c.VectorMA(point, aim[1], right, point)
-    shared_c.VectorMA(point, aim[2], up, point)
-    shared.VectorSubtract(point, enemy.s.origin, direction)
-    g_combat.deal_damage(tr.ent, self, self, direction, point, vec3_origin, damage, kick // 2,
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
+    mathlib.vector_ma(self.s.origin, reach, forward, point)
+    mathlib.vector_ma(point, aim[1], right, point)
+    mathlib.vector_ma(point, aim[2], up, point)
+    mathlib.vector_subtract(point, enemy.s.origin, direction)
+    g_combat.deal_damage(tr.ent, self, self, direction, point, ORIGIN, damage, kick // 2,
                          local.DAMAGE_NO_KNOCKBACK, local.MOD_HIT)
     if not tr.ent.svflags & SVF_MONSTER and not tr.ent.client:
         return False
 
     # the hit's own knockback, from the point toward the enemy's centre
     push = [0, 0, 0]
-    shared_c.VectorMA(enemy.absmin, 0.5, enemy.size, push)
-    shared.VectorSubtract(push, point, push)
-    shared_c.VectorNormalize(push)
-    shared_c.VectorMA(enemy.velocity, kick, push, enemy.velocity)
+    mathlib.vector_ma(enemy.absmin, 0.5, enemy.size, push)
+    mathlib.vector_subtract(push, point, push)
+    mathlib.vector_normalize(push)
+    mathlib.vector_ma(enemy.velocity, kick, push, enemy.velocity)
     if enemy.velocity[2] > 0:
         enemy.groundentity = None
     return True
@@ -140,26 +137,26 @@ def _spread_end(start: Any, forward: Any, right: Any, up: Any, hspread: float,
                 vspread: float, end: Any) -> None:
     r = local.crandom() * hspread
     u = local.crandom() * vspread
-    shared_c.VectorMA(start, SHOT_RANGE, forward, end)
-    shared_c.VectorMA(end, r, right, end)
-    shared_c.VectorMA(end, u, up, end)
+    mathlib.vector_ma(start, SHOT_RANGE, forward, end)
+    mathlib.vector_ma(end, r, right, end)
+    mathlib.vector_ma(end, u, up, end)
 
 
 def _bubble_trail(tr: Any, water_start: Any, direction: Any) -> None:
     # from where it went in to where it stopped (or left the water)
     pos = [0, 0, 0]
-    shared.VectorSubtract(tr.endpos, water_start, direction)
-    shared_c.VectorNormalize(direction)
-    shared_c.VectorMA(tr.endpos, -2, direction, pos)
+    mathlib.vector_subtract(tr.endpos, water_start, direction)
+    mathlib.vector_normalize(direction)
+    mathlib.vector_ma(tr.endpos, -2, direction, pos)
     if g_main.gi.pointcontents(pos) & shared.MASK_WATER:
-        shared.VectorCopy(pos, tr.endpos)
+        mathlib.vector_copy(pos, tr.endpos)
     else:
         tr = g_main.gi.trace(pos, None, None, water_start, tr.ent, shared.MASK_WATER)
-    shared.VectorAdd(water_start, tr.endpos, pos)
-    shared_c.VectorScale(pos, 0.5, pos)
-    _write_temp_entity(TE.TE_BUBBLETRAIL.value, ("write_position", water_start),
+    mathlib.vector_add(water_start, tr.endpos, pos)
+    mathlib.vector_scale(pos, 0.5, pos)
+    _write_temp_entity(TempEvent.BUBBLETRAIL, ("write_position", water_start),
                        ("write_position", tr.endpos))
-    g_main.gi.multicast(pos, MULTICAST_PVS)
+    g_main.gi.multicast(pos, Multicast.PVS)
 
 
 def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_impact: int,
@@ -182,27 +179,27 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
     tr = gi.trace(self.s.origin, None, None, start, self, shared.MASK_SHOT)
     if not tr.fraction < 1.0:
         direction[:] = g_utils.vector_to_angles(aimdir)
-        shared_c.AngleVectors(direction, forward, right, up)
+        mathlib.angle_vectors(direction, forward, right, up)
         _spread_end(start, forward, right, up, hspread, vspread, end)
         if gi.pointcontents(start) & shared.MASK_WATER:
             water = True
-            shared.VectorCopy(start, water_start)
+            mathlib.vector_copy(start, water_start)
             content_mask &= ~shared.MASK_WATER
         tr = gi.trace(start, None, None, end, self, content_mask)
         if tr.contents & shared.MASK_WATER:
             water = True
-            shared.VectorCopy(tr.endpos, water_start)
-            if not shared_c.VectorCompare(start, tr.endpos):
+            mathlib.vector_copy(tr.endpos, water_start)
+            if not mathlib.vectors_equal(start, tr.endpos):
                 colour = _splash_colour(tr)
                 if colour != shared.SPLASH_UNKNOWN:
-                    _write_temp_entity(TE.TE_SPLASH.value, ("write_byte", 8),
+                    _write_temp_entity(TempEvent.SPLASH, ("write_byte", 8),
                                        ("write_position", tr.endpos),
                                        ("write_dir", tr.plane.normal), ("write_byte", colour))
-                    gi.multicast(tr.endpos, MULTICAST_PVS)
+                    gi.multicast(tr.endpos, Multicast.PVS)
                 # its course changes in the water
-                shared.VectorSubtract(end, start, direction)
+                mathlib.vector_subtract(end, start, direction)
                 direction[:] = g_utils.vector_to_angles(direction)
-                shared_c.AngleVectors(direction, forward, right, up)
+                mathlib.angle_vectors(direction, forward, right, up)
                 _spread_end(water_start, forward, right, up, hspread * 2, vspread * 2, end)
             # on, through the water
             tr = gi.trace(water_start, None, None, end, self, shared.MASK_SHOT)
@@ -215,7 +212,7 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
         elif tr.surface and tr.surface.name[:3] != "sky":
             _write_temp_entity(te_impact, ("write_position", tr.endpos),
                                ("write_dir", tr.plane.normal))
-            gi.multicast(tr.endpos, MULTICAST_PVS)
+            gi.multicast(tr.endpos, Multicast.PVS)
             if self.client:
                 p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
     if water:
@@ -226,7 +223,7 @@ def fire_bullet(self: Any, start: Any, aimdir: Any, damage: int, kick: int, hspr
                 vspread: float, mod: int) -> None:
     """A round of the machinegun or chaingun."""
     if self:
-        fire_lead(self, start, aimdir, damage, kick, TE.TE_GUNSHOT.value, hspread, vspread, mod)
+        fire_lead(self, start, aimdir, damage, kick, TempEvent.GUNSHOT, hspread, vspread, mod)
 
 
 def fire_shotgun(self: Any, start: Any, aimdir: Any, damage: int, kick: int, hspread: float,
@@ -235,7 +232,7 @@ def fire_shotgun(self: Any, start: Any, aimdir: Any, damage: int, kick: int, hsp
     if not self:
         return
     for _ in range(count):
-        fire_lead(self, start, aimdir, damage, kick, TE.TE_SHOTGUN.value, hspread, vspread, mod)
+        fire_lead(self, start, aimdir, damage, kick, TempEvent.SHOTGUN, hspread, vspread, mod)
 
 
 def _missile_lost(self: Any, other: Any, surf: Any) -> bool:
@@ -260,26 +257,26 @@ def blaster_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         mod = local.MOD_HYPERBLASTER if self.spawnflags & HYPERBLASTER_BOLT else local.MOD_BLASTER
         # fire_blaster touches with no plane when the bolt starts in its
         # target: the C reads plane->normal anyway (rarely, so no crash)
-        normal = plane.normal if plane else vec3_origin
+        normal = plane.normal if plane else ORIGIN
         g_combat.deal_damage(other, self, self.owner, self.velocity, self.s.origin, normal,
                              self.dmg, 1, local.DAMAGE_ENERGY, mod)
     else:
-        _write_temp_entity(TE.TE_BLASTER.value, ("write_position", self.s.origin),
-                           ("write_dir", plane.normal if plane else vec3_origin))
-        g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
+        _write_temp_entity(TempEvent.BLASTER, ("write_position", self.s.origin),
+                           ("write_dir", plane.normal if plane else ORIGIN))
+        g_main.gi.multicast(self.s.origin, Multicast.PVS)
     g_utils.free_edict(self)
 
 
 def _missile(start: Any, direction: Any, speed: float, owner: Any, model: str) -> Any:
     missile = g_utils.spawn()
-    shared.VectorCopy(start, missile.s.origin)
+    mathlib.vector_copy(start, missile.s.origin)
     missile.s.angles[:] = g_utils.vector_to_angles(direction)
-    shared_c.VectorScale(direction, speed, missile.velocity)
+    mathlib.vector_scale(direction, speed, missile.velocity)
     missile.movetype = local.MOVETYPE_FLYMISSILE
     missile.clipmask = shared.MASK_SHOT
     missile.solid = SOLID_BBOX
-    shared.VectorClear(missile.mins)
-    shared.VectorClear(missile.maxs)
+    mathlib.vector_clear(missile.mins)
+    mathlib.vector_clear(missile.maxs)
     missile.s.modelindex = g_main.gi.modelindex(model)
     missile.owner = owner
     return missile
@@ -290,20 +287,20 @@ def fire_blaster(self: Any, start: Any, direction: Any, damage: int, speed: floa
     """A bolt of the blaster or hyperblaster (and the monsters' blasters)."""
     if not self:
         return
-    shared_c.VectorNormalize(direction)
+    mathlib.vector_normalize(direction)
     bolt = g_utils.spawn()
     bolt.svflags = SVF_DEADMONSTER
-    shared.VectorCopy(start, bolt.s.origin)
-    shared.VectorCopy(start, bolt.s.old_origin)
+    mathlib.vector_copy(start, bolt.s.origin)
+    mathlib.vector_copy(start, bolt.s.old_origin)
     bolt.s.angles[:] = g_utils.vector_to_angles(direction)
-    shared_c.VectorScale(direction, speed, bolt.velocity)
+    mathlib.vector_scale(direction, speed, bolt.velocity)
     bolt.movetype = local.MOVETYPE_FLYMISSILE
     bolt.clipmask = shared.MASK_SHOT
     bolt.solid = SOLID_BBOX
     bolt.s.effects |= effect
     bolt.s.renderfx |= shared.RF_NOSHADOW
-    shared.VectorClear(bolt.mins)
-    shared.VectorClear(bolt.maxs)
+    mathlib.vector_clear(bolt.mins)
+    mathlib.vector_clear(bolt.maxs)
     bolt.s.modelindex = g_main.gi.modelindex("models/objects/laser/tris.md2")
     bolt.s.sound = g_main.gi.soundindex("misc/lasfly.wav")
     bolt.owner = self
@@ -320,7 +317,7 @@ def fire_blaster(self: Any, start: Any, direction: Any, damage: int, speed: floa
     # a muzzle in something: it's hit at once
     tr = g_main.gi.trace(self.s.origin, None, None, bolt.s.origin, bolt, shared.MASK_SHOT)
     if tr.fraction < 1.0:
-        shared_c.VectorMA(bolt.s.origin, -10, direction, bolt.s.origin)
+        mathlib.vector_ma(bolt.s.origin, -10, direction, bolt.s.origin)
         bolt.touch(bolt, tr.ent, None, None)
 
 
@@ -333,13 +330,13 @@ def grenade_explode(ent: Any) -> None:
     if ent.enemy:
         v = [0, 0, 0]
         direction = [0, 0, 0]
-        shared.VectorAdd(ent.enemy.mins, ent.enemy.maxs, v)
-        shared_c.VectorMA(ent.enemy.s.origin, 0.5, v, v)
-        shared.VectorSubtract(ent.s.origin, v, v)
-        points = ent.dmg - 0.5 * shared_c.VectorLength(v)
-        shared.VectorSubtract(ent.enemy.s.origin, ent.s.origin, direction)
+        mathlib.vector_add(ent.enemy.mins, ent.enemy.maxs, v)
+        mathlib.vector_ma(ent.enemy.s.origin, 0.5, v, v)
+        mathlib.vector_subtract(ent.s.origin, v, v)
+        points = ent.dmg - 0.5 * mathlib.vector_length(v)
+        mathlib.vector_subtract(ent.enemy.s.origin, ent.s.origin, direction)
         mod = local.MOD_HANDGRENADE if ent.spawnflags & HAND_GRENADE else local.MOD_GRENADE
-        g_combat.deal_damage(ent.enemy, ent, ent.owner, direction, ent.s.origin, vec3_origin,
+        g_combat.deal_damage(ent.enemy, ent, ent.owner, direction, ent.s.origin, ORIGIN,
                              int(points), int(points), local.DAMAGE_RADIUS, mod)
     if ent.spawnflags & HELD_GRENADE:
         mod = local.MOD_HELD_GRENADE
@@ -350,14 +347,14 @@ def grenade_explode(ent: Any) -> None:
     g_combat.deal_radius_damage(ent, ent.owner, ent.dmg, ent.enemy, ent.dmg_radius, mod)
 
     origin = [0, 0, 0]
-    shared_c.VectorMA(ent.s.origin, -0.02, ent.velocity, origin)
+    mathlib.vector_ma(ent.s.origin, -0.02, ent.velocity, origin)
     if ent.waterlevel:
-        event = (TE.TE_GRENADE_EXPLOSION_WATER if ent.groundentity
-                 else TE.TE_ROCKET_EXPLOSION_WATER)
+        event = (TempEvent.GRENADE_EXPLOSION_WATER if ent.groundentity
+                 else TempEvent.ROCKET_EXPLOSION_WATER)
     else:
-        event = TE.TE_GRENADE_EXPLOSION if ent.groundentity else TE.TE_ROCKET_EXPLOSION
+        event = TempEvent.GRENADE_EXPLOSION if ent.groundentity else TempEvent.ROCKET_EXPLOSION
     _write_temp_entity(event.value, ("write_position", origin))
-    g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
+    g_main.gi.multicast(ent.s.origin, Multicast.PHS)
     g_utils.free_edict(ent)
 
 
@@ -383,20 +380,20 @@ def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, time
     right = [0, 0, 0]
     up = [0, 0, 0]
     angles = g_utils.vector_to_angles(aimdir)
-    shared_c.AngleVectors(angles, forward, right, up)
+    mathlib.angle_vectors(angles, forward, right, up)
     grenade = g_utils.spawn()
-    shared.VectorCopy(start, grenade.s.origin)
+    mathlib.vector_copy(start, grenade.s.origin)
     # thrown up a little, and spread a little
-    shared_c.VectorScale(aimdir, speed, grenade.velocity)
-    shared_c.VectorMA(grenade.velocity, 200 + local.crandom() * 10.0, up, grenade.velocity)
-    shared_c.VectorMA(grenade.velocity, local.crandom() * 10.0, right, grenade.velocity)
-    shared.VectorSet(grenade.avelocity, 300, 300, 300)
+    mathlib.vector_scale(aimdir, speed, grenade.velocity)
+    mathlib.vector_ma(grenade.velocity, 200 + local.crandom() * 10.0, up, grenade.velocity)
+    mathlib.vector_ma(grenade.velocity, local.crandom() * 10.0, right, grenade.velocity)
+    mathlib.vector_set(grenade.avelocity, 300, 300, 300)
     grenade.movetype = local.MOVETYPE_BOUNCE
     grenade.clipmask = shared.MASK_SHOT
     grenade.solid = SOLID_BBOX
     grenade.s.effects |= shared.EF_GRENADE
-    shared.VectorClear(grenade.mins)
-    shared.VectorClear(grenade.maxs)
+    mathlib.vector_clear(grenade.mins)
+    mathlib.vector_clear(grenade.maxs)
     grenade.s.modelindex = g_main.gi.modelindex(model)
     grenade.owner = self
     grenade.touch = grenade_touch
@@ -443,9 +440,9 @@ def rocket_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
         return
     _impact_noise(ent.owner, ent.s.origin)
     # the explosion a little back from the wall
-    shared_c.VectorMA(ent.s.origin, -0.02, ent.velocity, origin)
+    mathlib.vector_ma(ent.s.origin, -0.02, ent.velocity, origin)
     if other.takedamage:
-        normal = plane.normal if plane else vec3_origin
+        normal = plane.normal if plane else ORIGIN
         g_combat.deal_damage(other, ent, ent.owner, ent.velocity, ent.s.origin, normal, ent.dmg,
                              0, 0, local.MOD_ROCKET)
     elif not g_main.deathmatch.value and not g_main.coop.value:
@@ -454,9 +451,9 @@ def rocket_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
                 g_misc.throw_debris(ent, "models/objects/debris2/tris.md2", 2, ent.s.origin)
     g_combat.deal_radius_damage(ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius,
                                 local.MOD_R_SPLASH)
-    event = TE.TE_ROCKET_EXPLOSION_WATER if ent.waterlevel else TE.TE_ROCKET_EXPLOSION
+    event = TempEvent.ROCKET_EXPLOSION_WATER if ent.waterlevel else TempEvent.ROCKET_EXPLOSION
     _write_temp_entity(event.value, ("write_position", origin))
-    g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
+    g_main.gi.multicast(ent.s.origin, Multicast.PHS)
     g_utils.free_edict(ent)
 
 
@@ -465,7 +462,7 @@ def fire_rocket(self: Any, start: Any, direction: Any, damage: int, speed: float
     if not self:
         return
     rocket = _missile(start, direction, speed, self, "models/objects/rocket/tris.md2")
-    shared.VectorCopy(direction, rocket.movedir)
+    mathlib.vector_copy(direction, rocket.movedir)
     rocket.s.effects |= shared.EF_ROCKET
     rocket.touch = rocket_touch
     rocket.nextthink = g_main.level.time + 8000 / speed
@@ -491,8 +488,8 @@ def fire_rail(self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> Non
     ignore = self
     water = False
     mask = shared.MASK_SHOT | shared.CONTENTS_SLIME | shared.CONTENTS_LAVA
-    shared_c.VectorMA(start, SHOT_RANGE, aimdir, end)
-    shared.VectorCopy(start, from_)
+    mathlib.vector_ma(start, SHOT_RANGE, aimdir, end)
+    mathlib.vector_copy(start, from_)
     while ignore:
         tr = gi.trace(from_, None, None, end, ignore, mask)
         if tr.contents & (shared.CONTENTS_SLIME | shared.CONTENTS_LAVA):
@@ -509,15 +506,15 @@ def fire_rail(self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> Non
                                      kick, 0, local.MOD_RAILGUN)
             else:
                 ignore = None
-        shared.VectorCopy(tr.endpos, from_)
+        mathlib.vector_copy(tr.endpos, from_)
 
-    _write_temp_entity(TE.TE_RAILTRAIL.value, ("write_position", start),
+    _write_temp_entity(TempEvent.RAILTRAIL, ("write_position", start),
                        ("write_position", tr.endpos))
-    gi.multicast(self.s.origin, MULTICAST_PHS)
+    gi.multicast(self.s.origin, Multicast.PHS)
     if water:
-        _write_temp_entity(TE.TE_RAILTRAIL.value, ("write_position", start),
+        _write_temp_entity(TempEvent.RAILTRAIL, ("write_position", start),
                            ("write_position", tr.endpos))
-        gi.multicast(tr.endpos, MULTICAST_PHS)
+        gi.multicast(tr.endpos, Multicast.PHS)
     if self.client:
         p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
 
@@ -536,15 +533,15 @@ def bfg_explode(self: Any) -> None:
                 continue
             if not g_combat.can_damage(ent, self) or not g_combat.can_damage(ent, self.owner):
                 continue
-            shared.VectorAdd(ent.mins, ent.maxs, v)
-            shared_c.VectorMA(ent.s.origin, 0.5, v, v)
-            shared.VectorSubtract(self.s.origin, v, v)
-            dist = shared_c.VectorLength(v)
+            mathlib.vector_add(ent.mins, ent.maxs, v)
+            mathlib.vector_ma(ent.s.origin, 0.5, v, v)
+            mathlib.vector_subtract(self.s.origin, v, v)
+            dist = mathlib.vector_length(v)
             points = self.radius_dmg * (1.0 - math.sqrt(dist / self.dmg_radius))
             # (the C halves it for the owner, who was passed over)
-            _write_temp_entity(TE.TE_BFG_EXPLOSION.value, ("write_position", ent.s.origin))
-            g_main.gi.multicast(ent.s.origin, MULTICAST_PHS)
-            g_combat.deal_damage(ent, self, self.owner, self.velocity, ent.s.origin, vec3_origin,
+            _write_temp_entity(TempEvent.BFG_EXPLOSION, ("write_position", ent.s.origin))
+            g_main.gi.multicast(ent.s.origin, Multicast.PHS)
+            g_combat.deal_damage(ent, self, self.owner, self.velocity, ent.s.origin, ORIGIN,
                                  int(points), 0, local.DAMAGE_ENERGY, local.MOD_BFG_EFFECT)
     self.nextthink = g_main.level.time + local.FRAMETIME
     self.s.frame += 1
@@ -560,7 +557,7 @@ def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     gi = g_main.gi
     # the core (so it can't be fired into a wall at one's feet)
     if other.takedamage:
-        normal = plane.normal if plane else vec3_origin
+        normal = plane.normal if plane else ORIGIN
         g_combat.deal_damage(other, self, self.owner, self.velocity, self.s.origin, normal, 200,
                              0, 0, local.MOD_BFG_BLAST)
     g_combat.deal_radius_damage(self, self.owner, 200, other, 100, local.MOD_BFG_BLAST)
@@ -570,9 +567,9 @@ def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     self.touch = None
     # back from a wall, so the effect isn't cut off
     if not other.takedamage:
-        shared_c.VectorNormalize(self.velocity)
-        shared_c.VectorMA(self.s.origin, -40.0, self.velocity, self.s.origin)
-    shared.VectorClear(self.velocity)
+        mathlib.vector_normalize(self.velocity)
+        mathlib.vector_ma(self.s.origin, -40.0, self.velocity, self.s.origin)
+    mathlib.vector_clear(self.velocity)
     self.s.modelindex = gi.modelindex("sprites/s_bfg3.sp2")
     self.s.frame = 0
     self.s.sound = 0
@@ -581,8 +578,8 @@ def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     self.nextthink = g_main.level.time + local.FRAMETIME
     self.enemy = other
     gi.linkentity(self)
-    _write_temp_entity(TE.TE_BFG_BIGEXPLOSION.value, ("write_position", self.s.origin))
-    gi.multicast(self.s.origin, MULTICAST_PVS)
+    _write_temp_entity(TempEvent.BFG_BIGEXPLOSION, ("write_position", self.s.origin))
+    gi.multicast(self.s.origin, Multicast.PVS)
 
 
 def _bfg_laser(self: Any, target: Any, damage: int) -> None:
@@ -593,12 +590,12 @@ def _bfg_laser(self: Any, target: Any, damage: int) -> None:
     direction = [0, 0, 0]
     start = [0, 0, 0]
     end = [0, 0, 0]
-    shared_c.VectorMA(target.absmin, 0.5, target.size, point)
-    shared.VectorSubtract(point, self.s.origin, direction)
-    shared_c.VectorNormalize(direction)
+    mathlib.vector_ma(target.absmin, 0.5, target.size, point)
+    mathlib.vector_subtract(point, self.s.origin, direction)
+    mathlib.vector_normalize(direction)
     ignore = self
-    shared.VectorCopy(self.s.origin, start)
-    shared_c.VectorMA(start, 2048, direction, end)
+    mathlib.vector_copy(self.s.origin, start)
+    mathlib.vector_ma(start, 2048, direction, end)
     contents = shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_DEADMONSTER
     while True:
         tr = gi.trace(start, None, None, end, ignore, contents)
@@ -606,19 +603,19 @@ def _bfg_laser(self: Any, target: Any, damage: int) -> None:
         if not hit:
             break
         if hit.takedamage and not hit.flags & local.FL_IMMUNE_LASER and hit is not self.owner:
-            g_combat.deal_damage(hit, self, self.owner, direction, tr.endpos, vec3_origin, damage,
+            g_combat.deal_damage(hit, self, self.owner, direction, tr.endpos, ORIGIN, damage,
                                  1, local.DAMAGE_ENERGY, local.MOD_BFG_LASER)
         if not hit.svflags & SVF_MONSTER and not hit.client:
-            _write_temp_entity(TE.TE_LASER_SPARKS.value, ("write_byte", 4),
+            _write_temp_entity(TempEvent.LASER_SPARKS, ("write_byte", 4),
                                ("write_position", tr.endpos), ("write_dir", tr.plane.normal),
                                ("write_byte", self.s.skinnum))
-            gi.multicast(tr.endpos, MULTICAST_PVS)
+            gi.multicast(tr.endpos, Multicast.PVS)
             break
         ignore = hit
-        shared.VectorCopy(tr.endpos, start)
-    _write_temp_entity(TE.TE_BFG_LASER.value, ("write_position", self.s.origin),
+        mathlib.vector_copy(tr.endpos, start)
+    _write_temp_entity(TempEvent.BFG_LASER, ("write_position", self.s.origin),
                        ("write_position", tr.endpos))
-    gi.multicast(self.s.origin, MULTICAST_PHS)
+    gi.multicast(self.s.origin, Multicast.PHS)
 
 
 def bfg_think(self: Any) -> None:
@@ -641,7 +638,7 @@ def fire_bfg(self: Any, start: Any, direction: Any, damage: int, speed: float,
     if not self:
         return
     bfg = _missile(start, direction, speed, self, "sprites/s_bfg1.sp2")
-    shared.VectorCopy(direction, bfg.movedir)
+    mathlib.vector_copy(direction, bfg.movedir)
     bfg.s.effects |= shared.EF_BFG | shared.EF_ANIM_ALLFAST
     bfg.touch = bfg_touch
     bfg.radius_dmg = damage

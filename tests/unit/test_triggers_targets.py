@@ -284,7 +284,7 @@ def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
     assert [target for target, _ in game.damaged] == [monster]
     assert list(laser.s.old_origin) == [300, 0, 0]
     # sparks at the wall, once: the flag is cleared
-    assert ("byte", g_target.TE_LASER_SPARKS) in game.log
+    assert ("byte", shared.TempEvent.LASER_SPARKS) in game.log
     assert not laser.spawnflags & g_target.LASER_SPARKS
     assert laser.svflags & SVF_NOCLIENT == 0
 

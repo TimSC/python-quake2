@@ -19,8 +19,8 @@ def new_buffer(size: int = 4096) -> SizeBuffer:
     return buf
 
 
-def ent(number: int, x: float = 0.0, model: int = 1) -> shared.entity_state_t:
-    s = shared.entity_state_t()
+def ent(number: int, x: float = 0.0, model: int = 1) -> shared.EntityState:
+    s = shared.EntityState()
     s.number = number
     s.modelindex = model
     s.origin[:] = (x, 0, 0)
@@ -47,7 +47,7 @@ def read(buf, old):
             removed.append(number)
             del states[number]
             continue
-        out = shared.entity_state_t()
+        out = shared.EntityState()
         entity_delta.read_delta(states.get(number), out, number, bits, buf)
         states[number] = out
     assert buf.readcount == buf.cursize
@@ -71,7 +71,7 @@ def test_merge_of_changed_new_and_removed_entities():
 
 
 def test_new_entities_start_from_their_baseline():
-    baselines = [shared.entity_state_t() for _ in range(10)]
+    baselines = [shared.EntityState() for _ in range(10)]
     baselines[6] = ent(6, x=16.0)
     buf_from_baseline = write([], [ent(6, x=16.0)], baselines)
     buf_from_nothing = write([], [ent(6, x=16.0)])

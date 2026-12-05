@@ -59,7 +59,7 @@ class _Engine:
         "cl_main": "client.cl_main", "client_h": "client.header.client",
         "sound_c": "client.sound.sound",
         "common_h": "common.header.common",
-        "shared": "common.header.shared", "shared_c": "common.shared.shared",
+        "shared": "common.header.shared",
         "rand": "common.shared.rand", "clientserver": "common.clientserver",
         "cmdparser": "common.cmdparser", "cvar": "common.cvar",
         "filesystem": "common.filesystem",

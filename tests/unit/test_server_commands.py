@@ -7,7 +7,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
-from common.shared.shared import Info_ValueForKey
+from common.infostring import value_for_key
 from game import g_svcmds
 from game.player import client as p_client
 
@@ -79,4 +79,4 @@ def test_writing_to_a_missing_directory(sv):
 def test_a_banned_client_is_refused(sv, monkeypatch):
     sv.run("addip", "10.1")
     ok, userinfo = p_client.client_connect(object(), "\\name\\x\\ip\\10.1.2.3:27901")
-    assert not ok and Info_ValueForKey(userinfo, "rejmsg") == "Banned."
+    assert not ok and value_for_key(userinfo, "rejmsg") == "Banned."

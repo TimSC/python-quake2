@@ -28,9 +28,8 @@ CommandSystem, kept until the callers use it directly. The command line
 =======================================================================
 """
 
-from common import argproc, clientserver, filesystem
+from common import argproc, clientserver, filesystem, stringlib
 from common.engine import engine
-from common.shared import shared as shared_c
 
 commands = engine.commands  # the engine's commands
 
@@ -154,7 +153,7 @@ def Cmd_CompleteMapCommand(partial: str) -> str:  # noqa: N802
     matches = []
     for path in names:
         name = path.rsplit("/", 1)[-1].split(".")[0]
-        if not shared_c.Q_strcasecmp(partial, name):
+        if stringlib.caseless_equal(partial, name):
             result = partial[:255]
         elif partial.lower() == name[:len(partial)].lower():
             matches.append(name)

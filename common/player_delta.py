@@ -78,19 +78,19 @@ GROUPS: tuple[Group, ...] = (
 )
 
 
-def _owner(state: shared.player_state_t, path: tuple[str, ...]):
+def _owner(state: shared.PlayerState, path: tuple[str, ...]):
     """The object holding the last attribute of ``path``."""
     for name in path[:-1]:
         state = getattr(state, name)
     return state
 
 
-def _get(state: shared.player_state_t, path: tuple[str, ...], index: int | None):
+def _get(state: shared.PlayerState, path: tuple[str, ...], index: int | None):
     value = getattr(_owner(state, path), path[-1])
     return value if index is None else value[index]
 
 
-def _set(state: shared.player_state_t, path: tuple[str, ...], index: int | None,
+def _set(state: shared.PlayerState, path: tuple[str, ...], index: int | None,
          value) -> None:
     owner = _owner(state, path)
     if index is None:
@@ -99,7 +99,7 @@ def _set(state: shared.player_state_t, path: tuple[str, ...], index: int | None,
         getattr(owner, path[-1])[index] = value
 
 
-def delta_flags(from_: shared.player_state_t, to: shared.player_state_t) -> int:
+def delta_flags(from_: shared.PlayerState, to: shared.PlayerState) -> int:
     """The groups to send ``to`` as a change from ``from_``."""
     flags = 0
     for group in GROUPS:
@@ -109,10 +109,10 @@ def delta_flags(from_: shared.player_state_t, to: shared.player_state_t) -> int:
     return flags
 
 
-def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
+def write_delta(from_: shared.PlayerState | None, to: shared.PlayerState,
                 msg: SizeBuffer) -> None:
     """Write the flags, the changed groups and the changed stats."""
-    from_ = shared.player_state_t() if from_ is None else from_
+    from_ = shared.PlayerState() if from_ is None else from_
     flags = delta_flags(from_, to)
     msg.write_short(flags)
     for group in GROUPS:
@@ -130,7 +130,7 @@ def write_delta(from_: shared.player_state_t | None, to: shared.player_state_t,
             msg.write_short(to.stats[i])
 
 
-def read_delta(msg: SizeBuffer, state: shared.player_state_t) -> int:
+def read_delta(msg: SizeBuffer, state: shared.PlayerState) -> int:
     """Apply a delta to ``state`` (already holding the old state); returns the flags."""
     flags = msg.read_short()
     for group in GROUPS:

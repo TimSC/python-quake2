@@ -11,10 +11,12 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from typing import Any
 
+from common import mathlib, stringlib
 from common.header import shared
 from common.header.shared import PRINT_CHAT, PRINT_HIGH
-from common.shared import shared as shared_c
-from common.shared.shared import Info_ValueForKey, Q_stricmp, vec3_origin
+from common.infostring import value_for_key
+from common.mathlib import ORIGIN
+from common.stringlib import caseless_equal
 from game import g_chase, g_items, g_main, g_spawn, g_utils
 from game.header import local
 from game.header.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
@@ -58,7 +60,7 @@ def client_team(ent: Any) -> str:
     skin (the whole skin when it has no model)."""
     if not ent or not ent.client:
         return ""
-    value = Info_ValueForKey(ent.client.pers.userinfo, "skin")[:TEAM_SIZE - 1]
+    value = value_for_key(ent.client.pers.userinfo, "skin")[:TEAM_SIZE - 1]
     slash = value.find("/")
     if slash < 0:
         return value
@@ -159,31 +161,31 @@ def cmd_give(ent: Any) -> None:
         return
     gi = g_main.gi
     name = gi.args()
-    give_all = Q_stricmp(name, "all") == 0
+    give_all = caseless_equal(name, "all")
     inventory = ent.client.pers.inventory
 
-    if give_all or Q_stricmp(gi.argv(1), "health") == 0:
+    if give_all or caseless_equal(gi.argv(1), "health"):
         if gi.argc() == 3:
-            ent.health = max(shared_c.atoi(gi.argv(2)), 1)
+            ent.health = max(stringlib.parse_int(gi.argv(2)), 1)
         else:
             ent.health = ent.max_health
         if not give_all:
             return
-    if give_all or Q_stricmp(name, "weapons") == 0:
+    if give_all or caseless_equal(name, "weapons"):
         for i, _ in _pickups(IT_WEAPON):
             inventory[i] += 1
         if not give_all:
             return
-    if give_all or Q_stricmp(name, "ammo") == 0:
+    if give_all or caseless_equal(name, "ammo"):
         for _, item in _pickups(IT_AMMO):
             g_items.add_ammo(ent, item, 1000)
         if not give_all:
             return
-    if give_all or Q_stricmp(name, "armor") == 0:
+    if give_all or caseless_equal(name, "armor"):
         _give_armor(ent)
         if not give_all:
             return
-    if give_all or Q_stricmp(name, "Power Shield") == 0:
+    if give_all or caseless_equal(name, "Power Shield"):
         item = g_items.find_item("Power Shield")
         if item:
             _give_item(ent, item)
@@ -206,7 +208,7 @@ def cmd_give(ent: Any) -> None:
     index = g_items.items.index(item)
     if item.flags & IT_AMMO:
         if gi.argc() == 3:
-            inventory[index] = shared_c.atoi(gi.argv(2))
+            inventory[index] = stringlib.parse_int(gi.argv(2))
         else:
             inventory[index] += item.quantity
     else:
@@ -373,7 +375,7 @@ def cmd_kill(ent: Any) -> None:
     ent.flags &= ~local.FL_GODMODE
     ent.health = 0
     g_main.means_of_death = local.MOD_SUICIDE
-    p_client.player_die(ent, ent, ent, 100000, vec3_origin)
+    p_client.player_die(ent, ent, ent, 100000, ORIGIN)
 
 
 def cmd_putaway(ent: Any) -> None:
@@ -406,7 +408,7 @@ def cmd_wave(ent: Any) -> None:
     more important."""
     if not ent:
         return
-    gesture = shared_c.atoi(g_main.gi.argv(1))
+    gesture = stringlib.parse_int(g_main.gi.argv(1))
     client = ent.client
     if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
         return
@@ -519,17 +521,17 @@ def cmd_teleport(ent: Any) -> None:
     # unlinked, so it doesn't touch anything on the way (linkentity puts it
     # back in the first free slot)
     gi.unlinkentity(ent)
-    ent.s.origin[0] = shared_c.atof(gi.argv(1))
-    ent.s.origin[1] = shared_c.atof(gi.argv(2))
-    ent.s.origin[2] = shared_c.atof(gi.argv(3)) + 10.0
+    ent.s.origin[0] = stringlib.parse_float(gi.argv(1))
+    ent.s.origin[1] = stringlib.parse_float(gi.argv(2))
+    ent.s.origin[2] = stringlib.parse_float(gi.argv(3)) + 10.0
     # still, a moment, for the server and the clients to catch up
-    shared.VectorClear(ent.velocity)
+    mathlib.vector_clear(ent.velocity)
     ent.client.ps.pmove.pm_time = 20
     ent.client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
     # the client works out the view angles again
-    shared.VectorClear(ent.s.angles)
-    shared.VectorClear(ent.client.ps.viewangles)
-    shared.VectorClear(ent.client.v_angle)
+    mathlib.vector_clear(ent.s.angles)
+    mathlib.vector_clear(ent.client.ps.viewangles)
+    mathlib.vector_clear(ent.client.v_angle)
     g_utils.kill_box(ent)
     gi.linkentity(ent)
 
@@ -545,12 +547,12 @@ def cmd_spawnentity(ent: Any) -> None:
         return
     spawned = g_utils.spawn()
     for i in range(3):
-        spawned.s.origin[i] = shared_c.atof(gi.argv(2 + i))
+        spawned.s.origin[i] = stringlib.parse_float(gi.argv(2 + i))
     if argc >= 8:
         for i in range(3):
-            spawned.s.angles[i] = shared_c.atof(gi.argv(5 + i))
+            spawned.s.angles[i] = stringlib.parse_float(gi.argv(5 + i))
     if argc >= 9:
-        spawned.spawnflags = shared_c.atoi(gi.argv(8))
+        spawned.spawnflags = stringlib.parse_int(gi.argv(8))
     spawned.classname = gi.argv(1)
     g_spawn.call_spawn(spawned)
 
@@ -591,10 +593,10 @@ def cmd_listentities(ent: Any) -> None:
     prefixes = []
     for i in range(1, gi.argc()):
         arg = gi.argv(i)
-        if Q_stricmp(arg, "all") == 0:
+        if caseless_equal(arg, "all"):
             everything = True
             continue
-        kind = next((kind for kind in LIST_PREFIXES if Q_stricmp(arg, kind) == 0), None)
+        kind = next((kind for kind in LIST_PREFIXES if caseless_equal(arg, kind)), None)
         if kind is None:
             _print(ent, LISTENTITIES_USAGE)
         else:
@@ -652,7 +654,7 @@ def cycle_weapon(ent: Any) -> Any:
         current = None
     i = 1
     if current:
-        while i < num_weaps and Q_stricmp(current, gi.argv(i)) != 0:
+        while i < num_weaps and not caseless_equal(current, gi.argv(i)):
             i += 1
         i += 1
         if i >= num_weaps:
@@ -768,7 +770,7 @@ IN_GAME: dict[str, Callable[[Any], None]] = {
 
 
 def _command(table: dict[str, Callable[[Any], None]], name: str) -> Any:
-    return next((run for key, run in table.items() if Q_stricmp(name, key) == 0), None)
+    return next((run for key, run in table.items() if caseless_equal(name, key)), None)
 
 
 def client_command(ent: Any) -> None:

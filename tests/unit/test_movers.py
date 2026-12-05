@@ -350,7 +350,7 @@ def test_a_teleporting_train(world):
     corners["c1"].spawnflags = g_func.PATH_TELEPORT
     train.target = "c1"
     g_func.train_next(train)
-    assert list(train.s.origin) == [116, 16, 8] and train.s.event == shared.EV_OTHER_TELEPORT
+    assert list(train.s.origin) == [116, 16, 8] and train.s.event == shared.EntityEvent.OTHER_TELEPORT
     assert train.target_ent is corners["c2"]
     corners["c2"].spawnflags = g_func.PATH_TELEPORT
     train.target = "c1"

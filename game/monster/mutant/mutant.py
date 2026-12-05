@@ -11,9 +11,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_combat import deal_damage
@@ -165,12 +165,12 @@ def mutant_jump_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         self.touch = None
         return
     if other.takedamage:
-        if shared_c.VectorLength(self.velocity) > 400:
+        if mathlib.vector_length(self.velocity) > 400:
             point = np.zeros((3,), dtype=np.float32)
             normal = np.zeros((3,), dtype=np.float32)
             normal[:] = self.velocity
-            shared_c.VectorNormalize(normal)
-            shared_c.VectorMA(self.s.origin, self.maxs[0], normal, point)
+            mathlib.vector_normalize(normal)
+            mathlib.vector_ma(self.s.origin, self.maxs[0], normal, point)
             damage = 40 + 10 * local.random()
             deal_damage(other, self, self, self.velocity, point, normal, damage, damage, 0,
                      MOD_UNKNOWN)
@@ -187,9 +187,9 @@ def mutant_jump_takeoff(self: Any) -> None:
         return
     forward = np.zeros((3,), dtype=np.float32)
     g_main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
-    shared_c.AngleVectors(self.s.angles, forward, None, None)
+    mathlib.angle_vectors(self.s.angles, forward, None, None)
     self.s.origin[2] += 1
-    shared_c.VectorScale(forward, 600, self.velocity)
+    mathlib.vector_scale(forward, 600, self.velocity)
     self.velocity[2] = 250
     self.groundentity = None
     self.monsterinfo.aiflags |= AI_DUCKED
@@ -236,7 +236,7 @@ def mutant_check_jump(self: Any) -> bool:
     v[0] = self.s.origin[0] - self.enemy.s.origin[0]
     v[1] = self.s.origin[1] - self.enemy.s.origin[1]
     v[2] = 0
-    distance = shared_c.VectorLength(v)
+    distance = mathlib.vector_length(v)
     if distance < 100:
         return False
     if distance > 100:

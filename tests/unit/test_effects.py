@@ -9,7 +9,6 @@ import pytest
 import backends.unix.system  # noqa: F401
 from client import cl_effects, cl_lights, cl_main, cl_particles
 from common import netchan
-from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
 
@@ -74,7 +73,7 @@ def world(monkeypatch):
     monkeypatch.setattr(cl_lights, "dynamic_lights", cl_lights.DynamicLights())
     monkeypatch.setattr(cl_particles, "particles", cl_particles.ParticleSystem())
     monkeypatch.setattr(cl_main.cl, "time", 1000)
-    entity = SimpleNamespace(current=shared.entity_state_t())
+    entity = SimpleNamespace(current=shared.EntityState())
     monkeypatch.setattr(cl_main.client, "alloc_entity", lambda number: entity)
     return SimpleNamespace(sounds=sounds, entity=entity)
 

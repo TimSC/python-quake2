@@ -11,10 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import ATTN_NORM, CHAN_VOICE, EF_HYPERBLASTER, MZ2_HOVER_BLASTER_1
 from common.shared import flash
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import become_explosion1, throw_gib, throw_head
@@ -77,12 +76,12 @@ def hover_fire_blaster(self: Any) -> None:
         effect = EF_HYPERBLASTER
     else:
         effect = 0
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_HOVER_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
-    shared.VectorSubtract(end, start, dir)
+    mathlib.vector_subtract(end, start, dir)
     monster_fire_blaster(self, start, dir, 1, 1000, MZ2_HOVER_BLASTER_1, effect)
 
 

@@ -73,7 +73,7 @@ class ClcOp(IntEnum):
 
     BAD = 0
     NOP = 1
-    MOVE = 2  # [usercmd_t]
+    MOVE = 2  # [UserCmd]
     USERINFO = 3  # [userinfo string]
     STRINGCMD = 4  # [string] a command
 

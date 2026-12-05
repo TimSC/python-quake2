@@ -7,17 +7,15 @@ import pytest
 import backends.unix.system  # noqa: F401
 from client import cl_main, cl_tempentities
 from common import netchan
-from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
 
-TE = shared.temp_event_t
 ExplosionType = cl_tempentities.ExplosionType
 
 
 def test_every_temp_entity_but_the_unused_ones_has_a_handler():
-    unused = {TE.TE_RAILTRAIL2.value, TE.TE_FLAME.value}
-    assert set(cl_tempentities.TEMP_ENTITIES) == {kind.value for kind in TE} - unused
+    unused = {shared.TempEvent.RAILTRAIL2, shared.TempEvent.FLAME}
+    assert set(cl_tempentities.TEMP_ENTITIES) == {kind.value for kind in shared.TempEvent} - unused
 
 
 @pytest.mark.parametrize(("direction", "expected"), [
@@ -70,10 +68,10 @@ def message(*writes) -> SizeBuffer:
 def test_parse_reads_a_puff(monkeypatch):
     puffs = []
     effect = lambda *args: puffs.append(args)  # noqa: E731
-    monkeypatch.setitem(cl_tempentities.PUFFS, TE.TE_BLOOD.value,
+    monkeypatch.setitem(cl_tempentities.PUFFS, shared.TempEvent.BLOOD,
                         (effect, 0xE8, 60, None))
     monkeypatch.setattr(netchan, "net_message", message(
-        (SizeBuffer.write_byte, TE.TE_BLOOD.value),
+        (SizeBuffer.write_byte, shared.TempEvent.BLOOD),
         (SizeBuffer.write_pos, np.array([8, -16, 32.5], dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
     ))
@@ -92,7 +90,7 @@ def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch
 
     def lightning(src, dest, x):
         return message(
-            (SizeBuffer.write_byte, TE.TE_LIGHTNING.value),
+            (SizeBuffer.write_byte, shared.TempEvent.LIGHTNING),
             (SizeBuffer.write_short, src), (SizeBuffer.write_short, dest),
             (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
             (SizeBuffer.write_pos, np.array([x, 0, 0], dtype=np.float32)))
@@ -111,7 +109,7 @@ def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
     for s in tents.sustains:
         s.id = 1
     monkeypatch.setattr(netchan, "net_message", message(
-        (SizeBuffer.write_byte, TE.TE_STEAM.value), (SizeBuffer.write_short, 7),
+        (SizeBuffer.write_byte, shared.TempEvent.STEAM), (SizeBuffer.write_short, 7),
         (SizeBuffer.write_byte, 10), (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
         (SizeBuffer.write_byte, 0xE0), (SizeBuffer.write_short, 50),

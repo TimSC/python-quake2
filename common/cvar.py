@@ -40,19 +40,19 @@ def _args() -> list[str]:
     return [cmdparser.Cmd_Argv(i) for i in range(cmdparser.Cmd_Argc())]
 
 
-def Cvar_Get(var_name: str, var_value: str | None, flags: int) -> shared.cvar_t | None:  # noqa: N802
+def Cvar_Get(var_name: str, var_value: str | None, flags: int) -> shared.Cvar | None:  # noqa: N802
     return registry.get(var_name, var_value, flags)
 
 
-def Cvar_Set(var_name: str, value: str) -> shared.cvar_t | None:  # noqa: N802
+def Cvar_Set(var_name: str, value: str) -> shared.Cvar | None:  # noqa: N802
     return registry.set(var_name, value)
 
 
-def Cvar_ForceSet(var_name: str, value: str) -> shared.cvar_t | None:  # noqa: N802
+def Cvar_ForceSet(var_name: str, value: str) -> shared.Cvar | None:  # noqa: N802
     return registry.set(var_name, value, force=True)
 
 
-def Cvar_FullSet(var_name: str, value: str, flags: int) -> shared.cvar_t | None:  # noqa: N802
+def Cvar_FullSet(var_name: str, value: str, flags: int) -> shared.Cvar | None:  # noqa: N802
     return registry.full_set(var_name, value, flags)
 
 

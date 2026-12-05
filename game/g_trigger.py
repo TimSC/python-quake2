@@ -11,8 +11,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass
 from typing import Any
 
+from common import mathlib, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 from game import g_combat, g_items, g_main, g_utils
 from game.header import local
 from game.header.game import SOLID_NOT, SOLID_TRIGGER, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
@@ -45,7 +45,7 @@ sounds = TriggerSounds()
 
 
 def _has_angles(ent: Any) -> bool:
-    return not shared_c.VectorCompare(ent.s.angles, shared_c.vec3_origin)
+    return not mathlib.vectors_equal(ent.s.angles, mathlib.ORIGIN)
 
 
 def init_trigger(self: Any) -> None:
@@ -100,11 +100,11 @@ def touch_multi(self: Any, other: Any, plane: Any, surf: Any) -> None:
             return
     else:
         return
-    if not shared_c.VectorCompare(self.movedir, shared_c.vec3_origin):
+    if not mathlib.vectors_equal(self.movedir, mathlib.ORIGIN):
         # with angles, only touched by those facing that way
         forward = [0.0, 0.0, 0.0]
-        shared_c.AngleVectors(other.s.angles, forward, None, None)
-        if shared.DotProduct(forward, self.movedir) < 0:
+        mathlib.angle_vectors(other.s.angles, forward, None, None)
+        if mathlib.dot_product(forward, self.movedir) < 0:
             return
     self.activator = other
     multi_trigger(self)
@@ -148,7 +148,7 @@ def SP_trigger_once(ent: Any) -> None:  # noqa: N802
     if ent.spawnflags & ONCE_OLD_TRIGGERED:
         # old maps have TRIGGERED on the first bit
         center = [0.0, 0.0, 0.0]
-        shared_c.VectorMA(ent.mins, 0.5, ent.size, center)
+        mathlib.vector_ma(ent.mins, 0.5, ent.size, center)
         ent.spawnflags = (ent.spawnflags & ~ONCE_OLD_TRIGGERED) | MULTI_TRIGGERED
         g_main.gi.dprintf("fixed TRIGGERED flag on %s at %s\n", ent.classname,
                           g_utils.vtos(center))
@@ -273,9 +273,9 @@ def trigger_push_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not self or not other:
         return
     if other.classname == "grenade":
-        shared_c.VectorScale(self.movedir, self.speed * 10, other.velocity)
+        mathlib.vector_scale(self.movedir, self.speed * 10, other.velocity)
     elif other.health > 0:
-        shared_c.VectorScale(self.movedir, self.speed * 10, other.velocity)
+        mathlib.vector_scale(self.movedir, self.speed * 10, other.velocity)
         if other.client:
             # no falling damage from the push itself
             other.client.oldvelocity[:] = other.velocity
@@ -308,8 +308,8 @@ def hurt_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not (self.spawnflags & HURT_SILENT) and level.framenum % 10 == 0:
         g_main.gi.sound(other, shared.CHAN_AUTO, self.noise_index, 1, shared.ATTN_NORM, 0)
     dflags = local.DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
-    g_combat.deal_damage(other, self, self, shared_c.vec3_origin, other.s.origin,
-                      shared_c.vec3_origin, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
+    g_combat.deal_damage(other, self, self, mathlib.ORIGIN, other.s.origin,
+                      mathlib.ORIGIN, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
 
 
 def hurt_use(self: Any, other: Any, activator: Any) -> None:
@@ -361,7 +361,7 @@ def SP_trigger_gravity(self: Any) -> None:  # noqa: N802
         g_utils.free_edict(self)
         return
     init_trigger(self)
-    self.gravity = shared_c.atoi(g_main.st.gravity)
+    self.gravity = stringlib.parse_int(g_main.st.gravity)
     self.touch = trigger_gravity_touch
 
 

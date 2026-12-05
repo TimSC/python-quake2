@@ -9,6 +9,7 @@ the console's and the log's, stay the C's.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -139,6 +140,12 @@ def mdprintf(fmt: str, *args: Any) -> None:
             and (frame.cvars.developer is None or not frame.cvars.developer.value)):
         return
     printf("%s", ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1])
+
+
+def print_byte_order() -> None:
+    """The start-up's report of the machine's byte order (the C's
+    Swap_Init, which the engine and each renderer call)."""
+    printf("Byte ordering: %s endian\n\n", sys.byteorder)
 
 
 def error(code: int, fmt: str, *args: Any) -> None:

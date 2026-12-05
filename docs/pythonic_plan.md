@@ -1671,9 +1671,10 @@ should land together.
   - **Left for later:** the spawn functions keep their C names (`SP_*`, by
     class name in `g_spawn.SPAWNS`); the game imports' lowercase C names
     (`linkentity`, `soundindex`, `setmodel`, ...) stay as they are.
-- [ ] **The modules steps 3–7 left in the C's style** (in progress): ruff
-  over the packages finds them (`pyproject.toml`'s exclusions are only these
-  now). Each is converted whole, its callers with it.
+- [x] **The modules steps 3–7 left in the C's style:** each converted
+  whole, its callers with it. Every package is PEP 8 and linted now:
+  `pyproject.toml` excludes only the scripts, the old-style test scripts
+  (`tests/*.py`, the harnesses) and the reference trees.
   - **Done, the server's header:** `server/header/server.py`: `Level`,
     `Persistent`, `Client`, `ClientFrame`, `Challenge`; `ServerState`,
     `ClientState` and `Redirect` are `IntEnum`s (their comparisons lose
@@ -2165,10 +2166,58 @@ should land together.
     the same scenes (both logged): the driver's. The entity sort by
     address (`cl_view.sort_entities`, as the C's by pointer) was suspected
     and isn't the cause; it stays.
-  - **Left:** `common`'s `shared` and its `shared` header (the vector and
-    string helpers, about 500 calls through `shared_c` alone, most of them
-    filling output vectors whose types the callers' rounding depends on:
-    each caller needs its own check). The renderers are all PEP 8 now.
+  - **Done, `common`'s `shared` and its header:** `common/shared/shared.py`
+    is gone, split by what it holds; `common/header/shared.py` in PEP 8.
+    - **`common.mathlib`** (the vectors and angles, with the header's
+      vector macros): `vector_copy`, `vector_add`, `vector_subtract`,
+      `vector_ma`, `vector_scale`, `dot_product`, `cross_product`,
+      `vector_length`, `vector_normalize`, `vector_normalize_to`,
+      `vectors_equal`, `angle_vectors`, `vector_to_angles` (the C's
+      AngleVectors2), `rotate_point_around_vector`, `perpendicular_vector`,
+      `lerp_angle`, `angle_mod`, `angle_to_short`, `short_to_angle`,
+      `to_short` (`cl_input`'s copy of it is gone), `box_on_plane_side`,
+      `closest_point_on_bounds`, `clamp`, `larger` (the C's Q_max: the
+      second when equal), `next_pow2`, `next_pow2_above`, `ORIGIN`.
+      - **Kept from the C:** they still write into an output vector the
+        caller passes (numpy's `out=`): the outputs are the entities'
+        float32 arrays, often an input too, and the C's float32 rounding
+        (prediction, demos, the harnesses) depends on their type. The
+        arithmetic is the C's, element by element.
+    - **`common.stringlib`:** `parse_token` (COM_Parse), `caseless_equal`
+      (Q_stricmp and Q_strcasecmp as a bool: its 50 callers' `== 0`, `!= 0`
+      and `not` rewritten), `parse_int`/`parse_float` (atoi and atof),
+      `find_caseless`, `delete`, `insert`, `is_digits`, `find_first_of`,
+      `find_last_of`, `word_count`, `strip_extension`, `split_extension`,
+      `file_extension`.
+    - **`common.infostring`:** `value_for_key`, `set_value_for_key`,
+      `remove_key`, `is_valid`, `is_valid_pair`, with the C's limits.
+    - **The header:** the structs are slotted dataclasses (`eq=False`:
+      compared by identity, as before): `Cvar`, `Plane`, `InlineModel`,
+      `CollisionSurface`, `MapSurface`, `Trace`, `PmoveState`, `UserCmd`,
+      `Pmove`, `EntityState` (its copy is `copy_from`), `PlayerState`.
+      Their fields keep the C's names: the save games find them by name.
+      `Multicast`, `PmType`, `TempEvent` and `EntityEvent` are `IntEnum`s
+      without their members' prefixes (`TempEvent.GUNSHOT`); their
+      `.value`s and the game's aliases of them (`MULTICAST_PVS`,
+      `TE_SPARKS`, ...) are gone; `statusbar_space`. The constants are the
+      C's, checked value for value; the assembler offsets, `VIDREF_*`,
+      `M_PI`, the C types and the unused string list are gone.
+    - **Elsewhere:** the byte order helpers became `struct` and
+      `socket.htons` at their callers; Swap_Init's report is
+      `clientserver.print_byte_order`.
+    - **Fixed:** `setmaster` with a port of 0 set the master's port from
+      `BigShort` of an int (a `TypeError`): it is the default port, in
+      network order, as the C's (a unit test, `test_server_console`).
+    - **Checked:**
+      - the fake-clock game log on base1 identical (the enums printed as
+        numbers); gl1 and gl3 frames identical on base1;
+      - the engine suite and the harnesses (cmharness 4001 lines,
+        pmharness 14290 lines) match;
+      - timedemo (`r_vsync 0`, the trees in turn, eight pairs) gl1
+        72.8–79.0 fps against 75.0–78.6 (means 76.4 and 76.7, within the
+        runs' noise), gl3 110–113 against 109–112;
+      - 18 unit tests (`test_shared`: every helper, the float32 results
+        bit for bit), which replace `tests/unit_shared.py`.
 - [ ] 9. Final layout and packaging
 
 ## Following Yamagi

@@ -11,11 +11,7 @@ line-length = 99
 # so it is excluded until its step converts it; remove a path from this list
 # when its rework is done (see docs/pythonic_plan.md).
 extend-exclude = [
-    "backends",
-    "client",
-    "common",
     "scripts",
-    "main.py",
     "tests/*.py",
     "tests/harness",
     "benchmarks",

@@ -36,10 +36,9 @@ from client.refresh.gl3 import (
 )
 from client.refresh.gl3.header import hmm, local, model
 from client.refresh.gl3.header.local import DrawCommand, DrawFlag
-from common import clientserver
+from common import clientserver, mathlib, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 REF_VERSION = "Yamagi Quake II OpenGL3 Refresher"
 
@@ -202,7 +201,7 @@ class View:
     forward: np.ndarray = field(default_factory=_vector)
     right: np.ndarray = field(default_factory=_vector)
     up: np.ndarray = field(default_factory=_vector)
-    frustum: list[Any] = field(default_factory=lambda: [shared.cplane_t() for _ in range(4)])
+    frustum: list[Any] = field(default_factory=lambda: [shared.Plane() for _ in range(4)])
     # the view's PVS clusters (two, when the view is near water), and last frame's
     cluster: int = 0
     cluster2: int = 0
@@ -640,7 +639,7 @@ def reset_clear_color() -> None:
 
 
 def init() -> bool:
-    shared_c.Swap_Init()
+    clientserver.print_byte_order()
     clientserver.printf("Refresh: " + REF_VERSION + "\n")
     clientserver.printf("Client: " + common_h.YQ2VERSION + "\n\n")
 
@@ -746,15 +745,15 @@ def draw_beam(entity: Any) -> None:
     origin = np.array(entity.origin[:3], dtype=np.float32)
     direction = np.array(entity.oldorigin[:3], dtype=np.float32) - origin
     normalized = direction.copy()
-    if shared_c.VectorNormalize(normalized) == 0:
+    if mathlib.vector_normalize(normalized) == 0:
         return
     perpendicular = _vector()
-    shared_c.PerpendicularVector(perpendicular, normalized)
-    shared_c.VectorScale(perpendicular, entity.frame / 2, perpendicular)
+    mathlib.perpendicular_vector(perpendicular, normalized)
+    mathlib.vector_scale(perpendicular, entity.frame / 2, perpendicular)
 
     starts = np.zeros((BEAM_SEGMENTS, 3), dtype=np.float32)
     for i in range(BEAM_SEGMENTS):
-        shared_c.RotatePointAroundVector(starts[i], normalized, perpendicular,
+        mathlib.rotate_point_around_vector(starts[i], normalized, perpendicular,
                                          (360.0 / BEAM_SEGMENTS) * i)
         starts[i] += origin
     ends = starts + direction
@@ -805,8 +804,8 @@ def draw_sprite_model(entity: Any, sprite_model: Any) -> None:
                (frame.height - frame.origin_y, frame.width - frame.origin_x),
                (-frame.origin_y, frame.width - frame.origin_x))
     for i, (along_up, along_right) in enumerate(corners):
-        shared_c.VectorMA(entity.origin, along_up, up, position)
-        shared_c.VectorMA(position, along_right, right, position)
+        mathlib.vector_ma(entity.origin, along_up, up, position)
+        mathlib.vector_ma(position, along_right, right, position)
         vertices[i]["pos"] = position
     batch.add(vertices, 4, GL.GL_TRIANGLE_FAN, command)
 
@@ -940,7 +939,7 @@ def setup_frame() -> None:
     refdef = view.refdef
     view.frame_count += 1
     view.origin[:] = refdef.vieworg
-    shared_c.AngleVectors(refdef.viewangles, view.forward, view.right, view.up)
+    mathlib.angle_vectors(refdef.viewangles, view.forward, view.right, view.up)
 
     if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
         if view.world_model is None:
@@ -1220,7 +1219,7 @@ def begin_frame(camera_separation: float) -> None:
     draw_buffer = cvars.gl_drawbuffer
     if draw_buffer.modified:
         draw_buffer.modified = False
-        front = shared_c.Q_stricmp(draw_buffer.string, "GL_FRONT") == 0
+        front = stringlib.caseless_equal(draw_buffer.string, "GL_FRONT")
         GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
 
     filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,

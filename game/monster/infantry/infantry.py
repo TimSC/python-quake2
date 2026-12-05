@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -22,7 +22,6 @@ from common.header.shared import (
     MZ2_INFANTRY_MACHINEGUN_2,
 )
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main, g_monster
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -140,24 +139,24 @@ def infantry_machine_gun(self: Any) -> None:
     flash_number = 0
     if self.s.frame == infantry_h.FRAME_attak111:
         flash_number = MZ2_INFANTRY_MACHINEGUN_1
-        shared_c.AngleVectors(self.s.angles, forward, right, None)
+        mathlib.angle_vectors(self.s.angles, forward, right, None)
         start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         if self.enemy:
-            shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
+            mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
             target[2] += self.enemy.viewheight
-            shared.VectorSubtract(target, start, forward)
-            shared_c.VectorNormalize(forward)
+            mathlib.vector_subtract(target, start, forward)
+            mathlib.vector_normalize(forward)
         else:
-            shared_c.AngleVectors(self.s.angles, forward, right, None)
+            mathlib.angle_vectors(self.s.angles, forward, right, None)
     else:
         flash_number = MZ2_INFANTRY_MACHINEGUN_2 + (self.s.frame - infantry_h.FRAME_death211)
-        shared_c.AngleVectors(self.s.angles, forward, right, None)
+        mathlib.angle_vectors(self.s.angles, forward, right, None)
         start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
-        shared.VectorSubtract(self.s.angles, aimangles[flash_number - MZ2_INFANTRY_MACHINEGUN_2],
+        mathlib.vector_subtract(self.s.angles, aimangles[flash_number - MZ2_INFANTRY_MACHINEGUN_2],
                               vec)
-        shared_c.AngleVectors(vec, forward, None, None)
+        mathlib.angle_vectors(vec, forward, None, None)
     monster_fire_bullet(self, start, forward, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
                         flash_number)
 

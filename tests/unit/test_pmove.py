@@ -4,7 +4,7 @@ against the C on a real map)."""
 import numpy as np
 import pytest
 
-from common import pmove
+from common import mathlib, pmove
 from common.header import shared
 
 GROUND = object()
@@ -12,7 +12,7 @@ GROUND = object()
 
 def floor_trace(start, mins, maxs, end):
     """A solid floor: the box can't go below z = -mins[2]."""
-    trace = shared.trace_t()
+    trace = shared.Trace()
     lowest = -mins[2]
     trace.endpos[:] = end
     if end[2] < lowest:
@@ -22,18 +22,18 @@ def floor_trace(start, mins, maxs, end):
         trace.endpos[2] = lowest
         trace.plane.normal[:] = (0, 0, 1)
         trace.ent = GROUND
-        trace.surface = shared.csurface_t()
+        trace.surface = shared.CollisionSurface()
     return trace
 
 
 def mover(origin=(0, 0, 24), velocity=(0, 0, 0), **cmd):
-    pm = shared.pmove_t()
+    pm = shared.Pmove()
     pm.trace = floor_trace
     pm.pointcontents = lambda point: 0
     pm.s.origin[:] = [int(v * 8) for v in origin]
     pm.s.velocity[:] = [int(v * 8) for v in velocity]
     pm.s.gravity = 800
-    pm.cmd = shared.usercmd_t()
+    pm.cmd = shared.UserCmd()
     pm.cmd.msec = 25
     for name, value in cmd.items():
         setattr(pm.cmd, name, value)
@@ -79,8 +79,8 @@ def test_ducking():
 
 def test_a_spectator_flies_through_the_floor():
     pm = mover(forwardmove=400)
-    pm.s.pm_type = shared.pmtype_t.PM_SPECTATOR.value
-    pm.cmd.angles = [shared.ANGLE2SHORT(45), 0, 0]  # looking down
+    pm.s.pm_type = shared.PmType.SPECTATOR
+    pm.cmd.angles = [mathlib.angle_to_short(45), 0, 0]  # looking down
     run(pm, 20)
     assert pm.s.origin[2] < 0
 

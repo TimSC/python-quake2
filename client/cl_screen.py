@@ -23,10 +23,9 @@ from client.menu import menu
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, pmove
+from common import clientserver, cmdparser, cvar, pmove, stringlib
 from common import frame as common_frame
 from common.header import shared
-from common.shared import shared as shared_c
 
 STAT_MINUS = 10  # the minus sign's picture in NUMBER_PICS
 CHAR_SIZE = 8
@@ -548,11 +547,11 @@ class _Layout:
         self.y = 0
 
     def next(self) -> str:
-        token, self.cursor = shared_c.COM_Parse(self.text, self.cursor)
+        token, self.cursor = stringlib.parse_token(self.text, self.cursor)
         return token
 
     def number(self) -> int:
-        return shared_c.atoi(self.next())
+        return stringlib.parse_int(self.next())
 
 
 def _stat(layout: _Layout, what: str) -> int | None:
@@ -957,11 +956,11 @@ def _sky() -> None:
     if argc < 2:
         clientserver.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
         return
-    rotate = float(shared_c.atof(cmdparser.Cmd_Argv(2))) if argc > 2 else 0
+    rotate = float(stringlib.parse_float(cmdparser.Cmd_Argv(2))) if argc > 2 else 0
     axis = np.array([0, 0, 1], dtype=np.float32)
     if argc == 6:
         for i in range(3):
-            axis[i] = float(shared_c.atof(cmdparser.Cmd_Argv(3 + i)))
+            axis[i] = float(stringlib.parse_float(cmdparser.Cmd_Argv(3 + i)))
     vid.set_sky(cmdparser.Cmd_Argv(1), rotate, axis)
 
 

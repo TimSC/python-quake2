@@ -18,9 +18,8 @@ from client.refresh import image_cache, ref_shared
 from client.refresh.files import images as files_images
 from client.refresh.files import pcx as files_pcx
 from client.refresh.gl1 import gl1_draw, gl1_light, gl1_main, gl1_misc, gl1_model, gl1_scrap, qgl
-from common import clientserver
+from common import clientserver, mathlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 
 @dataclass(slots=True)
@@ -173,7 +172,7 @@ def _filtered_without_mipmaps() -> None:
 def _anisotropy() -> None:
     if gl1_main.config.anisotropic and gl1_main.cvars.r_anisotropic.value:
         GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                           int(shared.Q_max(gl1_main.cvars.r_anisotropic.value, 1.0)))
+                           int(mathlib.larger(gl1_main.cvars.r_anisotropic.value, 1.0)))
 
 
 def texture_mode(name: str) -> None:
@@ -328,7 +327,7 @@ def _upload_native(data: Any, width: int, height: int, mipmap: bool) -> Upload:
 def _scaled_size(size: int, mipmap: bool) -> int:
     """The power of two (rounded down with gl1_round_down, smaller by
     gl1_picmip) a texture is uploaded at, 1 to 256."""
-    scaled = shared_c.NextPow2(size)
+    scaled = mathlib.next_pow2(size)
     if gl1_main.cvars.gl1_round_down.value and scaled > size and mipmap:
         scaled >>= 1
     if mipmap:
@@ -538,7 +537,7 @@ def init_images() -> None:
     global intensity
 
     # without GL1_GAMMATABLE (Yamagi's SDL2 build) the gamma is the hardware ramp's
-    gamma = shared.Q_max(1.0, 0.1)
+    gamma = mathlib.larger(1.0, 0.1)
     gl1_scrap.scraps.clear()
     gl1_model.cache.registration_sequence = 1
     images.max_used = 0
@@ -560,17 +559,17 @@ def init_images() -> None:
         exponent = 1.0 / gamma
         for i in range(256):
             value = math.pow((i + 0.5) / 255.5, exponent) * 255.0 + 0.5
-            gamma_table[i] = int(shared.Q_clamp(value, 0, 255))
+            gamma_table[i] = int(mathlib.clamp(value, 0, 255))
     for i in range(256):
         intensity_table[i] = min(int(i * intensity.value), 255)
 
     # the minimum light level (gl1_minlight), for the lightmaps (a
     # vid_restart applies it to those loaded)
-    least = shared.Q_clamp(gl1_main.cvars.gl1_minlight.value, 0, 255)
+    least = mathlib.clamp(gl1_main.cvars.gl1_minlight.value, 0, 255)
     state.minlight_set = least != 0
     for i in range(256):
         if state.minlight_set:
-            value = shared.Q_clamp((255.0 - least) * i / 255.0 + least, 0, 255)
+            value = mathlib.clamp((255.0 - least) * i / 255.0 + least, 0, 255)
             gl1_light.minlight[i] = int(value)
         else:
             gl1_light.minlight[i] = i

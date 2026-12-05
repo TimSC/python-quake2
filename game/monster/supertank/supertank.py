@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_NORM,
     CHAN_VOICE,
@@ -19,11 +19,10 @@ from common.header.shared import (
     MZ2_SUPERTANK_ROCKET_1,
     MZ2_SUPERTANK_ROCKET_2,
     MZ2_SUPERTANK_ROCKET_3,
-    multicast_t,
-    temp_event_t,
+    Multicast,
+    TempEvent,
 )
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -52,8 +51,6 @@ sounds = Sounds(pain1="bosstank/btkpain1.wav", pain2="bosstank/btkpain2.wav",
                 search1="bosstank/btkunqv1.wav", search2="bosstank/btkunqv2.wav",
                 tread="bosstank/btkengn1.wav")
 
-MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
-TE_EXPLOSION1 = temp_event_t.TE_EXPLOSION1.value
 def tread_sound(self: Any) -> None:
     if not self:
         return
@@ -152,12 +149,12 @@ def supertank_rocket(self: Any) -> None:
     else:
         # FRAME_attak2_14
         flash_number = MZ2_SUPERTANK_ROCKET_3
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
-    shared.VectorSubtract(vec, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(vec, start, dir)
+    mathlib.vector_normalize(dir)
     monster_fire_rocket(self, start, dir, 50, 500, flash_number)
 
 
@@ -173,14 +170,14 @@ def supertank_machine_gun(self: Any) -> None:
     dir[0] = 0
     dir[1] = self.s.angles[1]
     dir[2] = 0
-    shared_c.AngleVectors(dir, forward, right, None)
+    mathlib.angle_vectors(dir, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
-        shared_c.VectorMA(vec, 0, self.enemy.velocity, vec)
+        mathlib.vector_ma(vec, 0, self.enemy.velocity, vec)
         vec[2] += self.enemy.viewheight
-        shared.VectorSubtract(vec, start, forward)
-        shared_c.VectorNormalize(forward)
+        mathlib.vector_subtract(vec, start, forward)
+        mathlib.vector_normalize(forward)
     monster_fire_bullet(self, start, forward, 6, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
                         flash_number)
 
@@ -189,8 +186,8 @@ def supertank_attack(self: Any) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, vec)
-    range = shared_c.VectorLength(vec)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
+    range = mathlib.vector_length(vec)
     # Attack 1 == Chaingun
     # Attack 2 == Rocket Launcher
     if range <= 160:
@@ -258,9 +255,9 @@ def boss_explode(self: Any) -> None:
         self.deadflag = DEAD_DEAD
         return
     g_main.gi.write_byte(SVC_TEMP_ENTITY)
-    g_main.gi.write_byte(TE_EXPLOSION1)
+    g_main.gi.write_byte(TempEvent.EXPLOSION1)
     g_main.gi.write_position(org)
-    g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
+    g_main.gi.multicast(self.s.origin, Multicast.PVS)
     self.nextthink = g_main.level.time + 0.1
 
 

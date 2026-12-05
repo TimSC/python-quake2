@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.header.shared import (
     ATTN_NONE,
@@ -29,7 +30,6 @@ from common.header.shared import (
     MZ2_MAKRON_RAILGUN_1,
 )
 from common.shared import flash
-from common.shared import shared as shared_c
 from game import g_ai, g_main, g_utils
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, visible
 from game.g_misc import throw_gib, throw_head
@@ -152,13 +152,13 @@ def makron_bfg(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_BFG],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
-    shared.VectorSubtract(vec, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(vec, start, dir)
+    mathlib.vector_normalize(dir)
     g_main.gi.sound(self, CHAN_VOICE, sounds.attack_bfg, 1, ATTN_NORM, 0)
     monster_fire_bfg(self, start, dir, 50, 300, 100, 300, MZ2_MAKRON_BFG)
 
@@ -166,7 +166,7 @@ def makron_bfg(self: Any) -> None:
 def makron_saveloc(self: Any) -> None:
     if not self:
         return
-    shared.VectorCopy(self.enemy.s.origin, self.pos1)  # save for aiming the shot
+    mathlib.vector_copy(self.enemy.s.origin, self.pos1)  # save for aiming the shot
     self.pos1[2] += self.enemy.viewheight
 
 
@@ -177,12 +177,12 @@ def makron_railgun(self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MAKRON_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
-    shared.VectorSubtract(self.pos1, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(self.pos1, start, dir)
+    mathlib.vector_normalize(dir)
     monster_fire_railgun(self, start, dir, 50, 100, MZ2_MAKRON_RAILGUN_1)
 
 
@@ -195,12 +195,12 @@ def makron_hyperblaster(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_MAKRON_BLASTER_1 + (self.s.frame - boss32_h.FRAME_attak405)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
-        shared.VectorSubtract(vec, start, vec)
+        mathlib.vector_subtract(vec, start, vec)
         vec = vector_to_angles(vec)
         dir[0] = vec[0]
     else:
@@ -210,7 +210,7 @@ def makron_hyperblaster(self: Any) -> None:
     else:
         dir[1] = self.s.angles[1] + 10 * (self.s.frame - boss32_h.FRAME_attak421)
     dir[2] = 0
-    shared_c.AngleVectors(dir, forward, None, None)
+    mathlib.angle_vectors(dir, forward, None, None)
     monster_fire_blaster(self, start, forward, 15, 1000, MZ2_MAKRON_BLASTER_1, EF_BLASTER)
 
 
@@ -280,8 +280,8 @@ def makron_torso_think(self: Any) -> None:
 
 def makron_torso_origin(self: Any, torso: Any) -> None:
     v = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, v, None, None)
-    shared_c.VectorMA(self.s.origin, -84.0, v, v)
+    mathlib.angle_vectors(self.s.angles, v, None, None)
+    mathlib.vector_ma(self.s.origin, -84.0, v, v)
     tr = g_main.gi.trace(self.s.origin, torso.mins, torso.maxs, v, self, shared.MASK_SOLID)
     torso.s.origin[:] = tr.endpos
 
@@ -378,7 +378,7 @@ def makron_checkattack(self: Any) -> bool:
         if tr.ent != self.enemy:
             return False
     enemy_range = ai_range(self, self.enemy)
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, temp)
     enemy_yaw = vector_to_yaw(temp)
     self.ideal_yaw = enemy_yaw
     # melee attack
@@ -476,12 +476,12 @@ def makron_spawn(self: Any) -> None:
         g_ai.found_target(self)
         self.monsterinfo.last_sighting[:] = self.pos1
     if enemy and visible(self, enemy):
-        shared.VectorSubtract(enemy.s.origin, self.s.origin, vec)
+        mathlib.vector_subtract(enemy.s.origin, self.s.origin, vec)
         self.s.angles[shared.YAW] = vector_to_yaw(vec)
-        shared_c.VectorNormalize(vec)
+        mathlib.vector_normalize(vec)
     else:
-        shared_c.AngleVectors(self.s.angles, vec, None, None)
-    shared_c.VectorScale(vec, 400, self.velocity)
+        mathlib.angle_vectors(self.s.angles, vec, None, None)
+    mathlib.vector_scale(vec, 400, self.velocity)
     # the jump frames are fixed length so best to normalize the up speed
     self.velocity[2] = 200.0 * (g_main.sv_gravity.value / 800.0)
     self.groundentity = None

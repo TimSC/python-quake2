@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -28,7 +28,6 @@ from common.header.shared import (
     MZ2_TANK_ROCKET_3,
 )
 from common.shared import flash
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -167,11 +166,11 @@ def tank_blaster(self: Any) -> None:
     else:
         # FRAME_attak116
         flash_number = MZ2_TANK_BLASTER_3
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
-    shared.VectorSubtract(end, start, dir)
+    mathlib.vector_subtract(end, start, dir)
     monster_fire_blaster(self, start, dir, 30, 800, flash_number, EF_BLASTER)
 
 
@@ -193,12 +192,12 @@ def tank_rocket(self: Any) -> None:
     else:
         # FRAME_attak330
         flash_number = MZ2_TANK_ROCKET_3
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
-    shared.VectorSubtract(vec, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(vec, start, dir)
+    mathlib.vector_normalize(dir)
     monster_fire_rocket(self, start, dir, 50, 550, flash_number)
 
 
@@ -210,12 +209,12 @@ def tank_machine_gun(self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_TANK_MACHINEGUN_1 + (self.s.frame - tank_h.FRAME_attak406)
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     if self.enemy:
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
-        shared.VectorSubtract(vec, start, vec)
+        mathlib.vector_subtract(vec, start, vec)
         vec = vector_to_angles(vec)
         dir[0] = vec[0]
     else:
@@ -225,7 +224,7 @@ def tank_machine_gun(self: Any) -> None:
     else:
         dir[1] = self.s.angles[1] + 8 * (self.s.frame - tank_h.FRAME_attak419)
     dir[2] = 0
-    shared_c.AngleVectors(dir, forward, None, None)
+    mathlib.angle_vectors(dir, forward, None, None)
     monster_fire_bullet(self, start, forward, 20, 4, DEFAULT_BULLET_HSPREAD,
                         DEFAULT_BULLET_VSPREAD, flash_number)
 
@@ -276,8 +275,8 @@ def tank_attack(self: Any) -> None:
         self.monsterinfo.currentmove = tank_move_attack_strike
         self.monsterinfo.aiflags &= ~AI_BRUTAL
         return
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, vec)
-    range = shared_c.VectorLength(vec)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
+    range = mathlib.vector_length(vec)
     r = local.random()
     if range <= 125:
         if r < 0.4:

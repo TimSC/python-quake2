@@ -22,10 +22,9 @@ from backends.unix import system
 from client import cl_download, cl_main
 from client.curl import qcurl
 from client.header import client as client_h
-from common import clientserver, cvar, filesystem
+from common import clientserver, cvar, filesystem, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 MAX_HTTP_HANDLES = 4
 MAX_URL = 576  # the C's buffers, the strings cut to fit
@@ -243,7 +242,7 @@ class HttpDownloads:
         # maps with lists of their own)
         if self.cvars.filelists.value and len(path) > 4 and path[-4:].lower() == ".bsp":
             remote = f"/{self.quirks.gamedir}/{path}" if self.quirks.gamedir else f"/{path}"
-            self.queue_file(shared_c.COM_StripExtension(remote) + ".filelist")
+            self.queue_file(stringlib.strip_extension(remote) + ".filelist")
 
         self.pending_count += 1  # finishing it is now certain
         clientserver.printf("HTTP download: %s - Queued\n", entry.path)

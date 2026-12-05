@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -22,11 +22,10 @@ from common.header.shared import (
     EF_HYPERBLASTER,
     MASK_SHOT,
     MZ2_MEDIC_BLASTER_1,
-    multicast_t,
-    temp_event_t,
+    Multicast,
+    TempEvent,
 )
 from common.shared import flash
-from common.shared import shared as shared_c
 from game import g_ai, g_main, g_spawn
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk, check_attack, found_target
 from game.g_misc import throw_gib, throw_head
@@ -59,8 +58,6 @@ sounds = Sounds(idle1="medic/idle.wav", pain1="medic/medpain1.wav", pain2="medic
                 hook_heal="medic/medatck4.wav", hook_retract="medic/medatck5.wav")
 footsteps = Footsteps("medic/step1.wav", "medic/step2.wav")
 
-MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
-TE_MEDIC_CABLE_ATTACK = temp_event_t.TE_MEDIC_CABLE_ATTACK.value
 medic_cable_offsets = [
     np.array([45.0,  -9.2, 15.5], dtype=np.float32),
     np.array([48.4,  -9.7, 15.2], dtype=np.float32),
@@ -206,12 +203,12 @@ def medic_fire_blaster(self: Any) -> None:
         effect = EF_HYPERBLASTER
     else:
         effect = 0
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_MEDIC_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
-    shared.VectorSubtract(end, start, dir)
+    mathlib.vector_subtract(end, start, dir)
     monster_fire_blaster(self, start, dir, 2, 1000, MZ2_MEDIC_BLASTER_1, effect)
 
 
@@ -316,12 +313,12 @@ def medic_cable_attack(self: Any) -> None:
     f = np.zeros((3,), dtype=np.float32)
     r = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, f, r, None)
-    shared.VectorCopy(medic_cable_offsets[self.s.frame - medic_h.FRAME_attack42], offset)
+    mathlib.angle_vectors(self.s.angles, f, r, None)
+    mathlib.vector_copy(medic_cable_offsets[self.s.frame - medic_h.FRAME_attack42], offset)
     start = project_source(self.s.origin, offset, f, r)
     # check for max distance
-    shared.VectorSubtract(start, self.enemy.s.origin, dir)
-    distance = shared_c.VectorLength(dir)
+    mathlib.vector_subtract(start, self.enemy.s.origin, dir)
+    distance = mathlib.vector_length(dir)
     if distance > 256:
         return
     # check for min/max pitch
@@ -357,16 +354,16 @@ def medic_cable_attack(self: Any) -> None:
         if self.s.frame == medic_h.FRAME_attack44:
             g_main.gi.sound(self, CHAN_WEAPON, sounds.hook_heal, 1, ATTN_NORM, 0)
     # adjust start for beam origin being in middle of a segment
-    shared_c.VectorMA(start, 8, f, start)
+    mathlib.vector_ma(start, 8, f, start)
     # adjust end z for end spot since the monster is currently dead
     end[:] = self.enemy.s.origin
     end[2] = self.enemy.absmin[2] + self.enemy.size[2] / 2
     g_main.gi.write_byte(SVC_TEMP_ENTITY)
-    g_main.gi.write_byte(TE_MEDIC_CABLE_ATTACK)
+    g_main.gi.write_byte(TempEvent.MEDIC_CABLE_ATTACK)
     g_main.gi.write_short(g_main.g_edicts.index(self))
     g_main.gi.write_position(start)
     g_main.gi.write_position(end)
-    g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
+    g_main.gi.multicast(self.s.origin, Multicast.PVS)
 
 
 def medic_hook_retract(self: Any) -> None:

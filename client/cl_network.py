@@ -10,6 +10,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from __future__ import annotations
 
+import socket
 import struct
 import traceback
 from collections.abc import Callable
@@ -22,16 +23,15 @@ from client.menu import menu
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, errors, frame, netchan
+from common import clientserver, cmdparser, cvar, errors, frame, mathlib, netchan, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from server import sv_main
 
 CA = client_h.ConnectionState
 NS_CLIENT = common_h.NetSource.CLIENT
 STRINGCMD = common_h.ClcOp.STRINGCMD
-DEFAULT_PORT = shared_c.BigShort(struct.pack("=H", common_h.PORT_SERVER))  # in network order
+DEFAULT_PORT = socket.htons(common_h.PORT_SERVER)  # in network order
 RESEND_MS = 3000
 
 
@@ -202,7 +202,7 @@ def disconnect() -> None:
                                     cl.timedemo_frames, elapsed / 1000.0,
                                     cl.timedemo_frames * 1000.0 / elapsed)
 
-    shared.VectorClear(cl.refdef.blend)
+    mathlib.vector_clear(cl.refdef.blend)
     vid.set_palette(None)
     menu.force_menu_off()
     cls.connect_time = 0
@@ -376,7 +376,7 @@ def _ping() -> None:
 
 
 def _challenge() -> None:
-    _cls().challenge = shared_c.atoi(cmdparser.Cmd_Argv(1))
+    _cls().challenge = stringlib.parse_int(cmdparser.Cmd_Argv(1))
     _send_connect_packet()
 
 

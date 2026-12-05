@@ -16,9 +16,8 @@ from typing import Any
 import numpy as np
 
 from client import ref
-from common import clientserver, sizebuf
+from common import clientserver, mathlib, sizebuf
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import md2 as q2md2
 
 SHADEDOT_QUANT = 16  # the yaws the dot products are worked out for
@@ -84,7 +83,7 @@ def cull_alias_model(model: Any, entity: Any, frustum: Any) -> tuple[bool, np.nd
     angles = np.array(entity.angles, dtype=np.float32)
     angles[shared.YAW] = -angles[shared.YAW]
     vectors = np.zeros((3, 3), dtype=np.float32)
-    shared_c.AngleVectors(angles, vectors[0], vectors[1], vectors[2])
+    mathlib.angle_vectors(angles, vectors[0], vectors[1], vectors[2])
     box = box @ np.array((vectors[0], -vectors[1], vectors[2])).T + entity.origin
 
     # culled when all eight corners are behind the same plane
@@ -176,7 +175,7 @@ def shade_vector(entity: Any) -> np.ndarray:
     vector[0] = math.cos(-an)
     vector[1] = math.sin(-an)
     vector[2] = 1
-    shared_c.VectorNormalize(vector)
+    mathlib.vector_normalize(vector)
     return vector
 
 
@@ -187,14 +186,14 @@ def frame_lerp(entity: Any, frame: Any, oldframe: Any,
     origin, times backlerp)."""
     frontlerp = 1.0 - backlerp
     delta = np.zeros(3, dtype=np.float32)
-    shared.VectorSubtract(entity.oldorigin, entity.origin, delta)
+    mathlib.vector_subtract(entity.oldorigin, entity.origin, delta)
     vectors = np.zeros((3, 3), dtype=np.float32)
-    shared_c.AngleVectors(entity.angles, vectors[0], vectors[1], vectors[2])
+    mathlib.angle_vectors(entity.angles, vectors[0], vectors[1], vectors[2])
     move = np.zeros(3, dtype=np.float32)
-    move[0] = shared.DotProduct(delta, vectors[0])  # forward
-    move[1] = -shared.DotProduct(delta, vectors[1])  # left
-    move[2] = shared.DotProduct(delta, vectors[2])  # up
-    shared.VectorAdd(move, oldframe.translate, move)
+    move[0] = mathlib.dot_product(delta, vectors[0])  # forward
+    move[1] = -mathlib.dot_product(delta, vectors[1])  # left
+    move[2] = mathlib.dot_product(delta, vectors[2])  # up
+    mathlib.vector_add(move, oldframe.translate, move)
     front = np.zeros(3, dtype=np.float32)
     back = np.zeros(3, dtype=np.float32)
     for i in range(3):

@@ -36,7 +36,7 @@ DEMO_MESSAGE_SIZE = 32768
 _fat_pvs = bytearray(65536 // 8)
 
 
-def frame_entities(frame: server_h.ClientFrame | None) -> list[shared.entity_state_t]:
+def frame_entities(frame: server_h.ClientFrame | None) -> list[shared.EntityState]:
     """A client frame's entity states, in entity number order."""
     if frame is None:
         return []
@@ -59,10 +59,10 @@ def write_remove(msg: SizeBuffer, number: int) -> None:
         msg.write_byte(number)
 
 
-def write_packet_entities(old: Sequence[shared.entity_state_t],
-                          new: Sequence[shared.entity_state_t],
+def write_packet_entities(old: Sequence[shared.EntityState],
+                          new: Sequence[shared.EntityState],
                           msg: SizeBuffer,
-                          baselines: Sequence[shared.entity_state_t], maxclients: int) -> None:
+                          baselines: Sequence[shared.EntityState], maxclients: int) -> None:
     """Writes the entities of a frame as a delta from an older frame.
 
     Both lists are in entity number order. An entity in both gets a delta
@@ -233,7 +233,7 @@ def build_client_frame(client: server_h.Client) -> None:
             ent.s.number = e
 
         state = svs.client_entities[svs.next_client_entities % svs.num_client_entities]
-        state.copy(ent.s)
+        state.copy_from(ent.s)
         if ent.owner is clent:
             state.solid = 0  # the player's own missiles aren't solid to them
 
@@ -258,7 +258,7 @@ def record_demo_message() -> None:
     buf.write_long(sv_init.sv.framenum)
     buf.write_byte(common_h.SvcOp.PACKETENTITIES)
 
-    nostate = shared.entity_state_t()
+    nostate = shared.EntityState()
     for e in range(1, sv_init.server.game.num_edicts):
         ent = server_h.edict_num(e)
         if ent.inuse and ent.s.number and _sendable(ent):

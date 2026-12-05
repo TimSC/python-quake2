@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_NONE,
     CHAN_VOICE,
@@ -27,7 +27,6 @@ from common.header.shared import (
     MZ2_BOSS2_ROCKET_4,
 )
 from common.shared import flash
-from common.shared import shared as shared_c
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_range, ai_run, ai_stand, ai_walk, infront
 from game.g_monster import flymonster_start, monster_fire_bullet, monster_fire_rocket
@@ -80,15 +79,15 @@ def boss2_rocket(self: Any) -> None:
     up = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
     for flash_number in (MZ2_BOSS2_ROCKET_1, MZ2_BOSS2_ROCKET_2, MZ2_BOSS2_ROCKET_3,
                          MZ2_BOSS2_ROCKET_4):
         start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number],
                                forward, right)
         vec[:] = self.enemy.s.origin
         vec[2] += self.enemy.viewheight
-        shared.VectorSubtract(vec, start, dir)
-        shared_c.VectorNormalize(dir)
+        mathlib.vector_subtract(vec, start, dir)
+        mathlib.vector_normalize(dir)
         monster_fire_rocket(self, start, dir, 50, 500, flash_number)
 
 
@@ -99,12 +98,12 @@ def _fire_bullet(self: Any, flash_number: int) -> None:
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
     target = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
-    shared_c.VectorMA(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
+    mathlib.vector_ma(self.enemy.s.origin, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
-    shared.VectorSubtract(target, start, forward)
-    shared_c.VectorNormalize(forward)
+    mathlib.vector_subtract(target, start, forward)
+    mathlib.vector_normalize(forward)
     monster_fire_bullet(self, start, forward, 6, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
                         flash_number)
 
@@ -153,8 +152,8 @@ def boss2_attack(self: Any) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, vec)
-    range_ = shared_c.VectorLength(vec)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
+    range_ = mathlib.vector_length(vec)
     if range_ <= 125:
         self.monsterinfo.currentmove = boss2_move_attack_pre_mg
     else:
@@ -241,7 +240,7 @@ def boss2_checkattack(self: Any) -> bool:
         if tr.ent != self.enemy:
             return False
     enemy_range = ai_range(self, self.enemy)
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, temp)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, temp)
     enemy_yaw = vector_to_yaw(temp)
     self.ideal_yaw = enemy_yaw
     # melee attack

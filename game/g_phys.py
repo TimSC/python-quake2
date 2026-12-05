@@ -24,9 +24,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
+from common.mathlib import ORIGIN
 from game import g_main, g_monster, g_utils
 from game.header import game as game_h
 from game.header import local
@@ -75,9 +75,9 @@ def check_velocity(ent: Any) -> None:
     """No faster than sv_maxvelocity."""
     if not ent:
         return
-    if shared_c.VectorLength(ent.velocity) > g_main.sv_maxvelocity.value:
-        shared_c.VectorNormalize(ent.velocity)
-        shared_c.VectorScale(ent.velocity, g_main.sv_maxvelocity.value, ent.velocity)
+    if mathlib.vector_length(ent.velocity) > g_main.sv_maxvelocity.value:
+        mathlib.vector_normalize(ent.velocity)
+        mathlib.vector_scale(ent.velocity, g_main.sv_maxvelocity.value, ent.velocity)
 
 
 def run_think(ent: Any) -> bool:
@@ -107,7 +107,7 @@ def impact(ent: Any, trace: Any) -> None:
 def clip_velocity(velocity: Any, normal: Any, overbounce: float) -> np.ndarray:
     """A velocity slid along a plane (bounced off it with an overbounce over
     1); the tiny components stop."""
-    backoff = shared.DotProduct(velocity, normal) * overbounce
+    backoff = mathlib.dot_product(velocity, normal) * overbounce
     out = np.zeros(3, dtype=np.float32)
     for i in range(3):
         change = normal[i] * backoff
@@ -122,8 +122,8 @@ def _slide_velocity(velocity: Any, planes: list[np.ndarray]) -> np.ndarray | Non
     # from all the others, or None if there's none
     for i, plane in enumerate(planes):
         clipped = clip_velocity(velocity, plane, 1)
-        if all(j == i or shared_c.VectorCompare(plane, other)
-               or not shared.DotProduct(clipped, other) < 0 for j, other in enumerate(planes)):
+        if all(j == i or mathlib.vectors_equal(plane, other)
+               or not mathlib.dot_product(clipped, other) < 0 for j, other in enumerate(planes)):
             return clipped
     return None
 
@@ -147,7 +147,7 @@ def fly_move(ent: Any, time: float, mask: int) -> int:
         trace = g_main.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent, mask)
         if trace.allsolid:
             # trapped in something
-            ent.velocity[:] = vec3_origin
+            ent.velocity[:] = ORIGIN
             return TRAPPED
         if trace.fraction > 0:
             # it got somewhere
@@ -172,25 +172,25 @@ def fly_move(ent: Any, time: float, mask: int) -> int:
 
         if len(planes) >= MAX_CLIP_PLANES:
             # this shouldn't really happen
-            ent.velocity[:] = vec3_origin
+            ent.velocity[:] = ORIGIN
             return TRAPPED
         planes.append(np.array(trace.plane.normal, dtype=np.float32))
         slide = _slide_velocity(original_velocity, planes)
         if slide is not None:
             ent.velocity[:] = slide
         elif len(planes) != 2:
-            ent.velocity[:] = vec3_origin
+            ent.velocity[:] = ORIGIN
             return BLOCKED_FLOOR | BLOCKED_WALL | BLOCKED_STOP
         else:
             # along the crease
             crease = np.zeros(3, dtype=np.float32)
-            shared_c.CrossProduct(planes[0], planes[1], crease)
-            speed = shared.DotProduct(crease, ent.velocity)
-            shared_c.VectorScale(crease, speed, ent.velocity)
+            mathlib.cross_product(planes[0], planes[1], crease)
+            speed = mathlib.dot_product(crease, ent.velocity)
+            mathlib.vector_scale(crease, speed, ent.velocity)
         # turned back against its first velocity: stop dead, so it doesn't
         # jitter in sloping corners
-        if shared.DotProduct(ent.velocity, primal_velocity) <= 0:
-            ent.velocity[:] = vec3_origin
+        if mathlib.dot_product(ent.velocity, primal_velocity) <= 0:
+            ent.velocity[:] = ORIGIN
             return blocked
     return blocked
 
@@ -208,7 +208,7 @@ def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
     forward = np.zeros(3, dtype=np.float32)
     left = np.zeros(3, dtype=np.float32)
     up = np.zeros(3, dtype=np.float32)
-    shared_c.AngleVectors(ent.s.angles, forward, left, up)
+    mathlib.angle_vectors(ent.s.angles, forward, left, up)
     bounds = (np.asarray(ent.mins, dtype=np.float32), np.asarray(ent.maxs, dtype=np.float32))
     corners = np.zeros((8, 3), dtype=np.float32)
     for index in range(8):
@@ -231,7 +231,7 @@ def push_entity(ent: Any, push: Any) -> Any:
     hits; again if what it hit went away."""
     start = np.array(ent.s.origin, dtype=np.float32)
     end = np.zeros(3, dtype=np.float32)
-    shared.VectorAdd(start, push, end)
+    mathlib.vector_add(start, push, end)
     gi = g_main.gi
     while True:
         mask = _clip_mask(ent)
@@ -249,7 +249,7 @@ def push_entity(ent: Any, push: Any) -> Any:
         if trace.plane.type != PLANE_Z:
             if ((ent.classname[:8] == "monster_" and ent.health < 1)
                     or ent.classname == "debris" or ent.s.effects & shared.EF_GIB):
-                shared.VectorAdd(ent.s.origin, trace.plane.normal, ent.s.origin)
+                mathlib.vector_add(ent.s.origin, trace.plane.normal, ent.s.origin)
         if trace.fraction != 1.0:
             impact(ent, trace)
             # what it hit went away (and it didn't): back, and again
@@ -329,13 +329,13 @@ def push(pusher: Any, move: Any, amove: Any) -> Any:
     forward = np.zeros(3, dtype=np.float32)
     right = np.zeros(3, dtype=np.float32)
     up = np.zeros(3, dtype=np.float32)
-    shared.VectorSubtract(vec3_origin, amove, back)
-    shared_c.AngleVectors(back, forward, right, up)
+    mathlib.vector_subtract(ORIGIN, amove, back)
+    mathlib.angle_vectors(back, forward, right, up)
 
     if not pushed.append(pusher):
         return None
-    shared.VectorAdd(pusher.s.origin, move, pusher.s.origin)
-    shared.VectorAdd(pusher.s.angles, amove, pusher.s.angles)
+    mathlib.vector_add(pusher.s.origin, move, pusher.s.origin)
+    mathlib.vector_add(pusher.s.angles, amove, pusher.s.angles)
     g_main.gi.linkentity(pusher)
     mins, maxs = real_bounding_box(pusher)
 
@@ -353,16 +353,16 @@ def push(pusher: Any, move: Any, amove: Any) -> Any:
         if pusher.movetype == local.MOVETYPE_PUSH or riding:
             if not pushed.append(check):
                 continue
-            shared.VectorAdd(check.s.origin, move, check.s.origin)
+            mathlib.vector_add(check.s.origin, move, check.s.origin)
             # and round with the pusher's turn
             turned = np.zeros(3, dtype=np.float32)
             shift = np.zeros(3, dtype=np.float32)
-            shared.VectorSubtract(check.s.origin, pusher.s.origin, offset)
-            turned[0] = shared.DotProduct(offset, forward)
-            turned[1] = -shared.DotProduct(offset, right)
-            turned[2] = shared.DotProduct(offset, up)
-            shared.VectorSubtract(turned, offset, shift)
-            shared.VectorAdd(check.s.origin, shift, check.s.origin)
+            mathlib.vector_subtract(check.s.origin, pusher.s.origin, offset)
+            turned[0] = mathlib.dot_product(offset, forward)
+            turned[1] = -mathlib.dot_product(offset, right)
+            turned[2] = mathlib.dot_product(offset, up)
+            mathlib.vector_subtract(turned, offset, shift)
+            mathlib.vector_add(check.s.origin, shift, check.s.origin)
             # it may be pushed off an edge
             if check.groundentity is not pusher:
                 check.groundentity = None
@@ -370,7 +370,7 @@ def push(pusher: Any, move: Any, amove: Any) -> Any:
                 g_main.gi.linkentity(check)
                 continue
             # a rider that can stay where it was does (not one pushed)
-            shared.VectorSubtract(check.s.origin, move, check.s.origin)
+            mathlib.vector_subtract(check.s.origin, move, check.s.origin)
             if not test_entity_position(check):
                 pushed.pop()
                 continue
@@ -392,10 +392,10 @@ def physics_pusher(ent: Any) -> None:
     obstacle = None
     part = ent
     while part:
-        if not (shared_c.VectorCompare(part.velocity, vec3_origin)
-                and shared_c.VectorCompare(part.avelocity, vec3_origin)):
-            shared_c.VectorScale(part.velocity, local.FRAMETIME, move)
-            shared_c.VectorScale(part.avelocity, local.FRAMETIME, amove)
+        if not (mathlib.vectors_equal(part.velocity, ORIGIN)
+                and mathlib.vectors_equal(part.avelocity, ORIGIN)):
+            mathlib.vector_scale(part.velocity, local.FRAMETIME, move)
+            mathlib.vector_scale(part.avelocity, local.FRAMETIME, amove)
             obstacle = push(part, move, amove)
             if obstacle:
                 break
@@ -424,8 +424,8 @@ def physics_none(ent: Any) -> None:
 def physics_noclip(ent: Any) -> None:
     if not ent or not run_think(ent):
         return
-    shared_c.VectorMA(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
-    shared_c.VectorMA(ent.s.origin, local.FRAMETIME, ent.velocity, ent.s.origin)
+    mathlib.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
+    mathlib.vector_ma(ent.s.origin, local.FRAMETIME, ent.velocity, ent.s.origin)
     g_main.gi.linkentity(ent)
 
 
@@ -454,9 +454,9 @@ def physics_toss(ent: Any) -> None:
     check_velocity(ent)
     if ent.movetype not in FLYING:
         add_gravity(ent)
-    shared_c.VectorMA(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
+    mathlib.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
     move = np.zeros(3, dtype=np.float32)
-    shared_c.VectorScale(ent.velocity, local.FRAMETIME, move)
+    mathlib.vector_scale(ent.velocity, local.FRAMETIME, move)
     trace = push_entity(ent, move)
     if not ent.inuse:
         return
@@ -469,8 +469,8 @@ def physics_toss(ent: Any) -> None:
             if ent.velocity[2] < BOUNCE_STOP_SPEED or ent.movetype != local.MOVETYPE_BOUNCE:
                 ent.groundentity = trace.ent
                 ent.groundentity_linkcount = trace.ent.linkcount
-                ent.velocity[:] = vec3_origin
-                ent.avelocity[:] = vec3_origin
+                ent.velocity[:] = ORIGIN
+                ent.avelocity[:] = ORIGIN
 
     was_in_water = ent.watertype & shared.MASK_WATER
     ent.watertype = g_main.gi.pointcontents(ent.s.origin)
@@ -493,7 +493,7 @@ def physics_toss(ent: Any) -> None:
 def add_rotational_friction(ent: Any) -> None:
     if not ent:
         return
-    shared_c.VectorMA(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
+    mathlib.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
     adjustment = local.FRAMETIME * STOPSPEED * FRICTION
     for n in range(3):
         if ent.avelocity[n] > 0:
@@ -569,7 +569,7 @@ def physics_step(ent: Any) -> None:
         fly_move(ent, local.FRAMETIME, mask)
         # Yamagi's: a move that ends in the world (dead parasites fell
         # through it into the void) is undone
-        if not shared_c.VectorCompare(ent.s.origin, old_origin):
+        if not mathlib.vectors_equal(ent.s.origin, old_origin):
             trace = g_main.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
             if trace.startsolid:
                 ent.s.origin[:] = old_origin

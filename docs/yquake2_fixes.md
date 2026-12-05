@@ -253,3 +253,7 @@ Found later:
   move's `distance` is 0, before dividing by them; the port divides. The
   sums keep them away from 0 in the maps, so nothing changes in play, but a
   0 raises in Python where the C gets inf. Add the two guards.
+- [ ] **`setmaster` with an address without a port raises** (`server/sv_cmd.py`,
+  `SV_SetMaster_f`): the port is set with `BigShort(PORT_MASTER)`, but the
+  port's `BigShort` unpacks bytes, so an int raises `TypeError`. The C wants
+  the default master port in network order: `socket.htons(PORT_MASTER)`.

@@ -21,14 +21,13 @@ import numpy as np
 from client import cl_effects, cl_main, cl_particles, cl_view, ref
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, netchan
+from common import clientserver, mathlib, netchan
 from common.header import common as common_h
 from common.header import shared
+from common.header.shared import TempEvent
 from common.shared import rand
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 
-TE = shared.temp_event_t
 MAX_EXPLOSIONS = 64
 MAX_BEAMS = 64
 MAX_LASERS = 64
@@ -200,11 +199,11 @@ def _hand_multiplier() -> float:
 
 def _apply_beam_offset(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
     cl = cl_main.cl
-    shared_c.VectorMA(out, hand * offset[0], cl.v_right, out)
-    shared_c.VectorMA(out, offset[1], cl.v_forward, out)
-    shared_c.VectorMA(out, offset[2], cl.v_up, out)
+    mathlib.vector_ma(out, hand * offset[0], cl.v_right, out)
+    mathlib.vector_ma(out, offset[1], cl.v_forward, out)
+    mathlib.vector_ma(out, offset[2], cl.v_up, out)
     if hand == 0.0:
-        shared_c.VectorMA(out, -1, cl.v_up, out)
+        mathlib.vector_ma(out, -1, cl.v_up, out)
 
 
 def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
@@ -378,11 +377,11 @@ class TempEntities:
 
     def _gunshot(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
-        if kind == TE.TE_GUNSHOT.value:
+        if kind == TempEvent.GUNSHOT:
             cl_particles.particle_effect(pos, direction, 0, 40)
         else:
             cl_particles.particle_effect(pos, direction, 0xE0, 6)
-        if kind == TE.TE_SPARKS.value:
+        if kind == TempEvent.SPARKS:
             return
         self.smoke_and_flash(pos)
         # a ricochet now and then; each test rolls again, as the C does
@@ -393,7 +392,7 @@ class TempEntities:
 
     def _power_sparks(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
-        color = 0xD0 if kind == TE.TE_SCREEN_SPARKS.value else 0xB0
+        color = 0xD0 if kind == TempEvent.SCREEN_SPARKS else 0xB0
         cl_particles.particle_effect(pos, direction, color, 40)
         if cl_main.client.cvars.limitsparksounds.value:
             # Many of these sounds in one frame (the super shotgun into a
@@ -432,11 +431,11 @@ class TempEntities:
         count = msg.read_byte()
         pos, direction = _read_pos(msg), _read_dir(msg)
         color = msg.read_byte()
-        if kind == TE.TE_TUNNEL_SPARKS.value:
+        if kind == TempEvent.TUNNEL_SPARKS:
             cl_particles.particle_effect3(pos, direction, color, count)
             return
         cl_particles.particle_effect2(pos, direction, color, count)
-        if kind == TE.TE_WELDING_SPARKS.value:
+        if kind == TempEvent.WELDING_SPARKS:
             # the C's start is 0.1 ms back, not 100
             self._explosion(pos, ExplosionType.FLASH, shared.RF_BEAM, "flash", 2,
                             100 + (rand.randk() % 75), (1.0, 1.0, 0.3), age=0.1)
@@ -451,7 +450,7 @@ class TempEntities:
     def _blaster2(self, msg: SizeBuffer, kind: int) -> None:
         """The green blaster, and the flechette's impact."""
         pos, direction = _read_pos(msg), _read_dir(msg)
-        blaster2 = kind == TE.TE_BLASTER2.value
+        blaster2 = kind == TempEvent.BLASTER2
         cl_effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
         color = (0, 1, 0) if blaster2 else (0.19, 0.41, 0.75)
         ex = self._explosion(pos, ExplosionType.MISC, shared.RF_FULLBRIGHT | shared.RF_TRANSLUCENT,
@@ -477,12 +476,12 @@ class TempEntities:
         ex.baseframe = 30
         ex.ent.angles[1] = rand.randk() % 360
         cl_effects.explosion_particles(pos)
-        water = kind == TE.TE_GRENADE_EXPLOSION_WATER.value
+        water = kind == TempEvent.GRENADE_EXPLOSION_WATER
         _start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
 
     def _rocket_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
-        big = kind == TE.TE_EXPLOSION1_BIG.value
+        big = kind == TempEvent.EXPLOSION1_BIG
         ex = self._fireball(pos, "explo4")
         ex.ent.angles[1] = rand.randk() % 360
         if big:
@@ -490,9 +489,9 @@ class TempEntities:
         if rand.frandk() < 0.5:
             ex.baseframe = 15
         ex.frames = 15
-        if not big and kind != TE.TE_EXPLOSION1_NP.value:
+        if not big and kind != TempEvent.EXPLOSION1_NP:
             cl_effects.explosion_particles(pos)
-        water = kind == TE.TE_ROCKET_EXPLOSION_WATER.value
+        water = kind == TempEvent.ROCKET_EXPLOSION_WATER
         _start_sound(pos, self.sounds["watrexp" if water else "rockexp"])
 
     def _plain_explosion(self, msg: SizeBuffer, kind: int) -> None:
@@ -552,8 +551,8 @@ class TempEntities:
         model = self.models["heatbeam"]
         if not model:
             return
-        monster = kind == TE.TE_MONSTER_HEATBEAM.value
-        offset = shared_c.vec3_origin if monster else PLAYER_HEATBEAM_OFFSET
+        monster = kind == TempEvent.MONSTER_HEATBEAM
+        offset = mathlib.ORIGIN if monster else PLAYER_HEATBEAM_OFFSET
         # one beam per entity; a new one lasts 100 ms, not 200, so a
         # player's beams don't pile up
         beam, reused = self._beam_slot(self.heat_beams, ent, -1)
@@ -589,9 +588,9 @@ class TempEntities:
 
     def _trail(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
-        if kind == TE.TE_BUBBLETRAIL.value:
+        if kind == TempEvent.BUBBLETRAIL:
             cl_effects.bubble_trail(start, end)
-        elif kind == TE.TE_DEBUGTRAIL.value:
+        elif kind == TempEvent.DEBUGTRAIL:
             cl_effects.debug_trail(start, end)
         else:
             cl_effects.bubble_trail2(start, end, 8)
@@ -600,17 +599,17 @@ class TempEntities:
     def _at_position(self, msg: SizeBuffer, kind: int) -> None:
         """The effects that only need a position."""
         pos = _read_pos(msg)
-        if kind == TE.TE_BFG_BIGEXPLOSION.value:
+        if kind == TempEvent.BFG_BIGEXPLOSION:
             cl_effects.bfg_explosion_particles(pos)
-        elif kind == TE.TE_BOSSTPORT.value:
+        elif kind == TempEvent.BOSSTPORT:
             # the boss teleporting to the station
             cl_effects.big_teleport_particles(pos)
             _start_sound(pos, sound_c.system.register("misc/bigtele.wav"), shared.ATTN_NONE)
-        elif kind == TE.TE_TRACKER_EXPLOSION.value:
+        elif kind == TempEvent.TRACKER_EXPLOSION:
             cl_effects.color_flash(pos, 0, 150, -1, -1, -1)
             cl_effects.color_explosion_particles(pos, 0, 1)
             _start_sound(pos, self.sounds["disrexp"])
-        elif kind == TE.TE_WIDOWSPLASH.value:
+        elif kind == TempEvent.WIDOWSPLASH:
             cl_effects.widow_splash(pos)
         else:  # TE_TELEPORT_EFFECT, TE_DBALL_GOAL
             cl_effects.teleport_particles(pos)
@@ -625,7 +624,7 @@ class TempEntities:
 
     def _heatbeam_steam(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
-        if kind == TE.TE_HEATBEAM_SPARKS.value:
+        if kind == TempEvent.HEATBEAM_SPARKS:
             cl_effects.particle_steam_effect(pos, direction, 8, 50, 60)
         else:
             cl_effects.particle_steam_effect(pos, direction, 0xE0, 20, 60)
@@ -700,13 +699,13 @@ class TempEntities:
                 # from the player: starts from the view, less its height
                 org[:] = cl.refdef.vieworg
                 org[2] -= 22
-                shared.VectorAdd(org, b.offset, org)
+                mathlib.vector_add(org, b.offset, org)
             else:
-                shared.VectorAdd(b.start, b.offset, org)
+                mathlib.vector_add(b.start, b.offset, org)
 
-            shared.VectorSubtract(b.end, org, dist)
+            mathlib.vector_subtract(b.end, org, dist)
             pitch, yaw = pitch_yaw(dist)
-            d = shared_c.VectorNormalize(dist)
+            d = mathlib.vector_normalize(dist)
             if b.model is lightning:
                 model_length = 35.0
                 d -= 20.0  # so it doesn't end in the middle of the tesla
@@ -738,7 +737,7 @@ class TempEntities:
                     ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
                 cl_view.scene.add_entity(ent)
-                shared_c.VectorMA(org, step, dist, org)
+                mathlib.vector_ma(org, step, dist, org)
                 d -= model_length
 
     def _add_heat_beams(self) -> None:
@@ -755,10 +754,10 @@ class TempEntities:
             else:
                 org[:] = b.start
 
-            shared.VectorSubtract(b.end, org, dist)
+            mathlib.vector_subtract(b.end, org, dist)
             if by_us:
-                length = shared_c.VectorLength(dist)
-                shared_c.VectorScale(cl.v_forward, length, dist)
+                length = mathlib.vector_length(dist)
+                mathlib.vector_scale(cl.v_forward, length, dist)
                 _apply_beam_offset(b.offset, hand, dist)
             pitch, yaw = pitch_yaw(dist)
 
@@ -773,13 +772,13 @@ class TempEntities:
             # start it on the right for the renderer to mirror to the left
             if by_us and hand == -1.0:
                 _gun_position(b.offset, 1.0, org)
-                shared.VectorSubtract(b.end, org, dist)
-                length = shared_c.VectorLength(dist)
-                shared_c.VectorScale(cl.v_forward, length, dist)
+                mathlib.vector_subtract(b.end, org, dist)
+                length = mathlib.vector_length(dist)
+                mathlib.vector_scale(cl.v_forward, length, dist)
                 _apply_beam_offset(b.offset, 1.0, dist)
                 pitch, yaw = pitch_yaw(dist)
 
-            d = shared_c.VectorNormalize(dist)
+            d = mathlib.vector_normalize(dist)
             model_length = 32.0
             _, step = beam_segments(d, model_length)
             ent = ref.Entity()
@@ -795,7 +794,7 @@ class TempEntities:
             while d > 0:
                 ent.origin[:] = org
                 cl_view.scene.add_entity(ent)
-                shared_c.VectorMA(org, step, dist, org)
+                mathlib.vector_ma(org, step, dist, org)
                 d -= model_length
 
     def _add_explosions(self) -> None:
@@ -855,47 +854,51 @@ class TempEntities:
 # the puffs of TE_* that need only a position and direction:
 # (effect, color, count, sound)
 PUFFS: dict[int, tuple[Callable[..., None], int, int, str | None]] = {
-    TE.TE_BLOOD.value: (cl_particles.particle_effect, 0xE8, 60, None),  # bullet hitting flesh
-    TE.TE_GREENBLOOD.value: (cl_particles.particle_effect2, 0xDF, 30, None),
-    TE.TE_MOREBLOOD.value: (cl_particles.particle_effect, 0xE8, 250, None),
-    TE.TE_ELECTRIC_SPARKS.value: (cl_particles.particle_effect, 0x75, 40, "lashit"),
+    TempEvent.BLOOD: (cl_particles.particle_effect, 0xE8, 60, None),  # bullet hitting flesh
+    TempEvent.GREENBLOOD: (cl_particles.particle_effect2, 0xDF, 30, None),
+    TempEvent.MOREBLOOD: (cl_particles.particle_effect, 0xE8, 250, None),
+    TempEvent.ELECTRIC_SPARKS: (cl_particles.particle_effect, 0x75, 40, "lashit"),
 }
 
 # each TE_* the server sends, and its handler
 TEMP_ENTITIES: dict[int, Callable[[TempEntities, SizeBuffer, int], None]] = {
     **{kind: TempEntities._puff for kind in PUFFS},
     **{kind.value: handler for kinds, handler in (
-        ((TE.TE_GUNSHOT, TE.TE_SPARKS, TE.TE_BULLET_SPARKS), TempEntities._gunshot),
-        ((TE.TE_SCREEN_SPARKS, TE.TE_SHIELD_SPARKS), TempEntities._power_sparks),
-        ((TE.TE_SHOTGUN,), TempEntities._shotgun),
-        ((TE.TE_SPLASH,), TempEntities._splash),
-        ((TE.TE_LASER_SPARKS, TE.TE_WELDING_SPARKS, TE.TE_TUNNEL_SPARKS),
+        ((TempEvent.GUNSHOT, TempEvent.SPARKS, TempEvent.BULLET_SPARKS), TempEntities._gunshot),
+        ((TempEvent.SCREEN_SPARKS, TempEvent.SHIELD_SPARKS), TempEntities._power_sparks),
+        ((TempEvent.SHOTGUN,), TempEntities._shotgun),
+        ((TempEvent.SPLASH,), TempEntities._splash),
+        ((TempEvent.LASER_SPARKS, TempEvent.WELDING_SPARKS, TempEvent.TUNNEL_SPARKS),
          TempEntities._counted_sparks),
-        ((TE.TE_BLUEHYPERBLASTER,), TempEntities._blue_hyperblaster),
-        ((TE.TE_BLASTER,), TempEntities._blaster),
-        ((TE.TE_BLASTER2, TE.TE_FLECHETTE), TempEntities._blaster2),
-        ((TE.TE_RAILTRAIL,), TempEntities._railtrail),
-        ((TE.TE_EXPLOSION2, TE.TE_GRENADE_EXPLOSION, TE.TE_GRENADE_EXPLOSION_WATER),
+        ((TempEvent.BLUEHYPERBLASTER,), TempEntities._blue_hyperblaster),
+        ((TempEvent.BLASTER,), TempEntities._blaster),
+        ((TempEvent.BLASTER2, TempEvent.FLECHETTE), TempEntities._blaster2),
+        ((TempEvent.RAILTRAIL,), TempEntities._railtrail),
+        ((TempEvent.EXPLOSION2, TempEvent.GRENADE_EXPLOSION, TempEvent.GRENADE_EXPLOSION_WATER),
          TempEntities._grenade_explosion),
-        ((TE.TE_EXPLOSION1_BIG, TE.TE_EXPLOSION1_NP, TE.TE_EXPLOSION1, TE.TE_ROCKET_EXPLOSION,
-          TE.TE_ROCKET_EXPLOSION_WATER, TE.TE_PLASMA_EXPLOSION), TempEntities._rocket_explosion),
-        ((TE.TE_PLAIN_EXPLOSION,), TempEntities._plain_explosion),
-        ((TE.TE_BFG_EXPLOSION,), TempEntities._bfg_explosion),
-        ((TE.TE_BFG_LASER,), TempEntities._bfg_laser),
-        ((TE.TE_PARASITE_ATTACK, TE.TE_MEDIC_CABLE_ATTACK), TempEntities._parasite_beam),
-        ((TE.TE_GRAPPLE_CABLE,), TempEntities._grapple_cable),
-        ((TE.TE_HEATBEAM, TE.TE_MONSTER_HEATBEAM), TempEntities._heat_beam),
-        ((TE.TE_LIGHTNING,), TempEntities._lightning),
-        ((TE.TE_BUBBLETRAIL, TE.TE_DEBUGTRAIL, TE.TE_BUBBLETRAIL2), TempEntities._trail),
-        ((TE.TE_BFG_BIGEXPLOSION, TE.TE_BOSSTPORT, TE.TE_TRACKER_EXPLOSION, TE.TE_WIDOWSPLASH,
-          TE.TE_TELEPORT_EFFECT, TE.TE_DBALL_GOAL), TempEntities._at_position),
-        ((TE.TE_FLASHLIGHT,), TempEntities._flashlight),
-        ((TE.TE_FORCEWALL,), TempEntities._forcewall),
-        ((TE.TE_HEATBEAM_SPARKS, TE.TE_HEATBEAM_STEAM), TempEntities._heatbeam_steam),
-        ((TE.TE_CHAINFIST_SMOKE,), TempEntities._chainfist_smoke),
-        ((TE.TE_STEAM,), TempEntities._steam),
-        ((TE.TE_WIDOWBEAMOUT,), TempEntities._widow_beam_out),
-        ((TE.TE_NUKEBLAST,), TempEntities._nuke_blast),
+        ((TempEvent.EXPLOSION1_BIG, TempEvent.EXPLOSION1_NP, TempEvent.EXPLOSION1,
+          TempEvent.ROCKET_EXPLOSION, TempEvent.ROCKET_EXPLOSION_WATER,
+          TempEvent.PLASMA_EXPLOSION),
+         TempEntities._rocket_explosion),
+        ((TempEvent.PLAIN_EXPLOSION,), TempEntities._plain_explosion),
+        ((TempEvent.BFG_EXPLOSION,), TempEntities._bfg_explosion),
+        ((TempEvent.BFG_LASER,), TempEntities._bfg_laser),
+        ((TempEvent.PARASITE_ATTACK, TempEvent.MEDIC_CABLE_ATTACK), TempEntities._parasite_beam),
+        ((TempEvent.GRAPPLE_CABLE,), TempEntities._grapple_cable),
+        ((TempEvent.HEATBEAM, TempEvent.MONSTER_HEATBEAM), TempEntities._heat_beam),
+        ((TempEvent.LIGHTNING,), TempEntities._lightning),
+        ((TempEvent.BUBBLETRAIL, TempEvent.DEBUGTRAIL, TempEvent.BUBBLETRAIL2),
+         TempEntities._trail),
+        ((TempEvent.BFG_BIGEXPLOSION, TempEvent.BOSSTPORT, TempEvent.TRACKER_EXPLOSION,
+          TempEvent.WIDOWSPLASH, TempEvent.TELEPORT_EFFECT, TempEvent.DBALL_GOAL),
+         TempEntities._at_position),
+        ((TempEvent.FLASHLIGHT,), TempEntities._flashlight),
+        ((TempEvent.FORCEWALL,), TempEntities._forcewall),
+        ((TempEvent.HEATBEAM_SPARKS, TempEvent.HEATBEAM_STEAM), TempEntities._heatbeam_steam),
+        ((TempEvent.CHAINFIST_SMOKE,), TempEntities._chainfist_smoke),
+        ((TempEvent.STEAM,), TempEntities._steam),
+        ((TempEvent.WIDOWBEAMOUT,), TempEntities._widow_beam_out),
+        ((TempEvent.NUKEBLAST,), TempEntities._nuke_blast),
     ) for kind in kinds},
 }
 

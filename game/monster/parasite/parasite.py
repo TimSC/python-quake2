@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.header.shared import (
     ATTN_IDLE,
@@ -19,11 +20,10 @@ from common.header.shared import (
     CHAN_VOICE,
     CHAN_WEAPON,
     MASK_SHOT,
-    multicast_t,
-    temp_event_t,
+    Multicast,
+    TempEvent,
 )
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
+from common.mathlib import ORIGIN
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_combat import deal_damage
@@ -54,8 +54,6 @@ sounds = Sounds(pain1="parasite/parpain1.wav", pain2="parasite/parpain2.wav",
                 tap="parasite/paridle1.wav", scratch="parasite/paridle2.wav",
                 search="parasite/parsrch1.wav")
 
-MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
-TE_PARASITE_ATTACK = temp_event_t.TE_PARASITE_ATTACK.value
 
 
 def parasite_launch(self: Any) -> None:
@@ -183,8 +181,8 @@ def parasite_pain(self: Any, other: Any, kick: float, damage: int) -> None:
 def parasite_drain_attack_ok(start: Any, end: Any) -> bool:
     dir = np.zeros((3,), dtype=np.float32)
     # check for max distance
-    shared.VectorSubtract(start, end, dir)
-    if shared_c.VectorLength(dir) > 256:
+    mathlib.vector_subtract(start, end, dir)
+    if mathlib.vector_length(dir) > 256:
         return False
     # check for min/max pitch
     angles = vector_to_angles(dir)
@@ -203,7 +201,7 @@ def parasite_drain_attack(self: Any) -> None:
     r = np.zeros((3,), dtype=np.float32)
     end = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, f, r, None)
+    mathlib.angle_vectors(self.s.angles, f, r, None)
     offset[:] = (24, 0, 6)
     start = project_source(self.s.origin, offset, f, r)
     end[:] = self.enemy.s.origin
@@ -225,13 +223,13 @@ def parasite_drain_attack(self: Any) -> None:
             g_main.gi.sound(self, CHAN_WEAPON, sounds.suck, 1, ATTN_NORM, 0)
         damage = 2
     g_main.gi.write_byte(SVC_TEMP_ENTITY)
-    g_main.gi.write_byte(TE_PARASITE_ATTACK)
+    g_main.gi.write_byte(TempEvent.PARASITE_ATTACK)
     g_main.gi.write_short(g_main.g_edicts.index(self))
     g_main.gi.write_position(start)
     g_main.gi.write_position(end)
-    g_main.gi.multicast(self.s.origin, MULTICAST_PVS)
-    shared.VectorSubtract(start, end, dir)
-    deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin, damage, 0,
+    g_main.gi.multicast(self.s.origin, Multicast.PVS)
+    mathlib.vector_subtract(start, end, dir)
+    deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN, damage, 0,
              DAMAGE_NO_KNOCKBACK, MOD_UNKNOWN)
 
 

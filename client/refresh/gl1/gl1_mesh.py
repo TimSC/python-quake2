@@ -11,6 +11,7 @@ import OpenGL.GL as GL
 
 from client.refresh import mesh
 from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_light, gl1_main, gl1_misc
+from common import mathlib
 from common.header import shared
 from q2data import md2 as q2md2
 
@@ -64,7 +65,7 @@ def _buffer_model(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray
     buffer.vertex_end = end + count * 3
     if entity.flags & mesh.COLOR_SHELLS:
         # one colour for every vertex
-        rgb = np.array([shared.Q_clamp(int(light[i] * 255), 0, 255) for i in range(3)],
+        rgb = np.array([mathlib.clamp(int(light[i] * 255), 0, 255) for i in range(3)],
                        dtype=np.intp)
     else:
         end = buffer.tex_end
@@ -107,11 +108,11 @@ def _buffer_fans(entity: Any, header: Any, verts: np.ndarray, light: np.ndarray,
             o += 3
             buffer.add_vertex(*lerped[index_xyz][:3])
             if color_only:
-                rgb = [shared.Q_clamp(int(light_list[i] * 255), 0, 255) for i in range(3)]
+                rgb = [mathlib.clamp(int(light_list[i] * 255), 0, 255) for i in range(3)]
             else:
                 buffer.add_tex_coord(s, t)
                 level = dots_list[normals[index_xyz]]
-                rgb = [shared.Q_clamp(int(level * light_list[i] * 255), 0, 255)
+                rgb = [mathlib.clamp(int(level * light_list[i] * 255), 0, 255)
                        for i in range(3)]
             if minlight is not None:
                 rgb = [minlight[c] for c in rgb]

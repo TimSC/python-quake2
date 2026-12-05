@@ -15,8 +15,8 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from client.refresh.ref_shared import ImageType
 from client.refresh.files import pcx
+from client.refresh.ref_shared import ImageType
 from common import clientserver, filesystem
 from q2data import FormatError
 from q2data import images as q2images

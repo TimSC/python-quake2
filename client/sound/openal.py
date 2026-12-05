@@ -21,9 +21,8 @@ from client.header import client as client_h
 from client.sound import music, reverb_presets
 from client.sound import sound as sound_c
 from client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
-from common import clientserver, cmdparser, collision, cvar
+from common import clientserver, cmdparser, collision, cvar, mathlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 # avg US male height / q2PlayerHeight = 1.764 / 56.0 = 0.0315
 # (see PutClientInServer()'s bounding box)
@@ -341,8 +340,8 @@ class OpenALBackend:
         for direction in _REVERB_DIRECTIONS:
             trace = collision.world.box_trace(origin, direction, _ZERO, _ZERO, 0,
                                               shared.MASK_DEADSOLID)
-            shared.VectorSubtract(trace.endpos, origin, length)
-            average += shared_c.VectorLength(length)
+            mathlib.vector_subtract(trace.endpos, origin, length)
+            average += mathlib.vector_length(length)
         average /= 5  # five, as down is near to us
 
         for limit, preset in AUTO_REVERB:
@@ -429,7 +428,7 @@ class OpenALBackend:
 
         if sound_c.system.cvars.doppler.value:
             velocity = cl_entities.entity_sound_velocity(ch.entity)
-            shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
+            mathlib.vector_scale(velocity, METERS_PER_UNIT, velocity)
             source.velocity = al_vector(velocity)
 
         occluded = False
@@ -439,8 +438,8 @@ class OpenALBackend:
                                           0, shared.MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
-                shared.VectorSubtract(origin, sound_c.system.listener.origin, distance)
-                dist = shared_c.VectorLength(distance)
+                mathlib.vector_subtract(origin, sound_c.system.listener.origin, distance)
+                dist = mathlib.vector_length(distance)
 
                 gain = 1.0 - ((dist / 1000) * (1.0 - strength))
                 ch.voice.gain = min(max(gain, 0), 1)
@@ -630,7 +629,7 @@ class OpenALBackend:
 
         if sound_c.system.cvars.doppler.value:
             velocity = cl_entities.view_velocity()
-            shared_c.VectorScale(velocity, METERS_PER_UNIT, velocity)
+            mathlib.vector_scale(velocity, METERS_PER_UNIT, velocity)
             listener.velocity = al_vector(velocity)
 
         self.audio.update()

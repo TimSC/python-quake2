@@ -10,10 +10,10 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.header.shared import ANGLE2SHORT, PITCH, ROLL, YAW
-from common.shared import shared as shared_c
-from common.shared.shared import TO_SHORT, vec3_origin
+from common.header.shared import PITCH, ROLL, YAW
+from common.mathlib import ORIGIN, angle_to_short, to_short
 from game import g_main
 
 MAX_PITCH = 56  # looking further down would put the camera under the floor
@@ -25,7 +25,7 @@ DEAD_VIEW = (-15, 40)  # pitch and roll, looking at a dead target's killer
 
 
 def _trace(start: Any, end: Any, target: Any) -> Any:
-    return g_main.gi.trace(start, vec3_origin, vec3_origin, end, target, shared.MASK_SOLID)
+    return g_main.gi.trace(start, ORIGIN, ORIGIN, end, target, shared.MASK_SOLID)
 
 
 def update_chase_cam(ent: Any) -> None:
@@ -49,17 +49,17 @@ def update_chase_cam(ent: Any) -> None:
     if angles[PITCH] > MAX_PITCH:
         angles[PITCH] = MAX_PITCH
     forward = np.zeros(3, dtype=np.float32)
-    shared_c.AngleVectors(angles, forward, None, None)
-    shared_c.VectorNormalize(forward)
+    mathlib.angle_vectors(angles, forward, None, None)
+    mathlib.vector_normalize(forward)
     camera = np.zeros(3, dtype=np.float32)
-    shared_c.VectorMA(eye, -BEHIND, forward, camera)
+    mathlib.vector_ma(eye, -BEHIND, forward, camera)
     if camera[2] < target.s.origin[2] + ABOVE_FEET:
         camera[2] = target.s.origin[2] + ABOVE_FEET
     if not target.groundentity:
         camera[2] += JUMP_LIFT
 
     goal = np.array(_trace(eye, camera, target).endpos, dtype=np.float32)
-    shared_c.VectorMA(goal, 2, forward, goal)
+    mathlib.vector_ma(goal, 2, forward, goal)
     # pad for floors and ceilings
     for side in (1, -1):
         camera[:] = goal
@@ -70,12 +70,12 @@ def update_chase_cam(ent: Any) -> None:
             goal[2] -= side * FLOOR_PAD
 
     pmove = client.ps.pmove
-    pm_type = shared.pmtype_t.PM_DEAD if target.deadflag else shared.pmtype_t.PM_FREEZE
+    pm_type = shared.PmType.DEAD if target.deadflag else shared.PmType.FREEZE
     pmove.pm_type = pm_type.value
     ent.s.origin[:] = goal
     for i in range(3):
-        pmove.delta_angles[i] = TO_SHORT(
-            ANGLE2SHORT(target.client.v_angle[i] - client.resp.cmd_angles[i]))
+        pmove.delta_angles[i] = to_short(
+            angle_to_short(target.client.v_angle[i] - client.resp.cmd_angles[i]))
 
     if target.deadflag:
         client.ps.viewangles[PITCH], client.ps.viewangles[ROLL] = DEAD_VIEW

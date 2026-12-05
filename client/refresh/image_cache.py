@@ -12,9 +12,8 @@ from typing import Any
 import OpenGL.GL as GL
 
 from client.refresh.ref_shared import ImageType
-from common import clientserver
+from common import clientserver, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 CROSSHAIRS = ("pics/ch1.pcx", "pics/ch2.pcx", "pics/ch3.pcx")
 
@@ -108,7 +107,7 @@ class ImageCache:
         if not origin:
             return None
         name = origin[:255].replace("\\", "/")
-        ext = shared_c.COM_FileExtension(name)
+        ext = stringlib.file_extension(name)
         if not ext:
             return None
         length = len(name) - len(ext) - 1

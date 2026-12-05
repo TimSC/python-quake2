@@ -26,12 +26,13 @@ from common import (
     cvar,
     filesystem,
     frame,
+    mathlib,
     pmove,
+    stringlib,
 )
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from server import context, sv_game, sv_main, sv_save, sv_send, sv_world
 from server.header import server as server_h
 
@@ -48,17 +49,17 @@ svs = server.persistent
 sv = server.level
 
 
-def alloc_baseline(entnum: int) -> shared.entity_state_t | None:
+def alloc_baseline(entnum: int) -> shared.EntityState | None:
     """An entity's baseline, growing the list in powers of two as the C does."""
     if entnum < 0 or entnum > MAX_SV_ENTNUM:
         return None
     if entnum >= sv.numbaselines:
         if sv.numbaselines or entnum >= ALLOC_ENTITIES_MIN:
-            size = shared_c.NextPow2gt(entnum)
+            size = mathlib.next_pow2_above(entnum)
         else:
             size = ALLOC_ENTITIES_MIN
         while len(sv.baselines) < size:
-            sv.baselines.append(shared.entity_state_t())
+            sv.baselines.append(shared.EntityState())
         sv.numbaselines = size
     return sv.baselines[entnum]
 
@@ -98,7 +99,7 @@ def find_index(name: str, start: int, count: int, create: bool) -> int:
         # tell everyone
         sv.multicast.write_char(common_h.SvcOp.CONFIGSTRING)
         sv.multicast.write_config_string(start + i, name)
-        sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
+        sv_send.multicast(mathlib.ORIGIN, shared.Multicast.ALL_R)
     return i
 
 
@@ -123,7 +124,7 @@ def create_baseline() -> None:
         if not ent.s.modelindex and not ent.s.sound and not ent.s.effects:
             continue
         ent.s.number = entnum
-        shared.VectorCopy(ent.s.origin, ent.s.old_origin)
+        mathlib.vector_copy(ent.s.origin, ent.s.old_origin)
         if alloc_baseline(entnum) is not None:
             sv.baselines[entnum] = copy.deepcopy(ent.s)
 
@@ -217,7 +218,7 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     server.game.run_frame()
     server.game.run_frame()
 
-    if checksum != shared_c.atoi(sv.configstrings[shared.CS_MAPCHECKSUM]):
+    if checksum != stringlib.parse_int(sv.configstrings[shared.CS_MAPCHECKSUM]):
         clientserver.error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
 
     _set_state(serverstate)  # every precache is done
@@ -297,7 +298,7 @@ def new_game() -> None:
     svs.spawncount = rand.randk()
     server.make_clients(server.maxclients)
     svs.num_client_entities = int(server.cvars.maxclients.value * common_h.UPDATE_BACKUP * 64)
-    svs.client_entities = [shared.entity_state_t() for _ in range(svs.num_client_entities)]
+    svs.client_entities = [shared.EntityState() for _ in range(svs.num_client_entities)]
 
     # a dedicated single player server still listens
     listen = gamemode == server_h.GAMEMODE_SP if frame.cvars.dedicated.value else False
@@ -312,7 +313,7 @@ def new_game() -> None:
 
     for i in range(server.maxclients):
         server_h.client_number_edict(i).s.number = i + 1
-        svs.clients[i].lastcmd = shared.usercmd_t()
+        svs.clients[i].lastcmd = shared.UserCmd()
 
 
 # the server states of the non-map "levels", by extension
@@ -347,7 +348,7 @@ def start_map(attractloop: bool, levelstring: str, loadgame: bool,
         cvar.Cvar_Set("nextdemo", "")
 
     # the end game screen in coop
-    if cvar.Cvar_VariableValue("coop") and not shared_c.Q_stricmp(level, "victory.pcx"):
+    if cvar.Cvar_VariableValue("coop") and stringlib.caseless_equal(level, "victory.pcx"):
         cvar.Cvar_Set("nextserver", 'gamemap "*base1"')
 
     level, _, spawnpoint = level.partition("$")

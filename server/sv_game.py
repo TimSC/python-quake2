@@ -13,10 +13,9 @@ from __future__ import annotations
 
 from backends.unix import system
 from client import cl_screen
-from common import clientserver, cmdparser, collision, cvar, pmove, zone
+from common import clientserver, cmdparser, collision, cvar, mathlib, pmove, zone
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 from game import api
 from server import context, sv_init, sv_send, sv_world
@@ -90,8 +89,8 @@ def setmodel(ent, name: str) -> None:
     ent.s.modelindex = sv_init.model_index(name)
     if name[0] == "*":
         model = collision.world.inline_model(name)
-        shared.VectorCopy(model.mins, ent.mins)
-        shared.VectorCopy(model.maxs, ent.maxs)
+        mathlib.vector_copy(model.mins, ent.mins)
+        mathlib.vector_copy(model.maxs, ent.maxs)
         sv_world.link_edict(ent)
 
 
@@ -104,7 +103,7 @@ def configstring(index: int, val: str) -> None:
 
     # the statusbar program covers several configstrings
     if shared.CS_STATUSBAR <= index < shared.CS_STATUSBAR_END:
-        space = shared.CS_STATUSBAR_SPACE(index)
+        space = shared.statusbar_space(index)
         if len(val) >= space:
             clientserver.printf("%s: statusbar code too big: %d > %d\n",
                                     "PF_Configstring", len(val), space - 1)
@@ -121,7 +120,7 @@ def configstring(index: int, val: str) -> None:
         multicast.clear()
         multicast.write_char(common_h.SvcOp.CONFIGSTRING)
         multicast.write_config_string(index, val)
-        sv_send.multicast(shared_c.vec3_origin, shared.multicast_t.MULTICAST_ALL_R)
+        sv_send.multicast(mathlib.ORIGIN, shared.Multicast.ALL_R)
 
 
 def _multicast_writer(write):

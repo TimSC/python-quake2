@@ -14,7 +14,7 @@ import OpenGL.GL as GL
 from client.refresh import light, ref_shared
 from client.refresh.files import surf as files_surf
 from client.refresh.gl1 import gl1_buffer, gl1_image, gl1_main
-from common import clientserver
+from common import clientserver, mathlib
 from common.header import shared
 from q2data import bsp as q2bsp
 
@@ -106,16 +106,16 @@ def _add_dynamic_lights(surface: ref_shared.Surface) -> None:
     for number, dlight in enumerate(light.dynamic_lights(refdef)):
         if not surface.dlight_bits & (1 << number):
             continue
-        dist = shared.DotProduct(dlight.origin, plane.normal) - plane.dist
+        dist = mathlib.dot_product(dlight.origin, plane.normal) - plane.dist
         radius = dlight.intensity - abs(dist)  # the highest intensity on the plane
         if radius < ref_shared.DLIGHT_CUTOFF:
             continue
         reach = radius - ref_shared.DLIGHT_CUTOFF
         for i in range(3):
             impact[i] = dlight.origin[i] - plane.normal[i] * dist
-        local_s = (shared.DotProduct(impact, texinfo.vecs[0]) + texinfo.vecs[0][3]
+        local_s = (mathlib.dot_product(impact, texinfo.vecs[0]) + texinfo.vecs[0][3]
                    - surface.texture_mins[0])
-        local_t = (shared.DotProduct(impact, texinfo.vecs[1]) + texinfo.vecs[1][3]
+        local_t = (mathlib.dot_product(impact, texinfo.vecs[1]) + texinfo.vecs[1][3]
                    - surface.texture_mins[1])
         td = np.abs((np.float32(local_t) - TEXEL_STEPS[:height]).astype(np.int32))[:, None]
         sd = np.abs((np.float32(local_s) - TEXEL_STEPS[:width]).astype(np.int32))

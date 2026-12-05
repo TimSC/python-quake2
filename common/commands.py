@@ -13,9 +13,9 @@ import bisect
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from common import stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 BUFFER_SIZE = 32768        # the command buffer (and the deferred copy)
 MAX_LINE = 1024            # one command line, as Cbuf_Execute cuts it
@@ -48,7 +48,7 @@ def tokenize_line(text: str) -> tuple[list[str], str]:
             return argv, args
         if len(argv) == 1:
             args = text[cursor:].rstrip("".join(chr(c) for c in range(33)))
-        token, cursor = shared_c.COM_Parse(text, cursor)
+        token, cursor = stringlib.parse_token(text, cursor)
         if cursor is None:
             return argv, args
         if len(argv) < shared.MAX_STRING_TOKENS:
@@ -171,7 +171,7 @@ class CommandSystem:
             if in_quote or c != "$":
                 i += 1
                 continue
-            token, end = shared_c.COM_Parse(text, i + 1)
+            token, end = stringlib.parse_token(text, i + 1)
             if end is None:
                 i += 1
                 continue

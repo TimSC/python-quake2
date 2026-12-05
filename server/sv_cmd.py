@@ -11,6 +11,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from __future__ import annotations
 
+import socket
 import struct
 
 from backends.unix import network
@@ -22,10 +23,10 @@ from common import (
     filesystem,
     frame,
     netchan,
+    stringlib,
 )
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 from server import sv_init, sv_main, sv_save, sv_send
 from server.header import server as server_h
@@ -69,7 +70,7 @@ def _set_master() -> None:
             continue
         masters[slot] = adr
         if masters[slot].port == 0:
-            masters[slot].port = shared_c.BigShort(common_h.PORT_MASTER)
+            masters[slot].port = socket.htons(common_h.PORT_MASTER)
 
         clientserver.printf("Master server at %s\n", network.address_to_string(masters[slot]))
         clientserver.printf("Sending a ping.\n")
@@ -86,7 +87,7 @@ def find_client(who: str, clients: list) -> server_h.Client | str:
     (so "1abc" is slot 1).
     """
     if who[:1].isdigit():
-        slot = shared_c.atoi(who)
+        slot = stringlib.parse_int(who)
         if slot >= len(clients):
             return f"Bad client slot: {slot}\n"
         if clients[slot].state == CS.FREE:
@@ -109,7 +110,7 @@ def _set_player() -> bool:
 
     if who[:1].isdigit():
         # the C makes a slot current even when it isn't active
-        slot = shared_c.atoi(who)
+        slot = stringlib.parse_int(who)
         if slot < len(clients):
             sv_init.server.set_client(clients[slot])
     if isinstance(found, str):

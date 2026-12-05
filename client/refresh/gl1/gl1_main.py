@@ -34,10 +34,9 @@ from client.refresh.gl1 import (
     gl1_warp,
     qgl,
 )
-from common import clientserver
+from common import clientserver, mathlib, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 REF_VERSION = "Yamagi Quake II OpenGL Refresher"
 
@@ -295,7 +294,7 @@ class View:
     forward: np.ndarray = field(default_factory=_vector)
     right: np.ndarray = field(default_factory=_vector)
     up: np.ndarray = field(default_factory=_vector)
-    frustum: list[Any] = field(default_factory=lambda: [shared.cplane_t() for _ in range(4)])
+    frustum: list[Any] = field(default_factory=lambda: [shared.Plane() for _ in range(4)])
     world_matrix: np.ndarray = field(default_factory=lambda: np.zeros(16, dtype=np.float32))
     # the view's PVS clusters (two, when the view is near water), and last frame's
     cluster: int = -1
@@ -394,8 +393,8 @@ def draw_sprite_model(entity: Any, sprite_model: Any) -> None:
                (frame.height - frame.origin_y, frame.width - frame.origin_x),
                (-frame.origin_y, frame.width - frame.origin_x))
     for point, (along_up, along_right) in zip(points, corners, strict=True):
-        shared_c.VectorMA(entity.origin, along_up, up, point)
-        shared_c.VectorMA(point, along_right, right, point)
+        mathlib.vector_ma(entity.origin, along_up, up, point)
+        mathlib.vector_ma(point, along_right, right, point)
     _draw_arrays(GL.GL_TRIANGLE_FAN, 4, points, tex_coords=_SPRITE_TEX_COORDS)
 
     GL.glDisable(GL.GL_ALPHA_TEST)
@@ -494,8 +493,8 @@ def draw_particle_triangles(count: int, particles: Any, color_table: Any) -> Non
 
     up = _vector()
     right = _vector()
-    shared_c.VectorScale(view.up, 1.5, up)
-    shared_c.VectorScale(view.right, 1.5, right)
+    mathlib.vector_scale(view.up, 1.5, up)
+    mathlib.vector_scale(view.right, 1.5, right)
     origins, colors = _particle_arrays(count, particles, color_table)
     # scaled up with the distance, so they don't disappear
     scale = (origins - view.origin) @ view.forward
@@ -591,7 +590,7 @@ def setup_frame() -> None:
     refdef = view.refdef
     view.frame_count += 1
     view.origin[:] = refdef.vieworg
-    shared_c.AngleVectors(refdef.viewangles, view.forward, view.right, view.up)
+    mathlib.angle_vectors(refdef.viewangles, view.forward, view.right, view.up)
 
     if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
         if view.world_model is None:
@@ -626,7 +625,7 @@ def set_perspective(fov_y: float) -> None:
     """glFrustum for the field of view (gluPerspective's), wobbling under
     water with gl1_waterwarp, and shifted for the stereo eye."""
     refdef = view.refdef
-    z_near = shared.Q_max(cvars.gl_znear.value, 0.1)
+    z_near = mathlib.larger(cvars.gl_znear.value, 0.1)
     z_far = 8192.0 if cvars.r_farsee.value else 4096.0
     aspect = refdef.width / refdef.height
     y_max = z_near * math.tan(fov_y * math.pi / 360.0)
@@ -1057,7 +1056,7 @@ def _version(version_string: str) -> tuple[int, int]:
 
 def init() -> bool:
     global config, state
-    shared_c.Swap_Init()
+    clientserver.print_byte_order()
     # The C loads the renderer again for each vid_restart; this module stays
     # loaded, so what the C has zero (or as compiled) when it's loaded is
     # set again here: the halved turbulence table, the texture state (the
@@ -1087,7 +1086,7 @@ def init() -> bool:
     config.renderer_string = GL.glGetString(GL.GL_RENDERER).decode("ascii", "ignore")
     config.version_string = GL.glGetString(GL.GL_VERSION).decode("ascii", "ignore")
     config.extensions_string = GL.glGetString(GL.GL_EXTENSIONS).decode("ascii", "ignore")
-    config.num_extensions = shared_c.Word_Count(config.extensions_string)
+    config.num_extensions = stringlib.word_count(config.extensions_string)
     clientserver.printf("\nOpenGL features:\n")
     gl1_misc.print_strings(False)
 
@@ -1141,7 +1140,7 @@ def begin_frame(camera_separation: float) -> None:
     # overbright bits: 0, 1, 2 or 4
     overbright = cvars.gl1_overbrightbits
     if overbright.modified:
-        value = shared.Q_clamp(int(overbright.value), 0, 4)
+        value = mathlib.clamp(int(overbright.value), 0, 4)
         if value == 3:
             value = 2
         ri.Cvar_SetValue("gl1_overbrightbits", value)
@@ -1167,7 +1166,7 @@ def begin_frame(camera_separation: float) -> None:
     if draw_buffer.modified:
         draw_buffer.modified = False
         if state.camera_separation == 0 or state.stereo_mode != StereoMode.OPENGL:
-            front = shared_c.Q_stricmp(draw_buffer.string, "GL_FRONT") == 0
+            front = stringlib.caseless_equal(draw_buffer.string, "GL_FRONT")
             GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
 
     filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,
@@ -1213,14 +1212,14 @@ def draw_beam(entity: Any) -> None:
     origin = np.array(entity.origin[:3], dtype=np.float32)
     direction = np.array(entity.oldorigin[:3], dtype=np.float32) - origin
     normalized = direction.copy()
-    if shared_c.VectorNormalize(normalized) == 0:
+    if mathlib.vector_normalize(normalized) == 0:
         return
     perpendicular = _vector()
-    shared_c.PerpendicularVector(perpendicular, normalized)
-    shared_c.VectorScale(perpendicular, entity.frame / 2, perpendicular)
+    mathlib.perpendicular_vector(perpendicular, normalized)
+    mathlib.vector_scale(perpendicular, entity.frame / 2, perpendicular)
     starts = np.zeros((BEAM_SEGMENTS, 3), dtype=np.float32)
     for i in range(BEAM_SEGMENTS):
-        shared_c.RotatePointAroundVector(starts[i], normalized, perpendicular,
+        mathlib.rotate_point_around_vector(starts[i], normalized, perpendicular,
                                          (360.0 / BEAM_SEGMENTS) * i)
         starts[i] += origin
     ends = starts + direction

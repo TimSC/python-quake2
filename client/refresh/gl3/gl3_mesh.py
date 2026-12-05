@@ -17,6 +17,7 @@ from client.refresh import mesh
 from client.refresh.gl3 import gl3_draw, gl3_image, gl3_light, gl3_main, gl3_misc, gl3_shaders
 from client.refresh.gl3.header import hmm, local
 from client.refresh.gl3.header import model as model_h
+from common import mathlib
 from common.header import shared
 from q2data import md2 as q2md2
 
@@ -137,7 +138,7 @@ def _draw_shadow(shadow: _Shadow) -> None:
         count = abs(count)
         piece = np.zeros(count, dtype=model_h.ALIAS_VERTEX)
         for i in range(count):
-            shared.VectorCopy(_lerped[order[o + 2]][0:3], point)
+            mathlib.vector_copy(_lerped[order[o + 2]][0:3], point)
             point[0] -= vector[0] * (point[2] + lheight)
             point[1] -= vector[1] * (point[2] + lheight)
             point[2] = height

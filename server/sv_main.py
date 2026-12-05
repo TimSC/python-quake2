@@ -13,11 +13,10 @@ import struct
 import traceback
 
 from backends.unix import network, system
-from common import clientserver, cvar, errors, filesystem, frame, netchan
+from common import clientserver, cvar, errors, filesystem, frame, infostring, netchan, stringlib
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from server import context, sv_cmd, sv_conless, sv_entities, sv_game, sv_init, sv_send, sv_user
 from server.header import server as server_h
 
@@ -80,7 +79,7 @@ def accept_client(newcl: server_h.Client, adr, qport: int, userinfo: str,
     # the game may refuse the client or change its userinfo
     accepted, userinfo = context.server.game.client_connect(ent, userinfo)
     if not accepted:
-        reason = shared_c.Info_ValueForKey(userinfo, "rejmsg")
+        reason = infostring.value_for_key(userinfo, "rejmsg")
         refusal = f"print\n{reason}\nConnection refused.\n" if reason else \
             "print\nConnection refused.\n"
         netchan.out_of_band_print(common_h.NetSource.SERVER, adr, refusal)
@@ -346,11 +345,11 @@ def userinfo_changed(cl: server_h.Client) -> None:
     # the game may change it
     context.server.game.client_userinfo_changed(server_h.client_edict(cl), cl.userinfo)
 
-    name = shared_c.Info_ValueForKey(cl.userinfo, "name")[:NAME_SIZE - 1]
+    name = infostring.value_for_key(cl.userinfo, "name")[:NAME_SIZE - 1]
     cl.name = "".join(chr(ord(c) & 127) for c in name)  # without the high bit
 
-    rate = shared_c.Info_ValueForKey(cl.userinfo, "rate")
-    cl.rate = min(max(shared_c.atoi(rate), 100), 15000) if rate else 5000
+    rate = infostring.value_for_key(cl.userinfo, "rate")
+    cl.rate = min(max(stringlib.parse_int(rate), 100), 15000) if rate else 5000
 
 
 def SV_Init() -> None:  # noqa: N802

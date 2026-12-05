@@ -9,6 +9,7 @@ it ends, the server is told to go on (``nextserver``).
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+import struct
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,10 +22,9 @@ from client.input import sdl2
 from client.sound import music
 from client.sound import sound as sound_c
 from client.vid import vid
-from common import clientserver, cvar, filesystem
+from common import clientserver, cvar, filesystem, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import FormatError
 from q2data import cinematic as q2cinematic
 from q2data import images as q2images
@@ -71,8 +71,8 @@ def load_still(filename: str) -> StillImage | None:
     if not raw or length <= 4:
         return None
     data = bytes(raw[:length])
-    ident = shared_c.LittleSShort(data[0:2])
-    if shared_c.COM_FileExtension(filename) == "pcx" and ident == PCX_IDENT:
+    ident = struct.unpack("<h", data[0:2])[0]
+    if stringlib.file_extension(filename) == "pcx" and ident == PCX_IDENT:
         return _decode_pcx(filename, data)
     try:
         image = q2images.load_rgba(data)
@@ -84,7 +84,7 @@ def load_still(filename: str) -> StillImage | None:
 
 
 def _read_long(file: Any) -> int:
-    return shared_c.LittleLong(filesystem.read(4, file))
+    return struct.unpack("<I", filesystem.read(4, file))[0]
 
 
 def letterbox(screen_width: int, screen_height: int, width: int,
@@ -157,7 +157,7 @@ class Cinematic:
             command = filesystem.read_chunks(4, 1, file)
         if len(command) != 4:
             return None
-        command = shared_c.LittleLong(command)
+        command = struct.unpack("<I", command)[0]
         if command == LAST_FRAME:
             return None
         if command == PALETTE_CHANGE:
@@ -237,7 +237,7 @@ class Cinematic:
             x, y, w, h = letterbox(screen_width, screen_height, self.width, self.height)
         else:
             x, y, w, h = 0, 0, screen_width, screen_height
-        if shared_c.Q_stricmp(vid.renderer_cvar().string, "soft") == 0:
+        if stringlib.caseless_equal(vid.renderer_cvar().string, "soft"):
             color = self._darkest_color()
             # the software renderer needs its palette back for an RGBA picture
             if self.color_bits == 32:

@@ -227,7 +227,7 @@ def test_radius_from_bounds():
 
 
 def plane(normal, dist):
-    p = shared.cplane_t()
+    p = shared.Plane()
     p.normal[:] = normal
     p.dist = dist
     p.type = 5

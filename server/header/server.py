@@ -109,7 +109,7 @@ class Level:
         self.time = 0  # always framenum * 100 msec
         self.framenum = 0
         self.name = ""  # the map's or the cinematic's
-        self.models = [shared.cmodel_t() for _ in range(shared.MAX_MODELS)]
+        self.models = [shared.InlineModel() for _ in range(shared.MAX_MODELS)]
         self.configstrings_overflow: list[str] = []
         self.configstrings = [""] * shared.MAX_CONFIGSTRINGS
         self.baselines: list[Any] = []  # grown by the baseline for each entity
@@ -128,7 +128,7 @@ class ClientFrame:
     areabytes: int = 0
     areabits: bytearray = field(
         default_factory=lambda: bytearray(q2bsp.MAX_MAP_AREAS // 8))  # the areas it sees
-    ps: Any = field(default_factory=shared.player_state_t)
+    ps: Any = field(default_factory=shared.PlayerState)
     num_entities: int = 0
     first_entity: int = 0  # into the ring of packet entities
     senttime: int = 0  # for the ping

@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, TextIO
 
-from backends.unix import network, system
+from backends.unix import system
 from client import cl_keyboard, cl_main, cl_screen
 from client.vid import vid
 from common import (
@@ -22,13 +22,13 @@ from common import (
     filesystem,
     frame_timing,
     netchan,
+    stringlib,
     zone,
 )
 from common.engine import engine
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from server import sv_main
 
 HELP_ARGS = ("--help", "-h", "-help", "-?", "/?")
@@ -119,7 +119,7 @@ def build_string() -> None:
 
 def check_for_help(argv: list[str]) -> bool:
     """--help (or -h, -?, ...): the help printed, True to exit."""
-    if not any(shared_c.Q_stricmp(arg, h) == 0 for arg in argv[1:] for h in HELP_ARGS):
+    if not any(stringlib.caseless_equal(arg, h) for arg in argv[1:] for h in HELP_ARGS):
         return False
     sys.stdout.write(f"{common_h.APPNAME} v{common_h.YQ2VERSION}\n{HELP_TEXT}")
     return True
@@ -146,7 +146,7 @@ def init() -> None:
 
     # the early subsystems
     argproc.command_line.load(sys.argv)
-    shared_c.Swap_Init()
+    clientserver.print_byte_order()
     cmdparser.Cbuf_Init()
     cmdparser.Cmd_Init()
     cvar.Cvar_Init()

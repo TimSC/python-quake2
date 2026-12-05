@@ -399,7 +399,7 @@ class InputBackend:
                     and paused.value == 0):
                 cmdparser.Cbuf_AddText("ogg toggle\n")
 
-    def move(self, cmd: shared.usercmd_t) -> None:
+    def move(self, cmd: shared.UserCmd) -> None:
         """Adds the mouse's motion to the command: turning, and moving with
         strafe or without mouse look."""
         if not self.mouse_avail:

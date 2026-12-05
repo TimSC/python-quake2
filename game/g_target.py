@@ -13,18 +13,13 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
+from common.header.shared import Multicast, TempEvent
 from game import g_combat, g_main, g_spawn, g_utils, g_weapon
 from game.header import local
 from game.header.game import SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
 from game.player import hud as p_hud
-
-MULTICAST_PVS = shared.multicast_t.MULTICAST_PVS.value
-MULTICAST_PHS = shared.multicast_t.MULTICAST_PHS.value
-TE_EXPLOSION1 = shared.temp_event_t.TE_EXPLOSION1.value
-TE_SPLASH = shared.temp_event_t.TE_SPLASH.value
-TE_LASER_SPARKS = shared.temp_event_t.TE_LASER_SPARKS.value
 
 # spawnflags
 SPEAKER_LOOPED_ON = 1
@@ -73,7 +68,7 @@ def _temp_entity(event: int, origin: Any, multicast: int, *fields: tuple[str, An
 def use_target_tent(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    _temp_entity(ent.style, ent.s.origin, MULTICAST_PVS, ("write_position", ent.s.origin))
+    _temp_entity(ent.style, ent.s.origin, Multicast.PVS, ("write_position", ent.s.origin))
 
 
 def SP_target_temp_entity(ent: Any) -> None:  # noqa: N802
@@ -189,7 +184,7 @@ def SP_target_secret(ent: Any) -> None:  # noqa: N802
     _counted(ent)
     g_main.level.total_secrets += 1
     # a map's bug: this secret has no message
-    if shared_c.Q_stricmp(g_main.level.mapname, "mine3") == 0 and tuple(ent.s.origin) == (
+    if stringlib.caseless_equal(g_main.level.mapname, "mine3") and tuple(ent.s.origin) == (
             280, -2048, -624):
         ent.message = "You have found a secret area."
 
@@ -220,7 +215,8 @@ def SP_target_goal(ent: Any) -> None:  # noqa: N802
 def target_explosion_explode(self: Any) -> None:
     if not self:
         return
-    _temp_entity(TE_EXPLOSION1, self.s.origin, MULTICAST_PHS, ("write_position", self.s.origin))
+    _temp_entity(TempEvent.EXPLOSION1, self.s.origin, Multicast.PHS,
+                 ("write_position", self.s.origin))
     g_combat.deal_radius_damage(self, self.activator, self.dmg, None, self.dmg + 40,
                             local.MOD_EXPLOSIVE)
     # the targets now: the delay was the explosion's
@@ -260,8 +256,8 @@ def use_target_changelevel(self: Any, other: Any, activator: Any) -> None:
             and other is not edicts[0]):
         # no exiting deathmatch: whoever tries dies. The port spared the first
         # player instead of the world
-        g_combat.deal_damage(other, self, self, shared_c.vec3_origin, other.s.origin,
-                          shared_c.vec3_origin, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
+        g_combat.deal_damage(other, self, self, mathlib.ORIGIN, other.s.origin,
+                          mathlib.ORIGIN, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
         return
     if g_main.deathmatch.value and activator and activator.client:
         g_main.gi.bprintf(shared.PRINT_HIGH, "%s exited the level.\n",
@@ -279,8 +275,8 @@ def SP_target_changelevel(ent: Any) -> None:  # noqa: N802
         g_utils.free_edict(ent)
         return
     # a map's bug: fact1's secret exit goes to fact3's secret spot
-    if (shared_c.Q_stricmp(g_main.level.mapname, "fact1") == 0
-            and shared_c.Q_stricmp(ent.map, "fact3") == 0):
+    if (stringlib.caseless_equal(g_main.level.mapname, "fact1")
+            and stringlib.caseless_equal(ent.map, "fact3")):
         ent.map = "fact3$secret1"
     ent.use = use_target_changelevel
     ent.svflags = SVF_NOCLIENT
@@ -292,7 +288,7 @@ def SP_target_changelevel(ent: Any) -> None:  # noqa: N802
 def use_target_splash(self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    _temp_entity(TE_SPLASH, self.s.origin, MULTICAST_PVS, ("write_byte", self.count),
+    _temp_entity(TempEvent.SPLASH, self.s.origin, Multicast.PVS, ("write_byte", self.count),
                  ("write_position", self.s.origin), ("write_dir", self.movedir),
                  ("write_byte", self.sounds))
     if self.dmg:
@@ -336,13 +332,13 @@ def SP_target_spawner(self: Any) -> None:  # noqa: N802
     self.use = use_target_spawner
     self.svflags = SVF_NOCLIENT
     # a map's bug (from KMQuake2): fact2's spawner is in the floor
-    if not shared_c.Q_stricmp(g_main.level.mapname, "fact2") and shared_c.VectorCompare(
+    if stringlib.caseless_equal(g_main.level.mapname, "fact2") and mathlib.vectors_equal(
             self.s.origin, np.array(FACT2_BAD_SPAWNER, dtype=np.float32)):
         up = np.array((0, 0, 1), dtype=np.float32)
-        shared_c.VectorMA(self.s.origin, -8, up, self.s.origin)
+        mathlib.vector_ma(self.s.origin, -8, up, self.s.origin)
     if self.speed:
         g_utils.set_movedir(self)
-        shared_c.VectorScale(self.movedir, self.speed, self.movedir)
+        mathlib.vector_scale(self.movedir, self.speed, self.movedir)
 
 
 # target_blaster: fires a blaster bolt
@@ -418,16 +414,16 @@ def target_laser_think(self: Any) -> None:
     if self.enemy:
         # follows the target; sparks once more when it moves
         last_movedir = self.movedir.copy()
-        point = shared_c.vec3_origin.copy()
-        shared_c.VectorMA(self.enemy.absmin, 0.5, self.enemy.size, point)
-        shared.VectorSubtract(point, self.s.origin, self.movedir)
-        shared_c.VectorNormalize(self.movedir)
-        if not shared_c.VectorCompare(self.movedir, last_movedir):
+        point = mathlib.ORIGIN.copy()
+        mathlib.vector_ma(self.enemy.absmin, 0.5, self.enemy.size, point)
+        mathlib.vector_subtract(point, self.s.origin, self.movedir)
+        mathlib.vector_normalize(self.movedir)
+        if not mathlib.vectors_equal(self.movedir, last_movedir):
             self.spawnflags |= LASER_SPARKS
     ignore = self
     start = self.s.origin.copy()
-    end = shared_c.vec3_origin.copy()
-    shared_c.VectorMA(start, LASER_RANGE, self.movedir, end)
+    end = mathlib.ORIGIN.copy()
+    mathlib.vector_ma(start, LASER_RANGE, self.movedir, end)
     while True:
         trace = gi.trace(start, None, None, end, ignore, LASER_CONTENTS)
         hit = trace.ent
@@ -435,13 +431,13 @@ def target_laser_think(self: Any) -> None:
             break
         if hit.takedamage and not (hit.flags & local.FL_IMMUNE_LASER):
             g_combat.deal_damage(hit, self, self.activator, self.movedir, trace.endpos,
-                              shared_c.vec3_origin, self.dmg, 1, local.DAMAGE_ENERGY,
+                              mathlib.ORIGIN, self.dmg, 1, local.DAMAGE_ENERGY,
                               local.MOD_TARGET_LASER)
         # through monsters and players, to the first other thing
         if not (hit.svflags & SVF_MONSTER) and not hit.client:
             if self.spawnflags & LASER_SPARKS:
                 self.spawnflags &= ~LASER_SPARKS
-                _temp_entity(TE_LASER_SPARKS, trace.endpos, MULTICAST_PVS,
+                _temp_entity(TempEvent.LASER_SPARKS, trace.endpos, Multicast.PVS,
                              ("write_byte", sparks), ("write_position", trace.endpos),
                              ("write_dir", trace.plane.normal), ("write_byte", self.s.skinnum))
             break

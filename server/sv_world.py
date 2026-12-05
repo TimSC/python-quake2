@@ -16,9 +16,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from common import clientserver, collision
+from common import clientserver, collision, mathlib
 from common.header import shared
-from common.shared import shared as shared_c
 from game.header import game as game_h
 from server import sv_init
 from server.header import server as server_h
@@ -81,7 +80,7 @@ def unlink_edict(ent) -> None:
 
 
 def _solid_encoding(ent) -> int:
-    """The size of an entity's box as the clients predict it (entity_state_t.solid)."""
+    """The size of an entity's box as the clients predict it (EntityState.solid)."""
     if ent.solid == game_h.SOLID_BBOX and not (ent.svflags & game_h.SVF_DEADMONSTER):
         xy = min(max(int(ent.maxs[0] / 8), 1), 31)  # x and y taken as equal and symmetric
         down = min(max(int(-ent.mins[2] / 8), 1), 31)  # z isn't symmetric
@@ -101,8 +100,8 @@ def _set_abs_box(ent) -> None:
             ent.absmin[i] = ent.s.origin[i] - radius
             ent.absmax[i] = ent.s.origin[i] + radius
     else:
-        shared.VectorAdd(ent.s.origin, ent.mins, ent.absmin)
-        shared.VectorAdd(ent.s.origin, ent.maxs, ent.absmax)
+        mathlib.vector_add(ent.s.origin, ent.mins, ent.absmin)
+        mathlib.vector_add(ent.s.origin, ent.maxs, ent.absmax)
 
     # moves are clipped an epsilon from an edge, so boxes that nearly touch
     # are checked too
@@ -163,13 +162,13 @@ def link_edict(ent) -> None:
     if not ent.inuse:
         return
 
-    shared.VectorSubtract(ent.maxs, ent.mins, ent.size)
+    mathlib.vector_subtract(ent.maxs, ent.mins, ent.size)
     ent.s.solid = _solid_encoding(ent)  # for the clients' prediction
     _set_abs_box(ent)
     _set_areas_and_clusters(ent)
 
     if not ent.linkcount:
-        shared.VectorCopy(ent.s.origin, ent.s.old_origin)  # the first time: a valid old origin
+        mathlib.vector_copy(ent.s.origin, ent.s.old_origin)  # the first time: a valid old origin
     ent.linkcount += 1
 
     if ent.solid == game_h.SOLID_NOT:
@@ -265,7 +264,7 @@ class _MoveClip:
     maxs2: np.ndarray
     passedict: object
     contentmask: int
-    trace: shared.trace_t
+    trace: shared.Trace
     boxmins: np.ndarray = field(default_factory=lambda: np.zeros((3,), dtype=np.float32))
     boxmaxs: np.ndarray = field(default_factory=lambda: np.zeros((3,), dtype=np.float32))
 
@@ -287,7 +286,7 @@ def _clip_move_to_entities(clip: _MoveClip) -> None:
                 and touch.svflags & game_h.SVF_DEADMONSTER):
             continue
 
-        angles = touch.s.angles if touch.solid == game_h.SOLID_BSP else shared_c.vec3_origin
+        angles = touch.s.angles if touch.solid == game_h.SOLID_BSP else mathlib.ORIGIN
         monster = touch.svflags & game_h.SVF_MONSTER
         trace = collision.world.transformed_box_trace(clip.start, clip.end,
                                                  clip.mins2 if monster else clip.mins,
@@ -315,15 +314,15 @@ def _trace_bounds(start, mins, maxs, end, boxmins, boxmaxs) -> None:
             boxmaxs[i] = start[i] + maxs[i] + 1
 
 
-def trace(start, mins, maxs, end, passedict, contentmask: int) -> shared.trace_t:
+def trace(start, mins, maxs, end, passedict, contentmask: int) -> shared.Trace:
     """Moves a box (mins/maxs, None for a point) through the world from start to end.
 
     passedict, and the entities it owns, are not checked.
     """
     if mins is None:
-        mins = shared_c.vec3_origin
+        mins = mathlib.ORIGIN
     if maxs is None:
-        maxs = shared_c.vec3_origin
+        maxs = mathlib.ORIGIN
 
     world_trace = collision.world.box_trace(start, end, mins, maxs, 0, contentmask)
     world_trace.ent = sv_init.server.game.edicts[0]

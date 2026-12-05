@@ -13,10 +13,10 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.header.shared import PITCH, YAW
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
+from common.mathlib import ORIGIN
 from game import g_ai, g_combat, g_items, g_main, g_monster, g_utils, g_weapon
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_BSP, SVF_MONSTER
@@ -61,7 +61,7 @@ def turret_blocked(self: Any, other: Any) -> None:
     if not self or not other or not other.takedamage:
         return
     attacker = self.teammaster.owner or self.teammaster
-    g_combat.deal_damage(other, self, attacker, vec3_origin, other.s.origin, vec3_origin,
+    g_combat.deal_damage(other, self, attacker, ORIGIN, other.s.origin, ORIGIN,
                          self.teammaster.dmg, CRUSH_KNOCKBACK, 0, local.MOD_CRUSH)
 
 
@@ -70,10 +70,10 @@ def _fire(self: Any) -> None:
     right = np.zeros(3, dtype=np.float32)
     up = np.zeros(3, dtype=np.float32)
     start = np.zeros(3, dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, up)
-    shared_c.VectorMA(self.s.origin, self.move_origin[0], forward, start)
-    shared_c.VectorMA(start, self.move_origin[1], right, start)
-    shared_c.VectorMA(start, self.move_origin[2], up, start)
+    mathlib.angle_vectors(self.s.angles, forward, right, up)
+    mathlib.vector_ma(self.s.origin, self.move_origin[0], forward, start)
+    mathlib.vector_ma(start, self.move_origin[1], right, start)
+    mathlib.vector_ma(start, self.move_origin[2], up, start)
     # whole numbers, as the C's ints (the port kept the fractions)
     damage = int(100 + local.random() * 50)
     speed = int(550 + 50 * g_main.skill.value)
@@ -110,7 +110,7 @@ def _carry_driver(self: Any, driver: Any) -> None:
     target[0] = _snap_to_eighths(self.s.origin[0] + math.cos(angle) * driver.move_origin[0])
     target[1] = _snap_to_eighths(self.s.origin[1] + math.sin(angle) * driver.move_origin[0])
     target[2] = driver.s.origin[2]
-    shared.VectorSubtract(target, driver.s.origin, move)
+    mathlib.vector_subtract(target, driver.s.origin, move)
     driver.velocity[0] = move[0] * 1.0 / local.FRAMETIME
     driver.velocity[1] = move[1] * 1.0 / local.FRAMETIME
     angle = self.s.angles[PITCH] * (math.pi * 2 / 360)
@@ -125,12 +125,12 @@ def turret_breach_think(self: Any) -> None:
     if not self:
         return
     current = np.zeros(3, dtype=np.float32)
-    shared.VectorCopy(self.s.angles, current)
+    mathlib.vector_copy(self.s.angles, current)
     _normalize_angles(current)
     _clamp_aim(self)
 
     delta = np.zeros(3, dtype=np.float32)
-    shared.VectorSubtract(self.move_angles, current, delta)
+    mathlib.vector_subtract(self.move_angles, current, delta)
     delta[0] = _wrap(delta[0])
     delta[1] = _wrap(delta[1])
     delta[2] = 0
@@ -140,7 +140,7 @@ def turret_breach_think(self: Any) -> None:
             delta[i] = turn
         if delta[i] < -1 * turn:
             delta[i] = -1 * turn
-    shared_c.VectorScale(delta, 1.0 / local.FRAMETIME, self.avelocity)
+    mathlib.vector_scale(delta, 1.0 / local.FRAMETIME, self.avelocity)
     self.nextthink = g_main.level.time + local.FRAMETIME
 
     ent = self.teammaster
@@ -162,7 +162,7 @@ def turret_breach_finish_init(self: Any) -> None:
         g_main.gi.dprintf(f"{self.classname} at {g_utils.vtos(self.s.origin)} needs a target\n")
     else:
         self.target_ent = g_utils.pick_target(self.target)
-        shared.VectorSubtract(self.target_ent.s.origin, self.s.origin, self.move_origin)
+        mathlib.vector_subtract(self.target_ent.s.origin, self.s.origin, self.move_origin)
         g_utils.free_edict(self.target_ent)
     self.teammaster.dmg = self.dmg
     self.think = turret_breach_think
@@ -253,9 +253,9 @@ def turret_driver_think(self: Any) -> None:
 
     target = np.zeros(3, dtype=np.float32)
     to_target = np.zeros(3, dtype=np.float32)
-    shared.VectorCopy(self.enemy.s.origin, target)
+    mathlib.vector_copy(self.enemy.s.origin, target)
     target[2] += self.enemy.viewheight
-    shared.VectorSubtract(target, self.target_ent.s.origin, to_target)
+    mathlib.vector_subtract(target, self.target_ent.s.origin, to_target)
     self.target_ent.move_angles[:] = g_utils.vector_to_angles(to_target)
 
     if level.time < info.attack_finished:
@@ -276,14 +276,14 @@ def turret_driver_link(self: Any) -> None:
     gun = self.target_ent = g_utils.pick_target(self.target)
     gun.owner = self
     gun.teammaster.owner = self
-    shared.VectorCopy(gun.s.angles, self.s.angles)
+    mathlib.vector_copy(gun.s.angles, self.s.angles)
 
     offset = np.zeros(3, dtype=np.float32)
     offset[0] = gun.s.origin[0] - self.s.origin[0]
     offset[1] = gun.s.origin[1] - self.s.origin[1]
     offset[2] = 0
-    self.move_origin[0] = shared_c.VectorLength(offset)
-    shared.VectorSubtract(self.s.origin, gun.s.origin, offset)
+    self.move_origin[0] = mathlib.vector_length(offset)
+    mathlib.vector_subtract(self.s.origin, gun.s.origin, offset)
     angles = g_utils.vector_to_angles(offset)
     _normalize_angles(angles)
     self.move_origin[1] = angles[1]
@@ -306,8 +306,8 @@ def SP_turret_driver(self: Any) -> None:  # noqa: N802
     self.movetype = local.MOVETYPE_PUSH
     self.solid = SOLID_BBOX
     self.s.modelindex = g_main.gi.modelindex("models/monsters/infantry/tris.md2")
-    shared.VectorSet(self.mins, -16, -16, -24)
-    shared.VectorSet(self.maxs, 16, 16, 32)
+    mathlib.vector_set(self.mins, -16, -16, -24)
+    mathlib.vector_set(self.maxs, 16, 16, 32)
     self.health = 100
     self.gib_health = 0
     self.mass = 200
@@ -321,7 +321,7 @@ def SP_turret_driver(self: Any) -> None:  # noqa: N802
     self.takedamage = local.DAMAGE_AIM
     self.use = g_monster.monster_use
     self.clipmask = shared.MASK_MONSTERSOLID
-    shared.VectorCopy(self.s.origin, self.s.old_origin)
+    mathlib.vector_copy(self.s.origin, self.s.old_origin)
     self.monsterinfo.aiflags |= local.AI_STAND_GROUND | local.AI_DUCKED
     item = g_main.st.item
     if item:

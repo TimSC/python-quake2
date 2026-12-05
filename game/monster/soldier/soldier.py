@@ -11,16 +11,10 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.header.shared import (
-    ATTN_IDLE,
-    ATTN_NORM,
-    CHAN_VOICE,
-    CHAN_WEAPON,
-    EF_BLASTER,
-)
+from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_BLASTER
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -182,23 +176,23 @@ def soldier_fire(self: Any, flash_number: Any) -> None:
         flash_index = shotgun_flash[flash_number]
     else:
         flash_index = machinegun_flash[flash_number]
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_index], forward, right)
     if (flash_number == 5) or (flash_number == 6):
         aim[:] = forward
     else:
         end[:] = self.enemy.s.origin
         end[2] += self.enemy.viewheight
-        shared.VectorSubtract(end, start, aim)
+        mathlib.vector_subtract(end, start, aim)
         dir = vector_to_angles(aim)
-        shared_c.AngleVectors(dir, forward, right, up)
+        mathlib.angle_vectors(dir, forward, right, up)
         r = crandom() * 1000
         u = crandom() * 500
-        shared_c.VectorMA(start, 8192, forward, end)
-        shared_c.VectorMA(end, r, right, end)
-        shared_c.VectorMA(end, u, up, end)
-        shared.VectorSubtract(end, start, aim)
-        shared_c.VectorNormalize(aim)
+        mathlib.vector_ma(start, 8192, forward, end)
+        mathlib.vector_ma(end, r, right, end)
+        mathlib.vector_ma(end, u, up, end)
+        mathlib.vector_subtract(end, start, aim)
+        mathlib.vector_normalize(aim)
     if self.s.skinnum <= 1:
         monster_fire_blaster(self, start, aim, 5, 600, flash_index, EF_BLASTER)
     elif self.s.skinnum <= 3:

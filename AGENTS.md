@@ -178,6 +178,6 @@ help when reading it:
 - unported C kept in `"""` blocks;
 - port-only changes marked `Q2PORT`.
 
-The module import names in that code (`shared`, `shared_c`, `common_h`,
-`sound_c`, ...) always mean the same C file. `scripts/yq_*.py` and
+The module import names in that code (`common_h`, `sound_c`, ...) always
+mean the same C file. `scripts/yq_*.py` and
 `docs/yquake2_plan.md` document that work. Don't add new code in that style.

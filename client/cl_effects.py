@@ -19,11 +19,10 @@ import numpy as np
 from client import cl_lights, cl_main, cl_particles, cl_tempentities
 from client.header import client as client_h
 from client.sound import sound as sound_c
-from common import clientserver, netchan, sizebuf
+from common import clientserver, mathlib, netchan, sizebuf
 from common.header import common as common_h
 from common.header import shared
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 
 GRAVITY = cl_particles.GRAVITY
 INSTANT = cl_particles.INSTANT
@@ -44,9 +43,9 @@ def _trail_start(start: np.ndarray, end: np.ndarray,
     move = _vector()
     move[:] = start
     vec = _vector()
-    shared.VectorSubtract(end, start, vec)
-    length = shared_c.VectorNormalize(vec)
-    shared_c.VectorScale(vec, spacing, vec)
+    mathlib.vector_subtract(end, start, vec)
+    length = mathlib.vector_normalize(vec)
+    mathlib.vector_scale(vec, spacing, vec)
     return move, vec, length
 
 
@@ -76,10 +75,10 @@ def normal_vectors(forward: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     right[1] = -forward[0]
     right[2] = forward[1]
     right[0] = forward[2]
-    d = shared.DotProduct(right, forward)
-    shared_c.VectorMA(right, -d, forward, right)
-    shared_c.VectorNormalize(right)
-    shared_c.CrossProduct(right, forward, up)
+    d = mathlib.dot_product(right, forward)
+    mathlib.vector_ma(right, -d, forward, right)
+    mathlib.vector_normalize(right)
+    mathlib.cross_product(right, forward, up)
     return right, up
 
 
@@ -88,7 +87,7 @@ def _random_direction() -> np.ndarray:
     direction[0] = rand.crandk()
     direction[1] = rand.crandk()
     direction[2] = rand.crandk()
-    shared_c.VectorNormalize(direction)
+    mathlib.vector_normalize(direction)
     return direction
 
 
@@ -192,9 +191,9 @@ def add_muzzle_flash() -> None:
     light = cl_lights.dynamic_lights.alloc(entity, time)
     forward, right = _vector(), _vector()
     light.origin[:] = player.current.origin
-    shared_c.AngleVectors(player.current.angles, forward, right, None)
-    shared_c.VectorMA(light.origin, 18, forward, light.origin)
-    shared_c.VectorMA(light.origin, 16, right, light.origin)
+    mathlib.angle_vectors(player.current.angles, forward, right, None)
+    mathlib.vector_ma(light.origin, 18, forward, light.origin)
+    mathlib.vector_ma(light.origin, 16, right, light.origin)
     light.radius = (100.0 if silenced else 200.0) + (rand.randk() & 31)
     light.minlight = 32
     light.die = time
@@ -342,7 +341,7 @@ def add_monster_muzzle_flash() -> None:
 
     # where the flash is, from the monster's flash point table
     forward, right = _vector(), _vector()
-    shared_c.AngleVectors(monster.current.angles, forward, right, None)
+    mathlib.angle_vectors(monster.current.angles, forward, right, None)
     offset = flash.MONSTER_FLASH_OFFSET[flash_number]
     current = monster.current.origin
     origin = _vector()
@@ -366,7 +365,7 @@ def add_monster_muzzle_flash() -> None:
     if kind.duration:
         light.die = time + kind.duration
     if kind.puff:
-        cl_particles.particle_effect(origin, shared_c.vec3_origin, 0, 40)
+        cl_particles.particle_effect(origin, mathlib.ORIGIN, 0, 40)
     if kind.smoke:
         cl_tempentities.temp_entities.smoke_and_flash(origin)
     if kind.sound:
@@ -378,7 +377,7 @@ def add_monster_muzzle_flash() -> None:
 # --- bursts
 
 
-def teleporter_particles(ent: shared.entity_state_t) -> None:
+def teleporter_particles(ent: shared.EntityState) -> None:
     """The sparkles rising from a teleporter pad."""
     time = cl_main.cl.time
     for _ in range(8):
@@ -537,8 +536,8 @@ def teleport_particles(org: np.ndarray) -> None:
                 direction[0] = j * 8.0
                 direction[1] = i * 8.0
                 direction[2] = k * 8.0
-                shared_c.VectorNormalize(direction)
-                shared_c.VectorScale(direction, 50 + (rand.randk() & 63), p.vel)
+                mathlib.vector_normalize(direction)
+                mathlib.vector_scale(direction, 50 + (rand.randk() & 63), p.vel)
                 p.accel[0] = p.accel[1] = 0
                 p.accel[2] = -GRAVITY
 
@@ -552,8 +551,8 @@ def widow_splash(org: np.ndarray) -> None:
         p.time = time
         p.color = BURST_COLORS[rand.randk() & 3]
         direction = _random_direction()
-        shared_c.VectorMA(org, 45.0, direction, p.org)
-        shared_c.VectorMA(shared_c.vec3_origin, 40.0, direction, p.vel)
+        mathlib.vector_ma(org, 45.0, direction, p.org)
+        mathlib.vector_ma(mathlib.ORIGIN, 40.0, direction, p.vel)
         p.accel[0] = p.accel[1] = 0
         p.alpha = 1.0
         p.alphavel = -0.8 / (0.5 + rand.frandk() * 0.3)
@@ -572,7 +571,7 @@ def _shell(origin: np.ndarray, count: int, radius: float,
         p.alpha = 1.0
         p.alphavel = INSTANT
         p.color = color if isinstance(color, int) else color()
-        shared_c.VectorMA(origin, radius, _random_direction(), p.org)
+        mathlib.vector_ma(origin, radius, _random_direction(), p.org)
 
 
 def tracker_shell(origin: np.ndarray) -> None:
@@ -608,11 +607,11 @@ def _plume(org: np.ndarray, direction: np.ndarray, color: int, count: int, magni
         p.color = color + (rand.randk() & 7)
         for j in range(3):
             p.org[j] = org[j] + magnitude * 0.1 * rand.crandk()
-        shared_c.VectorScale(direction, magnitude, p.vel)
+        mathlib.vector_scale(direction, magnitude, p.vel)
         d = rand.crandk() * magnitude / 3
-        shared_c.VectorMA(p.vel, d, right, p.vel)
+        mathlib.vector_ma(p.vel, d, right, p.vel)
         d = rand.crandk() * magnitude / 3
-        shared_c.VectorMA(p.vel, d, up, p.vel)
+        mathlib.vector_ma(p.vel, d, up, p.vel)
         p.accel[0] = p.accel[1] = 0
         p.accel[2] = gravity
         p.alpha = 1.0
@@ -780,8 +779,8 @@ def rail_trail(start: np.ndarray, end: np.ndarray) -> None:
     move = _vector()
     move[:] = start
     vec = _vector()
-    shared.VectorSubtract(end, start, vec)
-    length = int(shared_c.VectorNormalize(vec))
+    mathlib.vector_subtract(end, start, vec)
+    length = int(mathlib.vector_normalize(vec))
     right, up = normal_vectors(vec)
     time = cl_main.cl.time
     direction = _vector()
@@ -792,8 +791,8 @@ def rail_trail(start: np.ndarray, end: np.ndarray) -> None:
         p.time = time
         p.accel[:] = 0
         d = i * 0.1
-        shared_c.VectorScale(right, math.cos(d), direction)
-        shared_c.VectorMA(direction, math.sin(d), up, direction)
+        mathlib.vector_scale(right, math.cos(d), direction)
+        mathlib.vector_ma(direction, math.sin(d), up, direction)
         p.alpha = 1.0
         p.alphavel = -1.0 / (1 + rand.frandk() * 0.2)
         p.color = 0x74 + (rand.randk() & 7)
@@ -804,7 +803,7 @@ def rail_trail(start: np.ndarray, end: np.ndarray) -> None:
 
     # the core
     spacing = 0.75
-    shared_c.VectorScale(vec, spacing, vec)
+    mathlib.vector_scale(vec, spacing, vec)
     move[:] = start
     for _ in _countdown(length, spacing, whole=True):
         p = cl_particles.particles.new()
@@ -934,9 +933,9 @@ def tracker_trail(start: np.ndarray, end: np.ndarray, color: int) -> None:
     forward[:] = vec
     angle_dir = _vector()
     right, up = _vector(), _vector()
-    shared_c.AngleVectors2(forward, angle_dir)
-    shared_c.AngleVectors(angle_dir, forward, right, up)
-    shared_c.VectorScale(vec, 3, vec)
+    mathlib.vector_to_angles(forward, angle_dir)
+    mathlib.angle_vectors(angle_dir, forward, right, up)
+    mathlib.vector_scale(vec, 3, vec)
     time = cl_main.cl.time
     for _ in _countdown(length, 3):
         p = cl_particles.particles.new()
@@ -947,8 +946,8 @@ def tracker_trail(start: np.ndarray, end: np.ndarray, color: int) -> None:
         p.alpha = 1.0
         p.alphavel = -2.0
         p.color = color
-        dist = shared.DotProduct(move, forward)
-        shared_c.VectorMA(move, 8 * math.cos(dist), up, p.org)
+        dist = mathlib.dot_product(move, forward)
+        mathlib.vector_ma(move, 8 * math.cos(dist), up, p.org)
         for j in range(3):
             p.vel[j] = 0
             p.accel[j] = 0
@@ -959,24 +958,24 @@ def tracker_trail(start: np.ndarray, end: np.ndarray, color: int) -> None:
 def heatbeam(start: np.ndarray, forward: np.ndarray) -> None:
     """The rings around the player's heat beam."""
     end = _vector()
-    shared_c.VectorMA(start, 4096, forward, end)
+    mathlib.vector_ma(start, 4096, forward, end)
     move = _vector()
     move[:] = start
     vec = _vector()
-    shared.VectorSubtract(end, start, vec)
-    length = shared_c.VectorNormalize(vec)
+    mathlib.vector_subtract(end, start, vec)
+    length = mathlib.vector_normalize(vec)
     right = _vector()
     up = _vector()
     right[:] = cl_main.cl.v_right
     up[:] = cl_main.cl.v_up
-    shared_c.VectorMA(move, -0.5, right, move)
-    shared_c.VectorMA(move, -0.5, up, move)
+    mathlib.vector_ma(move, -0.5, right, move)
+    mathlib.vector_ma(move, -0.5, up, move)
     time = cl_main.cl.time
     ltime = cl_main.cl.time / 1000.0
     step = 32.0
     start_pt = math.fmod(ltime * 96.0, step)
-    shared_c.VectorMA(move, start_pt, vec, move)
-    shared_c.VectorScale(vec, step, vec)
+    mathlib.vector_ma(move, start_pt, vec, move)
+    mathlib.vector_scale(vec, step, vec)
     rstep = math.pi / 10.0
     direction = _vector()
     i = start_pt
@@ -996,11 +995,11 @@ def heatbeam(start: np.ndarray, forward: np.ndarray) -> None:
             s = math.sin(rot) * variance
             # trimmed near the start, so it looks like it starts at the origin
             if i < 10:
-                shared_c.VectorScale(right, c * (i / 10.0), direction)
-                shared_c.VectorMA(direction, s * (i / 10.0), up, direction)
+                mathlib.vector_scale(right, c * (i / 10.0), direction)
+                mathlib.vector_ma(direction, s * (i / 10.0), up, direction)
             else:
-                shared_c.VectorScale(right, c, direction)
-                shared_c.VectorMA(direction, s, up, direction)
+                mathlib.vector_scale(right, c, direction)
+                mathlib.vector_ma(direction, s, up, direction)
             p.alpha = 0.5
             p.alphavel = -1000.0
             p.color = 223 - (rand.randk() & 7)
@@ -1100,8 +1099,8 @@ def bfg_particles(ent: Any) -> None:
         p = _orbit_particle(ent.origin, i, ltime, _orbit(i, ltime), time)
         if p is None:
             return
-        shared.VectorSubtract(p.org, ent.origin, v)
-        dist = shared_c.VectorLength(v) / 90.0
+        mathlib.vector_subtract(p.org, ent.origin, v)
+        dist = mathlib.vector_length(v) / 90.0
         p.color = math.floor(0xD0 + dist * 7)
         p.colorvel = 0
         p.alpha = 1.0 - dist
@@ -1154,8 +1153,8 @@ def trap_particles(ent: Any) -> None:
                 direction[0] = j * 8.0
                 direction[1] = i * 8.0
                 direction[2] = k * 8.0
-                shared_c.VectorNormalize(direction)
-                shared_c.VectorScale(direction, 50 + (rand.randk() & 63), p.vel)
+                mathlib.vector_normalize(direction)
+                mathlib.vector_scale(direction, 50 + (rand.randk() & 63), p.vel)
                 p.accel[0] = p.accel[1] = 0
                 p.accel[2] = -GRAVITY
 
@@ -1181,32 +1180,32 @@ def color_flash(pos: np.ndarray, entity: int, intensity: float, r: float, g: flo
 # --- entity events
 
 
-def _event_sound(ent: shared.entity_state_t, name: str, channel: int,
+def _event_sound(ent: shared.EntityState, name: str, channel: int,
                  attenuation: float) -> None:
     sound_c.system.start_sound(None, ent.number, channel, sound_c.system.register(name), 1,
                          attenuation, 0)
 
 
-def entity_event(ent: shared.entity_state_t) -> None:
+def entity_event(ent: shared.EntityState) -> None:
     """The sound (and particles) of an event on an entity this frame."""
-    event = shared.entity_event_t
-    if ent.event == event.EV_ITEM_RESPAWN.value:
+    event = shared.EntityEvent
+    if ent.event == event.ITEM_RESPAWN:
         _event_sound(ent, "items/respawn1.wav", shared.CHAN_WEAPON, shared.ATTN_IDLE)
         item_respawn_particles(ent.origin)
-    elif ent.event == event.EV_PLAYER_TELEPORT.value:
+    elif ent.event == event.PLAYER_TELEPORT:
         _event_sound(ent, "misc/tele1.wav", shared.CHAN_WEAPON, shared.ATTN_IDLE)
         teleport_particles(ent.origin)
-    elif ent.event == event.EV_FOOTSTEP.value:
+    elif ent.event == event.FOOTSTEP:
         if cl_main.client.cvars.footsteps.value:
             sound_c.system.start_sound(None, ent.number, shared.CHAN_BODY,
                                  cl_tempentities.temp_entities.random_footstep(), 1,
                                  shared.ATTN_NORM, 0)
-    elif ent.event == event.EV_FALLSHORT.value:
+    elif ent.event == event.FALLSHORT:
         _event_sound(ent, "player/land1.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
-    elif ent.event == event.EV_FALL.value:
+    elif ent.event == event.FALL:
         # `*` is the player model's own sound
         _event_sound(ent, "*fall2.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
-    elif ent.event == event.EV_FALLFAR.value:
+    elif ent.event == event.FALLFAR:
         _event_sound(ent, "*fall1.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
 
 

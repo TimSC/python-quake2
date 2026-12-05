@@ -11,8 +11,7 @@ from typing import Any
 import numpy as np
 
 from client.refresh import ref_shared
-from common.header import shared
-from common.shared import shared as shared_c
+from common import mathlib
 from q2data import bsp as q2bsp
 
 _NO_LIGHTMAP = ref_shared.SURF_DRAWTURB | ref_shared.SURF_DRAWSKY
@@ -27,7 +26,7 @@ def mark_surface_lights(surfaces: list[Any], light: Any, bit: int, node: Any, fr
         if reset_all and surface.dlight_frame != frame:
             surface.dlight_bits = 0
             surface.dlight_frame = frame
-        dist = shared.DotProduct(light.origin, surface.plane.normal) - surface.plane.dist
+        dist = mathlib.dot_product(light.origin, surface.plane.normal) - surface.plane.dist
         side = 0 if dist >= 0 else ref_shared.SURF_PLANEBACK
         if surface.flags & ref_shared.SURF_PLANEBACK != side:
             continue
@@ -64,8 +63,8 @@ class PointLighting:
 
         plane = node.plane
         normal = plane.normal.tolist()
-        front = shared.DotProduct(start, normal) - plane.dist
-        back = shared.DotProduct(end, normal) - plane.dist
+        front = mathlib.dot_product(start, normal) - plane.dist
+        back = mathlib.dot_product(end, normal) - plane.dist
         side = int(front < 0)
         if int(back < 0) == side:
             return self.trace(surfaces, node.children[side], start, end, light_styles, modulate)
@@ -84,8 +83,8 @@ class PointLighting:
             if surface.flags & _NO_LIGHTMAP:
                 continue
             vecs = surface.texinfo.vecs
-            s = int(shared.DotProduct(mid, vecs[0]) + vecs[0][3])  # truncated, as the C's
-            t = int(shared.DotProduct(mid, vecs[1]) + vecs[1][3])
+            s = int(mathlib.dot_product(mid, vecs[0]) + vecs[0][3])  # truncated, as the C's
+            t = int(mathlib.dot_product(mid, vecs[1]) + vecs[1][3])
             mins, extents = surface.texture_mins, surface.extents
             if s < mins[0] or t < mins[1]:
                 continue
@@ -125,16 +124,16 @@ class PointLighting:
         end = np.array([point[0], point[1], point[2] - 2048], dtype=np.float32)
         if self.trace(world.surfaces, world.nodes[0], point, end, refdef.lightstyles,
                       modulate) != -1:
-            shared.VectorCopy(self.color, color)
+            mathlib.vector_copy(self.color, color)
 
         dist = np.zeros(3, dtype=np.float32)
         for light in dynamic_lights(refdef):
-            shared.VectorSubtract(entity.origin, light.origin, dist)
-            add = light.intensity - shared_c.VectorLength(dist)
+            mathlib.vector_subtract(entity.origin, light.origin, dist)
+            add = light.intensity - mathlib.vector_length(dist)
             add *= 1.0 / 256.0
             if add > 0:
-                shared_c.VectorMA(color, add, light.color, color)
-        shared_c.VectorScale(color, modulate, color)
+                mathlib.vector_ma(color, add, light.color, color)
+        mathlib.vector_scale(color, modulate, color)
         return color
 
 

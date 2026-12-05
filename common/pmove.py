@@ -15,8 +15,8 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 STOPSPEED = 100.0
 MAXSPEED = 300.0
@@ -38,11 +38,11 @@ PMF_TIMERS = shared.PMF_TIME_WATERJUMP | shared.PMF_TIME_LAND | shared.PMF_TIME_
 # sets it: the process's, as the C's global
 airaccelerate: float = 0.0
 
-PM_NORMAL = shared.pmtype_t.PM_NORMAL.value
-PM_SPECTATOR = shared.pmtype_t.PM_SPECTATOR.value
-PM_DEAD = shared.pmtype_t.PM_DEAD.value
-PM_GIB = shared.pmtype_t.PM_GIB.value
-PM_FREEZE = shared.pmtype_t.PM_FREEZE.value
+PM_NORMAL = shared.PmType.NORMAL
+PM_SPECTATOR = shared.PmType.SPECTATOR
+PM_DEAD = shared.PmType.DEAD
+PM_GIB = shared.PmType.GIB
+PM_FREEZE = shared.PmType.FREEZE
 
 # the currents' directions by content
 CURRENTS = ((shared.CONTENTS_CURRENT_0, 0, 1), (shared.CONTENTS_CURRENT_90, 1, 1),
@@ -58,8 +58,6 @@ def _vec3() -> np.ndarray:
 
 
 def _pm_type(pm_type: Any) -> int:
-    if isinstance(pm_type, shared.pmtype_t):
-        return pm_type.value
     return 0 if pm_type is None else int(pm_type)
 
 
@@ -72,7 +70,7 @@ def _current(contents: int) -> np.ndarray:
 
 
 def clip_velocity(in_vec: Any, normal: Any, out_vec: Any, overbounce: float) -> None:
-    backoff = shared.DotProduct(in_vec, normal) * overbounce
+    backoff = mathlib.dot_product(in_vec, normal) * overbounce
     for i in range(3):
         out_vec[i] = in_vec[i] - normal[i] * backoff
         if -STOP_EPSILON < out_vec[i] < STOP_EPSILON:
@@ -92,7 +90,7 @@ class _Move:
         self.up = _vec3()
         self.frametime = 0.0
         self.groundsurface: Any = None
-        self.groundplane = shared.cplane_t()
+        self.groundplane = shared.Plane()
         self.groundcontents = 0
         self.previous_origin = _vec3()
         self.ladder = False
@@ -104,7 +102,7 @@ class _Move:
             vector[:] = 0
         self.frametime = 0.0
         self.groundsurface = None
-        self.groundplane = shared.cplane_t()
+        self.groundplane = shared.Plane()
         self.groundcontents = 0
         self.ladder = False
 
@@ -148,7 +146,7 @@ class _Move:
             # a velocity along one plane that leaves all the others
             for i in range(numplanes):
                 clip_velocity(self.velocity, planes[i], self.velocity, 1.01)
-                if not any(j != i and shared.DotProduct(self.velocity, planes[j]) < 0
+                if not any(j != i and mathlib.dot_product(self.velocity, planes[j]) < 0
                            for j in range(numplanes)):
                     break
             else:
@@ -157,13 +155,13 @@ class _Move:
                     self.velocity[:] = 0
                     break
                 direction = _vec3()
-                shared_c.CrossProduct(planes[0], planes[1], direction)
-                d = shared.DotProduct(direction, self.velocity)
-                shared_c.VectorScale(direction, d, self.velocity)
+                mathlib.cross_product(planes[0], planes[1], direction)
+                d = mathlib.dot_product(direction, self.velocity)
+                mathlib.vector_scale(direction, d, self.velocity)
 
             # turned against the original velocity: stop, against the
             # oscillations in corners
-            if shared.DotProduct(self.velocity, primal_velocity) <= 0:
+            if mathlib.dot_product(self.velocity, primal_velocity) <= 0:
                 self.velocity[:] = 0
                 break
 
@@ -240,7 +238,7 @@ class _Move:
         vel[2] *= newspeed
 
     def _accelerate(self, wishdir: Any, wishspeed: Any, accel: float) -> None:
-        currentspeed = shared.DotProduct(self.velocity, wishdir)
+        currentspeed = mathlib.dot_product(self.velocity, wishdir)
         addspeed = wishspeed - currentspeed
         if addspeed <= 0:
             return
@@ -252,7 +250,7 @@ class _Move:
 
     def _air_accelerate(self, wishdir: Any, wishspeed: Any, accel: float) -> None:
         wishspd = min(wishspeed, 30)
-        currentspeed = shared.DotProduct(self.velocity, wishdir)
+        currentspeed = mathlib.dot_product(self.velocity, wishdir)
         addspeed = wishspd - currentspeed
         if addspeed <= 0:
             return
@@ -288,17 +286,17 @@ class _Move:
             s = WATERSPEED
             if pm.waterlevel == 1 and pm.groundentity is not None:
                 s /= 2
-            shared_c.VectorMA(wishvel, s, _current(pm.watertype), wishvel)
+            mathlib.vector_ma(wishvel, s, _current(pm.watertype), wishvel)
 
         if pm.groundentity is not None:
-            shared_c.VectorMA(wishvel, 100, _current(self.groundcontents), wishvel)
+            mathlib.vector_ma(wishvel, 100, _current(self.groundcontents), wishvel)
 
     def _wish(self, wishvel: Any, maxspeed: float) -> tuple[Any, Any]:
         # the wished direction and speed, the velocity scaled to maxspeed
         wishdir = wishvel.copy()
-        wishspeed = shared_c.VectorNormalize(wishdir)
+        wishspeed = mathlib.vector_normalize(wishdir)
         if wishspeed > maxspeed:
-            shared_c.VectorScale(wishvel, maxspeed / wishspeed, wishvel)
+            mathlib.vector_scale(wishvel, maxspeed / wishspeed, wishvel)
             wishspeed = maxspeed
         return wishdir, wishspeed
 
@@ -465,9 +463,9 @@ class _Move:
         flatforward = _vec3()
         flatforward[0] = self.forward[0]
         flatforward[1] = self.forward[1]
-        shared_c.VectorNormalize(flatforward)
+        mathlib.vector_normalize(flatforward)
         spot = _vec3()
-        shared_c.VectorMA(self.origin, 1, flatforward, spot)
+        mathlib.vector_ma(self.origin, 1, flatforward, spot)
         trace = pm.trace(self.origin, pm.mins, pm.maxs, spot)
         if trace.fraction < 1 and trace.contents & shared.CONTENTS_LADDER:
             self.ladder = True
@@ -475,7 +473,7 @@ class _Move:
         # check for water jump
         if pm.waterlevel != 2:
             return
-        shared_c.VectorMA(self.origin, 30, flatforward, spot)
+        mathlib.vector_ma(self.origin, 30, flatforward, spot)
         spot[2] += 4
         if not pm.pointcontents(spot) & shared.CONTENTS_SOLID:
             return
@@ -483,7 +481,7 @@ class _Move:
         if pm.pointcontents(spot):
             return
         # jump out of water
-        shared_c.VectorScale(flatforward, 50, self.velocity)
+        mathlib.vector_scale(flatforward, 50, self.velocity)
         self.velocity[2] = 350
         pm.s.pm_flags |= shared.PMF_TIME_WATERJUMP
         pm.s.pm_time = 255
@@ -494,7 +492,7 @@ class _Move:
         pm.viewheight = 22
 
         # friction
-        speed = shared_c.VectorLength(self.velocity)
+        speed = mathlib.vector_length(self.velocity)
         if speed < 1:
             self.velocity[:] = 0
         else:
@@ -506,20 +504,20 @@ class _Move:
             if newspeed < 0:
                 newspeed = 0
             newspeed /= speed
-            shared_c.VectorScale(self.velocity, newspeed, self.velocity)
+            mathlib.vector_scale(self.velocity, newspeed, self.velocity)
 
         # accelerate
         fmove = pm.cmd.forwardmove
         smove = pm.cmd.sidemove
-        shared_c.VectorNormalize(self.forward)
-        shared_c.VectorNormalize(self.right)
+        mathlib.vector_normalize(self.forward)
+        mathlib.vector_normalize(self.right)
         wishvel = _vec3()
         for i in range(3):
             wishvel[i] = self.forward[i] * fmove + self.right[i] * smove
         wishvel[2] += pm.cmd.upmove
         wishdir, wishspeed = self._wish(wishvel, MAXSPEED)
 
-        currentspeed = shared.DotProduct(self.velocity, wishdir)
+        currentspeed = mathlib.dot_product(self.velocity, wishdir)
         addspeed = wishspeed - currentspeed
         if addspeed <= 0:
             return
@@ -537,7 +535,7 @@ class _Move:
             self.origin[:] = trace.endpos
         else:
             # move
-            shared_c.VectorMA(self.origin, self.frametime, self.velocity, self.origin)
+            mathlib.vector_ma(self.origin, self.frametime, self.velocity, self.origin)
 
     def _check_duck(self) -> None:
         """The bounds and the view height, ducked or standing."""
@@ -575,13 +573,13 @@ class _Move:
         if self.pm.groundentity is None:
             return
         # extra friction
-        forward = shared_c.VectorLength(self.velocity)
+        forward = mathlib.vector_length(self.velocity)
         forward -= 20
         if forward <= 0:
             self.velocity[:] = 0
         else:
-            shared_c.VectorNormalize(self.velocity)
-            shared_c.VectorScale(self.velocity, forward, self.velocity)
+            mathlib.vector_normalize(self.velocity)
+            mathlib.vector_scale(self.velocity, forward, self.velocity)
 
     def _good_position(self) -> bool:
         pm = self.pm
@@ -638,7 +636,7 @@ class _Move:
         pm = self.pm
         if pm.s.pm_flags & shared.PMF_TIME_TELEPORT:
             # the C adds these as ints
-            pm.viewangles[shared.YAW] = shared.SHORT2ANGLE(
+            pm.viewangles[shared.YAW] = mathlib.short_to_angle(
                 int(pm.cmd.angles[shared.YAW]) + int(pm.s.delta_angles[shared.YAW]))
             pm.viewangles[shared.PITCH] = 0
             pm.viewangles[shared.ROLL] = 0
@@ -647,14 +645,14 @@ class _Move:
             for i in range(3):
                 temp = int(pm.cmd.angles[i]) + int(pm.s.delta_angles[i])
                 temp = ((temp + 0x8000) & 0xFFFF) - 0x8000
-                pm.viewangles[i] = shared.SHORT2ANGLE(temp)
+                pm.viewangles[i] = mathlib.short_to_angle(temp)
             # don't let the player look up or down more than 90 degrees
             pitch = pm.viewangles[shared.PITCH]
             if 89 < pitch < 180:
                 pm.viewangles[shared.PITCH] = 89
             elif 180 <= pitch < 271:
                 pm.viewangles[shared.PITCH] = 271
-        shared_c.AngleVectors(pm.viewangles, self.forward, self.right, self.up)
+        mathlib.angle_vectors(pm.viewangles, self.forward, self.right, self.up)
 
     def _demo_view_height(self) -> None:
         pm = self.pm
@@ -696,7 +694,7 @@ class _Move:
         self.pm = pm
         # clear results
         pm.numtouch = 0
-        shared.VectorClear(pm.viewangles)
+        mathlib.vector_clear(pm.viewangles)
         pm.viewheight = 0
         pm.groundentity = None
         pm.watertype = 0
@@ -779,7 +777,7 @@ class _Move:
                 if angles[shared.PITCH] > 180:
                     angles[shared.PITCH] -= 360
                 angles[shared.PITCH] /= 3
-                shared_c.AngleVectors(angles, self.forward, self.right, self.up)
+                mathlib.angle_vectors(angles, self.forward, self.right, self.up)
                 self._air_move()
 
         # set groundentity, watertype, and waterlevel for final spot
@@ -803,4 +801,4 @@ def get_player_speed() -> tuple[float, float]:
     """The last move's speed, and its horizontal speed (the speedometer)."""
     velocity = _move.velocity
     speedxy = math.sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1])
-    return shared_c.VectorLength(velocity), speedxy
+    return mathlib.vector_length(velocity), speedxy

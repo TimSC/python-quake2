@@ -12,8 +12,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from common import stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 from game import g_main, g_utils
 from game.header import game as game_h
 from game.header import local
@@ -219,14 +219,14 @@ def parse_field(key: str, value: str, ent: Any) -> None:
             g_main.gi.dprintf("%s: entity %d: incomplete '%s' field\n", "ED_ParseField",
                               ent.s.number, field.name)
     elif field.type == kind.INT:
-        setattr(target, name, shared_c.atoi(value))
+        setattr(target, name, stringlib.parse_int(value))
     elif field.type == kind.FLOAT:
-        setattr(target, name, float(shared_c.atof(value)))
+        setattr(target, name, float(stringlib.parse_float(value)))
     elif field.type == kind.ANGLEHACK:
         # "angle": a yaw
         vector = getattr(target, name)
         vector[0] = 0
-        vector[1] = shared_c.atof(value)
+        vector[1] = stringlib.parse_float(value)
         vector[2] = 0
 
 
@@ -239,12 +239,12 @@ def parse_edict(data: str, ent: Any, cursor: int) -> int:
     init = False
     local.reset(g_main.st)
     while True:
-        keyname, cursor = shared_c.COM_Parse(data, cursor)
+        keyname, cursor = stringlib.parse_token(data, cursor)
         if keyname == "}":
             break
         if cursor is None:
             gi.error("ED_ParseEntity: EOF without closing brace")
-        value, cursor = shared_c.COM_Parse(data, cursor)
+        value, cursor = stringlib.parse_token(data, cursor)
         if cursor is None:
             gi.error("ED_ParseEntity: EOF without closing brace")
         if value == "}":
@@ -324,7 +324,7 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
     inhibited = 0
     cursor = 0
     while True:
-        token, cursor = shared_c.COM_Parse(entities, cursor)
+        token, cursor = stringlib.parse_token(entities, cursor)
         if cursor is None:
             break
         if token[0] != "{":
@@ -333,9 +333,9 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
         ent = g_utils.spawn() if ent else g_main.g_edicts[0]
         cursor = parse_edict(entities, ent, cursor)
         # Yamagi's map fix: command's trigger_once *27 isn't left out on hard
-        if (shared_c.Q_stricmp(level.mapname, "command") == 0
-                and shared_c.Q_stricmp(ent.classname, "trigger_once") == 0
-                and shared_c.Q_stricmp(ent.model, "*27") == 0):
+        if (stringlib.caseless_equal(level.mapname, "command")
+                and stringlib.caseless_equal(ent.classname, "trigger_once")
+                and stringlib.caseless_equal(ent.model, "*27")):
             ent.spawnflags &= ~local.SPAWNFLAG_NOT_HARD
         if ent is not g_main.g_edicts[0]:
             if _inhibited(ent):

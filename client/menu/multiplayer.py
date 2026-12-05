@@ -9,10 +9,9 @@ from client import cl_network, cl_screen
 from client.header import client as client_h
 from client.menu import menu, qmenu
 from client.vid import vid
-from common import clientserver, cmdparser, cvar, filesystem
+from common import clientserver, cmdparser, cvar, filesystem, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -174,13 +173,13 @@ def maps_in_list() -> list[str]:
     text = bytes(data[:length]).decode("latin-1")
     position: int | None = 0
     while position is not None:
-        token, position = shared_c.COM_Parse(text, position)
+        token, position = stringlib.parse_token(text, position)
         if not token:
             break
         if len(token) >= 64:
             continue
         short = token.upper()
-        token, position = shared_c.COM_Parse(text, position)
+        token, position = stringlib.parse_token(text, position)
         if not token:
             break
         entry = f"{token[:63]}\n{short}"
@@ -246,11 +245,11 @@ class StartServerMenu:
         start_map = _short_name(self.maps[self.map_list.curvalue])
         if start_map is None:
             return
-        max_players = shared_c.atof(self.max_players.buffer)
-        time_limit = shared_c.atof(self.time_limit.buffer)
-        frag_limit = shared_c.atof(self.frag_limit.buffer)
+        max_players = stringlib.parse_float(self.max_players.buffer)
+        time_limit = stringlib.parse_float(self.time_limit.buffer)
+        frag_limit = stringlib.parse_float(self.frag_limit.buffer)
         if menu.is_game("ctf"):
-            capture_limit = shared_c.atof(self.capture_limit.buffer)
+            capture_limit = stringlib.parse_float(self.capture_limit.buffer)
             cvar.Cvar_SetValue("capturelimit", qmenu.clamp_cvar(0, capture_limit, capture_limit))
         for name, value in (("maxclients", max_players), ("timelimit", time_limit),
                             ("fraglimit", frag_limit)):

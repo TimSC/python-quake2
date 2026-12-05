@@ -7,10 +7,9 @@ from backends.unix import system
 from client import cl_main, cl_screen, cl_view, ref
 from client.menu import main_menu, menu, multiplayer, qmenu
 from client.vid import vid
-from common import clientserver, cvar, filesystem
+from common import clientserver, cvar, filesystem, mathlib, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -42,7 +41,7 @@ def player_directories() -> list[str]:
     found = filesystem.list_files(prefix, 0, 0)
     directories: list[str] = []
     for path in found:
-        slash = shared_c.Q_strchrs(path[len(prefix):], "/\\")
+        slash = stringlib.find_first_of(path[len(prefix):], "/\\")
         if slash is not None:
             path = path[:len(prefix) + slash]
         if path in directories:
@@ -69,7 +68,7 @@ def _files_in(directory: str, extension: str) -> list[str]:
 def icon_exists(skin: str, files: list[str], extension: str) -> bool:
     if len(skin) >= shared.MAX_QPATH:
         return False
-    icon = shared_c.COM_StripExtension2(skin)[0] + "_i." + extension
+    icon = stringlib.split_extension(skin)[0] + "_i." + extension
     return len(icon) < shared.MAX_QPATH and icon in files
 
 
@@ -84,9 +83,9 @@ def model_skins(directory: str) -> list[str]:
             continue
         if not icon_exists(path, files, "png") and not icon_exists(path, files, "pcx"):
             continue
-        slash = shared_c.Q_strrchrs(path, "/\\")
+        slash = stringlib.find_last_of(path, "/\\")
         name = path if slash is None else path[slash + 1:]
-        skins.append(shared_c.COM_StripExtension2(name)[0])
+        skins.append(stringlib.split_extension(name)[0])
     # by name, ignoring the case of ASCII letters only (Yamagi's strcasecmp)
     return sorted(skins, key=lambda name: name.encode("latin-1", "replace").lower())
 
@@ -102,8 +101,8 @@ class PlayerConfigMenu:
         self.menu = qmenu.MenuFramework()
         self.models: list[str] = []
         self.skins: list[list[str]] = []  # each model's
-        self.preview_start: shared.cvar_t | None = None
-        self.preview_end: shared.cvar_t | None = None
+        self.preview_start: shared.Cvar | None = None
+        self.preview_end: shared.Cvar | None = None
         self.name = qmenu.Field(type=T.FIELD, name="name")
         self.icon = qmenu.Bitmap(type=T.BITMAP, flags=F.INACTIVE, name="")
         self.model = self._spin(70, self._model_changed)
@@ -179,14 +178,14 @@ class PlayerConfigMenu:
 
         # the skin cvar is model/skin
         skin_cvar = cl_main.client.cvars.skin.string[:shared.MAX_QPATH - 1]
-        slash = shared_c.Q_strchrs(skin_cvar, "/\\")
+        slash = stringlib.find_first_of(skin_cvar, "/\\")
         model_name, skin_name = ((skin_cvar[:slash], skin_cvar[slash + 1:]) if slash is not None
                                  else ("male", "grunt"))
         model_index = next((i for i, name in enumerate(self.models)
-                            if shared_c.Q_stricmp(name, model_name) == 0), 0)
+                            if stringlib.caseless_equal(name, model_name)), 0)
         skins = self.skins[model_index] if self.skins else []
         skin_index = next((i for i, name in enumerate(skins)
-                           if shared_c.Q_stricmp(name, skin_name) == 0), 0)
+                           if stringlib.caseless_equal(name, skin_name)), 0)
         if hand.value < 0 or hand.value > 2:
             cvar.Cvar_SetValue("hand", 0)
 
@@ -257,7 +256,7 @@ class PlayerConfigMenu:
         for entity in entities:
             entity.flags = shared.RF_FULLBRIGHT
             entity.origin[0], entity.origin[1], entity.origin[2] = 80, 0, 0
-            shared.VectorCopy(entity.origin, entity.oldorigin)
+            mathlib.vector_copy(entity.origin, entity.oldorigin)
             entity.frame = entity.oldframe = 0
             entity.backlerp = 0.0
             entity.angles[1] = float(now) / (3000.0 / 360.0)  # a turn every 3 seconds

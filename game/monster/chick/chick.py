@@ -10,10 +10,9 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, MZ2_CHICK_ROCKET_1
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -229,13 +228,13 @@ def chick_rocket(self: Any) -> None:
     right = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
     vec = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_CHICK_ROCKET_1],
                            forward, right)
     vec[:] = self.enemy.s.origin
     vec[2] += self.enemy.viewheight
-    shared.VectorSubtract(vec, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(vec, start, dir)
+    mathlib.vector_normalize(dir)
     monster_fire_rocket(self, start, dir, 50, 500, MZ2_CHICK_ROCKET_1)
 
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -21,7 +21,6 @@ from common.header.shared import (
     MZ2_GLADIATOR_RAILGUN_1,
 )
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -124,12 +123,12 @@ def gladiator_gun(self: Any) -> None:
     dir = np.zeros((3,), dtype=np.float32)
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_GLADIATOR_RAILGUN_1],
                            forward, right)
     # calc direction to where we targted
-    shared.VectorSubtract(self.pos1, start, dir)
-    shared_c.VectorNormalize(dir)
+    mathlib.vector_subtract(self.pos1, start, dir)
+    mathlib.vector_normalize(dir)
     monster_fire_railgun(self, start, dir, 50, 100, MZ2_GLADIATOR_RAILGUN_1)
 
 
@@ -141,8 +140,8 @@ def gladiator_attack(self: Any) -> None:
     # but not for stand-ground ones since players can
     # abuse it by standing still inside this range
     if not (self.monsterinfo.aiflags & AI_STAND_GROUND):
-        shared.VectorSubtract(self.s.origin, self.enemy.s.origin, v)
-        range_ = shared_c.VectorLength(v)
+        mathlib.vector_subtract(self.s.origin, self.enemy.s.origin, v)
+        range_ = mathlib.vector_length(v)
         if range_ <= (MELEE_DISTANCE + 32):
             return
     # charge up the railgun

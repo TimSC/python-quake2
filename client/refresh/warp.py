@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from client.refresh import ref_shared
-from common import clientserver
+from common import clientserver, mathlib
 from common.header import shared
 
 SUBDIVIDE_SIZE = 64
@@ -111,8 +111,8 @@ def _subdivide(verts: np.ndarray, vecs: np.ndarray, caller: str,
     total_s = total_t = 0
     for i in range(count):
         positions[i + 1] = verts[i]
-        s = shared.DotProduct(verts[i], vecs[0])
-        t = shared.DotProduct(verts[i], vecs[1])
+        s = mathlib.dot_product(verts[i], vecs[0])
+        t = mathlib.dot_product(verts[i], vecs[1])
         total_s += s
         total_t += t
         total += verts[i]
@@ -180,7 +180,7 @@ class SkyBox:
             self._extend(verts)
             return
         normal = SKY_CLIP[stage]
-        dists = [shared.DotProduct(v, normal) for v in verts]
+        dists = [mathlib.dot_product(v, normal) for v in verts]
         sides = [ref_shared.SIDE_FRONT if d > ON_EPSILON
                  else ref_shared.SIDE_BACK if d < -ON_EPSILON else ref_shared.SIDE_ON
                  for d in dists]
@@ -217,7 +217,7 @@ class SkyBox:
         """Widens the visible part of the face the polygon faces most."""
         v = np.zeros(3, dtype=np.float32)
         for vert in verts:
-            shared.VectorAdd(vert, v, v)
+            mathlib.vector_add(vert, v, v)
         av = np.abs(v)
         if av[0] > av[1] and av[0] > av[2]:
             axis = 1 if v[0] < 0 else 0

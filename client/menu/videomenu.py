@@ -147,9 +147,9 @@ class VideoMenu:
         self.apply = qmenu.Action(type=T.ACTION, name="apply", callback=self.apply_changes)
         # the renderers' cvars, once their items have been shown; the gl1
         # menu forgets gl3's, as the C does
-        self.gl3_colorlight_cvar: shared.cvar_t | None = None
-        self.gl4_colorlight_cvar: shared.cvar_t | None = None
-        self.gl4_bloom_cvar: shared.cvar_t | None = None
+        self.gl3_colorlight_cvar: shared.Cvar | None = None
+        self.gl4_colorlight_cvar: shared.Cvar | None = None
+        self.gl4_bloom_cvar: shared.Cvar | None = None
 
     def _current_renderer_index(self) -> int:
         """The renderer list's entry for vid_renderer (the custom one if unknown)."""

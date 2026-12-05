@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -22,7 +22,6 @@ from common.header.shared import (
     MZ2_GUNNER_MACHINEGUN_1,
 )
 from common.shared import flash, rand
-from common.shared import shared as shared_c
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_misc import throw_gib, throw_head
@@ -230,14 +229,14 @@ def gunner_fire(self: Any) -> None:
     target = np.zeros((3,), dtype=np.float32)
     aim = np.zeros((3,), dtype=np.float32)
     flash_number = MZ2_GUNNER_MACHINEGUN_1 + (self.s.frame - gunner_h.FRAME_attak216)
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     # project enemy back a bit and target there
     target[:] = self.enemy.s.origin
-    shared_c.VectorMA(target, -0.2, self.enemy.velocity, target)
+    mathlib.vector_ma(target, -0.2, self.enemy.velocity, target)
     target[2] += self.enemy.viewheight
-    shared.VectorSubtract(target, start, aim)
-    shared_c.VectorNormalize(aim)
+    mathlib.vector_subtract(target, start, aim)
+    mathlib.vector_normalize(aim)
     monster_fire_bullet(self, start, aim, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
                         flash_number)
 
@@ -256,7 +255,7 @@ def gunner_grenade(self: Any) -> None:
         flash_number = MZ2_GUNNER_GRENADE_3
     else:  # FRAME_attak114
         flash_number = MZ2_GUNNER_GRENADE_4
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[flash_number], forward, right)
     #FIXME : do a spread -225 -75 75 225 degrees around forward
     aim[:] = forward

@@ -4,9 +4,8 @@ pics/colormap.pcx."""
 
 from dataclasses import dataclass
 
-from common import clientserver, filesystem, md4
+from common import clientserver, filesystem, md4, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import FormatError
 from q2data import images as q2images
 
@@ -95,7 +94,7 @@ class PcxImage:
 
 def with_extension(name: str, ext: str) -> str:
     """The name with the extension added, unless it has it already."""
-    return name if shared_c.COM_FileExtension(name) == ext else f"{name}.{ext}"
+    return name if stringlib.file_extension(name) == ext else f"{name}.{ext}"
 
 
 def _fix_quit_screen(pixels: bytearray) -> None:

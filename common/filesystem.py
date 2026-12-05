@@ -18,10 +18,9 @@ from typing import Any
 
 from backends.generic import misc
 from backends.unix import system
-from common import clientserver, cmdparser, cvar, frame, glob
+from common import clientserver, cmdparser, cvar, frame, glob, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import FormatError
 from q2data import filesystem as q2fs
 from q2data import pak as q2pak
@@ -180,7 +179,7 @@ def list_host_files(findname: str, musthave: int, canthave: int) -> list[str]:
 
 def _mod_order(name: str) -> tuple[int, str]:
     for i, first in enumerate(FIRST_MODS):
-        if not shared_c.Q_stricmp(first, name):
+        if stringlib.caseless_equal(first, name):
             return (i, "")
     return (len(FIRST_MODS), name.lower())
 
@@ -536,7 +535,7 @@ class EngineFileSystem:
         if frame.cvars.dedicated is not None and frame.cvars.dedicated.value != 1:
             cmdparser.Cbuf_AddText("vid_restart\nsnd_restart\n")
 
-        if shared_c.Q_stricmp(game, common_h.BASEDIRNAME) == 0:
+        if stringlib.caseless_equal(game, common_h.BASEDIRNAME):
             cvar.Cvar_FullSet("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
             cvar.Cvar_FullSet("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
             # back to the generic search path's last directory

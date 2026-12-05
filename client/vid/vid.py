@@ -16,9 +16,8 @@ from client import cl_keyboard, cl_main, cl_tempentities, ref
 from client.refresh import renderer
 from client.sound import sound as sound_c
 from client.vid.window import game_window
-from common import clientserver, cmdparser, cvar, filesystem
+from common import clientserver, cmdparser, cvar, filesystem, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 # ------------------------------------------------------------ screenshots
 
@@ -47,7 +46,7 @@ def write_screenshot(width: int, height: int, comp: int, data: Any) -> None:
                                     "quality, a number between 1 and 100\n")
                 clientserver.printf("  or png compression level, between 0 and 9!\n")
                 return
-            quality = shared_c.atoi(text)
+            quality = stringlib.parse_int(text)
             if image_format == 2:
                 quality = min(max(quality, 0), 9)
             elif image_format == 3:

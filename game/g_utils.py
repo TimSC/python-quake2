@@ -14,9 +14,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib, stringlib
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_combat, g_main
 from game.header import local
 from game.header.game import SOLID_NOT, SVF_MONSTER
@@ -56,7 +56,7 @@ def find(start: Any, field: str, match: str | None) -> Any:
         if not ent.inuse:
             continue
         value = getattr(ent, field)
-        if value and not shared_c.Q_stricmp(value, match):
+        if value and stringlib.caseless_equal(value, match):
             return ent
     return None
 
@@ -82,7 +82,7 @@ def find_radius(start: Any, origin: Any, radius: float) -> Any:
             continue
         for j in range(3):
             offset[j] = origin[j] - (ent.s.origin[j] + (ent.mins[j] + ent.maxs[j]) * 0.5)
-        if not shared_c.VectorLength(offset) > radius:
+        if not mathlib.vector_length(offset) > radius:
             return ent
     return None
 
@@ -130,9 +130,9 @@ def _remove_target(ent: Any) -> None:
     # a removed secret or goal isn't counted; with the last goal found the
     # music stops
     level = g_main.level
-    if not shared_c.Q_stricmp(ent.classname, "target_secret"):
+    if stringlib.caseless_equal(ent.classname, "target_secret"):
         level.total_secrets -= 1
-    elif not shared_c.Q_stricmp(ent.classname, "target_goal"):
+    elif stringlib.caseless_equal(ent.classname, "target_goal"):
         level.total_goals -= 1
         if level.found_goals >= level.total_goals:
             g_main.gi.configstring(shared.CS_CDTRACK, "0")
@@ -140,7 +140,7 @@ def _remove_target(ent: Any) -> None:
 
 
 def _is_door(ent: Any) -> bool:
-    return not shared_c.Q_stricmp(ent.classname, "func_door") or not shared_c.Q_stricmp(
+    return stringlib.caseless_equal(ent.classname, "func_door") or stringlib.caseless_equal(
         ent.classname, "func_door_rotating")
 
 
@@ -170,7 +170,7 @@ def use_targets(ent: Any, activator: Any) -> None:
     if ent.target:
         for target in find_all("targetname", ent.target):
             # the doors open their area portals themselves
-            if not shared_c.Q_stricmp(target.classname, "func_areaportal") and _is_door(ent):
+            if stringlib.caseless_equal(target.classname, "func_areaportal") and _is_door(ent):
                 continue
             if target is ent:
                 gi.dprintf("WARNING: %s used itself.\n", target.classname)
@@ -190,12 +190,12 @@ def set_movedir(ent: Any) -> None:
     """A mover's or trigger's direction from its angles, which are cleared:
     the editors give straight up and down as special angles."""
     angles = ent.s.angles
-    if shared_c.VectorCompare(angles, local.VEC_UP):
+    if mathlib.vectors_equal(angles, local.VEC_UP):
         ent.movedir[:] = MOVEDIR_UP
-    elif shared_c.VectorCompare(angles, ANGLES_DOWN):
+    elif mathlib.vectors_equal(angles, ANGLES_DOWN):
         ent.movedir[:] = MOVEDIR_DOWN
     else:
-        shared_c.AngleVectors(angles, ent.movedir, None, None)
+        mathlib.angle_vectors(angles, ent.movedir, None, None)
     angles[:] = 0
 
 
@@ -315,8 +315,8 @@ def kill_box(ent: Any) -> bool:
                                 shared.MASK_PLAYERSOLID)
         if not trace.ent:
             return True
-        g_combat.deal_damage(trace.ent, ent, ent, shared_c.vec3_origin, ent.s.origin,
-                          shared_c.vec3_origin, TELEFRAG_DAMAGE, 0, local.DAMAGE_NO_PROTECTION,
+        g_combat.deal_damage(trace.ent, ent, ent, mathlib.ORIGIN, ent.s.origin,
+                          mathlib.ORIGIN, TELEFRAG_DAMAGE, 0, local.DAMAGE_NO_PROTECTION,
                           local.MOD_TELEFRAG)
         if trace.ent.solid:
             return False

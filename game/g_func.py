@@ -20,9 +20,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
+from common.mathlib import ORIGIN
 from game import g_combat, g_main, g_misc, g_utils
 from game.header import local
 from game.header.game import SOLID_BSP, SOLID_TRIGGER, SVF_MONSTER, SVF_NOCLIENT
@@ -98,7 +98,7 @@ def move_final(ent: Any) -> None:
     if ent.moveinfo.remaining_distance == 0:
         move_done(ent)
         return
-    shared_c.VectorScale(ent.moveinfo.dir, ent.moveinfo.remaining_distance / FRAMETIME,
+    mathlib.vector_scale(ent.moveinfo.dir, ent.moveinfo.remaining_distance / FRAMETIME,
                          ent.velocity)
     ent.think = move_done
     ent.nextthink = g_main.level.time + FRAMETIME
@@ -109,7 +109,7 @@ def move_begin(ent: Any) -> None:
     if moveinfo.speed * FRAMETIME >= moveinfo.remaining_distance:
         move_final(ent)
         return
-    shared_c.VectorScale(moveinfo.dir, moveinfo.speed, ent.velocity)
+    mathlib.vector_scale(moveinfo.dir, moveinfo.speed, ent.velocity)
     frames = math.floor((moveinfo.remaining_distance / moveinfo.speed) / FRAMETIME)
     moveinfo.remaining_distance -= frames * moveinfo.speed * FRAMETIME
     ent.nextthink = g_main.level.time + (frames * FRAMETIME)
@@ -120,8 +120,8 @@ def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
     """Start ent moving to dest, then call func."""
     moveinfo = ent.moveinfo
     ent.velocity[:] = 0
-    shared.VectorSubtract(dest, ent.s.origin, moveinfo.dir)
-    moveinfo.remaining_distance = shared_c.VectorNormalize(moveinfo.dir)
+    mathlib.vector_subtract(dest, ent.s.origin, moveinfo.dir)
+    moveinfo.remaining_distance = mathlib.vector_normalize(moveinfo.dir)
     moveinfo.endfunc = func
 
     if moveinfo.speed == moveinfo.accel and moveinfo.speed == moveinfo.decel:
@@ -143,8 +143,8 @@ def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
 def _angles_to_go(ent: Any) -> Any:
     target = ent.moveinfo.end_angles if ent.moveinfo.state == STATE_UP else \
         ent.moveinfo.start_angles
-    delta = vec3_origin.copy()
-    shared.VectorSubtract(target, ent.s.angles, delta)
+    delta = ORIGIN.copy()
+    mathlib.vector_subtract(target, ent.s.angles, delta)
     return delta
 
 
@@ -159,20 +159,20 @@ def angle_move_final(ent: Any) -> None:
     if not move.any():
         angle_move_done(ent)
         return
-    shared_c.VectorScale(move, 1.0 / FRAMETIME, ent.avelocity)
+    mathlib.vector_scale(move, 1.0 / FRAMETIME, ent.avelocity)
     ent.think = angle_move_done
     ent.nextthink = g_main.level.time + FRAMETIME
 
 
 def angle_move_begin(ent: Any) -> None:
     destdelta = _angles_to_go(ent)
-    traveltime = shared_c.VectorLength(destdelta) / ent.moveinfo.speed
+    traveltime = mathlib.vector_length(destdelta) / ent.moveinfo.speed
     if traveltime < FRAMETIME:
         angle_move_final(ent)
         return
     frames = math.floor(traveltime / FRAMETIME)
     # the speed that gets there in traveltime; the rest in the final frame
-    shared_c.VectorScale(destdelta, 1.0 / traveltime, ent.avelocity)
+    mathlib.vector_scale(destdelta, 1.0 / traveltime, ent.avelocity)
     ent.nextthink = g_main.level.time + frames * FRAMETIME
     ent.think = angle_move_final
 
@@ -266,7 +266,7 @@ def accel_move_think(ent: Any) -> None:
     if moveinfo.remaining_distance <= moveinfo.current_speed:
         move_final(ent)
         return
-    shared_c.VectorScale(moveinfo.dir, moveinfo.current_speed * 10, ent.velocity)
+    mathlib.vector_scale(moveinfo.dir, moveinfo.current_speed * 10, ent.velocity)
     ent.nextthink = g_main.level.time + FRAMETIME
     ent.think = accel_move_think
 
@@ -290,7 +290,7 @@ def _end_sound(ent: Any) -> None:
 
 
 def _crush(self: Any, other: Any, damage: int) -> None:
-    g_combat.deal_damage(other, self, self, vec3_origin, other.s.origin, vec3_origin, damage, 1, 0,
+    g_combat.deal_damage(other, self, self, ORIGIN, other.s.origin, ORIGIN, damage, 1, 0,
                          MOD_CRUSH)
 
 
@@ -303,7 +303,7 @@ def _crush_debris(self: Any, other: Any) -> bool:
     _crush(self, other, 100000)
     if other.inuse:
         # for entities without their origin near the model
-        shared_c.VectorMA(other.absmin, 0.5, other.size, other.s.origin)
+        mathlib.vector_ma(other.absmin, 0.5, other.size, other.s.origin)
         g_misc.become_explosion1(other)
     return True
 
@@ -455,8 +455,8 @@ def _plat_spawn_inside_trigger(ent: Any) -> None:
     trigger.solid = SOLID_TRIGGER
     trigger.enemy = ent
 
-    tmin = vec3_origin.copy()
-    tmax = vec3_origin.copy()
+    tmin = ORIGIN.copy()
+    tmax = ORIGIN.copy()
     tmin[0] = ent.mins[0] + 25
     tmin[1] = ent.mins[1] + 25
     tmax[0] = ent.maxs[0] - 25
@@ -541,7 +541,7 @@ def rotating_use(self: Any, other: Any, activator: Any) -> None:
         self.touch = None
     else:
         self.s.sound = self.moveinfo.sound_middle
-        shared_c.VectorScale(self.movedir, self.speed, self.avelocity)
+        mathlib.vector_scale(self.movedir, self.speed, self.avelocity)
         if self.spawnflags & ROTATING_TOUCH_PAIN:
             self.touch = rotating_touch
 
@@ -655,7 +655,7 @@ def SP_func_button(ent: Any) -> None:  # noqa: N802
         g_main.st.lip = 4
 
     ent.pos1[:] = ent.s.origin
-    shared_c.VectorMA(ent.pos1, _move_distance(ent, g_main.st.lip), ent.movedir, ent.pos2)
+    mathlib.vector_ma(ent.pos1, _move_distance(ent, g_main.st.lip), ent.movedir, ent.pos2)
 
     ent.use = button_use
     ent.s.effects |= shared.EF_ANIM01
@@ -862,7 +862,7 @@ def SP_func_door(ent: Any) -> None:  # noqa: N802
 
     ent.pos1[:] = ent.s.origin
     ent.moveinfo.distance = _move_distance(ent, g_main.st.lip)
-    shared_c.VectorMA(ent.pos1, ent.moveinfo.distance, ent.movedir, ent.pos2)
+    mathlib.vector_ma(ent.pos1, ent.moveinfo.distance, ent.movedir, ent.pos2)
     if ent.spawnflags & DOOR_START_OPEN:
         _swap_positions(ent, "origin")
 
@@ -891,7 +891,7 @@ def SP_func_door_rotating(ent: Any) -> None:  # noqa: N802
                           g_utils.vtos(ent.s.origin))
         st.distance = 90
     ent.pos1[:] = ent.s.angles
-    shared_c.VectorMA(ent.s.angles, st.distance, ent.movedir, ent.pos2)
+    mathlib.vector_ma(ent.s.angles, st.distance, ent.movedir, ent.pos2)
     ent.moveinfo.distance = st.distance
 
     ent.movetype = local.MOVETYPE_PUSH
@@ -936,7 +936,7 @@ def SP_func_water(self: Any) -> None:  # noqa: N802
 
     self.pos1[:] = self.s.origin
     self.moveinfo.distance = _move_distance(self, g_main.st.lip)
-    shared_c.VectorMA(self.pos1, self.moveinfo.distance, self.movedir, self.pos2)
+    mathlib.vector_ma(self.pos1, self.moveinfo.distance, self.movedir, self.pos2)
     if self.spawnflags & DOOR_START_OPEN:
         _swap_positions(self, "origin")
 
@@ -1000,8 +1000,8 @@ def train_wait(self: Any) -> None:
 
 def _train_move_to(self: Any, corner: Any) -> None:
     # the train's corner (its mins) goes to the path corner
-    dest = vec3_origin.copy()
-    shared.VectorSubtract(corner.s.origin, self.mins, dest)
+    dest = ORIGIN.copy()
+    mathlib.vector_subtract(corner.s.origin, self.mins, dest)
     self.moveinfo.state = STATE_TOP
     self.moveinfo.start_origin[:] = self.s.origin
     self.moveinfo.end_origin[:] = dest
@@ -1027,9 +1027,9 @@ def train_next(self: Any) -> None:
                               corner.classname, g_utils.vtos(corner.s.origin))
             return
         first = False
-        shared.VectorSubtract(corner.s.origin, self.mins, self.s.origin)
+        mathlib.vector_subtract(corner.s.origin, self.mins, self.s.origin)
         self.s.old_origin[:] = self.s.origin
-        self.s.event = shared.EV_OTHER_TELEPORT
+        self.s.event = shared.EntityEvent.OTHER_TELEPORT
         g_main.gi.linkentity(self)
 
     self.moveinfo.wait = corner.wait
@@ -1053,7 +1053,7 @@ def func_train_find(self: Any) -> None:
         g_main.gi.dprintf("train_find: target %s not found\n", self.target)
         return
     self.target = corner.target
-    shared.VectorSubtract(corner.s.origin, self.mins, self.s.origin)
+    mathlib.vector_subtract(corner.s.origin, self.mins, self.s.origin)
     g_main.gi.linkentity(self)
 
     if not self.targetname:
@@ -1250,7 +1250,7 @@ def door_secret_move5(self: Any) -> None:
 
 
 def door_secret_move6(self: Any) -> None:
-    move_calc(self, vec3_origin, door_secret_done)
+    move_calc(self, ORIGIN, door_secret_done)
 
 
 def door_secret_done(self: Any) -> None:
@@ -1295,22 +1295,22 @@ def SP_func_door_secret(ent: Any) -> None:  # noqa: N802
     ent.moveinfo.accel = ent.moveinfo.decel = ent.moveinfo.speed = 50
 
     # pos1 is back (or down), pos2 then to the side
-    forward = vec3_origin.copy()
-    right = vec3_origin.copy()
-    up = vec3_origin.copy()
-    shared_c.AngleVectors(ent.s.angles, forward, right, up)
+    forward = ORIGIN.copy()
+    right = ORIGIN.copy()
+    up = ORIGIN.copy()
+    mathlib.angle_vectors(ent.s.angles, forward, right, up)
     ent.s.angles[:] = 0
     side = 1.0 - (ent.spawnflags & SECRET_1ST_LEFT)
     if ent.spawnflags & SECRET_1ST_DOWN:
-        width = math.fabs(shared.DotProduct(up, ent.size))
+        width = math.fabs(mathlib.dot_product(up, ent.size))
     else:
-        width = math.fabs(shared.DotProduct(right, ent.size))
-    length = math.fabs(shared.DotProduct(forward, ent.size))
+        width = math.fabs(mathlib.dot_product(right, ent.size))
+    length = math.fabs(mathlib.dot_product(forward, ent.size))
     if ent.spawnflags & SECRET_1ST_DOWN:
-        shared_c.VectorMA(ent.s.origin, -1 * width, up, ent.pos1)
+        mathlib.vector_ma(ent.s.origin, -1 * width, up, ent.pos1)
     else:
-        shared_c.VectorMA(ent.s.origin, side * width, right, ent.pos1)
-    shared_c.VectorMA(ent.pos1, length, forward, ent.pos2)
+        mathlib.vector_ma(ent.s.origin, side * width, right, ent.pos1)
+    mathlib.vector_ma(ent.pos1, length, forward, ent.pos2)
 
     if ent.health:
         _door_shootable(ent)

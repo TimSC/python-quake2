@@ -11,8 +11,8 @@ from backends.unix import system
 from client import cl_main
 pass
 from game import g_main
-from common.header.shared import ANGLE2SHORT
-from common.shared.shared import TO_SHORT
+from common.mathlib import angle_to_short
+from common.mathlib import to_short
 from common.header import shared
 from server import sv_world
 from game.player import client as p_client
@@ -32,8 +32,8 @@ def ClientThink(ent, ucmd):
 			g_main.gi.linkentity(ent)
 			st["phase"] = 1; st["t0"] = time.time()
 		ucmd.forwardmove = int(fwd); ucmd.sidemove = 0; ucmd.upmove = 0
-		ucmd.angles[0] = TO_SHORT(-int(ent.client.ps.pmove.delta_angles[0]))
-		ucmd.angles[1] = TO_SHORT(ANGLE2SHORT(yaw) - int(ent.client.ps.pmove.delta_angles[1]))
+		ucmd.angles[0] = to_short(-int(ent.client.ps.pmove.delta_angles[0]))
+		ucmd.angles[1] = to_short(angle_to_short(yaw) - int(ent.client.ps.pmove.delta_angles[1]))
 		ucmd.angles[2] = 0
 	o_think(ent, ucmd)
 	if st["phase"] == 1:

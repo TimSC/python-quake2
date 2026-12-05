@@ -1,14 +1,15 @@
 # Python counterpart of pmharness.c: same stdin format and output, using qcommon/pmove.py and cmodel.py.
-import os, sys
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import numpy as np
+
 pass
+from common import collision, filesystem, mathlib, pmove
 from common.header import shared
-from common.shared import shared as shared_c
-from common import filesystem
-from common import collision
 from common.header import shared as shared_h
-from common import pmove
+
 
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
@@ -28,7 +29,7 @@ def H_Trace(start, mins, maxs, end):
 	for m in models:
 		if tr.allsolid:
 			return tr
-		t = collision.world.transformed_box_trace(start, end, mins, maxs, collision.world.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, shared_c.vec3_origin)
+		t = collision.world.transformed_box_trace(start, end, mins, maxs, collision.world.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, mathlib.ORIGIN)
 		if t.allsolid or t.startsolid or t.fraction < tr.fraction:
 			t.ent = MODEL
 			if tr.startsolid:
@@ -46,13 +47,13 @@ toks = sys.stdin.read().split()
 while toks:
 	v = [int(x) for x in toks[:24]]; toks = toks[24:]
 	nm = v[23]; models[:] = [int(x) for x in toks[:nm]]; toks = toks[nm:]
-	pm = shared_h.pmove_t()
+	pm = shared_h.Pmove()
 	pm.s.pm_type = v[0]
 	for i in range(3):
 		pm.s.origin[i] = v[1+i]; pm.s.velocity[i] = v[4+i]; pm.s.delta_angles[i] = v[10+i]
 	pm.s.pm_flags = v[7]; pm.s.pm_time = v[8]; pm.s.gravity = v[9]
 	for f in range(v[22]):
-		c = shared.usercmd_t()
+		c = shared.UserCmd()
 		c.msec = v[13]; c.buttons = v[14]; c.angles = [v[15], v[16], v[17]]
 		c.forwardmove = v[18]; c.sidemove = v[19]; c.upmove = v[20]
 		pm.cmd = c

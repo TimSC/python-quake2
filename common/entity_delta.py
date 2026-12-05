@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from common import mathlib
 from common.header import common as common_h
 from common.header import shared
 from common.sizebuf import SizeBuffer
@@ -74,7 +75,7 @@ def _wide_bits(bits8: int, bits16: int) -> Callable[[int], int]:
 
 @dataclass(frozen=True, slots=True)
 class Field:
-    """One delta-compressed field of entity_state_t."""
+    """One delta-compressed field of EntityState."""
 
     attr: str
     index: int | None                   # element of a vector attribute
@@ -118,15 +119,15 @@ FIELDS: tuple[Field, ...] = (
 # Written after FIELDS, in this order; old_origin is three coordinates.
 TAIL_SIZES = ((U.U_OLDORIGIN, 6), (U.U_SOUND, 1), (U.U_EVENT, 1), (U.U_SOLID, 2))
 
-NULL_STATE = shared.entity_state_t()
+NULL_STATE = shared.EntityState()
 
 
-def _get(state: shared.entity_state_t, field: Field):
+def _get(state: shared.EntityState, field: Field):
     value = getattr(state, field.attr)
     return value if field.index is None else value[field.index]
 
 
-def delta_bits(from_: shared.entity_state_t, to: shared.entity_state_t,
+def delta_bits(from_: shared.EntityState, to: shared.EntityState,
                new_entity: bool) -> int:
     """The update bits to send ``to`` as a change from ``from_``."""
     bits = U.U_NUMBER16 if to.number >= 256 else 0  # number8 is implicit otherwise
@@ -162,7 +163,7 @@ def _bit_bytes(bits: int) -> int:
     return 1
 
 
-def delta_size(from_: shared.entity_state_t | None, to: shared.entity_state_t | None,
+def delta_size(from_: shared.EntityState | None, to: shared.EntityState | None,
                force: bool, new_entity: bool) -> int:
     """The bytes ``write_delta`` would write (0 when nothing would be sent)."""
     from_ = NULL_STATE if from_ is None else from_
@@ -181,7 +182,7 @@ def delta_size(from_: shared.entity_state_t | None, to: shared.entity_state_t | 
     return size
 
 
-def write_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | None,
+def write_delta(from_: shared.EntityState | None, to: shared.EntityState | None,
                 msg: SizeBuffer, force: bool, new_entity: bool) -> None:
     """Write ``to`` as a delta from ``from_`` (nothing if unchanged and not forced)."""
     from_ = NULL_STATE if from_ is None else from_
@@ -230,7 +231,7 @@ def read_bits(msg: SizeBuffer) -> tuple[int, int]:
     return number, bits
 
 
-def read_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | None,
+def read_delta(from_: shared.EntityState | None, to: shared.EntityState | None,
                number: int, bits: int, msg: SizeBuffer) -> None:
     """Read a delta into ``to``: ``from_`` (or the null state) plus the changes.
 
@@ -238,9 +239,9 @@ def read_delta(from_: shared.entity_state_t | None, to: shared.entity_state_t | 
     With no ``to`` the delta is read and dropped.
     """
     from_ = NULL_STATE if from_ is None else from_
-    to = shared.entity_state_t() if to is None else to
-    to.copy(from_)
-    shared.VectorCopy(from_.origin, to.old_origin)
+    to = shared.EntityState() if to is None else to
+    to.copy_from(from_)
+    mathlib.vector_copy(from_.origin, to.old_origin)
     to.number = number
 
     for field in FIELDS:

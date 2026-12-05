@@ -61,13 +61,13 @@ class GameClient:
         self.clear()
 
     def clear(self) -> None:
-        self.ps = shared.player_state_t()  # sent to the client
+        self.ps = shared.PlayerState()  # sent to the client
         self.ping: int = 0
 
         # the game's
         self.pers = local.ClientPersistent()
         self.resp = local.ClientRespawn()
-        self.old_pmove = shared.pmove_state_t()  # for changes outside the pmove
+        self.old_pmove = shared.PmoveState()  # for changes outside the pmove
 
         self.showscores = False
         self.showinventory = False
@@ -156,7 +156,7 @@ class Edict:
         self.clear()
 
     def clear(self) -> None:
-        self.s = shared.entity_state_t()
+        self.s = shared.EntityState()
         self.client: GameClient | None = None  # a player's, None until a slot is given
         self.inuse = False
         self.linkcount: int = 0

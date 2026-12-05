@@ -79,7 +79,7 @@ def test_the_camera_is_behind_and_above(players):
     # behind (the target faces +y), at least 20 above its feet
     assert origin[1] < 0 and origin[2] >= 20
     pmove = watcher.client.ps.pmove
-    assert pmove.pm_type == shared.pmtype_t.PM_FREEZE.value
+    assert pmove.pm_type == shared.PmType.FREEZE
     assert pmove.pm_flags & shared.PMF_NO_PREDICTION and watcher.viewheight == 0
     assert list(watcher.client.ps.viewangles) == [80, 90, 0] and players.linked == [watcher]
 
@@ -91,7 +91,7 @@ def test_a_dead_target_is_seen_looking_at_its_killer(players):
     g_chase.get_chase_target(e[2])
     view = e[2].client.ps.viewangles
     assert list(view) == [-15, 45, 40]
-    assert e[2].client.ps.pmove.pm_type == shared.pmtype_t.PM_DEAD.value
+    assert e[2].client.ps.pmove.pm_type == shared.PmType.DEAD
 
 
 def test_the_chase_stops_when_no_one_is_left(players):

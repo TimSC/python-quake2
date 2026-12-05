@@ -21,9 +21,9 @@ def boss3_use(ent: Any, other: Any, activator: Any) -> None:
         return
     gi = g_main.gi
     gi.write_byte(local.SVC_TEMP_ENTITY)
-    gi.write_byte(shared.temp_event_t.TE_BOSSTPORT.value)
+    gi.write_byte(shared.TempEvent.BOSSTPORT)
     gi.write_position(ent.s.origin)
-    gi.multicast(ent.s.origin, shared.multicast_t.MULTICAST_PVS.value)
+    gi.multicast(ent.s.origin, shared.Multicast.PVS)
     g_utils.free_edict(ent)
 
 

@@ -28,9 +28,8 @@ from client import (
 from client.header import client as client_h
 from client.sound import music
 from client.vid import vid
-from common import clientserver, cmdparser, collision, cvar, frame
+from common import clientserver, cmdparser, collision, cvar, frame, mathlib, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 
 class Scene:
@@ -245,7 +244,7 @@ def prep_refresh() -> None:
     cl_parse.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
 
     _loading("sky")
-    rotate = shared_c.atof(configstrings[shared.CS_SKYROTATE])
+    rotate = stringlib.parse_float(configstrings[shared.CS_SKYROTATE])
     vid.set_sky(configstrings[shared.CS_SKY], rotate, sky_axis(configstrings[shared.CS_SKYAXIS]))
     clientserver.printf("                                     \r")
 
@@ -275,8 +274,8 @@ def _render_3d_crosshair() -> None:
         return
     cl = cl_main.cl
     end = np.zeros(3, dtype=np.float32)
-    shared_c.VectorMA(cl.refdef.vieworg, 8192, cl.v_forward, end)
-    hit = cl_prediction.trace(cl.refdef.vieworg, shared_c.vec3_origin, shared_c.vec3_origin, end)
+    mathlib.vector_ma(cl.refdef.vieworg, 8192, cl.v_forward, end)
+    hit = cl_prediction.trace(cl.refdef.vieworg, mathlib.ORIGIN, mathlib.ORIGIN, end)
     if glow.value:
         colors = [cvar.Cvar_Get(f"crosshair_3d_glow_{c}", default, shared.CVAR_ARCHIVE).value
                   for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
@@ -285,7 +284,7 @@ def _render_3d_crosshair() -> None:
         ent = ref.Entity()
         ent.origin[:] = hit.endpos
         ent.model = vid.register_model("models/crosshair/tris.md2")
-        shared_c.AngleVectors2(hit.plane.normal, ent.angles)
+        mathlib.vector_to_angles(hit.plane.normal, ent.angles)
         ent.flags = shared.RF_DEPTHHACK | shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
         scene.add_entity(ent)
 
@@ -299,8 +298,8 @@ def _offset_view(stereo_separation: float) -> None:
     cl = cl_main.cl
     if stereo_separation != 0:
         offset = np.zeros(3, dtype=np.float32)
-        shared_c.VectorScale(cl.v_right, stereo_separation, offset)
-        shared.VectorAdd(cl.refdef.vieworg, offset, cl.refdef.vieworg)
+        mathlib.vector_scale(cl.v_right, stereo_separation, offset)
+        mathlib.vector_add(cl.refdef.vieworg, offset, cl.refdef.vieworg)
     for i in range(3):
         cl.refdef.vieworg[i] += 1.0 / 16
     cl.refdef.time = cl.time * 0.001
@@ -333,7 +332,7 @@ def _build_scene(stereo_separation: float) -> None:
     if not cl_main.client.cvars.add_lights.value:
         scene.num_lights = 0
     if not cl_main.client.cvars.add_blend.value:
-        shared.VectorClear(refdef.blend)
+        mathlib.vector_clear(refdef.blend)
     refdef.num_entities = scene.num_entities
     refdef.entities = scene.entities
     refdef.num_particles = scene.num_particles

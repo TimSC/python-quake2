@@ -13,9 +13,9 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from game import g_ai, g_combat, g_items, g_main, g_utils, g_weapon
 from game.header import local
 from game.header.game import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
@@ -35,7 +35,7 @@ def _muzzle_flash(self: Any, start: Any, flashtype: int) -> None:
     gi.write_byte(local.SVC_MUZZLEFLASH2)
     gi.write_short(g_main.g_edicts.index(self))
     gi.write_byte(flashtype)
-    gi.multicast(start, shared.multicast_t.MULTICAST_PVS.value)
+    gi.multicast(start, shared.Multicast.PVS)
 
 
 def monster_fire_bullet(self: Any, start: Any, dir: Any, damage: int, kick: int, hspread: int,
@@ -146,7 +146,7 @@ def check_ground(ent: Any) -> None:
         ent.groundentity = None  # too steep
         return
     if not trace.startsolid and not trace.allsolid:
-        shared.VectorCopy(trace.endpos, ent.s.origin)
+        mathlib.vector_copy(trace.endpos, ent.s.origin)
         ent.groundentity = trace.ent
         ent.groundentity_linkcount = trace.ent.linkcount
         ent.velocity[2] = 0
@@ -176,8 +176,8 @@ def categorize_position(ent: Any) -> None:
 
 def _hurt_by_world(ent: Any, damage: int, dflags: int, mod: int) -> None:
     world = g_main.g_edicts[0]
-    g_combat.deal_damage(ent, world, world, shared_c.vec3_origin, ent.s.origin,
-                      shared_c.vec3_origin, damage, 0, dflags, mod)
+    g_combat.deal_damage(ent, world, world, mathlib.ORIGIN, ent.s.origin,
+                      mathlib.ORIGIN, damage, 0, dflags, mod)
 
 
 def world_effects(ent: Any) -> None:
@@ -229,13 +229,13 @@ def drop_to_floor(ent: Any) -> None:
         return
     end = [0, 0, 0]
     ent.s.origin[2] += 1
-    shared.VectorCopy(ent.s.origin, end)
+    mathlib.vector_copy(ent.s.origin, end)
     end[2] -= 256
     trace = g_main.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent,
                             shared.MASK_MONSTERSOLID)
     if trace.fraction == 1 or trace.allsolid:
         return
-    shared.VectorCopy(trace.endpos, ent.s.origin)
+    mathlib.vector_copy(trace.endpos, ent.s.origin)
     g_main.gi.linkentity(ent)
     check_ground(ent)
     categorize_position(ent)
@@ -413,7 +413,7 @@ def monster_start(self: Any) -> bool:
     self.svflags &= ~SVF_DEADMONSTER
     if not info.checkattack:
         info.checkattack = g_ai.check_attack
-    shared.VectorCopy(self.s.origin, self.s.old_origin)
+    mathlib.vector_copy(self.s.origin, self.s.old_origin)
     if g_main.st.item:
         self.item = g_items.find_item_by_classname(g_main.st.item)
         if not self.item:
@@ -469,7 +469,7 @@ def monster_start_go(self: Any) -> None:
             info.pausetime = NO_PAUSE
             info.stand(self)
         elif self.movetarget.classname == "path_corner":
-            shared.VectorSubtract(self.goalentity.s.origin, self.s.origin, v)
+            mathlib.vector_subtract(self.goalentity.s.origin, self.s.origin, v)
             self.ideal_yaw = self.s.angles[shared.YAW] = g_utils.vector_to_yaw(v)
             info.walk(self)
             self.target = None

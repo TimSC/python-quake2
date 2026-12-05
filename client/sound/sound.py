@@ -17,10 +17,9 @@ from client.header import client as client_h
 from client.sound import backend as sound_backend
 from client.sound import music, openal, wave
 from client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
-from common import clientserver, cmdparser, cvar, filesystem
+from common import clientserver, cmdparser, cvar, filesystem, mathlib, stringlib
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 
 # More sounds than a level can use, as nothing is freed during registration
 # until it's sure not to be needed
@@ -202,7 +201,7 @@ def sound_statistics(data: bytes, length: int, width: int, channels: int,
 
 def _load_vorbis(path: str) -> tuple[WavInfo | None, bytes | None]:
     """The sound's .ogg in place of its .wav, if there is one."""
-    ext = shared_c.COM_FileExtension(path)
+    ext = stringlib.file_extension(path)
     if not path or not ext:
         return None, None
     base_length = len(path) - len(ext) - 1
@@ -596,15 +595,15 @@ class SoundSystem:
             return None
         origin = np.zeros(3, np.float32)
         if listener_origin is None or self._bsp_sound_pos.value < 2.0:
-            shared.VectorAdd(model.mins, model.maxs, origin)
-            shared_c.VectorScale(origin, 0.5, origin)
-            shared.VectorAdd(origin, ent.lerp_origin, origin)
+            mathlib.vector_add(model.mins, model.maxs, origin)
+            mathlib.vector_scale(origin, 0.5, origin)
+            mathlib.vector_add(origin, ent.lerp_origin, origin)
         else:
             low = np.zeros(3, np.float32)
             high = np.zeros(3, np.float32)
-            shared.VectorAdd(model.mins, ent.lerp_origin, low)
-            shared.VectorAdd(model.maxs, ent.lerp_origin, high)
-            shared_c.ClosestPointOnBounds(listener_origin, low, high, origin)
+            mathlib.vector_add(model.mins, ent.lerp_origin, low)
+            mathlib.vector_add(model.maxs, ent.lerp_origin, high)
+            mathlib.closest_point_on_bounds(listener_origin, low, high, origin)
         return origin
 
     def entity_sound_origin(self, entity: int) -> np.ndarray:

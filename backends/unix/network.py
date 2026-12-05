@@ -20,10 +20,9 @@ from collections import deque
 from typing import Any
 
 from backends.unix import system
-from common import clientserver, cvar, frame
+from common import clientserver, cvar, frame, stringlib
 from common.header import shared
 from common.header.common import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
-from common.shared import shared as shared_c
 
 MAX_LOOPBACK = 4  # packets waiting each way; older ones are dropped
 QUAKE2MCAST = "ff12::666"
@@ -322,7 +321,7 @@ class Network:
     def _socket(self, interface: str, port: int, source: NetSource,
                 family: int) -> socket.socket | None:
         """A non-blocking UDP socket bound to the interface and port."""
-        if not interface or shared_c.Q_stricmp(interface, "localhost") == 0:
+        if not interface or stringlib.caseless_equal(interface, "localhost"):
             host = "::" if family == socket.AF_INET6 else "0.0.0.0"
         else:
             host = interface

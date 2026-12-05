@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from common import mathlib
 from common.header import shared
 from common.header.common import NUMVERTEXNORMALS
 
@@ -121,7 +122,7 @@ class SizeBuffer:
         self.write_byte(int(f * 256 / 360) & 255)
 
     def write_angle16(self, f: float) -> None:
-        self.write_short(shared.ANGLE2SHORT(f))
+        self.write_short(mathlib.angle_to_short(f))
 
     def write_config_string(self, index: int, s: str) -> None:
         self.write_short(index)
@@ -135,7 +136,7 @@ class SizeBuffer:
         bestd = 0
         best = 0
         for i in range(NUMVERTEXNORMALS):
-            d = shared.DotProduct(direction, VERTEX_NORMALS[i])
+            d = mathlib.dot_product(direction, VERTEX_NORMALS[i])
             if d > bestd:
                 bestd = d
                 best = i
@@ -221,7 +222,7 @@ class SizeBuffer:
         return self.read_char() * (360.0 / 256.0)
 
     def read_angle16(self) -> float:
-        return shared.SHORT2ANGLE(self.read_short())
+        return mathlib.short_to_angle(self.read_short())
 
     def read_data(self, length: int) -> bytearray:
         data = bytearray(length)

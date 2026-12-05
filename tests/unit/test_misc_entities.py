@@ -8,6 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import backends.unix.system  # noqa: F401
+from common import mathlib
 from common.header import shared
 from game import g_misc
 from game.header import local
@@ -178,9 +179,9 @@ def test_the_teleporter(world, monkeypatch):
     player.velocity[:] = (50, 0, 0)
     trigger.touch(trigger, player, None, None)
     assert list(player.s.origin) == [100, 200, 310] and not player.velocity.any()
-    assert player.s.event == shared.EV_PLAYER_TELEPORT == disc.s.event
+    assert player.s.event == shared.EntityEvent.PLAYER_TELEPORT == disc.s.event
     assert player.client.ps.pmove.pm_time == 20
-    assert player.client.ps.pmove.delta_angles[1] == shared.ANGLE2SHORT(90)
+    assert player.client.ps.pmove.delta_angles[1] == mathlib.angle_to_short(90)
 
 
 def test_a_dead_soldiers_pose(world):

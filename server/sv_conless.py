@@ -14,11 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from backends.unix import network
-from common import clientserver, cmdparser, frame, netchan
+from common import clientserver, cmdparser, frame, infostring, netchan, stringlib
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 from server import sv_init, sv_main, sv_send
 from server.header import server as server_h
 
@@ -41,7 +40,7 @@ class Request:
 
     def int_arg(self, i: int) -> int:
         """An argument as a number, as the C's strtol(): 0 if it isn't one."""
-        return shared_c.atoi(self.arg(i))
+        return stringlib.parse_int(self.arg(i))
 
     def reply(self, text: str) -> None:
         netchan.out_of_band_print(common_h.NetSource.SERVER, self.adr, text)
@@ -150,7 +149,7 @@ def _direct_connect(req: Request) -> None:
     userinfo = req.arg(4)[:shared.MAX_INFO_STRING - 1]
 
     # the IP, so the game can filter by it
-    userinfo = shared_c.Info_SetValueForKey(userinfo, "ip", network.address_to_string(adr))
+    userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))
 
     local = network.net.is_local(adr)
     if sv_init.sv.attractloop and not local:

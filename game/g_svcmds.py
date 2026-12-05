@@ -12,7 +12,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass
 
 from common.header.shared import PRINT_HIGH
-from common.shared.shared import Q_stricmp
+from common.stringlib import caseless_equal
 from game import g_main
 from game.header.local import GAMEVERSION
 
@@ -157,7 +157,7 @@ def server_command() -> None:
     """The game's part of the console's ``sv`` command."""
     cmd = g_main.gi.argv(1)
     for name, run in COMMANDS.items():
-        if Q_stricmp(cmd, name) == 0:
+        if caseless_equal(cmd, name):
             run()
             return
     _print(f'Unknown server command "{cmd}"\n')

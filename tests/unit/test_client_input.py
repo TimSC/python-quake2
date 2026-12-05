@@ -78,7 +78,7 @@ def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
     # forward down for 337 ms of the frame, back for 153
     controls.buttons["forward"].msec = 337
     controls.buttons["back"].msec = 153
-    cmd = shared.usercmd_t()
+    cmd = shared.UserCmd()
     cl_input.base_move(cmd)
     # 200 * 0.337 = 67.4 -> 67; 67 - 30.6 = 36.4 -> 36; doubled (running): 72.
     # Without the C's cuts it would be (67.4 - 30.6) * 2 = 73.6 -> 73.

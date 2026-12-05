@@ -25,11 +25,10 @@ from client import (
 )
 from client.header import client as client_h
 from client.vid import vid
-from common import clientserver, cvar, frame
+from common import clientserver, cvar, frame, mathlib, stringlib
 from common.header import common as common_h
 from common.header import shared
 from common.shared import rand
-from common.shared import shared as shared_c
 
 # beams lerp only after this many frames, so a new one doesn't sweep in
 LASERLERP_NSKIPS = 2
@@ -118,7 +117,7 @@ def _set_origin(ent: ref.Entity, cent: client_h.ClientEntity, renderfx: int, ler
         ent.oldorigin[:] = ent.origin
 
 
-def _set_model_and_skin(ent: ref.Entity, s1: shared.entity_state_t, renderfx: int) -> None:
+def _set_model_and_skin(ent: ref.Entity, s1: shared.EntityState, renderfx: int) -> None:
     cl = cl_main.cl
     if renderfx & shared.RF_BEAM:
         ent.alpha = _clamp01(cl_main.client.cvars.laseralpha.value)
@@ -147,26 +146,26 @@ def _set_model_and_skin(ent: ref.Entity, s1: shared.entity_state_t, renderfx: in
         ent.model = cl.model_draw[s1.modelindex]
 
 
-def _set_angles(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.entity_state_t,
+def _set_angles(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.EntityState,
                 effects: int, autorotate: float, lerp: float) -> None:
     if effects & shared.EF_ROTATE:
         # bonus items rotate at a fixed rate
         ent.angles[:] = (0, autorotate, 0)
     elif effects & shared.EF_SPINNINGLIGHTS:
         ent.angles[0] = 0
-        ent.angles[1] = shared_c.anglemod(int(cl_main.cl.time / 2)) + s1.angles[1]
+        ent.angles[1] = mathlib.angle_mod(int(cl_main.cl.time / 2)) + s1.angles[1]
         ent.angles[2] = 180
         forward = np.zeros(3, dtype=np.float32)
         start = np.zeros(3, dtype=np.float32)
-        shared_c.AngleVectors(ent.angles, forward, None, None)
-        shared_c.VectorMA(ent.origin, 64, forward, start)
+        mathlib.angle_vectors(ent.angles, forward, None, None)
+        mathlib.vector_ma(ent.origin, 64, forward, start)
         cl_view.scene.add_light(start, 100, 1, 0, 0)
     else:
         for i in range(3):
-            ent.angles[i] = shared_c.LerpAngle(cent.prev.angles[i], cent.current.angles[i], lerp)
+            ent.angles[i] = mathlib.lerp_angle(cent.prev.angles[i], cent.current.angles[i], lerp)
 
 
-def _add_linked_models(ent: ref.Entity, s1: shared.entity_state_t) -> None:
+def _add_linked_models(ent: ref.Entity, s1: shared.EntityState) -> None:
     """The entity's other models: a player's weapon, and models 3 and 4."""
     cl = cl_main.cl
     if s1.modelindex2:
@@ -182,7 +181,7 @@ def _add_linked_models(ent: ref.Entity, s1: shared.entity_state_t) -> None:
             ent.model = cl.model_draw[s1.modelindex2]
         # the defender sphere's shell is translucent
         model_name = cl.configstrings[shared.CS_MODELS + s1.modelindex2]
-        if not shared_c.Q_strcasecmp(model_name, DEFENDER_SPHERE):
+        if stringlib.caseless_equal(model_name, DEFENDER_SPHERE):
             ent.alpha = 0.32
             ent.flags = shared.RF_TRANSLUCENT
         cl_view.scene.add_entity(ent)
@@ -194,7 +193,7 @@ def _add_linked_models(ent: ref.Entity, s1: shared.entity_state_t) -> None:
             cl_view.scene.add_entity(ent)
 
 
-def _add_trail(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.entity_state_t,
+def _add_trail(ent: ref.Entity, cent: client_h.ClientEntity, s1: shared.EntityState,
                effects: int) -> None:
     """The particle trail and light of a moving effect (the first that applies)."""
     origin, last = ent.origin, cent.lerp_origin
@@ -268,7 +267,7 @@ def add_packet_entities(server_frame: client_h.Frame) -> None:
     cl = cl_main.cl
     # reused for every entity, as in the C: some fields carry over
     ent = ref.Entity()
-    autorotate = shared_c.anglemod(cl.time * 0.1)
+    autorotate = mathlib.angle_mod(cl.time * 0.1)
     lerp = cl.lerpfrac
     mask = client_h.MAX_PARSE_ENTITIES - 1
 
@@ -347,7 +346,7 @@ def _game_is_rogue() -> bool:
     return cvar.Cvar_Get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO).string == "rogue"
 
 
-def _add_view_weapon(ps: shared.player_state_t, ops: shared.player_state_t) -> None:
+def _add_view_weapon(ps: shared.PlayerState, ops: shared.PlayerState) -> None:
     """The gun in the player's view."""
     cl = cl_main.cl
     if not cl_main.client.cvars.gun.value:
@@ -364,7 +363,7 @@ def _add_view_weapon(ps: shared.player_state_t, ops: shared.player_state_t) -> N
     for i in range(3):
         gun.origin[i] = (cl.refdef.vieworg[i] + ops.gunoffset[i]
                          + lerp * (ps.gunoffset[i] - ops.gunoffset[i]))
-        gun.angles[i] = cl.refdef.viewangles[i] + shared_c.LerpAngle(
+        gun.angles[i] = cl.refdef.viewangles[i] + mathlib.lerp_angle(
             ops.gunangles[i], ps.gunangles[i], lerp)
     if cl_view.view.gun_frame:
         gun.frame = gun.oldframe = cl_view.view.gun_frame
@@ -426,18 +425,18 @@ def calc_view_values() -> None:
                                  + lerp * (ps.pmove.origin[i] * 0.125 + ps.viewoffset[i]
                                            - (ops.pmove.origin[i] * 0.125 + ops.viewoffset[i])))
 
-    if ps.pmove.pm_type < shared.pmtype_t.PM_DEAD.value:
+    if ps.pmove.pm_type < shared.PmType.DEAD:
         # the predicted angles, with the local movement
         refdef.viewangles[:] = cl.predicted_angles
     else:
         # a demo or a locked view: the lerped angles
         for i in range(3):
-            refdef.viewangles[i] = shared_c.LerpAngle(ops.viewangles[i], ps.viewangles[i], lerp)
+            refdef.viewangles[i] = mathlib.lerp_angle(ops.viewangles[i], ps.viewangles[i], lerp)
     if cl_main.client.cvars.kickangles.value:
         for i in range(3):
-            refdef.viewangles[i] += shared_c.LerpAngle(ops.kick_angles[i], ps.kick_angles[i],
+            refdef.viewangles[i] += mathlib.lerp_angle(ops.kick_angles[i], ps.kick_angles[i],
                                                        lerp)
-    shared_c.AngleVectors(refdef.viewangles, cl.v_forward, cl.v_right, cl.v_up)
+    mathlib.angle_vectors(refdef.viewangles, cl.v_forward, cl.v_right, cl.v_up)
 
     fov = ops.fov + lerp * (ps.fov - ops.fov)
     horplus = cl_main.client.cvars.horplus.value

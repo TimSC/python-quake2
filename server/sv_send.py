@@ -15,16 +15,14 @@ import struct
 
 import numpy as np
 
-from common import clientserver, collision, filesystem, frame, netchan
+from common import clientserver, collision, filesystem, frame, mathlib, netchan
 from common.header import common as common_h
 from common.header import shared
-from common.shared import shared as shared_c
 from common.sizebuf import SizeBuffer
 from game.header import game as game_h
 from server import sv_entities, sv_init, sv_main, sv_user
 from server.header import server as server_h
 
-M = shared.multicast_t
 CS = server_h.ClientState
 SS = server_h.ServerState
 
@@ -34,9 +32,9 @@ SND_MAX_ENTNUM = 4095
 
 # (reliable?, the mask to check the clients against) of each multicast
 _MULTICASTS = {
-    M.MULTICAST_ALL: (False, None), M.MULTICAST_ALL_R: (True, None),
-    M.MULTICAST_PHS: (False, "phs"), M.MULTICAST_PHS_R: (True, "phs"),
-    M.MULTICAST_PVS: (False, "pvs"), M.MULTICAST_PVS_R: (True, "pvs"),
+    shared.Multicast.ALL: (False, None), shared.Multicast.ALL_R: (True, None),
+    shared.Multicast.PHS: (False, "phs"), shared.Multicast.PHS_R: (True, "phs"),
+    shared.Multicast.PVS: (False, "pvs"), shared.Multicast.PVS_R: (True, "pvs"),
 }
 
 
@@ -84,7 +82,7 @@ def broadcast_command(fmt: str, *args) -> None:
     text = ((fmt % args) if args else fmt)[:1023]
     sv_init.sv.multicast.write_byte(common_h.SvcOp.STUFFTEXT)
     sv_init.sv.multicast.write_string(text)
-    multicast(None, M.MULTICAST_ALL_R)
+    multicast(None, shared.Multicast.ALL_R)
 
 
 def _in_mask(mask, cluster: int) -> bool:
@@ -115,7 +113,7 @@ def _client_leaf(client: server_h.Client) -> tuple[int, int]:
     """The client's (area, cluster), worked out once a frame while it doesn't move."""
     e = server_h.client_edict(client)
     if (client.cached_framenum != sv_init.sv.framenum
-            or not shared_c.VectorCompare(client.cached_origin, e.s.origin)):
+            or not mathlib.vectors_equal(client.cached_origin, e.s.origin)):
         client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
         client.cached_leafnum = collision.world.point_leafnum(e.s.origin)
         client.cached_area = collision.world.leaf_area(client.cached_leafnum)
@@ -131,7 +129,7 @@ def multicast(origin, to) -> None:
     clients that may see origin, ``PHS`` to those that may hear it. The
     ``_R`` kinds are reliable and also reach clients not yet in the game.
     """
-    to = M(to)  # the game passes the enum's integer
+    to = shared.Multicast(to)  # the game passes the enum's integer
     if to not in _MULTICASTS:
         clientserver.error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
     reliable, which = _MULTICASTS[to]
@@ -232,9 +230,9 @@ def start_sound(origin, entity, channel: int, soundindex: int,
     # a sound that doesn't fade (radio chatter, voice-overs) goes to everyone
     use_phs = not (channel & shared.CHAN_NO_PHS_ADD) and attenuation != shared.ATTN_NONE
     if channel & shared.CHAN_RELIABLE:
-        to = M.MULTICAST_PHS_R if use_phs else M.MULTICAST_ALL_R
+        to = shared.Multicast.PHS_R if use_phs else shared.Multicast.ALL_R
     else:
-        to = M.MULTICAST_PHS if use_phs else M.MULTICAST_ALL
+        to = shared.Multicast.PHS if use_phs else shared.Multicast.ALL
     multicast(origin, to)
 
 

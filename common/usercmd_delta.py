@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from common.header import common as common_h
 from common.header import shared
+from common.sizebuf import SizeBuffer
 
 C = common_h
 
@@ -22,18 +23,17 @@ FIELDS: tuple[tuple[str, int | None, int, int], ...] = (
     ("buttons", None, C.CM_BUTTONS, 1),
     ("impulse", None, C.CM_IMPULSE, 1),
 )
-from common.sizebuf import SizeBuffer
 ALWAYS = ("msec", "lightlevel")  # bytes, sent every time
 COPIED = ("msec", "buttons", "forwardmove", "sidemove", "upmove", "impulse", "lightlevel")
 
 
-def _get(cmd: shared.usercmd_t, attr: str, index: int | None) -> int:
+def _get(cmd: shared.UserCmd, attr: str, index: int | None) -> int:
     value = getattr(cmd, attr)
     return value if index is None else value[index]
 
 
-def write_delta(msg: SizeBuffer, from_: shared.usercmd_t,
-                cmd: shared.usercmd_t) -> None:
+def write_delta(msg: SizeBuffer, from_: shared.UserCmd,
+                cmd: shared.UserCmd) -> None:
     bits = 0
     for attr, index, bit, _ in FIELDS:
         if _get(cmd, attr, index) != _get(from_, attr, index):
@@ -47,8 +47,8 @@ def write_delta(msg: SizeBuffer, from_: shared.usercmd_t,
         msg.write_byte(getattr(cmd, attr))
 
 
-def read_delta(msg: SizeBuffer, from_: shared.usercmd_t,
-               move: shared.usercmd_t) -> None:
+def read_delta(msg: SizeBuffer, from_: shared.UserCmd,
+               move: shared.UserCmd) -> None:
     """Read a command into ``move``: ``from_`` plus the changes.
 
     The byte fields are masked to 0..255, as the C's byte fields store them

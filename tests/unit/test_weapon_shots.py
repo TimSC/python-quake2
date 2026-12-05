@@ -89,7 +89,7 @@ def test_a_rocket_hits(world):
     assert world.hurt == [(target, 100, local.MOD_ROCKET)]
     # the radius damage passes over what it hit
     assert world.radius == [(120, target, local.MOD_R_SPLASH)] and world.freed == [rocket]
-    assert ("byte", shared.temp_event_t.TE_ROCKET_EXPLOSION.value) in world.log
+    assert ("byte", shared.TempEvent.ROCKET_EXPLOSION) in world.log
 
 
 def test_a_hyperblaster_bolt(world):

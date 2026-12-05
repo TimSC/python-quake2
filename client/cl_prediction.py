@@ -16,9 +16,8 @@ import numpy as np
 
 from client import cl_main
 from client.header import client as client_h
-from common import clientserver, collision, pmove
+from common import clientserver, collision, mathlib, pmove, stringlib
 from common.header import shared
-from common.shared import shared as shared_c
 
 # an entity's `solid` value for a brush model; others encode a bounding box
 SOLID_BMODEL = 31
@@ -75,7 +74,7 @@ def check_prediction_error() -> None:
     cl.prediction_error[:] = delta * 0.125
 
 
-def _frame_entities() -> Iterator[shared.entity_state_t]:
+def _frame_entities() -> Iterator[shared.EntityState]:
     """The entities in the current frame."""
     frame = cl_main.cl.frame
     entities = cl_main.client.parse_entities
@@ -85,7 +84,7 @@ def _frame_entities() -> Iterator[shared.entity_state_t]:
 
 
 def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
-                      end: np.ndarray, tr: shared.trace_t) -> shared.trace_t:
+                      end: np.ndarray, tr: shared.Trace) -> shared.Trace:
     """Clips a world trace against the solid entities of the frame, but the player."""
     player = cl_main.cl.player_number + 1
     for ent in _frame_entities():
@@ -99,7 +98,7 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
             angles = ent.angles
         else:
             headnode = collision.world.headnode_for_box(*entity_bbox(ent.solid))
-            angles = shared_c.vec3_origin  # boxes don't rotate
+            angles = mathlib.ORIGIN  # boxes don't rotate
 
         if tr.allsolid:
             return tr
@@ -116,7 +115,7 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
 
 
 def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
-          end: np.ndarray) -> shared.trace_t:
+          end: np.ndarray) -> shared.Trace:
     """Traces a box through the world and the frame's solid entities, as the player moves."""
     tr = collision.world.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
     if tr.fraction < 1.0:
@@ -150,7 +149,7 @@ def predict_movement() -> None:
         # just the angles
         for i in range(3):
             cl.predicted_angles[i] = (cl.viewangles[i]
-                                      + shared.SHORT2ANGLE(server_state.delta_angles[i]))
+                                      + mathlib.short_to_angle(server_state.delta_angles[i]))
         return
 
     ack = cls.netchan.incoming_acknowledged
@@ -161,10 +160,10 @@ def predict_movement() -> None:
             clientserver.printf("exceeded CMD_BACKUP\n")
         return
 
-    pm = shared.pmove_t()
+    pm = shared.Pmove()
     pm.trace = trace
     pm.pointcontents = point_contents
-    pmove.airaccelerate = shared_c.atof(cl.configstrings[shared.CS_AIRACCEL])
+    pmove.airaccelerate = stringlib.parse_float(cl.configstrings[shared.CS_AIRACCEL])
     pm.s = copy.deepcopy(server_state)
 
     # run the commands the server hasn't acknowledged

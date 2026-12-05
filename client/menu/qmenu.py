@@ -20,9 +20,7 @@ from client import cl_keyboard, cl_main, cl_screen
 from client.header import keyboard as kb
 from client.input import sdl2
 from client.vid import vid
-from common import clientserver, cvar
-from common.header import shared
-from common.shared import shared as shared_c
+from common import clientserver, cvar, mathlib, stringlib
 
 RCOLUMN_OFFSET = 16
 LCOLUMN_OFFSET = -16
@@ -182,7 +180,7 @@ def start_popup(popup: Popup, string: str, lifetime: int) -> None:
 
 
 def clamp_cvar(low: float, high: float, value: float) -> float:
-    return shared.Q_clamp(value, low, high)
+    return mathlib.clamp(value, low, high)
 
 
 def item_names(item: ListItem) -> list[str]:
@@ -320,7 +318,7 @@ def init_field(item: Field, text: str | None, length: int, visible: int) -> None
     item.buffer = ""
     # text that doesn't fit, or isn't a number in a numbers field, is dropped
     if text is not None and len(text) < length and not (
-            item.flags & ItemFlags.NUMBERS_ONLY and not shared_c.Q_strisnum(text)):
+            item.flags & ItemFlags.NUMBERS_ONLY and not stringlib.is_digits(text)):
         item.buffer = text
     item.length = length
     item.visible_length = visible
@@ -376,7 +374,7 @@ def field_key(item: Field, key: int) -> bool:
         elif key == ord("v"):
             pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
             if pasted:
-                if item.flags & ItemFlags.NUMBERS_ONLY and not shared_c.Q_strisnum(pasted):
+                if item.flags & ItemFlags.NUMBERS_ONLY and not stringlib.is_digits(pasted):
                     return False
                 _insert(item, pasted)
         return True
@@ -387,13 +385,13 @@ def field_key(item: Field, key: int) -> bool:
         item.cursor = min(item.cursor + 1, len(item.buffer))
     elif key == kb.K_BACKSPACE:
         if item.cursor > 0:
-            item.buffer = shared_c.Q_strdel(item.buffer, item.cursor - 1, 1)
+            item.buffer = stringlib.delete(item.buffer, item.cursor - 1, 1)
             item.cursor -= 1
     elif key == kb.K_END:
         # to the end, or from the end to the start
         item.cursor = 0 if item.cursor >= len(item.buffer) else len(item.buffer)
     elif key in (kb.K_KP_DEL, kb.K_DEL):
-        item.buffer = shared_c.Q_strdel(item.buffer, item.cursor, 1)
+        item.buffer = stringlib.delete(item.buffer, item.cursor, 1)
     elif key in (kb.K_KP_ENTER, kb.K_ENTER, kb.K_ESCAPE, kb.K_TAB):
         return False
     else:
@@ -406,7 +404,7 @@ def field_key(item: Field, key: int) -> bool:
 
 
 def _insert(item: Field, text: str) -> None:
-    item.buffer, added = shared_c.Q_strins(item.buffer, text, item.cursor, item.length)
+    item.buffer, added = stringlib.insert(item.buffer, text, item.cursor, item.length)
     item.cursor += added
 
 

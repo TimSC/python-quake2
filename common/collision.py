@@ -14,10 +14,9 @@ from typing import Any
 
 import numpy as np
 
-from common import clientserver, cvar, filesystem, md4
+from common import clientserver, cvar, filesystem, mathlib, md4
 from common import crc as crc_mod
 from common.header import shared
-from common.shared import shared as shared_c
 from q2data import FormatError
 from q2data import binary as q2binary
 from q2data import bsp as q2bsp
@@ -35,7 +34,7 @@ class Node:
 @dataclass(slots=True, eq=False)
 class BrushSide:
     plane: Any = None
-    surface: Any = None  # mapsurface_t
+    surface: Any = None  # a MapSurface
 
 
 @dataclass(slots=True, eq=False)
@@ -85,9 +84,9 @@ def _vec3() -> np.ndarray:
 def _rotate(v: Any, forward: Any, right: Any, up: Any) -> None:
     # v into the frame of forward, right and up, in place
     temp = v.copy()
-    v[0] = shared.DotProduct(temp, forward)
-    v[1] = -shared.DotProduct(temp, right)
-    v[2] = shared.DotProduct(temp, up)
+    v[0] = mathlib.dot_product(temp, forward)
+    v[1] = -mathlib.dot_product(temp, right)
+    v[2] = mathlib.dot_product(temp, up)
 
 
 class CollisionModel:
@@ -101,9 +100,9 @@ class CollisionModel:
         self.numbrushsides: Any = None
         self.brushsides = [BrushSide() for _ in range(q2bsp.MAX_MAP_BRUSHSIDES)]
         self.numtexinfo: Any = None
-        self.surfaces = [shared.mapsurface_t() for _ in range(q2bsp.MAX_MAP_TEXINFO)]
+        self.surfaces = [shared.MapSurface() for _ in range(q2bsp.MAX_MAP_TEXINFO)]
         self.numplanes: Any = None
-        self.planes = [shared.cplane_t() for _ in range(q2bsp.MAX_MAP_PLANES + 6)]  # + box hull
+        self.planes = [shared.Plane() for _ in range(q2bsp.MAX_MAP_PLANES + 6)]  # + box hull
         self.numnodes: Any = None
         self.nodes = [Node() for _ in range(q2bsp.MAX_MAP_NODES + 6)]  # + box hull
         self.numleafs = 1  # the leaf functions work without a map
@@ -113,7 +112,7 @@ class CollisionModel:
         self.numleafbrushes: Any = None
         self.leafbrushes: list[Any] = [None] * q2bsp.MAX_MAP_LEAFBRUSHES
         self.numcmodels: Any = None
-        self.cmodels = [shared.cmodel_t() for _ in range(q2bsp.MAX_MAP_MODELS)]
+        self.cmodels = [shared.InlineModel() for _ in range(q2bsp.MAX_MAP_MODELS)]
         self.numbrushes: Any = None
         self.brushes = [Brush() for _ in range(q2bsp.MAX_MAP_BRUSHES)]
         self.numvisibility: Any = None
@@ -126,7 +125,7 @@ class CollisionModel:
         self.numareaportals: Any = None
         self.areaportals = [AreaPortal() for _ in range(q2bsp.MAX_MAP_AREAPORTALS)]
         self.numclusters = 1
-        self.nullsurface = shared.mapsurface_t()
+        self.nullsurface = shared.MapSurface()
         self.floodvalid = 0
         self.portalopen = [False] * q2bsp.MAX_MAP_AREAPORTALS
         self.noareas: Any = None  # the map_noareas cvar
@@ -147,7 +146,7 @@ class CollisionModel:
         self.trace_mins = _vec3()
         self.trace_maxs = _vec3()
         self.trace_extents = _vec3()
-        self.trace = shared.trace_t()
+        self.trace = shared.Trace()
         self.trace_contents = 0
         self.trace_ispoint = False
         # the leafs box_leafnums is collecting
@@ -314,7 +313,7 @@ class CollisionModel:
             if plane.type < 3:
                 d = p[plane.type] - plane.dist
             else:
-                d = shared.DotProduct(plane.normal, p) - plane.dist
+                d = mathlib.dot_product(plane.normal, p) - plane.dist
             num = node.children[1] if d < 0 else node.children[0]
         self.point_contents_count += 1
         return -1 - num
@@ -333,7 +332,7 @@ class CollisionModel:
                 self._leaf_list.append(-1 - nodenum)
                 return
             node = nodes[nodenum]
-            s = shared_c.BoxOnPlaneSide(self._leaf_mins, self._leaf_maxs, node.plane)
+            s = mathlib.box_on_plane_side(self._leaf_mins, self._leaf_maxs, node.plane)
             if s == 1:
                 nodenum = node.children[0]
             elif s == 2:
@@ -366,10 +365,10 @@ class CollisionModel:
         """The contents at p in a model moved to origin and turned to
         angles."""
         pt = _vec3()
-        shared.VectorSubtract(p, origin, pt)
+        mathlib.vector_subtract(p, origin, pt)
         if headnode != self.box_headnode and (angles[0] or angles[1] or angles[2]):
             forward, right, up = _vec3(), _vec3(), _vec3()
-            shared_c.AngleVectors(angles, forward, right, up)
+            mathlib.angle_vectors(angles, forward, right, up)
             _rotate(pt, forward, right, up)
         return self.leafs[self._point_leafnum(pt, headnode)].contents
 
@@ -457,9 +456,9 @@ class CollisionModel:
             # general box case: push the plane out apropriately for mins/maxs
             for j in range(3):
                 ofs[j] = maxs[j] if plane.normal[j] < 0 else mins[j]
-            dist = shared.DotProduct(ofs, plane.normal)
+            dist = mathlib.dot_product(ofs, plane.normal)
             dist = plane.dist - dist
-            d1 = shared.DotProduct(p1, plane.normal) - dist
+            d1 = mathlib.dot_product(p1, plane.normal) - dist
             # if completely in front of face, no intersection
             if d1 > 0:
                 return
@@ -521,8 +520,8 @@ class CollisionModel:
             t2 = p2[plane.type] - plane.dist
             offset = extents[plane.type]
         else:
-            t1 = shared.DotProduct(plane.normal, p1) - plane.dist
-            t2 = shared.DotProduct(plane.normal, p2) - plane.dist
+            t1 = mathlib.dot_product(plane.normal, p1) - plane.dist
+            t2 = mathlib.dot_product(plane.normal, p2) - plane.dist
             if self.trace_ispoint:
                 offset = 0.0
             else:
@@ -571,7 +570,7 @@ class CollisionModel:
     def box_trace(self, start: Any, end: Any, mins: Any, maxs: Any, headnode: int,
                   brushmask: int) -> Any:
         """A box from start to end, through the brushes of brushmask under
-        headnode: a new trace_t, as the C returns it by value."""
+        headnode: a new Trace, as the C returns it by value."""
         self.checkcount += 1  # for multi-check avoidance
         self.trace_count += 1  # for statistics, may be zeroed
 
@@ -604,8 +603,8 @@ class CollisionModel:
         if start[0] == end[0] and start[1] == end[1] and start[2] == end[2]:
             c1 = _vec3()
             c2 = _vec3()
-            shared.VectorAdd(start, mins, c1)
-            shared.VectorAdd(start, maxs, c2)
+            mathlib.vector_add(start, mins, c1)
+            mathlib.vector_add(start, maxs, c2)
             for i in range(3):
                 c1[i] -= 1
                 c2[i] += 1
@@ -644,14 +643,14 @@ class CollisionModel:
         start_l = _vec3()
         end_l = _vec3()
         # subtract origin offset
-        shared.VectorSubtract(start, origin, start_l)
-        shared.VectorSubtract(end, origin, end_l)
+        mathlib.vector_subtract(start, origin, start_l)
+        mathlib.vector_subtract(end, origin, end_l)
 
         # rotate start and end into the models frame of reference
         rotated = headnode != self.box_headnode and (angles[0] or angles[1] or angles[2])
         forward, right, up = _vec3(), _vec3(), _vec3()
         if rotated:
-            shared_c.AngleVectors(angles, forward, right, up)
+            mathlib.angle_vectors(angles, forward, right, up)
             _rotate(start_l, forward, right, up)
             _rotate(end_l, forward, right, up)
 
@@ -661,8 +660,8 @@ class CollisionModel:
         if rotated and trace.fraction != 1.0:
             # turn the plane back
             neg_angles = _vec3()
-            shared.VectorNegate(angles, neg_angles)
-            shared_c.AngleVectors(neg_angles, forward, right, up)
+            mathlib.vector_negate(angles, neg_angles)
+            mathlib.angle_vectors(neg_angles, forward, right, up)
             _rotate(trace.plane.normal, forward, right, up)
 
         for i in range(3):

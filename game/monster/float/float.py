@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from common.header import shared
+from common import mathlib
 from common.header.shared import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -19,12 +19,11 @@ from common.header.shared import (
     CHAN_WEAPON,
     EF_HYPERBLASTER,
     MZ2_FLOAT_BLASTER_1,
-    multicast_t,
-    temp_event_t,
+    Multicast,
+    TempEvent,
 )
+from common.mathlib import ORIGIN
 from common.shared import flash, rand
-from common.shared import shared as shared_c
-from common.shared.shared import vec3_origin
 from game import g_ai, g_main
 from game.g_ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from game.g_combat import deal_damage
@@ -52,8 +51,6 @@ sounds = Sounds(attack2="floater/fltatck2.wav", attack3="floater/fltatck3.wav",
                 pain1="floater/fltpain1.wav", pain2="floater/fltpain2.wav",
                 sight="floater/fltsght1.wav")
 
-MULTICAST_PVS = multicast_t.MULTICAST_PVS.value
-TE_SPLASH = temp_event_t.TE_SPLASH.value
 
 
 def floater_sight(self: Any, other: Any) -> None:
@@ -79,12 +76,12 @@ def floater_fire_blaster(self: Any) -> None:
         effect = EF_HYPERBLASTER
     else:
         effect = 0
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     start = project_source(self.s.origin, flash.MONSTER_FLASH_OFFSET[MZ2_FLOAT_BLASTER_1],
                            forward, right)
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
-    shared.VectorSubtract(end, start, dir)
+    mathlib.vector_subtract(end, start, dir)
     monster_fire_blaster(self, start, dir, 1, 1000, MZ2_FLOAT_BLASTER_1, effect)
 
 
@@ -125,22 +122,22 @@ def floater_zap(self: Any) -> None:
     offset = np.zeros((3,), dtype=np.float32)
     if not self:
         return
-    shared.VectorSubtract(self.enemy.s.origin, self.s.origin, dir)
-    shared_c.AngleVectors(self.s.angles, forward, right, None)
+    mathlib.vector_subtract(self.enemy.s.origin, self.s.origin, dir)
+    mathlib.angle_vectors(self.s.angles, forward, right, None)
     offset[:] = (18.5, -0.9, 10)
     origin = project_source(self.s.origin, offset, forward, right)
     g_main.gi.sound(self, CHAN_WEAPON, sounds.attack2, 1, ATTN_NORM, 0)
     g_main.gi.write_byte(SVC_TEMP_ENTITY)
-    g_main.gi.write_byte(TE_SPLASH)
+    g_main.gi.write_byte(TempEvent.SPLASH)
     g_main.gi.write_byte(32)
     g_main.gi.write_position(origin)
     g_main.gi.write_dir(dir)
     g_main.gi.write_byte(1)
     # sparks
-    g_main.gi.multicast(origin, MULTICAST_PVS)
+    g_main.gi.multicast(origin, Multicast.PVS)
     if (g_ai.ai_range(self, self.enemy) == local.RANGE_MELEE and g_ai.infront(self, self.enemy)
             and g_ai.visible(self, self.enemy)):
-        deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, vec3_origin,
+        deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN,
                  5 + rand.randk() % 6, -10, DAMAGE_ENERGY, MOD_UNKNOWN)
 
 
