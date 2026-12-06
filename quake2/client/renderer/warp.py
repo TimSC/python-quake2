@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.files import images
 from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared import vectors
@@ -250,6 +251,4 @@ class SkyBox:
 
 
 def files_images() -> Any:
-    # imported when needed: the image loaders import the engine's file system
-    from quake2.client.renderer.files import images
     return images

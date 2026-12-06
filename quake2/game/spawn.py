@@ -31,6 +31,10 @@ from quake2.shared.limits import (
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
+from quake2.game import items
+from quake2.game.player import client as p_client
+from quake2.game.player import death
+from quake2.game.player import trail as p_trail
 
 # each class name's spawn function, by the module that has it (looked up at
 # the first spawn, when every module is loaded; modules in quake2.game);
@@ -166,7 +170,6 @@ def call_spawn(game: "Game", ent: Any) -> None:
     """Spawn an entity as its class: an item, or by its spawn function."""
     if not ent:
         return
-    from quake2.game import items  # g_items imports this module
 
     if not ent.classname:
         game.gi.dprintf("%s: NULL classname\n", "ED_CallSpawn")
@@ -308,8 +311,6 @@ def spawn_entities(game: "Game", mapname: str, entities: str, spawnpoint: str) -
     """A new level: the game's entities from the map's entity string."""
     if mapname is None or entities is None or spawnpoint is None:
         return
-    from quake2.game.player import client as p_client
-    from quake2.game.player import trail as p_trail
 
     gi = game.gi
     level = game.level
@@ -477,8 +478,6 @@ def spawn_worldspawn(game: "Game", self: Any) -> None:
     default) and "message" (the level's name)."""
     if not self:
         return
-    from quake2.game import items  # g_items imports this module
-    from quake2.game.player import death
 
     gi = game.gi
     st = game.spawn_temp

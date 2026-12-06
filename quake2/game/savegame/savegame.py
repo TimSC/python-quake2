@@ -208,7 +208,7 @@ def init_game(game: "Game") -> None:
         if attribute:
             setattr(game, attribute, cvar)
     game.persistent.__init__()
-    if len(items.ITEMS) > MAX_ITEMS:
+    if len(game.items.table) > MAX_ITEMS:
         gi.error("Defined items more than %d\n", MAX_ITEMS)
     game.items.reset()
     _init_allocations(game)

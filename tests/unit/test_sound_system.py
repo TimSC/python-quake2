@@ -132,7 +132,7 @@ def test_stop_all_sounds(system):
 
 
 def test_a_player_sound_falls_back_to_male(system, monkeypatch):
-    monkeypatch.setattr(sound.protocol, "file_exists", lambda name: False)
+    monkeypatch.setattr(sound.filesystem, "file_exists", lambda name: False)
     monkeypatch.setattr(system.client.level, "configstrings",
                         {CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
     sfx = system._register_sexed(1, "*jump1.wav")

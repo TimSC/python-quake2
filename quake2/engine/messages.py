@@ -50,7 +50,8 @@ class SizeBuffer:
     def get_space(self, length: int) -> int:
         """length bytes more, zeros: their offset. An overflow empties the
         buffer and marks it, where that's allowed."""
-        from quake2.engine import printing  # here: clientserver imports this module's users
+        # here: printing imports the engine, which makes buffers
+        from quake2.engine import printing
 
         assert self.maxsize > 0
         if self.cursize + length > self.maxsize:
@@ -228,7 +229,8 @@ class SizeBuffer:
         return data
 
     def read_dir(self, out: Any) -> None:
-        from quake2.engine import printing  # here: clientserver imports this module's users
+        # here: printing imports the engine, which makes buffers
+        from quake2.engine import printing
 
         b = self.read_byte()
         if b < 0:

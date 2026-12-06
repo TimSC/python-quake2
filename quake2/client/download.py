@@ -112,7 +112,7 @@ class Precacher:
                 printing.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
                 return True
         # it exists, no need to download
-        return protocol.file_exists(filename)
+        return filesystem.file_exists(filename)
 
     def _request_download(self, name: str) -> None:
         """Asks the server for a file over the game connection, resuming a partial one."""

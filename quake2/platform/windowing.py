@@ -197,6 +197,7 @@ def _ask_not_to_focus(native: pyglet.window.Window) -> None:
     # doesn't focus; _NET_WM_USER_TIME 0 asks the same of those that read it
     if sys.platform != "linux" or not hasattr(native, "_x_display"):
         return
+    # here: pyglet's X11 bindings load only on X11
     from pyglet.libs.x11 import xlib
     hints = xlib.XAllocWMHints()
     hints.contents.flags = xlib.InputHint
@@ -424,6 +425,7 @@ class Window:
             raise WindowError(str(err)) from err
 
     def _get_gamma_ramp(self) -> tuple[int, Any, Any, Any] | None:
+        # here: pyglet's X11 bindings load only on X11
         from pyglet.libs.x11 import xf86vmode
         display, screen = self.native._x_display, self.native._x_screen_id
         size = ctypes.c_int()
@@ -436,6 +438,7 @@ class Window:
         return size.value, r, g, b
 
     def _set_gamma_ramp(self, size: int, r: Any, g: Any, b: Any) -> bool:
+        # here: pyglet's X11 bindings load only on X11
         from pyglet.libs.x11 import xf86vmode
         return bool(xf86vmode.XF86VidModeSetGammaRamp(self.native._x_display,
                                                       self.native._x_screen_id, size, r, g, b))

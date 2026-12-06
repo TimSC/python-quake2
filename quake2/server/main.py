@@ -55,6 +55,17 @@ if TYPE_CHECKING:
         user,
         world,
     )
+from quake2.server import (
+    commands,
+    connectionless,
+    entities,
+    game_imports,
+    init,
+    save,
+    send,
+    user,
+    world,
+)
 
 CS = state.ClientState
 SVC = protocol.SvcOp
@@ -111,71 +122,73 @@ class Server:
         """The clients in this state or later (connected, spawned)."""
         return (cl for cl in self.clients if cl.state >= least)
 
+    def edict(self, number: int) -> Any:
+        """The game's entity by number."""
+        return self.game.edicts[number]
+
+    def edict_index(self, ent: Any) -> int:
+        return self.game.edicts.index(ent)
+
+    def client_edict(self, client: state.Client) -> Any:
+        """A client's player entity: the one after the world, by slot."""
+        return self.game.edicts[1 + client.slot]
+
     def set_client(self, client: state.Client) -> None:
         """Makes client the one being handled, with its edict as the player."""
         self.client = client
-        self.player = state.client_edict(client)
+        self.player = self.client_edict(client)
 
     @functools.cached_property
     def world(self) -> world.World:
         """The area tree and the entities linked into it."""
-        from quake2.server import world
 
         return world.World(self)
 
     @functools.cached_property
     def frames(self) -> entities.ClientFrames:
         """The frames the clients are sent."""
-        from quake2.server import entities
 
         return entities.ClientFrames(self)
 
     @functools.cached_property
     def send(self) -> send.Sender:
         """What the server sends its clients."""
-        from quake2.server import send
 
         return send.Sender(self)
 
     @functools.cached_property
     def connectionless(self) -> connectionless.Connectionless:
         """The packets sent outside a connection."""
-        from quake2.server import connectionless
 
         return connectionless.Connectionless(self)
 
     @functools.cached_property
     def saves(self) -> save.SaveGames:
         """The save games (the server's half)."""
-        from quake2.server import save
 
         return save.SaveGames(self)
 
     @functools.cached_property
     def operator_commands(self) -> commands.OperatorCommands:
         """The server operator's console commands."""
-        from quake2.server import commands
 
         return commands.OperatorCommands(self)
 
     @functools.cached_property
     def parser(self) -> user.ClientMessageParser:
         """What the clients send the server."""
-        from quake2.server import user
 
         return user.ClientMessageParser(self)
 
     @functools.cached_property
     def game_interface(self) -> game_imports.GameInterface:
         """The server's side of the game interface."""
-        from quake2.server import game_imports
 
         return game_imports.GameInterface(self)
 
     @functools.cached_property
     def maps(self) -> init.MapLoader:
         """Starting games and maps."""
-        from quake2.server import init
 
         return init.MapLoader(self)
 
@@ -192,7 +205,7 @@ class Server:
 
         if drop.state == CS.SPAWNED:
             # removes the body, among others
-            self.game.client_disconnect(state.client_edict(drop))
+            self.game.client_disconnect(self.client_edict(drop))
 
         if drop.download:
             filesystem.free_file(drop.download)
@@ -206,7 +219,7 @@ class Server:
         status = (engine.cvars.server_info() + "\n")[:STATUS_SIZE - 1]
         for cl in self._clients():
             if cl.state in (CS.CONNECTED, CS.SPAWNED):
-                frags = state.client_edict(cl).client.ps.stats[STAT_FRAGS]
+                frags = self.client_edict(cl).client.ps.stats[STAT_FRAGS]
                 player = f'{frags} {cl.ping} "{cl.name}"\n'
                 if len(status) + len(player) >= STATUS_SIZE:
                     break  # no room for more
@@ -221,7 +234,7 @@ class Server:
         """
         cvars = self.cvars
         self.client = newcl
-        ent = state.client_edict(newcl)
+        ent = self.client_edict(newcl)
         newcl.challenge = challenge  # kept for the checksums
 
         # the game may refuse the client or change its userinfo
@@ -257,7 +270,7 @@ class Server:
                 continue
             latencies = [t for t in cl.frame_latency[:state.LATENCY_COUNTS] if t > 0]
             cl.ping = sum(latencies) // len(latencies) if latencies else 0
-            state.client_edict(cl).client.ping = cl.ping  # for the game
+            self.client_edict(cl).client.ping = cl.ping  # for the game
 
     def _give_msec(self) -> None:
         """Every 16 frames, the time the clients' moves may take (more is cheating)."""
@@ -349,7 +362,7 @@ class Server:
         Before the world logic, as the players are handled outside RunFrame.
         """
         for i in range(self.game.num_edicts):
-            state.edict_num(i).s.event = 0
+            self.edict(i).s.event = 0
 
     def _run_game_frame(self) -> None:
         cvars = self.cvars
@@ -465,7 +478,7 @@ class Server:
     def userinfo_changed(self, cl: state.Client) -> None:
         """Takes the name and the rate from a client's new userinfo."""
         # the game may change it
-        self.game.client_userinfo_changed(state.client_edict(cl), cl.userinfo)
+        self.game.client_userinfo_changed(self.client_edict(cl), cl.userinfo)
 
         name = infostring.value_for_key(cl.userinfo, "name")[:NAME_SIZE - 1]
         cl.name = "".join(chr(ord(c) & 127) for c in name)  # without the high bit

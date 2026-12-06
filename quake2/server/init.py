@@ -164,7 +164,7 @@ class MapLoader:
     def create_baseline(self) -> None:
         """The entities' states now, as the baselines their updates are compressed against."""
         for entnum in range(1, self.server.game.num_edicts):
-            ent = server_h.edict_num(entnum)
+            ent = self.server.edict(entnum)
             if not ent.inuse:
                 continue
             if not ent.s.modelindex and not ent.s.sound and not ent.s.effects:
@@ -325,7 +325,7 @@ class MapLoader:
         self.server.game_interface.init_game()
 
         for i in range(self.server.maxclients):
-            server_h.client_number_edict(i).s.number = i + 1
+            self.server.edict(i + 1).s.number = i + 1
             self.server.persistent.clients[i].lastcmd = UserCmd()
 
     def start_map(self, attractloop: bool, levelstring: str, loadgame: bool,

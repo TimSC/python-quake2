@@ -99,7 +99,7 @@ class GameInterface:
 
     def _client_number(self, ent) -> int | None:
         """The client slot + 1 of a player's edict, or None for other edicts."""
-        n = state.edict_number(ent)
+        n = self.server.edict_index(ent)
         return n if 1 <= n <= self.server.maxclients else None
 
     def unicast(self, ent, reliable: bool) -> None:

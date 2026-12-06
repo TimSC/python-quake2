@@ -1063,7 +1063,39 @@ by accident.
       from the first frame: the `func_timer`s' random waits. With the game
       pointed back at the engine's generator for a check, all of them were
       identical again, so the generator is the only difference.
+  - **Done, imports inside functions (112 to 26):** the "267" counted before
+    took in the `if TYPE_CHECKING` blocks; 112 were real.
+    - Each was moved to the top of its module, one at a time, and kept there
+      where every module still imported first; the rest below went with
+      the changes that removed their cycles.
+    - The item table is in `game/item_table.py`: it names the weapons'
+      functions, and the weapons use the item functions, so `items.py` and
+      `player/weapon.py` imported each other. `ItemList` takes the table
+      (`ItemList(item_table.ITEMS)`, made by the game); the save game checks
+      `game.items.table`. Every module now imports first, the weapons too.
+    - `protocol.file_exists` is `filesystem.file_exists`.
+    - The server's `edict_num`, `edict_number`, `client_edict` and
+      `client_number_edict` in `server/state.py` reached the server through
+      a global; they are `Server.edict(n)`, `Server.edict_index(ent)` and
+      `Server.client_edict(client)`.
+    - `model_cache.py` imports the model loaders and `printing` at the top,
+      in place of its lazy importer.
+    - **The 26 kept, each with its reason in a comment:**
+      - `engine/engine.py` (18): the subsystems the engine makes when first
+        used, and its hooks. Their modules import the `engine` instance, so
+        these go with it, once the subsystems are given the engine.
+      - `printing` in `messages.py` (2) and `shared/infostring.py` (the
+        layers rule);
+      - pyglet's X11 bindings in `platform/windowing.py` (3), only on X11;
+      - the renderer in `client/renderer/dispatch.py` (2), only the chosen
+        one, for its OpenGL bindings.
+    - **Checked:** the unit tests (1002), ruff, mypy; every module imported
+      first, with no failures; the engine suite (only `static`'s 14), the
+      harnesses; against the tree before (with the game's own generator):
+      the game and console logs, a demo byte for byte, gl1 and gl3 frames
+      (41 of 41) and a save, all identical; the timedemo 71.6 to 74.8 fps,
+      the same as the tree before when run alternately with it.
   - **Left:**
-    - The 267 imports made inside functions, mostly in `client/main.py`,
-      `menu/menus.py`, `engine/engine.py` and `server/main.py`: they avoid
-      cycles through the modules that import those owners.
+    - The modules reach the engine through the `engine` instance
+      (`from quake2.engine.engine import engine`, in about 45 modules); giving
+      it to them explicitly removes the last cycles and engine.py's imports.

@@ -213,14 +213,14 @@ class OperatorCommands:
         maxclients = self.server.maxclients
         was_in_use = []
         for i in range(maxclients):
-            clent = state.client_number_edict(i)
+            clent = self.server.edict(i + 1)
             was_in_use.append(bool(clent.inuse))
             clent.inuse = False
 
         self.server.saves.write_level_file()
 
         for i in range(maxclients):
-            state.client_number_edict(i).inuse = was_in_use[i]  # for the clients to move over
+            self.server.edict(i + 1).inuse = was_in_use[i]  # for the clients to move over
 
     def _game_map(self) -> None:
         """``gamemap <map>``: saves the level being left and goes to a new one.
@@ -301,7 +301,7 @@ class OperatorCommands:
         for i, cl in enumerate(self.server.persistent.clients[:self.server.maxclients]):
             if cl.state == CS.FREE:
                 continue
-            frags = state.client_edict(cl).client.ps.stats[STAT_FRAGS]
+            frags = self.server.client_edict(cl).client.ps.stats[STAT_FRAGS]
             printing.printf("%s", status_line(
                 i, frags, cl, self.server.persistent.realtime - cl.lastmessage,
                 network.address_to_string(cl.netchan.remote_address)))

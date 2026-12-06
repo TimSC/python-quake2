@@ -19,7 +19,7 @@ from quake2.client import state
 from quake2.client.sound import backend as sound_backend
 from quake2.client.sound import music, openal
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
-from quake2.engine import filesystem, printing, protocol
+from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared import text, vectors
@@ -402,7 +402,7 @@ class SoundSystem:
         sfx = self._find(sexed)
         if sfx:
             return sfx
-        if protocol.file_exists(sexed[1:]):
+        if filesystem.file_exists(sexed[1:]):
             return self.register(sexed)
         return self._alias(sexed, f"player/male/{base[1:]}"[:MAX_QPATH - 1])
 

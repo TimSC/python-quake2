@@ -20,7 +20,7 @@ import pycurl
 
 from quake2.client import state as client_h
 from quake2.client.curl import qcurl
-from quake2.engine import filesystem, printing, protocol
+from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
@@ -326,7 +326,7 @@ class HttpDownloads:
         self.pending_count = 0
         for entry in list(self.queue):
             if entry.state == QueueState.NOT_STARTED:
-                if protocol.file_exists(entry.path):
+                if filesystem.file_exists(entry.path):
                     self._remove_from_queue(entry)
                 else:
                     self.pending_count += 1

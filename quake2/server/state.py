@@ -48,29 +48,6 @@ OPTIMIZE_CSBASE = 16
 OPTIMIZE_MASK_ALL = 31
 
 
-def edict_num(n: int) -> Any:
-    """The game's entity n."""
-    from quake2.server import main as server_main  # here: this header is loaded first
-
-    return server_main.server.game.edicts[n]
-
-
-def client_edict(client: "Client") -> Any:
-    """A client's player entity: the one after the world, by slot."""
-    return edict_num(1 + client.slot)
-
-
-def client_number_edict(number: int) -> Any:
-    """The player entity of client number (from 0)."""
-    return edict_num(number + 1)
-
-
-def edict_number(ent: Any) -> int:
-    from quake2.server import main as server_main  # here: this header is loaded first
-
-    return server_main.server.game.edicts.index(ent)
-
-
 class ServerState(IntEnum):
     """Com_SetServerState's value, the client's ss_game check."""
 

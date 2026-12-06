@@ -128,7 +128,7 @@ class Sender:
 
     def _client_leaf(self, client: state.Client) -> tuple[int, int]:
         """The client's (area, cluster), worked out once a frame while it doesn't move."""
-        e = state.client_edict(client)
+        e = self.server.client_edict(client)
         if (client.cached_framenum != self.server.level.framenum
                 or not vectors.vectors_equal(client.cached_origin, e.s.origin)):
             client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
@@ -171,7 +171,7 @@ class Sender:
                 continue
             if mask is not None:
                 area, cluster = self._client_leaf(client)
-                origin = state.client_edict(client).s.origin
+                origin = self.server.client_edict(client).s.origin
                 if not _reaches(cluster, area, origin, mask, from_area):
                     continue
             (client.netchan.message if reliable else client.datagram).write(data)
@@ -201,7 +201,7 @@ class Sender:
                              "SV_StartSound", timeofs)
             timeofs = 0.0
 
-        ent = state.edict_number(entity)
+        ent = self.server.edict_index(entity)
         if ent > SND_MAX_ENTNUM:
             return
 

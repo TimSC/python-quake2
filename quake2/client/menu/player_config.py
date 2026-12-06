@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from quake2.client import scene, view
 from quake2.client.menu import qmenu
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol
+from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.shared import text, vectors
@@ -81,7 +81,7 @@ def icon_exists(skin: str, files: list[str], extension: str) -> bool:
 
 def model_skins(directory: str) -> list[str]:
     """The model's skins that have an icon, sorted; none without a tris.md2."""
-    if not directory or not protocol.file_exists(f"{directory}/tris.md2"):
+    if not directory or not filesystem.file_exists(f"{directory}/tris.md2"):
         return []
     files = _files_in(directory, "pcx") + _files_in(directory, "png")
     skins = []

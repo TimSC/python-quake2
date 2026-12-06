@@ -23,6 +23,7 @@ from quake2.shared.game_api import CVAR_ARCHIVE
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+from quake2.client.renderer import dispatch
 
 # ------------------------------------------------------------ screenshots
 
@@ -191,8 +192,6 @@ class Video:
         if not has_renderer(name):
             printing.printf(f"Library {library} cannot be found!\n")
             return False
-        # Yamagi loads the library; here the renderer is a module
-        from quake2.client.renderer import dispatch
 
         loaded = dispatch.get_renderer().get_ref_api(self._renderer_imports())
         self.renderer = loaded

@@ -34,7 +34,7 @@ def game(tmp_path, monkeypatch):
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
     monkeypatch.setattr(engine.filesystem, "add_pak_from_gamedir",
                         lambda path: log.append(f"pak {path}"))
-    monkeypatch.setattr(download.protocol, "file_exists", lambda path: False)
+    monkeypatch.setattr(download.filesystem, "file_exists", lambda path: False)
     client = SimpleNamespace(
         precacher=SimpleNamespace(reset=lambda: log.append("reset"),
                                   check_or_download=lambda path: log.append(f"check {path}"),

@@ -203,7 +203,7 @@ class ClientFrames:
 
     def build_client_frame(self, client: server_h.Client) -> None:
         """Builds the client's frame: its player state, areas and visible entities."""
-        clent = server_h.client_edict(client)
+        clent = self.server.client_edict(client)
         if not clent.client:
             return  # not in the game yet
 
@@ -229,7 +229,7 @@ class ClientFrames:
         frame.first_entity = svs.next_client_entities
 
         for e in range(1, self.server.game.num_edicts):
-            ent = server_h.edict_num(e)
+            ent = self.server.edict(e)
             if not _sendable(ent):
                 continue
             if ent is not clent and not _visible(ent, org, clientarea, phs, pvs):
@@ -266,7 +266,7 @@ class ClientFrames:
 
         nostate = EntityState()
         for e in range(1, self.server.game.num_edicts):
-            ent = server_h.edict_num(e)
+            ent = self.server.edict(e)
             if ent.inuse and ent.s.number and _sendable(ent):
                 entity_delta.write_delta(nostate, ent.s, buf, False, True)
 

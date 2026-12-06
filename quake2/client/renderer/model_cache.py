@@ -13,7 +13,6 @@ import copy
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import ModuleType
 from typing import Any
 
 import numpy as np
@@ -23,34 +22,21 @@ from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.files import models, pvs
 from quake2.client.renderer.shared import Model, ModelType
+from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared.contents import SURF_SKY, SURF_TRANS33, SURF_TRANS66, SURF_WARP
 
 MAX_MOD_KNOWN = 512
 
 
-# The engine modules this uses import the renderers (which import this), so
-# they are imported when first needed.
-class _Lazy:
-    def __getattr__(self, name: str) -> ModuleType:
-        import importlib
-        module = importlib.import_module({"files_models": "quake2.client.renderer.files.models",
-                                          "files_pvs": "quake2.client.renderer.files.pvs",
-                                          "clientserver": "quake2.engine.printing"}[name])
-        setattr(self, name, module)
-        return module
-
-
-_lazy = _Lazy()
-
-
 def _error(message: str) -> None:
-    _lazy.clientserver.error(ERR_DROP, message)
+    printing.error(ERR_DROP, message)
 
 
 def _print(text: str) -> None:
-    _lazy.clientserver.printf("%s", text)
+    printing.printf("%s", text)
 
 
 @dataclass(slots=True)
@@ -99,7 +85,7 @@ class ModelCache:
         if cluster == -1 or model.vis is None:
             return self.novis
         vis = model.vis  # q2data.bsp.Visibility: data is the whole lump
-        return _lazy.files_pvs.decompress_vis(
+        return pvs.decompress_vis(
             vis.data[int(vis.offsets[cluster, q2bsp.VisType.PVS]):], (vis.num_clusters + 7) >> 3)
 
     def list_command(self) -> None:
@@ -151,7 +137,7 @@ class ModelCache:
                 texinfo.image.registration_sequence = self.registration_sequence
         else:
             # numframes is unused for SP2 but set anyway
-            mod.num_frames = _lazy.files_models.reload_skins(
+            mod.num_frames = models.reload_skins(
                 mod.skins, self.hooks.find_image, mod.extra_data)
         return mod
 
@@ -203,7 +189,7 @@ class ModelCache:
 
         ident = bytes(buf[:4])
         if ident in (q2md2.MD2_IDENT, q2sp2.SP2_IDENT):
-            loaders = _lazy.files_models
+            loaders = models
             data = bytes(buf[:length])
             if ident == q2md2.MD2_IDENT:
                 mod.extra_data = loaders.load_md2(name, data, mod.skins, self.hooks.find_image)
@@ -236,7 +222,7 @@ class ModelCache:
         mod.type = ModelType.BRUSH
         name, base, lump = mod.name, buffer, q2bsp.Lump
 
-        loaders = _lazy.files_models
+        loaders = models
         mod.vertexes = loaders.load_vertexes(name, base, lumps[lump.VERTICES])
         mod.num_vertexes = len(mod.vertexes)
         # one more edge, as Yamagi's (for the software renderer's sky box)
@@ -261,7 +247,7 @@ class ModelCache:
         mod.num_frames = 2  # regular and alternate animation
 
     def _load_submodels(self, mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
-        rows = _lazy.files_models.lump_rows(f"Mod_LoadSubmodels: funny lump size in {mod.name}",
+        rows = models.lump_rows(f"Mod_LoadSubmodels: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.MODELS)
         mod.submodels = []
         mod.num_submodels = len(rows)
@@ -279,7 +265,7 @@ class ModelCache:
                 out.mins[j] = row.mins[j] - 1
                 out.maxs[j] = row.maxs[j] + 1
                 out.origin[j] = row.origin[j]
-            out.radius = _lazy.files_pvs.radius_from_bounds(out.mins, out.maxs)
+            out.radius = pvs.radius_from_bounds(out.mins, out.maxs)
             out.first_node = row.headnode
             out.first_model_surface = row.firstface
             out.num_model_surfaces = row.numfaces
@@ -308,7 +294,7 @@ class ModelCache:
 
     def _load_faces(self, mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
         hooks = self.hooks
-        rows = _lazy.files_models.lump_rows(f"Mod_LoadFaces: funny lump size in {mod.name}",
+        rows = models.lump_rows(f"Mod_LoadFaces: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.FACES)
         mod.surfaces = []
         mod.num_surfaces = len(rows)
@@ -355,7 +341,7 @@ class ModelCache:
 
     @staticmethod
     def _load_leafs(mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
-        rows = _lazy.files_models.lump_rows(f"Mod_LoadLeafs: funny lump size in {mod.name}",
+        rows = models.lump_rows(f"Mod_LoadLeafs: funny lump size in {mod.name}",
                                       base, lump, q2bsp.Lump.LEAFS)
         mod.leafs = []
         mod.num_leafs = len(rows)
@@ -380,7 +366,7 @@ class ModelCache:
     @staticmethod
     def _load_marksurfaces(mod: Any, base: Any, lump: q2bsp.LumpInfo) -> None:
         # the C reads them as (signed) shorts
-        numbers = _lazy.files_models.lump_records(
+        numbers = models.lump_records(
             f"Mod_LoadMarksurfaces: funny lump size in {mod.name}", base, lump,
             q2bsp.Lump.LEAF_FACES).astype(np.int16).tolist()
         mod.mark_surfaces = []

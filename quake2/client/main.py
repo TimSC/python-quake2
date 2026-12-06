@@ -70,6 +70,27 @@ if TYPE_CHECKING:
     )
     from quake2.client.menu import menus
     from quake2.client.sound import sound
+from quake2.client import (
+    cinematic,
+    console,
+    download,
+    effects,
+    entities,
+    entity_effects,
+    inventory,
+    keyboard,
+    lights,
+    move_commands,
+    muzzle_flashes,
+    parse,
+    particles,
+    prediction,
+    screen,
+    temp_entities,
+    view,
+)
+from quake2.client.menu import menus
+from quake2.client.sound import sound
 
 CA = state.ConnectionState
 SETENV_SIZE = 999  # the C's buffer, less its \0
@@ -120,99 +141,83 @@ class Client:
 
     @functools.cached_property
     def light_styles(self) -> "lights.LightStyles":
-        from quake2.client import lights
 
         return lights.LightStyles(self)
 
     @functools.cached_property
     def dynamic_lights(self) -> "lights.DynamicLights":
-        from quake2.client import lights
 
         return lights.DynamicLights(self)
 
     @functools.cached_property
     def temp_entities(self) -> "temp_entities.TempEntities":
-        from quake2.client import temp_entities
 
         return temp_entities.TempEntities(self)
 
     @functools.cached_property
     def console(self) -> "console.Console":
-        from quake2.client import console
 
         return console.Console(self)
 
     @functools.cached_property
     def screen(self) -> "screen.Screen":
-        from quake2.client import screen
 
         return screen.Screen(self)
 
     @functools.cached_property
     def view(self) -> "view.View":
-        from quake2.client import view
 
         return view.View(self)
 
     @functools.cached_property
     def scene(self) -> "view.Scene":
-        from quake2.client import view
 
         return view.Scene()
 
     @functools.cached_property
     def sound(self) -> "sound.SoundSystem":
         """The sound system (the process has one: there is one audio device)."""
-        from quake2.client.sound import sound
 
         return sound.SoundSystem(self)
 
     @functools.cached_property
     def particles(self) -> "particles.ParticleSystem":
-        from quake2.client import particles
 
         return particles.ParticleSystem(self)
 
     @functools.cached_property
     def cinematic(self) -> "cinematic.Cinematic":
-        from quake2.client import cinematic
 
         return cinematic.Cinematic(self)
 
     @functools.cached_property
     def keys(self) -> "keyboard.Keys":
-        from quake2.client import keyboard
 
         return keyboard.Keys(self)
 
     @functools.cached_property
     def command_line(self) -> "keyboard.CommandLine":
         """The console's input line."""
-        from quake2.client import keyboard
 
         return keyboard.CommandLine(self)
 
     @functools.cached_property
     def chat(self) -> "keyboard.Chat":
-        from quake2.client import keyboard
 
         return keyboard.Chat(self)
 
     @functools.cached_property
     def controls(self) -> "move_commands.Controls":
-        from quake2.client import move_commands
 
         return move_commands.Controls(self)
 
     @functools.cached_property
     def precacher(self) -> "download.Precacher":
-        from quake2.client import download
 
         return download.Precacher(self)
 
     @functools.cached_property
     def http_downloads(self) -> "http_download.HttpDownloads":
-        from quake2.client.curl import download as http_download
 
         return http_download.HttpDownloads(self)
 
@@ -223,55 +228,46 @@ class Client:
 
     @functools.cached_property
     def menus(self) -> "menus.Menus":
-        from quake2.client.menu import menus
 
         return menus.Menus(self)
 
     @functools.cached_property
     def effects(self) -> "effects.Effects":
-        from quake2.client import effects
 
         return effects.Effects(self)
 
     @functools.cached_property
     def entity_effects(self) -> "entity_effects.EntityEffects":
-        from quake2.client import entity_effects
 
         return entity_effects.EntityEffects(self)
 
     @functools.cached_property
     def inventory(self) -> "inventory.Inventory":
-        from quake2.client import inventory
 
         return inventory.Inventory(self)
 
     @functools.cached_property
     def prediction(self) -> "prediction.Prediction":
-        from quake2.client import prediction
 
         return prediction.Prediction(self)
 
     @functools.cached_property
     def muzzle_flashes(self) -> "muzzle_flashes.MuzzleFlashes":
-        from quake2.client import muzzle_flashes
 
         return muzzle_flashes.MuzzleFlashes(self)
 
     @functools.cached_property
     def connection(self) -> "network.Connection":
-        from quake2.client import network
 
         return network.Connection(self)
 
     @functools.cached_property
     def frame_entities(self) -> "entities.FrameEntities":
-        from quake2.client import entities
 
         return entities.FrameEntities(self)
 
     @functools.cached_property
     def parser(self) -> "parse.ServerMessageParser":
-        from quake2.client import parse
 
         return parse.ServerMessageParser(self)
 

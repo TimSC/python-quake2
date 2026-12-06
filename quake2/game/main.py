@@ -14,6 +14,7 @@ from quake2.game import (
     api,
     commands,
     edict,
+    item_table,
     items,
     local,
     physics,
@@ -53,7 +54,7 @@ class Game:
         self.debris_this_frame = 0
         # the game's copy of the item table, the operator's IP filters and the
         # push triggers' sound (the C's statics)
-        self.items = items.ItemList()
+        self.items = items.ItemList(item_table.ITEMS)
         self.ip_filters = server_commands.IpFilterList()
         self.wind_sound = 0
         # the cvars

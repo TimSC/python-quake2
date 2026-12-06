@@ -293,7 +293,7 @@ class SaveGames:
         if name == "current":
             printing.printf("Can't save to 'current'\n")
             return
-        player = state.client_edict(self.server.persistent.clients[0])
+        player = self.server.client_edict(self.server.persistent.clients[0])
         if self.server.maxclients == 1 and player.client.ps.stats[STAT_HEALTH] <= 0:
             printing.printf("\nCan't savegame while dead!\n")
             return

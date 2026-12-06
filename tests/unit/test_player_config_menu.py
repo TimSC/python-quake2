@@ -28,7 +28,7 @@ def files(monkeypatch):
         found = FILES.get(pattern, [])
         return list(found)
     monkeypatch.setattr(player_config.filesystem, "list_files", list_files)
-    monkeypatch.setattr(player_config.protocol, "file_exists",
+    monkeypatch.setattr(player_config.filesystem, "file_exists",
                         lambda path: path.endswith("tris.md2") and "female" not in path)
 
 

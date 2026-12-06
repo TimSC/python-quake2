@@ -32,6 +32,11 @@ if TYPE_CHECKING:
     from quake2.platform.system import Platform
     from quake2.server.main import Server
     from quake2.shared.rand import Kiss
+from quake2.engine import protocol
+from quake2.engine.messages import SizeBuffer
+from quake2.engine.player_movement import PlayerMovement
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared import rand
 
 
 @dataclass(slots=True)
@@ -80,8 +85,6 @@ class Engine:
     def net_message(self) -> SizeBuffer:
         """The packet the client or the server last read: one for the process,
         as the C's (each reads its packets in turn)."""
-        from quake2.engine import protocol
-        from quake2.engine.messages import SizeBuffer
 
         message = SizeBuffer()
         message.maxsize = protocol.MAX_MSGLEN
@@ -127,7 +130,6 @@ class Engine:
     def movement(self) -> PlayerMovement:
         """The player's movement, which the client and the server take
         turns with."""
-        from quake2.engine.player_movement import PlayerMovement
 
         return PlayerMovement(self)
 
@@ -155,7 +157,6 @@ class Engine:
     @functools.cached_property
     def random(self) -> Kiss:
         """The engine's random numbers (Yamagi's KISS generator)."""
-        from quake2.shared import rand
 
         return rand.generator()
 
@@ -209,7 +210,6 @@ def _hooks() -> EngineHooks:
 
     def fatal_error(text: str) -> None:
         from quake2.engine import printing
-        from quake2.engine.protocol import ERR_FATAL
         printing.error(ERR_FATAL, text)
 
     def server_running() -> bool:

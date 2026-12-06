@@ -7,10 +7,8 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.game import item_table, items, local, main
 from quake2.shared.game_api import DF_INFINITE_AMMO
-from quake2.game import main
-from quake2.game import items
-from quake2.game import local
 
 # the table's order is the inventories', the configstrings' and the save games'
 PICKUP_NAMES = [
@@ -44,7 +42,7 @@ def game(monkeypatch):
     monkeypatch.setattr(items.commands, "validate_selected_item", lambda game, client: None)
     monkeypatch.setattr(items.utils, "free_edict", lambda game, ent: log.append(("free", ent)))
     monkeypatch.setattr(items.utils, "use_targets", lambda game, ent, activator: None)
-    monkeypatch.setattr(main.game, "items", items.ItemList())
+    monkeypatch.setattr(main.game, "items", items.ItemList(item_table.ITEMS))
     items.set_item_names(main.game)
     return SimpleNamespace(log=log, main=main)
 
@@ -93,7 +91,7 @@ def test_finding_items(game):
 def test_a_game_gets_fresh_items(game):
     main.game.items[1].drop = None  # as coop does to the items that stay
     main.game.items.reset()
-    assert main.game.items[1].drop is None and items.ITEMS[1].drop is None  # armor has none
+    assert main.game.items[1].drop is None and item_table.ITEMS[1].drop is None  # armor has none
     shotgun = items.find_item(main.game, "Shotgun")
     shotgun.drop = None
     main.game.items.reset()

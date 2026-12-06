@@ -26,6 +26,7 @@ from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
+from quake2.game import trains
 
 # a dead soldier's pose: its frame by spawnflag (else frame 0, on its back)
 DEADSOLDIER_FRAMES = ((2, 1), (4, 2), (8, 3), (16, 4), (32, 5))
@@ -344,7 +345,6 @@ def spawn_misc_deadsoldier(game: "Game", ent: Any) -> None:
 
 
 def _trains() -> Any:
-    from quake2.game import trains  # here: trains imports movers, which imports this module
 
     return trains
 

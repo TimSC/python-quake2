@@ -201,9 +201,3 @@ PRINT_DEVELOPER = 1  # only with "developer 1"
 PRINT_ALERT = 2
 
 NUMVERTEXNORMALS = 162
-
-
-def file_exists(path: str) -> bool:
-    from quake2.engine import filesystem  # here: the filesystem imports this header
-
-    return filesystem.load_file(path)[0] >= 0

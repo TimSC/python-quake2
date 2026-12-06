@@ -735,6 +735,10 @@ def load_file(path: str) -> tuple[int, bytes | None]:
     return fs.load_file(path)
 
 
+def file_exists(path: str) -> bool:
+    return load_file(path)[0] >= 0
+
+
 def open_file(path: str, gamedir_only: bool = False) -> tuple[int, int]:
     fs = engine.filesystem
     return fs.open_file(path, gamedir_only)

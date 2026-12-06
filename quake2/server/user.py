@@ -163,7 +163,7 @@ class ClientMessageParser:
         msg.write_string(sv.configstrings[CS_NAME])  # the full level name
 
         if sv.state == SS.GAME:
-            state.client_number_edict(playernum).s.number = playernum + 1
+            self.server.edict(playernum + 1).s.number = playernum + 1
             cl.lastcmd = UserCmd()
             _stufftext(msg, f"cmd configstrings {self.server.persistent.spawncount} 0\n")
 
@@ -365,7 +365,7 @@ class ClientMessageParser:
         if cl.command_msec < 0 and self.server.cvars.enforcetime.value:
             printing.dprintf("command_msec underflow from %s\n", cl.name)
             return
-        self.server.game.client_think(state.client_edict(cl), cmd)
+        self.server.game.client_think(self.server.client_edict(cl), cmd)
 
     def _read_move(self, cl: state.Client, msg: SizeBuffer) -> bool:
         """Reads a move and runs it (and the ones lost with dropped packets).
