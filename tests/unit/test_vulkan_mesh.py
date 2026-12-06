@@ -101,3 +101,18 @@ def test_temporal_history_rejects_camera_cuts_and_live_light_changes() -> None:
     assert _history_mode(frame(1000), previous, True) == HistoryMode.RESET
     assert _history_mode(frame(yaw=180), previous, True) == HistoryMode.RESET
     assert _history_mode(frame(light=True), previous, True) == HistoryMode.RESET
+
+
+def test_inline_model_mesh_uses_its_own_face_range() -> None:
+    bsp = box_room()
+    bsp.models = np.repeat(bsp.models, 2)
+    bsp.models["first_face"] = [1, 0]
+    bsp.models["num_faces"] = [5, 1]
+
+    world = world_mesh(bsp)
+    brush = world_mesh(bsp, 1)
+
+    assert len(world.indices) == 10
+    np.testing.assert_array_equal(brush.material_indices, [0, 0])
+    np.testing.assert_array_equal(brush.normals, [[-1, 0, 0], [-1, 0, 0]])
+    assert (brush.positions[brush.indices, 0] == 128).all()

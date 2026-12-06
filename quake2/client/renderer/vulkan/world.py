@@ -1,6 +1,7 @@
 """Build and trace the static BSP scene with Vulkan ray queries."""
 
 import math
+import struct
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -13,12 +14,25 @@ from q2data.bsp import Bsp, SurfaceFlags
 from q2data.errors import FormatError
 from q2data.pcx import load_palette
 from q2data.wal import load_wal
-from quake2.client.renderer.vulkan.acceleration import AccelerationBuild, prepare_triangle_scene
+from quake2.client.renderer.vulkan.acceleration import (
+    AccelerationBuild,
+    TriangleInstance,
+    acceleration_address,
+    instance_data,
+    prepare_instance_buffer,
+    prepare_triangle_geometry,
+)
+from quake2.client.renderer.vulkan.alias import (
+    SHADOW_ONLY_INSTANCE,
+    AliasGeometry,
+    AliasShadow,
+    load_alias_geometry,
+)
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
 from quake2.client.renderer.vulkan.query import create_query_pipeline, dispatch_query
-from quake2.client.scene import MAX_DLIGHTS, DynamicLight
+from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
 # std430: camera, two vec4s per light, history settings and previous camera.
@@ -74,7 +88,7 @@ def _frame_data(
 
 
 def _world_data(
-    read: Callable[[str], bytes], bsp: Bsp, mesh: WorldMesh
+    read: Callable[[str], bytes], bsp: Bsp, meshes: Sequence[WorldMesh]
 ) -> tuple[np.ndarray, np.ndarray]:
     try:
         palette = load_palette(read("pics/colormap.pcx"))
@@ -84,7 +98,8 @@ def _world_data(
     texels = [np.array([0xFF888888], dtype="<u4")]
     loaded: dict[str, tuple[int, int, int]] = {}
     next_offset = 1
-    for material in np.unique(mesh.material_indices):
+    material_indices = np.concatenate([mesh.material_indices for mesh in meshes])
+    for material in np.unique(material_indices):
         name = bsp.texinfo["texture"][material].decode("latin-1")
         if name not in loaded:
             try:
@@ -108,14 +123,14 @@ def _world_data(
     if next_offset > 2**24:
         raise FormatError("BSP preview texture data exceeds the shader's address range")
 
-    triangles = np.zeros((len(mesh.indices), 4, 4), dtype="<f4")
-    texinfo = bsp.texinfo[mesh.material_indices]
-    triangles[:, 0, :3] = mesh.normals
+    triangles = np.zeros((len(material_indices), 4, 4), dtype="<f4")
+    texinfo = bsp.texinfo[material_indices]
+    triangles[:, 0, :3] = np.concatenate([mesh.normals for mesh in meshes])
     # Quake II emissive surfaces carry the map compiler's light intensity.
     emissive = (texinfo["flags"] & SurfaceFlags.LIGHT) != 0
     triangles[emissive, 0, 3] = np.clip(texinfo["value"][emissive] / 1000.0, 0.0, 32.0)
     triangles[:, 1:3, :] = texinfo["vecs"]
-    triangles[:, 3, :3] = materials[mesh.material_indices]
+    triangles[:, 3, :3] = materials[material_indices]
     return triangles, np.concatenate(texels)
 
 
@@ -164,8 +179,16 @@ def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> His
     return HistoryMode.REPROJECT
 
 
+@dataclass(slots=True)
+class BrushInstance:
+    """Inline BSP model name and its Vulkan row-major transform."""
+
+    name: str
+    transform: list[list[float]]
+
+
 class WorldTracer:
-    """One static BSP scene, reused across camera frames."""
+    """Trace a BSP scene with reusable geometry and movable brush instances."""
 
     def __init__(
         self,
@@ -186,9 +209,11 @@ class WorldTracer:
         mesh = world_mesh(bsp)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
-        surfaces, texels = _world_data(read, bsp, mesh)
+        meshes = {f"*{index}": world_mesh(bsp, index) for index in range(1, len(bsp.models))}
+        meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
+        surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()])
         world = bytes(FRAME_BYTES) + surfaces.tobytes()
-        polygons = _polygon_lights(mesh, surfaces)
+        polygons = _polygon_lights(mesh, surfaces[: len(mesh.indices)])
         self.polygon_count = len(polygons)
         polygon_bytes = polygons.tobytes() or bytes(16)
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
@@ -198,13 +223,47 @@ class WorldTracer:
         ):
             raise ValueError("BSP exceeds Vulkan device buffer limits")
 
-        self.builds: tuple[AccelerationBuild, AccelerationBuild] | None = prepare_triangle_scene(
-            device,
-            lifetime,
-            mesh.positions.tobytes(),
-            mesh.indices.tobytes(),
+        builds: list[AccelerationBuild] = []
+        self.brush_models: dict[str, tuple[int, int]] = {}
+        offset = 0
+        for name, submodel in (("*0", mesh), *meshes.items()):
+            if offset >= SHADOW_ONLY_INSTANCE:
+                raise ValueError(
+                    "BSP model surface offset exceeds the Vulkan instance index range"
+                )
+            indices = submodel.indices
+            positions = submodel.positions
+            if name != "*0":
+                # Each brush uses only a small subset of the shared BSP vertex lump.
+                vertices, remapped = np.unique(indices.reshape(-1), return_inverse=True)
+                indices = remapped.astype("<u4")
+                positions = positions[vertices]
+            build = prepare_triangle_geometry(
+                device,
+                lifetime,
+                positions.tobytes(),
+                indices.tobytes(),
+            )
+            builds.append(build)
+            self.brush_models[name] = acceleration_address(device, build.handle), offset
+            offset += len(submodel.indices)
+        address, _ = self.brush_models.pop("*0")
+        identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+        self.static_instance = instance_data(device, TriangleInstance(address, 0, identity))
+        self.alias_geometry: dict[tuple[int, bytes], AliasGeometry] = {}
+        self.retired_aliases: list[AliasGeometry] = []
+        lifetime.callback(self._close_alias_geometry)
+        self.instance_buffer, self.top = prepare_instance_buffer(
+            device, lifetime, MAX_ENTITIES + 1
         )
-        self.scene = self.builds[1].handle
+        self.builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = (
+            tuple(builds),
+            self.top,
+        )
+        self.scene = self.top.handle
+        self.previous_brushes: tuple[tuple[str, bytes], ...] | None = None
+        self.brush_data = self.static_instance
+        self.previous_instances: bytes | None = None
         self.world = self._upload(lifetime, world)
         self.textures = self._upload(lifetime, texels.tobytes())
         self.light_polygons = self._upload(lifetime, polygon_bytes)
@@ -284,22 +343,118 @@ class WorldTracer:
             mapped[:] = data
         return buffer
 
+    def _close_alias_geometry(self) -> None:
+        for geometry in (*self.alias_geometry.values(), *self.retired_aliases):
+            geometry.resources.close()
+        self.alias_geometry.clear()
+        self.retired_aliases.clear()
+
+    def _alias_data(
+        self,
+        aliases: Sequence[AliasShadow],
+    ) -> tuple[bytes, tuple[AccelerationBuild, ...]]:
+        if not aliases:
+            return b"", ()
+        keys = [(id(pose.model), pose.vertices) for pose in aliases]
+        requested = set(keys)
+        available: dict[int, list[tuple[int, bytes]]] = {}
+        for key in self.alias_geometry.keys() - requested:
+            available.setdefault(key[0], []).append(key)
+
+        instances = []
+        changed = []
+        for key, pose in zip(keys, aliases, strict=True):
+            geometry = self.alias_geometry.get(key)
+            if geometry is None:
+                # Identical local poses share a BLAS regardless of entity order or transform.
+                spare = available.get(key[0])
+                if spare:
+                    geometry = self.alias_geometry.pop(spare.pop())
+                    geometry.update(self.device, pose.vertices)
+                else:
+                    geometry = load_alias_geometry(self.device, pose)
+                    if geometry is None:
+                        continue
+                self.alias_geometry[key] = geometry
+                changed.append(geometry.build)
+            instances.append(geometry.instance(self.device, pose))
+
+        # Retain unused poses for reuse, with a map-wide bound on their storage.
+        excess = len(self.alias_geometry) - MAX_ENTITIES
+        if excess > 0:
+            retired = [key for key in self.alias_geometry if key not in requested]
+            for key in retired[:excess]:
+                self.retired_aliases.append(self.alias_geometry.pop(key))
+        return b"".join(instances), tuple(changed)
+
+    def _brush_data(self, brushes: Sequence[BrushInstance]) -> bytes:
+        key = tuple(
+            (
+                brush.name,
+                struct.pack("<12f", *brush.transform[0], *brush.transform[1], *brush.transform[2]),
+            )
+            for brush in brushes
+        )
+        if key != self.previous_brushes:
+            instances = [self.static_instance]
+            for brush in brushes:
+                model = self.brush_models.get(brush.name)
+                if model is not None:
+                    address, offset = model
+                    instances.append(
+                        instance_data(
+                            self.device,
+                            TriangleInstance(address, offset, brush.transform),
+                        )
+                    )
+            self.brush_data = b"".join(instances)
+            self.previous_brushes = key
+        return self.brush_data
+
+    def _update_instances(
+        self,
+        brushes: Sequence[BrushInstance],
+        aliases: Sequence[AliasShadow],
+    ) -> bool:
+        alias_data, changed = self._alias_data(aliases)
+        data = self._brush_data(brushes) + alias_data
+        if not changed and data == self.previous_instances:
+            return False
+        if len(data) > self.instance_buffer.size:
+            raise ValueError("Model instance count exceeds the Vulkan scene capacity")
+        with self.instance_buffer.mapped() as mapped:
+            mapped[: len(data)] = data
+        self.top.primitive_count = len(data) // len(self.static_instance)
+        pending = () if self.builds is None else self.builds[0]
+        self.builds = pending + changed, self.top
+        self.previous_instances = data
+        return True
+
     def frame(
         self,
         camera: PreviewCamera,
         lights: Sequence[DynamicLight] = (),
         *,
         denoise: bool = True,
+        brushes: Sequence[BrushInstance] = (),
+        aliases: Sequence[AliasShadow] = (),
     ) -> bytes:
         """Trace a camera view and return tightly packed RGBA bytes."""
+        with vulkan_errors(self.device.vk):
+            scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
         frame[HISTORY_ROW, 1] = denoise
         frame_data = frame.tobytes()
-        stationary = frame_data == self.previous_frame
+        stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:
             if self.previous_frame is not None:
                 previous = np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
-                mode = _history_mode(frame, previous, denoise)
+                # Changing brushes can invalidate lighting far beyond their silhouettes.
+                mode = (
+                    HistoryMode.RESET if scene_changed else _history_mode(frame, previous, denoise)
+                )
+                if scene_changed and denoise and not np.array_equal(frame[:4], previous[:4]):
+                    frame[HISTORY_ROW, 3] = 1
                 if mode != HistoryMode.RESET:
                     frame[HISTORY_ROW, 0] = mode
                     frame[HISTORY_ROW, 2] = self.sample_index
@@ -312,6 +467,9 @@ class WorldTracer:
                     mapped[:FRAME_BYTES] = frame.tobytes()
                 dispatch_query(self.device, trace, self.groups, self.builds, resolve)
             self.builds = None
+            for geometry in self.retired_aliases:
+                geometry.resources.close()
+            self.retired_aliases.clear()
             self.previous_frame = frame_data
             self.history_count = self.history_count + 1 if stationary else 1
             self.history_buffer = 1 - self.history_buffer

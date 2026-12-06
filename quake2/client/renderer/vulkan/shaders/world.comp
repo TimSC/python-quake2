@@ -84,17 +84,48 @@ float accumulate_history(
     return count;
 }
 
-int trace(vec3 origin, vec3 direction, float limit, out float distance) {
+const int MISS = -1;
+const int SHADOW_ONLY_HIT = -2;
+const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
+
+int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distance,
+          out vec3 local_point, out vec3 normal) {
     rayQueryEXT query;
-    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, 0xff,
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, mask,
                           origin, 0.05, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-        return -1;
+        return MISS;
     }
     distance = rayQueryGetIntersectionTEXT(query, true);
-    return rayQueryGetIntersectionPrimitiveIndexEXT(query, true) * 4;
+    int instance_offset = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
+    if (instance_offset == SHADOW_ONLY_INSTANCE) {
+        return SHADOW_ONLY_HIT;
+    }
+    int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 4;
+    normal = triangles[surface].xyz;
+    if (instance_offset == 0) {
+        local_point = origin + direction * distance;
+    } else {
+        local_point = rayQueryGetIntersectionObjectRayOriginEXT(query, true)
+                    + rayQueryGetIntersectionObjectRayDirectionEXT(query, true) * distance;
+        normal = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * normal;
+    }
+    normal = normalize(normal);
+    if (dot(normal, direction) > 0.0) {
+        normal = -normal;
+    }
+    return surface;
+}
+
+bool occluded(vec3 origin, vec3 direction, float limit) {
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                          0x02, origin, 0.05, direction, limit);
+    while (rayQueryProceedEXT(query)) {
+    }
+    return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
 vec3 albedo(int surface, vec3 point) {
@@ -142,9 +173,7 @@ vec3 dynamic_lighting(vec3 point, vec3 normal) {
         if (cosine <= 0.0) {
             continue;
         }
-        float blocker;
-        int hit = trace(point + normal * 0.125, direction, distance - 0.125, blocker);
-        if (hit < 0) {
+        if (!occluded(point + normal * 0.125, direction, distance - 0.125)) {
             light_sum += lights[index * 2 + 1].rgb * (power * cosine);
         }
     }
@@ -186,8 +215,7 @@ vec3 polygon_lighting(vec3 point, vec3 normal, inout uint seed) {
     if (receiving * emitting <= 0.0) {
         return vec3(0.0);
     }
-    float blocker;
-    if (trace(point + normal * 0.125, direction, distance - 0.25, blocker) >= 0) {
+    if (occluded(point + normal * 0.125, direction, distance - 0.25)) {
         return vec3(0.0);
     }
 
@@ -195,11 +223,6 @@ vec3 polygon_lighting(vec3 point, vec3 normal, inout uint seed) {
     // Clamp rare high-energy samples to keep short histories stable.
     float weight = min(geometry * b.w, 4.0);
     return weight * triangles[emitter].w * albedo(emitter, position);
-}
-
-vec3 oriented_normal(int surface, vec3 ray) {
-    vec3 normal = normalize(triangles[surface].xyz);
-    return dot(normal, ray) > 0.0 ? -normal : normal;
 }
 
 void main() {
@@ -214,7 +237,8 @@ void main() {
                                                   - up.xyz * sample_position.y);
     vec3 origin = origin_width.xyz;
     float distance;
-    int surface = trace(origin, direction, 16384.0, distance);
+    vec3 local_point, normal;
+    int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal);
     vec3 lighting = sky(direction);
     vec3 color = vec3(1.0);
     vec4 guide = vec4(0.0, 0.0, 0.0, -1.0);
@@ -222,8 +246,7 @@ void main() {
     float lamp = 0.0;
     if (surface >= 0) {
         point = origin + direction * distance;
-        vec3 normal = oriented_normal(surface, direction);
-        color = albedo(surface, point);
+        color = albedo(surface, local_point);
         guide = vec4(normal, distance);
         float emission = triangles[surface].w;
         // A light at the preview camera keeps dark areas readable.
@@ -232,20 +255,22 @@ void main() {
         vec3 direct = vec3(0.0);
         vec3 indirect = vec3(0.0);
         uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
-        // A moving view can carry lighting forward from the previous frame.
-        int sample_count = history_info.x == 2.0 ? 2 : 4;
+        // The spatial filter handles moving frames that cannot reuse old lighting.
+        int sample_count = (history_info.x == 2.0 || history_info.w != 0.0) ? 2 : 4;
         for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
             direct += polygon_lighting(point, normal, seed);
             vec3 bounce = cosine_direction(normal, seed);
             float bounce_distance;
             vec3 bounce_origin = point + 0.125 * normal;
-            int hit = trace(bounce_origin, bounce, 16384.0, bounce_distance);
-            if (hit < 0) {
+            vec3 bounce_local, bounce_normal;
+            int hit = trace(bounce_origin, bounce, 16384.0, 0x03, bounce_distance,
+                            bounce_local, bounce_normal);
+            if (hit == MISS) {
                 indirect += sky(bounce);
-            } else {
+            } else if (hit >= 0) {
                 vec3 bounce_point = bounce_origin + bounce * bounce_distance;
-                indirect += albedo(hit, bounce_point)
-                          * polygon_lighting(bounce_point, oriented_normal(hit, bounce), seed);
+                indirect += albedo(hit, bounce_local)
+                          * polygon_lighting(bounce_point, bounce_normal, seed);
             }
         }
         lighting = max(vec3(0.0), emission + (direct + indirect) / float(sample_count)

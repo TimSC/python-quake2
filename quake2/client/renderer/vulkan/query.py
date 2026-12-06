@@ -3,7 +3,7 @@
 from contextlib import ExitStack
 from typing import Any
 
-from quake2.client.renderer.vulkan.acceleration import AccelerationBuild
+from quake2.client.renderer.vulkan.acceleration import AccelerationBuild, record_builds
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 
@@ -114,7 +114,7 @@ def dispatch_query(
     device: ComputeDevice,
     query: tuple[Any, Any, Any],
     groups: tuple[int, int, int],
-    builds: tuple[AccelerationBuild, AccelerationBuild] | None = None,
+    builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = None,
     resolve: tuple[Any, Any, Any] | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host readback."""
@@ -140,11 +140,12 @@ def dispatch_query(
     with device.commands() as command:
         if builds is not None:
             bottom, top = builds
-            bottom.record(device, command)
-            vk.vkCmdPipelineBarrier(
-                command, build_stage, build_stage, 0, 1, [build_barrier], 0, None, 0, None
-            )
-            top.record(device, command)
+            if bottom:
+                record_builds(device, command, bottom)
+                vk.vkCmdPipelineBarrier(
+                    command, build_stage, build_stage, 0, 1, [build_barrier], 0, None, 0, None
+                )
+            record_builds(device, command, (top,))
             vk.vkCmdPipelineBarrier(
                 command, build_stage, compute_stage, 0, 1, [build_barrier], 0, None, 0, None
             )

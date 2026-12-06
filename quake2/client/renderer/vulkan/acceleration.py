@@ -4,7 +4,11 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any
 
-from quake2.client.renderer.vulkan.buffer import SHADER_DEVICE_ADDRESS_USAGE, allocate_buffer
+from quake2.client.renderer.vulkan.buffer import (
+    SHADER_DEVICE_ADDRESS_USAGE,
+    Buffer,
+    allocate_buffer,
+)
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError
 
 
@@ -17,16 +21,27 @@ class AccelerationBuild:
     primitive_count: int
     geometry: Any  # Own the CFFI object referenced by info.pGeometries.
 
-    def record(self, device: ComputeDevice, command: Any) -> None:
-        vk = device.vk
-        build = vk.vkGetDeviceProcAddr(device.handle, "vkCmdBuildAccelerationStructuresKHR")
-        build_range = vk.VkAccelerationStructureBuildRangeInfoKHR(
-            primitiveCount=self.primitive_count,
-        )
-        ranges = vk.ffi.new(
-            "VkAccelerationStructureBuildRangeInfoKHR*[]", [vk.ffi.addressof(build_range)]
-        )
-        build(command, 1, vk.ffi.addressof(self.info), ranges)
+
+def record_builds(
+    device: ComputeDevice,
+    command: Any,
+    builds: tuple[AccelerationBuild, ...],
+) -> None:
+    """Record independent builds together. The caller orders BLAS before TLAS."""
+    vk = device.vk
+    build = vk.vkGetDeviceProcAddr(device.handle, "vkCmdBuildAccelerationStructuresKHR")
+    infos = vk.ffi.new(
+        "VkAccelerationStructureBuildGeometryInfoKHR[]", [item.info for item in builds]
+    )
+    ranges = vk.ffi.new(
+        "VkAccelerationStructureBuildRangeInfoKHR[]",
+        [{"primitiveCount": item.primitive_count} for item in builds],
+    )
+    range_pointers = vk.ffi.new(
+        "VkAccelerationStructureBuildRangeInfoKHR*[]",
+        [vk.ffi.addressof(ranges, index) for index in range(len(builds))],
+    )
+    build(command, len(builds), infos, range_pointers)
 
 
 def prepare_build(
@@ -35,6 +50,8 @@ def prepare_build(
     geometry: Any,
     kind: int,
     primitive_count: int,
+    *,
+    allow_update: bool = False,
 ) -> AccelerationBuild:
     """Create storage and aligned scratch space for one acceleration structure."""
     vk = device.vk
@@ -47,6 +64,12 @@ def prepare_build(
     info = vk.VkAccelerationStructureBuildGeometryInfoKHR(
         type=kind,
         mode=vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+        flags=(
+            vk.VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+            | vk.VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR
+            if allow_update
+            else 0
+        ),
         geometryCount=1,
         pGeometries=vk.ffi.addressof(geometry),
     )
@@ -84,7 +107,7 @@ def prepare_build(
     scratch = lifetime.enter_context(
         allocate_buffer(
             device,
-            sizes.buildScratchSize + alignment - 1,
+            max(sizes.buildScratchSize, sizes.updateScratchSize) + alignment - 1,
             vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | SHADER_DEVICE_ADDRESS_USAGE,
         )
     )
@@ -107,13 +130,15 @@ def acceleration_address(device: ComputeDevice, handle: Any) -> int:
     return int(get_address(device.handle, vk.ffi.addressof(info)))
 
 
-def prepare_triangle_scene(
+def prepare_triangle_buffer(
     device: ComputeDevice,
     lifetime: ExitStack,
     vertices: bytes,
     indices: bytes,
-) -> tuple[AccelerationBuild, AccelerationBuild]:
-    """Upload one indexed mesh and prepare its bottom and top level builds."""
+    *,
+    allow_update: bool = False,
+) -> tuple[Buffer, AccelerationBuild]:
+    """Upload an indexed mesh and prepare its bottom-level build."""
     vk = device.vk
     usage = (
         vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
@@ -139,30 +164,67 @@ def prepare_triangle_scene(
         geometry=vk.VkAccelerationStructureGeometryDataKHR(triangles=triangles),
         flags=vk.VK_GEOMETRY_OPAQUE_BIT_KHR,
     )
-    bottom = prepare_build(
+    return vertex_buffer, prepare_build(
         device,
         lifetime,
         geometry,
         vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
         len(indices) // 12,
+        allow_update=allow_update,
     )
-    instance = vk.VkAccelerationStructureInstanceKHR(
-        transform=vk.VkTransformMatrixKHR(
-            matrix=[
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ]
-        ),
-        mask=0xFF,
-        accelerationStructureReference=acceleration_address(device, bottom.handle),
+
+
+def prepare_triangle_geometry(
+    device: ComputeDevice,
+    lifetime: ExitStack,
+    vertices: bytes,
+    indices: bytes,
+) -> AccelerationBuild:
+    """Prepare immutable triangle geometry."""
+    return prepare_triangle_buffer(device, lifetime, vertices, indices)[1]
+
+
+@dataclass(slots=True)
+class TriangleInstance:
+    """One rigid transform and its index into the shader surface table."""
+
+    address: int
+    surface_offset: int
+    transform: list[list[float]]
+    visibility_mask: int = 0x03
+
+
+def instance_data(device: ComputeDevice, instance: TriangleInstance) -> bytes:
+    """Pack the Vulkan instance, including its 24-bit custom index."""
+    vk = device.vk
+    packed = vk.VkAccelerationStructureInstanceKHR(
+        transform=vk.VkTransformMatrixKHR(matrix=instance.transform),
+        mask=instance.visibility_mask,
+        instanceCustomIndex=instance.surface_offset,
+        accelerationStructureReference=instance.address,
     )
-    instance_data = bytes(vk.ffi.buffer(vk.ffi.addressof(instance)))
+    return bytes(vk.ffi.buffer(vk.ffi.addressof(packed)))
+
+
+def prepare_instance_buffer(
+    device: ComputeDevice,
+    lifetime: ExitStack,
+    capacity: int,
+) -> tuple[Buffer, AccelerationBuild]:
+    """Allocate a top-level build sized for up to capacity instances."""
+    vk = device.vk
+    usage = (
+        vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+        | SHADER_DEVICE_ADDRESS_USAGE
+    )
     instance_buffer = lifetime.enter_context(
-        allocate_buffer(device, len(instance_data), usage, host_visible=True),
+        allocate_buffer(
+            device,
+            capacity * vk.ffi.sizeof("VkAccelerationStructureInstanceKHR"),
+            usage,
+            host_visible=True,
+        )
     )
-    with instance_buffer.mapped() as mapped:
-        mapped[:] = instance_data
     instances = vk.VkAccelerationStructureGeometryInstancesDataKHR(
         data=vk.VkDeviceOrHostAddressConstKHR(deviceAddress=instance_buffer.address()),
     )
@@ -175,6 +237,28 @@ def prepare_triangle_scene(
         lifetime,
         top_geometry,
         vk.VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-        1,
+        capacity,
     )
-    return bottom, top
+    return instance_buffer, top
+
+
+def prepare_triangle_scene(
+    device: ComputeDevice,
+    lifetime: ExitStack,
+    vertices: bytes,
+    indices: bytes,
+) -> tuple[tuple[AccelerationBuild, ...], AccelerationBuild]:
+    """Prepare a single-mesh scene for the triangle diagnostic."""
+    bottom = prepare_triangle_geometry(device, lifetime, vertices, indices)
+    buffer, top = prepare_instance_buffer(device, lifetime, 1)
+    identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+    with buffer.mapped() as mapped:
+        mapped[:] = instance_data(
+            device,
+            TriangleInstance(
+                acceleration_address(device, bottom.handle),
+                0,
+                identity,
+            ),
+        )
+    return (bottom,), top

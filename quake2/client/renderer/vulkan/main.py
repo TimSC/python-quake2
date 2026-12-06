@@ -6,20 +6,47 @@ import OpenGL.GL as GL  # type: ignore[import-untyped]
 
 from q2data.bsp import load_bsp
 from quake2.client.renderer.common import api
+from quake2.client.renderer.files.models import AliasModel
+from quake2.client.renderer.gl3.entities import rotation_zyx
 from quake2.client.renderer.gl3.main import Gl3Renderer
 from quake2.client.renderer.interface import Renderer
 from quake2.client.renderer.light import dynamic_lights
+from quake2.client.renderer.mesh import SHELLS
+from quake2.client.renderer.shared import Model, ModelType
+from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow
 from quake2.client.renderer.vulkan.device import (
     ComputeDevice,
     VulkanDeviceError,
     open_compute_device,
     vulkan_errors,
 )
-from quake2.client.renderer.vulkan.world import PreviewCamera, WorldTracer, trace_size
-from quake2.client.scene import RefDef, RefImport
+from quake2.client.renderer.vulkan.world import (
+    BrushInstance,
+    PreviewCamera,
+    WorldTracer,
+    trace_size,
+)
+from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing
-from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
+from quake2.shared.effects import (
+    RDF_NOWORLDMODEL,
+    RDF_UNDERWATER,
+    RF_BEAM,
+    RF_DEPTHHACK,
+    RF_NOSHADOW,
+    RF_TRANSLUCENT,
+    RF_VIEWERMODEL,
+    RF_WEAPONMODEL,
+)
 from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
+
+
+def brush_instance(entity: Entity, name: str) -> BrushInstance:
+    """Use GL3's brush rotation signs and Vulkan's row-major transform."""
+    pitch, yaw, roll = entity.angles
+    matrix = rotation_zyx(yaw, pitch, roll)
+    matrix[3, :3] = entity.origin
+    return BrushInstance(name, matrix.T[:3].tolist())
 
 
 class PreviewRenderer(Gl3Renderer):
@@ -32,8 +59,10 @@ class PreviewRenderer(Gl3Renderer):
         self.device: ComputeDevice | None = None
         self.tracer: WorldTracer | None = None
         self.traced_frame = False
+        self.traced_brushes: set[int] = set()
         self.trace_scale: Cvar = imports.cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
         self.denoise: Cvar = imports.cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
+        self.alias_shadows: Cvar = imports.cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
 
     def init(self) -> bool:
         try:
@@ -86,6 +115,45 @@ class PreviewRenderer(Gl3Renderer):
         except (OSError, ValueError, VulkanDeviceError) as error:
             printing.printf(f"RTX preview could not load {map_name}: {error}\n")
 
+    def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
+        self.traced_brushes.clear()
+        instances = []
+        if self.cvars.r_drawentities.value and refdef.num_entities:
+            for entity in refdef.entities[: refdef.num_entities]:
+                model = entity.model
+                if (
+                    model is not None
+                    and model.type is ModelType.BRUSH
+                    and model.name in tracer.brush_models
+                    and not entity.flags & (RF_TRANSLUCENT | RF_BEAM)
+                ):
+                    instances.append(brush_instance(entity, model.name))
+                    self.traced_brushes.add(id(entity))
+        return instances
+
+    def _alias_shadows(self, refdef: RefDef) -> list[AliasShadow]:
+        if not (
+            self.alias_shadows.value and self.cvars.r_drawentities.value and refdef.num_entities
+        ):
+            return []
+        excluded = (
+            RF_BEAM
+            | RF_DEPTHHACK
+            | RF_NOSHADOW
+            | RF_TRANSLUCENT
+            | RF_VIEWERMODEL
+            | RF_WEAPONMODEL
+            | SHELLS
+        )
+        poses = []
+        for entity in refdef.entities[: refdef.num_entities]:
+            model = entity.model
+            if model is not None and model.type is ModelType.ALIAS and not entity.flags & excluded:
+                header = model.extra_data
+                if isinstance(header, AliasModel):
+                    poses.append(alias_shadow(entity, header))
+        return poses
+
     def render_frame(self, refdef: RefDef) -> None:
         if (
             self.tracer is None
@@ -111,6 +179,8 @@ class PreviewRenderer(Gl3Renderer):
                 camera,
                 dynamic_lights(refdef),
                 denoise=bool(self.denoise.value),
+                brushes=self._brush_instances(refdef, self.tracer),
+                aliases=self._alias_shadows(refdef),
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"RTX preview fell back to GL3 for this map: {error}\n")
@@ -144,6 +214,20 @@ class PreviewRenderer(Gl3Renderer):
         try:
             # Reuse GL3 world depth for the rasterized models and particles.
             super().draw_world()
+        finally:
+            GL.glColorMask(True, True, True, True)
+
+    def draw_brush_model(self, entity: Entity, brush: Model) -> None:
+        if not self.traced_frame or id(entity) not in self.traced_brushes:
+            super().draw_brush_model(entity, brush)
+            return
+        # The opaque faces already have traced color. Write their raster depth
+        # for later entities and keep queuing the brush's translucent faces.
+        self.batch.draw()
+        GL.glColorMask(False, False, False, False)
+        try:
+            super().draw_brush_model(entity, brush)
+            self.batch.draw()
         finally:
             GL.glColorMask(True, True, True, True)
 

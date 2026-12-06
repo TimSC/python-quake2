@@ -99,7 +99,10 @@ during demo playback. Treat Q2RTX effects that require additional game
 state as optional work outside this renderer port.
 
 Cache static geometry and textures across frames and update instance
-transforms and animated data in batches. Check resource lifetime across
+transforms and animated data in batches. For animated MD2 models, reuse
+the client’s current frame, old frame and interpolation fraction to
+produce updated vertices. Check the traced pose against GL3 before
+switching the model’s color draw to Vulkan. Check resource lifetime across
 map transitions and in-flight GPU work. Profile Python scene preparation
 and GPU passes separately before optimizing uploads or acceleration
 structure updates.
@@ -161,7 +164,8 @@ env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer rtx +
 It defaults to 50 and accepts 25–100. Use `set rtx_scale 100` for native
 resolution. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
 filtering and reprojection during motion. Both take effect in the next
-rendered frame.
+rendered frame. To try animated MD2 shadows, set `rtx_alias_shadows 1`.
+The default is 0 because the extra scene updates have a measurable cost.
 
 The same world tracing code can write a PNG without a window. Add
 `--no-denoise` for a matching unfiltered image:
@@ -196,7 +200,7 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
   and history reset when a live dynamic light changes.
 - **Live client preview.** `vid_renderer rtx` uses Vulkan for the static
   world color pass and reads it back for GL3 presentation. GL3
-  still draws world depth, all moving models, particles, translucency, the
+  still draws world depth, moving alias models, particles, translucency, the
   UI, and the underwater view. The video menu offers it as
   **[Vulkan RTX (Preview)]**. Tested `base1`, the HUD and weapon, and switching
   RTX → GL3 → RTX on an NVIDIA GeForce RTX 3090 with driver 620.73.04.
@@ -217,7 +221,26 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
   versus 79.9–80.4 fps for the earlier preview in the comparison runs.
   Live changes from 50% to 100% scale and disabling denoising were
   verified without restarting the renderer.
-- **Remaining.** Native Vulkan presentation, ray-traced moving geometry,
+- **Moving BSP brushes.** Inline BSP models get their own reusable
+  bottom-level acceleration structures. When a visible brush moves, the
+  renderer updates its transform and rebuilds the top-level structure
+  in place. Rays sample the brush textures in local coordinates and
+  shade using the transformed normal. GL3 retains depth for compositing
+  raster entities and draws translucent faces. Sampled emissive polygons
+  still come from the static world. Geometry changes reset lighting
+  history. Synthetic tests verified movement, removal, dynamic-light
+  occlusion and texture coordinates under translation. Paired timedemos
+  with Vulkan validation on the RTX 3090 gave 79.9–83.3 fps before and
+  82.6–83.3 fps after. The instrumented
+  demo populated the brush scene for all 689 frames, with 311 instance
+  updates and up to seven simultaneous brushes.
+- **Animated MD2 shadows.** The optional shadow pass uses the same
+  interpolation, topology and orientation as GL3. Identical local poses
+  share geometry and changed poses refit their acceleration structures
+  in place. Shadow rays see the animated silhouettes. GL3 still draws
+  the model skins and first-person weapons. Synthetic tests cover a shadow
+  moving with the pose and visibility remaining with GL3.
+- **Remaining.** Native Vulkan presentation, ray-traced animated model color,
   Q2RTX material and shader layouts, per-cluster light lists, and the
   Q2RTX SVGF reconstruction passes remain to be ported. The C reference builds
   ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
@@ -238,3 +261,7 @@ Alternating GL timedemos against the branch before the preview gave
 The resolution and denoising change passed all 1,011 unit tests, the
 Yamagi harnesses and the game-data smoke cases. The engine-only static
 scan reported zero problems.
+
+The moving-brush change passed 1,013 unit tests, the Yamagi harnesses and
+all game-data smoke cases. The engine-only static scan passed. The
+unscoped scan still reports the local `py-modern-opengl` import failures.

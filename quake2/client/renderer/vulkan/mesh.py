@@ -18,14 +18,14 @@ class WorldMesh:
     material_indices: np.ndarray
 
 
-def world_mesh(bsp: Bsp) -> WorldMesh:
-    """Fan triangulate convex BSP faces, leaving brush submodels for instancing."""
+def world_mesh(bsp: Bsp, model_index: int = 0) -> WorldMesh:
+    """Fan triangulate the convex faces of one BSP model."""
     if not len(bsp.models):
         raise FormatError("BSP has no world model")
-    world = bsp.models[0]
+    world = bsp.models[model_index]
     first, count = int(world["first_face"]), int(world["num_faces"])
     if first < 0 or count < 0 or first + count > len(bsp.faces):
-        raise FormatError("BSP world face range is invalid")
+        raise FormatError("BSP model face range is invalid")
 
     excluded = SurfaceFlags.NODRAW | SurfaceFlags.SKY | SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
     triangles: list[tuple[int, int, int]] = []
@@ -51,7 +51,7 @@ def world_mesh(bsp: Bsp) -> WorldMesh:
     indices = np.asarray(triangles, dtype="<u4").reshape(-1, 3)
     faces = bsp.faces[face_indices]
     if np.any(indices >= len(bsp.vertices)) or np.any(faces["plane"] >= len(bsp.planes)):
-        raise FormatError("BSP world mesh references an invalid vertex or plane")
+        raise FormatError("BSP model mesh references an invalid vertex or plane")
     normals = bsp.planes["normal"][faces["plane"]].copy()
     normals[faces["side"] != 0] *= -1
     return WorldMesh(
