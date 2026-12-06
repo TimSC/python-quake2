@@ -1,7 +1,5 @@
 """Small helpers for fixed-size binary records."""
 
-from __future__ import annotations
-
 import numpy as np
 
 from q2data.errors import FormatError

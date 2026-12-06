@@ -8,16 +8,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "q2data"
-version = "0.2.0"
+dynamic = ["version"]  # q2data.__version__
 description = "Read and write Quake II data files: BSP, MD2, SP2, images, PAK/PK3, WAV, cinematics and demos."
-readme = { text = "Read and write Quake II data files, as dataclasses with numpy arrays. Depends only on numpy and Pillow.", content-type = "text/plain" }
+readme = "q2data/README.md"
 requires-python = ">=3.12"
 license = "GPL-2.0-or-later"
 license-files = ["gnu.txt"]
 dependencies = ["numpy", "Pillow"]
+keywords = ["quake", "quake2", "bsp", "md2", "pak", "game-data"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Games/Entertainment :: First Person Shooters",
+    "Topic :: Multimedia :: Graphics",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Source = "https://github.com/TimSC/quake2"
 
 [tool.setuptools]
 packages = ["q2data"]
+
+[tool.setuptools.dynamic]
+version = { attr = "q2data.__version__" }
 
 [tool.setuptools.package-data]
 q2data = ["py.typed"]

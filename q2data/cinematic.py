@@ -6,13 +6,12 @@ command word (0: frame, 1: new palette then frame, 2: end), the compressed
 picture, and the sound for that frame (14 frames per second).
 """
 
-from __future__ import annotations
-
 import heapq
 import io
 import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from typing import Self
 
 import numpy as np
 
@@ -228,7 +227,7 @@ class CinematicReader:
         self.frame = 0
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> CinematicReader:
+    def from_bytes(cls, data: bytes) -> Self:
         return cls(io.BytesIO(data).read)
 
     def _read_exact(self, size: int) -> bytes:

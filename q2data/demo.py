@@ -6,8 +6,6 @@ demo that stops short, or a negative length, ends it there, and only a block
 longer than a message can be is an error.
 """
 
-from __future__ import annotations
-
 import io
 import struct
 from collections.abc import Callable

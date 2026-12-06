@@ -62,3 +62,38 @@ def test_zip_round_trip_and_case():
 def test_zip_rejects_non_zip():
     with pytest.raises(FormatError):
         ZipArchive(b"not a zip file")
+
+
+def test_pak_size_len_and_truncated_file(tmp_path):
+    data = write_pak({"a.txt": b"hello", "b.txt": b"world!"})
+    path = tmp_path / "x.pak"
+    path.write_bytes(data)
+    with PakArchive(path) as pak:
+        assert len(pak) == 2
+        assert pak.size("B.TXT") == 6
+    # the directory was read, then the file was cut off
+    pak = PakArchive(path)
+    path.write_bytes(data[:pak.entry("b.txt").offset + 2])
+    with pytest.raises(FormatError, match="truncated"):
+        pak.read("b.txt")
+
+
+def test_zip_size_missing_and_close(tmp_path):
+    path = tmp_path / "x.pk3"
+    path.write_bytes(write_zip({"Dir/A.txt": b"abc"}))
+    with ZipArchive(path) as archive:
+        assert len(archive) == 1
+        assert archive.size("dir/a.txt") == 3
+        with pytest.raises(FileNotFoundError):
+            archive.size("nothing")
+        with pytest.raises(FileNotFoundError):
+            archive.read("nothing")
+    with pytest.raises(ValueError):  # closed
+        archive.read("dir/a.txt")
+
+
+def test_zip_damaged_member():
+    data = bytearray(write_zip({"a.txt": b"some text that deflates " * 20}))
+    data[40:60] = bytes(20)  # inside the compressed data
+    with pytest.raises(FormatError, match="a.txt"):
+        ZipArchive(bytes(data)).read("a.txt")

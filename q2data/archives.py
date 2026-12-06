@@ -1,13 +1,12 @@
 """Quake II archives: ``.pak`` files, and zip-based ``.pk3`` (``.pk2``, ``.pkz``, ``.zip``)."""
 
-from __future__ import annotations
-
 import io
 import os
 import struct
 import zipfile
 from dataclasses import dataclass
-from typing import Protocol
+from types import TracebackType
+from typing import Protocol, Self
 
 import numpy as np
 
@@ -49,6 +48,26 @@ class Archive(Protocol):
 
     def read(self, name: str) -> bytes: ...
 
+    def close(self) -> None: ...
+
+
+class _Closing:
+    """``with archive:`` closes it at the end."""
+
+    def close(self) -> None:
+        pass
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
 
 @dataclass(slots=True, frozen=True)
 class PakEntry:
@@ -57,24 +76,29 @@ class PakEntry:
     length: int
 
 
-class PakArchive:
-    """A ``.pak`` file: a header, the file contents, and a directory."""
+class PakArchive(_Closing):
+    """A ``.pak`` file: a header, the file contents, and a directory.
+
+    Nothing is kept open: each ``read`` opens the file, so ``close`` has
+    nothing to do (it is there so every archive can be closed alike).
+    """
 
     def __init__(self, source: str | os.PathLike[str] | bytes) -> None:
         if isinstance(source, bytes):
             self.path = "<memory>"
             self._data: bytes | None = source
-            directory = _read_pak_directory(source, len(source))
+            dir_offset, dir_length = _check_pak_header(source[: PAK_HEADER.size], len(source))
+            raw = source[dir_offset : dir_offset + dir_length]
         else:
             self.path = os.fspath(source)
             self._data = None
             with open(self.path, "rb") as f:
                 size = os.fstat(f.fileno()).st_size
-                header = f.read(PAK_HEADER.size)
-                ident, dir_offset, dir_length = _check_pak_header(header, size)
+                dir_offset, dir_length = _check_pak_header(f.read(PAK_HEADER.size), size)
                 f.seek(dir_offset)
                 raw = f.read(dir_length)
-            directory = _parse_directory(raw, dir_length)
+        count = dir_length // PAK_ENTRY.itemsize
+        directory = read_records(raw, 0, count, PAK_ENTRY, "pack directory")
 
         self.entries = [
             PakEntry(decode_name(bytes(e["name"])), int(e["offset"]), int(e["length"]))
@@ -117,7 +141,8 @@ class PakArchive:
         return data
 
 
-def _check_pak_header(header: bytes, size: int) -> tuple[bytes, int, int]:
+def _check_pak_header(header: bytes, size: int) -> tuple[int, int]:
+    """The directory's offset and length, checked against the file's size."""
     if len(header) < PAK_HEADER.size:
         raise FormatError("too short to be a pack file")
     ident, dir_offset, dir_length = PAK_HEADER.unpack(header)
@@ -127,17 +152,7 @@ def _check_pak_header(header: bytes, size: int) -> tuple[bytes, int, int]:
         raise FormatError("pack file is too short")
     if dir_offset + dir_length > size:
         raise FormatError("pack directory lies outside the file")
-    return ident, dir_offset, dir_length
-
-
-def _read_pak_directory(data: bytes, size: int) -> np.ndarray:
-    _, dir_offset, dir_length = _check_pak_header(data[: PAK_HEADER.size], size)
-    return _parse_directory(data[dir_offset : dir_offset + dir_length], dir_length)
-
-
-def _parse_directory(raw: bytes, dir_length: int) -> np.ndarray:
-    count = dir_length // PAK_ENTRY.itemsize
-    return read_records(raw, 0, count, PAK_ENTRY, "pack directory")
+    return dir_offset, dir_length
 
 
 def write_pak(files: dict[str, bytes]) -> bytes:
@@ -155,8 +170,9 @@ def write_pak(files: dict[str, bytes]) -> bytes:
     return bytes(out)
 
 
-class ZipArchive:
-    """A zip-based pack (``.pk3`` and friends)."""
+class ZipArchive(_Closing):
+    """A zip-based pack (``.pk3`` and friends). It keeps the file open until
+    ``close``."""
 
     def __init__(self, source: str | os.PathLike[str] | bytes) -> None:
         if isinstance(source, bytes):
@@ -183,17 +199,17 @@ class ZipArchive:
     def __contains__(self, name: str) -> bool:
         return name.lower() in self._index
 
-    def size(self, name: str) -> int:
+    def info(self, name: str) -> zipfile.ZipInfo:
         try:
-            return self._index[name.lower()].file_size
+            return self._index[name.lower()]
         except KeyError:
             raise FileNotFoundError(f"{name} is not in {self.path}") from None
 
+    def size(self, name: str) -> int:
+        return self.info(name).file_size
+
     def read(self, name: str) -> bytes:
-        try:
-            info = self._index[name.lower()]
-        except KeyError:
-            raise FileNotFoundError(f"{name} is not in {self.path}") from None
+        info = self.info(name)
         try:
             return self._zip.read(info)
         except (zipfile.BadZipFile, OSError) as err:

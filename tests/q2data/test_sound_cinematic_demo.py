@@ -139,3 +139,49 @@ def test_demo_ends_where_quake_ii_stops_reading():
 def test_demo_message_too_long():
     with pytest.raises(FormatError, match="too long"):
         demo.load_demo(struct.pack("<i", 1401) + bytes(1401))
+
+
+def test_load_wav():
+    samples = bytes(range(7))  # odd: the data chunk is padded
+    data = wav.write_wav(samples, 11025, 1, 1)
+    assert len(data) % 2 == 0
+    loaded = wav.load_wav(data)
+    assert loaded.samples == samples
+    assert (loaded.header.rate, loaded.header.width, loaded.header.channels) == (11025, 1, 1)
+    assert loaded.header.loop_start == -1
+
+
+def test_wav_header_errors():
+    data = bytearray(wav.write_wav(bytes(10), 11025, 1, 1))
+    data[34] = 4  # 4 bits per sample: no whole bytes
+    with pytest.raises(FormatError, match="bits per sample"):
+        wav.read_wav_header(bytes(data))
+    no_data = wav.write_wav(bytes(10), 11025, 1, 1)[:36]
+    with pytest.raises(FormatError, match="data chunk"):
+        wav.read_wav_header(no_data)
+    fmt_cut = b"RIFF\x10\0\0\0WAVEfmt \x10\0\0\0\1\0"
+    with pytest.raises(FormatError, match="truncated header"):
+        wav.read_wav_header(fmt_cut)
+    with pytest.raises(FormatError, match="truncated header"):
+        wav.read_wav_header(fmt_cut + b"\1\0")
+
+
+def test_cinematic_compress_needs_a_code():
+    counts = np.zeros((256, 256), np.uint8)
+    counts[:, 0] = counts[:, 1] = 1
+    tables = cinematic.HuffmanTables(counts)
+    assert tables.decompress(tables.compress(b"\0\1\1\0"))[0] == b"\0\1\1\0"
+    with pytest.raises(ValueError, match="no code"):
+        tables.compress(b"\2")
+
+
+def test_cinematic_decompress_errors_and_overread():
+    tables = cinematic.HuffmanTables(np.ones((256, 256), np.uint8))
+    with pytest.raises(FormatError, match="too short"):
+        tables.decompress(b"\1\0")
+    block = tables.compress(bytes(range(16)))
+    # claim more bytes than are coded: the decoder reads zero bits past the end
+    longer = struct.pack("<i", 40) + block[4:]
+    pixels, warnings = tables.decompress(longer)
+    assert pixels[:16] == bytes(range(16))
+    assert warnings and "overread" in warnings[0]

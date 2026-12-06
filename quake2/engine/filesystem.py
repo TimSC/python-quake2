@@ -75,7 +75,7 @@ class PackFile:
 @dataclass(slots=True, eq=False)
 class Pack:
     name: str = ""
-    archive: Any = None  # a q2data.pak PakArchive or ZipArchive
+    archive: Any = None  # a q2data PakArchive or ZipArchive
     protected: bool = False  # official data: never offered for download
     files: list[PackFile] = field(default_factory=list)
     lookup: dict[str, int] = field(default_factory=dict)  # lower-case name: index
@@ -427,7 +427,7 @@ class EngineFileSystem:
 
     def _free_search_paths(self, start: int, end: int) -> None:
         for search in self.search_paths[start:end]:
-            if search.pack is not None and isinstance(search.pack.archive, archives.ZipArchive):
+            if search.pack is not None and search.pack.archive is not None:
                 search.pack.archive.close()
         del self.search_paths[start:end]
 

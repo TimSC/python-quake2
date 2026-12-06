@@ -1,13 +1,11 @@
 """Quake II alias models (``.md2``, ``IDP2`` version 8)."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from q2data._binary import decode_name, encode_name, read_records
+from q2data._binary import decode_name, encode_name, read_records, strings_field
 from q2data.errors import FormatError
 
 __all__ = [
@@ -44,6 +42,7 @@ MAX_SKINS = 32
 FRAME_NAME_SIZE = 16
 
 HEADER = struct.Struct("<4s16i")
+SKIN_NAME = np.dtype([("name", f"S{SKIN_NAME_SIZE}")])
 FRAME_HEADER = struct.Struct("<3f3f16s")
 
 TEXCOORD = np.dtype([("s", "<i2"), ("t", "<i2")])  # in skin pixels
@@ -117,16 +116,12 @@ def read_header(data: bytes) -> Md2Header:
 
 def load_md2(data: bytes) -> Md2:
     header = read_header(data)
-    skins = [
-        decode_name(
-            data[
-                header.ofs_skins + i * SKIN_NAME_SIZE : header.ofs_skins + (i + 1) * SKIN_NAME_SIZE
-            ]
-        )
-        for i in range(max(header.num_skins, 0))
-    ]
-    if header.ofs_skins + max(header.num_skins, 0) * SKIN_NAME_SIZE > len(data):
+    num_skins = max(header.num_skins, 0)
+    if header.ofs_skins + num_skins * SKIN_NAME_SIZE > len(data):
         raise FormatError("skins lie outside the file")
+    skins = strings_field(
+        read_records(data, header.ofs_skins, num_skins, SKIN_NAME, "skins"), "name"
+    )
     texcoords = read_records(data, header.ofs_st, header.num_st, TEXCOORD, "st vertices")
     triangles = read_records(data, header.ofs_tris, header.num_tris, TRIANGLE, "triangles")
     glcmds = read_records(

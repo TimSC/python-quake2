@@ -1,7 +1,5 @@
 """WAV sound files, read the way Quake II reads them (PCM only, with loop points)."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass
 
@@ -42,7 +40,7 @@ class _Chunks:
         data = self.data
         while True:
             pos = self.last + 4
-            if pos >= len(data) or pos + 4 > len(data):
+            if pos + 4 > len(data):
                 return None
             (length,) = struct.unpack_from("<i", data, pos)
             if length < 0:

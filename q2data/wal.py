@@ -1,10 +1,9 @@
 """Quake II's ``.wal`` wall textures: palette indices in four mip levels, with
 the surface's flags, contents and value."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -35,10 +34,14 @@ class Wal:
         return self.mips[0]
 
 
-def load_wal(data: bytes) -> Wal:
+def _header(data: bytes) -> tuple[Any, ...]:
     if len(data) < WAL_HEADER.size:
         raise FormatError("small header")
-    name, width, height, *offsets_and_rest = WAL_HEADER.unpack_from(data)
+    return WAL_HEADER.unpack_from(data)
+
+
+def load_wal(data: bytes) -> Wal:
+    name, width, height, *offsets_and_rest = _header(data)
     offsets = offsets_and_rest[:MIP_LEVELS]
     anim_name, flags, contents, value = offsets_and_rest[MIP_LEVELS:]
     check_body(len(data), offsets[0], width, height, 1)
@@ -78,7 +81,5 @@ def write_wal(wal: Wal) -> bytes:
 
 def wal_size(data: bytes) -> tuple[int, int]:
     """The width and height of a WAL texture without decoding it."""
-    if len(data) < WAL_HEADER.size:
-        raise FormatError("small header")
-    _, width, height, *_ = WAL_HEADER.unpack_from(data)
+    _, width, height, *_ = _header(data)
     return width, height

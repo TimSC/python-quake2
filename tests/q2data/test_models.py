@@ -60,3 +60,32 @@ def test_sp2_errors():
         sp2.load_sp2(data[:4] + struct.pack("<i", 1) + data[8:])
     with pytest.raises(FormatError, match="outside"):
         sp2.load_sp2(data[:-1])
+
+
+def test_md2_layout_errors():
+    data = md2.write_md2(cube_model())
+    header = md2.read_header(data)
+    with pytest.raises(FormatError, match="too short"):
+        md2.load_md2(data[:10])
+
+    def with_field(name, value):
+        index = 2 + list(md2.Md2Header.__dataclass_fields__).index(name)
+        values = list(md2.HEADER.unpack_from(data))
+        values[index] = value
+        return md2.HEADER.pack(*values) + data[md2.HEADER.size:]
+
+    with pytest.raises(FormatError, match="skins lie outside"):
+        md2.load_md2(with_field("num_skins", 1000))
+    with pytest.raises(FormatError, match="frame size is too small"):
+        md2.load_md2(with_field("frame_size", 8))
+    with pytest.raises(FormatError, match="frames lie outside"):
+        md2.load_md2(with_field("ofs_frames", len(data)))
+    with pytest.raises(FormatError, match="frame vertices"):
+        md2.load_md2(with_field("num_frames", header.num_frames + 1000))
+
+
+def test_sp2_header_errors():
+    with pytest.raises(FormatError, match="too short"):
+        sp2.load_sp2(b"ID")
+    with pytest.raises(FormatError, match="not a sprite"):
+        sp2.load_sp2(b"XXXX" + bytes(8))

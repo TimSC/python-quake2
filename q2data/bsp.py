@@ -5,12 +5,10 @@ loader serves collision, the renderers and tools. Building engine structures
 (collision trees, GPU buffers) from these arrays is up to the caller.
 """
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass, field, fields
 from enum import IntEnum, IntFlag
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 
@@ -273,7 +271,7 @@ class Visibility:
         return len(self.offsets)
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> Visibility:
+    def from_bytes(cls, data: bytes) -> Self:
         if not data:
             return cls(b"", np.zeros((0, 2), dtype=np.int32))
         if len(data) < 4:
@@ -338,10 +336,8 @@ class Bsp:
     area_portals: np.ndarray = field(default_factory=lambda: _empty(AREA_PORTAL))
 
     def texture_names(self) -> list[str]:
-        return [
-            name.decode(ENCODING)
-            for name in (bytes(t).split(b"\0", 1)[0] for t in self.texinfo["texture"])
-        ]
+        """The texture name of each texinfo."""
+        return texture_names(self.texinfo)
 
 
 # Lump number -> Bsp attribute, in lump order.

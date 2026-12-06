@@ -1,10 +1,10 @@
 """A Quake II search path: loose directories and archives, searched in order."""
 
-from __future__ import annotations
-
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import TracebackType
+from typing import Self
 
 from q2data.archives import Archive, PakArchive, ZipArchive
 
@@ -123,6 +123,24 @@ class FileSystem:
             if search_path.archive is not None:
                 out.update(search_path.archive.names())
         return out
+
+    def close(self) -> None:
+        """Close every archive and empty the search path."""
+        for search_path in self.search_paths:
+            if search_path.archive is not None:
+                search_path.archive.close()
+        self.search_paths.clear()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
 
 @dataclass(slots=True, frozen=True)

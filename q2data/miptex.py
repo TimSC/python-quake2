@@ -1,17 +1,24 @@
 """Heretic II's mip textures: ``.m8`` (palette indices with their own
 palette) and ``.m32`` (RGBA), which the retexturing packs use."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
-from q2data._binary import check_body, decode_name
+from q2data._binary import check_body, decode_name, encode_name
 from q2data.errors import FormatError
 
-__all__ = ["MipTexture", "load_m8", "load_m32", "m8_size", "m32_size"]
+__all__ = [
+    "MipTexture",
+    "load_m8",
+    "load_m32",
+    "m8_size",
+    "m32_size",
+    "write_m8",
+    "write_m32",
+]
 
 M8_VERSION = 2
 M8_MIP_LEVELS = 16
@@ -36,12 +43,18 @@ class MipTexture:
     rgba: np.ndarray  # (h, w, 4) uint8
 
 
-def load_m8(data: bytes) -> MipTexture:
-    if len(data) < M8_HEADER.size:
+def _header(data: bytes, header: struct.Struct, version: int) -> tuple[Any, ...]:
+    """The header's values, once its size and version are checked."""
+    if len(data) < header.size:
         raise FormatError("small header")
-    values = M8_HEADER.unpack_from(data)
-    if values[0] != M8_VERSION:
+    values = header.unpack_from(data)
+    if values[0] != version:
         raise FormatError("wrong magic value")
+    return values
+
+
+def load_m8(data: bytes) -> MipTexture:
+    values = _header(data, M8_HEADER, M8_VERSION)
     name = decode_name(values[1])
     width, height, offset = values[2], values[2 + M8_MIP_LEVELS], values[2 + 2 * M8_MIP_LEVELS]
     anim_name = decode_name(values[2 + 3 * M8_MIP_LEVELS])
@@ -56,11 +69,7 @@ def load_m8(data: bytes) -> MipTexture:
 
 
 def load_m32(data: bytes) -> MipTexture:
-    if len(data) < M32_HEADER.size:
-        raise FormatError("small header")
-    values = M32_HEADER.unpack_from(data)
-    if values[0] != M32_VERSION:
-        raise FormatError("wrong magic value")
+    values = _header(data, M32_HEADER, M32_VERSION)
     name, anim_name = decode_name(values[1]), decode_name(values[3])
     width, height, offset = values[5], values[5 + M32_MIP_LEVELS], values[5 + 2 * M32_MIP_LEVELS]
     flags, contents, value = values[5 + 3 * M32_MIP_LEVELS : 8 + 3 * M32_MIP_LEVELS]
@@ -71,20 +80,79 @@ def load_m32(data: bytes) -> MipTexture:
 
 def m8_size(data: bytes) -> tuple[int, int]:
     """The width and height of an M8 texture without decoding it."""
-    return _size(data, M8_HEADER, M8_VERSION, 2, M8_MIP_LEVELS)
+    values = _header(data, M8_HEADER, M8_VERSION)
+    return values[2], values[2 + M8_MIP_LEVELS]
 
 
 def m32_size(data: bytes) -> tuple[int, int]:
     """The width and height of an M32 texture without decoding it."""
-    return _size(data, M32_HEADER, M32_VERSION, 5, M32_MIP_LEVELS)
+    values = _header(data, M32_HEADER, M32_VERSION)
+    return values[5], values[5 + M32_MIP_LEVELS]
 
 
-def _size(
-    data: bytes, header: struct.Struct, version: int, first: int, levels: int
-) -> tuple[int, int]:
-    if len(data) < header.size:
-        raise FormatError("small header")
-    values = header.unpack_from(data)
-    if values[0] != version:
-        raise FormatError("wrong magic value")
-    return values[first], values[first + levels]
+def write_m8(
+    indices: np.ndarray,
+    palette: np.ndarray,
+    name: str = "",
+    anim_name: str = "",
+    flags: int = 0,
+    contents: int = 0,
+    value: int = 0,
+) -> bytes:
+    """An M8 texture with one mip level: ``indices`` (h, w) into ``palette``
+    (256, 3); index 255 is transparent."""
+    indices = np.asarray(indices, np.uint8)
+    height, width = indices.shape
+    rest = [0] * (M8_MIP_LEVELS - 1)
+    header = M8_HEADER.pack(
+        M8_VERSION,
+        encode_name(name, 32),
+        width,
+        *rest,
+        height,
+        *rest,
+        M8_HEADER.size,
+        *rest,
+        encode_name(anim_name, 32),
+        np.asarray(palette, np.uint8).tobytes(),
+        flags,
+        contents,
+        value,
+    )
+    return header + indices.tobytes()
+
+
+def write_m32(texture: MipTexture) -> bytes:
+    """An M32 texture with one mip level, its RGBA; the header's fields that
+    Quake II doesn't read are zero (the scales one)."""
+    rgba = np.ascontiguousarray(texture.rgba, np.uint8)
+    rest = [0] * (M32_MIP_LEVELS - 1)
+    header = M32_HEADER.pack(
+        M32_VERSION,
+        encode_name(texture.name, 128),
+        b"",  # the alternative name
+        encode_name(texture.anim_name, 128),
+        b"",  # the damaged texture's name
+        texture.width,
+        *rest,
+        texture.height,
+        *rest,
+        M32_HEADER.size,
+        *rest,
+        texture.flags,
+        texture.contents,
+        texture.value,
+        1.0,  # the x and y scales
+        1.0,
+        0,  # the mip scale
+        b"",  # the detail texture's name
+        0.0,  # the light colour, the alpha and the others Heretic II uses
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0,
+        0,
+        b"",
+    )
+    return header + rgba.tobytes()

@@ -1,7 +1,5 @@
 """The entity string of a map: ``{ "key" "value" ... }`` blocks."""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -135,10 +133,19 @@ def parse_entities(text: str) -> list[Entity]:
 
 
 def format_entities(entities: list[Entity]) -> str:
-    """Write entities back as an entity string."""
+    """Write entities back as an entity string.
+
+    Raises ``FormatError`` for a key or value the parser could not read back:
+    one holding a ``"`` or a NUL (Quake II's quoted tokens have no escapes),
+    or one too long for its token buffer.
+    """
     lines: list[str] = []
     for entity in entities:
         lines.append("{")
-        lines.extend(f'"{key}" "{value}"' for key, value in entity.pairs)
+        for key, value in entity.pairs:
+            for text in (key, value):
+                if '"' in text or "\0" in text or len(text) >= MAX_TOKEN_CHARS:
+                    raise FormatError(f"can't write {text!r} in an entity string")
+            lines.append(f'"{key}" "{value}"')
         lines.append("}")
     return "\n".join(lines) + "\n"

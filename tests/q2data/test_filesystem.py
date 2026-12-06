@@ -71,3 +71,17 @@ def test_mod_directory_overrides_base(tmp_path, game_dir):
     fs.add_game_directory(mod)
     assert fs.read("shared.txt") == b"mod dir"
     assert fs.read("pak0_only.txt") == b"0"
+
+
+def test_names_and_close(game_dir):
+    with FileSystem() as fs:
+        fs.add_game_directory(game_dir)
+        assert {"shared.txt", "pak0_only.txt", "mod_only.txt"} <= fs.names()
+        assert "loose_only.txt" not in fs.names()  # loose files aren't listed
+    assert fs.search_paths == []
+
+
+def test_a_missing_game_directory_has_no_archives(tmp_path):
+    fs = FileSystem()
+    assert fs.add_game_directory(tmp_path / "nothing") == []
+    assert not fs.exists("anything")

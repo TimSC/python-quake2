@@ -1,7 +1,5 @@
 """Quake II sprites (``.sp2``, ``IDS2`` version 2)."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass, field
 

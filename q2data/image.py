@@ -1,7 +1,5 @@
 """A decoded picture: palette indices with their palette, or RGBA."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 
 import numpy as np

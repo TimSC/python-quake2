@@ -2,8 +2,6 @@
 the less common variants other engines write), and the palette at the end of
 a PCX file such as ``pics/colormap.pcx``."""
 
-from __future__ import annotations
-
 import io
 import struct
 from dataclasses import dataclass
@@ -140,11 +138,7 @@ def load_pcx(data: bytes) -> Image:
     if planes == 1 and bits == 8:
         palette = None
         if len(data) > PALETTE_SIZE:
-            palette = (
-                np.frombuffer(data, np.uint8, PALETTE_SIZE, len(data) - PALETTE_SIZE)
-                .reshape(256, 3)
-                .copy()
-            )
+            palette = load_palette(data)
             if data[len(data) - PALETTE_SIZE - 1] != 0x0C:
                 warnings.append("has no palette marker")
         else:
@@ -223,7 +217,22 @@ def write_pcx(pixels: np.ndarray, palette: np.ndarray) -> bytes:
     height, width = pixels.shape
     bpl = width + (width & 1)
     header = PCX_HEADER.pack(
-        0x0A, 5, 1, 8, 0, 0, width - 1, height - 1, 72, 72, b"\0" * 48, 0, 1, bpl, 1, b"\0" * 58
+        PCX_MANUFACTURER,
+        PCX_VERSION,
+        1,  # run-length coded
+        8,  # bits per pixel
+        0,
+        0,
+        width - 1,
+        height - 1,
+        72,  # dots per inch
+        72,
+        b"\0" * 48,  # the 16-colour palette, unused
+        0,
+        1,  # one plane
+        bpl,
+        1,  # a colour palette
+        b"\0" * 58,
     )
     body = bytearray()
     for row in pixels:

@@ -65,3 +65,18 @@ def test_format_round_trip():
     entities = [Entity([("classname", "worldspawn")]),
                 Entity([("classname", "info_player_start"), ("origin", "0 0 24")])]
     assert parse_entities(format_entities(entities)) == entities
+
+
+@pytest.mark.parametrize("pair", [
+    ("message", 'say "hi"'),
+    ('a"b', "1"),
+    ("message", "a\0b"),
+    ("message", "x" * MAX_TOKEN_CHARS),
+])
+def test_format_refuses_what_the_parser_cant_read_back(pair):
+    with pytest.raises(FormatError, match="can't write"):
+        format_entities([Entity([pair])])
+
+
+def test_a_nul_ends_a_quoted_token():
+    assert next_token('"ab\0cd" next', 0)[0] == "ab"

@@ -97,3 +97,20 @@ def test_visibility_zero_runs_are_compressed():
 def test_empty_visibility():
     vis = bsp.Visibility.from_bytes(b"")
     assert vis.num_clusters == 0
+
+
+def test_visibility_errors_and_short_rows():
+    with pytest.raises(FormatError, match="too short"):
+        bsp.Visibility.from_bytes(b"\1\0")
+    with pytest.raises(FormatError, match="visibility offsets"):
+        bsp.Visibility.from_bytes(struct.pack("<i", 100))
+    # a row cut off by the end of the lump reads as not visible
+    vis = bsp.build_visibility([[0, 9]] + [[]] * 9)
+    cut = bsp.Visibility(vis.data[:int(vis.offsets[0, 0]) + 1], vis.offsets)
+    assert cut.cluster_vis(0, num_clusters=10).tolist() == [True] + [False] * 9
+
+
+def test_an_empty_map_round_trips():
+    loaded = bsp.load_bsp(bsp.write_bsp(bsp.Bsp()))
+    assert loaded.entities == "" and len(loaded.planes) == 0
+    assert loaded.visibility.num_clusters == 0

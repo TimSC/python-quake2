@@ -541,6 +541,31 @@ by accident.
     - `cin_play` (82 frames);
     - gl1 and gl3 frames identical (41 of 41 each);
     - the timedemo: 78.6 fps against 78.3 before.
+  - **Later, ready for PyPI:**
+    - `q2data/README.md` is the package's description; `pyproject.toml`
+      reads it, takes the version from `q2data.__version__` (one place),
+      and has classifiers and the source URL. The wheel and the sdist hold
+      only `q2data`, its README, `py.typed` and the licence.
+    - Every archive (`PakArchive` too) and the `FileSystem` can be closed,
+      and used in `with`; the engine closes any archive, not only zips.
+    - `write_m8` and `write_m32`, so the tests build those textures as
+      they do the other formats.
+    - `format_entities` refuses a key or value the parser can't read back
+      (a `"`, a NUL, too long) instead of writing a broken string.
+    - `Bsp.texture_names` uses the module's `texture_names` (one way);
+      `from __future__ import annotations` is gone (`Self` for the
+      classmethods).
+    - The tests cover 98% of `q2data`'s branches (92% before): the 2- and
+      4-bit and 32-bit PCX, `load_wav`, the archives' sizes, closing and
+      damaged members, and the loaders' error checks (105 tests).
+    - **Checked:** the unit tests (996), ruff, mypy, the wheel's tests,
+      the engine suite (only `static`'s 14).
+    - **Then simplified:** one header check each for M8/M32 and WAL (the
+      loaders and the `*_size` functions shared copies), one way to open a
+      picture with Pillow, one zip lookup (`ZipArchive.info`), one pack
+      directory reader for files and bytes, the PCX loader reading its
+      palette with `load_palette`, and the MD2 skins read as records. The
+      error messages are unchanged: the engine prints them.
 - [x] **5. Rename and move: the package layout:** done, in two checked
   parts.
   - **(a) One package:** `backends`, `client`, `common`, `game` and `server`
