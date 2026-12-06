@@ -157,7 +157,14 @@ env/bin/python -m quake2.client.renderer.vulkan.triangle
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer rtx +map base1
 ```
 
-The same world tracing code can write a PNG without a window:
+`rtx_scale` controls the traced resolution as a percentage of the view.
+It defaults to 50 and accepts 25–100. Use `set rtx_scale 100` for native
+resolution. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
+filtering and reprojection during motion. Both take effect in the next
+rendered frame.
+
+The same world tracing code can write a PNG without a window. Add
+`--no-denoise` for a matching unfiltered image:
 
 ```sh
 env/bin/python -m quake2.client.renderer.vulkan.preview /path/to/quake2data/Data/baseq2 base1 /tmp/base1.png
@@ -170,6 +177,7 @@ the following from the project root with a Vulkan SDK shader compiler:
 shader_dir=quake2/client/renderer/vulkan/shaders
 glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangle.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.spv"
 ```
 
 ## Progress
@@ -187,18 +195,33 @@ glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
   accumulates up to 64 samples of an unchanged view. Verified accumulation
   and history reset when a live dynamic light changes.
 - **Live client preview.** `vid_renderer rtx` uses Vulkan for the static
-  world color pass at 320×240 and reads it back for GL3 presentation. GL3
+  world color pass and reads it back for GL3 presentation. GL3
   still draws world depth, all moving models, particles, translucency, the
-  UI, and the underwater view. The new renderer is console-selectable
-  during development. Tested `base1`, the HUD and weapon, and switching
+  UI, and the underwater view. The video menu offers it as
+  **[Vulkan RTX (Preview)]**. Tested `base1`, the HUD and weapon, and switching
   RTX → GL3 → RTX on an NVIDIA GeForce RTX 3090 with driver 620.73.04.
   `demo1.dm2` completed all 689 frames at 83.3 fps with Vulkan synchronization
   validation enabled in a 640×400 window. Verified that startup selects
   GL3 if the optional Vulkan binding is unavailable.
+- **Resolution and noise.** A view-relative scale replaces the fixed
+  320×240 image. Changing sizes preserves the BSP acceleration structures
+  and resets pixel history. The new resolve pass filters lighting using
+  depth, normals and albedo, then applies the original center-pixel
+  texture sample. The motion pass reprojects lighting from the previous
+  view and rejects mismatched depth, normals or albedo. Camera cuts and
+  changes to dynamic lights reset history. On a matched 640×400 `base1`
+  camera sweep, RGB error relative to a stationary 64-frame reference
+  was 1.98 levels raw, 0.89 with spatial filtering, and 0.65 with both
+  passes on an 8-bit scale. At 50% scale on the RTX 3090, the tuned
+  build finished both validated 689-frame timedemos at 81.5–84.4 fps,
+  versus 79.9–80.4 fps for the earlier preview in the comparison runs.
+  Live changes from 50% to 100% scale and disabling denoising were
+  verified without restarting the renderer.
 - **Remaining.** Native Vulkan presentation, ray-traced moving geometry,
-  Q2RTX material and shader layouts, per-cluster light lists, and denoising
-  remain to be ported. The Q2RTX reference builds ray-generation sources as
-  compute shaders with `KHR_RAY_QUERY` defined for its ray-query path.
+  Q2RTX material and shader layouts, per-cluster light lists, and the
+  Q2RTX SVGF reconstruction passes remain to be ported. The C reference builds
+  ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
+  for its ray-query path.
   The preview uses its own shader and a global emissive triangle
   distribution as an integration step.
 
@@ -211,3 +234,7 @@ passed for the Python project, with the separate Q2RTX checkout excluded.
 Alternating GL timedemos against the branch before the preview gave
 75.8–76.7 fps before and 75.9–77.6 fps after on GL1. The GL3 pair gave
 110.6 fps before and 111.8 fps after.
+
+The resolution and denoising change passed all 1,011 unit tests, the
+Yamagi harnesses and the game-data smoke cases. The engine-only static
+scan reported zero problems.

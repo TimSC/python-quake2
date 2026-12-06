@@ -4,6 +4,7 @@ import math
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 
 import numpy as np
@@ -20,9 +21,16 @@ from quake2.client.renderer.vulkan.query import create_query_pipeline, dispatch_
 from quake2.client.scene import MAX_DLIGHTS, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
-# std430: four camera vec4s, two vec4s per light and a history header.
-FRAME_BYTES = (5 + 2 * MAX_DLIGHTS) * 16
+# std430: camera, two vec4s per light, history settings and previous camera.
+HISTORY_ROW = 4 + 2 * MAX_DLIGHTS
+FRAME_BYTES = (HISTORY_ROW + 5) * 16
 HISTORY_LIMIT = 64
+
+
+def trace_size(width: int, height: int, percent: float | None) -> tuple[int, int]:
+    """Scale both axes of the view by the same percentage."""
+    scale = max(25.0, min(100.0, 50.0 if percent is None else percent)) / 100.0
+    return max(1, math.floor(width * scale + 0.5)), max(1, math.floor(height * scale + 0.5))
 
 
 @dataclass(slots=True)
@@ -42,7 +50,7 @@ def _frame_data(
     lights: Sequence[DynamicLight],
     polygon_count: int = 0,
 ) -> np.ndarray:
-    frame = np.zeros((5 + 2 * MAX_DLIGHTS, 4), dtype="<f4")
+    frame = np.zeros((HISTORY_ROW + 5, 4), dtype="<f4")
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -133,6 +141,29 @@ def _polygon_lights(mesh: WorldMesh, surfaces: np.ndarray) -> np.ndarray:
     return packed
 
 
+class HistoryMode(IntEnum):
+    """Match the history mode read by the world compute shader."""
+
+    RESET = 0
+    STATIC = 1
+    REPROJECT = 2
+
+
+def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> HistoryMode:
+    if frame[2, 3] != previous[2, 3] or not np.array_equal(
+        frame[4:HISTORY_ROW],
+        previous[4:HISTORY_ROW],
+    ):
+        return HistoryMode.RESET
+    if np.array_equal(frame[:4], previous[:4]):
+        return HistoryMode.STATIC
+    # Camera cuts, teleports and abrupt turns start with fresh lighting.
+    delta = frame[0, :3] - previous[0, :3]
+    if not denoise or np.dot(delta, delta) > 64**2 or np.dot(frame[1, :3], previous[1, :3]) < 0.85:
+        return HistoryMode.RESET
+    return HistoryMode.REPROJECT
+
+
 class WorldTracer:
     """One static BSP scene, reused across camera frames."""
 
@@ -145,14 +176,13 @@ class WorldTracer:
         width: int,
         height: int,
     ) -> None:
-        if width <= 0 or height <= 0:
-            raise ValueError("Trace width and height must be positive")
         self.device = device
-        self.width = width
-        self.height = height
-        self.groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
+        self.width = self.height = 0
         self.previous_frame: bytes | None = None
         self.history_count = 0
+        self.history_buffer = 0
+        self.sample_index = 0
+        self.frame_resources = ExitStack()
         mesh = world_mesh(bsp)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
@@ -161,16 +191,12 @@ class WorldTracer:
         polygons = _polygon_lights(mesh, surfaces)
         self.polygon_count = len(polygons)
         polygon_bytes = polygons.tobytes() or bytes(16)
-        vk = device.vk
-        usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-        limits = vk.vkGetPhysicalDeviceProperties(device.physical).limits
-        size = width * height * 4
-        if max(
-            size, len(world), texels.nbytes, len(polygon_bytes)
-        ) > limits.maxStorageBufferRange or any(
-            self.groups[axis] > limits.maxComputeWorkGroupCount[axis] for axis in range(3)
+        self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
+        if (
+            max(len(world), texels.nbytes, len(polygon_bytes))
+            > self.properties.limits.maxStorageBufferRange
         ):
-            raise ValueError("BSP exceeds Vulkan device buffer or dispatch limits")
+            raise ValueError("BSP exceeds Vulkan device buffer limits")
 
         self.builds: tuple[AccelerationBuild, AccelerationBuild] | None = prepare_triangle_scene(
             device,
@@ -178,21 +204,72 @@ class WorldTracer:
             mesh.positions.tobytes(),
             mesh.indices.tobytes(),
         )
-        self.output = lifetime.enter_context(
-            allocate_buffer(device, size, usage, host_visible=True),
-        )
-        history = lifetime.enter_context(allocate_buffer(device, size * 4, usage))
+        self.scene = self.builds[1].handle
         self.world = self._upload(lifetime, world)
-        textures = self._upload(lifetime, texels.tobytes())
-        light_polygons = self._upload(lifetime, polygon_bytes)
-        shader = (Path(__file__).parent / "shaders" / "world.spv").read_bytes()
-        self.query = create_query_pipeline(
-            device,
-            lifetime,
-            self.builds[1].handle,
-            shader,
-            [self.output, self.world, textures, light_polygons, history],
-        )
+        self.textures = self._upload(lifetime, texels.tobytes())
+        self.light_polygons = self._upload(lifetime, polygon_bytes)
+        shaders = Path(__file__).parent / "shaders"
+        self.trace_shader = (shaders / "world.spv").read_bytes()
+        self.resolve_shader = (shaders / "resolve.spv").read_bytes()
+        # Frame descriptors reference map buffers and must be released first.
+        lifetime.callback(self.frame_resources.close)
+        self.resize(width, height)
+
+    def resize(self, width: int, height: int) -> None:
+        """Replace per-pixel buffers while keeping the static scene."""
+        if (width, height) == (self.width, self.height):
+            return
+        if width <= 0 or height <= 0:
+            raise ValueError("Trace width and height must be positive")
+        device = self.device
+        vk = device.vk
+        size = width * height * 4
+        groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
+        if size * 12 > self.properties.limits.maxStorageBufferRange or any(
+            groups[axis] > self.properties.limits.maxComputeWorkGroupCount[axis]
+            for axis in range(3)
+        ):
+            raise ValueError("Trace resolution exceeds Vulkan device buffer or dispatch limits")
+
+        usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+        with vulkan_errors(vk), ExitStack() as resources:
+            output = resources.enter_context(
+                allocate_buffer(device, size, usage, host_visible=True),
+            )
+            history = [
+                resources.enter_context(allocate_buffer(device, size * 12, usage))
+                for _ in range(2)
+            ]
+            storage = [output, self.world, self.textures, self.light_polygons]
+            # Each trace writes one history buffer and reads the other.
+            passes = []
+            for index in range(2):
+                bindings = [*storage, history[index], history[1 - index]]
+                trace = create_query_pipeline(
+                    device,
+                    resources,
+                    self.scene,
+                    self.trace_shader,
+                    bindings,
+                )
+                resolve = create_query_pipeline(
+                    device,
+                    resources,
+                    self.scene,
+                    self.resolve_shader,
+                    bindings,
+                )
+                passes.append((trace, resolve))
+            self.frame_resources.close()
+            self.frame_resources.enter_context(resources.pop_all())
+        self.output = output
+        self.passes = passes
+        self.groups = groups
+        self.width, self.height = width, height
+        self.previous_frame = None
+        self.history_count = 0
+        self.history_buffer = 0
+        self.sample_index = 0
 
     def _upload(self, lifetime: ExitStack, data: bytes) -> Buffer:
         buffer = lifetime.enter_context(
@@ -211,19 +288,33 @@ class WorldTracer:
         self,
         camera: PreviewCamera,
         lights: Sequence[DynamicLight] = (),
+        *,
+        denoise: bool = True,
     ) -> bytes:
         """Trace a camera view and return tightly packed RGBA bytes."""
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
+        frame[HISTORY_ROW, 1] = denoise
         frame_data = frame.tobytes()
-        history_count = self.history_count if frame_data == self.previous_frame else 0
-        if history_count < HISTORY_LIMIT:
-            frame[-1, 0] = history_count
+        stationary = frame_data == self.previous_frame
+        if not stationary or self.history_count < HISTORY_LIMIT:
+            if self.previous_frame is not None:
+                previous = np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
+                mode = _history_mode(frame, previous, denoise)
+                if mode != HistoryMode.RESET:
+                    frame[HISTORY_ROW, 0] = mode
+                    frame[HISTORY_ROW, 2] = self.sample_index
+                    frame[HISTORY_ROW + 1 :] = previous[:4]
+                else:
+                    self.sample_index = 0
+            trace, resolve = self.passes[self.history_buffer]
             with vulkan_errors(self.device.vk):
                 with self.world.mapped() as mapped:
                     mapped[:FRAME_BYTES] = frame.tobytes()
-                dispatch_query(self.device, self.query, self.groups, self.builds)
+                dispatch_query(self.device, trace, self.groups, self.builds, resolve)
             self.builds = None
             self.previous_frame = frame_data
-            self.history_count = history_count + 1
+            self.history_count = self.history_count + 1 if stationary else 1
+            self.history_buffer = 1 - self.history_buffer
+            self.sample_index = (self.sample_index + 1) % 65536
         with vulkan_errors(self.device.vk), self.output.mapped() as mapped:
             return bytes(mapped[:])

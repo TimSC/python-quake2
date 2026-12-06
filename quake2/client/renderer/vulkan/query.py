@@ -115,10 +115,10 @@ def dispatch_query(
     query: tuple[Any, Any, Any],
     groups: tuple[int, int, int],
     builds: tuple[AccelerationBuild, AccelerationBuild] | None = None,
+    resolve: tuple[Any, Any, Any] | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host readback."""
     vk = device.vk
-    pipeline, layout, descriptors = query
     build_stage = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
     compute_stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
     build_barrier = vk.VkMemoryBarrier(
@@ -133,6 +133,10 @@ def dispatch_query(
             | vk.VK_ACCESS_SHADER_WRITE_BIT
         ),
     )
+    between_passes = vk.VkMemoryBarrier(
+        srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+        dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT,
+    )
     with device.commands() as command:
         if builds is not None:
             bottom, top = builds
@@ -144,11 +148,27 @@ def dispatch_query(
             vk.vkCmdPipelineBarrier(
                 command, build_stage, compute_stage, 0, 1, [build_barrier], 0, None, 0, None
             )
-        vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
-        vk.vkCmdBindDescriptorSets(
-            command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, descriptors, 0, None
-        )
-        vk.vkCmdDispatch(command, *groups)
+        for index, (pipeline, layout, descriptors) in enumerate(
+            (query,) if resolve is None else (query, resolve),
+        ):
+            if index:
+                vk.vkCmdPipelineBarrier(
+                    command,
+                    compute_stage,
+                    compute_stage,
+                    0,
+                    1,
+                    [between_passes],
+                    0,
+                    None,
+                    0,
+                    None,
+                )
+            vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+            vk.vkCmdBindDescriptorSets(
+                command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, descriptors, 0, None
+            )
+            vk.vkCmdDispatch(command, *groups)
         vk.vkCmdPipelineBarrier(
             command,
             compute_stage,

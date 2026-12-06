@@ -15,14 +15,11 @@ from quake2.client.renderer.vulkan.device import (
     open_compute_device,
     vulkan_errors,
 )
-from quake2.client.renderer.vulkan.world import PreviewCamera, WorldTracer
+from quake2.client.renderer.vulkan.world import PreviewCamera, WorldTracer, trace_size
 from quake2.client.scene import RefDef, RefImport
 from quake2.engine import printing
 from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
-
-# Read back a small image for the temporary OpenGL presentation path.
-TRACE_WIDTH = 320
-TRACE_HEIGHT = 240
+from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
 
 
 class PreviewRenderer(Gl3Renderer):
@@ -35,6 +32,8 @@ class PreviewRenderer(Gl3Renderer):
         self.device: ComputeDevice | None = None
         self.tracer: WorldTracer | None = None
         self.traced_frame = False
+        self.trace_scale: Cvar = imports.cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
+        self.denoise: Cvar = imports.cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
 
     def init(self) -> bool:
         try:
@@ -80,8 +79,7 @@ class PreviewRenderer(Gl3Renderer):
                     resources,
                     self._read,
                     bsp,
-                    TRACE_WIDTH,
-                    TRACE_HEIGHT,
+                    *trace_size(self.vid.width, self.vid.height, self.trace_scale.value),
                 )
                 self.map_resources = resources.pop_all()
                 self.tracer = tracer
@@ -107,8 +105,14 @@ class PreviewRenderer(Gl3Renderer):
             refdef.fov_y,
         )
         try:
-            pixels = self.tracer.frame(camera, dynamic_lights(refdef))
-        except VulkanDeviceError as error:
+            width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
+            self.tracer.resize(width, height)
+            pixels = self.tracer.frame(
+                camera,
+                dynamic_lights(refdef),
+                denoise=bool(self.denoise.value),
+            )
+        except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"RTX preview fell back to GL3 for this map: {error}\n")
             self.tracer = None
             self.map_resources.close()
@@ -121,8 +125,8 @@ class PreviewRenderer(Gl3Renderer):
             refdef.y,
             refdef.width,
             refdef.height,
-            TRACE_WIDTH,
-            TRACE_HEIGHT,
+            width,
+            height,
             pixels,
             bits=32,
         )

@@ -70,3 +70,34 @@ def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
     np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
     np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
     np.testing.assert_array_equal(lights[:, 2, 3], [0, 8])
+
+
+def test_trace_size_preserves_view_aspect_at_configured_scale() -> None:
+    from quake2.client.renderer.vulkan.world import trace_size
+
+    assert trace_size(1280, 720, 75) == (960, 540)
+    assert trace_size(641, 401, 50) == (321, 201)
+    assert trace_size(640, 400, 150) == (640, 400)
+    assert trace_size(640, 400, 0) == (160, 100)
+
+
+def test_temporal_history_rejects_camera_cuts_and_live_light_changes() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        HistoryMode,
+        PreviewCamera,
+        _frame_data,
+        _history_mode,
+    )
+    from quake2.client.scene import DynamicLight
+
+    def frame(x: float = 0, yaw: float = 0, light: bool = False) -> np.ndarray:
+        lights = [DynamicLight(intensity=128)] if light else []
+        return _frame_data(PreviewCamera((x, 0, 0), (0, yaw, 0)), 640, 400, lights)
+
+    previous = frame()
+    assert _history_mode(previous, previous, True) == HistoryMode.STATIC
+    assert _history_mode(frame(8, 5), previous, True) == HistoryMode.REPROJECT
+    assert _history_mode(frame(8, 5), previous, False) == HistoryMode.RESET
+    assert _history_mode(frame(1000), previous, True) == HistoryMode.RESET
+    assert _history_mode(frame(yaw=180), previous, True) == HistoryMode.RESET
+    assert _history_mode(frame(light=True), previous, True) == HistoryMode.RESET

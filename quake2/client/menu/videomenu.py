@@ -37,6 +37,7 @@ RENDERERS = [
     ("[OpenGL ES3]", "gles3"),
     ("[OpenGL 4.6]", "gl4"),
     ("[Vulkan    ]", "vk"),
+    ("[Vulkan RTX (Preview)]", "rtx"),
     ("[Software  ]", "soft"),
 ]
 
@@ -44,6 +45,7 @@ RENDERER_KINDS = {
     "gl1": RendererKind.GL1, "gles1": RendererKind.GL1,
     "gl3": RendererKind.GL3, "gles3": RendererKind.GL3,
     "gl4": RendererKind.GL4, "vk": RendererKind.VK, "soft": RendererKind.SOFT,
+    "rtx": RendererKind.GL3,  # the preview uses GL3 for presentation and raster passes
 }
 
 # (r_mode, name), sorted by name; must match vid.MODES

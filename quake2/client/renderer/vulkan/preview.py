@@ -35,6 +35,7 @@ def main() -> int:
     parser.add_argument(
         "--size", type=int, nargs=2, default=(640, 480), metavar=("WIDTH", "HEIGHT")
     )
+    parser.add_argument("--no-denoise", action="store_true", help="Show raw lighting")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
     args = parser.parse_args()
@@ -51,7 +52,8 @@ def main() -> int:
                 camera.angles = tuple(args.angles)
             with open_compute_device() as device, ExitStack() as lifetime:
                 tracer = WorldTracer(device, lifetime, fs.read, bsp, *args.size)
-                Image.frombytes("RGBA", tuple(args.size), tracer.frame(camera)).save(args.output)
+                pixels = tracer.frame(camera, denoise=not args.no_denoise)
+                Image.frombytes("RGBA", tuple(args.size), pixels).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:
         sys.stderr.write(f"{error}\n")
         return 1

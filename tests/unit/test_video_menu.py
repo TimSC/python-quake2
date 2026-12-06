@@ -105,3 +105,16 @@ def test_apply_keeps_custom_choices(video):
     assert (video.registry.string("vid_renderer"), video.registry.string("r_mode")) == ("gl1",
                                                                                         "-1")
     assert video.registry.string("r_consolescale") == "2"
+
+
+def test_select_vulkan_rtx_preview(video, monkeypatch) -> None:
+    monkeypatch.setattr(videomenu.vid, "has_renderer", lambda name: name in ("gl1", "gl3", "rtx"))
+    video.menu.build()
+    renderer = video.menu.renderer
+    renderer.curvalue = renderer.itemnames.index("[Vulkan RTX (Preview)]")
+    video.menu.apply_changes()
+
+    assert video.registry.string("vid_renderer") == "rtx"
+    assert video.commands == ["vid_restart\n"]
+    video.menu.build()
+    assert renderer.itemnames[renderer.curvalue] == "[Vulkan RTX (Preview)]"
