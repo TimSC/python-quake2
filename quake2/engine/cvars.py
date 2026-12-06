@@ -12,8 +12,17 @@ from __future__ import annotations
 import bisect
 from collections.abc import Callable
 
-from quake2.shared import infostring, shared
+from quake2.shared import infostring
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import (
+    CVAR_ARCHIVE,
+    CVAR_LATCH,
+    CVAR_NOSET,
+    CVAR_SERVERINFO,
+    CVAR_USERINFO,
+    Cvar,
+)
+from quake2.shared.limits import MAX_QPATH
 
 BASE_GAME = "baseq2"
 
@@ -76,7 +85,7 @@ REPLACEMENTS: dict[str, str] = {
     "intensity": "gl1_intensity",
 }
 
-INFO_FLAGS = shared.CVAR_USERINFO | shared.CVAR_SERVERINFO
+INFO_FLAGS = CVAR_USERINFO | CVAR_SERVERINFO
 
 
 def valid_info(text: str) -> bool:
@@ -116,9 +125,9 @@ class CvarRegistry:
         self.server_running = server_running  # latched cvars wait while it runs
         self.game_changed = game_changed      # the game directory changed
         self.user_game_changed = user_game_changed  # the user set 'game' at the console
-        self.vars: list[shared.Cvar] = []   # sorted by name
+        self.vars: list[Cvar] = []   # sorted by name
         self._names: list[str] = []
-        self._by_name: dict[str, shared.Cvar] = {}
+        self._by_name: dict[str, Cvar] = {}
         self.userinfo_modified = False
 
     # ------------------------------------------------------------ lookup
@@ -132,7 +141,7 @@ class CvarRegistry:
             self.print(f"cvar {name} is deprecated, use {new} instead\n")
         return new
 
-    def find(self, name: str) -> shared.Cvar | None:
+    def find(self, name: str) -> Cvar | None:
         return self._by_name.get(name)
 
     def value(self, name: str) -> float:
@@ -153,8 +162,8 @@ class CvarRegistry:
 
     # ---------------------------------------------------------- creation
 
-    def _add(self, name: str, value: str, flags: int) -> shared.Cvar:
-        var = shared.Cvar()
+    def _add(self, name: str, value: str, flags: int) -> Cvar:
+        var = Cvar()
         var.name = name
         var.string = value
         var.default_string = value
@@ -177,12 +186,12 @@ class CvarRegistry:
                 return False
         return True
 
-    def _new(self, name: str, value: str | None, flags: int) -> shared.Cvar | None:
+    def _new(self, name: str, value: str | None, flags: int) -> Cvar | None:
         if value is None or not self._info_ok(name, value, flags):
             return None
         return self._add(name, _base_game(name, value), flags)
 
-    def get(self, name: str, value: str | None, flags: int) -> shared.Cvar | None:
+    def get(self, name: str, value: str | None, flags: int) -> Cvar | None:
         """The cvar, created with value if it doesn't exist. An existing one
         keeps its value, gains the flags and takes value as its default."""
         if value is None or not self._info_ok(name, value, flags):
@@ -198,7 +207,7 @@ class CvarRegistry:
 
     # ----------------------------------------------------------- setting
 
-    def set_var(self, var: shared.Cvar, value: str, force: bool) -> shared.Cvar:
+    def set_var(self, var: Cvar, value: str, force: bool) -> Cvar:
         """Change a cvar's value, honouring write protection and latching."""
         if var.flags & INFO_FLAGS and not valid_info(value):
             self.print("invalid info cvar value\n")
@@ -206,10 +215,10 @@ class CvarRegistry:
         value = _base_game(var.name, value)
 
         if not force:
-            if var.flags & shared.CVAR_NOSET:
+            if var.flags & CVAR_NOSET:
                 self.print(f"{var.name} is write protected.\n")
                 return var
-            if var.flags & shared.CVAR_LATCH:
+            if var.flags & CVAR_LATCH:
                 if var.latched_string is not None:
                     if value == var.latched_string:
                         return var
@@ -231,26 +240,26 @@ class CvarRegistry:
         if value == var.string:
             return var
         var.modified = True
-        if var.flags & shared.CVAR_USERINFO:
+        if var.flags & CVAR_USERINFO:
             self.userinfo_modified = True
         var.string = value
         var.value = to_number(value)
         return var
 
-    def set(self, name: str, value: str, force: bool = False) -> shared.Cvar | None:
+    def set(self, name: str, value: str, force: bool = False) -> Cvar | None:
         """Set a cvar by name, creating it (with no flags) if needed."""
         name = self.replacement(name)
         var = self.find(name)
         return self._new(name, value, 0) if var is None else self.set_var(var, value, force)
 
-    def full_set(self, name: str, value: str, flags: int) -> shared.Cvar | None:
+    def full_set(self, name: str, value: str, flags: int) -> Cvar | None:
         """Set a cvar and replace its flags."""
         name = self.replacement(name)
         var = self.find(name)
         if var is None:
             return self._new(name, value, flags)
         var.modified = True
-        if var.flags & shared.CVAR_USERINFO:
+        if var.flags & CVAR_USERINFO:
             self.userinfo_modified = True
         var.string = _base_game(name, value)
         var.value = to_number(var.string)
@@ -287,16 +296,16 @@ class CvarRegistry:
         return info
 
     def user_info(self) -> str:
-        return self.info_string(shared.CVAR_USERINFO)
+        return self.info_string(CVAR_USERINFO)
 
     def server_info(self) -> str:
-        return self.info_string(shared.CVAR_SERVERINFO)
+        return self.info_string(CVAR_SERVERINFO)
 
     def write_archived(self, path: str) -> None:
         """Append "set name value" lines for the archived cvars."""
         with open(path, "a") as f:
             for var in self.vars:
-                if var.flags & shared.CVAR_ARCHIVE:
+                if var.flags & CVAR_ARCHIVE:
                     f.write(f'set {var.name} "{var.string}"\n')
 
     # --------------------------------------------------- console commands
@@ -313,7 +322,7 @@ class CvarRegistry:
             return True
         if var.name == "game":
             # so a disconnect doesn't revert to the game given at startup
-            self.user_game_changed(args[1][:shared.MAX_QPATH - 1])
+            self.user_game_changed(args[1][:MAX_QPATH - 1])
         self.set_var(var, args[1], False)
         return True
 
@@ -324,8 +333,8 @@ class CvarRegistry:
             return
         name = self.replacement(args[1], warn=False)
         if len(args) == 4:
-            flags = {"a": shared.CVAR_ARCHIVE, "u": shared.CVAR_USERINFO,
-                     "s": shared.CVAR_SERVERINFO}.get(args[3])
+            flags = {"a": CVAR_ARCHIVE, "u": CVAR_USERINFO,
+                     "s": CVAR_SERVERINFO}.get(args[3])
             if flags is None:
                 self.print("flags can only be 'a', 'u' or 's'\n")
                 return
@@ -336,15 +345,15 @@ class CvarRegistry:
     def list_command(self, args: list[str]) -> None:
         for var in self.vars:
             flags = var.flags
-            self.print("*" if flags & shared.CVAR_ARCHIVE else " ")
-            self.print("U" if flags & shared.CVAR_USERINFO else " ")
-            self.print("S" if flags & shared.CVAR_SERVERINFO else " ")
-            self.print("-" if flags & shared.CVAR_NOSET else
-                       "L" if flags & shared.CVAR_LATCH else " ")
+            self.print("*" if flags & CVAR_ARCHIVE else " ")
+            self.print("U" if flags & CVAR_USERINFO else " ")
+            self.print("S" if flags & CVAR_SERVERINFO else " ")
+            self.print("-" if flags & CVAR_NOSET else
+                       "L" if flags & CVAR_LATCH else " ")
             self.print(f' {var.name} "{var.string}"\n')
         self.print(f"{len(self.vars)} cvars\n")
 
-    def _named(self, args: list[str], usage: str) -> shared.Cvar | None:
+    def _named(self, args: list[str], usage: str) -> Cvar | None:
         if len(args) < 2:
             self.print(f"Usage: {args[0]} {usage}\n")
             return None
@@ -377,7 +386,7 @@ class CvarRegistry:
     def reset_all_command(self, args: list[str]) -> None:
         """Every cvar back to its default, except write protected ones and game."""
         for var in self.vars:
-            if not var.flags & shared.CVAR_NOSET and var.name != "game":
+            if not var.flags & CVAR_NOSET and var.name != "game":
                 self.set_var(var, var.default_string, False)
 
     def toggle_command(self, args: list[str]) -> None:

@@ -32,7 +32,9 @@ from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import monster_fire_bullet, monster_fire_rocket, walkmonster_start
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
-from quake2.shared import rand, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import TempEvent
+from quake2.shared.game_api import ATTN_NORM, CHAN_VOICE, Multicast
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_SUPERTANK_MACHINEGUN_1,
@@ -40,7 +42,6 @@ from quake2.shared.monster_flashes import (
     MZ2_SUPERTANK_ROCKET_2,
     MZ2_SUPERTANK_ROCKET_3,
 )
-from quake2.shared.shared import ATTN_NORM, CHAN_VOICE, Multicast, TempEvent
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -60,7 +61,7 @@ def tread_sound(game: "Game", self: Any) -> None:
 def supertank_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
@@ -97,7 +98,7 @@ def supertank_reattack1(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
-        if local.random() < 0.9:
+        if local.random(game) < 0.9:
             self.monsterinfo.currentmove = supertank_move_attack1
         else:
             self.monsterinfo.currentmove = supertank_move_end_attack1
@@ -114,7 +115,7 @@ def supertank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
-        if local.random() < 0.2:
+        if local.random(game) < 0.2:
             return
     # Don't go into pain if he's firing his rockets
     if game.skill.value >= local.SKILL_HARD:
@@ -195,7 +196,7 @@ def supertank_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_attack1
     else:
         # fire rockets more often at distance
-        if local.random() < 0.3:
+        if local.random(game) < 0.3:
             self.monsterinfo.currentmove = supertank_move_attack1
         else:
             self.monsterinfo.currentmove = supertank_move_attack2
@@ -218,7 +219,7 @@ def boss_explode(game: "Game", self: Any) -> None:
         return
     self.think = boss_explode
     org[:] = self.s.origin
-    org[2] += 24 + (rand.randk() & 15)
+    org[2] += 24 + (game.random.randk() & 15)
     _switch = self.count
     self.count += 1
     if _switch == 0:

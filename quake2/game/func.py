@@ -39,7 +39,9 @@ from quake2.game.movers import (
     set_moveinfo,
     start_sound,
 )
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import EF_ANIM01, EF_ANIM23, EF_ANIM_ALL, EF_ANIM_ALLFAST
+from quake2.shared.game_api import ATTN_STATIC
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -227,9 +229,9 @@ def spawn_func_rotating(game: "Game", ent: Any) -> None:
     if ent.spawnflags & ROTATING_START_ON:
         ent.use(game, ent, None, None)
     if ent.spawnflags & ROTATING_ANIMATED:
-        ent.s.effects |= shared.EF_ANIM_ALL
+        ent.s.effects |= EF_ANIM_ALL
     if ent.spawnflags & ROTATING_ANIMATED_FAST:
-        ent.s.effects |= shared.EF_ANIM_ALLFAST
+        ent.s.effects |= EF_ANIM_ALLFAST
 
     game.gi.setmodel(ent, ent.model)
     game.gi.linkentity(ent)
@@ -237,8 +239,8 @@ def spawn_func_rotating(game: "Game", ent: Any) -> None:
 
 def button_done(game: "Game", self: Any) -> None:
     self.moveinfo.state = STATE_BOTTOM
-    self.s.effects &= ~shared.EF_ANIM23
-    self.s.effects |= shared.EF_ANIM01
+    self.s.effects &= ~EF_ANIM23
+    self.s.effects |= EF_ANIM01
 
 
 def button_return(game: "Game", self: Any) -> None:
@@ -251,8 +253,8 @@ def button_return(game: "Game", self: Any) -> None:
 
 def button_wait(game: "Game", self: Any) -> None:
     self.moveinfo.state = STATE_TOP
-    self.s.effects &= ~shared.EF_ANIM01
-    self.s.effects |= shared.EF_ANIM23
+    self.s.effects &= ~EF_ANIM01
+    self.s.effects |= EF_ANIM23
     utils.use_targets(game, self, self.activator)
     self.s.frame = 1
     if self.moveinfo.wait >= 0:
@@ -265,7 +267,7 @@ def _button_fire(game: "Game", self: Any) -> None:
         return
     self.moveinfo.state = STATE_UP
     if self.moveinfo.sound_start and not self.flags & FL_TEAMSLAVE:
-        game.gi.sound(self, MOVER_CHANNEL, self.moveinfo.sound_start, 1, shared.ATTN_STATIC,
+        game.gi.sound(self, MOVER_CHANNEL, self.moveinfo.sound_start, 1, ATTN_STATIC,
                       0)
     move_calc(game, self, self.moveinfo.end_origin, button_wait)
 
@@ -311,7 +313,7 @@ def spawn_func_button(game: "Game", ent: Any) -> None:
                       ent.pos2)
 
     ent.use = button_use
-    ent.s.effects |= shared.EF_ANIM01
+    ent.s.effects |= EF_ANIM01
     if ent.health:
         ent.max_health = ent.health
         ent.die = button_killed
@@ -326,7 +328,7 @@ def spawn_func_button(game: "Game", ent: Any) -> None:
 
 def func_timer_think(game: "Game", self: Any) -> None:
     utils.use_targets(game, self, self.activator)
-    self.nextthink = game.level.time + self.wait + local.crandom() * self.random
+    self.nextthink = game.level.time + self.wait + local.crandom(game) * self.random
 
 
 def func_timer_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -353,7 +355,7 @@ def spawn_func_timer(game: "Game", self: Any) -> None:
     if self.spawnflags & TIMER_START_ON:
         # "pausetime" only delays the first firing
         self.nextthink = (game.level.time + 1.0 + game.spawn_temp.pausetime
-                          + self.delay + self.wait + local.crandom() * self.random)
+                          + self.delay + self.wait + local.crandom(game) * self.random)
         self.activator = self
     self.svflags = SVF_NOCLIENT
 

@@ -15,7 +15,9 @@ from quake2.client.renderer.gl3 import batching, hmm
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3.state import DrawCommand, DrawFlag
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.effects import RF_BEAM, RF_FULLBRIGHT, RF_TRANSLUCENT
 
 if TYPE_CHECKING:
     pass
@@ -141,7 +143,7 @@ class EntityDrawing:
         up, right = self.view.up, self.view.right
 
         alpha = 1.0
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             command.flags |= DrawFlag.DISABLE_DEPTH_MASK
             alpha = entity.alpha
         command.alpha = alpha
@@ -169,10 +171,10 @@ class EntityDrawing:
     def draw_null_model(self, entity: Any) -> None:
         """An entity without a model: a small double pyramid in its light."""
         command = DrawCommand()
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             command.flags |= DrawFlag.DISABLE_DEPTH_MASK
         light = local.vector()
-        if entity.flags & shared.RF_FULLBRIGHT:
+        if entity.flags & RF_FULLBRIGHT:
             light[:] = 1.0
         else:
             light[:] = self.light_point(entity, entity.origin)
@@ -229,7 +231,7 @@ class EntityDrawing:
         GL.glDisable(GL.GL_PROGRAM_POINT_SIZE)
 
     def _draw_entity(self, entity: Any) -> None:
-        if entity.flags & shared.RF_BEAM:
+        if entity.flags & RF_BEAM:
             self.draw_beam(entity)
             return
         entity_model = entity.model
@@ -242,7 +244,7 @@ class EntityDrawing:
         elif entity_model.type == ref_shared.ModelType.SPRITE:
             self.draw_sprite_model(entity, entity_model)
         else:
-            printing.error(shared.ERR_DROP, "Bad modeltype")
+            printing.error(ERR_DROP, "Bad modeltype")
 
     def draw_entities(self) -> None:
         """The solid entities, then the translucent ones (unsorted), then the
@@ -252,13 +254,13 @@ class EntityDrawing:
         self.reset_shadow_alias_models()
         entities = self.view.refdef.entities[:self.view.refdef.num_entities]
         for entity in entities:
-            if not entity.flags & shared.RF_TRANSLUCENT:
+            if not entity.flags & RF_TRANSLUCENT:
                 self._draw_entity(entity)
         self.batch.draw()  # the solid ones first
 
         GL.glDepthMask(GL.GL_FALSE)
         for entity in entities:
-            if entity.flags & shared.RF_TRANSLUCENT:
+            if entity.flags & RF_TRANSLUCENT:
                 self._draw_entity(entity)
         self.batch.draw()  # the entities before their shadows
 

@@ -25,6 +25,12 @@ ROLL = 2  # falling over
 # The zero vector. Shared: never written to.
 ORIGIN = np.zeros(3, dtype=np.float32)
 
+
+def zero_vector() -> np.ndarray:
+    """A new zero vector, float32 as the C's vec3_t (one to write to)."""
+    return np.zeros(3, dtype=np.float32)
+
+
 Vector = Sequence[Any]
 Out = MutableSequence[Any]
 

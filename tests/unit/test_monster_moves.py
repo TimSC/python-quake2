@@ -10,7 +10,8 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import CHAN_BODY
+from quake2.shared.vectors import YAW
 from quake2.game import main
 from quake2.game.monsters import common
 from quake2.game import local
@@ -96,9 +97,9 @@ def test_sounds_load_in_order(gi):
 
 def test_footsteps_load_at_the_first_step(gi, monkeypatch):
     steps = monster_sounds.Footsteps("1.wav", "2.wav", volume=0.7)
-    monkeypatch.setattr(monster_sounds.rand, "randk", lambda: 3)
+    monkeypatch.setattr(main.game.random, "randk", lambda: 3)
     steps.play(main.game, object())
-    assert gi == ["1.wav", "2.wav", ("sound", shared.CHAN_BODY, 2, 0.7)]
+    assert gi == ["1.wav", "2.wav", ("sound", CHAN_BODY, 2, 0.7)]
     steps.reset()
     assert steps.indexes == [0, 0]
     main.game.g_monsterfootsteps.value = 0
@@ -109,12 +110,12 @@ def test_footsteps_load_at_the_first_step(gi, monkeypatch):
 def test_turning_by_the_yaw_speed():
     ent = SimpleNamespace(s=SimpleNamespace(angles=np.zeros(3, dtype=np.float32)),
                           ideal_yaw=350.0, yaw_speed=20.0)
-    ent.s.angles[shared.YAW] = 10
+    ent.s.angles[YAW] = 10
     movement.change_yaw(ent)  # the short way, through 0
-    assert ent.s.angles[shared.YAW] == pytest.approx(350, abs=0.01)
+    assert ent.s.angles[YAW] == pytest.approx(350, abs=0.01)
     ent.ideal_yaw = 90.0
     movement.change_yaw(ent)
-    assert ent.s.angles[shared.YAW] == pytest.approx(10, abs=0.01)
+    assert ent.s.angles[YAW] == pytest.approx(10, abs=0.01)
 
 
 def box(lo, hi):
@@ -133,7 +134,7 @@ def test_a_cornered_monster_falls_back_to_45_degrees(monkeypatch):
     tried = []
     monkeypatch.setattr(movement, "step_direction", lambda game, ent, yaw, dist: tried.append(yaw))
     monkeypatch.setattr(movement, "check_bottom", lambda game, ent: True)
-    monkeypatch.setattr(movement.rand, "randk", lambda: 0)
+    monkeypatch.setattr(main.game.random, "randk", lambda: 0)
     origin = lambda *v: SimpleNamespace(origin=np.array(v, dtype=np.float32))  # noqa: E731
     actor = SimpleNamespace(ideal_yaw=100.0, s=origin(0, 0, 0), flags=0)
     enemy = SimpleNamespace(s=origin(100, 100, 0))

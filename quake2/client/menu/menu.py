@@ -15,7 +15,7 @@ from quake2.client.sound import music
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -193,7 +193,7 @@ class MenuStack:
             engine.commands.add_command(name, function)
         # the address book's cvars, so its entries are kept without opening it
         for index in range(state.NUM_ADDRESSBOOK_ENTRIES):
-            engine.cvars.get(f"adr{index}", "", shared.CVAR_ARCHIVE)
+            engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
         for i in range(NUM_CURSOR_FRAMES):
             name = f"m_cursor{i}"
             vid.find_pic(name)
@@ -232,7 +232,7 @@ class MenuStack:
 
 def is_game(name: str) -> bool:
     """Whether the game directory is name ("" is the base game)."""
-    game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
     return game.string == name or (name == protocol.BASEDIRNAME and game.string == "")
 
 

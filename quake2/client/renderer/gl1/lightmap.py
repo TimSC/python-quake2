@@ -16,7 +16,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl1 import image, polygons
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
+from quake2.shared.limits import MAX_LIGHTSTYLES
 
 if TYPE_CHECKING:
     pass
@@ -92,7 +93,7 @@ class Lightmaps:
                 self._upload(MAX_LIGHTMAPS * copy + texture, data)
         lms.current_lightmap_texture += 1
         if lms.current_lightmap_texture == MAX_LIGHTMAPS:
-            printing.error(shared.ERR_DROP, "LM_UploadBlock: MAX_LIGHTMAPS exceeded\n")
+            printing.error(ERR_DROP, "LM_UploadBlock: MAX_LIGHTMAPS exceeded\n")
 
     def alloc_block(self, width: int, height: int) -> tuple[int, int] | None:
         """A place in the current block, or None if it is full."""
@@ -111,7 +112,7 @@ class Lightmaps:
             self.init_block()
             place = self.alloc_block(width, height)
             if place is None:
-                printing.error(shared.ERR_FATAL, "LM_CreateSurfaceLightmap: Consecutive calls "
+                printing.error(ERR_FATAL, "LM_CreateSurfaceLightmap: Consecutive calls "
                                f"to LM_AllocBlock({width},{height}) failed\n")
         surface.light_s, surface.light_t = place
         surface.lightmap_texture = self.lightmaps.current_lightmap_texture
@@ -128,7 +129,7 @@ class Lightmaps:
         self.view.frame_count = 1  # no dlight cache
 
         # the base light styles, so the lightmaps aren't built again when first seen
-        styles = [scene.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
+        styles = [scene.LightStyle() for _ in range(MAX_LIGHTSTYLES)]
         for style in styles:
             style.rgb[:] = 1
             style.white = 3

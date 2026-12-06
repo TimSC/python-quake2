@@ -18,7 +18,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.client import particles, state, temp_entities
-from quake2.shared import rand, shared, vectors
+from quake2.shared import rand, vectors
+from quake2.shared.effects import EF_GIB, EF_GREENGIB, EF_ROCKET, MZ_LOGIN, MZ_LOGOUT, EntityEvent
+from quake2.shared.game_api import (
+    ATTN_IDLE,
+    ATTN_NORM,
+    CHAN_AUTO,
+    CHAN_BODY,
+    CHAN_WEAPON,
+    EntityState,
+)
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -95,7 +104,7 @@ class Effects:
     def __init__(self, client: "Client") -> None:
         self.client = client
 
-    def teleporter_particles(self, ent: shared.EntityState) -> None:
+    def teleporter_particles(self, ent: EntityState) -> None:
         """The sparkles rising from a teleporter pad."""
         time = self.client.level.time
         for _ in range(8):
@@ -116,7 +125,7 @@ class Effects:
 
     def logout_effect(self, org: np.ndarray, kind: int) -> None:
         """A player logging in (green), out (red) or respawning (yellow)."""
-        colors = {shared.MZ_LOGIN: 0xD0, shared.MZ_LOGOUT: 0x40}
+        colors = {MZ_LOGIN: 0xD0, MZ_LOGOUT: 0x40}
         time = self.client.level.time
         for _ in range(500):
             p = self.client.particles.new()
@@ -419,10 +428,10 @@ class Effects:
                 p = self.client.particles.new()
                 p.accel[:] = 0
                 p.time = time
-                if flags & (shared.EF_GIB | shared.EF_GREENGIB):
+                if flags & (EF_GIB | EF_GREENGIB):
                     p.alpha = 1.0
                     p.alphavel = -1.0 / (1 + rand.frandk() * 0.4)
-                    base = 0xE8 if flags & shared.EF_GIB else 0xDB
+                    base = 0xE8 if flags & EF_GIB else 0xDB
                     p.color = base + (rand.randk() & 7)
                     for j in range(3):
                         p.org[j] = move[j] + rand.crandk() * orgscale
@@ -442,7 +451,7 @@ class Effects:
 
     def rocket_trail(self, start: np.ndarray, end: np.ndarray, old: state.ClientEntity) -> None:
         """A rocket's smoke and fire."""
-        self.diminishing_trail(start, end, old, shared.EF_ROCKET)
+        self.diminishing_trail(start, end, old, EF_ROCKET)
         move, vec, length = trail_start(start, end, 1)
         time = self.client.level.time
         for _ in countdown(length, 1, whole=True):
@@ -705,33 +714,33 @@ class Effects:
         light.die = cl.time + 100
         light.color[:] = (r, g, b)
 
-    def _event_sound(self, ent: shared.EntityState, name: str, channel: int,
+    def _event_sound(self, ent: EntityState, name: str, channel: int,
                      attenuation: float) -> None:
         self.client.sound.start_sound(None, ent.number, channel, self.client.sound.register(name),
                                       1,
                              attenuation, 0)
 
-    def entity_event(self, ent: shared.EntityState) -> None:
+    def entity_event(self, ent: EntityState) -> None:
         """The sound (and particles) of an event on an entity this frame."""
-        event = shared.EntityEvent
+        event = EntityEvent
         if ent.event == event.ITEM_RESPAWN:
-            self._event_sound(ent, "items/respawn1.wav", shared.CHAN_WEAPON, shared.ATTN_IDLE)
+            self._event_sound(ent, "items/respawn1.wav", CHAN_WEAPON, ATTN_IDLE)
             self.item_respawn_particles(ent.origin)
         elif ent.event == event.PLAYER_TELEPORT:
-            self._event_sound(ent, "misc/tele1.wav", shared.CHAN_WEAPON, shared.ATTN_IDLE)
+            self._event_sound(ent, "misc/tele1.wav", CHAN_WEAPON, ATTN_IDLE)
             self.teleport_particles(ent.origin)
         elif ent.event == event.FOOTSTEP:
             if self.client.cvars.footsteps.value:
-                self.client.sound.start_sound(None, ent.number, shared.CHAN_BODY,
+                self.client.sound.start_sound(None, ent.number, CHAN_BODY,
                                               self.client.temp_entities.random_footstep(), 1,
-                                     shared.ATTN_NORM, 0)
+                                     ATTN_NORM, 0)
         elif ent.event == event.FALLSHORT:
-            self._event_sound(ent, "player/land1.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
+            self._event_sound(ent, "player/land1.wav", CHAN_AUTO, ATTN_NORM)
         elif ent.event == event.FALL:
             # `*` is the player model's own sound
-            self._event_sound(ent, "*fall2.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
+            self._event_sound(ent, "*fall2.wav", CHAN_AUTO, ATTN_NORM)
         elif ent.event == event.FALLFAR:
-            self._event_sound(ent, "*fall1.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
+            self._event_sound(ent, "*fall1.wav", CHAN_AUTO, ATTN_NORM)
 
     def clear_effects(self) -> None:
         self.client.particles.clear()

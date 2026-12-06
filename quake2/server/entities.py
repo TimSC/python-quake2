@@ -24,7 +24,8 @@ from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server import state as server_h
-from quake2.shared import shared
+from quake2.shared.effects import RF_BEAM
+from quake2.shared.game_api import EntityState
 
 if TYPE_CHECKING:
     from quake2.server.context import Server
@@ -51,10 +52,10 @@ def write_remove(msg: SizeBuffer, number: int) -> None:
         msg.write_byte(number)
 
 
-def write_packet_entities(old: Sequence[shared.EntityState],
-                          new: Sequence[shared.EntityState],
+def write_packet_entities(old: Sequence[EntityState],
+                          new: Sequence[EntityState],
                           msg: SizeBuffer,
-                          baselines: Sequence[shared.EntityState], maxclients: int) -> None:
+                          baselines: Sequence[EntityState], maxclients: int) -> None:
     """Writes the entities of a frame as a delta from an older frame.
 
     Both lists are in entity number order. An entity in both gets a delta
@@ -137,7 +138,7 @@ def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
         if not ent.areanum2 or not engine.collision.areas_connected(clientarea, ent.areanum2):
             return False  # blocked by a door
 
-    if ent.s.renderfx & shared.RF_BEAM:
+    if ent.s.renderfx & RF_BEAM:
         return _has_bit(phs, ent.clusternums[0])  # beams check one point, in the PHS
 
     if ent.num_clusters == -1:
@@ -162,7 +163,7 @@ class ClientFrames:
     def __init__(self, server: "Server") -> None:
         self.server = server
 
-    def frame_entities(self, frame: server_h.ClientFrame | None) -> list[shared.EntityState]:
+    def frame_entities(self, frame: server_h.ClientFrame | None) -> list[EntityState]:
         """A client frame's entity states, in entity number order."""
         if frame is None:
             return []
@@ -263,7 +264,7 @@ class ClientFrames:
         buf.write_long(self.server.level.framenum)
         buf.write_byte(protocol.SvcOp.PACKETENTITIES)
 
-        nostate = shared.EntityState()
+        nostate = EntityState()
         for e in range(1, self.server.game.num_edicts):
             ent = server_h.edict_num(e)
             if ent.inuse and ent.s.number and _sendable(ent):

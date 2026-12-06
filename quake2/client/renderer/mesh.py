@@ -17,14 +17,27 @@ from q2data import md2 as q2md2
 from quake2.client import scene
 from quake2.client.renderer.normal_dots import NORMAL_DOTS
 from quake2.engine import messages, printing
-from quake2.shared import shared
 from quake2.shared import vectors as mathlib
+from quake2.shared.effects import (
+    RDF_IRGOGGLES,
+    RF_FULLBRIGHT,
+    RF_GLOW,
+    RF_IR_VISIBLE,
+    RF_MINLIGHT,
+    RF_SHELL_BLUE,
+    RF_SHELL_DOUBLE,
+    RF_SHELL_GREEN,
+    RF_SHELL_HALF_DAM,
+    RF_SHELL_RED,
+    RF_WEAPONMODEL,
+)
+from quake2.shared.vectors import YAW
 
 SHADEDOT_QUANT = 16  # the yaws the dot products are worked out for
 
-SHELLS = (shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
-          | shared.RF_SHELL_DOUBLE | shared.RF_SHELL_HALF_DAM)
-COLOR_SHELLS = shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
+SHELLS = (RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE
+          | RF_SHELL_DOUBLE | RF_SHELL_HALF_DAM)
+COLOR_SHELLS = RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE
 
 
 # each vertex normal's dot product with the light, for each yaw
@@ -72,7 +85,7 @@ def cull_alias_model(model: Any, entity: Any, frustum: Any) -> tuple[bool, np.nd
     # the box's corners, turned with the entity (its yaw backwards, as the C)
     box = np.where(BOX_CORNER_MINS, mins, maxs).astype(np.float32)
     angles = np.array(entity.angles, dtype=np.float32)
-    angles[shared.YAW] = -angles[shared.YAW]
+    angles[YAW] = -angles[YAW]
     vectors = np.zeros((3, 3), dtype=np.float32)
     mathlib.angle_vectors(angles, vectors[0], vectors[1], vectors[2])
     box = box @ np.array((vectors[0], -vectors[1], vectors[2])).T + entity.origin
@@ -117,22 +130,22 @@ def shade_light(entity: Any, light_point: Any, refdef: Any, light_level: Any,
     flags = entity.flags
     light = np.zeros(3, dtype=np.float32)
     if flags & SHELLS:
-        if flags & shared.RF_SHELL_HALF_DAM:
+        if flags & RF_SHELL_HALF_DAM:
             light[:] = (0.56, 0.59, 0.45)
-        if flags & shared.RF_SHELL_DOUBLE:
+        if flags & RF_SHELL_DOUBLE:
             light[0] = 0.9
             light[1] = 0.7
-        if flags & shared.RF_SHELL_RED:
+        if flags & RF_SHELL_RED:
             light[0] = 1.0
-        if flags & shared.RF_SHELL_GREEN:
+        if flags & RF_SHELL_GREEN:
             light[1] = 1.0
-        if flags & shared.RF_SHELL_BLUE:
+        if flags & RF_SHELL_BLUE:
             light[2] = 1.0
-    elif flags & shared.RF_FULLBRIGHT:
+    elif flags & RF_FULLBRIGHT:
         light[:] = 1.0
     else:
         light[:] = light_point(entity, entity.origin)
-        if flags & shared.RF_WEAPONMODEL:
+        if flags & RF_WEAPONMODEL:
             # the brightest, as the software renderer's mono value
             if light[0] > light[1]:
                 brightest = light[0] if light[0] > light[2] else light[2]
@@ -140,9 +153,9 @@ def shade_light(entity: Any, light_point: Any, refdef: Any, light_level: Any,
                 brightest = light[1] if light[1] > light[2] else light[2]
             light_level.value = 150 * brightest
 
-    if flags & shared.RF_MINLIGHT and not any(light[i] > 0.1 for i in range(3)):
+    if flags & RF_MINLIGHT and not any(light[i] > 0.1 for i in range(3)):
         light[:] = 0.1
-    if flags & shared.RF_GLOW:
+    if flags & RF_GLOW:
         # bonus items pulse with time
         scale = 0.1 * math.sin(refdef.time * 7)
         for i in range(3):
@@ -154,7 +167,7 @@ def shade_light(entity: Any, light_point: Any, refdef: Any, light_level: Any,
         # else models look dimmer than the walls
         for i in range(3):
             light[i] *= overbright
-    if refdef.rdflags & shared.RDF_IRGOGGLES and flags & shared.RF_IR_VISIBLE:
+    if refdef.rdflags & RDF_IRGOGGLES and flags & RF_IR_VISIBLE:
         light[:] = (1.0, 0.0, 0.0)
     return light
 

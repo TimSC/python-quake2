@@ -15,7 +15,7 @@ st = {"t0": None, "bolts": {}, "seq": 0, "fired": 0}
 def T(): return time.time() - st["t0"] if st["t0"] else 0
 
 pass
-from quake2.shared import shared
+from quake2.shared.movement import BUTTON_ATTACK
 from quake2.server import entities
 from quake2.server import context
 from quake2.server import main as server_main
@@ -63,7 +63,7 @@ def ClientThink(game, ent, ucmd):
 	if main.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time(); wrap_trace()
 		if T() > 1 and T() < 5:
-			ucmd.buttons |= shared.BUTTON_ATTACK
+			ucmd.buttons |= BUTTON_ATTACK
 	o_think(game, ent, ucmd)
 	if st["t0"] and T() > 8:
 		print("fire: done fired %d bolts tracked %d" % (st["fired"], len(st["bolts"])))

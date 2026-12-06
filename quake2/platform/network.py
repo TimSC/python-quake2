@@ -20,9 +20,16 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from quake2.engine import printing
-from quake2.engine.protocol import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
-from quake2.shared import shared
+from quake2.engine.protocol import (
+    ERR_FATAL,
+    PORT_ANY,
+    PORT_SERVER,
+    NetAddress,
+    NetAddressType,
+    NetSource,
+)
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_NOSET
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -254,7 +261,7 @@ class Network:
         elif to.type in (NetAddressType.IPX, NetAddressType.BROADCAST_IPX):
             return  # no IPX sockets
         else:
-            printing.error(shared.ERR_FATAL, "%s: bad address type", "NET_SendPacket")
+            printing.error(ERR_FATAL, "%s: bad address type", "NET_SendPacket")
             return
         if sock is None:
             return
@@ -313,8 +320,8 @@ class Network:
                     sockets[i] = None
 
     def _open(self) -> None:
-        port = self.engine.cvars.get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
-        ip = self.engine.cvars.get("ip", "localhost", shared.CVAR_NOSET)
+        port = self.engine.cvars.get("port", f"{PORT_SERVER}", CVAR_NOSET)
+        ip = self.engine.cvars.get("ip", "localhost", CVAR_NOSET)
         for sockets, family in ((self.ip6_sockets, socket.AF_INET6),
                                 (self.ip_sockets, socket.AF_INET)):
             for source, port_number in ((NetSource.SERVER, int(port.value)),
@@ -379,7 +386,7 @@ class Network:
     def _join_multicast(self, sock: socket.socket, source: NetSource) -> None:
         """+set multicast <interface>: the interface multicast goes out on,
         for the client and the server; the server joins Quake II's group."""
-        cv = self.engine.cvars.get("multicast", "NULL", shared.CVAR_NOSET)
+        cv = self.engine.cvars.get("multicast", "NULL", CVAR_NOSET)
         self.multicast_interface = cv.string if cv.string != "NULL" else None
         if self.multicast_interface is None:
             return

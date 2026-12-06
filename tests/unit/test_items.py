@@ -7,7 +7,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import DF_INFINITE_AMMO
 from quake2.game import main
 from quake2.game import items
 from quake2.game import local
@@ -186,7 +186,7 @@ def test_bad_precache_strings_are_errors(game):
                                             ("BFG10K", False), ("Railgun", True)])
 def test_infinite_ammo_takes_away_ammo(game, name, kept):
     game.main.game.deathmatch.value = 1
-    game.main.game.dmflags.value = shared.DF_INFINITE_AMMO
+    game.main.game.dmflags.value = DF_INFINITE_AMMO
     ent = item_entity(name)
     items.spawn_item(main.game, ent, ent.item)
     # as the C: the hand grenades, ammo and a weapon, stay

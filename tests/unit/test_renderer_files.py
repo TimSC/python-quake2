@@ -12,7 +12,7 @@ import quake2.platform.system  # noqa: F401  (the engine imports it first)
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images, models, pcx, pvs, surf
 from quake2.engine import filesystem
-from quake2.shared import shared
+from quake2.shared.collision import Plane
 from q2data import pcx as q2pcx
 from q2data import wal as q2wal
 from q2data import md2, sp2
@@ -228,7 +228,7 @@ def test_radius_from_bounds():
 
 
 def plane(normal, dist):
-    p = shared.Plane()
+    p = Plane()
     p.normal[:] = normal
     p.dist = dist
     p.type = 5

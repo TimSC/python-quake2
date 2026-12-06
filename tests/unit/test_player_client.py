@@ -7,19 +7,15 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import infostring
-from quake2.engine.engine import engine
-from quake2.shared import shared
-from quake2.game import local
-from quake2.shared import rand
-from quake2.game import main, utils
+from quake2.game import local, main, utils
 from quake2.game.player import client as p_client
-from quake2.game.player import death
-from quake2.game.player import spawn_points
+from quake2.game.player import death, spawn_points
+from quake2.shared import infostring, rand
+from quake2.shared.game_api import EntityState
 
 
 def spot(x, classname="info_player_deathmatch"):
-    s = shared.EntityState()
+    s = EntityState()
     s.origin[:] = (x, 0, 0)
     return SimpleNamespace(classname=classname, s=s, targetname=None)
 
@@ -49,7 +45,7 @@ def world(monkeypatch):
 def test_random_deathmatch_spot_skips_the_two_nearest(world, random, chosen):
     # the player is by spots 0 and 1: as the C's do-while, those are skipped
     # (the port stopped one spot early, and could pick spot 0)
-    world.monkeypatch.setattr(rand, "randk", lambda: random)
+    world.monkeypatch.setattr(main.game.random, "randk", lambda: random)
     assert spawn_points.select_random_deathmatch_spawn_point(main.game) is world.spots[chosen]
 
 
@@ -73,14 +69,14 @@ def test_the_coop_respawn_state_is_a_copy(monkeypatch):
 
 
 def test_a_body_gets_its_own_state(monkeypatch):
-    player_s = shared.EntityState()
+    player_s = EntityState()
     player_s.origin[:] = (1, 2, 3)
     player_s.number = 1
     vec = lambda: np.zeros(3, dtype=np.float32)  # noqa: E731
     player = SimpleNamespace(s=player_s, svflags=0, mins=vec(), maxs=vec(), absmin=vec(),
                              absmax=vec(), size=vec(), solid=2, clipmask=0, owner=None,
                              movetype=0)
-    body = SimpleNamespace(s=shared.EntityState(), mins=vec(), maxs=vec(), absmin=vec(),
+    body = SimpleNamespace(s=EntityState(), mins=vec(), maxs=vec(), absmin=vec(),
                            absmax=vec(), size=vec())
     edicts = [None, player, body]
     monkeypatch.setattr(main.game, "edicts", edicts, raising=False)
@@ -99,8 +95,10 @@ def test_a_body_gets_its_own_state(monkeypatch):
 def test_a_refused_client_gets_the_reason(monkeypatch):
     monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
     monkeypatch.setattr(main.game, "filterban", SimpleNamespace(value=1), raising=False)
-    passwords = {"password": "secret"}
-    monkeypatch.setattr(engine.cvars, "string", passwords.get)
+    monkeypatch.setattr(main.game, "password", SimpleNamespace(string="secret"),
+                        raising=False)
+    monkeypatch.setattr(main.game, "spectator_password", SimpleNamespace(string=""),
+                        raising=False)
     accepted, userinfo = p_client.client_connect(main.game, SimpleNamespace(), "\\name\\Player")
     # the server reads rejmsg from the userinfo it gets back
     assert not accepted
@@ -157,8 +155,8 @@ def dying_player(health, deadflag=0):
 @pytest.fixture
 def dying(monkeypatch):
     thrown = []
-    monkeypatch.setattr(main.game, "gi", SimpleNamespace(soundindex=lambda name: name,
-                                                         linkentity=lambda ent: None), raising=False)
+    gi = SimpleNamespace(soundindex=lambda name: name, linkentity=lambda ent: None)
+    monkeypatch.setattr(main.game, "gi", gi, raising=False)
     for name, value in (("level", SimpleNamespace(time=5.0)),
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop", SimpleNamespace(value=0))):

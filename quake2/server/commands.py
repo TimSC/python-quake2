@@ -18,8 +18,10 @@ from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
 from quake2.server import main, save, send, state
-from quake2.shared import infostring, shared
+from quake2.shared import infostring
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import PRINT_CHAT, PRINT_HIGH, STAT_FRAGS
+from quake2.shared.limits import CS_NAME, MAX_CONFIGSTRINGS, MAX_QPATH, MAX_TOKEN_CHARS
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -70,7 +72,7 @@ def _map_name_as_file(name: str) -> str:
     size, f = filesystem.open_file(f"maps/{name[1:] if star else name}.bsp", False)
     if size < 0:
         return name
-    path = engine.filesystem.filename_for_handle(f)[:shared.MAX_QPATH - 1]
+    path = engine.filesystem.filename_for_handle(f)[:MAX_QPATH - 1]
     filesystem.close_file(f)
 
     fixed = path[4:]  # without "maps", keeping the '/'
@@ -231,7 +233,7 @@ class OperatorCommands:
             printing.printf("USAGE: gamemap <map>\n")
             return
         name = engine.commands.arg(1)
-        if len(name) >= shared.MAX_QPATH:
+        if len(name) >= MAX_QPATH:
             printing.printf("gamemap is too long\n")
             return
 
@@ -246,7 +248,7 @@ class OperatorCommands:
         name = _map_name_as_file(name)
         self.server.maps.start_map(False, name, False, False)
         # the server state for saves
-        self.server.persistent.mapcmd = name[:shared.MAX_TOKEN_CHARS - 1]
+        self.server.persistent.mapcmd = name[:MAX_TOKEN_CHARS - 1]
 
         if not engine.frame_cvars.dedicated.value:
             # the autosave
@@ -283,9 +285,9 @@ class OperatorCommands:
 
         cl = self.server.client
         if cl.state == CS.SPAWNED and cl.name:
-            self.server.send.broadcast_printf(shared.PRINT_HIGH, "%s was kicked\n", cl.name)
+            self.server.send.broadcast_printf(PRINT_HIGH, "%s was kicked\n", cl.name)
         # to the client itself too: once dropped it doesn't get the broadcast
-        send.client_printf(cl, shared.PRINT_HIGH, "You were kicked from the game\n")
+        send.client_printf(cl, PRINT_HIGH, "You were kicked from the game\n")
         self.server.drop_client(cl)
         cl.lastmessage = self.server.persistent.realtime  # in case there is a funny zombie
 
@@ -299,7 +301,7 @@ class OperatorCommands:
         for i, cl in enumerate(self.server.persistent.clients[:self.server.maxclients]):
             if cl.state == CS.FREE:
                 continue
-            frags = state.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
+            frags = state.client_edict(cl).client.ps.stats[STAT_FRAGS]
             printing.printf("%s", status_line(
                 i, frags, cl, self.server.persistent.realtime - cl.lastmessage,
                 network.address_to_string(cl.netchan.remote_address)))
@@ -319,7 +321,7 @@ class OperatorCommands:
 
         for client in self.server.persistent.clients[:self.server.maxclients]:
             if client.state == CS.SPAWNED:
-                send.client_printf(client, shared.PRINT_CHAT, "%s\n", text)
+                send.client_printf(client, PRINT_CHAT, "%s\n", text)
 
     def _heartbeat(self) -> None:
         self.server.persistent.last_heartbeat = -9999999
@@ -349,9 +351,9 @@ class OperatorCommands:
         buf.write_byte(2)  # 2: a server demo (demos are always attract loops)
         buf.write_string(engine.cvars.string("gamedir"))
         buf.write_short(-1)
-        buf.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
+        buf.write_string(sv.configstrings[CS_NAME])  # the full level name
 
-        for i, cs in enumerate(sv.configstrings[:shared.MAX_CONFIGSTRINGS]):
+        for i, cs in enumerate(sv.configstrings[:MAX_CONFIGSTRINGS]):
             if cs:
                 buf.write_byte(SVC.CONFIGSTRING)
                 buf.write_config_string(i, cs)

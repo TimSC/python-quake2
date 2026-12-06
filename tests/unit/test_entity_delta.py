@@ -6,7 +6,8 @@ import pytest
 
 from quake2.engine import entity_delta
 from quake2.engine import protocol
-from quake2.shared import shared
+from quake2.shared.effects import RF_BEAM
+from quake2.shared.game_api import EntityState
 from quake2.engine.messages import SizeBuffer
 
 U = protocol
@@ -18,8 +19,8 @@ def new_buffer() -> SizeBuffer:
     return buf
 
 
-def state(**values) -> shared.EntityState:
-    s = shared.EntityState()
+def state(**values) -> EntityState:
+    s = EntityState()
     for name, value in values.items():
         if name in ("origin", "angles", "old_origin"):
             getattr(s, name)[:] = value
@@ -34,7 +35,7 @@ def round_trip(from_, to, force=True, new_entity=False):
     assert buf.cursize == entity_delta.delta_size(from_, to, force, new_entity)
     buf.begin_reading()
     number, bits = entity_delta.read_bits(buf)
-    out = shared.EntityState()
+    out = EntityState()
     entity_delta.read_delta(from_, out, number, bits, buf)
     assert buf.readcount == buf.cursize
     return bytes(buf.data[:buf.cursize]), out
@@ -83,7 +84,7 @@ def test_old_origin_for_new_entities_and_beams():
     to = state(number=1, origin=(8, 8, 8), old_origin=(4, 4, 4))
     assert entity_delta.delta_bits(entity_delta.NULL_STATE, to, True) & U.U_OLDORIGIN
     assert not entity_delta.delta_bits(entity_delta.NULL_STATE, to, False) & U.U_OLDORIGIN
-    beam = state(number=1, renderfx=shared.RF_BEAM)
+    beam = state(number=1, renderfx=RF_BEAM)
     assert entity_delta.delta_bits(entity_delta.NULL_STATE, beam, False) & U.U_OLDORIGIN
 
 
@@ -105,7 +106,7 @@ def test_random_round_trips():
                    angles=[rng.randrange(256) * 360 / 256 for _ in range(3)],
                    modelindex=rng.randrange(256), frame=rng.randrange(32768),
                    skinnum=rng.randrange(-2**31, 2**31), effects=rng.randrange(2**31),
-                   renderfx=rng.randrange(2**31) & ~shared.RF_BEAM,
+                   renderfx=rng.randrange(2**31) & ~RF_BEAM,
                    solid=rng.randrange(32768), sound=rng.randrange(256),
                    event=rng.randrange(256))
         _, out = round_trip(None, to, new_entity=False)
@@ -126,7 +127,7 @@ def test_malformed_both_frame_bits_reads_byte_then_short():
     buf.write_short(1234)     # the short frame, kept
     buf.begin_reading()
     number, read = entity_delta.read_bits(buf)
-    out = shared.EntityState()
+    out = EntityState()
     entity_delta.read_delta(None, out, number, read, buf)
     assert (number, out.frame) == (9, 1234)
 

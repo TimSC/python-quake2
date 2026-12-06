@@ -22,9 +22,10 @@ from quake2.client import state as client_h
 from quake2.client.curl import qcurl
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -235,7 +236,7 @@ class HttpDownloads:
         # the precacher asks for the same file more than once
         if any(entry.path == path for entry in self.queue):
             return True
-        entry = QueuedFile(path[:shared.MAX_QPATH - 2])
+        entry = QueuedFile(path[:MAX_QPATH - 2])
         self.queue.append(entry)
 
         if need_list:
@@ -267,7 +268,7 @@ class HttpDownloads:
     def _check_and_queue(self, path: str) -> None:
         """Queues a file a file list names, if it's one Quake II reads, its path
         is safe and the file isn't here."""
-        if len(path) >= shared.MAX_QPATH:
+        if len(path) >= MAX_QPATH:
             return  # a malicious list may have very long lines
         # the checks on the lower case path: servers are assumed to have
         # the names right, as r1q2, q2pro and q2dos do
@@ -494,7 +495,7 @@ class HttpDownloads:
             for curl, result, error in messages:
                 handle = next((h for h in self.handles if h.curl is curl), None)
                 if handle is None:
-                    printing.error(shared.ERR_DROP,
+                    printing.error(ERR_DROP,
                                            "CL_FinishHTTPDownload: Handle not found")
                     return
                 self._finished(handle, curl, result, error)

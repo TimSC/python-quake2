@@ -21,13 +21,14 @@ import numpy as np
 from quake2.game import combat, gibs
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.local import FL_TEAMSLAVE, FRAMETIME, MOD_CRUSH
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import ATTN_STATIC, CHAN_NO_PHS_ADD, CHAN_VOICE
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
 
-MOVER_CHANNEL = shared.CHAN_NO_PHS_ADD + shared.CHAN_VOICE
+MOVER_CHANNEL = CHAN_NO_PHS_ADD + CHAN_VOICE
 
 # where a mover is: moveinfo.state, stored in the save games
 STATE_TOP = 0
@@ -290,7 +291,7 @@ def start_sound(game: "Game", ent: Any) -> None:
     """The start sound, then the moving loop; only the team's master's."""
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_start:
-            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, shared.ATTN_STATIC,
+            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, ATTN_STATIC,
                           0)
         ent.s.sound = ent.moveinfo.sound_middle
 
@@ -298,7 +299,7 @@ def start_sound(game: "Game", ent: Any) -> None:
 def end_sound(game: "Game", ent: Any) -> None:
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_end:
-            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, shared.ATTN_STATIC,
+            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, ATTN_STATIC,
                           0)
         ent.s.sound = 0
 

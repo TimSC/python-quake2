@@ -24,9 +24,19 @@ from quake2.engine import (
 )
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
+from quake2.engine.protocol import ERR_DROP
 from quake2.server import main, state
-from quake2.shared import infostring, shared
+from quake2.shared import infostring
 from quake2.shared import text as stringlib
+from quake2.shared.infostring import MAX_INFO_STRING
+from quake2.shared.limits import (
+    CS_NAME,
+    CS_STATUSBAR,
+    CS_STATUSBAR_END,
+    MAX_CONFIGSTRINGS,
+    MAX_QPATH,
+)
+from quake2.shared.movement import UserCmd
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -126,7 +136,7 @@ class ClientMessageParser:
         name = f"demos/{self.server.level.name}"
         _, self.server.level.demofile = filesystem.open_file(name, False)
         if not self.server.level.demofile:
-            printing.error(shared.ERR_DROP, "Couldn't open %s\n", name)
+            printing.error(ERR_DROP, "Couldn't open %s\n", name)
 
     def _new(self, cl: state.Client) -> None:
         """The server's first message to a client, on connecting and on each level."""
@@ -150,11 +160,11 @@ class ClientMessageParser:
 
         playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
         msg.write_short(playernum)
-        msg.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
+        msg.write_string(sv.configstrings[CS_NAME])  # the full level name
 
         if sv.state == SS.GAME:
             state.client_number_edict(playernum).s.number = playernum + 1
-            cl.lastcmd = shared.UserCmd()
+            cl.lastcmd = UserCmd()
             _stufftext(msg, f"cmd configstrings {self.server.persistent.spawncount} 0\n")
 
     def _print_overflowed_configstrings(self) -> None:
@@ -175,14 +185,14 @@ class ClientMessageParser:
         """
         length = len(self.server.level.configstrings[start])
         i = start
-        while i < end - 1 and length >= shared.MAX_QPATH * (i - start + 1):
+        while i < end - 1 and length >= MAX_QPATH * (i - start + 1):
             i += 1
         return i - start
 
     def _next_configstring(self, i: int, opt: int) -> int:
         # the statusbar program goes as one string
-        if opt & state.OPTIMIZE_HUDSEND and shared.CS_STATUSBAR <= i < shared.CS_STATUSBAR_END:
-            return i + 1 + self._index_skips(i, shared.CS_STATUSBAR_END)
+        if opt & state.OPTIMIZE_HUDSEND and CS_STATUSBAR <= i < CS_STATUSBAR_END:
+            return i + 1 + self._index_skips(i, CS_STATUSBAR_END)
         return i + 1
 
     def _add_baselines(self, cl: state.Client, start: int, allow_zero: bool) -> None:
@@ -227,7 +237,7 @@ class ClientMessageParser:
         msg = cl.netchan.message
         opt = self.server.optimizations()
         i = start
-        while i < shared.MAX_CONFIGSTRINGS:
+        while i < MAX_CONFIGSTRINGS:
             cs = self.server.level.configstrings[i]
             if cs != "":
                 if not _enough_space(msg, messages.config_string_size(cs),
@@ -237,12 +247,12 @@ class ClientMessageParser:
                 msg.write_config_string(i, cs)
             i = self._next_configstring(i, opt)
 
-        if i == start and i < shared.MAX_CONFIGSTRINGS:
+        if i == start and i < MAX_CONFIGSTRINGS:
             printing.printf("%s: skipping index %i: too big to send\n",
                             "SV_Configstrings_f", i)
             i = self._next_configstring(i, opt)
 
-        if i < shared.MAX_CONFIGSTRINGS:
+        if i < MAX_CONFIGSTRINGS:
             _stufftext(msg, f"cmd configstrings {self.server.persistent.spawncount} {i}\n")
             return
 
@@ -350,7 +360,7 @@ class ClientMessageParser:
         elif self.server.level.state == SS.GAME:
             self.server.game.client_command(self.server.player)
 
-    def _client_think(self, cl: state.Client, cmd: shared.UserCmd) -> None:
+    def _client_think(self, cl: state.Client, cmd: UserCmd) -> None:
         cl.command_msec -= cmd.msec
         if cl.command_msec < 0 and self.server.cvars.enforcetime.value:
             printing.dprintf("command_msec underflow from %s\n", cl.name)
@@ -373,10 +383,10 @@ class ClientMessageParser:
                 cl.frame_latency[cl.lastframe & (state.LATENCY_COUNTS - 1)] = \
                     self.server.persistent.realtime - sent
 
-        oldest = shared.UserCmd()
-        oldcmd = shared.UserCmd()
-        newcmd = shared.UserCmd()
-        usercmd_delta.read_delta(msg, shared.UserCmd(), oldest)
+        oldest = UserCmd()
+        oldcmd = UserCmd()
+        newcmd = UserCmd()
+        usercmd_delta.read_delta(msg, UserCmd(), oldest)
         usercmd_delta.read_delta(msg, oldest, oldcmd)
         usercmd_delta.read_delta(msg, oldcmd, newcmd)
 
@@ -435,7 +445,7 @@ class ClientMessageParser:
                 pass
 
             elif c == CLC.USERINFO:
-                cl.userinfo = msg.read_string()[:shared.MAX_INFO_STRING - 1]
+                cl.userinfo = msg.read_string()[:MAX_INFO_STRING - 1]
                 self.server.userinfo_changed(cl)
 
             elif c == CLC.MOVE:

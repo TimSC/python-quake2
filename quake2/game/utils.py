@@ -16,7 +16,11 @@ import numpy as np
 
 from quake2.game import combat, local
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER
-from quake2.shared import rand, shared, text, vectors
+from quake2.shared import text, vectors
+from quake2.shared.contents import MASK_PLAYERSOLID
+from quake2.shared.game_api import AREA_TRIGGERS, ATTN_NORM, CHAN_AUTO
+from quake2.shared.limits import CS_CDTRACK, MAX_EDICTS
+from quake2.shared.vectors import PITCH, YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -101,7 +105,7 @@ def pick_target(game: "Game", targetname: str | None) -> Any:
     if not choices:
         game.gi.dprintf("G_PickTarget: target %s not found\n", targetname)
         return None
-    return choices[rand.randk() % len(choices)]
+    return choices[game.random.randk() % len(choices)]
 
 
 def think_delay(game: "Game", ent: Any) -> None:
@@ -135,7 +139,7 @@ def _remove_target(game: "Game", ent: Any) -> None:
     elif text.caseless_equal(ent.classname, "target_goal"):
         level.total_goals -= 1
         if level.found_goals >= level.total_goals:
-            game.gi.configstring(shared.CS_CDTRACK, "0")
+            game.gi.configstring(CS_CDTRACK, "0")
     free_edict(game, ent)
 
 
@@ -158,7 +162,7 @@ def use_targets(game: "Game", ent: Any, activator: Any) -> None:
     if activator and ent.message and not activator.svflags & SVF_MONSTER:
         gi.centerprintf(activator, "%s", ent.message)
         noise = ent.noise_index or gi.soundindex("misc/talk1.wav")
-        gi.sound(activator, shared.CHAN_AUTO, noise, 1, shared.ATTN_NORM, 0)
+        gi.sound(activator, CHAN_AUTO, noise, 1, ATTN_NORM, 0)
 
     if ent.killtarget:
         for target in find_all(game, "targetname", ent.killtarget):
@@ -201,13 +205,13 @@ def set_movedir(ent: Any) -> None:
 
 def vector_to_yaw(vec: Any) -> int:
     """A direction's yaw, in whole degrees (0 to 359), as the C truncates."""
-    if vec[shared.PITCH] == 0:
-        if vec[shared.YAW] > 0:
+    if vec[PITCH] == 0:
+        if vec[YAW] > 0:
             return 90
-        if vec[shared.YAW] < 0:
+        if vec[YAW] < 0:
             return -90
         return 0
-    yaw = int(math.atan2(vec[shared.YAW], vec[shared.PITCH]) * 180 / math.pi)
+    yaw = int(math.atan2(vec[YAW], vec[PITCH]) * 180 / math.pi)
     return yaw + 360 if yaw < 0 else yaw
 
 
@@ -296,9 +300,9 @@ def touch_triggers(game: "Game", ent: Any) -> None:
         return
     if (ent.client or ent.svflags & SVF_MONSTER) and ent.health <= 0:
         return
-    touched = [None] * shared.MAX_EDICTS
-    count = game.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
-                               shared.AREA_TRIGGERS)
+    touched = [None] * MAX_EDICTS
+    count = game.gi.box_edicts(ent.absmin, ent.absmax, touched, MAX_EDICTS,
+                               AREA_TRIGGERS)
     # one may be removed by an earlier one's touch (a killtarget)
     for hit in touched[:count]:
         if hit.inuse and hit.touch:
@@ -312,7 +316,7 @@ def kill_box(game: "Game", ent: Any) -> bool:
         return False
     while True:
         trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, None,
-                              shared.MASK_PLAYERSOLID)
+                              MASK_PLAYERSOLID)
         if not trace.ent:
             return True
         combat.deal_damage(game, trace.ent, ent, ent, vectors.ORIGIN, ent.s.origin,

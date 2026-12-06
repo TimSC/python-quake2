@@ -13,8 +13,9 @@ from quake2.client import key_numbers
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
 from quake2.engine.engine import engine
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import STAT_SELECTED_ITEM
+from quake2.shared.limits import CS_ITEMS, MAX_ITEMS
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -35,8 +36,8 @@ def _draw_string(x: int, y: int, text: str, scale: float) -> None:
 
 def held_items(inventory: list[int], selected: int) -> tuple[list[int], int]:
     """The items held, in order, and where the selected one is among them."""
-    held = [item for item in range(shared.MAX_ITEMS) if inventory[item]]
-    if not 0 <= selected < shared.MAX_ITEMS:
+    held = [item for item in range(MAX_ITEMS) if inventory[item]]
+    if not 0 <= selected < MAX_ITEMS:
         return held, 0
     return held, sum(1 for item in held if item < selected)
 
@@ -57,7 +58,7 @@ class Inventory:
 
     def parse_inventory(self) -> None:
         """Reads svc_inventory: how many of each item the player has."""
-        for i in range(shared.MAX_ITEMS):
+        for i in range(MAX_ITEMS):
             self.client.level.inventory[i] = engine.net_message.read_short()
 
     def _binding(self, command: str) -> str:
@@ -71,7 +72,7 @@ class Inventory:
     def draw_inventory(self) -> None:
         cl = self.client.level
         scale = self.client.screen.hud_scale()
-        selected = cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM]
+        selected = cl.frame.player_state.stats[STAT_SELECTED_ITEM]
         held, selected_index = held_items(cl.inventory, selected)
         top = first_shown(len(held), selected_index)
 
@@ -86,7 +87,7 @@ class Inventory:
         _draw_string(x, int(y + scale * 8), "------ --- ----", scale)
         y = int(y + scale * 16)
         for item in held[top:top + DISPLAY_ITEMS]:
-            name = cl.configstrings[shared.CS_ITEMS + item]
+            name = cl.configstrings[CS_ITEMS + item]
             line = f"{self._binding(f'use {name}')[:6]:>6} {cl.inventory[item]:3d} {name}"
             if item != selected:
                 line = high_bit(line)

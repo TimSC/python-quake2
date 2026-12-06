@@ -33,9 +33,9 @@ from quake2.game.monsters.common import monster_fire_rocket, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
-from quake2.shared import rand, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_CHICK_ROCKET_1
-from quake2.shared.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -57,7 +57,7 @@ def chick_footstep(game: "Game", self: Any) -> None:
 def chick_moan(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.idle2, 1, ATTN_IDLE, 0)
@@ -68,7 +68,7 @@ def chick_fidget(game: "Game", self: Any) -> None:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
         return
-    if local.random() <= 0.3:
+    if local.random(game) <= 0.3:
         self.monsterinfo.currentmove = chick_move_fidget
 
 
@@ -110,7 +110,7 @@ def chick_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    r = local.random()
+    r = local.random(game)
     if r < 0.33:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     elif r < 0.66:
@@ -166,7 +166,7 @@ def chick_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     # regular death
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
-    if rand.randk() % 2 == 0:
+    if game.random.randk() % 2 == 0:
         self.monsterinfo.currentmove = chick_move_death1
         game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
     else:
@@ -207,7 +207,7 @@ def chick_duck_up(game: "Game", self: Any) -> None:
 def chick_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random() > 0.25:
+    if local.random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -221,7 +221,7 @@ def chick_slash_hit(game: "Game", self: Any) -> None:
         return
     aim[:] = (MELEE_DISTANCE, self.mins[0], 10)
     game.gi.sound(self, CHAN_WEAPON, sounds.melee_swing, 1, ATTN_NORM, 0)
-    fire_hit(game, self, aim, (10 + (rand.randk() % 6)), 100)
+    fire_hit(game, self, aim, (10 + (game.random.randk() % 6)), 100)
 
 
 def chick_rocket(game: "Game", self: Any) -> None:
@@ -259,7 +259,7 @@ def chick_rerocket(game: "Game", self: Any) -> None:
     if self.enemy.health > 0:
         if ai.ai_range(self, self.enemy) > RANGE_MELEE:
             if ai.visible(game, self, self.enemy):
-                if local.random() <= 0.6:
+                if local.random(game) <= 0.6:
                     self.monsterinfo.currentmove = chick_move_attack1
                     return
     self.monsterinfo.currentmove = chick_move_end_attack1
@@ -276,7 +276,7 @@ def chick_reslash(game: "Game", self: Any) -> None:
         return
     if self.enemy.health > 0:
         if ai.ai_range(self, self.enemy) == RANGE_MELEE:
-            if local.random() <= 0.9:
+            if local.random(game) <= 0.9:
                 self.monsterinfo.currentmove = chick_move_slash
                 return
             else:

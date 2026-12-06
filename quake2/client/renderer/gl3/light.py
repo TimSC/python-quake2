@@ -16,7 +16,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import state
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared.contents import SURF_SKY, SURF_TRANS33, SURF_TRANS66, SURF_WARP
 
 if TYPE_CHECKING:
     pass
@@ -64,14 +65,14 @@ class Lighting:
         style (the shader scales and mixes them), at offset with stride bytes a
         row; the alpha is the brightest of each texel's colours. Unused styles
         are black, so all four textures have the same layout."""
-        if surface.texinfo.flags & (shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66
-                                    | shared.SURF_WARP):
-            printing.error(shared.ERR_DROP, "GL3_BuildLightMap called for non-lit surface")
+        if surface.texinfo.flags & (SURF_SKY | SURF_TRANS33 | SURF_TRANS66
+                                    | SURF_WARP):
+            printing.error(ERR_DROP, "GL3_BuildLightMap called for non-lit surface")
         width = (surface.extents[0] >> 4) + 1
         height = (surface.extents[1] >> 4) + 1
         size = width * height
         if size > 34 * 34 * 3:
-            printing.error(shared.ERR_DROP, "Bad s_blocklights size")
+            printing.error(ERR_DROP, "Bad s_blocklights size")
         row, column = divmod(offset, stride)
 
         def block(style: int) -> np.ndarray:

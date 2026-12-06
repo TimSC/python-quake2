@@ -9,7 +9,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import state
-from quake2.shared import shared
+from quake2.shared.limits import CS_MAXCLIENTS, MAX_CLIENTS
 from quake2.engine.engine import engine
 
 
@@ -33,10 +33,10 @@ def test_entities_grow_to_powers_of_two(entities):
 
 
 @pytest.mark.parametrize(("value", "expected"), [("4", 4), ("", 1), ("0", 1), ("-3", 1),
-                                                 ("9999", shared.MAX_CLIENTS)])
+                                                 ("9999", MAX_CLIENTS)])
 def test_max_clients(value, expected):
     client = main.Client()
-    client.level.configstrings[shared.CS_MAXCLIENTS] = value
+    client.level.configstrings[CS_MAXCLIENTS] = value
     assert client.max_clients() == expected
 
 
@@ -88,8 +88,8 @@ def test_cheat_cvars_reset_in_multiplayer(monkeypatch):
     monkeypatch.setattr(engine.cvars, "get", lambda name, value, flags: values[name])
     set_to = []
     monkeypatch.setattr(engine.cvars, "set", lambda name, value: set_to.append((name, value)))
-    cl.configstrings[shared.CS_MAXCLIENTS] = "1"
+    cl.configstrings[CS_MAXCLIENTS] = "1"
     main.client._fix_cvar_cheats()  # single player can cheat
-    cl.configstrings[shared.CS_MAXCLIENTS] = "8"
+    cl.configstrings[CS_MAXCLIENTS] = "8"
     main.client._fix_cvar_cheats()
     assert set_to == [("timescale", "1")]

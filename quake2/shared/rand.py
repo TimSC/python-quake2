@@ -66,6 +66,14 @@ class Kiss:
             r -= 0x100000000
         return r
 
+    def frandk(self) -> float:
+        """0 to 1."""
+        return (self.randk() & 32767) * (1.0 / 32767)
+
+    def crandk(self) -> float:
+        """-1 to 1."""
+        return (self.randk() & 32767) * (2.0 / 32767) - 1
+
     def seed(self) -> None:
         """Fills the table with CNG + XS, then warms up. A second seed
         carries on from the state the first left, as the C."""
@@ -87,9 +95,9 @@ class Kiss:
 
 @functools.cache
 def generator() -> Kiss:
-    """The process's generator, made when first used (its table is 16 MB).
-    The engine and the game draw from this one: their sequences together are
-    what the demos and the harness's comparisons follow."""
+    """The engine's generator (the process's), made when first used (its
+    table is 16 MB). The game has its own (``Game.random``), as Yamagi's game
+    library links its own copy of rand.c."""
     return Kiss()
 
 
@@ -99,12 +107,12 @@ def randk() -> int:
 
 def frandk() -> float:
     """0 to 1."""
-    return (generator().randk() & 32767) * (1.0 / 32767)
+    return generator().frandk()
 
 
 def crandk() -> float:
     """-1 to 1."""
-    return (generator().randk() & 32767) * (2.0 / 32767) - 1
+    return generator().crandk()
 
 
 def randk_seed() -> None:

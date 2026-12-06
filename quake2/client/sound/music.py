@@ -16,7 +16,8 @@ from quake2.client.sound.sfx import WavInfo
 from quake2.client.sound.vorbis import VorbisError, VorbisStream
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import rand, shared
+from quake2.shared import rand
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -87,7 +88,7 @@ class MusicPlayer:
         or the ReRelease's trackXX.ogg, in the raw search paths."""
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO).string
+        game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO).string
         base = protocol.BASEDIRNAME
         if game in ("", base):
             music_dirs = [base + "/music/", "music/"]  # baseq2/music/, the GOG music dir
@@ -369,11 +370,11 @@ class MusicPlayer:
     # ------------------------------------------------------- start / stop
 
     def init(self) -> None:
-        self.pausewithgame = engine.cvars.get("ogg_pausewithgame", "0", shared.CVAR_ARCHIVE)
-        self.shuffle = engine.cvars.get("ogg_shuffle", "0", shared.CVAR_ARCHIVE)
-        self.ignoretrack0 = engine.cvars.get("ogg_ignoretrack0", "0", shared.CVAR_ARCHIVE)
-        self.volume = engine.cvars.get("ogg_volume", "0.7", shared.CVAR_ARCHIVE)
-        self.enabled = engine.cvars.get("ogg_enable", "1", shared.CVAR_ARCHIVE)
+        self.pausewithgame = engine.cvars.get("ogg_pausewithgame", "0", CVAR_ARCHIVE)
+        self.shuffle = engine.cvars.get("ogg_shuffle", "0", CVAR_ARCHIVE)
+        self.ignoretrack0 = engine.cvars.get("ogg_ignoretrack0", "0", CVAR_ARCHIVE)
+        self.volume = engine.cvars.get("ogg_volume", "0.7", CVAR_ARCHIVE)
+        self.enabled = engine.cvars.get("ogg_enable", "1", CVAR_ARCHIVE)
         if self.enabled.value != 1:
             return
         engine.commands.add_command("ogg", lambda: self.command(

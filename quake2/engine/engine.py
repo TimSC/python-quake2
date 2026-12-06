@@ -209,8 +209,8 @@ def _hooks() -> EngineHooks:
 
     def fatal_error(text: str) -> None:
         from quake2.engine import printing
-        from quake2.shared import shared
-        printing.error(shared.ERR_FATAL, text)
+        from quake2.engine.protocol import ERR_FATAL
+        printing.error(ERR_FATAL, text)
 
     def server_running() -> bool:
         from quake2.engine import printing

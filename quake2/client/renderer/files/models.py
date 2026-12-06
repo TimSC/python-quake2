@@ -21,7 +21,9 @@ from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.collision import Plane
 
 FindImage = Callable[[str, ref_shared.ImageType], Any]
 
@@ -225,7 +227,7 @@ def lump_records(error: str, base: bytes, info: q2bsp.LumpInfo, lump: q2bsp.Lump
     try:
         return q2bsp.lump_records(base, info, lump)
     except FormatError:
-        printing.error(shared.ERR_DROP, error)
+        printing.error(ERR_DROP, error)
         raise  # error doesn't return
 
 
@@ -277,10 +279,10 @@ def load_visibility(base: bytes, info: q2bsp.LumpInfo) -> q2bsp.Visibility | Non
     return q2bsp.Visibility.from_bytes(bytes(base[info.offset:info.offset + info.length]))
 
 
-def load_planes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[shared.Plane]:
+def load_planes(name: str, base: bytes, info: q2bsp.LumpInfo) -> list[Plane]:
     out = []
     for row in lump_rows(_funny_size("Mod_LoadPlanes", name), base, info, q2bsp.Lump.PLANES):
-        plane = shared.Plane()
+        plane = Plane()
         plane.normal[:] = row.normal
         plane.dist = row.dist
         plane.type = row.type
@@ -316,7 +318,7 @@ def load_texinfo(name: str, base: bytes, info: q2bsp.LumpInfo, find_image: FindI
     return out
 
 
-def load_nodes(name: str, planes: list[shared.Plane], leafs: list[ref_shared.Leaf],
+def load_nodes(name: str, planes: list[Plane], leafs: list[ref_shared.Leaf],
                num_leafs: int, base: bytes, info: q2bsp.LumpInfo) -> list[ref_shared.Node]:
     """The nodes, linked to their children (nodes and leafs) and their parents."""
     rows = lump_rows(_funny_size("Mod_LoadNodes", name), base, info, q2bsp.Lump.NODES)
@@ -328,7 +330,7 @@ def load_nodes(name: str, planes: list[shared.Plane], leafs: list[ref_shared.Lea
         node.minmaxs[0:3] = [float(v) for v in row.mins]
         node.minmaxs[3:6] = [float(v) for v in row.maxs]
         if row.planenum < 0 or row.planenum >= len(planes):
-            printing.error(shared.ERR_DROP, "%s: Incorrect %i < %i planenum.\n",
+            printing.error(ERR_DROP, "%s: Incorrect %i < %i planenum.\n",
                                "Mod_LoadNodes", row.planenum, len(planes))
         node.plane = planes[row.planenum]
         node.first_surface = row.firstface
@@ -337,10 +339,10 @@ def load_nodes(name: str, planes: list[shared.Plane], leafs: list[ref_shared.Lea
         for child in row.children:
             if child >= 0:
                 if child >= num_nodes:
-                    printing.error(shared.ERR_DROP, "%s: Incorrect %i nodenum as leaf.\n",
+                    printing.error(ERR_DROP, "%s: Incorrect %i nodenum as leaf.\n",
                                        "Mod_LoadNodes", child)
             elif -1 - child >= num_leafs:
-                printing.error(shared.ERR_DROP, "%s: Incorrect %i leafnum.\n",
+                printing.error(ERR_DROP, "%s: Incorrect %i leafnum.\n",
                                    "Mod_LoadNodes", -1 - child)
         nodes.append(node)
     for node, row in zip(nodes, rows, strict=True):
@@ -366,7 +368,7 @@ def _set_parents(root: ref_shared.Node) -> None:
 def point_in_leaf(point: Any, node: Any) -> Any:
     """The leaf the point is in, from the node down."""
     if node is None:
-        printing.error(shared.ERR_DROP, "%s: bad node.\n", "Mod_PointInLeaf")
+        printing.error(ERR_DROP, "%s: bad node.\n", "Mod_PointInLeaf")
     while node.contents == ref_shared.CONTENTS_NODE:
         plane = node.plane
         if vectors.dot_product(point, plane.normal) - plane.dist > 0:

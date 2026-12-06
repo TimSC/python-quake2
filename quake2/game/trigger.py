@@ -12,7 +12,10 @@ from typing import TYPE_CHECKING, Any
 
 from quake2.game import combat, items, local, utils
 from quake2.game.edict import SOLID_NOT, SOLID_TRIGGER, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
-from quake2.shared import shared, text, vectors
+from quake2.shared import text, vectors
+from quake2.shared.game_api import AREA_SOLID, ATTN_NORM, CHAN_AUTO
+from quake2.shared.limits import MAX_EDICTS
+from quake2.shared.vectors import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -175,11 +178,11 @@ def trigger_key_use(game: "Game", self: Any, other: Any, activator: Any) -> None
             return
         self.touch_debounce_time = level.time + 5.0
         gi.centerprintf(activator, "You need the %s", self.item.pickup_name)
-        gi.sound(activator, shared.CHAN_AUTO, gi.soundindex("misc/keytry.wav"), 1,
-                 shared.ATTN_NORM, 0)
+        gi.sound(activator, CHAN_AUTO, gi.soundindex("misc/keytry.wav"), 1,
+                 ATTN_NORM, 0)
         return
-    gi.sound(activator, shared.CHAN_AUTO, gi.soundindex("misc/keyuse.wav"), 1,
-             shared.ATTN_NORM, 0)
+    gi.sound(activator, CHAN_AUTO, gi.soundindex("misc/keyuse.wav"), 1,
+             ATTN_NORM, 0)
     if game.coop.value:
         # in coop every player carries the keys: everyone's goes
         if self.item.classname == "key_power_cube":
@@ -230,13 +233,13 @@ def trigger_counter_use(game: "Game", self: Any, other: Any, activator: Any) -> 
     if self.count:
         if talk:
             gi.centerprintf(activator, "%i more to go...", self.count)
-            gi.sound(activator, shared.CHAN_AUTO, gi.soundindex("misc/talk1.wav"), 1,
-                     shared.ATTN_NORM, 0)
+            gi.sound(activator, CHAN_AUTO, gi.soundindex("misc/talk1.wav"), 1,
+                     ATTN_NORM, 0)
         return
     if talk:
         gi.centerprintf(activator, "Sequence completed!")
-        gi.sound(activator, shared.CHAN_AUTO, gi.soundindex("misc/talk1.wav"), 1,
-                 shared.ATTN_NORM, 0)
+        gi.sound(activator, CHAN_AUTO, gi.soundindex("misc/talk1.wav"), 1,
+                 ATTN_NORM, 0)
     self.activator = activator
     multi_trigger(game, self)
 
@@ -271,7 +274,7 @@ def trigger_push_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
             other.client.oldvelocity[:] = other.velocity
             if other.fly_sound_debounce_time < game.level.time:
                 other.fly_sound_debounce_time = game.level.time + 1.5
-                game.gi.sound(other, shared.CHAN_AUTO, game.wind_sound, 1, shared.ATTN_NORM, 0)
+                game.gi.sound(other, CHAN_AUTO, game.wind_sound, 1, ATTN_NORM, 0)
     if self.spawnflags & PUSH_ONCE:
         utils.free_edict(game, self)
 
@@ -296,7 +299,7 @@ def hurt_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> No
         return
     self.timestamp = level.time + (1 if self.spawnflags & HURT_SLOW else local.FRAMETIME)
     if not (self.spawnflags & HURT_SILENT) and level.framenum % 10 == 0:
-        game.gi.sound(other, shared.CHAN_AUTO, self.noise_index, 1, shared.ATTN_NORM, 0)
+        game.gi.sound(other, CHAN_AUTO, self.noise_index, 1, ATTN_NORM, 0)
     dflags = local.DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
     combat.deal_damage(game, other, self, self, vectors.ORIGIN, other.s.origin,
                        vectors.ORIGIN, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
@@ -309,9 +312,9 @@ def hurt_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if self.solid == SOLID_NOT:
         self.solid = SOLID_TRIGGER
         # Yamagi: hurts what's already in it at once (idle monsters don't move)
-        touching: list[Any] = [None] * shared.MAX_EDICTS
-        count = game.gi.box_edicts(self.absmin, self.absmax, touching, shared.MAX_EDICTS,
-                                   shared.AREA_SOLID)
+        touching: list[Any] = [None] * MAX_EDICTS
+        count = game.gi.box_edicts(self.absmin, self.absmax, touching, MAX_EDICTS,
+                                   AREA_SOLID)
         for ent in touching[:count]:
             hurt_touch(game, self, ent, None, None)
     else:
@@ -378,8 +381,8 @@ def spawn_trigger_monsterjump(game: "Game", self: Any) -> None:
         self.speed = 200
     if not game.spawn_temp.height:
         game.spawn_temp.height = 200
-    if self.s.angles[shared.YAW] == 0:
-        self.s.angles[shared.YAW] = 360
+    if self.s.angles[YAW] == 0:
+        self.s.angles[YAW] = 360
     init_trigger(game, self)
     self.touch = trigger_monsterjump_touch
     self.movedir[2] = game.spawn_temp.height

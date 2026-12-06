@@ -16,9 +16,11 @@ import numpy as np
 from quake2.game import combat, items, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SOLID_BSP, SVF_MONSTER
 from quake2.game.monsters import ai, common, infantry
-from quake2.shared import shared, vectors
-from quake2.shared.shared import PITCH, YAW
-from quake2.shared.vectors import ORIGIN
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_MONSTERSOLID
+from quake2.shared.effects import RF_FRAMELERP
+from quake2.shared.game_api import ATTN_NORM, CHAN_WEAPON
+from quake2.shared.vectors import ORIGIN, PITCH, YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -76,13 +78,13 @@ def _fire(game: "Game", self: Any) -> None:
     vectors.vector_ma(start, self.move_origin[1], right, start)
     vectors.vector_ma(start, self.move_origin[2], up, start)
     # whole numbers, as the C's ints (the port kept the fractions)
-    damage = int(100 + local.random() * 50)
+    damage = int(100 + local.random(game) * 50)
     speed = int(550 + 50 * game.skill.value)
     weapon.fire_rocket(game, self.teammaster.owner, start, forward, damage, speed, ROCKET_RADIUS,
                        damage)
-    game.gi.positioned_sound(start, self, shared.CHAN_WEAPON,
+    game.gi.positioned_sound(start, self, CHAN_WEAPON,
                              game.gi.soundindex("weapons/rocklf1a.wav"), 1,
-                             shared.ATTN_NORM, 0)
+                             ATTN_NORM, 0)
 
 
 def _clamp_aim(self: Any) -> None:
@@ -318,10 +320,10 @@ def spawn_turret_driver(game: "Game", self: Any) -> None:
     self.flags |= local.FL_NO_KNOCKBACK
     game.level.total_monsters += 1
     self.svflags |= SVF_MONSTER
-    self.s.renderfx |= shared.RF_FRAMELERP
+    self.s.renderfx |= RF_FRAMELERP
     self.takedamage = local.DAMAGE_AIM
     self.use = common.monster_use
-    self.clipmask = shared.MASK_MONSTERSOLID
+    self.clipmask = MASK_MONSTERSOLID
     vectors.vector_copy(self.s.origin, self.s.old_origin)
     self.monsterinfo.aiflags |= local.AI_STAND_GROUND | local.AI_DUCKED
     item = game.spawn_temp.item

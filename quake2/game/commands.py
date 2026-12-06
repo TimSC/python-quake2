@@ -16,10 +16,20 @@ from quake2.game.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
 from quake2.game.player import death
 from quake2.game.player import frames as player_h
 from quake2.game.player import hud as p_hud
-from quake2.shared import shared, vectors
 from quake2.shared import text as stringlib
+from quake2.shared import vectors
+from quake2.shared.game_api import (
+    DF_MODELTEAMS,
+    DF_SKINTEAMS,
+    PRINT_CHAT,
+    PRINT_HIGH,
+    STAT_FRAGS,
+    STAT_PICKUP_ICON,
+    STAT_PICKUP_STRING,
+)
 from quake2.shared.infostring import value_for_key
-from quake2.shared.shared import PRINT_CHAT, PRINT_HIGH
+from quake2.shared.limits import CS_ITEMS
+from quake2.shared.movement import PMF_DUCKED, PMF_TIME_TELEPORT
 from quake2.shared.text import caseless_equal
 from quake2.shared.vectors import ORIGIN
 
@@ -66,7 +76,7 @@ def client_team(game: "Game", ent: Any) -> str:
     slash = value.find("/")
     if slash < 0:
         return value
-    if int(game.dmflags.value) & shared.DF_MODELTEAMS:
+    if int(game.dmflags.value) & DF_MODELTEAMS:
         return value[:slash]
     # the C returns the skin after the slash, but compares the buffer: the
     # whole "model/skin"
@@ -76,7 +86,7 @@ def client_team(game: "Game", ent: Any) -> str:
 def on_same_team(game: "Game", ent1: Any, ent2: Any) -> bool:
     if not ent1 or not ent2:
         return False
-    if not int(game.dmflags.value) & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS):
+    if not int(game.dmflags.value) & (DF_MODELTEAMS | DF_SKINTEAMS):
         return False
     team = client_team(game, ent1)
     return team != "" and team == client_team(game, ent2)
@@ -321,8 +331,8 @@ def _selected_item(game: "Game", ent: Any, action: str, none: str, refusal: str)
 def _show_new_weapon(game: "Game", client: Any, time: float) -> None:
     # the weapon switched to, as a pickup's icon and name
     weapon = client.newweapon
-    client.ps.stats[shared.STAT_PICKUP_ICON] = game.gi.imageindex(weapon.icon)
-    client.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + game.items.index(weapon)
+    client.ps.stats[STAT_PICKUP_ICON] = game.gi.imageindex(weapon.icon)
+    client.ps.stats[STAT_PICKUP_STRING] = CS_ITEMS + game.items.index(weapon)
     client.pickup_msg_time = game.level.time + time
 
 
@@ -394,10 +404,10 @@ def cmd_players(game: "Game", ent: Any) -> None:
         return
     clients = game.persistent.clients
     connected = [i for i in range(int(game.maxclients.value)) if clients[i].pers.connected]
-    connected.sort(key=lambda i: clients[i].ps.stats[shared.STAT_FRAGS])
+    connected.sort(key=lambda i: clients[i].ps.stats[STAT_FRAGS])
     text = ""
     for i in connected:
-        line = f"{clients[i].ps.stats[shared.STAT_FRAGS]:3d} {clients[i].pers.netname}\n"[:63]
+        line = f"{clients[i].ps.stats[STAT_FRAGS]:3d} {clients[i].pers.netname}\n"[:63]
         if len(line) + len(text) > PLAYERS_MAX:
             text += "...\n"
             break
@@ -412,7 +422,7 @@ def cmd_wave(game: "Game", ent: Any) -> None:
         return
     gesture = stringlib.parse_int(game.gi.argv(1))
     client = ent.client
-    if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
+    if client.ps.pmove.pm_flags & PMF_DUCKED:
         return
     if client.anim_priority > local.ANIM_WAVE:
         return
@@ -469,7 +479,7 @@ def cmd_say(game: "Game", ent: Any, team: bool, arg0: bool) -> None:
         return
     if flooded(game, ent):
         return
-    if not int(game.dmflags.value) & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS):
+    if not int(game.dmflags.value) & (DF_MODELTEAMS | DF_SKINTEAMS):
         team = False
     name = ent.client.pers.netname
     text = f"({name}): " if team else f"{name}: "
@@ -530,7 +540,7 @@ def cmd_teleport(game: "Game", ent: Any) -> None:
     # still, a moment, for the server and the clients to catch up
     vectors.vector_clear(ent.velocity)
     ent.client.ps.pmove.pm_time = 20
-    ent.client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
+    ent.client.ps.pmove.pm_flags |= PMF_TIME_TELEPORT
     # the client works out the view angles again
     vectors.vector_clear(ent.s.angles)
     vectors.vector_clear(ent.client.ps.viewangles)

@@ -9,7 +9,8 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import console, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
-from quake2.shared import shared
+from quake2.shared.game_api import STAT_HEALTH
+from quake2.shared.limits import CS_IMAGES
 
 
 @pytest.mark.parametrize(("viewsize", "expected"), [
@@ -47,7 +48,7 @@ def pics(calls):
 
 
 def test_layout_positions_and_pictures(drawing):
-    main.client.level.configstrings[shared.CS_IMAGES + 5] = "i_health"
+    main.client.level.configstrings[CS_IMAGES + 5] = "i_health"
     main.client.level.frame.player_state.stats[1] = 5
     main.client.screen.execute_layout("xl 10 yb -24 pic 1 xv 0 yv 0 picn p_quad xr -30 yt 4 picn a")
     assert pics(drawing) == [(10, 456, "i_health"), (160, 120, "p_quad"), (610, 4, "a")]
@@ -62,7 +63,7 @@ def test_layout_if_skips_to_endif(drawing):
 
 def test_layout_health_flashes_red_when_low(drawing):
     stats = main.client.level.frame.player_state.stats
-    stats[shared.STAT_HEALTH] = 10
+    stats[STAT_HEALTH] = 10
     main.client.level.frame.server_frame = 4  # the red half of the flash
     main.client.screen.execute_layout("hnum")
     assert [name for _, _, name in pics(drawing)] == ["anum_1", "anum_0"]

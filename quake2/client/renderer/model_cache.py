@@ -24,7 +24,8 @@ from q2data import md2 as q2md2
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.shared import Model, ModelType
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared.contents import SURF_SKY, SURF_TRANS33, SURF_TRANS66, SURF_WARP
 
 MAX_MOD_KNOWN = 512
 
@@ -45,7 +46,7 @@ _lazy = _Lazy()
 
 
 def _error(message: str) -> None:
-    _lazy.clientserver.error(shared.ERR_DROP, message)
+    _lazy.clientserver.error(ERR_DROP, message)
 
 
 def _print(text: str) -> None:
@@ -335,20 +336,20 @@ class ModelCache:
 
             # drawing flags
             flags = out.texinfo.flags
-            if flags & shared.SURF_WARP:
+            if flags & SURF_WARP:
                 out.flags |= ref_shared.SURF_DRAWTURB
                 for i in range(2):
                     out.extents[i] = 16384
                     out.texture_mins[i] = -8192
                 hooks.subdivide_surface(mod, out)  # cut up the polygon for warps
-            if hooks.fix_surface_sky() and flags & shared.SURF_SKY:
+            if hooks.fix_surface_sky() and flags & SURF_SKY:
                 out.flags |= ref_shared.SURF_DRAWSKY
 
             # lightmaps and polygons
-            if not flags & (shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66
-                            | shared.SURF_WARP):
+            if not flags & (SURF_SKY | SURF_TRANS33 | SURF_TRANS66
+                            | SURF_WARP):
                 hooks.create_surface_lightmap(out)
-            if not flags & shared.SURF_WARP:
+            if not flags & SURF_WARP:
                 hooks.build_polygon(mod, out)
         hooks.end_lightmaps()
 

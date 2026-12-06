@@ -17,18 +17,26 @@ from quake2.game.edict import SVF_MONSTER
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
 from quake2.game.player import trail as p_trail
-from quake2.shared import rand, shared, vectors
-from quake2.shared.vectors import ORIGIN
+from quake2.shared import vectors
+from quake2.shared.contents import (
+    CONTENTS_LAVA,
+    CONTENTS_MONSTER,
+    CONTENTS_SLIME,
+    CONTENTS_SOLID,
+    CONTENTS_WINDOW,
+    MASK_OPAQUE,
+    MASK_PLAYERSOLID,
+)
+from quake2.shared.vectors import ORIGIN, YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
 
-YAW = shared.YAW
 NEAR_RANGE = 500
 MID_RANGE = 1000
 HEARING_RANGE = 1000
-CLEAR_SHOT = (shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_SLIME
-              | shared.CONTENTS_LAVA | shared.CONTENTS_WINDOW)
+CLEAR_SHOT = (CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME
+              | CONTENTS_LAVA | CONTENTS_WINDOW)
 
 
 def set_sight_client(game: "Game") -> None:
@@ -84,9 +92,9 @@ def ai_stand(game: "Game", self: Any, dist: float) -> None:
     if not (self.spawnflags & 1) and info.idle and level.time > info.idle_time:
         if info.idle_time:
             info.idle(game, self)
-            info.idle_time = level.time + 15 + local.random() * 15
+            info.idle_time = level.time + 15 + local.random(game) * 15
         else:
-            info.idle_time = level.time + local.random() * 15
+            info.idle_time = level.time + local.random(game) * 15
 
 
 def ai_walk(game: "Game", self: Any, dist: float) -> None:
@@ -100,9 +108,9 @@ def ai_walk(game: "Game", self: Any, dist: float) -> None:
     if info.search and level.time > info.idle_time:
         if info.idle_time:
             info.search(game, self)
-            info.idle_time = level.time + 15 + local.random() * 15
+            info.idle_time = level.time + 15 + local.random(game) * 15
         else:
-            info.idle_time = level.time + local.random() * 15
+            info.idle_time = level.time + local.random(game) * 15
 
 
 def ai_charge(game: "Game", self: Any, dist: float) -> None:
@@ -155,7 +163,7 @@ def visible(game: "Game", self: Any, other: Any) -> bool:
     spot1[2] += self.viewheight
     vectors.vector_copy(other.s.origin, spot2)
     spot2[2] += other.viewheight
-    trace = game.gi.trace(spot1, ORIGIN, ORIGIN, spot2, self, shared.MASK_OPAQUE)
+    trace = game.gi.trace(spot1, ORIGIN, ORIGIN, spot2, self, MASK_OPAQUE)
     return trace.fraction == 1.0
 
 
@@ -340,7 +348,7 @@ def check_attack(game: "Game", self: Any) -> bool:
         if trace.ent != self.enemy:
             return False
     if last_check.range == local.RANGE_MELEE:
-        if skill == local.SKILL_EASY and rand.randk() & 3:
+        if skill == local.SKILL_EASY and game.random.randk() & 3:
             return False  # not always in easy
         info.attack_state = local.AS_MELEE if info.melee else local.AS_MISSILE
         return True
@@ -360,12 +368,12 @@ def check_attack(game: "Game", self: Any) -> bool:
         chance *= 0.5
     elif skill >= local.SKILL_HARD:
         chance *= 2
-    if local.random() < chance:
+    if local.random(game) < chance:
         info.attack_state = local.AS_MISSILE
-        info.attack_finished = level.time + 2 * local.random()
+        info.attack_finished = level.time + 2 * local.random(game)
         return True
     if self.flags & local.FL_FLY:
-        info.attack_state = local.AS_SLIDING if local.random() < 0.3 else local.AS_STRAIGHT
+        info.attack_state = local.AS_SLIDING if local.random(game) < 0.3 else local.AS_STRAIGHT
     return False
 
 
@@ -533,7 +541,7 @@ def _around_obstacle(game: "Game", self: Any) -> None:
     v_forward = np.zeros((3,), dtype=np.float32)
     v_right = np.zeros((3,), dtype=np.float32)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, info.last_sighting, self,
-                     shared.MASK_PLAYERSOLID)
+                     MASK_PLAYERSOLID)
     if trace.fraction >= 1:
         return
     vectors.vector_subtract(self.goalentity.s.origin, self.s.origin, v)
@@ -545,12 +553,12 @@ def _around_obstacle(game: "Game", self: Any) -> None:
     vectors.vector_set(v, d2, -16, 0)
     left_target = utils.project_source(self.s.origin, v, v_forward, v_right)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, left_target, self,
-                     shared.MASK_PLAYERSOLID)
+                     MASK_PLAYERSOLID)
     left = trace.fraction
     vectors.vector_set(v, d2, 16, 0)
     right_target = utils.project_source(self.s.origin, v, v_forward, v_right)
     trace = gi.trace(self.s.origin, self.mins, self.maxs, right_target, self,
-                     shared.MASK_PLAYERSOLID)
+                     MASK_PLAYERSOLID)
     right = trace.fraction
     center = (d1 * center) / d2
     for side, target, fraction, other in ((-16, left_target, left, right),

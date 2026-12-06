@@ -6,7 +6,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import STAT_AMMO, STAT_AMMO_ICON, STAT_ARMOR, STAT_ARMOR_ICON, STAT_FRAGS, STAT_HEALTH, STAT_HELPICON, STAT_LAYOUTS, STAT_PICKUP_ICON, STAT_SELECTED_ITEM, STAT_TIMER, STAT_TIMER_ICON
 from quake2.game import main
 from quake2.game.player import hud
 
@@ -88,13 +88,13 @@ def test_set_stats(written, monkeypatch):
         ps=SimpleNamespace(stats=[9] * 32, fov=90))
     hud.set_stats(main.game, SimpleNamespace(client=client, health=-120, flags=0))
     stats = client.ps.stats
-    assert stats[shared.STAT_HEALTH] == -99
-    assert (stats[shared.STAT_AMMO_ICON], stats[shared.STAT_AMMO]) == ("image:a_shells", 25)
-    assert (stats[shared.STAT_ARMOR_ICON], stats[shared.STAT_ARMOR]) == (0, 0)
+    assert stats[STAT_HEALTH] == -99
+    assert (stats[STAT_AMMO_ICON], stats[STAT_AMMO]) == ("image:a_shells", 25)
+    assert (stats[STAT_ARMOR_ICON], stats[STAT_ARMOR]) == (0, 0)
     # the first powerup running: invulnerability, 30 frames' tenths left
-    assert stats[shared.STAT_TIMER_ICON] == "image:p_invulnerability"
-    assert stats[shared.STAT_TIMER] == 30
-    assert stats[shared.STAT_SELECTED_ITEM] == -1
-    assert stats[shared.STAT_LAYOUTS] == 3  # help and inventory
-    assert stats[shared.STAT_FRAGS] == 7 and stats[shared.STAT_HELPICON] == 0
-    assert stats[shared.STAT_PICKUP_ICON] == 0  # the pickup message is over
+    assert stats[STAT_TIMER_ICON] == "image:p_invulnerability"
+    assert stats[STAT_TIMER] == 30
+    assert stats[STAT_SELECTED_ITEM] == -1
+    assert stats[STAT_LAYOUTS] == 3  # help and inventory
+    assert stats[STAT_FRAGS] == 7 and stats[STAT_HELPICON] == 0
+    assert stats[STAT_PICKUP_ICON] == 0  # the pickup message is over

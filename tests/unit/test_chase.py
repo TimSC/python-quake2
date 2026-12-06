@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.movement import PMF_NO_PREDICTION, PmType
 from quake2.game import main
 from quake2.game import chase
 
@@ -80,8 +80,8 @@ def test_the_camera_is_behind_and_above(players):
     # behind (the target faces +y), at least 20 above its feet
     assert origin[1] < 0 and origin[2] >= 20
     pmove = watcher.client.ps.pmove
-    assert pmove.pm_type == shared.PmType.FREEZE
-    assert pmove.pm_flags & shared.PMF_NO_PREDICTION and watcher.viewheight == 0
+    assert pmove.pm_type == PmType.FREEZE
+    assert pmove.pm_flags & PMF_NO_PREDICTION and watcher.viewheight == 0
     assert list(watcher.client.ps.viewangles) == [80, 90, 0] and players.linked == [watcher]
 
 
@@ -92,14 +92,14 @@ def test_a_dead_target_is_seen_looking_at_its_killer(players):
     chase.get_chase_target(main.game, e[2])
     view = e[2].client.ps.viewangles
     assert list(view) == [-15, 45, 40]
-    assert e[2].client.ps.pmove.pm_type == shared.PmType.DEAD
+    assert e[2].client.ps.pmove.pm_type == PmType.DEAD
 
 
 def test_the_chase_stops_when_no_one_is_left(players):
     e = players.edicts
     watcher = e[2]
     watcher.client.chase_target = e[1]
-    watcher.client.ps.pmove.pm_flags = shared.PMF_NO_PREDICTION
+    watcher.client.ps.pmove.pm_flags = PMF_NO_PREDICTION
     e[1].client.resp.spectator = True
     e[3].inuse = False
     chase.update_chase_cam(main.game, watcher)

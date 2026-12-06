@@ -17,8 +17,17 @@ from q2data import entities as q2entities
 from q2data.entities import Entity
 from quake2.game import edict, local, utils
 from quake2.game.savegame import savegame
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.limits import (
+    CS_CDTRACK,
+    CS_LIGHTS,
+    CS_MAXCLIENTS,
+    CS_NAME,
+    CS_SKY,
+    CS_SKYAXIS,
+    CS_SKYROTATE,
+    CS_STATUSBAR,
+)
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -485,17 +494,17 @@ def spawn_worldspawn(game: "Game", self: Any) -> None:
         level.nextmap = st.nextmap
 
     if self.message and self.message[0]:
-        gi.configstring(shared.CS_NAME, self.message)
+        gi.configstring(CS_NAME, self.message)
         level.level_name = self.message
     else:
         level.level_name = level.mapname
-    gi.configstring(shared.CS_SKY, st.sky if st.sky and st.sky[0] else "unit1_")
-    gi.configstring(shared.CS_SKYROTATE, f"{st.skyrotate:f}")
+    gi.configstring(CS_SKY, st.sky if st.sky and st.sky[0] else "unit1_")
+    gi.configstring(CS_SKYROTATE, f"{st.skyrotate:f}")
     axis = st.skyaxis
-    gi.configstring(shared.CS_SKYAXIS, f"{axis[0]:f} {axis[1]:f} {axis[2]:f}")
-    gi.configstring(shared.CS_CDTRACK, st.music if st.music else f"{int(self.sounds)}")
-    gi.configstring(shared.CS_MAXCLIENTS, f"{int(game.maxclients.value)}")
-    gi.configstring(shared.CS_STATUSBAR,
+    gi.configstring(CS_SKYAXIS, f"{axis[0]:f} {axis[1]:f} {axis[2]:f}")
+    gi.configstring(CS_CDTRACK, st.music if st.music else f"{int(self.sounds)}")
+    gi.configstring(CS_MAXCLIENTS, f"{int(game.maxclients.value)}")
+    gi.configstring(CS_STATUSBAR,
                     dm_statusbar if game.deathmatch.value else single_statusbar)
 
     for image in HELP_IMAGES:
@@ -518,4 +527,4 @@ def spawn_worldspawn(game: "Game", self: Any) -> None:
     for model in GIBS:
         gi.modelindex(model)
     for style, pattern in LIGHT_STYLES.items():
-        gi.configstring(shared.CS_LIGHTS + style, pattern)
+        gi.configstring(CS_LIGHTS + style, pattern)

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from quake2.engine import protocol
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared
+from quake2.shared.game_api import MAX_STATS, PlayerState
 
 C = protocol
 
@@ -78,19 +78,19 @@ GROUPS: tuple[Group, ...] = (
 )
 
 
-def _owner(state: shared.PlayerState, path: tuple[str, ...]):
+def _owner(state: PlayerState, path: tuple[str, ...]):
     """The object holding the last attribute of ``path``."""
     for name in path[:-1]:
         state = getattr(state, name)
     return state
 
 
-def _get(state: shared.PlayerState, path: tuple[str, ...], index: int | None):
+def _get(state: PlayerState, path: tuple[str, ...], index: int | None):
     value = getattr(_owner(state, path), path[-1])
     return value if index is None else value[index]
 
 
-def _set(state: shared.PlayerState, path: tuple[str, ...], index: int | None,
+def _set(state: PlayerState, path: tuple[str, ...], index: int | None,
          value) -> None:
     owner = _owner(state, path)
     if index is None:
@@ -99,7 +99,7 @@ def _set(state: shared.PlayerState, path: tuple[str, ...], index: int | None,
         getattr(owner, path[-1])[index] = value
 
 
-def delta_flags(from_: shared.PlayerState, to: shared.PlayerState) -> int:
+def delta_flags(from_: PlayerState, to: PlayerState) -> int:
     """The groups to send ``to`` as a change from ``from_``."""
     flags = 0
     for group in GROUPS:
@@ -109,10 +109,10 @@ def delta_flags(from_: shared.PlayerState, to: shared.PlayerState) -> int:
     return flags
 
 
-def write_delta(from_: shared.PlayerState | None, to: shared.PlayerState,
+def write_delta(from_: PlayerState | None, to: PlayerState,
                 msg: SizeBuffer) -> None:
     """Write the flags, the changed groups and the changed stats."""
-    from_ = shared.PlayerState() if from_ is None else from_
+    from_ = PlayerState() if from_ is None else from_
     flags = delta_flags(from_, to)
     msg.write_short(flags)
     for group in GROUPS:
@@ -121,16 +121,16 @@ def write_delta(from_: shared.PlayerState | None, to: shared.PlayerState,
                 wire.write(msg, wire.encode(_get(to, path, index)))
 
     statbits = 0
-    for i in range(shared.MAX_STATS):
+    for i in range(MAX_STATS):
         if to.stats[i] != from_.stats[i]:
             statbits |= 1 << i
     msg.write_long(statbits)
-    for i in range(shared.MAX_STATS):
+    for i in range(MAX_STATS):
         if statbits & (1 << i):
             msg.write_short(to.stats[i])
 
 
-def read_delta(msg: SizeBuffer, state: shared.PlayerState) -> int:
+def read_delta(msg: SizeBuffer, state: PlayerState) -> int:
     """Apply a delta to ``state`` (already holding the old state); returns the flags."""
     flags = msg.read_short()
     for group in GROUPS:
@@ -139,7 +139,7 @@ def read_delta(msg: SizeBuffer, state: shared.PlayerState) -> int:
                 _set(state, path, index, wire.decode(wire.read(msg)))
 
     statbits = msg.read_long()
-    for i in range(shared.MAX_STATS):
+    for i in range(MAX_STATS):
         if statbits & (1 << i):
             state.stats[i] = msg.read_short()
     return flags

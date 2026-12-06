@@ -14,7 +14,16 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer import shared as ref_shared
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.shared.effects import (
+    RF_DEPTHHACK,
+    RF_SHELL_BLUE,
+    RF_SHELL_DOUBLE,
+    RF_SHELL_GREEN,
+    RF_SHELL_HALF_DAM,
+    RF_SHELL_RED,
+    RF_TRANSLUCENT,
+    RF_WEAPONMODEL,
+)
 
 if TYPE_CHECKING:
     from quake2.client.renderer.gl1.main import Gl1Renderer
@@ -28,8 +37,8 @@ MAX_LIGHTMAPS = 128
 # member up on its class costs more than the comparison
 _TWO_D, _SINGLE_TEX, _MULTI_TEX, _ALPHA, _ALIAS, _FLASH, _SHADOW = range(7)
 
-SHELLS = (shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
-          | shared.RF_SHELL_DOUBLE | shared.RF_SHELL_HALF_DAM)
+SHELLS = (RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE
+          | RF_SHELL_DOUBLE | RF_SHELL_HALF_DAM)
 
 
 class BufferType(IntEnum):
@@ -204,11 +213,11 @@ class DrawBuffer:
 
     def _begin_alias(self, flags: int) -> bool:
         """The models' state; whether they are textured (shells aren't)."""
-        if flags & shared.RF_DEPTHHACK:
+        if flags & RF_DEPTHHACK:
             # the view's weapon in a shorter depth range, not to poke into walls
             near, far = self.r.view.depth_min, self.r.view.depth_max
             GL.glDepthRange(near, near + 0.3 * (far - near))
-        if flags & shared.RF_WEAPONMODEL:
+        if flags & RF_WEAPONMODEL:
             GL.glMatrixMode(GL.GL_PROJECTION)
             GL.glPushMatrix()
             GL.glLoadIdentity()
@@ -221,7 +230,7 @@ class DrawBuffer:
                 GL.glCullFace(GL.GL_BACK)
         GL.glShadeModel(GL.GL_SMOOTH)
         self.r.tex_env(GL.GL_MODULATE)
-        if flags & shared.RF_TRANSLUCENT:
+        if flags & RF_TRANSLUCENT:
             GL.glEnable(GL.GL_BLEND)
         if flags & SHELLS:
             GL.glDisable(GL.GL_TEXTURE_2D)
@@ -231,17 +240,17 @@ class DrawBuffer:
     def _end_alias(self, flags: int) -> None:
         if flags & SHELLS:
             GL.glEnable(GL.GL_TEXTURE_2D)
-        if flags & shared.RF_TRANSLUCENT:
+        if flags & RF_TRANSLUCENT:
             GL.glDisable(GL.GL_BLEND)
         self.r.tex_env(GL.GL_REPLACE)
         GL.glShadeModel(GL.GL_FLAT)
-        if flags & shared.RF_WEAPONMODEL:
+        if flags & RF_WEAPONMODEL:
             GL.glMatrixMode(GL.GL_PROJECTION)
             GL.glPopMatrix()
             GL.glMatrixMode(GL.GL_MODELVIEW)
             if self.r.cvars.hand.value == 1.0:
                 GL.glCullFace(GL.GL_FRONT)
-        if flags & shared.RF_DEPTHHACK:
+        if flags & RF_DEPTHHACK:
             GL.glDepthRange(self.r.view.depth_min, self.r.view.depth_max)
 
     def add_2d_quad(self, left: float, top: float, right: float, bottom: float, tex_left: float,

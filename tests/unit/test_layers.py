@@ -3,6 +3,8 @@
 - ``quake2.shared`` is what the game shares with the engine (Yamagi's
   src/common/shared/): it imports nothing else of the program when it is
   imported (``infostring`` prints through the engine, from inside a function).
+- The game uses only itself, ``quake2.shared`` and its API (``gi``), as
+  Yamagi's game library links only src/common/shared/.
 - The server and the engine don't import the client (the engine reaches it
   through ``engine.client``), so a dedicated server doesn't need the window
   system.
@@ -49,6 +51,18 @@ def test_shared_imports_only_itself():
         outside = {name for name in _module_level_imports(path)
                    if not name.startswith("quake2.shared.")}
         assert not outside, f"{path.name} imports {outside}"
+
+
+def test_the_game_imports_only_itself_and_shared():
+    for path in _modules("game"):
+        tree = ast.parse(path.read_text())
+        imported = {node.module for node in ast.walk(tree)
+                    if isinstance(node, ast.ImportFrom) and node.module}
+        imported |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
+                     for alias in node.names}
+        outside = {name for name in imported if name.startswith("quake2")
+                   and not name.startswith(("quake2.game", "quake2.shared"))}
+        assert not outside, f"game/{path.relative_to(PACKAGE / 'game')} imports {outside}"
 
 
 def test_the_server_and_the_engine_do_not_import_the_client():

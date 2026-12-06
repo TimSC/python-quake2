@@ -15,7 +15,9 @@ import numpy as np
 
 from quake2.client.renderer import shared as ref_shared
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.limits import MAX_QPATH
 
 SUBDIVIDE_SIZE = 64
 MAX_SUBDIVIDE_VERTS = 60
@@ -63,7 +65,7 @@ def _subdivide(verts: np.ndarray, vecs: np.ndarray, caller: str,
                pieces: list[WarpPolygon]) -> None:
     count = len(verts)
     if count > MAX_SUBDIVIDE_VERTS:
-        printing.error(shared.ERR_DROP, f"{caller}numverts = {count}")
+        printing.error(ERR_DROP, f"{caller}numverts = {count}")
     mins = np.full(3, 9999, dtype=np.float32)
     maxs = np.full(3, -9999, dtype=np.float32)
     for vert in verts:
@@ -139,7 +141,7 @@ class SkyBox:
 
     def set(self, name: str, rotate: float, axis: Any, find_image: Callable[..., Any],
             paletted: Any, notexture: Any, caller: str) -> None:
-        name = name[:shared.MAX_QPATH - 1]
+        name = name[:MAX_QPATH - 1]
         self.rotate = rotate
         self.axis[:] = axis[:3]
         for i, suffix in enumerate(SKY_SUFFIXES):
@@ -175,7 +177,7 @@ class SkyBox:
     def _clip(self, verts: np.ndarray, stage: int) -> None:
         count = len(verts)
         if count > MAX_CLIP_VERTS - 2:
-            printing.error(shared.ERR_DROP, "R_ClipSkyPolygon: MAX_CLIP_VERTS")
+            printing.error(ERR_DROP, "R_ClipSkyPolygon: MAX_CLIP_VERTS")
         if stage == 6:  # fully clipped
             self._extend(verts)
             return

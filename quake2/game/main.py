@@ -26,7 +26,8 @@ from quake2.game.player import client as p_client
 from quake2.game.player import hud as p_hud
 from quake2.game.player import view as p_view
 from quake2.game.savegame import savegame
-from quake2.shared import rand, shared, vectors
+from quake2.shared import rand, vectors
+from quake2.shared.game_api import DF_SAME_LEVEL, PRINT_HIGH
 from quake2.shared.text import caseless_equal
 
 
@@ -100,6 +101,20 @@ class Game:
         self.g_quick_weap: Any = None
         self.g_swap_speed: Any = None
 
+    @functools.cached_property
+    def random(self) -> rand.Kiss:
+        """The game's random numbers: its own generator, seeded, as Yamagi's
+        game library has its own copy of rand.c. ``get_game_api`` gives it
+        a fresh one each time the game is loaded."""
+        return seeded_generator()
+
+
+def seeded_generator() -> rand.Kiss:
+    """A new generator, seeded as GetGameAPI seeds the library's fresh one."""
+    generator = rand.Kiss()
+    generator.seed()
+    return generator
+
 
 # The game the server runs: one for the process, as the C's library. Only
 # get_game_api uses it; everything else is given the game.
@@ -139,7 +154,10 @@ def get_game_api(imports: Any) -> Any:
             ("run_frame", run_frame),
             ("server_command", server_commands.server_command)):
         setattr(exports, name, functools.partial(function, game))
-    rand.randk_seed()
+    # Yamagi's game library has its own generator, fresh each time it is
+    # loaded, which GetGameAPI seeds: the game's numbers don't follow the
+    # engine's
+    game.random = seeded_generator()
     return exports
 
 
@@ -184,7 +202,7 @@ def end_dm_level(game: "Game") -> None:
     changelevel, or else the same map again."""
     level = game.level
     sv_maplist = game.sv_maplist
-    if int(game.dmflags.value) & shared.DF_SAME_LEVEL:
+    if int(game.dmflags.value) & DF_SAME_LEVEL:
         p_hud.begin_intermission(game, create_target_changelevel(game, level.mapname))
         return
     if sv_maplist.string:
@@ -224,13 +242,13 @@ def check_dm_rules(game: "Game") -> None:
     if level.intermissiontime or not game.deathmatch.value:
         return
     if timelimit.value and level.time >= timelimit.value * 60:
-        gi.bprintf(shared.PRINT_HIGH, "Timelimit hit.\n")
+        gi.bprintf(PRINT_HIGH, "Timelimit hit.\n")
         end_dm_level(game)
         return
     if fraglimit.value:
         for client, ent in zip(game.persistent.clients, _players(game), strict=False):
             if ent.inuse and client.resp.score >= fraglimit.value:
-                gi.bprintf(shared.PRINT_HIGH, "Fraglimit hit.\n")
+                gi.bprintf(PRINT_HIGH, "Fraglimit hit.\n")
                 end_dm_level(game)
                 return
 

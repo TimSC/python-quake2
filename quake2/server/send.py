@@ -18,9 +18,12 @@ from q2data import demo as q2demo
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.game import edict
 from quake2.server import state
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_WATER
+from quake2.shared.game_api import ATTN_NONE, CHAN_NO_PHS_ADD, CHAN_RELIABLE, PRINT_HIGH, Multicast
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -34,9 +37,9 @@ SND_MAX_ENTNUM = 4095
 
 # (reliable?, the mask to check the clients against) of each multicast
 _MULTICASTS = {
-    shared.Multicast.ALL: (False, None), shared.Multicast.ALL_R: (True, None),
-    shared.Multicast.PHS: (False, "phs"), shared.Multicast.PHS_R: (True, "phs"),
-    shared.Multicast.PVS: (False, "pvs"), shared.Multicast.PVS_R: (True, "pvs"),
+    Multicast.ALL: (False, None), Multicast.ALL_R: (True, None),
+    Multicast.PHS: (False, "phs"), Multicast.PHS_R: (True, "phs"),
+    Multicast.PVS: (False, "pvs"), Multicast.PVS_R: (True, "pvs"),
 }
 
 
@@ -64,7 +67,7 @@ def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
     # A client half in opaque water has its origin below the surface but its
     # view above it, where it should see and hear things: try again higher up.
     # (Shooting under water from just above it has the same problem.)
-    if engine.collision.point_contents(origin, 0) & shared.MASK_WATER:
+    if engine.collision.point_contents(origin, 0) & MASK_WATER:
         higher = np.array(origin, dtype=np.float32)
         higher[2] += np.float32(32.0)
         world = engine.collision
@@ -100,7 +103,7 @@ class Sender:
             engine.netchan.out_of_band_print(protocol.NetSource.SERVER, engine.netchan.net_from,
                                              "print\n" + text)
         elif target == state.Redirect.CLIENT:
-            _write_print(self.server.client.netchan.message, shared.PRINT_HIGH, text)
+            _write_print(self.server.client.netchan.message, PRINT_HIGH, text)
 
     def broadcast_printf(self, level: int, fmt: str, *args) -> None:
         """Prints text on every client in the game (and a dedicated server's console)."""
@@ -121,7 +124,7 @@ class Sender:
         text = ((fmt % args) if args else fmt)[:1023]
         self.server.level.multicast.write_byte(protocol.SvcOp.STUFFTEXT)
         self.server.level.multicast.write_string(text)
-        self.multicast(None, shared.Multicast.ALL_R)
+        self.multicast(None, Multicast.ALL_R)
 
     def _client_leaf(self, client: state.Client) -> tuple[int, int]:
         """The client's (area, cluster), worked out once a frame while it doesn't move."""
@@ -142,9 +145,9 @@ class Sender:
         clients that may see origin, ``PHS`` to those that may hear it. The
         ``_R`` kinds are reliable and also reach clients not yet in the game.
         """
-        to = shared.Multicast(to)  # the game passes the enum's integer
+        to = Multicast(to)  # the game passes the enum's integer
         if to not in _MULTICASTS:
-            printing.error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
+            printing.error(ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
         reliable, which = _MULTICASTS[to]
 
         sv = self.server.level
@@ -233,11 +236,11 @@ class Sender:
             msg.write_pos(origin)
 
         # a sound that doesn't fade (radio chatter, voice-overs) goes to everyone
-        use_phs = not (channel & shared.CHAN_NO_PHS_ADD) and attenuation != shared.ATTN_NONE
-        if channel & shared.CHAN_RELIABLE:
-            to = shared.Multicast.PHS_R if use_phs else shared.Multicast.ALL_R
+        use_phs = not (channel & CHAN_NO_PHS_ADD) and attenuation != ATTN_NONE
+        if channel & CHAN_RELIABLE:
+            to = Multicast.PHS_R if use_phs else Multicast.ALL_R
         else:
-            to = shared.Multicast.PHS if use_phs else shared.Multicast.ALL
+            to = Multicast.PHS if use_phs else Multicast.ALL
         self.multicast(origin, to)
 
     def _send_client_datagram(self, client: state.Client) -> None:
@@ -291,14 +294,14 @@ class Sender:
         try:
             return q2demo.read_block(lambda size: filesystem.read_chunks(size, 1, demofile))
         except FormatError:
-            printing.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
+            printing.error(ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
             return None
 
     def _send_disconnect(self, c: state.Client) -> None:
         """Drops a client whose reliable message overflowed."""
         c.netchan.message.clear()
         c.datagram.clear()
-        self.broadcast_printf(shared.PRINT_HIGH, "%s overflowed\n", c.name)
+        self.broadcast_printf(PRINT_HIGH, "%s overflowed\n", c.name)
         self.server.drop_client(c)
         engine.netchan.transmit(c.netchan, b"")
 

@@ -8,7 +8,9 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.effects import TempEvent
+from quake2.shared.game_api import CHAN_AUTO, CHAN_RELIABLE, CHAN_VOICE
+from quake2.shared.limits import MAX_ITEMS
 from quake2.game import main
 from quake2.game import items, target as g_target, trigger as g_trigger
 from quake2.game import local
@@ -86,7 +88,7 @@ def test_a_counter_fires_on_the_last_use(game):
 
 
 def player_with(inventory=None, cubes=0):
-    pers = SimpleNamespace(inventory=[0] * shared.MAX_ITEMS, power_cubes=cubes)
+    pers = SimpleNamespace(inventory=[0] * MAX_ITEMS, power_cubes=cubes)
     for index, count in (inventory or {}).items():
         pers.inventory[index] = count
     return entity(client=SimpleNamespace(pers=pers))
@@ -139,7 +141,7 @@ def test_slow_hurt_once_a_second(game):
     assert len(game.damaged) == 1
     args = game.damaged[0][1]
     assert args[3:] == (5, 5, local.DAMAGE_NO_PROTECTION, local.MOD_TRIGGER_HURT)
-    assert ("sound", shared.CHAN_AUTO, "world/electro.wav") in game.log  # frame 100
+    assert ("sound", CHAN_AUTO, "world/electro.wav") in game.log  # frame 100
     game.level.time = 11.0
     hurt.touch(main.game, hurt, victim, None, None)
     assert len(game.damaged) == 2
@@ -166,7 +168,7 @@ def test_a_push_throws_and_whistles(game):
     player = entity(client=client, fly_sound_debounce_time=0.0)
     push.touch(main.game, push, player, None, None)
     assert list(player.velocity) == [0, 10000, 0] and list(client.oldvelocity) == [0, 10000, 0]
-    assert ("sound", shared.CHAN_AUTO, "misc/windfly.wav") in game.log
+    assert ("sound", CHAN_AUTO, "misc/windfly.wav") in game.log
     assert game.freed == [push]
 
 
@@ -267,7 +269,7 @@ def test_speakers(game):
     g_target.spawn_target_speaker(main.game, reliable)
     assert reliable.attenuation == 0 and reliable.volume == 1.0
     reliable.use(main.game, reliable, None, None)
-    assert game.log[-1] == ("sound", shared.CHAN_VOICE | shared.CHAN_RELIABLE, "world/amb1.wav")
+    assert game.log[-1] == ("sound", CHAN_VOICE | CHAN_RELIABLE, "world/amb1.wav")
 
 
 def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
@@ -288,7 +290,7 @@ def test_a_laser_through_monsters_to_the_wall(game, monkeypatch):
     assert [target for target, _ in game.damaged] == [monster]
     assert list(laser.s.old_origin) == [300, 0, 0]
     # sparks at the wall, once: the flag is cleared
-    assert ("byte", shared.TempEvent.LASER_SPARKS) in game.log
+    assert ("byte", TempEvent.LASER_SPARKS) in game.log
     assert not laser.spawnflags & g_target.LASER_SPARKS
     assert laser.svflags & SVF_NOCLIENT == 0
 
@@ -306,7 +308,7 @@ def test_an_earthquake_shakes_the_players_on_the_ground(game, monkeypatch):
     assert standing.groundentity is None and standing.velocity[2] == 100
     assert flying.velocity[2] == 0
     assert quake.nextthink == pytest.approx(10.1)
-    assert ("sound", shared.CHAN_AUTO, "world/quake.wav") in game.log
+    assert ("sound", CHAN_AUTO, "world/quake.wav") in game.log
 
 
 def test_items_for_keys(game):

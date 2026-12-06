@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.limits import CS_CDTRACK, CS_LIGHTS, CS_SKY, CS_STATUSBAR
 from quake2.game import main
 from quake2.game import spawn
 from quake2.game import local
@@ -155,8 +155,8 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
     world.sounds = 4
     spawn.spawn_worldspawn(main.game, world)
     assert any(m.startswith("#") for m in models) == view_weapons
-    assert configstrings[shared.CS_CDTRACK] == "4" and configstrings[shared.CS_SKY] == "unit1_"
-    assert configstrings[shared.CS_LIGHTS + 63] == "a"
+    assert configstrings[CS_CDTRACK] == "4" and configstrings[CS_SKY] == "unit1_"
+    assert configstrings[CS_LIGHTS + 63] == "a"
     statusbar = spawn.dm_statusbar if deathmatch else spawn.single_statusbar
-    assert configstrings[shared.CS_STATUSBAR] == statusbar
+    assert configstrings[CS_STATUSBAR] == statusbar
     assert main.game.level.level_name == "base1" and main.game.level.pic_health == len("i_health")

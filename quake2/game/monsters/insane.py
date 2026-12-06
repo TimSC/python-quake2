@@ -29,8 +29,7 @@ from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict
-from quake2.shared import rand
-from quake2.shared.shared import ATTN_IDLE, CHAN_VOICE
+from quake2.shared.game_api import ATTN_IDLE, CHAN_VOICE
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -74,13 +73,13 @@ def insane_scream(game: "Game", self: Any) -> None:
     # suppress screaming so pain sound can play
     if self.fly_sound_debounce_time > game.level.time:
         return
-    game.gi.sound(self, CHAN_VOICE, sound_scream[rand.randk() % 8], 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sound_scream[game.random.randk() % 8], 1, ATTN_IDLE, 0)
 
 
 def insane_cross(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() < 0.8:
+    if local.random(game) < 0.8:
         self.monsterinfo.currentmove = insane_move_cross
     else:
         self.monsterinfo.currentmove = insane_move_struggle_cross
@@ -96,7 +95,7 @@ def insane_walk(game: "Game", self: Any) -> None:
             return
     if self.spawnflags & 4:
         self.monsterinfo.currentmove = insane_move_crawl
-    elif local.random() <= 0.5:
+    elif local.random(game) <= 0.5:
         self.monsterinfo.currentmove = insane_move_walk_normal
     else:
         self.monsterinfo.currentmove = insane_move_walk_insane
@@ -111,7 +110,7 @@ def insane_run(game: "Game", self: Any) -> None:
             return
     if self.spawnflags & 4:
         self.monsterinfo.currentmove = insane_move_runcrawl
-    elif rand.frandk() <= 0.5:
+    elif game.random.frandk() <= 0.5:
         # Else, mix it up
         self.monsterinfo.currentmove = insane_move_run_normal
     else:
@@ -130,7 +129,7 @@ def insane_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    r = 1 + (rand.randk() & 1)
+    r = 1 + (game.random.randk() & 1)
     bracket = next(b for b in (25, 50, 75, 100) if self.health < b or b == 100)
     game.gi.sound(self, CHAN_VOICE,
                   game.gi.soundindex(f"player/male/pain{bracket}_{r}.wav"),
@@ -162,8 +161,8 @@ def insane_checkdown(game: "Game", self: Any) -> None:
     if self.spawnflags & 32:
         # Always stand
         return
-    if local.random() < 0.3:
-        if local.random() < 0.5:
+    if local.random(game) < 0.3:
+        if local.random(game) < 0.5:
             self.monsterinfo.currentmove = insane_move_uptodown
         else:
             self.monsterinfo.currentmove = insane_move_jumpdown
@@ -175,7 +174,7 @@ def insane_checkup(game: "Game", self: Any) -> None:
         return
     if (self.spawnflags & 4) and (self.spawnflags & 16):
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         self.monsterinfo.currentmove = insane_move_downtoup
 
 
@@ -188,7 +187,7 @@ def insane_stand(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_STAND_GROUND
     elif (self.spawnflags & 4) and (self.spawnflags & 16):
         self.monsterinfo.currentmove = insane_move_down
-    elif local.random() < 0.5:
+    elif local.random(game) < 0.5:
         self.monsterinfo.currentmove = insane_move_stand_normal
     else:
         self.monsterinfo.currentmove = insane_move_stand_insane
@@ -225,7 +224,7 @@ def insane_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     if self.deadflag == DEAD_DEAD:
         return
     game.gi.sound(self, CHAN_VOICE,
-                  game.gi.soundindex(f"player/male/death{rand.randk() % 4 + 1}.wav"),
+                  game.gi.soundindex(f"player/male/death{game.random.randk() % 4 + 1}.wav"),
                   1, ATTN_IDLE, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
@@ -288,7 +287,7 @@ def spawn_misc_insane(game: "Game", self: Any) -> None:
         flymonster_start(game, self)
     else:
         walkmonster_start(game, self)
-        self.s.skinnum = rand.randk() % 3
+        self.s.skinnum = game.random.randk() % 3
 
 
 # the moves

@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game import local, utils
-from quake2.shared import rand, shared, vectors
-from quake2.shared.vectors import ORIGIN, angle_mod
+from quake2.shared import vectors
+from quake2.shared.contents import CONTENTS_SOLID, MASK_MONSTERSOLID, MASK_WATER
+from quake2.shared.vectors import ORIGIN, YAW, angle_mod
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -43,7 +44,7 @@ def check_bottom(game: "Game", ent: Any) -> bool:
     corners = [(x, y) for x in (0, 1) for y in (0, 1)]
     for x, y in corners:
         start[0], start[1] = _corner(x, y, mins, maxs)
-        if gi.pointcontents(start) != shared.CONTENTS_SOLID:
+        if gi.pointcontents(start) != CONTENTS_SOLID:
             break
     else:
         return True
@@ -53,13 +54,13 @@ def check_bottom(game: "Game", ent: Any) -> bool:
     start[0] = stop[0] = (mins[0] + maxs[0]) * 0.5
     start[1] = stop[1] = (mins[1] + maxs[1]) * 0.5
     stop[2] = start[2] - 2 * STEPSIZE
-    trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, shared.MASK_MONSTERSOLID)
+    trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, MASK_MONSTERSOLID)
     if trace.fraction == 1.0:
         return False
     mid = bottom = trace.endpos[2]
     for x, y in corners:
         start[0], start[1] = stop[0], stop[1] = _corner(x, y, mins, maxs)
-        trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, shared.MASK_MONSTERSOLID)
+        trace = gi.trace(start, ORIGIN, ORIGIN, stop, ent, MASK_MONSTERSOLID)
         if trace.fraction != 1.0 and trace.endpos[2] > bottom:
             bottom = trace.endpos[2]
         if trace.fraction == 1.0 or mid - trace.endpos[2] > STEPSIZE:
@@ -102,13 +103,13 @@ def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> 
                 neworg[2] += 8
             else:
                 neworg[2] += dz
-        trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, neworg, ent, shared.MASK_MONSTERSOLID)
+        trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, neworg, ent, MASK_MONSTERSOLID)
         # flyers don't go into water, swimmers don't leave it
         if ent.flags & local.FL_FLY and not ent.waterlevel:
-            if _contents_below(game, ent, trace) & shared.MASK_WATER:
+            if _contents_below(game, ent, trace) & MASK_WATER:
                 return False
         if ent.flags & local.FL_SWIM and ent.waterlevel < 2:
-            if not (_contents_below(game, ent, trace) & shared.MASK_WATER):
+            if not (_contents_below(game, ent, trace) & MASK_WATER):
                 return False
         if trace.fraction == 1:
             vectors.vector_copy(trace.endpos, ent.s.origin)
@@ -137,15 +138,15 @@ def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
     neworg[2] += stepsize
     vectors.vector_copy(neworg, end)
     end[2] -= stepsize * 2
-    trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, shared.MASK_MONSTERSOLID)
+    trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID)
     if trace.allsolid:
         return False
     if trace.startsolid:
         neworg[2] -= stepsize
-        trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, shared.MASK_MONSTERSOLID)
+        trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, MASK_MONSTERSOLID)
         if trace.allsolid or trace.startsolid:
             return False
-    if ent.waterlevel == 0 and _contents_below(game, ent, trace) & shared.MASK_WATER:
+    if ent.waterlevel == 0 and _contents_below(game, ent, trace) & MASK_WATER:
         return False  # not into water
     if trace.fraction == 1:
         if ent.flags & local.FL_PARTIALGROUND:
@@ -174,7 +175,7 @@ def change_yaw(ent: Any) -> None:
     """Turns towards the ideal yaw, by the yaw speed at most."""
     if not ent:
         return
-    current = angle_mod(ent.s.angles[shared.YAW])
+    current = angle_mod(ent.s.angles[YAW])
     ideal = ent.ideal_yaw
     if current == ideal:
         return
@@ -189,7 +190,7 @@ def change_yaw(ent: Any) -> None:
         move = min(move, speed)
     elif move < -speed:
         move = -speed
-    ent.s.angles[shared.YAW] = angle_mod(current + move)
+    ent.s.angles[YAW] = angle_mod(current + move)
 
 
 def _step_vector(yaw: float, dist: float) -> list:
@@ -208,7 +209,7 @@ def step_direction(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
     vectors.vector_copy(ent.s.origin, oldorigin)
     moved = move_step(game, ent, move, False)
     if moved:
-        delta = ent.s.angles[shared.YAW] - ent.ideal_yaw
+        delta = ent.s.angles[YAW] - ent.ideal_yaw
         if 45 < delta < 315:
             vectors.vector_copy(oldorigin, ent.s.origin)  # not turned far enough to step
     game.gi.linkentity(ent)
@@ -237,7 +238,7 @@ def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
         if tdir != turnaround and step_direction(game, actor, tdir, dist):
             return
     # along the axes, the longer first (or at random)
-    if (rand.randk() & 3) & 1 or abs(deltay) > abs(deltax):
+    if (game.random.randk() & 3) & 1 or abs(deltay) > abs(deltax):
         d[1], d[2] = d[2], d[1]
     for axis in (1, 2):
         if d[axis] != NO_DIRECTION and d[axis] != turnaround and step_direction(
@@ -246,7 +247,7 @@ def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
     # no direct way to the enemy
     if olddir != NO_DIRECTION and step_direction(game, actor, olddir, dist):
         return
-    directions = range(0, 316, 45) if rand.randk() & 1 else range(315, -1, -45)
+    directions = range(0, 316, 45) if game.random.randk() & 1 else range(315, -1, -45)
     for tdir in directions:
         if tdir != turnaround and step_direction(game, actor, tdir, dist):
             return
@@ -276,7 +277,7 @@ def move_to_goal(game: "Game", ent: Any, dist: float) -> None:
     if ent.enemy and close_enough(ent, ent.enemy, dist):
         return  # the next step would hit the enemy
     # bump around
-    if (rand.randk() & 3) == 1 or not step_direction(game, ent, ent.ideal_yaw, dist):
+    if (game.random.randk() & 3) == 1 or not step_direction(game, ent, ent.ideal_yaw, dist):
         if ent.inuse:
             new_chase_dir(game, ent, goal, dist)
 

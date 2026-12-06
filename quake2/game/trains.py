@@ -21,7 +21,8 @@ from quake2.game.movers import (
     move_calc,
     start_sound,
 )
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import EntityEvent
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -93,7 +94,7 @@ def train_next(game: "Game", self: Any) -> None:
         first = False
         vectors.vector_subtract(corner.s.origin, self.mins, self.s.origin)
         self.s.old_origin[:] = self.s.origin
-        self.s.event = shared.EntityEvent.OTHER_TELEPORT
+        self.s.event = EntityEvent.OTHER_TELEPORT
         game.gi.linkentity(self)
 
     self.moveinfo.wait = corner.wait

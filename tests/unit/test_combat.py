@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import DF_NO_FRIENDLY_FIRE
 from quake2.game import main
 from quake2.game import combat, items
 from quake2.game import local
@@ -161,7 +161,7 @@ def test_friendly_fire(world, monkeypatch):
     assert friend.health == 90 and main.game.means_of_death == (
         local.MOD_BLASTER | local.MOD_FRIENDLY_FIRE)
     monkeypatch.setattr(main.game, "dmflags",
-                        SimpleNamespace(value=shared.DF_NO_FRIENDLY_FIRE), raising=False)
+                        SimpleNamespace(value=DF_NO_FRIENDLY_FIRE), raising=False)
     hurt(friend, 10, attacker=player())
     assert friend.health == 90
 

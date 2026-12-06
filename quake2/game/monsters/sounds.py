@@ -6,7 +6,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.shared import rand, shared
+from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -53,5 +53,5 @@ class Footsteps:
             return
         if 0 in self.indexes:
             self.load(game)
-        sound = self.indexes[rand.randk() % len(self.indexes)]
-        game.gi.sound(ent, shared.CHAN_BODY, sound, self.volume, shared.ATTN_NORM, 0)
+        sound = self.indexes[game.random.randk() % len(self.indexes)]
+        game.gi.sound(ent, CHAN_BODY, sound, self.volume, ATTN_NORM, 0)

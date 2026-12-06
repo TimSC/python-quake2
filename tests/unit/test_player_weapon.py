@@ -6,7 +6,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.movement import BUTTON_ATTACK
 from quake2.game import main
 from quake2.game import local
 from quake2.game.player import weapon as p_weapon
@@ -72,7 +72,7 @@ def test_taking_up_then_idling(game):
 
 def test_firing_on_the_attack(game):
     ent = player(gunframe=9)
-    ent.client.buttons = shared.BUTTON_ATTACK
+    ent.client.buttons = BUTTON_ATTACK
     # to the first fire frame (activate_last + 1, 5), and fired in the same frame
     assert run(ent) == [5]
     assert (ent.client.ps.gunframe, ent.client.weaponstate) == (6, p_weapon.FIRING)
@@ -88,7 +88,7 @@ def test_no_ammo_clicks_and_changes(game):
     ent = player({"bullets": 10, "machinegun": 1, "shells": 1, "super shotgun": 1})
     ent.client.ammo_index = INDEX["cells"]
     ent.client.pers.weapon.quantity = 1
-    ent.client.buttons = shared.BUTTON_ATTACK
+    ent.client.buttons = BUTTON_ATTACK
     run(ent)
     assert game.sounds == ["weapons/noammo.wav"]
     # the super shotgun needs two shells: the machinegun before it

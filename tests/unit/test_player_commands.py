@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import DF_MODELTEAMS, DF_SKINTEAMS
 from quake2.game import main
 from quake2.game import commands, items
 from quake2.game import local
@@ -178,8 +178,8 @@ def test_unknown_commands_are_said(game):
 
 
 @pytest.mark.parametrize(("dmflags", "same"), [
-    (0, False), (shared.DF_MODELTEAMS, True),
-    (shared.DF_SKINTEAMS, False),  # as Yamagi: the whole model/skin is compared
+    (0, False), (DF_MODELTEAMS, True),
+    (DF_SKINTEAMS, False),  # as Yamagi: the whole model/skin is compared
 ])
 def test_teams(game, dmflags, same):
     game.main.game.dmflags.value = dmflags

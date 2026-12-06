@@ -15,7 +15,34 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.collision import Plane
+from quake2.shared.contents import (
+    CONTENTS_CURRENT_0,
+    CONTENTS_CURRENT_90,
+    CONTENTS_CURRENT_180,
+    CONTENTS_CURRENT_270,
+    CONTENTS_CURRENT_DOWN,
+    CONTENTS_CURRENT_UP,
+    CONTENTS_LADDER,
+    CONTENTS_SLIME,
+    CONTENTS_SOLID,
+    CONTENTS_WATER,
+    MASK_CURRENT,
+    MASK_WATER,
+    SURF_SLICK,
+)
+from quake2.shared.movement import (
+    MAXTOUCH,
+    PMF_DUCKED,
+    PMF_JUMP_HELD,
+    PMF_ON_GROUND,
+    PMF_TIME_LAND,
+    PMF_TIME_TELEPORT,
+    PMF_TIME_WATERJUMP,
+    PmType,
+)
+from quake2.shared.vectors import PITCH, ROLL, YAW, zero_vector
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -34,25 +61,21 @@ STOP_EPSILON = 0.1
 MIN_STEP_NORMAL = 0.7  # no stepping onto steeper slopes
 MAX_CLIP_PLANES = 5
 
-PMF_TIMERS = shared.PMF_TIME_WATERJUMP | shared.PMF_TIME_LAND | shared.PMF_TIME_TELEPORT
+PMF_TIMERS = PMF_TIME_WATERJUMP | PMF_TIME_LAND | PMF_TIME_TELEPORT
 
-PM_NORMAL = shared.PmType.NORMAL
-PM_SPECTATOR = shared.PmType.SPECTATOR
-PM_DEAD = shared.PmType.DEAD
-PM_GIB = shared.PmType.GIB
-PM_FREEZE = shared.PmType.FREEZE
+PM_NORMAL = PmType.NORMAL
+PM_SPECTATOR = PmType.SPECTATOR
+PM_DEAD = PmType.DEAD
+PM_GIB = PmType.GIB
+PM_FREEZE = PmType.FREEZE
 
 # the currents' directions by content
-CURRENTS = ((shared.CONTENTS_CURRENT_0, 0, 1), (shared.CONTENTS_CURRENT_90, 1, 1),
-            (shared.CONTENTS_CURRENT_180, 0, -1), (shared.CONTENTS_CURRENT_270, 1, -1),
-            (shared.CONTENTS_CURRENT_UP, 2, 1), (shared.CONTENTS_CURRENT_DOWN, 2, -1))
+CURRENTS = ((CONTENTS_CURRENT_0, 0, 1), (CONTENTS_CURRENT_90, 1, 1),
+            (CONTENTS_CURRENT_180, 0, -1), (CONTENTS_CURRENT_270, 1, -1),
+            (CONTENTS_CURRENT_UP, 2, 1), (CONTENTS_CURRENT_DOWN, 2, -1))
 
 # the order the snap tries the eight corners in
 JITTER_BITS = (0, 4, 1, 2, 3, 5, 6, 7)
-
-
-def _vec3() -> np.ndarray:
-    return np.zeros(3, dtype=np.float32)
 
 
 def _pm_type(pm_type: Any) -> int:
@@ -60,7 +83,7 @@ def _pm_type(pm_type: Any) -> int:
 
 
 def _current(contents: int) -> np.ndarray:
-    v = _vec3()
+    v = zero_vector()
     for flag, axis, sign in CURRENTS:
         if contents & flag:
             v[axis] += sign
@@ -90,16 +113,16 @@ class PlayerMovement:
         # configstring sets it
         self.airaccelerate = 0.0
         self.pm: Any = None
-        self.origin = _vec3()  # full float precision
-        self.velocity = _vec3()
-        self.forward = _vec3()
-        self.right = _vec3()
-        self.up = _vec3()
+        self.origin = zero_vector()  # full float precision
+        self.velocity = zero_vector()
+        self.forward = zero_vector()
+        self.right = zero_vector()
+        self.up = zero_vector()
         self.frametime = 0.0
         self.groundsurface: Any = None
-        self.groundplane = shared.Plane()
+        self.groundplane = Plane()
         self.groundcontents = 0
-        self.previous_origin = _vec3()
+        self.previous_origin = zero_vector()
         self.ladder = False
         self.underwater = False
 
@@ -109,13 +132,13 @@ class PlayerMovement:
             vector[:] = 0
         self.frametime = 0.0
         self.groundsurface = None
-        self.groundplane = shared.Plane()
+        self.groundplane = Plane()
         self.groundcontents = 0
         self.ladder = False
 
     def _touch(self, ent: Any) -> None:
         pm = self.pm
-        if pm.numtouch < shared.MAXTOUCH and ent is not None:
+        if pm.numtouch < MAXTOUCH and ent is not None:
             pm.touchents[pm.numtouch] = ent
             pm.numtouch += 1
 
@@ -124,10 +147,10 @@ class PlayerMovement:
         pm = self.pm
         primal_velocity = self.velocity.copy()
         numplanes = 0
-        planes = [_vec3() for _ in range(MAX_CLIP_PLANES)]
+        planes = [zero_vector() for _ in range(MAX_CLIP_PLANES)]
         time_left = self.frametime
         for _ in range(4):
-            end = _vec3()
+            end = zero_vector()
             for i in range(3):
                 end[i] = self.origin[i] + time_left * self.velocity[i]
             trace = pm.trace(self.origin, pm.mins, pm.maxs, end)
@@ -161,7 +184,7 @@ class PlayerMovement:
                 if numplanes != 2:
                     self.velocity[:] = 0
                     break
-                direction = _vec3()
+                direction = zero_vector()
                 vectors.cross_product(planes[0], planes[1], direction)
                 d = vectors.dot_product(direction, self.velocity)
                 vectors.vector_scale(direction, d, self.velocity)
@@ -229,7 +252,7 @@ class PlayerMovement:
 
         drop = 0.0
         on_ground = (pm.groundentity is not None and self.groundsurface is not None
-                     and not self.groundsurface.flags & shared.SURF_SLICK)
+                     and not self.groundsurface.flags & SURF_SLICK)
         if on_ground or self.ladder:
             control = STOPSPEED if speed < STOPSPEED else speed
             drop += control * FRICTION * self.frametime
@@ -271,7 +294,7 @@ class PlayerMovement:
         """The ladders', the water's currents and the conveyors'."""
         pm = self.pm
         if self.ladder and abs(self.velocity[2]) <= 200:
-            pitch = pm.viewangles[shared.PITCH]
+            pitch = pm.viewangles[PITCH]
             if pitch <= -15 and pm.cmd.forwardmove > 0:
                 wishvel[2] = 200
             elif pitch >= 15 and pm.cmd.forwardmove > 0:
@@ -289,7 +312,7 @@ class PlayerMovement:
                 elif wishvel[i] > 25:
                     wishvel[i] = 25
 
-        if pm.watertype & shared.MASK_CURRENT:
+        if pm.watertype & MASK_CURRENT:
             s = WATERSPEED
             if pm.waterlevel == 1 and pm.groundentity is not None:
                 s /= 2
@@ -309,7 +332,7 @@ class PlayerMovement:
 
     def _water_move(self) -> None:
         pm = self.pm
-        wishvel = _vec3()
+        wishvel = zero_vector()
         for i in range(3):
             wishvel[i] = self.forward[i] * pm.cmd.forwardmove + self.right[i] * pm.cmd.sidemove
         if not pm.cmd.forwardmove and not pm.cmd.sidemove and not pm.cmd.upmove:
@@ -338,12 +361,12 @@ class PlayerMovement:
         pm = self.pm
         fmove = pm.cmd.forwardmove
         smove = pm.cmd.sidemove
-        wishvel = _vec3()
+        wishvel = zero_vector()
         for i in range(2):
             wishvel[i] = self.forward[i] * fmove + self.right[i] * smove
         wishvel[2] = 0
         self._add_currents(wishvel)
-        maxspeed = DUCKSPEED if pm.s.pm_flags & shared.PMF_DUCKED else MAXSPEED
+        maxspeed = DUCKSPEED if pm.s.pm_flags & PMF_DUCKED else MAXSPEED
         wishdir, wishspeed = self._wish(wishvel, maxspeed)
 
         if self.ladder:
@@ -376,12 +399,12 @@ class PlayerMovement:
         is."""
         pm = self.pm
         # see if standing on something solid
-        point = _vec3()
+        point = zero_vector()
         point[0] = self.origin[0]
         point[1] = self.origin[1]
         point[2] = self.origin[2] - 0.25
         if self.velocity[2] > 180:  # going up too fast to land
-            pm.s.pm_flags &= ~shared.PMF_ON_GROUND
+            pm.s.pm_flags &= ~PMF_ON_GROUND
             pm.groundentity = None
         else:
             trace = pm.trace(self.origin, pm.mins, pm.maxs, point)
@@ -390,19 +413,19 @@ class PlayerMovement:
             self.groundcontents = trace.contents
             if trace.ent is None or (trace.plane.normal[2] < 0.7 and not trace.startsolid):
                 pm.groundentity = None
-                pm.s.pm_flags &= ~shared.PMF_ON_GROUND
+                pm.s.pm_flags &= ~PMF_ON_GROUND
             else:
                 pm.groundentity = trace.ent
                 # hitting solid ground ends a waterjump
-                if pm.s.pm_flags & shared.PMF_TIME_WATERJUMP:
+                if pm.s.pm_flags & PMF_TIME_WATERJUMP:
                     pm.s.pm_flags &= ~PMF_TIMERS
                     pm.s.pm_time = 0
-                if not pm.s.pm_flags & shared.PMF_ON_GROUND:
+                if not pm.s.pm_flags & PMF_ON_GROUND:
                     # just hit the ground
-                    pm.s.pm_flags |= shared.PMF_ON_GROUND
+                    pm.s.pm_flags |= PMF_ON_GROUND
                     # don't do landing time if we were just going down a slope
                     if self.velocity[2] < -200:
-                        pm.s.pm_flags |= shared.PMF_TIME_LAND
+                        pm.s.pm_flags |= PMF_TIME_LAND
                         # don't allow another jump for a little while
                         pm.s.pm_time = 25 if self.velocity[2] < -400 else 18
             self._touch(trace.ent)
@@ -414,28 +437,28 @@ class PlayerMovement:
         sample1 = sample2 / 2
         point[2] = self.origin[2] + pm.mins[2] + 1
         cont = pm.pointcontents(point)
-        if cont & shared.MASK_WATER:
+        if cont & MASK_WATER:
             pm.watertype = cont
             pm.waterlevel = 1
             point[2] = self.origin[2] + pm.mins[2] + sample1
             cont = pm.pointcontents(point)
-            if cont & shared.MASK_WATER:
+            if cont & MASK_WATER:
                 pm.waterlevel = 2
                 point[2] = self.origin[2] + pm.mins[2] + sample2
                 cont = pm.pointcontents(point)
-                if cont & shared.MASK_WATER:
+                if cont & MASK_WATER:
                     pm.waterlevel = 3
 
     def _check_jump(self) -> None:
         pm = self.pm
-        if pm.s.pm_flags & shared.PMF_TIME_LAND:
+        if pm.s.pm_flags & PMF_TIME_LAND:
             return  # hasn't been long enough since landing to jump again
         if pm.cmd.upmove < 10:
             # not holding jump
-            pm.s.pm_flags &= ~shared.PMF_JUMP_HELD
+            pm.s.pm_flags &= ~PMF_JUMP_HELD
             return
         # must wait for jump to be released
-        if pm.s.pm_flags & shared.PMF_JUMP_HELD:
+        if pm.s.pm_flags & PMF_JUMP_HELD:
             return
         if _pm_type(pm.s.pm_type) == PM_DEAD:
             return
@@ -444,16 +467,16 @@ class PlayerMovement:
             pm.groundentity = None
             if self.velocity[2] <= -300:
                 return
-            if pm.watertype == shared.CONTENTS_WATER:
+            if pm.watertype == CONTENTS_WATER:
                 self.velocity[2] = 100
-            elif pm.watertype == shared.CONTENTS_SLIME:
+            elif pm.watertype == CONTENTS_SLIME:
                 self.velocity[2] = 80
             else:
                 self.velocity[2] = 50
             return
         if pm.groundentity is None:
             return  # in air, so no effect
-        pm.s.pm_flags |= shared.PMF_JUMP_HELD
+        pm.s.pm_flags |= PMF_JUMP_HELD
         pm.groundentity = None
         self.velocity[2] += 270
         if self.velocity[2] < 270:
@@ -467,14 +490,14 @@ class PlayerMovement:
         self.ladder = False
 
         # check for ladder
-        flatforward = _vec3()
+        flatforward = zero_vector()
         flatforward[0] = self.forward[0]
         flatforward[1] = self.forward[1]
         vectors.vector_normalize(flatforward)
-        spot = _vec3()
+        spot = zero_vector()
         vectors.vector_ma(self.origin, 1, flatforward, spot)
         trace = pm.trace(self.origin, pm.mins, pm.maxs, spot)
-        if trace.fraction < 1 and trace.contents & shared.CONTENTS_LADDER:
+        if trace.fraction < 1 and trace.contents & CONTENTS_LADDER:
             self.ladder = True
 
         # check for water jump
@@ -482,7 +505,7 @@ class PlayerMovement:
             return
         vectors.vector_ma(self.origin, 30, flatforward, spot)
         spot[2] += 4
-        if not pm.pointcontents(spot) & shared.CONTENTS_SOLID:
+        if not pm.pointcontents(spot) & CONTENTS_SOLID:
             return
         spot[2] += 16
         if pm.pointcontents(spot):
@@ -490,7 +513,7 @@ class PlayerMovement:
         # jump out of water
         vectors.vector_scale(flatforward, 50, self.velocity)
         self.velocity[2] = 350
-        pm.s.pm_flags |= shared.PMF_TIME_WATERJUMP
+        pm.s.pm_flags |= PMF_TIME_WATERJUMP
         pm.s.pm_time = 255
 
     def _fly_move(self, doclip: bool) -> None:
@@ -518,7 +541,7 @@ class PlayerMovement:
         smove = pm.cmd.sidemove
         vectors.vector_normalize(self.forward)
         vectors.vector_normalize(self.right)
-        wishvel = _vec3()
+        wishvel = zero_vector()
         for i in range(3):
             wishvel[i] = self.forward[i] * fmove + self.right[i] * smove
         wishvel[2] += pm.cmd.upmove
@@ -535,7 +558,7 @@ class PlayerMovement:
             self.velocity[i] += accelspeed * wishdir[i]
 
         if doclip:
-            end = _vec3()
+            end = zero_vector()
             for i in range(3):
                 end[i] = self.origin[i] + self.frametime * self.velocity[i]
             trace = pm.trace(self.origin, pm.mins, pm.maxs, end)
@@ -559,17 +582,17 @@ class PlayerMovement:
             return
         pm.mins[2] = -24
         if pm_type == PM_DEAD:
-            pm.s.pm_flags |= shared.PMF_DUCKED
-        elif pm.cmd.upmove < 0 and pm.s.pm_flags & shared.PMF_ON_GROUND:
+            pm.s.pm_flags |= PMF_DUCKED
+        elif pm.cmd.upmove < 0 and pm.s.pm_flags & PMF_ON_GROUND:
             # duck
-            pm.s.pm_flags |= shared.PMF_DUCKED
-        elif pm.s.pm_flags & shared.PMF_DUCKED:
+            pm.s.pm_flags |= PMF_DUCKED
+        elif pm.s.pm_flags & PMF_DUCKED:
             # stand up if possible
             pm.maxs[2] = 32
             trace = pm.trace(self.origin, pm.mins, pm.maxs, self.origin)
             if not trace.allsolid:
-                pm.s.pm_flags &= ~shared.PMF_DUCKED
-        if pm.s.pm_flags & shared.PMF_DUCKED:
+                pm.s.pm_flags &= ~PMF_DUCKED
+        if pm.s.pm_flags & PMF_DUCKED:
             pm.maxs[2] = 4
             pm.viewheight = -2
         else:
@@ -592,8 +615,8 @@ class PlayerMovement:
         pm = self.pm
         if _pm_type(pm.s.pm_type) == PM_SPECTATOR:
             return True
-        origin = _vec3()
-        end = _vec3()
+        origin = zero_vector()
+        end = zero_vector()
         for i in range(3):
             origin[i] = end[i] = pm.s.origin[i] * 0.125
         return not pm.trace(origin, pm.mins, pm.maxs, end).allsolid
@@ -641,12 +664,12 @@ class PlayerMovement:
 
     def _clamp_angles(self) -> None:
         pm = self.pm
-        if pm.s.pm_flags & shared.PMF_TIME_TELEPORT:
+        if pm.s.pm_flags & PMF_TIME_TELEPORT:
             # the C adds these as ints
-            pm.viewangles[shared.YAW] = vectors.short_to_angle(
-                int(pm.cmd.angles[shared.YAW]) + int(pm.s.delta_angles[shared.YAW]))
-            pm.viewangles[shared.PITCH] = 0
-            pm.viewangles[shared.ROLL] = 0
+            pm.viewangles[YAW] = vectors.short_to_angle(
+                int(pm.cmd.angles[YAW]) + int(pm.s.delta_angles[YAW]))
+            pm.viewangles[PITCH] = 0
+            pm.viewangles[ROLL] = 0
         else:
             # circularly clamp the angles with deltas, as shorts
             for i in range(3):
@@ -654,11 +677,11 @@ class PlayerMovement:
                 temp = ((temp + 0x8000) & 0xFFFF) - 0x8000
                 pm.viewangles[i] = vectors.short_to_angle(temp)
             # don't let the player look up or down more than 90 degrees
-            pitch = pm.viewangles[shared.PITCH]
+            pitch = pm.viewangles[PITCH]
             if 89 < pitch < 180:
-                pm.viewangles[shared.PITCH] = 89
+                pm.viewangles[PITCH] = 89
             elif 180 <= pitch < 271:
-                pm.viewangles[shared.PITCH] = 271
+                pm.viewangles[PITCH] = 271
         vectors.angle_vectors(pm.viewangles, self.forward, self.right, self.up)
 
     def _demo_view_height(self) -> None:
@@ -666,18 +689,18 @@ class PlayerMovement:
         if pm.s.pm_type == PM_GIB:
             pm.viewheight = 8
         else:
-            pm.viewheight = -2 if pm.s.pm_flags & shared.PMF_DUCKED else 22
+            pm.viewheight = -2 if pm.s.pm_flags & PMF_DUCKED else 22
 
     def _demo_water_level(self) -> None:
         pm = self.pm
-        point = _vec3()
+        point = zero_vector()
         point[0] = self.origin[0]
         point[1] = self.origin[1]
         point[2] = self.origin[2] + pm.viewheight
         pm.waterlevel = 0
         pm.watertype = 0
         cont = pm.pointcontents(point)
-        if cont & shared.MASK_WATER:
+        if cont & MASK_WATER:
             pm.waterlevel = 3
             pm.watertype = cont
 
@@ -759,9 +782,9 @@ class PlayerMovement:
             else:
                 pm.s.pm_time -= msec
 
-        if pm.s.pm_flags & shared.PMF_TIME_TELEPORT:
+        if pm.s.pm_flags & PMF_TIME_TELEPORT:
             pass  # teleport pause stays exactly in place
-        elif pm.s.pm_flags & shared.PMF_TIME_WATERJUMP:
+        elif pm.s.pm_flags & PMF_TIME_WATERJUMP:
             # waterjump has no control, but falls
             self.velocity[2] -= pm.s.gravity * self.frametime
             if self.velocity[2] < 0:
@@ -775,11 +798,11 @@ class PlayerMovement:
             if pm.waterlevel >= 2:
                 self._water_move()
             else:
-                angles = _vec3()
+                angles = zero_vector()
                 angles[:] = pm.viewangles
-                if angles[shared.PITCH] > 180:
-                    angles[shared.PITCH] -= 360
-                angles[shared.PITCH] /= 3
+                if angles[PITCH] > 180:
+                    angles[PITCH] -= 360
+                angles[PITCH] /= 3
                 vectors.angle_vectors(angles, self.forward, self.right, self.up)
                 self._air_move()
 

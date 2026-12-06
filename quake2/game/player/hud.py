@@ -10,7 +10,31 @@ from typing import TYPE_CHECKING, Any
 from quake2.game import items, local, utils
 from quake2.game.edict import SOLID_NOT
 from quake2.game.player import client as p_client
-from quake2.shared import rand, shared, text
+from quake2.shared import text
+from quake2.shared.effects import RDF_UNDERWATER
+from quake2.shared.game_api import (
+    ATTN_NORM,
+    CHAN_ITEM,
+    STAT_AMMO,
+    STAT_AMMO_ICON,
+    STAT_ARMOR,
+    STAT_ARMOR_ICON,
+    STAT_CHASE,
+    STAT_FRAGS,
+    STAT_HEALTH,
+    STAT_HEALTH_ICON,
+    STAT_HELPICON,
+    STAT_LAYOUTS,
+    STAT_PICKUP_ICON,
+    STAT_PICKUP_STRING,
+    STAT_SELECTED_ICON,
+    STAT_SELECTED_ITEM,
+    STAT_SPECTATOR,
+    STAT_TIMER,
+    STAT_TIMER_ICON,
+)
+from quake2.shared.limits import CS_PLAYERSKINS, MAX_ITEMS
+from quake2.shared.movement import PmType
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -44,10 +68,10 @@ def move_client_to_intermission(game: "Game", ent: Any) -> None:
     for axis in range(3):
         client.ps.pmove.origin[axis] = level.intermission_origin[axis] * 8
     client.ps.viewangles[:] = level.intermission_angle
-    client.ps.pmove.pm_type = shared.PmType.FREEZE
+    client.ps.pmove.pm_type = PmType.FREEZE
     client.ps.gunindex = 0
     client.ps.blend[3] = 0
-    client.ps.rdflags &= ~shared.RDF_UNDERWATER
+    client.ps.rdflags &= ~RDF_UNDERWATER
 
     # the powerups end
     client.quad_framenum = client.invincible_framenum = 0
@@ -77,7 +101,7 @@ def _intermission_spot(game: "Game") -> Any:
         return (find(None, "classname", "info_player_start")
                 or find(None, "classname", "info_player_deathmatch"))
     # one of the first four
-    for _ in range(rand.randk() & 3):
+    for _ in range(game.random.randk() & 3):
         spot = find(spot, "classname", "info_player_intermission")
         if not spot:  # round to the first
             spot = find(spot, "classname", "info_player_intermission")
@@ -188,7 +212,7 @@ def inventory_message(game: "Game", ent: Any) -> None:
     if ent is None:
         return
     game.gi.write_byte(local.SVC_INVENTORY)
-    for count in ent.client.pers.inventory[:shared.MAX_ITEMS]:
+    for count in ent.client.pers.inventory[:MAX_ITEMS]:
         game.gi.write_short(count)
 
 
@@ -197,8 +221,8 @@ def _set_selected_item_stats(game: "Game", client: Any) -> None:
     item = items.get_item_by_index(game, selected)
     if selected <= 0 or selected >= len(game.items):
         selected = -1
-    client.ps.stats[shared.STAT_SELECTED_ITEM] = selected
-    client.ps.stats[shared.STAT_SELECTED_ICON] = (
+    client.ps.stats[STAT_SELECTED_ITEM] = selected
+    client.ps.stats[STAT_SELECTED_ICON] = (
         game.gi.imageindex(item.icon) if item and item.icon else 0)
 
 
@@ -219,20 +243,20 @@ def _set_armor_stats(game: "Game", ent: Any) -> None:
         if cells == 0:
             # out of cells for the power armor
             ent.flags &= ~local.FL_POWER_ARMOR
-            gi.sound(ent, shared.CHAN_ITEM, gi.soundindex("misc/power2.wav"), 1,
-                     shared.ATTN_NORM, 0)
+            gi.sound(ent, CHAN_ITEM, gi.soundindex("misc/power2.wav"), 1,
+                     ATTN_NORM, 0)
             power_armor = 0
     index = items.armor_index(game, ent)
     if power_armor and (not index or (game.level.framenum & 8)):
         # flashing between the power armor and the other armor
-        stats[shared.STAT_ARMOR_ICON] = gi.imageindex("i_powershield")
-        stats[shared.STAT_ARMOR] = cells
+        stats[STAT_ARMOR_ICON] = gi.imageindex("i_powershield")
+        stats[STAT_ARMOR] = cells
     elif index:
-        stats[shared.STAT_ARMOR_ICON] = gi.imageindex(items.get_item_by_index(game, index).icon)
-        stats[shared.STAT_ARMOR] = ent.client.pers.inventory[index]
+        stats[STAT_ARMOR_ICON] = gi.imageindex(items.get_item_by_index(game, index).icon)
+        stats[STAT_ARMOR] = ent.client.pers.inventory[index]
     else:
-        stats[shared.STAT_ARMOR_ICON] = 0
-        stats[shared.STAT_ARMOR] = 0
+        stats[STAT_ARMOR_ICON] = 0
+        stats[STAT_ARMOR] = 0
 
 
 def _help_icon(game: "Game", client: Any) -> int:
@@ -253,29 +277,29 @@ def set_stats(game: "Game", ent: Any) -> None:
     gi, level, client = game.gi, game.level, ent.client
     stats = client.ps.stats
 
-    stats[shared.STAT_HEALTH_ICON] = level.pic_health
-    stats[shared.STAT_HEALTH] = max(ent.health, -99)
+    stats[STAT_HEALTH_ICON] = level.pic_health
+    stats[STAT_HEALTH] = max(ent.health, -99)
 
     if not client.ammo_index:
-        stats[shared.STAT_AMMO_ICON] = 0
-        stats[shared.STAT_AMMO] = 0
+        stats[STAT_AMMO_ICON] = 0
+        stats[STAT_AMMO] = 0
     else:
-        stats[shared.STAT_AMMO_ICON] = gi.imageindex(game.items[client.ammo_index].icon)
-        stats[shared.STAT_AMMO] = client.pers.inventory[client.ammo_index]
+        stats[STAT_AMMO_ICON] = gi.imageindex(game.items[client.ammo_index].icon)
+        stats[STAT_AMMO] = client.pers.inventory[client.ammo_index]
 
     _set_armor_stats(game, ent)
 
     if level.time > client.pickup_msg_time:
-        stats[shared.STAT_PICKUP_ICON] = 0
-        stats[shared.STAT_PICKUP_STRING] = 0
+        stats[STAT_PICKUP_ICON] = 0
+        stats[STAT_PICKUP_STRING] = 0
 
-    stats[shared.STAT_TIMER_ICON] = 0
-    stats[shared.STAT_TIMER] = 0
+    stats[STAT_TIMER_ICON] = 0
+    stats[STAT_TIMER] = 0
     for field, icon in POWERUP_TIMERS:
         until = getattr(client, field)
         if until > level.framenum:
-            stats[shared.STAT_TIMER_ICON] = gi.imageindex(icon)
-            stats[shared.STAT_TIMER] = (until - level.framenum) // 10
+            stats[STAT_TIMER_ICON] = gi.imageindex(icon)
+            stats[STAT_TIMER] = (until - level.framenum) // 10
             break
 
     _set_selected_item_stats(game, client)
@@ -284,10 +308,10 @@ def set_stats(game: "Game", ent: Any) -> None:
         scores = bool(client.pers.health <= 0 or level.intermissiontime or client.showscores)
     else:
         scores = bool(client.showscores or client.showhelp)
-    stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
-    stats[shared.STAT_FRAGS] = client.resp.score
-    stats[shared.STAT_HELPICON] = _help_icon(game, client)
-    stats[shared.STAT_SPECTATOR] = 0
+    stats[STAT_LAYOUTS] = _layouts(client, scores)
+    stats[STAT_FRAGS] = client.resp.score
+    stats[STAT_HELPICON] = _help_icon(game, client)
+    stats[STAT_SPECTATOR] = 0
 
 
 def check_chase_stats(game: "Game", ent: Any) -> None:
@@ -308,14 +332,14 @@ def set_spectator_stats(game: "Game", ent: Any) -> None:
     client = ent.client
     if not client.chase_target:
         set_stats(game, ent)
-    client.ps.stats[shared.STAT_SPECTATOR] = 1
+    client.ps.stats[STAT_SPECTATOR] = 1
     # a spectator's layouts are its own
     scores = bool(client.pers.health <= 0 or game.level.intermissiontime
                   or client.showscores)
-    client.ps.stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
+    client.ps.stats[STAT_LAYOUTS] = _layouts(client, scores)
     target = client.chase_target
     if target and target.inuse:
-        client.ps.stats[shared.STAT_CHASE] = (
-            shared.CS_PLAYERSKINS + game.edicts.index(target) - 1)
+        client.ps.stats[STAT_CHASE] = (
+            CS_PLAYERSKINS + game.edicts.index(target) - 1)
     else:
-        client.ps.stats[shared.STAT_CHASE] = 0
+        client.ps.stats[STAT_CHASE] = 0

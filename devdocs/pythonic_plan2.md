@@ -1012,17 +1012,58 @@ by accident.
   - **Tests:** `tests/unit/test_layers.py` checks both rules: `quake2.shared`
     imports only itself, the server and the engine don't import the
     client, and importing the server loads no client module or pyglet.
+  - **Checked:** the unit tests (1000), ruff, mypy; every module imported
+    first (the same one fails); the engine suite (only `static`'s 14), the
+    harnesses (`rand` against the C too); the game and console logs, a demo
+    byte for byte, gl1 and gl3 frames (41 of 41) and a save from the old
+    tree: identical; the timedemo 76.2 to 77.5 fps.
+  - **Done, the game uses only its API and `quake2.shared`:**
+    - The passwords and the spectator limit are read from the game's own
+      cvars (`game.password`, `game.spectator_password`,
+      `game.maxspectators`, from `gi.cvar`), not `engine.cvars`.
+    - The build's system, architecture and date are in
+      `quake2/shared/build.py` (Yamagi's build system gives them to the
+      engine and the game alike), not `engine/protocol.py`.
+    - `test_layers.py` checks it: the game imports only `quake2.game` and
+      `quake2.shared`, anywhere in its code.
+  - **Done, `shared.py` split by topic:** `limits` (the limits and the
+    config strings' indexes), `contents` (contents, surface flags, masks),
+    `collision` (planes, surfaces, inline models, traces), `movement`
+    (`PmoveState`, `UserCmd`, `Pmove` and their flags), `effects` (entity
+    effects, render flags, muzzle flashes, temp entities, entity events) and
+    `game_api` (print levels, multicasts, cvars, sound channels, stats,
+    dmflags, the entity and player states). Its users import the names from
+    them (`from quake2.shared.contents import MASK_SHOT`).
+    - Names it repeated went: `PITCH`, `YAW`, `ROLL` (in `vectors`), the
+      info strings' limits (in `infostring`), and the engine's error and
+      print levels and the directory listing's flags (in `engine/protocol.py`,
+      Yamagi's common.h, where the engine and the client use them).
+    - `vectors.zero_vector()` makes a new float32 zero vector (the structs'
+      defaults, and the movement code's, which had its own copy).
+  - **Checked:** the unit tests (1001), ruff, mypy; every module imported
+    first; the engine suite (only `static`'s 14), the harnesses; the logs,
+    the demo, the frames and the save: identical; the timedemo 77.2 to 78.1
+    fps.
+  - **Done, the game's own random numbers (a change on purpose):** Yamagi's
+    game library links its own copy of rand.c, so the game's generator is
+    fresh each time the library is loaded, and GetGameAPI seeds it
+    (`g_main.c`); the engine seeds its own (`frame.c`). The port's game drew
+    from the engine's, reseeding it from wherever the engine had got to.
+    - `Game.random` is the game's generator; `get_game_api` makes a fresh,
+      seeded one each time. `local.random(game)`, `local.crandom(game)` and
+      `game.random.randk()` draw from it (the helpers that use it,
+      `_spread_end`, `random_avelocity`, `velocity_for_damage` and
+      `mutant_check_jump`, take the game). `rand.generator()` is the
+      engine's alone.
+    - `test_game_api.py` checks that each load starts with the C's first
+      seeded numbers, whatever the engine has drawn.
+    - **Checked:** the unit tests (1002), ruff, mypy; the engine suite (only
+      `static`'s 14), the harnesses; the timedemo 77.0 to 78.2 fps. The game
+      log, the demo, the frames and the save now differ from the old tree's,
+      from the first frame: the `func_timer`s' random waits. With the game
+      pointed back at the engine's generator for a check, all of them were
+      identical again, so the generator is the only difference.
   - **Left:**
-    - The game still reaches the engine in two places: the passwords
-      through `engine.cvars` (the game's cvars would do), and the build's
-      date, system and architecture from `engine.protocol` (constants for
-      the save games). Then the game would use only `quake2.shared` and
-      `gi`, which `test_layers.py` could check.
-    - The game's random numbers: Yamagi's game library has its own copy of
-      the generator; the port's game and engine share one. Check the C
-      and the harness before changing it: the sequences would change.
-    - `shared/shared.py` (675 lines) holds the game API's structs, the
-      protocol's enums and some 250 constants; it could be split by topic.
     - The 267 imports made inside functions, mostly in `client/main.py`,
       `menu/menus.py`, `engine/engine.py` and `server/main.py`: they avoid
       cycles through the modules that import those owners.

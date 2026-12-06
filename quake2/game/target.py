@@ -16,8 +16,20 @@ import numpy as np
 from quake2.game import combat, local, spawn, utils, weapon
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
 from quake2.game.player import hud as p_hud
-from quake2.shared import shared, text, vectors
-from quake2.shared.shared import Multicast, TempEvent
+from quake2.shared import text, vectors
+from quake2.shared.contents import CONTENTS_DEADMONSTER, CONTENTS_MONSTER, CONTENTS_SOLID
+from quake2.shared.effects import EF_BLASTER, RF_BEAM, RF_TRANSLUCENT, TempEvent
+from quake2.shared.game_api import (
+    ATTN_NONE,
+    ATTN_NORM,
+    CHAN_AUTO,
+    CHAN_RELIABLE,
+    CHAN_VOICE,
+    DF_ALLOW_EXIT,
+    PRINT_HIGH,
+    Multicast,
+)
+from quake2.shared.limits import CS_CDTRACK, CS_LIGHTS
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -39,7 +51,7 @@ SECRET_SOUND = "misc/secret.wav"
 LASER_COLOURS = ((2, 0xF2F2F0F0), (4, 0xD0D1D2D3), (8, 0xF3F3F1F1), (16, 0xDCDDDEDF),
                  (32, 0xE0E1E2E3))
 LASER_RANGE = 2048
-LASER_CONTENTS = shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_DEADMONSTER
+LASER_CONTENTS = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER
 
 
 def _origin(ent: Any) -> str:
@@ -88,9 +100,9 @@ def use_target_speaker(game: "Game", ent: Any, other: Any, activator: Any) -> No
     if ent.spawnflags & (SPEAKER_LOOPED_ON | SPEAKER_LOOPED_OFF):
         ent.s.sound = 0 if ent.s.sound else ent.noise_index
         return
-    channel = shared.CHAN_VOICE
+    channel = CHAN_VOICE
     if ent.spawnflags & SPEAKER_RELIABLE:
-        channel |= shared.CHAN_RELIABLE
+        channel |= CHAN_RELIABLE
     # positioned: the speaker is invisible, so it isn't sent to the clients
     game.gi.positioned_sound(ent.s.origin, ent, channel, ent.noise_index, ent.volume,
                              ent.attenuation, 0)
@@ -166,7 +178,7 @@ def spawn_target_help(game: "Game", ent: Any) -> None:
 def use_target_secret(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
+    game.gi.sound(ent, CHAN_VOICE, ent.noise_index, 1, ATTN_NORM, 0)
     game.level.found_secrets += 1
     utils.use_targets(game, ent, activator)
     utils.free_edict(game, ent)
@@ -195,10 +207,10 @@ def use_target_goal(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     level = game.level
-    game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
+    game.gi.sound(ent, CHAN_VOICE, ent.noise_index, 1, ATTN_NORM, 0)
     level.found_goals += 1
     if level.found_goals == level.total_goals:
-        game.gi.configstring(shared.CS_CDTRACK, "0")  # the music stops
+        game.gi.configstring(CS_CDTRACK, "0")  # the music stops
     utils.use_targets(game, ent, activator)
     utils.free_edict(game, ent)
 
@@ -254,7 +266,7 @@ def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) 
         return  # already exiting
     if not game.deathmatch.value and not game.coop.value and edicts[1].health <= 0:
         return  # not when the player is dead
-    if (game.deathmatch.value and not (int(game.dmflags.value) & shared.DF_ALLOW_EXIT)
+    if (game.deathmatch.value and not (int(game.dmflags.value) & DF_ALLOW_EXIT)
             and other is not edicts[0]):
         # no exiting deathmatch: whoever tries dies. The port spared the first
         # player instead of the world
@@ -262,7 +274,7 @@ def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) 
                           vectors.ORIGIN, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
         return
     if game.deathmatch.value and activator and activator.client:
-        game.gi.bprintf(shared.PRINT_HIGH, "%s exited the level.\n",
+        game.gi.bprintf(PRINT_HIGH, "%s exited the level.\n",
                         activator.client.pers.netname)
     if "*" in self.map:  # a new unit: the cross-level triggers are cleared
         game.persistent.serverflags &= ~local.SFL_CROSS_TRIGGER_MASK
@@ -350,8 +362,8 @@ def use_target_blaster(game: "Game", self: Any, other: Any, activator: Any) -> N
     if not self:
         return
     weapon.fire_blaster(game, self, self.s.origin, self.movedir, self.dmg, self.speed,
-                          shared.EF_BLASTER, local.MOD_TARGET_BLASTER)
-    game.gi.sound(self, shared.CHAN_VOICE, self.noise_index, 1, shared.ATTN_NORM, 0)
+                          EF_BLASTER, local.MOD_TARGET_BLASTER)
+    game.gi.sound(self, CHAN_VOICE, self.noise_index, 1, ATTN_NORM, 0)
 
 
 def spawn_target_blaster(game: "Game", self: Any) -> None:
@@ -482,7 +494,7 @@ def target_laser_start(game: "Game", self: Any) -> None:
         return
     self.movetype = local.MOVETYPE_NONE
     self.solid = SOLID_NOT
-    self.s.renderfx |= shared.RF_BEAM | shared.RF_TRANSLUCENT
+    self.s.renderfx |= RF_BEAM | RF_TRANSLUCENT
     self.s.modelindex = 1  # must be non-zero to be sent
     self.s.frame = 16 if self.spawnflags & LASER_FAT else 4  # the diameter
     for flag, skin in LASER_COLOURS:
@@ -529,7 +541,7 @@ def target_lightramp_think(game: "Game", self: Any) -> None:
     level = game.level
     elapsed = level.time - self.timestamp
     style = chr(ord("a") + int(self.movedir[0] + elapsed / local.FRAMETIME * self.movedir[2]))
-    game.gi.configstring(shared.CS_LIGHTS + self.enemy.style, style)
+    game.gi.configstring(CS_LIGHTS + self.enemy.style, style)
     if elapsed < self.speed:
         self.nextthink = level.time + local.FRAMETIME
     elif self.spawnflags & LIGHTRAMP_TOGGLE:
@@ -597,8 +609,8 @@ def target_earthquake_think(game: "Game", self: Any) -> None:
         return
     level = game.level
     if self.last_move_time < level.time:
-        game.gi.positioned_sound(self.s.origin, self, shared.CHAN_AUTO, self.noise_index,
-                                 1.0, shared.ATTN_NONE, 0)
+        game.gi.positioned_sound(self.s.origin, self, CHAN_AUTO, self.noise_index,
+                                 1.0, ATTN_NONE, 0)
         self.last_move_time = level.time + 0.5
     edicts = game.edicts
     for index in range(1, game.exports.num_edicts):
@@ -606,8 +618,8 @@ def target_earthquake_think(game: "Game", self: Any) -> None:
         if not ent.inuse or not ent.client or not ent.groundentity:
             continue
         ent.groundentity = None
-        ent.velocity[0] += local.crandom() * 150
-        ent.velocity[1] += local.crandom() * 150
+        ent.velocity[0] += local.crandom(game) * 150
+        ent.velocity[1] += local.crandom(game) * 150
         ent.velocity[2] = self.speed * (100.0 / ent.mass)
     if level.time < self.timestamp:
         self.nextthink = level.time + local.FRAMETIME

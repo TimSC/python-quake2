@@ -20,8 +20,23 @@ from q2data import md2 as q2md2
 from quake2.client import state
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
-from quake2.shared import shared, text
+from quake2.shared import text
+from quake2.shared.limits import (
+    CS_IMAGES,
+    CS_MAPCHECKSUM,
+    CS_MODELS,
+    CS_PLAYERSKINS,
+    CS_SKY,
+    CS_SOUNDS,
+    MAX_CLIENTS,
+    MAX_IMAGES,
+    MAX_MODELS,
+    MAX_OSPATH,
+    MAX_QPATH,
+    MAX_SOUNDS,
+)
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -32,7 +47,7 @@ PLAYER_FILES = ("{model}/tris.md2", "{model}/weapon.md2", "{model}/weapon.pcx",
 PLAYER_MULT = len(PLAYER_FILES)
 # the stages after the configstrings: ENV_CNT the map's checksum, then the
 # sky's six sides (each a .tga and a .pcx), then the textures
-ENV_CNT = shared.CS_PLAYERSKINS + shared.MAX_CLIENTS * PLAYER_MULT
+ENV_CNT = CS_PLAYERSKINS + MAX_CLIENTS * PLAYER_MULT
 TEXTURE_CNT = ENV_CNT + 13
 SKY_SIDES = ("rt", "bk", "lf", "ft", "up", "dn")
 DONE = TEXTURE_CNT + 999
@@ -66,7 +81,7 @@ class Precacher:
 
     def reset(self) -> None:
         """Starts the checks again from the map."""
-        self.check = shared.CS_MODELS
+        self.check = CS_MODELS
         self.model = None
         self.model_skin = 0
 
@@ -154,7 +169,7 @@ class Precacher:
         configstrings = self.client.level.configstrings
         if not engine.server.cvars.allow_download_models.value:
             return True
-        end = shared.CS_MODELS + shared.MAX_MODELS
+        end = CS_MODELS + MAX_MODELS
         while p.check < end and configstrings[p.check]:
             name = configstrings[p.check]
             if name[0] in "*#":
@@ -206,11 +221,11 @@ class Precacher:
         """Each player's model, weapon model and skin, and skin and icon."""
         p = self
         configstrings = self.client.level.configstrings
-        end = shared.CS_PLAYERSKINS + shared.MAX_CLIENTS * PLAYER_MULT
+        end = CS_PLAYERSKINS + MAX_CLIENTS * PLAYER_MULT
         while p.check < end:
-            player, first = divmod(p.check - shared.CS_PLAYERSKINS, PLAYER_MULT)
-            next_player = shared.CS_PLAYERSKINS + (player + 1) * PLAYER_MULT
-            userinfo = configstrings[shared.CS_PLAYERSKINS + player]
+            player, first = divmod(p.check - CS_PLAYERSKINS, PLAYER_MULT)
+            next_player = CS_PLAYERSKINS + (player + 1) * PLAYER_MULT
+            userinfo = configstrings[CS_PLAYERSKINS + player]
             if not userinfo:
                 p.check = next_player
                 continue
@@ -223,7 +238,7 @@ class Precacher:
             for n in range(first, PLAYER_MULT):
                 name = "players/" + PLAYER_FILES[n].format(model=model, skin=skin)
                 if not self.check_or_download(name):
-                    p.check = shared.CS_PLAYERSKINS + player * PLAYER_MULT + n + 1
+                    p.check = CS_PLAYERSKINS + player * PLAYER_MULT + n + 1
                     return False
             p.check = next_player
         return True
@@ -233,26 +248,26 @@ class Precacher:
         p = self
         cvars = engine.server.cvars
         cl = self.client.level
-        if p.check == shared.CS_MODELS:
+        if p.check == CS_MODELS:
             # the map
-            p.check = shared.CS_MODELS + 2  # 0 isn't used
+            p.check = CS_MODELS + 2  # 0 isn't used
             if cvars.allow_download_maps.value and not self.check_or_download(
-                    cl.configstrings[shared.CS_MODELS + 1]):
+                    cl.configstrings[CS_MODELS + 1]):
                 return False
-        if shared.CS_MODELS <= p.check < shared.CS_MODELS + shared.MAX_MODELS:
+        if CS_MODELS <= p.check < CS_MODELS + MAX_MODELS:
             if not self._check_models():
                 return False
-            p.check = shared.CS_SOUNDS
-        if shared.CS_SOUNDS <= p.check < shared.CS_SOUNDS + shared.MAX_SOUNDS:
+            p.check = CS_SOUNDS
+        if CS_SOUNDS <= p.check < CS_SOUNDS + MAX_SOUNDS:
             if cvars.allow_download_sounds.value and not self._check_named(
-                    shared.CS_SOUNDS, shared.MAX_SOUNDS, "sound/{}", skip="*"):
+                    CS_SOUNDS, MAX_SOUNDS, "sound/{}", skip="*"):
                 return False
-            p.check = shared.CS_IMAGES
-        if shared.CS_IMAGES <= p.check < shared.CS_IMAGES + shared.MAX_IMAGES:
-            if not self._check_named(shared.CS_IMAGES, shared.MAX_IMAGES, "pics/{}.pcx"):
+            p.check = CS_IMAGES
+        if CS_IMAGES <= p.check < CS_IMAGES + MAX_IMAGES:
+            if not self._check_named(CS_IMAGES, MAX_IMAGES, "pics/{}.pcx"):
                 return False
-            p.check = shared.CS_PLAYERSKINS
-        if shared.CS_PLAYERSKINS <= p.check < ENV_CNT and cvars.allow_download_players.value:
+            p.check = CS_PLAYERSKINS
+        if CS_PLAYERSKINS <= p.check < ENV_CNT and cvars.allow_download_players.value:
             return self._check_player_files()
         return True
 
@@ -263,7 +278,7 @@ class Precacher:
         allowed = cvars.allow_download.value and cvars.allow_download_maps.value
         if ENV_CNT < p.check < TEXTURE_CNT:
             if allowed:
-                sky = self.client.level.configstrings[shared.CS_SKY]
+                sky = self.client.level.configstrings[CS_SKY]
                 while p.check < TEXTURE_CNT:
                     n = p.check - ENV_CNT - 1
                     p.check += 1
@@ -286,7 +301,7 @@ class Precacher:
 
     def _set_url_style(self) -> None:
         """The HTTP quirks for the fallback's iteration."""
-        gamedir = self.client.level.gamedir[:shared.MAX_QPATH - 1]
+        gamedir = self.client.level.gamedir[:MAX_QPATH - 1]
         if self.iteration == 0:
             # r1q2-style URLs
             self.client.http_downloads.quirks.gamedir = gamedir
@@ -325,12 +340,12 @@ class Precacher:
         # the configstrings' files are here
         if not p.dont_restart_texture_stage:
             p.check = ENV_CNT + 1
-        _, map_checksum = engine.collision.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
+        _, map_checksum = engine.collision.load_map(cl.configstrings[CS_MODELS + 1], True)
         # the server's is a signed int
-        if map_checksum != text.parse_int(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
-            printing.error(shared.ERR_DROP,
+        if map_checksum != text.parse_int(cl.configstrings[CS_MAPCHECKSUM]) & 0xFFFFFFFF:
+            printing.error(ERR_DROP,
                            "Local map version differs from server: %s != '%s'\n",
-                           map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
+                           map_checksum, cl.configstrings[CS_MAPCHECKSUM])
             return
         if not self._check_map_files() or self.client.http_downloads.pending():
             return
@@ -350,7 +365,7 @@ class Precacher:
         if engine.commands.argc() != 2:
             printing.printf("Usage: download <filename>\n")
             return
-        filename = engine.commands.arg(1)[:shared.MAX_OSPATH - 1]
+        filename = engine.commands.arg(1)[:MAX_OSPATH - 1]
         if self._filtered(filename):
             return
         cls = self.client.persistent

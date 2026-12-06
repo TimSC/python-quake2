@@ -21,8 +21,36 @@ from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTE
 from quake2.game.local import SVC_TEMP_ENTITY
 from quake2.game.monsters import ai
 from quake2.game.player import weapon as p_weapon
-from quake2.shared import rand, shared, vectors
-from quake2.shared.shared import Multicast, TempEvent
+from quake2.shared import vectors
+from quake2.shared.contents import (
+    CONTENTS_DEADMONSTER,
+    CONTENTS_LAVA,
+    CONTENTS_MONSTER,
+    CONTENTS_SLIME,
+    CONTENTS_SOLID,
+    CONTENTS_WATER,
+    MASK_SHOT,
+    MASK_WATER,
+    SURF_FLOWING,
+    SURF_SKY,
+    SURF_TRANS33,
+    SURF_TRANS66,
+    SURF_WARP,
+)
+from quake2.shared.effects import (
+    EF_ANIM_ALLFAST,
+    EF_BFG,
+    EF_GRENADE,
+    EF_ROCKET,
+    RF_NOSHADOW,
+    SPLASH_BLUE_WATER,
+    SPLASH_BROWN_WATER,
+    SPLASH_LAVA,
+    SPLASH_SLIME,
+    SPLASH_UNKNOWN,
+    TempEvent,
+)
+from quake2.shared.game_api import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, Multicast
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -33,10 +61,10 @@ HAND_GRENADE = 1  # a grenade's spawnflags
 HELD_GRENADE = 2
 SHOT_RANGE = 8192
 BFG_LASER_RANGE = 256
-NO_DEBRIS_SURFACES = (shared.SURF_WARP | shared.SURF_TRANS33 | shared.SURF_TRANS66
-                      | shared.SURF_FLOWING)
-SPLASH_COLOURS = ((shared.CONTENTS_SLIME, shared.SPLASH_SLIME),
-                  (shared.CONTENTS_LAVA, shared.SPLASH_LAVA))
+NO_DEBRIS_SURFACES = (SURF_WARP | SURF_TRANS33 | SURF_TRANS66
+                      | SURF_FLOWING)
+SPLASH_COLOURS = ((CONTENTS_SLIME, SPLASH_SLIME),
+                  (CONTENTS_LAVA, SPLASH_LAVA))
 
 
 def _write_temp_entity(game: "Game", event: int, *writes: tuple[str, Any]) -> None:
@@ -58,11 +86,11 @@ def check_dodge(game: "Game", self: Any, start: Any, direction: Any, speed: floa
     time): it's told how long the shot will take."""
     if not self:
         return
-    if game.skill.value == local.SKILL_EASY and local.random() > 0.25:
+    if game.skill.value == local.SKILL_EASY and local.random(game) > 0.25:
         return
     end = [0, 0, 0]
     vectors.vector_ma(start, SHOT_RANGE, direction, end)
-    tr = game.gi.trace(start, None, None, end, self, shared.MASK_SHOT)
+    tr = game.gi.trace(start, None, None, end, self, MASK_SHOT)
     target = tr.ent
     if (target and target.svflags & SVF_MONSTER and target.health > 0
             and target.monsterinfo.dodge and ai.infront(target, self)):
@@ -94,7 +122,7 @@ def fire_hit(game: "Game", self: Any, aim: Any, damage: int, kick: int) -> bool:
         # from the side: out to the edge of its box
         aim[1] = enemy.mins[0] if aim[1] < 0 else enemy.maxs[0]
     vectors.vector_ma(self.s.origin, reach, direction, point)
-    tr = game.gi.trace(self.s.origin, None, None, point, self, shared.MASK_SHOT)
+    tr = game.gi.trace(self.s.origin, None, None, point, self, MASK_SHOT)
     if tr.fraction < 1:
         if not tr.ent.takedamage:
             return False
@@ -124,20 +152,20 @@ def fire_hit(game: "Game", self: Any, aim: Any, damage: int, kick: int) -> bool:
 
 
 def _splash_colour(tr: Any) -> int:
-    if tr.contents & shared.CONTENTS_WATER:
+    if tr.contents & CONTENTS_WATER:
         if tr.surface.name == "*brwater":
-            return shared.SPLASH_BROWN_WATER
-        return shared.SPLASH_BLUE_WATER
+            return SPLASH_BROWN_WATER
+        return SPLASH_BLUE_WATER
     for contents, colour in SPLASH_COLOURS:
         if tr.contents & contents:
             return colour
-    return shared.SPLASH_UNKNOWN
+    return SPLASH_UNKNOWN
 
 
-def _spread_end(start: Any, forward: Any, right: Any, up: Any, hspread: float,
+def _spread_end(game: "Game", start: Any, forward: Any, right: Any, up: Any, hspread: float,
                 vspread: float, end: Any) -> None:
-    r = local.crandom() * hspread
-    u = local.crandom() * vspread
+    r = local.crandom(game) * hspread
+    u = local.crandom(game) * vspread
     vectors.vector_ma(start, SHOT_RANGE, forward, end)
     vectors.vector_ma(end, r, right, end)
     vectors.vector_ma(end, u, up, end)
@@ -149,10 +177,10 @@ def _bubble_trail(game: "Game", tr: Any, water_start: Any, direction: Any) -> No
     vectors.vector_subtract(tr.endpos, water_start, direction)
     vectors.vector_normalize(direction)
     vectors.vector_ma(tr.endpos, -2, direction, pos)
-    if game.gi.pointcontents(pos) & shared.MASK_WATER:
+    if game.gi.pointcontents(pos) & MASK_WATER:
         vectors.vector_copy(pos, tr.endpos)
     else:
-        tr = game.gi.trace(pos, None, None, water_start, tr.ent, shared.MASK_WATER)
+        tr = game.gi.trace(pos, None, None, water_start, tr.ent, MASK_WATER)
     vectors.vector_add(water_start, tr.endpos, pos)
     vectors.vector_scale(pos, 0.5, pos)
     _write_temp_entity(game, TempEvent.BUBBLETRAIL, ("write_position", water_start),
@@ -175,25 +203,25 @@ def fire_lead(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kic
     end = [0, 0, 0]
     water_start = [0, 0, 0]
     water = False
-    content_mask = shared.MASK_SHOT | shared.MASK_WATER
+    content_mask = MASK_SHOT | MASK_WATER
 
     # a muzzle in a wall: the shot hits the wall
-    tr = gi.trace(self.s.origin, None, None, start, self, shared.MASK_SHOT)
+    tr = gi.trace(self.s.origin, None, None, start, self, MASK_SHOT)
     if not tr.fraction < 1.0:
         direction[:] = utils.vector_to_angles(aimdir)
         vectors.angle_vectors(direction, forward, right, up)
-        _spread_end(start, forward, right, up, hspread, vspread, end)
-        if gi.pointcontents(start) & shared.MASK_WATER:
+        _spread_end(game, start, forward, right, up, hspread, vspread, end)
+        if gi.pointcontents(start) & MASK_WATER:
             water = True
             vectors.vector_copy(start, water_start)
-            content_mask &= ~shared.MASK_WATER
+            content_mask &= ~MASK_WATER
         tr = gi.trace(start, None, None, end, self, content_mask)
-        if tr.contents & shared.MASK_WATER:
+        if tr.contents & MASK_WATER:
             water = True
             vectors.vector_copy(tr.endpos, water_start)
             if not vectors.vectors_equal(start, tr.endpos):
                 colour = _splash_colour(tr)
-                if colour != shared.SPLASH_UNKNOWN:
+                if colour != SPLASH_UNKNOWN:
                     _write_temp_entity(game, TempEvent.SPLASH, ("write_byte", 8),
                                        ("write_position", tr.endpos),
                                        ("write_dir", tr.plane.normal), ("write_byte", colour))
@@ -202,12 +230,12 @@ def fire_lead(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kic
                 vectors.vector_subtract(end, start, direction)
                 direction[:] = utils.vector_to_angles(direction)
                 vectors.angle_vectors(direction, forward, right, up)
-                _spread_end(water_start, forward, right, up, hspread * 2, vspread * 2, end)
+                _spread_end(game, water_start, forward, right, up, hspread * 2, vspread * 2, end)
             # on, through the water
-            tr = gi.trace(water_start, None, None, end, self, shared.MASK_SHOT)
+            tr = gi.trace(water_start, None, None, end, self, MASK_SHOT)
 
     # the puff, unless it went into the sky
-    if not (tr.surface and tr.surface.flags & shared.SURF_SKY) and tr.fraction < 1.0:
+    if not (tr.surface and tr.surface.flags & SURF_SKY) and tr.fraction < 1.0:
         if tr.ent.takedamage:
             combat.deal_damage(game, tr.ent, self, self, aimdir, tr.endpos, tr.plane.normal,
                                damage,
@@ -250,7 +278,7 @@ def _missile_lost(game: "Game", self: Any, other: Any, surf: Any) -> bool:
         return True
     if other is self.owner:
         return True
-    if surf and surf.flags & shared.SURF_SKY:
+    if surf and surf.flags & SURF_SKY:
         utils.free_edict(game, self)
         return True
     return False
@@ -281,7 +309,7 @@ def _missile(game: "Game", start: Any, direction: Any, speed: float, owner: Any,
     missile.s.angles[:] = utils.vector_to_angles(direction)
     vectors.vector_scale(direction, speed, missile.velocity)
     missile.movetype = local.MOVETYPE_FLYMISSILE
-    missile.clipmask = shared.MASK_SHOT
+    missile.clipmask = MASK_SHOT
     missile.solid = SOLID_BBOX
     vectors.vector_clear(missile.mins)
     vectors.vector_clear(missile.maxs)
@@ -304,10 +332,10 @@ def fire_blaster(game: "Game", self: Any, start: Any, direction: Any, damage: in
     bolt.s.angles[:] = utils.vector_to_angles(direction)
     vectors.vector_scale(direction, speed, bolt.velocity)
     bolt.movetype = local.MOVETYPE_FLYMISSILE
-    bolt.clipmask = shared.MASK_SHOT
+    bolt.clipmask = MASK_SHOT
     bolt.solid = SOLID_BBOX
     bolt.s.effects |= effect
-    bolt.s.renderfx |= shared.RF_NOSHADOW
+    bolt.s.renderfx |= RF_NOSHADOW
     vectors.vector_clear(bolt.mins)
     vectors.vector_clear(bolt.maxs)
     bolt.s.modelindex = game.gi.modelindex("models/objects/laser/tris.md2")
@@ -324,7 +352,7 @@ def fire_blaster(game: "Game", self: Any, start: Any, direction: Any, damage: in
     if self.client:
         check_dodge(game, self, bolt.s.origin, direction, speed)
     # a muzzle in something: it's hit at once
-    tr = game.gi.trace(self.s.origin, None, None, bolt.s.origin, bolt, shared.MASK_SHOT)
+    tr = game.gi.trace(self.s.origin, None, None, bolt.s.origin, bolt, MASK_SHOT)
     if tr.fraction < 1.0:
         vectors.vector_ma(bolt.s.origin, -10, direction, bolt.s.origin)
         bolt.touch(game, bolt, tr.ent, None, None)
@@ -373,11 +401,11 @@ def grenade_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> 
         return
     if not other.takedamage:
         if ent.spawnflags & HAND_GRENADE:
-            bounce = "weapons/hgrenb1a.wav" if local.random() > 0.5 else "weapons/hgrenb2a.wav"
+            bounce = "weapons/hgrenb1a.wav" if local.random(game) > 0.5 else "weapons/hgrenb2a.wav"
         else:
             bounce = "weapons/grenlb1b.wav"
-        game.gi.sound(ent, shared.CHAN_VOICE, game.gi.soundindex(bounce), 1,
-                      shared.ATTN_NORM, 0)
+        game.gi.sound(ent, CHAN_VOICE, game.gi.soundindex(bounce), 1,
+                      ATTN_NORM, 0)
         return
     ent.enemy = other
     grenade_explode(game, ent)
@@ -395,13 +423,13 @@ def _grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, spee
     vectors.vector_copy(start, grenade.s.origin)
     # thrown up a little, and spread a little
     vectors.vector_scale(aimdir, speed, grenade.velocity)
-    vectors.vector_ma(grenade.velocity, 200 + local.crandom() * 10.0, up, grenade.velocity)
-    vectors.vector_ma(grenade.velocity, local.crandom() * 10.0, right, grenade.velocity)
+    vectors.vector_ma(grenade.velocity, 200 + local.crandom(game) * 10.0, up, grenade.velocity)
+    vectors.vector_ma(grenade.velocity, local.crandom(game) * 10.0, right, grenade.velocity)
     vectors.vector_set(grenade.avelocity, 300, 300, 300)
     grenade.movetype = local.MOVETYPE_BOUNCE
-    grenade.clipmask = shared.MASK_SHOT
+    grenade.clipmask = MASK_SHOT
     grenade.solid = SOLID_BBOX
-    grenade.s.effects |= shared.EF_GRENADE
+    grenade.s.effects |= EF_GRENADE
     vectors.vector_clear(grenade.mins)
     vectors.vector_clear(grenade.maxs)
     grenade.s.modelindex = game.gi.modelindex(model)
@@ -439,9 +467,9 @@ def fire_grenade2(game: "Game", self: Any, start: Any, aimdir: Any, damage: int,
     if timer <= 0.0:
         grenade_explode(game, grenade)
     else:
-        game.gi.sound(self, shared.CHAN_WEAPON,
+        game.gi.sound(self, CHAN_WEAPON,
                       game.gi.soundindex("weapons/hgrent1a.wav"),
-                      1, shared.ATTN_NORM, 0)
+                      1, ATTN_NORM, 0)
         game.gi.linkentity(grenade)
 
 
@@ -461,7 +489,7 @@ def rocket_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> N
                              0, 0, local.MOD_ROCKET)
     elif not game.deathmatch.value and not game.coop.value:
         if surf and not surf.flags & NO_DEBRIS_SURFACES:
-            for _ in range(rand.randk() % 5):
+            for _ in range(game.random.randk() % 5):
                 gibs.throw_debris(game, ent, "models/objects/debris2/tris.md2", 2, ent.s.origin)
     combat.deal_radius_damage(game, ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius,
                                 local.MOD_R_SPLASH)
@@ -477,7 +505,7 @@ def fire_rocket(game: "Game", self: Any, start: Any, direction: Any, damage: int
         return
     rocket = _missile(game, start, direction, speed, self, "models/objects/rocket/tris.md2")
     vectors.vector_copy(direction, rocket.movedir)
-    rocket.s.effects |= shared.EF_ROCKET
+    rocket.s.effects |= EF_ROCKET
     rocket.touch = rocket_touch
     rocket.nextthink = game.level.time + 8000 / speed
     rocket.think = utils.free_edict
@@ -501,13 +529,13 @@ def fire_rail(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kic
     end = [0, 0, 0]
     ignore = self
     water = False
-    mask = shared.MASK_SHOT | shared.CONTENTS_SLIME | shared.CONTENTS_LAVA
+    mask = MASK_SHOT | CONTENTS_SLIME | CONTENTS_LAVA
     vectors.vector_ma(start, SHOT_RANGE, aimdir, end)
     vectors.vector_copy(start, from_)
     while ignore:
         tr = gi.trace(from_, None, None, end, ignore, mask)
-        if tr.contents & (shared.CONTENTS_SLIME | shared.CONTENTS_LAVA):
-            mask &= ~(shared.CONTENTS_SLIME | shared.CONTENTS_LAVA)
+        if tr.contents & (CONTENTS_SLIME | CONTENTS_LAVA):
+            mask &= ~(CONTENTS_SLIME | CONTENTS_LAVA)
             water = True
         else:
             hit = tr.ent
@@ -578,8 +606,8 @@ def bfg_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> Non
                            200,
                              0, 0, local.MOD_BFG_BLAST)
     combat.deal_radius_damage(game, self, self.owner, 200, other, 100, local.MOD_BFG_BLAST)
-    gi.sound(self, shared.CHAN_VOICE, gi.soundindex("weapons/bfg__x1b.wav"), 1,
-             shared.ATTN_NORM, 0)
+    gi.sound(self, CHAN_VOICE, gi.soundindex("weapons/bfg__x1b.wav"), 1,
+             ATTN_NORM, 0)
     self.solid = SOLID_NOT
     self.touch = None
     # back from a wall, so the effect isn't cut off
@@ -590,7 +618,7 @@ def bfg_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> Non
     self.s.modelindex = gi.modelindex("sprites/s_bfg3.sp2")
     self.s.frame = 0
     self.s.sound = 0
-    self.s.effects &= ~shared.EF_ANIM_ALLFAST
+    self.s.effects &= ~EF_ANIM_ALLFAST
     self.think = bfg_explode
     self.nextthink = game.level.time + local.FRAMETIME
     self.enemy = other
@@ -613,7 +641,7 @@ def _bfg_laser(game: "Game", self: Any, target: Any, damage: int) -> None:
     ignore = self
     vectors.vector_copy(self.s.origin, start)
     vectors.vector_ma(start, 2048, direction, end)
-    contents = shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_DEADMONSTER
+    contents = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER
     while True:
         tr = gi.trace(start, None, None, end, ignore, contents)
         hit = tr.ent
@@ -656,7 +684,7 @@ def fire_bfg(game: "Game", self: Any, start: Any, direction: Any, damage: int, s
         return
     bfg = _missile(game, start, direction, speed, self, "sprites/s_bfg1.sp2")
     vectors.vector_copy(direction, bfg.movedir)
-    bfg.s.effects |= shared.EF_BFG | shared.EF_ANIM_ALLFAST
+    bfg.s.effects |= EF_BFG | EF_ANIM_ALLFAST
     bfg.touch = bfg_touch
     bfg.radius_dmg = damage
     bfg.dmg_radius = damage_radius

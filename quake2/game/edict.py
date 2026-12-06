@@ -16,7 +16,8 @@ from typing import Any
 import numpy as np
 
 from quake2.game import local
-from quake2.shared import shared
+from quake2.shared.game_api import EntityState, PlayerState
+from quake2.shared.movement import PmoveState
 
 # edict.svflags
 SVF_NOCLIENT = 0x00000001  # not sent to clients, even with effects
@@ -61,13 +62,13 @@ class GameClient:
         self.clear()
 
     def clear(self) -> None:
-        self.ps = shared.PlayerState()  # sent to the client
+        self.ps = PlayerState()  # sent to the client
         self.ping: int = 0
 
         # the game's
         self.pers = local.ClientPersistent()
         self.resp = local.ClientRespawn()
-        self.old_pmove = shared.PmoveState()  # for changes outside the pmove
+        self.old_pmove = PmoveState()  # for changes outside the pmove
 
         self.showscores = False
         self.showinventory = False
@@ -156,7 +157,7 @@ class Edict:
         self.clear()
 
     def clear(self) -> None:
-        self.s = shared.EntityState()
+        self.s = EntityState()
         self.client: GameClient | None = None  # a player's, None until a slot is given
         self.inuse = False
         self.linkcount: int = 0

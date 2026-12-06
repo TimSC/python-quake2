@@ -21,7 +21,17 @@ from quake2.game.edict import (
     SVF_NOCLIENT,
 )
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_MONSTERSOLID
+from quake2.shared.effects import (
+    EF_ANIM_ALL,
+    EF_ANIM_ALLFAST,
+    EF_TELEPORTER,
+    RF_FRAMELERP,
+    EntityEvent,
+)
+from quake2.shared.limits import CS_LIGHTS
+from quake2.shared.movement import PMF_TIME_TELEPORT
 from quake2.shared.vectors import ORIGIN, to_short
 
 if TYPE_CHECKING:
@@ -75,7 +85,7 @@ def path_corner_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
         v[2] -= other.mins[2]
         vectors.vector_copy(v, other.s.origin)
         following = utils.pick_target(game, following.target)
-        other.s.event = shared.EntityEvent.OTHER_TELEPORT
+        other.s.event = EntityEvent.OTHER_TELEPORT
     other.goalentity = other.movetarget = following
     if self.wait:
         other.monsterinfo.pausetime = game.level.time + self.wait
@@ -171,7 +181,7 @@ def spawn_viewthing(game: "Game", ent: Any) -> None:
     game.gi.dprintf("viewthing spawned\n")
     ent.movetype = local.MOVETYPE_NONE
     ent.solid = SOLID_BBOX
-    ent.s.renderfx = shared.RF_FRAMELERP
+    ent.s.renderfx = RF_FRAMELERP
     vectors.vector_set(ent.mins, -16, -16, -24)
     vectors.vector_set(ent.maxs, 16, 16, 32)
     ent.s.modelindex = game.gi.modelindex("models/objects/banner/tris.md2")
@@ -195,7 +205,7 @@ def spawn_info_notnull(game: "Game", self: Any) -> None:
 
 
 def _light_style(game: "Game", self: Any, on: bool) -> None:
-    game.gi.configstring(shared.CS_LIGHTS + self.style, "m" if on else "a")
+    game.gi.configstring(CS_LIGHTS + self.style, "m" if on else "a")
 
 
 def light_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -238,9 +248,9 @@ def func_wall_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
 
 def _animated(self: Any, slow: int, fast: int) -> None:
     if self.spawnflags & slow:
-        self.s.effects |= shared.EF_ANIM_ALL
+        self.s.effects |= EF_ANIM_ALL
     if self.spawnflags & fast:
-        self.s.effects |= shared.EF_ANIM_ALLFAST
+        self.s.effects |= EF_ANIM_ALLFAST
 
 
 def spawn_func_wall(game: "Game", self: Any) -> None:
@@ -312,7 +322,7 @@ def spawn_func_object(game: "Game", self: Any) -> None:
         self.use = func_object_use
         self.svflags |= SVF_NOCLIENT
     _animated(self, ANIMATED, ANIMATED_FAST)
-    self.clipmask = shared.MASK_MONSTERSOLID
+    self.clipmask = MASK_MONSTERSOLID
     game.gi.linkentity(self)
 
 
@@ -321,7 +331,7 @@ def _chunks(game: "Game", self: Any, origin: Any, size: Any, count: int, model: 
     chunk_origin = [0, 0, 0]
     for _ in range(count):
         for i in range(3):
-            chunk_origin[i] = origin[i] + local.crandom() * size[i]
+            chunk_origin[i] = origin[i] + local.crandom(game) * size[i]
         gibs.throw_debris(game, self, model, speed, chunk_origin)
 
 
@@ -412,10 +422,10 @@ def teleporter_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any)
     # still, a moment
     vectors.vector_clear(other.velocity)
     client.ps.pmove.pm_time = 160 >> 3
-    client.ps.pmove.pm_flags |= shared.PMF_TIME_TELEPORT
+    client.ps.pmove.pm_flags |= PMF_TIME_TELEPORT
     # the splash, at the disc and on the player
-    self.owner.s.event = shared.EntityEvent.PLAYER_TELEPORT
-    other.s.event = shared.EntityEvent.PLAYER_TELEPORT
+    self.owner.s.event = EntityEvent.PLAYER_TELEPORT
+    other.s.event = EntityEvent.PLAYER_TELEPORT
     for i in range(3):
         client.ps.pmove.delta_angles[i] = to_short(
             vectors.angle_to_short(dest.s.angles[i] - client.resp.cmd_angles[i]))
@@ -436,7 +446,7 @@ def spawn_misc_teleporter(game: "Game", ent: Any) -> None:
     gi = game.gi
     gi.setmodel(ent, "models/objects/dmspot/tris.md2")
     ent.s.skinnum = 1
-    ent.s.effects = shared.EF_TELEPORTER
+    ent.s.effects = EF_TELEPORTER
     ent.s.sound = gi.soundindex("world/amb10.wav")
     ent.solid = SOLID_BBOX
     vectors.vector_set(ent.mins, -32, -32, -24)

@@ -16,8 +16,9 @@ from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
 from quake2.server import main, state
-from quake2.shared import infostring, rand, shared
+from quake2.shared import infostring, rand
 from quake2.shared import text as stringlib
+from quake2.shared.infostring import MAX_INFO_STRING
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -186,7 +187,7 @@ class Connectionless:
 
         qport = req.int_arg(2)
         challenge = req.int_arg(3)
-        userinfo = req.arg(4)[:shared.MAX_INFO_STRING - 1]
+        userinfo = req.arg(4)[:MAX_INFO_STRING - 1]
 
         # the IP, so the game can filter by it
         userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))

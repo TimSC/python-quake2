@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.shared import rand, shared
+from quake2.shared.limits import MAX_ITEMS
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -308,14 +308,14 @@ ANIM_REVERSE = 6
 VEC_UP = np.array([0, -1, 0], dtype=np.float32)  # the editors' angles for straight up
 
 
-def random() -> Any:
+def random(game: "Game") -> Any:
     """0 to 1, as the C's ((randk() & 0x7fff) / (float)0x7fff): a float32."""
-    return (rand.randk() & 0x7FFF) / np.float32(0x7FFF)
+    return (game.random.randk() & 0x7FFF) / np.float32(0x7FFF)
 
 
-def crandom() -> Any:
+def crandom(game: "Game") -> Any:
     """-1 to 1."""
-    return 2.0 * (random() - 0.5)
+    return 2.0 * (random(game) - 0.5)
 
 
 # the spawn and save fields
@@ -429,7 +429,7 @@ class ClientPersistent:
     max_health: int = 0
     savedFlags: int = 0  # noqa: N815 (a save game field)
     selected_item: int = 0
-    inventory: list[int] = field(default_factory=lambda: [0] * shared.MAX_ITEMS)
+    inventory: list[int] = field(default_factory=lambda: [0] * MAX_ITEMS)
     # ammo capacities
     max_bullets: int = 0
     max_shells: int = 0

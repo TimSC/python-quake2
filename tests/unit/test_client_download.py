@@ -6,7 +6,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import download, main
 from quake2.client import state as client_h
-from quake2.shared import shared
+from quake2.shared.limits import CS_MODELS, CS_PLAYERSKINS
 from q2data import md2
 
 from tests.q2data.builders import cube_model
@@ -40,10 +40,10 @@ def requests(monkeypatch):
 
 def test_player_files_resume_after_a_download(requests):
     asked, state = requests
-    main.client.level.configstrings[shared.CS_PLAYERSKINS + 1] = "bob\\female/athena"
+    main.client.level.configstrings[CS_PLAYERSKINS + 1] = "bob\\female/athena"
     state["missing"] = {"players/female/weapon.pcx"}
     precacher = main.client.precacher
-    precacher.check = shared.CS_PLAYERSKINS
+    precacher.check = CS_PLAYERSKINS
     assert not main.client.precacher._check_player_files()
     assert asked == ["players/female/tris.md2", "players/female/weapon.md2",
                      "players/female/weapon.pcx"]
@@ -63,10 +63,10 @@ def test_model_skins_are_checked(requests, monkeypatch):
     monkeypatch.setattr(main.client.http_downloads, "pending", lambda: False)
     monkeypatch.setattr(download.engine.server, "cvars",
                         type("Cvars", (), {"allow_download_models": type("C", (), {"value": 1})}))
-    main.client.level.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"
-    main.client.level.configstrings[shared.CS_MODELS + 3] = "*1"
-    main.client.level.configstrings[shared.CS_MODELS + 4] = "models/b/tris.md2"
-    main.client.precacher.check = shared.CS_MODELS + 2
+    main.client.level.configstrings[CS_MODELS + 2] = "models/a/tris.md2"
+    main.client.level.configstrings[CS_MODELS + 3] = "*1"
+    main.client.level.configstrings[CS_MODELS + 4] = "models/b/tris.md2"
+    main.client.precacher.check = CS_MODELS + 2
     assert main.client.precacher._check_models()
     assert asked == ["models/a/tris.md2", "models/a/one.pcx", "models/a/two.pcx",
                      "models/b/tris.md2"]

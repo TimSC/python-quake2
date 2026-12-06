@@ -32,16 +32,17 @@ from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import walkmonster_start
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles
-from quake2.shared import shared, vectors
-from quake2.shared.shared import (
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_SHOT
+from quake2.shared.effects import TempEvent
+from quake2.shared.game_api import (
     ATTN_IDLE,
     ATTN_NORM,
     CHAN_AUTO,
+    CHAN_BODY,
     CHAN_VOICE,
     CHAN_WEAPON,
-    MASK_SHOT,
     Multicast,
-    TempEvent,
 )
 from quake2.shared.vectors import ORIGIN
 
@@ -77,7 +78,7 @@ def parasite_sight(game: "Game", self: Any, other: Any) -> None:
 def parasite_tap(game: "Game", self: Any) -> None:
     if not self:
         return
-    game.gi.sound(self, shared.CHAN_BODY, sounds.tap, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.tap, 1, ATTN_IDLE, 0)
 
 
 def parasite_footstep(game: "Game", self: Any) -> None:
@@ -88,7 +89,7 @@ def parasite_footstep(game: "Game", self: Any) -> None:
 def parasite_scratch(game: "Game", self: Any) -> None:
     if not self:
         return
-    game.gi.sound(self, shared.CHAN_BODY, sounds.scratch, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.scratch, 1, ATTN_IDLE, 0)
 
 
 def parasite_search(game: "Game", self: Any) -> None:
@@ -112,7 +113,7 @@ def parasite_do_fidget(game: "Game", self: Any) -> None:
 def parasite_refidget(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() <= 0.8:
+    if local.random(game) <= 0.8:
         self.monsterinfo.currentmove = parasite_move_fidget
     else:
         self.monsterinfo.currentmove = parasite_move_end_fidget
@@ -171,7 +172,7 @@ def parasite_pain(game: "Game", self: Any, other: Any, kick: float, damage: int)
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)

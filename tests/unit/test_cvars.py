@@ -1,7 +1,7 @@
 import pytest
 
 from quake2.engine.cvars import CvarRegistry, format_value, is_float
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO, CVAR_USERINFO
 
 
 class Engine:
@@ -30,13 +30,13 @@ def cvars(engine: Engine) -> CvarRegistry:
 
 
 def test_get_creates_once_and_merges_flags(cvars):
-    a = cvars.get("skill", "1", shared.CVAR_LATCH)
+    a = cvars.get("skill", "1", CVAR_LATCH)
     assert (a.string, a.value, a.default_string, a.modified) == ("1", 1.0, "1", True)
-    b = cvars.get("skill", "2", shared.CVAR_ARCHIVE)
+    b = cvars.get("skill", "2", CVAR_ARCHIVE)
     assert b is a
     assert a.string == "1"  # an existing cvar keeps its value
     assert a.default_string == "2"
-    assert a.flags == shared.CVAR_LATCH | shared.CVAR_ARCHIVE
+    assert a.flags == CVAR_LATCH | CVAR_ARCHIVE
 
 
 def test_sorted_by_name(cvars):
@@ -60,22 +60,22 @@ def test_deprecated_names(engine, cvars):
 
 
 def test_info_values_are_validated(engine, cvars):
-    assert cvars.get("name", 'bad"name', shared.CVAR_USERINFO) is None
+    assert cvars.get("name", 'bad"name', CVAR_USERINFO) is None
     assert "invalid info cvar value\n" in engine.output
-    var = cvars.get("name", "player", shared.CVAR_USERINFO)
+    var = cvars.get("name", "player", CVAR_USERINFO)
     cvars.set("name", "a;b")
     assert var.string == "player"
 
 
 def test_userinfo_change_is_flagged(cvars):
-    cvars.get("name", "player", shared.CVAR_USERINFO)
+    cvars.get("name", "player", CVAR_USERINFO)
     cvars.userinfo_modified = False
     cvars.set("name", "other")
     assert cvars.userinfo_modified
 
 
 def test_write_protected(engine, cvars):
-    var = cvars.get("version", "1.0", shared.CVAR_NOSET)
+    var = cvars.get("version", "1.0", CVAR_NOSET)
     cvars.set("version", "2.0")
     assert var.string == "1.0"
     assert "version is write protected.\n" in engine.output
@@ -84,7 +84,7 @@ def test_write_protected(engine, cvars):
 
 
 def test_latched_while_a_server_runs(engine, cvars):
-    var = cvars.get("maxclients", "1", shared.CVAR_LATCH)
+    var = cvars.get("maxclients", "1", CVAR_LATCH)
     engine.running = True
     cvars.set("maxclients", "8")
     assert (var.string, var.latched_string) == ("1", "8")
@@ -94,7 +94,7 @@ def test_latched_while_a_server_runs(engine, cvars):
 
 
 def test_latched_without_a_server_changes_now(engine, cvars):
-    var = cvars.get("game", "", shared.CVAR_LATCH)
+    var = cvars.get("game", "", CVAR_LATCH)
     cvars.set("game", "ctf")
     assert var.string == "ctf"
     assert engine.games == ["ctf"]
@@ -115,23 +115,23 @@ def test_set_value_formats(cvars):
 
 
 def test_full_set_replaces_flags(cvars):
-    var = cvars.get("x", "1", shared.CVAR_ARCHIVE)
-    cvars.full_set("x", "2", shared.CVAR_SERVERINFO)
-    assert (var.string, var.flags) == ("2", shared.CVAR_SERVERINFO)
+    var = cvars.get("x", "1", CVAR_ARCHIVE)
+    cvars.full_set("x", "2", CVAR_SERVERINFO)
+    assert (var.string, var.flags) == ("2", CVAR_SERVERINFO)
 
 
 def test_info_string(cvars):
-    cvars.get("name", "player", shared.CVAR_USERINFO)
-    cvars.get("skin", "male/grunt", shared.CVAR_USERINFO)
-    cvars.get("hostname", "server", shared.CVAR_SERVERINFO)
-    info = cvars.info_string(shared.CVAR_USERINFO)
+    cvars.get("name", "player", CVAR_USERINFO)
+    cvars.get("skin", "male/grunt", CVAR_USERINFO)
+    cvars.get("hostname", "server", CVAR_SERVERINFO)
+    info = cvars.info_string(CVAR_USERINFO)
     assert "\\name\\player" in info and "\\skin\\male/grunt" in info
     assert "hostname" not in info
 
 
 def test_write_archived(tmp_path, cvars):
-    cvars.get("b", "2", shared.CVAR_ARCHIVE)
-    cvars.get("a", "1", shared.CVAR_ARCHIVE)
+    cvars.get("b", "2", CVAR_ARCHIVE)
+    cvars.get("a", "1", CVAR_ARCHIVE)
     cvars.get("c", "3", 0)
     path = tmp_path / "config.cfg"
     cvars.write_archived(str(path))
@@ -148,16 +148,16 @@ def test_console_print_and_set(engine, cvars):
 
 
 def test_console_game_sets_the_user_game(engine, cvars):
-    cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
     cvars.command(["game", "rogue"])
     assert engine.user_games == ["rogue"]
 
 
 @pytest.mark.parametrize("args, name, value, flags", [
     (["set", "a", "1"], "a", "1", 0),
-    (["set", "a", "1", "a"], "a", "1", shared.CVAR_ARCHIVE),
-    (["set", "a", "1", "u"], "a", "1", shared.CVAR_USERINFO),
-    (["set", "a", "1", "s"], "a", "1", shared.CVAR_SERVERINFO),
+    (["set", "a", "1", "a"], "a", "1", CVAR_ARCHIVE),
+    (["set", "a", "1", "u"], "a", "1", CVAR_USERINFO),
+    (["set", "a", "1", "s"], "a", "1", CVAR_SERVERINFO),
 ])
 def test_set_command(cvars, args, name, value, flags):
     cvars.set_command(args)
@@ -199,7 +199,7 @@ def test_toggle_and_cycle(cvars):
 
 def test_reset_and_reset_all(cvars):
     cvars.get("a", "1", 0)
-    cvars.get("b", "2", shared.CVAR_NOSET)
+    cvars.get("b", "2", CVAR_NOSET)
     cvars.get("game", "", 0)
     cvars.set("a", "5")
     cvars.set("game", "ctf")
@@ -227,6 +227,6 @@ def test_is_float(text, expected):
 
 
 def test_list_command(engine, cvars):
-    cvars.get("a", "1", shared.CVAR_ARCHIVE | shared.CVAR_LATCH)
+    cvars.get("a", "1", CVAR_ARCHIVE | CVAR_LATCH)
     cvars.list_command(["cvarlist"])
     assert "".join(engine.output) == '*  L a "1"\n1 cvars\n'

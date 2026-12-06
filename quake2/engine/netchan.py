@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from quake2.engine import net_channel, printing, protocol
 from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_NOSET
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -37,7 +37,7 @@ class Netchan:
         self.showdrop = self.engine.cvars.get("showdrop", "0", 0)
         # a port that should be nicely random
         self.qport = self.engine.cvars.get("qport", str(int(time.time()) & 0xFFFF),
-                                           shared.CVAR_NOSET)
+                                           CVAR_NOSET)
 
     def out_of_band(self, sock: int, adr: Any, data: bytes) -> None:
         """A datagram outside a channel: its sequence is -1."""

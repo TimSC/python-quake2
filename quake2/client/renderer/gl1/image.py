@@ -21,7 +21,10 @@ from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.gl1 import qgl
 from quake2.client.renderer.gl1 import scrap as gl1_scrap
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
+from quake2.shared import vectors
+from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     pass
@@ -397,7 +400,7 @@ class Images:
             if rgba is not None:
                 found = self.scraps.alloc(width, height, rgba, first)
         else:
-            printing.error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits per "
+            printing.error(ERR_FATAL, f"Error: texture '{name}' has {bits} bits per "
                            "pixel, only 8 and 32 supported!\n")
         if found is None:
             return False
@@ -425,8 +428,8 @@ class Images:
         nolerp = image_cache.unfiltered(name, kind, self.cvars.r_2d_unfiltered.value != 0.0,
                                         self.cvars.r_lerp_list.string, nolerp_list)
         slot, image = self.images.free_slot("R_LoadPic: MAX_GLTEXTURES")
-        if len(name) >= shared.MAX_QPATH:
-            printing.error(shared.ERR_DROP, f'R_LoadPic: "{name}" is too long')
+        if len(name) >= MAX_QPATH:
+            printing.error(ERR_DROP, f'R_LoadPic: "{name}" is too long')
             return None
         image.name = name
         image.registration_sequence = self.models.registration_sequence
@@ -451,7 +454,7 @@ class Images:
                 # 8 bit images scaled up (three times for filtered ones at 720 lines)
                 scale = 3 if not nolerp and self.vid.height >= 240 * 3 else 2
                 if height == 0:
-                    printing.error(shared.ERR_DROP, "R_LoadPic: invalid dimensions")
+                    printing.error(ERR_DROP, "R_LoadPic: invalid dimensions")
                     return None
                 scaled = bytearray(width * height * scale * scale)
                 if scale == 3:
@@ -509,7 +512,7 @@ class Images:
         self.scraps.clear()
         self.models.registration_sequence = 1
         self.images.max_used = 0
-        self.intensity = self.ri.cvar_get("gl1_intensity", "2", shared.CVAR_ARCHIVE)
+        self.intensity = self.ri.cvar_get("gl1_intensity", "2", CVAR_ARCHIVE)
         if self.intensity.value <= 1:
             self.ri.cvar_set("gl1_intensity", "1")
         state = self.state
@@ -519,7 +522,7 @@ class Images:
         if self.config.paletted_texture:
             _, state.table_16_to_8 = self.ri.load_file("pics/16to8.dat")
             if not state.table_16_to_8:
-                printing.error(shared.ERR_FATAL, "R_InitImages: Couldn't load pics/16to8.pcx")
+                printing.error(ERR_FATAL, "R_InitImages: Couldn't load pics/16to8.pcx")
 
         if gamma == 1:
             self.gamma_table[:] = bytes(range(256))

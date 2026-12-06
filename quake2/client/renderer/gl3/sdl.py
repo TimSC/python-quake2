@@ -14,9 +14,10 @@ from OpenGL.GL.ARB import debug_output
 
 from quake2.client.renderer import gl_context
 from quake2.engine import printing, protocol
+from quake2.engine.protocol import ERR_FATAL
 from quake2.platform import windowing
 from quake2.platform.windowing import GLProfile, Window, WindowFlag
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 if TYPE_CHECKING:
     pass
@@ -66,7 +67,7 @@ class Window:
         """Sets the GL attributes for a 3.2 core, forward compatible context; the
         window's flags."""
         # pyglet loads libGL: gl3_libgl is registered (it is archived) but not used
-        self.ri.cvar_get("gl3_libgl", "", shared.CVAR_ARCHIVE)
+        self.ri.cvar_get("gl3_libgl", "", CVAR_ARCHIVE)
         gl_context.set_window_attributes(int(self.cvars.r_msaa_samples.value))
         self.config.stencil = True
         attributes = windowing.system.gl_attributes
@@ -81,7 +82,7 @@ class Window:
         """The window's context, which must be at least GL 3.2."""
 
         if window is None:
-            printing.error(shared.ERR_FATAL,
+            printing.error(ERR_FATAL,
                            "R_InitContext() must not be called with NULL argument!")
             return False
         if not self.context.create(window, "GL3_InitContext()"):

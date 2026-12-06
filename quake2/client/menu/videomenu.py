@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from quake2.client.menu import qmenu
 from quake2.client.vid import vid
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -152,9 +152,9 @@ class VideoMenu:
         self.apply = qmenu.Action(type=T.ACTION, name="apply", callback=self.apply_changes)
         # the renderers' cvars, once their items have been shown; the gl1
         # menu forgets gl3's, as the C does
-        self.gl3_colorlight_cvar: shared.Cvar | None = None
-        self.gl4_colorlight_cvar: shared.Cvar | None = None
-        self.gl4_bloom_cvar: shared.Cvar | None = None
+        self.gl3_colorlight_cvar: Cvar | None = None
+        self.gl4_colorlight_cvar: Cvar | None = None
+        self.gl4_bloom_cvar: Cvar | None = None
 
     def _current_renderer_index(self) -> int:
         """The renderer list's entry for vid_renderer (the custom one if unknown)."""
@@ -165,21 +165,21 @@ class VideoMenu:
     def _renderer_items(self, kind: RendererKind) -> list[qmenu.MenuItem]:
         """The renderer's own items, with their values read from its cvars."""
         if kind == RendererKind.GL3:
-            self.gl3_colorlight_cvar = engine.cvars.get("gl3_colorlight", "1", shared.CVAR_ARCHIVE)
+            self.gl3_colorlight_cvar = engine.cvars.get("gl3_colorlight", "1", CVAR_ARCHIVE)
             self.gl3_colorlight.itemnames = YESNO_NAMES
             self.gl3_colorlight.curvalue = int(self.gl3_colorlight_cvar.value != 0)
             return [self.gl3_intensity, self.gl3_overbrightbits, self.gl3_colorlight]
         if kind == RendererKind.GL4:
-            self.gl4_colorlight_cvar = engine.cvars.get("gl4_colorlight", "1", shared.CVAR_ARCHIVE)
+            self.gl4_colorlight_cvar = engine.cvars.get("gl4_colorlight", "1", CVAR_ARCHIVE)
             self.gl4_colorlight.itemnames = YESNO_NAMES
             self.gl4_colorlight.curvalue = int(self.gl4_colorlight_cvar.value != 0)
-            self.gl4_bloom_cvar = engine.cvars.get("r_bloom", "1", shared.CVAR_ARCHIVE)
+            self.gl4_bloom_cvar = engine.cvars.get("r_bloom", "1", CVAR_ARCHIVE)
             self.gl4_bloom.itemnames = YESNO_NAMES
             self.gl4_bloom.curvalue = int(self.gl4_bloom_cvar.value != 0)
             return [self.gl4_intensity, self.gl4_overbrightbits, self.gl4_colorlight,
                     self.gl4_bloom]
         if kind == RendererKind.VK:
-            vk_dynamic = engine.cvars.get("vk_dynamic", "1", shared.CVAR_ARCHIVE)
+            vk_dynamic = engine.cvars.get("vk_dynamic", "1", CVAR_ARCHIVE)
             self.vk_dynamic.itemnames = YESNO_NAMES
             self.vk_dynamic.curvalue = int(vk_dynamic.value != 0)
             return [self.vk_intensity, self.vk_overbrightbits, self.vk_dynamic]
@@ -189,8 +189,8 @@ class VideoMenu:
         return []
 
     def _uiscale_position(self) -> int:
-        hud = engine.cvars.get("r_hudscale", "-1", shared.CVAR_ARCHIVE).value
-        others = [engine.cvars.get(name, "-1", shared.CVAR_ARCHIVE).value
+        hud = engine.cvars.get("r_hudscale", "-1", CVAR_ARCHIVE).value
+        others = [engine.cvars.get(name, "-1", CVAR_ARCHIVE).value
                   for name in ("r_consolescale", "r_menuscale", "crosshair_scale")]
         if any(hud != value for value in others):
             return CUSTOM_UISCALE
@@ -215,10 +215,10 @@ class VideoMenu:
     def build(self) -> None:
         """Lays the menu out for the current renderer, from the cvars."""
         r_mode = engine.cvars.get("r_mode", "4", 0)
-        engine.cvars.get("vid_displayindex", "0", shared.CVAR_ARCHIVE)
-        r_vsync = engine.cvars.get("r_vsync", "1", shared.CVAR_ARCHIVE)
-        anisotropic = engine.cvars.get("r_anisotropic", "0", shared.CVAR_ARCHIVE)
-        msaa = engine.cvars.get("r_msaa_samples", "0", shared.CVAR_ARCHIVE)
+        engine.cvars.get("vid_displayindex", "0", CVAR_ARCHIVE)
+        r_vsync = engine.cvars.get("r_vsync", "1", CVAR_ARCHIVE)
+        anisotropic = engine.cvars.get("r_anisotropic", "0", CVAR_ARCHIVE)
+        msaa = engine.cvars.get("r_msaa_samples", "0", CVAR_ARCHIVE)
         kind = current_renderer()
 
         available = [(name, renderer) for name, renderer in RENDERERS

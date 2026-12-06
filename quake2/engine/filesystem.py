@@ -21,8 +21,11 @@ from q2data import FormatError, archives
 from q2data import filesystem as q2fs
 from quake2.engine import glob, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL, SFF_HIDDEN, SFF_RDONLY, SFF_SUBDIR
 from quake2.platform import system
-from quake2.shared import shared, text
+from quake2.shared import text
+from quake2.shared.game_api import CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO
+from quake2.shared.limits import MAX_OSPATH, MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -164,21 +167,21 @@ def _clean_name(rawname: str) -> str:
 def _compare_pack_file(findname: str, name: str, musthave: int, canthave: int) -> str | None:
     """A pack member's name, as a listing shows it, if it has the
     attributes and matches findname."""
-    buffer = name[:shared.MAX_OSPATH - 1]
-    if canthave & shared.SFF_SUBDIR and name[-1:] == "/":
+    buffer = name[:MAX_OSPATH - 1]
+    if canthave & SFF_SUBDIR and name[-1:] == "/":
         return None
-    if musthave & shared.SFF_SUBDIR:
+    if musthave & SFF_SUBDIR:
         slash = buffer.rfind("/")
         if slash == -1:
             return None
         buffer = buffer[:slash]
-    if musthave & shared.SFF_HIDDEN or canthave & shared.SFF_HIDDEN:
+    if musthave & SFF_HIDDEN or canthave & SFF_HIDDEN:
         slash = max(buffer.rfind("/"), 0)
         c = buffer[slash + 1:slash + 2]
-        if (musthave & shared.SFF_HIDDEN and c != ".") or (canthave & shared.SFF_HIDDEN
+        if (musthave & SFF_HIDDEN and c != ".") or (canthave & SFF_HIDDEN
                                                             and c == "."):
             return None
-    if canthave & shared.SFF_RDONLY:
+    if canthave & SFF_RDONLY:
         return None
     return buffer if glob.glob_match(findname, buffer) else None
 
@@ -228,7 +231,7 @@ class EngineFileSystem:
         if ".." in path:
             printing.printf("WARNING: refusing to create relative path '%s'.\n", path)
             return
-        dir_path = path[:shared.MAX_OSPATH - 1]
+        dir_path = path[:MAX_OSPATH - 1]
         old = 0
         cur = 0
         while cur != -1:
@@ -242,14 +245,14 @@ class EngineFileSystem:
     def _new_handle(self, path: str) -> tuple[Handle, int]:
         for i, handle in enumerate(self.handles):
             if handle.file is None:
-                handle.name = path[:shared.MAX_QPATH - 1]
+                handle.name = path[:MAX_QPATH - 1]
                 return handle, i + 1
-        printing.error(shared.ERR_DROP, "%s: none free", "FS_HandleForFile")
+        printing.error(ERR_DROP, "%s: none free", "FS_HandleForFile")
         return None, 0
 
     def handle(self, f: int) -> Handle:
         if f < 0 or f > MAX_HANDLES:
-            printing.error(shared.ERR_DROP, "%s: out of range", "FS_GetFileByHandle")
+            printing.error(ERR_DROP, "%s: out of range", "FS_GetFileByHandle")
         # handle 0 is taken as handle 1, as the C
         return self.handles[max(f, 1) - 1]
 
@@ -267,7 +270,7 @@ class EngineFileSystem:
     def open_file(self, rawname: str, gamedir_only: bool = False) -> tuple[int, int]:
         """The file's size (-1 if it isn't found) and its handle, first found
         along the search path."""
-        if len(rawname) > shared.MAX_OSPATH - 1:
+        if len(rawname) > MAX_OSPATH - 1:
             printing.printf("%s: used unexpectly long name: %s\n", "FS_FOpenFile", rawname)
             return -1, 0
         name = _clean_name(rawname)
@@ -294,7 +297,7 @@ class EngineFileSystem:
                                         handle.name, pack.name)
                 # the name in the pack's case: a save game names the map's
                 # files by it
-                handle.name = pack.files[i].name[:shared.MAX_QPATH - 1]
+                handle.name = pack.files[i].name[:MAX_QPATH - 1]
                 if pack.protected:
                     self.file_from_protected_pak = True
                 # read whole and served from memory, so that a read can't run
@@ -304,7 +307,7 @@ class EngineFileSystem:
                     return pack.files[i].size, f
                 except (OSError, FormatError):
                     handle.file = None
-                printing.error(shared.ERR_FATAL, "Couldn't reopen '%s'", pack.name)
+                printing.error(ERR_FATAL, "Couldn't reopen '%s'", pack.name)
                 return 0, f
             # a directory tree, as named, then in lower case
             handle.file = open_regular(f"{search.path}/{handle.name}", "rb")
@@ -336,7 +339,7 @@ class EngineFileSystem:
             data = handle.file.read(remaining)
             if not data:
                 if tried:
-                    printing.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read",
+                    printing.error(ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read",
                                        handle.name)
                     return b"".join(chunks)
                 tried = True
@@ -392,14 +395,14 @@ class EngineFileSystem:
             return None
         except FormatError as err:
             reason = "is not a pack file" if str(err) == "not a pack file" else "is too short."
-            printing.error(shared.ERR_FATAL, "%s: '%s' %s", "FS_LoadPAK", path, reason)
+            printing.error(ERR_FATAL, "%s: '%s' %s", "FS_LoadPAK", path, reason)
             return None
         if len(archive) > archives.MAX_FILES_IN_PACK:
             printing.printf("%s: '%s' has %i > %i files\n", "FS_LoadPAK", path, len(archive),
                                 archives.MAX_FILES_IN_PACK)
-        files = [PackFile(e.name[:shared.MAX_QPATH - 1], e.length, e.offset)
+        files = [PackFile(e.name[:MAX_QPATH - 1], e.length, e.offset)
                  for e in archive.entries]
-        return self._added(Pack(path[:shared.MAX_OSPATH - 1], archive, files=files))
+        return self._added(Pack(path[:MAX_OSPATH - 1], archive, files=files))
 
     def _load_pk3(self, path: str) -> Pack | None:
         if not os.path.isfile(path):
@@ -407,17 +410,17 @@ class EngineFileSystem:
         try:
             archive = archives.ZipArchive(path)
         except (OSError, FormatError):
-            printing.error(shared.ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3",
+            printing.error(ERR_FATAL, "%s: '%s' is not a pack file", "FS_LoadPK3",
                                path)
             return None
         if len(archive) <= 0:
             archive.close()
-            printing.error(shared.ERR_FATAL, "%s: '%s' has %i files", "FS_LoadPK3", path,
+            printing.error(ERR_FATAL, "%s: '%s' has %i files", "FS_LoadPK3", path,
                                len(archive))
             return None
-        files = [PackFile(name[:shared.MAX_QPATH - 1], archive.size(name), -1)
+        files = [PackFile(name[:MAX_QPATH - 1], archive.size(name), -1)
                  for name in archive.names()]
-        return self._added(Pack(path[:shared.MAX_OSPATH - 1], archive, files=files))
+        return self._added(Pack(path[:MAX_OSPATH - 1], archive, files=files))
 
     def _added(self, pack: Pack) -> Pack:
         printing.printf("Added packfile '%s' (%i files).\n", pack.name, pack.num_files)
@@ -492,10 +495,10 @@ class EngineFileSystem:
         if directory[-1:] in ("/", "\\"):
             directory = directory[:-1]
         # the game directory is the last directory added (fragile, as the C)
-        self.gamedir = directory[:shared.MAX_OSPATH - 1]
+        self.gamedir = directory[:MAX_OSPATH - 1]
         if create:
             self.create_path(self.gamedir)
-        self.search_paths.insert(0, SearchPath(path=directory[:shared.MAX_OSPATH - 1]))
+        self.search_paths.insert(0, SearchPath(path=directory[:MAX_OSPATH - 1]))
         # the archives, in Quake II's order (q2data.filesystem): the numbered
         # paks first (protected), then the others as the directory lists them
         for spec in q2fs.game_directory_archives(directory):
@@ -545,13 +548,13 @@ class EngineFileSystem:
             self.engine.commands.add_text("vid_restart\nsnd_restart\n")
 
         if text.caseless_equal(game, protocol.BASEDIRNAME):
-            self.engine.cvars.full_set("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-            self.engine.cvars.full_set("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+            self.engine.cvars.full_set("gamedir", "", CVAR_SERVERINFO | CVAR_NOSET)
+            self.engine.cvars.full_set("game", "", CVAR_LATCH | CVAR_SERVERINFO)
             # back to the generic search path's last directory
             self.gamedir = f"{self.raw_paths[0].path}/{protocol.BASEDIRNAME}"[
-                :shared.MAX_OSPATH - 1]
+                :MAX_OSPATH - 1]
         else:
-            self.engine.cvars.full_set("gamedir", game, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+            self.engine.cvars.full_set("gamedir", game, CVAR_SERVERINFO | CVAR_NOSET)
             for raw in self.raw_paths:
                 self._add_dir_to_search_path(f"{raw.path}/{game}", raw.create)
 
@@ -569,7 +572,7 @@ class EngineFileSystem:
         directory = system.realpath(rawdir)
         if directory is None:
             if required:
-                printing.error(shared.ERR_FATAL,
+                printing.error(ERR_FATAL,
                                    "Couldn't add required directory %s to search path\n", rawdir)
             return
         directory = directory.replace("\\", "/")
@@ -577,7 +580,7 @@ class EngineFileSystem:
             directory = directory[:-1]
         if any(raw.path == directory for raw in self.raw_paths):
             return
-        self.raw_paths.insert(0, RawPath(directory[:shared.MAX_OSPATH - 1], create))
+        self.raw_paths.insert(0, RawPath(directory[:MAX_OSPATH - 1], create))
 
     def _build_raw_path(self) -> None:
         # the home directory last of all, required: the config is written
@@ -600,13 +603,13 @@ class EngineFileSystem:
         self.engine.commands.add_command("path", self.path_command)
         self.engine.commands.add_command("link", self.link_command)
         self.engine.commands.add_command("dir", self.dir_command)
-        self.basedir = self.engine.cvars.get("basedir", ".", shared.CVAR_NOSET)
-        self.cddir = self.engine.cvars.get("cddir", "", shared.CVAR_NOSET)
-        self.game = self.engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+        self.basedir = self.engine.cvars.get("basedir", ".", CVAR_NOSET)
+        self.cddir = self.engine.cvars.get("cddir", "", CVAR_NOSET)
+        self.game = self.engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
         self.debug = self.engine.cvars.get("fs_debug", "0", 0)
         if self.basedir.string != ".":
             printing.printf("+set basedir is deprecated, use -datadir instead\n")
-            self.datadir = self.basedir.string[:shared.MAX_OSPATH - 1]
+            self.datadir = self.basedir.string[:MAX_OSPATH - 1]
         elif not self.datadir:
             self.datadir = "."
 

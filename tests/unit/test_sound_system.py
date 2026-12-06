@@ -9,6 +9,7 @@ import pytest
 import quake2.platform.system  # noqa: F401  (the engine imports it first)
 from quake2.client.sound import sound
 from quake2.client.sound.sfx import SfxCache, WavInfo
+from quake2.shared.limits import CS_PLAYERSKINS
 
 
 class Backend:
@@ -133,7 +134,7 @@ def test_stop_all_sounds(system):
 def test_a_player_sound_falls_back_to_male(system, monkeypatch):
     monkeypatch.setattr(sound.protocol, "file_exists", lambda name: False)
     monkeypatch.setattr(system.client.level, "configstrings",
-                        {sound.shared.CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
+                        {CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
     sfx = system._register_sexed(1, "*jump1.wav")
     assert (sfx.name, sfx.true_name) == ("#players/female/jump1.wav",
                                          "player/male/jump1.wav")

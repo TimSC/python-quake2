@@ -41,7 +41,12 @@ from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import surf as gl3_surf
 from quake2.client.renderer.gl3.state import reset_clear_color, vector
 from quake2.engine import printing
-from quake2.shared import shared, text, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import text, vectors
+from quake2.shared.collision import Plane
+from quake2.shared.contents import CONTENTS_SOLID
+from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_USERINFO
 
 
 @dataclass(slots=True)
@@ -109,12 +114,12 @@ class Gl3Cvars:
     gl3_show_draw_stats: Any = None
 
 
-_ARCHIVE = shared.CVAR_ARCHIVE
+_ARCHIVE = CVAR_ARCHIVE
 # (the field, the cvar's name, its default, its flags)
 _CVARS = (
-    ("hand", "hand", "0", shared.CVAR_USERINFO | _ARCHIVE),
+    ("hand", "hand", "0", CVAR_USERINFO | _ARCHIVE),
     ("r_gunfov", "r_gunfov", "80", _ARCHIVE),
-    ("r_farsee", "r_farsee", "0", shared.CVAR_LATCH | _ARCHIVE),
+    ("r_farsee", "r_farsee", "0", CVAR_LATCH | _ARCHIVE),
     ("gl_drawbuffer", "gl_drawbuffer", "GL_BACK", 0),
     ("r_vsync", "r_vsync", "1", _ARCHIVE),
     ("r_msaa_samples", "r_msaa_samples", "0", _ARCHIVE),
@@ -182,7 +187,7 @@ class View:
     forward: np.ndarray = field(default_factory=vector)
     right: np.ndarray = field(default_factory=vector)
     up: np.ndarray = field(default_factory=vector)
-    frustum: list[Any] = field(default_factory=lambda: [shared.Plane() for _ in range(4)])
+    frustum: list[Any] = field(default_factory=lambda: [Plane() for _ in range(4)])
     # the view's PVS clusters (two, when the view is near water), and last frame's
     cluster: int = 0
     cluster2: int = 0
@@ -300,7 +305,7 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         """The point's cluster as the second, when it's in a different one that
         isn't solid."""
         leaf = files_models.point_in_leaf(point, self.view.world_model.nodes[0])
-        if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != self.view.cluster2:
+        if not leaf.contents & CONTENTS_SOLID and leaf.cluster != self.view.cluster2:
             self.view.cluster2 = leaf.cluster
 
     def setup_frame(self) -> None:
@@ -311,9 +316,9 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         self.view.origin[:] = refdef.vieworg
         vectors.angle_vectors(refdef.viewangles, self.view.forward, self.view.right, self.view.up)
 
-        if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if not refdef.rdflags & RDF_NOWORLDMODEL:
             if self.view.world_model is None:
-                printing.error(shared.ERR_DROP, "SetupFrame: bad world model")
+                printing.error(ERR_DROP, "SetupFrame: bad world model")
                 return
             self.view.old_cluster = self.view.cluster
             self.view.old_cluster2 = self.view.cluster2
@@ -329,7 +334,7 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         self.view.brush_polys = 0
         self.view.alias_polys = 0
 
-        if refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if refdef.rdflags & RDF_NOWORLDMODEL:
             GL.glEnable(GL.GL_SCISSOR_TEST)
             GL.glClearColor(0.3, 0.3, 0.3, 1)
             GL.glScissor(refdef.x, self.vid.height - refdef.height - refdef.y, refdef.width,
@@ -421,8 +426,8 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         # the framebuffer object only for the world under water (it costs on
         # some systems; not for the player menu's model)
         if (self.cvars.gl3_usefbo.value and self.state.fbo != 0
-            and refdef.rdflags & (shared.RDF_NOWORLDMODEL | shared.RDF_UNDERWATER)
-            == shared.RDF_UNDERWATER):
+            and refdef.rdflags & (RDF_NOWORLDMODEL | RDF_UNDERWATER)
+            == RDF_UNDERWATER):
             self._bind_post_process_fbo(w, h)
             GL.glViewport(0, 0, w, h)  # it's put at the view's place when drawn
         else:
@@ -466,8 +471,8 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
             return
         self.view.refdef = copy.copy(refdef)
         if (self.view.world_model is None
-                and not self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL):
-            printing.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
+                and not self.view.refdef.rdflags & RDF_NOWORLDMODEL):
+            printing.error(ERR_DROP, "R_RenderView: NULL worldmodel")
         r_speeds = self.cvars.r_speeds.value
         if r_speeds:
             self.view.brush_polys = 0
@@ -496,7 +501,7 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
     def set_light_level(self) -> None:
         """r_lightlevel, for the server: the brightest of the light at the
         view (as the software renderer's mono value)."""
-        if self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if self.view.refdef.rdflags & RDF_NOWORLDMODEL:
             return
         light = vector()
         light[:] = self.light_point(None, self.view.refdef.vieworg)

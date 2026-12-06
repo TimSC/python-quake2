@@ -10,9 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.shared import shared, vectors
-from quake2.shared.shared import PITCH, ROLL, YAW
-from quake2.shared.vectors import ORIGIN, angle_to_short, to_short
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_SOLID
+from quake2.shared.movement import PMF_NO_PREDICTION, PmType
+from quake2.shared.vectors import ORIGIN, PITCH, ROLL, YAW, angle_to_short, to_short
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -26,7 +27,7 @@ DEAD_VIEW = (-15, 40)  # pitch and roll, looking at a dead target's killer
 
 
 def _trace(game: "Game", start: Any, end: Any, target: Any) -> Any:
-    return game.gi.trace(start, ORIGIN, ORIGIN, end, target, shared.MASK_SOLID)
+    return game.gi.trace(start, ORIGIN, ORIGIN, end, target, MASK_SOLID)
 
 
 def update_chase_cam(game: "Game", ent: Any) -> None:
@@ -40,7 +41,7 @@ def update_chase_cam(game: "Game", ent: Any) -> None:
         chase_next(game, ent)
         if client.chase_target is target:
             client.chase_target = None
-            client.ps.pmove.pm_flags &= ~shared.PMF_NO_PREDICTION
+            client.ps.pmove.pm_flags &= ~PMF_NO_PREDICTION
             return
     target = client.chase_target
 
@@ -71,7 +72,7 @@ def update_chase_cam(game: "Game", ent: Any) -> None:
             goal[2] -= side * FLOOR_PAD
 
     pmove = client.ps.pmove
-    pm_type = shared.PmType.DEAD if target.deadflag else shared.PmType.FREEZE
+    pm_type = PmType.DEAD if target.deadflag else PmType.FREEZE
     pmove.pm_type = pm_type.value
     ent.s.origin[:] = goal
     for i in range(3):
@@ -86,7 +87,7 @@ def update_chase_cam(game: "Game", ent: Any) -> None:
         client.v_angle[:] = target.client.v_angle
 
     ent.viewheight = 0
-    pmove.pm_flags |= shared.PMF_NO_PREDICTION
+    pmove.pm_flags |= PMF_NO_PREDICTION
     game.gi.linkentity(ent)
 
 

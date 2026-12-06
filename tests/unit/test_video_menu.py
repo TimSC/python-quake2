@@ -11,7 +11,7 @@ from quake2.client.menu import menu, videomenu
 from quake2.engine.engine import engine
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_gl3_menu_and_an_unknown_renderer(video):
 def test_ui_scale(video, hud, others, position):
     video.registry.set("r_hudscale", hud)
     for name in ("r_consolescale", "r_menuscale", "crosshair_scale"):
-        video.registry.get(name, "-1", shared.CVAR_ARCHIVE)
+        video.registry.get(name, "-1", CVAR_ARCHIVE)
         video.registry.set(name, others)
     video.menu.build()
     assert video.menu.uiscale.curvalue == position

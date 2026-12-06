@@ -13,7 +13,8 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer.shared import ImageType
 from quake2.engine import printing
-from quake2.shared import shared, text
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import text
 
 CROSSHAIRS = ("pics/ch1.pcx", "pics/ch2.pcx", "pics/ch3.pcx")
 
@@ -97,7 +98,7 @@ class ImageCache:
             if not image.texnum:
                 return i, image
         if self.count == self.max_images:
-            printing.error(shared.ERR_DROP, full_message)
+            printing.error(ERR_DROP, full_message)
         self.count += 1
         return self.count - 1, self.images[self.count - 1]
 

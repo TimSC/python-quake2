@@ -4,7 +4,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared.limits import MAX_TOKEN_CHARS
 
 MAX_NUM_ARGVS = 50
 
@@ -17,9 +18,9 @@ class CommandLine:
 
     def load(self, argv: list[str]) -> None:
         if len(argv) > MAX_NUM_ARGVS:
-            printing.error(shared.ERR_FATAL, "argc > MAX_NUM_ARGVS")
+            printing.error(ERR_FATAL, "argc > MAX_NUM_ARGVS")
         # an argument as long as a token is dropped, as the C
-        self.args = [arg if arg is not None and len(arg) < shared.MAX_TOKEN_CHARS else ""
+        self.args = [arg if arg is not None and len(arg) < MAX_TOKEN_CHARS else ""
                      for arg in argv]
 
     @property

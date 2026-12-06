@@ -17,7 +17,8 @@ from typing import Any, NoReturn
 
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared.limits import MAX_OSPATH
 
 # The port's own config directory (~/.yq2py), so its configs and saves don't
 # replace those of a Yamagi Quake II install in ~/.yq2. -cfgdir works as
@@ -37,7 +38,7 @@ class Platform:
 
 def set_custom_cfgdir(directory: str) -> None:
     platform = engine.platform
-    platform.cfgdir = directory[:shared.MAX_OSPATH - 1]
+    platform.cfgdir = directory[:MAX_OSPATH - 1]
     platform.custom_cfgdir = True
 
 
@@ -137,7 +138,7 @@ def make_dir(path: str) -> None:
         try:
             os.mkdir(path, 0o755)
         except OSError:
-            printing.error(shared.ERR_FATAL, "Couldn't create dir %s\n", path)
+            printing.error(ERR_FATAL, "Couldn't create dir %s\n", path)
 
 
 def home_dir() -> str | None:

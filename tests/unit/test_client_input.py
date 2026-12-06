@@ -8,7 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import move_commands, main
 from quake2.client.input import sdl2
-from quake2.shared import shared
+from quake2.shared.movement import UserCmd
 
 
 def test_to_short_cuts_toward_zero_and_wraps():
@@ -78,7 +78,7 @@ def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
     # forward down for 337 ms of the frame, back for 153
     controls.buttons["forward"].msec = 337
     controls.buttons["back"].msec = 153
-    cmd = shared.UserCmd()
+    cmd = UserCmd()
     main.client.controls.base_move(cmd)
     # 200 * 0.337 = 67.4 -> 67; 67 - 30.6 = 36.4 -> 36; doubled (running): 72.
     # Without the C's cuts it would be (67.4 - 30.6) * 2 = 73.6 -> 73.

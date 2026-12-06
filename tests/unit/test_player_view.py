@@ -7,7 +7,8 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.effects import EF_QUAD
+from quake2.shared.movement import PMF_DUCKED
 from quake2.game import main
 from quake2.game import local
 from quake2.game.player import frames
@@ -32,7 +33,7 @@ def test_pain_sound_by_health(health, level):
 def player(frame, priority, end, ground=True, ducked=False, duck=False, run=False):
     client = SimpleNamespace(anim_priority=priority, anim_end=end, anim_duck=duck,
                              anim_run=run, ps=SimpleNamespace(pmove=SimpleNamespace(
-                                 pm_flags=shared.PMF_DUCKED if ducked else 0)))
+                                 pm_flags=PMF_DUCKED if ducked else 0)))
     return SimpleNamespace(client=client, groundentity=object() if ground else None,
                            s=SimpleNamespace(modelindex=p_view.PLAYER_MODEL, frame=frame))
 
@@ -93,4 +94,4 @@ def test_quad_shell_with_a_loaded_save_s_float_frame_numbers(monkeypatch, remain
     ent = SimpleNamespace(health=100, client=client, powerarmor_time=0, flags=0,
                           s=SimpleNamespace(effects=0, renderfx=0))
     p_view.view.set_client_effects(main.game, ent)
-    assert bool(ent.s.effects & shared.EF_QUAD) == shows
+    assert bool(ent.s.effects & EF_QUAD) == shows

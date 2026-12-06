@@ -10,7 +10,10 @@ from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import shared, text, vectors
+from quake2.shared import text, vectors
+from quake2.shared.effects import RDF_NOWORLDMODEL, RF_FULLBRIGHT
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO, Cvar
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -62,7 +65,7 @@ def player_directories() -> list[str]:
 
 def _files_in(directory: str, extension: str) -> list[str]:
     pattern = f"{directory}/*.{extension}"
-    if len(pattern) >= shared.MAX_QPATH:
+    if len(pattern) >= MAX_QPATH:
         return []
     found = filesystem.list_files(pattern, 0, 0)
     return [path for path in found
@@ -70,10 +73,10 @@ def _files_in(directory: str, extension: str) -> list[str]:
 
 
 def icon_exists(skin: str, files: list[str], extension: str) -> bool:
-    if len(skin) >= shared.MAX_QPATH:
+    if len(skin) >= MAX_QPATH:
         return False
     icon = text.split_extension(skin)[0] + "_i." + extension
-    return len(icon) < shared.MAX_QPATH and icon in files
+    return len(icon) < MAX_QPATH and icon in files
 
 
 def model_skins(directory: str) -> list[str]:
@@ -106,8 +109,8 @@ class PlayerConfigMenu:
         self.menu = qmenu.MenuFramework()
         self.models: list[str] = []
         self.skins: list[list[str]] = []  # each model's
-        self.preview_start: shared.Cvar | None = None
-        self.preview_end: shared.Cvar | None = None
+        self.preview_start: Cvar | None = None
+        self.preview_end: Cvar | None = None
         self.name = qmenu.Field(type=T.FIELD, name="name")
         self.icon = qmenu.Bitmap(type=T.BITMAP, flags=F.INACTIVE, name="")
         self.model = self._spin(70, self._model_changed)
@@ -155,7 +158,7 @@ class PlayerConfigMenu:
     def _skin_changed(self, _: object) -> None:
         model, skin = self.selected()
         path = f"/players/{model}/{skin}_i.pcx"
-        self.icon.name = path if model and skin and len(path) < shared.MAX_QPATH else ""
+        self.icon.name = path if model and skin and len(path) < MAX_QPATH else ""
 
     def _model_changed(self, _: object) -> None:
         skins = self.skins[self.model.curvalue]
@@ -172,18 +175,18 @@ class PlayerConfigMenu:
         engine.cvars.set("name", self.name.buffer)
         model, skin = self.selected()
         if model and skin:
-            engine.cvars.set("skin", f"{model}/{skin}"[:shared.MAX_QPATH - 1])
+            engine.cvars.set("skin", f"{model}/{skin}"[:MAX_QPATH - 1])
         self.free()
 
     def build(self) -> None:
-        hand = engine.cvars.get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
+        hand = engine.cvars.get("hand", "0", CVAR_USERINFO | CVAR_ARCHIVE)
         scale = self.client.screen.menu_scale()
         if not self.scan():
             self.client.menus.widgets.start_popup(self.client.menus.popup,
                                                   "No player models\nwere found", 3000)
 
         # the skin cvar is model/skin
-        skin_cvar = self.client.cvars.skin.string[:shared.MAX_QPATH - 1]
+        skin_cvar = self.client.cvars.skin.string[:MAX_QPATH - 1]
         slash = text.find_first_of(skin_cvar, "/\\")
         model_name, skin_name = ((skin_cvar[:slash], skin_cvar[slash + 1:]) if slash is not None
                                  else ("male", "grunt"))
@@ -225,9 +228,9 @@ class PlayerConfigMenu:
     def _animate(self, entities: list[scene.Entity], time: int) -> None:
         if not self.preview_start:
             self.preview_start = engine.cvars.get("cl_model_preview_start", "84",
-                                               shared.CVAR_ARCHIVE)
+                                               CVAR_ARCHIVE)
         if not self.preview_end:
-            self.preview_end = engine.cvars.get("cl_model_preview_end", "94", shared.CVAR_ARCHIVE)
+            self.preview_end = engine.cvars.get("cl_model_preview_end", "94", CVAR_ARCHIVE)
         start, end = int(self.preview_start.value), int(self.preview_end.value)
         if start >= 0 and end > start:
             for entity in entities:
@@ -261,7 +264,7 @@ class PlayerConfigMenu:
 
         now %= 3000
         for entity in entities:
-            entity.flags = shared.RF_FULLBRIGHT
+            entity.flags = RF_FULLBRIGHT
             entity.origin[0], entity.origin[1], entity.origin[2] = 80, 0, 0
             vectors.vector_copy(entity.origin, entity.oldorigin)
             entity.frame = entity.oldframe = 0
@@ -273,7 +276,7 @@ class PlayerConfigMenu:
         refdef.num_entities = 2 if entities[1].model else 1
         refdef.entities = entities
         refdef.lightstyles = None
-        refdef.rdflags = shared.RDF_NOWORLDMODEL
+        refdef.rdflags = RDF_NOWORLDMODEL
         self.client.menus.widgets.draw_text_box(
             int(int(refdef.x) * (320.0 / vid.display.width) - 8),
             int((vid.display.height / 2) * (240.0 / vid.display.height) - 77),

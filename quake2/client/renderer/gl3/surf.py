@@ -18,14 +18,21 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model
-from quake2.shared import shared
+from quake2.shared.contents import (
+    CONTENTS_SOLID,
+    SURF_FLOWING,
+    SURF_SKY,
+    SURF_TRANS33,
+    SURF_TRANS66,
+)
+from quake2.shared.effects import RDF_NOWORLDMODEL, RF_TRANSLUCENT
 
 if TYPE_CHECKING:
     pass
 
 FLOAT_SIZE = 4
 LINE_VERTEX_COUNT = 256 * 6
-TRANSLUCENT = shared.SURF_TRANS33 | shared.SURF_TRANS66
+TRANSLUCENT = SURF_TRANS33 | SURF_TRANS66
 
 
 def _offset(field: str) -> ctypes.c_void_p:
@@ -172,7 +179,7 @@ class Surfaces:
         draw_cmd.styles = list(surface.styles)
         draw_cmd.flags |= local.DrawFlag.USE_LIGHTMAP_STYLES
         state = self.state
-        if surface.texinfo.flags & shared.SURF_FLOWING:
+        if surface.texinfo.flags & SURF_FLOWING:
             draw_cmd.shader = state.shaders.lightmapped_flow
             self._draw_flowing_poly(surface, draw_cmd)
         else:
@@ -189,11 +196,11 @@ class Surfaces:
             draw_cmd.texnum = surface.texinfo.image.texnum
             self.view.brush_polys += 1
             flags = surface.texinfo.flags
-            draw_cmd.alpha = (0.333 if flags & shared.SURF_TRANS33
-                              else 0.666 if flags & shared.SURF_TRANS66 else 1.0)
+            draw_cmd.alpha = (0.333 if flags & SURF_TRANS33
+                              else 0.666 if flags & SURF_TRANS66 else 1.0)
             if surface.flags & ref_shared.SURF_DRAWTURB:
                 self.emit_water_polys(surface, draw_cmd)
-            elif flags & shared.SURF_FLOWING:
+            elif flags & SURF_FLOWING:
                 draw_cmd.shader = state.shaders.translucent_flow
                 self._draw_flowing_poly(surface, draw_cmd)
             else:
@@ -220,7 +227,7 @@ class Surfaces:
         for k in range(refdef.num_dlights):
             files_surf.mark_lights(refdef.dlights[k], 1 << k, brush.nodes[brush.first_node],
                                    self.dlight_frame_count, self.mark_surface_lights)
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             # (gl1 draws these at a quarter: here the surfaces' own alpha)
             draw_cmd.flags |= local.DrawFlag.BLEND
         first = brush.first_model_surface
@@ -242,7 +249,7 @@ class Surfaces:
         if brush.num_model_surfaces == 0:
             return
         draw_cmd = local.DrawCommand()
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             draw_cmd.flags |= local.DrawFlag.DISABLE_DEPTH_MASK
         rotated, mins, maxs = files_surf.brush_model_bounds(entity, brush)
         if self.cvars.r_cull.value and files_surf.cull_box(mins, maxs, self.view.frustum):
@@ -260,7 +267,7 @@ class Surfaces:
     def _recursive_world_node(self, entity: Any, node: Any) -> None:
         """The visible surfaces of the node's side the view is on first, chained
         by texture; the sky widens the sky box, the translucent wait."""
-        if node.contents == shared.CONTENTS_SOLID:
+        if node.contents == CONTENTS_SOLID:
             return
         if node.vis_frame != self.view.vis_frame_count:
             return
@@ -287,7 +294,7 @@ class Surfaces:
             if surface.flags & ref_shared.SURF_PLANEBACK != side_bit:
                 continue  # the other side
             flags = surface.texinfo.flags
-            if flags & shared.SURF_SKY:
+            if flags & SURF_SKY:
                 self.add_sky_surface(surface)
             elif flags & TRANSLUCENT:
                 self.alpha_surfaces.append(surface)
@@ -302,7 +309,7 @@ class Surfaces:
 
     def draw_world(self) -> None:
         refdef = self.view.refdef
-        if not self.cvars.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if not self.cvars.r_drawworld.value or refdef.rdflags & RDF_NOWORLDMODEL:
             return
         self.modelorg[:] = refdef.vieworg[:3]
         world_entity = scene.Entity()

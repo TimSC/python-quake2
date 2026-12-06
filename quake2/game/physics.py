@@ -28,7 +28,11 @@ from quake2.game import edict, local, utils
 from quake2.game.edict import SOLID_BSP, SOLID_NOT
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_MONSTERSOLID, MASK_SOLID, MASK_WATER
+from quake2.shared.effects import EF_GIB
+from quake2.shared.game_api import CHAN_AUTO
+from quake2.shared.limits import MAX_EDICTS
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -67,7 +71,7 @@ def test_entity_position(game: "Game", ent: Any) -> Any:
     if ent.clipmask and not ent.svflags & edict.SVF_DEADMONSTER:
         mask = ent.clipmask
     else:
-        mask = shared.MASK_SOLID
+        mask = MASK_SOLID
     trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
     return game.edicts[0] if trace.startsolid else None
 
@@ -224,7 +228,7 @@ def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _clip_mask(ent: Any) -> int:
-    return ent.clipmask or shared.MASK_SOLID
+    return ent.clipmask or MASK_SOLID
 
 
 def push_entity(game: "Game", ent: Any, push: Any) -> Any:
@@ -240,8 +244,8 @@ def push_entity(game: "Game", ent: Any, push: Any) -> Any:
         # startsolid joins different contents (a monster's box and the
         # floor of a lift): try again against the world alone, to keep it
         # out of solid
-        if trace.startsolid and mask & ~shared.MASK_SOLID:
-            trace = gi.trace(start, ent.mins, ent.maxs, end, ent, shared.MASK_SOLID)
+        if trace.startsolid and mask & ~MASK_SOLID:
+            trace = gi.trace(start, ent.mins, ent.maxs, end, ent, MASK_SOLID)
         ent.s.origin[:] = trace.endpos
         gi.linkentity(ent)
         # off a sloping surface a little, so the origin isn't in the plane
@@ -249,7 +253,7 @@ def push_entity(game: "Game", ent: Any, push: Any) -> Any:
         # monsters, as anything else could slide off or stick in a map
         if trace.plane.type != PLANE_Z:
             if ((ent.classname[:8] == "monster_" and ent.health < 1)
-                    or ent.classname == "debris" or ent.s.effects & shared.EF_GIB):
+                    or ent.classname == "debris" or ent.s.effects & EF_GIB):
                 vectors.vector_add(ent.s.origin, trace.plane.normal, ent.s.origin)
         if trace.fraction != 1.0:
             impact(game, ent, trace)
@@ -275,7 +279,7 @@ class PushedStack:
         self.moved.clear()
 
     def append(self, ent: Any) -> bool:
-        if len(self.moved) >= shared.MAX_EDICTS:
+        if len(self.moved) >= MAX_EDICTS:
             return False
         self.moved.append((ent, np.array(ent.s.origin, dtype=np.float32),
                            np.array(ent.s.angles, dtype=np.float32)))
@@ -432,7 +436,7 @@ def physics_noclip(game: "Game", ent: Any) -> None:
 
 def _splash(game: "Game", origin: Any) -> None:
     gi = game.gi
-    gi.positioned_sound(origin, game.edicts[0], shared.CHAN_AUTO,
+    gi.positioned_sound(origin, game.edicts[0], CHAN_AUTO,
                         gi.soundindex("misc/h2ohit1.wav"), 1, 1, 0)
 
 
@@ -473,9 +477,9 @@ def physics_toss(game: "Game", ent: Any) -> None:
                 ent.velocity[:] = ORIGIN
                 ent.avelocity[:] = ORIGIN
 
-    was_in_water = ent.watertype & shared.MASK_WATER
+    was_in_water = ent.watertype & MASK_WATER
     ent.watertype = game.gi.pointcontents(ent.s.origin)
-    in_water = ent.watertype & shared.MASK_WATER
+    in_water = ent.watertype & MASK_WATER
     ent.waterlevel = 1 if in_water else 0
     if not was_in_water and in_water:
         # not for the entities in water as the level starts
@@ -563,9 +567,9 @@ def physics_step(game: "Game", ent: Any) -> None:
             if not (ent.health <= 0.0 and not m_move.check_bottom(game, ent)):
                 _ground_friction(ent)
         if ent.svflags & edict.SVF_MONSTER:
-            mask = shared.MASK_MONSTERSOLID
+            mask = MASK_MONSTERSOLID
         else:
-            mask = shared.MASK_SOLID
+            mask = MASK_SOLID
         old_origin = np.array(ent.s.origin, dtype=np.float32)
         fly_move(game, ent, local.FRAMETIME, mask)
         # Yamagi's: a move that ends in the world (dead parasites fell

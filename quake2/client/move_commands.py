@@ -19,8 +19,10 @@ from quake2.client.input import sdl2
 from quake2.engine import crc, printing, protocol, usercmd_delta
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared, text, vectors
-from quake2.shared.vectors import to_short
+from quake2.shared import text, vectors
+from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.movement import BUTTON_ANY, BUTTON_ATTACK, BUTTON_USE, UserCmd
+from quake2.shared.vectors import PITCH, YAW, to_short
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -145,23 +147,23 @@ class Controls:
         if self.held("speed"):
             speed *= cvars.anglespeedkey.value
         if not self.held("strafe"):
-            viewangles[shared.YAW] -= speed * cvars.yawspeed.value * self.fraction("right")
-            viewangles[shared.YAW] += speed * cvars.yawspeed.value * self.fraction("left")
+            viewangles[YAW] -= speed * cvars.yawspeed.value * self.fraction("right")
+            viewangles[YAW] += speed * cvars.yawspeed.value * self.fraction("left")
         if self.held("klook"):
-            viewangles[shared.PITCH] -= speed * cvars.pitchspeed.value * self.fraction("forward")
-            viewangles[shared.PITCH] += speed * cvars.pitchspeed.value * self.fraction("back")
+            viewangles[PITCH] -= speed * cvars.pitchspeed.value * self.fraction("forward")
+            viewangles[PITCH] += speed * cvars.pitchspeed.value * self.fraction("back")
         up = self.fraction("lookup")
         down = self.fraction("lookdown")
-        viewangles[shared.PITCH] -= speed * cvars.pitchspeed.value * up
-        viewangles[shared.PITCH] += speed * cvars.pitchspeed.value * down
+        viewangles[PITCH] -= speed * cvars.pitchspeed.value * up
+        viewangles[PITCH] += speed * cvars.pitchspeed.value * down
 
         if self.center_progress < 1.0 and cvars.centertime.value > 0:
             progress = center_progress(sdl2.backend.frame_time - self.center_start,
                                        cvars.centertime.value)
-            viewangles[shared.PITCH] -= (progress - self.center_progress) * self.center_target
+            viewangles[PITCH] -= (progress - self.center_progress) * self.center_target
             self.center_progress = progress
 
-    def base_move(self, cmd: shared.UserCmd) -> None:
+    def base_move(self, cmd: UserCmd) -> None:
         """Fills a fresh command from the movement keys."""
         self._adjust_angles()
         cvars = self.cvars
@@ -184,7 +186,7 @@ class Controls:
             cmd.sidemove = to_short(cmd.sidemove * 2)
             cmd.upmove = to_short(cmd.upmove * 2)
 
-    def _current_cmd(self) -> shared.UserCmd:
+    def _current_cmd(self) -> UserCmd:
         sequence = self.client.persistent.netchan.outgoing_sequence
         return self.client.level.cmds[sequence & (client_h.CMD_BACKUP - 1)]
 
@@ -207,8 +209,8 @@ class Controls:
         # the angles, clamped for prediction
         viewangles = cl.viewangles
         delta_pitch = vectors.short_to_angle(
-            cl.frame.player_state.pmove.delta_angles[shared.PITCH])
-        viewangles[shared.PITCH] = clamp_pitch(viewangles[shared.PITCH], delta_pitch)
+            cl.frame.player_state.pmove.delta_angles[PITCH])
+        viewangles[PITCH] = clamp_pitch(viewangles[PITCH], delta_pitch)
         cmd.angles = [to_short(vectors.angle_to_short(angle)) for angle in viewangles]
         # the time, for prediction
         ms = int(self.client.persistent.net_frame_time * 1000.0)
@@ -231,13 +233,13 @@ class Controls:
     def _finalize_cmd(self) -> None:
         """The buttons, impulse and light level, just before the command is sent."""
         cmd = self._current_cmd()
-        for name, bit in (("attack", shared.BUTTON_ATTACK), ("use", shared.BUTTON_USE)):
+        for name, bit in (("attack", BUTTON_ATTACK), ("use", BUTTON_USE)):
             button = self.buttons[name]
             if button.state & (DOWN | IMPULSE_DOWN):
                 cmd.buttons |= bit
             button.state &= ~IMPULSE_DOWN
         if self.client.keys.any_down and self.client.persistent.key_dest == client_h.KeyDest.GAME:
-            cmd.buttons |= shared.BUTTON_ANY
+            cmd.buttons |= BUTTON_ANY
         cmd.impulse = self.impulse
         self.impulse = 0
         # the light level, for the muzzle flash
@@ -288,7 +290,7 @@ class Controls:
             buf.write_long(cl.frame.server_frame)
 
         # this command and the two before it, each a delta from the last
-        previous = shared.UserCmd()
+        previous = UserCmd()
         for back in (2, 1, 0):
             cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (client_h.CMD_BACKUP - 1)]
             usercmd_delta.write_delta(buf, previous, cmd)
@@ -306,17 +308,17 @@ class Controls:
         cl = self.client.level
         viewangles = cl.viewangles
         delta_pitch = vectors.short_to_angle(
-            cl.frame.player_state.pmove.delta_angles[shared.PITCH])
+            cl.frame.player_state.pmove.delta_angles[PITCH])
         if self.cvars.centertime.value <= 0:
             # vanilla
-            viewangles[shared.PITCH] = -delta_pitch
+            viewangles[PITCH] = -delta_pitch
         else:
-            self.center_target = viewangles[shared.PITCH] - delta_pitch
+            self.center_target = viewangles[PITCH] - delta_pitch
             self.center_progress = 0.0
             self.center_start = sdl2.backend.frame_time
 
     def _force_center_view(self) -> None:
-        self.client.level.viewangles[shared.PITCH] = 0
+        self.client.level.viewangles[PITCH] = 0
 
     def _button_command(self, name: str, down: bool) -> Any:
         """The +name or -name command: the key number and time are its arguments."""
@@ -348,7 +350,7 @@ class Controls:
         for command, function in commands.items():
             engine.commands.add_command(command, function)
         self.cvars.nodelta = engine.cvars.get("cl_nodelta", "0", 0)
-        self.cvars.centertime = engine.cvars.get("cl_centertime", "180", shared.CVAR_ARCHIVE)
+        self.cvars.centertime = engine.cvars.get("cl_centertime", "180", CVAR_ARCHIVE)
 
 
 def center_progress(elapsed: float, duration: float) -> float:
@@ -360,7 +362,7 @@ def center_progress(elapsed: float, duration: float) -> float:
     return 1.0 - progress * progress
 
 
-def _move(cmd: shared.UserCmd, attr: str, amount: float) -> None:
+def _move(cmd: UserCmd, attr: str, amount: float) -> None:
     """Adds to one of the command's moves, a short in the C, cut after each step."""
     setattr(cmd, attr, to_short(getattr(cmd, attr) + amount))
 

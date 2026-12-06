@@ -18,7 +18,11 @@ from q2data import FormatError
 from q2data import bsp as q2bsp
 from quake2.engine import crc as crc_mod
 from quake2.engine import filesystem, md4, printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.collision import InlineModel, MapSurface, Plane, Trace
+from quake2.shared.contents import CONTENTS_MONSTER
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -103,9 +107,9 @@ class CollisionModel:
         self.numbrushsides: Any = None
         self.brushsides = [BrushSide() for _ in range(q2bsp.MAX_MAP_BRUSHSIDES)]
         self.numtexinfo: Any = None
-        self.surfaces = [shared.MapSurface() for _ in range(q2bsp.MAX_MAP_TEXINFO)]
+        self.surfaces = [MapSurface() for _ in range(q2bsp.MAX_MAP_TEXINFO)]
         self.numplanes: Any = None
-        self.planes = [shared.Plane() for _ in range(q2bsp.MAX_MAP_PLANES + 6)]  # + box hull
+        self.planes = [Plane() for _ in range(q2bsp.MAX_MAP_PLANES + 6)]  # + box hull
         self.numnodes: Any = None
         self.nodes = [Node() for _ in range(q2bsp.MAX_MAP_NODES + 6)]  # + box hull
         self.numleafs = 1  # the leaf functions work without a map
@@ -115,7 +119,7 @@ class CollisionModel:
         self.numleafbrushes: Any = None
         self.leafbrushes: list[Any] = [None] * q2bsp.MAX_MAP_LEAFBRUSHES
         self.numcmodels: Any = None
-        self.cmodels = [shared.InlineModel() for _ in range(q2bsp.MAX_MAP_MODELS)]
+        self.cmodels = [InlineModel() for _ in range(q2bsp.MAX_MAP_MODELS)]
         self.numbrushes: Any = None
         self.brushes = [Brush() for _ in range(q2bsp.MAX_MAP_BRUSHES)]
         self.numvisibility: Any = None
@@ -128,7 +132,7 @@ class CollisionModel:
         self.numareaportals: Any = None
         self.areaportals = [AreaPortal() for _ in range(q2bsp.MAX_MAP_AREAPORTALS)]
         self.numclusters = 1
-        self.nullsurface = shared.MapSurface()
+        self.nullsurface = MapSurface()
         self.floodvalid = 0
         self.portalopen = [False] * q2bsp.MAX_MAP_AREAPORTALS
         self.noareas: Any = None  # the map_noareas cvar
@@ -149,7 +153,7 @@ class CollisionModel:
         self.trace_mins = _vec3()
         self.trace_maxs = _vec3()
         self.trace_extents = _vec3()
-        self.trace = shared.Trace()
+        self.trace = Trace()
         self.trace_contents = 0
         self.trace_ispoint = False
         # the leafs box_leafnums is collecting
@@ -167,7 +171,7 @@ class CollisionModel:
         if area.floodvalid == self.floodvalid:
             if area.floodnum == floodnum:
                 return
-            printing.error(shared.ERR_DROP, "FloodArea_r: reflooded")
+            printing.error(ERR_DROP, "FloodArea_r: reflooded")
         area.floodnum = floodnum
         area.floodvalid = self.floodvalid
         first_portal = area.firstareaportal if area.firstareaportal is not None else 0
@@ -190,7 +194,7 @@ class CollisionModel:
 
     def set_area_portal_state(self, portalnum: int, open_: bool) -> None:
         if portalnum > self.numareaportals:
-            printing.error(shared.ERR_DROP, "areaportal > numareaportals")
+            printing.error(ERR_DROP, "areaportal > numareaportals")
         self.portalopen[portalnum] = bool(open_)
         self.flood_area_connections()
 
@@ -198,7 +202,7 @@ class CollisionModel:
         if self.noareas is not None and self.noareas.value:
             return True
         if area1 > self.numareas or area2 > self.numareas:
-            printing.error(shared.ERR_DROP, "area > numareas")
+            printing.error(ERR_DROP, "area > numareas")
         return self.areas[area1].floodnum == self.areas[area2].floodnum
 
     def write_area_bits(self, buffer: Any, area: int) -> int:
@@ -231,7 +235,7 @@ class CollisionModel:
             return
         data = filesystem.read(len(self.portalopen), f)
         if len(data) != len(self.portalopen):
-            printing.error(shared.ERR_DROP, "CM_ReadPortalState: short read")
+            printing.error(ERR_DROP, "CM_ReadPortalState: short read")
         for i, value in enumerate(data):
             self.portalopen[i] = bool(value)
         self.flood_area_connections()
@@ -264,9 +268,9 @@ class CollisionModel:
         brush = self.box_brush = self.brushes[numbrushes]
         brush.numsides = 6
         brush.firstbrushside = numbrushsides
-        brush.contents = shared.CONTENTS_MONSTER
+        brush.contents = CONTENTS_MONSTER
         leaf = self.box_leaf = self.leafs[numleafs]
-        leaf.contents = shared.CONTENTS_MONSTER
+        leaf.contents = CONTENTS_MONSTER
         leaf.firstleafbrush = numleafbrushes
         leaf.numleafbrushes = 1
         self.leafbrushes[numleafbrushes] = numbrushes
@@ -677,7 +681,7 @@ class CollisionModel:
         try:
             return q2bsp.lump_records(self.base, lump_info, lump)
         except FormatError:
-            printing.error(shared.ERR_DROP, "MOD_LoadBmodel: funny lump size")
+            printing.error(ERR_DROP, "MOD_LoadBmodel: funny lump size")
 
     def _counted(self, lump_info: Any, lump: Any, maximum: int, none: str | None,
                  too_many: str) -> tuple[Any, int]:
@@ -685,9 +689,9 @@ class CollisionModel:
         records = self._lump_records(lump_info, lump)
         count = len(records)
         if none is not None and count < 1:
-            printing.error(shared.ERR_DROP, none)
+            printing.error(ERR_DROP, none)
         if count > maximum:
-            printing.error(shared.ERR_DROP, too_many)
+            printing.error(ERR_DROP, too_many)
         return records, count
 
     def _load_submodels(self, lump_info: Any) -> None:
@@ -764,7 +768,7 @@ class CollisionModel:
             if out.cluster >= self.numclusters:
                 self.numclusters = out.cluster + 1
         if self.leafs[0].contents != q2bsp.Contents.SOLID:
-            printing.error(shared.ERR_DROP, "Map leaf 0 is not CONTENTS_SOLID")
+            printing.error(ERR_DROP, "Map leaf 0 is not CONTENTS_SOLID")
         self.solidleaf = 0
         self.emptyleaf = -1
         for i in range(1, self.numleafs):
@@ -772,7 +776,7 @@ class CollisionModel:
                 self.emptyleaf = i
                 break
         if self.emptyleaf == -1:
-            printing.error(shared.ERR_DROP, "Map does not have an empty leaf")
+            printing.error(ERR_DROP, "Map does not have an empty leaf")
 
     def _load_planes(self, lump_info: Any) -> None:
         records, count = self._counted(lump_info, q2bsp.Lump.PLANES, q2bsp.MAX_MAP_PLANES,
@@ -804,7 +808,7 @@ class CollisionModel:
             out = self.brushsides[i]
             out.plane = self.planes[planenum]
             if texinfo >= self.numtexinfo:
-                printing.error(shared.ERR_DROP, "Bad brushside texinfo")
+                printing.error(ERR_DROP, "Bad brushside texinfo")
             out.surface = self.surfaces[texinfo]
 
     def _load_areas(self, lump_info: Any) -> None:
@@ -831,14 +835,14 @@ class CollisionModel:
     def _load_visibility(self, lump_info: Any) -> None:
         self.numvisibility = lump_info.length
         if lump_info.length > q2bsp.MAX_MAP_VISIBILITY:
-            printing.error(shared.ERR_DROP, "Map has too large visibility lump")
+            printing.error(ERR_DROP, "Map has too large visibility lump")
         self.visibility = self.base[lump_info.offset:lump_info.offset + lump_info.length]
         self.vis = q2bsp.Visibility.from_bytes(bytes(self.visibility))
 
     def _load_entity_file(self, lump_info: Any, name: str) -> bool:
         """Yamagi's sv_entfile: the map's entities from maps/<name>@<crc>.ent
         (the entity lump's CRC) or maps/<name>.ent; True if one was used."""
-        if len(name) < 4 or name[-4:] != ".bsp" or len(name) > shared.MAX_QPATH - 1:
+        if len(name) < 4 or name[-4:] != ".bsp" or len(name) > MAX_QPATH - 1:
             printing.printf("%s: unsupported map format '%s'\n", "CMod_LoadEntityString",
                                     name)
             return False
@@ -874,10 +878,10 @@ class CollisionModel:
             return
         self.numentitychars = lump_info.length
         if lump_info.length < 0:
-            printing.error(shared.ERR_DROP, "%s: Map %s has too small entity lump",
+            printing.error(ERR_DROP, "%s: Map %s has too small entity lump",
                                    "CMod_LoadEntityString", name)
         if lump_info.length >= q2bsp.MAX_MAP_ENTSTRING:
-            printing.error(shared.ERR_DROP, "%s: Map %s has too large entity lump",
+            printing.error(ERR_DROP, "%s: Map %s has too large entity lump",
                                    "CMod_LoadEntityString", name)
         self.entity_string = self.base[lump_info.offset:lump_info.offset
                                        + self.numentitychars].decode("latin-1")
@@ -919,12 +923,12 @@ class CollisionModel:
         # load the file
         length, data = filesystem.load_file(name)
         if data is None:
-            printing.error(shared.ERR_DROP, f"Couldn't load {name}")
+            printing.error(ERR_DROP, f"Couldn't load {name}")
         self.last_checksum = checksum = md4.block_checksum(data[:length])
         try:
             lumps = q2bsp.read_header(data)
         except FormatError as err:
-            printing.error(shared.ERR_DROP, f"CMod_LoadBrushModel: {name} {err}")
+            printing.error(ERR_DROP, f"CMod_LoadBrushModel: {name} {err}")
 
         self.base = data
         lump = q2bsp.Lump
@@ -952,18 +956,18 @@ class CollisionModel:
     def inline_model(self, name: str) -> Any:
         """The inline model *<number>."""
         if not name or not name.startswith("*"):
-            printing.error(shared.ERR_DROP, "CM_InlineModel: bad name")
+            printing.error(ERR_DROP, "CM_InlineModel: bad name")
         try:
             num = int(name[1:])
         except (ValueError, TypeError):
-            printing.error(shared.ERR_DROP, "CM_InlineModel: bad number")
+            printing.error(ERR_DROP, "CM_InlineModel: bad number")
         if num < 1 or num >= self.numcmodels:
-            printing.error(shared.ERR_DROP, "CM_InlineModel: bad number")
+            printing.error(ERR_DROP, "CM_InlineModel: bad number")
         return self.cmodels[num]
 
     def _leaf(self, leafnum: int, caller: str) -> Leaf:
         if leafnum < 0 or leafnum >= self.numleafs:
-            printing.error(shared.ERR_DROP, f"{caller}: bad number")
+            printing.error(ERR_DROP, f"{caller}: bad number")
         return self.leafs[leafnum]
 
     def leaf_contents(self, leafnum: int) -> int:

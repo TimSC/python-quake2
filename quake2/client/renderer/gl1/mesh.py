@@ -14,7 +14,9 @@ from quake2.client.renderer import mesh
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import entities
 from quake2.client.renderer.gl1.state import StereoMode
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import RF_NOSHADOW, RF_TRANSLUCENT, RF_WEAPONMODEL
+from quake2.shared.vectors import PITCH
 
 if TYPE_CHECKING:
     pass
@@ -144,7 +146,7 @@ class MeshDrawing:
         """The model between its old frame and its frame."""
         frame = header.frames[entity.frame]
         oldframe = header.frames[entity.oldframe]
-        alpha = entity.alpha if entity.flags & shared.RF_TRANSLUCENT else 1.0
+        alpha = entity.alpha if entity.flags & RF_TRANSLUCENT else 1.0
         move, front, back = mesh.frame_lerp(entity, frame, oldframe, backlerp)
         mesh.lerp_vertices(bool(entity.flags & mesh.SHELLS), header.num_xyz, frame, oldframe,
                            _lerped, move, front, back)
@@ -191,7 +193,7 @@ class MeshDrawing:
 
     def draw_alias_model(self, entity: Any, model: Any) -> None:
         box = np.zeros((8, 3), dtype=np.float32)
-        weapon = entity.flags & shared.RF_WEAPONMODEL
+        weapon = entity.flags & RF_WEAPONMODEL
         if not weapon:
             culled, box = mesh.cull_alias_model(model, entity, self.view.frustum)
             if culled:
@@ -207,9 +209,9 @@ class MeshDrawing:
         self.view.alias_polys += header.num_tris
 
         GL.glPushMatrix()
-        entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
+        entity.angles[PITCH] = -entity.angles[PITCH]
         entities.rotate_for_entity(entity)
-        entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
+        entity.angles[PITCH] = -entity.angles[PITCH]
 
         skin = mesh.select_skin(entity, model, self.notexture)
         mesh.check_frames(entity, model)
@@ -227,7 +229,7 @@ class MeshDrawing:
             _draw_box(box)
 
         if self.cvars.r_shadows.value and not entity.flags & (
-                shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW):
+                RF_TRANSLUCENT | RF_WEAPONMODEL | RF_NOSHADOW):
             GL.glPushMatrix()
             # not turned on the other axes
             GL.glTranslatef(entity.origin[0], entity.origin[1], entity.origin[2])

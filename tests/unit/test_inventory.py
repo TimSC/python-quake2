@@ -7,11 +7,12 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import inventory as cl_inventory, keyboard, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
-from quake2.shared import shared
+from quake2.shared.game_api import STAT_SELECTED_ITEM
+from quake2.shared.limits import CS_ITEMS, MAX_ITEMS
 
 
 def test_held_items_and_the_selected_ones_place():
-    inventory = [0] * shared.MAX_ITEMS
+    inventory = [0] * MAX_ITEMS
     for item in (3, 7, 9):
         inventory[item] = 1
     assert cl_inventory.held_items(inventory, 9) == ([3, 7, 9], 2)
@@ -41,9 +42,9 @@ def test_draw_inventory_lists_the_items(monkeypatch):
     cl = state.ClientState()
     monkeypatch.setattr(main.client, "level", cl)
     cl.inventory[1], cl.inventory[2] = 50, 3
-    cl.configstrings[shared.CS_ITEMS + 1] = "Shells"
-    cl.configstrings[shared.CS_ITEMS + 2] = "Grenades"
-    cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM] = 1
+    cl.configstrings[CS_ITEMS + 1] = "Shells"
+    cl.configstrings[CS_ITEMS + 2] = "Grenades"
+    cl.frame.player_state.stats[STAT_SELECTED_ITEM] = 1
     main.client.inventory.draw_inventory()
 
     lines = {}

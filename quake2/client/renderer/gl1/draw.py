@@ -16,7 +16,7 @@ from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import image as gl1_image
 from quake2.client.renderer.gl1 import scrap
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
 
 if TYPE_CHECKING:
     pass
@@ -63,7 +63,7 @@ class Drawing:
     def init_local(self) -> None:
         self.draw_chars = files_images.find_pic("conchars", self.find_image)
         if not self.draw_chars:
-            printing.error(shared.ERR_FATAL, "Draw_InitLocal: Couldn't load pics/conchars.pcx")
+            printing.error(ERR_FATAL, "Draw_InitLocal: Couldn't load pics/conchars.pcx")
 
     def _update_scraps(self) -> None:
         """Uploads the scraps that changed. 2D isn't filtered by default
@@ -175,7 +175,7 @@ class Drawing:
     def draw_fill(self, x: int, y: int, w: int, h: int, c: int) -> None:
         """A rectangle in palette colour c."""
         if c < 0 or c > 255:
-            printing.error(shared.ERR_FATAL, "RDraw_Fill: bad color")
+            printing.error(ERR_FATAL, "RDraw_Fill: bad color")
             return
         GL.glDisable(GL.GL_TEXTURE_2D)
         color = self.palette[c]

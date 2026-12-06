@@ -20,7 +20,9 @@ from quake2.game.edict import (
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import EF_GIB, EF_ROCKET, RF_FRAMELERP, RF_NOSHADOW, RF_TRANSLUCENT
+from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -73,7 +75,7 @@ def barrel_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> 
 
 def _barrel_chunk(game: "Game", self: Any, model: str, speed: float, org: Any) -> None:
     for i in range(3):
-        org[i] = self.s.origin[i] + local.crandom() * self.size[i]
+        org[i] = self.s.origin[i] + local.crandom(game) * self.size[i]
     gibs.throw_debris(game, self, model, speed, org)
 
 
@@ -160,7 +162,7 @@ def misc_blackhole_think(game: "Game", self: Any) -> None:
 
 
 def misc_blackhole_transparent(game: "Game", ent: Any) -> None:
-    ent.s.renderfx = shared.RF_TRANSLUCENT | shared.RF_NOSHADOW
+    ent.s.renderfx = RF_TRANSLUCENT | RF_NOSHADOW
     ent.prethink = None
     game.gi.linkentity(ent)
 
@@ -169,7 +171,7 @@ def spawn_misc_blackhole(game: "Game", ent: Any) -> None:
     if not ent:
         return
     _prop(game, ent, (-64, -64, 0), (64, 64, 8), "models/objects/black/tris.md2", SOLID_NOT)
-    ent.s.renderfx = shared.RF_TRANSLUCENT
+    ent.s.renderfx = RF_TRANSLUCENT
     ent.use = misc_blackhole_use
     ent.think = misc_blackhole_think
     ent.prethink = misc_blackhole_transparent
@@ -229,8 +231,8 @@ def commander_body_think(game: "Game", self: Any) -> None:
     else:
         self.nextthink = 0
     if self.s.frame == 22:
-        game.gi.sound(self, shared.CHAN_BODY, game.gi.soundindex("tank/thud.wav"), 1,
-                      shared.ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_BODY, game.gi.soundindex("tank/thud.wav"), 1,
+                      ATTN_NORM, 0)
 
 
 def commander_body_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -238,8 +240,8 @@ def commander_body_use(game: "Game", self: Any, other: Any, activator: Any) -> N
         return
     self.think = commander_body_think
     self.nextthink = game.level.time + FRAMETIME
-    game.gi.sound(self, shared.CHAN_BODY, game.gi.soundindex("tank/pain.wav"), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, game.gi.soundindex("tank/pain.wav"), 1,
+                  ATTN_NORM, 0)
 
 
 def commander_body_drop(game: "Game", self: Any) -> None:
@@ -254,8 +256,8 @@ def commander_body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, d
     """With g_commanderbody_nogod, Yamagi's: it can be gibbed."""
     if not self or self.health > self.gib_health:
         return
-    game.gi.sound(self, shared.CHAN_BODY, game.gi.soundindex("tank/pain.wav"), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, game.gi.soundindex("tank/pain.wav"), 1,
+                  ATTN_NORM, 0)
     gibs.throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
     for _ in range(4):
         gibs.throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", damage,
@@ -276,7 +278,7 @@ def spawn_monster_commander_body(game: "Game", self: Any) -> None:
     vectors.vector_set(self.maxs, 32, 32, 48)
     self.use = commander_body_use
     self.takedamage = DAMAGE_YES
-    self.s.renderfx |= shared.RF_FRAMELERP
+    self.s.renderfx |= RF_FRAMELERP
     if game.g_commanderbody_nogod.value:
         self.deadflag = local.DEAD_DEAD
         self.svflags |= SVF_MONSTER | SVF_DEADMONSTER
@@ -303,7 +305,7 @@ def spawn_misc_banner(game: "Game", ent: Any) -> None:
     ent.movetype = local.MOVETYPE_NONE
     ent.solid = SOLID_NOT
     ent.s.modelindex = game.gi.modelindex("models/objects/banner/tris.md2")
-    ent.s.frame = rand.randk() % 16
+    ent.s.frame = game.random.randk() % 16
     game.gi.linkentity(ent)
     ent.think = misc_banner_think
     ent.nextthink = game.level.time + FRAMETIME
@@ -313,8 +315,8 @@ def misc_deadsoldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any,
                          point: Any) -> None:
     if not self or self.health > -80:
         return
-    game.gi.sound(self, shared.CHAN_BODY, game.gi.soundindex("misc/udeath.wav"), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, game.gi.soundindex("misc/udeath.wav"), 1,
+                  ATTN_NORM, 0)
     for _ in range(4):
         gibs.throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
     gibs.throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
@@ -421,7 +423,7 @@ def misc_viper_bomb_use(game: "Game", self: Any, other: Any, activator: Any) -> 
         return
     self.solid = SOLID_BBOX
     self.svflags &= ~SVF_NOCLIENT
-    self.s.effects |= shared.EF_ROCKET
+    self.s.effects |= EF_ROCKET
     self.use = None
     self.movetype = local.MOVETYPE_TOSS
     self.prethink = misc_viper_bomb_prethink
@@ -508,13 +510,13 @@ def spawn_light_mine2(game: "Game", ent: Any) -> None:
 def _misc_gib(game: "Game", ent: Any, model: str) -> None:
     game.gi.setmodel(ent, model)
     ent.solid = SOLID_BBOX
-    ent.s.effects |= shared.EF_GIB
+    ent.s.effects |= EF_GIB
     ent.takedamage = DAMAGE_YES
     ent.die = gibs.gib_die
     ent.movetype = local.MOVETYPE_TOSS
     ent.svflags |= SVF_MONSTER
     ent.deadflag = local.DEAD_DEAD
-    gibs.random_avelocity(ent, 200)
+    gibs.random_avelocity(game, ent, 200)
     ent.think = utils.free_edict
     ent.nextthink = game.level.time + 30
     game.gi.linkentity(ent)

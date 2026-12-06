@@ -7,14 +7,14 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import entities
-from quake2.shared import shared
+from quake2.shared.effects import EF_ANIM01, EF_ANIM23, EF_ANIM_ALL, EF_ANIM_ALLFAST, EF_COLOR_SHELL, EF_PENT, EF_QUAD, RF_SHELL_BLUE, RF_SHELL_DOUBLE, RF_SHELL_GREEN, RF_SHELL_HALF_DAM, RF_SHELL_RED
 
 
 @pytest.mark.parametrize(("effects", "time", "expected"), [
-    (shared.EF_ANIM01, 1500, 1),  # two frames a second
-    (shared.EF_ANIM23, 1500, 3),
-    (shared.EF_ANIM_ALL, 1500, 3),
-    (shared.EF_ANIM_ALLFAST, 1550, 15),  # ten frames a second
+    (EF_ANIM01, 1500, 1),  # two frames a second
+    (EF_ANIM23, 1500, 3),
+    (EF_ANIM_ALL, 1500, 3),
+    (EF_ANIM_ALLFAST, 1550, 15),  # ten frames a second
     (0, 1500, 7),  # its own frame
 ])
 def test_animation_frame(effects, time, expected):
@@ -22,22 +22,22 @@ def test_animation_frame(effects, time, expected):
 
 
 def test_powerups_become_shells():
-    effects, renderfx = entities.powerup_shells(shared.EF_QUAD | shared.EF_PENT | 1, 0)
-    assert effects == shared.EF_COLOR_SHELL | 1
-    assert renderfx == shared.RF_SHELL_RED | shared.RF_SHELL_BLUE
+    effects, renderfx = entities.powerup_shells(EF_QUAD | EF_PENT | 1, 0)
+    assert effects == EF_COLOR_SHELL | 1
+    assert renderfx == RF_SHELL_RED | RF_SHELL_BLUE
 
 
 @pytest.mark.parametrize(("shells", "expected"), [
-    (shared.RF_SHELL_HALF_DAM | shared.RF_SHELL_RED, shared.RF_SHELL_RED),
-    (shared.RF_SHELL_HALF_DAM, shared.RF_SHELL_HALF_DAM),
-    (shared.RF_SHELL_DOUBLE, shared.RF_SHELL_DOUBLE),
+    (RF_SHELL_HALF_DAM | RF_SHELL_RED, RF_SHELL_RED),
+    (RF_SHELL_HALF_DAM, RF_SHELL_HALF_DAM),
+    (RF_SHELL_DOUBLE, RF_SHELL_DOUBLE),
     # double gives way, and red becomes purple
-    (shared.RF_SHELL_DOUBLE | shared.RF_SHELL_RED, shared.RF_SHELL_RED | shared.RF_SHELL_BLUE),
+    (RF_SHELL_DOUBLE | RF_SHELL_RED, RF_SHELL_RED | RF_SHELL_BLUE),
     # blue becomes cyan
-    (shared.RF_SHELL_DOUBLE | shared.RF_SHELL_BLUE, shared.RF_SHELL_BLUE | shared.RF_SHELL_GREEN),
+    (RF_SHELL_DOUBLE | RF_SHELL_BLUE, RF_SHELL_BLUE | RF_SHELL_GREEN),
     # blue and green: green
-    (shared.RF_SHELL_DOUBLE | shared.RF_SHELL_BLUE | shared.RF_SHELL_GREEN,
-     shared.RF_SHELL_GREEN),
+    (RF_SHELL_DOUBLE | RF_SHELL_BLUE | RF_SHELL_GREEN,
+     RF_SHELL_GREEN),
 ])
 def test_rogue_shell_colors(shells, expected):
     assert entities.rogue_shell_colors(shells) == expected

@@ -5,8 +5,8 @@ import dataclasses
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.game import api, main
-from quake2.server import context
 from quake2.server import main as server_main
+from quake2.shared import rand
 
 
 def test_the_server_fills_every_import():
@@ -23,3 +23,19 @@ def test_the_game_fills_every_entry_point(monkeypatch):
     missing = [f.name for f in dataclasses.fields(exports)
                if f.name not in data and not callable(getattr(exports, f.name))]
     assert missing == []
+
+
+def test_the_game_has_its_own_random_numbers(monkeypatch):
+    # As Yamagi's game library: its own copy of rand.c, fresh each time the
+    # library is loaded and seeded by GetGameAPI, so its numbers start the
+    # same whatever the engine has drawn (the C's first seeded numbers, as
+    # test_rand checks them)
+    monkeypatch.setattr(main.game, "exports", api.GameExports())
+    monkeypatch.setattr(main.game, "gi", main.game.gi)
+    monkeypatch.setattr(main.game, "random", main.game.random)
+    rand.randk()  # the engine draws first
+    first_numbers = [1232907477, 60243072, 924983441]
+    for _ in range(2):  # each load starts again
+        main.get_game_api(api.GameImports())
+        assert main.game.random is not rand.generator()
+        assert [main.game.random.randk() for _ in range(3)] == first_numbers

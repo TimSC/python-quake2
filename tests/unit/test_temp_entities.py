@@ -7,15 +7,15 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main, temp_entities
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.shared.effects import TempEvent
 from quake2.engine.messages import SizeBuffer
 
 ExplosionType = temp_entities.ExplosionType
 
 
 def test_every_temp_entity_but_the_unused_ones_has_a_handler():
-    unused = {shared.TempEvent.RAILTRAIL2, shared.TempEvent.FLAME}
-    assert set(temp_entities.TEMP_ENTITIES) == {kind.value for kind in shared.TempEvent} - unused
+    unused = {TempEvent.RAILTRAIL2, TempEvent.FLAME}
+    assert set(temp_entities.TEMP_ENTITIES) == {kind.value for kind in TempEvent} - unused
 
 
 @pytest.mark.parametrize(("direction", "expected"), [
@@ -68,10 +68,10 @@ def message(*writes) -> SizeBuffer:
 def test_parse_reads_a_puff(monkeypatch):
     puffs = []
     effect = lambda *args: puffs.append(args)  # noqa: E731
-    monkeypatch.setitem(temp_entities.PUFFS, shared.TempEvent.BLOOD,
+    monkeypatch.setitem(temp_entities.PUFFS, TempEvent.BLOOD,
                         (effect, 0xE8, 60, None))
     monkeypatch.setattr(engine, "net_message", message(
-        (SizeBuffer.write_byte, shared.TempEvent.BLOOD),
+        (SizeBuffer.write_byte, TempEvent.BLOOD),
         (SizeBuffer.write_pos, np.array([8, -16, 32.5], dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
     ))
@@ -90,7 +90,7 @@ def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch
 
     def lightning(src, dest, x):
         return message(
-            (SizeBuffer.write_byte, shared.TempEvent.LIGHTNING),
+            (SizeBuffer.write_byte, TempEvent.LIGHTNING),
             (SizeBuffer.write_short, src), (SizeBuffer.write_short, dest),
             (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
             (SizeBuffer.write_pos, np.array([x, 0, 0], dtype=np.float32)))
@@ -109,7 +109,7 @@ def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
     for s in tents.sustains:
         s.id = 1
     monkeypatch.setattr(engine, "net_message", message(
-        (SizeBuffer.write_byte, shared.TempEvent.STEAM), (SizeBuffer.write_short, 7),
+        (SizeBuffer.write_byte, TempEvent.STEAM), (SizeBuffer.write_short, 7),
         (SizeBuffer.write_byte, 10), (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
         (SizeBuffer.write_byte, 0xE0), (SizeBuffer.write_short, 50),

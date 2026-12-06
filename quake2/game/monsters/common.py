@@ -17,7 +17,25 @@ from quake2.game import combat, items, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
 from quake2.game.monsters import ai
 from quake2.game.monsters import movement as m_move
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import (
+    CONTENTS_LAVA,
+    CONTENTS_SLIME,
+    CONTENTS_WATER,
+    MASK_MONSTERSOLID,
+    MASK_WATER,
+)
+from quake2.shared.effects import (
+    EF_COLOR_SHELL,
+    EF_FLIES,
+    EF_POWERSCREEN,
+    RF_FRAMELERP,
+    RF_SHELL_BLUE,
+    RF_SHELL_GREEN,
+    RF_SHELL_RED,
+)
+from quake2.shared.game_api import ATTN_NORM, CHAN_BODY, Multicast
+from quake2.shared.vectors import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -36,7 +54,7 @@ def _muzzle_flash(game: "Game", self: Any, start: Any, flashtype: int) -> None:
     gi.write_byte(local.SVC_MUZZLEFLASH2)
     gi.write_short(game.edicts.index(self))
     gi.write_byte(flashtype)
-    gi.multicast(start, shared.Multicast.PVS)
+    gi.multicast(start, Multicast.PVS)
 
 
 def monster_fire_bullet(game: "Game", self: Any, start: Any, dir: Any, damage: int, kick: int,
@@ -104,14 +122,14 @@ def monster_fire_bfg(game: "Game", self: Any, start: Any, aimdir: Any, damage: i
 def flies_off(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.s.effects &= ~shared.EF_FLIES
+    self.s.effects &= ~EF_FLIES
     self.s.sound = 0
 
 
 def flies_on(game: "Game", self: Any) -> None:
     if not self or self.waterlevel:
         return
-    self.s.effects |= shared.EF_FLIES
+    self.s.effects |= EF_FLIES
     self.s.sound = game.gi.soundindex("infantry/inflies1.wav")
     self.think = flies_off
     self.nextthink = game.level.time + 60
@@ -121,10 +139,10 @@ def fly_check(game: "Game", self: Any) -> None:
     """Flies on half the corpses out of water, after 5 to 15 seconds."""
     if not self or self.waterlevel:
         return
-    if local.random() > 0.5:
+    if local.random(game) > 0.5:
         return
     self.think = flies_on
-    self.nextthink = game.level.time + 5 + 10 * local.random()
+    self.nextthink = game.level.time + 5 + 10 * local.random(game)
 
 
 def attack_finished(game: "Game", self: Any, time: float) -> None:
@@ -144,7 +162,7 @@ def check_ground(game: "Game", ent: Any) -> None:
     # on the ground if a quarter unit down is solid
     point = [ent.s.origin[0], ent.s.origin[1], ent.s.origin[2] - 0.25]
     trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, point, ent,
-                          shared.MASK_MONSTERSOLID)
+                          MASK_MONSTERSOLID)
     if trace.plane.normal[2] < 0.7 and not trace.startsolid:
         ent.groundentity = None  # too steep
         return
@@ -164,7 +182,7 @@ def categorize_position(game: "Game", ent: Any) -> None:
     point[1] = (ent.absmax[1] + ent.absmin[1]) / 2
     point[2] = ent.absmin[2] + 2
     contents = game.gi.pointcontents(point)
-    if not (contents & shared.MASK_WATER):
+    if not (contents & MASK_WATER):
         ent.waterlevel = 0
         ent.watertype = 0
         return
@@ -172,7 +190,7 @@ def categorize_position(game: "Game", ent: Any) -> None:
     ent.waterlevel = 1
     for level, rise in ((2, 26), (3, 22)):
         point[2] += rise
-        if not (game.gi.pointcontents(point) & shared.MASK_WATER):
+        if not (game.gi.pointcontents(point) & MASK_WATER):
             return
         ent.waterlevel = level
 
@@ -200,29 +218,29 @@ def world_effects(game: "Game", ent: Any) -> None:
             ent.pain_debounce_time = time + 1
     if ent.waterlevel == 0:
         if ent.flags & local.FL_INWATER:
-            gi.sound(ent, shared.CHAN_BODY, gi.soundindex("player/watr_out.wav"), 1,
-                     shared.ATTN_NORM, 0)
+            gi.sound(ent, CHAN_BODY, gi.soundindex("player/watr_out.wav"), 1,
+                     ATTN_NORM, 0)
             ent.flags &= ~local.FL_INWATER
         return
-    if ent.watertype & shared.CONTENTS_LAVA and not (ent.flags & local.FL_IMMUNE_LAVA):
+    if ent.watertype & CONTENTS_LAVA and not (ent.flags & local.FL_IMMUNE_LAVA):
         if ent.damage_debounce_time < time:
             ent.damage_debounce_time = time + 0.2
             _hurt_by_world(game, ent, 10 * ent.waterlevel, 0, local.MOD_LAVA)
-    if (ent.watertype & shared.CONTENTS_SLIME and not (ent.flags & local.FL_IMMUNE_SLIME)
+    if (ent.watertype & CONTENTS_SLIME and not (ent.flags & local.FL_IMMUNE_SLIME)
             and not (ent.svflags & SVF_DEADMONSTER)):
         if ent.damage_debounce_time < time:
             ent.damage_debounce_time = time + 1
             _hurt_by_world(game, ent, 4 * ent.waterlevel, 0, local.MOD_SLIME)
     if not (ent.flags & local.FL_INWATER):
         if not (ent.svflags & SVF_DEADMONSTER):
-            if ent.watertype & shared.CONTENTS_LAVA:
-                sound = "player/lava1.wav" if local.random() <= 0.5 else "player/lava2.wav"
-            elif ent.watertype & (shared.CONTENTS_SLIME | shared.CONTENTS_WATER):
+            if ent.watertype & CONTENTS_LAVA:
+                sound = "player/lava1.wav" if local.random(game) <= 0.5 else "player/lava2.wav"
+            elif ent.watertype & (CONTENTS_SLIME | CONTENTS_WATER):
                 sound = "player/watr_in.wav"
             else:
                 sound = None
             if sound:
-                gi.sound(ent, shared.CHAN_BODY, gi.soundindex(sound), 1, shared.ATTN_NORM, 0)
+                gi.sound(ent, CHAN_BODY, gi.soundindex(sound), 1, ATTN_NORM, 0)
         ent.flags |= local.FL_INWATER
         ent.damage_debounce_time = 0
 
@@ -235,7 +253,7 @@ def drop_to_floor(game: "Game", ent: Any) -> None:
     vectors.vector_copy(ent.s.origin, end)
     end[2] -= 256
     trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent,
-                          shared.MASK_MONSTERSOLID)
+                          MASK_MONSTERSOLID)
     if trace.fraction == 1 or trace.allsolid:
         return
     vectors.vector_copy(trace.endpos, ent.s.origin)
@@ -248,19 +266,19 @@ def set_effects(game: "Game", ent: Any) -> None:
     """The shells: red while a medic brings it back, the power armor's."""
     if not ent:
         return
-    ent.s.effects &= ~(shared.EF_COLOR_SHELL | shared.EF_POWERSCREEN)
-    ent.s.renderfx &= ~(shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE)
+    ent.s.effects &= ~(EF_COLOR_SHELL | EF_POWERSCREEN)
+    ent.s.renderfx &= ~(RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE)
     if ent.monsterinfo.aiflags & local.AI_RESURRECTING:
-        ent.s.effects |= shared.EF_COLOR_SHELL
-        ent.s.renderfx |= shared.RF_SHELL_RED
+        ent.s.effects |= EF_COLOR_SHELL
+        ent.s.renderfx |= RF_SHELL_RED
     if ent.health <= 0:
         return
     if ent.powerarmor_time > game.level.time:
         if ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SCREEN:
-            ent.s.effects |= shared.EF_POWERSCREEN
+            ent.s.effects |= EF_POWERSCREEN
         elif ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SHIELD:
-            ent.s.effects |= shared.EF_COLOR_SHELL
-            ent.s.renderfx |= shared.RF_SHELL_GREEN
+            ent.s.effects |= EF_COLOR_SHELL
+            ent.s.renderfx |= RF_SHELL_GREEN
 
 
 def move_frame(game: "Game", self: Any) -> None:
@@ -404,13 +422,13 @@ def monster_start(game: "Game", self: Any) -> bool:
         level.total_monsters += 1
     self.nextthink = level.time + local.FRAMETIME
     self.svflags |= SVF_MONSTER
-    self.s.renderfx |= shared.RF_FRAMELERP
+    self.s.renderfx |= RF_FRAMELERP
     self.takedamage = local.DAMAGE_AIM
     self.air_finished = level.time + 12
     self.use = monster_use
     if not self.max_health:
         self.max_health = self.health
-    self.clipmask = shared.MASK_MONSTERSOLID
+    self.clipmask = MASK_MONSTERSOLID
     self.s.skinnum = 0
     self.deadflag = local.DEAD_NO
     self.svflags &= ~SVF_DEADMONSTER
@@ -424,7 +442,8 @@ def monster_start(game: "Game", self: Any) -> bool:
                             utils.vtos(self.s.origin), game.spawn_temp.item)
     move = info.currentmove
     if move:  # a random frame to start on
-        self.s.frame = move.first_frame + rand.randk() % (move.last_frame - move.first_frame + 1)
+        frames = move.last_frame - move.first_frame + 1
+        self.s.frame = move.first_frame + game.random.randk() % frames
     return True
 
 
@@ -473,7 +492,7 @@ def monster_start_go(game: "Game", self: Any) -> None:
             info.stand(game, self)
         elif self.movetarget.classname == "path_corner":
             vectors.vector_subtract(self.goalentity.s.origin, self.s.origin, v)
-            self.ideal_yaw = self.s.angles[shared.YAW] = utils.vector_to_yaw(v)
+            self.ideal_yaw = self.s.angles[YAW] = utils.vector_to_yaw(v)
             info.walk(game, self)
             self.target = None
         else:

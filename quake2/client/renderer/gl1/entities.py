@@ -13,7 +13,9 @@ import OpenGL.GL as GL
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.gl1 import state as gl1_state
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.effects import RF_BEAM, RF_FULLBRIGHT, RF_TRANSLUCENT
 
 if TYPE_CHECKING:
     pass
@@ -74,7 +76,7 @@ class EntityDrawing:
         frame = sprite.frames[entity.frame]
         up, right = self.view.up, self.view.right
 
-        alpha = entity.alpha if entity.flags & shared.RF_TRANSLUCENT else 1.0
+        alpha = entity.alpha if entity.flags & RF_TRANSLUCENT else 1.0
         if alpha != 1.0:
             GL.glEnable(GL.GL_BLEND)
         GL.glColor4f(1, 1, 1, alpha)
@@ -105,7 +107,7 @@ class EntityDrawing:
     def draw_null_model(self, entity: Any) -> None:
         """An entity without a model: a small double pyramid in its light."""
         light = gl1_state.vector()
-        if entity.flags & shared.RF_FULLBRIGHT:
+        if entity.flags & RF_FULLBRIGHT:
             light[:] = 1.0
         else:
             light[:] = self.light_point(entity, entity.origin)
@@ -121,7 +123,7 @@ class EntityDrawing:
         GL.glEnable(GL.GL_TEXTURE_2D)
 
     def _draw_entity(self, entity: Any) -> None:
-        if entity.flags & shared.RF_BEAM:
+        if entity.flags & RF_BEAM:
             self.draw_beam(entity)
             return
         entity_model = entity.model
@@ -134,7 +136,7 @@ class EntityDrawing:
         elif entity_model.type == ref_shared.ModelType.SPRITE:
             self.draw_sprite_model(entity, entity_model)
         else:
-            printing.error(shared.ERR_DROP, "Bad modeltype")
+            printing.error(ERR_DROP, "Bad modeltype")
 
     def draw_entities(self) -> None:
         """The solid entities, then the translucent ones (unsorted)."""
@@ -142,11 +144,11 @@ class EntityDrawing:
             return
         entities = self.view.refdef.entities[:self.view.refdef.num_entities]
         for entity in entities:
-            if not entity.flags & shared.RF_TRANSLUCENT:
+            if not entity.flags & RF_TRANSLUCENT:
                 self._draw_entity(entity)
         GL.glDepthMask(GL.GL_FALSE)
         for entity in entities:
-            if entity.flags & shared.RF_TRANSLUCENT:
+            if entity.flags & RF_TRANSLUCENT:
                 self._draw_entity(entity)
         GL.glDepthMask(GL.GL_TRUE)
         self.enable_multitexture(False)

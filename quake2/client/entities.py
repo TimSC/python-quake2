@@ -21,7 +21,54 @@ from quake2.client import (
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import rand, shared, text, vectors
+from quake2.shared import rand, text, vectors
+from quake2.shared.effects import (
+    EF_ANIM01,
+    EF_ANIM23,
+    EF_ANIM_ALL,
+    EF_ANIM_ALLFAST,
+    EF_BFG,
+    EF_BLASTER,
+    EF_BLUEHYPERBLASTER,
+    EF_COLOR_SHELL,
+    EF_DOUBLE,
+    EF_FLAG1,
+    EF_FLAG2,
+    EF_FLIES,
+    EF_GIB,
+    EF_GRENADE,
+    EF_HALF_DAMAGE,
+    EF_HYPERBLASTER,
+    EF_IONRIPPER,
+    EF_PENT,
+    EF_PLASMA,
+    EF_POWERSCREEN,
+    EF_QUAD,
+    EF_ROCKET,
+    EF_ROTATE,
+    EF_SPHERETRANS,
+    EF_SPINNINGLIGHTS,
+    EF_TAGTRAIL,
+    EF_TRACKER,
+    EF_TRACKERTRAIL,
+    EF_TRAP,
+    RF_BEAM,
+    RF_DEPTHHACK,
+    RF_FRAMELERP,
+    RF_MINLIGHT,
+    RF_SHELL_BLUE,
+    RF_SHELL_DOUBLE,
+    RF_SHELL_GREEN,
+    RF_SHELL_HALF_DAM,
+    RF_SHELL_RED,
+    RF_TRANSLUCENT,
+    RF_USE_DISGUISE,
+    RF_VIEWERMODEL,
+    RF_WEAPONMODEL,
+)
+from quake2.shared.game_api import CVAR_LATCH, CVAR_SERVERINFO, EntityState, PlayerState
+from quake2.shared.limits import CS_MODELS
+from quake2.shared.movement import PMF_NO_PREDICTION, PmType
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -31,17 +78,17 @@ LASERLERP_NSKIPS = 2
 BFG_LIGHT_RAMP = (300, 400, 600, 300, 150, 75)
 # powerups shown as a colored shell: (effect, shell)
 POWERUP_SHELLS = (
-    (shared.EF_PENT, shared.RF_SHELL_RED),
-    (shared.EF_QUAD, shared.RF_SHELL_BLUE),
-    (shared.EF_DOUBLE, shared.RF_SHELL_DOUBLE),
-    (shared.EF_HALF_DAMAGE, shared.RF_SHELL_HALF_DAM),
+    (EF_PENT, RF_SHELL_RED),
+    (EF_QUAD, RF_SHELL_BLUE),
+    (EF_DOUBLE, RF_SHELL_DOUBLE),
+    (EF_HALF_DAMAGE, RF_SHELL_HALF_DAM),
 )
 # the light the player's own carried effects give: (effect, color)
 PLAYER_LIGHTS = (
-    (shared.EF_FLAG1, (1.0, 0.1, 0.1)),
-    (shared.EF_FLAG2, (0.1, 0.1, 1.0)),
-    (shared.EF_TAGTRAIL, (1.0, 1.0, 0.0)),
-    (shared.EF_TRACKERTRAIL, (-1.0, -1.0, -1.0)),
+    (EF_FLAG1, (1.0, 0.1, 0.1)),
+    (EF_FLAG2, (0.1, 0.1, 1.0)),
+    (EF_TAGTRAIL, (1.0, 1.0, 0.0)),
+    (EF_TRACKERTRAIL, (-1.0, -1.0, -1.0)),
 )
 # the player models with a disguise skin (RF_USE_DISGUISE)
 DISGUISES = ("players/male", "players/female", "players/cyborg")
@@ -51,13 +98,13 @@ DEFENDER_SPHERE = "models/items/shell/tris.md2"
 def animation_frame(effects: int, frame_number: int, time: int) -> int:
     """The model frame for an entity's animation effects (or its own frame)."""
     autoanim = int(2 * time / 1000)  # brush models animate at 2 frames a second
-    if effects & shared.EF_ANIM01:
+    if effects & EF_ANIM01:
         return autoanim & 1
-    if effects & shared.EF_ANIM23:
+    if effects & EF_ANIM23:
         return 2 + (autoanim & 1)
-    if effects & shared.EF_ANIM_ALL:
+    if effects & EF_ANIM_ALL:
         return autoanim
-    if effects & shared.EF_ANIM_ALLFAST:
+    if effects & EF_ANIM_ALLFAST:
         return int(time / 100)
     return frame_number
 
@@ -66,7 +113,7 @@ def powerup_shells(effects: int, renderfx: int) -> tuple[int, int]:
     """Turns the powerup effects into a color shell."""
     for effect, shell in POWERUP_SHELLS:
         if effects & effect:
-            effects = (effects & ~effect) | shared.EF_COLOR_SHELL
+            effects = (effects & ~effect) | EF_COLOR_SHELL
             renderfx |= shell
     return effects, renderfx
 
@@ -77,20 +124,20 @@ def rogue_shell_colors(renderfx: int) -> int:
     Half damage gives way to red, blue or double; double gives way to red,
     blue or green, and turns red purple and blue cyan.
     """
-    if renderfx & shared.RF_SHELL_HALF_DAM and renderfx & (
-            shared.RF_SHELL_RED | shared.RF_SHELL_BLUE | shared.RF_SHELL_DOUBLE):
-        renderfx &= ~shared.RF_SHELL_HALF_DAM
-    if renderfx & shared.RF_SHELL_DOUBLE:
-        if renderfx & (shared.RF_SHELL_RED | shared.RF_SHELL_BLUE | shared.RF_SHELL_GREEN):
-            renderfx &= ~shared.RF_SHELL_DOUBLE
-        if renderfx & shared.RF_SHELL_RED:
-            renderfx |= shared.RF_SHELL_BLUE
-        elif renderfx & shared.RF_SHELL_BLUE:
+    if renderfx & RF_SHELL_HALF_DAM and renderfx & (
+            RF_SHELL_RED | RF_SHELL_BLUE | RF_SHELL_DOUBLE):
+        renderfx &= ~RF_SHELL_HALF_DAM
+    if renderfx & RF_SHELL_DOUBLE:
+        if renderfx & (RF_SHELL_RED | RF_SHELL_BLUE | RF_SHELL_GREEN):
+            renderfx &= ~RF_SHELL_DOUBLE
+        if renderfx & RF_SHELL_RED:
+            renderfx |= RF_SHELL_BLUE
+        elif renderfx & RF_SHELL_BLUE:
             # green if it's on already, otherwise cyan (flash green)
-            if renderfx & shared.RF_SHELL_GREEN:
-                renderfx &= ~shared.RF_SHELL_BLUE
+            if renderfx & RF_SHELL_GREEN:
+                renderfx &= ~RF_SHELL_BLUE
             else:
-                renderfx |= shared.RF_SHELL_GREEN
+                renderfx |= RF_SHELL_GREEN
     return renderfx
 
 
@@ -101,10 +148,10 @@ def _clamp01(value: float) -> float:
 def _set_origin(ent: scene.Entity, cent: state.ClientEntity, renderfx: int, lerp: float,
                 serverframe: int) -> None:
     current, prev = cent.current, cent.prev
-    if renderfx & shared.RF_BEAM and serverframe - cent.server_frame_created >= LASERLERP_NSKIPS:
+    if renderfx & RF_BEAM and serverframe - cent.server_frame_created >= LASERLERP_NSKIPS:
         ent.origin[:] = prev.origin + lerp * (current.origin - prev.origin)
         ent.oldorigin[:] = prev.old_origin + lerp * (current.old_origin - prev.old_origin)
-    elif renderfx & (shared.RF_BEAM | shared.RF_FRAMELERP):
+    elif renderfx & (RF_BEAM | RF_FRAMELERP):
         # stepped, as the frames do the animation
         ent.origin[:] = current.origin
         ent.oldorigin[:] = current.old_origin
@@ -115,7 +162,7 @@ def _set_origin(ent: scene.Entity, cent: state.ClientEntity, renderfx: int, lerp
 
 def _game_is_rogue() -> bool:
     """Whether the game is Rogue's (the mission pack with its own shell colors)."""
-    game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+    game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
     return game.string == "rogue"
 
 
@@ -136,10 +183,10 @@ class FrameEntities:
     def __init__(self, client: "Client") -> None:
         self.client = client
 
-    def _set_model_and_skin(self, ent: scene.Entity, s1: shared.EntityState,
+    def _set_model_and_skin(self, ent: scene.Entity, s1: EntityState,
                             renderfx: int) -> None:
         cl = self.client.level
-        if renderfx & shared.RF_BEAM:
+        if renderfx & RF_BEAM:
             ent.alpha = _clamp01(self.client.cvars.laseralpha.value)
             # the four beam colors are packed in the 32 bits of skinnum
             ent.skinnum = (s1.skinnum >> ((rand.randk() % 4) * 8)) & 0xFF
@@ -153,7 +200,7 @@ class FrameEntities:
             if not ent.skin or not ent.model:
                 ent.skin = cl.base_client_info.skin
                 ent.model = cl.base_client_info.model
-            if renderfx & shared.RF_USE_DISGUISE and ent.skin is not None:
+            if renderfx & RF_USE_DISGUISE and ent.skin is not None:
                 # the C compares the start of the image's name
                 for model in DISGUISES:
                     if ent.skin.name.startswith(model):
@@ -165,12 +212,12 @@ class FrameEntities:
             ent.skin = None
             ent.model = cl.model_draw[s1.modelindex]
 
-    def _set_angles(self, ent: scene.Entity, cent: state.ClientEntity, s1: shared.EntityState,
+    def _set_angles(self, ent: scene.Entity, cent: state.ClientEntity, s1: EntityState,
                     effects: int, autorotate: float, lerp: float) -> None:
-        if effects & shared.EF_ROTATE:
+        if effects & EF_ROTATE:
             # bonus items rotate at a fixed rate
             ent.angles[:] = (0, autorotate, 0)
-        elif effects & shared.EF_SPINNINGLIGHTS:
+        elif effects & EF_SPINNINGLIGHTS:
             ent.angles[0] = 0
             ent.angles[1] = vectors.angle_mod(int(self.client.level.time / 2)) + s1.angles[1]
             ent.angles[2] = 180
@@ -184,7 +231,7 @@ class FrameEntities:
                 ent.angles[i] = vectors.lerp_angle(cent.prev.angles[i], cent.current.angles[i],
                                                    lerp)
 
-    def _add_linked_models(self, ent: scene.Entity, s1: shared.EntityState) -> None:
+    def _add_linked_models(self, ent: scene.Entity, s1: EntityState) -> None:
         """The entity's other models: a player's weapon, and models 3 and 4."""
         cl = self.client.level
         if s1.modelindex2:
@@ -199,10 +246,10 @@ class FrameEntities:
             else:
                 ent.model = cl.model_draw[s1.modelindex2]
             # the defender sphere's shell is translucent
-            model_name = cl.configstrings[shared.CS_MODELS + s1.modelindex2]
+            model_name = cl.configstrings[CS_MODELS + s1.modelindex2]
             if text.caseless_equal(model_name, DEFENDER_SPHERE):
                 ent.alpha = 0.32
-                ent.flags = shared.RF_TRANSLUCENT
+                ent.flags = RF_TRANSLUCENT
             self.client.scene.add_entity(ent)
             ent.flags = 0
             ent.alpha = 0
@@ -211,12 +258,12 @@ class FrameEntities:
                 ent.model = cl.model_draw[index]
                 self.client.scene.add_entity(ent)
 
-    def _add_trail(self, ent: scene.Entity, cent: state.ClientEntity, s1: shared.EntityState,
+    def _add_trail(self, ent: scene.Entity, cent: state.ClientEntity, s1: EntityState,
                    effects: int) -> None:
         """The particle trail and light of a moving effect (the first that applies)."""
         origin, last = ent.origin, cent.lerp_origin
         add_light = self.client.scene.add_light
-        if effects & shared.EF_ROCKET:
+        if effects & EF_ROCKET:
             self.client.effects.rocket_trail(last, origin, cent)
             if self.client.cvars.r1q2_lightstyle.value:
                 add_light(origin, 200, 1, 0.23, 0)
@@ -224,59 +271,59 @@ class FrameEntities:
                 add_light(origin, 200, 1, 1, 0)
         # EF_BLASTER comes before EF_HYPERBLASTER: EF_BLASTER | EF_TRACKER is
         # the green blaster
-        elif effects & shared.EF_BLASTER:
-            if effects & shared.EF_TRACKER:
+        elif effects & EF_BLASTER:
+            if effects & EF_TRACKER:
                 self.client.effects.blaster_trail2(last, origin)
                 add_light(origin, 200, 0, 1, 0)
             else:
                 self.client.effects.blaster_trail(last, origin)
                 add_light(origin, 200, 1, 1, 0)
-        elif effects & shared.EF_HYPERBLASTER:
-            if effects & shared.EF_TRACKER:
+        elif effects & EF_HYPERBLASTER:
+            if effects & EF_TRACKER:
                 add_light(origin, 200, 0, 1, 0)
             else:
                 add_light(origin, 200, 1, 1, 0)
-        elif effects & (shared.EF_GIB | shared.EF_GRENADE):
+        elif effects & (EF_GIB | EF_GRENADE):
             self.client.effects.diminishing_trail(last, origin, cent, effects)
-        elif effects & shared.EF_FLIES:
+        elif effects & EF_FLIES:
             self.client.entity_effects.fly_effect(cent, origin)
-        elif effects & shared.EF_BFG:
-            if effects & shared.EF_ANIM_ALLFAST:
+        elif effects & EF_BFG:
+            if effects & EF_ANIM_ALLFAST:
                 self.client.entity_effects.bfg_particles(ent)
                 intensity = 200
             else:
                 intensity = BFG_LIGHT_RAMP[s1.frame]
             add_light(origin, intensity, 0, 1, 0)
-        elif effects & shared.EF_TRAP:
+        elif effects & EF_TRAP:
             origin[2] += 32
             self.client.entity_effects.trap_particles(ent)
             add_light(origin, (rand.randk() % 100) + 100, 1, 0.8, 0.1)
-        elif effects & shared.EF_FLAG1:
+        elif effects & EF_FLAG1:
             self.client.effects.flag_trail(last, origin, 242)
             add_light(origin, 225, 1, 0.1, 0.1)
-        elif effects & shared.EF_FLAG2:
+        elif effects & EF_FLAG2:
             self.client.effects.flag_trail(last, origin, 115)
             add_light(origin, 225, 0.1, 0.1, 1)
-        elif effects & shared.EF_TAGTRAIL:
+        elif effects & EF_TAGTRAIL:
             self.client.effects.tag_trail(last, origin, 220)
             add_light(origin, 225, 1.0, 1.0, 0.0)
-        elif effects & shared.EF_TRACKERTRAIL:
-            if effects & shared.EF_TRACKER:
+        elif effects & EF_TRACKERTRAIL:
+            if effects & EF_TRACKER:
                 intensity = 50 + (500 * (math.sin(self.client.level.time / 500.0) + 1.0))
                 add_light(origin, intensity, -1.0, -1.0, -1.0)
             else:
                 self.client.effects.tracker_shell(last)
                 add_light(origin, 155, -1.0, -1.0, -1.0)
-        elif effects & shared.EF_TRACKER:
+        elif effects & EF_TRACKER:
             self.client.effects.tracker_trail(last, origin, 0)
             add_light(origin, 200, -1, -1, -1)
-        elif effects & shared.EF_IONRIPPER:
+        elif effects & EF_IONRIPPER:
             self.client.effects.ionripper_trail(last, origin)
             add_light(origin, 100, 1, 0.5, 0.5)
-        elif effects & shared.EF_BLUEHYPERBLASTER:
+        elif effects & EF_BLUEHYPERBLASTER:
             add_light(origin, 200, 0, 0, 1)
-        elif effects & shared.EF_PLASMA:
-            if effects & shared.EF_ANIM_ALLFAST:
+        elif effects & EF_PLASMA:
+            if effects & EF_ANIM_ALLFAST:
                 self.client.effects.blaster_trail(last, origin)
             add_light(origin, 130, 1, 0.5, 0.5)
 
@@ -301,15 +348,15 @@ class FrameEntities:
             _set_origin(ent, cent, renderfx, lerp, cl.frame.server_frame)
             self._set_model_and_skin(ent, s1, renderfx)
             # only the black hole model so far
-            if renderfx & shared.RF_TRANSLUCENT and not renderfx & shared.RF_BEAM:
+            if renderfx & RF_TRANSLUCENT and not renderfx & RF_BEAM:
                 ent.alpha = 0.70
             # the renderfx go on the shell entity, when there is one
-            ent.flags = 0 if effects & shared.EF_COLOR_SHELL else renderfx
+            ent.flags = 0 if effects & EF_COLOR_SHELL else renderfx
             self._set_angles(ent, cent, s1, effects, autorotate, lerp)
 
             if s1.number == cl.player_number + 1:
                 # the player's own model isn't drawn in first person, only its light
-                ent.flags |= shared.RF_VIEWERMODEL
+                ent.flags |= RF_VIEWERMODEL
                 for effect, color in PLAYER_LIGHTS:
                     if effects & effect:
                         self.client.scene.add_light(ent.origin, 225, *color)
@@ -320,22 +367,22 @@ class FrameEntities:
             if not s1.modelindex:
                 continue
 
-            if effects & shared.EF_BFG:
-                ent.flags |= shared.RF_TRANSLUCENT
+            if effects & EF_BFG:
+                ent.flags |= RF_TRANSLUCENT
                 ent.alpha = 0.30
-            if effects & shared.EF_PLASMA:
-                ent.flags |= shared.RF_TRANSLUCENT
+            if effects & EF_PLASMA:
+                ent.flags |= RF_TRANSLUCENT
                 ent.alpha = 0.6
-            if effects & shared.EF_SPHERETRANS:
-                ent.flags |= shared.RF_TRANSLUCENT
-                ent.alpha = 0.6 if effects & shared.EF_TRACKERTRAIL else 0.3
+            if effects & EF_SPHERETRANS:
+                ent.flags |= RF_TRANSLUCENT
+                ent.alpha = 0.6 if effects & EF_TRACKERTRAIL else 0.3
             self.client.scene.add_entity(ent)
 
             # the color shell is a second entity over the model
-            if effects & shared.EF_COLOR_SHELL:
+            if effects & EF_COLOR_SHELL:
                 if _game_is_rogue():
                     renderfx = rogue_shell_colors(renderfx)
-                ent.flags = renderfx | shared.RF_TRANSLUCENT
+                ent.flags = renderfx | RF_TRANSLUCENT
                 ent.alpha = 0.30
                 self.client.scene.add_entity(ent)
 
@@ -345,19 +392,19 @@ class FrameEntities:
             ent.alpha = 0
             self._add_linked_models(ent, s1)
 
-            if effects & shared.EF_POWERSCREEN:
+            if effects & EF_POWERSCREEN:
                 ent.model = self.client.temp_entities.models["powerscreen"]
                 ent.oldframe = 0
                 ent.frame = 0
-                ent.flags |= shared.RF_TRANSLUCENT | shared.RF_SHELL_GREEN
+                ent.flags |= RF_TRANSLUCENT | RF_SHELL_GREEN
                 ent.alpha = 0.30
                 self.client.scene.add_entity(ent)
 
-            if effects & ~shared.EF_ROTATE:
+            if effects & ~EF_ROTATE:
                 self._add_trail(ent, cent, s1, effects)
             cent.lerp_origin[:] = ent.origin
 
-    def _add_view_weapon(self, ps: shared.PlayerState, ops: shared.PlayerState) -> None:
+    def _add_view_weapon(self, ps: PlayerState, ops: PlayerState) -> None:
         """The gun in the player's view."""
         cl = self.client.level
         if not self.client.cvars.gun.value:
@@ -382,7 +429,7 @@ class FrameEntities:
             gun.frame = ps.gunframe
             # frame 0: the weapon just changed, so no lerp from the old one
             gun.oldframe = 0 if gun.frame == 0 else ops.gunframe
-        gun.flags = shared.RF_MINLIGHT | shared.RF_DEPTHHACK | shared.RF_WEAPONMODEL
+        gun.flags = RF_MINLIGHT | RF_DEPTHHACK | RF_WEAPONMODEL
         gun.backlerp = 1.0 - lerp
         gun.oldorigin[:] = gun.origin  # no lerp at all
         self.client.scene.add_entity(gun)
@@ -407,7 +454,7 @@ class FrameEntities:
             ops = ps
         lerp = 1.0 if self.client.cvars.paused.value else cl.lerpfrac
 
-        if self.client.cvars.predict.value and not ps.pmove.pm_flags & shared.PMF_NO_PREDICTION:
+        if self.client.cvars.predict.value and not ps.pmove.pm_flags & PMF_NO_PREDICTION:
             # the predicted origin, less what's left of the prediction error
             backlerp = 1.0 - lerp
             for i in range(3):
@@ -424,7 +471,7 @@ class FrameEntities:
                 new = ps.pmove.origin[i] * 0.125 + ps.viewoffset[i]
                 refdef.vieworg[i] = old + lerp * (new - old)
 
-        if ps.pmove.pm_type < shared.PmType.DEAD:
+        if ps.pmove.pm_type < PmType.DEAD:
             # the predicted angles, with the local movement
             refdef.viewangles[:] = cl.predicted_angles
         else:

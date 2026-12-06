@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from quake2.client.renderer import mesh
-from quake2.shared import shared
+from quake2.shared.effects import RF_FULLBRIGHT, RF_MINLIGHT, RF_SHELL_HALF_DAM, RF_SHELL_RED, RF_WEAPONMODEL
 
 
 def entity(**kwargs):
@@ -22,17 +22,17 @@ SCENE = SimpleNamespace(time=0.0, rdflags=0)
 
 def test_shell_colours_and_full_light():
     level = SimpleNamespace(value=0)
-    red_half = entity(flags=shared.RF_SHELL_HALF_DAM | shared.RF_SHELL_RED)
+    red_half = entity(flags=RF_SHELL_HALF_DAM | RF_SHELL_RED)
     light = mesh.shade_light(red_half, None, SCENE, level, 0)
     assert light.tolist() == np.array([1.0, 0.59, 0.45], dtype=np.float32).tolist()
-    full = mesh.shade_light(entity(flags=shared.RF_FULLBRIGHT), None, SCENE, level, 2.0)
+    full = mesh.shade_light(entity(flags=RF_FULLBRIGHT), None, SCENE, level, 2.0)
     assert full.tolist() == [2.0, 2.0, 2.0]  # times gl1's overbright
 
 
 def test_weapon_sets_the_light_level_and_minlight():
     level = SimpleNamespace(value=0)
     dark = lambda ent, point: np.array([0.05, 0.08, 0.02], dtype=np.float32)  # noqa: E731
-    weapon = entity(flags=shared.RF_WEAPONMODEL | shared.RF_MINLIGHT)
+    weapon = entity(flags=RF_WEAPONMODEL | RF_MINLIGHT)
     light = mesh.shade_light(weapon, dark, SCENE, level, 0)
     assert abs(level.value - 150 * 0.08) < 1e-4
     assert light.tolist() == np.full(3, 0.1, dtype=np.float32).tolist()

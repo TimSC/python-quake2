@@ -29,8 +29,7 @@ from quake2.game.monsters.common import swimmonster_start
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict
 from quake2.game.weapon import fire_hit
-from quake2.shared import rand, shared
-from quake2.shared.shared import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -46,7 +45,7 @@ FLIPPER_RUN_SPEED = 24
 def flipper_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, shared.ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
 def flipper_stand(game: "Game", self: Any) -> None:
@@ -116,7 +115,7 @@ def flipper_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    n = (rand.randk() + 1) % 2
+    n = (game.random.randk() + 1) % 2
     if n == 0:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flipper_move_pain1

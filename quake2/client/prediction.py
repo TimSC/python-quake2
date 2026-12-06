@@ -18,7 +18,12 @@ import numpy as np
 from quake2.client import state
 from quake2.engine import printing
 from quake2.engine.engine import engine
-from quake2.shared import shared, text, vectors
+from quake2.shared import text, vectors
+from quake2.shared.collision import Trace
+from quake2.shared.contents import MASK_PLAYERSOLID
+from quake2.shared.game_api import EntityState
+from quake2.shared.limits import CS_AIRACCEL
+from quake2.shared.movement import PMF_NO_PREDICTION, PMF_ON_GROUND, Pmove
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -65,7 +70,7 @@ class Prediction:
         """Keeps how far the last acknowledged prediction was from the server's origin."""
         cl = self.client.level
         pmove_state = cl.frame.player_state.pmove
-        if not self.client.cvars.predict.value or pmove_state.pm_flags & shared.PMF_NO_PREDICTION:
+        if not self.client.cvars.predict.value or pmove_state.pm_flags & PMF_NO_PREDICTION:
             return
 
         # the last command we sent that the server has processed
@@ -83,7 +88,7 @@ class Prediction:
         # kept for interpolating the error away
         cl.prediction_error[:] = delta * 0.125
 
-    def _frame_entities(self) -> Iterator[shared.EntityState]:
+    def _frame_entities(self) -> Iterator[EntityState]:
         """The entities in the current frame."""
         frame = self.client.level.frame
         entities = self.client.parse_entities
@@ -92,7 +97,7 @@ class Prediction:
             yield entities[(frame.parse_entities + i) & mask]
 
     def _clip_to_entities(self, start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
-                          end: np.ndarray, tr: shared.Trace) -> shared.Trace:
+                          end: np.ndarray, tr: Trace) -> Trace:
         """Clips a world trace against the solid entities of the frame, but the player."""
         cl = self.client.level
         player = cl.player_number + 1
@@ -113,7 +118,7 @@ class Prediction:
                 return tr
 
             hit = engine.collision.transformed_box_trace(
-                start, end, mins, maxs, headnode, shared.MASK_PLAYERSOLID, ent.origin, angles)
+                start, end, mins, maxs, headnode, MASK_PLAYERSOLID, ent.origin, angles)
             if hit.allsolid or hit.startsolid or hit.fraction < tr.fraction:
                 # the entity's state stands in for the server's edict
                 hit.ent = ent
@@ -123,9 +128,9 @@ class Prediction:
         return tr
 
     def trace(self, start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
-              end: np.ndarray) -> shared.Trace:
+              end: np.ndarray) -> Trace:
         """Traces a box through the world and the frame's solid entities, as the player moves."""
-        tr = engine.collision.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+        tr = engine.collision.box_trace(start, end, mins, maxs, 0, MASK_PLAYERSOLID)
         if tr.fraction < 1.0:
             # the world; pmove only checks that something was hit
             tr.ent = 1
@@ -151,7 +156,7 @@ class Prediction:
             return
 
         server_state = cl.frame.player_state.pmove
-        if not self.client.cvars.predict.value or server_state.pm_flags & shared.PMF_NO_PREDICTION:
+        if not self.client.cvars.predict.value or server_state.pm_flags & PMF_NO_PREDICTION:
             # just the angles
             for i in range(3):
                 cl.predicted_angles[i] = (cl.viewangles[i]
@@ -166,10 +171,10 @@ class Prediction:
                 printing.printf("exceeded CMD_BACKUP\n")
             return
 
-        pm = shared.Pmove()
+        pm = Pmove()
         pm.trace = self.trace
         pm.pointcontents = self.point_contents
-        engine.movement.airaccelerate = text.parse_float(cl.configstrings[shared.CS_AIRACCEL])
+        engine.movement.airaccelerate = text.parse_float(cl.configstrings[CS_AIRACCEL])
         pm.s = copy.deepcopy(server_state)
 
         # run the commands the server hasn't acknowledged
@@ -185,7 +190,7 @@ class Prediction:
 
         # smooth the view up and down stairs
         step = int(pm.s.origin[2]) - int(cl.predicted_origin[2] * 8)
-        if is_stair_step(step) and pm.s.velocity.any() and pm.s.pm_flags & shared.PMF_ON_GROUND:
+        if is_stair_step(step) and pm.s.velocity.any() and pm.s.pm_flags & PMF_ON_GROUND:
             cl.predicted_step = step * 0.125
             cl.predicted_step_time = cls.realtime - int(cls.net_frame_time * 500)
 

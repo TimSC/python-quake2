@@ -35,8 +35,18 @@ from quake2.client.vid import vid
 from quake2.engine import entity_delta, filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import infostring, shared, vectors
+from quake2.shared import infostring, vectors
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO, EntityState
+from quake2.shared.limits import (
+    CS_MAXCLIENTS,
+    CS_MODELS,
+    CS_NAME,
+    CS_PLAYERSKINS,
+    MAX_CLIENTS,
+    MAX_CONFIGSTRINGS,
+    MAX_OSPATH,
+)
 
 if TYPE_CHECKING:
     from quake2.client import (
@@ -94,7 +104,7 @@ class Client:
         self.cvars: context.ClientCvars = None  # type: ignore[assignment]  # made by cl_main.init
         self.entities: list[state.ClientEntity] = []  # by number, grown by alloc_entity
         # the entities of the last frames, for deltas
-        self.parse_entities = [shared.EntityState()
+        self.parse_entities = [EntityState()
                                for _ in range(state.MAX_PARSE_ENTITIES)]
         # the power screen and shield impact sounds this frame: a shotgun
         # into a brain would play dozens
@@ -283,8 +293,8 @@ class Client:
 
     def max_clients(self) -> int:
         """The players the server takes; 1 if its configstring is bad or empty."""
-        count = stringlib.parse_int(self.level.configstrings[shared.CS_MAXCLIENTS])
-        return min(count, shared.MAX_CLIENTS) if count > 0 else 1
+        count = stringlib.parse_int(self.level.configstrings[CS_MAXCLIENTS])
+        return min(count, MAX_CLIENTS) if count > 0 else 1
 
     def clear_state(self) -> None:
         """Wipes the level's state, for a new level or a disconnect."""
@@ -357,9 +367,9 @@ class Client:
         buf.write_byte(1)  # demos are always attract loops
         buf.write_string(cl.gamedir.encode("ascii"))
         buf.write_short(cl.player_number)
-        buf.write_string(cl.configstrings[shared.CS_NAME].encode("ascii"))
+        buf.write_string(cl.configstrings[CS_NAME].encode("ascii"))
 
-        for i, configstring in enumerate(cl.configstrings[:shared.MAX_CONFIGSTRINGS]):
+        for i, configstring in enumerate(cl.configstrings[:MAX_CONFIGSTRINGS]):
             if configstring:
                 flush_if_short_of(len(configstring) + 32)
                 buf.write_byte(svc.CONFIGSTRING)
@@ -402,8 +412,8 @@ class Client:
 
     def _skins(self) -> None:
         """skins: loads (or downloads) every player's model and skin again."""
-        for i in range(shared.MAX_CLIENTS):
-            player = self.level.configstrings[shared.CS_PLAYERSKINS + i]
+        for i in range(MAX_CLIENTS):
+            player = self.level.configstrings[CS_PLAYERSKINS + i]
             if not player:
                 continue
             printing.printf("client %i: %s\n", i, player)
@@ -435,14 +445,14 @@ class Client:
         Without the count (old demos), it just loads the level.
         """
         if engine.commands.argc() < 2:
-            engine.collision.load_map(self.level.configstrings[shared.CS_MODELS + 1], True)
+            engine.collision.load_map(self.level.configstrings[CS_MODELS + 1], True)
             self.parser.register_sounds()
             self.view.prep_refresh()
             return
         self.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
 
     def _current_map(self) -> None:
-        printing.printf("%s\n", self.level.configstrings[shared.CS_MODELS + 1])
+        printing.printf("%s\n", self.level.configstrings[CS_MODELS + 1])
 
     def _init_local(self) -> None:
         """Registers the client's cvars and commands."""
@@ -454,8 +464,8 @@ class Client:
         def get(name: str, default: str, flags: int = 0) -> Any:
             return engine.cvars.get(name, default, flags)
 
-        archive = shared.CVAR_ARCHIVE
-        userinfo = shared.CVAR_USERINFO | shared.CVAR_ARCHIVE
+        archive = CVAR_ARCHIVE
+        userinfo = CVAR_USERINFO | CVAR_ARCHIVE
         self.cinematic.force43 = get("cin_force43", "1", archive)
         # (in the C's order: it decides the order cvarlist lists them)
         add_blend = get("cl_blend", "1")
@@ -506,8 +516,8 @@ class Client:
         gender_auto = get("gender_auto", "1", archive)
         gender.modified = False
         # these userinfo cvars only need to exist
-        get("password", "", shared.CVAR_USERINFO)
-        get("spectator", "0", shared.CVAR_USERINFO)
+        get("password", "", CVAR_USERINFO)
+        get("spectator", "0", CVAR_USERINFO)
         vwep = get("cl_vwep", "1", archive)
         self.cvars = context.ClientCvars(
             add_blend=add_blend, add_lights=add_lights, add_particles=add_particles,
@@ -564,7 +574,7 @@ class Client:
         """Writes the binds and the archived cvars to config.cfg."""
         if self.persistent.state == CA.UNINITIALIZED:
             return
-        path = f"{filesystem.gamedir()}/config.cfg"[:shared.MAX_OSPATH - 1]
+        path = f"{filesystem.gamedir()}/config.cfg"[:MAX_OSPATH - 1]
         try:
             with open(path, "w") as f:
                 f.write("// generated by quake, do not modify\n")
@@ -576,7 +586,7 @@ class Client:
 
     def _fix_cvar_cheats(self) -> None:
         """Puts the cheat cvars back to their values, in a multiplayer game."""
-        maxclients = self.level.configstrings[shared.CS_MAXCLIENTS]
+        maxclients = self.level.configstrings[CS_MAXCLIENTS]
         if maxclients == "1" or not maxclients:
             return  # single player can cheat
         if not self.cheat_cvars:

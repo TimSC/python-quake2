@@ -42,9 +42,10 @@ from quake2.game.monsters.common import (
 )
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles
-from quake2.shared import monster_flashes, rand, vectors
+from quake2.shared import monster_flashes, vectors
+from quake2.shared.effects import EF_BLASTER
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET
-from quake2.shared.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_BLASTER
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -75,7 +76,7 @@ def soldier_footstep(game: "Game", self: Any) -> None:
 def soldier_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() > 0.8:
+    if local.random(game) > 0.8:
         game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
@@ -91,7 +92,7 @@ def soldier_cock(game: "Game", self: Any) -> None:
 def soldier_stand(game: "Game", self: Any) -> None:
     if not self:
         return
-    if (self.monsterinfo.currentmove == soldier_move_stand3) or (local.random() < 0.8):
+    if (self.monsterinfo.currentmove == soldier_move_stand3) or (local.random(game) < 0.8):
         self.monsterinfo.currentmove = soldier_move_stand1
     else:
         self.monsterinfo.currentmove = soldier_move_stand3
@@ -100,14 +101,14 @@ def soldier_stand(game: "Game", self: Any) -> None:
 def soldier_walk1_random(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() > 0.1:
+    if local.random(game) > 0.1:
         self.monsterinfo.nextframe = soldier_frames.FRAME_walk101
 
 
 def soldier_walk(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         self.monsterinfo.currentmove = soldier_move_walk1
     else:
         self.monsterinfo.currentmove = soldier_move_walk2
@@ -151,7 +152,7 @@ def soldier_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    r = local.random()
+    r = local.random(game)
     if r < 0.33:
         self.monsterinfo.currentmove = soldier_move_pain1
     elif r < 0.66:
@@ -184,8 +185,8 @@ def soldier_fire(game: "Game", self: Any, flash_number: Any) -> None:
         vectors.vector_subtract(end, start, aim)
         dir = vector_to_angles(aim)
         vectors.angle_vectors(dir, forward, right, up)
-        r = crandom() * 1000
-        u = crandom() * 500
+        r = crandom(game) * 1000
+        u = crandom(game) * 500
         vectors.vector_ma(start, 8192, forward, end)
         vectors.vector_ma(end, r, right, end)
         vectors.vector_ma(end, u, up, end)
@@ -199,7 +200,8 @@ def soldier_fire(game: "Game", self: Any, flash_number: Any) -> None:
                              flash_index)
     else:
         if not (self.monsterinfo.aiflags & AI_HOLD_FRAME):
-            self.monsterinfo.pausetime = game.level.time + (3 + rand.randk() % 8) * FRAMETIME
+            pause = (3 + game.random.randk() % 8) * FRAMETIME
+            self.monsterinfo.pausetime = game.level.time + pause
         monster_fire_bullet(game, self, start, aim, 2, 4, DEFAULT_BULLET_HSPREAD,
                             DEFAULT_BULLET_VSPREAD,
                             flash_index)
@@ -222,7 +224,7 @@ def soldier_attack1_refire1(game: "Game", self: Any) -> None:
         return
     if self.enemy.health <= 0:
         return
-    if (game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
+    if (game.skill.value == local.SKILL_HARDPLUS and local.random(game) < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak102
     else:
@@ -236,7 +238,7 @@ def soldier_attack1_refire2(game: "Game", self: Any) -> None:
         return
     if self.enemy.health <= 0:
         return
-    if (game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
+    if (game.skill.value == local.SKILL_HARDPLUS and local.random(game) < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak102
 
@@ -254,7 +256,7 @@ def soldier_attack2_refire1(game: "Game", self: Any) -> None:
         return
     if self.enemy.health <= 0:
         return
-    if (game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
+    if (game.skill.value == local.SKILL_HARDPLUS and local.random(game) < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak204
     else:
@@ -268,7 +270,7 @@ def soldier_attack2_refire2(game: "Game", self: Any) -> None:
         return
     if self.enemy.health <= 0:
         return
-    if (game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
+    if (game.skill.value == local.SKILL_HARDPLUS and local.random(game) < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak204
 
@@ -335,7 +337,7 @@ def soldier_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.s.skinnum < 4:
-        if local.random() < 0.5:
+        if local.random(game) < 0.5:
             self.monsterinfo.currentmove = soldier_move_attack1
         else:
             self.monsterinfo.currentmove = soldier_move_attack2
@@ -346,12 +348,12 @@ def soldier_attack(game: "Game", self: Any) -> None:
 def soldier_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.sight1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.sight2, 1, ATTN_NORM, 0)
     if (game.skill.value > local.SKILL_EASY) and (ai.ai_range(self, self.enemy) >= RANGE_MID):
-        if local.random() > 0.5:
+        if local.random(game) > 0.5:
             self.monsterinfo.currentmove = soldier_move_attack6
 
 
@@ -367,7 +369,7 @@ def soldier_duck_hold(game: "Game", self: Any) -> None:
 def soldier_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    r = local.random()
+    r = local.random(game)
     if r > 0.25:
         return
     if not self.enemy:
@@ -377,7 +379,7 @@ def soldier_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
         self.monsterinfo.currentmove = soldier_move_duck
         return
     self.monsterinfo.pausetime = game.level.time + eta + 0.3
-    r = local.random()
+    r = local.random(game)
     if game.skill.value == local.SKILL_MEDIUM:
         if r > 0.33:
             self.monsterinfo.currentmove = soldier_move_duck
@@ -444,7 +446,7 @@ def soldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
         # head shot
         self.monsterinfo.currentmove = soldier_move_death3
         return
-    n = rand.randk() % 5
+    n = game.random.randk() % 5
     if n == 0:
         self.monsterinfo.currentmove = soldier_move_death1
     elif n == 1:

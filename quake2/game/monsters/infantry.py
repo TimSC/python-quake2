@@ -37,13 +37,13 @@ from quake2.game.monsters.common import monster_fire_bullet, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
-from quake2.shared import rand, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_INFANTRY_MACHINEGUN_1,
     MZ2_INFANTRY_MACHINEGUN_2,
 )
-from quake2.shared.shared import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -119,7 +119,7 @@ def infantry_pain(game: "Game", self: Any, other: Any, kick: float, damage: int)
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    if rand.randk() % 2 == 0:
+    if game.random.randk() % 2 == 0:
         self.monsterinfo.currentmove = infantry_move_pain1
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
@@ -199,7 +199,7 @@ def infantry_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage:
     self.takedamage = DAMAGE_YES
     self.s.skinnum = 1
     # switch to bloody skin
-    n = rand.randk() % 3
+    n = game.random.randk() % 3
     if n == 0:
         self.monsterinfo.currentmove = infantry_move_death1
         game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
@@ -244,7 +244,7 @@ def infantry_duck_up(game: "Game", self: Any) -> None:
 def infantry_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random() > 0.25:
+    if local.random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -256,7 +256,7 @@ def infantry_cock_gun(game: "Game", self: Any) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.weapon_cock, 1, ATTN_NORM, 0)
-    n = (rand.randk() & 15) + 3 + 7
+    n = (game.random.randk() & 15) + 3 + 7
     self.monsterinfo.pausetime = game.level.time + n * FRAMETIME
 
 
@@ -281,7 +281,7 @@ def infantry_smack(game: "Game", self: Any) -> None:
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, 0, 0)
-    if fire_hit(game, self, aim, (5 + (rand.randk() % 5)), 50):
+    if fire_hit(game, self, aim, (5 + (game.random.randk() % 5)), 50):
         game.gi.sound(self, CHAN_WEAPON, sounds.punch_hit, 1, ATTN_NORM, 0)
 
 

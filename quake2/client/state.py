@@ -14,7 +14,17 @@ import numpy as np
 
 from quake2.client import scene
 from quake2.engine import net_channel, protocol
-from quake2.shared import shared
+from quake2.shared.collision import InlineModel
+from quake2.shared.game_api import EntityState, PlayerState
+from quake2.shared.limits import (
+    MAX_CLIENTS,
+    MAX_CONFIGSTRINGS,
+    MAX_IMAGES,
+    MAX_ITEMS,
+    MAX_MODELS,
+    MAX_SOUNDS,
+)
+from quake2.shared.movement import UserCmd
 
 MAX_CLIENTWEAPONMODELS = 20  # Rogue's: upped from 16 for the chainfist
 CMD_BACKUP = 64  # commands kept, for very fast systems
@@ -40,7 +50,7 @@ class Frame:
     server_time: int = 0  # the server's time the frame is valid for (ms)
     delta_frame: int = 0
     area_bits: Any = field(default_factory=list)  # the visible areas, a bit each
-    player_state: shared.PlayerState = field(default_factory=shared.PlayerState)
+    player_state: PlayerState = field(default_factory=PlayerState)
     num_entities: int = 0
     parse_entities: int = 0  # unmasked index into the parse entities
 
@@ -54,10 +64,10 @@ class Frame:
 class ClientEntity:
     """An entity as the client knows it, between the server's frames."""
 
-    baseline: shared.EntityState = field(default_factory=shared.EntityState)
-    current: shared.EntityState = field(default_factory=shared.EntityState)
+    baseline: EntityState = field(default_factory=EntityState)
+    current: EntityState = field(default_factory=EntityState)
     # always valid, if only a copy of current
-    prev: shared.EntityState = field(default_factory=shared.EntityState)
+    prev: EntityState = field(default_factory=EntityState)
     server_frame: int = 0  # not the frame's: the entity isn't in it
     server_frame_created: int = 0  # set when the entity is made
     trail_count: int = 0  # for the diminishing grenade trails
@@ -90,10 +100,10 @@ class ClientState:
     force_refdef: bool = False  # vid changed: a paused refdef won't do
     parse_entities: int = 0  # unmasked index into the parse entities
 
-    cmd: shared.UserCmd = field(default_factory=shared.UserCmd)
+    cmd: UserCmd = field(default_factory=UserCmd)
     # each message sends several old commands
-    cmds: list[shared.UserCmd] = field(
-        default_factory=lambda: [shared.UserCmd() for _ in range(CMD_BACKUP)])
+    cmds: list[UserCmd] = field(
+        default_factory=lambda: [UserCmd() for _ in range(CMD_BACKUP)])
     cmd_time: list[int] = field(default_factory=lambda: [0] * CMD_BACKUP)  # for pings
     # for debug comparing against the server
     predicted_origins: list[np.ndarray] = field(
@@ -122,7 +132,7 @@ class ClientState:
 
     # from the server
     layout: str = ""  # the 2D overlay
-    inventory: list[int] = field(default_factory=lambda: [0] * shared.MAX_ITEMS)
+    inventory: list[int] = field(default_factory=lambda: [0] * MAX_ITEMS)
 
     cinematic_file: Any = 0
     cinematic_time: int = 0  # cls.realtime at the first frame
@@ -135,16 +145,16 @@ class ClientState:
     gamedir: str | None = None
     player_number: int = 0
     configstrings: list[str] = field(
-        default_factory=lambda: [""] * shared.MAX_CONFIGSTRINGS)
+        default_factory=lambda: [""] * MAX_CONFIGSTRINGS)
 
     # what the configstrings registered; index 0 is no model
-    model_draw: list[Any] = field(default_factory=lambda: [None] * shared.MAX_MODELS)
+    model_draw: list[Any] = field(default_factory=lambda: [None] * MAX_MODELS)
     model_clip: list[Any] = field(
-        default_factory=lambda: [shared.InlineModel() for _ in range(shared.MAX_MODELS)])
-    sound_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_SOUNDS)
-    image_precache: list[Any] = field(default_factory=lambda: [None] * shared.MAX_IMAGES)
+        default_factory=lambda: [InlineModel() for _ in range(MAX_MODELS)])
+    sound_precache: list[Any] = field(default_factory=lambda: [None] * MAX_SOUNDS)
+    image_precache: list[Any] = field(default_factory=lambda: [None] * MAX_IMAGES)
     client_info: list[ClientInfo] = field(
-        default_factory=lambda: [ClientInfo() for _ in range(shared.MAX_CLIENTS)])
+        default_factory=lambda: [ClientInfo() for _ in range(MAX_CLIENTS)])
     base_client_info: ClientInfo = field(default_factory=ClientInfo)
 
     def reset(self) -> None:

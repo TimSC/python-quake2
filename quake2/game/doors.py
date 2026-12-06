@@ -45,7 +45,9 @@ from quake2.game.movers import (
     swap_positions,
     team_members,
 )
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import EF_ANIM_ALL, EF_ANIM_ALLFAST
+from quake2.shared.game_api import ATTN_NORM, CHAN_AUTO
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -240,8 +242,8 @@ def door_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> No
         return
     self.touch_debounce_time = game.level.time + 5.0
     game.gi.centerprintf(other, "%s", self.message)
-    game.gi.sound(other, shared.CHAN_AUTO, game.gi.soundindex("misc/talk1.wav"), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(other, CHAN_AUTO, game.gi.soundindex("misc/talk1.wav"), 1,
+                  ATTN_NORM, 0)
 
 
 def spawn_func_door(game: "Game", ent: Any) -> None:
@@ -280,9 +282,9 @@ def spawn_func_door(game: "Game", ent: Any) -> None:
     set_moveinfo(ent, ent.pos1, ent.s.angles, ent.pos2, ent.s.angles)
 
     if ent.spawnflags & DOOR_ANIMATED:
-        ent.s.effects |= shared.EF_ANIM_ALL
+        ent.s.effects |= EF_ANIM_ALL
     if ent.spawnflags & DOOR_ANIMATED_FAST:
-        ent.s.effects |= shared.EF_ANIM_ALLFAST
+        ent.s.effects |= EF_ANIM_ALLFAST
     _door_start(game, ent)
 
 
@@ -326,7 +328,7 @@ def spawn_func_door_rotating(game: "Game", ent: Any) -> None:
     ent.moveinfo.state = STATE_BOTTOM
     set_moveinfo(ent, ent.s.origin, ent.pos1, ent.s.origin, ent.pos2)
     if ent.spawnflags & DOOR_ANIMATED:
-        ent.s.effects |= shared.EF_ANIM_ALL
+        ent.s.effects |= EF_ANIM_ALL
     _door_start(game, ent)
 
 

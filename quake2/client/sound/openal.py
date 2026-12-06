@@ -21,7 +21,9 @@ from quake2.client.sound import reverb_presets
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
 from quake2.engine import printing
 from quake2.engine.engine import engine
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_DEADSOLID, MASK_PLAYERSOLID
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 if TYPE_CHECKING:
     from quake2.client.sound.sound import SoundSystem
@@ -115,8 +117,8 @@ class OpenALBackend:
     def start(cls, sound: "SoundSystem") -> Self | None:
         """Open the device and sources for the sound system; report failures
         through the console."""
-        selected = engine.cvars.get("al_device", "", shared.CVAR_ARCHIVE)
-        driver = engine.cvars.get("al_driver", "libopenal.so.1", shared.CVAR_ARCHIVE)
+        selected = engine.cvars.get("al_device", "", CVAR_ARCHIVE)
+        driver = engine.cvars.get("al_driver", "libopenal.so.1", CVAR_ARCHIVE)
         assert selected is not None and driver is not None
         if ".." in driver.string or any(c in driver.string for c in ":/\\"):
             printing.printf(
@@ -338,7 +340,7 @@ class OpenALBackend:
         origin = self.sound.listener.origin
         for direction in _REVERB_DIRECTIONS:
             trace = engine.collision.box_trace(origin, direction, _ZERO, _ZERO, 0,
-                                               shared.MASK_DEADSOLID)
+                                               MASK_DEADSOLID)
             vectors.vector_subtract(trace.endpos, origin, length)
             average += vectors.vector_length(length)
         average /= 5  # five, as down is near to us
@@ -434,7 +436,7 @@ class OpenALBackend:
         strength = self.sound.cvars.occlusion_strength.value
         if not self.sound.underwater and strength and self.occlusion_filter is not None:
             trace = engine.collision.box_trace(origin, self.sound.listener.origin, _ZERO,
-                                               _ZERO, 0, shared.MASK_PLAYERSOLID)
+                                               _ZERO, 0, MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
                 vectors.vector_subtract(origin, self.sound.listener.origin, distance)

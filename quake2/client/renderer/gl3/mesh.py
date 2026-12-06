@@ -18,7 +18,9 @@ from quake2.client.renderer import mesh
 from quake2.client.renderer.gl3 import hmm
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model_h
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import RF_DEPTHHACK, RF_NOSHADOW, RF_TRANSLUCENT, RF_WEAPONMODEL
+from quake2.shared.vectors import PITCH
 
 if TYPE_CHECKING:
     pass
@@ -89,7 +91,7 @@ class MeshDrawing:
         dots = mesh.shade_dots(entity)
         frame = header.frames[entity.frame]
         oldframe = header.frames[entity.oldframe]
-        alpha = entity.alpha * 0.666 if entity.flags & shared.RF_TRANSLUCENT else 1.0
+        alpha = entity.alpha * 0.666 if entity.flags & RF_TRANSLUCENT else 1.0
         state = self.state
         state.use_program(state.shaders.alias_color.program if color_only
                           else state.shaders.alias.program)
@@ -152,7 +154,7 @@ class MeshDrawing:
 
     def draw_alias_model(self, entity: Any) -> None:
         model = entity.model
-        weapon = entity.flags & shared.RF_WEAPONMODEL
+        weapon = entity.flags & RF_WEAPONMODEL
         if not weapon:
             if mesh.cull_alias_model(model, entity, self.view.frustum)[0]:
                 return
@@ -166,7 +168,7 @@ class MeshDrawing:
         vector = mesh.shade_vector(entity)
         self.view.alias_polys += header.num_tris
 
-        if entity.flags & shared.RF_DEPTHHACK:
+        if entity.flags & RF_DEPTHHACK:
             # the view's weapon in a shorter depth range, not to poke into walls
             near, far = self.view.depth_min, self.view.depth_max
             GL.glDepthRange(near, near + 0.3 * (far - near))
@@ -187,13 +189,13 @@ class MeshDrawing:
             uni3d[projview] = hmm.multiply(projection, self.state.view_matrix).flatten()
 
         saved_model = uni3d[model_matrix].copy()
-        entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
+        entity.angles[PITCH] = -entity.angles[PITCH]
         self.rotate_uni3d_for_entity(entity)
-        entity.angles[shared.PITCH] = -entity.angles[shared.PITCH]
+        entity.angles[PITCH] = -entity.angles[PITCH]
 
         skin = mesh.select_skin(entity, model, self.notexture)
         self.bind(skin.texnum)
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             GL.glEnable(GL.GL_BLEND)
         mesh.check_frames(entity, model)
         self._draw_frame_lerp(entity, header, light)
@@ -204,13 +206,13 @@ class MeshDrawing:
                 GL.glCullFace(GL.GL_FRONT)
         uni3d[model_matrix] = saved_model
         self.update_ubo_3d()
-        if entity.flags & shared.RF_TRANSLUCENT:
+        if entity.flags & RF_TRANSLUCENT:
             GL.glDisable(GL.GL_BLEND)
-        if entity.flags & shared.RF_DEPTHHACK:
+        if entity.flags & RF_DEPTHHACK:
             GL.glDepthRange(self.view.depth_min, self.view.depth_max)
 
         if (self.cvars.r_shadows.value and self.config.stencil and not entity.flags & (
-                shared.RF_TRANSLUCENT | shared.RF_WEAPONMODEL | shared.RF_NOSHADOW)):
+                RF_TRANSLUCENT | RF_WEAPONMODEL | RF_NOSHADOW)):
             self.shadows.append(_Shadow(entity, header, self.lighting.spot.copy(), vector))
 
     def reset_shadow_alias_models(self) -> None:

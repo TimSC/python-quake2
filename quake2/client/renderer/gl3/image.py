@@ -17,7 +17,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.gl3 import state as local
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     pass
@@ -169,10 +170,10 @@ class Images:
         if bits == 8:
             pic = files_images.palette_to_rgba(pic, width, height, self.palette)
             if pic is None:
-                self.ri.error(shared.ERR_FATAL,
+                self.ri.error(ERR_FATAL,
                               f"Error: Couldn't convert texture '{name}' to 32bit?!\n")
         elif bits != 32:
-            self.ri.error(shared.ERR_FATAL, f"Error: texture '{name}' has {bits} bits "
+            self.ri.error(ERR_FATAL, f"Error: texture '{name}' has {bits} bits "
                           "per pixel, only 8 and 32 supported!\n")
         place = self._scrap_alloc(width, height, pic)
         if place is None:
@@ -198,8 +199,8 @@ class Images:
         nolerp = image_cache.unfiltered(name, kind, unfiltered_2d, self.cvars.r_lerp_list.string,
                                         nolerp_list)
         _, image = self.images.free_slot("MAX_GLTEXTURES")
-        if len(name) >= shared.MAX_QPATH:
-            printing.error(shared.ERR_DROP, f'GL3_LoadPic: "{name}" is too long')
+        if len(name) >= MAX_QPATH:
+            printing.error(ERR_DROP, f'GL3_LoadPic: "{name}" is too long')
             return None
         image.name = name
         image.registration_sequence = self.models.registration_sequence

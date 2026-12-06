@@ -23,7 +23,9 @@ from quake2.platform.windowing import (KeyEvent, MouseButtonEvent, MouseMotionEv
                                        MouseWheelEvent, QuitEvent, TextEvent, WindowError,
                                        WindowEvent, WindowEventKind)
 from quake2.platform import system
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO
+from quake2.shared.movement import UserCmd
+from quake2.shared.vectors import PITCH, YAW
 from quake2.engine.engine import engine
 from quake2.engine import printing
 from quake2.client.vid import vid
@@ -57,7 +59,7 @@ DEFAULT_HAPTIC_FILTER = (
     "world/*rumble  world/*quake  world/*train2 "
 )
 
-ARCHIVE = shared.CVAR_ARCHIVE
+ARCHIVE = CVAR_ARCHIVE
 # The cvars, in the C's order of registration (the config lists them in it)
 CVARS: tuple[tuple[str, str, int], ...] = (
     # id's: with the Q2PORT_NOMOUSE environment variable (the tests set it)
@@ -115,8 +117,8 @@ CVARS: tuple[tuple[str, str, int], ...] = (
     ("gyro_calibration_x", "0.0", ARCHIVE),
     ("gyro_calibration_y", "0.0", ARCHIVE),
     ("gyro_calibration_z", "0.0", ARCHIVE),
-    ("vid_pauseonfocuslost", "0", shared.CVAR_USERINFO | ARCHIVE),
-    ("windowed_mouse", "1", shared.CVAR_USERINFO | ARCHIVE),
+    ("vid_pauseonfocuslost", "0", CVAR_USERINFO | ARCHIVE),
+    ("windowed_mouse", "1", CVAR_USERINFO | ARCHIVE),
     ("s_muteonfocusloss", "1", ARCHIVE),
 )
 
@@ -409,7 +411,7 @@ class InputBackend:
             if self._music_pauses_with_game(music.MusicStatus.PAUSE) and paused.value == 0:
                 engine.commands.add_text("ogg toggle\n")
 
-    def move(self, cmd: shared.UserCmd) -> None:
+    def move(self, cmd: UserCmd) -> None:
         """Adds the mouse's motion to the command: turning, and moving with
         strafe or without mouse look."""
         if not self.mouse_avail:
@@ -439,9 +441,9 @@ class InputBackend:
         if strafing or (cvars["lookstrafe"].value and self.mlooking):
             cmd.sidemove = move_commands.to_short(cmd.sidemove + cvars["m_side"].value * x)
         else:
-            viewangles[shared.YAW] -= cvars["m_yaw"].value * x
+            viewangles[YAW] -= cvars["m_yaw"].value * x
         if (self.mlooking or cvars["freelook"].value) and not strafing:
-            viewangles[shared.PITCH] += cvars["m_pitch"].value * y
+            viewangles[PITCH] += cvars["m_pitch"].value * y
         else:
             forward = cmd.forwardmove - cvars["m_forward"].value * y
             cmd.forwardmove = move_commands.to_short(forward)

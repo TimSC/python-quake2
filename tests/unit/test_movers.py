@@ -9,7 +9,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.effects import EF_ANIM01, EntityEvent
 from quake2.game import main
 from quake2.game import combat, func, gibs, misc, utils
 from quake2.game import doors
@@ -210,7 +210,7 @@ def test_a_button(world):
     assert world.used == [(button, "lights")] and button.think is func.button_return
     run(world, [button], 40)
     assert button.moveinfo.state == movers.STATE_BOTTOM and button.s.frame == 0
-    assert button.s.effects & shared.EF_ANIM01
+    assert button.s.effects & EF_ANIM01
 
 
 def door_team(world, **fields):
@@ -354,7 +354,7 @@ def test_a_teleporting_train(world):
     train.target = "c1"
     trains.train_next(main.game, train)
     assert list(train.s.origin) == [116, 16,
-                                    8] and train.s.event == shared.EntityEvent.OTHER_TELEPORT
+                                    8] and train.s.event == EntityEvent.OTHER_TELEPORT
     assert train.target_ent is corners["c2"]
     corners["c2"].spawnflags = movers.PATH_TELEPORT
     train.target = "c1"
@@ -388,7 +388,7 @@ def test_an_elevator_sends_a_standing_train(world):
 
 
 def test_a_timer(world, monkeypatch):
-    monkeypatch.setattr(func.local, "crandom", lambda: 0.5)
+    monkeypatch.setattr(func.local, "crandom", lambda game: 0.5)
     timer = entity(wait=1.0, random=2.0, target="spark", classname="func_timer")
     func.spawn_func_timer(main.game, timer)
     assert timer.random == pytest.approx(0.9)

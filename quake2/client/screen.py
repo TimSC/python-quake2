@@ -22,8 +22,22 @@ from quake2.client.vid import vid
 from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import (
+    CVAR_ARCHIVE,
+    MAX_STATS,
+    STAT_AMMO,
+    STAT_ARMOR,
+    STAT_FLASHES,
+    STAT_HEALTH,
+)
+from quake2.shared.limits import (
+    CS_IMAGES,
+    CS_STATUSBAR,
+    MAX_CLIENTS,
+    MAX_CONFIGSTRINGS,
+    MAX_IMAGES,
+)
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -483,7 +497,7 @@ class Screen:
     def _stat(self, layout: _Layout, what: str) -> int | None:
         """The stat whose index is the next token, or None (and a message) for a bad index."""
         index = layout.number()
-        if index < 0 or index >= shared.MAX_STATS:
+        if index < 0 or index >= MAX_STATS:
             printing.dprintf("%s: bad stats index %d (0x%x) in %s\n",
                                      "SCR_ExecuteLayoutString", index, index, what)
             return None
@@ -499,11 +513,11 @@ class Screen:
         value = self._stat(layout, "pic")
         if value is None:
             return
-        if value >= shared.MAX_IMAGES:
+        if value >= MAX_IMAGES:
             printing.dprintf("%s: Pic %d >= MAX_IMAGES in pic\n",
                                      "SCR_ExecuteLayoutString", value)
             return
-        name = self.client.level.configstrings[shared.CS_IMAGES + value]
+        name = self.client.level.configstrings[CS_IMAGES + value]
         if name:
             self._draw_pic(layout, name, *vid.pic_size(name))
 
@@ -515,7 +529,7 @@ class Screen:
         self.add_dirty_point(layout.x, layout.y)
         self.add_dirty_point(layout.x + scale * 159, layout.y + scale * 31)
         value = layout.number()
-        if value >= shared.MAX_CLIENTS or value < 0:
+        if value >= MAX_CLIENTS or value < 0:
             printing.dprintf("%s: client >= MAX_CLIENTS in client\n",
                                      "SCR_ExecuteLayoutString")
             return None
@@ -566,14 +580,14 @@ class Screen:
         """hnum: the health, red and flashing when low."""
         cl = self.client.level
         stats = cl.frame.player_state.stats
-        value = stats[shared.STAT_HEALTH]
+        value = stats[STAT_HEALTH]
         if value > 25:
             color = 0
         elif value > 0:
             color = _flashing(cl.frame.server_frame)
         else:
             color = 1
-        if stats[shared.STAT_FLASHES] & 1:
+        if stats[STAT_FLASHES] & 1:
             vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
         self.draw_field(layout.x, layout.y, color, 3, value, layout.scale)
 
@@ -581,24 +595,24 @@ class Screen:
         """anum: the ammo, flashing when low; hidden when negative."""
         cl = self.client.level
         stats = cl.frame.player_state.stats
-        value = stats[shared.STAT_AMMO]
+        value = stats[STAT_AMMO]
         if value > 5:
             color = 0
         elif value >= 0:
             color = _flashing(cl.frame.server_frame)
         else:
             return
-        if stats[shared.STAT_FLASHES] & 4:
+        if stats[STAT_FLASHES] & 4:
             vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
         self.draw_field(layout.x, layout.y, color, 3, value, layout.scale)
 
     def _layout_armor(self, layout: _Layout) -> None:
         """rnum: the armor, if any."""
         stats = self.client.level.frame.player_state.stats
-        value = stats[shared.STAT_ARMOR]
+        value = stats[STAT_ARMOR]
         if value < 1:
             return
-        if stats[shared.STAT_FLASHES] & 2:
+        if stats[STAT_FLASHES] & 2:
             vid.draw_pic_scaled(layout.x, layout.y, "field_3", layout.scale)
         self.draw_field(layout.x, layout.y, 0, 3, value, layout.scale)
 
@@ -607,7 +621,7 @@ class Screen:
         index = self._stat(layout, "stat_string")
         if index is None:
             return
-        if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
+        if index < 0 or index >= MAX_CONFIGSTRINGS:
             printing.dprintf("%s: bad stats index %d (0x%x) in stat_string\n",
                                      "SCR_ExecuteLayoutString", index, index)
             return
@@ -743,7 +757,7 @@ class Screen:
         self._calc_vrect()
         self._tile_clear()
         self.client.view.render_view(separation)
-        self.execute_layout(cl.configstrings[shared.CS_STATUSBAR])
+        self.execute_layout(cl.configstrings[CS_STATUSBAR])
         self._draw_speed()
         layouts = cl.frame.player_state.stats[STAT_LAYOUTS]
         if layouts & 1:
@@ -816,7 +830,7 @@ class Screen:
             return engine.cvars.get(name, default, flags)
 
         self.cvars = ScreenCvars(
-            viewsize=get("viewsize", "100", shared.CVAR_ARCHIVE),
+            viewsize=get("viewsize", "100", CVAR_ARCHIVE),
             conspeed=get("scr_conspeed", "3"),
             centertime=get("scr_centertime", "2.5"),
             showturtle=get("scr_showturtle", "0"),
@@ -828,9 +842,9 @@ class Screen:
             graphscale=get("graphscale", "1"),
             graphshift=get("graphshift", "0"),
             drawall=get("scr_drawall", "0"),
-            hudscale=get("r_hudscale", "-1", shared.CVAR_ARCHIVE),
-            consolescale=get("r_consolescale", "-1", shared.CVAR_ARCHIVE),
-            menuscale=get("r_menuscale", "-1", shared.CVAR_ARCHIVE),
+            hudscale=get("r_hudscale", "-1", CVAR_ARCHIVE),
+            consolescale=get("r_consolescale", "-1", CVAR_ARCHIVE),
+            menuscale=get("r_menuscale", "-1", CVAR_ARCHIVE),
         )
         commands = {
             "timerefresh": self._timerefresh,

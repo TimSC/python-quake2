@@ -15,7 +15,7 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer import warp
 from quake2.client.renderer.gl3 import hmm, state
 from quake2.client.renderer.gl3 import vertices as model
-from quake2.shared import shared
+from quake2.shared.contents import SURF_FLOWING
 
 if TYPE_CHECKING:
     pass
@@ -39,7 +39,7 @@ class Warps:
     def emit_water_polys(self, surface: ref_shared.Surface, draw_cmd: Any) -> None:
         """The surface's pieces, for the turbulence shader (which warps them)."""
         scroll = 0.0
-        if surface.texinfo.flags & shared.SURF_FLOWING:
+        if surface.texinfo.flags & SURF_FLOWING:
             time = self.view.refdef.time
             scroll = -64.0 * ((time * 0.5) - int(time * 0.5))
             if scroll == 0.0:  # as GL3_DrawGLFlowingPoly does

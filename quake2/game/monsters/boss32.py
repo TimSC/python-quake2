@@ -52,26 +52,31 @@ from quake2.game.monsters.common import (
 )
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles, vector_to_yaw
-from quake2.shared import shared, vectors
-from quake2.shared.monster_flashes import (
-    MONSTER_FLASH_OFFSET,
-    MZ2_MAKRON_BFG,
-    MZ2_MAKRON_BLASTER_1,
-    MZ2_MAKRON_RAILGUN_1,
+from quake2.shared import vectors
+from quake2.shared.contents import (
+    CONTENTS_LAVA,
+    CONTENTS_MONSTER,
+    CONTENTS_SLIME,
+    CONTENTS_SOLID,
+    MASK_MONSTERSOLID,
+    MASK_SOLID,
 )
-from quake2.shared.shared import (
+from quake2.shared.effects import EF_BLASTER
+from quake2.shared.game_api import (
     ATTN_NONE,
     ATTN_NORM,
     CHAN_AUTO,
     CHAN_BODY,
     CHAN_VOICE,
     CHAN_WEAPON,
-    CONTENTS_LAVA,
-    CONTENTS_MONSTER,
-    CONTENTS_SLIME,
-    CONTENTS_SOLID,
-    EF_BLASTER,
 )
+from quake2.shared.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
+    MZ2_MAKRON_BFG,
+    MZ2_MAKRON_BLASTER_1,
+    MZ2_MAKRON_RAILGUN_1,
+)
+from quake2.shared.vectors import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -87,7 +92,7 @@ sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makro
 def makron_taunt(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random()
+    r = local.random(game)
     if r <= 0.3:
         game.gi.sound(self, CHAN_AUTO, sounds.taunt1, 1, ATTN_NONE, 0)
     elif r <= 0.6:
@@ -232,7 +237,7 @@ def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
-        if local.random() < 0.2:
+        if local.random(game) < 0.2:
             return
     self.pain_debounce_time = game.level.time + 3
     if game.skill.value == local.SKILL_HARDPLUS:
@@ -246,11 +251,11 @@ def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         self.monsterinfo.currentmove = makron_move_pain5
     else:
         if damage <= 150:
-            if local.random() <= 0.45:
+            if local.random(game) <= 0.45:
                 game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
         else:
-            if local.random() <= 0.35:
+            if local.random(game) <= 0.35:
                 game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
 
@@ -262,7 +267,7 @@ def makron_sight(self: Any, other: Any) -> None:
 def makron_attack(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random()
+    r = local.random(game)
     if r <= 0.3:
         self.monsterinfo.currentmove = makron_move_attack3
     elif r <= 0.6:
@@ -291,7 +296,7 @@ def makron_torso_origin(game: "Game", self: Any, torso: Any) -> None:
     v = np.zeros((3,), dtype=np.float32)
     vectors.angle_vectors(self.s.angles, v, None, None)
     vectors.vector_ma(self.s.origin, -84.0, v, v)
-    tr = game.gi.trace(self.s.origin, torso.mins, torso.maxs, v, self, shared.MASK_SOLID)
+    tr = game.gi.trace(self.s.origin, torso.mins, torso.maxs, v, self, MASK_SOLID)
     torso.s.origin[:] = tr.endpos
 
 
@@ -325,7 +330,7 @@ def makron_torso(game: "Game", self: Any) -> None:
     torso.movetype = MOVETYPE_TOSS
     torso.solid = SOLID_BBOX
     torso.svflags = edict.SVF_MONSTER|SVF_DEADMONSTER
-    torso.clipmask = shared.MASK_MONSTERSOLID
+    torso.clipmask = MASK_MONSTERSOLID
     torso.s.frame = boss32_frames.FRAME_death301
     torso.s.modelindex = game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
     torso.think = makron_torso_think
@@ -416,12 +421,12 @@ def makron_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.2
     else:
         return False
-    if local.random() < chance:
+    if local.random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random() < 0.3:
+        if local.random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT
@@ -490,7 +495,7 @@ def makron_spawn(game: "Game", self: Any) -> None:
         self.monsterinfo.last_sighting[:] = self.pos1
     if enemy and visible(game, self, enemy):
         vectors.vector_subtract(enemy.s.origin, self.s.origin, vec)
-        self.s.angles[shared.YAW] = vector_to_yaw(vec)
+        self.s.angles[YAW] = vector_to_yaw(vec)
         vectors.vector_normalize(vec)
     else:
         vectors.angle_vectors(self.s.angles, vec, None, None)

@@ -20,8 +20,8 @@ from quake2.client.input import sdl2
 from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_ARCHIVE, STAT_LAYOUTS
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -375,7 +375,7 @@ class Keys:
         command_line = self.client.command_line
         command_line.lines[:] = [""] * kb.NUM_KEY_LINES
         command_line.cursor = 0
-        self.unbindall = engine.cvars.get("cfg_unbindall", "1", shared.CVAR_ARCHIVE)
+        self.unbindall = engine.cvars.get("cfg_unbindall", "1", CVAR_ARCHIVE)
         commands = {
             "bind": self._bind,
             "unbind": self._unbind,
@@ -411,7 +411,7 @@ class Keys:
     def _escape(self) -> None:
         """Escape: puts the help computer away, drops the chat, goes up a menu, or opens it."""
         cls = self.client.persistent
-        if self.client.level.frame.player_state.stats[shared.STAT_LAYOUTS] and (
+        if self.client.level.frame.player_state.stats[STAT_LAYOUTS] and (
                 cls.key_dest == state.KeyDest.GAME):
             engine.commands.add_text("cmd putaway\n")
         elif cls.key_dest == state.KeyDest.MESSAGE:
@@ -459,7 +459,7 @@ class Keys:
             self.repeats[key] = 0
 
         if down and self.down[kb.K_ALT] and key == kb.K_ENTER:
-            fullscreen = engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
+            fullscreen = engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE)
             engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
             engine.commands.add_text("vid_restart\n")
             return

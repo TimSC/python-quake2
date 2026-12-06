@@ -44,19 +44,17 @@ from quake2.game.monsters.common import monster_fire_blaster, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import find_radius, free_edict, project_source, vector_to_angles
 from quake2.shared import vectors
-from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_MEDIC_BLASTER_1
-from quake2.shared.shared import (
+from quake2.shared.contents import MASK_SHOT
+from quake2.shared.effects import EF_BLASTER, EF_HYPERBLASTER, TempEvent
+from quake2.shared.game_api import (
     ATTN_IDLE,
     ATTN_NORM,
     CHAN_AUTO,
     CHAN_VOICE,
     CHAN_WEAPON,
-    EF_BLASTER,
-    EF_HYPERBLASTER,
-    MASK_SHOT,
     Multicast,
-    TempEvent,
 )
+from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_MEDIC_BLASTER_1
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -190,7 +188,7 @@ def medic_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         self.monsterinfo.currentmove = medic_move_pain1
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
@@ -292,7 +290,7 @@ def medic_duck_up(game: "Game", self: Any) -> None:
 def medic_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random() > 0.25:
+    if local.random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -304,7 +302,7 @@ def medic_continue(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
-        if local.random() <= 0.95:
+        if local.random(game) <= 0.95:
             self.monsterinfo.currentmove = medic_move_attack_hyper_blaster
 
 

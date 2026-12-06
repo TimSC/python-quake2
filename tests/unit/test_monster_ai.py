@@ -8,7 +8,8 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.contents import CONTENTS_WATER
+from quake2.shared.vectors import YAW
 from quake2.game import main
 from quake2.game.monsters import ai, common
 from quake2.game import local
@@ -88,7 +89,7 @@ def test_a_monster_sees_a_player_in_front(world):
     assert monster.enemy is player and seen == [player] and monster.goalentity is player
     world.level.sight_entity_framenum = 0  # not through the monster that saw it
     behind = entity()
-    behind.s.angles[shared.YAW] = 180
+    behind.s.angles[YAW] = 180
     assert not ai.find_target(main.game, behind)  # near, behind, not hostile lately
     player.show_hostile = 11.0
     assert ai.find_target(main.game, behind)  # it just fought: noticed anyway
@@ -113,9 +114,9 @@ def test_the_default_checkattack(world, monkeypatch, skill, attack):
     world.gi.trace = lambda *a: SimpleNamespace(fraction=1.0, ent=enemy)
     monkeypatch.setattr(main.game, "last_check", local.EnemyCheck(range=local.RANGE_NEAR))
     # near: a 0.1 chance, halved in easy and doubled on hard
-    monkeypatch.setattr(ai.local, "random", lambda: 0.15)
+    monkeypatch.setattr(ai.local, "random", lambda game: 0.15)
     assert ai.check_attack(main.game, monster) == (skill >= 2)
-    monkeypatch.setattr(ai.local, "random", lambda: 0.07)
+    monkeypatch.setattr(ai.local, "random", lambda game: 0.07)
     monster.monsterinfo.attack_finished = 0.0
     assert ai.check_attack(main.game, monster) == attack
     assert (monster.monsterinfo.attack_state == local.AS_MISSILE) == attack
@@ -136,7 +137,7 @@ def test_a_dead_enemy_is_forgotten(world):
 
 def test_water_levels(world):
     heights = {}
-    world.gi.pointcontents = lambda p: shared.CONTENTS_WATER if p[2] < heights["surface"] else 0
+    world.gi.pointcontents = lambda p: CONTENTS_WATER if p[2] < heights["surface"] else 0
     for surface, level in ((-30, 0), (-20, 1), (10, 2), (40, 3)):
         heights["surface"] = surface
         ent = entity()
@@ -151,7 +152,7 @@ def test_drowning_by_the_second(world, monkeypatch):
                                                                                    a[3])))
     monkeypatch.setattr(main.game, "edicts", ["world"], raising=False)
     ent = entity(waterlevel=3, air_finished=4.5, flags=local.FL_INWATER,
-                 watertype=shared.CONTENTS_WATER)
+                 watertype=CONTENTS_WATER)
     common.world_effects(main.game, ent)
     assert hurt == [("world", 12)] and ent.pain_debounce_time == 11.0
     common.world_effects(main.game, ent)
@@ -166,7 +167,7 @@ def test_starting_a_monster(world, monkeypatch):
     monkeypatch.setattr(main.game, "spawn_temp", SimpleNamespace(item=None), raising=False)
     monkeypatch.setattr(main.game, "g_fix_triggered", SimpleNamespace(value=0),
                         raising=False)
-    monkeypatch.setattr(common.rand, "randk", lambda: 7)
+    monkeypatch.setattr(main.game.random, "randk", lambda: 7)
     monster = entity(spawnflags=common.SPAWN_SIGHT, max_health=0)
     monster.monsterinfo.currentmove = Move(10, 14, frames(None, count=5))
     assert common.monster_start(main.game, monster)

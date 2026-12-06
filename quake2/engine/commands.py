@@ -14,8 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from quake2.engine import protocol
-from quake2.shared import shared
 from quake2.shared import text as stringlib
+from quake2.shared.limits import MAX_STRING_CHARS, MAX_STRING_TOKENS
 
 BUFFER_SIZE = 32768        # the command buffer (and the deferred copy)
 MAX_LINE = 1024            # one command line, as Cbuf_Execute cuts it
@@ -51,7 +51,7 @@ def tokenize_line(text: str) -> tuple[list[str], str]:
         token, cursor = stringlib.parse_token(text, cursor)
         if cursor is None:
             return argv, args
-        if len(argv) < shared.MAX_STRING_TOKENS:
+        if len(argv) < MAX_STRING_TOKENS:
             argv.append(token)
         if cursor >= len(text):
             return argv, args
@@ -157,8 +157,8 @@ class CommandSystem:
 
     def macro_expand(self, text: str) -> str | None:
         """Replace $name (outside quotes) with the cvar's value."""
-        if len(text) >= shared.MAX_STRING_CHARS:
-            self.print(f"Line exceeded {shared.MAX_STRING_CHARS} chars, discarded.\n")
+        if len(text) >= MAX_STRING_CHARS:
+            self.print(f"Line exceeded {MAX_STRING_CHARS} chars, discarded.\n")
             return None
         length = len(text)
         in_quote = False
@@ -177,8 +177,8 @@ class CommandSystem:
                 continue
             value = self.cvar_string(token)
             length += len(value)
-            if length >= shared.MAX_STRING_CHARS:
-                self.print(f"Expanded line exceeded {shared.MAX_STRING_CHARS} chars, "
+            if length >= MAX_STRING_CHARS:
+                self.print(f"Expanded line exceeded {MAX_STRING_CHARS} chars, "
                            "discarded.\n")
                 return None
             text = text[:i] + value + text[end:]

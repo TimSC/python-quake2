@@ -7,11 +7,11 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import collision
-from quake2.shared import shared
+from quake2.shared.contents import CONTENTS_MONSTER, CONTENTS_SOLID, MASK_PLAYERSOLID, MASK_SOLID, MASK_WATER
 from quake2.engine.engine import engine
 from q2data import bsp as q2bsp
 
-SOLID = shared.CONTENTS_SOLID
+SOLID = CONTENTS_SOLID
 PLAYER_MINS = (-16, -16, -24)
 PLAYER_MAXS = (16, 16, 32)
 
@@ -77,7 +77,7 @@ def test_the_contents_and_leafs(world):
 
 def test_a_player_falls_onto_the_floor(world):
     trace = world.box_trace(vec(0, 0, 100), vec(0, 0, -100), vec(*PLAYER_MINS),
-                            vec(*PLAYER_MAXS), 0, shared.MASK_PLAYERSOLID)
+                            vec(*PLAYER_MAXS), 0, MASK_PLAYERSOLID)
     # stopped 1/32 above it, on the floor's top plane
     assert trace.endpos[2] == pytest.approx(24 + collision.DIST_EPSILON, abs=1e-3)
     assert list(trace.plane.normal) == [0, 0, 1] and trace.contents == SOLID
@@ -86,28 +86,28 @@ def test_a_player_falls_onto_the_floor(world):
 
 def test_a_point_trace(world):
     trace = world.box_trace(vec(10, 0, 50), vec(10, 0, -50), vec(0, 0, 0), vec(0, 0, 0), 0,
-                            shared.MASK_SOLID)
+                            MASK_SOLID)
     assert trace.endpos[2] == pytest.approx(collision.DIST_EPSILON, abs=1e-3)
     clear = world.box_trace(vec(0, 0, 50), vec(100, 0, 50), vec(0, 0, 0), vec(0, 0, 0), 0,
-                            shared.MASK_SOLID)
+                            MASK_SOLID)
     assert clear.fraction == 1 and list(clear.endpos) == [100, 0, 50]
 
 
 def test_starting_inside_the_floor(world):
     stuck = world.box_trace(vec(0, 0, -30), vec(0, 0, -30), vec(*PLAYER_MINS), vec(*PLAYER_MAXS),
-                            0, shared.MASK_PLAYERSOLID)
+                            0, MASK_PLAYERSOLID)
     assert stuck.startsolid and stuck.allsolid and stuck.fraction == 0
     # the contents mask decides what blocks
     water_only = world.box_trace(vec(0, 0, 100), vec(0, 0, -100), vec(0, 0, 0), vec(0, 0, 0),
-                                 0, shared.MASK_WATER)
+                                 0, MASK_WATER)
     assert water_only.fraction == 1
 
 
 def test_each_trace_is_its_own(world):
     first = world.box_trace(vec(0, 0, 100), vec(0, 0, -100), vec(0, 0, 0), vec(0, 0, 0), 0,
-                            shared.MASK_SOLID)
+                            MASK_SOLID)
     world.box_trace(vec(0, 0, 100), vec(0, 0, 200), vec(0, 0, 0), vec(0, 0, 0), 0,
-                    shared.MASK_SOLID)
+                    MASK_SOLID)
     assert first.fraction < 1  # a copy, as the C returns it by value
 
 
@@ -115,17 +115,17 @@ def test_a_box_hull(world):
     # an entity without a model of its own: a box of monster contents
     headnode = world.headnode_for_box(vec(-10, -10, 0), vec(10, 10, 20))
     trace = world.transformed_box_trace(vec(-100, 0, 10), vec(100, 0, 10), vec(0, 0, 0),
-                                        vec(0, 0, 0), headnode, shared.MASK_PLAYERSOLID,
+                                        vec(0, 0, 0), headnode, MASK_PLAYERSOLID,
                                         vec(200, 0, 0), vec(0, 0, 0))
     assert trace.fraction == 1  # the box is at x 190..210
     trace = world.transformed_box_trace(vec(100, 0, 10), vec(300, 0, 10), vec(0, 0, 0),
-                                        vec(0, 0, 0), headnode, shared.MASK_PLAYERSOLID,
+                                        vec(0, 0, 0), headnode, MASK_PLAYERSOLID,
                                         vec(200, 0, 0), vec(0, 0, 0))
     assert trace.endpos[0] == pytest.approx(190 - collision.DIST_EPSILON, abs=1e-3)
     assert list(trace.plane.normal) == [-1, 0, 0]
     contents = world.transformed_point_contents(vec(200, 0, 10), headnode, vec(200, 0, 0),
                                                 vec(0, 0, 0))
-    assert contents == shared.CONTENTS_MONSTER
+    assert contents == CONTENTS_MONSTER
 
 
 def test_the_areas(world):

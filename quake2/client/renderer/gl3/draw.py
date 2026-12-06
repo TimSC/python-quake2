@@ -17,7 +17,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.gl3 import state as local
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared.effects import RDF_UNDERWATER
 
 if TYPE_CHECKING:
     pass
@@ -71,7 +72,7 @@ class Drawing:
 
         self.draw_chars = files_images.find_pic("conchars", self.find_image)
         if self.draw_chars is None:
-            printing.error(shared.ERR_FATAL,
+            printing.error(ERR_FATAL,
                            "GL3_Draw_InitLocal: Couldn't load pics/conchars.pcx")
         state = self.state
         # the attribute pointers' offsets must be c_void_p: PyOpenGL turns an int
@@ -245,7 +246,7 @@ class Drawing:
                                  blend: Any) -> None:
         """The 3D view rendered to a texture, through the post-processing shader
         (the underwater warp, the screen blend)."""
-        underwater = bool(self.view.refdef.rdflags & shared.RDF_UNDERWATER)
+        underwater = bool(self.view.refdef.rdflags & RDF_UNDERWATER)
         state = self.state
         shader = state.shaders.post_process_water if underwater else state.shaders.post_process
         state.use_program(shader.program)
@@ -273,7 +274,7 @@ class Drawing:
     def draw_fill(self, x: int, y: int, w: int, h: int, c: int) -> None:
         """A rectangle in palette colour c."""
         if c < 0 or c > 255:
-            printing.error(shared.ERR_FATAL, "Draw_Fill: bad color")
+            printing.error(ERR_FATAL, "Draw_Fill: bad color")
         color = self.palette[c]
         self._draw_color_rectangle(x, y, w, h, (color[0] * (1.0 / 255.0), color[1] * (1.0 / 255.0),
                                                 color[2] * (1.0 / 255.0), 1.0))

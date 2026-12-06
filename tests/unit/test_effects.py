@@ -10,7 +10,9 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import effects, lights, main, particles
 from quake2.client import muzzle_flashes
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.shared.effects import MZ_ITEMRESPAWN, MZ_LOGIN, MZ_SHOTGUN, MZ_SILENCED, MZ_UNUSED
+from quake2.shared.game_api import CHAN_AUTO, CHAN_WEAPON, EntityState
+from quake2.shared import effects as shared_effects  # the client's is effects
 from quake2.shared import monster_flashes
 from quake2.engine.messages import SizeBuffer
 
@@ -49,8 +51,8 @@ def test_every_monster_flash_name_is_a_flash_number():
 
 
 def test_player_flashes_cover_the_weapons():
-    unused = {shared.MZ_ITEMRESPAWN, shared.MZ_UNUSED}
-    weapons = {value for name, value in vars(shared).items()
+    unused = {MZ_ITEMRESPAWN, MZ_UNUSED}
+    weapons = {value for name, value in vars(shared_effects).items()
                if name.startswith("MZ_") and name != "MZ_SILENCED"}
     assert set(muzzle_flashes.PLAYER_FLASHES) == weapons - unused
 
@@ -75,25 +77,25 @@ def world(monkeypatch):
     monkeypatch.setattr(main.client, "dynamic_lights", lights.DynamicLights(main.client))
     monkeypatch.setattr(main.client, "particles", particles.ParticleSystem(main.client))
     monkeypatch.setattr(main.client.level, "time", 1000)
-    entity = SimpleNamespace(current=shared.EntityState())
+    entity = SimpleNamespace(current=EntityState())
     monkeypatch.setattr(main.client, "alloc_entity", lambda number: entity)
     return SimpleNamespace(sounds=sounds, entity=entity)
 
 
 def test_silenced_shotgun_flash(world, monkeypatch):
     monkeypatch.setattr(engine, "net_message",
-                        flash_message(3, shared.MZ_SHOTGUN | shared.MZ_SILENCED))
+                        flash_message(3, MZ_SHOTGUN | MZ_SILENCED))
     main.client.muzzle_flashes.add_muzzle_flash()
     light = main.client.dynamic_lights.lights[0]
     assert light.key == 3 and light.color.tolist() == [1, 1, 0]
     assert 100 <= light.radius < 132 and light.die == 1000
-    assert world.sounds == [(3, shared.CHAN_WEAPON, "weapons/shotgf1b.wav", 0.2, 0),
-                            (3, shared.CHAN_AUTO, "weapons/shotgr1b.wav", 0.2, 0.1)]
+    assert world.sounds == [(3, CHAN_WEAPON, "weapons/shotgf1b.wav", 0.2, 0),
+                            (3, CHAN_AUTO, "weapons/shotgr1b.wav", 0.2, 0.1)]
 
 
 def test_login_flash_is_loud_and_makes_particles(world, monkeypatch):
     monkeypatch.setattr(engine, "net_message",
-                        flash_message(2, shared.MZ_LOGIN | shared.MZ_SILENCED))
+                        flash_message(2, MZ_LOGIN | MZ_SILENCED))
     main.client.muzzle_flashes.add_muzzle_flash()
     assert world.sounds[0][3] == 1  # full volume, though silenced
     assert len(main.client.particles.active) == 500

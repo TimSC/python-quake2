@@ -17,8 +17,9 @@ from quake2.client.renderer import interface
 from quake2.client.vid import window
 from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL, PRINT_ALL
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -232,7 +233,7 @@ class Video:
                 name = self.cvars.renderer.string
                 following = RENDERER_ORDER.index(name) + 1 if name in RENDERER_ORDER else 0
                 if following == len(RENDERER_ORDER):
-                    printing.error(shared.ERR_FATAL, "No usable renderer found!\n")
+                    printing.error(ERR_FATAL, "No usable renderer found!\n")
                     return
                 printing.printf(f"Retrying with {RENDERER_ORDER[following]}...\n")
                 engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
@@ -248,9 +249,9 @@ class Video:
         # forces one for the tests; it is set, as other modules register the
         # cvar with its default first.
         self.cvars = VideoCvars(
-            gamma=engine.cvars.get("vid_gamma", "1", shared.CVAR_ARCHIVE),
-            fullscreen=engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE),
-            renderer=engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE))
+            gamma=engine.cvars.get("vid_gamma", "1", CVAR_ARCHIVE),
+            fullscreen=engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE),
+            renderer=engine.cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE))
         forced = os.environ.get("Q2_RENDERER", "")
         if forced:
             engine.cvars.set("vid_renderer", forced)
@@ -259,7 +260,7 @@ class Video:
         engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
         # the window system's support, not the renderer
         if not window.game_window.init():
-            printing.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
+            printing.error(ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
         self.check_changes()
 
     def shutdown(self) -> None:
@@ -298,7 +299,7 @@ def renderer_cvar() -> Any:
     (the menus and cinematics may ask first)."""
     if video.cvars is not None:
         return video.cvars.renderer
-    return engine.cvars.get("vid_renderer", "gl1", shared.CVAR_ARCHIVE)
+    return engine.cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE)
 
 
 def has_renderer(name: str) -> bool:
@@ -307,7 +308,7 @@ def has_renderer(name: str) -> bool:
 
 
 def _print(print_level: int, message: Any) -> None:
-    if print_level == shared.PRINT_ALL:
+    if print_level == PRINT_ALL:
         printing.printf(str(message))
     else:
         printing.dprintf(str(message))

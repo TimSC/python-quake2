@@ -22,8 +22,11 @@ from quake2.client.input import sdl2
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform import system
-from quake2.shared import shared, text
+from quake2.shared import text
+from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.limits import MAX_OSPATH
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -159,9 +162,9 @@ class Cinematic:
         """Quake II's errors for a bad cinematic: a frame size out of range
         drops to the console; the file ending mid-frame is fatal (FS_Read)."""
         if str(err) == "Bad compressed frame size":
-            printing.error(shared.ERR_DROP, "Bad compressed frame size")
+            printing.error(ERR_DROP, "Bad compressed frame size")
         name = engine.filesystem.handle(self.client.level.cinematic_file).name
-        printing.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
+        printing.error(ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
 
     def run(self) -> None:
         """Moves on to the frame due now."""
@@ -241,7 +244,7 @@ class Cinematic:
         cl = self.client.level
         base = name[:len(name) - len(extension)]
         candidates = []
-        if engine.cvars.get("r_retexturing", "1", shared.CVAR_ARCHIVE).value:
+        if engine.cvars.get("r_retexturing", "1", CVAR_ARCHIVE).value:
             candidates = ["tga", "png", "jpg"]
         candidates.append(extension[1:])
         still = None
@@ -276,10 +279,10 @@ class Cinematic:
         dot = name.find(".")
         extension = name[dot:] if dot >= 0 else ""
         if extension in STILL_EXTENSIONS:
-            self._show_still(f"pics/{name}"[:shared.MAX_OSPATH - 1], extension)
+            self._show_still(f"pics/{name}"[:MAX_OSPATH - 1], extension)
             return
 
-        _, cl.cinematic_file = filesystem.open_file(f"video/{name}"[:shared.MAX_OSPATH - 1],
+        _, cl.cinematic_file = filesystem.open_file(f"video/{name}"[:MAX_OSPATH - 1],
                                                        False)
         if not cl.cinematic_file:
             self.finish()

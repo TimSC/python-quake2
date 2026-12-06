@@ -14,7 +14,7 @@ from quake2.platform import system
 
 pass
 from quake2.client import main
-from quake2.shared import shared
+from quake2.shared.contents import MASK_PLAYERSOLID
 from quake2.shared.vectors import angle_to_short, to_short
 from quake2.game import main as g_main
 from quake2.game.player import client as p_client
@@ -42,7 +42,7 @@ def ClientThink(game, ent, ucmd):
 	if st["phase"] == 1:
 		st["n"] += 1
 		mins = ent.mins; maxs = ent.maxs
-		tr = server_main.server.world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, shared.MASK_PLAYERSOLID)
+		tr = server_main.server.world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, MASK_PLAYERSOLID)
 		ge = ent.groundentity
 		row = ([round(float(x), 1) for x in ent.s.origin], ge.classname if ge else None,
          bool(tr.startsolid), tr.ent.classname if tr.startsolid and tr.ent else "")

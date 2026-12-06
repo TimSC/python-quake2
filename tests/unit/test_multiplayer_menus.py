@@ -12,7 +12,7 @@ from quake2.client.menu import menu, multiplayer
 from quake2.engine.engine import engine
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
-from quake2.shared import shared
+from quake2.shared.game_api import DF_MODELTEAMS, DF_NO_FALLING, DF_WEAPONS_STAY
 
 
 @pytest.fixture
@@ -115,8 +115,8 @@ def test_deathmatch_flags(cvars):
     weapons_stay.item.curvalue = 1
     menu._flag_changed(weapons_stay)(None)
     flags = int(cvars.value("dmflags"))
-    assert flags == shared.DF_NO_FALLING | shared.DF_WEAPONS_STAY
+    assert flags == DF_NO_FALLING | DF_WEAPONS_STAY
     assert menu.menu.statusbar == f"dmflags = {flags}"
     menu.teamplay.curvalue = 2
     menu._teamplay_changed(None)
-    assert int(cvars.value("dmflags")) & shared.DF_MODELTEAMS
+    assert int(cvars.value("dmflags")) & DF_MODELTEAMS

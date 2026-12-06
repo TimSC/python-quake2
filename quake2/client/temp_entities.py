@@ -24,8 +24,17 @@ from quake2.client.vid import vid
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import rand, shared, vectors
-from quake2.shared.shared import TempEvent
+from quake2.shared import rand, vectors
+from quake2.shared.effects import (
+    RF_BEAM,
+    RF_FULLBRIGHT,
+    RF_NOSHADOW,
+    RF_TRANSLUCENT,
+    RF_WEAPONMODEL,
+    SPLASH_SPARKS,
+    TempEvent,
+)
+from quake2.shared.game_api import ATTN_NONE, ATTN_NORM, ATTN_STATIC, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -249,7 +258,7 @@ class TempEntities:
         self._apply_beam_offset(offset, hand, out)
 
     def _start_sound(self, pos: np.ndarray, sfx: Any,
-                     attenuation: float = shared.ATTN_NORM) -> None:
+                     attenuation: float = ATTN_NORM) -> None:
         self.client.sound.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
 
     def register_sounds(self) -> None:
@@ -328,12 +337,12 @@ class TempEntities:
         return ex
 
     def smoke_and_flash(self, origin: np.ndarray) -> None:
-        self._explosion(origin, ExplosionType.MISC, shared.RF_TRANSLUCENT, "smoke", 4)
-        self._explosion(origin, ExplosionType.FLASH, shared.RF_FULLBRIGHT, "flash", 2)
+        self._explosion(origin, ExplosionType.MISC, RF_TRANSLUCENT, "smoke", 4)
+        self._explosion(origin, ExplosionType.FLASH, RF_FULLBRIGHT, "flash", 2)
 
     def _fireball(self, pos: np.ndarray, model: str) -> Explosion:
         """A rocket or grenade explosion's fireball (``frames`` and ``baseframe`` to set)."""
-        return self._explosion(pos, ExplosionType.POLY, shared.RF_FULLBRIGHT | shared.RF_NOSHADOW,
+        return self._explosion(pos, ExplosionType.POLY, RF_FULLBRIGHT | RF_NOSHADOW,
                                model, 0, 350, (1.0, 0.5, 0.5))
 
     def _beam_slot(self, beams: list[Beam], src: int, dest: int) -> tuple[Beam | None, bool]:
@@ -415,7 +424,7 @@ class TempEntities:
         splash = msg.read_byte()
         color = SPLASH_COLORS[splash] if 0 <= splash < len(SPLASH_COLORS) else 0x00
         self.client.particles.particle_effect(pos, direction, color, count)
-        if splash != shared.SPLASH_SPARKS:
+        if splash != SPLASH_SPARKS:
             return
         if rand.randk() & 3 == 0:
             sound = "spark5"
@@ -423,7 +432,7 @@ class TempEntities:
             sound = "spark6"
         else:
             sound = "spark7"
-        self._start_sound(pos, self.sounds[sound], shared.ATTN_STATIC)
+        self._start_sound(pos, self.sounds[sound], ATTN_STATIC)
 
     def _counted_sparks(self, msg: SizeBuffer, kind: int) -> None:
         """Laser, welding and tunnel sparks: a count and color from the server."""
@@ -436,7 +445,7 @@ class TempEntities:
         self.client.particles.particle_effect2(pos, direction, color, count)
         if kind == TempEvent.WELDING_SPARKS:
             # the C's start is 0.1 ms back, not 100
-            self._explosion(pos, ExplosionType.FLASH, shared.RF_BEAM, "flash", 2,
+            self._explosion(pos, ExplosionType.FLASH, RF_BEAM, "flash", 2,
                             100 + (rand.randk() % 75), (1.0, 1.0, 0.3), age=0.1)
 
     def _blaster(self, msg: SizeBuffer, kind: int) -> None:
@@ -452,7 +461,7 @@ class TempEntities:
         blaster2 = kind == TempEvent.BLASTER2
         self.client.effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
         color = (0, 1, 0) if blaster2 else (0.19, 0.41, 0.75)
-        ex = self._explosion(pos, ExplosionType.MISC, shared.RF_FULLBRIGHT | shared.RF_TRANSLUCENT,
+        ex = self._explosion(pos, ExplosionType.MISC, RF_FULLBRIGHT | RF_TRANSLUCENT,
                              "explode", 4, 150, color)
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
         ex.ent.skinnum = 1 if blaster2 else 2
@@ -504,7 +513,7 @@ class TempEntities:
 
     def _bfg_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
-        flags = shared.RF_FULLBRIGHT | shared.RF_NOSHADOW | shared.RF_TRANSLUCENT
+        flags = RF_FULLBRIGHT | RF_NOSHADOW | RF_TRANSLUCENT
         ex = self._explosion(pos, ExplosionType.POLY, flags, "bfg_explo", 4, 350, (0.0, 1.0, 0.0))
         ex.ent.alpha = 0.30
 
@@ -518,7 +527,7 @@ class TempEntities:
         laser = next((laser for laser in self.lasers if laser.endtime < time), None)
         if laser is None:
             return
-        laser.ent.flags = shared.RF_TRANSLUCENT | shared.RF_BEAM
+        laser.ent.flags = RF_TRANSLUCENT | RF_BEAM
         laser.ent.origin[:] = start
         laser.ent.oldorigin[:] = end
         laser.ent.alpha = min(max(self.client.cvars.laseralpha.value, 0.0), 1.0)
@@ -574,8 +583,8 @@ class TempEntities:
             beam, _ = self._beam_slot(self.beams, src, dest)
             if beam:
                 self._set_beam(beam, src, dest, model, start, end, None, 200)
-        self.client.sound.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
-                                      shared.ATTN_NORM, 0)
+        self.client.sound.start_sound(None, src, CHAN_WEAPON, self.sounds["lightning"], 1,
+                                      ATTN_NORM, 0)
 
     def _puff(self, msg: SizeBuffer, kind: int) -> None:
         """The impacts that are only a puff of particles (and maybe a sound)."""
@@ -604,7 +613,7 @@ class TempEntities:
             # the boss teleporting to the station
             self.client.effects.big_teleport_particles(pos)
             self._start_sound(pos, self.client.sound.register("misc/bigtele.wav"),
-                              shared.ATTN_NONE)
+                              ATTN_NONE)
         elif kind == TempEvent.TRACKER_EXPLOSION:
             self.client.effects.color_flash(pos, 0, 150, -1, -1, -1)
             self.client.effects.color_explosion_particles(pos, 0, 1)
@@ -719,7 +728,7 @@ class TempEntities:
                 # back, so it goes through the target, not the tesla mine
                 ent.origin[:] = b.end
                 ent.model = b.model
-                ent.flags = shared.RF_FULLBRIGHT
+                ent.flags = RF_FULLBRIGHT
                 ent.angles[0] = pitch
                 ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
@@ -783,10 +792,10 @@ class TempEntities:
             _, step = beam_segments(d, model_length)
             ent = scene.Entity()
             ent.model = b.model
-            ent.flags = shared.RF_FULLBRIGHT
+            ent.flags = RF_FULLBRIGHT
             # DG: fix rogue heatbeam high FOV rendering
             if by_us and hand != 0.0:
-                ent.flags |= shared.RF_WEAPONMODEL
+                ent.flags |= RF_WEAPONMODEL
             ent.angles[0] = -pitch
             ent.angles[1] = yaw + 180.0
             ent.angles[2] = cl.time % 360
@@ -819,12 +828,12 @@ class TempEntities:
                 if f < 10:
                     ent.skinnum = max(f >> 1, 0)
                 else:
-                    ent.flags |= shared.RF_TRANSLUCENT
+                    ent.flags |= RF_TRANSLUCENT
                     ent.skinnum = 5 if f < 13 else 6
             elif ex.type == ExplosionType.POLY2:
                 ent.alpha = (5.0 - float(f)) / 5.0
                 ent.skinnum = 0
-                ent.flags |= shared.RF_TRANSLUCENT
+                ent.flags |= RF_TRANSLUCENT
 
             if ex.light:
                 self.client.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)

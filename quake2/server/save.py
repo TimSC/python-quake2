@@ -24,14 +24,22 @@ from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import state
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_LATCH, STAT_HEALTH
+from quake2.shared.limits import (
+    CS_NAME,
+    CS_STATUSBAR,
+    CS_STATUSBAR_END,
+    LATCH_CVAR_SAVELENGTH,
+    MAX_CONFIGSTRINGS,
+    MAX_QPATH,
+)
 
 if TYPE_CHECKING:
     from quake2.server.context import Server
 
 COMMENT_SIZE = 32
 CVAR_VALUE_SIZE = 128
-CONFIGSTRINGS_SIZE = shared.MAX_CONFIGSTRINGS * shared.MAX_QPATH
+CONFIGSTRINGS_SIZE = MAX_CONFIGSTRINGS * MAX_QPATH
 AUTOSAVES = ("save0", "current")
 
 
@@ -101,17 +109,17 @@ def parse_configstrings(data: bytes) -> list[str]:
     index, and the slots it covers are empty.
     """
     data = bytearray(data.ljust(CONFIGSTRINGS_SIZE, b"\0"))
-    for i in range(shared.MAX_CONFIGSTRINGS):
-        if i < shared.CS_STATUSBAR or i >= shared.CS_STATUSBAR_END - 1:
-            data[i * shared.MAX_QPATH + shared.MAX_QPATH - 1] = 0
+    for i in range(MAX_CONFIGSTRINGS):
+        if i < CS_STATUSBAR or i >= CS_STATUSBAR_END - 1:
+            data[i * MAX_QPATH + MAX_QPATH - 1] = 0
 
-    strings = [""] * shared.MAX_CONFIGSTRINGS
+    strings = [""] * MAX_CONFIGSTRINGS
     i = 0
-    while i < shared.MAX_CONFIGSTRINGS:
-        start = i * shared.MAX_QPATH
+    while i < MAX_CONFIGSTRINGS:
+        start = i * MAX_QPATH
         end = data.index(0, start)
         strings[i] = data[start:end].decode("latin-1")
-        i += 1 + (end - start) // shared.MAX_QPATH
+        i += 1 + (end - start) // MAX_QPATH
     return strings
 
 
@@ -148,10 +156,10 @@ class SaveGames:
         following ones, as in the C's array.
         """
         blob = bytearray(CONFIGSTRINGS_SIZE)
-        for i, text in enumerate(self.server.level.configstrings[:shared.MAX_CONFIGSTRINGS]):
+        for i, text in enumerate(self.server.level.configstrings[:MAX_CONFIGSTRINGS]):
             if text:
                 data = text.encode("latin-1")
-                start = i * shared.MAX_QPATH
+                start = i * MAX_QPATH
                 blob[start:start + len(data)] = data
                 blob[start + len(data)] = 0
         return bytes(blob)
@@ -184,7 +192,7 @@ class SaveGames:
             return
 
         strings = parse_configstrings(filesystem.read(CONFIGSTRINGS_SIZE, f))
-        self.server.level.configstrings[:shared.MAX_CONFIGSTRINGS] = strings
+        self.server.level.configstrings[:MAX_CONFIGSTRINGS] = strings
         engine.collision.read_portal_state(f)
         filesystem.close_file(f)
 
@@ -200,7 +208,7 @@ class SaveGames:
             printing.printf("Couldn't write %s\n", name)
             return
 
-        comment = save_comment(autosave, self.server.level.configstrings[shared.CS_NAME],
+        comment = save_comment(autosave, self.server.level.configstrings[CS_NAME],
                                time.localtime())
         f.write(_padded(comment, COMMENT_SIZE))
         f.write(_padded(self.server.persistent.mapcmd[:state.MAX_SAVE_TOKEN_CHARS - 1],
@@ -208,13 +216,13 @@ class SaveGames:
 
         # the latched cvars: coop, skill, deathmatch...
         for var in engine.cvars.vars:
-            if not var.flags & shared.CVAR_LATCH:
+            if not var.flags & CVAR_LATCH:
                 continue
-            if (len(var.name) >= shared.LATCH_CVAR_SAVELENGTH - 1
+            if (len(var.name) >= LATCH_CVAR_SAVELENGTH - 1
                     or len(var.string) >= CVAR_VALUE_SIZE - 1):
                 printing.printf("Cvar too long: %s = %s\n", var.name, var.string)
                 continue
-            f.write(_padded(var.name, shared.LATCH_CVAR_SAVELENGTH))
+            f.write(_padded(var.name, LATCH_CVAR_SAVELENGTH))
             f.write(_padded(var.string, CVAR_VALUE_SIZE))
         f.close()
 
@@ -235,7 +243,7 @@ class SaveGames:
 
         # the latched cvars, until the end of the file
         while True:
-            data = filesystem.read_chunks(1, shared.LATCH_CVAR_SAVELENGTH, f)
+            data = filesystem.read_chunks(1, LATCH_CVAR_SAVELENGTH, f)
             if not data:
                 break
             name, value = _c_string(data), _c_string(filesystem.read(CVAR_VALUE_SIZE, f))
@@ -286,7 +294,7 @@ class SaveGames:
             printing.printf("Can't save to 'current'\n")
             return
         player = state.client_edict(self.server.persistent.clients[0])
-        if self.server.maxclients == 1 and player.client.ps.stats[shared.STAT_HEALTH] <= 0:
+        if self.server.maxclients == 1 and player.client.ps.stats[STAT_HEALTH] <= 0:
             printing.printf("\nCan't savegame while dead!\n")
             return
         if _bad_save_name(name):

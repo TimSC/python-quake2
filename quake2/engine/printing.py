@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from quake2.engine import errors, filesystem
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DISCONNECT, ERR_DROP, PRINT_ALL, PRINT_DEVELOPER
 from quake2.platform import system
-from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -67,7 +67,7 @@ class ConsoleOutput:
 
     def vprintf(self, print_level: int, fmt: str, args: tuple) -> None:
         developer = self.engine.frame_cvars.developer
-        if print_level == shared.PRINT_DEVELOPER and (developer is None or not developer.value):
+        if print_level == PRINT_DEVELOPER and (developer is None or not developer.value):
             return  # don't confuse non-developers with techie stuff...
         msg = (fmt % args) if args else fmt
         msg = msg[:MAXPRINTMSG - 1]
@@ -130,13 +130,13 @@ def vprintf(print_level: int, fmt: str, args: tuple) -> None:
 def printf(fmt: str, *args: Any) -> None:
     """Printed everywhere: the console, the terminal, the log."""
     output = engine.output
-    output.vprintf(shared.PRINT_ALL, fmt, args)
+    output.vprintf(PRINT_ALL, fmt, args)
 
 
 def dprintf(fmt: str, *args: Any) -> None:
     """Printed only with the developer cvar set."""
     output = engine.output
-    output.vprintf(shared.PRINT_DEVELOPER, fmt, args)
+    output.vprintf(PRINT_DEVELOPER, fmt, args)
 
 
 def mdprintf(fmt: str, *args: Any) -> None:
@@ -164,11 +164,11 @@ def error(code: int, fmt: str, *args: Any) -> None:
     msg = ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1]
     output.error_message = msg
 
-    if code == shared.ERR_DISCONNECT:
+    if code == ERR_DISCONNECT:
         engine.client.connection.drop()
         output.in_error = False
         raise errors.DisconnectError(msg)
-    if code == shared.ERR_DROP:
+    if code == ERR_DROP:
         printf("********************\nERROR: %s\n********************\n", msg)
         engine.server.shutdown(f"Server crashed: {msg}\n", False)
         engine.client.connection.drop()

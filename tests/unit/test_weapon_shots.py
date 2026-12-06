@@ -8,7 +8,8 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.contents import SURF_SKY
+from quake2.shared.effects import TempEvent
 from quake2.game import main
 from quake2.game import weapon
 from quake2.game import local
@@ -77,7 +78,7 @@ def test_a_missile_passes_its_owner_and_is_lost_in_the_sky(world):
     rocket = entity(owner=owner, dmg=100, radius_dmg=120, dmg_radius=120)
     weapon.rocket_touch(main.game, rocket, owner, None, None)
     assert world.freed == [] and world.hurt == []
-    sky = SimpleNamespace(flags=shared.SURF_SKY)
+    sky = SimpleNamespace(flags=SURF_SKY)
     weapon.rocket_touch(main.game, rocket, entity(), None, sky)
     assert world.freed == [rocket] and world.radius == []
 
@@ -89,7 +90,7 @@ def test_a_rocket_hits(world):
     assert world.hurt == [(target, 100, local.MOD_ROCKET)]
     # the radius damage passes over what it hit
     assert world.radius == [(120, target, local.MOD_R_SPLASH)] and world.freed == [rocket]
-    assert ("byte", shared.TempEvent.ROCKET_EXPLOSION) in world.log
+    assert ("byte", TempEvent.ROCKET_EXPLOSION) in world.log
 
 
 def test_a_hyperblaster_bolt(world):
@@ -100,7 +101,7 @@ def test_a_hyperblaster_bolt(world):
 
 
 def test_a_grenade_bounces_then_explodes(world, monkeypatch):
-    monkeypatch.setattr(weapon.local, "random", lambda: 0.7)
+    monkeypatch.setattr(weapon.local, "random", lambda game: 0.7)
     grenade = entity(spawnflags=weapon.HAND_GRENADE, dmg=125, dmg_radius=165)
     weapon.grenade_touch(main.game, grenade, entity(), None, None)
     assert ("sound", "weapons/hgrenb1a.wav") in world.log and world.freed == []

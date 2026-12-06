@@ -17,7 +17,24 @@ import numpy as np
 from quake2.game import commands, local, utils
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SOLID_TRIGGER, SVF_NOCLIENT
 from quake2.game.player import weapon as p_weapon
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import CONTENTS_SOLID, MASK_SOLID
+from quake2.shared.effects import EF_GIB, EF_ROTATE, RF_GLOW, EntityEvent
+from quake2.shared.game_api import (
+    ATTN_NORM,
+    CHAN_AUTO,
+    CHAN_ITEM,
+    DF_INFINITE_AMMO,
+    DF_INSTANT_ITEMS,
+    DF_NO_ARMOR,
+    DF_NO_HEALTH,
+    DF_NO_ITEMS,
+    PRINT_HIGH,
+    STAT_PICKUP_ICON,
+    STAT_PICKUP_STRING,
+    STAT_SELECTED_ITEM,
+)
+from quake2.shared.limits import CS_ITEMS, MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -163,11 +180,11 @@ def do_respawn(game: "Game", ent: Any) -> None:
         while member:
             team.append(member)
             member = member.chain
-        ent = team[rand.randk() % len(team)]
+        ent = team[game.random.randk() % len(team)]
     ent.svflags &= ~SVF_NOCLIENT
     ent.solid = SOLID_TRIGGER
     game.gi.linkentity(ent)
-    ent.s.event = shared.EntityEvent.ITEM_RESPAWN  # the respawn effect
+    ent.s.event = EntityEvent.ITEM_RESPAWN  # the respawn effect
 
 
 def set_respawn(game: "Game", ent: Any, delay: float) -> None:
@@ -315,7 +332,7 @@ def pickup_ammo(game: "Game", ent: Any, other: Any) -> bool:
     if not ent or not other:
         return False
     weapon = ent.item.flags & local.IT_WEAPON  # the hand grenades
-    if weapon and int(game.dmflags.value) & shared.DF_INFINITE_AMMO:
+    if weapon and int(game.dmflags.value) & DF_INFINITE_AMMO:
         count = 1000
     elif ent.count:
         count = ent.count
@@ -472,8 +489,8 @@ def use_quad(game: "Game", ent: Any, item: Item) -> None:
     # a dropped quad keeps the time it had left
     timeout, game.items.quad_drop_timeout = game.items.quad_drop_timeout or POWERUP_FRAMES, 0
     _extend(game, ent.client, "quad_framenum", timeout)
-    game.gi.sound(ent, shared.CHAN_ITEM, game.gi.soundindex(QUAD_SOUND), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(ent, CHAN_ITEM, game.gi.soundindex(QUAD_SOUND), 1,
+                  ATTN_NORM, 0)
 
 
 def use_breather(game: "Game", ent: Any, item: Item) -> None:
@@ -495,8 +512,8 @@ def use_invulnerability(game: "Game", ent: Any, item: Item) -> None:
         return
     _use_up(game, ent, item)
     _extend(game, ent.client, "invincible_framenum", POWERUP_FRAMES)
-    game.gi.sound(ent, shared.CHAN_ITEM, game.gi.soundindex("items/protect.wav"), 1,
-                  shared.ATTN_NORM, 0)
+    game.gi.sound(ent, CHAN_ITEM, game.gi.soundindex("items/protect.wav"), 1,
+                  ATTN_NORM, 0)
 
 
 def use_silencer(game: "Game", ent: Any, item: Item) -> None:
@@ -513,13 +530,13 @@ def use_power_armor(game: "Game", ent: Any, item: Item) -> None:
     gi = game.gi
     if ent.flags & local.FL_POWER_ARMOR:
         ent.flags &= ~local.FL_POWER_ARMOR
-        gi.sound(ent, shared.CHAN_AUTO, gi.soundindex("misc/power2.wav"), 1, shared.ATTN_NORM, 0)
+        gi.sound(ent, CHAN_AUTO, gi.soundindex("misc/power2.wav"), 1, ATTN_NORM, 0)
     else:
         if not _inventory(ent)[local.item_index(game, find_item(game, "cells"))]:
-            gi.cprintf(ent, shared.PRINT_HIGH, "No cells for power armor.\n")
+            gi.cprintf(ent, PRINT_HIGH, "No cells for power armor.\n")
             return
         ent.flags |= local.FL_POWER_ARMOR
-        gi.sound(ent, shared.CHAN_AUTO, gi.soundindex("misc/power1.wav"), 1, shared.ATTN_NORM, 0)
+        gi.sound(ent, CHAN_AUTO, gi.soundindex("misc/power1.wav"), 1, ATTN_NORM, 0)
 
 
 # the drops
@@ -543,7 +560,7 @@ def drop_ammo(game: "Game", ent: Any, item: Item) -> None:
     grenades = local.Ammo.GRENADES
     if (weapon and weapon.tag == grenades and item.tag == grenades
             and inventory[index] - dropped.count <= 0):
-        game.gi.cprintf(ent, shared.PRINT_HIGH, "Can't drop current weapon\n")
+        game.gi.cprintf(ent, PRINT_HIGH, "Can't drop current weapon\n")
         utils.free_edict(game, dropped)
         return
     inventory[index] -= dropped.count
@@ -580,20 +597,20 @@ def touch_item(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> Non
     if taken:
         client = other.client
         client.bonus_alpha = 0.25  # the flash
-        client.ps.stats[shared.STAT_PICKUP_ICON] = gi.imageindex(item.icon)
-        client.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + local.item_index(game, item)
+        client.ps.stats[STAT_PICKUP_ICON] = gi.imageindex(item.icon)
+        client.ps.stats[STAT_PICKUP_STRING] = CS_ITEMS + local.item_index(game, item)
         client.pickup_msg_time = level.time + 3.0
         if item.use:
-            client.pers.selected_item = client.ps.stats[shared.STAT_SELECTED_ITEM] = (
+            client.pers.selected_item = client.ps.stats[STAT_SELECTED_ITEM] = (
                 local.item_index(game, item))
         sound = _pickup_sound(ent)
         if sound:
-            gi.sound(other, shared.CHAN_ITEM, gi.soundindex(sound), 1, shared.ATTN_NORM, 0)
+            gi.sound(other, CHAN_ITEM, gi.soundindex(sound), 1, ATTN_NORM, 0)
         # used at once if it's so (after the pickup sound, so its sound wins):
         # with instant items, and a quad a player dropped
         if _deathmatch(game):
             dropped_quad = item.use == use_quad and ent.spawnflags & local.DROPPED_PLAYER_ITEM
-            if (int(game.dmflags.value) & shared.DF_INSTANT_ITEMS
+            if (int(game.dmflags.value) & DF_INSTANT_ITEMS
                     and item.flags & local.IT_INSTANT_USE) or dropped_quad:
                 if dropped_quad:
                     # the frames it had left; the C truncates
@@ -641,11 +658,11 @@ def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
     dropped.item = item
     dropped.spawnflags = local.DROPPED_ITEM
     dropped.s.effects = item.world_model_flags
-    dropped.s.renderfx = shared.RF_GLOW
-    if rand.frandk() > 0.5:
-        dropped.s.angles[1] += rand.frandk() * 45
+    dropped.s.renderfx = RF_GLOW
+    if game.random.frandk() > 0.5:
+        dropped.s.angles[1] += game.random.frandk() * 45
     else:
-        dropped.s.angles[1] -= rand.frandk() * 45
+        dropped.s.angles[1] -= game.random.frandk() * 45
     dropped.mins[:] = (-16, -16, -16)
     dropped.maxs[:] = (16, 16, 16)
     gi.setmodel(dropped, item.world_model)
@@ -660,7 +677,7 @@ def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
         offset = np.array((24, 0, -16), dtype=np.float32)
         dropped.s.origin[:] = utils.project_source(ent.s.origin, offset, forward, right)
         trace = gi.trace(ent.s.origin, dropped.mins, dropped.maxs, dropped.s.origin, ent,
-                         shared.CONTENTS_SOLID)
+                         CONTENTS_SOLID)
         dropped.s.origin[:] = trace.endpos
     else:
         vectors.angle_vectors(ent.s.angles, forward, right, None)
@@ -700,7 +717,7 @@ def droptofloor(game: "Game", ent: Any) -> None:
     ent.movetype = local.MOVETYPE_TOSS
     ent.touch = touch_item
     dest = ent.s.origin + np.array((0, 0, -128), dtype=np.float32)
-    trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, dest, ent, shared.MASK_SOLID)
+    trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, dest, ent, MASK_SOLID)
     if trace.startsolid:
         gi.dprintf("%s: %s startsolid at %s\n", "droptofloor", ent.classname,
                    utils.vtos(ent.s.origin))
@@ -720,8 +737,8 @@ def droptofloor(game: "Game", ent: Any) -> None:
     if ent.spawnflags & local.ITEM_NO_TOUCH:
         ent.solid = SOLID_BBOX
         ent.touch = None
-        ent.s.effects &= ~shared.EF_ROTATE
-        ent.s.renderfx &= ~shared.RF_GLOW
+        ent.s.effects &= ~EF_ROTATE
+        ent.s.renderfx &= ~RF_GLOW
     if ent.spawnflags & local.ITEM_TRIGGER_SPAWN:
         ent.svflags |= SVF_NOCLIENT
         ent.solid = SOLID_NOT
@@ -757,7 +774,7 @@ def precache_item(game: "Game", item: Item | None) -> None:
         if ammo != item:
             precache_item(game, ammo)
     for name in _precache_names(item.precaches):
-        if len(name) >= shared.MAX_QPATH or len(name) < 5:
+        if len(name) >= MAX_QPATH or len(name) < 5:
             gi.error("PrecacheItem: %s has bad precache string", item.classname)
             return
         if name.endswith(("md2", "sp2")):
@@ -781,12 +798,12 @@ def spawn_item(game: "Game", ent: Any, item: Item | None) -> None:
     if _deathmatch(game):
         dmflags = int(game.dmflags.value)
         removed = (
-            (dmflags & shared.DF_NO_ARMOR and item.pickup in (pickup_armor, pickup_power_armor))
-            or (dmflags & shared.DF_NO_ITEMS and item.pickup == pickup_powerup)
-            or (dmflags & shared.DF_NO_HEALTH
+            (dmflags & DF_NO_ARMOR and item.pickup in (pickup_armor, pickup_power_armor))
+            or (dmflags & DF_NO_ITEMS and item.pickup == pickup_powerup)
+            or (dmflags & DF_NO_HEALTH
                 and item.pickup in (pickup_health, pickup_adrenaline, pickup_ancient_head))
             # as the C, exactly IT_AMMO: the hand grenades stay
-            or (dmflags & shared.DF_INFINITE_AMMO
+            or (dmflags & DF_INFINITE_AMMO
                 and (item.flags == local.IT_AMMO or ent.classname == "weapon_bfg")))
         if removed:
             utils.free_edict(game, ent)
@@ -802,7 +819,7 @@ def spawn_item(game: "Game", ent: Any, item: Item | None) -> None:
     ent.nextthink = game.level.time + 2 * local.FRAMETIME  # after the other solids
     ent.think = droptofloor
     ent.s.effects = item.world_model_flags
-    ent.s.renderfx = shared.RF_GLOW
+    ent.s.renderfx = RF_GLOW
     if ent.model:
         game.gi.modelindex(ent.model)
 
@@ -810,7 +827,7 @@ def spawn_item(game: "Game", ent: Any, item: Item | None) -> None:
 def set_item_names(game: "Game") -> None:
     """Sends the items' names to the clients, and finds the armors (worldspawn)."""
     for index, item in enumerate(game.items):
-        game.gi.configstring(shared.CS_ITEMS + index, item.pickup_name)
+        game.gi.configstring(CS_ITEMS + index, item.pickup_name)
     index_of = lambda name: local.item_index(game, find_item(game, name))  # noqa: E731
     game.items.jacket_armor = index_of("Jacket Armor")
     game.items.combat_armor = index_of("Combat Armor")
@@ -832,7 +849,7 @@ HEALTH_ITEMS = {
 def _spawn_health(game: "Game", self: Any, classname: str) -> None:
     if not self:
         return
-    if _deathmatch(game) and int(game.dmflags.value) & shared.DF_NO_HEALTH:
+    if _deathmatch(game) and int(game.dmflags.value) & DF_NO_HEALTH:
         utils.free_edict(game, self)
         return
     model, count, style = HEALTH_ITEMS[classname]
@@ -870,7 +887,7 @@ def _armor(classname: str, sound: str, model: str, icon: str, name: str,
            info: ArmorInfo | None, tag: int) -> Item:
     return Item(classname, pickup_armor, pickup_sound=sound,
                 world_model=f"models/items/armor/{model}/tris.md2",
-                world_model_flags=shared.EF_ROTATE, icon=icon, pickup_name=name, count_width=3,
+                world_model_flags=EF_ROTATE, icon=icon, pickup_name=name, count_width=3,
                 flags=local.IT_ARMOR, info=info, tag=tag)
 
 
@@ -878,14 +895,14 @@ def _power_armor(classname: str, model: str, icon: str, name: str, precaches: st
     return Item(classname, pickup_power_armor, use_power_armor, drop_power_armor,
                 pickup_sound="misc/ar3_pkup.wav",
                 world_model=f"models/items/armor/{model}/tris.md2",
-                world_model_flags=shared.EF_ROTATE, icon=icon, pickup_name=name, quantity=60,
+                world_model_flags=EF_ROTATE, icon=icon, pickup_name=name, quantity=60,
                 flags=local.IT_ARMOR, precaches=precaches)
 
 
 def _weapon(classname: str, think: Callable[["Game", Any], None], model: str, view: str, icon: str,
             name: str, quantity: int, ammo: str, weapmodel: int, precaches: str) -> Item:
     return Item(classname, p_weapon.pickup_weapon, p_weapon.use_weapon, p_weapon.drop_weapon,
-                think, "misc/w_pkup.wav", f"models/weapons/{model}/tris.md2", shared.EF_ROTATE,
+                think, "misc/w_pkup.wav", f"models/weapons/{model}/tris.md2", EF_ROTATE,
                 f"models/weapons/{view}/tris.md2", icon, name, quantity=quantity, ammo=ammo,
                 flags=local.IT_WEAPON | local.IT_STAY_COOP, weapmodel=weapmodel,
                 precaches=precaches)
@@ -901,12 +918,12 @@ def _powerup(classname: str, pickup: Pickup, use: Use | None, model: str, icon: 
              quantity: int, flags: int, precaches: str = "") -> Item:
     return Item(classname, pickup, use, drop_general if use else None,
                 pickup_sound="items/pkup.wav", world_model=f"models/items/{model}/tris.md2",
-                world_model_flags=shared.EF_ROTATE, icon=icon, pickup_name=name, count_width=2,
+                world_model_flags=EF_ROTATE, icon=icon, pickup_name=name, count_width=2,
                 quantity=quantity, flags=flags, precaches=precaches)
 
 
 def _key(classname: str, model: str, icon: str, name: str,
-         effects: int = shared.EF_ROTATE) -> Item:
+         effects: int = EF_ROTATE) -> Item:
     return Item(classname, pickup_key, drop=drop_general, pickup_sound="items/pkup.wav",
                 world_model=model, world_model_flags=effects, icon=icon, pickup_name=name,
                 count_width=2, flags=local.IT_STAY_COOP | local.IT_KEY)
@@ -1006,7 +1023,7 @@ ITEMS: tuple[Item, ...] = (
     _key("key_blue_key", "models/items/keys/key/tris.md2", "k_bluekey", "Blue Key"),
     _key("key_red_key", "models/items/keys/red_key/tris.md2", "k_redkey", "Red Key"),
     _key("key_commander_head", "models/monsters/commandr/head/tris.md2", "k_comhead",
-         "Commander's Head", shared.EF_GIB),
+         "Commander's Head", EF_GIB),
     _key("key_airstrike_target", "models/items/keys/target/tris.md2", "i_airstrike",
          "Airstrike Marker"),
     # the health items share one, with no class: their spawns set the model

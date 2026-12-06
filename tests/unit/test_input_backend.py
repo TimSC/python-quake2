@@ -11,7 +11,8 @@ from quake2.platform import windowing
 from quake2.platform.keys import Keycode, KeyMod, MouseButton, Scancode
 from quake2.client import key_numbers as kb
 from quake2.client.input import sdl2
-from quake2.shared import shared
+from quake2.shared.movement import UserCmd
+from quake2.shared.vectors import PITCH, YAW
 from quake2.engine.engine import engine
 
 
@@ -109,18 +110,18 @@ def view(monkeypatch):
 
 def test_mouse_turns_and_looks(backend, view):
     backend.mouse_x, backend.mouse_y = 10, -5
-    cmd = shared.UserCmd()
+    cmd = UserCmd()
     backend.move(cmd)
     # sensitivity 3, m_yaw and m_pitch 0.022, freelook on
-    assert view.angles[shared.YAW] == pytest.approx(-0.66)
-    assert view.angles[shared.PITCH] == pytest.approx(-0.33)
+    assert view.angles[YAW] == pytest.approx(-0.66)
+    assert view.angles[PITCH] == pytest.approx(-0.33)
     assert (backend.mouse_x, backend.mouse_y) == (0, 0)
 
 
 def test_mouse_strafes_and_moves(backend, view):
     view.held.add("strafe")
     backend.mouse_x, backend.mouse_y = 10.9, 10
-    cmd = shared.UserCmd()
+    cmd = UserCmd()
     backend.move(cmd)
     assert (cmd.sidemove, cmd.forwardmove) == (26, -30)  # cut toward zero
     assert view.angles == [0, 0, 0]
@@ -131,17 +132,17 @@ def test_mouse_filter_and_exponential_speedup(backend, view):
     backend.cvars["exponential_speedup"].value = 1
     backend.old_mouse_x = 4
     backend.mouse_x = 40  # filtered to 22: under the threshold, so not scaled
-    backend.move(shared.UserCmd())
-    assert view.angles[shared.YAW] == pytest.approx(-22 * 0.022)
+    backend.move(UserCmd())
+    assert view.angles[YAW] == pytest.approx(-22 * 0.022)
     backend.mouse_x = 100  # (100 + 22) / 2 = 61: cubed and cut to 3000
-    backend.move(shared.UserCmd())
-    assert view.angles[shared.YAW] == pytest.approx(-(22 + 3000) * 0.022)
+    backend.move(UserCmd())
+    assert view.angles[YAW] == pytest.approx(-(22 + 3000) * 0.022)
 
 
 def test_no_mouse(backend, view):
     backend.mouse_avail = False
     backend.mouse_x = 10
-    backend.move(shared.UserCmd())
+    backend.move(UserCmd())
     assert view.angles == [0, 0, 0]
 
 

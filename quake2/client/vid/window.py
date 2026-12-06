@@ -16,7 +16,7 @@ from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import windowing
 from quake2.platform.windowing import Fullscreen, Window, WindowError, WindowFlag
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 DEFAULT_REFRESH_RATE = 60
 
@@ -43,7 +43,7 @@ class GameWindow:
         """Starts the window system, if it isn't, and lists the display's modes."""
         for name, default in (("vid_displayrefreshrate", "-1"), ("vid_displayindex", "0"),
                               ("vid_highdpiaware", "0"), ("vid_rate", "-1")):
-            self.cvars[name] = engine.cvars.get(name, default, shared.CVAR_ARCHIVE)
+            self.cvars[name] = engine.cvars.get(name, default, CVAR_ARCHIVE)
 
         system = windowing.system
         if system.started:
@@ -119,7 +119,7 @@ class GameWindow:
             return False  # the renderer said why
         flags = self._high_dpi_flags(WindowFlag(flags))
 
-        msaa = engine.cvars.get("r_msaa_samples", "0", shared.CVAR_ARCHIVE)
+        msaa = engine.cvars.get("r_msaa_samples", "0", CVAR_ARCHIVE)
         while (error := self._create_window(flags, kind, width, height)) is not None:
             if flags & WindowFlag.OPENGL and msaa.value:
                 samples = int(msaa.value)

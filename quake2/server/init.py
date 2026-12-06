@@ -18,9 +18,25 @@ from typing import TYPE_CHECKING
 
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP
 from quake2.platform import network
 from quake2.server import state as server_h
-from quake2.shared import rand, shared, text, vectors
+from quake2.shared import rand, text, vectors
+from quake2.shared.game_api import CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO, EntityState, Multicast
+from quake2.shared.limits import (
+    CS_AIRACCEL,
+    CS_IMAGES,
+    CS_MAPCHECKSUM,
+    CS_MODELS,
+    CS_NAME,
+    CS_SOUNDS,
+    MAX_CLIENTS,
+    MAX_IMAGES,
+    MAX_MODELS,
+    MAX_QPATH,
+    MAX_SOUNDS,
+)
+from quake2.shared.movement import UserCmd
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -30,7 +46,7 @@ CS = server_h.ClientState
 
 ALLOC_ENTITIES_MIN = 32  # the baselines start with at least this many entities
 MAX_SV_ENTNUM = 32767  # SHRT_MAX
-SERVERINFO_LATCH = shared.CVAR_SERVERINFO | shared.CVAR_LATCH
+SERVERINFO_LATCH = CVAR_SERVERINFO | CVAR_LATCH
 ID_MASTER = f"192.246.40.37:{protocol.PORT_MASTER}"  # heartbeats always go here
 
 
@@ -85,7 +101,7 @@ class MapLoader:
     def __init__(self, server: "Server") -> None:
         self.server = server
 
-    def alloc_baseline(self, entnum: int) -> shared.EntityState | None:
+    def alloc_baseline(self, entnum: int) -> EntityState | None:
         """An entity's baseline, growing the list in powers of two as the C does."""
         if entnum < 0 or entnum > MAX_SV_ENTNUM:
             return None
@@ -95,7 +111,7 @@ class MapLoader:
             else:
                 size = ALLOC_ENTITIES_MIN
             while len(self.server.level.baselines) < size:
-                self.server.level.baselines.append(shared.EntityState())
+                self.server.level.baselines.append(EntityState())
             self.server.level.numbaselines = size
         return self.server.level.baselines[entnum]
 
@@ -122,10 +138,10 @@ class MapLoader:
         if i == count:
             self._overflowed(name, "Failed to load %s: configstrings overflowed\n", name)
             return 0
-        if len(name) >= shared.MAX_QPATH:
+        if len(name) >= MAX_QPATH:
             self.server.level.configstrings[start + i] = ""
             self._overflowed(name, "Failed to load %s: configstring too long: %d > %d\n",
-                             name, len(name), shared.MAX_QPATH - 1)
+                             name, len(name), MAX_QPATH - 1)
             return 0
 
         self.server.level.configstrings[start + i] = name
@@ -133,17 +149,17 @@ class MapLoader:
             # tell everyone
             self.server.level.multicast.write_char(protocol.SvcOp.CONFIGSTRING)
             self.server.level.multicast.write_config_string(start + i, name)
-            self.server.send.multicast(vectors.ORIGIN, shared.Multicast.ALL_R)
+            self.server.send.multicast(vectors.ORIGIN, Multicast.ALL_R)
         return i
 
     def model_index(self, name: str) -> int:
-        return self.find_index(name, shared.CS_MODELS, shared.MAX_MODELS, True)
+        return self.find_index(name, CS_MODELS, MAX_MODELS, True)
 
     def sound_index(self, name: str) -> int:
-        return self.find_index(name, shared.CS_SOUNDS, shared.MAX_SOUNDS, True)
+        return self.find_index(name, CS_SOUNDS, MAX_SOUNDS, True)
 
     def image_index(self, name: str) -> int:
-        return self.find_index(name, shared.CS_IMAGES, shared.MAX_IMAGES, True)
+        return self.find_index(name, CS_IMAGES, MAX_IMAGES, True)
 
     def create_baseline(self) -> None:
         """The entities' states now, as the baselines their updates are compressed against."""
@@ -207,13 +223,13 @@ class MapLoader:
         self.server.level.attractloop = attractloop
 
         # for levels that don't set a message
-        self.server.level.configstrings[shared.CS_NAME] = name
+        self.server.level.configstrings[CS_NAME] = name
         if engine.cvars.value("deathmatch"):
             airaccelerate = self.server.cvars.airaccelerate.value
-            self.server.level.configstrings[shared.CS_AIRACCEL] = f"{airaccelerate:g}"
+            self.server.level.configstrings[CS_AIRACCEL] = f"{airaccelerate:g}"
             engine.movement.airaccelerate = airaccelerate
         else:
-            self.server.level.configstrings[shared.CS_AIRACCEL] = "0"
+            self.server.level.configstrings[CS_AIRACCEL] = "0"
             engine.movement.airaccelerate = 0
 
         self.server.level.multicast.init(protocol.MAX_MSGLEN)
@@ -231,14 +247,14 @@ class MapLoader:
             self.server.level.models[1], checksum = engine.collision.load_map("",
                                                                               False)  # no real map
         else:
-            mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
-            self.server.level.configstrings[shared.CS_MODELS + 1] = mappath
+            mappath = f"maps/{name}.bsp"[:MAX_QPATH - 1]
+            self.server.level.configstrings[CS_MODELS + 1] = mappath
             self.server.level.models[1], checksum = engine.collision.load_map(mappath, False)
-        self.server.level.configstrings[shared.CS_MAPCHECKSUM] = str(int(checksum))
+        self.server.level.configstrings[CS_MAPCHECKSUM] = str(int(checksum))
 
         self.server.world.clear_world()
         for i in range(1, engine.collision.numcmodels):
-            self.server.level.configstrings[shared.CS_MODELS + 1 + i] = f"*{i}"
+            self.server.level.configstrings[CS_MODELS + 1 + i] = f"*{i}"
             self.server.level.models[i + 1] = engine.collision.inline_model(f"*{i}")
 
         # spawn the entities, and run two frames to let everything settle
@@ -248,15 +264,15 @@ class MapLoader:
         self.server.game.run_frame()
         self.server.game.run_frame()
 
-        if checksum != text.parse_int(self.server.level.configstrings[shared.CS_MAPCHECKSUM]):
-            printing.error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
+        if checksum != text.parse_int(self.server.level.configstrings[CS_MAPCHECKSUM]):
+            printing.error(ERR_DROP, "Game DLL corrupted server configstrings")
 
         self._set_state(serverstate)  # every precache is done
         self.create_baseline()
         self.check_for_savegame(isautosave)
 
         engine.cvars.full_set("mapname", self.server.level.name,
-                              shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+                              CVAR_SERVERINFO | CVAR_NOSET)
         printing.printf("------------------------------------\n\n")
 
     def _maxclients_for(self, gamemode: int) -> str | None:
@@ -265,8 +281,8 @@ class MapLoader:
         if gamemode == server_h.GAMEMODE_DM:
             if maxclients <= 1:
                 return "8"
-            if maxclients > shared.MAX_CLIENTS:
-                return str(shared.MAX_CLIENTS)
+            if maxclients > MAX_CLIENTS:
+                return str(MAX_CLIENTS)
             return None
         if gamemode == server_h.GAMEMODE_COOP:
             return "4" if maxclients <= 1 or maxclients > 4 else None
@@ -294,7 +310,7 @@ class MapLoader:
         self.server.make_clients(self.server.maxclients)
         persistent.num_client_entities = int(
             self.server.cvars.maxclients.value * protocol.UPDATE_BACKUP * 64)
-        persistent.client_entities = [shared.EntityState()
+        persistent.client_entities = [EntityState()
                                       for _ in range(persistent.num_client_entities)]
 
         # a dedicated single player server still listens
@@ -310,7 +326,7 @@ class MapLoader:
 
         for i in range(self.server.maxclients):
             server_h.client_number_edict(i).s.number = i + 1
-            self.server.persistent.clients[i].lastcmd = shared.UserCmd()
+            self.server.persistent.clients[i].lastcmd = UserCmd()
 
     def start_map(self, attractloop: bool, levelstring: str, loadgame: bool,
                   isautosave: bool = False) -> None:

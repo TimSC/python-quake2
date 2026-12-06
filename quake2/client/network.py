@@ -18,9 +18,11 @@ from quake2.client import state
 from quake2.client.vid import vid
 from quake2.engine import errors, printing, protocol
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP
 from quake2.platform import network, system
-from quake2.shared import shared, vectors
 from quake2.shared import text as stringlib
+from quake2.shared import vectors
+from quake2.shared.game_api import CVAR_NOSET
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -46,7 +48,7 @@ def _address(text: str) -> protocol.NetAddress | None:
 
 
 def disconnect_command() -> None:
-    printing.error(shared.ERR_DROP, "Disconnected from server")
+    printing.error(ERR_DROP, "Disconnected from server")
 
 
 def packet_text(text: str) -> bytes:
@@ -80,11 +82,11 @@ def ping_servers() -> None:
         adr.port = DEFAULT_PORT
         engine.netchan.out_of_band_print(NS_CLIENT, adr, query)
 
-    if not engine.cvars.get("noudp", "0", shared.CVAR_NOSET).value:
+    if not engine.cvars.get("noudp", "0", CVAR_NOSET).value:
         ping(protocol.NetAddressType.BROADCAST)
         printing.printf("pinging multicast...\n")
         ping(protocol.NetAddressType.MULTICAST6)
-    if not engine.cvars.get("noipx", "0", shared.CVAR_NOSET).value:
+    if not engine.cvars.get("noipx", "0", CVAR_NOSET).value:
         ping(protocol.NetAddressType.BROADCAST_IPX)
 
     for i in range(state.NUM_ADDRESSBOOK_ENTRIES):
@@ -132,7 +134,7 @@ def _untrusted_data_error(err: Exception, what: str, drop_connection: bool) -> N
     printing.dprintf("{}".format("".join(traceback.format_exception(err))))
     sender = network.address_to_string(engine.netchan.net_from)
     if drop_connection:
-        printing.error(shared.ERR_DROP, "CL_ParseServerMessage: %s in %s from %s",
+        printing.error(ERR_DROP, "CL_ParseServerMessage: %s in %s from %s",
                                type(err).__name__, what, sender)
     printing.printf(f"CL_ReadPackets: {type(err).__name__} in {what} from {sender}, "
                             "ignored\n")

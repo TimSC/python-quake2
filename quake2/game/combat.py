@@ -21,8 +21,17 @@ from quake2.game import commands, items, local, utils
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.local import SVC_TEMP_ENTITY
 from quake2.game.monsters import ai, common
-from quake2.shared import shared, vectors
-from quake2.shared.shared import Multicast, TempEvent
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_SOLID
+from quake2.shared.effects import TempEvent
+from quake2.shared.game_api import (
+    ATTN_NORM,
+    CHAN_ITEM,
+    DF_MODELTEAMS,
+    DF_NO_FRIENDLY_FIRE,
+    DF_SKINTEAMS,
+    Multicast,
+)
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -43,7 +52,7 @@ ROCKET_JUMP_SCALE = 1600.0  # a player's own knockback: rocket jumps
 
 
 def _clear_shot(game: "Game", start: Any, end: Any, inflictor: Any) -> Any:
-    return game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
+    return game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, MASK_SOLID)
 
 
 def can_damage(game: "Game", target: Any, inflictor: Any) -> bool:
@@ -244,10 +253,10 @@ def _friendly_fire(game: "Game", target: Any, attacker: Any, damage: int, mod: i
     # no friendly fire), or the death is marked friendly fire; but one can
     # always hurt oneself, and the knockback is the same
     dmflags = int(game.dmflags.value)
-    teams = game.deathmatch.value and dmflags & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS)
+    teams = game.deathmatch.value and dmflags & (DF_MODELTEAMS | DF_SKINTEAMS)
     if target is not attacker and (teams or game.coop.value):
         if commands.on_same_team(game, target, attacker):
-            if dmflags & shared.DF_NO_FRIENDLY_FIRE:
+            if dmflags & DF_NO_FRIENDLY_FIRE:
                 return 0, mod
             return damage, mod | local.MOD_FRIENDLY_FIRE
     return damage, mod
@@ -307,9 +316,9 @@ def deal_damage(game: "Game", target: Any, inflictor: Any, attacker: Any, direct
         spawn_damage(game, sparks, point, normal)
     if client and client.invincible_framenum > level.framenum and protected:
         if target.pain_debounce_time < level.time:
-            game.gi.sound(target, shared.CHAN_ITEM,
+            game.gi.sound(target, CHAN_ITEM,
                           game.gi.soundindex("items/protect4.wav"),
-                          1, shared.ATTN_NORM, 0)
+                          1, ATTN_NORM, 0)
             target.pain_debounce_time = level.time + 2
         take = 0
         saved = damage

@@ -31,7 +31,17 @@ from quake2.server import (
     context,
     state,
 )
-from quake2.shared import infostring, rand, shared, text
+from quake2.shared import infostring, rand, text
+from quake2.shared.game_api import (
+    CVAR_ARCHIVE,
+    CVAR_LATCH,
+    CVAR_NOSET,
+    CVAR_SERVERINFO,
+    DF_INSTANT_ITEMS,
+    PRINT_HIGH,
+    STAT_FRAGS,
+)
+from quake2.shared.infostring import MAX_INFO_STRING
 
 if TYPE_CHECKING:
     from quake2.server import (
@@ -196,7 +206,7 @@ class Server:
         status = (engine.cvars.server_info() + "\n")[:STATUS_SIZE - 1]
         for cl in self._clients():
             if cl.state in (CS.CONNECTED, CS.SPAWNED):
-                frags = state.client_edict(cl).client.ps.stats[shared.STAT_FRAGS]
+                frags = state.client_edict(cl).client.ps.stats[STAT_FRAGS]
                 player = f'{frags} {cl.ping} "{cl.name}"\n'
                 if len(status) + len(player) >= STATUS_SIZE:
                     break  # no room for more
@@ -224,7 +234,7 @@ class Server:
             printing.dprintf("Game rejected a connection.\n")
             return
 
-        newcl.userinfo = userinfo[:shared.MAX_INFO_STRING - 1]
+        newcl.userinfo = userinfo[:MAX_INFO_STRING - 1]
         self.userinfo_changed(newcl)
 
         connect = "client_connect"
@@ -329,7 +339,7 @@ class Server:
                 continue
 
             if cl.state in (CS.CONNECTED, CS.SPAWNED) and cl.lastmessage < droppoint:
-                self.send.broadcast_printf(shared.PRINT_HIGH, "%s timed out\n", cl.name)
+                self.send.broadcast_printf(PRINT_HIGH, "%s timed out\n", cl.name)
                 self.drop_client(cl)
                 cl.state = CS.FREE  # no zombie
 
@@ -468,7 +478,7 @@ class Server:
         self.operator_commands.init()
 
         get = engine.cvars.get
-        info_latch = shared.CVAR_SERVERINFO | shared.CVAR_LATCH
+        info_latch = CVAR_SERVERINFO | CVAR_LATCH
         optimize_sp = get("sv_optimize_sp_loadtime", "31", 0)
         optimize_mp = get("sv_optimize_mp_loadtime", "7", 0)
         rcon_password = get("rcon_password", "", 0)
@@ -476,34 +486,34 @@ class Server:
         get("singleplayer", "0", info_latch)
         get("deathmatch", "0", info_latch)
         get("coop", "0", info_latch)
-        get("dmflags", str(shared.DF_INSTANT_ITEMS), shared.CVAR_SERVERINFO)
-        get("fraglimit", "0", shared.CVAR_SERVERINFO)
-        get("timelimit", "0", shared.CVAR_SERVERINFO)
+        get("dmflags", str(DF_INSTANT_ITEMS), CVAR_SERVERINFO)
+        get("fraglimit", "0", CVAR_SERVERINFO)
+        get("timelimit", "0", CVAR_SERVERINFO)
         get("cheats", "0", info_latch)
-        get("protocol", str(protocol.PROTOCOL_VERSION), shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+        get("protocol", str(protocol.PROTOCOL_VERSION), CVAR_SERVERINFO | CVAR_NOSET)
 
         self.cvars = context.ServerCvars(
             optimize_sp_loadtime=optimize_sp,
             optimize_mp_loadtime=optimize_mp,
             rcon_password=rcon_password,
             maxclients=get("maxclients", "1", info_latch),
-            hostname=get("hostname", "noname", shared.CVAR_SERVERINFO | shared.CVAR_ARCHIVE),
+            hostname=get("hostname", "noname", CVAR_SERVERINFO | CVAR_ARCHIVE),
             timeout=get("timeout", "125", 0),
             zombietime=get("zombietime", "2", 0),
             showclamp=get("showclamp", "0", 0),
             paused=get("paused", "0", 0),
             timedemo=get("timedemo", "0", 0),
             enforcetime=get("sv_enforcetime", "0", 0),
-            allow_download=get("allow_download", "1", shared.CVAR_ARCHIVE),
-            allow_download_players=get("allow_download_players", "0", shared.CVAR_ARCHIVE),
-            allow_download_models=get("allow_download_models", "1", shared.CVAR_ARCHIVE),
-            allow_download_sounds=get("allow_download_sounds", "1", shared.CVAR_ARCHIVE),
-            allow_download_maps=get("allow_download_maps", "1", shared.CVAR_ARCHIVE),
+            allow_download=get("allow_download", "1", CVAR_ARCHIVE),
+            allow_download_players=get("allow_download_players", "0", CVAR_ARCHIVE),
+            allow_download_models=get("allow_download_models", "1", CVAR_ARCHIVE),
+            allow_download_sounds=get("allow_download_sounds", "1", CVAR_ARCHIVE),
+            allow_download_maps=get("allow_download_maps", "1", CVAR_ARCHIVE),
             downloadserver=get("sv_downloadserver", "", 0),
             noreload=get("sv_noreload", "0", 0),
-            airaccelerate=get("sv_airaccelerate", "0", shared.CVAR_LATCH),
+            airaccelerate=get("sv_airaccelerate", "0", CVAR_LATCH),
             public=get("public", "0", 0),
-            entfile=get("sv_entfile", "1", shared.CVAR_ARCHIVE),
+            entfile=get("sv_entfile", "1", CVAR_ARCHIVE),
         )
 
         engine.net_message.init(protocol.MAX_MSGLEN)
@@ -513,7 +523,7 @@ class Server:
         msg = engine.net_message
         msg.clear()
         msg.write_byte(SVC.PRINT)
-        msg.write_byte(shared.PRINT_HIGH)
+        msg.write_byte(PRINT_HIGH)
         msg.write_string(message)
         msg.write_byte((SVC.RECONNECT if reconnect else SVC.DISCONNECT).value)
 

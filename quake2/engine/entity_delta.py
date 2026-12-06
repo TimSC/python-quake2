@@ -14,7 +14,9 @@ from dataclasses import dataclass
 
 from quake2.engine import protocol
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.effects import RF_BEAM
+from quake2.shared.game_api import EntityState
 
 U = protocol
 
@@ -118,15 +120,15 @@ FIELDS: tuple[Field, ...] = (
 # Written after FIELDS, in this order; old_origin is three coordinates.
 TAIL_SIZES = ((U.U_OLDORIGIN, 6), (U.U_SOUND, 1), (U.U_EVENT, 1), (U.U_SOLID, 2))
 
-NULL_STATE = shared.EntityState()
+NULL_STATE = EntityState()
 
 
-def _get(state: shared.EntityState, field: Field):
+def _get(state: EntityState, field: Field):
     value = getattr(state, field.attr)
     return value if field.index is None else value[field.index]
 
 
-def delta_bits(from_: shared.EntityState, to: shared.EntityState,
+def delta_bits(from_: EntityState, to: EntityState,
                new_entity: bool) -> int:
     """The update bits to send ``to`` as a change from ``from_``."""
     bits = U.U_NUMBER16 if to.number >= 256 else 0  # number8 is implicit otherwise
@@ -140,7 +142,7 @@ def delta_bits(from_: shared.EntityState, to: shared.EntityState,
         bits |= U.U_EVENT
     if to.sound != from_.sound:
         bits |= U.U_SOUND
-    if new_entity or (to.renderfx & shared.RF_BEAM):
+    if new_entity or (to.renderfx & RF_BEAM):
         bits |= U.U_OLDORIGIN
 
     if bits & 0xFF000000:
@@ -162,7 +164,7 @@ def _bit_bytes(bits: int) -> int:
     return 1
 
 
-def delta_size(from_: shared.EntityState | None, to: shared.EntityState | None,
+def delta_size(from_: EntityState | None, to: EntityState | None,
                force: bool, new_entity: bool) -> int:
     """The bytes ``write_delta`` would write (0 when nothing would be sent)."""
     from_ = NULL_STATE if from_ is None else from_
@@ -181,7 +183,7 @@ def delta_size(from_: shared.EntityState | None, to: shared.EntityState | None,
     return size
 
 
-def write_delta(from_: shared.EntityState | None, to: shared.EntityState | None,
+def write_delta(from_: EntityState | None, to: EntityState | None,
                 msg: SizeBuffer, force: bool, new_entity: bool) -> None:
     """Write ``to`` as a delta from ``from_`` (nothing if unchanged and not forced)."""
     from_ = NULL_STATE if from_ is None else from_
@@ -230,7 +232,7 @@ def read_bits(msg: SizeBuffer) -> tuple[int, int]:
     return number, bits
 
 
-def read_delta(from_: shared.EntityState | None, to: shared.EntityState | None,
+def read_delta(from_: EntityState | None, to: EntityState | None,
                number: int, bits: int, msg: SizeBuffer) -> None:
     """Read a delta into ``to``: ``from_`` (or the null state) plus the changes.
 
@@ -238,7 +240,7 @@ def read_delta(from_: shared.EntityState | None, to: shared.EntityState | None,
     With no ``to`` the delta is read and dropped.
     """
     from_ = NULL_STATE if from_ is None else from_
-    to = shared.EntityState() if to is None else to
+    to = EntityState() if to is None else to
     to.copy_from(from_)
     vectors.vector_copy(from_.origin, to.old_origin)
     to.number = number

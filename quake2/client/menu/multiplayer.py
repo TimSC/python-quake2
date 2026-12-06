@@ -12,8 +12,9 @@ from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
-from quake2.shared import shared
+from quake2.shared import game_api
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_ARCHIVE
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -137,7 +138,7 @@ class AddressBook:
         self.menu.items.clear()
         self.fields = []
         for index in range(state.NUM_ADDRESSBOOK_ENTRIES):
-            address = engine.cvars.get(f"adr{index}", "", shared.CVAR_ARCHIVE)
+            address = engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
             entry = qmenu.Field(type=T.FIELD, y=index * 18)
             entry.localdata[0] = index
             qmenu.init_field(entry, address.string, 60, 30)
@@ -319,7 +320,6 @@ class StartServerMenu:
 
 # ------------------------------------------------------ deathmatch flags
 
-DF = shared
 
 
 @dataclass(slots=True)
@@ -337,34 +337,34 @@ def _flags(*options: tuple[str, int, bool]) -> list[FlagOption]:
 
 
 FLAG_OPTIONS = _flags(
-    ("falling damage", DF.DF_NO_FALLING, True),
-    ("weapons stay", DF.DF_WEAPONS_STAY, False),
-    ("instant powerups", DF.DF_INSTANT_ITEMS, False),
-    ("allow powerups", DF.DF_NO_ITEMS, True),
-    ("allow health", DF.DF_NO_HEALTH, True),
-    ("allow armor", DF.DF_NO_ARMOR, True),
-    ("spawn farthest", DF.DF_SPAWN_FARTHEST, False),
-    ("same map", DF.DF_SAME_LEVEL, False),
-    ("force respawn", DF.DF_FORCE_RESPAWN, False),
+    ("falling damage", game_api.DF_NO_FALLING, True),
+    ("weapons stay", game_api.DF_WEAPONS_STAY, False),
+    ("instant powerups", game_api.DF_INSTANT_ITEMS, False),
+    ("allow powerups", game_api.DF_NO_ITEMS, True),
+    ("allow health", game_api.DF_NO_HEALTH, True),
+    ("allow armor", game_api.DF_NO_ARMOR, True),
+    ("spawn farthest", game_api.DF_SPAWN_FARTHEST, False),
+    ("same map", game_api.DF_SAME_LEVEL, False),
+    ("force respawn", game_api.DF_FORCE_RESPAWN, False),
 )
 LATE_FLAG_OPTIONS = _flags(  # after teamplay
-    ("allow exit", DF.DF_ALLOW_EXIT, False),
-    ("infinite ammo", DF.DF_INFINITE_AMMO, False),
-    ("fixed FOV", DF.DF_FIXED_FOV, False),
-    ("quad drop", DF.DF_QUAD_DROP, False),
+    ("allow exit", game_api.DF_ALLOW_EXIT, False),
+    ("infinite ammo", game_api.DF_INFINITE_AMMO, False),
+    ("fixed FOV", game_api.DF_FIXED_FOV, False),
+    ("quad drop", game_api.DF_QUAD_DROP, False),
 )
-FRIENDLY_FIRE = FlagOption("friendly fire", DF.DF_NO_FRIENDLY_FIRE, True)
+FRIENDLY_FIRE = FlagOption("friendly fire", game_api.DF_NO_FRIENDLY_FIRE, True)
 ROGUE_FLAG_OPTIONS = _flags(
-    ("remove mines", DF.DF_NO_MINES, False),
-    ("remove nukes", DF.DF_NO_NUKES, False),
-    ("2x/4x stacking off", DF.DF_NO_STACK_DOUBLE, False),
-    ("remove spheres", DF.DF_NO_SPHERES, False),
+    ("remove mines", game_api.DF_NO_MINES, False),
+    ("remove nukes", game_api.DF_NO_NUKES, False),
+    ("2x/4x stacking off", game_api.DF_NO_STACK_DOUBLE, False),
+    ("remove spheres", game_api.DF_NO_SPHERES, False),
 )
 # CTF gives the rogue bits its own meanings
 CTF_FLAG_OPTIONS = _flags(
-    ("force join", DF.DF_NO_MINES, False),
-    ("armor protect", DF.DF_NO_STACK_DOUBLE, False),
-    ("techs off", DF.DF_NO_NUKES, False),
+    ("force join", game_api.DF_NO_MINES, False),
+    ("armor protect", game_api.DF_NO_STACK_DOUBLE, False),
+    ("techs off", game_api.DF_NO_NUKES, False),
 )
 TEAMPLAY_NAMES = ["disabled", "by skin", "by model"]
 
@@ -395,8 +395,9 @@ class DMOptionsMenu:
 
     def _teamplay_changed(self, _: object) -> None:
         flags = int(engine.cvars.value("dmflags"))
-        flags &= ~(DF.DF_MODELTEAMS | DF.DF_SKINTEAMS)
-        flags |= {1: DF.DF_SKINTEAMS, 2: DF.DF_MODELTEAMS}.get(self.teamplay.curvalue, 0)
+        flags &= ~(game_api.DF_MODELTEAMS | game_api.DF_SKINTEAMS)
+        teams = {1: game_api.DF_SKINTEAMS, 2: game_api.DF_MODELTEAMS}
+        flags |= teams.get(self.teamplay.curvalue, 0)
         self._set_flags(flags)
 
     def open(self) -> None:

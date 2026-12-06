@@ -7,7 +7,10 @@ import numpy as np
 import pytest
 
 from quake2.shared import infostring, vectors, text as stringlib
-from quake2.shared import shared
+from quake2.shared.collision import Plane, Trace
+from quake2.shared.game_api import EntityState, MAX_STATS, PlayerState
+from quake2.shared.limits import MAX_TOKEN_CHARS
+from quake2.shared.movement import PmType, UserCmd
 
 
 def _hex(vector: np.ndarray) -> list[str]:
@@ -120,8 +123,8 @@ def test_rotations() -> None:
     assert point.tolist() == [1, 0, 0]
 
 
-def _plane(normal: tuple[float, float, float], dist: float, type_: int) -> shared.Plane:
-    plane = shared.Plane()
+def _plane(normal: tuple[float, float, float], dist: float, type_: int) -> Plane:
+    plane = Plane()
     plane.normal = _vec(*normal)
     plane.dist = dist
     plane.type = type_
@@ -158,7 +161,7 @@ def test_parse() -> None:
     assert tokens == ["hello", "a b", "x", "unclosed"]
     assert stringlib.parse_token(None, 0) == ("", None)
     # a token as long as the buffer is dropped
-    assert stringlib.parse_token("x" * shared.MAX_TOKEN_CHARS, 0)[0] == ""
+    assert stringlib.parse_token("x" * MAX_TOKEN_CHARS, 0)[0] == ""
     assert stringlib.parse_token("x" * 1023, 0)[0] == "x" * 1023
 
 
@@ -233,7 +236,7 @@ def test_info_strings() -> None:
 
 
 def test_trace_copy_is_a_struct_copy() -> None:
-    trace = shared.Trace()
+    trace = Trace()
     trace.endpos[:] = (1, 2, 3)
     trace.plane.normal[:] = (0, 0, 1)
     trace.ent = object()
@@ -246,20 +249,20 @@ def test_trace_copy_is_a_struct_copy() -> None:
 
 
 def test_entity_and_player_states() -> None:
-    state = shared.EntityState()
+    state = EntityState()
     state.origin[:] = (1, 2, 3)
     state.modelindex2 = 5
-    other = shared.EntityState()
+    other = EntityState()
     other.copy_from(state)
     state.origin[0] = 9
     assert other.origin.tolist() == [1, 2, 3] and other.modelindex2 == 5
-    player = shared.PlayerState()
+    player = PlayerState()
     player.stats[3] = 7
     player.fov = 120
     player.clear()
-    assert player.stats == [0] * shared.MAX_STATS and player.fov == 90
-    assert player.pmove.pm_type == shared.PmType.NORMAL
-    command = shared.UserCmd()
+    assert player.stats == [0] * MAX_STATS and player.fov == 90
+    assert player.pmove.pm_type == PmType.NORMAL
+    command = UserCmd()
     command.angles[1] = 4
     command.reset()
     assert command.angles == [0, 0, 0]

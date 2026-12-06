@@ -16,7 +16,7 @@ sys.argv = ["main.py"] + sys.argv[1:]
 
 from quake2.platform import system
 import OpenGL.GL as GL
-from quake2.shared import shared
+from quake2.shared.movement import BUTTON_ATTACK
 from quake2.client import main
 from quake2.client.renderer.gl3 import entities
 from quake2.game.player import client as p_client
@@ -56,7 +56,7 @@ def ClientThink(game, ent, ucmd):
 			t0 = time.monotonic()
 		elapsed = time.monotonic() - t0
 		if 1 < elapsed < 4:
-			ucmd.buttons |= shared.BUTTON_ATTACK
+			ucmd.buttons |= BUTTON_ATTACK
 		if elapsed > 6:
 
 			passed = particle_frames > 0 and visible_frames > 0

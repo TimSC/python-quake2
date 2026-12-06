@@ -47,20 +47,13 @@ from quake2.game.monsters.common import monster_fire_bfg, monster_fire_bullet, w
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_yaw
 from quake2.shared import vectors
+from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_SLIME, CONTENTS_SOLID
+from quake2.shared.game_api import ATTN_NORM, CHAN_BODY, CHAN_VOICE
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_JORG_BFG_1,
     MZ2_JORG_MACHINEGUN_L1,
     MZ2_JORG_MACHINEGUN_R1,
-)
-from quake2.shared.shared import (
-    ATTN_NORM,
-    CHAN_BODY,
-    CHAN_VOICE,
-    CONTENTS_LAVA,
-    CONTENTS_MONSTER,
-    CONTENTS_SLIME,
-    CONTENTS_SOLID,
 )
 
 if TYPE_CHECKING:
@@ -78,7 +71,7 @@ sounds = Sounds(pain1="boss3/bs3pain1.wav", pain2="boss3/bs3pain2.wav", pain3="b
 def jorg_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random()
+    r = local.random(game)
     if r <= 0.3:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     elif r <= 0.6:
@@ -136,7 +129,7 @@ def jorg_reattack1(game: "Game", self: Any) -> None:
     if not self:
         return
     if visible(game, self, self.enemy):
-        if local.random() < 0.9:
+        if local.random(game) < 0.9:
             self.monsterinfo.currentmove = jorg_move_attack1
         else:
             self.s.sound = 0
@@ -163,18 +156,18 @@ def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
     # Lessen the chance of him going into his
     # pain frames if he takes little damage
     if damage <= 40:
-        if local.random() <= 0.6:
+        if local.random(game) <= 0.6:
             return
     # If he's entering his attack1 or using attack1,
     # lessen the chance of him going into pain
     if boss31_frames.FRAME_attak101 <= self.s.frame <= boss31_frames.FRAME_attak108:
-        if local.random() <= 0.005:
+        if local.random(game) <= 0.005:
             return
     if boss31_frames.FRAME_attak109 <= self.s.frame <= boss31_frames.FRAME_attak114:
-        if local.random() <= 0.00005:
+        if local.random(game) <= 0.00005:
             return
     if boss31_frames.FRAME_attak201 <= self.s.frame <= boss31_frames.FRAME_attak208:
-        if local.random() <= 0.005:
+        if local.random(game) <= 0.005:
             return
     self.pain_debounce_time = game.level.time + 3
     if game.skill.value == local.SKILL_HARDPLUS:
@@ -187,7 +180,7 @@ def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = jorg_move_pain2
     else:
-        if local.random() <= 0.3:
+        if local.random(game) <= 0.3:
             game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = jorg_move_pain3
 
@@ -259,7 +252,7 @@ def jorg_firebullet(game: "Game", self: Any) -> None:
 def jorg_attack(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() <= 0.75:
+    if local.random(game) <= 0.75:
         game.gi.sound(self, CHAN_VOICE, sounds.attack1, 1, ATTN_NORM, 0)
         self.s.sound = game.gi.soundindex("boss3/w_loop.wav")
         self.monsterinfo.currentmove = jorg_move_start_attack1
@@ -328,12 +321,12 @@ def jorg_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.2
     else:
         return False
-    if local.random() < chance:
+    if local.random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random() < 0.3:
+        if local.random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT

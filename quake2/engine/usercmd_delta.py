@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from quake2.engine import protocol
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared
+from quake2.shared.movement import UserCmd
 
 C = protocol
 
@@ -27,13 +27,13 @@ ALWAYS = ("msec", "lightlevel")  # bytes, sent every time
 COPIED = ("msec", "buttons", "forwardmove", "sidemove", "upmove", "impulse", "lightlevel")
 
 
-def _get(cmd: shared.UserCmd, attr: str, index: int | None) -> int:
+def _get(cmd: UserCmd, attr: str, index: int | None) -> int:
     value = getattr(cmd, attr)
     return value if index is None else value[index]
 
 
-def write_delta(msg: SizeBuffer, from_: shared.UserCmd,
-                cmd: shared.UserCmd) -> None:
+def write_delta(msg: SizeBuffer, from_: UserCmd,
+                cmd: UserCmd) -> None:
     bits = 0
     for attr, index, bit, _ in FIELDS:
         if _get(cmd, attr, index) != _get(from_, attr, index):
@@ -47,8 +47,8 @@ def write_delta(msg: SizeBuffer, from_: shared.UserCmd,
         msg.write_byte(getattr(cmd, attr))
 
 
-def read_delta(msg: SizeBuffer, from_: shared.UserCmd,
-               move: shared.UserCmd) -> None:
+def read_delta(msg: SizeBuffer, from_: UserCmd,
+               move: UserCmd) -> None:
     """Read a command into ``move``: ``from_`` plus the changes.
 
     The byte fields are masked to 0..255, as the C's byte fields store them

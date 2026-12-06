@@ -4,15 +4,15 @@ import time
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.limits import CS_MODELS, CS_NAME, CS_STATUSBAR, MAX_CONFIGSTRINGS, MAX_QPATH
 from quake2.server import context, init, save
 from quake2.server import main as server_main
 
-Q = shared.MAX_QPATH
+Q = MAX_QPATH
 
 
 def configstrings_with(**at: str) -> list[str]:
-    strings = [""] * shared.MAX_CONFIGSTRINGS
+    strings = [""] * MAX_CONFIGSTRINGS
     for index, text in at.items():
         strings[int(index[1:])] = text
     return strings
@@ -21,25 +21,25 @@ def configstrings_with(**at: str) -> list[str]:
 def test_configstrings_round_trip_with_a_long_statusbar():
     statusbar = "yv 0 " * 40  # 200 characters: runs over four slots
     strings = configstrings_with(**{
-        f"i{shared.CS_NAME}": "Outer Base",
-        f"i{shared.CS_STATUSBAR}": statusbar,
-        f"i{shared.CS_MODELS + 1}": "maps/base1.bsp",
+        f"i{CS_NAME}": "Outer Base",
+        f"i{CS_STATUSBAR}": statusbar,
+        f"i{CS_MODELS + 1}": "maps/base1.bsp",
     })
     server_main.server.level.configstrings[:] = strings
     blob = server_main.server.saves.configstrings_blob()
-    assert len(blob) == shared.MAX_CONFIGSTRINGS * Q
+    assert len(blob) == MAX_CONFIGSTRINGS * Q
     # as the C's array: the statusbar runs on into the following slots
-    start = shared.CS_STATUSBAR * Q
+    start = CS_STATUSBAR * Q
     assert blob[start:start + len(statusbar)] == statusbar.encode()
     assert save.parse_configstrings(blob) == strings
 
 
 def test_parse_ends_every_slot_outside_the_statusbar():
     # a name that fills its slot without a NUL is cut, as the C does
-    blob = bytearray(shared.MAX_CONFIGSTRINGS * Q)
-    blob[shared.CS_NAME * Q:(shared.CS_NAME + 1) * Q] = b"x" * Q
+    blob = bytearray(MAX_CONFIGSTRINGS * Q)
+    blob[CS_NAME * Q:(CS_NAME + 1) * Q] = b"x" * Q
     strings = save.parse_configstrings(bytes(blob))
-    assert strings[shared.CS_NAME] == "x" * (Q - 1)
+    assert strings[CS_NAME] == "x" * (Q - 1)
 
 
 def test_short_block_is_padded():

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from quake2.game.local import GAMEVERSION
-from quake2.shared.shared import PRINT_HIGH
+from quake2.shared.game_api import PRINT_HIGH
 from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:

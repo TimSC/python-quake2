@@ -12,9 +12,9 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer import gl_context
 from quake2.engine import printing, protocol
+from quake2.engine.protocol import ERR_FATAL
 from quake2.platform import windowing
 from quake2.platform.windowing import Window, WindowError, WindowFlag
-from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass
@@ -56,7 +56,7 @@ class Window:
     def init_context(self, window: Window) -> bool:
         """The window's context, which must be at least GL 1.4."""
         if window is None:
-            printing.error(shared.ERR_FATAL,
+            printing.error(ERR_FATAL,
                            "RI_InitContext must not be called with NULL argument!")
             return False
         if not self.context.create(window, "RI_InitContext"):

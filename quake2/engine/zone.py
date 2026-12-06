@@ -9,7 +9,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass
 
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
 
 HEADER_SIZE = 8  # the C's zhead_t, counted in each block's size
 
@@ -37,7 +37,7 @@ class Zone:
 
     def malloc(self, size: int, tag: int = 0) -> Block | None:
         if not size:
-            printing.error(shared.ERR_FATAL, "%s: bad allocation size: %d",
+            printing.error(ERR_FATAL, "%s: bad allocation size: %d",
                                    "Z_TagMalloc", size)
             return None
         block = Block(tag, size + HEADER_SIZE)
@@ -46,7 +46,7 @@ class Zone:
 
     def free(self, block: Block) -> None:
         if self.blocks.pop(id(block), None) is None:
-            printing.error(shared.ERR_FATAL, "%s: not a valid memory block: %s",
+            printing.error(ERR_FATAL, "%s: not a valid memory block: %s",
                                    "Z_Free", block)
 
     def free_tags(self, tag: int) -> None:

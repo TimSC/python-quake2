@@ -4,7 +4,7 @@ import pytest
 
 from quake2.engine import player_delta
 from quake2.engine import protocol
-from quake2.shared import shared
+from quake2.shared.game_api import PlayerState
 from quake2.engine.messages import SizeBuffer
 
 C = protocol
@@ -20,14 +20,14 @@ def round_trip(old, new):
     buf = new_buffer()
     player_delta.write_delta(old, new, buf)
     buf.begin_reading()
-    out = copy.deepcopy(old) if old is not None else shared.PlayerState()
+    out = copy.deepcopy(old) if old is not None else PlayerState()
     flags = player_delta.read_delta(buf, out)
     assert buf.readcount == buf.cursize
     return flags, out, buf.cursize
 
 
 def test_unchanged_state_sends_only_the_weapon_model():
-    ps = shared.PlayerState()
+    ps = PlayerState()
     ps.gunindex = 3
     flags, out, size = round_trip(copy.deepcopy(ps), ps)
     assert flags == C.PS_WEAPONINDEX
@@ -36,7 +36,7 @@ def test_unchanged_state_sends_only_the_weapon_model():
 
 
 def test_changed_groups_only():
-    old = shared.PlayerState()
+    old = PlayerState()
     new = copy.deepcopy(old)
     new.pmove.origin[1] = 120
     new.fov = 110.0
@@ -47,7 +47,7 @@ def test_changed_groups_only():
 
 
 def test_full_round_trip():
-    new = shared.PlayerState()
+    new = PlayerState()
     pm = new.pmove
     pm.pm_type, pm.pm_time, pm.pm_flags, pm.gravity = 2, 40, 0x18, 800
     pm.origin[:] = (-100, 200, 3000)
@@ -78,14 +78,14 @@ def test_full_round_trip():
 
 
 def test_quarter_units_truncate():
-    new = shared.PlayerState()
+    new = PlayerState()
     new.viewoffset[2] = 22.3  # 89.2 quarters -> 89 -> 22.25
     _, out, _ = round_trip(None, new)
     assert out.viewoffset[2] == 22.25
 
 
 def test_stats_mask():
-    old = shared.PlayerState()
+    old = PlayerState()
     new = copy.deepcopy(old)
     new.stats[0], new.stats[31] = 1, 2
     buf = new_buffer()

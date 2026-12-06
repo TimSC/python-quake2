@@ -17,7 +17,9 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.engine import printing
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import vectors
+from quake2.shared.contents import SURF_SKY, SURF_TRANS33, SURF_TRANS66, SURF_WARP
 
 if TYPE_CHECKING:
     pass
@@ -131,14 +133,14 @@ class Lighting:
     def build_lightmap(self, surface: ref_shared.Surface, dest: Any, stride: int) -> None:
         """The surface's lightmap into dest (rows stride bytes apart): its light
         styles scaled and summed, plus the dynamic lights, as RGBA bytes."""
-        if surface.texinfo.flags & (shared.SURF_SKY | shared.SURF_TRANS33 | shared.SURF_TRANS66
-                                    | shared.SURF_WARP):
-            printing.error(shared.ERR_DROP, "R_BuildLightMap called for non-lit surface")
+        if surface.texinfo.flags & (SURF_SKY | SURF_TRANS33 | SURF_TRANS66
+                                    | SURF_WARP):
+            printing.error(ERR_DROP, "R_BuildLightMap called for non-lit surface")
         width = (surface.extents[0] >> 4) + 1
         height = (surface.extents[1] >> 4) + 1
         size = width * height
         if size > (self.blocklights.size * 4) >> 4:  # the C's sizeof(s_blocklights) >> 4
-            printing.error(shared.ERR_DROP, "R_BuildLightMap: Bad s_blocklights size")
+            printing.error(ERR_DROP, "R_BuildLightMap: Bad s_blocklights size")
 
         block = self.blocklights[:size * 3].reshape((size, 3))
         if surface.samples is None:

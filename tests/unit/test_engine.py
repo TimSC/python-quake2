@@ -1,6 +1,6 @@
 from quake2.engine.engine import Engine, EngineHooks
 from quake2.engine.engine import engine
-from quake2.shared import shared
+from quake2.shared.game_api import CVAR_USERINFO
 
 
 def make_engine():
@@ -19,7 +19,7 @@ def make_engine():
 
 def test_commands_see_the_cvars():
     engine, output, forwarded = make_engine()
-    engine.cvars.get("name", "Player", shared.CVAR_USERINFO)
+    engine.cvars.get("name", "Player", CVAR_USERINFO)
     engine.commands.register_builtins()
     engine.commands.execute_string("echo $name")
     assert output[-1] == "Player \n"

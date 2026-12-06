@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from q2data import FormatError
 from q2data import pcx as q2pcx
 from quake2.engine import filesystem, md4, printing
-from quake2.shared import shared, text
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared import text
 
 # Jennell Jaquays' name, fixed in the quit screen: 98x11 palette indices of
 # baseq2's pics/quit.pcx, written at line 140, column 188 of its 320x240
@@ -149,7 +150,7 @@ def load_palette() -> list[tuple[int, int, int, int]]:
     is transparent."""
     image = load_pcx("pics/colormap.pcx")
     if image is None:
-        printing.error(shared.ERR_FATAL, "Couldn't load pics/colormap.pcx")
+        printing.error(ERR_FATAL, "Couldn't load pics/colormap.pcx")
         raise AssertionError  # error doesn't return
     pal = image.palette
     return [(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], 0 if i == 255 else 255)

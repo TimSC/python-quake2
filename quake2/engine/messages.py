@@ -14,8 +14,8 @@ from typing import Any
 import numpy as np
 
 from quake2.engine import vertex_normals
-from quake2.engine.protocol import NUMVERTEXNORMALS
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL, NUMVERTEXNORMALS
+from quake2.shared import vectors
 
 _SHORT = struct.Struct("<H")
 _SSHORT = struct.Struct("<h")
@@ -55,10 +55,10 @@ class SizeBuffer:
         assert self.maxsize > 0
         if self.cursize + length > self.maxsize:
             if not self.allowoverflow:
-                printing.error(shared.ERR_FATAL,
+                printing.error(ERR_FATAL,
                                        "SZ_GetSpace: overflow without allowoverflow set")
             if length > self.maxsize:
-                printing.error(shared.ERR_FATAL,
+                printing.error(ERR_FATAL,
                                        f"SZ_GetSpace: {length} is > full buffer size")
             self.clear()
             self.overflowed = True
@@ -232,9 +232,9 @@ class SizeBuffer:
 
         b = self.read_byte()
         if b < 0:
-            printing.error(shared.ERR_DROP, "%s: unexpected message end", "MSG_ReadDir")
+            printing.error(ERR_DROP, "%s: unexpected message end", "MSG_ReadDir")
         if b >= NUMVERTEXNORMALS:
-            printing.error(shared.ERR_DROP, "%s: out of range", "MSG_ReadDir")
+            printing.error(ERR_DROP, "%s: out of range", "MSG_ReadDir")
         out[:] = VERTEX_NORMALS[b]
 
 

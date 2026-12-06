@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from quake2.game import local, utils
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.monsters import boss32_frames
-from quake2.shared import shared
+from quake2.shared.effects import TempEvent
+from quake2.shared.game_api import Multicast
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -23,9 +24,9 @@ def boss3_use(game: "Game", ent: Any, other: Any, activator: Any) -> None:
         return
     gi = game.gi
     gi.write_byte(local.SVC_TEMP_ENTITY)
-    gi.write_byte(shared.TempEvent.BOSSTPORT)
+    gi.write_byte(TempEvent.BOSSTPORT)
     gi.write_position(ent.s.origin)
-    gi.multicast(ent.s.origin, shared.Multicast.PVS)
+    gi.multicast(ent.s.origin, Multicast.PVS)
     utils.free_edict(game, ent)
 
 

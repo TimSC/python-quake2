@@ -17,7 +17,7 @@ from quake2.game.monsters import berserker_frames, common
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.sounds import Footsteps, Sounds
-from quake2.shared import rand, shared
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -29,7 +29,7 @@ footsteps = Footsteps("berserk/step1.wav", "berserk/step2.wav")
 
 
 def _sound(game: "Game", self: Any, channel: int, sound: int,
-           attenuation: float = shared.ATTN_NORM) -> None:
+           attenuation: float = ATTN_NORM) -> None:
     game.gi.sound(self, channel, sound, 1, attenuation, 0)
 
 
@@ -40,13 +40,13 @@ def berserk_footstep(game: "Game", self: Any) -> None:
 def berserk_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    _sound(game, self, shared.CHAN_VOICE, sounds.sight)
+    _sound(game, self, CHAN_VOICE, sounds.sight)
 
 
 def berserk_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    _sound(game, self, shared.CHAN_VOICE, sounds.search)
+    _sound(game, self, CHAN_VOICE, sounds.search)
 
 
 def berserk_stand(game: "Game", self: Any) -> None:
@@ -58,10 +58,10 @@ def berserk_stand(game: "Game", self: Any) -> None:
 def berserk_fidget(game: "Game", self: Any) -> None:
     if not self or self.enemy or self.monsterinfo.aiflags & local.AI_STAND_GROUND:
         return
-    if local.random() > 0.15:
+    if local.random(game) > 0.15:
         return
     self.monsterinfo.currentmove = berserk_move_stand_fidget
-    _sound(game, self, shared.CHAN_WEAPON, sounds.idle, shared.ATTN_IDLE)
+    _sound(game, self, CHAN_WEAPON, sounds.idle, ATTN_IDLE)
 
 
 def berserk_walk(game: "Game", self: Any) -> None:
@@ -84,13 +84,13 @@ def berserk_attack_spike(game: "Game", self: Any) -> None:
     if not self:
         return
     aim = np.array((local.MELEE_DISTANCE, 0, -24), dtype=np.float32)
-    weapon.fire_hit(game, self, aim, 15 + rand.randk() % 6, 400)
+    weapon.fire_hit(game, self, aim, 15 + game.random.randk() % 6, 400)
 
 
 def berserk_swing(game: "Game", self: Any) -> None:
     if not self:
         return
-    _sound(game, self, shared.CHAN_WEAPON, sounds.punch)
+    _sound(game, self, CHAN_WEAPON, sounds.punch)
 
 
 def berserk_attack_club(game: "Game", self: Any) -> None:
@@ -98,7 +98,7 @@ def berserk_attack_club(game: "Game", self: Any) -> None:
     if not self:
         return
     aim = np.array((local.MELEE_DISTANCE, self.mins[0], -4), dtype=np.float32)
-    weapon.fire_hit(game, self, aim, 5 + rand.randk() % 6, 400)
+    weapon.fire_hit(game, self, aim, 5 + game.random.randk() % 6, 400)
 
 
 def berserk_strike(game: "Game", self: Any) -> None:
@@ -108,7 +108,7 @@ def berserk_strike(game: "Game", self: Any) -> None:
 def berserk_melee(game: "Game", self: Any) -> None:
     if not self:
         return
-    if rand.randk() % 2 == 0:
+    if game.random.randk() % 2 == 0:
         self.monsterinfo.currentmove = berserk_move_attack_spike
     else:
         self.monsterinfo.currentmove = berserk_move_attack_club
@@ -122,10 +122,10 @@ def berserk_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    _sound(game, self, shared.CHAN_VOICE, sounds.pain)
+    _sound(game, self, CHAN_VOICE, sounds.pain)
     if game.skill.value == local.SKILL_HARDPLUS:
         return  # no pain animations in nightmare
-    if damage < 20 or local.random() < 0.5:
+    if damage < 20 or local.random(game) < 0.5:
         self.monsterinfo.currentmove = berserk_move_pain1
     else:
         self.monsterinfo.currentmove = berserk_move_pain2
@@ -147,7 +147,7 @@ def berserk_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
     if not self:
         return
     if self.health <= self.gib_health:
-        _sound(game, self, shared.CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"))
+        _sound(game, self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"))
         for _ in range(2):
             gibs.throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage,
                            local.GIB_ORGANIC)
@@ -160,7 +160,7 @@ def berserk_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
         return
     if self.deadflag == local.DEAD_DEAD:
         return
-    _sound(game, self, shared.CHAN_VOICE, sounds.die)
+    _sound(game, self, CHAN_VOICE, sounds.die)
     self.deadflag = local.DEAD_DEAD
     self.takedamage = local.DAMAGE_YES
     if damage >= 50:

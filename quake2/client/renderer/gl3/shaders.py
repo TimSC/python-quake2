@@ -12,7 +12,7 @@ from OpenGL import GL
 
 from quake2.client.renderer.gl3 import hmm
 from quake2.client.renderer.gl3 import state as local
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL, PRINT_ALL
 
 if TYPE_CHECKING:
     pass
@@ -740,7 +740,7 @@ class Shaders:
     """The renderer's methods: The GLSL shaders: compiled, linked and their uniforms updated."""
 
     def _warning(self, text: str) -> None:
-        self.ri.print(shared.PRINT_ALL, text)
+        self.ri.print(PRINT_ALL, text)
 
     def compile_shader(self, kind: int, source: str, source2: str | None) -> int:
         shader = GL.glCreateShader(kind)
@@ -752,7 +752,7 @@ class Shaders:
             status = status[0]
         if status != GL.GL_TRUE:
             kind_name = "Vertex" if kind == GL.GL_VERTEX_SHADER else "Fragment"
-            self.ri.error(shared.ERR_FATAL, f"ERROR: Compiling {kind_name} Shader failed: "
+            self.ri.error(ERR_FATAL, f"ERROR: Compiling {kind_name} Shader failed: "
                              f"{GL.glGetShaderInfoLog(shader)}\n")
         return shader
 
@@ -761,7 +761,7 @@ class Shaders:
         every program (so one vertex array serves several)."""
         program = GL.glCreateProgram()
         if program == 0:
-            self.ri.error(shared.ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
+            self.ri.error(ERR_FATAL, "ERROR: Couldn't create a new Shader Program!\n")
         for shader in shaders:
             GL.glAttachShader(program, shader)
         for location, name in ((local.Attribute.POSITION, b"position"),
@@ -776,7 +776,7 @@ class Shaders:
         if isinstance(status, (list, tuple)):
             status = status[0]
         if status != GL.GL_TRUE:
-            self.ri.error(shared.ERR_FATAL, "ERROR: Linking shader program failed: "
+            self.ri.error(ERR_FATAL, "ERROR: Linking shader program failed: "
                              f"{GL.glGetProgramInfoLog(program)}\n")
         for shader in shaders:
             GL.glDetachShader(program, shader)  # not needed once linked

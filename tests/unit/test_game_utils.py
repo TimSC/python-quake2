@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.limits import CS_CDTRACK
 from quake2.game import main
 from quake2.game import utils
 from quake2.game import local
@@ -112,7 +112,7 @@ def test_the_last_goal_removed_stops_the_music(world):
     source = placed(world, 1, killtarget="g")
     placed(world, 2, targetname="g", classname="target_goal")
     utils.use_targets(main.game, source, None)
-    assert world.level.total_goals == 1 and ("cs", shared.CS_CDTRACK, "0") in world.log
+    assert world.level.total_goals == 1 and ("cs", CS_CDTRACK, "0") in world.log
 
 
 @pytest.mark.parametrize(("vector", "angles"), [

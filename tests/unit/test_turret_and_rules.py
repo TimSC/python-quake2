@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.shared import shared
+from quake2.shared.game_api import DF_SAME_LEVEL
 from quake2.game import main, turret
 from quake2.game.local import FRAMETIME
 
@@ -64,7 +64,7 @@ def test_the_rockets_damage_is_whole(monkeypatch):
     monkeypatch.setattr(turret.weapon, "fire_rocket",
                         lambda game, owner, start, d, damage, speed, radius, radius_damage:
                         fired.append((damage, speed, radius_damage)))
-    monkeypatch.setattr(turret.local, "random", lambda: 0.37)
+    monkeypatch.setattr(turret.local, "random", lambda game: 0.37)
     monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=1.0), raising=False)
     monkeypatch.setattr(main.game, "gi", SimpleNamespace(positioned_sound=lambda *a: None,
                                                          soundindex=lambda name: 0),
@@ -111,7 +111,7 @@ def test_the_map_list(rules, maplist, mapname, nextmap):
 
 
 def test_same_level_and_the_next_map(rules):
-    main.game.dmflags.value = shared.DF_SAME_LEVEL
+    main.game.dmflags.value = DF_SAME_LEVEL
     main.end_dm_level(main.game)
     assert rules.began[0].map == "base2"
     main.game.dmflags.value = 0

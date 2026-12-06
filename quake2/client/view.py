@@ -19,9 +19,26 @@ from quake2.client import state
 from quake2.client.vid import vid
 from quake2.engine import printing
 from quake2.engine.engine import engine
+from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
-from quake2.shared import shared, vectors
 from quake2.shared import text as stringlib
+from quake2.shared import vectors
+from quake2.shared.effects import RF_DEPTHHACK, RF_FULLBRIGHT, RF_NOSHADOW
+from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.limits import (
+    CS_CDTRACK,
+    CS_IMAGES,
+    CS_MODELS,
+    CS_PLAYERSKINS,
+    CS_SKY,
+    CS_SKYAXIS,
+    CS_SKYROTATE,
+    MAX_CLIENTS,
+    MAX_IMAGES,
+    MAX_MODELS,
+    MAX_QPATH,
+)
+from quake2.shared.vectors import PITCH, ROLL, YAW
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -78,7 +95,7 @@ class Scene:
     def add_light_style(self, style: int, r: float, g: float, b: float) -> None:
         # the C's test, which lets MAX_LIGHTSTYLES itself through
         if style < 0 or style > ref.MAX_LIGHTSTYLES:
-            printing.error(shared.ERR_DROP, "Bad light style %i", style)
+            printing.error(ERR_DROP, "Bad light style %i", style)
         light_style = self.light_styles[style]
         light_style.white = r + g + b
         light_style.rgb[0] = r
@@ -179,13 +196,13 @@ class View:
         """Loads the level's models, images, player skins and sky (before a new level)."""
         cl = self.client.level
         configstrings = cl.configstrings
-        if not configstrings[shared.CS_MODELS + 1]:
+        if not configstrings[CS_MODELS + 1]:
             return
         self.client.screen.add_dirty_point(0, 0)
         self.client.screen.add_dirty_point(vid.display.width - 1, vid.display.height - 1)
 
         # the map: "maps/<name>.bsp"
-        mapname = configstrings[shared.CS_MODELS + 1][5:][:shared.MAX_QPATH - 1]
+        mapname = configstrings[CS_MODELS + 1][5:][:MAX_QPATH - 1]
         mapname = mapname[:len(mapname) - 4]
         self._loading(f"Map: {mapname}")
         vid.begin_registration(mapname)
@@ -195,35 +212,35 @@ class View:
 
         self.weapon_models = ["weapon.md2"]
         self._loading("models")
-        for i in range(1, shared.MAX_MODELS):
-            name = configstrings[shared.CS_MODELS + i]
+        for i in range(1, MAX_MODELS):
+            name = configstrings[CS_MODELS + i]
             if not name:
                 break
             if name[0] == "#":
                 # a player weapon model
                 if len(self.weapon_models) < state.MAX_CLIENTWEAPONMODELS:
-                    self.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
+                    self.weapon_models.append(name[1:][:MAX_QPATH - 1])
             else:
                 cl.model_draw[i] = vid.register_model(name)
                 cl.model_clip[i] = engine.collision.inline_model(name) if name[0] == "*" else None
 
         self._loading("images")
-        for i in range(1, shared.MAX_IMAGES):
-            name = configstrings[shared.CS_IMAGES + i]
+        for i in range(1, MAX_IMAGES):
+            name = configstrings[CS_IMAGES + i]
             if not name:
                 break
             cl.image_precache[i] = vid.find_pic(name)
 
         self._loading("clients")
-        for i in range(shared.MAX_CLIENTS):
-            if configstrings[shared.CS_PLAYERSKINS + i]:
+        for i in range(MAX_CLIENTS):
+            if configstrings[CS_PLAYERSKINS + i]:
                 self.client.parser.parse_clientinfo(i)
         self.client.parser.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
 
         self._loading("sky")
-        rotate = stringlib.parse_float(configstrings[shared.CS_SKYROTATE])
-        vid.set_sky(configstrings[shared.CS_SKY], rotate,
-                    sky_axis(configstrings[shared.CS_SKYAXIS]))
+        rotate = stringlib.parse_float(configstrings[CS_SKYROTATE])
+        vid.set_sky(configstrings[CS_SKY], rotate,
+                    sky_axis(configstrings[CS_SKYAXIS]))
         printing.printf("                                     \r")
 
         # the renderer can now free what it doesn't need
@@ -232,14 +249,14 @@ class View:
         self.client.screen.update_screen()
         cl.refresh_prepped = True
         cl.force_refdef = True  # make sure there is a valid refdef
-        self.client.music.play_track(configstrings[shared.CS_CDTRACK], True, True)
+        self.client.music.play_track(configstrings[CS_CDTRACK], True, True)
 
     def _render_3d_crosshair(self) -> None:
         """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
         light there."""
         scene = self.client.scene
-        crosshair_3d = engine.cvars.get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
-        glow = engine.cvars.get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
+        crosshair_3d = engine.cvars.get("crosshair_3d", "0", CVAR_ARCHIVE)
+        glow = engine.cvars.get("crosshair_3d_glow", "0", CVAR_ARCHIVE)
         if not crosshair_3d.value and not glow.value:
             return
         cl = self.client.level
@@ -248,7 +265,7 @@ class View:
         hit = self.client.prediction.trace(cl.refdef.vieworg, vectors.ORIGIN, vectors.ORIGIN, end)
         if glow.value:
             colors = [engine.cvars.get(f"crosshair_3d_glow_{c}", default,
-                                       shared.CVAR_ARCHIVE).value
+                                       CVAR_ARCHIVE).value
                       for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
             scene.add_light(hit.endpos, glow.value, *colors)
         if crosshair_3d.value:
@@ -256,7 +273,7 @@ class View:
             ent.origin[:] = hit.endpos
             ent.model = vid.register_model("models/crosshair/tris.md2")
             vectors.vector_to_angles(hit.plane.normal, ent.angles)
-            ent.flags = shared.RF_DEPTHHACK | shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
+            ent.flags = RF_DEPTHHACK | RF_FULLBRIGHT | RF_NOSHADOW
             scene.add_entity(ent)
 
     def _offset_view(self, stereo_separation: float) -> None:
@@ -372,8 +389,8 @@ class View:
     def _viewpos(self) -> None:
         refdef = self.client.level.refdef
         printing.printf("position: %i %i %i, angles: %i %i %i\n", *refdef.vieworg,
-                                refdef.viewangles[shared.PITCH], refdef.viewangles[shared.YAW],
-                                refdef.viewangles[shared.ROLL])
+                                refdef.viewangles[PITCH], refdef.viewangles[YAW],
+                                refdef.viewangles[ROLL])
 
     def init(self) -> None:
         commands = {
@@ -385,7 +402,7 @@ class View:
         for name, command in commands.items():
             engine.commands.add_command(name, command)
 
-        def get(name: str, default: str, flags: int = shared.CVAR_ARCHIVE) -> Any:
+        def get(name: str, default: str, flags: int = CVAR_ARCHIVE) -> Any:
             return engine.cvars.get(name, default, flags)
 
         self.cvars = ViewCvars(
@@ -417,6 +434,6 @@ def sky_axis(text: str) -> np.ndarray:
 def calc_fov(fov_x: float, width: float, height: float) -> float:
     """The vertical field of view for a horizontal one."""
     if fov_x < 1 or fov_x > 179:
-        printing.error(shared.ERR_DROP, "Bad fov: %f", fov_x)
+        printing.error(ERR_DROP, "Bad fov: %f", fov_x)
     x = width / math.tan(fov_x / 360 * math.pi)
     return math.atan(height / x) * 360 / math.pi

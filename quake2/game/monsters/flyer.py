@@ -23,13 +23,14 @@ from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
-from quake2.shared import rand, text, vectors
+from quake2.shared import text, vectors
+from quake2.shared.effects import EF_HYPERBLASTER
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_FLYER_BLASTER_1,
     MZ2_FLYER_BLASTER_2,
 )
-from quake2.shared.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_HYPERBLASTER
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -195,7 +196,7 @@ def flyer_check_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
-        if local.random() <= 0.8:
+        if local.random(game) <= 0.8:
             self.monsterinfo.currentmove = flyer_move_loop_melee
         else:
             self.monsterinfo.currentmove = flyer_move_end_melee
@@ -214,7 +215,7 @@ def flyer_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    n = rand.randk() % 3
+    n = game.random.randk() % 3
     if n == 0:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain1

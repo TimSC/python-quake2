@@ -30,8 +30,9 @@ from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.shared import vectors
+from quake2.shared.effects import EF_HYPERBLASTER
+from quake2.shared.game_api import ATTN_NORM, CHAN_VOICE
 from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_HOVER_BLASTER_1
-from quake2.shared.shared import ATTN_NORM, CHAN_VOICE, EF_HYPERBLASTER
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -49,7 +50,7 @@ def hover_sight(game: "Game", self: Any, other: Any) -> None:
 
 
 def hover_search(game: "Game", self: Any) -> None:
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
@@ -60,7 +61,7 @@ def hover_reattack(game: "Game", self: Any) -> None:
         return
     if self.enemy.health > 0:
         if ai.visible(game, self, self.enemy):
-            if local.random() <= 0.6:
+            if local.random(game) <= 0.6:
                 self.monsterinfo.currentmove = hover_move_attack1
                 return
     self.monsterinfo.currentmove = hover_move_end_attack
@@ -131,7 +132,7 @@ def hover_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         return
         # no pain anims in nightmare
     if damage <= 25:
-        if local.random() < 0.5:
+        if local.random(game) < 0.5:
             game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = hover_move_pain3
         else:
@@ -181,7 +182,7 @@ def hover_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)

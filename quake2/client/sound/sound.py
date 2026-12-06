@@ -21,14 +21,17 @@ from quake2.client.sound import music, openal
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import shared, text, vectors
+from quake2.engine.protocol import ERR_DROP
+from quake2.shared import text, vectors
+from quake2.shared.game_api import ATTN_STATIC, CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
+from quake2.shared.limits import CS_PLAYERSKINS, MAX_MODELS, MAX_QPATH, MAX_SOUNDS
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
 
 # More sounds than a level can use, as nothing is freed during registration
 # until it's sure not to be needed
-MAX_SFX = shared.MAX_SOUNDS * 2
+MAX_SFX = MAX_SOUNDS * 2
 MAX_PLAYSOUNDS = 128
 
 # A silenced weapon's muzzle flash sound: mono, at most this long, and no
@@ -46,21 +49,21 @@ MUZZLE_FLASH_SOUNDS = frozenset(f"weapons/{name}.wav" for name in (
 # (name, default, flags) of the cvars; s_khz, s_loadas8bit, s_mixahead and
 # s_testsound are the software mixer's, registered as Yamagi's
 CVARS = (
-    ("s_volume", "0.7", shared.CVAR_ARCHIVE),
-    ("s_khz", "44", shared.CVAR_ARCHIVE),
-    ("s_loadas8bit", "0", shared.CVAR_ARCHIVE),
-    ("s_mixahead", "0.14", shared.CVAR_ARCHIVE),
+    ("s_volume", "0.7", CVAR_ARCHIVE),
+    ("s_khz", "44", CVAR_ARCHIVE),
+    ("s_loadas8bit", "0", CVAR_ARCHIVE),
+    ("s_mixahead", "0.14", CVAR_ARCHIVE),
     ("s_show", "0", 0),
     ("s_testsound", "0", 0),
     ("s_ambient", "1", 0),
-    ("s_underwater", "1", shared.CVAR_ARCHIVE),
-    ("s_underwater_gain_hf", "0.25", shared.CVAR_ARCHIVE),
-    ("s_doppler", "0", shared.CVAR_ARCHIVE),
-    ("s_ps_sorting", "1", shared.CVAR_ARCHIVE),
+    ("s_underwater", "1", CVAR_ARCHIVE),
+    ("s_underwater_gain_hf", "0.25", CVAR_ARCHIVE),
+    ("s_doppler", "0", CVAR_ARCHIVE),
+    ("s_ps_sorting", "1", CVAR_ARCHIVE),
     # reverb and occlusion are off by default
-    ("s_reverb_preset", "-1", shared.CVAR_ARCHIVE),
-    ("s_occlusion_strength", "0", shared.CVAR_ARCHIVE),
-    ("s_feedback_kind", "0", shared.CVAR_ARCHIVE),  # 0 rumble, 1 haptic
+    ("s_reverb_preset", "-1", CVAR_ARCHIVE),
+    ("s_occlusion_strength", "0", CVAR_ARCHIVE),
+    ("s_feedback_kind", "0", CVAR_ARCHIVE),  # 0 rumble, 1 haptic
 )
 
 
@@ -111,7 +114,7 @@ def read_wav_info(name: str, data: bytes, length: int) -> WavInfo:
     except FormatError as err:
         message = str(err)
         if message == "has a bad loop length":
-            printing.error(shared.ERR_DROP,
+            printing.error(ERR_DROP,
                                    f"GetWavinfo: Sound {name} has a bad loop length")
         printing.printf(message if message == "Invalid bits per sample"
                                 else message + "\n")
@@ -240,7 +243,7 @@ def _load_vorbis(path: str) -> tuple[WavInfo | None, bytes | None]:
     if not path or not ext:
         return None, None
     base_length = len(path) - len(ext) - 1
-    if base_length < 1 or base_length > shared.MAX_QPATH - 5:
+    if base_length < 1 or base_length > MAX_QPATH - 5:
         printing.dprintf("%s: Bad filename %s\n", "S_LoadVorbis", path)
         return None, None
     return music.load_as_wav(path[:base_length] + ".ogg")
@@ -251,7 +254,7 @@ def _model_name(configstring: str | None) -> str:
     if not configstring:
         return ""
     start = configstring.find("\\")
-    if start == -1 or len(configstring) - start - 1 >= shared.MAX_QPATH:
+    if start == -1 or len(configstring) - start - 1 >= MAX_QPATH:
         return ""
     return configstring[start + 1:].split("/", 1)[0]
 
@@ -297,9 +300,9 @@ class SoundSystem:
             return sfx.cache
         name = sfx.true_name or sfx.name
         if name[0] == "#":
-            path = name[1:][:shared.MAX_QPATH - 1]
+            path = name[1:][:MAX_QPATH - 1]
         else:
-            path = f"sound/{name}"[:shared.MAX_QPATH - 1]
+            path = f"sound/{name}"[:MAX_QPATH - 1]
         info, data = _load_vorbis(path)
         if not data:
             size, data = filesystem.load_file(path)
@@ -345,7 +348,7 @@ class SoundSystem:
         sfx = self._find(name)
         if sfx:
             return sfx
-        if len(name) >= shared.MAX_QPATH:
+        if len(name) >= MAX_QPATH:
             printing.printf("%s: name is too long: %s\n", "S_FindOrCreateSfx", name)
             return None
         sfx = self._next_free()
@@ -360,7 +363,7 @@ class SoundSystem:
 
     def _alias(self, alias: str, true_name: str) -> Sfx | None:
         """A sound by another file's name."""
-        if len(alias) >= shared.MAX_QPATH:
+        if len(alias) >= MAX_QPATH:
             printing.printf("%s: name is too long: %s\n", "S_AliasName", alias)
             return None
         sfx = self._next_free()
@@ -368,7 +371,7 @@ class SoundSystem:
             printing.printf("%s: out of sfx for: %s\n", "S_AliasName", alias)
             return None
         sfx.cache = None
-        sfx.name = alias[:shared.MAX_QPATH - 1]
+        sfx.name = alias[:MAX_QPATH - 1]
         sfx.registration_sequence = self.registration_sequence
         sfx.true_name = true_name
         return sfx
@@ -393,15 +396,15 @@ class SoundSystem:
         """A player's sound ("*name") of the player's model, or the male one."""
         configstring = None
         if 0 < entity <= self.client.max_clients():
-            configstring = self.client.level.configstrings[shared.CS_PLAYERSKINS + entity - 1]
+            configstring = self.client.level.configstrings[CS_PLAYERSKINS + entity - 1]
         model = _model_name(configstring) or "male"  # if we can't tell, they're male
-        sexed = f"#players/{model}/{base[1:]}"[:shared.MAX_QPATH - 1]
+        sexed = f"#players/{model}/{base[1:]}"[:MAX_QPATH - 1]
         sfx = self._find(sexed)
         if sfx:
             return sfx
         if protocol.file_exists(sexed[1:]):
             return self.register(sexed)
-        return self._alias(sexed, f"player/male/{base[1:]}"[:shared.MAX_QPATH - 1])
+        return self._alias(sexed, f"player/male/{base[1:]}"[:MAX_QPATH - 1])
 
     def _used(self) -> int:
         return sum(1 for sfx in self.known_sfx[:self.num_sfx]
@@ -433,7 +436,7 @@ class SoundSystem:
         the one closest to its end (not the player's for another entity's)."""
         player = self.client.level.player_number + 1
         if entity_channel < 0:
-            printing.error(shared.ERR_DROP, "%s: entchannel<0", "S_PickChannel")
+            printing.error(ERR_DROP, "%s: entchannel<0", "S_PickChannel")
         first_to_die = -1
         life_left = 0x7FFFFFFF
         for i, ch in enumerate(self.channels[:self.num_channels]):
@@ -479,7 +482,7 @@ class SoundSystem:
             self._free_playsound(ps)
             return
         # how quickly it fades with distance
-        ch.dist_mult = ps.attenuation * (0.001 if ps.attenuation == shared.ATTN_STATIC
+        ch.dist_mult = ps.attenuation * (0.001 if ps.attenuation == ATTN_STATIC
                                          else 0.0005)
         ch.entity = ps.entity
         ch.entity_channel = ps.entity_channel
@@ -532,7 +535,7 @@ class SoundSystem:
         """Puts the playsound among the pending ones, as s_ps_sorting says."""
         assert self.cvars is not None
         if self._game is None:
-            self._game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+            self._game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
         mission_pack = self._game.string in ("", "rogue", "xatrix")
         sorting = self.cvars.ps_sorting.value
         pending = self.pending_plays
@@ -623,11 +626,11 @@ class SoundSystem:
             return None
         ent = self.client.entities[entity]
         index = ent.current.modelindex
-        model = self.client.level.model_clip[index] if 0 < index < shared.MAX_MODELS else None
+        model = self.client.level.model_clip[index] if 0 < index < MAX_MODELS else None
         if not model:
             return None
         if not self._bsp_sound_pos:
-            self._bsp_sound_pos = engine.cvars.get("s_bsp_soundpos", "1", shared.CVAR_ARCHIVE)
+            self._bsp_sound_pos = engine.cvars.get("s_bsp_soundpos", "1", CVAR_ARCHIVE)
         if not self._bsp_sound_pos.value:
             return None
         origin = np.zeros(3, np.float32)
@@ -720,7 +723,7 @@ class SoundSystem:
         engine.commands.add_command("soundinfo", self._info_command)
         # OpenAL is the only backend (client/sound/backend.py): without it,
         # no sound
-        if engine.cvars.get("s_openal", "1", shared.CVAR_ARCHIVE).value:
+        if engine.cvars.get("s_openal", "1", CVAR_ARCHIVE).value:
             self.backend = openal.OpenALBackend.start(self)
         if self.backend is None:
             printing.printf(

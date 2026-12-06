@@ -15,7 +15,8 @@ from quake2.game import (
     utils,
 )
 from quake2.game.player import client
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import DF_SPAWN_FARTHEST
 from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
@@ -158,7 +159,7 @@ def select_random_deathmatch_spawn_point(game: "Game") -> Any:
     else:
         count -= bool(spot1) + bool(spot2)
 
-    selection = rand.randk() % count
+    selection = game.random.randk() % count
     spot = None
     # the C's do { ... } while (selection--): the port stopped a spot early,
     # and could pick one of the two nearest
@@ -184,7 +185,7 @@ def select_farthest_deathmatch_spawn_point(game: "Game") -> Any:
 
 
 def select_deathmatch_spawn_point(game: "Game") -> Any:
-    if int(game.dmflags.value) & shared.DF_SPAWN_FARTHEST:
+    if int(game.dmflags.value) & DF_SPAWN_FARTHEST:
         return select_farthest_deathmatch_spawn_point(game)
     return select_random_deathmatch_spawn_point(game)
 

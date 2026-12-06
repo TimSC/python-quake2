@@ -22,14 +22,22 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 import numpy as np
 
-from quake2.engine import protocol
 from quake2.game import commands, edict, items, local
 from quake2.game.local import FieldType
 from quake2.game.player import client as p_client
 from quake2.game.savegame import layout
 from quake2.game.savegame.tables import fields, functions, names
-from quake2.shared import shared
+from quake2.shared import build
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import (
+    CVAR_ARCHIVE,
+    CVAR_LATCH,
+    CVAR_NOSET,
+    CVAR_SERVERINFO,
+    CVAR_USERINFO,
+)
+from quake2.shared.infostring import MAX_INFO_STRING
+from quake2.shared.limits import MAX_ITEMS, MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -73,7 +81,7 @@ GAME = StructDef([], {}, "game_locals_t")
 
 # the game's cvars: the module attribute, the name, the default and the
 # flags, in the C's order
-LATCHED_INFO = shared.CVAR_SERVERINFO | shared.CVAR_LATCH
+LATCHED_INFO = CVAR_SERVERINFO | CVAR_LATCH
 CVARS = (
     ("gun_x", "gun_x", "0", 0),
     ("gun_y", "gun_y", "0", 0),
@@ -82,30 +90,30 @@ CVARS = (
     ("sv_rollangle", "sv_rollangle", "2", 0),
     ("sv_maxvelocity", "sv_maxvelocity", "2000", 0),
     ("sv_gravity", "sv_gravity", "800", 0),
-    ("dedicated", "dedicated", "0", shared.CVAR_NOSET),
+    ("dedicated", "dedicated", "0", CVAR_NOSET),
     ("sv_cheats", "cheats", "0", LATCHED_INFO),
     (None, "gamename", local.GAMEVERSION, LATCHED_INFO),
-    (None, "gamedate", protocol.BUILD_DATE, LATCHED_INFO),
+    (None, "gamedate", build.BUILD_DATE, LATCHED_INFO),
     ("maxclients", "maxclients", "4", LATCHED_INFO),
-    ("maxspectators", "maxspectators", "4", shared.CVAR_SERVERINFO),
-    ("deathmatch", "deathmatch", "0", shared.CVAR_LATCH),
-    ("coop", "coop", "0", shared.CVAR_LATCH),
-    ("coop_pickup_weapons", "coop_pickup_weapons", "1", shared.CVAR_ARCHIVE),
-    ("coop_elevator_delay", "coop_elevator_delay", "1.0", shared.CVAR_ARCHIVE),
-    ("skill", "skill", "1", shared.CVAR_LATCH),
-    ("maxentities", "maxentities", "1024", shared.CVAR_LATCH),
-    ("g_footsteps", "g_footsteps", "1", shared.CVAR_ARCHIVE),
-    ("g_monsterfootsteps", "g_monsterfootsteps", "0", shared.CVAR_ARCHIVE),
+    ("maxspectators", "maxspectators", "4", CVAR_SERVERINFO),
+    ("deathmatch", "deathmatch", "0", CVAR_LATCH),
+    ("coop", "coop", "0", CVAR_LATCH),
+    ("coop_pickup_weapons", "coop_pickup_weapons", "1", CVAR_ARCHIVE),
+    ("coop_elevator_delay", "coop_elevator_delay", "1.0", CVAR_ARCHIVE),
+    ("skill", "skill", "1", CVAR_LATCH),
+    ("maxentities", "maxentities", "1024", CVAR_LATCH),
+    ("g_footsteps", "g_footsteps", "1", CVAR_ARCHIVE),
+    ("g_monsterfootsteps", "g_monsterfootsteps", "0", CVAR_ARCHIVE),
     ("g_fix_triggered", "g_fix_triggered", "0", 0),
-    ("g_commanderbody_nogod", "g_commanderbody_nogod", "0", shared.CVAR_ARCHIVE),
-    ("dmflags", "dmflags", "0", shared.CVAR_SERVERINFO),
-    ("fraglimit", "fraglimit", "0", shared.CVAR_SERVERINFO),
-    ("timelimit", "timelimit", "0", shared.CVAR_SERVERINFO),
-    ("password", "password", "", shared.CVAR_USERINFO),
-    ("spectator_password", "spectator_password", "", shared.CVAR_USERINFO),
-    ("needpass", "needpass", "0", shared.CVAR_SERVERINFO),
+    ("g_commanderbody_nogod", "g_commanderbody_nogod", "0", CVAR_ARCHIVE),
+    ("dmflags", "dmflags", "0", CVAR_SERVERINFO),
+    ("fraglimit", "fraglimit", "0", CVAR_SERVERINFO),
+    ("timelimit", "timelimit", "0", CVAR_SERVERINFO),
+    ("password", "password", "", CVAR_USERINFO),
+    ("spectator_password", "spectator_password", "", CVAR_USERINFO),
+    ("needpass", "needpass", "0", CVAR_SERVERINFO),
     ("filterban", "filterban", "1", 0),
-    ("g_select_empty", "g_select_empty", "0", shared.CVAR_ARCHIVE),
+    ("g_select_empty", "g_select_empty", "0", CVAR_ARCHIVE),
     ("run_pitch", "run_pitch", "0.002", 0),
     ("run_roll", "run_roll", "0.005", 0),
     ("bob_up", "bob_up", "0.005", 0),
@@ -115,10 +123,10 @@ CVARS = (
     ("flood_persecond", "flood_persecond", "4", 0),
     ("flood_waitdelay", "flood_waitdelay", "10", 0),
     ("sv_maplist", "sv_maplist", "", 0),
-    ("aimfix", "aimfix", "0", shared.CVAR_ARCHIVE),
-    ("g_machinegun_norecoil", "g_machinegun_norecoil", "0", shared.CVAR_ARCHIVE),
-    ("g_quick_weap", "g_quick_weap", "1", shared.CVAR_ARCHIVE),
-    ("g_swap_speed", "g_swap_speed", "1", shared.CVAR_ARCHIVE),
+    ("aimfix", "aimfix", "0", CVAR_ARCHIVE),
+    ("g_machinegun_norecoil", "g_machinegun_norecoil", "0", CVAR_ARCHIVE),
+    ("g_quick_weap", "g_quick_weap", "1", CVAR_ARCHIVE),
+    ("g_swap_speed", "g_swap_speed", "1", CVAR_ARCHIVE),
 )
 
 
@@ -194,14 +202,14 @@ def init_game(game: "Game") -> None:
     state."""
     gi = game.gi
     gi.dprintf("Game is starting up.\n")
-    gi.dprintf("Game is %s built on %s.\n", local.GAMEVERSION, protocol.BUILD_DATE)
+    gi.dprintf("Game is %s built on %s.\n", local.GAMEVERSION, build.BUILD_DATE)
     for attribute, name, default, flags in CVARS:
         cvar = gi.cvar(name, default, flags)
         if attribute:
             setattr(game, attribute, cvar)
     game.persistent.__init__()
-    if len(items.ITEMS) > shared.MAX_ITEMS:
-        gi.error("Defined items more than %d\n", shared.MAX_ITEMS)
+    if len(items.ITEMS) > MAX_ITEMS:
+        gi.error("Defined items more than %d\n", MAX_ITEMS)
     game.items.reset()
     _init_allocations(game)
 
@@ -516,7 +524,7 @@ def _read_struct(game: "Game", f: BinaryIO, obj: Any, sd: StructDef, save_ver: i
 
 def _write_header(game: "Game", f: BinaryIO) -> None:
     header = bytearray(layout.LAYOUT[HEADER]["size"])
-    values = (SAVEGAMEVER, local.GAMEVERSION, protocol.YQ2OSTYPE, protocol.YQ2ARCH)
+    values = (SAVEGAMEVER, local.GAMEVERSION, build.YQ2OSTYPE, build.YQ2ARCH)
     for name, value in zip(HEADER_FIELDS, values, strict=True):
         offset = _field_offset(HEADER, name)
         # as the C's Q_strlcpy(..., sizeof - 1)
@@ -540,8 +548,8 @@ def _incompatibility(header: dict[str, str], save_ver: int) -> str | None:
         return "Savegame from an incompatible version."
     # YQ2-1 named the system and architecture the old way (the C's _WIN32
     # case isn't ported)
-    os_type, arch = (OSTYPE_1, ARCH_1) if save_ver == 1 else (protocol.YQ2OSTYPE,
-                                                              protocol.YQ2ARCH)
+    os_type, arch = (OSTYPE_1, ARCH_1) if save_ver == 1 else (build.YQ2OSTYPE,
+                                                              build.YQ2ARCH)
     if header["game"] != local.GAMEVERSION:
         return "Savegame from another game.so."
     if header["os"] != os_type:
@@ -557,7 +565,7 @@ def _write_client(game: "Game", f: BinaryIO, client: Any) -> None:
 
 def _sanitize_client(game: "Game", client: Any) -> None:
     for pers in (client.pers, client.resp.coop_respawn):
-        pers.userinfo = pers.userinfo[:shared.MAX_INFO_STRING - 1]
+        pers.userinfo = pers.userinfo[:MAX_INFO_STRING - 1]
         pers.netname = pers.netname[:NETNAME_SIZE - 1]
     commands.validate_selected_item(game, client)
     client.ammo_index = items.weapon_ammo_index(game, client.pers.weapon)
@@ -642,9 +650,9 @@ def write_level(game: "Game", filename: str) -> None:
 
 def _sanitize_level(game: "Game") -> None:
     level = game.level
-    level.level_name = level.level_name[:shared.MAX_QPATH - 1]
-    level.mapname = level.mapname[:shared.MAX_QPATH - 1]
-    level.nextmap = level.nextmap[:shared.MAX_QPATH - 1]
+    level.level_name = level.level_name[:MAX_QPATH - 1]
+    level.mapname = level.mapname[:MAX_QPATH - 1]
+    level.nextmap = level.nextmap[:MAX_QPATH - 1]
     level.pic_health = game.gi.imageindex("i_health")
     level.body_que %= local.BODY_QUEUE_SIZE
 

@@ -17,9 +17,11 @@ from quake2.game import (
     utils,
 )
 from quake2.game.player import client, frames
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import ATTN_NORM, CHAN_BODY, DF_QUAD_DROP, PRINT_MEDIUM
 from quake2.shared.infostring import value_for_key
-from quake2.shared.shared import YAW
+from quake2.shared.movement import PMF_DUCKED, PmType
+from quake2.shared.vectors import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -126,7 +128,7 @@ def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> N
             else:
                 message = _pronoun(self, SUICIDES.get(mod, "killed {}self"))
         if message:
-            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message}.\n")
+            gi.bprintf(PRINT_MEDIUM, f"{self.client.pers.netname} {message}.\n")
             if deathmatch:
                 self.client.resp.score -= 1
             self.enemy = None
@@ -135,13 +137,13 @@ def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> N
         self.enemy = attacker
         if attacker and attacker.client and mod in KILLS:
             message, after = KILLS[mod]
-            gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} {message} "
+            gi.bprintf(PRINT_MEDIUM, f"{self.client.pers.netname} {message} "
                        f"{attacker.client.pers.netname}{after}\n")
             if deathmatch:
                 attacker.client.resp.score += -1 if friendly_fire else 1
             return
 
-    gi.bprintf(shared.PRINT_MEDIUM, f"{self.client.pers.netname} died.\n")
+    gi.bprintf(PRINT_MEDIUM, f"{self.client.pers.netname} died.\n")
     if deathmatch:
         self.client.resp.score -= 1
 
@@ -156,7 +158,7 @@ def toss_client_weapon(game: "Game", self: Any) -> None:
         item = None
     if item and item.pickup_name == "Blaster":
         item = None
-    quad = bool(int(game.dmflags.value) & shared.DF_QUAD_DROP) and (
+    quad = bool(int(game.dmflags.value) & DF_QUAD_DROP) and (
         client.quad_framenum > level.framenum + 10)
     spread = 22.5 if item and quad else 0.0  # the two apart
     if item:
@@ -217,7 +219,7 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     if not self.deadflag:
         client.respawn_time = game.level.time + 1.0
         look_at_killer(game, self, inflictor, attacker)
-        client.ps.pmove.pm_type = shared.PmType.DEAD
+        client.ps.pmove.pm_type = PmType.DEAD
         client_obituary(game, self, inflictor, attacker)
         toss_client_weapon(game, self)
         if int(game.deathmatch.value):
@@ -243,7 +245,7 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     elif not self.deadflag:
         death_animations.next = (death_animations.next + 1) % 3
         client.anim_priority = local.ANIM_DEATH
-        if client.ps.pmove.pm_flags & shared.PMF_DUCKED:
+        if client.ps.pmove.pm_flags & PMF_DUCKED:
             self.s.frame = frames.FRAME_crdeath1 - 1
             client.anim_end = frames.FRAME_crdeath5
         else:
@@ -251,7 +253,7 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
             self.s.frame = first - 1
             client.anim_end = last
         if not self.sounds:
-            self.sounds = gi.soundindex(f"*death{rand.randk() % 4 + 1}.wav")
+            self.sounds = gi.soundindex(f"*death{game.random.randk() % 4 + 1}.wav")
 
     self.deadflag = local.DEAD_DEAD
     gi.linkentity(self)
@@ -269,7 +271,7 @@ def body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int
     if self is None or self.health >= GIB_HEALTH:
         return
     gi = game.gi
-    gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
+    gi.sound(self, CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
     for _ in range(4):
         gibs.throw_gib(game, self, GIB_MODEL, damage, local.GIB_ORGANIC)
     self.s.origin[2] -= 48

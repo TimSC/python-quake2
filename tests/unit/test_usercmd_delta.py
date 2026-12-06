@@ -1,6 +1,6 @@
 from quake2.engine import usercmd_delta
 from quake2.engine import protocol
-from quake2.shared import shared
+from quake2.shared.movement import UserCmd
 from quake2.engine.messages import SizeBuffer
 
 C = protocol
@@ -12,8 +12,8 @@ def new_buffer() -> SizeBuffer:
     return buf
 
 
-def command(**values) -> shared.UserCmd:
-    cmd = shared.UserCmd()
+def command(**values) -> UserCmd:
+    cmd = UserCmd()
     for name, value in values.items():
         if name == "angles":
             cmd.angles[:] = value
@@ -38,7 +38,7 @@ def test_round_trip():
     buf.begin_reading()
     bits = buf.data[0]
     assert bits == C.CM_ANGLE1 | C.CM_ANGLE3 | C.CM_SIDE | C.CM_BUTTONS | C.CM_IMPULSE
-    out = shared.UserCmd()
+    out = UserCmd()
     usercmd_delta.read_delta(buf, old, out)
     assert list(out.angles) == [5, 100, -7]
     assert (out.forwardmove, out.sidemove, out.upmove) == (400, -200, 0)
@@ -50,7 +50,7 @@ def test_truncated_message_gives_masked_bytes():
     usercmd_delta.write_delta(buf, command(), command(buttons=3, msec=10))
     buf.cursize = 1  # only the bits byte arrived
     buf.begin_reading()
-    out = shared.UserCmd()
+    out = UserCmd()
     usercmd_delta.read_delta(buf, command(), out)
     # reading past the end gives -1, stored as 255 in the C's byte fields
     assert (out.buttons, out.msec, out.lightlevel) == (255, 255, 255)

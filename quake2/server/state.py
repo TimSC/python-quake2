@@ -16,7 +16,9 @@ from typing import Any
 from q2data import bsp as q2bsp
 from quake2.engine import net_channel, protocol
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared
+from quake2.shared.collision import InlineModel
+from quake2.shared.game_api import PlayerState
+from quake2.shared.limits import MAX_CONFIGSTRINGS, MAX_MODELS
 
 MAX_MASTERS = 8
 LATENCY_COUNTS = 16
@@ -108,9 +110,9 @@ class Level:
         self.time = 0  # always framenum * 100 msec
         self.framenum = 0
         self.name = ""  # the map's or the cinematic's
-        self.models = [shared.InlineModel() for _ in range(shared.MAX_MODELS)]
+        self.models = [InlineModel() for _ in range(MAX_MODELS)]
         self.configstrings_overflow: list[str] = []
-        self.configstrings = [""] * shared.MAX_CONFIGSTRINGS
+        self.configstrings = [""] * MAX_CONFIGSTRINGS
         self.baselines: list[Any] = []  # grown by the baseline for each entity
         self.numbaselines = 0
         # gathers a message for a set of clients, until multicast sends it
@@ -127,7 +129,7 @@ class ClientFrame:
     areabytes: int = 0
     areabits: bytearray = field(
         default_factory=lambda: bytearray(q2bsp.MAX_MAP_AREAS // 8))  # the areas it sees
-    ps: Any = field(default_factory=shared.PlayerState)
+    ps: Any = field(default_factory=PlayerState)
     num_entities: int = 0
     first_entity: int = 0  # into the ring of packet entities
     senttime: int = 0  # for the ping

@@ -21,7 +21,16 @@ from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import entities
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared.contents import (
+    CONTENTS_SOLID,
+    SURF_FLOWING,
+    SURF_SKY,
+    SURF_TRANS33,
+    SURF_TRANS66,
+    SURF_WARP,
+)
+from quake2.shared.effects import RDF_NOWORLDMODEL, RF_BEAM, RF_TRANSLUCENT
 
 if TYPE_CHECKING:
     pass
@@ -33,8 +42,8 @@ MAX_LIGHTMAPS = 128
 MAX_LIGHTMAP_COPIES = 3  # for tile (deferred) rendering platforms
 GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
-TRANSLUCENT = shared.SURF_TRANS33 | shared.SURF_TRANS66
-UNLIT = shared.SURF_SKY | TRANSLUCENT | shared.SURF_WARP
+TRANSLUCENT = SURF_TRANS33 | SURF_TRANS66
+UNLIT = SURF_SKY | TRANSLUCENT | SURF_WARP
 
 
 class LightmapState:
@@ -112,7 +121,7 @@ class Surfaces:
 
     def _scroll(self, surface: ref_shared.Surface) -> float:
         """A flowing texture's offset now (0 for the others)."""
-        if not surface.texinfo.flags & shared.SURF_FLOWING:
+        if not surface.texinfo.flags & SURF_FLOWING:
             return 0.0
         time = self.view.refdef.time
         scroll = -64 * ((time / 40.0) - int(time / 40.0))
@@ -233,7 +242,7 @@ class Surfaces:
                     place = self.alloc_block(width, height)
                     if place is None:
                         printing.error(
-                            shared.ERR_FATAL, "R_BlendLightmaps: Consecutive calls to "
+                            ERR_FATAL, "R_BlendLightmaps: Consecutive calls to "
                             f"LM_AllocBlock({width},{height}) failed (dynamic)\n")
                 self._build_dynamic(surface, place)
             if chain[first_undrawn:]:
@@ -299,7 +308,7 @@ class Surfaces:
         for surface in reversed(self.alpha_surfaces):
             self.view.brush_polys += 1
             flags = surface.texinfo.flags
-            alpha = 0.33 if flags & shared.SURF_TRANS33 else 0.66 if flags & shared.SURF_TRANS66 \
+            alpha = 0.33 if flags & SURF_TRANS33 else 0.66 if flags & SURF_TRANS66 \
                 else 1.0
             buffer.update(gl1_buffer.BufferType.ALPHA, surface.texinfo.image.texnum, 0, 0, alpha)
             if surface.flags & ref_shared.SURF_DRAWTURB:
@@ -434,7 +443,7 @@ class Surfaces:
         config = self.config
         if not config.multitexture and not self.cvars.gl1_flashblend.value:
             self._mark_brush_lights(brush)  # with multitexturing, done for the regeneration
-        translucent = entity.flags & shared.RF_TRANSLUCENT
+        translucent = entity.flags & RF_TRANSLUCENT
         if translucent:
             GL.glEnable(GL.GL_BLEND)
             GL.glColor4f(1, 1, 1, 0.25)
@@ -491,7 +500,7 @@ class Surfaces:
         """The visible surfaces of the node's side the view is on first, chained
         by texture (and lightmap); the sky widens the sky box, the translucent
         wait."""
-        if node.contents == shared.CONTENTS_SOLID:
+        if node.contents == CONTENTS_SOLID:
             return
         if node.vis_frame != self.view.vis_frame_count:
             return
@@ -520,7 +529,7 @@ class Surfaces:
             if surface.flags & ref_shared.SURF_PLANEBACK != side_bit:
                 continue  # the other side
             flags = surface.texinfo.flags
-            if flags & shared.SURF_SKY:
+            if flags & SURF_SKY:
                 self.add_sky_surface(surface)
             elif flags & TRANSLUCENT:
                 self.alpha_surfaces.append(surface)
@@ -528,7 +537,7 @@ class Surfaces:
             else:
                 image = files_surf.texture_animation(entity, surface.texinfo)
                 image.texturechain.append(surface)
-                if multitexture and not flags & shared.SURF_WARP:
+                if multitexture and not flags & SURF_WARP:
                     # for the regeneration of the lightmaps
                     self.lightmaps.lightmap_surfaces[surface.lightmap_texture].append(surface)
 
@@ -543,7 +552,7 @@ class Surfaces:
         refdef = self.view.refdef
         framecount = self.view.frame_count
         for entity in refdef.entities[:refdef.num_entities]:
-            if entity.flags & shared.RF_BEAM:
+            if entity.flags & RF_BEAM:
                 continue
             brush = entity.model
             if (not brush or brush.type != ref_shared.ModelType.BRUSH
@@ -555,7 +564,7 @@ class Surfaces:
             self._mark_brush_lights(brush)
             first = brush.first_model_surface
             for surface in brush.surfaces[first:first + brush.num_model_surfaces]:
-                if (surface.texinfo.flags & (TRANSLUCENT | shared.SURF_WARP)
+                if (surface.texinfo.flags & (TRANSLUCENT | SURF_WARP)
                     or surface.flags & ref_shared.SURF_DRAWTURB
                     or surface.lightmap_chain_frame == framecount):
                     continue  # not lit, or in the chain already
@@ -566,7 +575,7 @@ class Surfaces:
 
     def draw_world(self) -> None:
         refdef = self.view.refdef
-        if not self.cvars.r_drawworld.value or refdef.rdflags & shared.RDF_NOWORLDMODEL:
+        if not self.cvars.r_drawworld.value or refdef.rdflags & RDF_NOWORLDMODEL:
             return
         self.modelorg[:] = refdef.vieworg[:3]
         world_entity = scene.Entity()

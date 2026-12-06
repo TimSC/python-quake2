@@ -15,7 +15,7 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer import warp
 from quake2.client.renderer.gl1 import polygons
 from quake2.client.renderer.gl1.warp_sine import WARP_SINE
-from quake2.shared import shared
+from quake2.shared.contents import SURF_FLOWING
 
 if TYPE_CHECKING:
     pass
@@ -48,7 +48,7 @@ class Warps:
         """The surface's pieces, their texture warped with time (and flowing)."""
         time = self.view.refdef.time
         scroll = 0
-        if surface.texinfo.flags & shared.SURF_FLOWING:
+        if surface.texinfo.flags & SURF_FLOWING:
             scroll = -64 * ((time * 0.5) - int(time * 0.5))
         buffer = self.buffer
         for poly in surface.polys:

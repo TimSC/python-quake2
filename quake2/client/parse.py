@@ -23,8 +23,29 @@ from quake2.engine import entity_delta, player_delta, printing
 from quake2.engine import protocol as common_h
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.shared import shared, vectors
+from quake2.engine.protocol import ERR_DISCONNECT, ERR_DROP
 from quake2.shared import text as stringlib
+from quake2.shared import vectors
+from quake2.shared.effects import EF_TELEPORTER, EntityEvent
+from quake2.shared.game_api import PRINT_CHAT, EntityState
+from quake2.shared.limits import (
+    CS_CDTRACK,
+    CS_IMAGES,
+    CS_LIGHTS,
+    CS_MODELS,
+    CS_PLAYERSKINS,
+    CS_SOUNDS,
+    CS_STATUSBAR,
+    CS_STATUSBAR_END,
+    MAX_CLIENTS,
+    MAX_CONFIGSTRINGS,
+    MAX_LIGHTSTYLES,
+    MAX_MODELS,
+    MAX_QPATH,
+    MAX_SOUNDS,
+    statusbar_space,
+)
+from quake2.shared.movement import PMF_NO_PREDICTION, PmType
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -47,13 +68,13 @@ def _msg() -> SizeBuffer:
     return engine.net_message
 
 
-def _no_lerp(state: shared.EntityState, current: shared.EntityState) -> bool:
+def _no_lerp(state: EntityState, current: EntityState) -> bool:
     """Changes that mean the entity jumps instead of moving smoothly."""
     if (state.modelindex != current.modelindex or state.modelindex2 != current.modelindex2
             or state.modelindex3 != current.modelindex3
             or state.modelindex4 != current.modelindex4):
         return True
-    if state.event in (shared.EntityEvent.PLAYER_TELEPORT, shared.EntityEvent.OTHER_TELEPORT):
+    if state.event in (EntityEvent.PLAYER_TELEPORT, EntityEvent.OTHER_TELEPORT):
         return True
     return any(abs(int(state.origin[i] - current.origin[i])) > 512 for i in range(3))
 
@@ -95,7 +116,7 @@ def _in_range(i: int, start: int, count: int) -> bool:
 # --- the commands of a server message --------------------------------------
 
 def _disconnect() -> None:
-    printing.error(shared.ERR_DISCONNECT, "Server disconnected\n")
+    printing.error(ERR_DISCONNECT, "Server disconnected\n")
 
 
 def _stufftext() -> None:
@@ -105,7 +126,7 @@ def _stufftext() -> None:
 
 
 def _out_of_place() -> None:
-    printing.error(shared.ERR_DROP, "Out of place frame data")
+    printing.error(ERR_DROP, "Out of place frame data")
 
 
 
@@ -146,7 +167,7 @@ class ServerMessageParser:
 
     def _show_net_command(self, cmd: int) -> None:
         if cmd < 0:
-            printing.error(shared.ERR_DROP, "%3i: unexpected message end",
+            printing.error(ERR_DROP, "%3i: unexpected message end",
                                    _msg().readcount - 1)
             return
         if self.client.cvars.shownet.value >= 2:
@@ -160,8 +181,8 @@ class ServerMessageParser:
         self.client.sound.begin_registration()
         self.client.temp_entities.register_sounds()
         cl = self.client.level
-        for i in range(1, shared.MAX_SOUNDS):
-            name = cl.configstrings[shared.CS_SOUNDS + i]
+        for i in range(1, MAX_SOUNDS):
+            name = cl.configstrings[CS_SOUNDS + i]
             if not name:
                 break
             cl.sound_precache[i] = self.client.sound.register(name)
@@ -184,10 +205,10 @@ class ServerMessageParser:
         if ent.server_frame != cl.frame.server_frame - 1:
             # not in the last frame: start it fresh
             ent.trail_count = 1024  # for the diminishing rocket and grenade trails
-            ent.prev = shared.EntityState()
+            ent.prev = EntityState()
             ent.prev.copy_from(state)  # so the lerp doesn't hurt anything
             ent.server_frame_created = cl.frame.server_frame
-            teleported = state.event == shared.EntityEvent.OTHER_TELEPORT
+            teleported = state.event == EntityEvent.OTHER_TELEPORT
             start = state.origin if teleported else state.old_origin
             vectors.vector_copy(start, ent.prev.origin)
             vectors.vector_copy(start, ent.lerp_origin)
@@ -195,7 +216,7 @@ class ServerMessageParser:
             ent.prev = ent.current
 
         ent.server_frame = cl.frame.server_frame
-        ent.current = shared.EntityState()
+        ent.current = EntityState()
         ent.current.copy_from(state)
 
     def _shownet3(self, text: str) -> None:
@@ -215,11 +236,11 @@ class ServerMessageParser:
         while True:
             newnum, bits = entity_delta.read_bits(_msg())
             if newnum > client_h.MAX_CL_ENTNUM:
-                printing.error(shared.ERR_DROP, "%s: bad entity %d > %d\n",
+                printing.error(ERR_DROP, "%s: bad entity %d > %d\n",
                                        "CL_ParsePacketEntities", newnum, client_h.MAX_CL_ENTNUM)
                 return
             if _msg().readcount > _msg().cursize:
-                printing.error(shared.ERR_DROP, "%s: end of message",
+                printing.error(ERR_DROP, "%s: end of message",
                                        "CL_ParsePacketEntities")
                 return
             if newnum == 0:
@@ -265,14 +286,14 @@ class ServerMessageParser:
         state = newframe.player_state
         player_delta.read_delta(_msg(), state)
         if self.client.level.attract_loop:
-            state.pmove.pm_type = shared.PmType.FREEZE  # a demo plays
+            state.pmove.pm_type = PmType.FREEZE  # a demo plays
 
     def _fire_entity_events(self, frame) -> None:
         for i in range(frame.num_entities):
             state = self.client.parse_entities[(frame.parse_entities + i) & PARSE_MASK]
             if state.event:
                 self.client.effects.entity_event(state)
-            if state.effects & shared.EF_TELEPORTER:
+            if state.effects & EF_TELEPORTER:
                 self.client.effects.teleporter_particles(state)
 
     def _delta_source(self, frame):
@@ -299,7 +320,7 @@ class ServerMessageParser:
     def _expect(self, cmd: int, what: int, name: str) -> bool:
         self._show_net_command(cmd)
         if cmd != what:
-            printing.error(shared.ERR_DROP, "%s: 0x%X not %s", "CL_ParseFrame", cmd, name)
+            printing.error(ERR_DROP, "%s: 0x%X not %s", "CL_ParseFrame", cmd, name)
             return False
         return True
 
@@ -360,7 +381,7 @@ class ServerMessageParser:
             self._enter_game()
         self._fire_entity_events(frame)
         if self.client.cvars.predict.value and not (frame.player_state.pmove.pm_flags
-                                             & shared.PMF_NO_PREDICTION):
+                                             & PMF_NO_PREDICTION):
             self.client.prediction.check_prediction_error()
 
     def parse_server_data(self) -> None:
@@ -379,7 +400,7 @@ class ServerMessageParser:
         cls.server_protocol = protocol
         # a local server (playing a demo) may give an older protocol
         if not printing.server_state() and protocol != common_h.PROTOCOL_VERSION:
-            printing.error(shared.ERR_DROP, "Server returned version %i, not %i",
+            printing.error(ERR_DROP, "Server returned version %i, not %i",
                                    protocol, common_h.PROTOCOL_VERSION)
             return
 
@@ -387,7 +408,7 @@ class ServerMessageParser:
         cl.attract_loop = msg.read_byte()
 
         gamedir = msg.read_string()
-        cl.gamedir = gamedir[:shared.MAX_QPATH - 1]
+        cl.gamedir = gamedir[:MAX_QPATH - 1]
         current = engine.filesystem.game.string
         if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
             engine.cvars.set("game", gamedir)
@@ -410,7 +431,7 @@ class ServerMessageParser:
 
     def load_clientinfo(self, ci, text: str) -> None:
         """Loads a player's model, skin, weapons and icon from "name\\model/skin"."""
-        text = text[:shared.MAX_QPATH - 1]
+        text = text[:MAX_QPATH - 1]
         ci.cinfo = text
 
         name, sep, skin_text = text.partition("\\")
@@ -428,7 +449,7 @@ class ServerMessageParser:
             if cut == -1:
                 cut = 0
             model_name = skin_text[:cut]
-            skin_name = skin_text[len(model_name) + 1:][:shared.MAX_QPATH - 1]
+            skin_name = skin_text[len(model_name) + 1:][:MAX_QPATH - 1]
 
             ci.model = vid.register_model(f"players/{model_name}/tris.md2")
             if not ci.model:
@@ -463,14 +484,14 @@ class ServerMessageParser:
         """Loads a player's skin, icon and model from their configstring."""
         cl = self.client.level
         self.load_clientinfo(cl.client_info[player],
-                             cl.configstrings[player + shared.CS_PLAYERSKINS])
+                             cl.configstrings[player + CS_PLAYERSKINS])
 
     def parse_configstring(self) -> None:
         cl = self.client.level
         index = (_msg()).read_short()
         text = (_msg()).read_string()
 
-        if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
+        if index < 0 or index >= MAX_CONFIGSTRINGS:
             printing.printf("%s: bad index: %i\n", "CL_ParseConfigString", index)
             return
 
@@ -478,38 +499,38 @@ class ServerMessageParser:
 
         # the statusbar program runs over several configstrings; here it is
         # all in its first one
-        if _in_range(index, shared.CS_STATUSBAR, shared.CS_STATUSBAR_END - shared.CS_STATUSBAR):
-            space = shared.statusbar_space(index)
+        if _in_range(index, CS_STATUSBAR, CS_STATUSBAR_END - CS_STATUSBAR):
+            space = statusbar_space(index)
             if len(text) >= space:
                 printing.printf("%s: %i: statusbar code too long: %i > %i\n",
                                         "CL_ParseConfigString", index, len(text), space - 1)
                 return
-        elif len(text) >= shared.MAX_QPATH:
+        elif len(text) >= MAX_QPATH:
             printing.printf("%s: %i: string too long: %i > %i\n",
-                                    "CL_ParseConfigString", index, len(text), shared.MAX_QPATH - 1)
+                                    "CL_ParseConfigString", index, len(text), MAX_QPATH - 1)
             return
         cl.configstrings[index] = text
 
-        if _in_range(index, shared.CS_LIGHTS, shared.MAX_LIGHTSTYLES):
-            self.client.light_styles.set(index - shared.CS_LIGHTS, text)
-        elif index == shared.CS_CDTRACK:
+        if _in_range(index, CS_LIGHTS, MAX_LIGHTSTYLES):
+            self.client.light_styles.set(index - CS_LIGHTS, text)
+        elif index == CS_CDTRACK:
             if cl.refresh_prepped:
                 self.client.music.play_track(text, True, True)
-        elif _in_range(index, shared.CS_MODELS, shared.MAX_MODELS):
+        elif _in_range(index, CS_MODELS, MAX_MODELS):
             if cl.refresh_prepped:
-                n = index - shared.CS_MODELS
+                n = index - CS_MODELS
                 cl.model_draw[n] = vid.register_model(text)
                 cl.model_clip[n] = engine.collision.inline_model(text) if text[:1] == "*" else None
         # the C uses MAX_MODELS for the sounds' and images' ranges too
-        elif _in_range(index, shared.CS_SOUNDS, shared.MAX_MODELS):
+        elif _in_range(index, CS_SOUNDS, MAX_MODELS):
             if cl.refresh_prepped:
-                cl.sound_precache[index - shared.CS_SOUNDS] = self.client.sound.register(text)
-        elif _in_range(index, shared.CS_IMAGES, shared.MAX_MODELS):
+                cl.sound_precache[index - CS_SOUNDS] = self.client.sound.register(text)
+        elif _in_range(index, CS_IMAGES, MAX_MODELS):
             if cl.refresh_prepped:
-                cl.image_precache[index - shared.CS_IMAGES] = vid.find_pic(text)
-        elif _in_range(index, shared.CS_PLAYERSKINS, shared.MAX_CLIENTS):
+                cl.image_precache[index - CS_IMAGES] = vid.find_pic(text)
+        elif _in_range(index, CS_PLAYERSKINS, MAX_CLIENTS):
             if cl.refresh_prepped and changed:
-                self.parse_clientinfo(index - shared.CS_PLAYERSKINS)
+                self.parse_clientinfo(index - CS_PLAYERSKINS)
 
     def parse_start_sound(self) -> None:
         """A sound: its flags, then the optional volume, attenuation, offset, entity and place."""
@@ -542,7 +563,7 @@ class ServerMessageParser:
             pos = np.zeros((3,), dtype=np.float32)
             msg.read_pos(pos)
 
-        if sound_num >= shared.MAX_SOUNDS:
+        if sound_num >= MAX_SOUNDS:
             printing.printf("%s: incorrect sound id %d > MAX_SOUNDS\n",
                                     "CL_ParseStartSoundPacket", sound_num)
             return
@@ -564,7 +585,7 @@ class ServerMessageParser:
         if level < 0:
             self._shownet("END OF MESSAGE")
             return
-        if level == shared.PRINT_CHAT:
+        if level == PRINT_CHAT:
             self.client.sound.start_local_sound("misc/talk.wav")
             self.client.console.ormask = 128  # chat in the other colour
         printing.printf("%s", (_msg()).read_string())
@@ -590,7 +611,7 @@ class ServerMessageParser:
 
         while True:
             if msg.readcount > msg.cursize:
-                printing.error(shared.ERR_DROP, "%s: Bad server message",
+                printing.error(ERR_DROP, "%s: Bad server message",
                                        "CL_ParseServerMessage")
                 return
 
@@ -602,7 +623,7 @@ class ServerMessageParser:
             self._show_net_command(cmd)
             handler = self.commands.get(cmd)
             if handler is None:
-                printing.error(shared.ERR_DROP, "%s: Illegible server message\n",
+                printing.error(ERR_DROP, "%s: Illegible server message\n",
                                        "CL_ParseServerMessage")
                 return
             handler()

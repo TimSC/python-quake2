@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from quake2.engine import errors, frame_timing, printing, protocol
 from quake2.platform import system
-from quake2.shared import rand, shared
+from quake2.shared import build, rand
 from quake2.shared import text as stringlib
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO
+from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -96,7 +98,7 @@ def build_string() -> None:
     sys.stdout.write(f"\n{version}\n{'=' * len(version)}\n")
     sys.stdout.write("Client build options:\n + cURL HTTP downloads\n - OpenAL audio\n")
     sys.stdout.write(" - XDG directory support\n")
-    sys.stdout.write(f"Platform: {protocol.YQ2OSTYPE}\nArchitecture: {protocol.YQ2ARCH}\n")
+    sys.stdout.write(f"Platform: {build.YQ2OSTYPE}\nArchitecture: {build.YQ2ARCH}\n")
 
 
 def check_for_help(argv: list[str]) -> bool:
@@ -185,29 +187,29 @@ class MainLoop:
         self.engine.commands.execute()
 
         # the game the command line asked for
-        game_cvar = self.engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
-        state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
+        game_cvar = self.engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
+        state.user_given_game = (game_cvar.string or "")[:MAX_QPATH - 1]
 
         self.engine.filesystem.init()  # after the cvars
         self.exec_configs(True)
         self.engine.commands.add_command("z_stats", self.engine.memory.print_stats)
 
         get = self.engine.cvars.get
-        cvars.cl_maxfps = get("cl_maxfps", "-1", shared.CVAR_ARCHIVE)
+        cvars.cl_maxfps = get("cl_maxfps", "-1", CVAR_ARCHIVE)
         cvars.developer = get("developer", "0", 0)
         cvars.fixedtime = get("fixedtime", "0", 0)
-        self.engine.output.color_terminal = get("colorterminal", "1", shared.CVAR_ARCHIVE)
-        self.engine.output.logfile_active = get("logfile", "1", shared.CVAR_ARCHIVE)
+        self.engine.output.color_terminal = get("colorterminal", "1", CVAR_ARCHIVE)
+        self.engine.output.logfile_active = get("logfile", "1", CVAR_ARCHIVE)
         cvars.modder = get("modder", "0", 0)
         cvars.timescale = get("timescale", "1", 0)
-        version = (f"{protocol.YQ2VERSION} {protocol.YQ2ARCH} {protocol.BUILD_DATE} "
-                   f"{protocol.YQ2OSTYPE}")
-        get("version", version, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-        cvars.busywait = get("busywait", "1", shared.CVAR_ARCHIVE)
-        cvars.cl_async = get("cl_async", "1", shared.CVAR_ARCHIVE)
+        version = (f"{protocol.YQ2VERSION} {build.YQ2ARCH} {build.BUILD_DATE} "
+                   f"{build.YQ2OSTYPE}")
+        get("version", version, CVAR_SERVERINFO | CVAR_NOSET)
+        cvars.busywait = get("busywait", "1", CVAR_ARCHIVE)
+        cvars.cl_async = get("cl_async", "1", CVAR_ARCHIVE)
         cvars.timedemo = get("timedemo", "0", 0)
-        cvars.dedicated = get("dedicated", "0", shared.CVAR_NOSET)
-        cvars.vid_maxfps = get("vid_maxfps", "300", shared.CVAR_ARCHIVE)
+        cvars.dedicated = get("dedicated", "0", CVAR_NOSET)
+        cvars.vid_maxfps = get("vid_maxfps", "300", CVAR_ARCHIVE)
         cvars.host_speeds = get("host_speeds", "0", 0)
         cvars.log_stats = get("log_stats", "0", 0)
         cvars.showtrace = get("showtrace", "0", 0)

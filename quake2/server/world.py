@@ -19,7 +19,11 @@ from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.game import edict
 from quake2.server import state
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.collision import Trace
+from quake2.shared.contents import CONTENTS_DEADMONSTER
+from quake2.shared.game_api import AREA_SOLID
+from quake2.shared.limits import MAX_EDICTS, MAX_MODELS
 
 if TYPE_CHECKING:
     from quake2.server.context import Server
@@ -119,7 +123,7 @@ class _MoveClip:
     maxs2: np.ndarray
     passedict: object
     contentmask: int
-    trace: shared.Trace
+    trace: Trace
     boxmins: np.ndarray = field(default_factory=lambda: np.zeros((3,), dtype=np.float32))
     boxmaxs: np.ndarray = field(default_factory=lambda: np.zeros((3,), dtype=np.float32))
 
@@ -232,14 +236,14 @@ class World:
         """The head node to clip against an entity: its BSP model, or a box of its size."""
         if ent.solid == edict.SOLID_BSP:
             mi = ent.s.modelindex
-            model = self.server.level.models[mi] if 0 <= mi < shared.MAX_MODELS else None
+            model = self.server.level.models[mi] if 0 <= mi < MAX_MODELS else None
             return model.headnode if model else 0
         return engine.collision.headnode_for_box(ent.mins, ent.maxs)
 
     def point_contents(self, p) -> int:
         """The contents at p: the world's and every solid entity's there."""
         contents = engine.collision.point_contents(p, self.server.level.models[1].headnode)
-        for hit in self.find_area_edicts(p, p, shared.MAX_EDICTS, shared.AREA_SOLID):
+        for hit in self.find_area_edicts(p, p, MAX_EDICTS, AREA_SOLID):
             # as the C: the entity's angles, even for boxes (which don't rotate)
             contents |= engine.collision.transformed_point_contents(p, self._hull_for_entity(hit),
                                                                     hit.s.origin, hit.s.angles)
@@ -247,8 +251,8 @@ class World:
 
     def _clip_move_to_entities(self, clip: _MoveClip) -> None:
         # an entity in the list can be removed (killtargeted) before it is reached
-        for touch in self.find_area_edicts(clip.boxmins, clip.boxmaxs, shared.MAX_EDICTS,
-                                           shared.AREA_SOLID):
+        for touch in self.find_area_edicts(clip.boxmins, clip.boxmaxs, MAX_EDICTS,
+                                           AREA_SOLID):
             if touch.solid == edict.SOLID_NOT or touch is clip.passedict:
                 continue
             if clip.trace.allsolid:
@@ -258,7 +262,7 @@ class World:
                     continue  # not one's own missiles
                 if clip.passedict.owner is touch:
                     continue  # not one's owner
-            if (not (clip.contentmask & shared.CONTENTS_DEADMONSTER)
+            if (not (clip.contentmask & CONTENTS_DEADMONSTER)
                     and touch.svflags & edict.SVF_DEADMONSTER):
                 continue
 
@@ -277,7 +281,7 @@ class World:
                 else:
                     clip.trace = trace
 
-    def trace(self, start, mins, maxs, end, passedict, contentmask: int) -> shared.Trace:
+    def trace(self, start, mins, maxs, end, passedict, contentmask: int) -> Trace:
         """Moves a box (mins/maxs, None for a point) through the world from start to end.
 
         passedict, and the entities it owns, are not checked.
@@ -325,7 +329,7 @@ class World:
     def find_area_edicts(self, mins, maxs, maxcount: int, areatype: int) -> list:
         """The entities (triggers or solids) whose boxes touch mins/maxs."""
         found: list = []
-        self._collect(mins, maxs, areatype != shared.AREA_SOLID, found, maxcount)
+        self._collect(mins, maxs, areatype != AREA_SOLID, found, maxcount)
         return found
 
     def area_edicts(self, mins, maxs, out: list, maxcount: int, areatype: int) -> int:

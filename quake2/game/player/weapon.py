@@ -20,7 +20,37 @@ from quake2.game import items, local, utils
 from quake2.game import weapon as g_weapon
 from quake2.game.edict import SVF_NOCLIENT
 from quake2.game.player import frames
-from quake2.shared import rand, shared, vectors
+from quake2.shared import vectors
+from quake2.shared.contents import MASK_SHOT
+from quake2.shared.effects import (
+    EF_BLASTER,
+    EF_HYPERBLASTER,
+    MZ_BFG,
+    MZ_BLASTER,
+    MZ_CHAINGUN1,
+    MZ_GRENADE,
+    MZ_HYPERBLASTER,
+    MZ_MACHINEGUN,
+    MZ_RAILGUN,
+    MZ_ROCKET,
+    MZ_SHOTGUN,
+    MZ_SILENCED,
+    MZ_SSHOTGUN,
+)
+from quake2.shared.game_api import (
+    ATTN_IDLE,
+    ATTN_NORM,
+    CHAN_AUTO,
+    CHAN_ITEM,
+    CHAN_VOICE,
+    CHAN_WEAPON,
+    DF_INFINITE_AMMO,
+    DF_WEAPONS_STAY,
+    PRINT_HIGH,
+    Multicast,
+)
+from quake2.shared.movement import BUTTON_ATTACK, PMF_DUCKED
+from quake2.shared.vectors import PITCH, ROLL, YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -67,7 +97,7 @@ def _vec(*values: float) -> np.ndarray:
 
 
 def _infinite_ammo(game: "Game") -> bool:
-    return bool(int(game.dmflags.value) & shared.DF_INFINITE_AMMO)
+    return bool(int(game.dmflags.value) & DF_INFINITE_AMMO)
 
 
 def _use_ammo(game: "Game", ent: Any, count: int) -> None:
@@ -76,7 +106,7 @@ def _use_ammo(game: "Game", ent: Any, count: int) -> None:
 
 
 def _ducked(ent: Any) -> bool:
-    return bool(ent.client.ps.pmove.pm_flags & shared.PMF_DUCKED)
+    return bool(ent.client.ps.pmove.pm_flags & PMF_DUCKED)
 
 
 def _attack_animation(ent: Any, back: int = 1) -> None:
@@ -96,16 +126,16 @@ def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
     gi.write_byte(local.SVC_MUZZLEFLASH)
     gi.write_short(game.edicts.index(ent))
     gi.write_byte(flash | firing.silenced)
-    gi.multicast(ent.s.origin, shared.Multicast.PVS)
+    gi.multicast(ent.s.origin, Multicast.PVS)
 
 
 def _no_ammo(game: "Game", ent: Any) -> None:
     """The click, at most once a second, and a change to a weapon with ammo."""
     level = game.level
     if level.time >= ent.pain_debounce_time:
-        game.gi.sound(ent, shared.CHAN_VOICE, game.gi.soundindex("weapons/noammo.wav"),
+        game.gi.sound(ent, CHAN_VOICE, game.gi.soundindex("weapons/noammo.wav"),
                       1,
-                      shared.ATTN_NORM, 0)
+                      ATTN_NORM, 0)
         ent.pain_debounce_time = level.time + 1
     no_ammo_weapon_change(game, ent)
 
@@ -136,7 +166,7 @@ def project_source(game: "Game", ent: Any, distance: np.ndarray, forward: np.nda
         start = _vec(ent.s.origin[0], ent.s.origin[1], ent.s.origin[2] + ent.viewheight)
         end = np.zeros(3, dtype=np.float32)
         vectors.vector_ma(start, 8192, forward, end)
-        trace = game.gi.trace(start, None, None, end, ent, shared.MASK_SHOT)
+        trace = game.gi.trace(start, None, None, end, ent, MASK_SHOT)
         if trace.fraction < 1:
             vectors.vector_subtract(trace.endpos, result, forward)
             vectors.vector_normalize(forward)
@@ -235,7 +265,7 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
     dmflags = int(game.dmflags.value)
     pers = other.client.pers
     index = local.item_index(game, ent.item)
-    if (dmflags & shared.DF_WEAPONS_STAY or game.coop.value) and pers.inventory[index]:
+    if (dmflags & DF_WEAPONS_STAY or game.coop.value) and pers.inventory[index]:
         if not (ent.spawnflags & (local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM)) and (
                 not game.coop_pickup_weapons.value or ent.flags & local.FL_COOP_TAKEN):
             return False  # leave the weapon for others
@@ -243,11 +273,11 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
 
     if not ent.spawnflags & local.DROPPED_ITEM:
         ammo = items.find_item(game, ent.item.ammo)
-        count = 1000 if dmflags & shared.DF_INFINITE_AMMO else ammo.quantity
+        count = 1000 if dmflags & DF_INFINITE_AMMO else ammo.quantity
         items.add_ammo(game, other, ammo, count)
         if not ent.spawnflags & local.DROPPED_PLAYER_ITEM:
             if game.deathmatch.value:
-                if dmflags & shared.DF_WEAPONS_STAY:
+                if dmflags & DF_WEAPONS_STAY:
                     ent.flags |= local.FL_RESPAWN
                 else:
                     items.set_respawn(game, ent, 30)
@@ -327,7 +357,7 @@ def think_weapon(game: "Game", ent: Any) -> None:
     weapon = client.pers.weapon
     if weapon and weapon.weaponthink:
         firing.quad = client.quad_framenum > game.level.framenum
-        firing.silenced = shared.MZ_SILENCED if client.silencer_shots else 0
+        firing.silenced = MZ_SILENCED if client.silencer_shots else 0
         weapon.weaponthink(game, ent)
 
 
@@ -339,23 +369,23 @@ def use_weapon(game: "Game", ent: Any, item: Any) -> None:
         ammo = items.find_item(game, item.ammo)
         count = ent.client.pers.inventory[local.item_index(game, ammo)]
         if not count:
-            game.gi.cprintf(ent, shared.PRINT_HIGH,
+            game.gi.cprintf(ent, PRINT_HIGH,
                             f"No {ammo.pickup_name} for {item.pickup_name}.\n")
             return
         if count < item.quantity:
-            game.gi.cprintf(ent, shared.PRINT_HIGH,
+            game.gi.cprintf(ent, PRINT_HIGH,
                             f"Not enough {ammo.pickup_name} for {item.pickup_name}.\n")
             return
     ent.client.newweapon = item  # changed to when the current one is down
 
 
 def drop_weapon(game: "Game", ent: Any, item: Any) -> None:
-    if ent is None or item is None or int(game.dmflags.value) & shared.DF_WEAPONS_STAY:
+    if ent is None or item is None or int(game.dmflags.value) & DF_WEAPONS_STAY:
         return
     index = local.item_index(game, item)
     client = ent.client
     if item in (client.pers.weapon, client.newweapon) and client.pers.inventory[index] == 1:
-        game.gi.cprintf(ent, shared.PRINT_HIGH, "Can't drop current weapon\n")
+        game.gi.cprintf(ent, PRINT_HIGH, "Can't drop current weapon\n")
         return
     items.drop_item(game, ent, item)
     client.pers.inventory[index] -= 1
@@ -425,8 +455,8 @@ def weapon_generic(game: "Game", ent: Any, weapon: WeaponFrames,
         return
 
     if client.weaponstate == READY:
-        if (client.latched_buttons | client.buttons) & shared.BUTTON_ATTACK:
-            client.latched_buttons &= ~shared.BUTTON_ATTACK
+        if (client.latched_buttons | client.buttons) & BUTTON_ATTACK:
+            client.latched_buttons &= ~BUTTON_ATTACK
             if (not client.ammo_index
                     or client.pers.inventory[client.ammo_index] >= client.pers.weapon.quantity):
                 ps.gunframe = fire_first
@@ -439,7 +469,7 @@ def weapon_generic(game: "Game", ent: Any, weapon: WeaponFrames,
             if ps.gunframe == weapon.idle_last:
                 ps.gunframe = idle_first
                 return
-            if ps.gunframe in weapon.pause_frames and rand.randk() & 15:
+            if ps.gunframe in weapon.pause_frames and game.random.randk() & 15:
                 return
             ps.gunframe += 1
             return
@@ -447,9 +477,9 @@ def weapon_generic(game: "Game", ent: Any, weapon: WeaponFrames,
     if client.weaponstate == FIRING:
         if ps.gunframe in weapon.fire_frames:
             if client.quad_framenum > game.level.framenum:
-                game.gi.sound(ent, shared.CHAN_ITEM,
+                game.gi.sound(ent, CHAN_ITEM,
                               game.gi.soundindex("items/damage3.wav"),
-                              1, shared.ATTN_NORM, 0)
+                              1, ATTN_NORM, 0)
             fire(game, ent)
         else:
             ps.gunframe += 1
@@ -467,8 +497,8 @@ def weapon_grenade_fire(game: "Game", ent: Any, held: bool) -> None:
     radius = damage + 40
     if firing.quad:
         damage *= 4
-        game.gi.sound(ent, shared.CHAN_ITEM, game.gi.soundindex("items/damage3.wav"), 1,
-                      shared.ATTN_NORM, 0)
+        game.gi.sound(ent, CHAN_ITEM, game.gi.soundindex("items/damage3.wav"), 1,
+                      ATTN_NORM, 0)
     forward, _right, start = _aim(game, ent, 8, 8, 8)
     client = ent.client
     timer = client.grenade_time - game.level.time
@@ -508,8 +538,8 @@ def weapon_grenade(game: "Game", ent: Any) -> None:
         return
 
     if client.weaponstate == READY:
-        if (client.latched_buttons | client.buttons) & shared.BUTTON_ATTACK:
-            client.latched_buttons &= ~shared.BUTTON_ATTACK
+        if (client.latched_buttons | client.buttons) & BUTTON_ATTACK:
+            client.latched_buttons &= ~BUTTON_ATTACK
             if client.pers.inventory[client.ammo_index]:
                 ps.gunframe = 1
                 client.weaponstate = FIRING
@@ -517,7 +547,7 @@ def weapon_grenade(game: "Game", ent: Any) -> None:
             else:
                 _no_ammo(game, ent)
             return
-        if ps.gunframe in GRENADE_PAUSE_FRAMES and rand.randk() & 15:
+        if ps.gunframe in GRENADE_PAUSE_FRAMES and game.random.randk() & 15:
             return
         ps.gunframe += 1
         if ps.gunframe > 48:
@@ -527,9 +557,9 @@ def weapon_grenade(game: "Game", ent: Any) -> None:
     if client.weaponstate != FIRING:
         return
     if ps.gunframe == 5:
-        game.gi.sound(ent, shared.CHAN_WEAPON,
+        game.gi.sound(ent, CHAN_WEAPON,
                       game.gi.soundindex("weapons/hgrena1b.wav"), 1,
-                      shared.ATTN_NORM, 0)
+                      ATTN_NORM, 0)
     if ps.gunframe == 11:
         if not client.grenade_time:
             client.grenade_time = level.time + GRENADE_TIMER + 0.2
@@ -539,7 +569,7 @@ def weapon_grenade(game: "Game", ent: Any) -> None:
             client.weapon_sound = 0
             weapon_grenade_fire(game, ent, True)
             client.grenade_blew_up = True
-        if client.buttons & shared.BUTTON_ATTACK:
+        if client.buttons & BUTTON_ATTACK:
             return
         if client.grenade_blew_up:
             if level.time < client.grenade_time:
@@ -570,7 +600,7 @@ def grenade_launcher_fire(game: "Game", ent: Any) -> None:
     _kick_back(ent, forward, 2)
     ent.client.kick_angles[0] = -1
     g_weapon.fire_grenade(game, ent, start, forward, damage, 600, 2.5, radius)
-    _muzzle_flash(game, ent, shared.MZ_GRENADE)
+    _muzzle_flash(game, ent, MZ_GRENADE)
     ent.client.ps.gunframe += 1
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 1)
@@ -579,7 +609,7 @@ def grenade_launcher_fire(game: "Game", ent: Any) -> None:
 def rocket_launcher_fire(game: "Game", ent: Any) -> None:
     if ent is None:
         return
-    damage = 100 + int(local.random() * 20.0)
+    damage = 100 + int(local.random(game) * 20.0)
     radius_damage = 120
     damage_radius = 120
     if firing.quad:
@@ -592,7 +622,7 @@ def rocket_launcher_fire(game: "Game", ent: Any) -> None:
     ent.client.kick_angles[0] = -1
     project_source(game, ent, _vec(8, 8, ent.viewheight - 8), forward, right, start)
     g_weapon.fire_rocket(game, ent, start, forward, damage, 650, damage_radius, radius_damage)
-    _muzzle_flash(game, ent, shared.MZ_ROCKET)
+    _muzzle_flash(game, ent, MZ_ROCKET)
     ent.client.ps.gunframe += 1
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 1)
@@ -613,7 +643,7 @@ def blaster_fire(game: "Game", ent: Any, offset: Any, damage: int, hyper: bool,
     _kick_back(ent, forward, 2)
     ent.client.kick_angles[0] = -1
     g_weapon.fire_blaster(game, ent, start, forward, damage, 1000, effect, hyper)
-    _muzzle_flash(game, ent, shared.MZ_HYPERBLASTER if hyper else shared.MZ_BLASTER)
+    _muzzle_flash(game, ent, MZ_HYPERBLASTER if hyper else MZ_BLASTER)
     player_noise(game, ent, start, local.PNOISE_WEAPON)
 
 
@@ -621,7 +651,7 @@ def _blaster_fire(game: "Game", ent: Any) -> None:
     if ent is None:
         return
     blaster_fire(game, ent, vectors.ORIGIN, 15 if game.deathmatch.value else 10, False,
-                 shared.EF_BLASTER)
+                 EF_BLASTER)
     ent.client.ps.gunframe += 1
 
 
@@ -631,7 +661,7 @@ def hyperblaster_fire(game: "Game", ent: Any) -> None:
         return
     client, ps = ent.client, ent.client.ps
     client.weapon_sound = game.gi.soundindex("weapons/hyprbl1a.wav")
-    if not client.buttons & shared.BUTTON_ATTACK:
+    if not client.buttons & BUTTON_ATTACK:
         ps.gunframe += 1
     else:
         if not client.pers.inventory[client.ammo_index]:
@@ -642,7 +672,7 @@ def hyperblaster_fire(game: "Game", ent: Any) -> None:
             offset[0] = -4 * math.sin(rotation)
             offset[1] = 0
             offset[2] = 4 * math.cos(rotation)
-            effect = shared.EF_HYPERBLASTER if ps.gunframe in (6, 9) else 0
+            effect = EF_HYPERBLASTER if ps.gunframe in (6, 9) else 0
             blaster_fire(game, ent, offset, 15 if game.deathmatch.value else 20, True, effect)
             _use_ammo(game, ent, 1)
             _attack_animation(ent)
@@ -650,9 +680,9 @@ def hyperblaster_fire(game: "Game", ent: Any) -> None:
         if ps.gunframe == 12 and client.pers.inventory[client.ammo_index]:
             ps.gunframe = 6
     if ps.gunframe == 12:
-        game.gi.sound(ent, shared.CHAN_AUTO, game.gi.soundindex("weapons/hyprbd1a.wav"),
+        game.gi.sound(ent, CHAN_AUTO, game.gi.soundindex("weapons/hyprbd1a.wav"),
                       1,
-                      shared.ATTN_NORM, 0)
+                      ATTN_NORM, 0)
         client.weapon_sound = 0
 
 
@@ -663,7 +693,7 @@ def machinegun_fire(game: "Game", ent: Any) -> None:
     client, ps = ent.client, ent.client.ps
     damage = 8
     kick = 2
-    if not client.buttons & shared.BUTTON_ATTACK:
+    if not client.buttons & BUTTON_ATTACK:
         client.machinegun_shots = 0
         ps.gunframe += 1
         return
@@ -677,9 +707,9 @@ def machinegun_fire(game: "Game", ent: Any) -> None:
         kick *= 4
     # in the C's order: the random numbers are drawn in it
     for axis in (1, 2):
-        client.kick_origin[axis] = local.crandom() * 0.35
-        client.kick_angles[axis] = local.crandom() * 0.7
-    client.kick_origin[0] = local.crandom() * 0.35
+        client.kick_origin[axis] = local.crandom(game) * 0.35
+        client.kick_angles[axis] = local.crandom(game) * 0.7
+    client.kick_origin[0] = local.crandom(game) * 0.35
     client.kick_angles[0] = client.machinegun_shots * -1.5
     # the gun climbs
     if not (game.deathmatch.value or game.g_machinegun_norecoil.value):
@@ -690,10 +720,10 @@ def machinegun_fire(game: "Game", ent: Any) -> None:
     forward, _right, start = _aim(game, ent, 0, 8, 8, angles)
     g_weapon.fire_bullet(game, ent, start, forward, damage, kick, local.DEFAULT_BULLET_HSPREAD,
                          local.DEFAULT_BULLET_VSPREAD, local.MOD_MACHINEGUN)
-    _muzzle_flash(game, ent, shared.MZ_MACHINEGUN)
+    _muzzle_flash(game, ent, MZ_MACHINEGUN)
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 1)
-    _attack_animation(ent, int(local.random() + 0.25))
+    _attack_animation(ent, int(local.random(game) + 0.25))
 
 
 def chaingun_fire(game: "Game", ent: Any) -> None:
@@ -704,10 +734,10 @@ def chaingun_fire(game: "Game", ent: Any) -> None:
     gi = game.gi
     damage = 6 if game.deathmatch.value else 8
     kick = 2
-    attack = client.buttons & shared.BUTTON_ATTACK
+    attack = client.buttons & BUTTON_ATTACK
     if ps.gunframe == 5:
-        gi.sound(ent, shared.CHAN_AUTO, gi.soundindex("weapons/chngnu1a.wav"), 1,
-                 shared.ATTN_IDLE, 0)
+        gi.sound(ent, CHAN_AUTO, gi.soundindex("weapons/chngnu1a.wav"), 1,
+                 ATTN_IDLE, 0)
     if ps.gunframe == 14 and not attack:
         ps.gunframe = 32
         client.weapon_sound = 0
@@ -718,8 +748,8 @@ def chaingun_fire(game: "Game", ent: Any) -> None:
         ps.gunframe += 1
     if ps.gunframe == 22:
         client.weapon_sound = 0
-        gi.sound(ent, shared.CHAN_AUTO, gi.soundindex("weapons/chngnd1a.wav"), 1,
-                 shared.ATTN_IDLE, 0)
+        gi.sound(ent, CHAN_AUTO, gi.soundindex("weapons/chngnd1a.wav"), 1,
+                 ATTN_IDLE, 0)
     else:
         client.weapon_sound = gi.soundindex("weapons/chngnl1a.wav")
     _attack_animation(ent, ps.gunframe & 1)
@@ -738,19 +768,19 @@ def chaingun_fire(game: "Game", ent: Any) -> None:
         damage *= 4
         kick *= 4
     for axis in range(3):
-        client.kick_origin[axis] = local.crandom() * 0.35
-        client.kick_angles[axis] = local.crandom() * 0.7
+        client.kick_origin[axis] = local.crandom(game) * 0.35
+        client.kick_angles[axis] = local.crandom(game) * 0.7
 
     forward, right, up, start = _vec(), _vec(), _vec(), _vec()
     for _ in range(shots):
         vectors.angle_vectors(client.v_angle, forward, right, up)
-        side = 7 + local.crandom() * 4
-        height = local.crandom() * 4
+        side = 7 + local.crandom(game) * 4
+        height = local.crandom(game) * 4
         project_source(game, ent, _vec(0, side, height + ent.viewheight - 8), forward, right,
                        start)
         g_weapon.fire_bullet(game, ent, start, forward, damage, kick, local.DEFAULT_BULLET_HSPREAD,
                              local.DEFAULT_BULLET_VSPREAD, local.MOD_CHAINGUN)
-    _muzzle_flash(game, ent, shared.MZ_CHAINGUN1 + shots - 1)
+    _muzzle_flash(game, ent, MZ_CHAINGUN1 + shots - 1)
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, shots)
 
@@ -775,7 +805,7 @@ def shotgun_fire(game: "Game", ent: Any) -> None:
              else local.DEFAULT_SHOTGUN_COUNT)
     g_weapon.fire_shotgun(game, ent, start, forward, damage, kick, 500, 500, count,
                           local.MOD_SHOTGUN)
-    _muzzle_flash(game, ent, shared.MZ_SHOTGUN)
+    _muzzle_flash(game, ent, MZ_SHOTGUN)
     ent.client.ps.gunframe += 1
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 1)
@@ -798,10 +828,10 @@ def supershotgun_fire(game: "Game", ent: Any) -> None:
         damage *= 4
         kick *= 4
     barrel = _vec()
-    barrel[shared.PITCH] = client.v_angle[shared.PITCH]
-    barrel[shared.ROLL] = client.v_angle[shared.ROLL]
+    barrel[PITCH] = client.v_angle[PITCH]
+    barrel[ROLL] = client.v_angle[ROLL]
     for turn in (-5, 5):
-        barrel[shared.YAW] = client.v_angle[shared.YAW] + turn
+        barrel[YAW] = client.v_angle[YAW] + turn
         vectors.angle_vectors(barrel, forward, None, None)
         if game.aimfix.value:
             vectors.angle_vectors(barrel, forward, right, None)
@@ -812,7 +842,7 @@ def supershotgun_fire(game: "Game", ent: Any) -> None:
                               local.DEFAULT_SHOTGUN_HSPREAD,
                               local.DEFAULT_SHOTGUN_VSPREAD, local.DEFAULT_SSHOTGUN_COUNT // 2,
                               local.MOD_SSHOTGUN)
-    _muzzle_flash(game, ent, shared.MZ_SSHOTGUN)
+    _muzzle_flash(game, ent, MZ_SSHOTGUN)
     client.ps.gunframe += 1
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 2)
@@ -831,7 +861,7 @@ def railgun_fire(game: "Game", ent: Any) -> None:
     start = _vec()
     project_source(game, ent, _vec(0, 7, ent.viewheight - 8), forward, right, start)
     g_weapon.fire_rail(game, ent, start, forward, damage, kick)
-    _muzzle_flash(game, ent, shared.MZ_RAILGUN)
+    _muzzle_flash(game, ent, MZ_RAILGUN)
     ent.client.ps.gunframe += 1
     player_noise(game, ent, start, local.PNOISE_WEAPON)
     _use_ammo(game, ent, 1)
@@ -846,7 +876,7 @@ def bfg_fire(game: "Game", ent: Any) -> None:
     damage_radius = 1000
     if client.ps.gunframe == 9:
         _forward, _right, start = _aim(game, ent, 8, 8, 8)
-        _muzzle_flash(game, ent, shared.MZ_BFG)
+        _muzzle_flash(game, ent, MZ_BFG)
         client.ps.gunframe += 1
         player_noise(game, ent, start, local.PNOISE_WEAPON)
         return
@@ -861,7 +891,7 @@ def bfg_fire(game: "Game", ent: Any) -> None:
     vectors.vector_scale(forward, -2, client.kick_origin)
     # a big pitch kick, an inverse fall
     client.v_dmg_pitch = -40
-    client.v_dmg_roll = local.crandom() * 8
+    client.v_dmg_roll = local.crandom(game) * 8
     client.v_dmg_time = game.level.time + local.DAMAGE_TIME
     start = _vec()
     project_source(game, ent, _vec(8, 8, ent.viewheight - 8), forward, right, start)

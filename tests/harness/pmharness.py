@@ -8,8 +8,8 @@ import numpy as np
 pass
 from quake2.engine import collision, filesystem
 from quake2.shared import vectors
-from quake2.shared import shared
-from quake2.shared import shared as shared_h
+from quake2.shared.contents import MASK_PLAYERSOLID
+from quake2.shared.movement import Pmove, UserCmd
 from quake2.engine.engine import engine
 
 
@@ -24,14 +24,14 @@ models = []
 origin0 = np.zeros((3,), dtype=np.float32)
 
 def H_Trace(start, mins, maxs, end):
-	tr = engine.collision.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+	tr = engine.collision.box_trace(start, end, mins, maxs, 0, MASK_PLAYERSOLID)
 	tr.ent = WORLD
 	if tr.fraction == 0:
 		return tr
 	for m in models:
 		if tr.allsolid:
 			return tr
-		t = engine.collision.transformed_box_trace(start, end, mins, maxs, engine.collision.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, vectors.ORIGIN)
+		t = engine.collision.transformed_box_trace(start, end, mins, maxs, engine.collision.inline_model("*%d" % m).headnode, MASK_PLAYERSOLID, origin0, vectors.ORIGIN)
 		if t.allsolid or t.startsolid or t.fraction < tr.fraction:
 			t.ent = MODEL
 			if tr.startsolid:
@@ -49,13 +49,13 @@ toks = sys.stdin.read().split()
 while toks:
 	v = [int(x) for x in toks[:24]]; toks = toks[24:]
 	nm = v[23]; models[:] = [int(x) for x in toks[:nm]]; toks = toks[nm:]
-	pm = shared_h.Pmove()
+	pm = Pmove()
 	pm.s.pm_type = v[0]
 	for i in range(3):
 		pm.s.origin[i] = v[1+i]; pm.s.velocity[i] = v[4+i]; pm.s.delta_angles[i] = v[10+i]
 	pm.s.pm_flags = v[7]; pm.s.pm_time = v[8]; pm.s.gravity = v[9]
 	for f in range(v[22]):
-		c = shared.UserCmd()
+		c = UserCmd()
 		c.msec = v[13]; c.buttons = v[14]; c.angles = [v[15], v[16], v[17]]
 		c.forwardmove = v[18]; c.sidemove = v[19]; c.upmove = v[20]
 		pm.cmd = c

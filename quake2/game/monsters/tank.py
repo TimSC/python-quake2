@@ -38,6 +38,8 @@ from quake2.game.monsters.common import (
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles
 from quake2.shared import vectors
+from quake2.shared.effects import EF_BLASTER
+from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_TANK_BLASTER_1,
@@ -47,14 +49,6 @@ from quake2.shared.monster_flashes import (
     MZ2_TANK_ROCKET_1,
     MZ2_TANK_ROCKET_2,
     MZ2_TANK_ROCKET_3,
-)
-from quake2.shared.shared import (
-    ATTN_IDLE,
-    ATTN_NORM,
-    CHAN_BODY,
-    CHAN_VOICE,
-    CHAN_WEAPON,
-    EF_BLASTER,
 )
 
 if TYPE_CHECKING:
@@ -134,7 +128,7 @@ def tank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
     if game.level.time < self.pain_debounce_time:
         return
     if damage <= 30:
-        if local.random() > 0.2:
+        if local.random(game) > 0.2:
             return
     # If hard or nightmare, don't go into pain while attacking
     if game.skill.value >= local.SKILL_HARD:
@@ -238,7 +232,7 @@ def tank_reattack_blaster(game: "Game", self: Any) -> None:
     if game.skill.value >= local.SKILL_HARD:
         if ai.visible(game, self, self.enemy):
             if self.enemy.health > 0:
-                if local.random() <= 0.6:
+                if local.random(game) <= 0.6:
                     self.monsterinfo.currentmove = tank_move_reattack_blast
                     return
     self.monsterinfo.currentmove = tank_move_attack_post_blast
@@ -258,7 +252,7 @@ def tank_refire_rocket(game: "Game", self: Any) -> None:
     if game.skill.value >= local.SKILL_HARD:
         if self.enemy.health > 0:
             if ai.visible(game, self, self.enemy):
-                if local.random() <= 0.4:
+                if local.random(game) <= 0.4:
                     self.monsterinfo.currentmove = tank_move_attack_fire_rocket
                     return
     self.monsterinfo.currentmove = tank_move_attack_post_rocket
@@ -280,7 +274,7 @@ def tank_attack(game: "Game", self: Any) -> None:
         return
     vectors.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
     range = vectors.vector_length(vec)
-    r = local.random()
+    r = local.random(game)
     if range <= 125:
         if r < 0.4:
             self.monsterinfo.currentmove = tank_move_attack_chain

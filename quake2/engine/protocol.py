@@ -9,19 +9,11 @@ C's.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-import platform
-import time
 from enum import IntEnum
 
 YQ2VERSION = "8.71pre"
 BASEDIRNAME = "baseq2"
 APPNAME = "Python Quake II"  # forked from Yamagi's, so its own name
-
-# Yamagi's build system sets these; here Python finds them
-YQ2OSTYPE = platform.system()
-BUILD_DATE = time.strftime("%b %d %Y")
-YQ2ARCH = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "arm64", "arm64": "arm64",
-           "i386": "x86", "i686": "x86"}.get(platform.machine(), platform.machine())
 
 CFGDIRNAME_SHORT = "yq2"
 CFGDIRNAME = "." + CFGDIRNAME_SHORT
@@ -184,20 +176,29 @@ class NetAddress:
         return out
 
 
+# the attributes a directory listing skips or needs (Yamagi's shared.h)
+SFF_ARCH = 0x01
+SFF_HIDDEN = 0x02
+SFF_RDONLY = 0x04
+SFF_SUBDIR = 0x08
+SFF_SYSTEM = 0x10
 SFF_INPACK = 0x20  # a found file is in a pack
 
 # the error codes
 ERR_FATAL = 0  # the whole game exits
 ERR_DROP = 1  # printed, and the game dropped to the console
 ERR_QUIT = 2  # not an error: a normal exit
+ERR_DISCONNECT = 2  # disconnected, the server kept (Yamagi's shared.h)
 
 # where the command buffer runs a command
 EXEC_NOW = 0  # now, before returning
 EXEC_INSERT = 1  # next, before what's queued
 EXEC_APPEND = 2  # after what's queued
 
+# the console's print levels
 PRINT_ALL = 0
 PRINT_DEVELOPER = 1  # only with "developer 1"
+PRINT_ALERT = 2
 
 NUMVERTEXNORMALS = 162
 

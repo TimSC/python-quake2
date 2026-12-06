@@ -14,11 +14,20 @@ from typing import TYPE_CHECKING
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
+from quake2.engine.protocol import ERR_FATAL
 from quake2.game import api
 from quake2.game import main as game_main
 from quake2.platform import system
 from quake2.server import send, state, world
-from quake2.shared import shared, vectors
+from quake2.shared import vectors
+from quake2.shared.game_api import Multicast
+from quake2.shared.limits import (
+    CS_STATUSBAR,
+    CS_STATUSBAR_END,
+    MAX_CONFIGSTRINGS,
+    MAX_QPATH,
+    statusbar_space,
+)
 
 if TYPE_CHECKING:
     from quake2.server.context import Server
@@ -66,7 +75,7 @@ def in_phs(p1, p2) -> bool:
 
 def tag_malloc(size: int, tag: int):
     if size < 0:
-        printing.error(shared.ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
+        printing.error(ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
         return None
     if tag > USHRT_MAX or tag < 0:
         printing.printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
@@ -141,21 +150,21 @@ class GameInterface:
 
     def configstring(self, index: int, val: str) -> None:
         """Sets a configstring, and sends it to everyone outside of loading."""
-        if index < 0 or index >= shared.MAX_CONFIGSTRINGS:
+        if index < 0 or index >= MAX_CONFIGSTRINGS:
             printing.printf("%s: bad index %i\n", "PF_Configstring", index)
             return
         val = val or ""
 
         # the statusbar program covers several configstrings
-        if shared.CS_STATUSBAR <= index < shared.CS_STATUSBAR_END:
-            space = shared.statusbar_space(index)
+        if CS_STATUSBAR <= index < CS_STATUSBAR_END:
+            space = statusbar_space(index)
             if len(val) >= space:
                 printing.printf("%s: statusbar code too big: %d > %d\n",
                                         "PF_Configstring", len(val), space - 1)
                 return
-        elif len(val) >= shared.MAX_QPATH:
+        elif len(val) >= MAX_QPATH:
             printing.printf("%s; value too big: %d > %d\n",
-                                    "PF_Configstring", len(val), shared.MAX_QPATH - 1)
+                                    "PF_Configstring", len(val), MAX_QPATH - 1)
             return
 
         self.server.level.configstrings[index] = val
@@ -165,7 +174,7 @@ class GameInterface:
             multicast.clear()
             multicast.write_char(protocol.SvcOp.CONFIGSTRING)
             multicast.write_config_string(index, val)
-            self.server.send.multicast(vectors.ORIGIN, shared.Multicast.ALL_R)
+            self.server.send.multicast(vectors.ORIGIN, Multicast.ALL_R)
 
     def _multicast_writer(self, write):
         """A gi.Write* function: writes its value into the multicast buffer."""

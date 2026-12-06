@@ -9,7 +9,8 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.shared import vectors
-from quake2.shared import shared
+from quake2.shared.effects import EntityEvent
+from quake2.shared.limits import CS_LIGHTS
 from quake2.game import main
 from quake2.game import misc
 from quake2.game import clock
@@ -89,9 +90,9 @@ def test_a_switchable_light(world):
     light.style = 32
     light.spawnflags = misc.START_OFF
     misc.spawn_light(main.game, light)
-    assert world.configstrings[shared.CS_LIGHTS + 32] == "a"
+    assert world.configstrings[CS_LIGHTS + 32] == "a"
     light.use(main.game, light, None, None)
-    assert world.configstrings[shared.CS_LIGHTS + 32] == "m"
+    assert world.configstrings[CS_LIGHTS + 32] == "m"
     plain = Edict()
     misc.spawn_light(main.game, plain)  # no targetname: not needed
     assert world.freed == [plain]
@@ -185,7 +186,7 @@ def test_the_teleporter(world, monkeypatch):
     player.velocity[:] = (50, 0, 0)
     trigger.touch(main.game, trigger, player, None, None)
     assert list(player.s.origin) == [100, 200, 310] and not player.velocity.any()
-    assert player.s.event == shared.EntityEvent.PLAYER_TELEPORT == disc.s.event
+    assert player.s.event == EntityEvent.PLAYER_TELEPORT == disc.s.event
     assert player.client.ps.pmove.pm_time == 20
     assert player.client.ps.pmove.delta_angles[1] == vectors.angle_to_short(90)
 

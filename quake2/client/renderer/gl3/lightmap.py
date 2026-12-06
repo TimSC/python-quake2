@@ -17,7 +17,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import state, vertices
 from quake2.engine import printing
-from quake2.shared import shared
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
+from quake2.shared.limits import MAX_LIGHTSTYLES
 
 if TYPE_CHECKING:
     pass
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
 # the light styles the lightmaps are built with: all at full light
-_full_light_styles = [scene.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
+_full_light_styles = [scene.LightStyle() for _ in range(MAX_LIGHTSTYLES)]
 
 
 def build_polygon_from_surface(brush: Any, surface: ref_shared.Surface) -> None:
@@ -69,7 +70,7 @@ class Lightmaps:
                             lms.lightmap_buffers[i])
         lms.current_lightmap_texture += 1
         if lms.current_lightmap_texture == state.MAX_LIGHTMAPS:
-            printing.error(shared.ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
+            printing.error(ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
 
     def create_surface_lightmap(self, surface: ref_shared.Surface) -> None:
         """Places the surface's lightmap in a block (the next if this one is full)
@@ -85,7 +86,7 @@ class Lightmaps:
             self.init_block()
             place = blocks.alloc(width, height)
             if place is None:
-                printing.error(shared.ERR_FATAL,
+                printing.error(ERR_FATAL,
                                f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
         surface.light_s, surface.light_t = place
         surface.lightmap_texture = self.lightmaps.current_lightmap_texture

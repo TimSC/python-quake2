@@ -16,7 +16,7 @@ from quake2.client.vid import vid
 from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import shared
+from quake2.shared.limits import CS_CDTRACK
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -365,7 +365,7 @@ class OptionsMenu:
         client = self.client
         client.music.stop()
         if client.persistent.state == state.ConnectionState.ACTIVE:
-            client.music.play_track(client.level.configstrings[shared.CS_CDTRACK], True, True)
+            client.music.play_track(client.level.configstrings[CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
         engine.cvars.set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")

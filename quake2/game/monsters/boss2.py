@@ -48,6 +48,8 @@ from quake2.game.monsters.common import flymonster_start, monster_fire_bullet, m
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_yaw
 from quake2.shared import vectors
+from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_SLIME, CONTENTS_SOLID
+from quake2.shared.game_api import ATTN_NONE, CHAN_VOICE
 from quake2.shared.monster_flashes import (
     MONSTER_FLASH_OFFSET,
     MZ2_BOSS2_MACHINEGUN_L1,
@@ -56,14 +58,6 @@ from quake2.shared.monster_flashes import (
     MZ2_BOSS2_ROCKET_2,
     MZ2_BOSS2_ROCKET_3,
     MZ2_BOSS2_ROCKET_4,
-)
-from quake2.shared.shared import (
-    ATTN_NONE,
-    CHAN_VOICE,
-    CONTENTS_LAVA,
-    CONTENTS_MONSTER,
-    CONTENTS_SLIME,
-    CONTENTS_SOLID,
 )
 
 if TYPE_CHECKING:
@@ -77,7 +71,7 @@ sounds = Sounds(pain1="bosshovr/bhvpain1.wav", pain2="bosshovr/bhvpain2.wav",
 def boss2_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random() < 0.5:
+    if local.random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
 
 
@@ -169,7 +163,7 @@ def boss2_attack(game: "Game", self: Any) -> None:
     if range_ <= 125:
         self.monsterinfo.currentmove = boss2_move_attack_pre_mg
     else:
-        if local.random() <= 0.6:
+        if local.random(game) <= 0.6:
             self.monsterinfo.currentmove = boss2_move_attack_pre_mg
         else:
             self.monsterinfo.currentmove = boss2_move_attack_rocket
@@ -185,7 +179,7 @@ def boss2_reattack_mg(game: "Game", self: Any) -> None:
     if not self:
         return
     if infront(self, self.enemy):
-        if local.random() <= 0.7:
+        if local.random(game) <= 0.7:
             self.monsterinfo.currentmove = boss2_move_attack_mg
         else:
             self.monsterinfo.currentmove = boss2_move_attack_post_mg
@@ -278,12 +272,12 @@ def boss2_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.8
     else:
         return False
-    if local.random() < chance:
+    if local.random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random() < 0.3:
+        if local.random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT

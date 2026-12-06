@@ -12,7 +12,38 @@ from typing import TYPE_CHECKING
 from quake2.client import effects, state
 from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
-from quake2.shared import monster_flashes, rand, shared, vectors
+from quake2.shared import monster_flashes, rand, vectors
+from quake2.shared.effects import (
+    MZ_BFG,
+    MZ_BLASTER,
+    MZ_BLASTER2,
+    MZ_BLUEHYPERBLASTER,
+    MZ_CHAINGUN1,
+    MZ_CHAINGUN2,
+    MZ_CHAINGUN3,
+    MZ_ETF_RIFLE,
+    MZ_GRENADE,
+    MZ_HEATBEAM,
+    MZ_HYPERBLASTER,
+    MZ_IONRIPPER,
+    MZ_LOGIN,
+    MZ_LOGOUT,
+    MZ_MACHINEGUN,
+    MZ_NUKE1,
+    MZ_NUKE2,
+    MZ_NUKE4,
+    MZ_NUKE8,
+    MZ_PHALANX,
+    MZ_RAILGUN,
+    MZ_RESPAWN,
+    MZ_ROCKET,
+    MZ_SHOTGUN,
+    MZ_SHOTGUN2,
+    MZ_SILENCED,
+    MZ_SSHOTGUN,
+    MZ_TRACKER,
+)
+from quake2.shared.game_api import ATTN_NONE, ATTN_NORM, CHAN_AUTO, CHAN_WEAPON
 from quake2.shared.monster_flashes import MONSTER_FLASH_OFFSET
 
 if TYPE_CHECKING:
@@ -44,11 +75,11 @@ class PlayerFlash:
 
 
 def _weapon(sound: str | Callable[[], str]) -> tuple[FlashSound, ...]:
-    return ((sound, shared.CHAN_WEAPON, 0),)
+    return ((sound, CHAN_WEAPON, 0),)
 
 
 def _with_reload(fire: str, reload: str) -> tuple[FlashSound, ...]:
-    return ((fire, shared.CHAN_WEAPON, 0), (reload, shared.CHAN_AUTO, 0.1))
+    return ((fire, CHAN_WEAPON, 0), (reload, CHAN_AUTO, 0.1))
 
 
 _YELLOW = (1, 1, 0)
@@ -57,44 +88,44 @@ _LOGIN_SOUND = _weapon("weapons/grenlf1a.wav")
 
 # MZ_*: the player's weapons (svc_muzzleflash)
 PLAYER_FLASHES: dict[int, PlayerFlash] = {
-    shared.MZ_BLASTER: PlayerFlash(_YELLOW, _weapon("weapons/blastf1a.wav")),
-    shared.MZ_BLUEHYPERBLASTER: PlayerFlash((0, 0, 1), _weapon("weapons/hyprbf1a.wav")),
-    shared.MZ_HYPERBLASTER: PlayerFlash(_YELLOW, _weapon("weapons/hyprbf1a.wav")),
-    shared.MZ_MACHINEGUN: PlayerFlash(_YELLOW, _weapon(_machinegun_sound)),
-    shared.MZ_SHOTGUN: PlayerFlash(
+    MZ_BLASTER: PlayerFlash(_YELLOW, _weapon("weapons/blastf1a.wav")),
+    MZ_BLUEHYPERBLASTER: PlayerFlash((0, 0, 1), _weapon("weapons/hyprbf1a.wav")),
+    MZ_HYPERBLASTER: PlayerFlash(_YELLOW, _weapon("weapons/hyprbf1a.wav")),
+    MZ_MACHINEGUN: PlayerFlash(_YELLOW, _weapon(_machinegun_sound)),
+    MZ_SHOTGUN: PlayerFlash(
         _YELLOW, _with_reload("weapons/shotgf1b.wav", "weapons/shotgr1b.wav")),
-    shared.MZ_SSHOTGUN: PlayerFlash(_YELLOW, _weapon("weapons/sshotf1b.wav")),
-    shared.MZ_CHAINGUN1: PlayerFlash((1, 0.25, 0), _weapon(_machinegun_sound), radius=200.0),
-    shared.MZ_CHAINGUN2: PlayerFlash(
-        (1, 0.5, 0), ((_machinegun_sound, shared.CHAN_WEAPON, 0),
-                      (_machinegun_sound, shared.CHAN_WEAPON, 0.05)),
+    MZ_SSHOTGUN: PlayerFlash(_YELLOW, _weapon("weapons/sshotf1b.wav")),
+    MZ_CHAINGUN1: PlayerFlash((1, 0.25, 0), _weapon(_machinegun_sound), radius=200.0),
+    MZ_CHAINGUN2: PlayerFlash(
+        (1, 0.5, 0), ((_machinegun_sound, CHAN_WEAPON, 0),
+                      (_machinegun_sound, CHAN_WEAPON, 0.05)),
         radius=225.0, duration=0.1),
-    shared.MZ_CHAINGUN3: PlayerFlash(
-        _YELLOW, ((_machinegun_sound, shared.CHAN_WEAPON, 0),
-                  (_machinegun_sound, shared.CHAN_WEAPON, 0.033),
-                  (_machinegun_sound, shared.CHAN_WEAPON, 0.066)),
+    MZ_CHAINGUN3: PlayerFlash(
+        _YELLOW, ((_machinegun_sound, CHAN_WEAPON, 0),
+                  (_machinegun_sound, CHAN_WEAPON, 0.033),
+                  (_machinegun_sound, CHAN_WEAPON, 0.066)),
         radius=250.0, duration=0.1),
-    shared.MZ_RAILGUN: PlayerFlash((0.5, 0.5, 1.0), _weapon("weapons/railgf1a.wav")),
-    shared.MZ_ROCKET: PlayerFlash(
+    MZ_RAILGUN: PlayerFlash((0.5, 0.5, 1.0), _weapon("weapons/railgf1a.wav")),
+    MZ_ROCKET: PlayerFlash(
         (1, 0.5, 0.2), _with_reload("weapons/rocklf1a.wav", "weapons/rocklr1b.wav")),
-    shared.MZ_GRENADE: PlayerFlash(
+    MZ_GRENADE: PlayerFlash(
         (1, 0.5, 0), _with_reload("weapons/grenlf1a.wav", "weapons/grenlr1b.wav")),
-    shared.MZ_BFG: PlayerFlash((0, 1, 0), _weapon("weapons/bfg__f1y.wav")),
-    shared.MZ_LOGIN: PlayerFlash((0, 1, 0), _LOGIN_SOUND, duration=1, login=True),
-    shared.MZ_LOGOUT: PlayerFlash((1, 0, 0), _LOGIN_SOUND, duration=1, login=True),
-    shared.MZ_RESPAWN: PlayerFlash(_YELLOW, _LOGIN_SOUND, duration=1.0, login=True),
-    shared.MZ_PHALANX: PlayerFlash((1, 0.5, 0.5), _weapon("weapons/plasshot.wav")),
-    shared.MZ_IONRIPPER: PlayerFlash((1, 0.5, 0.5), _weapon("weapons/rippfire.wav")),
-    shared.MZ_ETF_RIFLE: PlayerFlash((0.9, 0.7, 0), _weapon("weapons/nail1.wav")),
-    shared.MZ_SHOTGUN2: PlayerFlash(_YELLOW, _weapon("weapons/shotg2.wav")),
-    shared.MZ_HEATBEAM: PlayerFlash(_YELLOW, duration=100),
-    shared.MZ_BLASTER2: PlayerFlash((0, 1, 0), _weapon("weapons/blastf1a.wav")),
+    MZ_BFG: PlayerFlash((0, 1, 0), _weapon("weapons/bfg__f1y.wav")),
+    MZ_LOGIN: PlayerFlash((0, 1, 0), _LOGIN_SOUND, duration=1, login=True),
+    MZ_LOGOUT: PlayerFlash((1, 0, 0), _LOGIN_SOUND, duration=1, login=True),
+    MZ_RESPAWN: PlayerFlash(_YELLOW, _LOGIN_SOUND, duration=1.0, login=True),
+    MZ_PHALANX: PlayerFlash((1, 0.5, 0.5), _weapon("weapons/plasshot.wav")),
+    MZ_IONRIPPER: PlayerFlash((1, 0.5, 0.5), _weapon("weapons/rippfire.wav")),
+    MZ_ETF_RIFLE: PlayerFlash((0.9, 0.7, 0), _weapon("weapons/nail1.wav")),
+    MZ_SHOTGUN2: PlayerFlash(_YELLOW, _weapon("weapons/shotg2.wav")),
+    MZ_HEATBEAM: PlayerFlash(_YELLOW, duration=100),
+    MZ_BLASTER2: PlayerFlash((0, 1, 0), _weapon("weapons/blastf1a.wav")),
     # negative lights darken
-    shared.MZ_TRACKER: PlayerFlash((-1, -1, -1), _weapon("weapons/disint2.wav")),
-    shared.MZ_NUKE1: PlayerFlash((1, 0, 0), duration=100),
-    shared.MZ_NUKE2: PlayerFlash(_YELLOW, duration=100),
-    shared.MZ_NUKE4: PlayerFlash((0, 0, 1), duration=100),
-    shared.MZ_NUKE8: PlayerFlash((0, 1, 1), duration=100),
+    MZ_TRACKER: PlayerFlash((-1, -1, -1), _weapon("weapons/disint2.wav")),
+    MZ_NUKE1: PlayerFlash((1, 0, 0), duration=100),
+    MZ_NUKE2: PlayerFlash(_YELLOW, duration=100),
+    MZ_NUKE4: PlayerFlash((0, 0, 1), duration=100),
+    MZ_NUKE8: PlayerFlash((0, 1, 1), duration=100),
 }
 
 
@@ -110,7 +141,7 @@ def _read_entity(caller: str) -> int:
 class MonsterFlash:
     color: tuple[float, float, float]
     sound: str | Callable[[], str] | None = None
-    attenuation: float = shared.ATTN_NORM
+    attenuation: float = ATTN_NORM
     puff: bool = False  # a puff of particles
     smoke: bool = False  # smoke and a flash
     radius: tuple[float, int] | None = None  # replaces the light's: base + (rand & mask)
@@ -141,7 +172,7 @@ def _monster_flashes() -> dict[int, MonsterFlash]:
          MonsterFlash(_YELLOW, "infantry/infatck1.wav", **gun)),
         (("BOSS2_MACHINEGUN_L1 BOSS2_MACHINEGUN_L2 BOSS2_MACHINEGUN_L3 BOSS2_MACHINEGUN_L4 "
           "BOSS2_MACHINEGUN_L5 CARRIER_MACHINEGUN_L1 CARRIER_MACHINEGUN_L2"),
-         MonsterFlash(_YELLOW, "infantry/infatck1.wav", shared.ATTN_NONE, **gun)),
+         MonsterFlash(_YELLOW, "infantry/infatck1.wav", ATTN_NONE, **gun)),
         (("SOLDIER_BLASTER_1 SOLDIER_BLASTER_2 SOLDIER_BLASTER_3 SOLDIER_BLASTER_4 "
           "SOLDIER_BLASTER_5 SOLDIER_BLASTER_6 SOLDIER_BLASTER_7 SOLDIER_BLASTER_8 "
           "TURRET_BLASTER"),
@@ -232,8 +263,8 @@ class MuzzleFlashes:
         """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
         entity = _read_entity("CL_AddMuzzleFlash")
         weapon = engine.net_message.read_byte()
-        silenced = weapon & shared.MZ_SILENCED
-        weapon &= ~shared.MZ_SILENCED
+        silenced = weapon & MZ_SILENCED
+        weapon &= ~MZ_SILENCED
         player = self.client.alloc_entity(entity)
         if not player:
             return
@@ -262,7 +293,7 @@ class MuzzleFlashes:
             name = sound if isinstance(sound, str) else sound()
             self.client.sound.start_sound(None, entity, channel, self.client.sound.register(name),
                                           volume,
-                                 shared.ATTN_NORM, offset)
+                                 ATTN_NORM, offset)
         if kind.login:
             self.client.effects.logout_effect(player.current.origin, weapon)
 
@@ -308,5 +339,5 @@ class MuzzleFlashes:
             self.client.temp_entities.smoke_and_flash(origin)
         if kind.sound:
             name = kind.sound if isinstance(kind.sound, str) else kind.sound()
-            self.client.sound.start_sound(None, entity, shared.CHAN_WEAPON,
+            self.client.sound.start_sound(None, entity, CHAN_WEAPON,
                                           self.client.sound.register(name), 1, kind.attenuation, 0)
