@@ -454,6 +454,8 @@ def SV_Loadgame_f ():
 	dir = cmdparser.Cmd_Argv(1)
 	if (".." in dir) or ("/" in dir) or ("\\" in dir):
 		clientserver.Com_Printf ("Bad savedir.\n")
+		# Q2PORT: the C prints this and goes on, so a name could reach outside the save directory
+		return
 
 	# make sure the server.ssv file exists
 	name = "{}/save/{}/server.ssv".format(filesystem.FS_Gamedir(), cmdparser.Cmd_Argv(1))
@@ -513,6 +515,8 @@ def SV_Savegame_f ():
 	dir = cmdparser.Cmd_Argv(1)
 	if (".." in dir) or ("/" in dir) or ("\\" in dir):
 		clientserver.Com_Printf ("Bad savedir.\n")
+		# Q2PORT: the C prints this and goes on, so a name could reach outside the save directory
+		return
 
 	clientserver.Com_Printf ("Saving game...\n")
 

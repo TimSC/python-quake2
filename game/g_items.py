@@ -40,7 +40,7 @@ from game.header.local import MOVETYPE_TOSS, FL_RESPAWN, FL_POWER_ARMOR, FL_TEAM
 from game.header.game import SVF_NOCLIENT
 from common.header import shared
 from common.shared import shared as shared_c
-from common.shared import rand
+from game.game_rand import rand
 from game.header import local
 from game.player import weapon as p_weapon
 

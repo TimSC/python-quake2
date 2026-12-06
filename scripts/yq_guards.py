@@ -12,7 +12,7 @@ Each guard goes before the first statement of the Python function, after its
 banner and C-locals strings. Functions that already test the same condition
 near their top are left alone.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

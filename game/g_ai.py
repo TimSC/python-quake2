@@ -26,7 +26,7 @@ The basic AI functions like enemy detection, attacking and so on.
 from __future__ import annotations
 
 import numpy as np
-from common.shared import rand
+from game.game_rand import rand
 
 from game import g_main
 from game import g_utils

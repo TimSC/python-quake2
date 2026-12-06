@@ -36,7 +36,7 @@ from game.header.local import DAMAGE_NO_PROTECTION, MOD_TELEFRAG
 from common.header import shared
 from common.shared import shared as shared_c
 from game.header import local
-from common.shared import rand
+from game.game_rand import rand
 
 """
 #include "header/local.h"

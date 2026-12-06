@@ -8,7 +8,7 @@ usage: yq_savetables.py
 The C lists hold function and mmove_t pointers; the Python lists hold their
 names, and savegame.py finds the objects by name when it first needs them.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

@@ -27,6 +27,7 @@ a network / internal communication datagram.
 """
 from __future__ import annotations
 
+import socket
 import struct
 from backends.unix import network
 from common.header import common as common_h
@@ -87,7 +88,8 @@ def SV_SetMaster_f ():
 			continue
 		sv_main.master_adr[slot] = adr
 		if sv_main.master_adr[slot].port == 0:
-			sv_main.master_adr[slot].port = shared_c.BigShort (common_h.PORT_MASTER)
+			# Q2PORT: the port's BigShort unpacks bytes; the C wants PORT_MASTER in network order
+			sv_main.master_adr[slot].port = socket.htons (common_h.PORT_MASTER)
 
 		clientserver.Com_Printf ("Master server at %s\n", network.NET_AdrToString (sv_main.master_adr[slot]))
 

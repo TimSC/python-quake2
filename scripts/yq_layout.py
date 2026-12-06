@@ -10,7 +10,7 @@ Needs gcc and pahole. The layout comes from compiling Yamagi's headers
 with debug info; the generated module is checked in, so the game itself
 needs neither.
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

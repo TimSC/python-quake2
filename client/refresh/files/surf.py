@@ -103,10 +103,11 @@ def BOX_ON_PLANE_SIDE(emins, emaxs, p): #macro (returns int)
 	# the C macro handles axial planes inline and delegates the general
 	# case to BoxOnPlaneSide
 	if p.type < 3:
+		# Q2PORT: the bits 1 and 2, as the C macro (this gave SIDE_FRONT and SIDE_BACK, 0 and 1)
 		if p.dist <= emins[p.type]:
-			return ref_shared.SIDE_FRONT
+			return 1
 		if p.dist >= emaxs[p.type]:
-			return ref_shared.SIDE_BACK
+			return 2
 		return 3
 	return shared_c.BoxOnPlaneSide(emins, emaxs, p)
 
@@ -117,7 +118,7 @@ def BOX_ON_PLANE_SIDE(emins, emaxs, p): #macro (returns int)
 def R_CullBox(mins, maxs, frustum): #vec3_t, vec3_t, cplane_t * (returns qboolean)
 
 	for i in range(4):
-		if BOX_ON_PLANE_SIDE(mins, maxs, frustum[i]) == ref_shared.SIDE_ON:
+		if BOX_ON_PLANE_SIDE(mins, maxs, frustum[i]) == 2:
 			return True
 
 	return False

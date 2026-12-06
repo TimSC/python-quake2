@@ -1,5 +1,5 @@
 from __future__ import annotations
-from common.shared import rand
+from game.game_rand import rand
 
 import numpy as np
 from game import g_main, g_utils, g_monster, g_misc, g_ai

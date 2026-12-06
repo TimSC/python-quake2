@@ -43,7 +43,7 @@ later.
 
 Until the move is finished, parts of the port still follow id's 3.21 source
 in `quake2-original/`, which is kept unmodified as a reference. The plan and
-progress are in [docs/yquake2_plan.md](docs/yquake2_plan.md).
+progress are in [devdocs/yquake2_plan.md](devdocs/yquake2_plan.md).
 
 ## Other branches
 

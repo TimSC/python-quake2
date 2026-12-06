@@ -1035,7 +1035,8 @@ def initUBOs (): #void
 	def _gen_ubo(data):
 		buf = GL.glGenBuffers (1)
 		GL.glBindBuffer (GL.GL_UNIFORM_BUFFER, buf)
-		GL.glBufferData (GL.GL_UNIFORM_BUFFER, len(data), data, GL.GL_DYNAMIC_DRAW)
+		# Q2PORT: the size in bytes, as the C's sizeof (len gave the count of floats)
+		GL.glBufferData (GL.GL_UNIFORM_BUFFER, data.nbytes, data, GL.GL_DYNAMIC_DRAW)
 		return buf
 
 	gl3state.uniCommonUBO = _gen_ubo (gl3state.uniCommonData)

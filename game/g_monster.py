@@ -26,7 +26,7 @@ Monster utility functions.
 from __future__ import annotations
 
 import numpy as np
-from common.shared import rand
+from game.game_rand import rand
 
 import math
 from game import g_main

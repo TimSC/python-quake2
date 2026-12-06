@@ -24,7 +24,7 @@ The insane earth soldiers.
 =======================================================================
 """
 from __future__ import annotations
-from common.shared import rand
+from game.game_rand import rand
 
 import numpy as np
 from game import g_main

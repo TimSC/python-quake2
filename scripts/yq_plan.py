@@ -10,7 +10,7 @@ usage:
             Yamagi home is elsewhere stay with their module's main target for now
 --override  force a symbol's target (e.g. "TO_SHORT=common/shared/shared.py")
 
-See docs/yquake2_plan.md.
+See devdocs/yquake2_plan.md.
 """
 from __future__ import annotations
 

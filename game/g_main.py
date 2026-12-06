@@ -28,7 +28,8 @@ from __future__ import annotations
 from game.savegame import savegame
 from game import g_utils, g_ai, g_monster, g_phys
 from game import g_spawn, g_cmds, g_svcmds, g_misc
-from common.shared import rand
+from game import game_rand
+from game.game_rand import rand
 from common.shared.shared import Q_stricmp
 from common.header.shared import DF_SAME_LEVEL, PRINT_HIGH
 from common.header import shared
@@ -176,6 +177,8 @@ def GetGameAPI (gimport): #game_import_t * (returns game_export_t *)
 
 	#glob.edict_size = sizeof(edict_t)
 
+	# Q2PORT: the game's generator starts as a freshly loaded library's (the game stays imported)
+	game_rand.reset()
 	rand.randk_seed()
 
 	return glob

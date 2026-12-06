@@ -24,7 +24,7 @@ HUD, deathmatch scoreboard, help computer and intermission stuff.
 =======================================================================
 """
 from __future__ import annotations
-from common.shared import rand
+from game.game_rand import rand
 
 from game import g_main, g_utils, g_items
 from game.header.game import solid_t

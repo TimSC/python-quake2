@@ -35,7 +35,7 @@ far too slow. Avoid "cleanup" refactors and renaming.
 
 On the `yquake2` branch the port is moving from id's source to Yamagi
 Quake II (`yquake2/src/`, pinned at git `4e2ad5e7`), one group at a time
-(see `docs/yquake2_plan.md`). Moved code follows Yamagi's layout:
+(see `devdocs/yquake2_plan.md`). Moved code follows Yamagi's layout:
 
 - Each Yamagi `.c` file becomes a `.py` file at the same path under the
   repo root: `yquake2/src/common/shared/shared.c` becomes

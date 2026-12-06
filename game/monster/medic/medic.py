@@ -25,7 +25,7 @@ Medic.
 """
 from __future__ import annotations
 
-from common.shared import rand
+from game.game_rand import rand
 
 import numpy as np
 from game import g_main, g_ai, g_spawn

@@ -34,7 +34,7 @@ from game import g_weapon
 from game.header.game import SVF_NOCLIENT
 from common.header import shared
 from common.shared import shared as shared_c
-from common.shared import rand
+from game.game_rand import rand
 from game.header import local
 from game.monster.misc import player as player_h
 from game import g_items

@@ -30,7 +30,7 @@ import time
 import numpy as np
 from common.header import shared
 from common.shared import shared as shared_c
-from common.shared import rand
+from game.game_rand import rand
 from game import g_main
 from game import g_utils
 from game import g_combat

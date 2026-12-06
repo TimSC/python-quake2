@@ -49,7 +49,7 @@ from common.header.shared import multicast_t, CHAN_VOICE, CHAN_WEAPON, ATTN_NORM
 from common.shared.shared import vec3_origin
 from common.header import shared
 from common.shared import shared as shared_c
-from common.shared import rand
+from game.game_rand import rand
 from game.header import local
 from game.player import weapon as p_weapon
 MULTICAST_PVS = multicast_t.MULTICAST_PVS.value

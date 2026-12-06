@@ -24,7 +24,7 @@ The "camera" through which the player looks into the game.
 =======================================================================
 """
 from __future__ import annotations
-from common.shared import rand
+from game.game_rand import rand
 
 import math
 import numpy as np

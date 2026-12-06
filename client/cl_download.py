@@ -186,6 +186,9 @@ def CL_RequestNextDownload(): #void
 					pheader = files_h.dmdl_t() # (dmdl_t *)precache_model
 					pheader.load(cl_main.precache_model)
 					if pheader.version != files_h.ALIAS_VERSION: # LittleLong (pheader->version)
+						# Q2PORT: the C keeps the model here, and reads the next model's skins from it
+						filesystem.FS_FreeFile(cl_main.precache_model)
+						cl_main.precache_model = None
 						cl_main.precache_check += 1
 						cl_main.precache_model_skin = 0
 						continue # couldn't load it

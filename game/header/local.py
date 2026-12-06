@@ -28,7 +28,7 @@ from __future__ import annotations
 from enum import Enum
 import math
 import numpy as np
-from common.shared import rand
+from game.game_rand import rand
 
 """
 #include "../../common/header/shared.h"
