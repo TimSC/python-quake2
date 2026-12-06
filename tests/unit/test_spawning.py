@@ -26,8 +26,8 @@ def test_new_lines_in_strings():
 def game(monkeypatch):
     log = []
     gi = SimpleNamespace(dprintf=lambda fmt, *a: log.append(fmt % a if a else fmt))
-    monkeypatch.setattr(spawn.main, "gi", gi, raising=False)
-    monkeypatch.setattr(spawn.main, "st", local.SpawnTemp(), raising=False)
+    monkeypatch.setattr(spawn.main.game, "gi", gi, raising=False)
+    monkeypatch.setattr(spawn.main.game, "spawn_temp", local.SpawnTemp(), raising=False)
     return SimpleNamespace(log=log, monkeypatch=monkeypatch)
 
 
@@ -44,7 +44,7 @@ def test_parsing_fields(game):
     spawn.parse_field("count", "7", ent)
     assert ent.count == 7
     spawn.parse_field("sky", "space", ent)  # a spawn temporary
-    assert spawn.main.st.sky == "space"
+    assert spawn.main.game.spawn_temp.sky == "space"
     spawn.parse_field("colour", "red", ent)
     assert game.log[-1] == "'colour' is not a field. Value is 'red'\n"
 
@@ -66,7 +66,7 @@ def test_entity_string_errors(game, data, message):
     def error(fmt, *args):
         raise RuntimeError(fmt % args)
 
-    game.monkeypatch.setattr(spawn.main.gi, "error", error, raising=False)
+    game.monkeypatch.setattr(spawn.main.game.gi, "error", error, raising=False)
     with pytest.raises(RuntimeError) as raised:
         list(spawn._entities(data))
     assert str(raised.value) == message
@@ -81,9 +81,9 @@ def test_entity_string_errors(game, data, message):
     (0, 2, local.SPAWNFLAG_NOT_MEDIUM, False),
 ])
 def test_left_out_by_skill_and_deathmatch(game, deathmatch, skill, flags, left_out):
-    game.monkeypatch.setattr(spawn.main, "deathmatch", SimpleNamespace(value=deathmatch),
+    game.monkeypatch.setattr(spawn.main.game, "deathmatch", SimpleNamespace(value=deathmatch),
                              raising=False)
-    game.monkeypatch.setattr(spawn.main, "skill", SimpleNamespace(value=skill),
+    game.monkeypatch.setattr(spawn.main.game, "skill", SimpleNamespace(value=skill),
                              raising=False)
     assert spawn._inhibited(SimpleNamespace(spawnflags=flags)) == left_out
 
@@ -94,8 +94,8 @@ def test_teams_chain_to_their_master(game):
         edicts[i].inuse = True
         edicts[i].team = team
     edicts[4].inuse = False
-    game.monkeypatch.setattr(spawn.main, "g_edicts", edicts, raising=False)
-    game.monkeypatch.setattr(spawn.main, "glob", SimpleNamespace(num_edicts=5),
+    game.monkeypatch.setattr(spawn.main.game, "edicts", edicts, raising=False)
+    game.monkeypatch.setattr(spawn.main.game, "exports", SimpleNamespace(num_edicts=5),
                              raising=False)
     spawn.find_teams()
     master = edicts[1]
@@ -144,7 +144,7 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
                         ("coop", SimpleNamespace(value=0)),
                         ("maxclients", SimpleNamespace(value=4)),
                         ("level", SimpleNamespace(mapname="base1"))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     from quake2.game import items
     from quake2.game.player import death
 
@@ -159,4 +159,4 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
     assert configstrings[shared.CS_LIGHTS + 63] == "a"
     statusbar = spawn.dm_statusbar if deathmatch else spawn.single_statusbar
     assert configstrings[shared.CS_STATUSBAR] == statusbar
-    assert main.level.level_name == "base1" and main.level.pic_health == len("i_health")
+    assert main.game.level.level_name == "base1" and main.game.level.pic_health == len("i_health")

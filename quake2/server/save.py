@@ -21,7 +21,7 @@ import os
 import shutil
 import time
 
-from quake2.engine import collision, filesystem, printing, shared
+from quake2.engine import filesystem, printing, shared
 from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import context, init, state
@@ -138,7 +138,7 @@ def write_level_file() -> None:
         printing.printf("Failed to open %s\n", name)
         return
     f.write(configstrings_blob())
-    collision.world.write_portal_state(f)
+    engine.collision.write_portal_state(f)
     f.close()
 
     # Yamagi changes the working directory and passes a relative name; the
@@ -158,7 +158,7 @@ def read_level_file() -> None:
 
     strings = parse_configstrings(filesystem.read(CONFIGSTRINGS_SIZE, f))
     init.sv.configstrings[:shared.MAX_CONFIGSTRINGS] = strings
-    collision.world.read_portal_state(f)
+    engine.collision.read_portal_state(f)
     filesystem.close_file(f)
 
     context.server.game.read_level(f"{_save_dir('current')}/{init.sv.name}.sav")

@@ -58,7 +58,6 @@ class _Engine:
 
     _modules = {
         "cl_main": "quake2.client.main", "client_h": "quake2.client.state",
-        "sound_c": "quake2.client.sound.sound",
         "common_h": "quake2.engine.protocol",
         "shared": "quake2.engine.shared",
         "rand": "quake2.engine.rand", "clientserver": "quake2.engine.printing",
@@ -116,9 +115,8 @@ class MusicPlayer:
             music_dirs = [game + "/music/", "music/", base + "/music/"]
         game_type = {"xatrix": GameType.XATRIX, "rogue": GameType.ROGUE}.get(game,
                                                                               GameType.OTHER)
-        filesystem = E.filesystem
         for music_dir in music_dirs:
-            raw_path = filesystem.fs.next_raw_path(None)
+            raw_path = engine.filesystem.next_raw_path(None)
             while raw_path is not None:
                 directory = f"{raw_path}/{music_dir}"
                 if os.path.isdir(directory):
@@ -132,7 +130,7 @@ class MusicPlayer:
                             self._collect(lambda i, d=directory, p=pattern:
                                           f"{d}{p}{gog_track(i, game_type):02d}.ogg", 2)
                             return
-                raw_path = filesystem.fs.next_raw_path(raw_path)
+                raw_path = engine.filesystem.next_raw_path(raw_path)
         _print("No Ogg Vorbis music tracks have been found, so there will be no music.\n")
 
     def _collect(self, name_of, first: int) -> None:
@@ -151,7 +149,7 @@ class MusicPlayer:
         count = self.file.read(samples)
         if count > 0:
             self.numsamples += count
-            E.sound_c.system.raw_samples(count, self.file.sample_rate, 2, self.file.channels,
+            E.cl_main.client.sound.raw_samples(count, self.file.sample_rate, 2, self.file.channels,
                                    samples.tobytes(), volume)
         else:
             # Not stop(): that would flush the queued samples (about 12 seconds
@@ -176,10 +174,10 @@ class MusicPlayer:
                 self.toggle_playback()
             self.pausewithgame.modified = False
 
-        if self.status == MusicStatus.PLAY and E.sound_c.system.started:
+        if self.status == MusicStatus.PLAY and E.cl_main.client.sound.started:
             # Keep 256 OpenAL buffers (about 12 seconds) more than the ones
             # active, against underruns; active_buffers counts sfx and music.
-            backend = E.sound_c.system.backend
+            backend = E.cl_main.client.sound.backend
             if self.numbufs == 0 or backend.active_buffers < self.numbufs - 256:
                 self.numbufs = backend.active_buffers + 256
             while backend.active_buffers <= self.numbufs:
@@ -197,11 +195,11 @@ class MusicPlayer:
     def play_track(self, track: str, cdtrack: bool, immediate: bool) -> None:
         """Play the file music/<track> if there is one, else CD track number
         <track> (or, with ogg_shuffle, the next or a random one)."""
-        if not E.sound_c.system.started or not self.started:
+        if not E.cl_main.client.sound.started or not self.started:
             return
 
         path = None
-        while (path := E.filesystem.fs.next_path(path)) is not None:
+        while (path := engine.filesystem.next_path(path)) is not None:
             name = f"{path}/music/{track}"
             f = E.filesystem.open_regular(name, "rb")
             if f is None:
@@ -299,7 +297,7 @@ class MusicPlayer:
     def stop(self) -> None:
         if self.status == MusicStatus.STOP:
             return
-        backend = E.sound_c.system.backend
+        backend = E.cl_main.client.sound.backend
         if backend is not None:
             backend.unqueue_raw_samples()
         self.file.close()
@@ -311,7 +309,7 @@ class MusicPlayer:
         if self.status == MusicStatus.PLAY:
             self.status = MusicStatus.PAUSE
             self.numbufs = 0
-            backend = E.sound_c.system.backend
+            backend = E.cl_main.client.sound.backend
             if backend is not None:
                 backend.unqueue_raw_samples()
         elif self.status == MusicStatus.PAUSE:
@@ -450,5 +448,3 @@ def load_as_wav(filename: str):
     return info, buffer
 
 
-# the process's music player, as there is one audio device
-player = MusicPlayer()

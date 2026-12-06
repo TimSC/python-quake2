@@ -6,7 +6,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import main, temp_entities
-from quake2.engine import netchan
+from quake2.engine.engine import engine
 from quake2.engine import shared
 from quake2.engine.messages import SizeBuffer
 
@@ -70,7 +70,7 @@ def test_parse_reads_a_puff(monkeypatch):
     effect = lambda *args: puffs.append(args)  # noqa: E731
     monkeypatch.setitem(temp_entities.PUFFS, shared.TempEvent.BLOOD,
                         (effect, 0xE8, 60, None))
-    monkeypatch.setattr(netchan, "net_message", message(
+    monkeypatch.setattr(engine, "net_message", message(
         (SizeBuffer.write_byte, shared.TempEvent.BLOOD),
         (SizeBuffer.write_pos, np.array([8, -16, 32.5], dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
@@ -79,12 +79,12 @@ def test_parse_reads_a_puff(monkeypatch):
     pos, direction, color, count = puffs[0]
     assert pos.tolist() == [8, -16, 32.5] and direction.tolist() == [0, 0, 1]
     assert (color, count) == (0xE8, 60)
-    assert netchan.net_message.readcount == netchan.net_message.cursize
+    assert engine.net_message.readcount == engine.net_message.cursize
 
 
 def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch):
     monkeypatch.setattr(main.cl, "time", 1000)
-    monkeypatch.setattr(temp_entities.sound_c.system, "start_sound", lambda *args: None)
+    monkeypatch.setattr(main.client.sound, "start_sound", lambda *args: None)
     tents = temp_entities.TempEntities()
     tents.models["lightning"] = model = object()
 
@@ -96,7 +96,7 @@ def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch
             (SizeBuffer.write_pos, np.array([x, 0, 0], dtype=np.float32)))
 
     for src, dest, x in ((1, 2, 64), (1, 3, 128), (1, 2, 256)):
-        monkeypatch.setattr(netchan, "net_message", lightning(src, dest, x))
+        monkeypatch.setattr(engine, "net_message", lightning(src, dest, x))
         tents.parse()
     used = [b for b in tents.beams if b.model is model]
     assert [(b.entity, b.dest_entity, b.end[0]) for b in used] == [(1, 2, 256), (1, 3, 128)]
@@ -108,20 +108,20 @@ def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
     tents = temp_entities.TempEntities()
     for s in tents.sustains:
         s.id = 1
-    monkeypatch.setattr(netchan, "net_message", message(
+    monkeypatch.setattr(engine, "net_message", message(
         (SizeBuffer.write_byte, shared.TempEvent.STEAM), (SizeBuffer.write_short, 7),
         (SizeBuffer.write_byte, 10), (SizeBuffer.write_pos, np.zeros(3, dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
         (SizeBuffer.write_byte, 0xE0), (SizeBuffer.write_short, 50),
         (SizeBuffer.write_long, 1000)))
     tents.parse()
-    assert netchan.net_message.readcount == netchan.net_message.cursize
+    assert engine.net_message.readcount == engine.net_message.cursize
     assert all(s.id == 1 for s in tents.sustains)
 
 
 def test_explosions_fade_and_are_freed(monkeypatch):
     added = []
-    scene = temp_entities.view.scene
+    scene = main.client.scene
     monkeypatch.setattr(scene, "add_entity", lambda ent: added.append(ent.frame))
     monkeypatch.setattr(scene, "add_light", lambda *args: None)
     monkeypatch.setattr(main.cl, "lerpfrac", 0.0)

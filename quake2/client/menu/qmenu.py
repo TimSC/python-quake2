@@ -16,7 +16,6 @@ from itertools import takewhile
 from typing import Any
 
 from quake2.client import key_numbers as kb
-from quake2.client import keyboard as cl_keyboard
 from quake2.client import main, screen
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
@@ -188,7 +187,8 @@ def clamp_cvar(low: float, high: float, value: float) -> float:
 
 def item_names(item: ListItem) -> list[str]:
     """A list item's names (the menus' lists end with a None, as the C's)."""
-    return list(takewhile(lambda name: name is not None, item.itemnames or ()))  # type: ignore[misc]
+    return list(takewhile(lambda name: name is not None,
+                          item.itemnames or ()))  # type: ignore[misc]
 
 
 def _blink() -> int:
@@ -363,7 +363,7 @@ def reset_field_cursor(menu: MenuFramework) -> None:
 
 def field_key(item: Field, key: int) -> bool:
     """Edits a text field; False for a key it doesn't take (the menu's then)."""
-    if cl_keyboard.keys.down[kb.K_CTRL]:
+    if main.client.keys.down[kb.K_CTRL]:
         if key == ord("l"):
             item.buffer = ""
             item.cursor = 0

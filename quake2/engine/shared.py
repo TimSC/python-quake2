@@ -417,6 +417,7 @@ MZ_NUKE2 = 37
 MZ_NUKE4 = 38
 MZ_NUKE8 = 39
 
+
 class TempEvent(IntEnum):
     """The temporary entities: effects at a place apart from any entity,
     sent as their own messages. The numbers are the protocol's (and 22 is

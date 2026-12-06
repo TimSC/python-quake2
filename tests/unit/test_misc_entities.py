@@ -38,7 +38,7 @@ def world(monkeypatch):
     main = misc.main
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0)),
                         ("deathmatch", SimpleNamespace(value=0)), ("sm_meat_index", 0)):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
 
     def spawn():
         ent = Edict()
@@ -49,8 +49,8 @@ def world(monkeypatch):
     monkeypatch.setattr(misc.utils, "spawn_optional", spawn)
     monkeypatch.setattr(misc.utils, "spawn", spawn)
     monkeypatch.setattr(misc.utils, "free_edict", freed.append)
-    monkeypatch.setattr(gibs, "gibsthisframe", 0)
-    monkeypatch.setattr(gibs, "debristhisframe", 0)
+    monkeypatch.setattr(main.game, "gibs_this_frame", 0)
+    monkeypatch.setattr(main.game, "debris_this_frame", 0)
     return SimpleNamespace(log=log, configstrings=configstrings, spawned=spawned, freed=freed,
                            monkeypatch=monkeypatch, main=main)
 

@@ -40,7 +40,7 @@ def game(monkeypatch):
                         ("coop", SimpleNamespace(value=0)),
                         ("dmflags", SimpleNamespace(value=0)),
                         ("skill", SimpleNamespace(value=1))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     monkeypatch.setattr(items.commands, "validate_selected_item", lambda client: None)
     monkeypatch.setattr(items.utils, "free_edict", lambda ent: log.append(("free", ent)))
     monkeypatch.setattr(items.utils, "use_targets", lambda ent, activator: None)
@@ -147,7 +147,7 @@ def test_health_sounds_by_size(game, count, sound):
 
 
 def test_a_dropped_quad_keeps_its_time(game):
-    game.main.deathmatch.value = 1
+    game.main.game.deathmatch.value = 1
     ent = player()
     # a dead player's (dropped, and the player's)
     quad = item_entity("Quad Damage", spawnflags=local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM,
@@ -161,7 +161,7 @@ def test_a_dropped_quad_keeps_its_time(game):
 
 
 def test_coop_keeps_the_keys_in_place(game):
-    game.main.coop.value = 1
+    game.main.game.coop.value = 1
     ent = player()
     key = item_entity("Blue Key")
     assert items.pickup_key(key, ent)
@@ -185,8 +185,8 @@ def test_bad_precache_strings_are_errors(game):
 @pytest.mark.parametrize(("name", "kept"), [("Shells", False), ("Grenades", True),
                                             ("BFG10K", False), ("Railgun", True)])
 def test_infinite_ammo_takes_away_ammo(game, name, kept):
-    game.main.deathmatch.value = 1
-    game.main.dmflags.value = shared.DF_INFINITE_AMMO
+    game.main.game.deathmatch.value = 1
+    game.main.game.dmflags.value = shared.DF_INFINITE_AMMO
     ent = item_entity(name)
     items.spawn_item(ent, ent.item)
     # as the C: the hand grenades, ammo and a weapon, stay

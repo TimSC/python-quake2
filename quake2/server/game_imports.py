@@ -12,7 +12,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from __future__ import annotations
 
 from quake2.client import screen
-from quake2.engine import collision, player_movement, printing, protocol, shared, vectors, zone
+from quake2.engine import player_movement, printing, protocol, shared, vectors
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import api
@@ -86,7 +86,7 @@ def setmodel(ent, name: str) -> None:
 
     ent.s.modelindex = init.model_index(name)
     if name[0] == "*":
-        model = collision.world.inline_model(name)
+        model = engine.collision.inline_model(name)
         vectors.vector_copy(model.mins, ent.mins)
         vectors.vector_copy(model.maxs, ent.maxs)
         world.link_edict(ent)
@@ -128,26 +128,26 @@ def _multicast_writer(write):
 
 def _in_set(p1, p2, cluster_set) -> bool:
     """Whether p2 is in p1's PVS or PHS, and a door doesn't close it off."""
-    leafnum = collision.world.point_leafnum(p1)
-    area1 = collision.world.leaf_area(leafnum)
-    mask = cluster_set(collision.world.leaf_cluster(leafnum))
+    leafnum = engine.collision.point_leafnum(p1)
+    area1 = engine.collision.leaf_area(leafnum)
+    mask = cluster_set(engine.collision.leaf_cluster(leafnum))
 
-    leafnum = collision.world.point_leafnum(p2)
-    cluster = collision.world.leaf_cluster(leafnum)
-    area2 = collision.world.leaf_area(leafnum)
+    leafnum = engine.collision.point_leafnum(p2)
+    cluster = engine.collision.leaf_cluster(leafnum)
+    area2 = engine.collision.leaf_area(leafnum)
     if cluster < 0 or not (mask[cluster >> 3] & (1 << (cluster & 7))):
         return False
-    return bool(collision.world.areas_connected(area1, area2))
+    return bool(engine.collision.areas_connected(area1, area2))
 
 
 def in_pvs(p1, p2) -> bool:
     """Whether p2 may be visible from p1 (gi.in_pvs)."""
-    return _in_set(p1, p2, collision.world.cluster_pvs)
+    return _in_set(p1, p2, engine.collision.cluster_pvs)
 
 
 def in_phs(p1, p2) -> bool:
     """Whether p2 may be heard from p1: at most one bounce away (gi.in_phs)."""
-    return _in_set(p1, p2, collision.world.cluster_phs)
+    return _in_set(p1, p2, engine.collision.cluster_phs)
 
 
 def start_sound(entity, channel: int, sound_num: int, volume: float, attenuation: float,
@@ -164,14 +164,14 @@ def tag_malloc(size: int, tag: int):
     if tag > USHRT_MAX or tag < 0:
         printing.printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
         tag = 0
-    return zone.memory.malloc(size, tag)
+    return engine.memory.malloc(size, tag)
 
 
 def free_tags(tag: int) -> None:
     if tag > USHRT_MAX or tag <= 0:
         printing.printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
         return
-    zone.memory.free_tags(tag)
+    engine.memory.free_tags(tag)
 
 
 def shutdown_game() -> None:
@@ -219,7 +219,7 @@ def _game_imports() -> api.GameImports:
         "write_dir": _multicast_writer(SizeBuffer.write_dir),
         "write_angle": _multicast_writer(SizeBuffer.write_angle),
         "tag_malloc": tag_malloc,
-        "tag_free": zone.memory.free,
+        "tag_free": engine.memory.free,
         "free_tags": free_tags,
         "cvar": engine.cvars.get,
         "cvar_set": engine.cvars.set,
@@ -229,8 +229,8 @@ def _game_imports() -> api.GameImports:
         "args": lambda: engine.commands.args,
         "add_command_string": engine.commands.add_text,
         "debug_graph": screen.debug_graph,
-        "set_area_portal_state": collision.world.set_area_portal_state,
-        "areas_connected": collision.world.areas_connected,
+        "set_area_portal_state": engine.collision.set_area_portal_state,
+        "areas_connected": engine.collision.areas_connected,
     }.items():
         setattr(gi, name, function)
     return gi

@@ -20,7 +20,6 @@ from quake2.engine import (
     filesystem,
     infostring,
     messages,
-    netchan,
     printing,
     protocol,
     shared,
@@ -111,7 +110,7 @@ def _print_overflowed_configstrings() -> None:
     if not overflow:
         return
     printing.printf("Failed to load %i resources: configstrings overflowed\n",
-                            len(overflow))
+                    len(overflow))
     for name in overflow:
         printing.printf("  %s\n", name)
 
@@ -191,7 +190,7 @@ def _configstrings(cl: state.Client) -> None:
 
     if i == start and i < shared.MAX_CONFIGSTRINGS:
         printing.printf("%s: skipping index %i: too big to send\n",
-                                "SV_Configstrings_f", i)
+                        "SV_Configstrings_f", i)
         i = _next_configstring(i, opt)
 
     if i < shared.MAX_CONFIGSTRINGS:
@@ -288,7 +287,7 @@ def _begin_download(cl: state.Client) -> None:
     cl.downloadcount = min(offset, cl.downloadsize)
 
     # maps from the game's own paks can't be downloaded
-    if not cl.download or (name.startswith("maps/") and filesystem.fs.file_from_protected_pak):
+    if not cl.download or (name.startswith("maps/") and engine.filesystem.file_from_protected_pak):
         printing.dprintf("Couldn't download %s to %s\n", name, cl.name)
         if cl.download:
             filesystem.free_file(cl.download)
@@ -402,7 +401,7 @@ def _read_move(cl: state.Client, msg: SizeBuffer) -> bool:
                                        cl.netchan.incoming_sequence)
     if calculated != checksum:
         printing.dprintf("Failed command checksum for %s (%d != %d)/%d\n",
-                                 cl.name, calculated, checksum, cl.netchan.incoming_sequence)
+                         cl.name, calculated, checksum, cl.netchan.incoming_sequence)
         return False
 
     if not init.server.cvars.paused.value:
@@ -424,7 +423,7 @@ def _read_move(cl: state.Client, msg: SizeBuffer) -> bool:
 def execute_client_message(cl: state.Client) -> None:
     """Reads the client's packet in net_message."""
     init.server.set_client(cl)
-    msg = netchan.net_message
+    msg = engine.net_message
 
     move_issued = False  # one move a packet
     string_commands = 0

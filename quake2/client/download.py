@@ -18,8 +18,7 @@ from typing import Any
 from q2data import FormatError
 from q2data import md2 as q2md2
 from quake2.client import main, parse, state, view
-from quake2.client.curl import download
-from quake2.engine import collision, filesystem, netchan, printing, protocol, shared, text
+from quake2.engine import filesystem, printing, protocol, shared, text
 from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import context
@@ -79,10 +78,6 @@ class Precacher:
         self.gamedir_for_filelist = False
         self.http_second_chance = True
         self.dont_restart_texture_stage = False
-
-
-# the client's precacher (one client per process)
-precacher = Precacher()
 
 
 def download_path(name: str) -> str:
@@ -149,11 +144,12 @@ def check_or_download(filename: str) -> bool:
     """True if the file is here (or is being fetched over HTTP); otherwise starts a
     download over the game connection and returns False."""
     # backslashes to slashes, mostly for Unix
+    precacher = main.client.precacher
     filename = filename.replace("\\", "/")
     if _filtered(filename):
         return True
     if not precacher.force_udp:
-        if download.http.queue_file(filename, precacher.gamedir_for_filelist):
+        if main.client.http_downloads.queue_file(filename, precacher.gamedir_for_filelist):
             # True keeps the checks feeding files: the HTTP connections
             # take many requests at once
             return True
@@ -187,6 +183,7 @@ def _model_skins(name: str) -> tuple[Any, bytes] | None:
 
 def _check_models() -> bool:
     """The models, and the skins inside them; False when a download started."""
+    precacher = main.client.precacher
     p = precacher
     configstrings = main.cl.configstrings
     if not context.server.cvars.allow_download_models.value:
@@ -203,7 +200,7 @@ def _check_models() -> bool:
             if not check_or_download(name):
                 return False
         # wait for the models to download before checking their skins
-        if download.http.pending():
+        if main.client.http_downloads.pending():
             return False
         if p.model is None:
             p.model = _model_skins(name)
@@ -227,6 +224,7 @@ def _check_models() -> bool:
 
 def _check_named(first: int, count: int, path: str, skip: str = "") -> bool:
     """The sounds or images: configstrings from ``first + 1`` (0 is blank)."""
+    precacher = main.client.precacher
     p = precacher
     configstrings = main.cl.configstrings
     if p.check == first:
@@ -243,6 +241,7 @@ def _check_named(first: int, count: int, path: str, skip: str = "") -> bool:
 
 def _check_player_files() -> bool:
     """Each player's model, weapon model and skin, and skin and icon."""
+    precacher = main.client.precacher
     p = precacher
     configstrings = main.cl.configstrings
     end = shared.CS_PLAYERSKINS + shared.MAX_CLIENTS * PLAYER_MULT
@@ -270,6 +269,7 @@ def _check_player_files() -> bool:
 
 def _check_configstrings() -> bool:
     """The files the configstrings name; False when a download started."""
+    precacher = main.client.precacher
     p = precacher
     cvars = context.server.cvars
     cl = main.cl
@@ -299,6 +299,7 @@ def _check_configstrings() -> bool:
 
 def _check_map_files() -> bool:
     """The sky's sides and the map's textures; False when a download started."""
+    precacher = main.client.precacher
     p = precacher
     cvars = context.server.cvars
     allowed = cvars.allow_download.value and cvars.allow_download_maps.value
@@ -317,8 +318,8 @@ def _check_map_files() -> bool:
         p.texture = 0
     if p.check == TEXTURE_CNT + 1:
         if allowed:
-            while p.texture < collision.world.numtexinfo:
-                name = collision.world.surfaces[p.texture].rname
+            while p.texture < engine.collision.numtexinfo:
+                name = engine.collision.surfaces[p.texture].rname
                 p.texture += 1
                 if not check_or_download(f"textures/{name}.wal"):
                     return False
@@ -328,14 +329,15 @@ def _check_map_files() -> bool:
 
 def _set_url_style() -> None:
     """The HTTP quirks for the fallback's iteration."""
+    precacher = main.client.precacher
     gamedir = main.cl.gamedir[:shared.MAX_QPATH - 1]
     if precacher.iteration == 0:
         # r1q2-style URLs
-        download.http.quirks.gamedir = gamedir
+        main.client.http_downloads.quirks.gamedir = gamedir
     elif precacher.iteration == 1:
         # q2pro-style URLs, and another try with the file list
-        download.http.quirks.gamedir = gamedir or protocol.BASEDIRNAME
-        download.http.quirks.filelist = True
+        main.client.http_downloads.quirks.gamedir = gamedir or protocol.BASEDIRNAME
+        main.client.http_downloads.quirks.filelist = True
         precacher.gamedir_for_filelist = True
     elif precacher.iteration == 2:
         # UDP
@@ -345,6 +347,7 @@ def _set_url_style() -> None:
 def request_next_download() -> None:
     """Checks the level's files from where the checks left off; when all are here, loads
     the level and tells the server to begin."""
+    precacher = main.client.precacher
     p = precacher
     cl = main.cl
     cls = main.cls
@@ -355,11 +358,11 @@ def request_next_download() -> None:
         p.check = ENV_CNT
     if not _check_configstrings():
         return
-    if download.http.pending():
+    if main.client.http_downloads.pending():
         return
-    if download.http.quirks.error:
+    if main.client.http_downloads.quirks.error:
         # there were download errors: start over, the next way
-        download.http.quirks.error = False
+        main.client.http_downloads.quirks.error = False
         p.iteration += 1
         p.reset()
         request_next_download()
@@ -368,18 +371,18 @@ def request_next_download() -> None:
     # the configstrings' files are here
     if not p.dont_restart_texture_stage:
         p.check = ENV_CNT + 1
-    _, map_checksum = collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
+    _, map_checksum = engine.collision.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
     # the server's is a signed int
     if map_checksum != text.parse_int(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
         printing.error(shared.ERR_DROP,
-                               "Local map version differs from server: %s != '%s'\n",
-                               map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
+                       "Local map version differs from server: %s != '%s'\n",
+                       map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
         return
-    if not _check_map_files() or download.http.pending():
+    if not _check_map_files() or main.client.http_downloads.pending():
         return
 
     p.finish_level()
-    download.http.quirks.filelist = True
+    main.client.http_downloads.quirks.filelist = True
     parse.register_sounds()
     view.prep_refresh()
     # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
@@ -408,7 +411,8 @@ def download_command() -> None:
 
 def parse_download() -> None:
     """Reads svc_download: a block of the file being downloaded."""
-    msg = netchan.net_message
+    precacher = main.client.precacher
+    msg = engine.net_message
     cls = main.cls
     p = precacher
     size = msg.read_short()

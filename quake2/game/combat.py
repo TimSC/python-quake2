@@ -40,7 +40,7 @@ ROCKET_JUMP_SCALE = 1600.0  # a player's own knockback: rocket jumps
 
 
 def _clear_shot(start: Any, end: Any, inflictor: Any) -> Any:
-    return main.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
+    return main.game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
 
 
 def can_damage(target: Any, inflictor: Any) -> bool:
@@ -74,8 +74,8 @@ def killed(target: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
     target.enemy = attacker
     dying_monster = target.svflags & SVF_MONSTER and target.deadflag != local.DEAD_DEAD
     if dying_monster and not target.monsterinfo.aiflags & local.AI_GOOD_GUY:
-        main.level.killed_monsters += 1
-        if main.coop.value and attacker.client:
+        main.game.level.killed_monsters += 1
+        if main.game.coop.value and attacker.client:
             attacker.client.resp.score += 1
         # a medic won't heal a monster it killed itself
         if attacker.classname == "monster_medic":
@@ -91,7 +91,7 @@ def killed(target: Any, inflictor: Any, attacker: Any, damage: int, point: Any) 
 
 def spawn_damage(kind: int, origin: Any, normal: Any) -> None:
     """The temporary entity for a hit: blood, sparks."""
-    gi = main.gi
+    gi = main.game.gi
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(kind)
     gi.write_position(origin)
@@ -143,7 +143,7 @@ def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: i
     # as the C: a hit too small to save anything still sparks
     saved = min(saved, damage)
     spawn_damage(sparks, point, normal)
-    ent.powerarmor_time = main.level.time + 0.2
+    ent.powerarmor_time = main.game.level.time + 0.2
     used = int(saved / damage_per_cell)
     if client:
         client.pers.inventory[index] -= used
@@ -237,9 +237,9 @@ def _friendly_fire(target: Any, attacker: Any, damage: int, mod: int) -> tuple[i
     # with teams in deathmatch, and in coop, teammates aren't hurt (with
     # no friendly fire), or the death is marked friendly fire; but one can
     # always hurt oneself, and the knockback is the same
-    dmflags = int(main.dmflags.value)
-    teams = main.deathmatch.value and dmflags & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS)
-    if target is not attacker and (teams or main.coop.value):
+    dmflags = int(main.game.dmflags.value)
+    teams = main.game.deathmatch.value and dmflags & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS)
+    if target is not attacker and (teams or main.game.coop.value):
         if commands.on_same_team(target, attacker):
             if dmflags & shared.DF_NO_FRIENDLY_FIRE:
                 return 0, mod
@@ -254,8 +254,8 @@ def _pain(target: Any, attacker: Any, knockback: int, take: int) -> None:
         if not target.monsterinfo.aiflags & local.AI_DUCKED and take:
             target.pain(target, attacker, knockback, take)
             # nightmare mode monsters don't go into pain frames often
-            if main.skill.value == local.SKILL_HARDPLUS:
-                target.pain_debounce_time = main.level.time + 5
+            if main.game.skill.value == local.SKILL_HARDPLUS:
+                target.pain_debounce_time = main.game.level.time + 5
     elif client:
         if not target.flags & local.FL_GODMODE and take:
             target.pain(target, attacker, knockback, take)
@@ -272,12 +272,12 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
     if not target or not inflictor or not attacker or not target.takedamage:
         return
     damage, mod = _friendly_fire(target, attacker, damage, mod)
-    main.means_of_death = mod
-    level = main.level
+    main.game.means_of_death = mod
+    level = main.game.level
     client = target.client
 
     # easy mode takes half damage
-    if main.skill.value == local.SKILL_EASY and main.deathmatch.value == 0 and client:
+    if main.game.skill.value == local.SKILL_EASY and main.game.deathmatch.value == 0 and client:
         damage = int(damage * 0.5) or 1
     sparks = TempEvent.BULLET_SPARKS if dflags & local.DAMAGE_BULLET else TempEvent.SPARKS
     # a surprised monster takes double
@@ -300,8 +300,9 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
         spawn_damage(sparks, point, normal)
     if client and client.invincible_framenum > level.framenum and protected:
         if target.pain_debounce_time < level.time:
-            main.gi.sound(target, shared.CHAN_ITEM, main.gi.soundindex("items/protect4.wav"),
-                            1, shared.ATTN_NORM, 0)
+            main.game.gi.sound(target, shared.CHAN_ITEM,
+                               main.game.gi.soundindex("items/protect4.wav"),
+                               1, shared.ATTN_NORM, 0)
             target.pain_debounce_time = level.time + 2
         take = 0
         saved = damage

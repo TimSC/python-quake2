@@ -18,12 +18,12 @@ def written(monkeypatch):
                          write_string=lambda s: out.append(("string", s)),
                          write_short=lambda v: out.append(("short", v)),
                          imageindex=lambda name: f"image:{name}")
-    monkeypatch.setattr(hud.main, "gi", gi, raising=False)
+    monkeypatch.setattr(hud.main.game, "gi", gi, raising=False)
     level = SimpleNamespace(framenum=1200, time=10.0, level_name="The Outer Base",
                             killed_monsters=3, total_monsters=22, found_goals=1,
                             total_goals=2, found_secrets=0, total_secrets=3,
                             intermissiontime=0, pic_health="image:i_health")
-    monkeypatch.setattr(hud.main, "level", level, raising=False)
+    monkeypatch.setattr(hud.main.game, "level", level, raising=False)
     return SimpleNamespace(out=out, level=level, monkeypatch=monkeypatch)
 
 
@@ -33,8 +33,8 @@ def players(written, scores, spectators=()):
                for i, score in enumerate(scores)]
     edicts = [None] + [SimpleNamespace(inuse=True) for _ in scores]
     game = SimpleNamespace(maxclients=len(scores), clients=clients)
-    written.monkeypatch.setattr(hud.main, "game", game, raising=False)
-    written.monkeypatch.setattr(hud.main, "g_edicts", edicts, raising=False)
+    written.monkeypatch.setattr(hud.main.game, "persistent", game, raising=False)
+    written.monkeypatch.setattr(hud.main.game, "edicts", edicts, raising=False)
     return edicts
 
 
@@ -62,9 +62,9 @@ def test_scoreboard_twelve_at_most_in_two_columns(written):
 
 
 def test_help_computer(written, monkeypatch):
-    monkeypatch.setattr(hud.main, "skill", SimpleNamespace(value=1.0), raising=False)
-    monkeypatch.setattr(hud.main, "game", SimpleNamespace(helpmessage1="Find the key",
-                                                            helpmessage2=""), raising=False)
+    monkeypatch.setattr(hud.main.game, "skill", SimpleNamespace(value=1.0), raising=False)
+    monkeypatch.setattr(hud.main.game, "persistent", SimpleNamespace(helpmessage1="Find the key",
+                                                                     helpmessage2=""), raising=False)
     hud.help_computer_message(SimpleNamespace())
     layout = written.out[1][1]
     assert 'string2 "medium"' in layout and 'cstring2 "The Outer Base"' in layout
@@ -77,7 +77,7 @@ def test_set_stats(written, monkeypatch):
     monkeypatch.setattr(items, "armor_index", lambda ent: 0)
     monkeypatch.setattr(items, "get_item_by_index", lambda index: None)
     monkeypatch.setattr(items.items, "items", [None, SimpleNamespace(icon="a_shells")])
-    monkeypatch.setattr(hud.main, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(hud.main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
     client = SimpleNamespace(
         ammo_index=1, pickup_msg_time=0.0, quad_framenum=0, invincible_framenum=1500,
         enviro_framenum=1300, breather_framenum=0, showscores=False, showhelp=True,

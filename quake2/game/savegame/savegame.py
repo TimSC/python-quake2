@@ -119,7 +119,7 @@ CVARS = (
 
 
 def _error(text: str, *args: Any) -> None:
-    main.gi.error(text, *args)
+    main.game.gi.error(text, *args)
 
 
 def _read(f: BinaryIO, n: int) -> bytes:
@@ -153,7 +153,7 @@ def _open(filename: str, mode: str, caller: str) -> BinaryIO | None:
 
 
 def find_spawntemp_field(key: str) -> Any:
-    """A map key that's a spawn temporary (g_main.st), or None."""
+    """A map key that's a spawn temporary (main.game.spawn_temp), or None."""
     return next((f for f in fields.SPAWN_TEMP if stringlib.caseless_equal(f.name, key)), None)
 
 
@@ -167,35 +167,35 @@ def find_spawn_field(key: str) -> Any:
 def _init_allocations() -> None:
     # the entities and clients, as many as the cvars say (at least one
     # player, and the world)
-    num_clients = int(main.maxclients.value)
-    num_edicts = int(main.maxentities.value)
-    gi = main.gi
+    num_clients = int(main.game.maxclients.value)
+    num_edicts = int(main.game.maxentities.value)
+    gi = main.game.gi
     if num_clients < 1:
         num_clients = 1
         gi.cvar_forceset("maxclients", "1")
     if num_edicts < num_clients + 1:
         num_edicts = num_clients + 1
         gi.cvar_forceset("maxentities", f"{num_clients + 1}")
-    main.g_edicts = [edict.Edict() for _ in range(num_edicts)]
-    main.game.maxentities = num_edicts
-    main.glob.edicts = main.g_edicts
-    main.glob.num_edicts = num_clients + 1
-    main.glob.max_edicts = num_edicts
-    main.game.clients = [edict.GameClient() for _ in range(num_clients)]
-    main.game.maxclients = num_clients
+    main.game.edicts = [edict.Edict() for _ in range(num_edicts)]
+    main.game.persistent.maxentities = num_edicts
+    main.game.exports.edicts = main.game.edicts
+    main.game.exports.num_edicts = num_clients + 1
+    main.game.exports.max_edicts = num_edicts
+    main.game.persistent.clients = [edict.GameClient() for _ in range(num_clients)]
+    main.game.persistent.maxclients = num_clients
 
 
 def init_game() -> None:
     """The game starts (a new game, or a load): the cvars, and a new game's
     state."""
-    gi = main.gi
+    gi = main.game.gi
     gi.dprintf("Game is starting up.\n")
     gi.dprintf("Game is %s built on %s.\n", local.GAMEVERSION, protocol.BUILD_DATE)
     for attribute, name, default, flags in CVARS:
         cvar = gi.cvar(name, default, flags)
         if attribute:
-            setattr(main, attribute, cvar)
-    main.game.__init__()
+            setattr(main.game, attribute, cvar)
+    main.game.persistent.__init__()
     items.items.reset()
     _init_allocations()
 
@@ -239,9 +239,9 @@ def _function_length(fn: Any, function_list: Any) -> int:
         return 0
     name = _function_name(fn, function_list)
     if not name:
-        main.gi.dprintf("%s: function at address %s not found in %s\n", "GetFuncLength",
-                          getattr(fn, "__name__", fn),
-                          function_list[0] if function_list else "unknown list")
+        main.game.gi.dprintf("%s: function at address %s not found in %s\n", "GetFuncLength",
+                             getattr(fn, "__name__", fn),
+                             function_list[0] if function_list else "unknown list")
         return 0
     return len(name) + 1
 
@@ -251,7 +251,7 @@ def _move_length(move: Any) -> int:
         return 0
     name = _name_of(move, functions.MOVES)
     if not name:
-        main.gi.dprintf("%s: mmove at address %s not found\n", "GetMmoveLength", move)
+        main.game.gi.dprintf("%s: mmove at address %s not found\n", "GetMmoveLength", move)
         return 0
     return len(name) + 1
 
@@ -309,7 +309,7 @@ def _pack(obj: Any, name: str, buf: bytearray, base: int) -> None:
         if not hasattr(obj, member):
             if (name, member) not in _missing:
                 _missing.add((name, member))
-                main.gi.dprintf("savegame: the port's %s has no %s\n", name, member)
+                main.game.gi.dprintf("savegame: the port's %s has no %s\n", name, member)
             continue
         value = getattr(obj, member)
         at = base + offset
@@ -391,7 +391,7 @@ def _field_in_place(field: Any, obj: Any, temp: bytearray, sd: StructDef) -> Non
     if field.type == FieldType.LSTRING:
         number = len(value.encode("latin-1", "replace")) + 1 if value else 0
     elif field.type == FieldType.EDICT:
-        number = -1 if value is None else main.g_edicts.index(value)
+        number = -1 if value is None else main.game.edicts.index(value)
     elif field.type == FieldType.ITEM:
         number = -1 if value is None else items.items.index(value)
     elif field.type == FieldType.FUNCTION:
@@ -460,8 +460,8 @@ def _read_function(f: BinaryIO, length: int, function_list: Any) -> Any:
     name = _read_name(f, length, NAME_SIZE)
     fn = _objects().get(name) if function_list and name in function_list[1] else None
     if not fn:
-        main.gi.dprintf("%s: function %s not found in %s\n", "ReadFunction", name,
-                          function_list[0] if function_list else "unknown list")
+        main.game.gi.dprintf("%s: function %s not found in %s\n", "ReadFunction", name,
+                             function_list[0] if function_list else "unknown list")
     return fn
 
 
@@ -471,7 +471,7 @@ def _read_move(f: BinaryIO, length: int) -> Any:
     name = _read_name(f, length, NAME_SIZE)
     move = _objects().get(name) if name in functions.MOVES else None
     if not move:
-        main.gi.dprintf("%s: mmove %s not found\n", "ReadMmove", name)
+        main.game.gi.dprintf("%s: mmove %s not found\n", "ReadMmove", name)
     return move
 
 
@@ -482,8 +482,8 @@ def _read_field(f: BinaryIO, field: Any, obj: Any, data: bytes, sd: StructDef) -
     if field.type == FieldType.LSTRING:
         value = _read_string(f, number)
     elif field.type == FieldType.EDICT:
-        value = None if number < 0 or number >= main.game.maxentities else (
-            main.g_edicts[number])
+        value = None if number < 0 or number >= main.game.persistent.maxentities else (
+            main.game.edicts[number])
     elif field.type == FieldType.ITEM:
         value = items.get_item_by_index(number)
     elif field.type == FieldType.FUNCTION:
@@ -574,17 +574,17 @@ def write_game(filename: str, autosave: bool) -> None:
     with f:
         _write_header(f)
         # the counts and the clients are set at the load
-        temp = _copy(main.game, GAME.layout)
+        temp = _copy(main.game.persistent, GAME.layout)
         for path, value in (("autosaved", autosave), ("maxclients", 0), ("maxentities", 0),
                             ("num_items", 0)):
             _set_int(temp, GAME.layout, path, value)
-        _write_struct(f, main.game, temp, GAME)
-        for client in main.game.clients[:main.game.maxclients]:
+        _write_struct(f, main.game.persistent, temp, GAME)
+        for client in main.game.persistent.clients[:main.game.persistent.maxclients]:
             _write_client(f, client)
 
 
 def _sanitize_game() -> None:
-    game = main.game
+    game = main.game.persistent
     # init_allocations sets these
     game.clients = None
     game.maxclients = 0
@@ -596,7 +596,7 @@ def _sanitize_game() -> None:
 
 
 def read_game(filename: str) -> None:
-    main.gi.free_tags(local.TAG_GAME)
+    main.game.gi.free_tags(local.TAG_GAME)
     f = _open(filename, "rb", "ReadGame")
     if f is None:
         return
@@ -607,10 +607,10 @@ def read_game(filename: str) -> None:
         if problem:
             _error("%s", problem)
             return
-        _read_struct(f, main.game, GAME, save_ver)
+        _read_struct(f, main.game.persistent, GAME, save_ver)
         _sanitize_game()
         _init_allocations()
-        for client in main.game.clients[:main.game.maxclients]:
+        for client in main.game.persistent.clients[:main.game.persistent.maxclients]:
             _read_client(f, client, save_ver)
 
 
@@ -624,8 +624,8 @@ def write_level(filename: str) -> None:
         return
     with f:
         _write_int(f, layout.LAYOUT[ENTITY.layout]["size"])  # to check at the load
-        _write_struct(f, main.level, _copy(main.level, LEVEL.layout), LEVEL)
-        for i, ent in enumerate(main.g_edicts[:main.glob.num_edicts]):
+        _write_struct(f, main.game.level, _copy(main.game.level, LEVEL.layout), LEVEL)
+        for i, ent in enumerate(main.game.edicts[:main.game.exports.num_edicts]):
             if ent.inuse:
                 _write_int(f, i)
                 _write_struct(f, ent, _copy(ent, ENTITY.layout), ENTITY)
@@ -633,11 +633,11 @@ def write_level(filename: str) -> None:
 
 
 def _sanitize_level() -> None:
-    level = main.level
+    level = main.game.level
     level.level_name = level.level_name[:shared.MAX_QPATH - 1]
     level.mapname = level.mapname[:shared.MAX_QPATH - 1]
     level.nextmap = level.nextmap[:shared.MAX_QPATH - 1]
-    level.pic_health = main.gi.imageindex("i_health")
+    level.pic_health = main.game.gi.imageindex("i_health")
     level.body_que %= local.BODY_QUEUE_SIZE
 
 
@@ -647,27 +647,27 @@ def read_level(filename: str) -> None:
     f = _open(filename, "rb", "ReadLevel")
     if f is None:
         return
-    gi = main.gi
+    gi = main.game.gi
     with f:
         gi.free_tags(local.TAG_LEVEL)
-        for ent in main.g_edicts:
+        for ent in main.game.edicts:
             ent.clear()
-        main.glob.num_edicts = int(main.maxclients.value) + 1
+        main.game.exports.num_edicts = int(main.game.maxclients.value) + 1
         if _read_int(f) != layout.LAYOUT[ENTITY.layout]["size"]:
             _error("%s: mismatched edict size", "ReadLevel")
             return
-        _read_struct(f, main.level, LEVEL, 0)
+        _read_struct(f, main.game.level, LEVEL, 0)
         _sanitize_level()
 
         while True:
             number = _read_int(f)
-            if number < -1 or number >= main.game.maxentities:
+            if number < -1 or number >= main.game.persistent.maxentities:
                 _error("%s: entnum out of bounds: %d", "ReadLevel", number)
             if number == -1:
                 break
-            if number >= main.glob.num_edicts:
-                main.glob.num_edicts = number + 1
-            ent = main.g_edicts[number]
+            if number >= main.game.exports.num_edicts:
+                main.game.exports.num_edicts = number + 1
+            ent = main.game.edicts[number]
             _read_struct(f, ent, ENTITY, 0)
             ent.client = None
             ent.inuse = True
@@ -679,11 +679,11 @@ def read_level(filename: str) -> None:
             gi.linkentity(ent)
 
     # the clients aren't connected yet
-    for i in range(int(main.maxclients.value)):
-        ent = main.g_edicts[i + 1]
-        ent.client = main.game.clients[i]
+    for i in range(int(main.game.maxclients.value)):
+        ent = main.game.edicts[i + 1]
+        ent.client = main.game.persistent.clients[i]
         ent.client.pers.connected = False
     # the cross-level triggers fire
-    for ent in main.g_edicts[:main.glob.num_edicts]:
+    for ent in main.game.edicts[:main.game.exports.num_edicts]:
         if ent.inuse and ent.classname == "target_crosslevel_target":
-            ent.nextthink = main.level.time + ent.delay
+            ent.nextthink = main.game.level.time + ent.delay

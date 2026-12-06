@@ -20,9 +20,7 @@ import copy
 from quake2.client import network as cl_network
 from quake2.client import screen
 from quake2.engine import (
-    collision,
     filesystem,
-    frame,
     player_movement,
     printing,
     protocol,
@@ -200,21 +198,21 @@ def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
     sv.time = 1000
 
     if serverstate != SS.GAME:
-        sv.models[1], checksum = collision.world.load_map("", False)  # no real map
+        sv.models[1], checksum = engine.collision.load_map("", False)  # no real map
     else:
         mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
         sv.configstrings[shared.CS_MODELS + 1] = mappath
-        sv.models[1], checksum = collision.world.load_map(mappath, False)
+        sv.models[1], checksum = engine.collision.load_map(mappath, False)
     sv.configstrings[shared.CS_MAPCHECKSUM] = str(int(checksum))
 
     world.clear_world()
-    for i in range(1, collision.world.numcmodels):
+    for i in range(1, engine.collision.numcmodels):
         sv.configstrings[shared.CS_MODELS + 1 + i] = f"*{i}"
-        sv.models[i + 1] = collision.world.inline_model(f"*{i}")
+        sv.models[i + 1] = engine.collision.inline_model(f"*{i}")
 
     # spawn the entities, and run two frames to let everything settle
     _set_state(SS.LOADING)
-    server.game.spawn_entities(sv.name, collision.world.entity_string, spawnpoint)
+    server.game.spawn_entities(sv.name, engine.collision.entity_string, spawnpoint)
     server.game.run_frame()
     server.game.run_frame()
 
@@ -251,7 +249,7 @@ def choose_gamemode() -> int:
         if engine.cvars.value("singleplayer"):
             clear("singleplayer", 0)
         choice, gamemode = "coop", server_h.GAMEMODE_COOP
-    elif frame.cvars.dedicated.value and not engine.cvars.value("singleplayer"):
+    elif engine.frame_cvars.dedicated.value and not engine.cvars.value("singleplayer"):
         engine.cvars.full_set("deathmatch", "1", SERVERINFO_LATCH)
         choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
     else:
@@ -301,8 +299,8 @@ def new_game() -> None:
     svs.client_entities = [shared.EntityState() for _ in range(svs.num_client_entities)]
 
     # a dedicated single player server still listens
-    listen = gamemode == server_h.GAMEMODE_SP if frame.cvars.dedicated.value else False
-    network.net.config(listen or server.cvars.maxclients.value > 1)
+    listen = gamemode == server_h.GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
+    engine.network.config(listen or server.cvars.maxclients.value > 1)
 
     svs.last_heartbeat = -99999  # a heartbeat at once
     adr = network.string_to_address(ID_MASTER)

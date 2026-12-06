@@ -61,10 +61,10 @@ def world(monkeypatch):
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0, framenum=50)),
                         ("sv_gravity", SimpleNamespace(value=800)),
                         ("sv_maxvelocity", SimpleNamespace(value=2000)),
-                        ("g_edicts", [entity(classname="worldspawn")]),
-                        ("glob", SimpleNamespace(num_edicts=1)),
+                        ("edicts", [entity(classname="worldspawn")]),
+                        ("exports", SimpleNamespace(num_edicts=1)),
                         ("maxclients", SimpleNamespace(value=1))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     return SimpleNamespace(traces=traces, log=log, monkeypatch=monkeypatch, main=main)
 
 
@@ -113,8 +113,8 @@ def test_a_push_snaps_to_eighths_and_carries_riders(world):
     lift = entity(movetype=local.MOVETYPE_PUSH, mins=vec(-64, -64, 0), maxs=vec(64, 64, 8))
     rider = entity(movetype=local.MOVETYPE_STEP, groundentity=lift)
     rider.s.origin[:] = (0, 0, 32)
-    world.main.g_edicts[:] = [world.main.g_edicts[0], lift, rider]
-    world.main.glob.num_edicts = 3
+    world.main.game.edicts[:] = [world.main.game.edicts[0], lift, rider]
+    world.main.game.exports.num_edicts = 3
     move = vec(0, 0, 10.06)
     physics.pushed.clear()
     assert physics.push(lift, move, vec()) is None
@@ -127,11 +127,11 @@ def test_a_blocked_push_puts_everything_back(world):
                   blocked=lambda part, other: blocked.append(other), nextthink=11.0)
     blocked = []
     crate = entity(movetype=local.MOVETYPE_TOSS, absmin=vec(10, 10, 10), absmax=vec(20, 20, 20))
-    world.main.g_edicts[:] = [world.main.g_edicts[0], door, crate]
-    world.main.glob.num_edicts = 3
+    world.main.game.edicts[:] = [world.main.game.edicts[0], door, crate]
+    world.main.game.exports.num_edicts = 3
     door.velocity[:] = (100, 0, 0)
     # the crate is in the way wherever it goes
-    world.main.gi.trace = lambda *a: trace(startsolid=True)
+    world.main.game.gi.trace = lambda *a: trace(startsolid=True)
     physics.physics_pusher(door)
     assert blocked == [crate] and list(door.s.origin) == [0, 0, 0]
     assert list(crate.s.origin) == [0, 0, 0] and door.nextthink == pytest.approx(11.1)
@@ -157,11 +157,11 @@ def test_a_bounce_keeps_going_while_fast(world):
 
 def test_splashes_but_not_at_the_start(world):
     ent = entity(velocity=vec(0, 0, -10))
-    world.main.gi.pointcontents = lambda p: 8  # CONTENTS_WATER
+    world.main.game.gi.pointcontents = lambda p: 8  # CONTENTS_WATER
     physics.physics_toss(ent)
     assert ("splash", "misc/h2ohit1.wav") in world.log and ent.waterlevel == 1
     world.log.clear()
-    world.main.level.framenum = 2
+    world.main.game.level.framenum = 2
     fresh = entity(velocity=vec(0, 0, -10))
     physics.physics_toss(fresh)
     assert world.log == []

@@ -42,7 +42,6 @@ sounds = Sounds(pain1="gladiator/pain.wav", pain2="gladiator/gldpain2.wav",
 footsteps = Footsteps("gladiator/step1.wav", "gladiator/step2.wav")
 
 
-
 def gladiator_footstep(self: Any) -> None:
     footsteps.play(self)
 
@@ -50,25 +49,25 @@ def gladiator_footstep(self: Any) -> None:
 def gladiator_idle(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
 def gladiator_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def gladiator_search(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
 def gladiator_cleaver_swing(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_WEAPON, sounds.cleaver_swing, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.cleaver_swing, 1, ATTN_NORM, 0)
 
 
 def gladiator_stand(self: Any) -> None:
@@ -98,9 +97,9 @@ def gladiator_melee_hit(self: Any) -> None:
         return
     aim[:] = (MELEE_DISTANCE, self.mins[0], -4)
     if fire_hit(self, aim, (20 + (rand.randk() % 5)), 300):
-        main.gi.sound(self, CHAN_AUTO, sounds.cleaver_hit, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_AUTO, sounds.cleaver_hit, 1, ATTN_NORM, 0)
     else:
-        main.gi.sound(self, CHAN_AUTO, sounds.cleaver_miss, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_AUTO, sounds.cleaver_miss, 1, ATTN_NORM, 0)
 
 
 def gladiator_melee(self: Any) -> None:
@@ -137,7 +136,7 @@ def gladiator_attack(self: Any) -> None:
         if range_ <= (MELEE_DISTANCE + 32):
             return
     # charge up the railgun
-    main.gi.sound(self, CHAN_WEAPON, sounds.gun, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.gun, 1, ATTN_NORM, 0)
     self.pos1[:] = self.enemy.s.origin
     # save for aiming the shot
     self.pos1[2] += self.enemy.viewheight
@@ -149,16 +148,16 @@ def gladiator_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         if (self.velocity[2] > 100) and (self.monsterinfo.currentmove == gladiator_move_pain):
             self.monsterinfo.currentmove = gladiator_move_pain_air
         return
-    self.pain_debounce_time = main.level.time + 3
+    self.pain_debounce_time = main.game.level.time + 3
     if local.random() < 0.5:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
-    if main.skill.value == local.SKILL_HARDPLUS:
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if self.velocity[2] > 100:
@@ -175,7 +174,7 @@ def gladiator_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def gladiator_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
@@ -183,7 +182,8 @@ def gladiator_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
     if not self:
         return
     if self.health <= self.gib_health:
-        main.gi.sound(self, CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
+                           ATTN_NORM, 0)
         for _ in range(0, 2):
             throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
@@ -194,7 +194,7 @@ def gladiator_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = gladiator_move_death
@@ -203,7 +203,7 @@ def gladiator_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: 
 def spawn_monster_gladiator(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     # Force recaching at next footstep to ensure
@@ -212,7 +212,7 @@ def spawn_monster_gladiator(self: Any) -> None:
     sounds.load()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/gladiatr/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/gladiatr/tris.md2")
     self.mins[:] = (-32, -32, -24)
     self.maxs[:] = (32, 32, 64)
     self.health = 400
@@ -229,7 +229,7 @@ def spawn_monster_gladiator(self: Any) -> None:
     self.monsterinfo.sight = gladiator_sight
     self.monsterinfo.idle = gladiator_idle
     self.monsterinfo.search = gladiator_search
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = gladiator_move_stand
     self.monsterinfo.scale = gladiator_frames.MODEL_SCALE
     walkmonster_start(self)

@@ -43,7 +43,7 @@ FLIPPER_RUN_SPEED = 24
 def flipper_idle(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.idle, 1, shared.ATTN_IDLE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, shared.ATTN_IDLE, 0)
 
 
 def flipper_stand(self: Any) -> None:
@@ -67,7 +67,7 @@ def flipper_run(self: Any) -> None:
 def flipper_search(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
 def flipper_walk(self: Any) -> None:
@@ -93,7 +93,7 @@ def flipper_bite(self: Any) -> None:
 def flipper_preattack(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_WEAPON, sounds.chomp, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.chomp, 1, ATTN_NORM, 0)
 
 
 def flipper_melee(self: Any) -> None:
@@ -107,18 +107,18 @@ def flipper_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
-    if main.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = main.game.level.time + 3
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = (rand.randk() + 1) % 2
     if n == 0:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flipper_move_pain1
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flipper_move_pain2
 
 
@@ -130,18 +130,18 @@ def flipper_dead(self: Any) -> None:
     p[0] = self.s.origin[0]
     p[1] = self.s.origin[1]
     p[2] = self.s.origin[2] - 8
-    tr = main.gi.trace(self.s.origin, self.mins, self.maxs, p, self, self.clipmask)
+    tr = main.game.gi.trace(self.s.origin, self.mins, self.maxs, p, self, self.clipmask)
     self.mins[2] = tr.endpos[2] - self.s.origin[2]
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def flipper_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
@@ -149,7 +149,8 @@ def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     if not self:
         return
     if self.health <= self.gib_health:
-        main.gi.sound(self, CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
+                           ATTN_NORM, 0)
         for _ in range(0, 2):
             throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 2):
@@ -160,7 +161,7 @@ def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = flipper_move_death
@@ -169,13 +170,13 @@ def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
 def spawn_monster_flipper(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     sounds.load()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/flipper/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/flipper/tris.md2")
     self.mins[:] = (-16, -16, 0)
     self.maxs[:] = (16, 16, 32)
     self.health = 50
@@ -190,7 +191,7 @@ def spawn_monster_flipper(self: Any) -> None:
     self.monsterinfo.sight = flipper_sight
     self.monsterinfo.idle = flipper_idle
     self.monsterinfo.search = flipper_search
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = flipper_move_stand
     self.monsterinfo.scale = flipper_frames.MODEL_SCALE
     swimmonster_start(self)

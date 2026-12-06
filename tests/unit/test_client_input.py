@@ -71,7 +71,7 @@ def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
         sidespeed=speed(200), yawspeed=speed(140), pitchspeed=speed(150),
         anglespeedkey=speed(1.5), run=speed(1))
     controls.frame_msec = 1000
-    monkeypatch.setattr(move_commands, "controls", controls)
+    monkeypatch.setattr(main.client, "controls", controls)
     monkeypatch.setattr(sdl2.backend, "frame_time", 10000)
     monkeypatch.setattr(main.cls, "net_frame_time", 0.0)
     monkeypatch.setattr(main.cl, "viewangles", [10.7, -20.7, 0.0])

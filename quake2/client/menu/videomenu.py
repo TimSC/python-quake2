@@ -6,6 +6,7 @@ entries here.
 
 from enum import Enum, auto
 
+from quake2.client import main
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
 from quake2.engine import shared
@@ -342,18 +343,15 @@ class VideoMenu:
         menu.force_menu_off()
 
 
-# The one video menu (module state, as the other menus, until the client
-# object holds them)
-video = VideoMenu()
-
-
 def init() -> None:
     """Builds the menu (the renderers call it, as the C's VID_MenuInit)."""
+    video = main.client.menus.video
     video.build()
 
 
 def open_menu() -> None:
     """The menu_video command."""
+    video = main.client.menus.video
     video.build()
     video.menu.draw = menu.default_draw
     video.menu.key = menu.default_key

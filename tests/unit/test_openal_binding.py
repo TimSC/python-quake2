@@ -55,8 +55,8 @@ import pytest
         assert cache.size == 200 and cache.length == 4
         assert isinstance(cache.sound, al.Sound)
         ch = Channel()
-        sound.system.channels = [ch]
-        sound.system.num_channels = 1
+        main.client.sound.channels = [ch]
+        main.client.sound.num_channels = 1
         ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
         voice, source = ch.voice, ch.voice.source
@@ -67,7 +67,7 @@ import pytest
         backend.stop_channel(ch)
         assert voice.closed and source.closed and ch.sfx is None
         # New voices must inherit underwater filtering before playback starts.
-        sound.system.underwater = True
+        main.client.sound.underwater = True
         backend._update_underwater_cvars()
         ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
@@ -88,7 +88,7 @@ import pytest
         ch.voice = backend.audio.play(asset, looping=True)
         ch.entity, ch.dist_mult = 2, 0.001
         origin, velocity = (100, 200, 300), (1, 2, 3)
-        with patch.object(sound.system, 'entity_sound_origin',
+        with patch.object(main.client.sound, 'entity_sound_origin',
                           return_value=np.array(origin, dtype=np.float32)), \
              patch('quake2.client.sound.openal.entities.entity_sound_velocity',
                    side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
@@ -96,8 +96,8 @@ import pytest
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
             assert ch.voice.source.get_send(0)[0] is backend.reverb_slot
-            sound.system.cvars.occlusion_strength.value = 0.5
-            with patch('quake2.client.sound.openal.collision.world.box_trace',
+            main.client.sound.cvars.occlusion_strength.value = 0.5
+            with patch('quake2.client.sound.openal.engine.collision.box_trace',
                        return_value=SimpleNamespace(fraction=0.5)):
                 backend._spatialize(ch)
             assert ch.voice.source.direct_filter is backend.occlusion_filter
@@ -154,8 +154,8 @@ import pytest
                                              sample_rate=22050)
         ch.voice = backend.audio.play(asset, looping=True)
         ch.entity, ch.dist_mult = 2, 0.001
-        sound.system.cvars.doppler.value = 0
-        with patch.object(sound.system, 'entity_sound_origin',
+        main.client.sound.cvars.doppler.value = 0
+        with patch.object(main.client.sound, 'entity_sound_origin',
                           return_value=np.zeros(3, dtype=np.float32)):
             backend._spatialize(ch)
         backend.underwater()
@@ -193,12 +193,12 @@ import pytest
         ch.voice = backend.audio.play(asset, looping=True)
         source = ch.voice.source
         source.stop()
-        sound.system.channels, sound.system.num_channels = [ch], 1
-        sound.system.pending_plays = []
-        sound.system.cvars.doppler.value = 0
+        main.client.sound.channels, main.client.sound.num_channels = [ch], 1
+        main.client.sound.pending_plays = []
+        main.client.sound.cvars.doppler.value = 0
         with (
             patch.object(backend, '_add_loop_sounds'),
-            patch('quake2.client.sound.openal.music.player.stream'),
+            patch.object(main.client.music, 'stream'),
         ):
             backend.update()
         assert source.closed and ch.sfx is None
@@ -256,18 +256,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 import openal_py as al
+import quake2.platform.system
+from quake2.client import main
 from quake2.client.sound import sound
 import numpy as np
 from quake2.client.sound.openal import OpenALBackend
 from quake2.client.sound.sfx import Channel, Sfx, WavInfo
 from quake2.engine.engine import engine
-sound.system.cvars = SimpleNamespace(**{
+main.client.sound.cvars = SimpleNamespace(**{
     name: SimpleNamespace(value=value, modified=True) for name, value in {
         'doppler': 1, 'underwater': 1, 'underwater_gain_hf': 0.25, 'reverb_preset': 0,
         'show': 0, 'occlusion_strength': 0, 'volume': 1, 'ambient': 1,
     }.items()})
-sound.system.channels = []
-sound.system.num_channels = 0
+main.client.sound.channels = []
+main.client.sound.num_channels = 0
 """
     result = subprocess.run(
         [sys.executable, "-c", preamble + textwrap.dedent(scenario)],

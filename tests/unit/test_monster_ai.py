@@ -51,10 +51,10 @@ def world(monkeypatch):
                          sound=lambda ent, ch, snd, *a: log.append(snd),
                          soundindex=lambda name: name, dprintf=lambda *a: log.append(a))
     for module in (ai, common):
-        monkeypatch.setattr(module.main, "level", level, raising=False)
-        monkeypatch.setattr(module.main, "gi", gi, raising=False)
-        monkeypatch.setattr(module.main, "skill", SimpleNamespace(value=1), raising=False)
-        monkeypatch.setattr(module.main, "coop", SimpleNamespace(value=0), raising=False)
+        monkeypatch.setattr(module.main.game, "level", level, raising=False)
+        monkeypatch.setattr(module.main.game, "gi", gi, raising=False)
+        monkeypatch.setattr(module.main.game, "skill", SimpleNamespace(value=1), raising=False)
+        monkeypatch.setattr(module.main.game, "coop", SimpleNamespace(value=0), raising=False)
     return SimpleNamespace(level=level, gi=gi, clear=clear, log=log, monkeypatch=monkeypatch)
 
 
@@ -105,12 +105,12 @@ def test_good_guys_and_notarget(world):
 
 @pytest.mark.parametrize(("skill", "attack"), [(0, False), (1, True), (3, True)])
 def test_the_default_checkattack(world, monkeypatch, skill, attack):
-    world.monkeypatch.setattr(ai.main, "skill", SimpleNamespace(value=skill), raising=False)
+    world.monkeypatch.setattr(ai.main.game, "skill", SimpleNamespace(value=skill), raising=False)
     enemy = entity(client=object())
     monster = entity(enemy=enemy)
     monster.monsterinfo.attack = lambda e: None
     world.gi.trace = lambda *a: SimpleNamespace(fraction=1.0, ent=enemy)
-    monkeypatch.setattr(ai, "last_check", ai.EnemyCheck(range=local.RANGE_NEAR))
+    monkeypatch.setattr(ai.main.game, "last_check", local.EnemyCheck(range=local.RANGE_NEAR))
     # near: a 0.1 chance, halved in easy and doubled on hard
     monkeypatch.setattr(ai.local, "random", lambda: 0.15)
     assert ai.check_attack(monster) == (skill >= 2)
@@ -146,7 +146,7 @@ def test_drowning_by_the_second(world, monkeypatch):
     hurt = []
     monkeypatch.setattr(common.combat, "deal_damage",
                         lambda target, inflictor, attacker, *a: hurt.append((inflictor, a[3])))
-    monkeypatch.setattr(common.main, "g_edicts", ["world"], raising=False)
+    monkeypatch.setattr(common.main.game, "edicts", ["world"], raising=False)
     ent = entity(waterlevel=3, air_finished=4.5, flags=local.FL_INWATER,
                  watertype=shared.CONTENTS_WATER)
     common.world_effects(ent)
@@ -159,9 +159,9 @@ def test_drowning_by_the_second(world, monkeypatch):
 
 
 def test_starting_a_monster(world, monkeypatch):
-    monkeypatch.setattr(common.main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(common.main, "st", SimpleNamespace(item=None), raising=False)
-    monkeypatch.setattr(common.main, "g_fix_triggered", SimpleNamespace(value=0),
+    monkeypatch.setattr(common.main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(common.main.game, "spawn_temp", SimpleNamespace(item=None), raising=False)
+    monkeypatch.setattr(common.main.game, "g_fix_triggered", SimpleNamespace(value=0),
                         raising=False)
     monkeypatch.setattr(common.rand, "randk", lambda: 7)
     monster = entity(spawnflags=common.SPAWN_SIGHT, max_health=0)

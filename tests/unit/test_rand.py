@@ -4,6 +4,7 @@ against the C itself; these are its first numbers)."""
 import pytest
 
 from quake2.engine import rand
+from quake2.engine.engine import engine
 
 
 def test_a_fresh_generator():
@@ -26,7 +27,7 @@ def test_the_module_functions(monkeypatch):
     kiss.seed()
     for _ in range(8):
         kiss.randk()
-    monkeypatch.setattr(rand, "kiss", kiss)
+    monkeypatch.setattr(engine, "random", kiss)
     assert [round(rand.frandk(), 6) for _ in range(3)] == [0.166448, 0.013276, 0.238075]
     assert [round(rand.crandk(), 6) for _ in range(3)] == [-0.047823, 0.45909, -0.771233]
     assert all(0 <= rand.randk() <= 0x7FFFFFFF for _ in range(100))

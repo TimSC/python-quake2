@@ -14,7 +14,7 @@ def test_setmaster_defaults_the_port(monkeypatch):
     args = ["setmaster", "10.0.0.1", "10.0.0.2:1234", "no such host.invalid"]
     printed = []
     pinged = []
-    monkeypatch.setattr(commands.frame, "cvars", SimpleNamespace(dedicated=SimpleNamespace(value=1)))
+    monkeypatch.setattr(engine, "frame_cvars", SimpleNamespace(dedicated=SimpleNamespace(value=1)))
     monkeypatch.setattr(engine.cvars, "set", lambda name, value: None)
     monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
     monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])

@@ -19,8 +19,8 @@ def sv(monkeypatch, tmp_path):
     gi = SimpleNamespace(cprintf=lambda ent, level, text: printed.append(text),
                          argc=lambda: len(args), argv=lambda i: args[i] if i < len(args) else "",
                          cvar=lambda name, value, flags: SimpleNamespace(string="mygame"))
-    monkeypatch.setattr(server_commands.main, "gi", gi, raising=False)
-    monkeypatch.setattr(server_commands.main, "filterban", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(server_commands.main.game, "gi", gi, raising=False)
+    monkeypatch.setattr(server_commands.main.game, "filterban", SimpleNamespace(value=1), raising=False)
     monkeypatch.setattr(server_commands, "ip_filters", server_commands.IpFilterList())
     monkeypatch.chdir(tmp_path)
 
@@ -54,7 +54,7 @@ def test_banning(sv):
     assert filters.is_banned("192.168.4.7:27901")
     assert not filters.is_banned("10.0.0.1")
     assert not filters.is_banned("loopback")
-    server_commands.main.filterban.value = 0  # only the filtered may come in
+    server_commands.main.game.filterban.value = 0  # only the filtered may come in
     assert not filters.is_banned("192.168.4.7:27901") and filters.is_banned("10.0.0.1")
 
 

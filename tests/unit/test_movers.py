@@ -35,11 +35,11 @@ def world(monkeypatch):
     level = SimpleNamespace(time=10.0, current_entity=None)
     st = SimpleNamespace(lip=0, height=0, distance=0, noise=None, pausetime=0)
     main = func.main
-    for name, value in (("gi", gi), ("level", level), ("st", st),
+    for name, value in (("gi", gi), ("level", level), ("spawn_temp", st),
                         ("coop", SimpleNamespace(value=0)),
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop_elevator_delay", SimpleNamespace(value=1.0))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     spawned, used, damaged, exploded = [], [], [], []
     targets = {}
 
@@ -160,7 +160,7 @@ def test_a_plat(world):
 
 
 def test_a_coop_plat_waits_for_the_others(world, monkeypatch):
-    monkeypatch.setattr(world.main, "coop", SimpleNamespace(value=1))
+    monkeypatch.setattr(world.main.game, "coop", SimpleNamespace(value=1))
     plat = entity(mins=vec(-64, -64, 0), maxs=vec(64, 64, 100))
     func.spawn_func_plat(plat)
     trigger = world.spawned[0]

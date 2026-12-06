@@ -54,7 +54,6 @@ sounds = Sounds(chest_open="brain/brnatck1.wav", tentacles_extend="brain/brnatck
 footsteps = Footsteps("brain/step1.wav", "brain/step2.wav")
 
 
-
 def brain_footstep(self: Any) -> None:
     footsteps.play(self)
 
@@ -62,13 +61,13 @@ def brain_footstep(self: Any) -> None:
 def brain_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def brain_search(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
 def brain_stand(self: Any) -> None:
@@ -83,10 +82,10 @@ def brain_idle(self: Any) -> None:
     n = rand.randk() & 3
     if n <= 1:
         self.monsterinfo.currentmove = brain_move_idle
-        main.gi.sound(self, CHAN_AUTO, sounds.idle3, 1, ATTN_IDLE, 0)
+        main.game.gi.sound(self, CHAN_AUTO, sounds.idle3, 1, ATTN_IDLE, 0)
     else:
-        main.gi.sound(self, CHAN_VOICE, (sounds.idle1 if (n == 2) else sounds.idle2), 1,
-                        ATTN_IDLE, 0)
+        main.game.gi.sound(self, CHAN_VOICE, (sounds.idle1 if (n == 2) else sounds.idle2), 1,
+                           ATTN_IDLE, 0)
 
 
 def brain_walk(self: Any) -> None:
@@ -103,13 +102,13 @@ def brain_duck_down(self: Any) -> None:
     self.monsterinfo.aiflags |= AI_DUCKED
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def brain_duck_hold(self: Any) -> None:
     if not self:
         return
-    if main.level.time >= self.monsterinfo.pausetime:
+    if main.game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
@@ -121,7 +120,7 @@ def brain_duck_up(self: Any) -> None:
     self.monsterinfo.aiflags &= ~AI_DUCKED
     self.maxs[2] += 32
     self.takedamage = DAMAGE_AIM
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def brain_dodge(self: Any, attacker: Any, eta: float) -> None:
@@ -132,14 +131,14 @@ def brain_dodge(self: Any, attacker: Any, eta: float) -> None:
     if not self.enemy:
         self.enemy = attacker
         ai.found_target(self)
-    self.monsterinfo.pausetime = main.level.time + eta + 0.5
+    self.monsterinfo.pausetime = main.game.level.time + eta + 0.5
     self.monsterinfo.currentmove = brain_move_duck
 
 
 def brain_swing_right(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_BODY, sounds.melee1, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.melee1, 1, ATTN_NORM, 0)
 
 
 def brain_hit_right(self: Any) -> None:
@@ -148,13 +147,13 @@ def brain_hit_right(self: Any) -> None:
         return
     aim[:] = (MELEE_DISTANCE, self.maxs[0], 8)
     if fire_hit(self, aim, (15 + (rand.randk() % 5)), 40):
-        main.gi.sound(self, CHAN_WEAPON, sounds.melee3, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_WEAPON, sounds.melee3, 1, ATTN_NORM, 0)
 
 
 def brain_swing_left(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_BODY, sounds.melee2, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.melee2, 1, ATTN_NORM, 0)
 
 
 def brain_hit_left(self: Any) -> None:
@@ -163,7 +162,7 @@ def brain_hit_left(self: Any) -> None:
         return
     aim[:] = (MELEE_DISTANCE, self.mins[0], 8)
     if fire_hit(self, aim, (15 + (rand.randk() % 5)), 40):
-        main.gi.sound(self, CHAN_WEAPON, sounds.melee3, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_WEAPON, sounds.melee3, 1, ATTN_NORM, 0)
 
 
 def brain_chest_open(self: Any) -> None:
@@ -171,7 +170,7 @@ def brain_chest_open(self: Any) -> None:
         return
     self.spawnflags &= ~65536
     self.monsterinfo.power_armor_type = POWER_ARMOR_NONE
-    main.gi.sound(self, CHAN_BODY, sounds.chest_open, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.chest_open, 1, ATTN_NORM, 0)
 
 
 def brain_tentacle_attack(self: Any) -> None:
@@ -179,9 +178,10 @@ def brain_tentacle_attack(self: Any) -> None:
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, 0, 8)
-    if fire_hit(self, aim, 10 + rand.randk() % 5, -600) and main.skill.value > local.SKILL_EASY:
+    if fire_hit(self, aim, 10 + rand.randk() % 5,
+                -600) and main.game.skill.value > local.SKILL_EASY:
         self.spawnflags |= 65536
-    main.gi.sound(self, CHAN_WEAPON, sounds.tentacles_retract, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.tentacles_retract, 1, ATTN_NORM, 0)
 
 
 def brain_chest_closed(self: Any) -> None:
@@ -217,21 +217,21 @@ def brain_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
-    if main.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = main.game.level.time + 3
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     r = local.random()
     if r < 0.33:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = brain_move_pain1
     elif r < 0.66:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = brain_move_pain2
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = brain_move_pain3
 
 
@@ -243,7 +243,7 @@ def brain_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
@@ -253,7 +253,8 @@ def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     self.monsterinfo.power_armor_type = POWER_ARMOR_NONE
     # check for gib
     if self.health <= self.gib_health:
-        main.gi.sound(self, CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
+                           ATTN_NORM, 0)
         for _ in range(0, 2):
             throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
@@ -264,7 +265,7 @@ def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     if local.random() <= 0.5:
@@ -276,7 +277,7 @@ def brain_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
 def spawn_monster_brain(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     # Force recaching at next footstep to ensure
@@ -285,7 +286,7 @@ def spawn_monster_brain(self: Any) -> None:
     sounds.load()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/brain/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/brain/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.health = 300
@@ -303,7 +304,7 @@ def spawn_monster_brain(self: Any) -> None:
     self.monsterinfo.idle = brain_idle
     self.monsterinfo.power_armor_type = POWER_ARMOR_SCREEN
     self.monsterinfo.power_armor_power = 100
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = brain_move_stand
     self.monsterinfo.scale = brain_frames.MODEL_SCALE
     walkmonster_start(self)

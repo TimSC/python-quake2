@@ -53,7 +53,7 @@ def world(monkeypatch):
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0)),
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop", SimpleNamespace(value=0))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     monkeypatch.setattr(weapon.combat, "deal_damage",
                         lambda target, inflictor, attacker, d, p, n, damage, kick, dflags, mod:
                         hurt.append((target, damage, mod)))

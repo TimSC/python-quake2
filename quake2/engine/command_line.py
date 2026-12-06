@@ -31,8 +31,3 @@ class CommandLine:
     def clear(self, index: int) -> None:
         if 0 <= index < len(self.args):
             self.args[index] = ""
-
-
-# The process's command line.
-command_line = CommandLine()
-

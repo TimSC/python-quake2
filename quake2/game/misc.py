@@ -44,7 +44,7 @@ def use_areaportal(ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     ent.count ^= 1  # open, or close
-    main.gi.set_area_portal_state(ent.style, ent.count)
+    main.game.gi.set_area_portal_state(ent.style, ent.count)
 
 
 def spawn_func_areaportal(ent: Any) -> None:
@@ -75,11 +75,11 @@ def path_corner_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         other.s.event = shared.EntityEvent.OTHER_TELEPORT
     other.goalentity = other.movetarget = following
     if self.wait:
-        other.monsterinfo.pausetime = main.level.time + self.wait
+        other.monsterinfo.pausetime = main.game.level.time + self.wait
         other.monsterinfo.stand(other)
         return
     if not other.movetarget:
-        other.monsterinfo.pausetime = main.level.time + NEVER
+        other.monsterinfo.pausetime = main.game.level.time + NEVER
         other.monsterinfo.stand(other)
     else:
         vectors.vector_subtract(other.goalentity.s.origin, other.s.origin, v)
@@ -90,7 +90,7 @@ def spawn_path_corner(self: Any) -> None:
     if not self:
         return
     if not self.targetname:
-        main.gi.dprintf("path_corner with no targetname at %s\n", utils.vtos(self.s.origin))
+        main.game.gi.dprintf("path_corner with no targetname at %s\n", utils.vtos(self.s.origin))
         utils.free_edict(self)
         return
     self.solid = SOLID_TRIGGER
@@ -98,7 +98,7 @@ def spawn_path_corner(self: Any) -> None:
     vectors.vector_set(self.mins, -8, -8, -8)
     vectors.vector_set(self.maxs, 8, 8, 8)
     self.svflags |= SVF_NOCLIENT
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def _combat_activator(other: Any) -> Any:
@@ -121,12 +121,12 @@ def point_combat_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
             vectors.vector_subtract(other.goalentity.s.origin, other.s.origin, v)
             other.ideal_yaw = utils.vector_to_yaw(v)
         else:
-            main.gi.dprintf("%s at %s target %s does not exist\n", self.classname,
-                              utils.vtos(self.s.origin), self.target)
+            main.game.gi.dprintf("%s at %s target %s does not exist\n", self.classname,
+                                 utils.vtos(self.s.origin), self.target)
             other.movetarget = self
         self.target = None
     elif self.spawnflags & COMBAT_HOLD and not other.flags & (local.FL_SWIM | local.FL_FLY):
-        info.pausetime = main.level.time + NEVER
+        info.pausetime = main.game.level.time + NEVER
         info.aiflags |= local.AI_STAND_GROUND
         info.stand(other)
     if other.movetarget is self:
@@ -144,7 +144,7 @@ def point_combat_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
 def spawn_point_combat(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         utils.free_edict(self)
         return
     self.solid = SOLID_TRIGGER
@@ -152,28 +152,28 @@ def spawn_point_combat(self: Any) -> None:
     vectors.vector_set(self.mins, -8, -8, -16)
     vectors.vector_set(self.maxs, 8, 8, 16)
     self.svflags = SVF_NOCLIENT
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def viewthing_think(ent: Any) -> None:
     if not ent:
         return
     ent.s.frame = (ent.s.frame + 1) % 7
-    ent.nextthink = main.level.time + FRAMETIME
+    ent.nextthink = main.game.level.time + FRAMETIME
 
 
 def spawn_viewthing(ent: Any) -> None:
     if not ent:
         return
-    main.gi.dprintf("viewthing spawned\n")
+    main.game.gi.dprintf("viewthing spawned\n")
     ent.movetype = local.MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.renderfx = shared.RF_FRAMELERP
     vectors.vector_set(ent.mins, -16, -16, -24)
     vectors.vector_set(ent.maxs, 16, 16, 32)
-    ent.s.modelindex = main.gi.modelindex("models/objects/banner/tris.md2")
-    main.gi.linkentity(ent)
-    ent.nextthink = main.level.time + 0.5
+    ent.s.modelindex = main.game.gi.modelindex("models/objects/banner/tris.md2")
+    main.game.gi.linkentity(ent)
+    ent.nextthink = main.game.level.time + 0.5
     ent.think = viewthing_think
 
 
@@ -192,7 +192,7 @@ def spawn_info_notnull(self: Any) -> None:
 
 
 def _light_style(self: Any, on: bool) -> None:
-    main.gi.configstring(shared.CS_LIGHTS + self.style, "m" if on else "a")
+    main.game.gi.configstring(shared.CS_LIGHTS + self.style, "m" if on else "a")
 
 
 def light_use(self: Any, other: Any, activator: Any) -> None:
@@ -210,7 +210,7 @@ def spawn_light(self: Any) -> None:
     if not self:
         return
     # none in deathmatch: they'd send messages to everyone
-    if not self.targetname or main.deathmatch.value:
+    if not self.targetname or main.game.deathmatch.value:
         utils.free_edict(self)
         return
     if self.style >= 32:
@@ -228,7 +228,7 @@ def func_wall_use(self: Any, other: Any, activator: Any) -> None:
     else:
         self.solid = SOLID_NOT
         self.svflags |= SVF_NOCLIENT
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     if not self.spawnflags & WALL_TOGGLE:
         self.use = None
 
@@ -244,17 +244,17 @@ def spawn_func_wall(self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_PUSH
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     _animated(self, WALL_ANIMATED, WALL_ANIMATED_FAST)
     if not self.spawnflags & (WALL_TRIGGER_SPAWN | WALL_TOGGLE | WALL_START_ON):
         self.solid = SOLID_BSP
-        main.gi.linkentity(self)
+        main.game.gi.linkentity(self)
         return
     # it must be TRIGGER_SPAWN
     self.spawnflags |= WALL_TRIGGER_SPAWN
     # START_ON needs TOGGLE
     if self.spawnflags & WALL_START_ON and not self.spawnflags & WALL_TOGGLE:
-        main.gi.dprintf("func_wall START_ON without TOGGLE\n")
+        main.game.gi.dprintf("func_wall START_ON without TOGGLE\n")
         self.spawnflags |= WALL_TOGGLE
     self.use = func_wall_use
     if self.spawnflags & WALL_START_ON:
@@ -262,7 +262,7 @@ def spawn_func_wall(self: Any) -> None:
     else:
         self.solid = SOLID_NOT
         self.svflags |= SVF_NOCLIENT
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def func_object_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -293,7 +293,7 @@ def func_object_use(self: Any, other: Any, activator: Any) -> None:
 def spawn_func_object(self: Any) -> None:
     if not self:
         return
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     for i in range(3):
         self.mins[i] += 1
         self.maxs[i] -= 1
@@ -303,14 +303,14 @@ def spawn_func_object(self: Any) -> None:
     if self.spawnflags == 0:
         self.solid = SOLID_BSP
         self.think = func_object_release
-        self.nextthink = main.level.time + 2 * FRAMETIME
+        self.nextthink = main.game.level.time + 2 * FRAMETIME
     else:
         self.solid = SOLID_NOT
         self.use = func_object_use
         self.svflags |= SVF_NOCLIENT
     _animated(self, ANIMATED, ANIMATED_FAST)
     self.clipmask = shared.MASK_MONSTERSOLID
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def _chunks(self: Any, origin: Any, size: Any, count: int, model: str, speed: float) -> None:
@@ -360,19 +360,19 @@ def func_explosive_spawn(self: Any, other: Any, activator: Any) -> None:
     self.svflags &= ~SVF_NOCLIENT
     self.use = None
     utils.kill_box(self)
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def spawn_func_explosive(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         utils.free_edict(self)
         return
     self.movetype = local.MOVETYPE_PUSH
-    main.gi.modelindex("models/objects/debris1/tris.md2")
-    main.gi.modelindex("models/objects/debris2/tris.md2")
-    main.gi.setmodel(self, self.model)
+    main.game.gi.modelindex("models/objects/debris1/tris.md2")
+    main.game.gi.modelindex("models/objects/debris2/tris.md2")
+    main.game.gi.setmodel(self, self.model)
     if self.spawnflags & EXPLOSIVE_TRIGGER_SPAWN:
         self.svflags |= SVF_NOCLIENT
         self.solid = SOLID_NOT
@@ -387,7 +387,7 @@ def spawn_func_explosive(self: Any) -> None:
             self.health = 100
         self.die = func_explosive_explode
         self.takedamage = DAMAGE_YES
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def teleporter_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -395,9 +395,9 @@ def teleporter_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         return
     dest = utils.find(None, "targetname", self.target)
     if not dest:
-        main.gi.dprintf("Couldn't find destination\n")
+        main.game.gi.dprintf("Couldn't find destination\n")
         return
-    gi = main.gi
+    gi = main.game.gi
     client = other.client
     # unlinked, so it can't get in kill_box's way
     gi.unlinkentity(other)
@@ -425,10 +425,10 @@ def spawn_misc_teleporter(ent: Any) -> None:
     if not ent:
         return
     if not ent.target:
-        main.gi.dprintf("teleporter without a target.\n")
+        main.game.gi.dprintf("teleporter without a target.\n")
         utils.free_edict(ent)
         return
-    gi = main.gi
+    gi = main.game.gi
     gi.setmodel(ent, "models/objects/dmspot/tris.md2")
     ent.s.skinnum = 1
     ent.s.effects = shared.EF_TELEPORTER
@@ -451,9 +451,9 @@ def spawn_misc_teleporter(ent: Any) -> None:
 def spawn_misc_teleporter_dest(ent: Any) -> None:
     if not ent:
         return
-    main.gi.setmodel(ent, "models/objects/dmspot/tris.md2")
+    main.game.gi.setmodel(ent, "models/objects/dmspot/tris.md2")
     ent.s.skinnum = 0
     ent.solid = SOLID_BBOX
     vectors.vector_set(ent.mins, -32, -32, -24)
     vectors.vector_set(ent.maxs, 32, 32, -16)
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)

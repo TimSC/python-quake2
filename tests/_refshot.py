@@ -33,7 +33,7 @@ def EF(r):
             frozen[1]=np.array(r.view.refdef.viewangles,dtype=np.float32)
             r.view.refdef.time=0.0; r.view.refdef.blend[:]=(0,0,0,0)
             if Q2CONSOLE:
-                screen.screen.conlines=0.75
+                main.client.screen.conlines=0.75
             vp=GL.glGetIntegerv(GL.GL_VIEWPORT); w,h=int(vp[2]),int(vp[3])
             GL.glReadBuffer(GL.GL_BACK)
             r.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)

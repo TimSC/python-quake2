@@ -55,8 +55,3 @@ class Zone:
     def print_stats(self) -> None:
         """The z_stats command."""
         printing.printf("%d bytes in %d blocks\n", self.bytes, self.count)
-
-
-# The process's zone, as the C's: the game's allocations, whichever server
-# runs it.
-memory = Zone()

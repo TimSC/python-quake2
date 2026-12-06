@@ -20,33 +20,26 @@ from quake2.platform import system
 from quake2.client.input import sdl2  # isort: skip
 from q2data import demo as q2demo
 from quake2.client import (
-    cinematic,
     console,
     context,
     effects,
     keyboard,
-    lights,
     move_commands,
     network,
     parse,
     prediction,
     screen,
     state,
-    temp_entities,
     view,
 )
 from quake2.client import download as cl_download
 from quake2.client.curl import download
-from quake2.client.menu import menu, multiplayer
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
+from quake2.client.menu import menu
 from quake2.client.sound.music import MusicStatus
 from quake2.client.vid import vid
 from quake2.engine import (
-    collision,
     entity_delta,
     filesystem,
-    frame,
     infostring,
     netchan,
     printing,
@@ -86,9 +79,9 @@ cls = client.persistent
 
 def clear_state() -> None:
     """Wipes the level's state, for a new level or a disconnect."""
-    sound_c.system.stop_all_sounds()
+    client.sound.stop_all_sounds()
     effects.clear_effects()
-    temp_entities.temp_entities.clear()
+    client.temp_entities.clear()
     cl.reset()
     client.clear_entities()
     cls.netchan.message.clear()
@@ -96,7 +89,7 @@ def clear_state() -> None:
 
 def write_demo_message() -> None:
     """Records the packet just read, without its 8 bytes of sequencing."""
-    message = netchan.net_message
+    message = engine.net_message
     q2demo.write_block(cls.demo_file, message.data[8:message.cursize])
 
 
@@ -195,7 +188,7 @@ def _setenv() -> None:
 
 
 def _toggle_music(playing: int) -> None:
-    if engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == playing:
+    if engine.cvars.value("ogg_pausewithgame") == 1 and client.music.status == playing:
         engine.commands.add_text("ogg toggle\n")
 
 
@@ -218,9 +211,9 @@ def quit_game() -> None:
 
 def parse_status_message() -> None:
     """A server's answer to a ping: printed, and added to the menu's server list."""
-    status = netchan.net_message.read_string()
+    status = engine.net_message.read_string()
     printing.printf("%s\n", status)
-    multiplayer.join_server.add_server(netchan.net_from, status)
+    client.menus.join_server.add_server(netchan.net_from, status)
 
 
 def _skins() -> None:
@@ -256,12 +249,12 @@ def _userinfo() -> None:
 
 def snd_restart() -> None:
     """snd_restart: restarts the sound system, for new settings, and reloads the sounds."""
-    music.player.save_state()
-    sound_c.system.shutdown()
-    sound_c.system.init()
+    client.music.save_state()
+    client.sound.shutdown()
+    client.sound.init()
     parse.register_sounds()
-    music.player.init_track_list()
-    music.player.recover_state()
+    client.music.init_track_list()
+    client.music.recover_state()
 
 
 def _precache() -> None:
@@ -270,11 +263,11 @@ def _precache() -> None:
     Without the count (old demos), it just loads the level.
     """
     if engine.commands.argc() < 2:
-        collision.world.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
+        engine.collision.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
         parse.register_sounds()
         view.prep_refresh()
         return
-    cl_download.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
+    client.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
 
 
 def _current_map() -> None:
@@ -316,7 +309,7 @@ def _init_local() -> None:
 
     archive = shared.CVAR_ARCHIVE
     userinfo = shared.CVAR_USERINFO | shared.CVAR_ARCHIVE
-    cinematic.cinematic.force43 = get("cin_force43", "1", archive)
+    client.cinematic.force43 = get("cin_force43", "1", archive)
     # (in the C's order: it decides the order cvarlist lists them)
     add_blend = get("cl_blend", "1")
     add_lights = get("cl_lights", "1")
@@ -331,7 +324,7 @@ def _init_local() -> None:
     showspeed = get("cl_showspeed", "0", archive)
     laseralpha = get("cl_laseralpha", "0.3")
     nodownload_list = get("cl_nodownload_list", "", archive)
-    movement = move_commands.controls.cvars
+    movement = client.controls.cvars
     movement.upspeed = get("cl_upspeed", "200")
     movement.forwardspeed = get("cl_forwardspeed", "200")
     movement.sidespeed = get("cl_sidespeed", "200")
@@ -383,7 +376,7 @@ def _init_local() -> None:
         hand=hand, fov=fov, horplus=horplus, windowed_mouse=windowed_mouse, gender=gender,
         gender_auto=gender_auto)
 
-    download.http.cvars = download.HttpCvars(
+    client.http_downloads.cvars = download.HttpCvars(
         verifypeer=get("cl_http_verifypeer", "1", archive),
         proxy=get("cl_http_proxy", "", archive),
         filelists=get("cl_http_filelists", "1"),
@@ -445,9 +438,9 @@ def _log_frame_time() -> None:
     if cls.state != CA.ACTIVE:
         return
     now = system.milliseconds()
-    if frame.state.log_stats_file:
+    if engine.frame_state.log_stats_file:
         last = client.log_stats_time
-        frame.state.log_stats_file.write(f"{now - last if last else 0}\n")
+        engine.frame_state.log_stats_file.write(f"{now - last if last else 0}\n")
     client.log_stats_time = now
 
 
@@ -459,22 +452,23 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     frame draws and sounds. The deltas are the microseconds since each kind
     last ran.
     """
-    if frame.cvars.dedicated.value:
+    if engine.frame_cvars.dedicated.value:
         return
 
     cls.net_frame_time = min(packetdelta / 1000000.0, 0.5)  # don't extrapolate too far
     cls.render_frame_time = min(renderdelta / 1000000.0, 0.5)
-    cls.realtime = frame.state.curtime
+    cls.realtime = engine.frame_state.curtime
     cl.time += timedelta // 1000
     if timedelta > 5000000:
         cls.netchan.last_received = system.milliseconds()  # don't time out after a pause
     client.power_sounds = 0
 
     # don't throttle too much while connecting and loading
-    if not frame.cvars.timedemo.value and cls.state == CA.CONNECTED and packetdelta > 100000:
+    if (not engine.frame_cvars.timedemo.value and cls.state == CA.CONNECTED
+            and packetdelta > 100000):
         packetframe = True
     if cls.state == CA.CONNECTED:
-        download.http.run()  # more often while connecting
+        client.http_downloads.run()  # more often while connecting
 
     if packetframe or renderframe:
         network.read_packets()
@@ -494,7 +488,7 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
     if packetframe:
         move_commands.send_cmd()
         network.check_for_resend()
-        download.http.run()
+        client.http_downloads.run()
 
     if renderframe:
         vid.video.check_changes()
@@ -502,37 +496,37 @@ def run_frame(packetdelta: int, renderdelta: int, timedelta: int, packetframe: b
         if not cl.refresh_prepped and cls.state == CA.ACTIVE:
             view.prep_refresh()
 
-        if frame.cvars.host_speeds.value:
-            frame.state.time_before_ref = system.milliseconds()
+        if engine.frame_cvars.host_speeds.value:
+            engine.frame_state.time_before_ref = system.milliseconds()
         screen.update_screen()
-        if frame.cvars.host_speeds.value:
-            frame.state.time_after_ref = system.milliseconds()
+        if engine.frame_cvars.host_speeds.value:
+            engine.frame_state.time_after_ref = system.milliseconds()
 
-        sound_c.system.update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
+        client.sound.update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
 
         # advance the local effects for the next frame
-        lights.dynamic_lights.run(cl.time, cls.render_frame_time)
-        lights.light_styles.run(cl.time)
-        cinematic.cinematic.run()
+        client.dynamic_lights.run(cl.time, cls.render_frame_time)
+        client.light_styles.run(cl.time)
+        client.cinematic.run()
         screen.run_console()
         cls.frame_count += 1
-        if frame.cvars.log_stats.value:
+        if engine.frame_cvars.log_stats.value:
             _log_frame_time()
 
 
 def init() -> None:
-    if frame.cvars.dedicated.value:
+    if engine.frame_cvars.dedicated.value:
         return  # no client
     # all archived variables will now be loaded
     console.init()
-    sound_c.system.init()
+    client.sound.init()
     screen.init()
     vid.video.init()
     sdl2.backend.init()
     view.init()
-    netchan.net_message.init(protocol.MAX_MSGLEN)
+    engine.net_message.init(protocol.MAX_MSGLEN)
     menu.init()
-    download.http.init()
+    client.http_downloads.init()
     cls.disable_screen = True  # don't draw yet
     _init_local()
     engine.commands.execute()
@@ -544,11 +538,11 @@ def shutdown() -> None:
         printing.printf("recursive shutdown\n")
         return
     client.shut_down = True
-    download.http.cleanup(True)
+    client.http_downloads.cleanup(True)
     write_configuration()
     keyboard.write_history()
-    music.player.stop()
-    sound_c.system.shutdown()
+    client.music.stop()
+    client.sound.shutdown()
     sdl2.backend.shutdown()
     vid.video.shutdown()
     client.clear_entities()

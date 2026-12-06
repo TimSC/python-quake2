@@ -60,22 +60,22 @@ def EF(r):
 				print("ms: all menus opened")
 				st["step"] = 2
 		elif s == 2:
-			controls.options.open()
-			print("ms: options volume %s -> %s" % slide(controls.options.sfx_volume, 1))
-			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(controls.options.always_run, 1), engine.cvars.value("cl_run")))
-			slide(controls.options.always_run, -1)
+			main.client.menus.options.open()
+			print("ms: options volume %s -> %s" % slide(main.client.menus.options.sfx_volume, 1))
+			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(main.client.menus.options.always_run, 1), engine.cvars.value("cl_run")))
+			slide(main.client.menus.options.always_run, -1)
 			# walk the menu with the keys
 			m = menu.active_menu(); c0 = m.cursor
 			menu.keydown(key_numbers.K_DOWNARROW); menu.keydown(key_numbers.K_DOWNARROW)
 			print("ms: options cursor %d -> %d after two down arrows" % (c0, m.cursor))
 			menu.keydown(key_numbers.K_ESCAPE)
-			print("ms: after escape the menu depth is %d" % len(menu.stack.layers))
+			print("ms: after escape the menu depth is %d" % len(main.client.menus.stack.layers))
 			menu.force_menu_off()
 			videomenu.open_menu()
-			print("ms: video fov %s -> %s" % slide(videomenu.video.fov, 1))
-			slide(videomenu.video.fov, -1)
+			print("ms: video fov %s -> %s" % slide(main.client.menus.video.fov, 1))
+			slide(main.client.menus.video.fov, -1)
 			shot(r, "video.png")
-			videomenu.video.apply_changes()
+			main.client.menus.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
 			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), main.cls.key_dest.name))

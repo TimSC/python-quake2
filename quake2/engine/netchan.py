@@ -10,16 +10,14 @@ import struct
 import time
 from typing import Any
 
-from quake2.engine import frame, net_channel, printing, protocol, shared
+from quake2.engine import net_channel, printing, protocol, shared
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
 
-# The packet the client or the server last read, and where from: one for the
-# process, as the C's (each reads its packets in turn).
+# Where the packet the client or the server last read (engine.net_message)
+# came from: one for the process, as the C's.
 net_from = protocol.NetAddress()
-net_message = SizeBuffer()
-net_message.maxsize = protocol.MAX_MSGLEN
 
 showpackets: Any = None
 showdrop: Any = None
@@ -36,7 +34,7 @@ def init() -> None:
 
 def out_of_band(sock: int, adr: Any, data: bytes) -> None:
     """A datagram outside a channel: its sequence is -1."""
-    network.net.send_packet(sock, struct.pack("<l", -1) + data, adr)
+    engine.network.send_packet(sock, struct.pack("<l", -1) + data, adr)
 
 
 def out_of_band_print(sock: int, adr: Any, text: str | bytes, *args: Any) -> None:
@@ -48,20 +46,20 @@ def out_of_band_print(sock: int, adr: Any, text: str | bytes, *args: Any) -> Non
 
 
 def setup(sock: Any, chan: net_channel.NetChannel, adr: Any, chan_qport: int) -> None:
-    chan.setup(sock, adr, chan_qport, frame.state.curtime)
+    chan.setup(sock, adr, chan_qport, engine.frame_state.curtime)
 
 
 def transmit(chan: net_channel.NetChannel, data: bytes | bytearray) -> None:
     """A packet of the channel: the reliable message when it's due, then
     data."""
-    packet = chan.build_packet(data, frame.state.curtime, int(qport.value))
+    packet = chan.build_packet(data, engine.frame_state.curtime, int(qport.value))
     if packet is None:
         printing.printf(
             f"{network.address_to_string(chan.remote_address)}:Outgoing message overflow\n")
         return
     if packet.dumped_unreliable:
         printing.printf("Netchan_Transmit: dumped unreliable\n")
-    network.net.send_packet(chan.sock, packet.data, chan.remote_address)
+    engine.network.send_packet(chan.sock, packet.data, chan.remote_address)
 
     if showpackets.value != 0:
         size, sequence = len(packet.data), chan.outgoing_sequence - 1
@@ -78,7 +76,7 @@ def process(chan: net_channel.NetChannel, msg: SizeBuffer) -> bool:
     duplicate)."""
     # the reliable bit shown is the one this packet will set, as the C
     reliable_shown = chan.incoming_reliable_sequence ^ 1
-    header = chan.accept(msg, frame.state.curtime)
+    header = chan.accept(msg, engine.frame_state.curtime)
 
     if showpackets.value:
         acks = f"ack={header.sequence_ack:d} rack={header.reliable_ack:d}\n"

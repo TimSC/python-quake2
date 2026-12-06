@@ -5,11 +5,12 @@ import numpy as np
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import lights as cl_lights, particles, view
+from quake2.client import main
 
 
 def capture(monkeypatch, name):
     calls = []
-    monkeypatch.setattr(view.scene, name, lambda *args: calls.append(args))
+    monkeypatch.setattr(main.client.scene, name, lambda *args: calls.append(args))
     return calls
 
 

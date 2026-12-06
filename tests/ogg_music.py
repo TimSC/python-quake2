@@ -69,61 +69,61 @@ def EF(r):
 		t = time.time() - st["t0"]
 		step = st["step"]
 		if step == 0 and t > 2:
-			if not music.player.started:
-				music.player.init()
-				music.player.init_track_list()
-			assert music.player.maxfileindex >= 3, f"track list empty: {music.player.maxfileindex}"
-			print("ogg: listed tracks up to", music.player.maxfileindex)
+			if not main.client.music.started:
+				main.client.music.init()
+				main.client.music.init_track_list()
+			assert main.client.music.maxfileindex >= 3, f"track list empty: {main.client.music.maxfileindex}"
+			print("ogg: listed tracks up to", main.client.music.maxfileindex)
 			# S_LoadVorbis: the .wav is missing, the .ogg is picked up
-			assert sound_c.system.started, "OpenAL not started"
+			assert main.client.sound.started, "OpenAL not started"
 			s = Sfx()
 			s.name = "misc/oggtest.wav"
-			sc = sound_c.system.load_sound(s)
+			sc = main.client.sound.load_sound(s)
 			assert sc is not None and sc.sound and not sc.sound.closed, "ogg sample not loaded"
 			print("ogg: sample loaded into OpenAL buffer", sc.sound, "length", sc.length, "ms")
-			music.player.play_track("2", True, True)
-			assert music.player.status == MusicStatus.PLAY
+			main.client.music.play_track("2", True, True)
+			assert main.client.music.status == MusicStatus.PLAY
 			st["step"] = 1
 			st["t0"] = time.time()
 		elif step == 1 and t > 1:
-			assert music.player.numsamples > 0, f"no samples read, pos {music.player.numsamples}"
-			state = sound_c.system.backend.stream_source.state
+			assert main.client.music.numsamples > 0, f"no samples read, pos {main.client.music.numsamples}"
+			state = main.client.sound.backend.stream_source.state
 			assert state == SourceState.PLAYING, f"stream source not playing: {state:#x}"
-			print("ogg: playing track 2 at", music.player.numsamples, "samples,", sound_c.system.backend.active_buffers, "buffers queued")
-			music.player.toggle_playback()
-			assert music.player.status == MusicStatus.PAUSE
-			music.player.toggle_playback()
-			assert music.player.status == MusicStatus.PLAY
+			print("ogg: playing track 2 at", main.client.music.numsamples, "samples,", main.client.sound.backend.active_buffers, "buffers queued")
+			main.client.music.toggle_playback()
+			assert main.client.music.status == MusicStatus.PAUSE
+			main.client.music.toggle_playback()
+			assert main.client.music.status == MusicStatus.PLAY
 			engine.cvars.set_value("ogg_volume", 0.5)
-			music.player.read() # the volume goes with the next samples (S_RawSamples)
-			gain = sound_c.system.backend.stream_source.gain
+			main.client.music.read() # the volume goes with the next samples (S_RawSamples)
+			gain = main.client.sound.backend.stream_source.gain
 			assert abs(gain - 0.5) < 0.01, f"volume {gain}"
 			print("ogg: pause/resume ok, volume ok")
-			music.player.save_state()
-			assert music.player.saved
-			music.player.stop()
-			assert music.player.status == MusicStatus.STOP
-			music.player.recover_state()
-			assert music.player.status == MusicStatus.PLAY
+			main.client.music.save_state()
+			assert main.client.music.saved
+			main.client.music.stop()
+			assert main.client.music.status == MusicStatus.STOP
+			main.client.music.recover_state()
+			assert main.client.music.status == MusicStatus.PLAY
 			print("ogg: save/recover ok")
 			st["step"] = 2
 			st["t0"] = time.time()
 		elif step == 2 and t > 1:
-			st["old_backend"] = sound_c.system.backend
+			st["old_backend"] = main.client.sound.backend
 			engine.commands.add_text("snd_restart\n")
 			st["step"] = 3
 			st["t0"] = time.time()
 		elif step == 3 and t > 2:
-			assert sound_c.system.backend is not st["old_backend"]
+			assert main.client.sound.backend is not st["old_backend"]
 			assert st["old_backend"].context.closed
 			assert st["old_backend"].device.closed
-			assert sound_c.system.backend.stream_source.state == SourceState.PLAYING
-			assert sound_c.system.backend.underwater_filter is not None
+			assert main.client.sound.backend.stream_source.state == SourceState.PLAYING
+			assert main.client.sound.backend.underwater_filter is not None
 			print("ogg: snd_restart recovered playback and effects")
-			music.player.play_track("3", False, True)
-			assert music.player.curfile == 3
-			music.player.shutdown()
-			assert music.player.status == MusicStatus.STOP and not music.player.started
+			main.client.music.play_track("3", False, True)
+			assert main.client.music.curfile == 3
+			main.client.music.shutdown()
+			assert main.client.music.status == MusicStatus.STOP and not main.client.music.started
 			print("ogg: done")
 			sys.stdout.flush()
 			raise SystemExit(0) # system.main shuts down playback before exiting

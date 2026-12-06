@@ -4,7 +4,7 @@ with the model turning beside it."""
 import functools
 
 from quake2.client import main, scene, screen, view
-from quake2.client.menu import main_menu, menu, multiplayer, qmenu
+from quake2.client.menu import menu, multiplayer, qmenu
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared, text, vectors
 from quake2.engine.engine import engine
@@ -173,7 +173,7 @@ class PlayerConfigMenu:
         hand = engine.cvars.get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
         scale = screen.menu_scale()
         if not self.scan():
-            qmenu.start_popup(menu.popup, "No player models\nwere found", 3000)
+            qmenu.start_popup(main.client.menus.popup, "No player models\nwere found", 3000)
 
         # the skin cvar is model/skin
         skin_cvar = main.client.cvars.skin.string[:shared.MAX_QPATH - 1]
@@ -244,7 +244,7 @@ class PlayerConfigMenu:
         entities[0].model = vid.register_model(f"players/{model}/tris.md2")
         entities[0].skin = vid.register_skin(f"players/{model}/{skin}.pcx")
         now = system.milliseconds()
-        weapons = view.view.weapon_models
+        weapons = main.client.view.weapon_models
         if weapons:  # the multiplayer weapons: a different one every 3 turns
             weapon = weapons[int(now / 9000) % len(weapons)]
             entities[1].model = vid.register_model(f"players/{model}/{weapon}")
@@ -279,18 +279,16 @@ class PlayerConfigMenu:
     def open(self) -> None:
         """The menu_playerconfig command."""
         self.build()
-        qmenu.set_status_bar(main_menu.multiplayer_menu, None)
+        qmenu.set_status_bar(main.client.menus.multiplayer_menu, None)
         self.menu.draw = self._draw
         self.menu.key = menu.default_key
         self.menu.close = self._close
         menu.push_menu(self.menu)
 
 
-player_config = PlayerConfigMenu()
-
-
 def list_models() -> None:
     """The playermodels command: every model/skin."""
+    player_config = main.client.menus.player_config
     player_config.scan()
     for model, skins in zip(player_config.models, player_config.skins, strict=True):
         for skin in skins:
@@ -298,4 +296,5 @@ def list_models() -> None:
     player_config.free()
 
 
-COMMANDS = {"menu_playerconfig": player_config.open, "playermodels": list_models}
+COMMANDS = {"menu_playerconfig": lambda: main.client.menus.player_config.open(),
+            "playermodels": list_models}

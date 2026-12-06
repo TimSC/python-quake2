@@ -94,8 +94,10 @@ SECRET_1ST_DOWN = 4
 
 DOOR_SOUNDS = ("doors/dr1_strt.wav", "doors/dr1_mid.wav", "doors/dr1_end.wav")
 
+
 def _master(ent: Any) -> Any:
     return ent.teammaster if ent.flags & FL_TEAMSLAVE else ent
+
 
 def team_members(ent: Any) -> Iterator[Any]:
     """ent, then the rest of its team chain."""
@@ -103,10 +105,12 @@ def team_members(ent: Any) -> Iterator[Any]:
         yield ent
         ent = ent.teamchain
 
+
 def move_done(ent: Any) -> None:
     ent.velocity[:] = 0
     if ent.moveinfo.endfunc:
         ent.moveinfo.endfunc(ent)
+
 
 def move_final(ent: Any) -> None:
     if ent.moveinfo.remaining_distance == 0:
@@ -115,7 +119,8 @@ def move_final(ent: Any) -> None:
     vectors.vector_scale(ent.moveinfo.dir, ent.moveinfo.remaining_distance / FRAMETIME,
                          ent.velocity)
     ent.think = move_done
-    ent.nextthink = main.level.time + FRAMETIME
+    ent.nextthink = main.game.level.time + FRAMETIME
+
 
 def move_begin(ent: Any) -> None:
     moveinfo = ent.moveinfo
@@ -125,8 +130,9 @@ def move_begin(ent: Any) -> None:
     vectors.vector_scale(moveinfo.dir, moveinfo.speed, ent.velocity)
     frames = math.floor((moveinfo.remaining_distance / moveinfo.speed) / FRAMETIME)
     moveinfo.remaining_distance -= frames * moveinfo.speed * FRAMETIME
-    ent.nextthink = main.level.time + (frames * FRAMETIME)
+    ent.nextthink = main.game.level.time + (frames * FRAMETIME)
     ent.think = move_final
+
 
 def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
     """Start ent moving to dest, then call func."""
@@ -138,15 +144,16 @@ def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
 
     if moveinfo.speed == moveinfo.accel and moveinfo.speed == moveinfo.decel:
         # the team's master starts this frame; the others the next, as the C
-        if main.level.current_entity is _master(ent):
+        if main.game.level.current_entity is _master(ent):
             move_begin(ent)
         else:
-            ent.nextthink = main.level.time + FRAMETIME
+            ent.nextthink = main.game.level.time + FRAMETIME
             ent.think = move_begin
     else:
         moveinfo.current_speed = 0
         ent.think = accel_move_think
-        ent.nextthink = main.level.time + FRAMETIME
+        ent.nextthink = main.game.level.time + FRAMETIME
+
 
 def _angles_to_go(ent: Any) -> Any:
     target = ent.moveinfo.end_angles if ent.moveinfo.state == STATE_UP else \
@@ -155,10 +162,12 @@ def _angles_to_go(ent: Any) -> Any:
     vectors.vector_subtract(target, ent.s.angles, delta)
     return delta
 
+
 def angle_move_done(ent: Any) -> None:
     ent.avelocity[:] = 0
     if ent.moveinfo.endfunc:
         ent.moveinfo.endfunc(ent)
+
 
 def angle_move_final(ent: Any) -> None:
     move = _angles_to_go(ent)
@@ -167,7 +176,8 @@ def angle_move_final(ent: Any) -> None:
         return
     vectors.vector_scale(move, 1.0 / FRAMETIME, ent.avelocity)
     ent.think = angle_move_done
-    ent.nextthink = main.level.time + FRAMETIME
+    ent.nextthink = main.game.level.time + FRAMETIME
+
 
 def angle_move_begin(ent: Any) -> None:
     destdelta = _angles_to_go(ent)
@@ -178,20 +188,23 @@ def angle_move_begin(ent: Any) -> None:
     frames = math.floor(traveltime / FRAMETIME)
     # the speed that gets there in traveltime; the rest in the final frame
     vectors.vector_scale(destdelta, 1.0 / traveltime, ent.avelocity)
-    ent.nextthink = main.level.time + frames * FRAMETIME
+    ent.nextthink = main.game.level.time + frames * FRAMETIME
     ent.think = angle_move_final
+
 
 def angle_move_calc(ent: Any, func: Callable[[Any], None]) -> None:
     ent.avelocity[:] = 0
     ent.moveinfo.endfunc = func
-    if main.level.current_entity is _master(ent):
+    if main.game.level.current_entity is _master(ent):
         angle_move_begin(ent)
     else:
-        ent.nextthink = main.level.time + FRAMETIME
+        ent.nextthink = main.game.level.time + FRAMETIME
         ent.think = angle_move_begin
+
 
 def _acceleration_distance(target: float, rate: float) -> float:
     return target * ((target / rate) + 1) / 2
+
 
 def _calc_accelerated_move(moveinfo: Any) -> None:
     moveinfo.move_speed = moveinfo.speed
@@ -208,6 +221,7 @@ def _calc_accelerated_move(moveinfo: Any) -> None:
             2 * f)
         decel_dist = _acceleration_distance(moveinfo.move_speed, moveinfo.decel)
     moveinfo.decel_distance = decel_dist
+
 
 def _accelerate(moveinfo: Any) -> None:
     """The next frame's speed."""
@@ -252,6 +266,7 @@ def _accelerate(moveinfo: Any) -> None:
             moveinfo.move_speed * (p2_distance / distance))
         moveinfo.next_speed = moveinfo.move_speed - moveinfo.decel * (p2_distance / distance)
 
+
 def accel_move_think(ent: Any) -> None:
     """A frame of the team's move done: the speed for the next."""
     moveinfo = ent.moveinfo
@@ -264,25 +279,31 @@ def accel_move_think(ent: Any) -> None:
         move_final(ent)
         return
     vectors.vector_scale(moveinfo.dir, moveinfo.current_speed * 10, ent.velocity)
-    ent.nextthink = main.level.time + FRAMETIME
+    ent.nextthink = main.game.level.time + FRAMETIME
     ent.think = accel_move_think
+
 
 def start_sound(ent: Any) -> None:
     """The start sound, then the moving loop; only the team's master's."""
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_start:
-            main.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, shared.ATTN_STATIC, 0)
+            main.game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, shared.ATTN_STATIC,
+                               0)
         ent.s.sound = ent.moveinfo.sound_middle
+
 
 def end_sound(ent: Any) -> None:
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_end:
-            main.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, shared.ATTN_STATIC, 0)
+            main.game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, shared.ATTN_STATIC,
+                               0)
         ent.s.sound = 0
+
 
 def crush(self: Any, other: Any, damage: int) -> None:
     combat.deal_damage(other, self, self, ORIGIN, other.s.origin, ORIGIN, damage, 1, 0,
                          MOD_CRUSH)
+
 
 def crush_debris(self: Any, other: Any) -> bool:
     """Anything in the way that isn't a monster or a player (gibs, items)
@@ -297,6 +318,7 @@ def crush_debris(self: Any, other: Any) -> bool:
         gibs.become_explosion1(other)
     return True
 
+
 def set_moveinfo(ent: Any, start_origin: Any, start_angles: Any, end_origin: Any,
                   end_angles: Any) -> None:
     moveinfo = ent.moveinfo
@@ -309,6 +331,7 @@ def set_moveinfo(ent: Any, start_origin: Any, start_angles: Any, end_origin: Any
     moveinfo.end_origin[:] = end_origin
     moveinfo.end_angles[:] = end_angles
 
+
 def default_speeds(ent: Any, speed: float) -> None:
     if not ent.speed:
         ent.speed = speed
@@ -317,11 +340,13 @@ def default_speeds(ent: Any, speed: float) -> None:
     if not ent.decel:
         ent.decel = ent.speed
 
+
 def move_distance(ent: Any, lip: float) -> Any:
     """How far ent moves along movedir: its size that way, less the lip."""
     abs_movedir = np.abs(ent.movedir)
     return (abs_movedir[0] * ent.size[0] + abs_movedir[1] * ent.size[1]
             + abs_movedir[2] * ent.size[2] - lip)
+
 
 def swap_positions(ent: Any, field: str) -> None:
     """A mover that starts open: at pos2 (its origin or its angles), and
@@ -330,6 +355,7 @@ def swap_positions(ent: Any, field: str) -> None:
     current[:] = ent.pos2
     ent.pos2[:] = ent.pos1
     ent.pos1[:] = current
+
 
 def rotation_axis(ent: Any, x_axis: int, y_axis: int, reverse: int) -> None:
     """movedir is the axis, as angles: around Z unless X_AXIS or Y_AXIS."""

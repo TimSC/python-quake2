@@ -54,7 +54,7 @@ def init_trigger(self: Any) -> None:
         utils.set_movedir(self)
     self.solid = SOLID_TRIGGER
     self.movetype = local.MOVETYPE_NONE
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     self.svflags = SVF_NOCLIENT
 
 
@@ -71,12 +71,12 @@ def multi_trigger(ent: Any) -> None:
     utils.use_targets(ent, ent.activator)
     if ent.wait > 0:
         ent.think = multi_wait
-        ent.nextthink = main.level.time + ent.wait
+        ent.nextthink = main.game.level.time + ent.wait
     else:
         # freed a frame later: this is a touch, called while the area links are
         # walked
         ent.touch = None
-        ent.nextthink = main.level.time + local.FRAMETIME
+        ent.nextthink = main.game.level.time + local.FRAMETIME
         ent.think = utils.free_edict
 
 
@@ -114,14 +114,14 @@ def trigger_enable(self: Any, other: Any, activator: Any) -> None:
         return
     self.solid = SOLID_TRIGGER
     self.use = use_multi
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def spawn_trigger_multiple(ent: Any) -> None:
     if not ent:
         return
     if ent.sounds in MULTI_SOUNDS:
-        ent.noise_index = main.gi.soundindex(MULTI_SOUNDS[ent.sounds])
+        ent.noise_index = main.game.gi.soundindex(MULTI_SOUNDS[ent.sounds])
     if not ent.wait:
         ent.wait = 0.2
     ent.touch = touch_multi
@@ -135,8 +135,8 @@ def spawn_trigger_multiple(ent: Any) -> None:
         ent.use = use_multi
     if _has_angles(ent):
         utils.set_movedir(ent)
-    main.gi.setmodel(ent, ent.model)
-    main.gi.linkentity(ent)
+    main.game.gi.setmodel(ent, ent.model)
+    main.game.gi.linkentity(ent)
 
 
 def spawn_trigger_once(ent: Any) -> None:
@@ -148,8 +148,8 @@ def spawn_trigger_once(ent: Any) -> None:
         center = [0.0, 0.0, 0.0]
         vectors.vector_ma(ent.mins, 0.5, ent.size, center)
         ent.spawnflags = (ent.spawnflags & ~ONCE_OLD_TRIGGERED) | MULTI_TRIGGERED
-        main.gi.dprintf("fixed TRIGGERED flag on %s at %s\n", ent.classname,
-                          utils.vtos(center))
+        main.game.gi.dprintf("fixed TRIGGERED flag on %s at %s\n", ent.classname,
+                             utils.vtos(center))
     ent.wait = -1
     spawn_trigger_multiple(ent)
 
@@ -167,8 +167,8 @@ def spawn_trigger_relay(self: Any) -> None:
 
 
 def _players() -> list[Any]:
-    edicts = main.g_edicts
-    return [ent for ent in (edicts[i] for i in range(1, int(main.game.maxclients) + 1))
+    edicts = main.game.edicts
+    return [ent for ent in (edicts[i] for i in range(1, int(main.game.persistent.maxclients) + 1))
             if ent.inuse and ent.client]
 
 
@@ -176,7 +176,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
     """Fires once the activator has the key, which it takes."""
     if not self or not activator or not self.item or not activator.client:
         return
-    gi, level = main.gi, main.level
+    gi, level = main.game.gi, main.game.level
     index = local.item_index(self.item)
     if not activator.client.pers.inventory[index]:
         if level.time < self.touch_debounce_time:
@@ -188,7 +188,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
         return
     gi.sound(activator, shared.CHAN_AUTO, gi.soundindex("misc/keyuse.wav"), 1,
              shared.ATTN_NORM, 0)
-    if main.coop.value:
+    if main.game.coop.value:
         # in coop every player carries the keys: everyone's goes
         if self.item.classname == "key_power_cube":
             # the activator's first cube, from whoever has it
@@ -211,7 +211,7 @@ def trigger_key_use(self: Any, other: Any, activator: Any) -> None:
 def spawn_trigger_key(self: Any) -> None:
     if not self:
         return
-    gi, st = main.gi, main.st
+    gi, st = main.game.gi, main.game.spawn_temp
     if not st.item:
         gi.dprintf("no key item for trigger_key at %s\n", utils.vtos(self.s.origin))
         return
@@ -232,7 +232,7 @@ def trigger_counter_use(self: Any, other: Any, activator: Any) -> None:
     """Fires on the count'th use, counting down out loud."""
     if not self or not activator or self.count == 0:
         return
-    gi = main.gi
+    gi = main.game.gi
     self.count -= 1
     talk = not (self.spawnflags & COUNTER_NO_MESSAGE)
     if self.count:
@@ -277,9 +277,9 @@ def trigger_push_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         if other.client:
             # no falling damage from the push itself
             other.client.oldvelocity[:] = other.velocity
-            if other.fly_sound_debounce_time < main.level.time:
-                other.fly_sound_debounce_time = main.level.time + 1.5
-                main.gi.sound(other, shared.CHAN_AUTO, sounds.wind, 1, shared.ATTN_NORM, 0)
+            if other.fly_sound_debounce_time < main.game.level.time:
+                other.fly_sound_debounce_time = main.game.level.time + 1.5
+                main.game.gi.sound(other, shared.CHAN_AUTO, sounds.wind, 1, shared.ATTN_NORM, 0)
     if self.spawnflags & PUSH_ONCE:
         utils.free_edict(self)
 
@@ -288,26 +288,26 @@ def spawn_trigger_push(self: Any) -> None:
     if not self:
         return
     init_trigger(self)
-    sounds.wind = main.gi.soundindex("misc/windfly.wav")
+    sounds.wind = main.game.gi.soundindex("misc/windfly.wav")
     self.touch = trigger_push_touch
     if not self.speed:
         self.speed = 1000
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def hurt_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     """Hurts what's in it: every frame, or every second if SLOW."""
     if not self or not other or not other.takedamage:
         return
-    level = main.level
+    level = main.game.level
     if self.timestamp > level.time:
         return
     self.timestamp = level.time + (1 if self.spawnflags & HURT_SLOW else local.FRAMETIME)
     if not (self.spawnflags & HURT_SILENT) and level.framenum % 10 == 0:
-        main.gi.sound(other, shared.CHAN_AUTO, self.noise_index, 1, shared.ATTN_NORM, 0)
+        main.game.gi.sound(other, shared.CHAN_AUTO, self.noise_index, 1, shared.ATTN_NORM, 0)
     dflags = local.DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
     combat.deal_damage(other, self, self, vectors.ORIGIN, other.s.origin,
-                      vectors.ORIGIN, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
+                       vectors.ORIGIN, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
 
 
 def hurt_use(self: Any, other: Any, activator: Any) -> None:
@@ -318,13 +318,13 @@ def hurt_use(self: Any, other: Any, activator: Any) -> None:
         self.solid = SOLID_TRIGGER
         # Yamagi: hurts what's already in it at once (idle monsters don't move)
         touching: list[Any] = [None] * shared.MAX_EDICTS
-        count = main.gi.box_edicts(self.absmin, self.absmax, touching, shared.MAX_EDICTS,
-                                    shared.AREA_SOLID)
+        count = main.game.gi.box_edicts(self.absmin, self.absmax, touching, shared.MAX_EDICTS,
+                                        shared.AREA_SOLID)
         for ent in touching[:count]:
             hurt_touch(self, ent, None, None)
     else:
         self.solid = SOLID_NOT
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     if not (self.spawnflags & HURT_TOGGLE):
         self.use = None
 
@@ -333,14 +333,14 @@ def spawn_trigger_hurt(self: Any) -> None:
     if not self:
         return
     init_trigger(self)
-    self.noise_index = main.gi.soundindex("world/electro.wav")
+    self.noise_index = main.game.gi.soundindex("world/electro.wav")
     self.touch = hurt_touch
     if not self.dmg:
         self.dmg = 5
     self.solid = SOLID_NOT if self.spawnflags & HURT_START_OFF else SOLID_TRIGGER
     if self.spawnflags & HURT_TOGGLE:
         self.use = hurt_use
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def trigger_gravity_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -352,14 +352,14 @@ def trigger_gravity_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
 def spawn_trigger_gravity(self: Any) -> None:
     if not self:
         return
-    if main.st.gravity is None:
+    if main.game.spawn_temp.gravity is None:
         # the port compared the key with 0 and crashed on it
-        main.gi.dprintf("trigger_gravity without gravity set at %s\n",
-                          utils.vtos(self.s.origin))
+        main.game.gi.dprintf("trigger_gravity without gravity set at %s\n",
+                             utils.vtos(self.s.origin))
         utils.free_edict(self)
         return
     init_trigger(self)
-    self.gravity = text.parse_int(main.st.gravity)
+    self.gravity = text.parse_int(main.game.spawn_temp.gravity)
     self.touch = trigger_gravity_touch
 
 
@@ -384,10 +384,10 @@ def spawn_trigger_monsterjump(self: Any) -> None:
         return
     if not self.speed:
         self.speed = 200
-    if not main.st.height:
-        main.st.height = 200
+    if not main.game.spawn_temp.height:
+        main.game.spawn_temp.height = 200
     if self.s.angles[shared.YAW] == 0:
         self.s.angles[shared.YAW] = 360
     init_trigger(self)
     self.touch = trigger_monsterjump_touch
-    self.movedir[2] = main.st.height
+    self.movedir[2] = main.game.spawn_temp.height

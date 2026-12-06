@@ -71,12 +71,11 @@ sounds = Sounds(pain1="bosshovr/bhvpain1.wav", pain2="bosshovr/bhvpain2.wav",
                 search1="bosshovr/bhvunqv1.wav")
 
 
-
 def boss2_search(self: Any) -> None:
     if not self:
         return
     if local.random() < 0.5:
-        main.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
 
 
 def boss2_rocket(self: Any) -> None:
@@ -195,18 +194,18 @@ def boss2_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health // 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
+    self.pain_debounce_time = main.game.level.time + 3
     # American wanted these at no attenuation
     if damage < 10:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NONE, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NONE, 0)
         self.monsterinfo.currentmove = boss2_move_pain_light
     elif damage < 30:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NONE, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NONE, 0)
         self.monsterinfo.currentmove = boss2_move_pain_light
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NONE, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NONE, 0)
         self.monsterinfo.currentmove = boss2_move_pain_heavy
 
 
@@ -218,13 +217,13 @@ def boss2_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def boss2_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NONE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NONE, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_NO
     self.count = 0
@@ -243,8 +242,8 @@ def boss2_checkattack(self: Any) -> bool:
         spot1[2] += self.viewheight
         spot2[:] = self.enemy.s.origin
         spot2[2] += self.enemy.viewheight
-        tr = main.gi.trace(spot1, None, None, spot2, self,
-                             CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
+        tr = main.game.gi.trace(spot1, None, None, spot2, self,
+                                CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
         # do we have a clear shot?
         if tr.ent != self.enemy:
             return False
@@ -262,7 +261,7 @@ def boss2_checkattack(self: Any) -> bool:
     # missile attack
     if not self.monsterinfo.attack:
         return False
-    if main.level.time < self.monsterinfo.attack_finished:
+    if main.game.level.time < self.monsterinfo.attack_finished:
         return False
     if enemy_range == RANGE_FAR:
         return False
@@ -276,7 +275,7 @@ def boss2_checkattack(self: Any) -> bool:
         return False
     if local.random() < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = main.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = main.game.level.time + 2 * local.random()
         return True
     if self.flags & FL_FLY:
         if local.random() < 0.3:
@@ -289,14 +288,14 @@ def boss2_checkattack(self: Any) -> bool:
 def spawn_monster_boss2(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     sounds.load()
-    self.s.sound = main.gi.soundindex("bosshovr/bhvengn1.wav")
+    self.s.sound = main.game.gi.soundindex("bosshovr/bhvengn1.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/boss2/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/boss2/tris.md2")
     self.mins[:] = (-56, -56, 0)
     self.maxs[:] = (56, 56, 80)
     self.health = 2000
@@ -311,7 +310,7 @@ def spawn_monster_boss2(self: Any) -> None:
     self.monsterinfo.attack = boss2_attack
     self.monsterinfo.search = boss2_search
     self.monsterinfo.checkattack = boss2_checkattack
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = boss2_move_stand
     self.monsterinfo.scale = boss2_frames.MODEL_SCALE
     flymonster_start(self)

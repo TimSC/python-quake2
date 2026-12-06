@@ -10,8 +10,9 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from quake2.client import key_numbers, main, screen
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
-from quake2.engine import netchan, shared
+from quake2.engine import shared
 from quake2.engine import text as stringlib
+from quake2.engine.engine import engine
 
 DISPLAY_ITEMS = 17
 
@@ -19,7 +20,7 @@ DISPLAY_ITEMS = 17
 def parse_inventory() -> None:
     """Reads svc_inventory: how many of each item the player has."""
     for i in range(shared.MAX_ITEMS):
-        main.cl.inventory[i] = netchan.net_message.read_short()
+        main.cl.inventory[i] = engine.net_message.read_short()
 
 
 def high_bit(text: str) -> str:
@@ -52,7 +53,7 @@ def first_shown(count: int, selected_index: int) -> int:
 def _binding(command: str) -> str:
     """The name of the first key bound to ``command``, or ""."""
     for key in range(key_numbers.K_LAST):
-        bound = cl_keyboard.keys.bindings[key]
+        bound = main.client.keys.bindings[key]
         if bound and stringlib.caseless_equal(bound, command):
             return cl_keyboard.key_name(key)
     return ""

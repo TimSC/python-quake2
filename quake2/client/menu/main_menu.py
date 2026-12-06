@@ -4,11 +4,8 @@ from quake2.client import key_numbers as kb
 from quake2.client import main as cl_main
 from quake2.client import screen, state
 from quake2.client.menu import (
-    controls,
     game_menu,
     menu,
-    multiplayer,
-    player_config,
     qmenu,
     videomenu,
 )
@@ -17,31 +14,26 @@ from quake2.client.vid import vid
 T = qmenu.ItemType
 F = qmenu.ItemFlags
 
-# The menus keep their cursors between openings (module state, as the
-# other menus, until the client object holds them)
-main = qmenu.MenuFramework()
-multiplayer_menu = qmenu.MenuFramework()
-quit_prompt = qmenu.MenuFramework()
-
 
 # The main menu's pictures, top to bottom, and the menus they open
 MAIN_ITEMS: list[tuple[str, qmenu.Hook]] = [
     ("m_main_game", lambda _: game_menu.open_game()),
     ("m_main_multiplayer", lambda _: open_multiplayer()),
-    ("m_main_options", lambda _: controls.options.open()),
+    ("m_main_options", lambda _: cl_main.client.menus.options.open()),
     ("m_main_video", lambda _: videomenu.open_menu()),
     ("m_main_quit", lambda _: open_quit()),
 ]
 
 MULTIPLAYER_ITEMS: list[tuple[str, qmenu.Hook]] = [
-    (" join network server", lambda _: multiplayer.join_server.open()),
-    (" start network server", lambda _: multiplayer.start_server.open()),
-    (" player setup", lambda _: player_config.player_config.open()),
-    (" customize controls", lambda _: controls.multiplayer_keys_menu.open()),
+    (" join network server", lambda _: cl_main.client.menus.join_server.open()),
+    (" start network server", lambda _: cl_main.client.menus.start_server.open()),
+    (" player setup", lambda _: cl_main.client.menus.player_config.open()),
+    (" customize controls", lambda _: cl_main.client.menus.multiplayer_keys_menu.open()),
 ]
 
 
 def _build_main() -> None:
+    main = cl_main.client.menus.main
     scale = screen.menu_scale()
     widest = max(vid.pic_size(name)[0] for name, _ in MAIN_ITEMS)
     x = int((vid.display.width / scale - widest + 70) / 2)
@@ -52,7 +44,7 @@ def _build_main() -> None:
 
     # the plaque and the logo, left of the cursor, which skips them
     width, height = vid.pic_size("m_main_plaque")
-    left = x - (menu.stack.cursor_width + 5) - width
+    left = x - (cl_main.client.menus.stack.cursor_width + 5) - width
     for name, top in (("m_main_plaque", y), ("m_main_logo", y + height + 5)):
         qmenu.add_item(main, qmenu.Bitmap(type=T.BITMAP, flags=F.LEFT_JUSTIFY | F.INACTIVE,
                                           x=left, y=top, name=name))
@@ -71,11 +63,12 @@ def _draw_main(framework: qmenu.MenuFramework) -> None:
     item = qmenu.item_at_cursor(framework)
     if item:
         frame = cl_main.cls.realtime // 100 % menu.NUM_CURSOR_FRAMES
-        menu.draw_cursor(item.x - menu.stack.cursor_width, item.y, frame)
+        menu.draw_cursor(item.x - cl_main.client.menus.stack.cursor_width, item.y, frame)
 
 
 def open_main() -> None:
     """The menu_main command."""
+    main = cl_main.client.menus.main
     _build_main()
     main.draw = _draw_main
     main.key = menu.default_key
@@ -85,6 +78,7 @@ def open_main() -> None:
 
 def open_multiplayer() -> None:
     """The menu_multiplayer command."""
+    multiplayer_menu = cl_main.client.menus.multiplayer_menu
     scale = screen.menu_scale()
     multiplayer_menu.x = int(int(vid.display.width * 0.50) - 64 * scale)
     multiplayer_menu.items.clear()
@@ -117,6 +111,7 @@ def _draw_quit(_: qmenu.MenuFramework) -> None:
 
 def open_quit() -> None:
     """The menu_quit command."""
+    quit_prompt = cl_main.client.menus.quit_prompt
     quit_prompt.draw = _draw_quit
     quit_prompt.key = _quit_key
     menu.push_menu(quit_prompt)

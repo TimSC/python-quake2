@@ -4,14 +4,13 @@ gamepad, its sticks and its gyro."""
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from quake2.client import console, main, move_commands, screen, state, view
 from quake2.client import key_numbers as kb
 from quake2.client import keyboard as cl_keyboard
+from quake2.client import main, screen, state
 from quake2.client.input import gyro as gyro_settings
 from quake2.client.input import sdl2
 from quake2.client.input.gyro import GyroSpace, LocalRoll
 from quake2.client.menu import menu, qmenu
-from quake2.client.sound import music
 from quake2.client.vid import vid
 from quake2.engine import printing, shared
 from quake2.engine.engine import engine
@@ -82,15 +81,15 @@ KEY_RANGES = {
 def keys_for_command(command: str, scope: Filter) -> list[int]:
     """The first two keys in scope bound to command."""
     begin, end = KEY_RANGES[scope]
-    bindings = cl_keyboard.keys.bindings
+    bindings = main.client.keys.bindings
     return [key for key in range(begin, end) if bindings[key] == command][:2]
 
 
 def unbind_command(command: str, scope: Filter) -> None:
     begin, end = KEY_RANGES[scope]
     for key in range(begin, end):
-        if cl_keyboard.keys.bindings[key] == command:
-            cl_keyboard.keys.bind(key, "")
+        if main.client.keys.bindings[key] == command:
+            main.client.keys.bind(key, "")
 
 
 # (command, label)
@@ -158,10 +157,8 @@ class KeyCapture:
     waiting: bool = False
 
 
-capture = KeyCapture()
-
-
 def _draw_key_cursor(framework: qmenu.MenuFramework) -> None:
+    capture = main.client.menus.capture
     if not qmenu.item_at_cursor(framework):
         return
     if capture.waiting:
@@ -218,6 +215,7 @@ class BindingMenu:
 
     def _start_binding(self, item: qmenu.MenuItem) -> None:
         # a third key replaces both
+        capture = main.client.menus.capture
         command = self._command(item)
         if len(keys_for_command(command, self.scope)) > 1:
             unbind_command(command, self.scope)
@@ -233,9 +231,10 @@ class BindingMenu:
         if self.scope == Filter.CONTROLLER:
             return key >= kb.K_JOY_FIRST_BTN
         # not the button that selects the alt buttons
-        return key >= kb.K_JOY_FIRST_BTN and cl_keyboard.keys.bindings[key] != "+joyaltselector"
+        return key >= kb.K_JOY_FIRST_BTN and main.client.keys.bindings[key] != "+joyaltselector"
 
     def _key(self, framework: qmenu.MenuFramework, key: int) -> str | None:
+        capture = main.client.menus.capture
         item = qmenu.item_at_cursor(framework)
         if capture.waiting:
             if self.accepts(key):
@@ -270,27 +269,16 @@ class BindingMenu:
         push(self.menu, self._key)
 
 
-keys_menu = BindingMenu(KEY_BINDINGS, Filter.KEYBOARD_MOUSE, False,
-                        "press a key or button for this action")
-multiplayer_keys_menu = BindingMenu(MULTIPLAYER_KEY_BINDINGS, Filter.ALL, False,
-                                    "press a key or button for this action")
-buttons_menu = BindingMenu(CONTROLLER_BINDINGS, Filter.CONTROLLER, True,
-                           "press a button for this action")
-alt_buttons_menu = BindingMenu(CONTROLLER_ALT_BINDINGS, Filter.CONTROLLER_ALT, True,
-                               "press a button for this action")
-
-
 # --------------------------------------------------------------- sticks
 
 STICK_LAYOUTS = ["default", "southpaw", "legacy", "legacy southpaw"]
 # the flick stick layouts need a gyro
 FLICK_STICK_LAYOUTS = [*STICK_LAYOUTS, "flick stick", "flick stick spaw"]
 
-sticks = qmenu.MenuFramework()
-
 
 def open_sticks() -> None:
     """The menu_sticks command."""
+    sticks = main.client.menus.sticks
     scale = screen.menu_scale()
     sticks.x = int(vid.display.width * 0.50)
     sticks.items.clear()
@@ -323,23 +311,22 @@ GYRO_MODES = ["always off", "off, button enables", "on, button disables", "alway
 GYRO_SPACES = ["local", "player", "world"]
 GYRO_LOCAL_ROLLS = ["off", "on", "on, invert"]
 
-gyro = qmenu.MenuFramework()
-
 
 def _calibrate(_: object) -> None:
     if not sdl2.backend.show_gyro:
         return
-    qmenu.start_popup(menu.popup, "Calibrating, please wait...", 4650)
-    qmenu.draw_popup(320, 240, menu.popup)
+    qmenu.start_popup(main.client.menus.popup, "Calibrating, please wait...", 4650)
+    qmenu.draw_popup(320, 240, main.client.menus.popup)
     vid.end_frame()
     sdl2.backend.start_calibration()
 
 
 def calibration_finished() -> None:
     """The gyro's calibration is done (the input layer calls it)."""
+    gyro = main.client.menus.gyro
     qmenu.set_status_bar(gyro, None)
-    qmenu.start_popup(menu.popup, "Calibration complete!", 1900)
-    qmenu.draw_popup(320, 240, menu.popup)
+    qmenu.start_popup(main.client.menus.popup, "Calibration complete!", 1900)
+    qmenu.draw_popup(320, 240, main.client.menus.popup)
     vid.end_frame()
 
 
@@ -360,6 +347,7 @@ def _clamp_upper_threshold(_: object) -> None:
 
 def open_gyro() -> None:
     """The menu_gyro command."""
+    gyro = main.client.menus.gyro
     scale = screen.menu_scale()
     gyro.x = int(vid.display.width * 0.50)
     gyro.items.clear()
@@ -414,8 +402,6 @@ def open_gyro() -> None:
 # the preset control when the settings match no preset
 CUSTOM_PRESET_NAMES = ["", "custom", ""]
 
-joy = qmenu.MenuFramework()
-
 
 def _apply_joy_preset(_: object) -> None:
     sdl2.backend.apply_joy_preset()
@@ -434,6 +420,7 @@ def _invert_joy_pitch(item: qmenu.ListItem) -> None:
 
 def open_joy() -> None:
     """The menu_joy command."""
+    joy = main.client.menus.joy
     joy.x = int(vid.display.width * 0.50)
     joy.items.clear()
     preset: qmenu.MenuItem
@@ -466,8 +453,8 @@ def open_joy() -> None:
     if sdl2.backend.show_gyro:
         rows.append((10, action("gyro options", lambda _: open_gyro())))
     rows += [
-        (20, action("customize buttons", lambda _: buttons_menu.open())),
-        (10, action("custom. alt buttons", lambda _: alt_buttons_menu.open())),
+        (20, action("customize buttons", lambda _: main.client.menus.buttons_menu.open())),
+        (10, action("custom. alt buttons", lambda _: main.client.menus.alt_buttons_menu.open())),
     ]
     lay_out(joy, rows)
     qmenu.center_menu(joy)
@@ -520,7 +507,8 @@ class OptionsMenu:
         self.crosshair_color = spin("crosshair color", [name for name, _ in CROSSHAIR_COLORS],
                                     self._set_crosshair_color)
         self.customize_gamepad = action("customize gamepad", lambda _: open_joy())
-        self.customize_controls = action("customize controls", lambda _: keys_menu.open())
+        self.customize_controls = action("customize controls",
+                                         lambda _: main.client.menus.keys_menu.open())
         self.reset_defaults = action("reset defaults", self._reset_defaults)
         self.go_to_console = action("go to console", _go_to_console)
 
@@ -533,11 +521,12 @@ class OptionsMenu:
         self.ogg_shuffle.curvalue = int(engine.cvars.value("ogg_shuffle"))
         self.ogg_enable.curvalue = int(engine.cvars.value("ogg_enable") != 0)
         self.sound_backend.curvalue = int(engine.cvars.value("s_openal") == 0)
-        self.always_run.curvalue = int(move_commands.controls.cvars.run.value != 0)
+        self.always_run.curvalue = int(main.client.controls.cvars.run.value != 0)
         self.invert_mouse.curvalue = int(sdl2.backend.cvar("m_pitch").value < 0)
         self.lookstrafe.curvalue = int(sdl2.backend.cvar("lookstrafe").value != 0)
         self.freelook.curvalue = int(sdl2.backend.cvar("freelook").value != 0)
-        self.crosshair.curvalue = int(qmenu.clamp_cvar(0, 3, view.view.cvars.crosshair.value))
+        self.crosshair.curvalue = int(qmenu.clamp_cvar(0, 3,
+                                                       main.client.view.cvars.crosshair.value))
         self.crosshair_color.curvalue = nearest_crosshair_color(tuple(  # type: ignore[arg-type]
             engine.cvars.value(f"crosshair_color_{c}") for c in "rgb"))
 
@@ -558,19 +547,19 @@ class OptionsMenu:
     def _enable_ogg(self, _: object) -> None:
         engine.cvars.set_value("ogg_enable", self.ogg_enable.curvalue)
         if not self.ogg_enable.curvalue:
-            music.player.shutdown()
+            main.client.music.shutdown()
             return
-        music.player.init()
-        music.player.init_track_list()
-        music.player.stop()
+        main.client.music.init()
+        main.client.music.init_track_list()
+        main.client.music.stop()
         if main.cls.state == state.ConnectionState.ACTIVE:
-            music.player.play_track(main.cl.configstrings[shared.CS_CDTRACK], True, True)
+            main.client.music.play_track(main.cl.configstrings[shared.CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
         engine.cvars.set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")
-        qmenu.start_popup(menu.popup, "Restarting the sound system. This\n"
+        qmenu.start_popup(main.client.menus.popup, "Restarting the sound system. This\n"
                           "could take up to a minute, so\nplease be patient.", 2000)
-        qmenu.draw_popup(320, 240, menu.popup)
+        qmenu.draw_popup(320, 240, main.client.menus.popup)
         vid.end_frame()  # the popup shows only after a buffer swap
         main.snd_restart()
 
@@ -609,23 +598,20 @@ def _go_to_console(_: object) -> None:
     if main.cl.attract_loop:
         engine.commands.add_text("killserver\n")
         return
-    cl_keyboard.command_line.clear()
-    console.console.clear_notify()
+    main.client.command_line.clear()
+    main.client.console.clear_notify()
     menu.force_menu_off()
     main.cls.key_dest = state.KeyDest.CONSOLE
     if engine.cvars.value("maxclients") == 1 and printing.server_state():
         engine.cvars.set("paused", "1")
 
 
-options = OptionsMenu()
-
-
 COMMANDS = {
-    "menu_options": options.open,
-    "menu_keys": keys_menu.open,
-    "menu_multiplayer_keys": multiplayer_keys_menu.open,
-    "menu_buttons": buttons_menu.open,
-    "menu_altbuttons": alt_buttons_menu.open,
+    "menu_options": lambda: main.client.menus.options.open(),
+    "menu_keys": lambda: main.client.menus.keys_menu.open(),
+    "menu_multiplayer_keys": lambda: main.client.menus.multiplayer_keys_menu.open(),
+    "menu_buttons": lambda: main.client.menus.buttons_menu.open(),
+    "menu_altbuttons": lambda: main.client.menus.alt_buttons_menu.open(),
     "menu_sticks": open_sticks,
     "menu_gyro": open_gyro,
     "menu_joy": open_joy,

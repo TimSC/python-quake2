@@ -28,7 +28,7 @@ class IpFilter:
 
 
 def _print(text: str) -> None:
-    main.gi.cprintf(None, PRINT_HIGH, text)
+    main.game.gi.cprintf(None, PRINT_HIGH, text)
 
 
 def _parts(address: str) -> list[int]:
@@ -87,7 +87,7 @@ class IpFilterList:
         is kept out."""
         number = _as_number(_parts(address))
         matched = any(number & f.mask == f.compare for f in self.filters)
-        return matched == bool(main.filterban.value)
+        return matched == bool(main.game.filterban.value)
 
     def add(self, text: str) -> None:
         slot = next((f for f in self.filters if f.compare == FREE), None)
@@ -122,10 +122,10 @@ class IpFilterList:
     def write(self) -> None:
         """Write the list as commands, to be exec'd, to listip.cfg in the
         game's directory (relative to the working directory, as Yamagi)."""
-        game = main.gi.cvar("game", "", 0)
+        game = main.game.gi.cvar("game", "", 0)
         name = f"{game.string or GAMEVERSION}/listip.cfg"
         _print(f"Writing {name}.\n")
-        lines = [f"set filterban {int(main.filterban.value)}\n"]
+        lines = [f"set filterban {int(main.game.filterban.value)}\n"]
         lines += [f"sv addip {'.'.join(map(str, _octets(f.compare)))}\n" for f in self.filters]
         try:
             with open(name, "wb") as file:
@@ -138,10 +138,10 @@ ip_filters = IpFilterList()
 
 
 def _with_address(command: str, usage: str) -> None:
-    if main.gi.argc() < 3:
+    if main.game.gi.argc() < 3:
         _print(usage)
         return
-    getattr(ip_filters, command)(main.gi.argv(2))
+    getattr(ip_filters, command)(main.game.gi.argv(2))
 
 
 COMMANDS = {
@@ -155,7 +155,7 @@ COMMANDS = {
 
 def server_command() -> None:
     """The game's part of the console's ``sv`` command."""
-    cmd = main.gi.argv(1)
+    cmd = main.game.gi.argv(1)
     for name, run in COMMANDS.items():
         if caseless_equal(cmd, name):
             run()

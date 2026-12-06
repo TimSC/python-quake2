@@ -54,19 +54,19 @@ flyers = Flyers()
 def flyer_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def flyer_idle(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
 def flyer_pop_blades(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sproing, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sproing, 1, ATTN_NORM, 0)
 
 
 def flyer_run(self: Any) -> None:
@@ -140,7 +140,7 @@ def flyer_slash_left(self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     aim[:] = (MELEE_DISTANCE, self.mins[0], 0)
     fire_hit(self, aim, 5, 0)
-    main.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
 def flyer_slash_right(self: Any) -> None:
@@ -149,7 +149,7 @@ def flyer_slash_right(self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     aim[:] = (MELEE_DISTANCE, self.maxs[0], 0)
     fire_hit(self, aim, 5, 0)
-    main.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
 def flyer_loop_melee(self: Any) -> None:
@@ -205,49 +205,49 @@ def flyer_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
-    if main.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = main.game.level.time + 3
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = rand.randk() % 3
     if n == 0:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain1
     elif n == 1:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain2
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain3
 
 
 def flyer_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
     become_explosion1(self)
 
 
 def spawn_monster_flyer(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     # fix a map bug in jail5.bsp
-    if text.caseless_equal(main.level.mapname, "jail5") and (self.s.origin[2] == -104):
+    if text.caseless_equal(main.game.level.mapname, "jail5") and (self.s.origin[2] == -104):
         self.targetname = self.target
         self.target = None
     sounds.load()
-    main.gi.soundindex("flyer/flyatck3.wav")
-    self.s.modelindex = main.gi.modelindex("models/monsters/flyer/tris.md2")
+    main.game.gi.soundindex("flyer/flyatck3.wav")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/flyer/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.sound = main.gi.soundindex("flyer/flyidle1.wav")
+    self.s.sound = main.game.gi.soundindex("flyer/flyidle1.wav")
     self.health = 50
     self.mass = 50
     self.pain = flyer_pain
@@ -259,7 +259,7 @@ def spawn_monster_flyer(self: Any) -> None:
     self.monsterinfo.melee = flyer_melee
     self.monsterinfo.sight = flyer_sight
     self.monsterinfo.idle = flyer_idle
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = flyer_move_stand
     self.monsterinfo.scale = flyer_frames.MODEL_SCALE
     flymonster_start(self)

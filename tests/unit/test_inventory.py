@@ -35,7 +35,7 @@ def test_draw_inventory_lists_the_items(monkeypatch):
     monkeypatch.setattr(screen, "dirty_screen", lambda: None)
     keys = keyboard.Keys()
     keys.bindings[256] = "use Shells"
-    monkeypatch.setattr(keyboard, "keys", keys)
+    monkeypatch.setattr(main.client, "keys", keys)
     monkeypatch.setattr(keyboard, "key_name", lambda key: "K")
     monkeypatch.setattr(main.cls, "realtime", 0)
     cl = state.ClientState()

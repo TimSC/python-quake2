@@ -46,9 +46,9 @@ def find(start: Any, field: str, match: str | None) -> Any:
     ignoring case; None at the end."""
     if match is None:
         return None
-    edicts = main.g_edicts
+    edicts = main.game.edicts
     first = edicts.index(start) + 1 if start else 0
-    for i in range(first, main.glob.num_edicts):
+    for i in range(first, main.game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse:
             continue
@@ -70,10 +70,10 @@ def find_all(field: str, match: str | None) -> Iterator[Any]:
 def find_radius(start: Any, origin: Any, radius: float) -> Any:
     """The next solid entity in use after start (or the first) whose centre is
     within radius of origin; None at the end."""
-    edicts = main.g_edicts
+    edicts = main.game.edicts
     first = edicts.index(start) + 1 if start else 0
     offset = np.zeros(3, dtype=np.float32)
-    for i in range(first, main.glob.num_edicts):
+    for i in range(first, main.game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse or ent.solid == SOLID_NOT:
             continue
@@ -88,7 +88,7 @@ def pick_target(targetname: str | None) -> Any:
     """One of the entities with a targetname, at random (among the first
     eight)."""
     if targetname is None:
-        main.gi.dprintf("G_PickTarget called with NULL targetname\n")
+        main.game.gi.dprintf("G_PickTarget called with NULL targetname\n")
         return None
     choices = []
     for ent in find_all("targetname", targetname):
@@ -96,7 +96,7 @@ def pick_target(targetname: str | None) -> Any:
         if len(choices) == MAX_CHOICES:
             break
     if not choices:
-        main.gi.dprintf("G_PickTarget: target %s not found\n", targetname)
+        main.game.gi.dprintf("G_PickTarget: target %s not found\n", targetname)
         return None
     return choices[rand.randk() % len(choices)]
 
@@ -113,11 +113,11 @@ def _delay(ent: Any, activator: Any) -> None:
     # a temporary entity fires the targets later, with the message
     delayed = spawn()
     delayed.classname = "DelayedUse"
-    delayed.nextthink = main.level.time + ent.delay
+    delayed.nextthink = main.game.level.time + ent.delay
     delayed.think = think_delay
     delayed.activator = activator
     if not activator:
-        main.gi.dprintf("Think_Delay with no activator\n")
+        main.game.gi.dprintf("Think_Delay with no activator\n")
     delayed.message = ent.message
     delayed.target = ent.target
     delayed.killtarget = ent.killtarget
@@ -126,13 +126,13 @@ def _delay(ent: Any, activator: Any) -> None:
 def _remove_target(ent: Any) -> None:
     # a removed secret or goal isn't counted; with the last goal found the
     # music stops
-    level = main.level
+    level = main.game.level
     if text.caseless_equal(ent.classname, "target_secret"):
         level.total_secrets -= 1
     elif text.caseless_equal(ent.classname, "target_goal"):
         level.total_goals -= 1
         if level.found_goals >= level.total_goals:
-            main.gi.configstring(shared.CS_CDTRACK, "0")
+            main.game.gi.configstring(shared.CS_CDTRACK, "0")
     free_edict(ent)
 
 
@@ -151,7 +151,7 @@ def use_targets(ent: Any, activator: Any) -> None:
         _delay(ent, activator)
         return
 
-    gi = main.gi
+    gi = main.game.gi
     if activator and ent.message and not activator.svflags & SVF_MONSTER:
         gi.centerprintf(activator, "%s", ent.message)
         noise = ent.noise_index or gi.soundindex("misc/talk1.wav")
@@ -232,13 +232,13 @@ def init_edict(ent: Any) -> None:
     ent.inuse = True
     ent.classname = "noclass"
     ent.gravity = 1.0
-    ent.s.number = main.g_edicts.index(ent)
+    ent.s.number = main.game.edicts.index(ent)
 
 
 def _find_free_edict(desperate: bool) -> Any:
-    level_time = main.level.time
-    edicts = main.g_edicts
-    for i in range(main.game.maxclients + 1, main.glob.num_edicts):
+    level_time = main.game.level.time
+    edicts = main.game.edicts
+    for i in range(main.game.persistent.maxclients + 1, main.game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse and (desperate or ent.freetime < FREE_WAIT_START
                               or level_time - ent.freetime > FREE_WAIT):
@@ -253,10 +253,10 @@ def spawn_optional() -> Any:
     ent = _find_free_edict(desperate=False)
     if ent:
         return ent
-    if main.glob.num_edicts >= main.game.maxentities:
+    if main.game.exports.num_edicts >= main.game.persistent.maxentities:
         return _find_free_edict(desperate=True)
-    ent = main.g_edicts[main.glob.num_edicts]
-    main.glob.num_edicts += 1
+    ent = main.game.edicts[main.game.exports.num_edicts]
+    main.game.exports.num_edicts += 1
     init_edict(ent)
     return ent
 
@@ -266,7 +266,7 @@ def spawn() -> Any:
     there are none left."""
     ent = spawn_optional()
     if not ent:
-        main.gi.error("%s: no free edicts", "G_Spawn")
+        main.game.gi.error("%s: no free edicts", "G_Spawn")
     return ent
 
 
@@ -275,15 +275,15 @@ def free_edict(ent: Any) -> None:
     multiplayer the body queue's) are never freed."""
     if not ent:
         return
-    main.gi.unlinkentity(ent)
-    kept = main.maxclients.value
-    if main.deathmatch.value or main.coop.value:
+    main.game.gi.unlinkentity(ent)
+    kept = main.game.maxclients.value
+    if main.game.deathmatch.value or main.game.coop.value:
         kept += local.BODY_QUEUE_SIZE
-    if main.g_edicts.index(ent) <= kept:
+    if main.game.edicts.index(ent) <= kept:
         return
     ent.clear()
     ent.classname = "freed"
-    ent.freetime = main.level.time
+    ent.freetime = main.game.level.time
     ent.inuse = False
 
 
@@ -294,8 +294,8 @@ def touch_triggers(ent: Any) -> None:
     if (ent.client or ent.svflags & SVF_MONSTER) and ent.health <= 0:
         return
     touched = [None] * shared.MAX_EDICTS
-    count = main.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
-                                shared.AREA_TRIGGERS)
+    count = main.game.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
+                                    shared.AREA_TRIGGERS)
     # one may be removed by an earlier one's touch (a killtarget)
     for hit in touched[:count]:
         if hit.inuse and hit.touch:
@@ -308,8 +308,8 @@ def kill_box(ent: Any) -> bool:
     if not ent:
         return False
     while True:
-        trace = main.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, None,
-                                shared.MASK_PLAYERSOLID)
+        trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, None,
+                                   shared.MASK_PLAYERSOLID)
         if not trace.ent:
             return True
         combat.deal_damage(trace.ent, ent, ent, vectors.ORIGIN, ent.s.origin,

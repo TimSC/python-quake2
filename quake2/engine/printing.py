@@ -14,7 +14,8 @@ from collections.abc import Callable
 from typing import Any
 
 from quake2.client import console, main, network
-from quake2.engine import errors, filesystem, frame, shared
+from quake2.engine import errors, filesystem, shared
+from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import main as sv_main
 
@@ -58,8 +59,8 @@ class ConsoleOutput:
         self.rd_flush = None
 
     def vprintf(self, print_level: int, fmt: str, args: tuple) -> None:
-        if print_level == shared.PRINT_DEVELOPER and (frame.cvars.developer is None
-                                                      or not frame.cvars.developer.value):
+        if print_level == shared.PRINT_DEVELOPER and (engine.frame_cvars.developer is None
+                                                      or not engine.frame_cvars.developer.value):
             return  # don't confuse non-developers with techie stuff...
         msg = (fmt % args) if args else fmt
         msg = msg[:MAXPRINTMSG - 1]
@@ -104,39 +105,42 @@ class ConsoleOutput:
             self.logfile = None
 
 
-output = ConsoleOutput()
-
 _server_state = 0  # Com_SetServerState's: the process's, as the C's global
 _error_message = ""  # the last error's, for a recursive one
 _error_recursive = False
 
 
 def begin_redirect(target: int, buffersize: int, flush: Callable[[int, str], None]) -> None:
+    output = engine.output
     output.begin_redirect(target, buffersize, flush)
 
 
 def end_redirect() -> None:
+    output = engine.output
     output.end_redirect()
 
 
 def vprintf(print_level: int, fmt: str, args: tuple) -> None:
+    output = engine.output
     output.vprintf(print_level, fmt, args)
 
 
 def printf(fmt: str, *args: Any) -> None:
     """Printed everywhere: the console, the terminal, the log."""
+    output = engine.output
     output.vprintf(shared.PRINT_ALL, fmt, args)
 
 
 def dprintf(fmt: str, *args: Any) -> None:
     """Printed only with the developer cvar set."""
+    output = engine.output
     output.vprintf(shared.PRINT_DEVELOPER, fmt, args)
 
 
 def mdprintf(fmt: str, *args: Any) -> None:
     """Printed only with the modder or the developer cvar set."""
-    if ((frame.cvars.modder is None or not frame.cvars.modder.value)
-            and (frame.cvars.developer is None or not frame.cvars.developer.value)):
+    if ((engine.frame_cvars.modder is None or not engine.frame_cvars.modder.value)
+            and (engine.frame_cvars.developer is None or not engine.frame_cvars.developer.value)):
         return
     printf("%s", ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1])
 
@@ -151,6 +155,7 @@ def error(code: int, fmt: str, *args: Any) -> None:
     """An error: a disconnect or a drop shuts the server and the client's
     game down and raises (the frame loop catches it, as the C's longjmp);
     a fatal one ends the process."""
+    output = engine.output
     global _error_message, _error_recursive
 
     if _error_recursive:

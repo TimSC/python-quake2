@@ -14,8 +14,8 @@ def test_the_server_fills_every_import():
 
 
 def test_the_game_fills_every_entry_point(monkeypatch):
-    monkeypatch.setattr(main, "glob", api.GameExports())
-    monkeypatch.setattr(main, "gi", main.gi)  # GetGameAPI replaces it
+    monkeypatch.setattr(main.game, "exports", api.GameExports())
+    monkeypatch.setattr(main.game, "gi", main.game.gi)  # GetGameAPI replaces it
     exports = main.get_game_api(api.GameImports())
     assert exports.api_version == api.GAME_API_VERSION
     data = {"edicts", "edict_size", "num_edicts", "max_edicts", "api_version"}

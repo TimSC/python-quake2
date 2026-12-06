@@ -32,7 +32,7 @@ def requests(monkeypatch):
         asked.append(name)
         return name not in state["missing"]
     monkeypatch.setattr(download, "check_or_download", check)
-    monkeypatch.setattr(download, "precacher", download.Precacher())
+    monkeypatch.setattr(main.client, "precacher", download.Precacher())
     monkeypatch.setattr(main, "cl", client_h.ClientState())
     return asked, state
 
@@ -41,7 +41,7 @@ def test_player_files_resume_after_a_download(requests):
     asked, state = requests
     main.cl.configstrings[shared.CS_PLAYERSKINS + 1] = "bob\\female/athena"
     state["missing"] = {"players/female/weapon.pcx"}
-    precacher = download.precacher
+    precacher = main.client.precacher
     precacher.check = shared.CS_PLAYERSKINS
     assert not download._check_player_files()
     assert asked == ["players/female/tris.md2", "players/female/weapon.md2",
@@ -59,13 +59,13 @@ def test_model_skins_are_checked(requests, monkeypatch):
     monkeypatch.setattr(download.filesystem, "load_file",
                         lambda name: (len(model), model) if name == "models/a/tris.md2"
                         else (-1, None))
-    monkeypatch.setattr(download.download.http, "pending", lambda: False)
+    monkeypatch.setattr(main.client.http_downloads, "pending", lambda: False)
     monkeypatch.setattr(download.context.server, "cvars",
                         type("Cvars", (), {"allow_download_models": type("C", (), {"value": 1})}))
     main.cl.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"
     main.cl.configstrings[shared.CS_MODELS + 3] = "*1"
     main.cl.configstrings[shared.CS_MODELS + 4] = "models/b/tris.md2"
-    download.precacher.check = shared.CS_MODELS + 2
+    main.client.precacher.check = shared.CS_MODELS + 2
     assert download._check_models()
     assert asked == ["models/a/tris.md2", "models/a/one.pcx", "models/a/two.pcx",
                      "models/b/tris.md2"]

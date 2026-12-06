@@ -54,7 +54,6 @@ sounds = Sounds(death="gunner/death1.wav", pain="gunner/gunpain2.wav", pain2="gu
 footsteps = Footsteps("gunner/step1.wav", "gunner/step2.wav")
 
 
-
 def gunner_footstep(self: Any) -> None:
     footsteps.play(self)
 
@@ -62,19 +61,19 @@ def gunner_footstep(self: Any) -> None:
 def gunner_idlesound(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
 def gunner_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def gunner_search(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
 def gunner_fidget(self: Any) -> None:
@@ -120,14 +119,14 @@ def gunner_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
+    self.pain_debounce_time = main.game.level.time + 3
     if rand.randk() & 1:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
-    if main.skill.value == local.SKILL_HARDPLUS:
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 10:
@@ -146,7 +145,7 @@ def gunner_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def gunner_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
@@ -155,7 +154,8 @@ def gunner_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     self.s.skinnum = 1
     # check for gib
     if self.health <= self.gib_health:
-        main.gi.sound(self, CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
+                           ATTN_NORM, 0)
         for _ in range(2):
             throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
@@ -166,7 +166,7 @@ def gunner_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = gunner_move_death
@@ -178,19 +178,19 @@ def gunner_duck_down(self: Any) -> None:
     if self.monsterinfo.aiflags & AI_DUCKED:
         return
     self.monsterinfo.aiflags |= AI_DUCKED
-    if main.skill.value >= local.SKILL_HARD:
+    if main.game.skill.value >= local.SKILL_HARD:
         if local.random() > 0.5:
             gunner_grenade(self)
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
-    self.monsterinfo.pausetime = main.level.time + 1
-    main.gi.linkentity(self)
+    self.monsterinfo.pausetime = main.game.level.time + 1
+    main.game.gi.linkentity(self)
 
 
 def gunner_duck_hold(self: Any) -> None:
     if not self:
         return
-    if main.level.time >= self.monsterinfo.pausetime:
+    if main.game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
@@ -202,7 +202,7 @@ def gunner_duck_up(self: Any) -> None:
     self.monsterinfo.aiflags &= ~AI_DUCKED
     self.maxs[2] += 32
     self.takedamage = DAMAGE_AIM
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def gunner_dodge(self: Any, attacker: Any, eta: float) -> None:
@@ -219,7 +219,7 @@ def gunner_dodge(self: Any, attacker: Any, eta: float) -> None:
 def gunner_opengun(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.open, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.open, 1, ATTN_IDLE, 0)
 
 
 def gunner_fire(self: Any) -> None:
@@ -295,18 +295,18 @@ def gunner_refire_chain(self: Any) -> None:
 def spawn_monster_gunner(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.
     footsteps.reset()
     sounds.load()
-    main.gi.soundindex("gunner/gunatck2.wav")
-    main.gi.soundindex("gunner/gunatck3.wav")
+    main.game.gi.soundindex("gunner/gunatck2.wav")
+    main.game.gi.soundindex("gunner/gunatck3.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/gunner/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/gunner/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.health = 175
@@ -322,7 +322,7 @@ def spawn_monster_gunner(self: Any) -> None:
     self.monsterinfo.melee = None
     self.monsterinfo.sight = gunner_sight
     self.monsterinfo.search = gunner_search
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = gunner_move_stand
     self.monsterinfo.scale = gunner_frames.MODEL_SCALE
     walkmonster_start(self)

@@ -20,7 +20,8 @@ from collections.abc import Sequence
 import numpy as np
 
 from q2data import demo as q2demo
-from quake2.engine import collision, entity_delta, player_delta, printing, protocol, shared
+from quake2.engine import entity_delta, player_delta, printing, protocol, shared
+from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server import init
@@ -135,21 +136,21 @@ def fat_pvs(org: np.ndarray) -> bytearray:
     """
     mins = org - 8
     maxs = org + 8
-    leafs, _ = collision.world.box_leafnums(mins, maxs, 64)
+    leafs, _ = engine.collision.box_leafnums(mins, maxs, 64)
     count = len(leafs)
     if count < 1:
         printing.error(protocol.ERR_FATAL, "SV_FatPVS: count < 1")
-    size = ((collision.world.numclusters + 31) >> 5) << 2
+    size = ((engine.collision.numclusters + 31) >> 5) << 2
 
     clusters = []
     for leaf in leafs[:count]:
-        cluster = collision.world.leaf_cluster(leaf)
+        cluster = engine.collision.leaf_cluster(leaf)
         if cluster not in clusters:
             clusters.append(cluster)
 
-    pvs = np.frombuffer(bytes(collision.world.cluster_pvs(clusters[0])[:size]), dtype=np.uint8)
+    pvs = np.frombuffer(bytes(engine.collision.cluster_pvs(clusters[0])[:size]), dtype=np.uint8)
     for cluster in clusters[1:]:
-        pvs = pvs | np.frombuffer(bytes(collision.world.cluster_pvs(cluster)[:size]),
+        pvs = pvs | np.frombuffer(bytes(engine.collision.cluster_pvs(cluster)[:size]),
                                   dtype=np.uint8)
     _fat_pvs[:size] = pvs.tobytes()
     return _fat_pvs
@@ -169,9 +170,9 @@ def _sendable(ent) -> bool:
 
 def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
     """Whether a client at org (in clientarea) sees or hears ent."""
-    if not collision.world.areas_connected(clientarea, ent.areanum):
+    if not engine.collision.areas_connected(clientarea, ent.areanum):
         # doors can straddle two areas
-        if not ent.areanum2 or not collision.world.areas_connected(clientarea, ent.areanum2):
+        if not ent.areanum2 or not engine.collision.areas_connected(clientarea, ent.areanum2):
             return False  # blocked by a door
 
     if ent.s.renderfx & shared.RF_BEAM:
@@ -179,7 +180,7 @@ def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
 
     if ent.num_clusters == -1:
         # in too many leafs to list: go by the head node
-        if not collision.world.headnode_visible(ent.headnode, pvs):
+        if not engine.collision.headnode_visible(ent.headnode, pvs):
             return False
     elif not any(_has_bit(pvs, c) for c in ent.clusternums[:ent.num_clusters]):
         return False
@@ -206,15 +207,15 @@ def build_client_frame(client: server_h.Client) -> None:
     org = (np.asarray(ps.pmove.origin, dtype=np.float32) * np.float32(0.125)
            + ps.viewoffset).astype(np.float32)
 
-    leafnum = collision.world.point_leafnum(org)
-    clientarea = collision.world.leaf_area(leafnum)
-    clientcluster = collision.world.leaf_cluster(leafnum)
+    leafnum = engine.collision.point_leafnum(org)
+    clientarea = engine.collision.leaf_area(leafnum)
+    clientcluster = engine.collision.leaf_cluster(leafnum)
 
-    frame.areabytes = collision.world.write_area_bits(frame.areabits, clientarea)
+    frame.areabytes = engine.collision.write_area_bits(frame.areabits, clientarea)
     frame.ps = copy.deepcopy(ps)
 
     pvs = fat_pvs(org)
-    phs = collision.world.cluster_phs(clientcluster)
+    phs = engine.collision.cluster_phs(clientcluster)
 
     frame.num_entities = 0
     frame.first_entity = svs.next_client_entities

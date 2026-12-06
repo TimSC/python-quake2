@@ -29,9 +29,9 @@ NO_PAUSE = 100000000  # stands until it sees something
 
 
 def _muzzle_flash(self: Any, start: Any, flashtype: int) -> None:
-    gi = main.gi
+    gi = main.game.gi
     gi.write_byte(local.SVC_MUZZLEFLASH2)
-    gi.write_short(main.g_edicts.index(self))
+    gi.write_short(main.game.edicts.index(self))
     gi.write_byte(flashtype)
     gi.multicast(start, shared.Multicast.PVS)
 
@@ -107,9 +107,9 @@ def flies_on(self: Any) -> None:
     if not self or self.waterlevel:
         return
     self.s.effects |= shared.EF_FLIES
-    self.s.sound = main.gi.soundindex("infantry/inflies1.wav")
+    self.s.sound = main.game.gi.soundindex("infantry/inflies1.wav")
     self.think = flies_off
-    self.nextthink = main.level.time + 60
+    self.nextthink = main.game.level.time + 60
 
 
 def fly_check(self: Any) -> None:
@@ -119,14 +119,14 @@ def fly_check(self: Any) -> None:
     if local.random() > 0.5:
         return
     self.think = flies_on
-    self.nextthink = main.level.time + 5 + 10 * local.random()
+    self.nextthink = main.game.level.time + 5 + 10 * local.random()
 
 
 def attack_finished(self: Any, time: float) -> None:
     """No attack for time seconds."""
     if not self:
         return
-    self.monsterinfo.attack_finished = main.level.time + time
+    self.monsterinfo.attack_finished = main.game.level.time + time
 
 
 def check_ground(ent: Any) -> None:
@@ -138,8 +138,8 @@ def check_ground(ent: Any) -> None:
         return
     # on the ground if a quarter unit down is solid
     point = [ent.s.origin[0], ent.s.origin[1], ent.s.origin[2] - 0.25]
-    trace = main.gi.trace(ent.s.origin, ent.mins, ent.maxs, point, ent,
-                            shared.MASK_MONSTERSOLID)
+    trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, point, ent,
+                               shared.MASK_MONSTERSOLID)
     if trace.plane.normal[2] < 0.7 and not trace.startsolid:
         ent.groundentity = None  # too steep
         return
@@ -158,7 +158,7 @@ def categorize_position(ent: Any) -> None:
     point[0] = (ent.absmax[0] + ent.absmin[0]) / 2
     point[1] = (ent.absmax[1] + ent.absmin[1]) / 2
     point[2] = ent.absmin[2] + 2
-    contents = main.gi.pointcontents(point)
+    contents = main.game.gi.pointcontents(point)
     if not (contents & shared.MASK_WATER):
         ent.waterlevel = 0
         ent.watertype = 0
@@ -167,15 +167,15 @@ def categorize_position(ent: Any) -> None:
     ent.waterlevel = 1
     for level, rise in ((2, 26), (3, 22)):
         point[2] += rise
-        if not (main.gi.pointcontents(point) & shared.MASK_WATER):
+        if not (main.game.gi.pointcontents(point) & shared.MASK_WATER):
             return
         ent.waterlevel = level
 
 
 def _hurt_by_world(ent: Any, damage: int, dflags: int, mod: int) -> None:
-    world = main.g_edicts[0]
+    world = main.game.edicts[0]
     combat.deal_damage(ent, world, world, vectors.ORIGIN, ent.s.origin,
-                      vectors.ORIGIN, damage, 0, dflags, mod)
+                       vectors.ORIGIN, damage, 0, dflags, mod)
 
 
 def world_effects(ent: Any) -> None:
@@ -183,7 +183,7 @@ def world_effects(ent: Any) -> None:
     sounds."""
     if not ent:
         return
-    gi, time = main.gi, main.level.time
+    gi, time = main.game.gi, main.game.level.time
     if ent.health > 0:
         swimmer = ent.flags & local.FL_SWIM
         breathing = ent.waterlevel > 0 if swimmer else ent.waterlevel < 3
@@ -229,12 +229,12 @@ def drop_to_floor(ent: Any) -> None:
     ent.s.origin[2] += 1
     vectors.vector_copy(ent.s.origin, end)
     end[2] -= 256
-    trace = main.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent,
-                            shared.MASK_MONSTERSOLID)
+    trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent,
+                               shared.MASK_MONSTERSOLID)
     if trace.fraction == 1 or trace.allsolid:
         return
     vectors.vector_copy(trace.endpos, ent.s.origin)
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)
     check_ground(ent)
     categorize_position(ent)
 
@@ -250,7 +250,7 @@ def set_effects(ent: Any) -> None:
         ent.s.renderfx |= shared.RF_SHELL_RED
     if ent.health <= 0:
         return
-    if ent.powerarmor_time > main.level.time:
+    if ent.powerarmor_time > main.game.level.time:
         if ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SCREEN:
             ent.s.effects |= shared.EF_POWERSCREEN
         elif ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SHIELD:
@@ -266,7 +266,7 @@ def move_frame(self: Any) -> None:
         return
     info = self.monsterinfo
     move = info.currentmove
-    self.nextthink = main.level.time + local.FRAMETIME
+    self.nextthink = main.game.level.time + local.FRAMETIME
     if not move:
         return
     if info.nextframe and move.first_frame <= info.nextframe <= move.last_frame:
@@ -331,8 +331,8 @@ def monster_triggered_spawn(self: Any) -> None:
     self.solid = SOLID_BBOX
     self.movetype = local.MOVETYPE_STEP
     self.svflags &= ~SVF_NOCLIENT
-    self.air_finished = main.level.time + 12
-    main.gi.linkentity(self)
+    self.air_finished = main.game.level.time + 12
+    main.game.gi.linkentity(self)
     monster_start_go(self)
     if (self.enemy and not (self.spawnflags & SPAWN_AMBUSH)
             and not (self.enemy.flags & local.FL_NOTARGET)):
@@ -347,7 +347,7 @@ def monster_triggered_spawn_use(self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
     self.think = monster_triggered_spawn
-    self.nextthink = main.level.time + local.FRAMETIME
+    self.nextthink = main.game.level.time + local.FRAMETIME
     if activator.client:
         self.enemy = activator
     self.use = monster_use
@@ -384,17 +384,17 @@ def monster_start(self: Any) -> bool:
     """The setup every monster's spawn shares; False if it went (deathmatch)."""
     if not self:
         return False
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         utils.free_edict(self)
         return False
-    info, level = self.monsterinfo, main.level
+    info, level = self.monsterinfo, main.game.level
     if self.spawnflags & SPAWN_SIGHT and not (info.aiflags & local.AI_GOOD_GUY):
         self.spawnflags = (self.spawnflags & ~SPAWN_SIGHT) | SPAWN_AMBUSH
     if self.spawnflags & SPAWN_TRIGGERED and not self.targetname:
-        if main.g_fix_triggered.value:
+        if main.game.g_fix_triggered.value:
             self.spawnflags &= ~SPAWN_TRIGGERED
-        main.gi.dprintf("triggered %s at %s has no targetname\n", self.classname,
-                          utils.vtos(self.s.origin))
+        main.game.gi.dprintf("triggered %s at %s has no targetname\n", self.classname,
+                             utils.vtos(self.s.origin))
     if not (info.aiflags & local.AI_GOOD_GUY):
         level.total_monsters += 1
     self.nextthink = level.time + local.FRAMETIME
@@ -412,11 +412,11 @@ def monster_start(self: Any) -> bool:
     if not info.checkattack:
         info.checkattack = ai.check_attack
     vectors.vector_copy(self.s.origin, self.s.old_origin)
-    if main.st.item:
-        self.item = items.find_item_by_classname(main.st.item)
+    if main.game.spawn_temp.item:
+        self.item = items.find_item_by_classname(main.game.spawn_temp.item)
         if not self.item:
-            main.gi.dprintf("%s at %s has bad item: %s\n", self.classname,
-                              utils.vtos(self.s.origin), main.st.item)
+            main.game.gi.dprintf("%s at %s has bad item: %s\n", self.classname,
+                                 utils.vtos(self.s.origin), main.game.spawn_temp.item)
     move = info.currentmove
     if move:  # a random frame to start on
         self.s.frame = move.first_frame + rand.randk() % (move.last_frame - move.first_frame + 1)
@@ -425,7 +425,7 @@ def monster_start(self: Any) -> bool:
 
 def _check_targets(self: Any) -> None:
     """Targets that are all combat points are the combat target."""
-    gi = main.gi
+    gi = main.game.gi
     if self.target:
         notcombat = fixup = False
         target = None
@@ -461,8 +461,8 @@ def monster_start_go(self: Any) -> None:
     if self.target:
         self.goalentity = self.movetarget = utils.pick_target(self.target)
         if not self.movetarget:
-            main.gi.dprintf("%s can't find target %s at %s\n", self.classname, self.target,
-                              utils.vtos(self.s.origin))
+            main.game.gi.dprintf("%s can't find target %s at %s\n", self.classname, self.target,
+                                 utils.vtos(self.s.origin))
             self.target = None
             info.pausetime = NO_PAUSE
             info.stand(self)
@@ -479,7 +479,7 @@ def monster_start_go(self: Any) -> None:
         info.pausetime = NO_PAUSE
         info.stand(self)
     self.think = monster_think
-    self.nextthink = main.level.time + local.FRAMETIME
+    self.nextthink = main.game.level.time + local.FRAMETIME
 
 
 def _start_go(self: Any, yaw_speed: float, viewheight: int) -> None:
@@ -496,11 +496,11 @@ def _start_go(self: Any, yaw_speed: float, viewheight: int) -> None:
 def walkmonster_start_go(self: Any) -> None:
     if not self:
         return
-    if not (self.spawnflags & SPAWN_TRIGGERED) and main.level.time < 1:
+    if not (self.spawnflags & SPAWN_TRIGGERED) and main.game.level.time < 1:
         drop_to_floor(self)
         if self.groundentity and not m_move.walk_move(self, 0, 0):
-            main.gi.dprintf("%s in solid at %s\n", self.classname,
-                              utils.vtos(self.s.origin))
+            main.game.gi.dprintf("%s in solid at %s\n", self.classname,
+                                 utils.vtos(self.s.origin))
     _start_go(self, 20, 25)
 
 
@@ -515,7 +515,7 @@ def flymonster_start_go(self: Any) -> None:
     if not self:
         return
     if not m_move.walk_move(self, 0, 0):
-        main.gi.dprintf("%s in solid at %s\n", self.classname, utils.vtos(self.s.origin))
+        main.game.gi.dprintf("%s in solid at %s\n", self.classname, utils.vtos(self.s.origin))
     _start_go(self, 10, 25)
 
 

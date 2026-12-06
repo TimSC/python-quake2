@@ -58,10 +58,10 @@ def game(monkeypatch):
                         ("flood_persecond", SimpleNamespace(value=4)),
                         ("flood_waitdelay", SimpleNamespace(value=10)),
                         ("maxclients", SimpleNamespace(value=1)),
-                        ("game", SimpleNamespace(maxclients=1, clients=[you.client])),
+                        ("persistent", SimpleNamespace(maxclients=1, clients=[you.client])),
                         ("level", SimpleNamespace(time=10.0, intermissiontime=0, framenum=0)),
-                        ("g_edicts", edicts)):
-        monkeypatch.setattr(main, name, value, raising=False)
+                        ("edicts", edicts)):
+        monkeypatch.setattr(main.game, name, value, raising=False)
     items.items.reset()
 
     def run(*words, ent=you):
@@ -80,7 +80,7 @@ def test_cheats_in_single_player_only(game):
     assert game.run("notarget") == ["notarget ON\n"]
     assert game.run("noclip") == ["noclip ON\n"]
     assert game.you.movetype == local.MOVETYPE_NOCLIP
-    game.main.coop.value = 1
+    game.main.game.coop.value = 1
     assert game.run("god") == [commands.CHEATS_OFF]
 
 
@@ -162,7 +162,7 @@ def test_cycleweap_and_prefweap(game, monkeypatch):
 
 
 def test_say_and_flood_protection(game):
-    game.main.deathmatch.value = 1
+    game.main.game.deathmatch.value = 1
     lines = [game.run("say", '"hello there"')[-1] for _ in range(3)]
     assert lines == ["Player: hello there\n"] * 3
     game.run("say", "four")
@@ -172,7 +172,7 @@ def test_say_and_flood_protection(game):
 
 def test_unknown_commands_are_said(game):
     assert game.run("hello", "world") == ["Player: hello world\n"]
-    game.main.level.intermissiontime = 5.0
+    game.main.game.level.intermissiontime = 5.0
     assert game.run("god") == []  # not in the intermission
     assert game.run("say", "gg") == ["Player: gg\n"]
 
@@ -182,7 +182,7 @@ def test_unknown_commands_are_said(game):
     (shared.DF_SKINTEAMS, False),  # as Yamagi: the whole model/skin is compared
 ])
 def test_teams(game, dmflags, same):
-    game.main.dmflags.value = dmflags
+    game.main.game.dmflags.value = dmflags
     assert commands.on_same_team(player(skin="male/grunt"), player(skin="male/viper")) == same
 
 
@@ -204,4 +204,4 @@ def test_players_and_kill(game, monkeypatch):
     assert died == []
     game.you.client.respawn_time = 4.0
     game.run("kill")
-    assert died == [100000] and game.main.means_of_death == local.MOD_SUICIDE
+    assert died == [100000] and game.main.game.means_of_death == local.MOD_SUICIDE

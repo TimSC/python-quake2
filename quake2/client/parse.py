@@ -18,29 +18,19 @@ from collections.abc import Callable
 import numpy as np
 
 from quake2.client import (
-    cinematic,
-    console,
     download,
     effects,
     inventory,
-    lights,
     main,
     muzzle_flashes,
     prediction,
     screen,
-    temp_entities,
-    view,
 )
 from quake2.client import state as client_h
 from quake2.client.input import sdl2
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.vid import vid
 from quake2.engine import (
-    collision,
     entity_delta,
-    filesystem,
-    netchan,
     player_delta,
     printing,
     shared,
@@ -66,7 +56,7 @@ SVC_NAMES = ["svc_bad", "svc_muzzleflash", "svc_muzzlflash2", "svc_temp_entity",
 
 
 def _msg() -> SizeBuffer:
-    return netchan.net_message
+    return engine.net_message
 
 
 def _shownet(text: str) -> None:
@@ -88,16 +78,16 @@ def _show_net_command(cmd: int) -> None:
 
 def register_sounds() -> None:
     """Registers the level's sounds (configstrings CS_SOUNDS on)."""
-    sound_c.system.begin_registration()
-    temp_entities.temp_entities.register_sounds()
+    main.client.sound.begin_registration()
+    main.client.temp_entities.register_sounds()
     cl = main.cl
     for i in range(1, shared.MAX_SOUNDS):
         name = cl.configstrings[shared.CS_SOUNDS + i]
         if not name:
             break
-        cl.sound_precache[i] = sound_c.system.register(name)
+        cl.sound_precache[i] = main.client.sound.register(name)
         sdl2.backend.update()  # keep the window responsive while loading
-    sound_c.system.end_registration()
+    main.client.sound.end_registration()
 
 
 def _no_lerp(state: shared.EntityState, current: shared.EntityState) -> bool:
@@ -361,7 +351,7 @@ def parse_server_data() -> None:
 
     gamedir = msg.read_string()
     cl.gamedir = gamedir[:shared.MAX_QPATH - 1]
-    current = filesystem.fs.game.string
+    current = engine.filesystem.game.string
     if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
         engine.cvars.set("game", gamedir)
 
@@ -369,7 +359,7 @@ def parse_server_data() -> None:
     levelname = msg.read_string()
 
     if cl.player_number == -1:
-        cinematic.cinematic.play(levelname)  # a cinematic or a picture, not a level
+        main.client.cinematic.play(levelname)  # a cinematic or a picture, not a level
     else:
         # two prints, so the level name can have its colour
         printing.printf("\n\n\35" + "\36" * 35 + "\37\n\n")
@@ -428,7 +418,7 @@ def load_clientinfo(ci, text: str) -> None:
         if not ci.skin:
             ci.skin = vid.register_skin(f"players/{model_name}/grunt.pcx")
 
-        for i, weapon in enumerate(view.view.weapon_models):
+        for i, weapon in enumerate(main.client.view.weapon_models):
             ci.weapon_models[i] = vid.register_model(f"players/{model_name}/{weapon}")
             if not ci.weapon_models[i] and model_name == "cyborg":
                 ci.weapon_models[i] = vid.register_model(f"players/male/{weapon}")
@@ -480,19 +470,19 @@ def parse_configstring() -> None:
     cl.configstrings[index] = text
 
     if _in_range(index, shared.CS_LIGHTS, shared.MAX_LIGHTSTYLES):
-        lights.light_styles.set(index - shared.CS_LIGHTS, text)
+        main.client.light_styles.set(index - shared.CS_LIGHTS, text)
     elif index == shared.CS_CDTRACK:
         if cl.refresh_prepped:
-            music.player.play_track(text, True, True)
+            main.client.music.play_track(text, True, True)
     elif _in_range(index, shared.CS_MODELS, shared.MAX_MODELS):
         if cl.refresh_prepped:
             n = index - shared.CS_MODELS
             cl.model_draw[n] = vid.register_model(text)
-            cl.model_clip[n] = collision.world.inline_model(text) if text[:1] == "*" else None
+            cl.model_clip[n] = engine.collision.inline_model(text) if text[:1] == "*" else None
     # the C uses MAX_MODELS for the sounds' and images' ranges too
     elif _in_range(index, shared.CS_SOUNDS, shared.MAX_MODELS):
         if cl.refresh_prepped:
-            cl.sound_precache[index - shared.CS_SOUNDS] = sound_c.system.register(text)
+            cl.sound_precache[index - shared.CS_SOUNDS] = main.client.sound.register(text)
     elif _in_range(index, shared.CS_IMAGES, shared.MAX_MODELS):
         if cl.refresh_prepped:
             cl.image_precache[index - shared.CS_IMAGES] = vid.find_pic(text)
@@ -538,7 +528,7 @@ def parse_start_sound() -> None:
         return
     sfx = main.cl.sound_precache[sound_num]
     if sfx:
-        sound_c.system.start_sound(pos, entnum, channel, sfx, volume, attenuation, offset)
+        main.client.sound.start_sound(pos, entnum, channel, sfx, volume, attenuation, offset)
 
 
 # --- the commands of a server message --------------------------------------
@@ -563,10 +553,10 @@ def _print() -> None:
         _shownet("END OF MESSAGE")
         return
     if level == shared.PRINT_CHAT:
-        sound_c.system.start_local_sound("misc/talk.wav")
-        console.console.ormask = 128  # chat in the other colour
+        main.client.sound.start_local_sound("misc/talk.wav")
+        main.client.console.ormask = 128  # chat in the other colour
     printing.printf("%s", (_msg()).read_string())
-    console.console.ormask = 0
+    main.client.console.ormask = 0
 
 
 def _centerprint() -> None:
@@ -603,7 +593,7 @@ SERVER_COMMANDS: dict[int, Callable[[], None]] = {
     SVC.CONFIGSTRING: parse_configstring,
     SVC.SOUND: parse_start_sound,
     SVC.SPAWNBASELINE: parse_baseline,
-    SVC.TEMP_ENTITY: lambda: temp_entities.temp_entities.parse(),
+    SVC.TEMP_ENTITY: lambda: main.client.temp_entities.parse(),
     SVC.MUZZLEFLASH: lambda: muzzle_flashes.add_muzzle_flash(),
     SVC.MUZZLEFLASH2: lambda: muzzle_flashes.add_monster_muzzle_flash(),
     SVC.DOWNLOAD: lambda: download.parse_download(),

@@ -1,7 +1,7 @@
 """The 3D view (Yamagi's cl_view.c).
 
 ``render_view`` builds the frame's scene, the entities, particles,
-lights and light styles the renderer draws (``scene``), sets the view
+lights and light styles the renderer draws (the client's ``scene``), sets the view
 (``cl.refdef``) and renders it. ``prep_refresh`` loads a level's models,
 images, player skins and sky before it is first drawn.
 
@@ -14,11 +14,10 @@ from typing import Any
 
 import numpy as np
 
-from quake2.client import console, entities, main, parse, prediction, screen, state, temp_entities
+from quake2.client import entities, main, parse, prediction, screen, state
 from quake2.client import scene as ref
-from quake2.client.sound import music
 from quake2.client.vid import vid
-from quake2.engine import collision, frame, printing, shared, vectors
+from quake2.engine import printing, shared, vectors
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import system
@@ -118,13 +117,10 @@ class View:
     gun_model: Any = None
 
 
-# the client's view and scene (one client per process)
-scene = Scene()
-view = View()
-
-
 def _test_particles() -> None:
     """cl_testparticles: a grid of particles in front of the view."""
+    scene = main.client.scene
+    view = main.client.view
     cl = main.cl
     scene.num_particles = ref.MAX_PARTICLES
     for i in range(scene.num_particles):
@@ -141,6 +137,7 @@ def _test_particles() -> None:
 
 def _test_entities() -> None:
     """cl_testentities: 32 player models in front of the view."""
+    scene = main.client.scene
     cl = main.cl
     scene.entities[:] = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
     scene.num_entities = 32
@@ -156,6 +153,7 @@ def _test_entities() -> None:
 
 def _test_lights() -> None:
     """cl_testlights: 32 colored lights in front of the view."""
+    scene = main.client.scene
     cl = main.cl
     scene.lights[:] = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
     scene.num_lights = 32
@@ -192,6 +190,7 @@ def sky_axis(text: str) -> np.ndarray:
 
 def prep_refresh() -> None:
     """Loads the level's models, images, player skins and sky (before a new level)."""
+    view = main.client.view
     cl = main.cl
     configstrings = cl.configstrings
     if not configstrings[shared.CS_MODELS + 1]:
@@ -206,7 +205,7 @@ def prep_refresh() -> None:
     vid.begin_registration(mapname)
     _loading("pics")
     screen.touch_pics()
-    temp_entities.temp_entities.register_models()
+    main.client.temp_entities.register_models()
 
     view.weapon_models = ["weapon.md2"]
     _loading("models")
@@ -220,7 +219,7 @@ def prep_refresh() -> None:
                 view.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
         else:
             cl.model_draw[i] = vid.register_model(name)
-            cl.model_clip[i] = collision.world.inline_model(name) if name[0] == "*" else None
+            cl.model_clip[i] = engine.collision.inline_model(name) if name[0] == "*" else None
 
     _loading("images")
     for i in range(1, shared.MAX_IMAGES):
@@ -242,11 +241,11 @@ def prep_refresh() -> None:
 
     # the renderer can now free what it doesn't need
     vid.end_registration()
-    console.console.clear_notify()
+    main.client.console.clear_notify()
     screen.update_screen()
     cl.refresh_prepped = True
     cl.force_refdef = True  # make sure there is a valid refdef
-    music.player.play_track(configstrings[shared.CS_CDTRACK], True, True)
+    main.client.music.play_track(configstrings[shared.CS_CDTRACK], True, True)
 
 
 def calc_fov(fov_x: float, width: float, height: float) -> float:
@@ -260,6 +259,7 @@ def calc_fov(fov_x: float, width: float, height: float) -> float:
 def _render_3d_crosshair() -> None:
     """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
     light there."""
+    scene = main.client.scene
     crosshair_3d = engine.cvars.get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
     glow = engine.cvars.get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
     if not crosshair_3d.value and not glow.value:
@@ -298,6 +298,8 @@ def _offset_view(stereo_separation: float) -> None:
 
 
 def _build_scene(stereo_separation: float) -> None:
+    scene = main.client.scene
+    view = main.client.view
     cl = main.cl
     refdef = cl.refdef
     cvars = view.cvars
@@ -337,12 +339,14 @@ def _build_scene(stereo_separation: float) -> None:
 
 
 def render_view(stereo_separation: float) -> None:
+    scene = main.client.scene
+    view = main.client.view
     cl = main.cl
     if main.cls.state != state.ConnectionState.ACTIVE or not cl.refresh_prepped:
         # not in a level, or still loading
         vid.end_world_renderpass()
         return
-    if frame.cvars.timedemo.value:
+    if engine.frame_cvars.timedemo.value:
         if not cl.timedemo_start:
             cl.timedemo_start = system.milliseconds()
         cl.timedemo_frames += 1
@@ -359,7 +363,7 @@ def render_view(stereo_separation: float) -> None:
         _offset_view(stereo_separation)
 
     refdef = cl.refdef
-    vrect = screen.screen.vrect
+    vrect = main.client.screen.vrect
     refdef.x = vrect.x
     refdef.y = vrect.y
     refdef.width = vrect.width
@@ -370,8 +374,8 @@ def render_view(stereo_separation: float) -> None:
     if view.cvars.cl_stats.value:
         printing.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
                                 scene.num_lights, scene.num_particles)
-    if frame.cvars.log_stats.value and frame.state.log_stats_file is not None:
-        frame.state.log_stats_file.write(
+    if engine.frame_cvars.log_stats.value and engine.frame_state.log_stats_file is not None:
+        engine.frame_state.log_stats_file.write(
             f"{scene.num_entities},{scene.num_lights},{scene.num_particles},")
     screen.add_dirty_point(vrect.x, vrect.y)
     screen.add_dirty_point(vrect.x + vrect.width - 1, vrect.y + vrect.height - 1)
@@ -379,16 +383,19 @@ def render_view(stereo_separation: float) -> None:
 
 
 def _gun_next() -> None:
+    view = main.client.view
     view.gun_frame += 1
     printing.printf("frame %i\n", view.gun_frame)
 
 
 def _gun_prev() -> None:
+    view = main.client.view
     view.gun_frame = max(view.gun_frame - 1, 0)
     printing.printf("frame %i\n", view.gun_frame)
 
 
 def _gun_model() -> None:
+    view = main.client.view
     if engine.commands.argc() != 2:
         view.gun_model = None
         return
@@ -411,6 +418,7 @@ COMMANDS = {
 
 
 def init() -> None:
+    view = main.client.view
     for name, command in COMMANDS.items():
         engine.commands.add_command(name, command)
 

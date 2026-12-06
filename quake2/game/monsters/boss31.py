@@ -72,41 +72,40 @@ sounds = Sounds(pain1="boss3/bs3pain1.wav", pain2="boss3/bs3pain2.wav", pain3="b
                 death_hit="boss3/d_hit.wav")
 
 
-
 def jorg_search(self: Any) -> None:
     if not self:
         return
     r = local.random()
     if r <= 0.3:
-        main.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     elif r <= 0.6:
-        main.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.search3, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.search3, 1, ATTN_NORM, 0)
 
 
 def jorg_idle(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_NORM, 0)
 
 
 def jorg_death_hit(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_BODY, sounds.death_hit, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.death_hit, 1, ATTN_NORM, 0)
 
 
 def jorg_step_left(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
 
 
 def jorg_step_right(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
 
 
 def jorg_stand(self: Any) -> None:
@@ -156,7 +155,7 @@ def jorg_pain(self: Any, other: Any, kick: float, damage: int) -> None:
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
     self.s.sound = 0
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
     # Lessen the chance of him going into his
     # pain frames if he takes little damage
@@ -174,19 +173,19 @@ def jorg_pain(self: Any, other: Any, kick: float, damage: int) -> None:
     if boss31_frames.FRAME_attak201 <= self.s.frame <= boss31_frames.FRAME_attak208:
         if local.random() <= 0.005:
             return
-    self.pain_debounce_time = main.level.time + 3
-    if main.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = main.game.level.time + 3
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 50:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = jorg_move_pain1
     elif damage <= 100:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = jorg_move_pain2
     else:
         if local.random() <= 0.3:
-            main.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
+            main.game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = jorg_move_pain3
 
 
@@ -205,7 +204,7 @@ def jorg_bfg(self: Any) -> None:
     vec[2] += self.enemy.viewheight
     vectors.vector_subtract(vec, start, dir)
     vectors.vector_normalize(dir)
-    main.gi.sound(self, CHAN_VOICE, sounds.attack2, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.attack2, 1, ATTN_NORM, 0)
     monster_fire_bfg(self, start, dir, 50, 300, 100, 200, MZ2_JORG_BFG_1)
 
 
@@ -256,11 +255,11 @@ def jorg_attack(self: Any) -> None:
     if not self:
         return
     if local.random() <= 0.75:
-        main.gi.sound(self, CHAN_VOICE, sounds.attack1, 1, ATTN_NORM, 0)
-        self.s.sound = main.gi.soundindex("boss3/w_loop.wav")
+        main.game.gi.sound(self, CHAN_VOICE, sounds.attack1, 1, ATTN_NORM, 0)
+        self.s.sound = main.game.gi.soundindex("boss3/w_loop.wav")
         self.monsterinfo.currentmove = jorg_move_start_attack1
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.attack2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.attack2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = jorg_move_attack2
 
 
@@ -272,7 +271,7 @@ def jorg_dead(self: Any) -> None:
 def jorg_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_NO
     self.s.sound = 0
@@ -292,8 +291,8 @@ def jorg_checkattack(self: Any) -> bool:
         spot1[2] += self.viewheight
         spot2[:] = self.enemy.s.origin
         spot2[2] += self.enemy.viewheight
-        tr = main.gi.trace(spot1, None, None, spot2, self,
-                             CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
+        tr = main.game.gi.trace(spot1, None, None, spot2, self,
+                                CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
         # do we have a clear shot?
         if tr.ent != self.enemy:
             return False
@@ -311,7 +310,7 @@ def jorg_checkattack(self: Any) -> bool:
     # missile attack
     if not self.monsterinfo.attack:
         return False
-    if main.level.time < self.monsterinfo.attack_finished:
+    if main.game.level.time < self.monsterinfo.attack_finished:
         return False
     if enemy_range == RANGE_FAR:
         return False
@@ -325,7 +324,7 @@ def jorg_checkattack(self: Any) -> bool:
         return False
     if local.random() < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = main.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = main.game.level.time + 2 * local.random()
         return True
     if self.flags & FL_FLY:
         if local.random() < 0.3:
@@ -338,15 +337,15 @@ def jorg_checkattack(self: Any) -> bool:
 def spawn_monster_jorg(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     sounds.load()
     m_boss32.makron_precache()
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/boss3/jorg/tris.md2")
-    self.s.modelindex2 = main.gi.modelindex("models/monsters/boss3/rider/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/boss3/jorg/tris.md2")
+    self.s.modelindex2 = main.game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
     self.mins[:] = (-80, -80, 0)
     self.maxs[:] = (80, 80, 140)
     self.health = 3000
@@ -363,7 +362,7 @@ def spawn_monster_jorg(self: Any) -> None:
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
     self.monsterinfo.checkattack = jorg_checkattack
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = jorg_move_stand
     self.monsterinfo.scale = boss31_frames.MODEL_SCALE
     walkmonster_start(self)

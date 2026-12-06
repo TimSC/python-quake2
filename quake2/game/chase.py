@@ -24,7 +24,7 @@ DEAD_VIEW = (-15, 40)  # pitch and roll, looking at a dead target's killer
 
 
 def _trace(start: Any, end: Any, target: Any) -> Any:
-    return main.gi.trace(start, ORIGIN, ORIGIN, end, target, shared.MASK_SOLID)
+    return main.game.gi.trace(start, ORIGIN, ORIGIN, end, target, shared.MASK_SOLID)
 
 
 def update_chase_cam(ent: Any) -> None:
@@ -85,7 +85,7 @@ def update_chase_cam(ent: Any) -> None:
 
     ent.viewheight = 0
     pmove.pm_flags |= shared.PMF_NO_PREDICTION
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)
 
 
 def _chase_step(ent: Any, step: int) -> None:
@@ -93,12 +93,12 @@ def _chase_step(ent: Any, step: int) -> None:
     one if there's no other."""
     if not ent or not ent.client.chase_target:
         return
-    maxclients = int(main.maxclients.value)
+    maxclients = int(main.game.maxclients.value)
     current = ent.client.chase_target
-    i = main.g_edicts.index(current)
+    i = main.game.edicts.index(current)
     while True:
         i = (i - 1 + step) % maxclients + 1
-        other = main.g_edicts[i]
+        other = main.game.edicts[i]
         if other.inuse and (not other.client.resp.spectator or other is current):
             break
     ent.client.chase_target = other
@@ -117,10 +117,10 @@ def get_chase_target(ent: Any) -> None:
     """Start chasing the first player who isn't a spectator."""
     if not ent:
         return
-    for other in main.g_edicts[1:int(main.maxclients.value) + 1]:
+    for other in main.game.edicts[1:int(main.game.maxclients.value) + 1]:
         if other.inuse and not other.client.resp.spectator:
             ent.client.chase_target = other
             ent.client.update_chase = True
             update_chase_cam(ent)
             return
-    main.gi.centerprintf(ent, "No other players to chase.")
+    main.game.gi.centerprintf(ent, "No other players to chase.")

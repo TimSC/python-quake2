@@ -12,12 +12,12 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from quake2.client import cinematic, main, screen, state
 from quake2.client import console as cl_console
 from quake2.client import key_numbers as kb
+from quake2.client import main, screen, state
 from quake2.client.input import sdl2
 from quake2.client.menu import main_menu, menu
-from quake2.engine import filesystem, frame, printing, shared
+from quake2.engine import filesystem, printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import system
@@ -275,11 +275,6 @@ class Chat:
         self.cursor = 0
 
 
-# The client's keys and typing. Module instances until the client's state
-# moves into one object (step 7 of the plan).
-keys = Keys()
-command_line = CommandLine()
-chat = Chat()
 cfg_unbindall: Any = None
 
 
@@ -297,6 +292,7 @@ def _without_slash(text: str) -> str:
 
 
 def _complete_command() -> None:
+    command_line = main.client.command_line
     cmd = engine.commands.complete(_without_slash(command_line.text))
     if not cmd:
         return
@@ -308,6 +304,7 @@ def _complete_command() -> None:
 
 
 def _complete_map_name() -> None:
+    command_line = main.client.command_line
     text = _without_slash(command_line.text)
     if not text.startswith("map "):
         return
@@ -346,6 +343,7 @@ def _complete_map(partial: str) -> str:
 
 def _enter_command() -> None:
     """Runs the typed line: a command with or without a slash (no chat from the console)."""
+    command_line = main.client.command_line
     engine.commands.add_text(_without_slash(command_line.text))
     engine.commands.add_text("\n")
     printing.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
@@ -355,27 +353,32 @@ def _enter_command() -> None:
 
 
 def _scroll(lines: int) -> None:
-    console = cl_console.console
+    console = main.client.console
     console.display = min(console.display + lines, console.current)
 
 
 def _home() -> None:
+    command_line = main.client.command_line
+    keys = main.client.keys
     if keys.down[kb.K_CTRL]:
-        console = cl_console.console
+        console = main.client.console
         console.display = console.current - console.totallines + 10  # the top
     else:
         command_line.cursor = 0
 
 
 def _end() -> None:
+    command_line = main.client.command_line
+    keys = main.client.keys
     if keys.down[kb.K_CTRL]:
-        cl_console.console.display = cl_console.console.current
+        main.client.console.display = main.client.console.current
     else:
         command_line.cursor = len(command_line.text)
 
 
 def _console_ctrl_key(key: int) -> bool:
     """Ctrl+L clears the console, Ctrl+C and Ctrl+X copy (and cut) and Ctrl+V pastes."""
+    command_line = main.client.command_line
     if key == ord("l"):
         engine.commands.add_text("clear\n")
     elif key in (ord("c"), ord("x")):
@@ -397,12 +400,12 @@ CONSOLE_KEY_ACTIONS = {
     kb.K_ENTER: _enter_command,
     kb.K_KP_ENTER: _enter_command,
     kb.K_TAB: lambda: (_complete_command(), _complete_map_name()),
-    kb.K_LEFTARROW: lambda: command_line.left(),
-    kb.K_RIGHTARROW: lambda: command_line.right(),
-    kb.K_BACKSPACE: lambda: command_line.backspace(),
-    kb.K_DEL: lambda: command_line.delete(),
-    kb.K_UPARROW: lambda: command_line.previous(),
-    kb.K_DOWNARROW: lambda: command_line.next(),
+    kb.K_LEFTARROW: lambda: main.client.command_line.left(),
+    kb.K_RIGHTARROW: lambda: main.client.command_line.right(),
+    kb.K_BACKSPACE: lambda: main.client.command_line.backspace(),
+    kb.K_DEL: lambda: main.client.command_line.delete(),
+    kb.K_UPARROW: lambda: main.client.command_line.previous(),
+    kb.K_DOWNARROW: lambda: main.client.command_line.next(),
     **dict.fromkeys((kb.K_PGUP, kb.K_MWHEELUP, kb.K_MOUSE4), lambda: _scroll(-2)),
     **dict.fromkeys((kb.K_PGDN, kb.K_MWHEELDOWN, kb.K_MOUSE5), lambda: _scroll(2)),
     kb.K_HOME: _home,
@@ -414,6 +417,8 @@ CTRL_EDIT_KEYS = {ord("h"): kb.K_BACKSPACE, ord("p"): kb.K_UPARROW, ord("n"): kb
 
 def _console_key(key: int) -> None:
     """Line editing and scrollback in the console."""
+    command_line = main.client.command_line
+    keys = main.client.keys
     if key in KEYPAD_KEYS:
         return  # they come as characters too
     if keys.down[kb.K_CTRL]:
@@ -429,6 +434,7 @@ def _console_key(key: int) -> None:
 
 def _chat_key(key: int) -> None:
     """Typing a chat message; enter says it, escape drops it."""
+    chat = main.client.chat
     cls = main.cls
     if key in (kb.K_ENTER, kb.K_KP_ENTER):
         engine.commands.add_text('say_team "' if chat.team else 'say "')
@@ -459,6 +465,7 @@ def _chat_key(key: int) -> None:
 
 
 def _bind() -> None:
+    keys = main.client.keys
     argc = engine.commands.argc()
     if argc < 2:
         printing.printf("bind <key> [command] : attach a command to a key\n")
@@ -484,6 +491,7 @@ def _bind() -> None:
 
 
 def _unbind() -> None:
+    keys = main.client.keys
     if engine.commands.argc() != 2:
         printing.printf("unbind <key> : remove commands from a key\n")
         return
@@ -495,10 +503,12 @@ def _unbind() -> None:
 
 
 def _unbind_all() -> None:
+    keys = main.client.keys
     keys.bindings[:] = [None] * kb.K_LAST
 
 
 def _bind_list() -> None:
+    keys = main.client.keys
     for key, command in enumerate(keys.bindings):
         if command:
             printing.printf('%s "%s"\n', key_name(key), command)
@@ -514,6 +524,7 @@ COMMANDS = {
 
 def write_bindings(f: TextIO) -> None:
     """The binds, for config.cfg."""
+    keys = main.client.keys
     if cfg_unbindall.value:
         f.write("unbindall\n")
     for key, command in enumerate(keys.bindings):
@@ -522,11 +533,12 @@ def write_bindings(f: TextIO) -> None:
 
 
 def _history_path() -> str:
-    folder = filesystem.binary_dir() if frame.state.is_portable else system.home_dir()
+    folder = filesystem.binary_dir() if engine.frame_state.is_portable else system.home_dir()
     return f"{folder}console_history.txt"
 
 
 def write_history() -> None:
+    command_line = main.client.command_line
     path = _history_path()
     try:
         with open(path, "w", encoding="latin-1", errors="replace") as f:
@@ -537,6 +549,7 @@ def write_history() -> None:
 
 def read_history() -> None:
     """Loads the console's history (once the game directory is known)."""
+    command_line = main.client.command_line
     path = _history_path()
     try:
         with open(path, encoding="latin-1", errors="replace") as f:
@@ -553,6 +566,7 @@ def read_history() -> None:
 
 
 def init() -> None:
+    command_line = main.client.command_line
     global cfg_unbindall
     command_line.lines[:] = [""] * kb.NUM_KEY_LINES
     command_line.cursor = 0
@@ -577,6 +591,7 @@ def _with_alt_selector(key: int) -> int:
 
     Unless the button is the selector, or only the plain button is bound.
     """
+    keys = main.client.keys
     if not (sdl2.backend.joy_alt_selector
             and kb.K_JOY_FIRST_BTN <= key < kb.K_JOY_FIRST_BTN_ALT):
         return key
@@ -621,6 +636,7 @@ def key_event(key: int, down: bool, special: bool) -> None:
     started before it came down stops. ``special`` is a key that isn't
     also sent as a character (to ``char_event``).
     """
+    keys = main.client.keys
     cls = main.cls
     time = system.milliseconds()
     key = _with_alt_selector(key)
@@ -629,7 +645,7 @@ def key_event(key: int, down: bool, special: bool) -> None:
     # any key but escape (and not with shift, the console's) ends a cinematic,
     # once it has played a moment
     if down and key != kb.K_ESCAPE and not keys.down[kb.K_SHIFT]:
-        cinematic.cinematic.abort_time = cls.realtime
+        main.client.cinematic.abort_time = cls.realtime
 
     if down:
         keys.repeats[key] += 1

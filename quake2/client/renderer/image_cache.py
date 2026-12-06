@@ -31,6 +31,7 @@ def lookup_mode(table: dict[str, Any], name: str) -> Any:
     """A mode by its name, any case (None if there's none)."""
     return next((mode for key, mode in table.items() if key.lower() == name.lower()), None)
 
+
 # imagelist's letter for each type
 TYPE_LETTERS = {ImageType.SKIN: "M", ImageType.SPRITE: "S", ImageType.WALL: "W",
                 ImageType.PIC: "P", ImageType.SKY: "Y"}

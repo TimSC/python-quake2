@@ -669,14 +669,84 @@ by accident.
       (41 of 41), and gl1's stereo modes 2, 3 and 6; the timedemo as fast
       (gl1 44.9 to 45.2 fps against 45.0 to 45.4; gl3 65.3 to 65.7 against
       65.4 to 66.0).
-    - **Note:** the engine suite runs gl1 only; a gl3 failure in shader
-      set-up showed only in the gl3 frame comparison. A gl3 run belongs in
-      the suite.
-  - **Left:** the client (`main.cl`, `cls`, the view, screen, console,
-    lights, temp entities, particles, menus, sound), the game (`gi`,
-    `game`, `level`, `st`, `last_check`), and the engine's (`fs`,
-    `frame`, `collision.world`, `net`, the command line, `printing`'s
-    output). Each is a large closure: most of the client's functions reach
-    `main.cl`. The game's callbacks (`think`, `touch`, ...) have fixed
-    signatures and names stored in save games, so they will need to reach
-    the game through the entity, not a new argument.
+    - **Note:** the engine suite ran gl1 only; a gl3 failure in shader
+      set-up showed only in the gl3 frame comparison. The suite now runs
+      `particle_test` on gl3 (the blaster's particles must be drawn), and
+      its pyflakes check covers `quake2/` (it still named the old
+      directories, so it had checked only `tests/`).
+  - **Done, the client's parts on the client object:** the console, the
+    screen, the view and the scene, the light styles, the dynamic lights,
+    the temporary entities and the sound system are attributes of the
+    `Client` (`main.client.console`, `.screen`, `.view`, `.scene`,
+    `.light_styles`, `.dynamic_lights`, `.temp_entities`, `.sound`), and
+    so are the particles, the cinematic, the keys, the console's input line,
+    the chat line, the controls, the precacher, the HTTP downloads and the
+    music player (`.particles`, `.cinematic`, `.keys`, `.command_line`,
+    `.chat`, `.controls`, `.precacher`, `.http_downloads`, `.music`): no
+    longer module globals of their own modules.
+    - The menus (about 30: the stack, the popup, each menu and its
+      entries) are on one `Menus` object (`quake2/client/menu/menus.py`),
+      the client's `.menus`. The console command tables look a menu up
+      when the command runs (`lambda: main.client.menus.options.open()`),
+      not when the module loads.
+    - Each is a `functools.cached_property`, made when first used: their
+      modules import the client's `main`, which makes the client as it
+      loads, so they can't be made with it.
+    - Inside a part's own module, a function that uses it binds it first
+      (`screen = main.client.screen`), and keeps its body as it was.
+    - This is the first half: the client is one object holding its state.
+      The second is passing the client in, instead of importing `main`.
+    - **Checked:** the unit tests (967), ruff; the engine suite (only
+      `static`'s 14), the harnesses; the game and console logs, the demo and
+      a save from before: identical; gl1 and gl3 frames identical (41 of
+      41). The timedemo was measured, but the machine's load changed during
+      the runs.
+    - The window's module is imported as a module now, not
+      `from ... import game_window`: that from-import was what broke most
+      modules imported first. Eight still fail when imported first, each a
+      table made at import time that names another module's function
+      (`download.download_command`, `network.COMMANDS`, `qmenu.ItemType`,
+      `particles.particle_effect`, `weapon.use_weapon`); the game imports
+      the platform layer first and is not affected.
+  - **Done, the engine's parts on the engine object:** the collision
+    model, the network message, the zone, the file system, the main loop's
+    cvars and state, the command line, the console output, the random
+    numbers, the network and the platform layer's state are attributes of
+    the `Engine` (`engine.collision`, `.net_message`, `.memory`,
+    `.filesystem`, `.frame_cvars`, `.frame_state`, `.command_line`,
+    `.output`, `.random`, `.network`, `.platform`), no longer
+    `collision.world`, `netchan.net_message`, `zone.memory`,
+    `filesystem.fs`, `frame.cvars`, `frame.state`,
+    `command_line.command_line`, `printing.output`, `rand.kiss`,
+    `network.net` and `system.platform`.
+    - As the client's, each is a `functools.cached_property`: their modules
+      import the engine's module.
+    - The window system (`windowing.system`) stays a process-wide
+      singleton, as SDL's is.
+    - **Checked:** the unit tests (967), ruff, mypy; every module imported
+      first (the same 8); the engine suite (only `static`'s 14), the
+      harnesses; the game and console logs, the demo and a save from
+      before: identical; gl1 and gl3 frames identical (41 of 41).
+  - **Done, the game's state on a game object:** `quake2/game/main.py`'s
+    globals are one `Game`, `main.game`: the server's imports (`.gi`), the
+    exports (`.exports`, was `glob`), the entities (`.edicts`, was
+    `g_edicts`), the whole game's state (`.persistent`, the C's `game`), the
+    level (`.level`), the spawn temporaries (`.spawn_temp`, was `st`), the
+    cvars (by their names), `sm_meat_index`, `snd_fry`, `means_of_death`,
+    and ai's `last_check` and the gibs' per-frame counts
+    (`.gibs_this_frame`, `.debris_this_frame`). `EnemyCheck` moved to
+    `local.py` with the other state classes.
+    - The save games are unchanged: they store the fields of the entities,
+      the clients, `game` and `level`, not the names they're reached by.
+    - The files the split in step 6 made had one blank line between their
+      functions; they have two now (ruff's E30x rules, in preview).
+    - **Checked:** the unit tests (967), ruff, mypy; every module imported
+      first (the same 8); the engine suite (only `static`'s 14), the
+      harnesses; the game and console logs, the demo and a save from
+      before: identical; gl1 and gl3 frames identical (41 of 41).
+  - **Left:** the client, the engine and the game passed in instead of
+    imported (`main.client`, `main.cl`, `engine`, `main.game`). Each is a
+    large closure: most of the client's functions reach `main.cl`. The
+    game's callbacks (`think`, `touch`, ...) have fixed signatures and names
+    stored in save games, so they will need to reach the game through the
+    entity, not a new argument.

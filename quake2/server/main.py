@@ -15,7 +15,6 @@ import traceback
 from quake2.engine import (
     errors,
     filesystem,
-    frame,
     infostring,
     netchan,
     printing,
@@ -164,9 +163,9 @@ def _client_for_packet(qport: int) -> state.Client | None:
 
 
 def _read_packets() -> None:
-    msg = netchan.net_message
+    msg = engine.net_message
     while True:
-        sender = network.net.get_packet(protocol.NetSource.SERVER, msg)
+        sender = engine.network.get_packet(protocol.NetSource.SERVER, msg)
         if sender is None:
             break
         netchan.net_from = sender
@@ -245,8 +244,8 @@ def _prep_world_frame() -> None:
 def _run_game_frame() -> None:
     cvars = context.server.cvars
     sv = sv_init.sv
-    if frame.cvars.host_speeds.value:
-        frame.state.time_before_game = system.milliseconds()
+    if engine.frame_cvars.host_speeds.value:
+        engine.frame_state.time_before_game = system.milliseconds()
 
     # the frame number moves on even when paused, or the delta compression
     # gets confused when a client has the "current" frame
@@ -262,8 +261,8 @@ def _run_game_frame() -> None:
                 printing.printf("sv highclamp\n")
             sv_init.svs.realtime = sv.time
 
-    if frame.cvars.host_speeds.value:
-        frame.state.time_after_game = system.milliseconds()
+    if engine.frame_cvars.host_speeds.value:
+        engine.frame_state.time_after_game = system.milliseconds()
 
 
 def optimizations() -> int:
@@ -281,7 +280,7 @@ def run_frame(usec: int) -> None:
     cvars = context.server.cvars
     sv = sv_init.sv
     svs = sv_init.svs
-    frame.state.time_before_game = frame.state.time_after_game = 0
+    engine.frame_state.time_before_game = engine.frame_state.time_after_game = 0
 
     if not svs.initialized:
         return
@@ -304,7 +303,7 @@ def run_frame(usec: int) -> None:
             if cvars.showclamp.value:
                 printing.printf("sv lowclamp\n")
             svs.realtime = sv.time - 100
-        network.net.sleep(sv.time - svs.realtime)
+        engine.network.sleep(sv.time - svs.realtime)
         return
 
     _calc_pings()
@@ -323,7 +322,7 @@ def run_frame(usec: int) -> None:
 def _public_dedicated() -> bool:
     cvars = context.server.cvars
     # only public dedicated servers talk to masters
-    return (frame.cvars.dedicated is not None and bool(frame.cvars.dedicated.value)
+    return (engine.frame_cvars.dedicated is not None and bool(engine.frame_cvars.dedicated.value)
             and cvars is not None and bool(cvars.public.value))
 
 
@@ -413,12 +412,12 @@ def init() -> None:
         entfile=get("sv_entfile", "1", shared.CVAR_ARCHIVE),
     )
 
-    netchan.net_message.init(protocol.MAX_MSGLEN)
+    engine.net_message.init(protocol.MAX_MSGLEN)
 
 
 def _final_message(message: str, reconnect: bool) -> None:
     """Sends every client a last message, at once (the server is about to stop)."""
-    msg = netchan.net_message
+    msg = engine.net_message
     msg.clear()
     msg.write_byte(SVC.PRINT)
     msg.write_byte(shared.PRINT_HIGH)

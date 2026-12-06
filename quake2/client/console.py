@@ -1,7 +1,7 @@
 """The console (Yamagi's cl_console.c).
 
 Everything printed goes through ``console_print`` into the scrollback, a
-``Console`` (``console``) of fixed-width lines. The console draws pulled
+``Console`` (the client's ``console``) of fixed-width lines. The console draws pulled
 down over the screen (``draw_console``), and its last few lines draw over
 the game for a few seconds (``draw_notify``). ``condump`` writes the
 scrollback to a file.
@@ -14,9 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from quake2.client import key_numbers, main, screen, state
-from quake2.client import keyboard as cl_keyboard
 from quake2.client.menu import menu
-from quake2.client.sound import music
 from quake2.client.sound.music import MusicStatus
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
@@ -164,18 +162,15 @@ class Console:
         return dumped
 
 
-# The client's console. A module instance until the client's state moves
-# into one object (step 7 of the plan).
-console = Console()
-
-
 def console_print(text: str) -> None:
     """Adds printed text to the console (what Com_Printf prints)."""
+    console = main.client.console
     console.write(text, main.cls.realtime)
 
 
 def check_resize() -> None:
     """Fits the console to the screen width, at the console's scale."""
+    console = main.client.console
     width = int(vid.display.width / screen.console_scale()) // 8 - 2
     # the typed line has to fit in MAXCMDLINE with its prompt and the C's \0
     console.resize(min(width, key_numbers.MAXCMDLINE - 2))
@@ -196,12 +191,13 @@ def draw_alt_string(x: float, y: float, text: str, scale: float) -> None:
 
 def _toggle_music(playing: int) -> None:
     """Pauses or resumes the music with the game, if ogg_pausewithgame."""
-    if engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == playing:
+    if engine.cvars.value("ogg_pausewithgame") == 1 and main.client.music.status == playing:
         engine.commands.add_text("ogg toggle\n")
 
 
 def toggle_console() -> None:
     """The toggleconsole command: a single player game pauses while it's down."""
+    console = main.client.console
     screen.end_loading_plaque()
     cls = main.cls
     if main.cl.attract_loop:
@@ -211,7 +207,7 @@ def toggle_console() -> None:
         engine.commands.add_text("d1\n")  # start the demo loop again
         return
 
-    cl_keyboard.command_line.clear()
+    main.client.command_line.clear()
     console.clear_notify()
     was_down = cls.key_dest == state.KeyDest.CONSOLE
     menu.force_menu_off()  # (sets key_dest)
@@ -226,8 +222,9 @@ def toggle_console() -> None:
 
 
 def toggle_chat() -> None:
+    console = main.client.console
     cls = main.cls
-    cl_keyboard.command_line.clear()
+    main.client.command_line.clear()
     if cls.key_dest == state.KeyDest.CONSOLE:
         if cls.state == state.ConnectionState.ACTIVE:
             menu.force_menu_off()
@@ -238,12 +235,13 @@ def toggle_chat() -> None:
 
 
 def _message_mode(team: bool) -> None:
-    cl_keyboard.chat.team = team
+    main.client.chat.team = team
     main.cls.key_dest = state.KeyDest.MESSAGE
 
 
 def dump() -> None:
     """The condump command: writes the scrollback to <gamedir>/<name>.txt."""
+    console = main.client.console
     if engine.commands.argc() != 2:
         printing.printf("usage: condump <filename>\n")
         return
@@ -270,12 +268,13 @@ COMMANDS = {
     "togglechat": toggle_chat,
     "messagemode": lambda: _message_mode(False),
     "messagemode2": lambda: _message_mode(True),
-    "clear": lambda: console.clear(),
+    "clear": lambda: main.client.console.clear(),
     "condump": dump,
 }
 
 
 def init() -> None:
+    console = main.client.console
     console.linewidth = -1
     check_resize()
     printing.printf("Console initialized.\n")
@@ -292,6 +291,7 @@ def _blink() -> int:
 
 def _draw_input() -> None:
     """The line being typed, with its prompt and cursor, at the console's foot."""
+    console = main.client.console
     cls = main.cls
     if cls.key_dest == state.KeyDest.MENU:
         return
@@ -301,8 +301,8 @@ def _draw_input() -> None:
         return
 
     scale = screen.console_scale()
-    text = cl_keyboard.command_line.text
-    cursor = cl_keyboard.command_line.cursor
+    text = main.client.command_line.text
+    cursor = main.client.command_line.cursor
     y = console.vislines - 22 * scale
     if cursor >= console.linewidth - 1:
         # scrolled sideways, over the prompt
@@ -325,12 +325,14 @@ def _draw_input() -> None:
 
 
 def _draw_line(text: str, y: float, scale: float) -> None:
+    console = main.client.console
     for x in range(console.linewidth):
         vid.draw_char_scaled(((x + 1) << 3) * scale, y, ord(text[x]), scale)
 
 
 def draw_notify() -> None:
     """The last lines printed, over the top of the game, and the chat being typed."""
+    console = main.client.console
     scale = screen.console_scale()
     v = 0
     for text in console.notify_lines(main.cls.realtime, console.notifytime.value):
@@ -338,7 +340,7 @@ def draw_notify() -> None:
         v += 8
 
     if main.cls.key_dest == state.KeyDest.MESSAGE:
-        if cl_keyboard.chat.team:
+        if main.client.chat.team:
             draw_string(8 * scale, v * scale, "say_team:", scale)
             skip = 11
         else:
@@ -346,7 +348,7 @@ def draw_notify() -> None:
             skip = 5
         # the end of the chat, as much as fits
         room = (vid.display.width >> 3) - (skip + 1)
-        text = cl_keyboard.chat.text
+        text = main.client.chat.text
         if len(text) > room:
             text = text[len(text) - room:]
         for x, c in enumerate(text):
@@ -376,6 +378,7 @@ def download_bar(name: str, percent: int, linewidth: int) -> str:
 
 def draw_console(frac: float) -> None:
     """The console pulled down over ``frac`` of the screen."""
+    console = main.client.console
     width, height = vid.display.width, vid.display.height
     scale = screen.console_scale()
     lines = min(int(height * frac), height)

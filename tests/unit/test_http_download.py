@@ -12,7 +12,9 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.client import main
 from quake2.client.curl import download
+from quake2.engine.engine import engine
 
 
 def value(v, string=""):
@@ -27,16 +29,16 @@ def game(tmp_path, monkeypatch):
     gamedir.mkdir()
     fs = download.filesystem
     monkeypatch.setattr(fs, "gamedir", lambda: str(gamedir))
-    monkeypatch.setattr(fs.fs, "file_in_gamedir", lambda path: False)
+    monkeypatch.setattr(engine.filesystem, "file_in_gamedir", lambda path: False)
     monkeypatch.setattr(fs, "create_path",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
-    monkeypatch.setattr(fs.fs, "add_pak_from_gamedir", lambda path: log.append(f"pak {path}"))
+    monkeypatch.setattr(engine.filesystem, "add_pak_from_gamedir", lambda path: log.append(f"pak {path}"))
     monkeypatch.setattr(download.protocol, "file_exists", lambda path: False)
     monkeypatch.setattr(download.download, "check_or_download",
                         lambda path: log.append(f"check {path}"))
     monkeypatch.setattr(download.download, "request_next_download",
                         lambda: log.append("next"))
-    monkeypatch.setattr(download.download, "precacher",
+    monkeypatch.setattr(main.client, "precacher",
                         SimpleNamespace(reset=lambda: log.append("reset")))
     monkeypatch.setattr(download.main, "cls", SimpleNamespace(
         state=download.client_h.ConnectionState.CONNECTED))

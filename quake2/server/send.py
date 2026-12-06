@@ -16,15 +16,14 @@ import numpy as np
 from q2data import FormatError
 from q2data import demo as q2demo
 from quake2.engine import (
-    collision,
     filesystem,
-    frame,
     netchan,
     printing,
     protocol,
     shared,
     vectors,
 )
+from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server import entities, init, main, state, user
@@ -58,7 +57,7 @@ def flush_redirect(target: int, text: str) -> None:
     """Sends redirected console output to the rcon sender or the client."""
     if target == state.Redirect.PACKET:
         netchan.out_of_band_print(protocol.NetSource.SERVER, netchan.net_from,
-                                       "print\n" + text)
+                                  "print\n" + text)
     elif target == state.Redirect.CLIENT:
         _write_print(init.server.client.netchan.message, shared.PRINT_HIGH, text)
 
@@ -72,7 +71,7 @@ def broadcast_printf(level: int, fmt: str, *args) -> None:
     """Prints text on every client in the game (and a dedicated server's console)."""
     text = ((fmt % args) if args else fmt)[:2047]
 
-    if frame.cvars.dedicated.value:
+    if engine.frame_cvars.dedicated.value:
         # without the high (coloured) bit
         printing.printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
 
@@ -98,16 +97,16 @@ def _in_mask(mask, cluster: int) -> bool:
 
 def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
     """Whether a client (in cluster and area, at origin) is in the multicast's mask."""
-    if _in_mask(mask, cluster) and collision.world.areas_connected(from_area, area):
+    if _in_mask(mask, cluster) and engine.collision.areas_connected(from_area, area):
         return True
 
     # A client half in opaque water has its origin below the surface but its
     # view above it, where it should see and hear things: try again higher up.
     # (Shooting under water from just above it has the same problem.)
-    if collision.world.point_contents(origin, 0) & shared.MASK_WATER:
+    if engine.collision.point_contents(origin, 0) & shared.MASK_WATER:
         higher = np.array(origin, dtype=np.float32)
         higher[2] += np.float32(32.0)
-        world = collision.world
+        world = engine.collision
         leafnum = world.point_leafnum(higher)
         if (_in_mask(mask, world.leaf_cluster(leafnum))
                 and world.areas_connected(from_area, world.leaf_area(leafnum))):
@@ -121,9 +120,9 @@ def _client_leaf(client: state.Client) -> tuple[int, int]:
     if (client.cached_framenum != init.sv.framenum
             or not vectors.vectors_equal(client.cached_origin, e.s.origin)):
         client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
-        client.cached_leafnum = collision.world.point_leafnum(e.s.origin)
-        client.cached_area = collision.world.leaf_area(client.cached_leafnum)
-        client.cached_cluster = collision.world.leaf_cluster(client.cached_leafnum)
+        client.cached_leafnum = engine.collision.point_leafnum(e.s.origin)
+        client.cached_area = engine.collision.leaf_area(client.cached_leafnum)
+        client.cached_cluster = engine.collision.leaf_cluster(client.cached_leafnum)
         client.cached_framenum = init.sv.framenum
     return client.cached_area, client.cached_cluster
 
@@ -144,10 +143,10 @@ def multicast(origin, to) -> None:
     from_area = 0
     mask = None
     if which is not None:
-        leafnum = collision.world.point_leafnum(origin)
-        from_area = collision.world.leaf_area(leafnum)
-        cluster = collision.world.leaf_cluster(leafnum)
-        world = collision.world
+        leafnum = engine.collision.point_leafnum(origin)
+        from_area = engine.collision.leaf_area(leafnum)
+        cluster = engine.collision.leaf_cluster(leafnum)
+        world = engine.collision
         mask = (world.cluster_phs if which == "phs" else world.cluster_pvs)(cluster)
 
     data = bytes(sv.multicast.data[:sv.multicast.cursize])
@@ -192,11 +191,11 @@ def start_sound(origin, entity, channel: int, soundindex: int,
         volume = 1.0
     if attenuation < 0.0 or attenuation > 4.0:
         printing.dprintf("%s: attenuation out of bounds [0-4]: %f\n",
-                                 "SV_StartSound", attenuation)
+                         "SV_StartSound", attenuation)
         attenuation = 0.0
     if timeofs < 0.0 or timeofs > 0.255:
         printing.dprintf("%s: timeofs out of bounds [0-0.255]: %f\n",
-                                 "SV_StartSound", timeofs)
+                         "SV_StartSound", timeofs)
         timeofs = 0.0
 
     ent = state.edict_number(entity)
@@ -349,5 +348,5 @@ def send_prep_client_messages() -> None:
         if c.netchan.message.overflowed:
             _send_disconnect(c)
             continue
-        if c.netchan.message.cursize or frame.state.curtime - c.netchan.last_sent > 1000:
+        if c.netchan.message.cursize or engine.frame_state.curtime - c.netchan.last_sent > 1000:
             netchan.transmit(c.netchan, b"")  # the reliable part, if any

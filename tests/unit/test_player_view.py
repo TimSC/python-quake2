@@ -86,7 +86,7 @@ def test_reversing_then_standing():
 ])
 def test_quad_shell_with_a_loaded_save_s_float_frame_numbers(monkeypatch, remaining, shows):
     # a loaded save gives the client's frame numbers as floats (gclient_t's are)
-    monkeypatch.setattr(p_view.main, "level", SimpleNamespace(
+    monkeypatch.setattr(p_view.main.game, "level", SimpleNamespace(
         time=10.0, framenum=100, intermissiontime=0), raising=False)
     client = SimpleNamespace(quad_framenum=100 + remaining, invincible_framenum=0.0)
     ent = SimpleNamespace(health=100, client=client, powerarmor_time=0, flags=0,

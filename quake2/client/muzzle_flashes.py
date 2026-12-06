@@ -8,22 +8,26 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from quake2.client import effects, lights, main, particles, state, temp_entities
-from quake2.client.sound import sound as sound_c
-from quake2.engine import monster_flashes, netchan, printing, protocol, rand, shared, vectors
+from quake2.client import effects, main, particles, state
+from quake2.engine import monster_flashes, printing, protocol, rand, shared, vectors
+from quake2.engine.engine import engine
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
 
 # the highest monster flash number the client knows
 MAX_MONSTER_FLASH = 210
 
+
 def _machinegun_sound() -> str:
     return f"weapons/machgf{(rand.randk() % 5) + 1}b.wav"
+
 
 def _tank_machinegun_sound() -> str:
     return f"tank/tnkatk2{chr(97 + rand.randk() % 5)}.wav"
 
+
 # a sound: its name (or a function picking one), channel and time offset
 FlashSound = tuple[str | Callable[[], str], int, float]
+
 
 @dataclass(frozen=True, slots=True)
 class PlayerFlash:
@@ -33,11 +37,14 @@ class PlayerFlash:
     duration: float = 0  # how much longer than a frame the light lasts (ms)
     login: bool = False  # logins, logouts and respawns: full volume, and particles
 
+
 def _weapon(sound: str | Callable[[], str]) -> tuple[FlashSound, ...]:
     return ((sound, shared.CHAN_WEAPON, 0),)
 
+
 def _with_reload(fire: str, reload: str) -> tuple[FlashSound, ...]:
     return ((fire, shared.CHAN_WEAPON, 0), (reload, shared.CHAN_AUTO, 0.1))
+
 
 _YELLOW = (1, 1, 0)
 
@@ -85,17 +92,19 @@ PLAYER_FLASHES: dict[int, PlayerFlash] = {
     shared.MZ_NUKE8: PlayerFlash((0, 1, 1), duration=100),
 }
 
+
 def _read_entity(caller: str) -> int:
-    entity = netchan.net_message.read_short()
+    entity = engine.net_message.read_short()
     if entity < 1 or entity > state.MAX_CL_ENTNUM:
         printing.error(protocol.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
-                               state.MAX_CL_ENTNUM)
+                       state.MAX_CL_ENTNUM)
     return entity
+
 
 def add_muzzle_flash() -> None:
     """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
     entity = _read_entity("CL_AddMuzzleFlash")
-    weapon = netchan.net_message.read_byte()
+    weapon = engine.net_message.read_byte()
     silenced = weapon & shared.MZ_SILENCED
     weapon &= ~shared.MZ_SILENCED
     player = main.client.alloc_entity(entity)
@@ -103,7 +112,7 @@ def add_muzzle_flash() -> None:
         return
 
     time = main.cl.time
-    light = lights.dynamic_lights.alloc(entity, time)
+    light = main.client.dynamic_lights.alloc(entity, time)
     forward, right = effects.vector(), effects.vector()
     light.origin[:] = player.current.origin
     vectors.angle_vectors(player.current.angles, forward, right, None)
@@ -124,10 +133,12 @@ def add_muzzle_flash() -> None:
     volume = 1 if kind.login or not silenced else 0.2
     for sound, channel, offset in kind.sounds:
         name = sound if isinstance(sound, str) else sound()
-        sound_c.system.start_sound(None, entity, channel, sound_c.system.register(name), volume,
+        main.client.sound.start_sound(None, entity, channel, main.client.sound.register(name),
+                                      volume,
                              shared.ATTN_NORM, offset)
     if kind.login:
         effects.logout_effect(player.current.origin, weapon)
+
 
 @dataclass(frozen=True, slots=True)
 class MonsterFlash:
@@ -138,6 +149,7 @@ class MonsterFlash:
     smoke: bool = False  # smoke and a flash
     radius: tuple[float, int] | None = None  # replaces the light's: base + (rand & mask)
     duration: float = 0
+
 
 def _monster_flashes() -> dict[int, MonsterFlash]:
     gun = {"puff": True, "smoke": True}
@@ -240,10 +252,11 @@ def _monster_flashes() -> dict[int, MonsterFlash]:
     return {getattr(monster_flashes, "MZ2_" + name): kind
             for names, kind in groups for name in names.split()}
 
+
 def add_monster_muzzle_flash() -> None:
     """Reads svc_muzzleflash2: a monster fired, from one of its flash points."""
     entity = _read_entity("CL_AddMuzzleFlash2")
-    flash_number = netchan.net_message.read_byte()
+    flash_number = engine.net_message.read_byte()
     if flash_number > MAX_MONSTER_FLASH:
         printing.dprintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
         return
@@ -262,7 +275,7 @@ def add_monster_muzzle_flash() -> None:
             offset[2] if i == 2 else 0)
 
     time = main.cl.time
-    light = lights.dynamic_lights.alloc(entity, time)
+    light = main.client.dynamic_lights.alloc(entity, time)
     light.origin[:] = origin
     light.radius = 200.0 + (rand.randk() & 31)
     light.minlight = 32
@@ -279,10 +292,11 @@ def add_monster_muzzle_flash() -> None:
     if kind.puff:
         particles.particle_effect(origin, vectors.ORIGIN, 0, 40)
     if kind.smoke:
-        temp_entities.temp_entities.smoke_and_flash(origin)
+        main.client.temp_entities.smoke_and_flash(origin)
     if kind.sound:
         name = kind.sound if isinstance(kind.sound, str) else kind.sound()
-        sound_c.system.start_sound(None, entity, shared.CHAN_WEAPON,
-                                   sound_c.system.register(name), 1, kind.attenuation, 0)
+        main.client.sound.start_sound(None, entity, shared.CHAN_WEAPON,
+                                   main.client.sound.register(name), 1, kind.attenuation, 0)
+
 
 MONSTER_FLASHES = _monster_flashes()

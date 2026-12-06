@@ -209,7 +209,7 @@ class HttpDownloads:
     def cancel(self, permanent: bool) -> None:
         """Drops the files not started; permanently, no more from this server."""
         if permanent:
-            download.precacher.reset()
+            main.client.precacher.reset()
             self.abort = Abort.HARD
         else:
             self.abort = Abort.SOFT
@@ -299,7 +299,7 @@ class HttpDownloads:
             except OSError:
                 exists = False
         elif game_local:
-            exists = filesystem.fs.file_in_gamedir(path)
+            exists = engine.filesystem.file_in_gamedir(path)
         else:
             download.check_or_download(path)
             return
@@ -471,7 +471,7 @@ class HttpDownloads:
             system.rename(handle.file_path, final)
             if is_pak(final):
                 # it may hold files still queued
-                filesystem.fs.add_pak_from_gamedir(entry.path)
+                engine.filesystem.add_pak_from_gamedir(entry.path)
                 self._reverify_queue()
                 self.downloading_pak = False
             self._remove_from_queue(entry)
@@ -533,5 +533,3 @@ class HttpDownloads:
             self._start_next()
 
 
-# Module state until the client object holds it
-http = HttpDownloads()

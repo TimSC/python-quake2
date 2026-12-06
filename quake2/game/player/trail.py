@@ -33,7 +33,7 @@ class PlayerTrail:
 
     def init(self) -> None:
         """Spawns the markers, at each level's start."""
-        if int(main.deathmatch.value):
+        if int(main.game.deathmatch.value):
             return
         for index in range(TRAIL_LENGTH):
             marker = self.markers[index] = utils.spawn()
@@ -47,7 +47,7 @@ class PlayerTrail:
             return
         marker = self.markers[self.head]
         marker.s.origin[:] = spot
-        marker.timestamp = main.level.time
+        marker.timestamp = main.game.level.time
         previous = self.markers[_previous(self.head)]
         marker.s.angles[1] = utils.vector_to_yaw(spot - previous.s.origin)
         self.head = _next(self.head)

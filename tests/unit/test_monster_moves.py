@@ -41,7 +41,7 @@ def monster(move_, frame, nextframe=0, aiflags=0):
 
 @pytest.fixture
 def level(monkeypatch):
-    monkeypatch.setattr(common.main, "level", SimpleNamespace(time=5.0), raising=False)
+    monkeypatch.setattr(common.main.game, "level", SimpleNamespace(time=5.0), raising=False)
 
 
 def test_the_frame_loop(level):
@@ -76,8 +76,8 @@ def gi(monkeypatch):
     stub = SimpleNamespace(soundindex=lambda path: log.append(path) or len(log),
                            sound=lambda ent, channel, sound, volume, attn, ofs: log.append(
                                ("sound", channel, sound, volume)))
-    monkeypatch.setattr(monster_sounds.main, "gi", stub, raising=False)
-    monkeypatch.setattr(monster_sounds.main, "g_monsterfootsteps", SimpleNamespace(value=1),
+    monkeypatch.setattr(monster_sounds.main.game, "gi", stub, raising=False)
+    monkeypatch.setattr(monster_sounds.main.game, "g_monsterfootsteps", SimpleNamespace(value=1),
                         raising=False)
     return log
 
@@ -100,7 +100,7 @@ def test_footsteps_load_at_the_first_step(gi, monkeypatch):
     assert gi == ["1.wav", "2.wav", ("sound", shared.CHAN_BODY, 2, 0.7)]
     steps.reset()
     assert steps.indexes == [0, 0]
-    monster_sounds.main.g_monsterfootsteps.value = 0
+    monster_sounds.main.game.g_monsterfootsteps.value = 0
     steps.play(object())
     assert len(gi) == 3  # off: nothing looked up or played
 

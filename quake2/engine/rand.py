@@ -12,6 +12,8 @@ public domain.
 
 import numpy as np
 
+from quake2.engine.engine import engine
+
 U64 = 0xFFFFFFFFFFFFFFFF
 QSIZE = 0x200000
 CNG_A = 6906969069
@@ -83,24 +85,23 @@ class Kiss:
             self.randk()
 
 
-# The process's generator: the client's effects and the game share it, as
-# the C's statics.
-kiss = Kiss()
-
-
 def randk() -> int:
+    kiss = engine.random
     return kiss.randk()
 
 
 def frandk() -> float:
     """0 to 1."""
+    kiss = engine.random
     return (kiss.randk() & 32767) * (1.0 / 32767)
 
 
 def crandk() -> float:
     """-1 to 1."""
+    kiss = engine.random
     return (kiss.randk() & 32767) * (2.0 / 32767) - 1
 
 
 def randk_seed() -> None:
+    kiss = engine.random
     kiss.seed()

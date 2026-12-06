@@ -25,7 +25,6 @@ FindImage = Callable[[str, ImageType], Any]
 Palette = Sequence[tuple[int, int, int, int]]
 
 
-
 def _read(name: str) -> bytes | None:
     _, data = filesystem.load_file(name)
     return None if data is None else bytes(data)

@@ -19,8 +19,6 @@ from q2data import cinematic as q2cinematic
 from q2data import pcx as q2pcx
 from quake2.client import main, screen, state
 from quake2.client.input import sdl2
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared, text
 from quake2.engine.engine import engine
@@ -138,7 +136,8 @@ class Cinematic:
             cl.cinematic_palette_active = 0
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
         count = q2cinematic.frame_sample_count(cl.cinematic_frame, self.sound_rate)
-        sound_c.system.raw_samples(count, self.sound_rate, self.sound_width, self.sound_channels,
+        main.client.sound.raw_samples(count, self.sound_rate, self.sound_width,
+                                      self.sound_channels,
                                    frame.samples, engine.cvars.value("s_volume"))
         for warning in frame.warnings:
             printing.printf("%s", warning)
@@ -158,7 +157,7 @@ class Cinematic:
         drops to the console; the file ending mid-frame is fatal (FS_Read)."""
         if str(err) == "Bad compressed frame size":
             printing.error(shared.ERR_DROP, "Bad compressed frame size")
-        name = filesystem.fs.handle(main.cl.cinematic_file).name
+        name = engine.filesystem.handle(main.cl.cinematic_file).name
         printing.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
 
     def run(self) -> None:
@@ -270,7 +269,7 @@ class Cinematic:
         sdl2.flush_queue()
         self.abort_time = INT_MAX
         # no background music
-        music.player.stop()
+        main.client.music.stop()
         cl.cinematic_frame = 0
         dot = name.find(".")
         extension = name[dot:] if dot >= 0 else ""
@@ -303,5 +302,3 @@ class Cinematic:
         cl.cinematic_time = system.milliseconds()
 
 
-# the client's cinematic (one client per process)
-cinematic = Cinematic()

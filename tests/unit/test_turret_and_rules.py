@@ -36,7 +36,7 @@ def gun(**fields):
 
 @pytest.fixture
 def level(monkeypatch):
-    monkeypatch.setattr(main, "level", SimpleNamespace(time=5.0), raising=False)
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(time=5.0), raising=False)
 
 
 def test_the_gun_turns_at_its_speed(level):
@@ -65,9 +65,9 @@ def test_the_rockets_damage_is_whole(monkeypatch):
                         lambda owner, start, d, damage, speed, radius, radius_damage:
                         fired.append((damage, speed, radius_damage)))
     monkeypatch.setattr(turret.local, "random", lambda: 0.37)
-    monkeypatch.setattr(main, "skill", SimpleNamespace(value=1.0), raising=False)
-    monkeypatch.setattr(main, "gi", SimpleNamespace(positioned_sound=lambda *a: None,
-                                                      soundindex=lambda name: 0),
+    monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=1.0), raising=False)
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(positioned_sound=lambda *a: None,
+                                                         soundindex=lambda name: 0),
                         raising=False)
     breach = gun(move_origin=vec(10, 0, 0))
     breach.owner = object()
@@ -91,9 +91,9 @@ def rules(monkeypatch):
     monkeypatch.setattr(main.utils, "spawn", spawn)
     monkeypatch.setattr(main.utils, "find", lambda start, field, match: None)
     level = SimpleNamespace(mapname="base2", nextmap=None, intermissiontime=0, time=0.0)
-    monkeypatch.setattr(main, "level", level)
+    monkeypatch.setattr(main.game, "level", level)
     for name in ("dmflags", "sv_maplist"):
-        monkeypatch.setattr(main, name, SimpleNamespace(value=0, string=""))
+        monkeypatch.setattr(main.game, name, SimpleNamespace(value=0, string=""))
     return SimpleNamespace(began=began, level=level, monkeypatch=monkeypatch)
 
 
@@ -104,17 +104,17 @@ def rules(monkeypatch):
     ("base1 base3", "base2", "base2"),  # not in it: the same map
 ])
 def test_the_map_list(rules, maplist, mapname, nextmap):
-    main.sv_maplist.string = maplist
+    main.game.sv_maplist.string = maplist
     rules.level.mapname = mapname
     main.end_dm_level()
     assert rules.began[0].map == nextmap
 
 
 def test_same_level_and_the_next_map(rules):
-    main.dmflags.value = shared.DF_SAME_LEVEL
+    main.game.dmflags.value = shared.DF_SAME_LEVEL
     main.end_dm_level()
     assert rules.began[0].map == "base2"
-    main.dmflags.value = 0
+    main.game.dmflags.value = 0
     rules.level.nextmap = "base4"
     main.end_dm_level()
     assert rules.began[1].map == "base4"
@@ -122,13 +122,13 @@ def test_same_level_and_the_next_map(rules):
 
 def test_need_pass(monkeypatch):
     set_to = []
-    monkeypatch.setattr(main, "gi", SimpleNamespace(cvar_set=lambda name, value: set_to.append(
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(cvar_set=lambda name, value: set_to.append(
         (name, value))), raising=False)
-    monkeypatch.setattr(main, "password", SimpleNamespace(modified=True, string="secret"),
+    monkeypatch.setattr(main.game, "password", SimpleNamespace(modified=True, string="secret"),
                         raising=False)
-    monkeypatch.setattr(main, "spectator_password",
+    monkeypatch.setattr(main.game, "spectator_password",
                         SimpleNamespace(modified=False, string="none"), raising=False)
     main.check_need_pass()
-    assert set_to == [("needpass", "1")] and not main.password.modified
+    assert set_to == [("needpass", "1")] and not main.game.password.modified
     main.check_need_pass()
     assert len(set_to) == 1  # only when one changes

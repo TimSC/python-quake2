@@ -1,9 +1,7 @@
 """The game's entry points and state (Yamagi's g_main.c): the exports the
 server calls, the frame that runs every entity, and the deathmatch rules.
 
-The game's state is this module's, as the C's globals: the server's imports
-(``gi``), the exports (``glob``), the entities, the game and level, the
-spawn temporaries and the cvars (looked up in ``savegame.init_game``).
+The game's state is the ``Game`` object, ``game``.
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
@@ -16,7 +14,6 @@ from quake2.game import (
     api,
     commands,
     edict,
-    gibs,
     local,
     physics,
     server_commands,
@@ -29,65 +26,82 @@ from quake2.game.player import hud as p_hud
 from quake2.game.player import view as p_view
 from quake2.game.savegame import savegame
 
-gi = api.GameImports()
-glob = api.GameExports()  # the C's globals, the game's exports
-g_edicts: Any = None
-game = local.GameLocals()
-level = local.LevelLocals()
-st = local.SpawnTemp()
-sm_meat_index = 0
-snd_fry = 0
-means_of_death = 0  # the last damage's means, for the obituary
 
-deathmatch: Any = None
-coop: Any = None
-coop_pickup_weapons: Any = None
-coop_elevator_delay: Any = None
-dmflags: Any = None
-skill: Any = None
-fraglimit: Any = None
-timelimit: Any = None
-password: Any = None
-spectator_password: Any = None
-needpass: Any = None
-maxclients: Any = None
-maxspectators: Any = None
-maxentities: Any = None
-g_select_empty: Any = None
-dedicated: Any = None
-g_footsteps: Any = None
-g_monsterfootsteps: Any = None
-g_fix_triggered: Any = None
-g_commanderbody_nogod: Any = None
-filterban: Any = None
-sv_maxvelocity: Any = None
-sv_gravity: Any = None
-sv_rollspeed: Any = None
-sv_rollangle: Any = None
-gun_x: Any = None
-gun_y: Any = None
-gun_z: Any = None
-run_pitch: Any = None
-run_roll: Any = None
-bob_up: Any = None
-bob_pitch: Any = None
-bob_roll: Any = None
-sv_cheats: Any = None
-flood_msgs: Any = None
-flood_persecond: Any = None
-flood_waitdelay: Any = None
-sv_maplist: Any = None
-gib_on: Any = None
-aimfix: Any = None
-g_machinegun_norecoil: Any = None
-g_quick_weap: Any = None
-g_swap_speed: Any = None
+class Game:
+    """The game's state, as the C's globals: the server's imports (``gi``),
+    the exports, the entities, the whole game's state and the level's, the
+    spawn temporaries and the cvars (looked up in ``savegame.init_game``)."""
+
+    def __init__(self) -> None:
+        self.gi = api.GameImports()
+        self.exports = api.GameExports()
+        self.edicts: Any = None
+        # kept across levels, and in the save games' game file
+        self.persistent = local.GameLocals()
+        self.level = local.LevelLocals()
+        self.spawn_temp = local.SpawnTemp()
+        self.sm_meat_index = 0
+        self.snd_fry = 0
+        self.means_of_death = 0  # the last damage's means, for the obituary
+        self.last_check = local.EnemyCheck()
+        # Yamagi's limits on the gibs and debris thrown in one frame
+        self.gibs_this_frame = 0
+        self.debris_this_frame = 0
+        # the cvars
+        self.deathmatch: Any = None
+        self.coop: Any = None
+        self.coop_pickup_weapons: Any = None
+        self.coop_elevator_delay: Any = None
+        self.dmflags: Any = None
+        self.skill: Any = None
+        self.fraglimit: Any = None
+        self.timelimit: Any = None
+        self.password: Any = None
+        self.spectator_password: Any = None
+        self.needpass: Any = None
+        self.maxclients: Any = None
+        self.maxspectators: Any = None
+        self.maxentities: Any = None
+        self.g_select_empty: Any = None
+        self.dedicated: Any = None
+        self.g_footsteps: Any = None
+        self.g_monsterfootsteps: Any = None
+        self.g_fix_triggered: Any = None
+        self.g_commanderbody_nogod: Any = None
+        self.filterban: Any = None
+        self.sv_maxvelocity: Any = None
+        self.sv_gravity: Any = None
+        self.sv_rollspeed: Any = None
+        self.sv_rollangle: Any = None
+        self.gun_x: Any = None
+        self.gun_y: Any = None
+        self.gun_z: Any = None
+        self.run_pitch: Any = None
+        self.run_roll: Any = None
+        self.bob_up: Any = None
+        self.bob_pitch: Any = None
+        self.bob_roll: Any = None
+        self.sv_cheats: Any = None
+        self.flood_msgs: Any = None
+        self.flood_persecond: Any = None
+        self.flood_waitdelay: Any = None
+        self.sv_maplist: Any = None
+        self.gib_on: Any = None
+        self.aimfix: Any = None
+        self.g_machinegun_norecoil: Any = None
+        self.g_quick_weap: Any = None
+        self.g_swap_speed: Any = None
+
+
+# The game the server runs: one for the process, as the C's library.
+game = Game()
 
 NEEDPASS_PLAYER = 1
 NEEDPASS_SPECTATOR = 2
 
 
 def shutdown_game() -> None:
+    gi = game.gi
     gi.dprintf("==== ShutdownGame ====\n")
     gi.free_tags(local.TAG_LEVEL)
     gi.free_tags(local.TAG_GAME)
@@ -95,8 +109,8 @@ def shutdown_game() -> None:
 
 def get_game_api(imports: Any) -> Any:
     """The game's exports, for the server's imports."""
-    global gi
-    gi = imports
+    game.gi = imports
+    glob = game.exports
     glob.api_version = api.GAME_API_VERSION
     glob.init = savegame.init_game
     glob.shutdown = shutdown_game
@@ -118,7 +132,7 @@ def get_game_api(imports: Any) -> Any:
 
 
 def _players() -> list[Any]:
-    return g_edicts[1:int(maxclients.value) + 1]
+    return game.edicts[1:int(game.maxclients.value) + 1]
 
 
 def client_end_server_frames() -> None:
@@ -134,6 +148,7 @@ def create_target_changelevel(map_name: str | None) -> Any:
         return None
     ent = utils.spawn()
     ent.classname = "target_changelevel"
+    level = game.level
     level.nextmap = map_name
     ent.map = level.nextmap
     return ent
@@ -142,6 +157,7 @@ def create_target_changelevel(map_name: str | None) -> Any:
 def _next_in_map_list(maps: list[str]) -> str | None:
     # the map after this one in sv_maplist (round to the first), or None if
     # it isn't there; a list of only this map gives the map as it's named now
+    level = game.level
     for i, name in enumerate(maps):
         if caseless_equal(name, level.mapname):
             if i + 1 < len(maps):
@@ -154,7 +170,9 @@ def end_dm_level() -> None:
     """The time or frag limit is hit: on to the same map (with
     DF_SAME_LEVEL), the next in sv_maplist, the level's next map, its
     changelevel, or else the same map again."""
-    if int(dmflags.value) & shared.DF_SAME_LEVEL:
+    level = game.level
+    sv_maplist = game.sv_maplist
+    if int(game.dmflags.value) & shared.DF_SAME_LEVEL:
         p_hud.begin_intermission(create_target_changelevel(level.mapname))
         return
     if sv_maplist.string:
@@ -173,6 +191,8 @@ def end_dm_level() -> None:
 def check_need_pass() -> None:
     """Keep needpass (for the server browsers) up to date with the
     passwords."""
+    password = game.password
+    spectator_password = game.spectator_password
     if not password.modified and not spectator_password.modified:
         return
     password.modified = spectator_password.modified = False
@@ -181,18 +201,22 @@ def check_need_pass() -> None:
         need |= NEEDPASS_PLAYER
     if spectator_password.string and not caseless_equal(spectator_password.string, "none"):
         need |= NEEDPASS_SPECTATOR
-    gi.cvar_set("needpass", f"{need}")
+    game.gi.cvar_set("needpass", f"{need}")
 
 
 def check_dm_rules() -> None:
-    if level.intermissiontime or not deathmatch.value:
+    gi = game.gi
+    level = game.level
+    timelimit = game.timelimit
+    fraglimit = game.fraglimit
+    if level.intermissiontime or not game.deathmatch.value:
         return
     if timelimit.value and level.time >= timelimit.value * 60:
         gi.bprintf(shared.PRINT_HIGH, "Timelimit hit.\n")
         end_dm_level()
         return
     if fraglimit.value:
-        for client, ent in zip(game.clients, _players(), strict=False):
+        for client, ent in zip(game.persistent.clients, _players(), strict=False):
             if ent.inuse and client.resp.score >= fraglimit.value:
                 gi.bprintf(shared.PRINT_HIGH, "Fraglimit hit.\n")
                 end_dm_level()
@@ -202,7 +226,8 @@ def check_dm_rules() -> None:
 def exit_level() -> None:
     """Leave the intermission for the next map; the players keep no more
     health than their maximum."""
-    gi.add_command_string(f'gamemap "{level.changemap}"\n')
+    level = game.level
+    game.gi.add_command_string(f'gamemap "{level.changemap}"\n')
     level.changemap = None
     level.exitintermission = 0
     level.intermissiontime = 0
@@ -210,27 +235,29 @@ def exit_level() -> None:
     for ent in _players():
         if ent.inuse and ent.health > ent.max_health:
             ent.health = ent.max_health
-    gibs.debristhisframe = 0
-    gibs.gibsthisframe = 0
+    game.debris_this_frame = 0
+    game.gibs_this_frame = 0
 
 
 def run_frame() -> None:
     """A tenth of a second of the world: every entity in use runs (the world
     too), the players' last; then the deathmatch rules and the players'
     views."""
+    level = game.level
     level.framenum += 1
     level.time = level.framenum * local.FRAMETIME
-    gibs.gibsthisframe = 0
-    gibs.debristhisframe = 0
+    game.gibs_this_frame = 0
+    game.debris_this_frame = 0
     # the player the monsters look for this frame
     ai.set_sight_client()
     if level.exitintermission:
         exit_level()
         return
 
-    players = int(maxclients.value)
-    for i in range(glob.num_edicts):
-        ent = g_edicts[i]
+    players = int(game.maxclients.value)
+    edicts = game.edicts
+    for i in range(game.exports.num_edicts):
+        ent = edicts[i]
         if not ent.inuse:
             continue
         level.current_entity = ent

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from quake2.client import main, scene, view
+from quake2.client import main, scene
 from quake2.engine import rand
 
 GRAVITY = 40
@@ -72,7 +72,7 @@ class ParticleSystem:
     def add_to_view(self, time: float) -> None:
         """Adds the particles to the view at ``time`` (ms), and frees the faded ones."""
         still_active = []
-        add_particle = view.scene.add_particle
+        add_particle = main.client.scene.add_particle
         for p in reversed(self.active):
             if p.alphavel != INSTANT:
                 age = (time - p.time) * 0.001
@@ -96,10 +96,6 @@ class ParticleSystem:
         self.active[:] = still_active
 
 
-# the client's particles (one client per process)
-particles = ParticleSystem()
-
-
 def _spray(org: np.ndarray, direction: np.ndarray, color: int, count: int,
            color_mask: int, spread: int, gravity: float, fade: float) -> None:
     """Particles scattered around ``org`` and along ``direction``, falling and fading.
@@ -108,6 +104,7 @@ def _spray(org: np.ndarray, direction: np.ndarray, color: int, count: int,
     color), ``spread`` how far along ``direction`` they go, and ``fade``
     how much longer than half a second they may last.
     """
+    particles = main.client.particles
     time = main.cl.time
     for _ in range(count):
         p = particles.new()

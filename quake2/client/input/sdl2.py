@@ -27,13 +27,11 @@ from quake2.engine import shared
 from quake2.engine.engine import engine
 from quake2.engine import printing
 from quake2.client.vid import vid
-from quake2.client.vid.window import game_window
+from quake2.client.vid import window
 from quake2.client import state
 from quake2.client import key_numbers as kb
 from quake2.client import keyboard as cl_keyboard, move_commands, main
-from quake2.client.sound import music
 from quake2.client.sound.music import MusicStatus
-from quake2.client.sound import sound as sound_c
 # isort: on
 
 # the exponential speedup's limits
@@ -213,7 +211,7 @@ def set_clipboard_text(text: str) -> bool:
 def flush_queue() -> None:
     """Drops the pending events and lets every key up."""
     windowing.system.flush_events()
-    cl_keyboard.keys.mark_all_up()
+    main.client.keys.mark_all_up()
     backend.joy_alt_selector = False
 
 
@@ -348,7 +346,7 @@ class InputBackend:
         else:
             want_grab = vid.video.cvars.fullscreen.value or grab == 1 or (grab == 2 and windowed)
         if self.mouse_avail:
-            game_window.grab_input(bool(want_grab))
+            window.game_window.grab_input(bool(want_grab))
         self.frame_time = system.milliseconds()
 
     def _key(self, event: KeyEvent) -> None:
@@ -376,28 +374,28 @@ class InputBackend:
     def _window_event(self, kind: WindowEventKind) -> None:
         paused = main.client.cvars.paused
         if kind == WindowEventKind.FOCUS_LOST:
-            cl_keyboard.keys.mark_all_up()
+            main.client.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
                 engine.cvars.set_value("paused", 1)
-            if _ogg_paused_with_game() and music.player.status == MusicStatus.PLAY:
+            if _ogg_paused_with_game() and main.client.music.status == MusicStatus.PLAY:
                 engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                sound_c.system.activate(False)
+                main.client.sound.activate(False)
         elif kind == WindowEventKind.FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
                 engine.cvars.set_value("paused", 0)
-            if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
+            if (_ogg_paused_with_game() and main.client.music.status == MusicStatus.PAUSE
                     and paused.value == 0):
                 engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                sound_c.system.activate(True)
+                main.client.sound.activate(True)
         elif kind == WindowEventKind.MOVED:
             # the window may be on another display: ask for its refresh rate again
-            game_window.refresh_rate = -1.0
+            window.game_window.refresh_rate = -1.0
         elif kind == WindowEventKind.SHOWN:
             if main.client.cvars.unpaused_scvis.value > 0:
                 engine.cvars.set_value("paused", 0)
-            if (_ogg_paused_with_game() and music.player.status == MusicStatus.PAUSE
+            if (_ogg_paused_with_game() and main.client.music.status == MusicStatus.PAUSE
                     and paused.value == 0):
                 engine.commands.add_text("ogg toggle\n")
 
@@ -426,7 +424,7 @@ class InputBackend:
             x = min(max(x * x * x / 4, -MOUSE_MAX), MOUSE_MAX)
             y = min(max(y * y * y / 4, -MOUSE_MAX), MOUSE_MAX)
 
-        strafing = move_commands.controls.held("strafe")
+        strafing = main.client.controls.held("strafe")
         viewangles = main.cl.viewangles
         if strafing or (cvars["lookstrafe"].value and self.mlooking):
             cmd.sidemove = move_commands.to_short(cmd.sidemove + cvars["m_side"].value * x)

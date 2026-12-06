@@ -15,13 +15,10 @@ import struct
 import traceback
 from collections.abc import Callable
 
-from quake2.client import cinematic, keyboard, main, parse, screen, state
-from quake2.client.curl import download
+from quake2.client import main, parse, screen, state
 from quake2.client.menu import menu
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.vid import vid
-from quake2.engine import errors, frame, netchan, printing, protocol, shared, vectors
+from quake2.engine import errors, netchan, printing, protocol, shared, vectors
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import network, system
@@ -145,7 +142,7 @@ def _connect_command() -> None:
         # a local server stops first (this is how saved games reconnect)
         sv_main.shutdown("Server quit\n", False)
 
-    network.net.config(True)  # allow remote
+    engine.network.config(True)  # allow remote
     disconnect()
     cls = _cls()
     cls.state = CA.CONNECTING
@@ -161,7 +158,7 @@ def _rcon_command() -> None:
                                 "issuing an rcon command.\n")
         return
 
-    network.net.config(True)  # allow remote
+    engine.network.config(True)  # allow remote
 
     words = [engine.commands.arg(i) for i in range(1, engine.commands.argc())]
     message = b"\xff\xff\xff\xffrcon " + _encode(password) + b" " + \
@@ -181,7 +178,7 @@ def _rcon_command() -> None:
         if to.port == 0:
             to.port = DEFAULT_PORT
 
-    network.net.send_packet(NS_CLIENT, message + b"\0", to)
+    engine.network.send_packet(NS_CLIENT, message + b"\0", to)
 
 
 def disconnect() -> None:
@@ -194,19 +191,19 @@ def disconnect() -> None:
     if cls.state == CA.DISCONNECTED:
         return
 
-    if frame.cvars.timedemo and frame.cvars.timedemo.value:
+    if engine.frame_cvars.timedemo and engine.frame_cvars.timedemo.value:
         elapsed = system.milliseconds() - cl.timedemo_start
         if elapsed > 0:
             printing.printf("%i frames, %3.1f seconds: %3.1f fps\n\n",
-                                    cl.timedemo_frames, elapsed / 1000.0,
+                            cl.timedemo_frames, elapsed / 1000.0,
                                     cl.timedemo_frames * 1000.0 / elapsed)
 
     vectors.vector_clear(cl.refdef.blend)
     vid.set_palette(None)
     menu.force_menu_off()
     cls.connect_time = 0
-    cinematic.cinematic.stop()
-    music.player.stop()
+    main.client.cinematic.stop()
+    main.client.music.stop()
 
     if cls.demo_recording:
         main.stop_recording()
@@ -221,17 +218,17 @@ def disconnect() -> None:
     if cls.download:  # stop a download
         cls.download.close()
         cls.download = None
-    download.http.cancel(True)
-    download.http.referer = ""
+    main.client.http_downloads.cancel(True)
+    main.client.http_downloads.referer = ""
     cls.download_name = ""
     cls.download_position = 0
 
     cls.state = CA.DISCONNECTED
-    sound_c.system.underwater = False
+    main.client.sound.underwater = False
 
     main.write_configuration()  # for the game or mod being left
     # back to the game the player chose (a server may have used another mod)
-    engine.cvars.set("game", frame.state.user_given_game)
+    engine.cvars.set("game", engine.frame_state.user_given_game)
 
 
 def _disconnect_command() -> None:
@@ -249,12 +246,12 @@ def _packet_command() -> None:
         printing.printf("packet <destination> <contents>\n")
         return
 
-    network.net.config(True)  # allow remote
+    engine.network.config(True)  # allow remote
     adr = _address(engine.commands.arg(1))
     if adr is None:
         printing.printf("Bad address\n")
         return
-    network.net.send_packet(NS_CLIENT, packet_text(engine.commands.arg(2)), adr)
+    engine.network.send_packet(NS_CLIENT, packet_text(engine.commands.arg(2)), adr)
 
 
 def _changing_command() -> None:
@@ -266,10 +263,10 @@ def _changing_command() -> None:
     screen.begin_loading_plaque()
     cls.state = CA.CONNECTED  # not active, but not disconnected
     # reset in case it didn't settle (a problem with the faster reconnects)
-    keyboard.keys.any_down = 0
+    main.client.keys.any_down = 0
     printing.printf("\nChanging map...\n")
-    if download.http.server_retry != "":
-        download.http.set_server(download.http.server_retry)
+    if main.client.http_downloads.server_retry != "":
+        main.client.http_downloads.set_server(main.client.http_downloads.server_retry)
 
 
 def _reconnect_command() -> None:
@@ -278,7 +275,7 @@ def _reconnect_command() -> None:
     if cls.download is not None:
         return  # not in the middle of downloading a map
 
-    sound_c.system.stop_all_sounds()
+    main.client.sound.stop_all_sounds()
     if cls.state == CA.CONNECTED:
         printing.printf("reconnecting...\n")
         _write_stringcmd("new")
@@ -296,7 +293,7 @@ def _reconnect_command() -> None:
 
 def ping_servers() -> None:
     """``pingservers``: asks for info by broadcast, multicast and the address book."""
-    network.net.config(True)  # allow remote
+    engine.network.config(True)  # allow remote
     printing.printf("pinging broadcast...\n")
     query = f"info {protocol.PROTOCOL_VERSION}"
 
@@ -337,11 +334,11 @@ def _client_connect() -> None:
     for i in range(1, engine.commands.argc()):
         arg = engine.commands.arg(i)
         if arg.startswith("dlserver="):
-            download.http.referer = f"quake2://{server}"[:32 - 1]
-            download.http.set_server(arg[len("dlserver="):])
-            if download.http.server:
+            main.client.http_downloads.referer = f"quake2://{server}"[:32 - 1]
+            main.client.http_downloads.set_server(arg[len("dlserver="):])
+            if main.client.http_downloads.server:
                 printing.printf("HTTP downloading enabled, URL: %s\n",
-                                        download.http.server)
+                                        main.client.http_downloads.server)
 
     # A local single player game pauses while we connect and load (it lets
     # through a few frames: four of the game's, or a hundred when the level
@@ -359,15 +356,15 @@ def _client_connect() -> None:
 
 def _gui_command() -> None:
     """A command from a front end on this machine."""
-    if not network.net.is_local(netchan.net_from):
+    if not engine.network.is_local(netchan.net_from):
         printing.printf("Command packet from remote host.  Ignored.\n")
         return
-    engine.commands.add_text(netchan.net_message.read_string())
+    engine.commands.add_text(engine.net_message.read_string())
     engine.commands.add_text("\n")
 
 
 def _print() -> None:
-    printing.printf("%s", netchan.net_message.read_string())
+    printing.printf("%s", engine.net_message.read_string())
 
 
 def _ping() -> None:
@@ -395,7 +392,7 @@ CONNECTIONLESS: dict[str, Callable[[], None]] = {
 
 
 def _connectionless_packet() -> None:
-    msg = netchan.net_message
+    msg = engine.net_message
     msg.begin_reading()
     msg.read_long()  # the -1
     engine.commands.tokenize(msg.read_string_line(), False)
@@ -430,7 +427,7 @@ def _untrusted_data_error(err: Exception, what: str, drop_connection: bool) -> N
 
 def _read_packet() -> None:
     cls = _cls()
-    msg = netchan.net_message
+    msg = engine.net_message
 
     if msg.cursize >= 4 and struct.unpack("<l", msg.data[:4])[0] == -1:
         try:
@@ -464,7 +461,7 @@ def _read_packet() -> None:
 def read_packets() -> None:
     """Reads every packet that arrived, then checks for a timed out server."""
     while True:
-        sender = network.net.get_packet(NS_CLIENT, netchan.net_message)
+        sender = engine.network.get_packet(NS_CLIENT, engine.net_message)
         if sender is None:
             break
         netchan.net_from = sender

@@ -18,10 +18,10 @@ from typing import Any
 
 import numpy as np
 
-from quake2.client import effects, main, particles, scene, view
-from quake2.client.sound import sound as sound_c
+from quake2.client import effects, main, particles, scene
 from quake2.client.vid import vid
-from quake2.engine import netchan, printing, protocol, rand, shared, vectors
+from quake2.engine import printing, protocol, rand, shared, vectors
+from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.shared import TempEvent
 
@@ -231,7 +231,7 @@ def _read_dir(msg: SizeBuffer) -> np.ndarray:
 
 
 def _start_sound(pos: np.ndarray, sfx: Any, attenuation: float = shared.ATTN_NORM) -> None:
-    sound_c.system.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
+    main.client.sound.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
 
 
 class TempEntities:
@@ -253,14 +253,14 @@ class TempEntities:
         sounds = iter(SOUNDS.items())
         # the C's order: lightning and disrexp after the player's sounds
         for name, path in sounds:
-            self.sounds[name] = sound_c.system.register(path)
+            self.sounds[name] = main.client.sound.register(path)
             if name == "watrexp":
                 break
         for path in PRECACHED_SOUNDS:
-            sound_c.system.register(path)
-        self.footsteps = [sound_c.system.register(path) for path in FOOTSTEP_SOUNDS]
+            main.client.sound.register(path)
+        self.footsteps = [main.client.sound.register(path) for path in FOOTSTEP_SOUNDS]
         for name, path in sounds:
-            self.sounds[name] = sound_c.system.register(path)
+            self.sounds[name] = main.client.sound.register(path)
 
     def register_models(self) -> None:
         models = iter(MODELS.items())
@@ -364,7 +364,7 @@ class TempEntities:
 
     def parse(self) -> None:
         """Reads one svc_temp_entity from the message."""
-        msg = netchan.net_message
+        msg = engine.net_message
         kind = msg.read_byte()
         handler = TEMP_ENTITIES.get(kind)
         if handler is None:
@@ -572,7 +572,7 @@ class TempEntities:
             beam, _ = self._beam_slot(self.beams, src, dest)
             if beam:
                 self._set_beam(beam, src, dest, model, start, end, None, 200)
-        sound_c.system.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
+        main.client.sound.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
                              shared.ATTN_NORM, 0)
 
     def _puff(self, msg: SizeBuffer, kind: int) -> None:
@@ -601,7 +601,7 @@ class TempEntities:
         elif kind == TempEvent.BOSSTPORT:
             # the boss teleporting to the station
             effects.big_teleport_particles(pos)
-            _start_sound(pos, sound_c.system.register("misc/bigtele.wav"), shared.ATTN_NONE)
+            _start_sound(pos, main.client.sound.register("misc/bigtele.wav"), shared.ATTN_NONE)
         elif kind == TempEvent.TRACKER_EXPLOSION:
             effects.color_flash(pos, 0, 150, -1, -1, -1)
             effects.color_explosion_particles(pos, 0, 1)
@@ -720,7 +720,7 @@ class TempEntities:
                 ent.angles[0] = pitch
                 ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
-                view.scene.add_entity(ent)
+                main.client.scene.add_entity(ent)
                 continue
 
             while d > 0:
@@ -733,7 +733,7 @@ class TempEntities:
                     ent.angles[0] = pitch
                     ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
-                view.scene.add_entity(ent)
+                main.client.scene.add_entity(ent)
                 vectors.vector_ma(org, step, dist, org)
                 d -= model_length
 
@@ -790,7 +790,7 @@ class TempEntities:
             ent.frame = frame
             while d > 0:
                 ent.origin[:] = org
-                view.scene.add_entity(ent)
+                main.client.scene.add_entity(ent)
                 vectors.vector_ma(org, step, dist, org)
                 d -= model_length
 
@@ -824,18 +824,18 @@ class TempEntities:
                 ent.flags |= shared.RF_TRANSLUCENT
 
             if ex.light:
-                view.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
+                main.client.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
             ent.oldorigin[:] = ent.origin
             f = max(f, 0)
             ent.frame = ex.baseframe + f + 1
             ent.oldframe = ex.baseframe + f
             ent.backlerp = 1.0 - cl.lerpfrac
-            view.scene.add_entity(ent)
+            main.client.scene.add_entity(ent)
 
     def _add_lasers(self) -> None:
         for laser in self.lasers:
             if laser.endtime >= main.cl.time:
-                view.scene.add_entity(laser.ent)
+                main.client.scene.add_entity(laser.ent)
 
     def _run_sustains(self) -> None:
         time = main.cl.time
@@ -899,5 +899,3 @@ TEMP_ENTITIES: dict[int, Callable[[TempEntities, SizeBuffer, int], None]] = {
     ) for kind in kinds},
 }
 
-# the client's temporary entities (one client per process)
-temp_entities = TempEntities()

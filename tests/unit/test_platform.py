@@ -2,13 +2,14 @@
 
 import pytest
 
+from quake2.engine.engine import engine
 from quake2.platform import system
 
 
 @pytest.fixture
 def platform(monkeypatch):
     fresh = system.Platform()
-    monkeypatch.setattr(system, "platform", fresh)
+    monkeypatch.setattr(engine, "platform", fresh)
     return fresh
 
 
@@ -63,7 +64,7 @@ def test_bad_options(argv, message, capsys, platform):
 
 
 def test_options(tmp_path, platform, monkeypatch):
-    monkeypatch.setattr(system.filesystem.fs, "datadir", "")
+    monkeypatch.setattr(engine.filesystem, "datadir", "")
     assert system._parse_options(["main.py", "-datadir", str(tmp_path), "-cfgdir", "x"])
-    assert system.filesystem.fs.datadir == str(tmp_path.resolve())
+    assert engine.filesystem.datadir == str(tmp_path.resolve())
     assert platform.cfgdir == "x" and platform.custom_cfgdir

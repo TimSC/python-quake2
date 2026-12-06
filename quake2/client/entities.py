@@ -17,16 +17,12 @@ import numpy as np
 from quake2.client import effects as cl_effects
 from quake2.client import (
     entity_effects,
-    lights,
     main,
-    particles,
     scene,
     state,
-    temp_entities,
-    view,
 )
 from quake2.client.vid import vid
-from quake2.engine import frame, printing, protocol, rand, shared, text, vectors
+from quake2.engine import printing, protocol, rand, shared, text, vectors
 from quake2.engine.engine import engine
 
 # beams lerp only after this many frames, so a new one doesn't sweep in
@@ -158,7 +154,7 @@ def _set_angles(ent: scene.Entity, cent: state.ClientEntity, s1: shared.EntitySt
         start = np.zeros(3, dtype=np.float32)
         vectors.angle_vectors(ent.angles, forward, None, None)
         vectors.vector_ma(ent.origin, 64, forward, start)
-        view.scene.add_light(start, 100, 1, 0, 0)
+        main.client.scene.add_light(start, 100, 1, 0, 0)
     else:
         for i in range(3):
             ent.angles[i] = vectors.lerp_angle(cent.prev.angles[i], cent.current.angles[i], lerp)
@@ -183,20 +179,20 @@ def _add_linked_models(ent: scene.Entity, s1: shared.EntityState) -> None:
         if text.caseless_equal(model_name, DEFENDER_SPHERE):
             ent.alpha = 0.32
             ent.flags = shared.RF_TRANSLUCENT
-        view.scene.add_entity(ent)
+        main.client.scene.add_entity(ent)
         ent.flags = 0
         ent.alpha = 0
     for index in (s1.modelindex3, s1.modelindex4):
         if index:
             ent.model = cl.model_draw[index]
-            view.scene.add_entity(ent)
+            main.client.scene.add_entity(ent)
 
 
 def _add_trail(ent: scene.Entity, cent: state.ClientEntity, s1: shared.EntityState,
                effects: int) -> None:
     """The particle trail and light of a moving effect (the first that applies)."""
     origin, last = ent.origin, cent.lerp_origin
-    add_light = view.scene.add_light
+    add_light = main.client.scene.add_light
     if effects & shared.EF_ROCKET:
         cl_effects.rocket_trail(last, origin, cent)
         if main.client.cvars.r1q2_lightstyle.value:
@@ -294,7 +290,7 @@ def add_packet_entities(server_frame: state.Frame) -> None:
             ent.flags |= shared.RF_VIEWERMODEL
             for effect, color in PLAYER_LIGHTS:
                 if effects & effect:
-                    view.scene.add_light(ent.origin, 225, *color)
+                    main.client.scene.add_light(ent.origin, 225, *color)
                     break
             continue
 
@@ -311,7 +307,7 @@ def add_packet_entities(server_frame: state.Frame) -> None:
         if effects & shared.EF_SPHERETRANS:
             ent.flags |= shared.RF_TRANSLUCENT
             ent.alpha = 0.6 if effects & shared.EF_TRACKERTRAIL else 0.3
-        view.scene.add_entity(ent)
+        main.client.scene.add_entity(ent)
 
         # the color shell is a second entity over the model
         if effects & shared.EF_COLOR_SHELL:
@@ -319,7 +315,7 @@ def add_packet_entities(server_frame: state.Frame) -> None:
                 renderfx = rogue_shell_colors(renderfx)
             ent.flags = renderfx | shared.RF_TRANSLUCENT
             ent.alpha = 0.30
-            view.scene.add_entity(ent)
+            main.client.scene.add_entity(ent)
 
         ent.skin = None  # never a custom skin on the linked models
         ent.skinnum = 0
@@ -328,12 +324,12 @@ def add_packet_entities(server_frame: state.Frame) -> None:
         _add_linked_models(ent, s1)
 
         if effects & shared.EF_POWERSCREEN:
-            ent.model = temp_entities.temp_entities.models["powerscreen"]
+            ent.model = main.client.temp_entities.models["powerscreen"]
             ent.oldframe = 0
             ent.frame = 0
             ent.flags |= shared.RF_TRANSLUCENT | shared.RF_SHELL_GREEN
             ent.alpha = 0.30
-            view.scene.add_entity(ent)
+            main.client.scene.add_entity(ent)
 
         if effects & ~shared.EF_ROTATE:
             _add_trail(ent, cent, s1, effects)
@@ -355,7 +351,7 @@ def _add_view_weapon(ps: shared.PlayerState, ops: shared.PlayerState) -> None:
     if ps.fov > 90 and main.client.cvars.gun.value < 2:
         return
     gun = scene.Entity()
-    gun.model = view.view.gun_model or cl.model_draw[ps.gunindex]
+    gun.model = main.client.view.gun_model or cl.model_draw[ps.gunindex]
     if not gun.model:
         return
 
@@ -365,8 +361,8 @@ def _add_view_weapon(ps: shared.PlayerState, ops: shared.PlayerState) -> None:
                          + lerp * (ps.gunoffset[i] - ops.gunoffset[i]))
         gun.angles[i] = cl.refdef.viewangles[i] + vectors.lerp_angle(
             ops.gunangles[i], ps.gunangles[i], lerp)
-    if view.view.gun_frame:
-        gun.frame = gun.oldframe = view.view.gun_frame
+    if main.client.view.gun_frame:
+        gun.frame = gun.oldframe = main.client.view.gun_frame
     else:
         gun.frame = ps.gunframe
         # frame 0: the weapon just changed, so no lerp from the old one
@@ -374,7 +370,7 @@ def _add_view_weapon(ps: shared.PlayerState, ops: shared.PlayerState) -> None:
     gun.flags = shared.RF_MINLIGHT | shared.RF_DEPTHHACK | shared.RF_WEAPONMODEL
     gun.backlerp = 1.0 - lerp
     gun.oldorigin[:] = gun.origin  # no lerp at all
-    view.scene.add_entity(gun)
+    main.client.scene.add_entity(gun)
 
 
 def adapt_fov(fov: float, width: float, height: float) -> float:
@@ -464,15 +460,15 @@ def add_entities() -> None:
         cl.lerpfrac = 0
     else:
         cl.lerpfrac = 1.0 - (servertime - cl.time) * 0.01
-    if frame.cvars.timedemo.value:
+    if engine.frame_cvars.timedemo.value:
         cl.lerpfrac = 1.0
 
     calc_view_values()
     add_packet_entities(cl.frame)
-    temp_entities.temp_entities.add_to_view()
-    particles.particles.add_to_view(cl.time)
-    lights.dynamic_lights.add_to_view()
-    lights.light_styles.add_to_view()
+    main.client.temp_entities.add_to_view()
+    main.client.particles.add_to_view(cl.time)
+    main.client.dynamic_lights.add_to_view()
+    main.client.light_styles.add_to_view()
 
 
 def entity_sound_velocity(entity: int) -> np.ndarray:

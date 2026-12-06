@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.client import main
 from quake2.client import key_numbers as kb
 from quake2.client.menu import qmenu
 from quake2.engine.engine import engine
@@ -90,7 +91,7 @@ def test_slider_on_an_absolute_value_keeps_its_sign(cvars):
 @pytest.fixture
 def keys(monkeypatch):
     down = [False] * kb.K_LAST
-    monkeypatch.setattr(qmenu.cl_keyboard, "keys", SimpleNamespace(down=down))
+    monkeypatch.setattr(main.client, "keys", SimpleNamespace(down=down))
     return down
 
 

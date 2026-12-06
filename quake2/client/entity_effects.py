@@ -18,12 +18,14 @@ from quake2.engine import messages, protocol, rand, vectors
 # random sequence the first time they are needed, as the C does
 _avelocities = np.zeros((protocol.NUMVERTEXNORMALS, 3), dtype=np.float32)
 
+
 def _seed_avelocities() -> None:
     if not _avelocities[0][0]:
         for i in range(protocol.NUMVERTEXNORMALS):
             _avelocities[i][0] = (rand.randk() & 255) * 0.01
             _avelocities[i][1] = (rand.randk() & 255) * 0.01
             _avelocities[i][2] = (rand.randk() & 255) * 0.01
+
 
 def _orbit(i: int, ltime: float) -> np.ndarray:
     """The direction particle ``i`` of an orbiting swarm faces at ``ltime`` (seconds)."""
@@ -39,9 +41,10 @@ def _orbit(i: int, ltime: float) -> np.ndarray:
     forward[2] = -sp
     return forward
 
+
 def _orbit_particle(origin: np.ndarray, i: int, ltime: float, forward: np.ndarray,
                     time: float) -> particles.Particle | None:
-    p = particles.particles.new()
+    p = main.client.particles.new()
     if p is None:
         return None
     p.time = time
@@ -51,6 +54,7 @@ def _orbit_particle(origin: np.ndarray, i: int, ltime: float, forward: np.ndarra
     p.vel[:] = 0
     p.accel[:] = 0
     return p
+
 
 def fly_particles(origin: np.ndarray, count: int) -> None:
     """The flies around a corpse."""
@@ -67,6 +71,7 @@ def fly_particles(origin: np.ndarray, count: int) -> None:
         p.alpha = 1
         p.alphavel = -100
 
+
 def fly_effect(ent: state.ClientEntity, origin: np.ndarray) -> None:
     """The flies come in over 20 seconds, stay, and go over the last 20 of a minute."""
     time = main.cl.time
@@ -82,6 +87,7 @@ def fly_effect(ent: state.ClientEntity, origin: np.ndarray) -> None:
         n = ent.fly_stop_time - time
         count = int(n * 162 / 20000.0) if n < 20000 else 162
     fly_particles(origin, count)
+
 
 def bfg_particles(ent: Any) -> None:
     """The swarm around a BFG ball."""
@@ -100,6 +106,7 @@ def bfg_particles(ent: Any) -> None:
         p.alpha = 1.0 - dist
         p.alphavel = -100
 
+
 def trap_particles(ent: Any) -> None:
     """The trap's rising column, and its burst."""
     time = main.cl.time
@@ -111,7 +118,7 @@ def trap_particles(ent: Any) -> None:
     end[2] += 64
     move, vec, length = effects.trail_start(start, end, 5)
     for _ in effects.countdown(length, 5, whole=True):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -133,7 +140,7 @@ def trap_particles(ent: Any) -> None:
     for i in range(-2, 2 + 1, 4):
         for j in range(-2, 2 + 1, 4):
             for k in range(-2, 4 + 1, 4):
-                p = particles.particles.new()
+                p = main.client.particles.new()
                 if p is None:
                     return
                 p.time = time

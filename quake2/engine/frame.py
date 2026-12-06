@@ -12,17 +12,13 @@ from typing import Any, TextIO
 from quake2.client import keyboard, main, screen
 from quake2.client.vid import vid
 from quake2.engine import (
-    collision,
-    command_line,
     errors,
-    filesystem,
     frame_timing,
     netchan,
     printing,
     protocol,
     rand,
     shared,
-    zone,
 )
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
@@ -101,11 +97,6 @@ class FrameState:
     time_after_ref: int = 0
 
 
-# The process's main loop, as the C's globals: one engine runs it.
-cvars = FrameCvars()
-state = FrameState()
-
-
 def build_string() -> None:
     """The version and the build's options, before the console exists."""
     version = f"{protocol.APPNAME} v{protocol.YQ2VERSION}"
@@ -126,7 +117,7 @@ def check_for_help(argv: list[str]) -> bool:
 def add_early_commands(clear: bool) -> None:
     """Queues the command line's "+set name value" (before the client and
     server start), removing them from the arguments if clear."""
-    line = command_line.command_line
+    line = engine.command_line
     i = 0
     while i < line.count:
         if line.get(i) != "+set":
@@ -142,7 +133,7 @@ def add_early_commands(clear: bool) -> None:
 def add_late_commands() -> bool:
     """Queues the command line's other + commands (e.g. +map base1); each runs
     to the next + or " -". Returns whether there were any."""
-    line = command_line.command_line
+    line = engine.command_line
     text = " ".join(line.get(i) for i in range(1, line.count))
     if not text:
         return False
@@ -174,14 +165,16 @@ def init() -> None:
     """The subsystems, early to late; then the command line's + commands, or
     the demo loop (or the dedicated server). A Com_Error here ends the
     program."""
+    cvars = engine.frame_cvars
+    state = engine.frame_state
     if check_for_help(sys.argv):
         sys.exit(1)
     build_string()
     rand.randk_seed()
-    zone.memory.clear()
+    engine.memory.clear()
 
     # the early subsystems
-    command_line.command_line.load(sys.argv)
+    engine.command_line.load(sys.argv)
     printing.print_byte_order()
     engine.commands.text = ""
     engine.commands.register_builtins()
@@ -197,16 +190,16 @@ def init() -> None:
     game_cvar = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
     state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
 
-    filesystem.fs.init()  # after the cvars
+    engine.filesystem.init()  # after the cvars
     exec_configs(True)
-    engine.commands.add_command("z_stats", zone.memory.print_stats)
+    engine.commands.add_command("z_stats", engine.memory.print_stats)
 
     get = engine.cvars.get
     cvars.cl_maxfps = get("cl_maxfps", "-1", shared.CVAR_ARCHIVE)
     cvars.developer = get("developer", "0", 0)
     cvars.fixedtime = get("fixedtime", "0", 0)
-    printing.output.color_terminal = get("colorterminal", "1", shared.CVAR_ARCHIVE)
-    printing.output.logfile_active = get("logfile", "1", shared.CVAR_ARCHIVE)
+    engine.output.color_terminal = get("colorterminal", "1", shared.CVAR_ARCHIVE)
+    engine.output.logfile_active = get("logfile", "1", shared.CVAR_ARCHIVE)
     cvars.modder = get("modder", "0", 0)
     cvars.timescale = get("timescale", "1", 0)
     version = (f"{protocol.YQ2VERSION} {protocol.YQ2ARCH} {protocol.BUILD_DATE} "
@@ -244,6 +237,8 @@ def init() -> None:
 
 def main_loop() -> None:
     """The frames, for ever (system.main runs it after init)."""
+    cvars = engine.frame_cvars
+    state = engine.frame_state
     oldtime = system.microseconds()
     while True:
         if not cvars.timedemo.value:
@@ -262,6 +257,8 @@ def main_loop() -> None:
 
 
 def _update_log_stats() -> None:
+    cvars = engine.frame_cvars
+    state = engine.frame_state
     if not cvars.log_stats.modified:
         return
     cvars.log_stats.modified = False
@@ -282,6 +279,8 @@ def run_frame(usec: int) -> None:
     their rates (frame_timing) say they're due. A drop error ends the frame
     (the C's longjmp to abortframe)."""
     # the signal handlers' quit
+    cvars = engine.frame_cvars
+    state = engine.frame_state
     if state.quit_next_frame:
         engine.commands.add_text("quit")
     try:
@@ -294,9 +293,9 @@ def run_frame(usec: int) -> None:
             usec = int(usec * cvars.timescale.value)
 
         if cvars.showtrace.value:
-            world = collision.world
+            world = engine.collision
             printing.printf("%4i traces  %4i points\n", world.trace_count,
-                                world.point_contents_count)
+                            world.point_contents_count)
             world.trace_count = 0
             world.brush_trace_count = 0
             world.point_contents_count = 0

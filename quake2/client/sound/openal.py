@@ -17,10 +17,9 @@ import numpy as np
 import openal_py as al
 
 from quake2.client import entities, main, state
-from quake2.client.sound import music, reverb_presets
-from quake2.client.sound import sound as sound_c
+from quake2.client.sound import reverb_presets
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
-from quake2.engine import collision, printing, shared, vectors
+from quake2.engine import printing, shared, vectors
 from quake2.engine.engine import engine
 
 # avg US male height / q2PlayerHeight = 1.764 / 56.0 = 0.0315
@@ -169,7 +168,7 @@ class OpenALBackend:
             backend._init_underwater_filter()
             backend._init_occlusion_filter()
             backend._init_reverb_effect()
-            if sound_c.system.cvars.doppler.value:
+            if main.client.sound.cvars.doppler.value:
                 context.doppler_factor = 2.0  # exaggerated, realistic is barely noticeable
             context.distance_model = al.DistanceModel.LINEAR_CLAMPED
             backend._sound_info(False)
@@ -207,8 +206,8 @@ class OpenALBackend:
     def _init_underwater_filter(self) -> None:
         self.underwater_filter = self._make_lowpass("an OpenAL filter")
         if self.underwater_filter is not None:
-            sound_c.system.cvars.underwater.modified = True
-            sound_c.system.cvars.underwater_gain_hf.modified = True
+            main.client.sound.cvars.underwater.modified = True
+            main.client.sound.cvars.underwater_gain_hf.modified = True
 
     def _init_occlusion_filter(self) -> None:
         self.occlusion_filter = self._make_lowpass("occlusion filter")
@@ -219,7 +218,7 @@ class OpenALBackend:
         try:
             self.reverb_effect = self.context.create_effect(al.EffectType.REVERB)
             self.reverb_slot = self.context.create_effect_slot(effect=self.reverb_effect)
-            self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
+            self.set_reverb(int(main.client.sound.cvars.reverb_preset.value))
         except (al.ALLError, NotImplementedError):
             printing.printf("Couldn't generate an OpenAL reverb effect!\n")
             if self.reverb_slot is not None:
@@ -335,10 +334,10 @@ class OpenALBackend:
 
         average = 0.0
         length = np.zeros((3,), dtype=np.float32)
-        origin = sound_c.system.listener.origin
+        origin = main.client.sound.listener.origin
         for direction in _REVERB_DIRECTIONS:
-            trace = collision.world.box_trace(origin, direction, _ZERO, _ZERO, 0,
-                                              shared.MASK_DEADSOLID)
+            trace = engine.collision.box_trace(origin, direction, _ZERO, _ZERO, 0,
+                                               shared.MASK_DEADSOLID)
             vectors.vector_subtract(trace.endpos, origin, length)
             average += vectors.vector_length(length)
         average /= 5  # five, as down is near to us
@@ -349,7 +348,7 @@ class OpenALBackend:
                 break
 
     def _update_reverb_cvar(self) -> None:
-        cv = sound_c.system.cvars.reverb_preset
+        cv = main.client.sound.cvars.reverb_preset
         if not cv.modified:
             return
         cv.modified = False
@@ -385,28 +384,28 @@ class OpenALBackend:
         if not self.underwater_enabled or self.underwater_filter is None:
             return
         self._set_direct_filter(None)
-        self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
+        self.set_reverb(int(main.client.sound.cvars.reverb_preset.value))
 
     def _update_underwater_cvars(self) -> None:
         if self.underwater_filter is None:
             return
 
         update = False
-        if sound_c.system.cvars.underwater.modified:
+        if main.client.sound.cvars.underwater.modified:
             update = True
-            sound_c.system.cvars.underwater.modified = False
-            self.underwater_enabled = int(sound_c.system.cvars.underwater.value) != 0
-        if sound_c.system.cvars.underwater_gain_hf.modified:
+            main.client.sound.cvars.underwater.modified = False
+            self.underwater_enabled = int(main.client.sound.cvars.underwater.value) != 0
+        if main.client.sound.cvars.underwater_gain_hf.modified:
             update = True
-            sound_c.system.cvars.underwater_gain_hf.modified = False
+            main.client.sound.cvars.underwater_gain_hf.modified = False
         if not update:
             return
 
-        gain_hf = min(max(sound_c.system.cvars.underwater_gain_hf.value, LOWPASS_MIN_GAIN_HF),
+        gain_hf = min(max(main.client.sound.cvars.underwater_gain_hf.value, LOWPASS_MIN_GAIN_HF),
                       LOWPASS_MAX_GAIN_HF)
         self.underwater_filter.parameters["gain_hf"] = gain_hf
 
-        under = self.underwater_enabled and sound_c.system.underwater
+        under = self.underwater_enabled and main.client.sound.underwater
         self._set_direct_filter(self.underwater_filter if under else None)
 
     # -- channels ---------------------------------------------------------
@@ -422,22 +421,22 @@ class OpenALBackend:
             ch.voice.position = al_vector(ch.origin)
             return
 
-        origin = sound_c.system.entity_sound_origin(ch.entity)
+        origin = main.client.sound.entity_sound_origin(ch.entity)
         ch.voice.position = al_vector(origin)
 
-        if sound_c.system.cvars.doppler.value:
+        if main.client.sound.cvars.doppler.value:
             velocity = entities.entity_sound_velocity(ch.entity)
             vectors.vector_scale(velocity, METERS_PER_UNIT, velocity)
             source.velocity = al_vector(velocity)
 
         occluded = False
-        strength = sound_c.system.cvars.occlusion_strength.value
-        if not sound_c.system.underwater and strength and self.occlusion_filter is not None:
-            trace = collision.world.box_trace(origin, sound_c.system.listener.origin, _ZERO, _ZERO,
-                                          0, shared.MASK_PLAYERSOLID)
+        strength = main.client.sound.cvars.occlusion_strength.value
+        if not main.client.sound.underwater and strength and self.occlusion_filter is not None:
+            trace = engine.collision.box_trace(origin, main.client.sound.listener.origin, _ZERO,
+                                               _ZERO, 0, shared.MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
-                vectors.vector_subtract(origin, sound_c.system.listener.origin, distance)
+                vectors.vector_subtract(origin, main.client.sound.listener.origin, distance)
                 dist = vectors.vector_length(distance)
 
                 gain = 1.0 - ((dist / 1000) * (1.0 - strength))
@@ -454,9 +453,9 @@ class OpenALBackend:
 
         reverb = False
         if not occluded:
-            if not sound_c.system.underwater and self.occlusion_filter is not None:
+            if not main.client.sound.underwater and self.occlusion_filter is not None:
                 source.direct_filter = None
-            if sound_c.system.cvars.reverb_preset.value != -1 and self.reverb_slot is not None:
+            if main.client.sound.cvars.reverb_preset.value != -1 and self.reverb_slot is not None:
                 source.set_send(0, self.reverb_slot)
                 reverb = True
         if not reverb and self.reverb_slot is not None:
@@ -468,13 +467,13 @@ class OpenALBackend:
         source.reference_distance = SOUND_FULLVOLUME
         source.max_distance = 8192
         source.rolloff_factor = ch.dist_mult * (8192 - SOUND_FULLVOLUME)
-        if (self.underwater_enabled and sound_c.system.underwater
+        if (self.underwater_enabled and main.client.sound.underwater
                 and self.underwater_filter is not None):
             source.direct_filter = self.underwater_filter
         self._spatialize(ch)
 
     def _play(self, ch: Channel) -> None:
-        if sound_c.system.cvars.show.value > 1:
+        if main.client.sound.cvars.show.value > 1:
             printing.printf(f"AL_PlayChannel: {ch.sfx.name}\n")
         self.audio.configure_voice = lambda voice: self._configure_channel(ch, voice)
         try:
@@ -490,19 +489,19 @@ class OpenALBackend:
         self._play(ch)
 
     def stop_channel(self, ch: Channel) -> None:
-        if sound_c.system.cvars.show.value > 1:
+        if main.client.sound.cvars.show.value > 1:
             printing.printf("{}: {}\n".format("AL_StopChannel", ch.sfx.name))
         if ch.voice is not None:
             ch.voice.stop()
         ch.clear()
 
     def _active_channels(self) -> Iterator[Channel]:
-        return (ch for ch in sound_c.system.channels[:sound_c.system.num_channels] if ch.sfx)
+        return (ch for ch in main.client.sound.channels[:main.client.sound.num_channels] if ch.sfx)
 
     def stop_all_channels(self) -> None:
         for ch in list(self._active_channels()):
             self.stop_channel(ch)
-        sound_c.system.raw_end = 0
+        main.client.sound.raw_end = 0
         self._stream_die()
 
     def playsound_start(self, timeofs: float, volume: float, painted: int) -> tuple[int, float]:
@@ -521,10 +520,10 @@ class OpenALBackend:
         cl = main.cl
         if (main.cls.state != state.ConnectionState.ACTIVE
                 or (main.client.cvars.paused.value and main.client.cvars.audiopaused.value)
-                or not sound_c.system.cvars.ambient.value):
+                or not main.client.sound.cvars.ambient.value):
             return
 
-        for i, sound in enumerate(sound_c.system.build_sound_list()):
+        for i, sound in enumerate(main.client.sound.build_sound_list()):
             if not sound:
                 continue
             sfx = cl.sound_precache[sound]
@@ -538,10 +537,10 @@ class OpenALBackend:
             ch = self._find_looping_sound(ent.number, sfx)
             if ch:
                 ch.auto_frame = self.frame_count
-                ch.end = sound_c.system.painted_time + sc.length
+                ch.end = main.client.sound.painted_time + sc.length
                 continue
 
-            ch = sound_c.system.pick_channel(0, 0)
+            ch = main.client.sound.pick_channel(0, 0)
             if not ch:
                 continue
 
@@ -551,9 +550,9 @@ class OpenALBackend:
             ch.entity = ent.number
             ch.master_vol = 1
             ch.dist_mult = SOUND_LOOPATTENUATE
-            ch.end = sound_c.system.painted_time + sc.length
+            ch.end = main.client.sound.painted_time + sc.length
             # looping sounds play at full volume (SDL_AddLoopSounds() uses 255)
-            ch.volume = sound_c.system.cvars.volume.value
+            ch.volume = main.client.sound.cvars.volume.value
             self._play(ch)
 
     # -- raw samples (music, cinematics) ------------------------------------
@@ -599,7 +598,7 @@ class OpenALBackend:
         self.stream_source.gain = min(volume, 1.0)
         self.stream_source.queue_buffers([buffer])
         self.stream_queued += 1
-        sound_c.system.raw_end += samples  # as S_RawSamples() keeps it
+        main.client.sound.raw_end += samples  # as S_RawSamples() keeps it
 
     def unqueue_raw_samples(self) -> None:
         """Drops the queued raw samples (music stops on silence)."""
@@ -608,7 +607,7 @@ class OpenALBackend:
     # -- every frame ------------------------------------------------------
 
     def update(self) -> None:
-        sound_c.system.painted_time = main.cls.realtime
+        main.client.sound.painted_time = main.cls.realtime
 
         # Without an output device skip the frame, after paintedtime moved
         # on: otherwise sound and game drift apart.
@@ -617,16 +616,16 @@ class OpenALBackend:
 
         # the listener
         listener = self.context.listener
-        listener.position = al_vector(sound_c.system.listener.origin)
-        listener.orientation = (al_vector(sound_c.system.listener.forward),
-                                al_vector(sound_c.system.listener.up))
+        listener.position = al_vector(main.client.sound.listener.origin)
+        listener.orientation = (al_vector(main.client.sound.listener.forward),
+                                al_vector(main.client.sound.listener.up))
 
-        if sound_c.system.cvars.reverb_preset.value == -2:
+        if main.client.sound.cvars.reverb_preset.value == -2:
             self.apply_reverb()
-        elif sound_c.system.cvars.reverb_preset.value >= 0:
-            self.set_reverb(int(sound_c.system.cvars.reverb_preset.value))
+        elif main.client.sound.cvars.reverb_preset.value >= 0:
+            self.set_reverb(int(main.client.sound.cvars.reverb_preset.value))
 
-        if sound_c.system.cvars.doppler.value:
+        if main.client.sound.cvars.doppler.value:
             velocity = entities.view_velocity()
             vectors.vector_scale(velocity, METERS_PER_UNIT, velocity)
             listener.velocity = al_vector(velocity)
@@ -643,18 +642,18 @@ class OpenALBackend:
                     self.stop_channel(ch)
                     continue
 
-            if sound_c.system.cvars.show.value:
+            if main.client.sound.cvars.show.value:
                 printing.printf(f"{ch.master_vol:3} {ch.sfx.name}\n")
             self._spatialize(ch)
 
         self.frame_count += 1
 
         self._add_loop_sounds()
-        music.player.stream()  # the music
+        main.client.music.stream()  # the music
         self._stream_update()
 
         # start the playsounds that are due
-        system = sound_c.system
+        system = main.client.sound
         while system.pending_plays and system.pending_plays[0].begin <= system.painted_time:
             system.issue(system.pending_plays[0])
 

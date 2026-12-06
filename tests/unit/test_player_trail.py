@@ -18,8 +18,8 @@ def marker():
 @pytest.fixture
 def trail(monkeypatch):
     level = SimpleNamespace(time=0.0)
-    monkeypatch.setattr(p_trail.main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(p_trail.main, "level", level, raising=False)
+    monkeypatch.setattr(p_trail.main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(p_trail.main.game, "level", level, raising=False)
     monkeypatch.setattr(p_trail.utils, "spawn", marker)
     seen = set()
     monkeypatch.setattr(p_trail.ai, "visible", lambda monster, other: id(other) in seen)
@@ -66,7 +66,7 @@ def test_a_monster_takes_the_first_marker_newer_than_its_last(trail):
 
 
 def test_no_trail_in_deathmatch(monkeypatch):
-    monkeypatch.setattr(p_trail.main, "deathmatch", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(p_trail.main.game, "deathmatch", SimpleNamespace(value=1), raising=False)
     trail = p_trail.PlayerTrail()
     trail.init()
     assert not trail.active and trail.pick_next(monster(0)) is None

@@ -15,7 +15,8 @@ from collections.abc import Iterator
 import numpy as np
 
 from quake2.client import main, state
-from quake2.engine import collision, player_movement, printing, shared, text, vectors
+from quake2.engine import player_movement, printing, shared, text, vectors
+from quake2.engine.engine import engine
 
 # an entity's `solid` value for a brush model; others encode a bounding box
 SOLID_BMODEL = 31
@@ -95,14 +96,14 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
             headnode = cmodel.headnode
             angles = ent.angles
         else:
-            headnode = collision.world.headnode_for_box(*entity_bbox(ent.solid))
+            headnode = engine.collision.headnode_for_box(*entity_bbox(ent.solid))
             angles = vectors.ORIGIN  # boxes don't rotate
 
         if tr.allsolid:
             return tr
 
-        hit = collision.world.transformed_box_trace(start, end, mins, maxs, headnode,
-                                               shared.MASK_PLAYERSOLID, ent.origin, angles)
+        hit = engine.collision.transformed_box_trace(start, end, mins, maxs, headnode,
+                                                     shared.MASK_PLAYERSOLID, ent.origin, angles)
         if hit.allsolid or hit.startsolid or hit.fraction < tr.fraction:
             # the entity's state stands in for the server's edict
             hit.ent = ent
@@ -115,7 +116,7 @@ def _clip_to_entities(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
 def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
           end: np.ndarray) -> shared.Trace:
     """Traces a box through the world and the frame's solid entities, as the player moves."""
-    tr = collision.world.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+    tr = engine.collision.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
     if tr.fraction < 1.0:
         # the world; pmove only checks that something was hit
         tr.ent = 1
@@ -124,14 +125,14 @@ def trace(start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
 
 def point_contents(point: np.ndarray) -> int:
     """The contents at a point, in the world and in the frame's brush models."""
-    contents = collision.world.point_contents(point, 0)
+    contents = engine.collision.point_contents(point, 0)
     for ent in _frame_entities():
         if ent.solid != SOLID_BMODEL:
             continue
         cmodel = main.cl.model_clip[ent.modelindex]
         if cmodel:
-            contents |= collision.world.transformed_point_contents(point, cmodel.headnode,
-                                                              ent.origin, ent.angles)
+            contents |= engine.collision.transformed_point_contents(point, cmodel.headnode,
+                                                                    ent.origin, ent.angles)
     return contents
 
 

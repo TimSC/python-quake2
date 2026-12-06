@@ -14,7 +14,7 @@ from __future__ import annotations
 import socket
 
 from q2data import demo as q2demo
-from quake2.engine import filesystem, frame, infostring, netchan, printing, protocol, shared
+from quake2.engine import filesystem, infostring, netchan, printing, protocol, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
@@ -38,7 +38,7 @@ def _no_server() -> bool:
 
 def _set_master() -> None:
     """``setmaster <address>...``: the master servers to send heartbeats to."""
-    if not frame.cvars.dedicated.value:
+    if not engine.frame_cvars.dedicated.value:
         printing.printf("Only dedicated servers use masters.\n")
         return
 
@@ -147,7 +147,7 @@ def _map_name_as_file(name: str) -> str:
     size, f = filesystem.open_file(f"maps/{name[1:] if star else name}.bsp", False)
     if size < 0:
         return name
-    path = filesystem.fs.filename_for_handle(f)[:shared.MAX_QPATH - 1]
+    path = engine.filesystem.filename_for_handle(f)[:shared.MAX_QPATH - 1]
     filesystem.close_file(f)
 
     fixed = path[4:]  # without "maps", keeping the '/'
@@ -182,7 +182,7 @@ def _game_map() -> None:
     init.start_map(False, name, False, False)
     init.svs.mapcmd = name[:shared.MAX_TOKEN_CHARS - 1]  # the server state for saves
 
-    if not frame.cvars.dedicated.value:
+    if not engine.frame_cvars.dedicated.value:
         # the autosave
         save.write_server_file(True)
         save.copy_savegame("current", "save0")
@@ -386,7 +386,7 @@ def _kill_server() -> None:
     if not init.svs.initialized:
         return
     main.shutdown("Server was killed.\n", False)
-    network.net.config(False)  # closes the sockets
+    engine.network.config(False)  # closes the sockets
 
 
 def _server_command() -> None:
@@ -439,7 +439,7 @@ def init_operator_commands() -> None:
         ("gamemap", _game_map),
         ("setmaster", _set_master),
     ]
-    if frame.cvars.dedicated.value:
+    if engine.frame_cvars.dedicated.value:
         commands.append(("say", _console_say))
     commands += [
         ("serverrecord", _server_record),

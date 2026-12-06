@@ -40,9 +40,9 @@ def players(monkeypatch):
                              fraction=1.0, endpos=np.array(end, dtype=np.float32)),
                          linkentity=linked.append,
                          centerprintf=lambda ent, msg: centered.append(msg))
-    monkeypatch.setattr(chase.main, "g_edicts", edicts, raising=False)
-    monkeypatch.setattr(chase.main, "maxclients", SimpleNamespace(value=4), raising=False)
-    monkeypatch.setattr(chase.main, "gi", gi, raising=False)
+    monkeypatch.setattr(chase.main.game, "edicts", edicts, raising=False)
+    monkeypatch.setattr(chase.main.game, "maxclients", SimpleNamespace(value=4), raising=False)
+    monkeypatch.setattr(chase.main.game, "gi", gi, raising=False)
     return SimpleNamespace(edicts=edicts, linked=linked, centered=centered)
 
 

@@ -37,7 +37,7 @@ def drawing(monkeypatch):
     cl = state.ClientState()
     cl.refresh_prepped = True
     monkeypatch.setattr(main, "cl", cl)
-    monkeypatch.setattr(screen, "screen", screen.Screen())  # not initialized: scale 1
+    monkeypatch.setattr(main.client, "screen", screen.Screen())  # not initialized: scale 1
     return calls
 
 
@@ -98,20 +98,20 @@ def test_center_print_echoes_centred_lines(monkeypatch):
     printed = []
     monkeypatch.setattr(screen.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
-    monkeypatch.setattr(console, "console", console.Console())
-    monkeypatch.setattr(screen, "screen", screen.Screen())
-    screen.screen.cvars = SimpleNamespace(centertime=SimpleNamespace(value=2.5))
+    monkeypatch.setattr(main.client, "console", console.Console())
+    monkeypatch.setattr(main.client, "screen", screen.Screen())
+    main.client.screen.cvars = SimpleNamespace(centertime=SimpleNamespace(value=2.5))
     screen.center_print("Hello\nworld!")
     assert printed[1:3] == [" " * 17 + "Hello\n", " " * 17 + "world!\n"]
-    assert screen.screen.center.lines == 2
+    assert main.client.screen.center.lines == 2
 
 
 def test_console_slides_at_its_speed(monkeypatch):
-    monkeypatch.setattr(screen, "screen", screen.Screen())
-    screen.screen.cvars = SimpleNamespace(conspeed=SimpleNamespace(value=3))
+    monkeypatch.setattr(main.client, "screen", screen.Screen())
+    main.client.screen.cvars = SimpleNamespace(conspeed=SimpleNamespace(value=3))
     monkeypatch.setattr(main.cls, "key_dest", state.KeyDest.CONSOLE)
     monkeypatch.setattr(main.cls, "render_frame_time", 0.1)
     screen.run_console()
-    assert screen.screen.con_current == pytest.approx(0.3)
+    assert main.client.screen.con_current == pytest.approx(0.3)
     screen.run_console()
-    assert screen.screen.con_current == 0.5  # stops half way down
+    assert main.client.screen.con_current == 0.5  # stops half way down

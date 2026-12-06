@@ -37,10 +37,10 @@ def world(monkeypatch):
         return found[index] if index < len(found) else None
 
     monkeypatch.setattr(utils, "find", find)
-    monkeypatch.setattr(main, "maxclients", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(main, "g_edicts", [None, *players], raising=False)
+    monkeypatch.setattr(main.game, "maxclients", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(main.game, "edicts", [None, *players], raising=False)
     printed = []
-    monkeypatch.setattr(main, "gi", SimpleNamespace(
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(
         bprintf=lambda level, text: printed.append(text)), raising=False)
     return SimpleNamespace(spots=spots, printed=printed, monkeypatch=monkeypatch)
 
@@ -63,7 +63,7 @@ def test_the_coop_respawn_state_is_a_copy(monkeypatch):
     client = SimpleNamespace(pers=local.ClientPersistent())
     client.pers.weapon = weapon
     client.pers.inventory[5] = 1
-    monkeypatch.setattr(main, "level", SimpleNamespace(framenum=7), raising=False)
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(framenum=7), raising=False)
     p_client.init_client_resp(client)
     kept = client.resp.coop_respawn
     assert kept is not client.pers and kept.inventory == client.pers.inventory
@@ -83,10 +83,10 @@ def test_a_body_gets_its_own_state(monkeypatch):
     body = SimpleNamespace(s=shared.EntityState(), mins=vec(), maxs=vec(), absmin=vec(),
                            absmax=vec(), size=vec())
     edicts = [None, player, body]
-    monkeypatch.setattr(main, "g_edicts", edicts, raising=False)
-    monkeypatch.setattr(main, "maxclients", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(main, "level", SimpleNamespace(body_que=0), raising=False)
-    monkeypatch.setattr(main, "gi", SimpleNamespace(
+    monkeypatch.setattr(main.game, "edicts", edicts, raising=False)
+    monkeypatch.setattr(main.game, "maxclients", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(body_que=0), raising=False)
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(
         unlinkentity=lambda e: None, linkentity=lambda e: None), raising=False)
     death.copy_to_body_queue(player)
     # the port shared the player's state: the body moved with it, and it was renumbered
@@ -97,8 +97,8 @@ def test_a_body_gets_its_own_state(monkeypatch):
 
 
 def test_a_refused_client_gets_the_reason(monkeypatch):
-    monkeypatch.setattr(main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(main, "filterban", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(main.game, "filterban", SimpleNamespace(value=1), raising=False)
     passwords = {"password": "secret"}
     monkeypatch.setattr(engine.cvars, "string", passwords.get)
     accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
@@ -120,10 +120,10 @@ def victim(name="Player", gender="male"):
     (local.MOD_BLASTER, "male", "Player killed himself.\n"),
 ])
 def test_obituaries_for_oneself(world, mod, gender, message):
-    world.monkeypatch.setattr(main, "deathmatch", SimpleNamespace(value=1),
+    world.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
-    world.monkeypatch.setattr(main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(main, "means_of_death", mod, raising=False)
+    world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(main.game, "means_of_death", mod, raising=False)
     player = victim(gender=gender)
     world_entity = None if mod == local.MOD_FALLING else player
     death.client_obituary(player, world_entity, world_entity)
@@ -131,10 +131,10 @@ def test_obituaries_for_oneself(world, mod, gender, message):
 
 
 def test_obituary_for_a_kill(world):
-    world.monkeypatch.setattr(main, "deathmatch", SimpleNamespace(value=1),
+    world.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
-    world.monkeypatch.setattr(main, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(main, "means_of_death", local.MOD_ROCKET, raising=False)
+    world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(main.game, "means_of_death", local.MOD_ROCKET, raising=False)
     player, killer = victim(), victim("Killer")
     death.client_obituary(player, killer, killer)
     assert world.printed == ["Player ate Killer's rocket\n"]
@@ -157,12 +157,12 @@ def dying_player(health, deadflag=0):
 @pytest.fixture
 def dying(monkeypatch):
     thrown = []
-    monkeypatch.setattr(main, "gi", SimpleNamespace(soundindex=lambda name: name,
-                                                    linkentity=lambda ent: None), raising=False)
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(soundindex=lambda name: name,
+                                                         linkentity=lambda ent: None), raising=False)
     for name, value in (("level", SimpleNamespace(time=5.0)),
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop", SimpleNamespace(value=0))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     for name in ("look_at_killer", "client_obituary", "toss_client_weapon"):
         monkeypatch.setattr(death, name, lambda *a: None)
     monkeypatch.setattr(death.gibs, "throw_gib", lambda ent, model, damage, kind: thrown.append(

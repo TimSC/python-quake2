@@ -52,7 +52,7 @@ def CL_Frame(*args):
 	if main.cls.state.name != "ACTIVE": return
 	if st["t0"] is None: st["t0"] = time.time()
 	t = time.time() - st["t0"]
-	player = g_main.g_edicts[1]
+	player = g_main.game.edicts[1]
 	if os.environ.get("MON_ONLY") and st["ents"]:
 		e = st["ents"][0][0]
 		row = (st["phase"], e.inuse, e.health, e.deadflag, e.classname, [round(float(x)) for x in e.s.origin])

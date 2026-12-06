@@ -16,8 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from quake2.client import lights, main, particles, state, temp_entities
-from quake2.client.sound import sound as sound_c
+from quake2.client import main, particles, state, temp_entities
 from quake2.engine import rand, shared, vectors
 
 GRAVITY = particles.GRAVITY
@@ -89,7 +88,7 @@ def teleporter_particles(ent: shared.EntityState) -> None:
     """The sparkles rising from a teleporter pad."""
     time = main.cl.time
     for _ in range(8):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -110,7 +109,7 @@ def logout_effect(org: np.ndarray, kind: int) -> None:
     colors = {shared.MZ_LOGIN: 0xD0, shared.MZ_LOGOUT: 0x40}
     time = main.cl.time
     for _ in range(500):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -129,7 +128,7 @@ def logout_effect(org: np.ndarray, kind: int) -> None:
 def item_respawn_particles(org: np.ndarray) -> None:
     time = main.cl.time
     for _ in range(64):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -150,7 +149,7 @@ def _explosion_burst(org: np.ndarray, color: int, count: int, color_run: int | N
     """Particles flung from ``org`` in every direction, then falling."""
     time = main.cl.time
     for _ in range(count):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -180,7 +179,7 @@ def big_teleport_particles(org: np.ndarray) -> None:
     """A boss teleporting: a ring of particles drawn in, rising."""
     time = main.cl.time
     for _ in range(4096):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -209,7 +208,7 @@ def blaster_particles2(org: np.ndarray, direction: np.ndarray, color: int) -> No
     """A blaster impact puff in eight shades of ``color``."""
     time = main.cl.time
     for _ in range(40):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -231,7 +230,7 @@ def teleport_particles(org: np.ndarray) -> None:
     for i in range(-16, 16 + 1, 4):
         for j in range(-16, 16 + 1, 4):
             for k in range(-16, 32 + 1, 4):
-                p = particles.particles.new()
+                p = main.client.particles.new()
                 if p is None:
                     return
                 p.time = time
@@ -253,7 +252,7 @@ def teleport_particles(org: np.ndarray) -> None:
 def widow_splash(org: np.ndarray) -> None:
     time = main.cl.time
     for _ in range(256):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -271,7 +270,7 @@ def _shell(origin: np.ndarray, count: int, radius: float,
     """A sphere of particles around ``origin``, drawn for one frame."""
     time = main.cl.time
     for _ in range(count):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -308,7 +307,7 @@ def _plume(org: np.ndarray, direction: np.ndarray, color: int, count: int, magni
     right, up = normal_vectors(direction)
     time = main.cl.time
     for _ in range(count):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -361,7 +360,7 @@ def _blaster_trail(start: np.ndarray, end: np.ndarray, color: int | None,
     move, vec, length = trail_start(start, end, 5)
     time = main.cl.time
     for _ in countdown(length, 5, whole=whole):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -400,7 +399,7 @@ def _flag_trail(start: np.ndarray, end: np.ndarray, color: int, whole: bool,
     else:
         passes = countdown(length, 5, whole=whole)
     for _ in passes:
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -428,11 +427,11 @@ def diminishing_trail(start: np.ndarray, end: np.ndarray, old: state.ClientEntit
         orgscale, velscale = 1, 5
 
     for _ in countdown(length, 0.5, whole=True):
-        if particles.particles.full():
+        if main.client.particles.full():
             return
         # fewer particles as it flies
         if (rand.randk() & 1023) < old.trail_count:
-            p = particles.particles.new()
+            p = main.client.particles.new()
             p.accel[:] = 0
             p.time = time
             if flags & (shared.EF_GIB | shared.EF_GREENGIB):
@@ -463,10 +462,10 @@ def rocket_trail(start: np.ndarray, end: np.ndarray, old: state.ClientEntity) ->
     move, vec, length = trail_start(start, end, 1)
     time = main.cl.time
     for _ in countdown(length, 1, whole=True):
-        if particles.particles.full():
+        if main.client.particles.full():
             return
         if (rand.randk() & 7) == 0:
-            p = particles.particles.new()
+            p = main.client.particles.new()
             p.accel[:] = 0
             p.time = time
             p.alpha = 1.0
@@ -490,7 +489,7 @@ def rail_trail(start: np.ndarray, end: np.ndarray) -> None:
     time = main.cl.time
     direction = vector()
     for i in range(length):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -511,7 +510,7 @@ def rail_trail(start: np.ndarray, end: np.ndarray) -> None:
     vectors.vector_scale(vec, spacing, vec)
     move[:] = start
     for _ in countdown(length, spacing, whole=True):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = time
@@ -532,7 +531,7 @@ def ionripper_trail(start: np.ndarray, end: np.ndarray) -> None:
     time = main.cl.time
     left = False
     for _ in countdown(length, 5, whole=True):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -555,7 +554,7 @@ def bubble_trail(start: np.ndarray, end: np.ndarray) -> None:
     move, vec, length = trail_start(start, end, 32)
     time = main.cl.time
     for _ in range(0, int(length), 32):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -576,7 +575,7 @@ def bubble_trail2(start: np.ndarray, end: np.ndarray, spacing: int) -> None:
     time = main.cl.time
     # the C's int i < float len
     for _ in range(0, math.ceil(length), spacing):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -596,7 +595,7 @@ def debug_trail(start: np.ndarray, end: np.ndarray) -> None:
     """A line of long-lived particles, for debugging."""
     move, vec, length = trail_start(start, end, 3)
     for _ in countdown(length, 3):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.time = main.cl.time
@@ -613,10 +612,10 @@ def force_wall(start: np.ndarray, end: np.ndarray, color: int) -> None:
     move, vec, length = trail_start(start, end, 4)
     time = main.cl.time
     for _ in countdown(length, 4):
-        if particles.particles.full():
+        if main.client.particles.full():
             return
         if rand.frandk() > 0.3:
-            p = particles.particles.new()
+            p = main.client.particles.new()
             p.accel[:] = 0
             p.time = time
             p.alpha = 1.0
@@ -643,7 +642,7 @@ def tracker_trail(start: np.ndarray, end: np.ndarray, color: int) -> None:
     vectors.vector_scale(vec, 3, vec)
     time = main.cl.time
     for _ in countdown(length, 3):
-        p = particles.particles.new()
+        p = main.client.particles.new()
         if p is None:
             return
         p.accel[:] = 0
@@ -690,7 +689,7 @@ def heatbeam(start: np.ndarray, forward: np.ndarray) -> None:
             break
         rot = 0
         while rot < math.pi * 2:
-            p = particles.particles.new()
+            p = main.client.particles.new()
             if p is None:
                 return
             p.time = time
@@ -723,7 +722,7 @@ def flashlight(entity: int, pos: np.ndarray) -> None:
 def color_flash(pos: np.ndarray, entity: int, intensity: float, r: float, g: float,
                 b: float) -> None:
     """A flash of light for 100 ms."""
-    light = lights.dynamic_lights.alloc(entity, main.cl.time)
+    light = main.client.dynamic_lights.alloc(entity, main.cl.time)
     light.origin[:] = pos
     light.radius = intensity
     light.minlight = 250
@@ -733,7 +732,7 @@ def color_flash(pos: np.ndarray, entity: int, intensity: float, r: float, g: flo
 
 def _event_sound(ent: shared.EntityState, name: str, channel: int,
                  attenuation: float) -> None:
-    sound_c.system.start_sound(None, ent.number, channel, sound_c.system.register(name), 1,
+    main.client.sound.start_sound(None, ent.number, channel, main.client.sound.register(name), 1,
                          attenuation, 0)
 
 
@@ -748,8 +747,8 @@ def entity_event(ent: shared.EntityState) -> None:
         teleport_particles(ent.origin)
     elif ent.event == event.FOOTSTEP:
         if main.client.cvars.footsteps.value:
-            sound_c.system.start_sound(None, ent.number, shared.CHAN_BODY,
-                                 temp_entities.temp_entities.random_footstep(), 1,
+            main.client.sound.start_sound(None, ent.number, shared.CHAN_BODY,
+                                 main.client.temp_entities.random_footstep(), 1,
                                  shared.ATTN_NORM, 0)
     elif ent.event == event.FALLSHORT:
         _event_sound(ent, "player/land1.wav", shared.CHAN_AUTO, shared.ATTN_NORM)
@@ -761,6 +760,6 @@ def entity_event(ent: shared.EntityState) -> None:
 
 
 def clear_effects() -> None:
-    particles.particles.clear()
-    lights.dynamic_lights.clear()
-    lights.light_styles.clear()
+    main.client.particles.clear()
+    main.client.dynamic_lights.clear()
+    main.client.light_styles.clear()

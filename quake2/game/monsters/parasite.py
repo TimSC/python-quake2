@@ -53,46 +53,45 @@ sounds = Sounds(pain1="parasite/parpain1.wav", pain2="parasite/parpain2.wav",
                 search="parasite/parsrch1.wav")
 
 
-
 def parasite_launch(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_WEAPON, sounds.launch, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.launch, 1, ATTN_NORM, 0)
 
 
 def parasite_reel_in(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_WEAPON, sounds.reelin, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_WEAPON, sounds.reelin, 1, ATTN_NORM, 0)
 
 
 def parasite_sight(self: Any, other: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
 def parasite_tap(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, shared.CHAN_BODY, sounds.tap, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, shared.CHAN_BODY, sounds.tap, 1, ATTN_IDLE, 0)
 
 
 def parasite_footstep(self: Any) -> None:
-    if main.g_monsterfootsteps.value:
+    if main.game.g_monsterfootsteps.value:
         parasite_tap(self)
 
 
 def parasite_scratch(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, shared.CHAN_BODY, sounds.scratch, 1, ATTN_IDLE, 0)
+    main.game.gi.sound(self, shared.CHAN_BODY, sounds.scratch, 1, ATTN_IDLE, 0)
 
 
 def parasite_search(self: Any) -> None:
     if not self:
         return
-    main.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
 def parasite_end_fidget(self: Any) -> None:
@@ -163,16 +162,16 @@ def parasite_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
-    if main.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = main.game.level.time + 3
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if local.random() < 0.5:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
-        main.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
     self.monsterinfo.currentmove = parasite_move_pain1
 
 
@@ -210,25 +209,25 @@ def parasite_drain_attack(self: Any) -> None:
             if not parasite_drain_attack_ok(start, end):
                 return
     end[:] = self.enemy.s.origin
-    tr = main.gi.trace(start, None, None, end, self, MASK_SHOT)
+    tr = main.game.gi.trace(start, None, None, end, self, MASK_SHOT)
     if tr.ent != self.enemy:
         return
     if self.s.frame == parasite_frames.FRAME_drain03:
         damage = 5
-        main.gi.sound(self.enemy, CHAN_AUTO, sounds.impact, 1, ATTN_NORM, 0)
+        main.game.gi.sound(self.enemy, CHAN_AUTO, sounds.impact, 1, ATTN_NORM, 0)
     else:
         if self.s.frame == parasite_frames.FRAME_drain04:
-            main.gi.sound(self, CHAN_WEAPON, sounds.suck, 1, ATTN_NORM, 0)
+            main.game.gi.sound(self, CHAN_WEAPON, sounds.suck, 1, ATTN_NORM, 0)
         damage = 2
-    main.gi.write_byte(SVC_TEMP_ENTITY)
-    main.gi.write_byte(TempEvent.PARASITE_ATTACK)
-    main.gi.write_short(main.g_edicts.index(self))
-    main.gi.write_position(start)
-    main.gi.write_position(end)
-    main.gi.multicast(self.s.origin, Multicast.PVS)
+    main.game.gi.write_byte(SVC_TEMP_ENTITY)
+    main.game.gi.write_byte(TempEvent.PARASITE_ATTACK)
+    main.game.gi.write_short(main.game.edicts.index(self))
+    main.game.gi.write_position(start)
+    main.game.gi.write_position(end)
+    main.game.gi.multicast(self.s.origin, Multicast.PVS)
     vectors.vector_subtract(start, end, dir)
     deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN, damage, 0,
-             DAMAGE_NO_KNOCKBACK, MOD_UNKNOWN)
+                DAMAGE_NO_KNOCKBACK, MOD_UNKNOWN)
 
 
 def parasite_attack(self: Any) -> None:
@@ -245,13 +244,14 @@ def parasite_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def parasite_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     # check for gib
     if self.health <= self.gib_health:
-        main.gi.sound(self, CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
+        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
+                           ATTN_NORM, 0)
         for _ in range(0, 2):
             throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
@@ -262,7 +262,7 @@ def parasite_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = parasite_move_death
@@ -271,11 +271,11 @@ def parasite_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
 def spawn_monster_parasite(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         free_edict(self)
         return
     sounds.load()
-    self.s.modelindex = main.gi.modelindex("models/monsters/parasite/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/parasite/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 24)
     self.movetype = MOVETYPE_STEP
@@ -293,7 +293,7 @@ def spawn_monster_parasite(self: Any) -> None:
     self.monsterinfo.sight = parasite_sight
     self.monsterinfo.idle = parasite_idle
     self.monsterinfo.search = parasite_search
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     self.monsterinfo.currentmove = parasite_move_stand
     self.monsterinfo.scale = parasite_frames.MODEL_SCALE
     walkmonster_start(self)

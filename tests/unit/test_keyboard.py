@@ -99,9 +99,9 @@ def game(monkeypatch):
     added = []
     monkeypatch.setattr(engine.commands, "add_text", added.append)
     monkeypatch.setattr(cl_keyboard.system, "milliseconds", lambda: 1234)
-    monkeypatch.setattr(cl_keyboard, "keys", cl_keyboard.Keys())
-    monkeypatch.setattr(cl_keyboard, "command_line", cl_keyboard.CommandLine())
-    monkeypatch.setattr(cl_keyboard, "chat", cl_keyboard.Chat())
+    monkeypatch.setattr(main.client, "keys", cl_keyboard.Keys())
+    monkeypatch.setattr(main.client, "command_line", cl_keyboard.CommandLine())
+    monkeypatch.setattr(main.client, "chat", cl_keyboard.Chat())
     monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.GAME)
     monkeypatch.setattr(main.cls, "state", STATE.ACTIVE)
     monkeypatch.setattr(main.cls, "disable_screen", 0)
@@ -110,7 +110,7 @@ def game(monkeypatch):
 
 
 def test_button_binding_presses_and_releases(game):
-    keys = cl_keyboard.keys
+    keys = main.client.keys
     keys.bind(kb.K_MOUSE1, "+attack")
     cl_keyboard.key_event(kb.K_MOUSE1, True, True)
     cl_keyboard.key_event(kb.K_MOUSE1, True, True)  # autorepeat: once only
@@ -121,15 +121,15 @@ def test_button_binding_presses_and_releases(game):
 
 
 def test_command_binding(game):
-    cl_keyboard.keys.bind(ord("i"), "inven")
+    main.client.keys.bind(ord("i"), "inven")
     cl_keyboard.key_event(ord("i"), True, False)
     assert game == ["inven", "\n"]
 
 
 def test_console_takes_its_keys(game, monkeypatch):
     monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.CONSOLE)
-    cl_keyboard.keys.bind(ord("i"), "inven")
-    cl_keyboard.keys.bind(kb.K_F1, "help")
+    main.client.keys.bind(ord("i"), "inven")
+    main.client.keys.bind(kb.K_F1, "help")
     cl_keyboard.key_event(ord("i"), True, False)  # typed in the console instead
     cl_keyboard.key_event(kb.K_F1, True, True)
     assert game == ["help", "\n"]
@@ -145,22 +145,22 @@ def test_console_enter_runs_the_line(game, monkeypatch):
     cl_keyboard.key_event(kb.K_ENTER, True, True)
     assert game == ["echo hi", "\n"]
     assert printed == ["]/echo hi\n"]
-    assert cl_keyboard.command_line.text == ""
+    assert main.client.command_line.text == ""
 
 
 def test_ctrl_keys_in_the_console(game, monkeypatch):
     monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.CONSOLE)
-    cl_keyboard.command_line.insert("abc")
-    cl_keyboard.keys.down[kb.K_CTRL] = True
+    main.client.command_line.insert("abc")
+    main.client.keys.down[kb.K_CTRL] = True
     cl_keyboard.key_event(ord("h"), True, False)  # backspace
     cl_keyboard.key_event(ord("l"), True, False)  # clear
-    assert cl_keyboard.command_line.text == "ab"
+    assert main.client.command_line.text == "ab"
     assert game == ["clear\n"]
 
 
 def test_chat_line(game, monkeypatch):
     monkeypatch.setattr(main.cls, "key_dest", KEY_DEST.MESSAGE)
-    cl_keyboard.chat.team = True
+    main.client.chat.team = True
     for c in "hix":
         cl_keyboard.char_event(ord(c))
     cl_keyboard.key_event(kb.K_BACKSPACE, True, True)

@@ -6,7 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client import console as cl_console, main
+from quake2.client import console as cl_console, keyboard, main
 from quake2.client import state
 from quake2.client.vid import vid
 
@@ -90,15 +90,15 @@ def drawing(monkeypatch):
     monkeypatch.setattr(cl_console.screen, "add_dirty_point", lambda x, y: None)
     console = make_console(38)
     console.notifytime = SimpleNamespace(value=3)
-    monkeypatch.setattr(cl_console, "console", console)
+    monkeypatch.setattr(main.client, "console", console)
     return calls
 
 
 def test_draw_notify_and_chat(drawing, monkeypatch):
     monkeypatch.setattr(main.cls, "realtime", 1000)
     monkeypatch.setattr(main.cls, "key_dest", state.KeyDest.MESSAGE)
-    monkeypatch.setattr(cl_console.cl_keyboard, "chat", cl_console.cl_keyboard.Chat("yo"))
-    cl_console.console.write("hi\n", 900)
+    monkeypatch.setattr(main.client, "chat", keyboard.Chat("yo"))
+    main.client.console.write("hi\n", 900)
     cl_console.draw_notify()
     assert drawing[:2] == [(8, 0, ord("h")), (16, 0, ord("i"))]
     chat = [(x, ch) for x, y, ch in drawing if y == 8]

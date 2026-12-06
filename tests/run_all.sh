@@ -41,7 +41,7 @@ if [ -z "$ONLY" ] || echo " $ONLY " | grep -q " static "; then
 	if $PY tests/check_static.py > "$OUT/static.log" 2>&1; then echo "ok   static"; else echo "FAIL static  (log: $OUT/static.log)"; fail=1; fi
 	# module-level undefined names too (pyflakes, if installed in the venv)
 	if $PY -m pyflakes --version > /dev/null 2>&1; then
-		$PY -m pyflakes common server game client backends tests 2>&1 | grep "undefined name" | grep -v "sys_linux.py:.*elapse_time" > "$OUT/pyflakes.log"
+		$PY -m pyflakes quake2 tests 2>&1 | grep "undefined name" > "$OUT/pyflakes.log"
 		if [ -s "$OUT/pyflakes.log" ]; then echo "FAIL pyflakes  (log: $OUT/pyflakes.log)"; fail=1; else echo "ok   pyflakes"; fi
 	fi
 fi
@@ -69,6 +69,8 @@ if [ "$AUDIO" = 1 ]; then
 fi
 run menu_settings_test 120 "ms: after renderer restart" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 run vidrestart_shot 60 "vr: t=12 polys [1-9]" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
+# gl3 (the rest run gl1): fire the blaster, and the particles must be drawn
+run particle_test 90 "particle: passed" +set basedir "$Q2DATA" $CFG $NOSOUND +set vid_renderer gl3 +map base1
 run dedicated 60 "dedicated: .* state GAME, map base1" +set basedir "$Q2DATA" $CFG $NOSOUND +set dedicated 1 +map base1
 run save_load 120 "save_load: level contents restored" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 # a dedicated server with a map and a sound the client doesn't have: downloaded over UDP

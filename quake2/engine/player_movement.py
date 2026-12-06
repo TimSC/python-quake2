@@ -675,13 +675,13 @@ class _Move:
 
     def _update_underwater_sound(self) -> None:
         """The sound's underwater filter, as the view goes under or out."""
-        from quake2.client.sound import sound  # here: the client's sound imports this module
+        from quake2.client import main  # here: the client imports this module
 
         underwater = self.pm.waterlevel == 3
         if underwater == self.underwater:
             return
         self.underwater = underwater
-        system = sound.system
+        system = main.client.sound
         system.underwater = underwater
         if system.backend is not None:
             if underwater:

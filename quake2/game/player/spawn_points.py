@@ -87,17 +87,17 @@ def spawn_info_player_start(self: Any) -> None:
     if self is None:
         return
     self.think = create_unnamed_spawn
-    self.nextthink = main.level.time + local.FRAMETIME
-    if main.coop.value and client.mapname_is("security"):
+    self.nextthink = main.game.level.time + local.FRAMETIME
+    if main.game.coop.value and client.mapname_is("security"):
         self.think = create_coop_spots  # one of the gross, ugly, disgusting hacks
-        self.nextthink = main.level.time + local.FRAMETIME
+        self.nextthink = main.game.level.time + local.FRAMETIME
 
 
 def spawn_info_player_deathmatch(self: Any) -> None:
     """QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
-    if not int(main.deathmatch.value):
+    if not int(main.game.deathmatch.value):
         utils.free_edict(self)
         return
     misc.spawn_misc_teleporter_dest(self)
@@ -107,12 +107,12 @@ def spawn_info_player_coop(self: Any) -> None:
     """QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
-    if not int(main.coop.value):
+    if not int(main.game.coop.value):
         utils.free_edict(self)
         return
     if any(client.mapname_is(name) for name in COOP_SPOT_FIX_MAPS):
         self.think = fix_coop_spots
-        self.nextthink = main.level.time + local.FRAMETIME
+        self.nextthink = main.game.level.time + local.FRAMETIME
 
 
 def spawn_info_player_intermission(self: Any) -> None:
@@ -182,7 +182,7 @@ def select_farthest_deathmatch_spawn_point() -> Any:
 
 
 def select_deathmatch_spawn_point() -> Any:
-    if int(main.dmflags.value) & shared.DF_SPAWN_FARTHEST:
+    if int(main.game.dmflags.value) & shared.DF_SPAWN_FARTHEST:
         return select_farthest_deathmatch_spawn_point()
     return select_random_deathmatch_spawn_point()
 
@@ -200,7 +200,7 @@ def select_coop_spawn_point(ent: Any) -> Any:
         spot = utils.find(spot, "classname", "info_player_coop")
         if not spot:
             return None
-        if caseless_equal(main.game.spawnpoint, spot.targetname or ""):
+        if caseless_equal(main.game.persistent.spawnpoint, spot.targetname or ""):
             index -= 1
             if not index:
                 return spot
@@ -208,7 +208,7 @@ def select_coop_spawn_point(ent: Any) -> Any:
 
 def _single_player_start() -> Any:
     """The start named for the spawn point (an unnamed one without a spawn point)."""
-    spawnpoint = main.game.spawnpoint
+    spawnpoint = main.game.persistent.spawnpoint
     spot = None
     while (spot := utils.find(spot, "classname", "info_player_start")):
         if not spawnpoint and not spot.targetname:
@@ -219,7 +219,7 @@ def _single_player_start() -> Any:
         # no unnamed one: any
         spot = utils.find(None, "classname", "info_player_start")
     if not spot:
-        main.gi.error(f"Couldn't find spawn point {spawnpoint}\n")
+        main.game.gi.error(f"Couldn't find spawn point {spawnpoint}\n")
     return spot
 
 
@@ -229,9 +229,9 @@ def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
     if ent is None:
         return
     spot = None
-    if int(main.deathmatch.value):
+    if int(main.game.deathmatch.value):
         spot = select_deathmatch_spawn_point()
-    elif int(main.coop.value):
+    elif int(main.game.coop.value):
         spot = select_coop_spawn_point(ent)
     if not spot:
         spot = _single_player_start()
@@ -240,8 +240,8 @@ def select_spawn_point(ent: Any, origin: Any, angles: Any) -> None:
 
     # In coop, with no coop spot found (a map's bug, or a map loaded from
     # the console), one within 550 units
-    if main.coop.value:
-        index = main.game.clients.index(ent.client)
+    if main.game.coop.value:
+        index = main.game.persistent.clients.index(ent.client)
         if caseless_equal(spot.classname, "info_player_start") and index != 0:
             counter = 0
             while counter < 3:

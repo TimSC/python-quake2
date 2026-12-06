@@ -1025,8 +1025,3 @@ class CollisionModel:
     def cluster_phs(self, cluster: int) -> bytearray:
         """The clusters audible from cluster (the same buffer each call)."""
         return self._cluster_vis(cluster, self.phsrow, q2bsp.VisType.PHS)
-
-
-# The process's collision model: the server's map, which a local client
-# shares, as the C's globals.
-world = CollisionModel()

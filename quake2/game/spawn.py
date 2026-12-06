@@ -157,7 +157,7 @@ def call_spawn(ent: Any) -> None:
     from quake2.game import items  # g_items imports this module
 
     if not ent.classname:
-        main.gi.dprintf("%s: NULL classname\n", "ED_CallSpawn")
+        main.game.gi.dprintf("%s: NULL classname\n", "ED_CallSpawn")
         utils.free_edict(ent)
         return
     for item in items.items:
@@ -168,7 +168,7 @@ def call_spawn(ent: Any) -> None:
     if spawn is not None:
         spawn(ent)
         return
-    main.gi.dprintf("%s doesn't have a spawn function\n", ent.classname)
+    main.game.gi.dprintf("%s doesn't have a spawn function\n", ent.classname)
 
 
 def new_string(text: str | None) -> str | None:
@@ -189,17 +189,17 @@ def new_string(text: str | None) -> str | None:
 
 
 def parse_field(key: str, value: str, ent: Any) -> None:
-    """A key of the map's entity: a spawn temporary (g_main.st) or a field
-    of the entity, by its type."""
+    """A key of the map's entity: a spawn temporary (main.game.spawn_temp) or
+    a field of the entity, by its type."""
     if not ent or value is None or key is None:
         return
     field = savegame.find_spawntemp_field(key)
     if field:
-        target = main.st
+        target = main.game.spawn_temp
     else:
         field = savegame.find_spawn_field(key)
         if not field:
-            main.gi.dprintf("'%s' is not a field. Value is '%s'\n", key, value)
+            main.game.gi.dprintf("'%s' is not a field. Value is '%s'\n", key, value)
             return
         target = ent
     # the field's path in the struct (the C's offset): "s.origin", ...
@@ -218,8 +218,8 @@ def parse_field(key: str, value: str, ent: Any) -> None:
             vector[k] = float(numbers[k])
         if len(numbers) < 3:
             vector[:] = 0
-            main.gi.dprintf("%s: entity %d: incomplete '%s' field\n", "ED_ParseField",
-                              ent.s.number, field.name)
+            main.game.gi.dprintf("%s: entity %d: incomplete '%s' field\n", "ED_ParseField",
+                                 ent.s.number, field.name)
     elif field.type == kind.INT:
         setattr(target, name, stringlib.parse_int(value))
     elif field.type == kind.FLOAT:
@@ -235,7 +235,7 @@ def parse_field(key: str, value: str, ent: Any) -> None:
 def load_fields(entity: Entity, ent: Any) -> None:
     """Sets an edict's fields (and the spawn temporaries) from an entity's
     keys. An empty entity is cleared."""
-    local.reset(main.st)
+    local.reset(main.game.spawn_temp)
     for key, value in entity.pairs:
         # keys starting with an underscore are the editors' comments
         if not key.startswith("_"):
@@ -251,8 +251,8 @@ def _team_members(ent: Any) -> bool:
 def find_teams() -> None:
     """Chain the entities of each team (a door's halves, a train's parts)
     to their first, the team master."""
-    edicts = main.g_edicts
-    count = main.glob.num_edicts
+    edicts = main.game.edicts
+    count = main.game.exports.num_edicts
     teams = 0
     members = 0
     for i in range(1, count):
@@ -271,14 +271,14 @@ def find_teams() -> None:
                 other.teammaster = master
                 chain = other
                 other.flags |= local.FL_TEAMSLAVE
-    main.gi.dprintf("%i teams with %i entities.\n", teams, members)
+    main.game.gi.dprintf("%i teams with %i entities.\n", teams, members)
 
 
 def _inhibited(ent: Any) -> bool:
     # left out of deathmatch, or of this skill
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         return bool(ent.spawnflags & local.SPAWNFLAG_NOT_DEATHMATCH)
-    skill = main.skill.value
+    skill = main.game.skill.value
     return any(skill == level and ent.spawnflags & flag for level, flag in SKILL_FLAGS)
 
 
@@ -289,7 +289,7 @@ def _entities(text: str) -> Iterator[Entity]:
         yield from q2entities.iter_entities(text)
     except FormatError as err:
         where = "ED_LoadFromFile" if str(err).startswith("found") else "ED_ParseEntity"
-        main.gi.error("%s: %s", where, str(err))
+        main.game.gi.error("%s: %s", where, str(err))
 
 
 def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
@@ -299,34 +299,34 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
     from quake2.game.player import client as p_client
     from quake2.game.player import trail as p_trail
 
-    gi = main.gi
-    level = main.level
+    gi = main.game.gi
+    level = main.game.level
     # the skill is a whole number, 0 to 3
-    skill_level = min(max(math.floor(main.skill.value), 0), 3)
-    if main.skill.value != skill_level:
+    skill_level = min(max(math.floor(main.game.skill.value), 0), 3)
+    if main.game.skill.value != skill_level:
         gi.cvar_forceset("skill", f"{skill_level:f}")
     p_client.save_client_data()
 
     local.reset(level)
-    for i in range(main.game.maxentities):
-        main.g_edicts[i].clear()
+    for i in range(main.game.persistent.maxentities):
+        main.game.edicts[i].clear()
     level.mapname = mapname
-    main.game.spawnpoint = spawnpoint
-    for i in range(main.game.maxclients):
-        main.g_edicts[i + 1].client = main.game.clients[i]
+    main.game.persistent.spawnpoint = spawnpoint
+    for i in range(main.game.persistent.maxclients):
+        main.game.edicts[i + 1].client = main.game.persistent.clients[i]
 
     ent = None
     inhibited = 0
     for entity in _entities(entities):
         # the first is the world
-        ent = utils.spawn() if ent else main.g_edicts[0]
+        ent = utils.spawn() if ent else main.game.edicts[0]
         load_fields(entity, ent)
         # Yamagi's map fix: command's trigger_once *27 isn't left out on hard
         if (stringlib.caseless_equal(level.mapname, "command")
                 and stringlib.caseless_equal(ent.classname, "trigger_once")
                 and stringlib.caseless_equal(ent.model, "*27")):
             ent.spawnflags &= ~local.SPAWNFLAG_NOT_HARD
-        if ent is not main.g_edicts[0]:
+        if ent is not main.game.edicts[0]:
             if _inhibited(ent):
                 utils.free_edict(ent)
                 inhibited += 1
@@ -335,7 +335,7 @@ def spawn_entities(mapname: str, entities: str, spawnpoint: str) -> None:
         call_spawn(ent)
 
     # the last entity may have left spawn temporaries
-    main.st.__init__()
+    main.game.spawn_temp.__init__()
     gi.dprintf("%i entities inhibited.\n", inhibited)
     find_teams()
     p_trail.trail.init()
@@ -468,9 +468,9 @@ def spawn_worldspawn(self: Any) -> None:
     from quake2.game import items  # g_items imports this module
     from quake2.game.player import death
 
-    gi = main.gi
-    st = main.st
-    level = main.level
+    gi = main.game.gi
+    st = main.game.spawn_temp
+    level = main.game.level
     self.movetype = local.MOVETYPE_PUSH
     self.solid = edict.SOLID_BSP
     self.inuse = True  # the world isn't spawned
@@ -491,27 +491,27 @@ def spawn_worldspawn(self: Any) -> None:
     axis = st.skyaxis
     gi.configstring(shared.CS_SKYAXIS, f"{axis[0]:f} {axis[1]:f} {axis[2]:f}")
     gi.configstring(shared.CS_CDTRACK, st.music if st.music else f"{int(self.sounds)}")
-    gi.configstring(shared.CS_MAXCLIENTS, f"{int(main.maxclients.value)}")
+    gi.configstring(shared.CS_MAXCLIENTS, f"{int(main.game.maxclients.value)}")
     gi.configstring(shared.CS_STATUSBAR,
-                    dm_statusbar if main.deathmatch.value else single_statusbar)
+                    dm_statusbar if main.game.deathmatch.value else single_statusbar)
 
     for image in HELP_IMAGES:
         index = gi.imageindex(image)
         if image == "i_health":
             level.pic_health = index
     gi.cvar_set("sv_gravity", str(st.gravity) if st.gravity else "800")
-    main.snd_fry = gi.soundindex("player/fry.wav")  # in lava or slime
+    main.game.snd_fry = gi.soundindex("player/fry.wav")  # in lava or slime
     items.precache_item(items.find_item("Blaster"))
     for sound in PLAYER_SOUNDS:
         gi.soundindex(sound)
     # as the C, only in coop and deathmatch (the port indexed all but the
     # blaster in single player too)
-    if main.coop.value or main.deathmatch.value:
+    if main.game.coop.value or main.game.deathmatch.value:
         for model in VIEW_WEAPONS:
             gi.modelindex(model)
     for sound in WORLD_SOUNDS:
         gi.soundindex(sound)
-    main.sm_meat_index = gi.modelindex("models/objects/gibs/sm_meat/tris.md2")
+    main.game.sm_meat_index = gi.modelindex("models/objects/gibs/sm_meat/tris.md2")
     for model in GIBS:
         gi.modelindex(model)
     for style, pattern in LIGHT_STYLES.items():

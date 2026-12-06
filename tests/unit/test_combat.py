@@ -60,7 +60,7 @@ def world(monkeypatch):
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop", SimpleNamespace(value=0)),
                         ("dmflags", SimpleNamespace(value=0))):
-        monkeypatch.setattr(main, name, value, raising=False)
+        monkeypatch.setattr(main.game, name, value, raising=False)
     items.items.reset()
     for kind in ("jacket", "combat", "body"):
         index = items.items.index(items.find_item(f"{kind.title()} Armor"))
@@ -110,7 +110,7 @@ def test_god_mode_and_no_protection(world):
 
 
 def test_easy_halves_a_players_damage(world):
-    world.monkeypatch.setattr(combat.main, "skill", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(combat.main.game, "skill", SimpleNamespace(value=0), raising=False)
     target = player()
     hurt(target, 1)
     assert target.health == 99  # half of 1 is still 1
@@ -154,13 +154,13 @@ def test_killing_a_monster(world, monkeypatch):
 
 
 def test_friendly_fire(world, monkeypatch):
-    monkeypatch.setattr(combat.main, "coop", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(combat.main.game, "coop", SimpleNamespace(value=1), raising=False)
     monkeypatch.setattr(combat.commands, "on_same_team", lambda a, b: True)
     friend = player()
     hurt(friend, 10, attacker=player())
-    assert friend.health == 90 and combat.main.means_of_death == (
+    assert friend.health == 90 and combat.main.game.means_of_death == (
         local.MOD_BLASTER | local.MOD_FRIENDLY_FIRE)
-    monkeypatch.setattr(combat.main, "dmflags",
+    monkeypatch.setattr(combat.main.game, "dmflags",
                         SimpleNamespace(value=shared.DF_NO_FRIENDLY_FIRE), raising=False)
     hurt(friend, 10, attacker=player())
     assert friend.health == 90

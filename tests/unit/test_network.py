@@ -6,6 +6,7 @@ import pytest
 
 from quake2.platform import network
 from quake2.engine.protocol import NetAddress, NetAddressType, NetSource
+from quake2.engine.engine import engine
 
 
 def message() -> SimpleNamespace:
@@ -26,7 +27,7 @@ def test_addresses_as_strings(text, expected):
 def test_localhost_is_the_loopback():
     address = network.string_to_address("localhost")
     assert address.type == NetAddressType.LOOPBACK
-    assert network.net.is_local(address)
+    assert engine.network.is_local(address)
 
 
 def test_bad_addresses(capsys):

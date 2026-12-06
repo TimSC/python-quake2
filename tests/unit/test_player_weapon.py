@@ -19,11 +19,11 @@ INDEX = {name: i for i, name in enumerate(ITEMS)}
 @pytest.fixture
 def game(monkeypatch):
     sounds = []
-    monkeypatch.setattr(p_weapon.main, "level", SimpleNamespace(time=10.0, framenum=100),
+    monkeypatch.setattr(p_weapon.main.game, "level", SimpleNamespace(time=10.0, framenum=100),
                         raising=False)
-    monkeypatch.setattr(p_weapon.main, "g_swap_speed", SimpleNamespace(value=1),
+    monkeypatch.setattr(p_weapon.main.game, "g_swap_speed", SimpleNamespace(value=1),
                         raising=False)
-    monkeypatch.setattr(p_weapon.main, "gi", SimpleNamespace(
+    monkeypatch.setattr(p_weapon.main.game, "gi", SimpleNamespace(
         sound=lambda ent, channel, sound, *a: sounds.append(sound),
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)

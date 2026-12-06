@@ -21,7 +21,7 @@ class Sounds:
         """Looks the sounds up, in the order given (all, in their order, if none):
         the order is the configstrings'."""
         for name in names or self._paths:
-            self._indexes[name] = main.gi.soundindex(self._paths[name])
+            self._indexes[name] = main.game.gi.soundindex(self._paths[name])
 
     def __getattr__(self, name: str) -> int:
         try:
@@ -44,12 +44,12 @@ class Footsteps:
         self.indexes = [0] * len(self.paths)
 
     def load(self) -> None:
-        self.indexes = [main.gi.soundindex(path) for path in self.paths]
+        self.indexes = [main.game.gi.soundindex(path) for path in self.paths]
 
     def play(self, ent: Any) -> None:
-        if not main.g_monsterfootsteps.value:
+        if not main.game.g_monsterfootsteps.value:
             return
         if 0 in self.indexes:
             self.load()
         sound = self.indexes[rand.randk() % len(self.indexes)]
-        main.gi.sound(ent, shared.CHAN_BODY, sound, self.volume, shared.ATTN_NORM, 0)
+        main.game.gi.sound(ent, shared.CHAN_BODY, sound, self.volume, shared.ATTN_NORM, 0)

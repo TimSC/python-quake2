@@ -4,8 +4,8 @@ a server, the deathmatch flags and the download options."""
 import copy
 from dataclasses import dataclass, field
 
+from quake2.client import main, screen, state
 from quake2.client import network as cl_network
-from quake2.client import screen, state
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared
@@ -87,9 +87,9 @@ class JoinServerMenu:
     def search(self, _: object = None) -> None:
         self.servers = []
         self._show_servers()
-        qmenu.start_popup(menu.popup, "Searching for local servers. This\n"
+        qmenu.start_popup(main.client.menus.popup, "Searching for local servers. This\n"
                           "could take up to a minute, so\nplease be patient.", 2000)
-        qmenu.draw_popup(320, 240, menu.popup)
+        qmenu.draw_popup(320, 240, main.client.menus.popup)
         vid.end_frame()  # the popup shows only after a buffer swap
         cl_network.ping_servers()
 
@@ -100,7 +100,7 @@ class JoinServerMenu:
         self.menu.banner = "m_banner_join_server"
         qmenu.add_item(self.menu, qmenu.Action(
             type=T.ACTION, flags=F.LEFT_JUSTIFY, name="address book",
-            callback=lambda _: address_book.open()))
+            callback=lambda _: main.client.menus.address_book.open()))
         qmenu.add_item(self.menu, qmenu.Separator(type=T.SEPARATOR, name="connect to...",
                                                   x=int(80 * scale), y=30))
         qmenu.add_item(self.menu, qmenu.Action(
@@ -113,16 +113,12 @@ class JoinServerMenu:
         _push(self.menu)
 
 
-join_server = JoinServerMenu()
-
-
 # --------------------------------------------------------- address book
-
-address_book_menu = qmenu.MenuFramework()
 
 
 class AddressBook:
     def __init__(self) -> None:
+        address_book_menu = main.client.menus.address_book_menu
         self.menu = address_book_menu
         self.fields: list[qmenu.Field] = []
 
@@ -146,9 +142,6 @@ class AddressBook:
             self.fields.append(entry)
         self.menu.close = self._close
         _push(self.menu)
-
-
-address_book = AddressBook()
 
 
 # --------------------------------------------------------- start server
@@ -220,8 +213,9 @@ class StartServerMenu:
         self.frag_limit = self._field("frag limit", "0 = no limit")
         self.max_players = self._field("max players")
         self.hostname = qmenu.Field(type=T.FIELD, name="hostname")
-        self.dm_flags = qmenu.Action(type=T.ACTION, name=" deathmatch flags",
-                                     flags=F.LEFT_JUSTIFY, callback=lambda _: dm_options.open())
+        self.dm_flags = qmenu.Action(
+            type=T.ACTION, name=" deathmatch flags", flags=F.LEFT_JUSTIFY,
+            callback=lambda _: main.client.menus.dm_options.open())
         self.begin = qmenu.Action(type=T.ACTION, name=" begin", flags=F.LEFT_JUSTIFY,
                                   callback=self._start)
 
@@ -281,7 +275,8 @@ class StartServerMenu:
             self.maps = maps_in_list()
             add_maps_in_folder(self.maps)
             if not self.maps:
-                qmenu.start_popup(menu.popup, "No maps were found\nin maps.lst or folders",
+                qmenu.start_popup(main.client.menus.popup,
+                                  "No maps were found\nin maps.lst or folders",
                                   2000)
         self.menu.x = int(vid.display.width * 0.50)
         self.menu.banner = "m_banner_start_server"
@@ -316,9 +311,6 @@ class StartServerMenu:
         qmenu.center_menu(self.menu)
         self._rules_changed(None)
         _push(self.menu)
-
-
-start_server = StartServerMenu()
 
 
 # ------------------------------------------------------ deathmatch flags
@@ -428,9 +420,6 @@ class DMOptionsMenu:
         _push(self.menu)
 
 
-dm_options = DMOptionsMenu()
-
-
 # ------------------------------------------------------------ downloads
 
 # (name, cvar); a gap of 20 before the first two, 10 before the others
@@ -443,8 +432,6 @@ DOWNLOAD_OPTIONS = [
     ("sounds", "allow_download_sounds"),
 ]
 
-download_options = qmenu.MenuFramework()
-
 
 def _set_download(cvar_name: str) -> qmenu.Hook:
     return lambda item: engine.cvars.set_value(cvar_name, float(item.curvalue))
@@ -452,6 +439,7 @@ def _set_download(cvar_name: str) -> qmenu.Hook:
 
 def open_download_options() -> None:
     """The menu_downloadoptions command."""
+    download_options = main.client.menus.download_options
     scale = screen.menu_scale()
     download_options.x = int(vid.display.width * 0.50)
     download_options.items.clear()
@@ -471,9 +459,9 @@ def open_download_options() -> None:
 
 
 COMMANDS = {
-    "menu_joinserver": join_server.open,
-    "menu_addressbook": address_book.open,
-    "menu_startserver": start_server.open,
-    "menu_dmoptions": dm_options.open,
+    "menu_joinserver": lambda: main.client.menus.join_server.open(),
+    "menu_addressbook": lambda: main.client.menus.address_book.open(),
+    "menu_startserver": lambda: main.client.menus.start_server.open(),
+    "menu_dmoptions": lambda: main.client.menus.dm_options.open(),
     "menu_downloadoptions": open_download_options,
 }

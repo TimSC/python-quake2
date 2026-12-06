@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from quake2.client import main as cl_main
-from quake2.engine import filesystem, frame, printing, protocol, shared
+from quake2.engine import frame, printing, protocol, shared
 from quake2.engine.engine import engine
 from quake2.game import main as g_main
 
@@ -36,10 +36,8 @@ class Platform:
     clock_start: int | None = None  # nanoseconds, at the first reading
 
 
-platform = Platform()
-
-
 def set_custom_cfgdir(directory: str) -> None:
+    platform = engine.platform
     platform.cfgdir = directory[:shared.MAX_OSPATH - 1]
     platform.custom_cfgdir = True
 
@@ -50,6 +48,7 @@ def set_custom_cfgdir(directory: str) -> None:
 def microseconds() -> int:
     """Microseconds since the first reading (the monotonic clock), from 1000:
     neither this nor milliseconds() ever gives 0."""
+    platform = engine.platform
     now = time.monotonic_ns()
     if platform.clock_start is None:
         platform.clock_start = now - 1_000_000
@@ -71,7 +70,8 @@ def sleep(nanoseconds: int) -> None:
 def console_input() -> str | None:
     """A line typed on the terminal, if one is waiting: a dedicated server's,
     or the game's with Q2STDIN=1 (scripts drive the game through it)."""
-    dedicated = frame.cvars.dedicated
+    platform = engine.platform
+    dedicated = engine.frame_cvars.dedicated
     if (dedicated is None or not dedicated.value) and os.environ.get("Q2STDIN") != "1":
         return None
     if not platform.stdin_active:
@@ -90,6 +90,7 @@ def console_input() -> str | None:
 
 
 def console_output(text: str) -> None:
+    platform = engine.platform
     if platform.nostdout is not None and platform.nostdout.value:
         return
     print(text, end="")
@@ -143,6 +144,7 @@ def make_dir(path: str) -> None:
 def home_dir() -> str | None:
     """The config directory (~/.yq2py/, or ~/<cfgdir>/ with -cfgdir), made if
     needed; None without a HOME."""
+    platform = engine.platform
     if not platform.home:
         home = os.environ.get("HOME")
         if not home:
@@ -222,7 +224,7 @@ def _parse_options(argv: list[str]) -> bool:
     for i, arg in enumerate(argv):
         value = argv[i + 1] if i != len(argv) - 1 else None
         if arg == "-portable":
-            frame.state.is_portable = True
+            engine.frame_state.is_portable = True
         elif arg == "-datadir":
             if value is None:
                 print("-datadir needs an argument")
@@ -233,7 +235,7 @@ def _parse_options(argv: list[str]) -> bool:
             if not os.path.isdir(value):
                 print(f"-datadir {value} is not a directory")
                 return False
-            filesystem.fs.datadir = os.path.realpath(value)
+            engine.filesystem.datadir = os.path.realpath(value)
         elif arg == "-cfgdir":
             if value is None:
                 print("-cfgdir needs an argument")
@@ -243,6 +245,7 @@ def _parse_options(argv: list[str]) -> bool:
 
 
 def main() -> int:
+    platform = engine.platform
     if not _parse_options(sys.argv):
         return 1
     frame.init()

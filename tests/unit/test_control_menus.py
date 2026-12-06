@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.client import main
 from quake2.client import keyboard as cl_keyboard
 from quake2.client import key_numbers as kb
 from quake2.client.menu import controls, qmenu
@@ -17,7 +18,7 @@ Filter = qmenu.KeyFilter
 @pytest.fixture
 def keys(monkeypatch):
     keys = cl_keyboard.Keys()
-    monkeypatch.setattr(cl_keyboard, "keys", keys)
+    monkeypatch.setattr(main.client, "keys", keys)
     return keys
 
 
@@ -36,13 +37,13 @@ def test_keys_for_command_looks_in_its_scope(keys):
 
 def test_which_keys_each_menu_binds(keys):
     keys.bind(kb.K_BTN_WEST, "+joyaltselector")
-    assert controls.keys_menu.accepts(ord("a"))
-    assert not controls.keys_menu.accepts(ord("`"))
-    assert not controls.keys_menu.accepts(kb.K_BTN_SOUTH)
-    assert controls.multiplayer_keys_menu.accepts(kb.K_BTN_SOUTH)
-    assert not controls.buttons_menu.accepts(ord("a"))
-    assert controls.alt_buttons_menu.accepts(kb.K_BTN_SOUTH)
-    assert not controls.alt_buttons_menu.accepts(kb.K_BTN_WEST)
+    assert main.client.menus.keys_menu.accepts(ord("a"))
+    assert not main.client.menus.keys_menu.accepts(ord("`"))
+    assert not main.client.menus.keys_menu.accepts(kb.K_BTN_SOUTH)
+    assert main.client.menus.multiplayer_keys_menu.accepts(kb.K_BTN_SOUTH)
+    assert not main.client.menus.buttons_menu.accepts(ord("a"))
+    assert main.client.menus.alt_buttons_menu.accepts(kb.K_BTN_SOUTH)
+    assert not main.client.menus.alt_buttons_menu.accepts(kb.K_BTN_WEST)
 
 
 @pytest.fixture
@@ -53,36 +54,36 @@ def opened(monkeypatch, keys):
     monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
     inserted = []
     monkeypatch.setattr(engine.commands, "insert_text", inserted.append)
-    monkeypatch.setattr(controls, "capture", controls.KeyCapture())
+    monkeypatch.setattr(main.client.menus, "capture", controls.KeyCapture())
     return inserted
 
 
 def test_binding_a_key(opened):
-    menu = controls.keys_menu
+    menu = main.client.menus.keys_menu
     menu.open()
     assert menu.menu.statusbar == controls.KEYS_STATUS
     menu.menu.cursor = 1  # next weapon
     assert menu._key(menu.menu, kb.K_ENTER) == qmenu.MENU_IN_SOUND
-    assert controls.capture.waiting
+    assert main.client.menus.capture.waiting
     assert menu.menu.statusbar == "press a key or button for this action"
     assert menu._key(menu.menu, ord("q")) == qmenu.MENU_OUT_SOUND
     assert opened == ['bind "q" "weapnext"\n']
-    assert not controls.capture.waiting and menu.menu.statusbar == controls.KEYS_STATUS
+    assert not main.client.menus.capture.waiting and menu.menu.statusbar == controls.KEYS_STATUS
 
 
 def test_escape_cancels_a_binding(opened):
-    menu = controls.keys_menu
+    menu = main.client.menus.keys_menu
     menu.open()
-    controls.capture.waiting = True
+    main.client.menus.capture.waiting = True
     menu._key(menu.menu, kb.K_ESCAPE)
-    assert opened == [] and not controls.capture.waiting
+    assert opened == [] and not main.client.menus.capture.waiting
 
 
 def test_an_alt_button_binds_its_alt_key(opened):
-    menu = controls.alt_buttons_menu
+    menu = main.client.menus.alt_buttons_menu
     menu.open()
     assert menu.menu.statusbar.endswith("exits")
-    controls.capture.waiting = True
+    main.client.menus.capture.waiting = True
     menu._key(menu.menu, kb.K_BTN_SOUTH)
     alt = kb.K_BTN_SOUTH + kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN
     assert opened == [f'bind "{cl_keyboard.key_name(alt)}" "weapnext"\n']
@@ -90,7 +91,7 @@ def test_an_alt_button_binds_its_alt_key(opened):
 
 def test_backspace_clears_the_bindings(opened, keys):
     keys.bind(ord("a"), "+attack")
-    menu = controls.keys_menu
+    menu = main.client.menus.keys_menu
     menu.open()
     menu.menu.cursor = 0
     menu._key(menu.menu, kb.K_BACKSPACE)

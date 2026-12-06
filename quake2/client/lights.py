@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from quake2.client import scene, view
+from quake2.client import main, scene
 
 NORMAL = np.float32(1.0)
 
@@ -57,7 +57,7 @@ class LightStyles:
 
     def add_to_view(self) -> None:
         for index, style in enumerate(self.styles):
-            view.scene.add_light_style(index, style.value, style.value, style.value)
+            main.client.scene.add_light_style(index, style.value, style.value, style.value)
 
 
 def _vector() -> np.ndarray:
@@ -115,9 +115,6 @@ class DynamicLights:
     def add_to_view(self) -> None:
         for light in self.lights:
             if light.radius:
-                view.scene.add_light(light.origin, light.radius, *light.color)
+                main.client.scene.add_light(light.origin, light.radius, *light.color)
 
 
-# the client's lights (one client per process)
-light_styles = LightStyles()
-dynamic_lights = DynamicLights()

@@ -14,12 +14,11 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
-from quake2.client import cinematic, keyboard, main
+from quake2.client import main
 from quake2.client import state as client_h
 from quake2.client.input import sdl2
 from quake2.engine import (
     crc,
-    frame,
     netchan,
     printing,
     protocol,
@@ -144,10 +143,6 @@ class Controls:
         return self.buttons[name].fraction(sdl2.backend.frame_time, self.frame_msec)
 
 
-# the client's controls (one client per process)
-controls = Controls()
-
-
 def center_progress(elapsed: float, duration: float) -> float:
     """How far centering the view has got: ``1 - (1 - x)^2`` (eased out), up to 1."""
     progress = elapsed / duration
@@ -159,6 +154,7 @@ def center_progress(elapsed: float, duration: float) -> float:
 
 def _adjust_angles() -> None:
     """Turns the view with the turning keys, and eases a centerview along."""
+    controls = main.client.controls
     cvars = controls.cvars
     viewangles = main.cl.viewangles
     speed = main.cls.net_frame_time
@@ -189,6 +185,7 @@ def _move(cmd: shared.UserCmd, attr: str, amount: float) -> None:
 
 def base_move(cmd: shared.UserCmd) -> None:
     """Fills a fresh command from the movement keys."""
+    controls = main.client.controls
     _adjust_angles()
     cvars = controls.cvars
     cmd.reset()
@@ -236,6 +233,7 @@ def _current_cmd() -> shared.UserCmd:
 
 def _start_frame() -> bool:
     """Sets the time the command covers; False when less than 1 ms has passed."""
+    controls = main.client.controls
     controls.frame_msec = sdl2.backend.frame_time - controls.old_frame_time
     if controls.frame_msec < 1:
         return False
@@ -245,6 +243,7 @@ def _start_frame() -> bool:
 
 def refresh_cmd() -> None:
     """Builds the command to send this packet frame."""
+    controls = main.client.controls
     cmd = _current_cmd()
     if not _start_frame():
         return
@@ -268,6 +267,7 @@ def refresh_cmd() -> None:
 
 def refresh_move() -> None:
     """Adds this render frame's movement to the command being built."""
+    controls = main.client.controls
     cmd = _current_cmd()
     if not _start_frame():
         return
@@ -278,13 +278,14 @@ def refresh_move() -> None:
 
 def _finalize_cmd() -> None:
     """The buttons, impulse and light level, just before the command is sent."""
+    controls = main.client.controls
     cmd = _current_cmd()
     for name, bit in (("attack", shared.BUTTON_ATTACK), ("use", shared.BUTTON_USE)):
         button = controls.buttons[name]
         if button.state & (DOWN | IMPULSE_DOWN):
             cmd.buttons |= bit
         button.state &= ~IMPULSE_DOWN
-    if keyboard.keys.any_down and main.cls.key_dest == client_h.KeyDest.GAME:
+    if main.client.keys.any_down and main.cls.key_dest == client_h.KeyDest.GAME:
         cmd.buttons |= shared.BUTTON_ANY
     cmd.impulse = controls.impulse
     controls.impulse = 0
@@ -294,6 +295,7 @@ def _finalize_cmd() -> None:
 
 def send_cmd() -> None:
     """Sends the command (and the two before it) to the server."""
+    controls = main.client.controls
     cl = main.cl
     cls = main.cls
     index = cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)
@@ -306,7 +308,8 @@ def send_cmd() -> None:
     if cls.state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
         return
     if cls.state == client_h.ConnectionState.CONNECTED:
-        if cls.netchan.message.cursize or frame.state.curtime - cls.netchan.last_sent > 1000:
+        since_sent = engine.frame_state.curtime - cls.netchan.last_sent
+        if cls.netchan.message.cursize or since_sent > 1000:
             netchan.transmit(cls.netchan, b"")
         return
 
@@ -317,11 +320,11 @@ def send_cmd() -> None:
         cls.netchan.message.write_byte(protocol.ClcOp.USERINFO)
         cls.netchan.message.write_string(engine.cvars.user_info().encode("ascii"))
 
-    if (cls.realtime > cinematic.cinematic.abort_time and cl.cinematic_time > 0
+    if (cls.realtime > main.client.cinematic.abort_time and cl.cinematic_time > 0
             and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
             and cls.key_dest == client_h.KeyDest.GAME):
         # skip the rest of the cinematic
-        cinematic.cinematic.finish()
+        main.client.cinematic.finish()
 
     buf = SizeBuffer()
     buf.init(128)
@@ -351,6 +354,7 @@ def send_cmd() -> None:
 
 def center_view() -> None:
     """centerview: levels the view, at once or eased over cl_centertime ms."""
+    controls = main.client.controls
     viewangles = main.cl.viewangles
     delta_pitch = vectors.short_to_angle(
         main.cl.frame.player_state.pmove.delta_angles[shared.PITCH])
@@ -369,6 +373,7 @@ def _force_center_view() -> None:
 
 def _button_command(name: str, down: bool) -> Any:
     """The +name or -name command: the key number and time are its arguments."""
+    controls = main.client.controls
     button = controls.buttons[name]
 
     def command() -> None:
@@ -383,10 +388,12 @@ def _button_command(name: str, down: bool) -> Any:
 
 
 def _impulse() -> None:
+    controls = main.client.controls
     controls.impulse = text.parse_int(engine.commands.arg(1))
 
 
 def init() -> None:
+    controls = main.client.controls
     commands = {"centerview": center_view, "force_centerview": _force_center_view}
     for command, name in BUTTON_COMMANDS.items():
         if command == "klook":

@@ -29,7 +29,7 @@ def ClientThink(ent, ucmd):
 				ent.velocity[i] = 0
 				ent.client.ps.pmove.origin[i] = int((sx, sy, sz)[i]*8)
 				ent.client.ps.pmove.velocity[i] = 0
-			g_main.gi.linkentity(ent)
+			g_main.game.gi.linkentity(ent)
 			st["phase"] = 1; st["t0"] = time.time()
 		ucmd.forwardmove = int(fwd); ucmd.sidemove = 0; ucmd.upmove = 0
 		ucmd.angles[0] = to_short(-int(ent.client.ps.pmove.delta_angles[0]))

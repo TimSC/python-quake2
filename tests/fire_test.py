@@ -18,24 +18,24 @@ pass
 from quake2.engine import shared
 from quake2.server import entities
 from quake2.server import init
-o_tr = g_main.gi
+o_tr = g_main.game.gi
 _trace_log = []
 def wrap_trace():
-	o = g_main.gi.trace
+	o = g_main.game.gi.trace
 	def tr(start, mins, maxs, end, passent, mask):
 		r = o(start, mins, maxs, end, passent, mask)
 		if passent is not None and passent.classname == "bolt" and r.fraction < 1.0:
-			print("fire: %.2f bolt trace hit fraction %.3f startsolid %s ent %s (edict %s inuse %s) plane %s" % (T(), r.fraction, r.startsolid, r.ent.classname if r.ent else None, g_main.g_edicts.index(r.ent) if r.ent in g_main.g_edicts else "?", r.ent.inuse if r.ent else None, r.plane.normal))
+			print("fire: %.2f bolt trace hit fraction %.3f startsolid %s ent %s (edict %s inuse %s) plane %s" % (T(), r.fraction, r.startsolid, r.ent.classname if r.ent else None, g_main.game.edicts.index(r.ent) if r.ent in g_main.game.edicts else "?", r.ent.inuse if r.ent else None, r.plane.normal))
 		return r
-	g_main.gi.trace = tr
+	g_main.game.gi.trace = tr
 o_fb = weapon.fire_blaster
 def fire_blaster(self, start, dir, damage, speed, effect, hyper):
-	n_before = g_main.glob.num_edicts
+	n_before = g_main.game.exports.num_edicts
 	o_fb(self, start, dir, damage, speed, effect, hyper)
 	st["fired"] += 1
 	# find the bolt just spawned
-	for i in range(1, g_main.glob.num_edicts):
-		e = g_main.g_edicts[i]
+	for i in range(1, g_main.game.exports.num_edicts):
+		e = g_main.game.edicts[i]
 		if e.inuse and e.classname == "bolt" and id(e) not in [b["id"] for b in st["bolts"].values() if b["alive"]]:
 			st["seq"] += 1
 			st["bolts"][st["seq"]] = {"id": id(e), "num": i, "alive": True, "t": T(), "sent": 0, "recv": 0, "end": None}

@@ -14,10 +14,10 @@ from quake2.game import main as g_main
 st = {"phase": 0, "t": None, "n": 0}
 
 def snapshot():
-	ents = sorted((i, e.classname, e.inuse) for i, e in enumerate(g_main.g_edicts[:g_main.glob.num_edicts]) if e.inuse)
-	player = g_main.g_edicts[1]
+	ents = sorted((i, e.classname, e.inuse) for i, e in enumerate(g_main.game.edicts[:g_main.game.exports.num_edicts]) if e.inuse)
+	player = g_main.game.edicts[1]
 	return {"ents": ents, "health": player.health, "origin": [round(float(x)) for x in player.s.origin],
-		"monsters": (g_main.level.total_monsters, g_main.level.killed_monsters)}
+         "monsters": (g_main.game.level.total_monsters, g_main.game.level.killed_monsters)}
 
 orig_frame = main.run_frame
 def CL_Frame(*args):
@@ -28,7 +28,7 @@ def CL_Frame(*args):
 	if st["phase"] == 0 and active:
 		st["phase"] = 1; st["t"] = now
 	elif st["phase"] == 1 and now - st["t"] > 3:
-		g_main.g_edicts[1].health = 57	# something the load must bring back
+		g_main.game.edicts[1].health = 57	# something the load must bring back
 		# take the snapshot as the level is written, so nothing changes in between
 		from quake2.game.savegame import savegame
 		orig_write = savegame.write_level
@@ -50,7 +50,7 @@ def CL_Frame(*args):
 		st["phase"] = 2; st["t"] = now
 	elif st["phase"] == 2 and now - st["t"] > 2:
 		print("save_load: loading")
-		g_main.g_edicts[1].health = 100
+		g_main.game.edicts[1].health = 100
 		engine.commands.add_text("load porttest\n")
 		st["phase"] = 3; st["t"] = now
 	elif st["phase"] == 3 and active and "loaded" in st:

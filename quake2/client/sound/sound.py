@@ -3,7 +3,8 @@ and loads, the sounds started (queued until their start time, then given a
 channel), the listener, and the console's sound commands. OpenAL
 (client/sound/openal.py) plays them; without it there is no sound.
 
-`system` is the process's one sound system, as there is one audio device.
+The client's ``sound`` is the process's one sound system, as there is one
+audio device.
 """
 
 import math
@@ -724,7 +725,7 @@ class SoundSystem:
         self.painted_time = 0
         self.max_used = 0
         self.active = True
-        music.player.init()
+        main.client.music.init()
         # Yamagi prints the software mixer's rate: 0 with OpenAL
         printing.printf("Sound sampling rate: %i\n", 0)
         self.stop_all_sounds()
@@ -735,7 +736,7 @@ class SoundSystem:
             return
         assert self.backend is not None
         self.stop_all_sounds()
-        music.player.shutdown()
+        main.client.music.shutdown()
         for sfx in self.known_sfx[:self.num_sfx]:
             if sfx.name:
                 self.backend.delete_sfx(sfx)
@@ -749,5 +750,3 @@ class SoundSystem:
             engine.commands.remove_command(name)
 
 
-# the process's sound system, as there is one audio device
-system = SoundSystem()

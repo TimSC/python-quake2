@@ -19,11 +19,10 @@ import sys
 from collections import deque
 from typing import Any
 
-from quake2.engine import frame, printing, shared
+from quake2.engine import printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.protocol import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
-from quake2.platform import system
 
 MAX_LOOPBACK = 4  # packets waiting each way; older ones are dropped
 QUAKE2MCAST = "ff12::666"
@@ -413,12 +412,8 @@ class Network:
         server_sockets = [sock for sock in (self.ip_sockets[NetSource.SERVER],
                                             self.ip6_sockets[NetSource.SERVER])
                           if sock is not None]
-        dedicated = frame.cvars.dedicated
+        dedicated = engine.frame_cvars.dedicated
         if not server_sockets or (dedicated is not None and not dedicated.value):
             return
-        waiting: list[Any] = [sys.stdin] if system.platform.stdin_active else []
+        waiting: list[Any] = [sys.stdin] if engine.platform.stdin_active else []
         select.select(waiting + server_sockets, [], [], msec / 1000.0)
-
-
-# the process's network, as its sockets bind the game's ports
-net = Network()

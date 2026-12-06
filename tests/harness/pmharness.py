@@ -9,27 +9,28 @@ pass
 from quake2.engine import collision, filesystem, vectors, player_movement
 from quake2.engine import shared
 from quake2.engine import shared as shared_h
+from quake2.engine.engine import engine
 
 
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
 filesystem.load_file = FS_LoadFile
-collision.world.load_map("maps/x.bsp", False)
+engine.collision.load_map("maps/x.bsp", False)
 
 WORLD, MODEL = object(), object()
 models = []
 origin0 = np.zeros((3,), dtype=np.float32)
 
 def H_Trace(start, mins, maxs, end):
-	tr = collision.world.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
+	tr = engine.collision.box_trace(start, end, mins, maxs, 0, shared.MASK_PLAYERSOLID)
 	tr.ent = WORLD
 	if tr.fraction == 0:
 		return tr
 	for m in models:
 		if tr.allsolid:
 			return tr
-		t = collision.world.transformed_box_trace(start, end, mins, maxs, collision.world.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, vectors.ORIGIN)
+		t = engine.collision.transformed_box_trace(start, end, mins, maxs, engine.collision.inline_model("*%d" % m).headnode, shared.MASK_PLAYERSOLID, origin0, vectors.ORIGIN)
 		if t.allsolid or t.startsolid or t.fraction < tr.fraction:
 			t.ent = MODEL
 			if tr.startsolid:
@@ -41,7 +42,7 @@ def H_Trace(start, mins, maxs, end):
 	return tr
 
 def H_PointContents(p):
-	return collision.world.point_contents(p, 0)
+	return engine.collision.point_contents(p, 0)
 
 toks = sys.stdin.read().split()
 while toks:

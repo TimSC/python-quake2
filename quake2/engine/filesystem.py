@@ -518,8 +518,6 @@ class EngineFileSystem:
         changed): the configs read again, the renderer and the sound
         restarted, the music and the maps listed again."""
         from quake2.client import main
-        from quake2.client.menu import menu, multiplayer  # here: the client imports this module
-        from quake2.client.sound import music
 
         # the config, or the current mod's changes are lost
         main.write_configuration()
@@ -539,7 +537,7 @@ class EngineFileSystem:
                 self.close_file(i)
 
         # a renderer and sound restart, to purge their caches
-        if frame.cvars.dedicated is not None and frame.cvars.dedicated.value != 1:
+        if engine.frame_cvars.dedicated is not None and engine.frame_cvars.dedicated.value != 1:
             engine.commands.add_text("vid_restart\nsnd_restart\n")
 
         if text.caseless_equal(game, protocol.BASEDIRNAME):
@@ -555,13 +553,13 @@ class EngineFileSystem:
 
         self._make_gamedir()
         frame.exec_configs(False)
-        music.player.init_track_list()  # the mod's music
-        multiplayer.start_server.forget_maps()
+        main.client.music.init_track_list()  # the mod's music
+        main.client.menus.start_server.forget_maps()
         # the demo loop, when the menu asked for it: it's aliases, which
         # only see the new game from here
-        if menu.stack.start_demo_loop:
+        if main.client.menus.stack.start_demo_loop:
             engine.commands.add_text("d1\n")
-            menu.stack.start_demo_loop = False
+            main.client.menus.stack.start_demo_loop = False
 
     def _add_raw_path(self, rawdir: str, create: bool, required: bool) -> None:
         directory = system.realpath(rawdir)
@@ -580,7 +578,7 @@ class EngineFileSystem:
     def _build_raw_path(self) -> None:
         # the home directory last of all, required: the config is written
         # there
-        if not frame.state.is_portable:
+        if not engine.frame_state.is_portable:
             home = system.home_dir()
             if home is not None:
                 self._add_raw_path(home, True, True)
@@ -613,9 +611,9 @@ class EngineFileSystem:
         if self.game.string != "":
             self.build_game_search_path(self.game.string)
         else:
-            from quake2.client.sound import music  # here: the client imports this module
+            from quake2.client import main  # here: the client imports this module
 
-            music.player.init_track_list()  # the music, of baseq2
+            main.client.music.init_track_list()  # the music, of baseq2
         printing.printf("Using '%s' for writing.\n", self.gamedir)
 
     def shutdown(self) -> None:
@@ -721,43 +719,47 @@ class EngineFileSystem:
             printing.printf("\n")
 
 
-# The process's file system: the client and the server read through it, as
-# the C's globals.
-fs = EngineFileSystem()
-
-
 def gamedir() -> str:
     """Where the game writes (the configs, saves, screenshots, demos)."""
+    fs = engine.filesystem
     return fs.gamedir
 
 
 def load_file(path: str) -> tuple[int, bytes | None]:
+    fs = engine.filesystem
     return fs.load_file(path)
 
 
 def open_file(path: str, gamedir_only: bool = False) -> tuple[int, int]:
+    fs = engine.filesystem
     return fs.open_file(path, gamedir_only)
 
 
 def read(size: int, f: Any) -> bytes:
+    fs = engine.filesystem
     return fs.read(size, f)
 
 
 def read_chunks(size: int, count: int, f: Any) -> bytes:
+    fs = engine.filesystem
     return fs.read_chunks(size, count, f)
 
 
 def close_file(f: int) -> None:
+    fs = engine.filesystem
     fs.close_file(f)
 
 
 def free_file(data: Any) -> None:
+    fs = engine.filesystem
     fs.free_file(data)
 
 
 def create_path(path: str) -> None:
+    fs = engine.filesystem
     fs.create_path(path)
 
 
 def list_files(findname: str, musthave: int = 0, canthave: int = 0) -> list[str]:
+    fs = engine.filesystem
     return fs.list_files(findname, musthave, canthave)

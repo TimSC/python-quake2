@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from quake2.engine import frame, infostring, netchan, printing, protocol, rand, shared
+from quake2.engine import infostring, netchan, printing, protocol, rand, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import network
@@ -126,7 +126,7 @@ def _get_challenge(req: Request) -> None:
     It makes a client prove its address, against floods of connects from
     forged ones.
     """
-    number = issue_challenge(init.svs.challenges, req.adr, frame.state.curtime,
+    number = issue_challenge(init.svs.challenges, req.adr, engine.frame_state.curtime,
                              network.same_host, rand.randk)
     req.reply(f"challenge {number} p=34")
 
@@ -149,7 +149,7 @@ def _direct_connect(req: Request) -> None:
     # the IP, so the game can filter by it
     userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))
 
-    local = network.net.is_local(adr)
+    local = engine.network.is_local(adr)
     if init.sv.attractloop and not local:
         # demo and cinematic servers are only for local clients
         printing.printf("Remote connect in attract loop.  Ignored.\n")
@@ -223,7 +223,7 @@ COMMANDS: dict[str, Callable[[Request], None]] = {
 
 def connectionless_packet() -> None:
     """Handles the connectionless packet in net_message, from net_from."""
-    msg = netchan.net_message
+    msg = engine.net_message
     msg.begin_reading()
     msg.read_long()  # the -1 marker
 

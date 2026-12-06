@@ -458,6 +458,17 @@ class ClientRespawn:
     spectator: bool = False
 
 
+@dataclass(slots=True)
+class EnemyCheck:
+    """What ai_checkattack last found of a monster's enemy (the C's statics):
+    check_attack and ai_run read it for the same monster after."""
+
+    visible: bool = False
+    in_front: bool = False
+    range: int = 0
+    yaw: float = 0.0
+
+
 @dataclass(slots=True, eq=False)
 class GameLocals:
     """The whole game's state, kept across levels and in the save games'

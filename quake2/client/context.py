@@ -11,11 +11,29 @@ entities the server sent.
 still uses the C names.
 """
 
+import functools
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.client import state
 from quake2.engine import shared, text, vectors
+
+if TYPE_CHECKING:
+    from quake2.client import (
+        cinematic,
+        console,
+        download,
+        keyboard,
+        lights,
+        move_commands,
+        particles,
+        screen,
+        temp_entities,
+        view,
+    )
+    from quake2.client.curl import download as http_download
+    from quake2.client.menu import menus
+    from quake2.client.sound import music, sound
 
 ALLOC_ENTITIES_MIN = 32  # the entities list starts this long
 
@@ -67,7 +85,9 @@ class ClientCvars:
 
 
 class Client:
-    """The level, the persistent client state, the cvars and the entities."""
+    """The client: the level, the persistent client state, the cvars and
+    the entities, and its parts (the console, screen, view and scene, lights,
+    temporary entities and the sound system)."""
 
     def __init__(self) -> None:
         self.level = state.ClientState()
@@ -85,6 +105,120 @@ class Client:
         self.cheat_cvars: list[Any] = []  # made at the first check
         self.log_stats_time = 0  # when the last frame was logged (log_stats)
         self.shut_down = False
+
+    # The client's parts are made when first used, not with the client: their
+    # modules import the client's main, which makes the client as it loads.
+
+    @functools.cached_property
+    def light_styles(self) -> "lights.LightStyles":
+        from quake2.client import lights
+
+        return lights.LightStyles()
+
+    @functools.cached_property
+    def dynamic_lights(self) -> "lights.DynamicLights":
+        from quake2.client import lights
+
+        return lights.DynamicLights()
+
+    @functools.cached_property
+    def temp_entities(self) -> "temp_entities.TempEntities":
+        from quake2.client import temp_entities
+
+        return temp_entities.TempEntities()
+
+    @functools.cached_property
+    def console(self) -> "console.Console":
+        from quake2.client import console
+
+        return console.Console()
+
+    @functools.cached_property
+    def screen(self) -> "screen.Screen":
+        from quake2.client import screen
+
+        return screen.Screen()
+
+    @functools.cached_property
+    def view(self) -> "view.View":
+        from quake2.client import view
+
+        return view.View()
+
+    @functools.cached_property
+    def scene(self) -> "view.Scene":
+        from quake2.client import view
+
+        return view.Scene()
+
+    @functools.cached_property
+    def sound(self) -> "sound.SoundSystem":
+        """The sound system (the process has one: there is one audio device)."""
+        from quake2.client.sound import sound
+
+        return sound.SoundSystem()
+
+    @functools.cached_property
+    def particles(self) -> "particles.ParticleSystem":
+        from quake2.client import particles
+
+        return particles.ParticleSystem()
+
+    @functools.cached_property
+    def cinematic(self) -> "cinematic.Cinematic":
+        from quake2.client import cinematic
+
+        return cinematic.Cinematic()
+
+    @functools.cached_property
+    def keys(self) -> "keyboard.Keys":
+        from quake2.client import keyboard
+
+        return keyboard.Keys()
+
+    @functools.cached_property
+    def command_line(self) -> "keyboard.CommandLine":
+        """The console's input line."""
+        from quake2.client import keyboard
+
+        return keyboard.CommandLine()
+
+    @functools.cached_property
+    def chat(self) -> "keyboard.Chat":
+        from quake2.client import keyboard
+
+        return keyboard.Chat()
+
+    @functools.cached_property
+    def controls(self) -> "move_commands.Controls":
+        from quake2.client import move_commands
+
+        return move_commands.Controls()
+
+    @functools.cached_property
+    def precacher(self) -> "download.Precacher":
+        from quake2.client import download
+
+        return download.Precacher()
+
+    @functools.cached_property
+    def http_downloads(self) -> "http_download.HttpDownloads":
+        from quake2.client.curl import download as http_download
+
+        return http_download.HttpDownloads()
+
+    @functools.cached_property
+    def music(self) -> "music.MusicPlayer":
+        """The music player (the process has one: there is one audio device)."""
+        from quake2.client.sound import music
+
+        return music.MusicPlayer()
+
+    @functools.cached_property
+    def menus(self) -> "menus.Menus":
+        from quake2.client.menu import menus
+
+        return menus.Menus()
 
     def clear_entities(self) -> None:
         self.entities.clear()

@@ -26,7 +26,7 @@ footsteps = Footsteps("berserk/step1.wav", "berserk/step2.wav")
 
 
 def _sound(self: Any, channel: int, sound: int, attenuation: float = shared.ATTN_NORM) -> None:
-    main.gi.sound(self, channel, sound, 1, attenuation, 0)
+    main.game.gi.sound(self, channel, sound, 1, attenuation, 0)
 
 
 def berserk_footstep(self: Any) -> None:
@@ -115,11 +115,11 @@ def berserk_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         return
     if self.health < self.max_health / 2:
         self.s.skinnum = 1
-    if main.level.time < self.pain_debounce_time:
+    if main.game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.level.time + 3
+    self.pain_debounce_time = main.game.level.time + 3
     _sound(self, shared.CHAN_VOICE, sounds.pain)
-    if main.skill.value == local.SKILL_HARDPLUS:
+    if main.game.skill.value == local.SKILL_HARDPLUS:
         return  # no pain animations in nightmare
     if damage < 20 or local.random() < 0.5:
         self.monsterinfo.currentmove = berserk_move_pain1
@@ -135,14 +135,14 @@ def berserk_dead(self: Any) -> None:
     self.movetype = local.MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not self:
         return
     if self.health <= self.gib_health:
-        _sound(self, shared.CHAN_VOICE, main.gi.soundindex("misc/udeath.wav"))
+        _sound(self, shared.CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"))
         for _ in range(2):
             gibs.throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, local.GIB_ORGANIC)
         for _ in range(4):
@@ -165,12 +165,12 @@ def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
 def spawn_monster_berserk(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         utils.free_edict(self)
         return
     footsteps.reset()  # looked up again at the next step, for this level's indexes
     sounds.load()
-    self.s.modelindex = main.gi.modelindex("models/monsters/berserk/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/berserk/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.movetype = local.MOVETYPE_STEP
@@ -191,7 +191,7 @@ def spawn_monster_berserk(self: Any) -> None:
     info.search = berserk_search
     info.currentmove = berserk_move_stand
     info.scale = berserker_frames.MODEL_SCALE
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
     common.walkmonster_start(self)
 
 

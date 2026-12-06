@@ -4,7 +4,7 @@
 the 3D view with the status bar and layouts (the server's little layout
 language, run by ``execute_layout``), the center print, the graphs, the
 pause picture, the console and the menu. The screen's state between
-frames is a ``Screen`` (``screen``).
+frames is a ``Screen`` (the client's ``screen``).
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
@@ -16,13 +16,10 @@ from typing import Any
 
 import numpy as np
 
-from quake2.client import cinematic, console, inventory, main, view
+from quake2.client import console, inventory, main, view
 from quake2.client import state as client_h
 from quake2.client.menu import menu
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.vid import vid
-from quake2.engine import frame as common_frame
 from quake2.engine import player_movement, printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
@@ -122,10 +119,6 @@ class Screen:
         self.frame_time = 0
 
 
-# the client's screen (one client per process)
-screen = Screen()
-
-
 # --- scales
 
 
@@ -141,6 +134,7 @@ def default_scale() -> int:
 
 
 def _scale(value: float) -> float:
+    screen = main.client.screen
     if not screen.initialized:
         return 1
     if value < 0:
@@ -149,16 +143,19 @@ def _scale(value: float) -> float:
 
 
 def hud_scale() -> float:
+    screen = main.client.screen
     if screen.initialized and screen.cvars.hudscale.value == 0:
         return 0  # a scale of 0 hides the HUD
     return _scale(screen.cvars.hudscale.value if screen.initialized else 0)
 
 
 def console_scale() -> float:
+    screen = main.client.screen
     return _scale(screen.cvars.consolescale.value if screen.initialized else 0)
 
 
 def menu_scale() -> float:
+    screen = main.client.screen
     return _scale(screen.cvars.menuscale.value if screen.initialized else 0)
 
 
@@ -167,6 +164,7 @@ def menu_scale() -> float:
 
 def debug_graph(value: float, color: int) -> None:
     """Adds a sample to the graph (netgraph, timegraph, debuggraph)."""
+    screen = main.client.screen
     index = screen.graph_current & (GRAPH_SAMPLES - 1)
     screen.graph_values[index] = value
     screen.graph_colors[index] = color
@@ -175,6 +173,7 @@ def debug_graph(value: float, color: int) -> None:
 
 def add_netgraph() -> None:
     """A packet was just read: its drops, suppressions and ping on the graph."""
+    screen = main.client.screen
     cvars = screen.cvars
     if cvars.debuggraph.value or cvars.timegraph.value:
         return  # the graph is in use
@@ -190,6 +189,7 @@ def add_netgraph() -> None:
 
 
 def _draw_debug_graph() -> None:
+    screen = main.client.screen
     cvars = screen.cvars
     vrect = screen.vrect
     width = vrect.width
@@ -225,6 +225,7 @@ def _next_line(text: str, start: int) -> int | None:
 
 def center_print(text: str) -> None:
     """Shows ``text`` in the middle of the screen for scr_centertime, and on the console."""
+    screen = main.client.screen
     center = screen.center
     center.text = text[:1024 - 1]
     center.time_left = screen.cvars.centertime.value
@@ -239,10 +240,11 @@ def center_print(text: str) -> None:
         printing.printf("%s", line)
         start = _next_line(text, start)
     printing.printf(CENTER_PRINT_RULE)
-    console.console.clear_notify()
+    main.client.console.clear_notify()
 
 
 def _draw_center_string() -> None:
+    screen = main.client.screen
     text = screen.center.text
     scale = console_scale()
     char_width = char_height = 8
@@ -264,6 +266,7 @@ def _draw_center_string() -> None:
 
 
 def _check_draw_center_string() -> None:
+    screen = main.client.screen
     screen.center.time_left -= main.cls.render_frame_time
     if screen.center.time_left > 0:
         _draw_center_string()
@@ -284,6 +287,7 @@ def calc_vrect(width: int, height: int, viewsize: float) -> tuple[int, int, int,
 
 
 def _calc_vrect() -> None:
+    screen = main.client.screen
     viewsize = screen.cvars.viewsize
     if viewsize.value < 40:
         engine.cvars.set("viewsize", "40")
@@ -296,6 +300,7 @@ def _calc_vrect() -> None:
 
 def _draw_net() -> None:
     """The "net" picture when the connection is behind."""
+    screen = main.client.screen
     cls = main.cls
     if cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged < client_h.CMD_BACKUP - 1:
         return
@@ -305,6 +310,7 @@ def _draw_net() -> None:
 
 def _draw_pause() -> None:
     # scr_showpause 0: off, for screenshots
+    screen = main.client.screen
     if not screen.cvars.showpause.value or not main.client.cvars.paused.value:
         return
     scale = menu_scale()
@@ -322,6 +328,7 @@ def _draw_loading_plaque() -> None:
 
 def run_console() -> None:
     """Slides the console up or down."""
+    screen = main.client.screen
     conspeed = screen.cvars.conspeed
     # it must be positive
     if conspeed.value < 0.1:
@@ -336,6 +343,7 @@ def run_console() -> None:
 
 
 def _draw_console() -> None:
+    screen = main.client.screen
     console.check_resize()
     state = main.cls.state
     if state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
@@ -356,14 +364,15 @@ def _draw_console() -> None:
 
 def begin_loading_plaque() -> None:
     """Shows the loading plaque, and stops drawing until the level is in."""
+    screen = main.client.screen
     cls = main.cls
     cl = main.cl
-    sound_c.system.stop_all_sounds()
+    main.client.sound.stop_all_sounds()
     cl.sound_prepped = False  # no ambient sounds
-    music.player.stop()
+    main.client.music.stop()
     if cls.disable_screen:
         return
-    if common_frame.cvars.developer.value:
+    if engine.frame_cvars.developer.value:
         # No plaque, so the palette isn't reset later on: make sure the
         # cinematic's isn't left on the world.
         if cl.cinematic_time > 0:
@@ -378,14 +387,14 @@ def begin_loading_plaque() -> None:
     screen.draw_loading = 2 if cl.cinematic_time > 0 else 1
     update_screen()
     screen.draw_loading = 0
-    cinematic.cinematic.stop()
+    main.client.cinematic.stop()
     cls.disable_screen = system.milliseconds()
     cls.disable_server_count = cl.server_count
 
 
 def end_loading_plaque() -> None:
     main.cls.disable_screen = 0
-    console.console.clear_notify()
+    main.client.console.clear_notify()
 
 
 def _timerefresh() -> None:
@@ -416,6 +425,7 @@ def _timerefresh() -> None:
 
 
 def add_dirty_point(x: float, y: float) -> None:
+    screen = main.client.screen
     dirty = screen.dirty
     dirty.x1 = min(dirty.x1, x)
     dirty.x2 = max(dirty.x2, x)
@@ -430,6 +440,7 @@ def dirty_screen() -> None:
 
 def _tile_clear() -> None:
     """Redraws the tiled background around a smaller view."""
+    screen = main.client.screen
     vrect = screen.vrect
     if screen.con_current == 1.0:
         return  # a full screen console
@@ -523,10 +534,11 @@ def draw_field(x: float, y: float, color: int, width: int, value: int, scale: fl
 
 def touch_pics() -> None:
     """Loads the status bar's digits and the crosshair."""
+    screen = main.client.screen
     for pics in NUMBER_PICS:
         for pic in pics:
             vid.find_pic(pic)
-    crosshair = view.view.cvars.crosshair
+    crosshair = main.client.view.cvars.crosshair
     if not crosshair.value:
         return
     if crosshair.value > 3 or crosshair.value < 0:
@@ -778,6 +790,7 @@ def execute_layout(text: str) -> None:
 
 def _draw_speed() -> None:
     """cl_showspeed: the player's speed, top right (1), or under the crosshair (2)."""
+    screen = main.client.screen
     showspeed = main.client.cvars.showspeed.value
     if showspeed < 1:
         return
@@ -817,6 +830,7 @@ def _draw_right(text: str, y: float, scale: float) -> None:
 
 def _frame_counter() -> None:
     """cl_showfps: the frame rate (1), with the lowest and highest (2), and times (3)."""
+    screen = main.client.screen
     showfps = main.client.cvars.showfps.value
     if showfps < 1:
         return
@@ -850,7 +864,8 @@ def _frame_counter() -> None:
 
 
 def draw_crosshair() -> None:
-    cvars = view.view.cvars
+    screen = main.client.screen
+    cvars = main.client.view.cvars
     if not cvars.crosshair.value:
         return
     if cvars.crosshair.modified:
@@ -879,6 +894,7 @@ def _reset_palette() -> None:
 
 def _draw_view(separation: float) -> None:
     """The 3D view and everything over it."""
+    screen = main.client.screen
     cl = main.cl
     cvars = screen.cvars
     _reset_palette()
@@ -907,6 +923,7 @@ def _draw_view(separation: float) -> None:
 
 def update_screen() -> None:
     """Draws the frame; also called to show text at once (while loading)."""
+    screen = main.client.screen
     cls = main.cls
     cl = main.cl
     # nothing while the loading plaque is up or the video mode changes
@@ -915,7 +932,7 @@ def update_screen() -> None:
             cls.disable_screen = 0
             printing.printf("Loading plaque timed out.\n")
         return
-    if not screen.initialized or not console.console.initialized:
+    if not screen.initialized or not main.client.console.initialized:
         return
     if main.client.cvars.gl1_stereo.value:
         separations = [-main.client.cvars.gl1_stereo_separation.value / 2,
@@ -944,7 +961,7 @@ def update_screen() -> None:
                 _draw_console()
             else:
                 vid.end_world_renderpass()
-                cinematic.cinematic.draw()
+                main.client.cinematic.draw()
         else:
             _draw_view(separation)
     _frame_counter()
@@ -968,6 +985,7 @@ def _sky() -> None:
 def _resize_view(step: int) -> Callable[[], None]:
     """sizeup, sizedown: the view 10% bigger or smaller."""
     def command() -> None:
+        screen = main.client.screen
         engine.cvars.set_value("viewsize", screen.cvars.viewsize.value + step)
     return command
 
@@ -982,6 +1000,7 @@ COMMANDS = {
 
 
 def init() -> None:
+    screen = main.client.screen
     def get(name: str, default: str, flags: int = 0) -> Any:
         return engine.cvars.get(name, default, flags)
 

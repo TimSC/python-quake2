@@ -51,17 +51,20 @@ from quake2.game.movers import (
 
 def _door_sounds(ent: Any) -> None:
     ent.moveinfo.sound_start, ent.moveinfo.sound_middle, ent.moveinfo.sound_end = (
-        main.gi.soundindex(name) for name in DOOR_SOUNDS)
+        main.game.gi.soundindex(name) for name in DOOR_SOUNDS)
+
 
 def _door_message(ent: Any) -> None:
     """A door opened from elsewhere shows its message to who touches it."""
-    main.gi.soundindex("misc/talk.wav")
+    main.game.gi.soundindex("misc/talk.wav")
     ent.touch = door_touch
+
 
 def _door_shootable(ent: Any) -> None:
     ent.takedamage = DAMAGE_YES
     ent.die = door_killed
     ent.max_health = ent.health
+
 
 def _door_start(ent: Any) -> None:
     """A door's team is a team of one where it has none; the next frame,
@@ -69,16 +72,18 @@ def _door_start(ent: Any) -> None:
     else opens the door."""
     if not ent.team:
         ent.teammaster = ent
-    main.gi.linkentity(ent)
-    ent.nextthink = main.level.time + FRAMETIME
+    main.game.gi.linkentity(ent)
+    ent.nextthink = main.game.level.time + FRAMETIME
     ent.think = calc_move_speed if ent.health or ent.targetname else spawn_door_trigger
+
 
 def _door_use_areaportals(self: Any, open_: bool) -> None:
     if not self.target:
         return
     for portal in utils.find_all("targetname", self.target):
         if portal.classname.lower() == "func_areaportal":
-            main.gi.set_area_portal_state(portal.style, open_)
+            main.game.gi.set_area_portal_state(portal.style, open_)
+
 
 def door_hit_top(self: Any) -> None:
     end_sound(self)
@@ -87,12 +92,14 @@ def door_hit_top(self: Any) -> None:
         return
     if self.moveinfo.wait >= 0:
         self.think = door_go_down
-        self.nextthink = main.level.time + self.moveinfo.wait
+        self.nextthink = main.game.level.time + self.moveinfo.wait
+
 
 def door_hit_bottom(self: Any) -> None:
     end_sound(self)
     self.moveinfo.state = STATE_BOTTOM
     _door_use_areaportals(self, False)
+
 
 def _door_move(self: Any, dest: Any, endfunc: Callable[[Any], None]) -> None:
     # func_water and the secret doors are func_doors by now
@@ -100,6 +107,7 @@ def _door_move(self: Any, dest: Any, endfunc: Callable[[Any], None]) -> None:
         move_calc(self, dest, endfunc)
     elif self.classname == "func_door_rotating":
         angle_move_calc(self, endfunc)
+
 
 def door_go_down(self: Any) -> None:
     start_sound(self)
@@ -109,19 +117,21 @@ def door_go_down(self: Any) -> None:
     self.moveinfo.state = STATE_DOWN
     _door_move(self, self.moveinfo.start_origin, door_hit_bottom)
 
+
 def _door_go_up(self: Any, activator: Any) -> None:
     if self.moveinfo.state == STATE_UP:
         return
     if self.moveinfo.state == STATE_TOP:
         # open already: wait again
         if self.moveinfo.wait >= 0:
-            self.nextthink = main.level.time + self.moveinfo.wait
+            self.nextthink = main.game.level.time + self.moveinfo.wait
         return
     start_sound(self)
     self.moveinfo.state = STATE_UP
     _door_move(self, self.moveinfo.end_origin, door_hit_top)
     utils.use_targets(self, activator)
     _door_use_areaportals(self, True)
+
 
 def door_use(self: Any, other: Any, activator: Any) -> None:
     if self.flags & FL_TEAMSLAVE:
@@ -135,6 +145,7 @@ def door_use(self: Any, other: Any, activator: Any) -> None:
         else:
             _door_go_up(ent, activator)
 
+
 def door_trigger_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not self.owner or other.health <= 0:
         return
@@ -142,10 +153,11 @@ def door_trigger_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
         return
     if self.owner.spawnflags & DOOR_NOMONSTER and other.svflags & SVF_MONSTER:
         return
-    if main.level.time < self.touch_debounce_time:
+    if main.game.level.time < self.touch_debounce_time:
         return
-    self.touch_debounce_time = main.level.time + 1.0
+    self.touch_debounce_time = main.game.level.time + 1.0
     door_use(self.owner, other, other)
+
 
 def calc_move_speed(self: Any) -> None:
     """The team's speeds scaled so that they all arrive together."""
@@ -167,6 +179,7 @@ def calc_move_speed(self: Any) -> None:
             moveinfo.decel *= ratio
         moveinfo.speed = newspeed
 
+
 def spawn_door_trigger(ent: Any) -> None:
     """The trigger around the whole team, 60 units wider each way."""
     if ent.flags & FL_TEAMSLAVE:
@@ -184,11 +197,12 @@ def spawn_door_trigger(ent: Any) -> None:
     trigger.solid = SOLID_TRIGGER
     trigger.movetype = local.MOVETYPE_NONE
     trigger.touch = door_trigger_touch
-    main.gi.linkentity(trigger)
+    main.game.gi.linkentity(trigger)
 
     if ent.spawnflags & DOOR_START_OPEN:
         _door_use_areaportals(ent, True)
     calc_move_speed(ent)
+
 
 def door_blocked(self: Any, other: Any) -> None:
     if crush_debris(self, other):
@@ -205,6 +219,7 @@ def door_blocked(self: Any, other: Any) -> None:
             else:
                 door_go_down(ent)
 
+
 def door_killed(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not attacker:
         return
@@ -213,15 +228,17 @@ def door_killed(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
         ent.takedamage = DAMAGE_NO
     door_use(self.teammaster, attacker, attacker)
 
+
 def door_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not other.client:
         return
-    if main.level.time < self.touch_debounce_time:
+    if main.game.level.time < self.touch_debounce_time:
         return
-    self.touch_debounce_time = main.level.time + 5.0
-    main.gi.centerprintf(other, "%s", self.message)
-    main.gi.sound(other, shared.CHAN_AUTO, main.gi.soundindex("misc/talk1.wav"), 1,
-                    shared.ATTN_NORM, 0)
+    self.touch_debounce_time = main.game.level.time + 5.0
+    main.game.gi.centerprintf(other, "%s", self.message)
+    main.game.gi.sound(other, shared.CHAN_AUTO, main.game.gi.soundindex("misc/talk1.wav"), 1,
+                       shared.ATTN_NORM, 0)
+
 
 def spawn_func_door(ent: Any) -> None:
     if ent.sounds != 1:
@@ -229,24 +246,24 @@ def spawn_func_door(ent: Any) -> None:
     utils.set_movedir(ent)
     ent.movetype = local.MOVETYPE_PUSH
     ent.solid = SOLID_BSP
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     ent.blocked = door_blocked
     ent.use = door_use
 
     if not ent.speed:
         ent.speed = 100
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         ent.speed *= 2
     default_speeds(ent, ent.speed)
     if not ent.wait:
         ent.wait = 3
-    if not main.st.lip:
-        main.st.lip = 8
+    if not main.game.spawn_temp.lip:
+        main.game.spawn_temp.lip = 8
     if not ent.dmg:
         ent.dmg = 2
 
     ent.pos1[:] = ent.s.origin
-    ent.moveinfo.distance = move_distance(ent, main.st.lip)
+    ent.moveinfo.distance = move_distance(ent, main.game.spawn_temp.lip)
     vectors.vector_ma(ent.pos1, ent.moveinfo.distance, ent.movedir, ent.pos2)
     if ent.spawnflags & DOOR_START_OPEN:
         swap_positions(ent, "origin")
@@ -264,15 +281,16 @@ def spawn_func_door(ent: Any) -> None:
         ent.s.effects |= shared.EF_ANIM_ALLFAST
     _door_start(ent)
 
+
 def spawn_func_door_rotating(ent: Any) -> None:
     """pos1 and pos2 are angles: "distance" degrees around the axis."""
     ent.s.angles[:] = 0
     rotation_axis(ent, DOOR_X_AXIS, DOOR_Y_AXIS, DOOR_REVERSE)
 
-    st = main.st
+    st = main.game.spawn_temp
     if not st.distance:
-        main.gi.dprintf("%s at %s with no distance set\n", ent.classname,
-                          utils.vtos(ent.s.origin))
+        main.game.gi.dprintf("%s at %s with no distance set\n", ent.classname,
+                             utils.vtos(ent.s.origin))
         st.distance = 90
     ent.pos1[:] = ent.s.angles
     vectors.vector_ma(ent.s.angles, st.distance, ent.movedir, ent.pos2)
@@ -280,7 +298,7 @@ def spawn_func_door_rotating(ent: Any) -> None:
 
     ent.movetype = local.MOVETYPE_PUSH
     ent.solid = SOLID_BSP
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     ent.blocked = door_blocked
     ent.use = door_use
 
@@ -307,18 +325,19 @@ def spawn_func_door_rotating(ent: Any) -> None:
         ent.s.effects |= shared.EF_ANIM_ALL
     _door_start(ent)
 
+
 def spawn_func_water(self: Any) -> None:
     """A door that moves water; it toggles unless it has a wait."""
     utils.set_movedir(self)
     self.movetype = local.MOVETYPE_PUSH
     self.solid = SOLID_BSP
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     if self.sounds in (1, 2):  # water, lava
-        self.moveinfo.sound_start = main.gi.soundindex("world/mov_watr.wav")
-        self.moveinfo.sound_end = main.gi.soundindex("world/stp_watr.wav")
+        self.moveinfo.sound_start = main.game.gi.soundindex("world/mov_watr.wav")
+        self.moveinfo.sound_end = main.game.gi.soundindex("world/stp_watr.wav")
 
     self.pos1[:] = self.s.origin
-    self.moveinfo.distance = move_distance(self, main.st.lip)
+    self.moveinfo.distance = move_distance(self, main.game.spawn_temp.lip)
     vectors.vector_ma(self.pos1, self.moveinfo.distance, self.movedir, self.pos2)
     if self.spawnflags & DOOR_START_OPEN:
         swap_positions(self, "origin")
@@ -341,7 +360,8 @@ def spawn_func_water(self: Any) -> None:
     if self.wait == -1:
         self.spawnflags |= DOOR_TOGGLE
     self.classname = "func_door"
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
+
 
 def door_secret_use(self: Any, other: Any, activator: Any) -> None:
     if self.s.origin.any():
@@ -349,28 +369,35 @@ def door_secret_use(self: Any, other: Any, activator: Any) -> None:
     move_calc(self, self.pos1, door_secret_move1)
     _door_use_areaportals(self, True)
 
+
 def door_secret_move1(self: Any) -> None:
-    self.nextthink = main.level.time + 1.0
+    self.nextthink = main.game.level.time + 1.0
     self.think = door_secret_move2
+
 
 def door_secret_move2(self: Any) -> None:
     move_calc(self, self.pos2, door_secret_move3)
 
+
 def door_secret_move3(self: Any) -> None:
     if self.wait == -1:
         return  # stays open
-    self.nextthink = main.level.time + self.wait
+    self.nextthink = main.game.level.time + self.wait
     self.think = door_secret_move4
+
 
 def door_secret_move4(self: Any) -> None:
     move_calc(self, self.pos1, door_secret_move5)
 
+
 def door_secret_move5(self: Any) -> None:
-    self.nextthink = main.level.time + 1.0
+    self.nextthink = main.game.level.time + 1.0
     self.think = door_secret_move6
+
 
 def door_secret_move6(self: Any) -> None:
     move_calc(self, ORIGIN, door_secret_done)
+
 
 def door_secret_done(self: Any) -> None:
     if not self.targetname or self.spawnflags & SECRET_ALWAYS_SHOOT:
@@ -378,13 +405,15 @@ def door_secret_done(self: Any) -> None:
         self.takedamage = DAMAGE_YES
     _door_use_areaportals(self, False)
 
+
 def door_secret_blocked(self: Any, other: Any) -> None:
     if crush_debris(self, other):
         return
-    if main.level.time < self.touch_debounce_time:
+    if main.game.level.time < self.touch_debounce_time:
         return
-    self.touch_debounce_time = main.level.time + 0.5
+    self.touch_debounce_time = main.game.level.time + 0.5
     crush(self, other, self.dmg)
+
 
 def door_secret_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
     if not attacker:
@@ -392,11 +421,12 @@ def door_secret_die(self: Any, inflictor: Any, attacker: Any, damage: int, point
     self.takedamage = DAMAGE_NO
     door_secret_use(self, attacker, attacker)
 
+
 def spawn_func_door_secret(ent: Any) -> None:
     _door_sounds(ent)
     ent.movetype = local.MOVETYPE_PUSH
     ent.solid = SOLID_BSP
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     ent.blocked = door_secret_blocked
     ent.use = door_secret_use
 
@@ -433,4 +463,4 @@ def spawn_func_door_secret(ent: Any) -> None:
     elif ent.targetname and ent.message:
         _door_message(ent)
     ent.classname = "func_door"
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)

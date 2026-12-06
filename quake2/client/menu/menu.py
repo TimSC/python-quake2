@@ -5,7 +5,6 @@ beside it."""
 from dataclasses import dataclass, field
 
 from quake2.client import key_numbers as kb
-from quake2.client import keyboard as cl_keyboard
 from quake2.client import main, screen, state
 from quake2.client.input import sdl2
 from quake2.client.menu import (
@@ -17,8 +16,6 @@ from quake2.client.menu import (
     qmenu,
     videomenu,
 )
-from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.sound.music import MusicStatus
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol, shared
@@ -40,13 +37,9 @@ class MenuStack:
     start_demo_loop: bool = False
 
 
-# Module state, as the menus', until the client object holds them
-stack = MenuStack()
-popup = qmenu.Popup()  # the message box over any menu
-
-
 def active_menu() -> qmenu.MenuFramework | None:
     # none at the C's full depth either: it keeps the menus in an array of 8
+    stack = main.client.menus.stack
     depth = len(stack.layers)
     return stack.layers[-1] if 0 < depth < MAX_MENU_DEPTH else None
 
@@ -67,12 +60,14 @@ def draw_banner(name: str | None) -> None:
 
 
 def _ogg_paused_with_game(status: int) -> bool:
-    return (engine.cvars.value("ogg_pausewithgame") == 1 and music.player.status == status
+    return (engine.cvars.value("ogg_pausewithgame") == 1 and main.client.music.status == status
             and not main.cl.attract_loop)
 
 
 def force_menu_off() -> None:
     """Closes every menu, back to the game."""
+    popup = main.client.menus.popup
+    stack = main.client.menus.stack
     for framework in reversed(stack.layers):
         if framework.close:
             framework.close(framework)
@@ -80,13 +75,14 @@ def force_menu_off() -> None:
         qmenu.close_popup(popup)
     stack.layers.clear()
     main.cls.key_dest = state.KeyDest.GAME
-    cl_keyboard.keys.mark_all_up()
+    main.client.keys.mark_all_up()
     engine.cvars.set("paused", "0")
 
 
 def pop_menu(silent: bool = False) -> None:
     """Closes the active menu (silently: without the sound, and leaving the
     game paused even if it was the last)."""
+    stack = main.client.menus.stack
     if not stack.layers:
         force_menu_off()
         return
@@ -96,7 +92,7 @@ def pop_menu(silent: bool = False) -> None:
     stack.layers.pop()
     if silent:
         return
-    sound_c.system.start_local_sound(qmenu.MENU_OUT_SOUND)
+    main.client.sound.start_local_sound(qmenu.MENU_OUT_SOUND)
     if not stack.layers:
         force_menu_off()
         if _ogg_paused_with_game(MusicStatus.PAUSE):
@@ -105,6 +101,7 @@ def pop_menu(silent: bool = False) -> None:
 
 def push_menu(framework: qmenu.MenuFramework | None) -> None:
     """Opens a menu; opening the active one closes it."""
+    stack = main.client.menus.stack
     if framework is None:
         return
     if engine.cvars.value("maxclients") == 1 and printing.server_state():
@@ -167,6 +164,7 @@ def menu_key(key: int) -> int:
 
 def default_key(framework: qmenu.MenuFramework, key: int) -> str | None:
     """Moving, sliding and choosing; returns the sound to play."""
+    popup = main.client.menus.popup
     if qmenu.popup_active(popup):
         qmenu.close_popup(popup)
         return None
@@ -192,6 +190,7 @@ def default_key(framework: qmenu.MenuFramework, key: int) -> str | None:
 
 
 def default_draw(framework: qmenu.MenuFramework) -> None:
+    popup = main.client.menus.popup
     draw_banner(framework.banner)
     qmenu.draw_menu(framework)
     qmenu.draw_popup(320, 240, popup)
@@ -199,6 +198,7 @@ def default_draw(framework: qmenu.MenuFramework) -> None:
 
 def draw_cursor(x: int, y: int, frame: int) -> None:
     """The main menu's spinning cursor, its point at x, y."""
+    stack = main.client.menus.stack
     scale = screen.menu_scale()
     if not stack.cursor_cached:
         for i in range(NUM_CURSOR_FRAMES):
@@ -208,6 +208,7 @@ def draw_cursor(x: int, y: int, frame: int) -> None:
 
 
 def init() -> None:
+    stack = main.client.menus.stack
     commands = (main_menu.COMMANDS | controls.COMMANDS | game_menu.COMMANDS
                 | multiplayer.COMMANDS | player_config.COMMANDS
                 | {"menu_video": videomenu.open_menu})
@@ -224,6 +225,7 @@ def init() -> None:
 
 def draw() -> None:
     """The active menu, over the dimmed game (the screen calls it)."""
+    stack = main.client.menus.stack
     if main.cls.key_dest != state.KeyDest.MENU:
         return
     screen.dirty_screen()
@@ -236,7 +238,7 @@ def draw() -> None:
         framework.draw(framework)
     # after the menu is drawn, so caching its pictures doesn't delay the sound
     if stack.enter_sound:
-        sound_c.system.start_local_sound(qmenu.MENU_IN_SOUND)
+        main.client.sound.start_local_sound(qmenu.MENU_IN_SOUND)
         stack.enter_sound = False
 
 
@@ -245,11 +247,11 @@ def keydown(key: int) -> None:
     if framework and framework.key:
         sound = framework.key(framework, key)
         if sound:
-            sound_c.system.start_local_sound(sound)
+            main.client.sound.start_local_sound(sound)
 
 
 def free() -> None:
     """At shutdown."""
     game_menu.free()
-    multiplayer.start_server.forget_maps()
-    player_config.player_config.free()
+    main.client.menus.start_server.forget_maps()
+    main.client.menus.player_config.free()

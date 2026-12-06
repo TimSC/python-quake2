@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from quake2.engine import collision, printing, shared, vectors
+from quake2.engine import printing, shared, vectors
+from quake2.engine.engine import engine
 from quake2.game import edict
 from quake2.server import init, state
 
@@ -113,12 +114,12 @@ def _set_areas_and_clusters(ent) -> None:
     ent.areanum = 0
     ent.areanum2 = 0
 
-    leafs, topnode = collision.world.box_leafnums(ent.absmin, ent.absmax, MAX_TOTAL_ENT_LEAFS)
+    leafs, topnode = engine.collision.box_leafnums(ent.absmin, ent.absmax, MAX_TOTAL_ENT_LEAFS)
     num_leafs = len(leafs)
     clusters = []
     for leaf in leafs:
-        clusters.append(collision.world.leaf_cluster(leaf))
-        area = collision.world.leaf_area(leaf)
+        clusters.append(engine.collision.leaf_cluster(leaf))
+        area = engine.collision.leaf_area(leaf)
         if not area:
             continue
         if ent.areanum and ent.areanum != area:
@@ -126,7 +127,7 @@ def _set_areas_and_clusters(ent) -> None:
             if (ent.areanum2 and ent.areanum2 != area
                     and init.sv.state == state.ServerState.LOADING):
                 printing.dprintf("Object touching 3 areas at %f %f %f\n",
-                                         ent.absmin[0], ent.absmin[1], ent.absmin[2])
+                                 ent.absmin[0], ent.absmin[1], ent.absmin[2])
             ent.areanum2 = area
         else:
             ent.areanum = area
@@ -239,16 +240,16 @@ def _hull_for_entity(ent) -> int:
         mi = ent.s.modelindex
         model = init.sv.models[mi] if 0 <= mi < shared.MAX_MODELS else None
         return model.headnode if model else 0
-    return collision.world.headnode_for_box(ent.mins, ent.maxs)
+    return engine.collision.headnode_for_box(ent.mins, ent.maxs)
 
 
 def point_contents(p) -> int:
     """The contents at p: the world's and every solid entity's there."""
-    contents = collision.world.point_contents(p, init.sv.models[1].headnode)
+    contents = engine.collision.point_contents(p, init.sv.models[1].headnode)
     for hit in find_area_edicts(p, p, shared.MAX_EDICTS, shared.AREA_SOLID):
         # as the C: the entity's angles, even for boxes (which don't rotate)
-        contents |= collision.world.transformed_point_contents(p, _hull_for_entity(hit),
-                                                         hit.s.origin, hit.s.angles)
+        contents |= engine.collision.transformed_point_contents(p, _hull_for_entity(hit),
+                                                                hit.s.origin, hit.s.angles)
     return contents
 
 
@@ -286,11 +287,11 @@ def _clip_move_to_entities(clip: _MoveClip) -> None:
 
         angles = touch.s.angles if touch.solid == edict.SOLID_BSP else vectors.ORIGIN
         monster = touch.svflags & edict.SVF_MONSTER
-        trace = collision.world.transformed_box_trace(clip.start, clip.end,
-                                                 clip.mins2 if monster else clip.mins,
-                                                 clip.maxs2 if monster else clip.maxs,
-                                                 _hull_for_entity(touch), clip.contentmask,
-                                                 touch.s.origin, angles)
+        trace = engine.collision.transformed_box_trace(clip.start, clip.end,
+                                                       clip.mins2 if monster else clip.mins,
+                                                       clip.maxs2 if monster else clip.maxs,
+                                                       _hull_for_entity(touch), clip.contentmask,
+                                                       touch.s.origin, angles)
 
         if trace.allsolid or trace.startsolid or trace.fraction < clip.trace.fraction:
             trace.ent = touch
@@ -322,7 +323,7 @@ def trace(start, mins, maxs, end, passedict, contentmask: int) -> shared.Trace:
     if maxs is None:
         maxs = vectors.ORIGIN
 
-    world_trace = collision.world.box_trace(start, end, mins, maxs, 0, contentmask)
+    world_trace = engine.collision.box_trace(start, end, mins, maxs, 0, contentmask)
     world_trace.ent = init.server.game.edicts[0]
     if world_trace.fraction == 0:
         return world_trace  # blocked by the world

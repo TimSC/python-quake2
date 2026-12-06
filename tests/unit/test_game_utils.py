@@ -32,16 +32,16 @@ def world(monkeypatch):
         soundindex=lambda name: name, configstring=lambda i, s: log.append(("cs", i, s)),
         unlinkentity=lambda ent: None, error=lambda fmt, *a: log.append(("error", fmt % a)))
     main = utils.main
-    monkeypatch.setattr(main, "g_edicts", edicts, raising=False)
-    monkeypatch.setattr(main, "glob", SimpleNamespace(num_edicts=4), raising=False)
-    monkeypatch.setattr(main, "game", SimpleNamespace(maxclients=1, maxentities=12),
+    monkeypatch.setattr(main.game, "edicts", edicts, raising=False)
+    monkeypatch.setattr(main.game, "exports", SimpleNamespace(num_edicts=4), raising=False)
+    monkeypatch.setattr(main.game, "persistent", SimpleNamespace(maxclients=1, maxentities=12),
                         raising=False)
-    monkeypatch.setattr(main, "maxclients", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(main, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(main, "coop", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(main, "level", level, raising=False)
-    monkeypatch.setattr(main, "gi", gi, raising=False)
-    return SimpleNamespace(edicts=edicts, log=log, level=level, glob=main.glob,
+    monkeypatch.setattr(main.game, "maxclients", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(main.game, "level", level, raising=False)
+    monkeypatch.setattr(main.game, "gi", gi, raising=False)
+    return SimpleNamespace(edicts=edicts, log=log, level=level, glob=main.game.exports,
                            monkeypatch=monkeypatch)
 
 
@@ -175,7 +175,7 @@ def test_players_and_bodies_are_never_freed(world):
     utils.free_edict(player)
     assert player.inuse
     body = placed(world, 3)
-    world.monkeypatch.setattr(utils.main, "coop", SimpleNamespace(value=1), raising=False)
+    world.monkeypatch.setattr(utils.main.game, "coop", SimpleNamespace(value=1), raising=False)
     utils.free_edict(body)  # in the body queue
     assert body.inuse
     last_body = 1 + local.BODY_QUEUE_SIZE
@@ -194,7 +194,7 @@ def test_the_dead_touch_no_triggers(world):
         out[:2] = [trigger, gone]
         return 2
 
-    world.monkeypatch.setattr(utils.main.gi, "box_edicts", box_edicts, raising=False)
+    world.monkeypatch.setattr(utils.main.game.gi, "box_edicts", box_edicts, raising=False)
     player = placed(world, 1, client=object(), health=0)
     utils.touch_triggers(player)
     assert touched == []
@@ -209,7 +209,7 @@ def test_kill_box(world, monkeypatch):
     monkeypatch.setattr(utils.combat, "deal_damage",
                         lambda target, *a: hit.append((target, a[5], a[8])))
     queue = list(victims)
-    world.monkeypatch.setattr(utils.main.gi, "trace",
+    world.monkeypatch.setattr(utils.main.game.gi, "trace",
                               lambda *a: SimpleNamespace(ent=queue.pop(0) if queue else None),
                               raising=False)
     ent = placed(world, 1, mins=vec(), maxs=vec())

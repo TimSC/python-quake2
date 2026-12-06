@@ -47,7 +47,7 @@ def plat_hit_top(ent: Any) -> None:
     end_sound(ent)
     ent.moveinfo.state = STATE_TOP
     ent.think = plat_go_down
-    ent.nextthink = main.level.time + 3
+    ent.nextthink = main.game.level.time + 3
 
 
 def plat_hit_bottom(ent: Any) -> None:
@@ -93,12 +93,12 @@ def wait_and_change_think(ent: Any) -> None:
 def _wait_and_change(ent: Any, afterwaitfunc: Callable[[Any], None]) -> None:
     """In coop, wait coop_elevator_delay seconds before afterwaitfunc, for
     the other players to get on (Yamagi's)."""
-    waittime = main.coop_elevator_delay.value
-    if main.coop.value and waittime > 0.0:
+    waittime = main.game.coop_elevator_delay.value
+    if main.game.coop.value and waittime > 0.0:
         if ent.nextthink == 0:
             ent.moveinfo.endfunc = afterwaitfunc
             ent.think = wait_and_change_think
-            ent.nextthink = main.level.time + waittime
+            ent.nextthink = main.game.level.time + waittime
     elif afterwaitfunc:
         afterwaitfunc(ent)
 
@@ -110,7 +110,7 @@ def plat_center_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
     if plat.moveinfo.state == STATE_BOTTOM:
         _wait_and_change(plat, plat_go_up)
     elif plat.moveinfo.state == STATE_TOP:
-        plat.nextthink = main.level.time + 1  # the player is still on it: wait
+        plat.nextthink = main.game.level.time + 1  # the player is still on it: wait
 
 
 def _plat_spawn_inside_trigger(ent: Any) -> None:
@@ -128,7 +128,7 @@ def _plat_spawn_inside_trigger(ent: Any) -> None:
     tmax[0] = ent.maxs[0] - 25
     tmax[1] = ent.maxs[1] - 25
     tmax[2] = ent.maxs[2] + 8
-    tmin[2] = tmax[2] - (ent.pos1[2] - ent.pos2[2] + main.st.lip)
+    tmin[2] = tmax[2] - (ent.pos1[2] - ent.pos2[2] + main.game.spawn_temp.lip)
     if ent.spawnflags & PLAT_LOW_TRIGGER:
         tmax[2] = tmin[2] + 8
     # a plat narrower than the margins: a trigger a unit wide in its middle
@@ -138,7 +138,7 @@ def _plat_spawn_inside_trigger(ent: Any) -> None:
             tmax[i] = tmin[i] + 1
     trigger.mins[:] = tmin
     trigger.maxs[:] = tmax
-    main.gi.linkentity(trigger)
+    main.game.gi.linkentity(trigger)
 
 
 def _tenth_or(value: float, default: float) -> float:
@@ -152,7 +152,7 @@ def spawn_func_plat(ent: Any) -> None:
     ent.s.angles[:] = 0
     ent.solid = SOLID_BSP
     ent.movetype = local.MOVETYPE_PUSH
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     ent.blocked = plat_blocked
 
     ent.speed = _tenth_or(ent.speed, 20)
@@ -160,7 +160,7 @@ def spawn_func_plat(ent: Any) -> None:
     ent.decel = _tenth_or(ent.decel, 5)
     if not ent.dmg:
         ent.dmg = 2
-    st = main.st
+    st = main.game.spawn_temp
     if not st.lip:
         st.lip = 8
 
@@ -179,13 +179,13 @@ def spawn_func_plat(ent: Any) -> None:
         ent.moveinfo.state = STATE_UP
     else:
         ent.s.origin[:] = ent.pos2
-        main.gi.linkentity(ent)
+        main.game.gi.linkentity(ent)
         ent.moveinfo.state = STATE_BOTTOM
 
     set_moveinfo(ent, ent.pos1, ent.s.angles, ent.pos2, ent.s.angles)
-    ent.moveinfo.sound_start = main.gi.soundindex("plats/pt1_strt.wav")
-    ent.moveinfo.sound_middle = main.gi.soundindex("plats/pt1_mid.wav")
-    ent.moveinfo.sound_end = main.gi.soundindex("plats/pt1_end.wav")
+    ent.moveinfo.sound_start = main.game.gi.soundindex("plats/pt1_strt.wav")
+    ent.moveinfo.sound_middle = main.game.gi.soundindex("plats/pt1_mid.wav")
+    ent.moveinfo.sound_end = main.game.gi.soundindex("plats/pt1_end.wav")
 
 
 def rotating_blocked(self: Any, other: Any) -> None:
@@ -228,8 +228,8 @@ def spawn_func_rotating(ent: Any) -> None:
     if ent.spawnflags & ROTATING_ANIMATED_FAST:
         ent.s.effects |= shared.EF_ANIM_ALLFAST
 
-    main.gi.setmodel(ent, ent.model)
-    main.gi.linkentity(ent)
+    main.game.gi.setmodel(ent, ent.model)
+    main.game.gi.linkentity(ent)
 
 
 def button_done(self: Any) -> None:
@@ -253,7 +253,7 @@ def button_wait(self: Any) -> None:
     utils.use_targets(self, self.activator)
     self.s.frame = 1
     if self.moveinfo.wait >= 0:
-        self.nextthink = main.level.time + self.moveinfo.wait
+        self.nextthink = main.game.level.time + self.moveinfo.wait
         self.think = button_return
 
 
@@ -262,7 +262,8 @@ def _button_fire(self: Any) -> None:
         return
     self.moveinfo.state = STATE_UP
     if self.moveinfo.sound_start and not self.flags & FL_TEAMSLAVE:
-        main.gi.sound(self, MOVER_CHANNEL, self.moveinfo.sound_start, 1, shared.ATTN_STATIC, 0)
+        main.game.gi.sound(self, MOVER_CHANNEL, self.moveinfo.sound_start, 1, shared.ATTN_STATIC,
+                           0)
     move_calc(self, self.moveinfo.end_origin, button_wait)
 
 
@@ -291,18 +292,19 @@ def spawn_func_button(ent: Any) -> None:
     utils.set_movedir(ent)
     ent.movetype = local.MOVETYPE_STOP
     ent.solid = SOLID_BSP
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     if ent.sounds != 1:
-        ent.moveinfo.sound_start = main.gi.soundindex("switches/butn2.wav")
+        ent.moveinfo.sound_start = main.game.gi.soundindex("switches/butn2.wav")
 
     default_speeds(ent, 40)
     if not ent.wait:
         ent.wait = 3
-    if not main.st.lip:
-        main.st.lip = 4
+    if not main.game.spawn_temp.lip:
+        main.game.spawn_temp.lip = 4
 
     ent.pos1[:] = ent.s.origin
-    vectors.vector_ma(ent.pos1, move_distance(ent, main.st.lip), ent.movedir, ent.pos2)
+    vectors.vector_ma(ent.pos1, move_distance(ent, main.game.spawn_temp.lip), ent.movedir,
+                      ent.pos2)
 
     ent.use = button_use
     ent.s.effects |= shared.EF_ANIM01
@@ -315,12 +317,12 @@ def spawn_func_button(ent: Any) -> None:
 
     ent.moveinfo.state = STATE_BOTTOM
     set_moveinfo(ent, ent.pos1, ent.s.angles, ent.pos2, ent.s.angles)
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)
 
 
 def func_timer_think(self: Any) -> None:
     utils.use_targets(self, self.activator)
-    self.nextthink = main.level.time + self.wait + local.crandom() * self.random
+    self.nextthink = main.game.level.time + self.wait + local.crandom() * self.random
 
 
 def func_timer_use(self: Any, other: Any, activator: Any) -> None:
@@ -330,7 +332,7 @@ def func_timer_use(self: Any, other: Any, activator: Any) -> None:
     if self.nextthink:  # on: off
         self.nextthink = 0
     elif self.delay:
-        self.nextthink = main.level.time + self.delay
+        self.nextthink = main.game.level.time + self.delay
     else:
         func_timer_think(self)
 
@@ -343,11 +345,11 @@ def spawn_func_timer(self: Any) -> None:
 
     if self.random >= self.wait:
         self.random = self.wait - FRAMETIME
-        main.gi.dprintf("func_timer at %s has random >= wait\n", utils.vtos(self.s.origin))
+        main.game.gi.dprintf("func_timer at %s has random >= wait\n", utils.vtos(self.s.origin))
     if self.spawnflags & TIMER_START_ON:
         # "pausetime" only delays the first firing
-        self.nextthink = (main.level.time + 1.0 + main.st.pausetime + self.delay + self.wait
-                          + local.crandom() * self.random)
+        self.nextthink = (main.game.level.time + 1.0 + main.game.spawn_temp.pausetime
+                          + self.delay + self.wait + local.crandom() * self.random)
         self.activator = self
     self.svflags = SVF_NOCLIENT
 
@@ -370,9 +372,9 @@ def spawn_func_conveyor(self: Any) -> None:
         self.count = self.speed
         self.speed = 0
     self.use = func_conveyor_use
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     self.solid = SOLID_BSP
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def use_killbox(self: Any, other: Any, activator: Any) -> None:
@@ -381,10 +383,10 @@ def use_killbox(self: Any, other: Any, activator: Any) -> None:
     self.count -= 1
     if not self.count:
         self.think = utils.free_edict
-        self.nextthink = main.level.time + 1
+        self.nextthink = main.game.level.time + 1
 
 
 def spawn_func_killbox(ent: Any) -> None:
-    main.gi.setmodel(ent, ent.model)
+    main.game.gi.setmodel(ent, ent.model)
     ent.use = use_killbox
     ent.svflags = SVF_NOCLIENT

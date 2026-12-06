@@ -12,10 +12,9 @@ from typing import Any
 
 from PIL import Image
 
-from quake2.client import keyboard, main, scene, temp_entities
+from quake2.client import main, scene
 from quake2.client.renderer import interface
-from quake2.client.sound import sound as sound_c
-from quake2.client.vid.window import game_window
+from quake2.client.vid import window
 from quake2.engine import filesystem, printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
@@ -164,9 +163,9 @@ class Video:
     def shutdown_renderer(self) -> None:
         if self.renderer is not None:
             self.renderer.shutdown()
-            game_window.shutdown_graphics()
+            window.game_window.shutdown_graphics()
             self.renderer = None
-            temp_entities.temp_entities.clear_models()
+            main.client.temp_entities.clear_models()
 
     def _load_renderer(self) -> bool:
         """Loads and starts the renderer vid_renderer names."""
@@ -193,7 +192,7 @@ class Video:
             printing.printf(f"ERROR: Loading {library} as rendering backend failed.\n")
             printing.printf("------------------------------------\n\n")
             return False
-        keyboard.keys.mark_all_up()  # no key stays down over the change
+        main.client.keys.mark_all_up()  # no key stays down over the change
         printing.printf(f"Successfully loaded {library} as rendering backend.\n")
         printing.printf("------------------------------------\n\n")
         return True
@@ -213,7 +212,7 @@ class Video:
             self.restart = scene.RestartKind.NO
         if kind == scene.RestartKind.FULL:
             # the sound would lose its timing while the client waits
-            sound_c.system.stop_all_sounds()
+            main.client.sound.stop_all_sounds()
             main.cl.refresh_prepped = False
             main.cl.cinematic_palette_active = False
             main.cls.disable_screen = True
@@ -244,13 +243,13 @@ class Video:
         engine.commands.add_command("vid_listmodes", _list_modes_command)
         engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
         # the window system's support, not the renderer
-        if not game_window.init():
+        if not window.game_window.init():
             printing.error(shared.ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
         self.check_changes()
 
     def shutdown(self) -> None:
         self.shutdown_renderer()
-        game_window.shutdown()
+        window.game_window.shutdown()
 
 
 def renderer_cvar() -> Any:
@@ -296,8 +295,8 @@ def _renderer_imports() -> scene.RefImport:
     # console output (only some renderer messages)
     ri.print = _print
     # Yamagi's, for gl3
-    ri.init_graphics = game_window.init_graphics
-    ri.desktop_mode = game_window.desktop_mode
+    ri.init_graphics = window.game_window.init_graphics
+    ri.desktop_mode = window.game_window.desktop_mode
     return ri
 
 
@@ -413,4 +412,4 @@ def is_vsync_active() -> bool:
 
 def refresh_rate() -> float:
     """The display's refresh rate (only asked with vsync on)."""
-    return game_window.get_refresh_rate()
+    return window.game_window.get_refresh_rate()

@@ -28,7 +28,7 @@ def check_bottom(ent: Any) -> bool:
     """False if part of the monster's bottom is over an edge that isn't a stair."""
     if not ent:
         return False
-    gi = main.gi
+    gi = main.game.gi
     mins = [0, 0, 0]
     maxs = [0, 0, 0]
     start = [0, 0, 0]
@@ -66,20 +66,20 @@ def check_bottom(ent: Any) -> bool:
 
 def _relink(ent: Any, relink: bool) -> None:
     if relink:
-        main.gi.linkentity(ent)
+        main.game.gi.linkentity(ent)
         utils.touch_triggers(ent)
 
 
 def _contents_below(ent: Any, trace: Any) -> int:
     """What's at the monster's feet at the end of the trace."""
     test = [trace.endpos[0], trace.endpos[1], trace.endpos[2] + ent.mins[2] + 1]
-    return main.gi.pointcontents(test)
+    return main.game.gi.pointcontents(test)
 
 
 def _fly_step(ent: Any, move: Any, neworg: list, relink: bool) -> bool:
     """A flying or swimming monster's step: with a move up or down to its goal
     first (if it has an enemy), then level."""
-    gi = main.gi
+    gi = main.game.gi
     for attempt in range(2):
         vectors.vector_add(ent.s.origin, move, neworg)
         if attempt == 0 and ent.enemy:
@@ -121,7 +121,7 @@ def move_step(ent: Any, move: Any, relink: bool) -> bool:
     moved) if it can't."""
     if not ent:
         return False
-    gi = main.gi
+    gi = main.game.gi
     oldorg = [0.0, 0.0, 0.0]
     neworg = [0.0, 0.0, 0.0]
     end = [0.0, 0.0, 0.0]
@@ -208,7 +208,7 @@ def step_direction(ent: Any, yaw: float, dist: float) -> bool:
         delta = ent.s.angles[shared.YAW] - ent.ideal_yaw
         if 45 < delta < 315:
             vectors.vector_copy(oldorigin, ent.s.origin)  # not turned far enough to step
-    main.gi.linkentity(ent)
+    main.game.gi.linkentity(ent)
     utils.touch_triggers(ent)
     return moved
 

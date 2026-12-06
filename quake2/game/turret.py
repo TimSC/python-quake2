@@ -74,12 +74,12 @@ def _fire(self: Any) -> None:
     vectors.vector_ma(start, self.move_origin[2], up, start)
     # whole numbers, as the C's ints (the port kept the fractions)
     damage = int(100 + local.random() * 50)
-    speed = int(550 + 50 * main.skill.value)
+    speed = int(550 + 50 * main.game.skill.value)
     weapon.fire_rocket(self.teammaster.owner, start, forward, damage, speed, ROCKET_RADIUS,
-                         damage)
-    main.gi.positioned_sound(start, self, shared.CHAN_WEAPON,
-                               main.gi.soundindex("weapons/rocklf1a.wav"), 1,
-                               shared.ATTN_NORM, 0)
+                       damage)
+    main.game.gi.positioned_sound(start, self, shared.CHAN_WEAPON,
+                                  main.game.gi.soundindex("weapons/rocklf1a.wav"), 1,
+                                  shared.ATTN_NORM, 0)
 
 
 def _clamp_aim(self: Any) -> None:
@@ -139,7 +139,7 @@ def turret_breach_think(self: Any) -> None:
         if delta[i] < -1 * turn:
             delta[i] = -1 * turn
     vectors.vector_scale(delta, 1.0 / local.FRAMETIME, self.avelocity)
-    self.nextthink = main.level.time + local.FRAMETIME
+    self.nextthink = main.game.level.time + local.FRAMETIME
 
     ent = self.teammaster
     while ent:
@@ -157,7 +157,7 @@ def turret_breach_finish_init(self: Any) -> None:
     if not self:
         return
     if not self.target:
-        main.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} needs a target\n")
+        main.game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} needs a target\n")
     else:
         self.target_ent = utils.pick_target(self.target)
         vectors.vector_subtract(self.target_ent.s.origin, self.s.origin, self.move_origin)
@@ -172,12 +172,12 @@ def spawn_turret_breach(self: Any) -> None:
         return
     self.solid = SOLID_BSP
     self.movetype = local.MOVETYPE_PUSH
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     if not self.speed:
         self.speed = DEFAULT_SPEED
     if not self.dmg:
         self.dmg = DEFAULT_DAMAGE
-    st = main.st
+    st = main.game.spawn_temp
     if not st.minpitch:
         st.minpitch = DEFAULT_PITCH[0]
     if not st.maxpitch:
@@ -193,8 +193,8 @@ def spawn_turret_breach(self: Any) -> None:
     self.move_angles[YAW] = self.ideal_yaw
     self.blocked = turret_blocked
     self.think = turret_breach_finish_init
-    self.nextthink = main.level.time + local.FRAMETIME
-    main.gi.linkentity(self)
+    self.nextthink = main.game.level.time + local.FRAMETIME
+    main.game.gi.linkentity(self)
 
 
 def spawn_turret_base(self: Any) -> None:
@@ -202,9 +202,9 @@ def spawn_turret_base(self: Any) -> None:
         return
     self.solid = SOLID_BSP
     self.movetype = local.MOVETYPE_PUSH
-    main.gi.setmodel(self, self.model)
+    main.game.gi.setmodel(self, self.model)
     self.blocked = turret_blocked
-    main.gi.linkentity(self)
+    main.game.gi.linkentity(self)
 
 
 def turret_driver_die(self: Any, inflictor: Any, attacker: Any, damage: int,
@@ -231,7 +231,7 @@ def turret_driver_think(self: Any) -> None:
     reaction time (by skill)."""
     if not self:
         return
-    level = main.level
+    level = main.game.level
     info = self.monsterinfo
     self.nextthink = level.time + local.FRAMETIME
     if self.enemy and (not self.enemy.inuse or self.enemy.health <= 0):
@@ -258,7 +258,7 @@ def turret_driver_think(self: Any) -> None:
 
     if level.time < info.attack_finished:
         return
-    reaction_time = (3 - main.skill.value) * 1.0
+    reaction_time = (3 - main.game.skill.value) * 1.0
     if level.time - info.trail_time < reaction_time:
         return
     info.attack_finished = level.time + reaction_time + 1.0
@@ -270,7 +270,7 @@ def turret_driver_link(self: Any) -> None:
     if not self:
         return
     self.think = turret_driver_think
-    self.nextthink = main.level.time + local.FRAMETIME
+    self.nextthink = main.game.level.time + local.FRAMETIME
     gun = self.target_ent = utils.pick_target(self.target)
     gun.owner = self
     gun.teammaster.owner = self
@@ -298,12 +298,12 @@ def turret_driver_link(self: Any) -> None:
 def spawn_turret_driver(self: Any) -> None:
     if not self:
         return
-    if main.deathmatch.value:
+    if main.game.deathmatch.value:
         utils.free_edict(self)
         return
     self.movetype = local.MOVETYPE_PUSH
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.gi.modelindex("models/monsters/infantry/tris.md2")
+    self.s.modelindex = main.game.gi.modelindex("models/monsters/infantry/tris.md2")
     vectors.vector_set(self.mins, -16, -16, -24)
     vectors.vector_set(self.maxs, 16, 16, 32)
     self.health = 100
@@ -313,7 +313,7 @@ def spawn_turret_driver(self: Any) -> None:
     self.die = turret_driver_die
     self.monsterinfo.stand = infantry.infantry_stand
     self.flags |= local.FL_NO_KNOCKBACK
-    main.level.total_monsters += 1
+    main.game.level.total_monsters += 1
     self.svflags |= SVF_MONSTER
     self.s.renderfx |= shared.RF_FRAMELERP
     self.takedamage = local.DAMAGE_AIM
@@ -321,12 +321,12 @@ def spawn_turret_driver(self: Any) -> None:
     self.clipmask = shared.MASK_MONSTERSOLID
     vectors.vector_copy(self.s.origin, self.s.old_origin)
     self.monsterinfo.aiflags |= local.AI_STAND_GROUND | local.AI_DUCKED
-    item = main.st.item
+    item = main.game.spawn_temp.item
     if item:
         self.item = items.find_item_by_classname(item)
         if not self.item:
-            main.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} "
-                              f"has bad item: {item}\n")
+            main.game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} "
+                                 f"has bad item: {item}\n")
     self.think = turret_driver_link
-    self.nextthink = main.level.time + local.FRAMETIME
-    main.gi.linkentity(self)
+    self.nextthink = main.game.level.time + local.FRAMETIME
+    main.game.gi.linkentity(self)

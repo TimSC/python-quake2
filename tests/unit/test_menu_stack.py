@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.client import main
 from quake2.client import key_numbers as kb
 from quake2.client.menu import menu, qmenu
 from quake2.engine.engine import engine
@@ -14,15 +15,15 @@ from quake2.engine.engine import engine
 @pytest.fixture
 def stack(monkeypatch):
     stack = menu.MenuStack()
-    monkeypatch.setattr(menu, "stack", stack)
-    monkeypatch.setattr(menu, "popup", qmenu.Popup())
+    monkeypatch.setattr(main.client.menus, "stack", stack)
+    monkeypatch.setattr(main.client.menus, "popup", qmenu.Popup())
     values = {"maxclients": 1.0}
     monkeypatch.setattr(engine.cvars, "value", lambda name: values.get(name, 0.0))
     monkeypatch.setattr(engine.cvars, "set", values.__setitem__)
     monkeypatch.setattr(menu.printing, "server_state", lambda: 0)
     monkeypatch.setattr(menu.main, "cls", SimpleNamespace(key_dest=None, realtime=0))
-    monkeypatch.setattr(menu.cl_keyboard, "keys", SimpleNamespace(mark_all_up=lambda: None))
-    monkeypatch.setattr(menu.sound_c.system, "start_local_sound", lambda sound: None)
+    monkeypatch.setattr(main.client, "keys", SimpleNamespace(mark_all_up=lambda: None))
+    monkeypatch.setattr(menu.main.client.sound, "start_local_sound", lambda sound: None)
     return stack
 
 

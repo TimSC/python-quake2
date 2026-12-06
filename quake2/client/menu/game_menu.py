@@ -10,7 +10,7 @@ from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
-from quake2.platform import network, system
+from quake2.platform import system
 from quake2.server import main as sv_main
 
 T = qmenu.ItemType
@@ -53,7 +53,7 @@ class ModsMenu:
 
     def find_mods(self) -> None:
         if not self.mods:
-            found = filesystem.fs.list_mods()
+            found = engine.filesystem.list_mods()
             self.mods = list(found)
 
     def free(self) -> None:
@@ -74,10 +74,10 @@ class ModsMenu:
         if printing.server_state():
             # as killserver, but without latching the cvars
             sv_main.shutdown("Server is changing games.\n", False)
-            network.net.config(False)
+            engine.network.config(False)
         # through the command buffer, so a running server has time to shut down
         engine.commands.add_text(f"game {self.mods[index]}\n")
-        menu.stack.start_demo_loop = True  # the demos of the new game
+        main.client.menus.stack.start_demo_loop = True  # the demos of the new game
         menu.force_menu_off()
 
     def open(self) -> None:
@@ -94,12 +94,7 @@ class ModsMenu:
         _push(self.menu)
 
 
-mods = ModsMenu()
-
-
 # ---------------------------------------------------------- game menu
-
-game = qmenu.MenuFramework()
 
 
 def _start_game(skill: str) -> qmenu.Hook:
@@ -119,6 +114,8 @@ def _start_game(skill: str) -> qmenu.Hook:
 
 def open_game() -> None:
     """The menu_game command."""
+    game = main.client.menus.game
+    mods = main.client.menus.mods
     mods.find_mods()
     game.x = int(vid.display.width * 0.50)
     game.items.clear()
@@ -130,12 +127,15 @@ def open_game() -> None:
             (("easy", "0"), ("medium", "1"), ("hard", "2"), ("hard+", "3")))]
     rows += [
         blank,
-        qmenu.Action(name="load game", y=50, callback=lambda _: load_menu.open()),
-        qmenu.Action(name="save game", y=60, callback=lambda _: save_menu.open()),
+        qmenu.Action(name="load game", y=50,
+                     callback=lambda _: main.client.menus.load_menu.open()),
+        qmenu.Action(name="save game", y=60,
+                     callback=lambda _: main.client.menus.save_menu.open()),
         qmenu.Action(name="credits", y=70, callback=lambda _: open_credits()),
     ]
     if len(mods.mods) > 1:
-        rows += [blank, qmenu.Action(name="mods", y=90, callback=lambda _: mods.open())]
+        rows += [blank, qmenu.Action(name="mods", y=90,
+                                     callback=lambda _: main.client.menus.mods.open())]
     for item in rows:
         if isinstance(item, qmenu.Action):
             item.type, item.flags = T.ACTION, F.LEFT_JUSTIFY
@@ -202,9 +202,6 @@ class SaveSlots:
         return self.valid[slot - self.page * MAX_SAVESLOTS]
 
 
-slots = SaveSlots()
-
-
 class SaveMenu:
     """The load or the save menu: the quicksave, then a page of slots."""
 
@@ -214,6 +211,7 @@ class SaveMenu:
         self.banner = "m_banner_save_game" if saving else "m_banner_load_game"
 
     def build(self) -> None:
+        slots = main.client.menus.slots
         scale = screen.menu_scale()
         self.menu.x = int(vid.display.width / 2 - (120 * scale))
         self.menu.y = int(vid.display.height / (2 * scale) - 58)
@@ -241,14 +239,16 @@ class SaveMenu:
         slot = item.localdata[0]
         reserved = {QUICKSAVE: "quicksaving", 0: "autosaving"}.get(slot)
         if reserved:
-            qmenu.start_popup(menu.popup, f"This slot is reserved for\n{reserved}, so please "
+            qmenu.start_popup(main.client.menus.popup,
+                              f"This slot is reserved for\n{reserved}, so please "
                               "select\nanother one.", 2000)
-            qmenu.draw_popup(320, 240, menu.popup)
+            qmenu.draw_popup(320, 240, main.client.menus.popup)
             return
         engine.commands.add_text(f"save save{slot}\n")
         menu.force_menu_off()
 
     def _ask_delete(self) -> None:
+        slots = main.client.menus.slots
         item = qmenu.item_at_cursor(self.menu)
         if item is None or item.type != T.ACTION:
             return
@@ -258,6 +258,7 @@ class SaveMenu:
 
     def _answer_delete(self, menu_key: int) -> bool:
         """Deletes the save at the cursor on a yes; True if it did."""
+        slots = main.client.menus.slots
         item = qmenu.item_at_cursor(self.menu)
         slots.deleting = False
         if menu_key in (kb.K_ENTER, ord("y"), ord("Y")):
@@ -269,12 +270,15 @@ class SaveMenu:
         return False
 
     def _other(self) -> "SaveMenu":
+        load_menu = main.client.menus.load_menu
+        save_menu = main.client.menus.save_menu
         return load_menu if self.saving else save_menu
 
     def _key(self, framework: qmenu.MenuFramework, key: int) -> str | None:
+        slots = main.client.menus.slots
         menu_key = menu.menu_key(key)
-        if self.saving and qmenu.popup_active(menu.popup):
-            qmenu.close_popup(menu.popup)
+        if self.saving and qmenu.popup_active(main.client.menus.popup):
+            qmenu.close_popup(main.client.menus.popup)
             return None
         if slots.deleting:
             if self._answer_delete(menu_key):
@@ -301,15 +305,12 @@ class SaveMenu:
         return menu.default_key(framework, key)
 
     def open(self) -> None:
+        slots = main.client.menus.slots
         if self.saving and not printing.server_state():
             return  # not in a game
         slots.turn_page(0)
         self.build()
         _push(self.menu, self._key)
-
-
-load_menu = SaveMenu(saving=False)
-save_menu = SaveMenu(saving=True)
 
 
 # -------------------------------------------------------------- credits
@@ -702,11 +703,8 @@ class Credits:
     start_time: int = 0
 
 
-credits = Credits()
-credits_menu = qmenu.MenuFramework()
-
-
 def _draw_credits(_: qmenu.MenuFramework) -> None:
+    credits = main.client.menus.credits
     scale = screen.menu_scale()
     width, height = vid.display.width / scale, vid.display.height / scale
     y = int(height - (main.cls.realtime - credits.start_time) / 40.0)
@@ -732,6 +730,8 @@ def _credits_key(_: qmenu.MenuFramework, key: int) -> None:
 
 def open_credits() -> None:
     """The menu_credits command: the game's credits file, or the built in ones."""
+    credits = main.client.menus.credits
+    credits_menu = main.client.menus.credits_menu
     count, data = filesystem.load_file("credits")
     if count != -1:
         credits.lines = credit_lines(bytes(data[:count]).decode("latin-1"))
@@ -749,13 +749,14 @@ def open_credits() -> None:
 
 def free() -> None:
     """At shutdown: forget the mods found."""
+    mods = main.client.menus.mods
     mods.free()
 
 
 COMMANDS = {
     "menu_game": open_game,
-    "menu_loadgame": load_menu.open,
-    "menu_savegame": save_menu.open,
+    "menu_loadgame": lambda: main.client.menus.load_menu.open(),
+    "menu_savegame": lambda: main.client.menus.save_menu.open(),
     "menu_credits": open_credits,
-    "menu_mods": mods.open,
+    "menu_mods": lambda: main.client.menus.mods.open(),
 }
