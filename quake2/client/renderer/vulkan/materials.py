@@ -26,6 +26,10 @@ class Material:
     emissive_factor: float = 1.0
     default_radiance: float = 1.0
     bsp_radiance: bool = True
+    roughness_override: float = -1.0
+    metalness_factor: float = 1.0
+    specular_factor: float = 1.0
+    chrome: bool = False
 
 
 def parse_materials(data: bytes) -> dict[str, Material]:
@@ -51,13 +55,27 @@ def parse_materials(data: bytes) -> dict[str, Material]:
         key, value = fields
         if key in {"texture_base", "texture_emissive", "texture_normals"}:
             setattr(current, key, value)
-        elif key in {"base_factor", "emissive_factor", "default_radiance", "bump_scale"}:
+        elif key in {
+            "base_factor",
+            "emissive_factor",
+            "default_radiance",
+            "bump_scale",
+            "roughness_override",
+            "metalness_factor",
+            "specular_factor",
+        }:
             try:
                 factor = float(value)
             except ValueError:
                 continue
             if math.isfinite(factor):
-                setattr(current, key, max(0.0, min(factor, 32.0)))
+                if key == "roughness_override":
+                    factor = max(-1.0, min(factor, 1.0))
+                else:
+                    factor = max(0.0, min(factor, 32.0))
+                setattr(current, key, factor)
+        elif key == "kind":
+            current.chrome = value.upper() in {"CHROME", "CHROME_MODEL"}
         elif key == "bsp_radiance" and value in {"0", "1"}:
             current.bsp_radiance = value == "1"
     return definitions
@@ -92,10 +110,13 @@ class RtxMaterials:
         path = override.replace("*", PurePosixPath(name).name) if override else name + suffix
         if path not in self.archive:
             return None
-        # The RTX alpha channels carry material data, not image coverage.
-        rgb = load_picture(self.archive.read(path)).pixels[..., :3]
-        if max(rgb.shape[:2]) > MAX_TEXTURE_EDGE:
-            picture = Image.fromarray(rgb)
-            picture.thumbnail((MAX_TEXTURE_EDGE, MAX_TEXTURE_EDGE), Image.Resampling.LANCZOS)
-            rgb = np.asarray(picture)
-        return rgb
+        rgba = load_picture(self.archive.read(path)).pixels
+        if max(rgba.shape[:2]) > MAX_TEXTURE_EDGE:
+            # Filter material alpha independently of RGB so zero metalness
+            # does not erase the normal vector.
+            rgb = Image.fromarray(rgba[..., :3])
+            alpha = Image.fromarray(rgba[..., 3])
+            rgb.thumbnail((MAX_TEXTURE_EDGE, MAX_TEXTURE_EDGE), Image.Resampling.LANCZOS)
+            alpha.thumbnail((MAX_TEXTURE_EDGE, MAX_TEXTURE_EDGE), Image.Resampling.LANCZOS)
+            rgba = np.dstack((np.asarray(rgb), np.asarray(alpha)))
+        return rgba

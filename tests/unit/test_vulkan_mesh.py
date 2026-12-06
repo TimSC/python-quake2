@@ -61,7 +61,7 @@ def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
     from quake2.client.renderer.vulkan.world import _polygon_lights
 
     mesh = world_mesh(box_room())
-    surfaces = np.zeros((len(mesh.indices), 4, 4), dtype=np.float32)
+    surfaces = np.zeros((len(mesh.indices), 7, 4), dtype=np.float32)
     surfaces[0, 0, 3] = 1.0
     surfaces[2, 0, 3] = 3.0
 
@@ -69,7 +69,7 @@ def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
 
     np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
     np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
-    np.testing.assert_array_equal(lights[:, 2, 3], [0, 12])
+    np.testing.assert_array_equal(lights[:, 2, 3], [0, 14])
 
 
 def test_trace_size_preserves_view_aspect_at_configured_scale() -> None:
@@ -116,3 +116,18 @@ def test_inline_model_mesh_uses_its_own_face_range() -> None:
     np.testing.assert_array_equal(brush.material_indices, [0, 0])
     np.testing.assert_array_equal(brush.normals, [[-1, 0, 0], [-1, 0, 0]])
     assert (brush.positions[brush.indices, 0] == 128).all()
+
+
+def test_temporal_history_resets_when_reflections_are_toggled() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        HistoryMode,
+        PreviewCamera,
+        _frame_data,
+        _history_mode,
+    )
+
+    camera = PreviewCamera((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    previous = _frame_data(camera, 640, 400, [])
+    current = previous.copy()
+    current[-1, 1] = 1
+    assert _history_mode(current, previous, True) == HistoryMode.RESET

@@ -26,13 +26,14 @@ from quake2.client.renderer.vulkan.alias import (
     SHADOW_ONLY_INSTANCE,
     AliasGeometry,
     AliasShadow,
+    alias_triangles,
     load_alias_geometry,
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
-from quake2.client.renderer.vulkan.query import create_query_pipeline, dispatch_query
+from quake2.client.renderer.vulkan.query import create_query_pipelines, dispatch_query
 from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
@@ -40,10 +41,14 @@ from quake2.shared.vectors import angle_vectors
 HISTORY_ROW = 4 + 2 * MAX_DLIGHTS
 FRAME_BYTES = (HISTORY_ROW + 6) * 16
 HISTORY_LIMIT = 64
-SURFACE_VECTORS = 6
+SURFACE_VECTORS = 7
 HISTORY_BYTES_PER_PIXEL = 64
+REFLECTION_BYTES_PER_PIXEL = 16
+ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
+ALIAS_TEXTURE_BYTES = 4 * 1024 * 1024
 
 type TextureDescriptor = tuple[int, int, int]
+type SkinLoader = Callable[[str], np.ndarray | None]
 
 
 def trace_size(width: int, height: int, percent: float | None) -> tuple[int, int]:
@@ -110,9 +115,10 @@ def _world_data(
         if pixels is None:
             return 0, 0, 0
         height, width = pixels.shape[:2]
-        rgb = pixels[..., :3].astype(np.uint32)
+        channels = pixels.astype(np.uint32)
+        alpha = channels[..., 3] if channels.shape[2] == 4 else 255
         texels.append(
-            (rgb[..., 0] | rgb[..., 1] << 8 | rgb[..., 2] << 16 | 0xFF000000)
+            (channels[..., 0] | channels[..., 1] << 8 | channels[..., 2] << 16 | alpha << 24)
             .astype("<u4")
             .ravel(),
         )
@@ -125,7 +131,7 @@ def _world_data(
         str,
         tuple[Material, TextureDescriptor, TextureDescriptor, TextureDescriptor, tuple[int, int]],
     ] = {}
-    layouts = np.zeros((len(bsp.texinfo), 3, 4), dtype="<f4")
+    layouts = np.zeros((len(bsp.texinfo), 4, 4), dtype="<f4")
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     for index in np.unique(material_indices):
@@ -154,6 +160,12 @@ def _world_data(
         layout.view("<u4")[2, :3] = normal_desc
         layout[0, 3] = material.base_factor
         layout[2, 3] = material.bump_scale
+        layout[3] = (
+            material.specular_factor if normal_desc[1] or material.chrome else 0.0,
+            material.metalness_factor,
+            material.roughness_override,
+            material.chrome,
+        )
         if record["flags"] & SurfaceFlags.LIGHT and (material.bsp_radiance or not light_desc[1]):
             radiance[index] = np.clip(record["value"] / 1000.0, 0.0, 32.0)
         elif light_desc[1]:
@@ -166,7 +178,7 @@ def _world_data(
     triangles[:, 1:3, :] = (
         bsp.texinfo["vecs"][material_indices] / uv_dimensions[material_indices, :, None]
     )
-    triangles[:, 3:6, :] = layouts[material_indices]
+    triangles[:, 3:7, :] = layouts[material_indices]
     return triangles, np.concatenate(texels)
 
 
@@ -188,7 +200,7 @@ def _polygon_lights(mesh: WorldMesh, surfaces: np.ndarray) -> np.ndarray:
         packed[:, 0, 3] = probabilities.cumsum()
         packed[-1, 0, 3] = 1.0
         packed[:, 1, 3] = areas / probabilities
-        packed[:, 2, 3] = indices * SURFACE_VECTORS
+        packed[:, 2, 3] = indices * surfaces.shape[1]
     return packed
 
 
@@ -201,6 +213,8 @@ class HistoryMode(IntEnum):
 
 
 def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> HistoryMode:
+    if frame[-1, 1] != previous[-1, 1]:
+        return HistoryMode.RESET
     if frame[2, 3] != previous[2, 3] or not np.array_equal(
         frame[4:HISTORY_ROW],
         previous[4:HISTORY_ROW],
@@ -236,6 +250,7 @@ class WorldTracer:
         height: int,
         *,
         overrides: RtxMaterials | None = None,
+        load_skin: SkinLoader | None = None,
     ) -> None:
         self.device = device
         self.width = self.height = 0
@@ -251,7 +266,20 @@ class WorldTracer:
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
         surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()], overrides)
         self.has_normal_maps = bool(np.any(surfaces[:, 5, 1].view("<u4")))
+        self.has_specular = bool(
+            np.any(
+                surfaces[:, 6, 0]
+                + surfaces[:, 6, 3]
+                + surfaces[:, 6, 1] * (surfaces[:, 5, 1].view("<u4") != 0)
+            )
+        )
+        # The stock shader keeps the original six-vector surface records.
+        if not self.has_specular:
+            surfaces = np.ascontiguousarray(surfaces[:, :6, :])
         world = bytes(FRAME_BYTES) + surfaces.tobytes()
+        self.surface_stride = surfaces.shape[1]
+        self.static_surface_count = len(surfaces)
+        self.static_world_bytes = len(world)
         polygons = _polygon_lights(mesh, surfaces[: len(mesh.indices)])
         self.polygon_count = len(polygons)
         polygon_bytes = polygons.tobytes() or bytes(16)
@@ -303,8 +331,15 @@ class WorldTracer:
         self.previous_brushes: tuple[tuple[str, bytes], ...] | None = None
         self.brush_data = self.static_instance
         self.previous_instances: bytes | None = None
-        self.world = self._upload(lifetime, world)
-        self.textures = self._upload(lifetime, texels.tobytes())
+        self.load_skin = load_skin
+        self.skin_layouts: dict[str, TextureDescriptor | None] = {}
+        self.texture_end = texels.nbytes
+        self.alias_surface_data = b""
+        self.primary_aliases: set[int] = set()
+        self.world = self._upload(lifetime, world, ALIAS_SURFACE_BYTES if load_skin else 0)
+        self.textures = self._upload(
+            lifetime, texels.tobytes(), ALIAS_TEXTURE_BYTES if load_skin else 0,
+        )
         self.light_polygons = self._upload(lifetime, polygon_bytes)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
@@ -322,7 +357,10 @@ class WorldTracer:
         device = self.device
         vk = device.vk
         size = width * height * 4
-        history_size = width * height * HISTORY_BYTES_PER_PIXEL
+        history_stride = HISTORY_BYTES_PER_PIXEL
+        if self.has_specular:
+            history_stride += REFLECTION_BYTES_PER_PIXEL
+        history_size = width * height * history_stride
         groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
         if history_size > self.properties.limits.maxStorageBufferRange or any(
             groups[axis] > self.properties.limits.maxComputeWorkGroupCount[axis]
@@ -339,26 +377,16 @@ class WorldTracer:
                 resources.enter_context(allocate_buffer(device, history_size, usage))
                 for _ in range(2)
             ]
-            storage = [output, self.world, self.textures, self.light_polygons]
-            # Each trace writes one history buffer and reads the other.
-            passes = []
-            for index in range(2):
-                bindings = [*storage, history[index], history[1 - index]]
-                trace = create_query_pipeline(
-                    device,
-                    resources,
-                    self.scene,
-                    self.trace_shader,
-                    bindings,
-                )
-                resolve = create_query_pipeline(
-                    device,
-                    resources,
-                    self.scene,
-                    self.resolve_shader,
-                    bindings,
-                )
-                passes.append((trace, resolve))
+            storage = (output, self.world, self.textures, self.light_polygons)
+            # Both shaders share the two descriptor sets that swap current and old history.
+            passes = create_query_pipelines(
+                device,
+                resources,
+                self.scene,
+                (self.trace_shader, self.resolve_shader),
+                ((*storage, history[0], history[1]), (*storage, history[1], history[0])),
+                reflections=self.has_specular,
+            )
             self.frame_resources.close()
             self.frame_resources.enter_context(resources.pop_all())
         self.output = output
@@ -370,18 +398,33 @@ class WorldTracer:
         self.history_buffer = 0
         self.sample_index = 0
 
-    def _upload(self, lifetime: ExitStack, data: bytes) -> Buffer:
+    def _upload(self, lifetime: ExitStack, data: bytes, reserve: int = 0) -> Buffer:
         buffer = lifetime.enter_context(
             allocate_buffer(
                 self.device,
-                len(data),
+                min(len(data) + reserve, self.properties.limits.maxStorageBufferRange),
                 self.device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 host_visible=True,
             )
         )
         with buffer.mapped() as mapped:
-            mapped[:] = data
+            mapped[: len(data)] = data
         return buffer
+
+    def _alias_texture(self, name: str) -> TextureDescriptor | None:
+        if not name or self.load_skin is None:
+            return None
+        if name not in self.skin_layouts:
+            pixels = self.load_skin(name)
+            self.skin_layouts[name] = None
+            if pixels is not None and self.texture_end + pixels.nbytes <= self.textures.size:
+                height, width = pixels.shape[:2]
+                end = self.texture_end + pixels.nbytes
+                with self.textures.mapped() as mapped:
+                    mapped[self.texture_end : end] = pixels.tobytes()
+                self.skin_layouts[name] = self.texture_end // 4, width, height
+                self.texture_end = end
+        return self.skin_layouts[name]
 
     def _close_alias_geometry(self) -> None:
         for geometry in (*self.alias_geometry.values(), *self.retired_aliases):
@@ -393,7 +436,9 @@ class WorldTracer:
         self,
         aliases: Sequence[AliasShadow],
     ) -> tuple[bytes, tuple[AccelerationBuild, ...]]:
+        self.primary_aliases.clear()
         if not aliases:
+            self.alias_surface_data = b""
             return b"", ()
         keys = [(id(pose.model), pose.vertices) for pose in aliases]
         requested = set(keys)
@@ -403,6 +448,9 @@ class WorldTracer:
 
         instances = []
         changed = []
+        surface_blocks = []
+        surface_offsets: dict[tuple[tuple[int, bytes], str], int] = {}
+        surface_count = self.static_surface_count
         for key, pose in zip(keys, aliases, strict=True):
             geometry = self.alias_geometry.get(key)
             if geometry is None:
@@ -417,7 +465,28 @@ class WorldTracer:
                         continue
                 self.alias_geometry[key] = geometry
                 changed.append(geometry.build)
-            instances.append(geometry.instance(self.device, pose))
+            if not pose.skin:
+                instances.append(geometry.instance(self.device, pose))
+                continue
+            material_key = key, pose.skin
+            if material_key not in surface_offsets:
+                texture = self._alias_texture(pose.skin)
+                count = len(alias_triangles(pose.model)) if texture is not None else 0
+                end = surface_count + count
+                if (
+                    texture is not None
+                    and end <= SHADOW_ONLY_INSTANCE
+                    and FRAME_BYTES + end * self.surface_stride * 16 <= self.world.size
+                ):
+                    surface_blocks.append(geometry.surfaces(pose, texture, self.surface_stride))
+                    surface_offsets[material_key] = surface_count
+                    surface_count = end
+                else:
+                    surface_offsets[material_key] = SHADOW_ONLY_INSTANCE
+            offset = surface_offsets[material_key]
+            if pose.primary and offset != SHADOW_ONLY_INSTANCE:
+                self.primary_aliases.add(pose.entity_id)
+            instances.append(geometry.instance(self.device, pose, offset))
 
         # Retain unused poses for reuse, with a map-wide bound on their storage.
         excess = len(self.alias_geometry) - MAX_ENTITIES
@@ -425,6 +494,13 @@ class WorldTracer:
             retired = [key for key in self.alias_geometry if key not in requested]
             for key in retired[:excess]:
                 self.retired_aliases.append(self.alias_geometry.pop(key))
+        surface_data = b"".join(surface_blocks)
+        if surface_data != self.alias_surface_data:
+            if surface_data:
+                with self.world.mapped() as mapped:
+                    start = self.static_world_bytes
+                    mapped[start : start + len(surface_data)] = surface_data
+            self.alias_surface_data = surface_data
         return b"".join(instances), tuple(changed)
 
     def _brush_data(self, brushes: Sequence[BrushInstance]) -> bytes:
@@ -456,10 +532,11 @@ class WorldTracer:
         brushes: Sequence[BrushInstance],
         aliases: Sequence[AliasShadow],
     ) -> bool:
+        previous_surfaces = self.alias_surface_data
         alias_data, changed = self._alias_data(aliases)
         data = self._brush_data(brushes) + alias_data
         if not changed and data == self.previous_instances:
-            return False
+            return self.alias_surface_data != previous_surfaces
         if len(data) > self.instance_buffer.size:
             raise ValueError("Model instance count exceeds the Vulkan scene capacity")
         with self.instance_buffer.mapped() as mapped:
@@ -476,6 +553,7 @@ class WorldTracer:
         lights: Sequence[DynamicLight] = (),
         *,
         denoise: bool = True,
+        reflections: bool = True,
         brushes: Sequence[BrushInstance] = (),
         aliases: Sequence[AliasShadow] = (),
     ) -> bytes:
@@ -485,6 +563,7 @@ class WorldTracer:
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
         frame[HISTORY_ROW, 1] = denoise
         frame[-1, 0] = self.has_normal_maps
+        frame[-1, 1] = self.has_specular and reflections
         frame_data = frame.tobytes()
         stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:

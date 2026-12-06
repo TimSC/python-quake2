@@ -5,6 +5,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -14,6 +15,7 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.gl3 import batching, hmm
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3.state import DrawCommand, DrawFlag
+from quake2.client.scene import Entity
 from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared import vectors
@@ -246,6 +248,11 @@ class EntityDrawing:
         else:
             printing.error(ERR_DROP, "Bad modeltype")
 
+    def draw_opaque_entities(self, entities: Sequence[Entity]) -> None:
+        for entity in entities:
+            if not entity.flags & RF_TRANSLUCENT:
+                self._draw_entity(entity)
+
     def draw_entities(self) -> None:
         """The solid entities, then the translucent ones (unsorted), then the
         models' shadows."""
@@ -253,9 +260,7 @@ class EntityDrawing:
             return
         self.reset_shadow_alias_models()
         entities = self.view.refdef.entities[:self.view.refdef.num_entities]
-        for entity in entities:
-            if not entity.flags & RF_TRANSLUCENT:
-                self._draw_entity(entity)
+        self.draw_opaque_entities(entities)
         self.batch.draw()  # the solid ones first
 
         GL.glDepthMask(GL.GL_FALSE)

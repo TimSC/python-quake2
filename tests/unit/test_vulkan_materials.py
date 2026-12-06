@@ -18,6 +18,7 @@ def test_grouped_materials_and_comments() -> None:
     assert materials["textures/one"] == materials["textures/two"]
     assert materials["textures/one"].texture_base == "overrides/*.tga"
     assert materials["textures/two"].base_factor == 2.5
+    assert materials["textures/two"].roughness_override == 0.5
     assert materials["textures/three"].base_factor == 1.0
     assert materials["textures/three"].emissive_factor == 0.25
 
@@ -38,7 +39,7 @@ def test_map_overrides_and_pack_lookup() -> None:
         library = RtxMaterials(archive, "base1")
         material, base, emissive, normal = library.get("stone")
         assert material.base_factor == 3
-        assert base is not None and base.shape == (4, 8, 3)
+        assert base is not None and base.shape == (4, 8, 4)
         np.testing.assert_array_equal(base, emissive)
         assert normal is None
         assert library.get("missing")[1:] == (None, None, None)
@@ -90,5 +91,53 @@ def test_normal_map_downsampling_keeps_rgb_when_metalness_is_zero() -> None:
     Image.new("RGBA", (1024, 16), (64, 128, 255, 0)).save(image, format="TGA")
     with ZipArchive(write_zip({"textures/stone_n.tga": image.getvalue()})) as archive:
         _, _, _, normals = RtxMaterials(archive, "base1").get("stone")
-    assert normals is not None and normals.shape == (8, 512, 3)
-    np.testing.assert_array_equal(normals[0, 0], [64, 128, 255])
+    assert normals is not None and normals.shape == (8, 512, 4)
+    np.testing.assert_array_equal(normals[0, 0], [64, 128, 255, 0])
+
+
+def test_specular_fields_keep_roughness_sentinel_and_chrome_kind() -> None:
+    materials = parse_materials(
+        b"textures/ordinary:\nroughness_override -1\nspecular_factor 0.25\n"
+        b"textures/shiny:\nkind CHROME\nmetalness_factor 0.6\nroughness_override 0.15\n",
+    )
+    ordinary = materials["textures/ordinary"]
+    assert ordinary.roughness_override == -1
+    assert ordinary.specular_factor == 0.25 and not ordinary.chrome
+    shiny = materials["textures/shiny"]
+    assert shiny.chrome and shiny.metalness_factor == 0.6
+    assert shiny.roughness_override == 0.15
+
+
+def test_packed_atlas_retains_roughness_and_metalness() -> None:
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import TEXTURE, box_room
+
+    def picture(rgba: tuple[int, int, int, int]) -> bytes:
+        stream = io.BytesIO()
+        Image.new("RGBA", (4, 4), rgba).save(stream, format="TGA")
+        return stream.getvalue()
+
+    name = f"textures/{TEXTURE}"
+    bsp = box_room()
+    with (
+        ZipArchive(write_zip({})) as stock,
+        ZipArchive(
+            write_zip(
+                {
+                    f"{name}.tga": picture((255, 255, 255, 32)),
+                    f"{name}_n.tga": picture((128, 128, 255, 192)),
+                    "materials/baseq2.mat": f"{name}:\nroughness_override 0.25\nmetalness_factor 0.5\n".encode(),
+                }
+            )
+        ) as overrides,
+    ):
+        surfaces, texels = _world_data(
+            stock.read,
+            bsp,
+            [world_mesh(bsp)],
+            RtxMaterials(overrides, "base1"),
+        )
+    assert texels[1] >> 24 == 32
+    assert texels[17] >> 24 == 192
+    np.testing.assert_array_equal(surfaces[0, 6], [1.0, 0.5, 0.25, 0.0])

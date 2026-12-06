@@ -8,41 +8,53 @@ from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 
 
-def create_query_pipeline(
+def create_query_pipelines(
     device: ComputeDevice,
     lifetime: ExitStack,
     scene: Any,
-    shader: bytes,
-    storage: list[Buffer],
-) -> tuple[Any, Any, Any]:
-    """Bind one scene and its storage buffers to a compute shader."""
+    shaders: tuple[bytes, ...],
+    storage_sets: tuple[tuple[Buffer, ...], ...],
+    *,
+    reflections: bool = False,
+) -> list[tuple[tuple[Any, Any, Any], ...]]:
+    """Create each shader pipeline once, then bind it to every buffer set."""
     vk = device.vk
-    descriptor_types = (
-        vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-        *[vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] * len(storage),
-    )
-    bindings = [
-        vk.VkDescriptorSetLayoutBinding(
-            binding=index,
-            descriptorType=kind,
-            descriptorCount=1,
-            stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT,
-        )
-        for index, kind in enumerate(descriptor_types)
-    ]
+    storage_count = len(storage_sets[0])
+    set_count = len(storage_sets)
     layout = vk.vkCreateDescriptorSetLayout(
         device.handle,
-        vk.VkDescriptorSetLayoutCreateInfo(pBindings=bindings),
+        vk.VkDescriptorSetLayoutCreateInfo(
+            pBindings=[
+                vk.VkDescriptorSetLayoutBinding(
+                    binding=index,
+                    descriptorType=kind,
+                    descriptorCount=1,
+                    stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+                )
+                for index, kind in enumerate(
+                    (
+                        vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                        *[vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] * storage_count,
+                    )
+                )
+            ]
+        ),
         None,
     )
     lifetime.callback(vk.vkDestroyDescriptorSetLayout, device.handle, layout, None)
     pool = vk.vkCreateDescriptorPool(
         device.handle,
         vk.VkDescriptorPoolCreateInfo(
-            maxSets=1,
+            maxSets=set_count,
             pPoolSizes=[
-                vk.VkDescriptorPoolSize(type=descriptor_types[0], descriptorCount=1),
-                vk.VkDescriptorPoolSize(type=descriptor_types[1], descriptorCount=len(storage)),
+                vk.VkDescriptorPoolSize(
+                    type=vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                    descriptorCount=set_count,
+                ),
+                vk.VkDescriptorPoolSize(
+                    type=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    descriptorCount=storage_count * set_count,
+                ),
             ],
         ),
         None,
@@ -50,36 +62,34 @@ def create_query_pipeline(
     lifetime.callback(vk.vkDestroyDescriptorPool, device.handle, pool, None)
     descriptors = vk.vkAllocateDescriptorSets(
         device.handle,
-        vk.VkDescriptorSetAllocateInfo(
-            descriptorPool=pool,
-            pSetLayouts=[layout],
-        ),
+        vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout] * set_count),
     )
     acceleration = vk.VkWriteDescriptorSetAccelerationStructureKHR(
         accelerationStructureCount=1,
         pAccelerationStructures=[scene],
     )
-    writes = [
-        vk.VkWriteDescriptorSet(
-            pNext=vk.ffi.addressof(acceleration),
-            dstSet=descriptors[0],
-            dstBinding=0,
-            descriptorCount=1,
-            descriptorType=descriptor_types[0],
-        ),
-    ]
-    for index, buffer in enumerate(storage, start=1):
-        buffer_info = vk.VkDescriptorBufferInfo(buffer=buffer.handle, range=buffer.size)
-        writes.append(
+    for bound, storage in zip(descriptors, storage_sets, strict=True):
+        writes = [
             vk.VkWriteDescriptorSet(
-                dstSet=descriptors[0],
-                dstBinding=index,
+                pNext=vk.ffi.addressof(acceleration),
+                dstSet=bound,
+                dstBinding=0,
                 descriptorCount=1,
-                descriptorType=descriptor_types[index],
-                pBufferInfo=[buffer_info],
+                descriptorType=vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+            ),
+        ]
+        for index, buffer in enumerate(storage, start=1):
+            buffer_info = vk.VkDescriptorBufferInfo(buffer=buffer.handle, range=buffer.size)
+            writes.append(
+                vk.VkWriteDescriptorSet(
+                    dstSet=bound,
+                    dstBinding=index,
+                    descriptorCount=1,
+                    descriptorType=vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    pBufferInfo=[buffer_info],
+                )
             )
-        )
-    vk.vkUpdateDescriptorSets(device.handle, len(writes), writes, 0, None)
+        vk.vkUpdateDescriptorSets(device.handle, len(writes), writes, 0, None)
 
     pipeline_layout = vk.vkCreatePipelineLayout(
         device.handle,
@@ -87,27 +97,47 @@ def create_query_pipeline(
         None,
     )
     lifetime.callback(vk.vkDestroyPipelineLayout, device.handle, pipeline_layout, None)
-    module = vk.vkCreateShaderModule(
-        device.handle,
-        vk.VkShaderModuleCreateInfo(codeSize=len(shader), pCode=shader),
-        None,
-    )
-    lifetime.callback(vk.vkDestroyShaderModule, device.handle, module, None)
-    stage = vk.VkPipelineShaderStageCreateInfo(
-        stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
-        module=module,
-        pName="main",
-    )
-    pipelines = vk.vkCreateComputePipelines(
-        device.handle,
-        vk.ffi.NULL,
-        1,
-        [vk.VkComputePipelineCreateInfo(stage=stage, layout=pipeline_layout)],
-        None,
-    )
-    pipeline = pipelines[0]
-    lifetime.callback(vk.vkDestroyPipeline, device.handle, pipeline, None)
-    return pipeline, pipeline_layout, descriptors
+    specialization = None
+    if reflections:
+        enabled = vk.ffi.new("uint32_t *", 1)
+        specialization = vk.VkSpecializationInfo(
+            pMapEntries=[vk.VkSpecializationMapEntry(constantID=0, offset=0, size=4)],
+            dataSize=4,
+            pData=enabled,
+        )
+    pipelines = []
+    for shader in shaders:
+        module = vk.vkCreateShaderModule(
+            device.handle,
+            vk.VkShaderModuleCreateInfo(codeSize=len(shader), pCode=shader),
+            None,
+        )
+        try:
+            stage = vk.VkPipelineShaderStageCreateInfo(
+                stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
+                module=module,
+                pName="main",
+                pSpecializationInfo=vk.ffi.addressof(specialization)
+                if specialization is not None
+                else None,
+            )
+            pipeline = vk.vkCreateComputePipelines(
+                device.handle,
+                vk.ffi.NULL,
+                1,
+                [vk.VkComputePipelineCreateInfo(stage=stage, layout=pipeline_layout)],
+                None,
+            )[0]
+            lifetime.callback(vk.vkDestroyPipeline, device.handle, pipeline, None)
+            pipelines.append(pipeline)
+        finally:
+            vk.vkDestroyShaderModule(device.handle, module, None)
+
+    passes = []
+    for descriptor in descriptors:
+        bound = vk.ffi.new("VkDescriptorSet[]", [descriptor])
+        passes.append(tuple((pipeline, pipeline_layout, bound) for pipeline in pipelines))
+    return passes
 
 
 def dispatch_query(

@@ -1,6 +1,8 @@
 #version 460
 #extension GL_EXT_ray_query : require
 
+layout(constant_id = 0) const bool SPECULAR_PIPELINE = false;
+
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
 layout(std430, set = 0, binding = 2) readonly buffer World {
@@ -39,6 +41,16 @@ layout(std430, set = 0, binding = 5) writeonly buffer History {
 
 layout(std430, set = 0, binding = 6) readonly buffer PreviousHistory {
     SurfaceSample previous_history[];
+};
+
+// The optional reflection tail shares these buffers. The two views access
+// disjoint regions, with the typed diffuse history first.
+layout(std430, set = 0, binding = 5) writeonly buffer ReflectionHistory {
+    vec4 reflection_history[];
+};
+
+layout(std430, set = 0, binding = 6) readonly buffer PreviousReflectionHistory {
+    vec4 previous_reflection_history[];
 };
 
 float accumulate_history(
@@ -88,7 +100,7 @@ float accumulate_history(
 
 const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
-const int SURFACE_VECTORS = 6;
+const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 7 : 6;
 const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
 
 vec2 surface_uv(int surface, vec3 point) {
@@ -96,10 +108,10 @@ vec2 surface_uv(int surface, vec3 point) {
                 dot(vec4(point, 1.0), triangles[surface + 2]));
 }
 
-vec3 texture_pixel(uvec3 layout_data, vec2 uv) {
+vec4 texture_pixel(uvec3 layout_data, vec2 uv) {
     uvec2 texel = min(uvec2(fract(uv) * vec2(layout_data.yz)), layout_data.yz - 1u);
     uint packed = texels[layout_data.x + texel.y * layout_data.y + texel.x];
-    return unpackUnorm4x8(packed).rgb;
+    return unpackUnorm4x8(packed);
 }
 
 vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
@@ -121,7 +133,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     tangent = normalize(tangent) * sign(dot(tangent, u));
     vec3 bitangent = cross(geometric, tangent);
     bitangent *= sign(dot(bitangent, v));
-    vec3 texel = texture_pixel(layout_data, surface_uv(surface, local_point));
+    vec3 texel = texture_pixel(layout_data, surface_uv(surface, local_point)).rgb;
     // Q2RTX stores tangent-space X and Y biased to [0, 1] and Z unsigned.
     vec3 mapped = tangent * (texel.x * 2.0 - 1.0)
                 + bitangent * (texel.y * 2.0 - 1.0)
@@ -176,7 +188,7 @@ bool occluded(vec3 origin, vec3 direction, float limit) {
 }
 
 vec3 texture_color(uvec3 layout_data, vec2 uv) {
-    return pow(texture_pixel(layout_data, uv), vec3(2.2));
+    return pow(texture_pixel(layout_data, uv).rgb, vec3(2.2));
 }
 
 vec3 albedo(int surface, vec3 point) {
@@ -284,6 +296,122 @@ vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) 
     return weight * emitted_color(emitter, position, base);
 }
 
+vec3 schlick(vec3 f0, float cosine) {
+    float grazing = clamp(1.0 - cosine, 0.0, 1.0);
+    return mix(f0, vec3(1.0), grazing * grazing * grazing * grazing * grazing);
+}
+
+float ggx_visibility(float cosine, float alpha_squared) {
+    return 2.0 * cosine / (cosine + sqrt(alpha_squared + (1.0 - alpha_squared) * cosine * cosine));
+}
+
+vec3 specular_dynamic_lighting(
+    vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0,
+    float no_v, float roughness
+) {
+    vec3 radiance = vec3(0.0);
+    // Give point lights a finite highlight width below the subpixel scale.
+    float alpha_squared = pow(max(0.15, roughness), 4.0);
+    for (int index = 0; index < int(right.w); ++index) {
+        vec4 source = lights[index * 2];
+        vec3 delta = source.xyz - point;
+        float distance = length(delta);
+        float power = max(0.0, source.w - distance - 52.0) / 256.0;
+        if (power <= 0.0 || distance <= 0.25) {
+            continue;
+        }
+        vec3 direction = delta / distance;
+        float no_l = dot(normal, direction);
+        if (no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
+            continue;
+        }
+        vec3 half_vector = normalize(view + direction);
+        float no_h = max(0.0, dot(normal, half_vector));
+        float denominator = 1.0 + (alpha_squared - 1.0) * no_h * no_h;
+        float distribution = alpha_squared / max(1e-6, 3.1415927 * denominator * denominator);
+        float visibility = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared);
+        float weight = min(4.0, distribution * visibility / max(1e-4, 4.0 * no_v));
+        if (power * weight > 0.001 &&
+            !occluded(point + geometric * 0.125, direction, distance - 0.125)) {
+            radiance += lights[index * 2 + 1].rgb * power * weight
+                       * schlick(f0, max(0.0, dot(view, half_vector)));
+        }
+    }
+    return radiance;
+}
+
+vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, inout uint seed) {
+    float distance;
+    vec3 local_point, normal, hit_geometric;
+    vec3 origin = point + geometric * 0.125;
+    int hit = trace(origin, direction, 16384.0, 0x03, distance, local_point, normal, hit_geometric);
+    if (hit == MISS) {
+        return sky(direction);
+    }
+    if (hit == SHADOW_ONLY_HIT) {
+        return vec3(0.0);
+    }
+    vec3 hit_point = origin + direction * distance;
+    vec3 base = albedo(hit, local_point);
+    return emitted_color(hit, local_point, base) + base * max(
+        vec3(0.0), polygon_lighting(hit_point, normal, hit_geometric, seed)
+                  + dynamic_lighting(hit_point, normal, hit_geometric)
+    );
+}
+
+vec4 reflect_material(
+    int surface, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
+    inout vec3 diffuse_color, inout uint seed
+) {
+    vec4 settings = triangles[surface + 6];
+    uvec3 normal_map = floatBitsToUint(triangles[surface + 5].xyz);
+    vec2 uv = surface_uv(surface, local_point);
+    float metallic = settings.w;
+    if (normal_map.y != 0u) {
+        metallic = max(metallic, clamp(texture_pixel(normal_map, uv).a * settings.y, 0.0, 1.0));
+    }
+    if (metallic <= 0.0 && settings.x <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, -1.0);
+    }
+    vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
+    vec3 f0 = mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
+    float roughness = max(texture_pixel(floatBitsToUint(triangles[surface + 3].xyz), uv).a,
+                          settings.z);
+    float no_v = dot(normal, view);
+    if (no_v <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, -1.0);
+    }
+    diffuse_color *= (1.0 - metallic) * (1.0 - schlick(f0, no_v));
+
+    // Sample one microfacet from the GGX distribution. For smooth materials
+    // use the geometric mirror direction without adding sample noise.
+    vec3 half_vector = normal;
+    float alpha_squared = pow(roughness, 4.0);
+    if (roughness > 0.05) {
+        float sample_u = sample_random(seed);
+        float phi = 6.2831853 * sample_random(seed);
+        float cos_theta = sqrt((1.0 - sample_u) / (1.0 + (alpha_squared - 1.0) * sample_u));
+        float sin_theta = sqrt(max(0.0, 1.0 - cos_theta * cos_theta));
+        vec3 axis = abs(normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+        vec3 tangent = normalize(cross(axis, normal));
+        half_vector = normalize(normal * cos_theta + tangent * (sin_theta * cos(phi))
+                              + cross(normal, tangent) * (sin_theta * sin(phi)));
+    }
+
+    float vo_h = dot(view, half_vector);
+    vec3 direction = reflect(-view, half_vector);
+    float no_l = dot(normal, direction);
+    vec3 direct = specular_dynamic_lighting(point, normal, geometric, view, f0, no_v, roughness);
+    if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
+        return vec4(max(direct, vec3(0.0)), roughness);
+    }
+    // GGX BRDF times cosine, divided by the reflected-ray sampling density.
+    float weight = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared)
+                 * vo_h / max(1e-4, no_v * dot(normal, half_vector));
+    vec3 radiance = reflected_lighting(point, geometric, direction, seed);
+    return vec4(max(direct + radiance * schlick(f0, vo_h) * min(weight, 4.0), vec3(0.0)), roughness);
+}
+
 void main() {
     uvec2 pixel = gl_GlobalInvocationID.xy;
     uvec2 size = uvec2(origin_width.w, forward_height.w);
@@ -304,6 +432,7 @@ void main() {
     vec3 point = origin;
     float lamp = 0.0;
     vec3 emission = vec3(0.0);
+    vec4 reflection = vec4(0.0, 0.0, 0.0, -1.0);
     if (surface >= 0) {
         point = origin + direction * distance;
         color = albedo(surface, local_point);
@@ -338,9 +467,23 @@ void main() {
         }
         lighting = max(vec3(0.0), (direct + indirect) / float(sample_count)
                                                + dynamic_lighting(point, normal, geometric));
+        if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+            reflection = reflect_material(surface, local_point, point, normal, geometric,
+                                          -direction, color, seed);
+        }
     }
     float history_count = accumulate_history(index, size, point, guide, color, lighting);
     history[index] = SurfaceSample(
         vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, 0.0)
     );
+    if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+        // Reflection data follows diffuse history only for maps with specular materials.
+        uint reflection_index = 4u * size.x * size.y + index;
+        // The reflected ray direction depends on the camera.
+        if (history_info.x == 1.0 && reflection.w >= 0.0) {
+            reflection.rgb = mix(previous_reflection_history[reflection_index].rgb, reflection.rgb,
+                                 1.0 / history_count);
+        }
+        reflection_history[reflection_index] = reflection;
+    }
 }

@@ -12,7 +12,7 @@ from quake2.client.renderer.vulkan.device import (
     VulkanDeviceError,
     open_compute_device,
 )
-from quake2.client.renderer.vulkan.query import create_query_pipeline, dispatch_query
+from quake2.client.renderer.vulkan.query import create_query_pipelines, dispatch_query
 
 
 def trace_triangle(device: ComputeDevice) -> tuple[int, int]:
@@ -33,7 +33,9 @@ def trace_triangle(device: ComputeDevice) -> tuple[int, int]:
         with result.mapped() as mapped:
             mapped[:] = b"\xff" * result.size
         shader = (Path(__file__).parent / "shaders" / "triangle.spv").read_bytes()
-        query = create_query_pipeline(device, lifetime, scene[1].handle, shader, [result])
+        query = create_query_pipelines(device, lifetime, scene[1].handle, (shader,), ((result,),))[
+            0
+        ][0]
         dispatch_query(device, query, (1, 1, 1), scene)
         with result.mapped() as mapped:
             hit, miss = struct.unpack("<2I", mapped[:])

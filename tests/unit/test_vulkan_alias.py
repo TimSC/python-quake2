@@ -1,12 +1,13 @@
 """The RTX shadow pose uses the model's existing GL3 interpolation."""
 
 import numpy as np
+import pytest
 
 from q2data.md2 import write_md2
 from quake2.client.renderer.files.models import load_md2
 from quake2.client.renderer.gl3.entities import entity_matrix
 from quake2.client.renderer.mesh import frame_lerp, lerp_vertices
-from quake2.client.renderer.vulkan.alias import alias_shadow
+from quake2.client.renderer.vulkan.alias import alias_shadow, alias_surfaces, alias_triangles
 from quake2.client.scene import Entity
 from tests.q2data.builders import cube_model
 
@@ -51,6 +52,25 @@ def test_bad_frame_uses_gl3_fallback_without_mutating_entity() -> None:
     assert (entity.frame, entity.oldframe) == (999, 1)
 
 
+def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
+    model = load_md2("*test", write_md2(cube_model()), [None], lambda *_: None)
+    assert model is not None
+    pose = alias_shadow(Entity(), model)
+    triangles = alias_triangles(model)
+    positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    points = positions[model.glcmds_xyz[triangles]]
+    for stride in (6, 7):
+        records = np.frombuffer(alias_surfaces(pose, (87, 16, 32), stride), "<f4")
+        records = records.reshape(-1, stride, 4)
+        uv = np.einsum("ijk,ilk->ijl", points, records[:, 1:3, :3])
+        uv += records[:, None, 1:3, 3]
+        np.testing.assert_allclose(uv, model.glcmds_st[triangles], atol=1e-6)
+        np.testing.assert_array_equal(
+            records[:, 3, :3].view("<u4"), np.tile([87, 16, 32], (len(records), 1))
+        )
+        np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
+
+
 def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() -> None:
     from types import SimpleNamespace
 
@@ -84,10 +104,41 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
     )
     settings = SimpleNamespace(
         alias_shadows=SimpleNamespace(value=1),
+        alias_models=SimpleNamespace(value=0),
         cvars=SimpleNamespace(r_drawentities=SimpleNamespace(value=1)),
+        notexture=None,
     )
 
     poses = PreviewRenderer._alias_shadows(settings, refdef)
     assert len(poses) == 1 and poses[0].model is header
     settings.alias_shadows.value = 0
     assert not PreviewRenderer._alias_shadows(settings, refdef)
+    model.skins[0] = SimpleNamespace(name="models/test/skin.pcx", has_alpha=True)
+    settings.alias_models.value = 1
+    poses = PreviewRenderer._alias_shadows(settings, refdef)
+    assert len(poses) == 1 and poses[0].skin == "models/test/skin.pcx" and not poses[0].primary
+    settings.alias_models.value = 2
+    poses = PreviewRenderer._alias_shadows(settings, refdef)
+    assert len(poses) == 1 and poses[0].primary and poses[0].entity_id == id(refdef.entities[0])
+    assert not PreviewRenderer._alias_shadows(settings, RefDef())
+
+
+def test_traced_alias_depth_precedes_rasterized_opaque_entities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from quake2.client.renderer.vulkan import main
+
+    raster, traced = Entity(), Entity()
+    renderer = object.__new__(main.PreviewRenderer)
+    renderer.traced_frame = True
+    renderer.tracer = SimpleNamespace(primary_aliases={id(traced)})
+    events = []
+    monkeypatch.setattr(main.GL, "glColorMask", lambda *mask: events.append(mask))
+    monkeypatch.setattr(renderer, "draw_alias_model", lambda entity: events.append(id(entity)))
+    monkeypatch.setattr(renderer, "_draw_entity", lambda entity: events.append(id(entity)))
+
+    renderer.draw_opaque_entities([raster, traced])
+
+    assert events == [(False,) * 4, id(traced), (True,) * 4, id(raster)]

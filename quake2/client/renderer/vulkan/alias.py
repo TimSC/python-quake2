@@ -1,4 +1,4 @@
-"""Prepare shadow geometry from the same MD2 poses used by GL3."""
+"""Prepare ray geometry and skin coordinates from the same MD2 poses used by GL3."""
 
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -31,6 +31,42 @@ class AliasShadow:
     model: AliasModel
     vertices: bytes
     transform: list[list[float]]
+    skin: str = ""
+    entity_id: int = 0
+    primary: bool = False
+
+
+def alias_triangles(model: AliasModel) -> np.ndarray:
+    if model.glcmds_tris is None:
+        model.glcmds_tris = fan_strip_triangles(model.glcmds_counts)
+    return np.asarray(model.glcmds_tris).reshape(-1, 3)
+
+
+def alias_surfaces(
+    pose: AliasShadow, texture: tuple[int, int, int], stride: int,
+) -> bytes:
+    """Build local-space UV gradients from the MD2 command vertices, including seams."""
+    triangles = alias_triangles(pose.model)
+    positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    points = positions[pose.model.glcmds_xyz[triangles]]
+    uv = pose.model.glcmds_st[triangles]
+    a = points[:, 1] - points[:, 0]
+    b = points[:, 2] - points[:, 0]
+    normal = np.cross(a, b)
+    squared_area = np.einsum("ij,ij->i", normal, normal)
+    # A collapsed triangle has no hit, but still needs a record for its primitive index.
+    divisor = np.where(squared_area > 0.0, squared_area, 1.0)[:, None]
+    dual_a = np.cross(b, normal) / divisor
+    dual_b = np.cross(normal, a) / divisor
+    gradient = ((uv[:, 1] - uv[:, 0])[:, :, None] * dual_a[:, None, :]
+                + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
+    surfaces = np.zeros((len(triangles), stride, 4), dtype="<f4")
+    surfaces[:, 0, :3] = normal / np.sqrt(divisor)
+    surfaces[:, 1:3, :3] = gradient
+    surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
+    surfaces[:, 3, :3].view("<u4")[:] = texture
+    surfaces[:, 3, 3] = 1.0
+    return surfaces.tobytes()
 
 
 def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
@@ -64,31 +100,43 @@ class AliasGeometry:
     build: AccelerationBuild
     address: int
     vertices: bytes
+    surface_texture: tuple[int, int, int] | None = None
+    surface_records: bytes = b""
 
     def update(self, device: ComputeDevice, vertices: bytes) -> None:
         """Replace vertex positions and schedule an in-place refit."""
         with self.buffer.mapped() as mapped:
             mapped[: len(vertices)] = vertices
         self.vertices = vertices
+        self.surface_texture = None
+        self.surface_records = b""
         self.build.info.mode = device.vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
         self.build.info.srcAccelerationStructure = self.build.handle
 
-    def instance(self, device: ComputeDevice, pose: AliasShadow) -> bytes:
-        # Alias triangles are present for shadow rays only. GL3 draws their skins.
+    def surfaces(self, pose: AliasShadow, texture: tuple[int, int, int], stride: int) -> bytes:
+        """Reuse packed surfaces when the pose and skin remain stationary."""
+        if self.surface_texture != texture:
+            self.surface_records = alias_surfaces(pose, texture, stride)
+            self.surface_texture = texture
+        return self.surface_records
+
+    def instance(
+        self, device: ComputeDevice, pose: AliasShadow, surface: int = SHADOW_ONLY_INSTANCE,
+    ) -> bytes:
+        mask = 0x03 if surface != SHADOW_ONLY_INSTANCE and pose.primary else 0x02
         return instance_data(
             device,
-            TriangleInstance(self.address, SHADOW_ONLY_INSTANCE, pose.transform, 0x02),
+            TriangleInstance(self.address, surface, pose.transform, mask),
         )
 
 
 def load_alias_geometry(device: ComputeDevice, pose: AliasShadow) -> AliasGeometry | None:
     """Allocate GPU buffers for a model with drawable triangles."""
     model = pose.model
-    if model.glcmds_tris is None:
-        model.glcmds_tris = fan_strip_triangles(model.glcmds_counts)
-    if not len(model.glcmds_tris):
+    triangles = alias_triangles(model)
+    if not len(triangles):
         return None
-    indices = np.asarray(model.glcmds_xyz[model.glcmds_tris], dtype="<u4")
+    indices = np.asarray(model.glcmds_xyz[triangles], dtype="<u4")
     with ExitStack() as resources:
         buffer, build = prepare_triangle_buffer(
             device,

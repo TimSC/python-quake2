@@ -166,11 +166,17 @@ resolution. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
 filtering and reprojection during motion. Both take effect in the next
 rendered frame. To try animated MD2 shadows, set `rtx_alias_shadows 1`.
 The default is 0 because the extra scene updates have a measurable cost.
+Use `set rtx_alias_models 1` to include textured animated models in
+secondary rays. Use `2` to also show eligible opaque MD2s in the traced
+camera view, or `0` to restore GL3 model color. The default is 0. The
+mode takes effect on the next frame.
 
 For Q2RTX world textures, run `set rtx_media /path/to/q2rtx_media.pkz`
 and `vid_restart`. The preview reads the archive separately from the
 engine filesystem. Set `rtx_media` to an empty string and restart to
-return to stock WALs. The headless preview accepts `--rtx-media`.
+return to stock WALs. Use `set rtx_reflections 0` for diffuse-only
+shading with the pack loaded. The headless preview accepts `--rtx-media`
+and `--no-reflections` for matching captures.
 
 The same world tracing code can write a PNG without a window. Add
 `--no-denoise` for a matching unfiltered image:
@@ -262,7 +268,34 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
   materials without switching away from Vulkan. On the RTX 3090, the
   validated 689-frame demo ran at 81.1 fps before the change, 81.2–82.5
   fps with stock textures after it, and 72.0 fps with the pack enabled.
-- **Remaining.** Native Vulkan presentation, ray-traced animated model color,
+- **Specular materials.** Q2RTX diffuse alpha supplies roughness and normal
+  alpha supplies metalness. The preview reads the corresponding overrides
+  and dielectric specular factor from material definitions. It traces
+  one reflection bounce and evaluates glossy highlights from dynamic
+  lights. It reuses reflection samples when the camera is stationary
+  and filters rough reflections while preserving sharp mirror detail.
+  Stock WAL maps keep their prior history and surface layouts. The
+  stock shader specializes out reflections, and a matched stock capture
+  was byte-identical. Live switching and synthetic Vulkan tests covered
+  mirror reflections, roughness and moving-light highlights. The two
+  frame histories share the trace and resolve pipelines. On the RTX
+  3090, the validated 689-frame demo ran at 81.2 fps before this change,
+  82.0–83.5 fps with stock textures after it, and 70.4 fps with the
+  media pack and reflections enabled.
+- **Animated MD2 color.** The ray scene uses GL3's interpolated pose,
+  selected skin and command-vertex UVs, including seams. Color is opt-in
+  for secondary rays and the camera view. GL3 still writes model depth
+  for composited objects. First-person models, translucent models, glow
+  and other special color passes keep their GL3 camera rendering. The
+  traced models use flat geometric normals and game skins. Missing skins
+  and the trace buffer limits fall back to GL3 camera color.
+  Synthetic Vulkan checks covered skin switching, an animated BLAS refit,
+  primary-ray visibility and a model's skin in a mirror. The live client
+  switched through both color modes and back on `base1`. In the last
+  validated 689-frame RTX 3090 run, mode 0 measured 78.4–81.2 fps,
+  mode 1 measured 66.5 fps and mode 2 measured 63.8 fps. The first
+  three measurements overlapped the trailing game smoke check.
+- **Remaining.** Native Vulkan presentation, smooth animated model normals,
   full Q2RTX material and shader layouts, per-cluster light lists, and the
   Q2RTX SVGF reconstruction passes remain to be ported. The C reference builds
   ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
@@ -292,3 +325,13 @@ The texture override change passed all 1,020 unit tests, strict type
 checks, the Yamagi harnesses and the game-data smoke cases. The
 engine-only static scan passed. The unscoped scan still reports
 pre-existing import errors in the local OpenGL examples.
+
+The specular material change passed all 1,023 unit tests, the type
+checks, the Yamagi harnesses and the game-data smoke cases. Synthetic
+Vulkan tests passed on the RTX 3090 and Mesa lavapipe.
+
+The animated model color change passed all 1,025 unit tests, Ruff, the
+type checks, the engine-only static scan, the Yamagi harnesses and the
+game-data smoke cases. The unscoped static check reported the existing
+local OpenGL example import errors. Vulkan validation covered the
+synthetic scene on the RTX 3090 and Mesa lavapipe.

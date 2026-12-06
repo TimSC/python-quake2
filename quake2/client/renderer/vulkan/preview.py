@@ -38,6 +38,7 @@ def main() -> int:
         "--size", type=int, nargs=2, default=(640, 480), metavar=("WIDTH", "HEIGHT")
     )
     parser.add_argument("--rtx-media", type=Path, help="Use a Q2RTX media archive for materials")
+    parser.add_argument("--no-reflections", action="store_true", help="Use diffuse lighting")
     parser.add_argument("--no-denoise", action="store_true", help="Show raw lighting")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
@@ -61,7 +62,11 @@ def main() -> int:
                 tracer = WorldTracer(
                     device, lifetime, fs.read, bsp, *args.size, overrides=overrides
                 )
-                pixels = tracer.frame(camera, denoise=not args.no_denoise)
+                pixels = tracer.frame(
+                    camera,
+                    denoise=not args.no_denoise,
+                    reflections=not args.no_reflections,
+                )
                 Image.frombytes("RGBA", tuple(args.size), pixels).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:
         sys.stderr.write(f"{error}\n")

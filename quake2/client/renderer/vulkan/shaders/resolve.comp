@@ -1,5 +1,7 @@
 #version 460
 
+layout(constant_id = 0) const bool SPECULAR_PIPELINE = false;
+
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 1) writeonly buffer Pixels {
     uint pixels[];
@@ -11,6 +13,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 up;
     vec4 lights[64];
     vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
 };
 
 struct SurfaceSample {
@@ -24,6 +28,10 @@ layout(std430, set = 0, binding = 5) readonly buffer History {
     SurfaceSample history[];
 };
 
+layout(std430, set = 0, binding = 5) readonly buffer ReflectionHistory {
+    vec4 reflection_history[];
+};
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = ivec2(origin_width.w, forward_height.w);
@@ -33,9 +41,16 @@ void main() {
     int index = pixel.y * size.x + pixel.x;
     SurfaceSample center = history[index];
     vec3 lighting = center.lighting.rgb;
+    int reflection_start = 4 * size.x * size.y;
+    vec4 specular = vec4(0.0, 0.0, 0.0, -1.0);
+    if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+        specular = reflection_history[reflection_start + index];
+    }
+    vec3 reflection = specular.rgb;
     float depth = center.normal_distance.w;
     if (depth >= 0.0 && history_info.y != 0.0) {
         float weights = 1.0;
+        float reflection_weights = 1.0;
         for (int y = -2; y <= 2; ++y) {
             for (int x = -2; x <= 2; ++x) {
                 ivec2 p = pixel + ivec2(x, y);
@@ -43,7 +58,8 @@ void main() {
                     any(greaterThanEqual(p, size))) {
                     continue;
                 }
-                SurfaceSample sample_value = history[p.y * size.x + p.x];
+                int neighbor = p.y * size.x + p.x;
+                SurfaceSample sample_value = history[neighbor];
                 float neighbor_depth = sample_value.normal_distance.w;
                 float alignment = dot(center.normal_distance.xyz, sample_value.normal_distance.xyz);
                 if (neighbor_depth < 0.0 || alignment < 0.95) {
@@ -56,13 +72,24 @@ void main() {
                                (1.0 + 0.35 * float(x * x + y * y));
                 lighting += sample_value.lighting.rgb * weight;
                 weights += weight;
+                // Keep mirror detail, only smoothing neighboring rough reflections.
+                if (SPECULAR_PIPELINE && specular.w > 0.18) {
+                    vec4 neighbor_reflection = reflection_history[reflection_start + neighbor];
+                    if (neighbor_reflection.w > 0.18) {
+                        float reflection_weight = weight * max(0.0, 1.0 - 4.0 *
+                            abs(specular.w - neighbor_reflection.w));
+                        reflection += neighbor_reflection.rgb * reflection_weight;
+                        reflection_weights += reflection_weight;
+                    }
+                }
             }
         }
         lighting /= weights;
+        reflection /= reflection_weights;
     }
 
     // Only filter illumination. The center pixel keeps its original texture sample.
-    vec3 radiance = center.emission.rgb + center.color.rgb * (lighting + center.color.w);
+    vec3 radiance = center.emission.rgb + reflection + center.color.rgb * (lighting + center.color.w);
     vec3 display_color = pow(radiance / (1.0 + radiance), vec3(1.0 / 2.2));
     pixels[index] = packUnorm4x8(vec4(display_color, 1.0));
 }
