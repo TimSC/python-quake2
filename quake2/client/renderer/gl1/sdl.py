@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any
 import OpenGL.GL as GL
 
 from quake2.client.renderer import gl_context
-from quake2.engine import printing, protocol, shared
+from quake2.engine import printing, protocol
 from quake2.platform import windowing
 from quake2.platform.windowing import Window, WindowError, WindowFlag
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

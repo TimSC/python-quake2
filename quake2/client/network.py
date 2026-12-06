@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING
 
 from quake2.client import state
 from quake2.client.vid import vid
-from quake2.engine import errors, printing, protocol, shared, vectors
-from quake2.engine import text as stringlib
+from quake2.engine import errors, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network, system
-from quake2.server import main as sv_main
+from quake2.shared import shared, vectors
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -256,7 +256,7 @@ class Connection:
 
         if printing.server_state():
             # a local server stops first (this is how saved games reconnect)
-            sv_main.server.shutdown("Server quit\n", False)
+            engine.server.shutdown("Server quit\n", False)
 
         engine.network.config(True)  # allow remote
         self.disconnect()

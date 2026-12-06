@@ -18,7 +18,7 @@ from quake2.client.renderer import mesh
 from quake2.client.renderer.gl3 import hmm
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model_h
-from quake2.engine import shared, vectors
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

@@ -12,10 +12,11 @@ from typing import Any
 
 from quake2.client.vid import vid
 from quake2.client.vid.icon import q2icon64
-from quake2.engine import printing, protocol, shared
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import windowing
 from quake2.platform.windowing import Fullscreen, Window, WindowError, WindowFlag
+from quake2.shared import shared
 
 DEFAULT_REFRESH_RATE = 60
 

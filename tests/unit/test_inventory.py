@@ -7,7 +7,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import inventory as cl_inventory, keyboard, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 def test_held_items_and_the_selected_ones_place():

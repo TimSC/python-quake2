@@ -20,7 +20,8 @@ from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.gl1 import qgl
 from quake2.client.renderer.gl1 import scrap as gl1_scrap
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

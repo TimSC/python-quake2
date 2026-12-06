@@ -21,10 +21,11 @@ import numpy as np
 from quake2.client import scene
 from quake2.client.particles import ParticleSystem
 from quake2.client.vid import vid
-from quake2.engine import printing, protocol, rand, shared, vectors
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.engine.shared import TempEvent
+from quake2.shared import rand, shared, vectors
+from quake2.shared.shared import TempEvent
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

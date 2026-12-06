@@ -15,7 +15,7 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer import warp
 from quake2.client.renderer.gl1 import polygons
 from quake2.client.renderer.gl1.warp_sine import WARP_SINE
-from quake2.engine import shared
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

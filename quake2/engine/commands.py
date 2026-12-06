@@ -13,8 +13,9 @@ import bisect
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from quake2.engine import protocol, shared
-from quake2.engine import text as stringlib
+from quake2.engine import protocol
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 BUFFER_SIZE = 32768        # the command buffer (and the deferred copy)
 MAX_LINE = 1024            # one command line, as Cbuf_Execute cuts it

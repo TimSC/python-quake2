@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
 from quake2.game import commands, local, utils
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SOLID_TRIGGER, SVF_NOCLIENT
 from quake2.game.player import weapon as p_weapon
+from quake2.shared import rand, shared, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

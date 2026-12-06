@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any
 from q2data import FormatError
 from q2data import md2 as q2md2
 from quake2.client import state
-from quake2.engine import filesystem, printing, protocol, shared, text
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.server import main as server_main
+from quake2.shared import shared, text
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -152,7 +152,7 @@ class Precacher:
         """The models, and the skins inside them; False when a download started."""
         p = self
         configstrings = self.client.level.configstrings
-        if not server_main.server.cvars.allow_download_models.value:
+        if not engine.server.cvars.allow_download_models.value:
             return True
         end = shared.CS_MODELS + shared.MAX_MODELS
         while p.check < end and configstrings[p.check]:
@@ -231,7 +231,7 @@ class Precacher:
     def _check_configstrings(self) -> bool:
         """The files the configstrings name; False when a download started."""
         p = self
-        cvars = server_main.server.cvars
+        cvars = engine.server.cvars
         cl = self.client.level
         if p.check == shared.CS_MODELS:
             # the map
@@ -259,7 +259,7 @@ class Precacher:
     def _check_map_files(self) -> bool:
         """The sky's sides and the map's textures; False when a download started."""
         p = self
-        cvars = server_main.server.cvars
+        cvars = engine.server.cvars
         allowed = cvars.allow_download.value and cvars.allow_download_maps.value
         if ENV_CNT < p.check < TEXTURE_CNT:
             if allowed:
@@ -308,7 +308,7 @@ class Precacher:
         self._set_url_style()
         if cls.state != state.ConnectionState.CONNECTED:
             return
-        if not server_main.server.cvars.allow_download.value and p.check < ENV_CNT:
+        if not engine.server.cvars.allow_download.value and p.check < ENV_CNT:
             p.check = ENV_CNT
         if not self._check_configstrings():
             return

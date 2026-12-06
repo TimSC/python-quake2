@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 from q2data import FormatError
 from q2data import pcx as q2pcx
-from quake2.engine import filesystem, md4, printing, shared, text
+from quake2.engine import filesystem, md4, printing
+from quake2.shared import shared, text
 
 # Jennell Jaquays' name, fixed in the quit screen: 98x11 palette indices of
 # baseq2's pics/quit.pcx, written at line 140, column 188 of its 320x240

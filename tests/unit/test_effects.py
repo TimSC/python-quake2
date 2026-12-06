@@ -10,8 +10,8 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import effects, lights, main, particles
 from quake2.client import muzzle_flashes
 from quake2.engine.engine import engine
-from quake2.engine import shared
-from quake2.engine import monster_flashes
+from quake2.shared import shared
+from quake2.shared import monster_flashes
 from quake2.engine.messages import SizeBuffer
 
 

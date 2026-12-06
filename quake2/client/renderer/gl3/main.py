@@ -40,7 +40,8 @@ from quake2.client.renderer.gl3 import model as gl3_model
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import surf as gl3_surf
 from quake2.client.renderer.gl3.state import reset_clear_color, vector
-from quake2.engine import printing, shared, text, vectors
+from quake2.engine import printing
+from quake2.shared import shared, text, vectors
 
 
 @dataclass(slots=True)

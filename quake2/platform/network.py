@@ -19,9 +19,10 @@ import sys
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import printing, shared
-from quake2.engine import text as stringlib
+from quake2.engine import printing
 from quake2.engine.protocol import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine

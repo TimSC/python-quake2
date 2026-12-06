@@ -11,13 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared
 from quake2.game import gibs, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.monsters import berserker_frames, common
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.sounds import Footsteps, Sounds
+from quake2.shared import rand, shared
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

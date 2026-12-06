@@ -19,9 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 from q2data import FormatError, archives
 from q2data import filesystem as q2fs
-from quake2.engine import glob, printing, protocol, shared, text
+from quake2.engine import glob, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import system
+from quake2.shared import shared, text
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine

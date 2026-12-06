@@ -10,9 +10,9 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import shared, text, vectors
 from quake2.game import combat, items, local, utils
 from quake2.game.edict import SOLID_NOT, SOLID_TRIGGER, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
+from quake2.shared import shared, text, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

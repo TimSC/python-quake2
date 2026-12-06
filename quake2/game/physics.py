@@ -24,12 +24,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine.vectors import ORIGIN
 from quake2.game import edict, local, utils
 from quake2.game.edict import SOLID_BSP, SOLID_NOT
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
+from quake2.shared import shared, vectors
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

@@ -17,17 +17,16 @@ from quake2.engine import (
     crc,
     entity_delta,
     filesystem,
-    infostring,
     messages,
     printing,
     protocol,
-    shared,
     usercmd_delta,
 )
-from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.server import main, state
+from quake2.shared import infostring, shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.server.main import Server

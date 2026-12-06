@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.vectors import ORIGIN, angle_mod
 from quake2.game import local, utils
+from quake2.shared import rand, shared, vectors
+from quake2.shared.vectors import ORIGIN, angle_mod
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

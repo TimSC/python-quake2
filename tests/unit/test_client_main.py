@@ -9,7 +9,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import state
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.engine.engine import engine
 
 

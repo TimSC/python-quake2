@@ -11,7 +11,7 @@ from quake2.client.menu import menu, videomenu
 from quake2.engine.engine import engine
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 @pytest.fixture

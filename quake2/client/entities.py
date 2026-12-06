@@ -19,8 +19,9 @@ from quake2.client import (
     state,
 )
 from quake2.client.vid import vid
-from quake2.engine import printing, protocol, rand, shared, text, vectors
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
+from quake2.shared import rand, shared, text, vectors
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

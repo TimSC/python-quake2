@@ -15,9 +15,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from quake2.engine import printing, protocol, shared
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
-from quake2.game import main as g_main
+from quake2.shared import shared
 
 # The port's own config directory (~/.yq2py), so its configs and saves don't
 # replace those of a Yamagi Quake II install in ~/.yq2. -cfgdir works as
@@ -202,12 +202,6 @@ def realpath(path: str) -> str | None:
 
 
 # ------------------------------------------------------------ the game
-
-
-def get_game_api(imports: Any) -> Any:
-    """The game's exports. Yamagi loads the game library from the search
-    path; here the game is a package."""
-    return g_main.get_game_api(imports)
 
 
 def unload_game() -> None:

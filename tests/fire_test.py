@@ -15,7 +15,7 @@ st = {"t0": None, "bolts": {}, "seq": 0, "fired": 0}
 def T(): return time.time() - st["t0"] if st["t0"] else 0
 
 pass
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.server import entities
 from quake2.server import context
 from quake2.server import main as server_main

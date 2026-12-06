@@ -11,17 +11,17 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import shared, vectors
-from quake2.engine import text as stringlib
-from quake2.engine.infostring import value_for_key
-from quake2.engine.shared import PRINT_CHAT, PRINT_HIGH
-from quake2.engine.text import caseless_equal
-from quake2.engine.vectors import ORIGIN
 from quake2.game import chase, items, local, spawn, utils
 from quake2.game.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
 from quake2.game.player import death
 from quake2.game.player import frames as player_h
 from quake2.game.player import hud as p_hud
+from quake2.shared import shared, vectors
+from quake2.shared import text as stringlib
+from quake2.shared.infostring import value_for_key
+from quake2.shared.shared import PRINT_CHAT, PRINT_HIGH
+from quake2.shared.text import caseless_equal
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

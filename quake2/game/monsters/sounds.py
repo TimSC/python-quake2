@@ -6,7 +6,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import rand, shared
+from quake2.shared import rand, shared
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

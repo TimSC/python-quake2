@@ -8,9 +8,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 import math
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.infostring import value_for_key
-from quake2.engine.shared import YAW
 from quake2.game import (
     commands,
     edict,
@@ -20,6 +17,9 @@ from quake2.game import (
     utils,
 )
 from quake2.game.player import client, frames
+from quake2.shared import rand, shared, vectors
+from quake2.shared.infostring import value_for_key
+from quake2.shared.shared import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

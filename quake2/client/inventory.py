@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 from quake2.client import key_numbers
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
-from quake2.engine import shared
-from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

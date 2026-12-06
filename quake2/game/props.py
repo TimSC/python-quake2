@@ -9,7 +9,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import rand, shared, vectors
 from quake2.game import combat, gibs, local, utils
 from quake2.game.edict import (
     SOLID_BBOX,
@@ -21,6 +20,7 @@ from quake2.game.edict import (
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
+from quake2.shared import rand, shared, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

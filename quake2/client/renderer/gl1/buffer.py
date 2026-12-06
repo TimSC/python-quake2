@@ -13,7 +13,8 @@ import numpy as np
 import OpenGL.GL as GL
 
 from quake2.client.renderer import shared as ref_shared
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.client.renderer.gl1.main import Gl1Renderer

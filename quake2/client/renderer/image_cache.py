@@ -12,7 +12,8 @@ from typing import Any
 import OpenGL.GL as GL
 
 from quake2.client.renderer.shared import ImageType
-from quake2.engine import printing, shared, text
+from quake2.engine import printing
+from quake2.shared import shared, text
 
 CROSSHAIRS = ("pics/ch1.pcx", "pics/ch2.pcx", "pics/ch3.pcx")
 

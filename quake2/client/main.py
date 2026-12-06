@@ -32,18 +32,11 @@ from quake2.client import (
 from quake2.client.curl import download as http_download
 from quake2.client.sound import music
 from quake2.client.vid import vid
-from quake2.engine import (
-    entity_delta,
-    filesystem,
-    infostring,
-    printing,
-    protocol,
-    shared,
-    vectors,
-)
-from quake2.engine import text as stringlib
+from quake2.engine import entity_delta, filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
+from quake2.shared import infostring, shared, vectors
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client import (
@@ -720,6 +713,15 @@ class Client:
         vid.video.shutdown()
         self.clear_entities()
         self.menus.stack.free()
+
+    def is_vsync_active(self) -> bool:
+        """Whether the renderer waits for the display (the frame's timing
+        follows the display's rate then)."""
+        return vid.is_vsync_active()
+
+    def refresh_rate(self) -> float:
+        """The display's refresh rate (only asked with vsync on)."""
+        return vid.refresh_rate()
 
 
 # The process's one client, as the window is the process's: the platform's

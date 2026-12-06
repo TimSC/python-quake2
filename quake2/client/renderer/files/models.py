@@ -20,7 +20,8 @@ from q2data import md2 as q2md2
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
+from quake2.shared import shared, vectors
 
 FindImage = Callable[[str, ref_shared.ImageType], Any]
 

@@ -989,3 +989,40 @@ by accident.
     the engine by its modules), the window system and the video and input
     backends, the game made for the server (`game.main.game`), libcurl's
     initialisation, and module-level scratch buffers and static tables.
+- [ ] **8. Layers: what may import what:** in progress.
+  - **Done, the server and the engine without the client:**
+    - The server reached the client by importing it (dropping the local
+      client, the loading plaque, the debug graph), so importing the
+      server loaded 24 client modules and pyglet. It goes through
+      `engine.client` now, as the engine's modules do; the client reaches
+      the server through `engine.server` (its shutdown, the download
+      cvars).
+    - The frame asks the client about vsync (`client.is_vsync_active()`,
+      `client.refresh_rate()`), not the video module.
+    - The server loads the game itself (`game.main.get_game_api`); the
+      platform layer no longer imports the game.
+  - **Done, `quake2/shared/`:** the modules the game shares with the engine,
+    as Yamagi's `src/common/shared/`: `shared`, `vectors`, `text`,
+    `infostring`, `rand` and `monster_flashes` moved out of `engine/`.
+    They import nothing else of the program; `infostring`'s refusals are
+    printed by the engine's console from inside the function, as Yamagi's
+    shared.c calls the `Com_Printf` of the program it is linked into.
+    - The random generator is `rand.generator()`, made when first used;
+      `engine.random` is the same one, so the sequences are unchanged.
+  - **Tests:** `tests/unit/test_layers.py` checks both rules: `quake2.shared`
+    imports only itself, the server and the engine don't import the
+    client, and importing the server loads no client module or pyglet.
+  - **Left:**
+    - The game still reaches the engine in two places: the passwords
+      through `engine.cvars` (the game's cvars would do), and the build's
+      date, system and architecture from `engine.protocol` (constants for
+      the save games). Then the game would use only `quake2.shared` and
+      `gi`, which `test_layers.py` could check.
+    - The game's random numbers: Yamagi's game library has its own copy of
+      the generator; the port's game and engine share one. Check the C
+      and the harness before changing it: the sequences would change.
+    - `shared/shared.py` (675 lines) holds the game API's structs, the
+      protocol's enums and some 250 constants; it could be split by topic.
+    - The 267 imports made inside functions, mostly in `client/main.py`,
+      `menu/menus.py`, `engine/engine.py` and `server/main.py`: they avoid
+      cycles through the modules that import those owners.

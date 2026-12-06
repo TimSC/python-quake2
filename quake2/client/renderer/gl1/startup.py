@@ -16,7 +16,8 @@ from quake2.client.renderer.gl1 import (
 )
 from quake2.client.renderer.gl1 import state as gl1_state
 from quake2.client.renderer.gl1 import warp as gl1_warp
-from quake2.engine import printing, protocol, text
+from quake2.engine import printing, protocol
+from quake2.shared import text
 
 if TYPE_CHECKING:
     pass

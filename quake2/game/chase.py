@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine.shared import PITCH, ROLL, YAW
-from quake2.engine.vectors import ORIGIN, angle_to_short, to_short
+from quake2.shared import shared, vectors
+from quake2.shared.shared import PITCH, ROLL, YAW
+from quake2.shared.vectors import ORIGIN, angle_to_short, to_short
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

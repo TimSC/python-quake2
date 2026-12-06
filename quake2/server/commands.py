@@ -13,12 +13,13 @@ import socket
 from typing import TYPE_CHECKING
 
 from q2data import demo as q2demo
-from quake2.engine import filesystem, infostring, printing, protocol, shared
-from quake2.engine import text as stringlib
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
 from quake2.server import main, save, send, state
+from quake2.shared import infostring, shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.server.main import Server

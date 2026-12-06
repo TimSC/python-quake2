@@ -15,7 +15,8 @@ from quake2.client.renderer import light
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import state
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

@@ -19,11 +19,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from q2data import demo as q2demo
-from quake2.engine import entity_delta, player_delta, printing, protocol, shared
+from quake2.engine import entity_delta, player_delta, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server import state as server_h
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.server.context import Server

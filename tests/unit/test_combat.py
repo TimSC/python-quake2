@@ -8,7 +8,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.game import main
 from quake2.game import combat, items
 from quake2.game import local

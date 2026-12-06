@@ -12,11 +12,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from quake2.engine import infostring, printing, protocol, rand, shared
-from quake2.engine import text as stringlib
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
 from quake2.server import main, state
+from quake2.shared import infostring, rand, shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.server.main import Server

@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.text import caseless_equal
 from quake2.game import (
     local,
     misc,
     utils,
 )
 from quake2.game.player import client
+from quake2.shared import rand, shared, vectors
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

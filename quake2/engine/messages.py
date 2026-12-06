@@ -13,8 +13,9 @@ from typing import Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors, vertex_normals
+from quake2.engine import vertex_normals
 from quake2.engine.protocol import NUMVERTEXNORMALS
+from quake2.shared import shared, vectors
 
 _SHORT = struct.Struct("<H")
 _SSHORT = struct.Struct("<h")

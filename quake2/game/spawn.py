@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING, Any
 from q2data import FormatError
 from q2data import entities as q2entities
 from q2data.entities import Entity
-from quake2.engine import shared
-from quake2.engine import text as stringlib
 from quake2.game import edict, local, utils
 from quake2.game.savegame import savegame
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

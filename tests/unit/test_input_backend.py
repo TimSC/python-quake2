@@ -11,7 +11,7 @@ from quake2.platform import windowing
 from quake2.platform.keys import Keycode, KeyMod, MouseButton, Scancode
 from quake2.client import key_numbers as kb
 from quake2.client.input import sdl2
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.engine.engine import engine
 
 

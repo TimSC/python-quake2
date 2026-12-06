@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from quake2.client import scene
-from quake2.engine import rand
+from quake2.shared import rand
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

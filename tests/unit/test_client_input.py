@@ -8,7 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import move_commands, main
 from quake2.client.input import sdl2
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 def test_to_short_cuts_toward_zero_and_wraps():

@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, text, vectors
 from quake2.game import combat, local
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER
+from quake2.shared import rand, shared, text, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

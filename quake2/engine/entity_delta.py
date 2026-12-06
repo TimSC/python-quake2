@@ -12,8 +12,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from quake2.engine import protocol, shared, vectors
+from quake2.engine import protocol
 from quake2.engine.messages import SizeBuffer
+from quake2.shared import shared, vectors
 
 U = protocol
 

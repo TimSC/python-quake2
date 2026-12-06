@@ -16,8 +16,9 @@ import numpy as np
 from q2data import md2 as q2md2
 from quake2.client import scene
 from quake2.client.renderer.normal_dots import NORMAL_DOTS
-from quake2.engine import messages, printing, shared
-from quake2.engine import vectors as mathlib
+from quake2.engine import messages, printing
+from quake2.shared import shared
+from quake2.shared import vectors as mathlib
 
 SHADEDOT_QUANT = 16  # the yaws the dot products are worked out for
 

@@ -13,9 +13,10 @@ import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import errors, filesystem, shared
+from quake2.engine import errors, filesystem
 from quake2.engine.engine import engine
 from quake2.platform import system
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine

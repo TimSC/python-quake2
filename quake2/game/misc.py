@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine.vectors import ORIGIN, to_short
 from quake2.game import combat, gibs, local, utils
 from quake2.game.edict import (
     SOLID_BBOX,
@@ -23,6 +21,8 @@ from quake2.game.edict import (
     SVF_NOCLIENT,
 )
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME
+from quake2.shared import shared, vectors
+from quake2.shared.vectors import ORIGIN, to_short
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

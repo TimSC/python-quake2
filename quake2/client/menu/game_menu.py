@@ -11,7 +11,6 @@ from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.server import main as sv_main
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -71,7 +70,7 @@ class ModsMenu:
             return
         if printing.server_state():
             # as killserver, but without latching the cvars
-            sv_main.server.shutdown("Server is changing games.\n", False)
+            engine.server.shutdown("Server is changing games.\n", False)
             engine.network.config(False)
         # through the command buffer, so a running server has time to shut down
         engine.commands.add_text(f"game {self.mods[index]}\n")

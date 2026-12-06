@@ -6,8 +6,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import shared, vectors
-from quake2.engine.vectors import ORIGIN
 from quake2.game import local, utils
 from quake2.game.edict import SOLID_BSP, SVF_NOCLIENT
 from quake2.game.local import FRAMETIME
@@ -23,6 +21,8 @@ from quake2.game.movers import (
     move_calc,
     start_sound,
 )
+from quake2.shared import shared, vectors
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

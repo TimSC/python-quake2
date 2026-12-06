@@ -6,7 +6,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import download, main
 from quake2.client import state as client_h
-from quake2.engine import shared
+from quake2.shared import shared
 from q2data import md2
 
 from tests.q2data.builders import cube_model
@@ -61,7 +61,7 @@ def test_model_skins_are_checked(requests, monkeypatch):
                         lambda name: (len(model), model) if name == "models/a/tris.md2"
                         else (-1, None))
     monkeypatch.setattr(main.client.http_downloads, "pending", lambda: False)
-    monkeypatch.setattr(download.server_main.server, "cvars",
+    monkeypatch.setattr(download.engine.server, "cvars",
                         type("Cvars", (), {"allow_download_models": type("C", (), {"value": 1})}))
     main.client.level.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"
     main.client.level.configstrings[shared.CS_MODELS + 3] = "*1"

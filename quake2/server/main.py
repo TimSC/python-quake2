@@ -24,22 +24,14 @@ import traceback
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import (
-    errors,
-    filesystem,
-    infostring,
-    printing,
-    protocol,
-    rand,
-    shared,
-    text,
-)
+from quake2.engine import errors, filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network, system
 from quake2.server import (
     context,
     state,
 )
+from quake2.shared import infostring, rand, shared, text
 
 if TYPE_CHECKING:
     from quake2.server import (

@@ -7,7 +7,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.engine.infostring import value_for_key
+from quake2.shared.infostring import value_for_key
 from quake2.game import main
 from quake2.game import server_commands
 from quake2.game.player import client as p_client

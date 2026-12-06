@@ -16,7 +16,7 @@ sys.argv = ["main.py"] + sys.argv[1:]
 
 from quake2.platform import system
 import OpenGL.GL as GL
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.client import main
 from quake2.client.renderer.gl3 import entities
 from quake2.game.player import client as p_client

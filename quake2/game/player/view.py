@@ -11,9 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared
-from quake2.engine.shared import PITCH, ROLL, YAW
-from quake2.engine.vectors import (
+from quake2.game import combat, items, local
+from quake2.game.player import frames
+from quake2.game.player import hud as p_hud
+from quake2.game.player import weapon as p_weapon
+from quake2.shared import rand, shared
+from quake2.shared.shared import PITCH, ROLL, YAW
+from quake2.shared.vectors import (
     ORIGIN,
     angle_vectors,
     dot_product,
@@ -21,10 +25,6 @@ from quake2.engine.vectors import (
     vector_ma,
     vector_normalize,
 )
-from quake2.game import combat, items, local
-from quake2.game.player import frames
-from quake2.game.player import hud as p_hud
-from quake2.game.player import weapon as p_weapon
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

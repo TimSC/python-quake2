@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
 from quake2.game import combat, items, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
 from quake2.game.monsters import ai
 from quake2.game.monsters import movement as m_move
+from quake2.shared import rand, shared, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

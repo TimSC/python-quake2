@@ -45,7 +45,8 @@ from quake2.client.renderer.gl1.state import (
     special_buffer,
     vector,
 )
-from quake2.engine import printing, protocol, shared, text, vectors
+from quake2.engine import printing, protocol
+from quake2.shared import shared, text, vectors
 
 
 @dataclass(slots=True)

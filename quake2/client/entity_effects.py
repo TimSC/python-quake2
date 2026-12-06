@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.client import effects, particles, state
-from quake2.engine import messages, protocol, rand, vectors
+from quake2.engine import messages, protocol
+from quake2.shared import rand, vectors
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

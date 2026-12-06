@@ -23,7 +23,7 @@ from quake2.platform.windowing import (KeyEvent, MouseButtonEvent, MouseMotionEv
                                        MouseWheelEvent, QuitEvent, TextEvent, WindowError,
                                        WindowEvent, WindowEventKind)
 from quake2.platform import system
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.engine.engine import engine
 from quake2.engine import printing
 from quake2.client.vid import vid

@@ -20,7 +20,8 @@ from quake2.client.renderer.block_alloc import BlockAllocator
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import entities
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

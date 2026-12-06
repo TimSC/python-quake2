@@ -7,7 +7,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import entities
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 @pytest.mark.parametrize(("effects", "time", "expected"), [

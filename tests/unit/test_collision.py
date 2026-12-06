@@ -7,7 +7,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import collision
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.engine.engine import engine
 from q2data import bsp as q2bsp
 

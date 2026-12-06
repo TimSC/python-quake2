@@ -19,8 +19,9 @@ import openal_py as al
 from quake2.client import state
 from quake2.client.sound import reverb_presets
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
 from quake2.engine.engine import engine
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     from quake2.client.sound.sound import SoundSystem

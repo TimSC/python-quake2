@@ -16,18 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 from quake2.client import state as client_h
 from quake2.client.input import sdl2
-from quake2.engine import (
-    crc,
-    printing,
-    protocol,
-    shared,
-    text,
-    usercmd_delta,
-    vectors,
-)
+from quake2.engine import crc, printing, protocol, usercmd_delta
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.engine.vectors import to_short
+from quake2.shared import shared, text, vectors
+from quake2.shared.vectors import to_short
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

@@ -9,7 +9,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import console, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 @pytest.mark.parametrize(("viewsize", "expected"), [

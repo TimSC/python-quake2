@@ -10,9 +10,10 @@ import struct
 import time
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import net_channel, printing, protocol, shared
+from quake2.engine import net_channel, printing, protocol
 from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine

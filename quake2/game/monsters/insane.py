@@ -9,8 +9,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import rand
-from quake2.engine.shared import ATTN_IDLE, CHAN_VOICE
 from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
@@ -31,6 +29,8 @@ from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict
+from quake2.shared import rand
+from quake2.shared.shared import ATTN_IDLE, CHAN_VOICE
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

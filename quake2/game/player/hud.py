@@ -7,10 +7,10 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import rand, shared, text
 from quake2.game import items, local, utils
 from quake2.game.edict import SOLID_NOT
 from quake2.game.player import client as p_client
+from quake2.shared import rand, shared, text
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

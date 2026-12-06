@@ -20,9 +20,10 @@ from q2data import pcx as q2pcx
 from quake2.client import state
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol, shared, text
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import system
+from quake2.shared import shared, text
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

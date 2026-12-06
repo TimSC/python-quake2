@@ -12,7 +12,8 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.gl1 import state as gl1_state
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

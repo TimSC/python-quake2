@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 from quake2.client.menu import qmenu
 from quake2.client.vid import vid
-from quake2.engine import shared
 from quake2.engine.engine import engine
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

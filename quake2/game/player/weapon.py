@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
 from quake2.game import items, local, utils
 from quake2.game import weapon as g_weapon
 from quake2.game.edict import SVF_NOCLIENT
 from quake2.game.player import frames
+from quake2.shared import rand, shared, vectors
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

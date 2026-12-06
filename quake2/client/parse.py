@@ -19,17 +19,12 @@ import numpy as np
 from quake2.client import state as client_h
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
-from quake2.engine import (
-    entity_delta,
-    player_delta,
-    printing,
-    shared,
-    vectors,
-)
+from quake2.engine import entity_delta, player_delta, printing
 from quake2.engine import protocol as common_h
-from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
+from quake2.shared import shared, vectors
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

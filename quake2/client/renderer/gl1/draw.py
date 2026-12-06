@@ -15,7 +15,8 @@ from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import image as gl1_image
 from quake2.client.renderer.gl1 import scrap
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

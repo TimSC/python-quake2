@@ -17,7 +17,8 @@ import numpy as np
 from q2data import FormatError
 from q2data import bsp as q2bsp
 from quake2.engine import crc as crc_mod
-from quake2.engine import filesystem, md4, printing, shared, vectors
+from quake2.engine import filesystem, md4, printing
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine

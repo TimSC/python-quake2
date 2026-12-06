@@ -11,8 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared
-from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
@@ -31,6 +29,8 @@ from quake2.game.monsters.common import swimmonster_start
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict
 from quake2.game.weapon import fire_hit
+from quake2.shared import rand, shared
+from quake2.shared.shared import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

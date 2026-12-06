@@ -20,10 +20,11 @@ import shutil
 import time
 from typing import TYPE_CHECKING
 
-from quake2.engine import filesystem, printing, shared
+from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import state
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.server.context import Server

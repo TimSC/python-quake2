@@ -10,9 +10,9 @@ KISS PRNG (c) 2011 Shinobu, modified by the Yamagi Quake II developers;
 public domain.
 """
 
-import numpy as np
+import functools
 
-from quake2.engine.engine import engine
+import numpy as np
 
 U64 = 0xFFFFFFFFFFFFFFFF
 QSIZE = 0x200000
@@ -85,23 +85,27 @@ class Kiss:
             self.randk()
 
 
+@functools.cache
+def generator() -> Kiss:
+    """The process's generator, made when first used (its table is 16 MB).
+    The engine and the game draw from this one: their sequences together are
+    what the demos and the harness's comparisons follow."""
+    return Kiss()
+
+
 def randk() -> int:
-    kiss = engine.random
-    return kiss.randk()
+    return generator().randk()
 
 
 def frandk() -> float:
     """0 to 1."""
-    kiss = engine.random
-    return (kiss.randk() & 32767) * (1.0 / 32767)
+    return (generator().randk() & 32767) * (1.0 / 32767)
 
 
 def crandk() -> float:
     """-1 to 1."""
-    kiss = engine.random
-    return (kiss.randk() & 32767) * (2.0 / 32767) - 1
+    return (generator().randk() & 32767) * (2.0 / 32767) - 1
 
 
 def randk_seed() -> None:
-    kiss = engine.random
-    kiss.seed()
+    generator().seed()

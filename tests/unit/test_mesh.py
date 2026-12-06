@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from quake2.client.renderer import mesh
-from quake2.engine import shared
+from quake2.shared import shared
 
 
 def entity(**kwargs):

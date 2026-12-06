@@ -12,8 +12,8 @@ from __future__ import annotations
 import bisect
 from collections.abc import Callable
 
-from quake2.engine import infostring, shared
-from quake2.engine import text as stringlib
+from quake2.shared import infostring, shared
+from quake2.shared import text as stringlib
 
 BASE_GAME = "baseq2"
 

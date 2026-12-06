@@ -6,8 +6,8 @@ info-string helpers, and the structs' copies."""
 import numpy as np
 import pytest
 
-from quake2.engine import infostring, vectors, text as stringlib
-from quake2.engine import shared
+from quake2.shared import infostring, vectors, text as stringlib
+from quake2.shared import shared
 
 
 def _hex(vector: np.ndarray) -> list[str]:

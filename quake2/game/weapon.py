@@ -16,14 +16,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.shared import Multicast, TempEvent
-from quake2.engine.vectors import ORIGIN
 from quake2.game import combat, gibs, local, utils
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER
 from quake2.game.local import SVC_TEMP_ENTITY
 from quake2.game.monsters import ai
 from quake2.game.player import weapon as p_weapon
+from quake2.shared import rand, shared, vectors
+from quake2.shared.shared import Multicast, TempEvent
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

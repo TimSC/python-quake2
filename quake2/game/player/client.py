@@ -13,13 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
-from quake2.engine.infostring import set_value_for_key, value_for_key
-from quake2.engine.shared import PITCH, ROLL, YAW
-from quake2.engine.text import caseless_equal
-from quake2.engine.vectors import angle_to_short, short_to_angle, to_short
 from quake2.game import (
     chase,
     edict,
@@ -34,6 +28,12 @@ from quake2.game.player import hud as p_hud
 from quake2.game.player import trail as p_trail
 from quake2.game.player import view as p_view
 from quake2.game.player import weapon as p_weapon
+from quake2.shared import shared, vectors
+from quake2.shared import text as stringlib
+from quake2.shared.infostring import set_value_for_key, value_for_key
+from quake2.shared.shared import PITCH, ROLL, YAW
+from quake2.shared.text import caseless_equal
+from quake2.shared.vectors import angle_to_short, short_to_angle, to_short
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

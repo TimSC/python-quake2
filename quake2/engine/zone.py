@@ -8,7 +8,8 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from dataclasses import dataclass
 
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 HEADER_SIZE = 8  # the C's zhead_t, counted in each block's size
 

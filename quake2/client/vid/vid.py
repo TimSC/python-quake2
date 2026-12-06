@@ -15,9 +15,10 @@ from PIL import Image
 from quake2.client import scene
 from quake2.client.renderer import interface
 from quake2.client.vid import window
-from quake2.engine import filesystem, printing, shared
-from quake2.engine import text as stringlib
+from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

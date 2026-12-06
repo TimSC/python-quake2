@@ -14,7 +14,7 @@ from quake2.client.renderer import mesh
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
 from quake2.client.renderer.gl1 import entities
 from quake2.client.renderer.gl1.state import StereoMode
-from quake2.engine import shared, vectors
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

@@ -14,7 +14,8 @@ from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.gl3 import batching, hmm
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3.state import DrawCommand, DrawFlag
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

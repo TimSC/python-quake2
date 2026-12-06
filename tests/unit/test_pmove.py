@@ -4,9 +4,9 @@ against the C on a real map)."""
 import numpy as np
 import pytest
 
-from quake2.engine import vectors
+from quake2.shared import vectors
 from quake2.engine.engine import engine
-from quake2.engine import shared
+from quake2.shared import shared
 
 GROUND = object()
 

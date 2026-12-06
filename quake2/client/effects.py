@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.client import particles, state, temp_entities
-from quake2.engine import rand, shared, vectors
+from quake2.shared import rand, shared, vectors
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

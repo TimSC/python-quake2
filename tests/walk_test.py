@@ -14,8 +14,8 @@ from quake2.platform import system
 
 pass
 from quake2.client import main
-from quake2.engine import shared
-from quake2.engine.vectors import angle_to_short, to_short
+from quake2.shared import shared
+from quake2.shared.vectors import angle_to_short, to_short
 from quake2.game import main as g_main
 from quake2.game.player import client as p_client
 from quake2.server import context

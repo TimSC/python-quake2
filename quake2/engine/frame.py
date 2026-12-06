@@ -9,17 +9,10 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TextIO
 
-from quake2.client.vid import vid
-from quake2.engine import (
-    errors,
-    frame_timing,
-    printing,
-    protocol,
-    rand,
-    shared,
-)
-from quake2.engine import text as stringlib
+from quake2.engine import errors, frame_timing, printing, protocol
 from quake2.platform import system
+from quake2.shared import rand, shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -309,9 +302,10 @@ class MainLoop:
             if cvars.cl_maxfps.value > 250:
                 self.engine.cvars.set_value("cl_maxfps", 250)
 
-            vsync = vid.is_vsync_active()
+            client = self.engine.client
+            vsync = client.is_vsync_active()
             is_async = cvars.cl_async.value != 0.0
-            rfps, pfps = frame_timing.target_rates(vsync, vid.refresh_rate() if vsync else 0,
+            rfps, pfps = frame_timing.target_rates(vsync, client.refresh_rate() if vsync else 0,
                                                    cvars.vid_maxfps.value, cvars.cl_maxfps.value,
                                                    is_async)
             clock = self.engine.clock

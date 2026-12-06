@@ -14,8 +14,9 @@ import numpy as np
 from quake2.client import state as client_state
 from quake2.client.sound.sfx import WavInfo
 from quake2.client.sound.vorbis import VorbisError, VorbisStream
-from quake2.engine import filesystem, printing, protocol, rand, shared
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.shared import rand, shared
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

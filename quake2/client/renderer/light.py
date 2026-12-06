@@ -12,7 +12,7 @@ import numpy as np
 
 from q2data import bsp as q2bsp
 from quake2.client.renderer import shared
-from quake2.engine import vectors
+from quake2.shared import vectors
 
 _NO_LIGHTMAP = shared.SURF_DRAWTURB | shared.SURF_DRAWSKY
 

@@ -27,11 +27,11 @@ if TYPE_CHECKING:
     from quake2.engine.netchan import Netchan
     from quake2.engine.player_movement import PlayerMovement
     from quake2.engine.printing import ConsoleOutput
-    from quake2.engine.rand import Kiss
     from quake2.engine.zone import Zone
     from quake2.platform.network import Network
     from quake2.platform.system import Platform
     from quake2.server.main import Server
+    from quake2.shared.rand import Kiss
 
 
 @dataclass(slots=True)
@@ -155,9 +155,9 @@ class Engine:
     @functools.cached_property
     def random(self) -> Kiss:
         """The engine's random numbers (Yamagi's KISS generator)."""
-        from quake2.engine.rand import Kiss
+        from quake2.shared import rand
 
-        return Kiss()
+        return rand.generator()
 
     @functools.cached_property
     def network(self) -> Network:
@@ -208,7 +208,8 @@ def _hooks() -> EngineHooks:
         printing.printf(text)
 
     def fatal_error(text: str) -> None:
-        from quake2.engine import printing, shared
+        from quake2.engine import printing
+        from quake2.shared import shared
         printing.error(shared.ERR_FATAL, text)
 
     def server_running() -> bool:

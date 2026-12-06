@@ -15,8 +15,8 @@ from typing import Any
 
 import numpy as np
 
-from quake2.engine import shared
 from quake2.game import local
+from quake2.shared import shared
 
 # edict.svflags
 SVF_NOCLIENT = 0x00000001  # not sent to clients, even with effects

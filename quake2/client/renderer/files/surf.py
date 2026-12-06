@@ -9,7 +9,7 @@ import numpy as np
 
 from q2data import bsp as q2bsp
 from quake2.client.renderer import shared
-from quake2.engine import vectors
+from quake2.shared import vectors
 
 # what mathlib.box_on_plane_side returns: a bit for each side the box is on
 BOX_FRONT = 1

@@ -9,10 +9,11 @@ from quake2.client import network as cl_network
 from quake2.client import state
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol, shared
-from quake2.engine import text as stringlib
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

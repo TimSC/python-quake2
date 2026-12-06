@@ -16,19 +16,11 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 import copy
 from typing import TYPE_CHECKING
 
-from quake2.client import main as client_main
-from quake2.engine import (
-    filesystem,
-    printing,
-    protocol,
-    rand,
-    shared,
-    text,
-    vectors,
-)
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
 from quake2.server import state as server_h
+from quake2.shared import rand, shared, text, vectors
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -285,8 +277,8 @@ class MapLoader:
         if self.server.persistent.initialized:
             self.server.shutdown("Server restarted\n", True)  # the clients reconnect
         else:
-            client_main.client.connection.drop()  # the local client is down
-            client_main.client.screen.begin_loading_plaque()
+            engine.client.connection.drop()  # the local client is down
+            engine.client.screen.begin_loading_plaque()
 
         engine.cvars.apply_latched()  # maxclients and the like
         self.server.persistent.initialized = True
@@ -353,7 +345,7 @@ class MapLoader:
 
         state = _MEDIA_STATES.get(level[-4:]) if len(level) > 4 else None
 
-        client_main.client.screen.begin_loading_plaque()  # for the local client
+        engine.client.screen.begin_loading_plaque()  # for the local client
         self.server.send.broadcast_command("changing\n")
         if state is not None:
             self.spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)

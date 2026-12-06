@@ -13,9 +13,10 @@ from quake2.client.input import sdl2
 from quake2.client.input.gyro import GyroSpace, LocalRoll
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
-from quake2.engine import printing, shared
+from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.platform import system
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

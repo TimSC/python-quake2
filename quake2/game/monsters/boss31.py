@@ -11,22 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import vectors
-from quake2.engine.monster_flashes import (
-    MONSTER_FLASH_OFFSET,
-    MZ2_JORG_BFG_1,
-    MZ2_JORG_MACHINEGUN_L1,
-    MZ2_JORG_MACHINEGUN_R1,
-)
-from quake2.engine.shared import (
-    ATTN_NORM,
-    CHAN_BODY,
-    CHAN_VOICE,
-    CONTENTS_LAVA,
-    CONTENTS_MONSTER,
-    CONTENTS_SLIME,
-    CONTENTS_SOLID,
-)
 from quake2.game import local
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.local import (
@@ -62,6 +46,22 @@ from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import monster_fire_bfg, monster_fire_bullet, walkmonster_start
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_yaw
+from quake2.shared import vectors
+from quake2.shared.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
+    MZ2_JORG_BFG_1,
+    MZ2_JORG_MACHINEGUN_L1,
+    MZ2_JORG_MACHINEGUN_R1,
+)
+from quake2.shared.shared import (
+    ATTN_NORM,
+    CHAN_BODY,
+    CHAN_VOICE,
+    CONTENTS_LAVA,
+    CONTENTS_MONSTER,
+    CONTENTS_SLIME,
+    CONTENTS_SOLID,
+)
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared
+from quake2.shared import rand, shared
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

@@ -13,9 +13,10 @@ import OpenGL.GL as GL
 from OpenGL.GL.ARB import debug_output
 
 from quake2.client.renderer import gl_context
-from quake2.engine import printing, protocol, shared
+from quake2.engine import printing, protocol
 from quake2.platform import windowing
 from quake2.platform.windowing import GLProfile, Window, WindowFlag
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

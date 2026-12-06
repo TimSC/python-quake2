@@ -10,8 +10,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 import functools
 from typing import Any
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.text import caseless_equal
 from quake2.game import (
     api,
     commands,
@@ -28,6 +26,8 @@ from quake2.game.player import client as p_client
 from quake2.game.player import hud as p_hud
 from quake2.game.player import view as p_view
 from quake2.game.savegame import savegame
+from quake2.shared import rand, shared, vectors
+from quake2.shared.text import caseless_equal
 
 
 class Game:

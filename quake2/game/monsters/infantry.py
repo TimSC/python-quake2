@@ -11,13 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, vectors
-from quake2.engine.monster_flashes import (
-    MONSTER_FLASH_OFFSET,
-    MZ2_INFANTRY_MACHINEGUN_1,
-    MZ2_INFANTRY_MACHINEGUN_2,
-)
-from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
@@ -44,6 +37,13 @@ from quake2.game.monsters.common import monster_fire_bullet, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
+from quake2.shared import rand, vectors
+from quake2.shared.monster_flashes import (
+    MONSTER_FLASH_OFFSET,
+    MZ2_INFANTRY_MACHINEGUN_1,
+    MZ2_INFANTRY_MACHINEGUN_2,
+)
+from quake2.shared.shared import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

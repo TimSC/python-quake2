@@ -22,13 +22,14 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 import numpy as np
 
-from quake2.engine import protocol, shared
-from quake2.engine import text as stringlib
+from quake2.engine import protocol
 from quake2.game import commands, edict, items, local
 from quake2.game.local import FieldType
 from quake2.game.player import client as p_client
 from quake2.game.savegame import layout
 from quake2.game.savegame.tables import fields, functions, names
+from quake2.shared import shared
+from quake2.shared import text as stringlib
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

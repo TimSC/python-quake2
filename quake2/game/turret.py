@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine.shared import PITCH, YAW
-from quake2.engine.vectors import ORIGIN
 from quake2.game import combat, items, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SOLID_BSP, SVF_MONSTER
 from quake2.game.monsters import ai, common, infantry
+from quake2.shared import shared, vectors
+from quake2.shared.shared import PITCH, YAW
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

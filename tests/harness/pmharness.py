@@ -6,9 +6,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import numpy as np
 
 pass
-from quake2.engine import collision, filesystem, vectors
-from quake2.engine import shared
-from quake2.engine import shared as shared_h
+from quake2.engine import collision, filesystem
+from quake2.shared import vectors
+from quake2.shared import shared
+from quake2.shared import shared as shared_h
 from quake2.engine.engine import engine
 
 

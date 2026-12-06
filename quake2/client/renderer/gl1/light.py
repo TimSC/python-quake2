@@ -16,7 +16,8 @@ from quake2.client.renderer import light
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl1 import buffer as gl1_buffer
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     pass

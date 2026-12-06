@@ -11,13 +11,14 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING
 
-from quake2.client import main as client_main
-from quake2.engine import printing, protocol, shared, vectors
+from quake2.engine import printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import api
+from quake2.game import main as game_main
 from quake2.platform import system
 from quake2.server import send, state, world
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     from quake2.server.context import Server
@@ -230,7 +231,7 @@ class GameInterface:
             "argv": engine.commands.arg,
             "args": lambda: engine.commands.args,
             "add_command_string": engine.commands.add_text,
-            "debug_graph": client_main.client.screen.debug_graph,
+            "debug_graph": lambda value, color: engine.client.screen.debug_graph(value, color),
             "set_area_portal_state": engine.collision.set_area_portal_state,
             "areas_connected": engine.collision.areas_connected,
         }.items():
@@ -244,7 +245,9 @@ class GameInterface:
 
         printing.printf("-------- game initialization -------\n")
 
-        game = self.server.game = system.get_game_api(self._game_imports())
+        # Yamagi loads the game library from the search path; here the game
+        # is a package
+        game = self.server.game = game_main.get_game_api(self._game_imports())
         if game.api_version != api.GAME_API_VERSION:
             printing.error(protocol.ERR_DROP, "game is version %d, not %d",
                                    game.api_version, api.GAME_API_VERSION)

@@ -19,8 +19,9 @@ from quake2.client import state
 from quake2.client.sound import backend as sound_backend
 from quake2.client.sound import music, openal
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
-from quake2.engine import filesystem, printing, protocol, shared, text, vectors
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
+from quake2.shared import shared, text, vectors
 
 if TYPE_CHECKING:
     from quake2.client.main import Client

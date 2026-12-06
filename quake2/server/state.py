@@ -14,8 +14,9 @@ from enum import IntEnum
 from typing import Any
 
 from q2data import bsp as q2bsp
-from quake2.engine import net_channel, protocol, shared
+from quake2.engine import net_channel, protocol
 from quake2.engine.messages import SizeBuffer
+from quake2.shared import shared
 
 MAX_MASTERS = 8
 LATENCY_COUNTS = 16

@@ -13,7 +13,8 @@ from typing import Any
 import numpy as np
 
 from quake2.client import scene
-from quake2.engine import net_channel, protocol, shared
+from quake2.engine import net_channel, protocol
+from quake2.shared import shared
 
 MAX_CLIENTWEAPONMODELS = 20  # Rogue's: upped from 16 for the chainfist
 CMD_BACKUP = 64  # commands kept, for very fast systems

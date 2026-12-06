@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import rand, shared, vectors
-from quake2.engine.shared import YAW
 from quake2.game import local, utils
 from quake2.game.edict import (
     SOLID_BBOX,
@@ -22,6 +20,8 @@ from quake2.game.edict import (
     SVF_MONSTER,
 )
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC, SVC_TEMP_ENTITY
+from quake2.shared import rand, shared, vectors
+from quake2.shared.shared import YAW
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

@@ -16,7 +16,8 @@ from quake2.client.renderer import image_cache
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.gl3 import state as local
-from quake2.engine import printing, shared
+from quake2.engine import printing
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     pass

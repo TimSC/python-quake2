@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from quake2.engine import printing, shared, vectors
+from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.game import edict
 from quake2.server import state
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     from quake2.server.context import Server

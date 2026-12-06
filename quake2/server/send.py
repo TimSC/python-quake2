@@ -15,17 +15,12 @@ import numpy as np
 
 from q2data import FormatError
 from q2data import demo as q2demo
-from quake2.engine import (
-    filesystem,
-    printing,
-    protocol,
-    shared,
-    vectors,
-)
+from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server import state
+from quake2.shared import shared, vectors
 
 if TYPE_CHECKING:
     from quake2.server.main import Server

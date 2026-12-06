@@ -18,11 +18,11 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import shared, vectors
-from quake2.engine.vectors import ORIGIN
 from quake2.game import combat, gibs
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.local import FL_TEAMSLAVE, FRAMETIME, MOD_CRUSH
+from quake2.shared import shared, vectors
+from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

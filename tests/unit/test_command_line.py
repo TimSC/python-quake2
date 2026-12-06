@@ -2,7 +2,8 @@
 
 import pytest
 
-from quake2.engine import command_line, printing, infostring
+from quake2.engine import command_line, printing
+from quake2.shared import infostring
 
 
 def test_the_arguments():

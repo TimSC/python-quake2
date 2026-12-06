@@ -9,10 +9,10 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import shared
 from quake2.game import local, utils
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.monsters import boss32_frames
+from quake2.shared import shared
 
 if TYPE_CHECKING:
     from quake2.game.main import Game

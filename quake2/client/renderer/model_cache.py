@@ -24,7 +24,7 @@ from q2data import md2 as q2md2
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.shared import Model, ModelType
-from quake2.engine import shared
+from quake2.shared import shared
 
 MAX_MOD_KNOWN = 512
 

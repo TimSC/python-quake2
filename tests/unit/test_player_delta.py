@@ -4,7 +4,7 @@ import pytest
 
 from quake2.engine import player_delta
 from quake2.engine import protocol
-from quake2.engine import shared
+from quake2.shared import shared
 from quake2.engine.messages import SizeBuffer
 
 C = protocol
