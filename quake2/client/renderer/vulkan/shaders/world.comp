@@ -15,6 +15,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 previous_forward;
     vec4 previous_right;
     vec4 previous_up;
+    vec4 material_info;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -29,6 +30,7 @@ struct SurfaceSample {
     vec4 lighting;
     vec4 normal_distance;
     vec4 color;
+    vec4 emission;
 };
 
 layout(std430, set = 0, binding = 5) writeonly buffer History {
@@ -86,10 +88,52 @@ float accumulate_history(
 
 const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
+const int SURFACE_VECTORS = 6;
 const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
 
+vec2 surface_uv(int surface, vec3 point) {
+    return vec2(dot(vec4(point, 1.0), triangles[surface + 1]),
+                dot(vec4(point, 1.0), triangles[surface + 2]));
+}
+
+vec3 texture_pixel(uvec3 layout_data, vec2 uv) {
+    uvec2 texel = min(uvec2(fract(uv) * vec2(layout_data.yz)), layout_data.yz - 1u);
+    uint packed = texels[layout_data.x + texel.y * layout_data.y + texel.x];
+    return unpackUnorm4x8(packed).rgb;
+}
+
+vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
+    if (material_info.x == 0.0) {
+        return geometric;
+    }
+    vec4 descriptor = triangles[surface + 5];
+    uvec3 layout_data = floatBitsToUint(descriptor.xyz);
+    if (layout_data.y == 0u || descriptor.w == 0.0) {
+        return geometric;
+    }
+
+    vec3 u = triangles[surface + 1].xyz;
+    vec3 v = triangles[surface + 2].xyz;
+    vec3 tangent = cross(v, geometric);
+    if (dot(tangent, tangent) < 1e-12 || abs(dot(tangent, u)) < 1e-12) {
+        return geometric;
+    }
+    tangent = normalize(tangent) * sign(dot(tangent, u));
+    vec3 bitangent = cross(geometric, tangent);
+    bitangent *= sign(dot(bitangent, v));
+    vec3 texel = texture_pixel(layout_data, surface_uv(surface, local_point));
+    // Q2RTX stores tangent-space X and Y biased to [0, 1] and Z unsigned.
+    vec3 mapped = tangent * (texel.x * 2.0 - 1.0)
+                + bitangent * (texel.y * 2.0 - 1.0)
+                + geometric * texel.z;
+    if (dot(mapped, mapped) < 1e-6) {
+        return geometric;
+    }
+    return normalize(mix(geometric, normalize(mapped), min(descriptor.w, 1.0)));
+}
+
 int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distance,
-          out vec3 local_point, out vec3 normal) {
+          out vec3 local_point, out vec3 normal, out vec3 geometric) {
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, mask,
                           origin, 0.05, direction, limit);
@@ -103,17 +147,20 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     if (instance_offset == SHADOW_ONLY_INSTANCE) {
         return SHADOW_ONLY_HIT;
     }
-    int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 4;
-    normal = triangles[surface].xyz;
+    int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
+    geometric = normalize(triangles[surface].xyz);
     if (instance_offset == 0) {
         local_point = origin + direction * distance;
+        normal = mapped_normal(surface, local_point, geometric);
     } else {
         local_point = rayQueryGetIntersectionObjectRayOriginEXT(query, true)
                     + rayQueryGetIntersectionObjectRayDirectionEXT(query, true) * distance;
-        normal = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true)) * normal;
+        mat3 transform = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
+        normal = transform * mapped_normal(surface, local_point, geometric);
+        geometric = transform * geometric;
     }
-    normal = normalize(normal);
-    if (dot(normal, direction) > 0.0) {
+    if (dot(geometric, direction) > 0.0) {
+        geometric = -geometric;
         normal = -normal;
     }
     return surface;
@@ -128,13 +175,24 @@ bool occluded(vec3 origin, vec3 direction, float limit) {
     return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
+vec3 texture_color(uvec3 layout_data, vec2 uv) {
+    return pow(texture_pixel(layout_data, uv), vec3(2.2));
+}
+
 vec3 albedo(int surface, vec3 point) {
-    ivec3 texture_info = ivec3(triangles[surface + 3].xyz);
-    vec2 uv = vec2(dot(vec4(point, 1.0), triangles[surface + 1]),
-                   dot(vec4(point, 1.0), triangles[surface + 2]));
-    ivec2 texel = ivec2(mod(floor(uv), vec2(texture_info.yz)));
-    uint packed = texels[texture_info.x + texel.y * texture_info.y + texel.x];
-    return pow(unpackUnorm4x8(packed).rgb, vec3(2.2));
+    vec4 material = triangles[surface + 3];
+    return texture_color(floatBitsToUint(material.xyz), surface_uv(surface, point))
+         * material.w;
+}
+
+vec3 emitted_color(int surface, vec3 point, vec3 base) {
+    float power = triangles[surface].w;
+    if (power <= 0.0) {
+        return vec3(0.0);
+    }
+    uvec3 light_map = floatBitsToUint(triangles[surface + 4].xyz);
+    vec3 color = light_map.y == 0u ? base : texture_color(light_map, surface_uv(surface, point));
+    return color * power;
 }
 
 float sample_random(inout uint seed) {
@@ -157,7 +215,7 @@ vec3 sky(vec3 direction) {
     return mix(vec3(0.08, 0.10, 0.14), vec3(0.35, 0.53, 0.80), max(direction.z, 0.0));
 }
 
-vec3 dynamic_lighting(vec3 point, vec3 normal) {
+vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric) {
     vec3 light_sum = vec3(0.0);
     for (int index = 0; index < int(right.w); ++index) {
         vec4 source = lights[index * 2];
@@ -170,10 +228,10 @@ vec3 dynamic_lighting(vec3 point, vec3 normal) {
         }
         vec3 direction = delta / distance;
         float cosine = dot(normal, direction);
-        if (cosine <= 0.0) {
+        if (cosine <= 0.0 || dot(geometric, direction) <= 0.0) {
             continue;
         }
-        if (!occluded(point + normal * 0.125, direction, distance - 0.125)) {
+        if (!occluded(point + geometric * 0.125, direction, distance - 0.125)) {
             light_sum += lights[index * 2 + 1].rgb * (power * cosine);
         }
     }
@@ -182,7 +240,7 @@ vec3 dynamic_lighting(vec3 point, vec3 normal) {
 
 // Q2RTX extracts emissive polygons from BSP surfaces. This preview samples
 // one global area distribution before introducing its per-cluster light lists.
-vec3 polygon_lighting(vec3 point, vec3 normal, inout uint seed) {
+vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
     int end = int(up.w);
     if (end == 0) {
         return vec3(0.0);
@@ -212,17 +270,18 @@ vec3 polygon_lighting(vec3 point, vec3 normal, inout uint seed) {
     vec3 direction = delta / distance;
     float receiving = max(dot(normal, direction), 0.0);
     float emitting = max(dot(normalize(triangles[emitter].xyz), -direction), 0.0);
-    if (receiving * emitting <= 0.0) {
+    if (receiving * emitting <= 0.0 || dot(geometric, direction) <= 0.0) {
         return vec3(0.0);
     }
-    if (occluded(point + normal * 0.125, direction, distance - 0.25)) {
+    if (occluded(point + geometric * 0.125, direction, distance - 0.25)) {
         return vec3(0.0);
     }
 
     float geometry = receiving * emitting / (distance * distance * 3.1415927);
     // Clamp rare high-energy samples to keep short histories stable.
     float weight = min(geometry * b.w, 4.0);
-    return weight * triangles[emitter].w * albedo(emitter, position);
+    vec3 base = albedo(emitter, position);
+    return weight * emitted_color(emitter, position, base);
 }
 
 void main() {
@@ -237,18 +296,19 @@ void main() {
                                                   - up.xyz * sample_position.y);
     vec3 origin = origin_width.xyz;
     float distance;
-    vec3 local_point, normal;
-    int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal);
+    vec3 local_point, normal, geometric;
+    int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal, geometric);
     vec3 lighting = sky(direction);
     vec3 color = vec3(1.0);
     vec4 guide = vec4(0.0, 0.0, 0.0, -1.0);
     vec3 point = origin;
     float lamp = 0.0;
+    vec3 emission = vec3(0.0);
     if (surface >= 0) {
         point = origin + direction * distance;
         color = albedo(surface, local_point);
-        guide = vec4(normal, distance);
-        float emission = triangles[surface].w;
+        guide = vec4(geometric, distance);
+        emission = emitted_color(surface, local_point, color);
         // A light at the preview camera keeps dark areas readable.
         lamp = 0.85 * max(dot(normal, -direction), 0.0)
                    / (1.0 + distance * distance / (192.0 * 192.0));
@@ -258,24 +318,29 @@ void main() {
         // The spatial filter handles moving frames that cannot reuse old lighting.
         int sample_count = (history_info.x == 2.0 || history_info.w != 0.0) ? 2 : 4;
         for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
-            direct += polygon_lighting(point, normal, seed);
+            direct += polygon_lighting(point, normal, geometric, seed);
             vec3 bounce = cosine_direction(normal, seed);
+            if (dot(bounce, geometric) <= 0.0) {
+                continue;
+            }
             float bounce_distance;
-            vec3 bounce_origin = point + 0.125 * normal;
-            vec3 bounce_local, bounce_normal;
+            vec3 bounce_origin = point + 0.125 * geometric;
+            vec3 bounce_local, bounce_normal, bounce_geometric;
             int hit = trace(bounce_origin, bounce, 16384.0, 0x03, bounce_distance,
-                            bounce_local, bounce_normal);
+                            bounce_local, bounce_normal, bounce_geometric);
             if (hit == MISS) {
                 indirect += sky(bounce);
             } else if (hit >= 0) {
                 vec3 bounce_point = bounce_origin + bounce * bounce_distance;
                 indirect += albedo(hit, bounce_local)
-                          * polygon_lighting(bounce_point, bounce_normal, seed);
+                          * polygon_lighting(bounce_point, bounce_normal, bounce_geometric, seed);
             }
         }
-        lighting = max(vec3(0.0), emission + (direct + indirect) / float(sample_count)
-                                               + dynamic_lighting(point, normal));
+        lighting = max(vec3(0.0), (direct + indirect) / float(sample_count)
+                                               + dynamic_lighting(point, normal, geometric));
     }
     float history_count = accumulate_history(index, size, point, guide, color, lighting);
-    history[index] = SurfaceSample(vec4(lighting, history_count), guide, vec4(color, lamp));
+    history[index] = SurfaceSample(
+        vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, 0.0)
+    );
 }

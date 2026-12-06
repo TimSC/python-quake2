@@ -30,15 +30,20 @@ from quake2.client.renderer.vulkan.alias import (
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
+from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
 from quake2.client.renderer.vulkan.query import create_query_pipeline, dispatch_query
 from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
-# std430: camera, two vec4s per light, history settings and previous camera.
+# std430: camera, two vec4s per light, history settings, previous camera and material flags.
 HISTORY_ROW = 4 + 2 * MAX_DLIGHTS
-FRAME_BYTES = (HISTORY_ROW + 5) * 16
+FRAME_BYTES = (HISTORY_ROW + 6) * 16
 HISTORY_LIMIT = 64
+SURFACE_VECTORS = 6
+HISTORY_BYTES_PER_PIXEL = 64
+
+type TextureDescriptor = tuple[int, int, int]
 
 
 def trace_size(width: int, height: int, percent: float | None) -> tuple[int, int]:
@@ -64,7 +69,7 @@ def _frame_data(
     lights: Sequence[DynamicLight],
     polygon_count: int = 0,
 ) -> np.ndarray:
-    frame = np.zeros((HISTORY_ROW + 5, 4), dtype="<f4")
+    frame = np.zeros((HISTORY_ROW + 6, 4), dtype="<f4")
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -88,49 +93,80 @@ def _frame_data(
 
 
 def _world_data(
-    read: Callable[[str], bytes], bsp: Bsp, meshes: Sequence[WorldMesh]
+    read: Callable[[str], bytes],
+    bsp: Bsp,
+    meshes: Sequence[WorldMesh],
+    overrides: RtxMaterials | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     try:
         palette = load_palette(read("pics/colormap.pcx"))
     except FileNotFoundError:
         palette = None
-    materials = np.zeros((len(bsp.texinfo), 3), dtype="<f4")
     texels = [np.array([0xFF888888], dtype="<u4")]
-    loaded: dict[str, tuple[int, int, int]] = {}
     next_offset = 1
+
+    def store(pixels: np.ndarray | None) -> TextureDescriptor:
+        nonlocal next_offset
+        if pixels is None:
+            return 0, 0, 0
+        height, width = pixels.shape[:2]
+        rgb = pixels[..., :3].astype(np.uint32)
+        texels.append(
+            (rgb[..., 0] | rgb[..., 1] << 8 | rgb[..., 2] << 16 | 0xFF000000)
+            .astype("<u4")
+            .ravel(),
+        )
+        descriptor = (next_offset, width, height)
+        next_offset += width * height
+        return descriptor
+
     material_indices = np.concatenate([mesh.material_indices for mesh in meshes])
-    for material in np.unique(material_indices):
-        name = bsp.texinfo["texture"][material].decode("latin-1")
+    loaded: dict[
+        str,
+        tuple[Material, TextureDescriptor, TextureDescriptor, TextureDescriptor, tuple[int, int]],
+    ] = {}
+    layouts = np.zeros((len(bsp.texinfo), 3, 4), dtype="<f4")
+    uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
+    radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
+    for index in np.unique(material_indices):
+        record = bsp.texinfo[index]
+        name = record["texture"].decode("latin-1")
         if name not in loaded:
             try:
-                texture = load_wal(read(f"textures/{name}.wal")) if palette is not None else None
+                texture = load_wal(read(f"textures/{name}.wal"))
             except FileNotFoundError:
                 texture = None
-            if texture is None or palette is None:
-                loaded[name] = (0, 1, 1)
-            else:
-                colors = palette[texture.pixels].astype(np.uint32)
-                texels.append(
-                    (colors[..., 0] | colors[..., 1] << 8 | colors[..., 2] << 16 | 0xFF000000)
-                    .astype("<u4")
-                    .ravel(),
-                )
-                loaded[name] = (next_offset, texture.width, texture.height)
-                next_offset += texture.width * texture.height
-        materials[material] = loaded[name]
-    # The shader stores the texture addresses alongside float UV axes in vec4s.
-    # Float32 encodes the integer addresses exactly up to this limit.
-    if next_offset > 2**24:
-        raise FormatError("BSP preview texture data exceeds the shader's address range")
+            material, replacement, light, normals = (
+                overrides.get(name) if overrides is not None else (Material(), None, None, None)
+            )
+            base = replacement
+            if base is None and texture is not None and palette is not None:
+                base = palette[texture.pixels]
+            size = (texture.width, texture.height) if texture else (1, 1)
+            if texture is None and base is not None:
+                size = (base.shape[1], base.shape[0])
+            loaded[name] = (material, store(base), store(light), store(normals), size)
+        material, base_desc, light_desc, normal_desc, size = loaded[name]
+        uv_dimensions[index] = size
+        layout = layouts[index]
+        layout.view("<u4")[0, :3] = base_desc if base_desc[1] else (0, 1, 1)
+        layout.view("<u4")[1, :3] = light_desc
+        layout.view("<u4")[2, :3] = normal_desc
+        layout[0, 3] = material.base_factor
+        layout[2, 3] = material.bump_scale
+        if record["flags"] & SurfaceFlags.LIGHT and (material.bsp_radiance or not light_desc[1]):
+            radiance[index] = np.clip(record["value"] / 1000.0, 0.0, 32.0)
+        elif light_desc[1]:
+            radiance[index] = material.default_radiance
+        radiance[index] *= material.emissive_factor if light_desc[1] else 1.0
 
-    triangles = np.zeros((len(material_indices), 4, 4), dtype="<f4")
-    texinfo = bsp.texinfo[material_indices]
+    triangles = np.zeros((len(material_indices), SURFACE_VECTORS, 4), dtype="<f4")
     triangles[:, 0, :3] = np.concatenate([mesh.normals for mesh in meshes])
-    # Quake II emissive surfaces carry the map compiler's light intensity.
-    emissive = (texinfo["flags"] & SurfaceFlags.LIGHT) != 0
-    triangles[emissive, 0, 3] = np.clip(texinfo["value"][emissive] / 1000.0, 0.0, 32.0)
-    triangles[:, 1:3, :] = texinfo["vecs"]
-    triangles[:, 3, :3] = materials[material_indices]
+    triangles[:, 0, 3] = radiance[material_indices]
+    triangles[:, 1:3, :] = (
+        bsp.texinfo["vecs"][material_indices] / uv_dimensions[material_indices, :, None]
+    )
+    triangles[:, 3:6, :] = layouts[material_indices]
     return triangles, np.concatenate(texels)
 
 
@@ -152,7 +188,7 @@ def _polygon_lights(mesh: WorldMesh, surfaces: np.ndarray) -> np.ndarray:
         packed[:, 0, 3] = probabilities.cumsum()
         packed[-1, 0, 3] = 1.0
         packed[:, 1, 3] = areas / probabilities
-        packed[:, 2, 3] = indices * 4
+        packed[:, 2, 3] = indices * SURFACE_VECTORS
     return packed
 
 
@@ -198,6 +234,8 @@ class WorldTracer:
         bsp: Bsp,
         width: int,
         height: int,
+        *,
+        overrides: RtxMaterials | None = None,
     ) -> None:
         self.device = device
         self.width = self.height = 0
@@ -211,7 +249,8 @@ class WorldTracer:
             raise FormatError("BSP has no triangles to trace")
         meshes = {f"*{index}": world_mesh(bsp, index) for index in range(1, len(bsp.models))}
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
-        surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()])
+        surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()], overrides)
+        self.has_normal_maps = bool(np.any(surfaces[:, 5, 1].view("<u4")))
         world = bytes(FRAME_BYTES) + surfaces.tobytes()
         polygons = _polygon_lights(mesh, surfaces[: len(mesh.indices)])
         self.polygon_count = len(polygons)
@@ -283,8 +322,9 @@ class WorldTracer:
         device = self.device
         vk = device.vk
         size = width * height * 4
+        history_size = width * height * HISTORY_BYTES_PER_PIXEL
         groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
-        if size * 12 > self.properties.limits.maxStorageBufferRange or any(
+        if history_size > self.properties.limits.maxStorageBufferRange or any(
             groups[axis] > self.properties.limits.maxComputeWorkGroupCount[axis]
             for axis in range(3)
         ):
@@ -296,7 +336,7 @@ class WorldTracer:
                 allocate_buffer(device, size, usage, host_visible=True),
             )
             history = [
-                resources.enter_context(allocate_buffer(device, size * 12, usage))
+                resources.enter_context(allocate_buffer(device, history_size, usage))
                 for _ in range(2)
             ]
             storage = [output, self.world, self.textures, self.light_polygons]
@@ -444,6 +484,7 @@ class WorldTracer:
             scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
         frame[HISTORY_ROW, 1] = denoise
+        frame[-1, 0] = self.has_normal_maps
         frame_data = frame.tobytes()
         stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:
@@ -458,7 +499,7 @@ class WorldTracer:
                 if mode != HistoryMode.RESET:
                     frame[HISTORY_ROW, 0] = mode
                     frame[HISTORY_ROW, 2] = self.sample_index
-                    frame[HISTORY_ROW + 1 :] = previous[:4]
+                    frame[HISTORY_ROW + 1 : HISTORY_ROW + 5] = previous[:4]
                 else:
                     self.sample_index = 0
             trace, resolve = self.passes[self.history_buffer]

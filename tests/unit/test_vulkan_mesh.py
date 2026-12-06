@@ -69,7 +69,7 @@ def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
 
     np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
     np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
-    np.testing.assert_array_equal(lights[:, 2, 3], [0, 8])
+    np.testing.assert_array_equal(lights[:, 2, 3], [0, 12])
 
 
 def test_trace_size_preserves_view_aspect_at_configured_scale() -> None:

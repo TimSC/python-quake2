@@ -4,7 +4,8 @@ from contextlib import ExitStack
 
 import OpenGL.GL as GL  # type: ignore[import-untyped]
 
-from q2data.bsp import load_bsp
+from q2data.archives import ZipArchive
+from q2data.bsp import Bsp, load_bsp
 from quake2.client.renderer.common import api
 from quake2.client.renderer.files.models import AliasModel
 from quake2.client.renderer.gl3.entities import rotation_zyx
@@ -20,6 +21,7 @@ from quake2.client.renderer.vulkan.device import (
     open_compute_device,
     vulkan_errors,
 )
+from quake2.client.renderer.vulkan.materials import RtxMaterials
 from quake2.client.renderer.vulkan.world import (
     BrushInstance,
     PreviewCamera,
@@ -62,6 +64,7 @@ class PreviewRenderer(Gl3Renderer):
         self.traced_brushes: set[int] = set()
         self.trace_scale: Cvar = imports.cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
         self.denoise: Cvar = imports.cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
+        self.media_pack: Cvar = imports.cvar_get("rtx_media", "", CVAR_ARCHIVE)
         self.alias_shadows: Cvar = imports.cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
 
     def init(self) -> bool:
@@ -103,17 +106,38 @@ class PreviewRenderer(Gl3Renderer):
         try:
             with vulkan_errors(device.vk), ExitStack() as resources:
                 bsp = load_bsp(self._read(f"maps/{map_name}.bsp"))
-                tracer = WorldTracer(
-                    device,
-                    resources,
-                    self._read,
-                    bsp,
-                    *trace_size(self.vid.width, self.vid.height, self.trace_scale.value),
-                )
+                tracer = self._load_world(device, resources, bsp, map_name)
                 self.map_resources = resources.pop_all()
                 self.tracer = tracer
         except (OSError, ValueError, VulkanDeviceError) as error:
             printing.printf(f"RTX preview could not load {map_name}: {error}\n")
+
+    def _load_world(
+        self,
+        device: ComputeDevice,
+        resources: ExitStack,
+        bsp: Bsp,
+        map_name: str,
+    ) -> WorldTracer:
+        size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
+        if self.media_pack.string:
+            try:
+                with ZipArchive(self.media_pack.string) as archive, ExitStack() as attempt:
+                    overrides = RtxMaterials(archive, map_name)
+                    with vulkan_errors(device.vk):
+                        tracer = WorldTracer(
+                            device,
+                            attempt,
+                            self._read,
+                            bsp,
+                            *size,
+                            overrides=overrides,
+                        )
+                    resources.enter_context(attempt.pop_all())
+                    return tracer
+            except (OSError, ValueError, VulkanDeviceError) as error:
+                printing.printf(f"RTX media pack unavailable, using stock materials: {error}\n")
+        return WorldTracer(device, resources, self._read, bsp, *size)
 
     def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
         self.traced_brushes.clear()

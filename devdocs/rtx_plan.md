@@ -167,6 +167,11 @@ filtering and reprojection during motion. Both take effect in the next
 rendered frame. To try animated MD2 shadows, set `rtx_alias_shadows 1`.
 The default is 0 because the extra scene updates have a measurable cost.
 
+For Q2RTX world textures, run `set rtx_media /path/to/q2rtx_media.pkz`
+and `vid_restart`. The preview reads the archive separately from the
+engine filesystem. Set `rtx_media` to an empty string and restart to
+return to stock WALs. The headless preview accepts `--rtx-media`.
+
 The same world tracing code can write a PNG without a window. Add
 `--no-denoise` for a matching unfiltered image:
 
@@ -237,11 +242,28 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
 - **Animated MD2 shadows.** The optional shadow pass uses the same
   interpolation, topology and orientation as GL3. Identical local poses
   share geometry and changed poses refit their acceleration structures
-  in place. Shadow rays see the animated silhouettes. GL3 still draws
-  the model skins and first-person weapons. Synthetic tests cover a shadow
-  moving with the pose and visibility remaining with GL3.
+  in place. The models block direct lights and diffuse bounce rays.
+  GL3 still draws their skins and the first-person weapon. Synthetic
+  and live tests verified animated shadows, sky occlusion and switching
+  the option in game. The validated demo ran at 71.9–74.3 fps with alias
+  shadows and 79.6–82.1 fps without them.
+- **Q2RTX texture overrides.** An optional media archive supplies world
+  diffuse, emissive and normal maps, including grouped definitions,
+  per-map overrides and texture scales. BSP texture coordinates keep
+  their logical WAL dimensions even when the replacements are larger.
+  The preview packs images up to 512 pixels per edge into its storage
+  buffer atlas. Normal maps affect shading while geometric normals
+  still guide visibility, ray offsets and denoising. Stock WALs provide
+  the fallback for missing textures or a pack that cannot be used.
+  A fixed `base1` view was pixel-identical with the pack disabled.
+  Synthetic Vulkan tests verified colored emission, light on a
+  neighboring wall and normal-map shading. The NVIDIA 1.8.1 pack
+  rendered in the live client, and a missing archive used stock
+  materials without switching away from Vulkan. On the RTX 3090, the
+  validated 689-frame demo ran at 81.1 fps before the change, 81.2–82.5
+  fps with stock textures after it, and 72.0 fps with the pack enabled.
 - **Remaining.** Native Vulkan presentation, ray-traced animated model color,
-  Q2RTX material and shader layouts, per-cluster light lists, and the
+  full Q2RTX material and shader layouts, per-cluster light lists, and the
   Q2RTX SVGF reconstruction passes remain to be ported. The C reference builds
   ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
   for its ray-query path.
@@ -265,3 +287,8 @@ scan reported zero problems.
 The moving-brush change passed 1,013 unit tests, the Yamagi harnesses and
 all game-data smoke cases. The engine-only static scan passed. The
 unscoped scan still reports the local `py-modern-opengl` import failures.
+
+The texture override change passed all 1,020 unit tests, strict type
+checks, the Yamagi harnesses and the game-data smoke cases. The
+engine-only static scan passed. The unscoped scan still reports
+pre-existing import errors in the local OpenGL examples.

@@ -17,6 +17,7 @@ struct SurfaceSample {
     vec4 lighting;
     vec4 normal_distance;
     vec4 color;
+    vec4 emission;
 };
 
 layout(std430, set = 0, binding = 5) readonly buffer History {
@@ -61,7 +62,7 @@ void main() {
     }
 
     // Only filter illumination. The center pixel keeps its original texture sample.
-    vec3 radiance = center.color.rgb * (lighting + center.color.w);
+    vec3 radiance = center.emission.rgb + center.color.rgb * (lighting + center.color.w);
     vec3 display_color = pow(radiance / (1.0 + radiance), vec3(1.0 / 2.2));
     pixels[index] = packUnorm4x8(vec4(display_color, 1.0));
 }

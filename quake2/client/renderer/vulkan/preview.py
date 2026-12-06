@@ -7,11 +7,13 @@ from pathlib import Path
 
 from PIL import Image
 
+from q2data.archives import ZipArchive
 from q2data.bsp import Bsp, load_bsp
 from q2data.entities import iter_entities
 from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
+from quake2.client.renderer.vulkan.materials import RtxMaterials
 from quake2.client.renderer.vulkan.world import PreviewCamera, WorldTracer
 
 
@@ -35,6 +37,7 @@ def main() -> int:
     parser.add_argument(
         "--size", type=int, nargs=2, default=(640, 480), metavar=("WIDTH", "HEIGHT")
     )
+    parser.add_argument("--rtx-media", type=Path, help="Use a Q2RTX media archive for materials")
     parser.add_argument("--no-denoise", action="store_true", help="Show raw lighting")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
@@ -51,7 +54,13 @@ def main() -> int:
             if args.angles is not None:
                 camera.angles = tuple(args.angles)
             with open_compute_device() as device, ExitStack() as lifetime:
-                tracer = WorldTracer(device, lifetime, fs.read, bsp, *args.size)
+                overrides = None
+                if args.rtx_media is not None:
+                    archive = lifetime.enter_context(ZipArchive(args.rtx_media))
+                    overrides = RtxMaterials(archive, args.map)
+                tracer = WorldTracer(
+                    device, lifetime, fs.read, bsp, *args.size, overrides=overrides
+                )
                 pixels = tracer.frame(camera, denoise=not args.no_denoise)
                 Image.frombytes("RGBA", tuple(args.size), pixels).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:

@@ -1,0 +1,101 @@
+"""Read diffuse, emissive and normal texture overrides from an optional Q2RTX pack."""
+
+import math
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+import numpy as np
+from PIL import Image
+
+from q2data.archives import ZipArchive
+from q2data.pictures import load_picture
+
+# Bound the packed storage-buffer atlas while retaining more detail than WALs.
+MAX_TEXTURE_EDGE = 512
+
+
+@dataclass(slots=True)
+class Material:
+    """The subset of Q2RTX material attributes consumed by the preview."""
+
+    texture_base: str = ""
+    texture_emissive: str = ""
+    texture_normals: str = ""
+    bump_scale: float = 1.0
+    base_factor: float = 1.0
+    emissive_factor: float = 1.0
+    default_radiance: float = 1.0
+    bsp_radiance: bool = True
+
+
+def parse_materials(data: bytes) -> dict[str, Material]:
+    """Read the Q2RTX groups of comma-separated names followed by attributes."""
+    definitions: dict[str, Material] = {}
+    names: list[str] = []
+    current = Material()
+    for line in data.decode("latin-1").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        if line.endswith((",", ":")):
+            if not names:
+                current = Material()
+            names.append(line[:-1].strip().lower())
+            if line.endswith(":"):
+                definitions.update((name, current) for name in names)
+                names.clear()
+            continue
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        key, value = fields
+        if key in {"texture_base", "texture_emissive", "texture_normals"}:
+            setattr(current, key, value)
+        elif key in {"base_factor", "emissive_factor", "default_radiance", "bump_scale"}:
+            try:
+                factor = float(value)
+            except ValueError:
+                continue
+            if math.isfinite(factor):
+                setattr(current, key, max(0.0, min(factor, 32.0)))
+        elif key == "bsp_radiance" and value in {"0", "1"}:
+            current.bsp_radiance = value == "1"
+    return definitions
+
+
+class RtxMaterials:
+    """A renderer-only asset source. Other engine files keep their search path."""
+
+    def __init__(self, archive: ZipArchive, map_name: str) -> None:
+        self.archive = archive
+        self.definitions: dict[str, Material] = {}
+        for name in ("materials/baseq2.mat", f"maps/{map_name}.mat"):
+            if name in archive:
+                self.definitions.update(parse_materials(archive.read(name)))
+
+    def get(
+        self,
+        texture: str,
+    ) -> tuple[Material, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+        name = f"textures/{texture}"
+        material = self.definitions.get(name.lower(), Material())
+        return (
+            material,
+            self._image(name, material.texture_base, ".tga"),
+            self._image(name, material.texture_emissive, "_light.tga"),
+            self._image(name, material.texture_normals, "_n.tga"),
+        )
+
+    def _image(self, name: str, override: str, suffix: str) -> np.ndarray | None:
+        if override == "0":
+            return None
+        path = override.replace("*", PurePosixPath(name).name) if override else name + suffix
+        if path not in self.archive:
+            return None
+        # The RTX alpha channels carry material data, not image coverage.
+        rgb = load_picture(self.archive.read(path)).pixels[..., :3]
+        if max(rgb.shape[:2]) > MAX_TEXTURE_EDGE:
+            picture = Image.fromarray(rgb)
+            picture.thumbnail((MAX_TEXTURE_EDGE, MAX_TEXTURE_EDGE), Image.Resampling.LANCZOS)
+            rgb = np.asarray(picture)
+        return rgb
