@@ -7,6 +7,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.limits import CS_MODELS, CS_NAME, CS_STATUSBAR, MAX_CONFIGSTRINGS, MAX_QPATH
 from quake2.server import context, init, save
 from quake2.server import main as server_main
+from tests.unit.shared_engine import engine
 
 Q = MAX_QPATH
 
@@ -25,8 +26,8 @@ def test_configstrings_round_trip_with_a_long_statusbar():
         f"i{CS_STATUSBAR}": statusbar,
         f"i{CS_MODELS + 1}": "maps/base1.bsp",
     })
-    server_main.server.level.configstrings[:] = strings
-    blob = server_main.server.saves.configstrings_blob()
+    engine.server.level.configstrings[:] = strings
+    blob = engine.server.saves.configstrings_blob()
     assert len(blob) == MAX_CONFIGSTRINGS * Q
     # as the C's array: the statusbar runs on into the following slots
     start = CS_STATUSBAR * Q

@@ -87,7 +87,9 @@ class Window:
             return False
         if not self.context.create(window, "GL3_InitContext()"):
             return False
-        self.context.check_msaa(self.cvars.r_msaa_samples.value)
+        samples = self.context.msaa_samples(self.cvars.r_msaa_samples.value)
+        if samples is not None:
+            self.ri.cvar_set_value("r_msaa_samples", samples)
         if self.config.stencil and not self.context.has_stencil():
             self.config.stencil = False
         self.set_vsync()

@@ -8,8 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client.menu import menu, videomenu
-from quake2.engine.engine import engine
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.engine.cvars import CvarRegistry
 from quake2.shared.game_api import CVAR_ARCHIVE
 
@@ -24,11 +23,11 @@ def video(monkeypatch):
         renderer=registry.get("vid_renderer", "gl1", 0)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(vid, "has_renderer", lambda name: name in ("gl1", "gl3"))
-    monkeypatch.setattr(main.client.screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(engine.client.screen, "menu_scale", lambda: 1)
     commands = []
     monkeypatch.setattr(engine.commands, "add_text", commands.append)
     monkeypatch.setattr(menu.MenuStack, "force_menu_off", lambda self: None)
-    video_menu = videomenu.VideoMenu(main.client)
+    video_menu = videomenu.VideoMenu(engine.client)
     return SimpleNamespace(menu=video_menu, registry=registry, commands=commands)
 
 

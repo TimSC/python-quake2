@@ -1,5 +1,5 @@
 from quake2.engine.engine import Engine, EngineHooks
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.shared.game_api import CVAR_USERINFO
 
 

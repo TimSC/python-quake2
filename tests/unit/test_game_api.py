@@ -7,10 +7,11 @@ import quake2.platform.system  # noqa: F401
 from quake2.game import api, main
 from quake2.server import main as server_main
 from quake2.shared import rand
+from tests.unit.shared_engine import engine
 
 
 def test_the_server_fills_every_import():
-    imports = server_main.server.game_interface._game_imports()
+    imports = engine.server.game_interface._game_imports()
     assert [f.name for f in dataclasses.fields(imports) if getattr(imports, f.name) is None] == []
 
 

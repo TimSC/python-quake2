@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from tests.unit.shared_engine import engine
 from quake2.client import move_commands, main
 from quake2.client.input import sdl2
 from quake2.shared.movement import UserCmd
@@ -65,21 +66,21 @@ def speed(value):
 
 
 def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
-    controls = move_commands.Controls(main.client)
+    controls = move_commands.Controls(engine.client)
     controls.cvars = move_commands.InputCvars(
         nodelta=speed(0), centertime=speed(0), upspeed=speed(200), forwardspeed=speed(200),
         sidespeed=speed(200), yawspeed=speed(140), pitchspeed=speed(150),
         anglespeedkey=speed(1.5), run=speed(1))
     controls.frame_msec = 1000
-    monkeypatch.setattr(main.client, "controls", controls)
+    monkeypatch.setattr(engine.client, "controls", controls)
     monkeypatch.setattr(sdl2.backend, "frame_time", 10000)
-    monkeypatch.setattr(main.client.persistent, "net_frame_time", 0.0)
-    monkeypatch.setattr(main.client.level, "viewangles", [10.7, -20.7, 0.0])
+    monkeypatch.setattr(engine.client.persistent, "net_frame_time", 0.0)
+    monkeypatch.setattr(engine.client.level, "viewangles", [10.7, -20.7, 0.0])
     # forward down for 337 ms of the frame, back for 153
     controls.buttons["forward"].msec = 337
     controls.buttons["back"].msec = 153
     cmd = UserCmd()
-    main.client.controls.base_move(cmd)
+    engine.client.controls.base_move(cmd)
     # 200 * 0.337 = 67.4 -> 67; 67 - 30.6 = 36.4 -> 36; doubled (running): 72.
     # Without the C's cuts it would be (67.4 - 30.6) * 2 = 73.6 -> 73.
     assert cmd.forwardmove == 72

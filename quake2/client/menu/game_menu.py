@@ -8,12 +8,12 @@ from quake2.client import key_numbers as kb
 from quake2.client import state
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import protocol
 from quake2.platform import system
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -42,6 +42,7 @@ class ModsMenu:
     """The mods (game directories) found, listed once and then kept."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.mods: list[str] = []
@@ -50,7 +51,7 @@ class ModsMenu:
 
     def find_mods(self) -> None:
         if not self.mods:
-            found = engine.filesystem.list_mods()
+            found = self.engine.filesystem.list_mods()
             self.mods = list(found)
 
     def free(self) -> None:
@@ -66,14 +67,14 @@ class ModsMenu:
 
     def _apply(self, _: object) -> None:
         index = self.list.curvalue
-        if not 0 <= index < len(self.mods) or menu.is_game(self.mods[index]):
+        if not 0 <= index < len(self.mods) or menu.is_game(self.engine.cvars, self.mods[index]):
             return
-        if printing.server_state():
+        if self.engine.frame_state.server_state:
             # as killserver, but without latching the cvars
-            engine.server.shutdown("Server is changing games.\n", False)
-            engine.network.config(False)
+            self.engine.server.shutdown("Server is changing games.\n", False)
+            self.engine.network.config(False)
         # through the command buffer, so a running server has time to shut down
-        engine.commands.add_text(f"game {self.mods[index]}\n")
+        self.engine.commands.add_text(f"game {self.mods[index]}\n")
         self.client.menus.stack.start_demo_loop = True  # the demos of the new game
         self.client.menus.stack.force_menu_off()
 
@@ -83,7 +84,8 @@ class ModsMenu:
         self.menu.items.clear()
         self.list.itemnames = [mod_display_name(mod) for mod in self.mods]
         self.list.curvalue = next(
-            (index for index, mod in enumerate(self.mods) if menu.is_game(mod)), 0)
+            (index for index, mod in enumerate(self.mods)
+             if menu.is_game(self.engine.cvars, mod)), 0)
         qmenu.add_item(self.menu, self.list)
         qmenu.add_item(self.menu, self.apply)
         self.client.menus.widgets.center_menu(self.menu)
@@ -101,13 +103,13 @@ MAX_SAVEPAGES = 4
 QUICKSAVE = -1  # the quicksave slot's number
 
 
-def _read_comment(path: str) -> str | None:
+def _read_comment(fs: "EngineFileSystem", path: str) -> str | None:
     """A save's comment (its server.ssv's first 32 bytes), None if there's no save."""
-    _, handle = filesystem.open_file(path, True)
+    _, handle = fs.open_file(path, True)
     if not handle:
         return None
-    data = bytes(filesystem.read(32, handle))
-    filesystem.close_file(handle)
+    data = bytes(fs.read(32, handle))
+    fs.close_file(handle)
     return data.split(b"\0")[0].decode("latin-1")
 
 
@@ -132,12 +134,12 @@ class SaveSlots:
     statusbar: str = ""
     deleting: bool = False  # asking whether to delete the slot at the cursor
 
-    def read(self) -> None:
-        comment = _read_comment("save/quick/server.ssv")
+    def read(self, fs: "EngineFileSystem") -> None:
+        comment = _read_comment(fs, "save/quick/server.ssv")
         self.quicksave_valid = comment is not None
         self.quicksave = "QUICKSAVE <empty>" if comment is None else quicksave_name(comment)
         for i in range(MAX_SAVESLOTS):
-            comment = _read_comment(f"save/save{self.page * MAX_SAVESLOTS + i}/server.ssv")
+            comment = _read_comment(fs, f"save/save{self.page * MAX_SAVESLOTS + i}/server.ssv")
             self.valid[i] = comment is not None
             self.comments[i] = "<empty>" if comment is None else comment
 
@@ -156,6 +158,7 @@ class SaveMenu:
     """The load or the save menu: the quicksave, then a page of slots."""
 
     def __init__(self, client: "Client", saving: bool) -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.saving = saving
@@ -168,7 +171,7 @@ class SaveMenu:
         self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = self.banner
         self.menu.items.clear()
-        slots.read()
+        slots.read(self.engine.filesystem)
         rows = [(QUICKSAVE, slots.quicksave, slots.quicksave_valid, 0)]
         rows += [(slots.page * MAX_SAVESLOTS + i, slots.comments[i], slots.valid[i], i * 10 + 20)
                  for i in range(MAX_SAVESLOTS)]
@@ -183,7 +186,8 @@ class SaveMenu:
 
     def _load(self, item: qmenu.MenuItem) -> None:
         slot = item.localdata[0]
-        engine.commands.add_text("load quick\n" if slot == QUICKSAVE else f"load save{slot}\n")
+        name = "quick" if slot == QUICKSAVE else f"save{slot}"
+        self.engine.commands.add_text(f"load {name}\n")
         self.client.menus.stack.force_menu_off()
 
     def _save(self, item: qmenu.MenuItem) -> None:
@@ -195,7 +199,7 @@ class SaveMenu:
                 f"This slot is reserved for\n{reserved}, so please select\nanother one.", 2000)
             self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
             return
-        engine.commands.add_text(f"save save{slot}\n")
+        self.engine.commands.add_text(f"save save{slot}\n")
         self.client.menus.stack.force_menu_off()
 
     def _ask_delete(self) -> None:
@@ -215,7 +219,7 @@ class SaveMenu:
         if menu_key in (kb.K_ENTER, ord("y"), ord("Y")):
             slot = item.localdata[0]
             name = "quick" if slot == QUICKSAVE else f"save{slot}"
-            system.remove_dir(f"{filesystem.gamedir()}/save/{name}/")
+            system.remove_dir(f"{self.engine.filesystem.gamedir}/save/{name}/")
             return True
         qmenu.set_status_bar(self.menu, slots.statusbar)
         return False
@@ -257,7 +261,7 @@ class SaveMenu:
 
     def open(self) -> None:
         slots = self.client.menus.slots
-        if self.saving and not printing.server_state():
+        if self.saving and not self.engine.frame_state.server_state:
             return  # not in a game
         slots.turn_page(0)
         self.build()
@@ -658,19 +662,20 @@ class GameMenus:
     """The game menu (new game, load, save) and the credits."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def _start_game(self, skill: str) -> qmenu.Hook:
         def callback(_: object) -> None:
-            engine.cvars.set("skill", skill, force=True)
+            self.engine.cvars.set("skill", skill, force=True)
             if self.client.persistent.state not in (state.ConnectionState.DISCONNECTED,
                                          state.ConnectionState.UNINITIALIZED):
                 self.client.connection.disconnect()
             self.client.level.server_count = -1  # no updates; the cinematic starts
             self.client.menus.stack.force_menu_off()
-            engine.cvars.set_value("deathmatch", 0)
-            engine.cvars.set_value("coop", 0)
-            engine.commands.add_text("loading ; killserver ; wait ; newgame\n")
+            self.engine.cvars.set_value("deathmatch", 0)
+            self.engine.cvars.set_value("coop", 0)
+            self.engine.commands.add_text("loading ; killserver ; wait ; newgame\n")
             self.client.persistent.key_dest = state.KeyDest.GAME
         return callback
 
@@ -732,12 +737,12 @@ class GameMenus:
         """The menu_credits command: the game's credits file, or the built in ones."""
         credits = self.client.menus.credits
         credits_menu = self.client.menus.credits_menu
-        count, data = filesystem.load_file("credits")
+        count, data = self.engine.filesystem.load_file("credits")
         if count != -1:
             credits.lines = credit_lines(bytes(data[:count]).decode("latin-1"))
-        elif menu.is_game("xatrix"):
+        elif menu.is_game(self.engine.cvars, "xatrix"):
             credits.lines = XATRIX_CREDITS
-        elif menu.is_game("rogue"):
+        elif menu.is_game(self.engine.cvars, "rogue"):
             credits.lines = ROGUE_CREDITS
         else:
             credits.lines = ID_CREDITS

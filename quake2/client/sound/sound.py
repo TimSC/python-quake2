@@ -19,8 +19,7 @@ from quake2.client import state
 from quake2.client.sound import backend as sound_backend
 from quake2.client.sound import music, openal
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
-from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
+from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared import text, vectors
 from quake2.shared.game_api import ATTN_STATIC, CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
@@ -28,6 +27,8 @@ from quake2.shared.limits import CS_PLAYERSKINS, MAX_MODELS, MAX_QPATH, MAX_SOUN
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.engine import Engine
+    from quake2.engine.filesystem import EngineFileSystem
 
 # More sounds than a level can use, as nothing is freed during registration
 # until it's sure not to be needed
@@ -81,7 +82,7 @@ class SoundCvars:
     feedback_kind: Any
 
     @classmethod
-    def register(cls) -> "SoundCvars":
+    def register(cls, engine: "Engine") -> "SoundCvars":
         got = {name: engine.cvars.get(name, value, flags) for name, value, flags in CVARS}
         return cls(*(got["s_" + name] for name in (
             "volume", "show", "ambient", "underwater", "underwater_gain_hf", "doppler",
@@ -237,7 +238,7 @@ def sound_statistics(data: bytes, length: int, width: int, channels: int,
     return begin_length, end_length, attack_length, fade_length
 
 
-def _load_vorbis(path: str) -> tuple[WavInfo | None, bytes | None]:
+def _load_vorbis(fs: "EngineFileSystem", path: str) -> tuple[WavInfo | None, bytes | None]:
     """The sound's .ogg in place of its .wav, if there is one."""
     ext = text.file_extension(path)
     if not path or not ext:
@@ -246,7 +247,7 @@ def _load_vorbis(path: str) -> tuple[WavInfo | None, bytes | None]:
     if base_length < 1 or base_length > MAX_QPATH - 5:
         printing.dprintf("%s: Bad filename %s\n", "S_LoadVorbis", path)
         return None, None
-    return music.load_as_wav(path[:base_length] + ".ogg")
+    return music.load_as_wav(fs, path[:base_length] + ".ogg")
 
 
 def _model_name(configstring: str | None) -> str:
@@ -264,6 +265,7 @@ def _model_name(configstring: str | None) -> str:
 
 class SoundSystem:
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.cvars: SoundCvars | None = None  # registered by init
         self.backend: sound_backend.SoundBackend | None = None  # while running
@@ -303,9 +305,9 @@ class SoundSystem:
             path = name[1:][:MAX_QPATH - 1]
         else:
             path = f"sound/{name}"[:MAX_QPATH - 1]
-        info, data = _load_vorbis(path)
+        info, data = _load_vorbis(self.engine.filesystem, path)
         if not data:
-            size, data = filesystem.load_file(path)
+            size, data = self.engine.filesystem.load_file(path)
             if data:
                 info = read_wav_info(sfx.name, data, size)
         if not data:
@@ -315,7 +317,7 @@ class SoundSystem:
         assert info is not None
         if info.channels < 1 or info.channels > 2:
             printing.printf("%s has an invalid number of channels\n", sfx.name)
-            filesystem.free_file(data)
+            self.engine.filesystem.free_file(data)
             return None
         if is_silenced_muzzle_flash(info, data, path):
             sfx.is_silenced_muzzle_flash = True
@@ -326,7 +328,7 @@ class SoundSystem:
         cache = None
         if self.backend is not None:
             cache = self.backend.upload_sfx(sfx, info, samples, volume, begin, end, attack, fade)
-        filesystem.free_file(data)
+        self.engine.filesystem.free_file(data)
         return cache
 
     def _find(self, name: str) -> Sfx | None:
@@ -402,7 +404,7 @@ class SoundSystem:
         sfx = self._find(sexed)
         if sfx:
             return sfx
-        if filesystem.file_exists(sexed[1:]):
+        if self.engine.filesystem.file_exists(sexed[1:]):
             return self.register(sexed)
         return self._alias(sexed, f"player/male/{base[1:]}"[:MAX_QPATH - 1])
 
@@ -535,7 +537,7 @@ class SoundSystem:
         """Puts the playsound among the pending ones, as s_ps_sorting says."""
         assert self.cvars is not None
         if self._game is None:
-            self._game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
+            self._game = self.engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
         mission_pack = self._game.string in ("", "rogue", "xatrix")
         sorting = self.cvars.ps_sorting.value
         pending = self.pending_plays
@@ -630,7 +632,7 @@ class SoundSystem:
         if not model:
             return None
         if not self._bsp_sound_pos:
-            self._bsp_sound_pos = engine.cvars.get("s_bsp_soundpos", "1", CVAR_ARCHIVE)
+            self._bsp_sound_pos = self.engine.cvars.get("s_bsp_soundpos", "1", CVAR_ARCHIVE)
         if not self._bsp_sound_pos.value:
             return None
         origin = np.zeros(3, np.float32)
@@ -659,8 +661,8 @@ class SoundSystem:
 
     def _play_command(self) -> None:
         """play <sound> ...: the sounds, from the player."""
-        for i in range(1, engine.commands.argc()):
-            arg = engine.commands.arg(i)
+        for i in range(1, self.engine.commands.argc()):
+            arg = self.engine.commands.arg(i)
             name = arg[:256 - 5] + ".wav" if "." not in arg else arg[:255]
             if ".." in name or name[0] in "/\\":
                 printing.printf("Bad filename %s\n", name)
@@ -712,18 +714,18 @@ class SoundSystem:
 
     def init(self) -> None:
         printing.printf("\n------- sound initialization -------\n")
-        if not engine.cvars.get("s_initsound", "1", 0).value:
+        if not self.engine.cvars.get("s_initsound", "1", 0).value:
             printing.printf("Not initializing.\n")
             printing.printf("------------------------------------\n\n")
             return
-        self.cvars = SoundCvars.register()
-        engine.commands.add_command("play", self._play_command)
-        engine.commands.add_command("stopsound", self.stop_all_sounds)
-        engine.commands.add_command("soundlist", self._list_command)
-        engine.commands.add_command("soundinfo", self._info_command)
+        self.cvars = SoundCvars.register(self.engine)
+        self.engine.commands.add_command("play", self._play_command)
+        self.engine.commands.add_command("stopsound", self.stop_all_sounds)
+        self.engine.commands.add_command("soundlist", self._list_command)
+        self.engine.commands.add_command("soundinfo", self._info_command)
         # OpenAL is the only backend (client/sound/backend.py): without it,
         # no sound
-        if engine.cvars.get("s_openal", "1", CVAR_ARCHIVE).value:
+        if self.engine.cvars.get("s_openal", "1", CVAR_ARCHIVE).value:
             self.backend = openal.OpenALBackend.start(self)
         if self.backend is None:
             printing.printf(
@@ -756,6 +758,6 @@ class SoundSystem:
         self.backend = None
         self.num_channels = 0
         for name in ("soundlist", "soundinfo", "play", "stopsound"):
-            engine.commands.remove_command(name)
+            self.engine.commands.remove_command(name)
 
 

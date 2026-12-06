@@ -6,7 +6,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import main, temp_entities
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.shared.effects import TempEvent
 from quake2.engine.messages import SizeBuffer
 
@@ -44,8 +44,8 @@ def test_beam_segments():
 
 
 def test_alloc_explosion_takes_a_free_one_then_the_oldest(monkeypatch):
-    monkeypatch.setattr(main.client.level, "time", 5000)
-    tents = temp_entities.TempEntities(main.client)
+    monkeypatch.setattr(engine.client.level, "time", 5000)
+    tents = temp_entities.TempEntities(engine.client)
     for i, ex in enumerate(tents.explosions):
         ex.type = ExplosionType.MISC
         ex.start = 1000 + i
@@ -75,7 +75,7 @@ def test_parse_reads_a_puff(monkeypatch):
         (SizeBuffer.write_pos, np.array([8, -16, 32.5], dtype=np.float32)),
         (SizeBuffer.write_dir, np.array([0, 0, 1], dtype=np.float32)),
     ))
-    temp_entities.TempEntities(main.client).parse()
+    temp_entities.TempEntities(engine.client).parse()
     _particles, pos, direction, color, count = puffs[0]
     assert pos.tolist() == [8, -16, 32.5] and direction.tolist() == [0, 0, 1]
     assert (color, count) == (0xE8, 60)
@@ -83,9 +83,9 @@ def test_parse_reads_a_puff(monkeypatch):
 
 
 def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch):
-    monkeypatch.setattr(main.client.level, "time", 1000)
-    monkeypatch.setattr(main.client.sound, "start_sound", lambda *args: None)
-    tents = temp_entities.TempEntities(main.client)
+    monkeypatch.setattr(engine.client.level, "time", 1000)
+    monkeypatch.setattr(engine.client.sound, "start_sound", lambda *args: None)
+    tents = temp_entities.TempEntities(engine.client)
     tents.models["lightning"] = model = object()
 
     def lightning(src, dest, x):
@@ -104,8 +104,8 @@ def test_parse_lightning_replaces_the_beam_between_the_same_entities(monkeypatch
 
 
 def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
-    monkeypatch.setattr(main.client.level, "time", 0)
-    tents = temp_entities.TempEntities(main.client)
+    monkeypatch.setattr(engine.client.level, "time", 0)
+    tents = temp_entities.TempEntities(engine.client)
     for s in tents.sustains:
         s.id = 1
     monkeypatch.setattr(engine, "net_message", message(
@@ -121,14 +121,14 @@ def test_steam_without_a_free_slot_still_reads_its_message(monkeypatch):
 
 def test_explosions_fade_and_are_freed(monkeypatch):
     added = []
-    scene = main.client.scene
+    scene = engine.client.scene
     monkeypatch.setattr(scene, "add_entity", lambda ent: added.append(ent.frame))
     monkeypatch.setattr(scene, "add_light", lambda *args: None)
-    monkeypatch.setattr(main.client.level, "lerpfrac", 0.0)
-    tents = temp_entities.TempEntities(main.client)
+    monkeypatch.setattr(engine.client.level, "lerpfrac", 0.0)
+    tents = temp_entities.TempEntities(engine.client)
     ex = tents.alloc_explosion()
     ex.type, ex.frames, ex.start = ExplosionType.MISC, 4, 0
     for time in (50, 150, 250, 350):
-        monkeypatch.setattr(main.client.level, "time", time)
+        monkeypatch.setattr(engine.client.level, "time", time)
         tents._add_explosions()
     assert added == [1, 2, 3] and ex.type == ExplosionType.FREE

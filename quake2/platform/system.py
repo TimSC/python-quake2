@@ -4,7 +4,8 @@ terminal, the user's directories, file helpers, the game module and the
 fatal exit.
 
 The clock's start, the terminal and the config directory are the process's,
-as the C's.
+as the C's: they're kept in ``platform``, a process-wide singleton on
+purpose, since a process has one clock, one stdin and one home directory.
 """
 
 import fnmatch
@@ -13,12 +14,14 @@ import select
 import sys
 import time
 from dataclasses import dataclass
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_FATAL
 from quake2.shared.limits import MAX_OSPATH
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 # The port's own config directory (~/.yq2py), so its configs and saves don't
 # replace those of a Yamagi Quake II install in ~/.yq2. -cfgdir works as
@@ -36,8 +39,11 @@ class Platform:
     clock_start: int | None = None  # nanoseconds, at the first reading
 
 
+# The process's platform state (see the module's docstring).
+platform = Platform()
+
+
 def set_custom_cfgdir(directory: str) -> None:
-    platform = engine.platform
     platform.cfgdir = directory[:MAX_OSPATH - 1]
     platform.custom_cfgdir = True
 
@@ -48,7 +54,6 @@ def set_custom_cfgdir(directory: str) -> None:
 def microseconds() -> int:
     """Microseconds since the first reading (the monotonic clock), from 1000:
     neither this nor milliseconds() ever gives 0."""
-    platform = engine.platform
     now = time.monotonic_ns()
     if platform.clock_start is None:
         platform.clock_start = now - 1_000_000
@@ -67,12 +72,10 @@ def sleep(nanoseconds: int) -> None:
 # ---------------------------------------------------------- the terminal
 
 
-def console_input() -> str | None:
+def console_input(dedicated: bool) -> str | None:
     """A line typed on the terminal, if one is waiting: a dedicated server's,
     or the game's with Q2STDIN=1 (scripts drive the game through it)."""
-    platform = engine.platform
-    dedicated = engine.frame_cvars.dedicated
-    if (dedicated is None or not dedicated.value) and os.environ.get("Q2STDIN") != "1":
+    if not dedicated and os.environ.get("Q2STDIN") != "1":
         return None
     if not platform.stdin_active:
         return None
@@ -90,7 +93,6 @@ def console_input() -> str | None:
 
 
 def console_output(text: str) -> None:
-    platform = engine.platform
     if platform.nostdout is not None and platform.nostdout.value:
         return
     print(text, end="")
@@ -98,7 +100,7 @@ def console_output(text: str) -> None:
 
 # ------------------------------------------------------- leaving
 
-def error(message: str) -> NoReturn:
+def error(engine: "Engine", message: str) -> NoReturn:
     """A fatal error: shuts down and exits with the message."""
     engine.client.shutdown()
     engine.loop.shutdown()
@@ -106,7 +108,7 @@ def error(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def quit_game() -> NoReturn:
+def quit_game(engine: "Engine") -> NoReturn:
     engine.client.shutdown()
     engine.loop.shutdown()
     sys.stdout.flush()  # _exit doesn't flush Python's buffered stdout
@@ -144,7 +146,6 @@ def make_dir(path: str) -> None:
 def home_dir() -> str | None:
     """The config directory (~/.yq2py/, or ~/<cfgdir>/ with -cfgdir), made if
     needed; None without a HOME."""
-    platform = engine.platform
     if not platform.home:
         home = os.environ.get("HOME")
         if not home:
@@ -212,7 +213,7 @@ def unload_game() -> None:
 # ---------------------------------------------------------------- main
 
 
-def _parse_options(argv: list[str]) -> bool:
+def _parse_options(engine: "Engine", argv: list[str]) -> bool:
     """The options the argument parser can't take: -portable, -datadir and
     -cfgdir. False (with a message) for a bad one."""
     for i, arg in enumerate(argv):
@@ -238,9 +239,10 @@ def _parse_options(argv: list[str]) -> bool:
     return True
 
 
-def main() -> int:
-    platform = engine.platform
-    if not _parse_options(sys.argv):
+def main(engine: "Engine") -> int:
+    """Runs the game on the engine (the scripted tests set theirs up first)."""
+    printing.install(engine.output)
+    if not _parse_options(engine, sys.argv):
         return 1
     engine.loop.init()
     platform.nostdout = engine.cvars.get("nostdout", "0", 0)

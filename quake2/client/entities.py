@@ -20,7 +20,6 @@ from quake2.client import (
 )
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.shared import rand, text, vectors
 from quake2.shared.effects import (
     EF_ANIM01,
@@ -160,12 +159,6 @@ def _set_origin(ent: scene.Entity, cent: state.ClientEntity, renderfx: int, lerp
         ent.oldorigin[:] = ent.origin
 
 
-def _game_is_rogue() -> bool:
-    """Whether the game is Rogue's (the mission pack with its own shell colors)."""
-    game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
-    return game.string == "rogue"
-
-
 def adapt_fov(fov: float, width: float, height: float) -> float:
     """A 4:3 field of view adapted to the view's aspect (Hor+).
 
@@ -181,6 +174,7 @@ class FrameEntities:
     lerped, with their effects, and the player's gun."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def _set_model_and_skin(self, ent: scene.Entity, s1: EntityState,
@@ -380,7 +374,7 @@ class FrameEntities:
 
             # the color shell is a second entity over the model
             if effects & EF_COLOR_SHELL:
-                if _game_is_rogue():
+                if self._game_is_rogue():
                     renderfx = rogue_shell_colors(renderfx)
                 ent.flags = renderfx | RF_TRANSLUCENT
                 ent.alpha = 0.30
@@ -510,7 +504,7 @@ class FrameEntities:
             cl.lerpfrac = 0
         else:
             cl.lerpfrac = 1.0 - (servertime - cl.time) * 0.01
-        if engine.frame_cvars.timedemo.value:
+        if self.engine.frame_cvars.timedemo.value:
             cl.lerpfrac = 1.0
 
         self.calc_view_values()
@@ -531,3 +525,8 @@ class FrameEntities:
         """The player's velocity (from the 12.3 fixed point of pmove)."""
         velocity: Any = self.client.level.frame.player_state.pmove.velocity
         return (velocity * (1.0 / 8.0)).astype(np.float32)
+
+    def _game_is_rogue(self) -> bool:
+        """Whether the game is Rogue's (the mission pack with its own shell colors)."""
+        game = self.engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
+        return game.string == "rogue"

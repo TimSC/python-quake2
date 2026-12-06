@@ -1139,7 +1139,36 @@ by accident.
     console logs, the demo byte for byte, gl1 and gl3 frames (41 of 41), a
     save made and loaded, and a save from the old tree loaded: identical;
     the timedemo 72.3 to 74.9 fps, as the tree before.
-  - **Left:**
-    - The modules reach the engine through the `engine` instance
-      (`from quake2.engine.engine import engine`, in about 45 modules); giving
-      it to them explicitly removes the last cycles and engine.py's imports.
+  - **Done, no module engine instance:** the program makes the `Engine`
+    (`main.py` and `python -m quake2` call `system.main(Engine())`) and the
+    tests make theirs; no module imports one.
+    - The engine makes its client and server (`Client(self)`,
+      `Server(self)`); they and their parts keep it (`self.engine =
+      server.engine`, `self.client.engine`). The module functions that used
+      it are methods now, or take what they need (`cvars`, the file system).
+    - The file system's module functions (`filesystem.load_file`, ...) are
+      gone: callers use `engine.filesystem`, or take it as `fs`. The
+      renderers' image loaders take `load_file`, as Yamagi's
+      `ri.FS_LoadFile`.
+    - `printing` keeps its module functions (723 calls, as a logging module):
+      they print to the `ConsoleOutput` that `system.main` installs, a
+      process-wide singleton on purpose (one terminal, one log). `error`
+      and `quit_game` reach the server and client through that output's
+      engine. `server_state()` is `engine.frame_state.server_state`.
+    - The platform's state (the clock's start, stdin, the config directory)
+      is `system.platform`, per process on purpose; `system.error` and
+      `quit_game` take the engine, `console_input` whether it's dedicated.
+    - `engine.py` imports its subsystems at the top; only the client and the
+      server are imported when first made, so importing the engine loads
+      neither.
+    - The unit tests share `tests/unit/shared_engine.engine` (`conftest.py`
+      installs its printing); the scripted tests make an `Engine` and pass
+      it to `system.main`; the C harnesses make one too.
+    - **Checked:** the unit tests (1002), ruff, mypy; every module imported
+      first; the engine suite (only `static`'s 14; `dedicated` and
+      `download_test` caught two misses, the input's shutdown when it never
+      started and the network's sleep reading the platform's stdin); the
+      harnesses; against the tree before: the game and console logs, the
+      demo byte for byte, gl1 and gl3 frames (41 of 41), a save made and
+      loaded, and a save from the old tree loaded: identical; the timedemo
+      70.7 to 73.4 fps, as the tree before.

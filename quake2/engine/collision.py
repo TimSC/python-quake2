@@ -17,7 +17,7 @@ import numpy as np
 from q2data import FormatError
 from q2data import bsp as q2bsp
 from quake2.engine import crc as crc_mod
-from quake2.engine import filesystem, md4, printing
+from quake2.engine import md4, printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.shared import vectors
 from quake2.shared.collision import InlineModel, MapSurface, Plane, Trace
@@ -233,7 +233,7 @@ class CollisionModel:
     def read_portal_state(self, f: Any) -> None:
         if f is None:
             return
-        data = filesystem.read(len(self.portalopen), f)
+        data = self.engine.filesystem.read(len(self.portalopen), f)
         if len(data) != len(self.portalopen):
             printing.error(ERR_DROP, "CM_ReadPortalState: short read")
         for i, value in enumerate(data):
@@ -852,24 +852,24 @@ class CollisionModel:
                 self.base[lump_info.offset:lump_info.offset + lump_info.length - 1])
         stem = name[:-4]
         entname = f"{stem}@{crc:04x}.ent"[:256 - 2]
-        length, data = filesystem.load_file(entname)
+        length, data = self.engine.filesystem.load_file(entname)
         if data is None:
             printing.printf("No fixes found as '%s'\n", entname)
             entname = f"{stem}.ent"[:256 - 2]
-            length, data = filesystem.load_file(entname)
+            length, data = self.engine.filesystem.load_file(entname)
             if data is not None and length > 1:
                 printing.printf("Have used '%s' file without content hash.\n", entname)
         if data is not None and 1 < length < q2bsp.MAX_MAP_ENTSTRING - 1:
             self.numentitychars = length
             self.entity_string = data.decode("latin-1")
-            filesystem.free_file(data)
+            self.engine.filesystem.free_file(data)
             printing.printf(".ent file %s loaded.\n", entname)
             return True
         if length != -1:
             # if the .ent file is too small or large, don't load
             printing.printf("%s: .ent file %s too small.\n", "CMod_LoadEntityString",
                                     entname)
-            filesystem.free_file(data)
+            self.engine.filesystem.free_file(data)
         return False
 
     def _load_entity_string(self, lump_info: Any, name: str) -> None:
@@ -921,7 +921,7 @@ class CollisionModel:
             return self.cmodels[0], 0  # cinematic servers won't have anything at all
 
         # load the file
-        length, data = filesystem.load_file(name)
+        length, data = self.engine.filesystem.load_file(name)
         if data is None:
             printing.error(ERR_DROP, f"Couldn't load {name}")
         self.last_checksum = checksum = md4.block_checksum(data[:length])

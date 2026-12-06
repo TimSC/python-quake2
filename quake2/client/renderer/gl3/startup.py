@@ -111,7 +111,7 @@ class StartUp:
         printing.printf("Refresh: " + local.REF_VERSION + "\n")
         printing.printf("Client: " + protocol.YQ2VERSION + "\n\n")
 
-        self.palette[:] = files_pcx.load_palette()
+        self.palette[:] = files_pcx.load_palette(self.ri.load_file)
         self.batch.reset()
         self.register_cvars()
 

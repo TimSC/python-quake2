@@ -21,7 +21,6 @@ import time
 from typing import TYPE_CHECKING
 
 from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.server import state
 from quake2.shared.game_api import CVAR_LATCH, STAT_HEALTH
@@ -35,6 +34,7 @@ from quake2.shared.limits import (
 )
 
 if TYPE_CHECKING:
+    from quake2.engine.filesystem import EngineFileSystem
     from quake2.server.context import Server
 
 COMMENT_SIZE = 32
@@ -43,8 +43,8 @@ CONFIGSTRINGS_SIZE = MAX_CONFIGSTRINGS * MAX_QPATH
 AUTOSAVES = ("save0", "current")
 
 
-def _save_dir(name: str) -> str:
-    return f"{filesystem.gamedir()}/save/{name}"
+def _save_dir(fs: "EngineFileSystem", name: str) -> str:
+    return f"{fs.gamedir}/save/{name}"
 
 
 def _bad_save_name(name: str) -> bool:
@@ -66,10 +66,10 @@ def _remove(path: str) -> None:
         pass
 
 
-def wipe_savegame(name: str) -> None:
+def wipe_savegame(fs: "EngineFileSystem", name: str) -> None:
     """Deletes a save's files."""
     printing.dprintf(f"SV_WipeSaveGame({name})\n")
-    directory = _save_dir(name)
+    directory = _save_dir(fs, name)
     _remove(f"{directory}/server.ssv")
     _remove(f"{directory}/game.ssv")
     for pattern in ("*.sav", "*.sv2"):
@@ -85,13 +85,13 @@ def _copy_file(src: str, dst: str) -> None:
         pass  # as the C, a file that can't be opened is skipped
 
 
-def copy_savegame(src: str, dst: str) -> None:
+def copy_savegame(fs: "EngineFileSystem", src: str, dst: str) -> None:
     """Replaces save dst with a copy of save src."""
     printing.dprintf(f"SV_CopySaveGame({src}, {dst})\n")
-    wipe_savegame(dst)
+    wipe_savegame(fs, dst)
 
-    src_dir, dst_dir = _save_dir(src), _save_dir(dst)
-    filesystem.create_path(f"{dst_dir}/server.ssv")
+    src_dir, dst_dir = _save_dir(fs, src), _save_dir(fs, dst)
+    fs.create_path(f"{dst_dir}/server.ssv")
     _copy_file(f"{src_dir}/server.ssv", f"{dst_dir}/server.ssv")
     _copy_file(f"{src_dir}/game.ssv", f"{dst_dir}/game.ssv")
 
@@ -147,6 +147,7 @@ class SaveGames:
     savegame and loadgame commands."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
 
     def configstrings_blob(self) -> bytes:
@@ -167,14 +168,14 @@ class SaveGames:
     def write_level_file(self) -> None:
         """Saves the level being played into the current save (.sv2 and .sav)."""
         printing.dprintf("SV_WriteLevelFile()\n")
-        current = _save_dir("current")
+        current = _save_dir(self.engine.filesystem, "current")
         name = f"{current}/{self.server.level.name}.sv2"
         f = filesystem.open_regular(name, "wb")
         if f is None:
             printing.printf("Failed to open %s\n", name)
             return
         f.write(self.configstrings_blob())
-        engine.collision.write_portal_state(f)
+        self.engine.collision.write_portal_state(f)
         f.close()
 
         # Yamagi changes the working directory and passes a relative name; the
@@ -186,22 +187,23 @@ class SaveGames:
         """Loads the level being entered from the current save."""
         printing.dprintf("SV_ReadLevelFile()\n")
         name = f"save/current/{self.server.level.name}.sv2"
-        _, f = filesystem.open_file(name, True)
+        _, f = self.engine.filesystem.open_file(name, True)
         if not f:
             printing.printf("Failed to open %s\n", name)
             return
 
-        strings = parse_configstrings(filesystem.read(CONFIGSTRINGS_SIZE, f))
+        strings = parse_configstrings(self.engine.filesystem.read(CONFIGSTRINGS_SIZE, f))
         self.server.level.configstrings[:MAX_CONFIGSTRINGS] = strings
-        engine.collision.read_portal_state(f)
-        filesystem.close_file(f)
+        self.engine.collision.read_portal_state(f)
+        self.engine.filesystem.close_file(f)
 
-        self.server.game.read_level(f"{_save_dir('current')}/{self.server.level.name}.sav")
+        current = _save_dir(self.engine.filesystem, "current")
+        self.server.game.read_level(f"{current}/{self.server.level.name}.sav")
 
     def write_server_file(self, autosave: bool) -> None:
         """Writes server.ssv and the game state into the current save."""
         printing.dprintf("SV_WriteServerFile(%s)\n", "true" if autosave else "false")
-        current = _save_dir("current")
+        current = _save_dir(self.engine.filesystem, "current")
         name = f"{current}/server.ssv"
         f = filesystem.open_regular(name, "wb")
         if f is None:
@@ -215,7 +217,7 @@ class SaveGames:
                         state.MAX_SAVE_TOKEN_CHARS))
 
         # the latched cvars: coop, skill, deathmatch...
-        for var in engine.cvars.vars:
+        for var in self.engine.cvars.vars:
             if not var.flags & CVAR_LATCH:
                 continue
             if (len(var.name) >= LATCH_CVAR_SAVELENGTH - 1
@@ -233,46 +235,47 @@ class SaveGames:
         """Restarts the server with the current save's cvars, and reads the game state."""
         printing.dprintf("SV_ReadServerFile()\n")
         name = "save/current/server.ssv"
-        _, f = filesystem.open_file(name, True)
+        _, f = self.engine.filesystem.open_file(name, True)
         if not f:
             printing.printf("Couldn't read %s\n", name)
             return
 
-        filesystem.read(COMMENT_SIZE, f)
-        mapcmd = _c_string(filesystem.read(state.MAX_SAVE_TOKEN_CHARS, f))
+        self.engine.filesystem.read(COMMENT_SIZE, f)
+        mapcmd = _c_string(self.engine.filesystem.read(state.MAX_SAVE_TOKEN_CHARS, f))
 
         # the latched cvars, until the end of the file
         while True:
-            data = filesystem.read_chunks(1, LATCH_CVAR_SAVELENGTH, f)
+            data = self.engine.filesystem.read_chunks(1, LATCH_CVAR_SAVELENGTH, f)
             if not data:
                 break
-            name, value = _c_string(data), _c_string(filesystem.read(CVAR_VALUE_SIZE, f))
+            name = _c_string(data)
+            value = _c_string(self.engine.filesystem.read(CVAR_VALUE_SIZE, f))
             printing.dprintf("Set %s = %s\n", name, value)
-            engine.cvars.set(name, value, force=True)
-        filesystem.close_file(f)
+            self.engine.cvars.set(name, value, force=True)
+        self.engine.filesystem.close_file(f)
 
         self.server.maps.new_game()  # a fresh game, with these cvars
         self.server.persistent.mapcmd = mapcmd
-        self.server.game.read_game(f"{_save_dir('current')}/game.ssv")
+        self.server.game.read_game(f"{_save_dir(self.engine.filesystem, 'current')}/game.ssv")
 
     def loadgame_command(self) -> None:
         """``load <name>``."""
-        if engine.commands.argc() != 2:
+        if self.engine.commands.argc() != 2:
             printing.printf("USAGE: loadgame <directory>\n")
             return
 
         printing.printf("Loading game...\n")
-        name = engine.commands.arg(1)
+        name = self.engine.commands.arg(1)
         if _bad_save_name(name):
             return
 
-        path = f"{_save_dir(name)}/server.ssv"
+        path = f"{_save_dir(self.engine.filesystem, name)}/server.ssv"
         if not os.path.exists(path):
             printing.printf("No such savegame: %s\n", path)
             return
         printing.printf("Savegame: %s\n", name)
 
-        copy_savegame(name, "current")
+        copy_savegame(self.engine.filesystem, name, "current")
         self.read_server_file()
 
         self.server.level.state = state.ServerState.DEAD  # don't save the level being left
@@ -283,13 +286,13 @@ class SaveGames:
         if self.server.level.state != state.ServerState.GAME:
             printing.printf("You must be in a game to save.\n")
             return
-        if engine.commands.argc() != 2:
+        if self.engine.commands.argc() != 2:
             printing.printf("USAGE: savegame <directory>\n")
             return
-        if engine.cvars.value("deathmatch"):
+        if self.engine.cvars.value("deathmatch"):
             printing.printf("Can't savegame in a deathmatch\n")
             return
-        name = engine.commands.arg(1)
+        name = self.engine.commands.arg(1)
         if name == "current":
             printing.printf("Can't save to 'current'\n")
             return
@@ -305,5 +308,5 @@ class SaveGames:
         # shells waiting for their clients
         self.write_level_file()
         self.write_server_file(False)
-        copy_savegame("current", name)
+        copy_savegame(self.engine.filesystem, "current", name)
         printing.printf("Done.\n")

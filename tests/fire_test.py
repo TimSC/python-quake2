@@ -20,6 +20,9 @@ from quake2.shared.movement import BUTTON_ATTACK
 from quake2.server import entities
 from quake2.server import context
 from quake2.server import main as server_main
+from quake2.engine.engine import Engine
+
+engine = Engine()
 o_tr = g_main.game.gi
 _trace_log = []
 def wrap_trace():
@@ -61,7 +64,7 @@ utils.free_edict = free_edict
 
 o_think = p_client.client_think
 def ClientThink(game, ent, ucmd):
-	if main.client.persistent.state.name == "ACTIVE":
+	if engine.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time(); wrap_trace()
 		if T() > 1 and T() < 5:
 			ucmd.buttons |= BUTTON_ATTACK
@@ -74,25 +77,25 @@ p_client.client_think = ClientThink
 o_build = entities.ClientFrames.build_client_frame
 def SV_BuildClientFrame(self, cl):
 	o_build(self, cl)
-	frame = cl.frames[server_main.server.level.framenum & 15]
+	frame = cl.frames[engine.server.level.framenum & 15]
 	nums = set()
 	for i in range(frame.num_entities):
-		s = server_main.server.persistent.client_entities[(frame.first_entity + i) % server_main.server.persistent.num_client_entities]
+		s = engine.server.persistent.client_entities[(frame.first_entity + i) % engine.server.persistent.num_client_entities]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["sent"] += 1
 entities.ClientFrames.build_client_frame = SV_BuildClientFrame
 
-o_cf = main.client.run_frame
+o_cf = engine.client.run_frame
 def CL_Frame(*args):
 	o_cf(*args)
-	if main.client.persistent.state.name != "ACTIVE": return
-	fr = main.client.level.frame
+	if engine.client.persistent.state.name != "ACTIVE": return
+	fr = engine.client.level.frame
 	nums = set()
 	for i in range(fr.num_entities):
-		s = main.client.parse_entities[(fr.parse_entities + i) & (state.MAX_PARSE_ENTITIES - 1)]
+		s = engine.client.parse_entities[(fr.parse_entities + i) & (state.MAX_PARSE_ENTITIES - 1)]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["recv"] += 1
-main.client.run_frame = CL_Frame
-system.main()
+engine.client.run_frame = CL_Frame
+system.main(engine)

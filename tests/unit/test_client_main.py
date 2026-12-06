@@ -10,32 +10,32 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import state
 from quake2.shared.limits import CS_MAXCLIENTS, MAX_CLIENTS
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 
 @pytest.fixture
 def entities(monkeypatch):
-    monkeypatch.setattr(main.client, "entities", [])
-    return main.client.entities
+    monkeypatch.setattr(engine.client, "entities", [])
+    return engine.client.entities
 
 
 def test_entities_grow_to_powers_of_two(entities):
-    first = main.client.alloc_entity(3)
+    first = engine.client.alloc_entity(3)
     assert len(entities) == main.ALLOC_ENTITIES_MIN
-    assert main.client.alloc_entity(3) is first
-    main.client.alloc_entity(40)
+    assert engine.client.alloc_entity(3) is first
+    engine.client.alloc_entity(40)
     assert len(entities) == 64
     assert entities[3] is first  # kept as it grows
-    assert main.client.alloc_entity(-1) is None
-    assert main.client.alloc_entity(state.MAX_CL_ENTNUM + 1) is None
-    main.client.clear_entities()
+    assert engine.client.alloc_entity(-1) is None
+    assert engine.client.alloc_entity(state.MAX_CL_ENTNUM + 1) is None
+    engine.client.clear_entities()
     assert entities == []
 
 
 @pytest.mark.parametrize(("value", "expected"), [("4", 4), ("", 1), ("0", 1), ("-3", 1),
                                                  ("9999", MAX_CLIENTS)])
 def test_max_clients(value, expected):
-    client = main.Client()
+    client = main.Client(engine)
     client.level.configstrings[CS_MAXCLIENTS] = value
     assert client.max_clients() == expected
 
@@ -56,8 +56,8 @@ def test_gender_from_the_skin(monkeypatch, skin, modified, gender):
     monkeypatch.setattr(engine.cvars, "set", lambda name, value: set_to.append(value))
     cvars = SimpleNamespace(gender_auto=fake_cvar("1"), gender=fake_cvar("male", modified),
                             skin=fake_cvar(skin))
-    monkeypatch.setattr(main.client, "cvars", cvars)
-    main.client.fix_up_gender()
+    monkeypatch.setattr(engine.client, "cvars", cvars)
+    engine.client.fix_up_gender()
     assert set_to == ([gender] if gender else [])
     assert not cvars.gender.modified
 
@@ -67,29 +67,27 @@ def test_setenv_as_the_c(monkeypatch):
     monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
     monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     monkeypatch.delenv("Q2_TEST_VAR", raising=False)
-    main._setenv()
+    engine.client._setenv()
     assert os.environ["Q2_TEST_VAR"] == "a b "  # each word with a space after it
     printed = []
     monkeypatch.setattr(main.printing, "printf",
                         lambda fmt, *a: printed.append(fmt % a))
     args[:] = ["setenv", "Q2_TEST_VAR"]
-    main._setenv()
+    engine.client._setenv()
     assert printed == ["Q2_TEST_VAR=a b \n"]
     os.environ.pop("Q2_TEST_VAR")
 
 
 def test_cheat_cvars_reset_in_multiplayer(monkeypatch):
-    client = main.Client()
+    client = main.Client(engine)
     cl = client.level
-    monkeypatch.setattr(main, "client", client)
-    monkeypatch.setattr(main.client, "level", cl)
     values = {name: fake_cvar(value) for name, value in main.CHEAT_CVARS}
     values["timescale"].string = "2"
     monkeypatch.setattr(engine.cvars, "get", lambda name, value, flags: values[name])
     set_to = []
     monkeypatch.setattr(engine.cvars, "set", lambda name, value: set_to.append((name, value)))
     cl.configstrings[CS_MAXCLIENTS] = "1"
-    main.client._fix_cvar_cheats()  # single player can cheat
+    client._fix_cvar_cheats()  # single player can cheat
     cl.configstrings[CS_MAXCLIENTS] = "8"
-    main.client._fix_cvar_cheats()
+    client._fix_cvar_cheats()
     assert set_to == [("timescale", "1")]

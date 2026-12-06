@@ -6,7 +6,7 @@ from types import SimpleNamespace
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import protocol
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.server import commands
 
 
@@ -25,7 +25,7 @@ def test_setmaster_defaults_the_port(monkeypatch):
                         lambda text: None if "invalid" in text else _address(text))
     masters = [protocol.NetAddress() for _ in range(commands.state.MAX_MASTERS)]
     persistent = SimpleNamespace(last_heartbeat=0)
-    server = SimpleNamespace(masters=masters, persistent=persistent)
+    server = SimpleNamespace(engine=engine, masters=masters, persistent=persistent)
 
     commands.OperatorCommands(server)._set_master()
 

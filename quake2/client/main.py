@@ -50,8 +50,7 @@ from quake2.client.curl import download as http_download
 from quake2.client.menu import menus
 from quake2.client.sound import music, sound
 from quake2.client.vid import vid
-from quake2.engine import entity_delta, filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import entity_delta, printing, protocol
 from quake2.engine.messages import SizeBuffer
 from quake2.shared import infostring, vectors
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO, EntityState
@@ -88,6 +87,7 @@ if TYPE_CHECKING:
     )
     from quake2.client.menu import menus
     from quake2.client.sound import sound
+    from quake2.engine.engine import Engine
 
 CA = state.ConnectionState
 SETENV_SIZE = 999  # the C's buffer, less its \0
@@ -116,7 +116,8 @@ class Client:
     the entities, and its parts (the console, screen, view and scene, lights,
     temporary entities and the sound system)."""
 
-    def __init__(self) -> None:
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
         self.level = state.ClientState()
         self.persistent = state.ClientStatic()
         self.cvars: context.ClientCvars = None  # type: ignore[assignment]  # made by cl_main.init
@@ -300,7 +301,7 @@ class Client:
 
     def write_demo_message(self) -> None:
         """Records the packet just read, without its 8 bytes of sequencing."""
-        message = engine.net_message
+        message = self.engine.net_message
         q2demo.write_block(self.persistent.demo_file, message.data[8:message.cursize])
 
     def stop_recording(self) -> None:
@@ -319,23 +320,23 @@ class Client:
         """record <name>: starts a demo, from the level's state as the server sent it."""
         cl = self.level
         cls = self.persistent
-        if engine.commands.argc() != 2:
+        if self.engine.commands.argc() != 2:
             printing.printf("record <demoname>\n")
             return
         if cls.demo_recording:
             printing.printf("Already recording.\n")
             return
         # a server can stuff this command: keep the file in the game directory
-        if ".." in engine.commands.arg(1):
+        if ".." in self.engine.commands.arg(1):
             printing.printf("Refusing to record to a path with ..\n")
             return
         if cls.state != CA.ACTIVE:
             printing.printf("You must be in a level to record.\n")
             return
 
-        name = f"{filesystem.gamedir()}/demos/{engine.commands.arg(1)}.dm2"
+        name = f"{self.engine.filesystem.gamedir}/demos/{self.engine.commands.arg(1)}.dm2"
         printing.printf("recording to %s.\n", name)
-        filesystem.create_path(name)
+        self.engine.filesystem.create_path(name)
         try:
             cls.demo_file = open(name, "wb")
         except OSError:
@@ -379,15 +380,15 @@ class Client:
         q2demo.write_block(cls.demo_file, buf.data[:buf.cursize])
 
     def _toggle_music(self, playing: int) -> None:
-        if engine.cvars.value("ogg_pausewithgame") == 1 and self.music.status == playing:
-            engine.commands.add_text("ogg toggle\n")
+        if self.engine.cvars.value("ogg_pausewithgame") == 1 and self.music.status == playing:
+            self.engine.commands.add_text("ogg toggle\n")
 
     def _pause(self) -> None:
         """pause: toggles the pause, in a single player game only."""
-        if engine.cvars.value("maxclients") > 1 or not printing.server_state():
-            engine.cvars.set_value("paused", 0)
+        if self.engine.cvars.value("maxclients") > 1 or not self.engine.frame_state.server_state:
+            self.engine.cvars.set_value("paused", 0)
             return
-        engine.cvars.set_value("paused", not self.cvars.paused.value)
+        self.engine.cvars.set_value("paused", not self.cvars.paused.value)
         if self.cvars.paused.value == 0:
             self._toggle_music(music.MusicStatus.PAUSE)  # play
         elif self.cvars.paused.value == 1:
@@ -399,9 +400,9 @@ class Client:
 
     def parse_status_message(self) -> None:
         """A server's answer to a ping: printed, and added to the menu's server list."""
-        status = engine.net_message.read_string()
+        status = self.engine.net_message.read_string()
         printing.printf("%s\n", status)
-        self.menus.join_server.add_server(engine.netchan.net_from, status)
+        self.menus.join_server.add_server(self.engine.netchan.net_from, status)
 
     def _skins(self) -> None:
         """skins: loads (or downloads) every player's model and skin again."""
@@ -420,7 +421,7 @@ class Client:
             return
         if not self.cvars.gender.modified:
             model = self.cvars.skin.string[:79].split("/", 1)[0]
-            engine.cvars.set("gender", MODEL_GENDERS.get(model.lower(), "none"))
+            self.engine.cvars.set("gender", MODEL_GENDERS.get(model.lower(), "none"))
         self.cvars.gender.modified = False
 
     def snd_restart(self) -> None:
@@ -437,12 +438,12 @@ class Client:
 
         Without the count (old demos), it just loads the level.
         """
-        if engine.commands.argc() < 2:
-            engine.collision.load_map(self.level.configstrings[CS_MODELS + 1], True)
+        if self.engine.commands.argc() < 2:
+            self.engine.collision.load_map(self.level.configstrings[CS_MODELS + 1], True)
             self.parser.register_sounds()
             self.view.prep_refresh()
             return
-        self.precacher.start(parse_int(engine.commands.arg(1)))
+        self.precacher.start(parse_int(self.engine.commands.arg(1)))
 
     def _current_map(self) -> None:
         printing.printf("%s\n", self.level.configstrings[CS_MODELS + 1])
@@ -455,7 +456,7 @@ class Client:
         self.controls.init()
 
         def get(name: str, default: str, flags: int = 0) -> Any:
-            return engine.cvars.get(name, default, flags)
+            return self.engine.cvars.get(name, default, flags)
 
         archive = CVAR_ARCHIVE
         userinfo = CVAR_USERINFO | CVAR_ARCHIVE
@@ -540,9 +541,9 @@ class Client:
         commands = {  # in the C's order (cmdlist lists them so)
             "cmd": connection.cmd_command,
             "pause": self._pause,
-            "pingservers": network.ping_servers,
+            "pingservers": self.connection.ping_servers,
             "skins": self._skins,
-            "userinfo": _userinfo,
+            "userinfo": self._userinfo,
             "snd_restart": self.snd_restart,
             "changing": connection.changing_command,
             "disconnect": network.disconnect_command,
@@ -552,22 +553,22 @@ class Client:
             "connect": connection.connect_command,
             "reconnect": connection.reconnect_command,
             "rcon": connection.rcon_command,
-            "packet": network.packet_command,
-            "setenv": _setenv,
+            "packet": self.connection.packet_command,
+            "setenv": self._setenv,
             "precache": self._precache,
             "download": self.precacher.download_command,
             "currentmap": self._current_map,
         }
         for command_name, command in commands.items():
-            engine.commands.add_command(command_name, command)
+            self.engine.commands.add_command(command_name, command)
         for command_name in SERVER_COMMANDS:
-            engine.commands.add_command(command_name, None)
+            self.engine.commands.add_command(command_name, None)
 
     def write_configuration(self) -> None:
         """Writes the binds and the archived cvars to config.cfg."""
         if self.persistent.state == CA.UNINITIALIZED:
             return
-        path = f"{filesystem.gamedir()}/config.cfg"[:MAX_OSPATH - 1]
+        path = f"{self.engine.filesystem.gamedir}/config.cfg"[:MAX_OSPATH - 1]
         try:
             with open(path, "w") as f:
                 f.write("// generated by quake, do not modify\n")
@@ -575,7 +576,7 @@ class Client:
         except OSError:
             printing.printf("Couldn't write config.cfg.\n")
             return
-        engine.cvars.write_archived(path)
+        self.engine.cvars.write_archived(path)
 
     def _fix_cvar_cheats(self) -> None:
         """Puts the cheat cvars back to their values, in a multiplayer game."""
@@ -583,11 +584,11 @@ class Client:
         if maxclients == "1" or not maxclients:
             return  # single player can cheat
         if not self.cheat_cvars:
-            self.cheat_cvars.extend(engine.cvars.get(name, value, 0) for name,
+            self.cheat_cvars.extend(self.engine.cvars.get(name, value, 0) for name,
                                     value in CHEAT_CVARS)
         for (name, value), var in zip(CHEAT_CVARS, self.cheat_cvars, strict=True):
             if var.string != value:
-                engine.cvars.set(name, value)
+                self.engine.cvars.set(name, value)
 
     def _update_windowed_mouse(self) -> None:
         """Frees the mouse in the menu and the console, and while not in a level."""
@@ -599,18 +600,18 @@ class Client:
                 or (cls.key_dest == keydest.GAME
                     and (cls.state != CA.ACTIVE or not self.level.refresh_prepped)))
         if free and self.cvars.windowed_mouse.value:
-            engine.cvars.set_value("windowed_mouse", 0)
+            self.engine.cvars.set_value("windowed_mouse", 0)
         elif not free and not self.cvars.windowed_mouse.value:
-            engine.cvars.set_value("windowed_mouse", 1)
+            self.engine.cvars.set_value("windowed_mouse", 1)
 
     def _log_frame_time(self) -> None:
         """log_stats: each frame's time in a level (the first is 0)."""
         if self.persistent.state != CA.ACTIVE:
             return
         now = system.milliseconds()
-        if engine.frame_state.log_stats_file:
+        if self.engine.frame_state.log_stats_file:
             last = self.log_stats_time
-            engine.frame_state.log_stats_file.write(f"{now - last if last else 0}\n")
+            self.engine.frame_state.log_stats_file.write(f"{now - last if last else 0}\n")
         self.log_stats_time = now
 
     def run_frame(self, packetdelta: int, renderdelta: int, timedelta: int, packetframe: bool,
@@ -623,19 +624,19 @@ class Client:
         """
         cl = self.level
         cls = self.persistent
-        if engine.frame_cvars.dedicated.value:
+        if self.engine.frame_cvars.dedicated.value:
             return
 
         cls.net_frame_time = min(packetdelta / 1000000.0, 0.5)  # don't extrapolate too far
         cls.render_frame_time = min(renderdelta / 1000000.0, 0.5)
-        cls.realtime = engine.frame_state.curtime
+        cls.realtime = self.engine.frame_state.curtime
         cl.time += timedelta // 1000
         if timedelta > 5000000:
             cls.netchan.last_received = system.milliseconds()  # don't time out after a pause
         self.power_sounds = 0
 
         # don't throttle too much while connecting and loading
-        if (not engine.frame_cvars.timedemo.value and cls.state == CA.CONNECTED
+        if (not self.engine.frame_cvars.timedemo.value and cls.state == CA.CONNECTED
                 and packetdelta > 100000):
             packetframe = True
         if cls.state == CA.CONNECTED:
@@ -645,14 +646,14 @@ class Client:
             self.connection.read_packets()
             self._update_windowed_mouse()
             sdl2.backend.update()
-            engine.commands.execute()
+            self.engine.commands.execute()
             self._fix_cvar_cheats()
             if cls.state.value > CA.CONNECTING.value:
                 self.controls.refresh_cmd()
             else:
                 self.controls.refresh_move()
 
-        if cls.force_packet or engine.cvars.userinfo_modified:
+        if cls.force_packet or self.engine.cvars.userinfo_modified:
             packetframe = True
             cls.force_packet = False
 
@@ -667,11 +668,11 @@ class Client:
             if not cl.refresh_prepped and cls.state == CA.ACTIVE:
                 self.view.prep_refresh()
 
-            if engine.frame_cvars.host_speeds.value:
-                engine.frame_state.time_before_ref = system.milliseconds()
+            if self.engine.frame_cvars.host_speeds.value:
+                self.engine.frame_state.time_before_ref = system.milliseconds()
             self.screen.update_screen()
-            if engine.frame_cvars.host_speeds.value:
-                engine.frame_state.time_after_ref = system.milliseconds()
+            if self.engine.frame_cvars.host_speeds.value:
+                self.engine.frame_state.time_after_ref = system.milliseconds()
 
             self.sound.update(cl.refdef.vieworg, cl.v_forward, cl.v_right, cl.v_up)
 
@@ -681,11 +682,11 @@ class Client:
             self.cinematic.run()
             self.screen.run_console()
             cls.frame_count += 1
-            if engine.frame_cvars.log_stats.value:
+            if self.engine.frame_cvars.log_stats.value:
                 self._log_frame_time()
 
     def init(self) -> None:
-        if engine.frame_cvars.dedicated.value:
+        if self.engine.frame_cvars.dedicated.value:
             return  # no client
         # all archived variables will now be loaded
         self.console.init()
@@ -694,12 +695,12 @@ class Client:
         vid.video.init(self)
         sdl2.backend.init(self)
         self.view.init()
-        engine.net_message.init(protocol.MAX_MSGLEN)
+        self.engine.net_message.init(protocol.MAX_MSGLEN)
         self.menus.stack.init()
         self.http_downloads.init()
         self.persistent.disable_screen = True  # don't draw yet
         self._init_local()
-        engine.commands.execute()
+        self.engine.commands.execute()
         self.keys.read_history()
 
     def shutdown(self) -> None:
@@ -712,7 +713,7 @@ class Client:
         self.keys.write_history()
         self.music.stop()
         self.sound.shutdown()
-        sdl2.backend.shutdown()
+        sdl2.backend.shutdown(self)
         vid.video.shutdown()
         self.clear_entities()
         self.menus.stack.free()
@@ -726,36 +727,33 @@ class Client:
         """The display's refresh rate (only asked with vsync on)."""
         return vid.refresh_rate()
 
+    def _setenv(self) -> None:
+        """setenv <name> [value ...]: sets an environment variable, or prints it."""
+        argc = self.engine.commands.argc()
+        if argc > 2:
+            # as the C's putenv("name=v1 v2 "): each word with a space after it
+            text = (self.engine.commands.arg(1) + "=" + "".join(
+                self.engine.commands.arg(i) + " " for i in range(2, argc)))[:SETENV_SIZE]
+            variable, _, value = text.partition("=")
+            try:
+                os.environ[variable] = value
+            except (OSError, ValueError) as error:
+                printing.printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
+        elif argc == 2:
+            value = os.getenv(self.engine.commands.arg(1))
+            if value:
+                printing.printf("%s=%s\n", self.engine.commands.arg(1), value)
+            else:
+                printing.printf("%s undefined\n", self.engine.commands.arg(1))
+
+    def _userinfo(self) -> None:
+        printing.printf("User info settings:\n")
+        infostring.print_info(self.engine.cvars.user_info())
+
 
 # The process's one client, as the window is the process's: the platform's
 # frame loop and the engine's hooks reach it here
-client = Client()
-
-
-def _setenv() -> None:
-    """setenv <name> [value ...]: sets an environment variable, or prints it."""
-    argc = engine.commands.argc()
-    if argc > 2:
-        # as the C's putenv("name=v1 v2 "): each word with a space after it
-        text = (engine.commands.arg(1) + "=" + "".join(
-            engine.commands.arg(i) + " " for i in range(2, argc)))[:SETENV_SIZE]
-        variable, _, value = text.partition("=")
-        try:
-            os.environ[variable] = value
-        except (OSError, ValueError) as error:
-            printing.printf("%s: putenv is failed: %s\n", "CL_Setenv_f", error)
-    elif argc == 2:
-        value = os.getenv(engine.commands.arg(1))
-        if value:
-            printing.printf("%s=%s\n", engine.commands.arg(1), value)
-        else:
-            printing.printf("%s undefined\n", engine.commands.arg(1))
 
 
 # The models gender_auto knows: the others are "none"
 MODEL_GENDERS = {"male": "male", "cyborg": "male", "female": "female", "crackhor": "female"}
-
-
-def _userinfo() -> None:
-    printing.printf("User info settings:\n")
-    infostring.print_info(engine.cvars.user_info())

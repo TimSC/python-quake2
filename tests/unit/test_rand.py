@@ -3,7 +3,7 @@ against the C itself; these are its first numbers)."""
 
 import pytest
 
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.shared import rand
 
 

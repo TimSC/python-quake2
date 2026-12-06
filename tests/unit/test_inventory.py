@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from tests.unit.shared_engine import engine
 from quake2.client import inventory as cl_inventory, keyboard, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
@@ -32,20 +33,20 @@ def test_draw_inventory_lists_the_items(monkeypatch):
     monkeypatch.setattr(vid, "draw_char_scaled", lambda x, y, ch, scale: chars.append((y, ch)))
     monkeypatch.setattr(vid, "draw_pic_scaled", lambda *args: None)
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
-    monkeypatch.setattr(main.client.screen, "hud_scale", lambda: 1.0)
-    monkeypatch.setattr(main.client.screen, "dirty_screen", lambda: None)
-    keys = keyboard.Keys(main.client)
+    monkeypatch.setattr(engine.client.screen, "hud_scale", lambda: 1.0)
+    monkeypatch.setattr(engine.client.screen, "dirty_screen", lambda: None)
+    keys = keyboard.Keys(engine.client)
     keys.bindings[256] = "use Shells"
-    monkeypatch.setattr(main.client, "keys", keys)
+    monkeypatch.setattr(engine.client, "keys", keys)
     monkeypatch.setattr(keyboard, "key_name", lambda key: "K")
-    monkeypatch.setattr(main.client.persistent, "realtime", 0)
+    monkeypatch.setattr(engine.client.persistent, "realtime", 0)
     cl = state.ClientState()
-    monkeypatch.setattr(main.client, "level", cl)
+    monkeypatch.setattr(engine.client, "level", cl)
     cl.inventory[1], cl.inventory[2] = 50, 3
     cl.configstrings[CS_ITEMS + 1] = "Shells"
     cl.configstrings[CS_ITEMS + 2] = "Grenades"
     cl.frame.player_state.stats[STAT_SELECTED_ITEM] = 1
-    main.client.inventory.draw_inventory()
+    engine.client.inventory.draw_inventory()
 
     lines = {}
     for y, ch in chars:

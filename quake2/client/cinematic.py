@@ -20,8 +20,7 @@ from q2data import pcx as q2pcx
 from quake2.client import state
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform import system
 from quake2.shared import text
@@ -30,6 +29,7 @@ from quake2.shared.limits import MAX_OSPATH
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 FRAME_RATE = q2cinematic.FRAMES_PER_SECOND
 STILL_EXTENSIONS = (".pcx", ".tga", ".jpg", ".png")
@@ -62,9 +62,9 @@ def _decode_pcx(name: str, data: bytes) -> StillImage | None:
     return StillImage(image.pixels.tobytes(), image.width, image.height, 8, palette)
 
 
-def load_still(filename: str) -> StillImage | None:
+def load_still(fs: "EngineFileSystem", filename: str) -> StillImage | None:
     """A picture: an 8-bit PCX with its palette, or any image as RGBA."""
-    length, raw = filesystem.load_file(filename)
+    length, raw = fs.load_file(filename)
     if not raw or length <= 4:
         return None
     data = bytes(raw[:length])
@@ -94,6 +94,7 @@ class Cinematic:
     """The cinematic or still picture being shown."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.sound_rate = 0
         self.sound_width = 0  # bytes a sample
@@ -118,7 +119,7 @@ class Cinematic:
             vid.set_palette(None)
             cl.cinematic_palette_active = False
         if cl.cinematic_file:
-            filesystem.close_file(cl.cinematic_file)
+            self.engine.filesystem.close_file(cl.cinematic_file)
             cl.cinematic_file = 0
         self.reader = None
         # back down to 11 kHz sound if needed
@@ -145,7 +146,7 @@ class Cinematic:
         count = q2cinematic.frame_sample_count(cl.cinematic_frame, self.sound_rate)
         self.client.sound.raw_samples(count, self.sound_rate, self.sound_width,
                                       self.sound_channels,
-                                   frame.samples, engine.cvars.value("s_volume"))
+                                   frame.samples, self.engine.cvars.value("s_volume"))
         for warning in frame.warnings:
             printing.printf("%s", warning)
         cl.cinematic_frame += 1
@@ -163,7 +164,7 @@ class Cinematic:
         drops to the console; the file ending mid-frame is fatal (FS_Read)."""
         if str(err) == "Bad compressed frame size":
             printing.error(ERR_DROP, "Bad compressed frame size")
-        name = engine.filesystem.handle(self.client.level.cinematic_file).name
+        name = self.engine.filesystem.handle(self.client.level.cinematic_file).name
         printing.error(ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
 
     def run(self) -> None:
@@ -220,7 +221,7 @@ class Cinematic:
             x, y, w, h = letterbox(screen_width, screen_height, self.width, self.height)
         else:
             x, y, w, h = 0, 0, screen_width, screen_height
-        if text.caseless_equal(vid.renderer_cvar().string, "soft"):
+        if text.caseless_equal(vid.renderer_cvar(self.engine.cvars).string, "soft"):
             color = self._darkest_color()
             # the software renderer needs its palette back for an RGBA picture
             if self.color_bits == 32:
@@ -244,13 +245,13 @@ class Cinematic:
         cl = self.client.level
         base = name[:len(name) - len(extension)]
         candidates = []
-        if engine.cvars.get("r_retexturing", "1", CVAR_ARCHIVE).value:
+        if self.engine.cvars.get("r_retexturing", "1", CVAR_ARCHIVE).value:
             candidates = ["tga", "png", "jpg"]
         candidates.append(extension[1:])
         still = None
         palette = None
         for candidate in candidates:
-            still = load_still(f"{base}.{candidate}"[:255])
+            still = load_still(self.engine.filesystem, f"{base}.{candidate}"[:255])
             if still is not None:
                 palette = still.palette
                 break
@@ -282,7 +283,7 @@ class Cinematic:
             self._show_still(f"pics/{name}"[:MAX_OSPATH - 1], extension)
             return
 
-        _, cl.cinematic_file = filesystem.open_file(f"video/{name}"[:MAX_OSPATH - 1],
+        _, cl.cinematic_file = self.engine.filesystem.open_file(f"video/{name}"[:MAX_OSPATH - 1],
                                                        False)
         if not cl.cinematic_file:
             self.finish()
@@ -294,7 +295,7 @@ class Cinematic:
         file = cl.cinematic_file
         try:
             self.reader = q2cinematic.CinematicReader(
-                lambda size: filesystem.read_chunks(size, 1, file))
+                lambda size: self.engine.filesystem.read_chunks(size, 1, file))
         except FormatError as err:
             self._read_error(err)
             return

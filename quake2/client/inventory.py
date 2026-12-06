@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from quake2.client import key_numbers
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
-from quake2.engine.engine import engine
 from quake2.shared.game_api import STAT_SELECTED_ITEM
 from quake2.shared.limits import CS_ITEMS, MAX_ITEMS
 from quake2.shared.text import caseless_equal
@@ -54,12 +53,13 @@ class Inventory:
     """The inventory screen: the item counts the server sent, drawn."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def parse_inventory(self) -> None:
         """Reads svc_inventory: how many of each item the player has."""
         for i in range(MAX_ITEMS):
-            self.client.level.inventory[i] = engine.net_message.read_short()
+            self.client.level.inventory[i] = self.engine.net_message.read_short()
 
     def _binding(self, command: str) -> str:
         """The name of the first key bound to ``command``, or ""."""

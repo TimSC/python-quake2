@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING, Any
 from quake2.client import key_numbers, state
 from quake2.client.sound import music
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import printing, protocol
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -176,6 +175,7 @@ class Console:
 
     def _toggle_music(self, playing: int) -> None:
         """Pauses or resumes the music with the game, if ogg_pausewithgame."""
+        engine = self.client.engine
         if engine.cvars.value("ogg_pausewithgame") == 1 and self.client.music.status == playing:
             engine.commands.add_text("ogg toggle\n")
 
@@ -184,10 +184,10 @@ class Console:
         self.client.screen.end_loading_plaque()
         cls = self.client.persistent
         if self.client.level.attract_loop:
-            engine.commands.add_text("killserver\n")
+            self.client.engine.commands.add_text("killserver\n")
             return
         if cls.state == state.ConnectionState.DISCONNECTED:
-            engine.commands.add_text("d1\n")  # start the demo loop again
+            self.client.engine.commands.add_text("d1\n")  # start the demo loop again
             return
 
         self.client.command_line.clear()
@@ -195,11 +195,12 @@ class Console:
         was_down = cls.key_dest == state.KeyDest.CONSOLE
         self.client.menus.stack.force_menu_off()  # (sets key_dest)
         if was_down:
-            engine.cvars.set("paused", "0")
+            self.client.engine.cvars.set("paused", "0")
             self._toggle_music(music.MusicStatus.PAUSE)
         else:
             cls.key_dest = state.KeyDest.CONSOLE
-            if engine.cvars.value("maxclients") == 1 and printing.server_state():
+            engine = self.client.engine
+            if engine.cvars.value("maxclients") == 1 and engine.frame_state.server_state:
                 engine.cvars.set("paused", "1")
                 self._toggle_music(music.MusicStatus.PLAY)
 
@@ -220,20 +221,20 @@ class Console:
 
     def dump(self) -> None:
         """The condump command: writes the scrollback to <gamedir>/<name>.txt."""
-        if engine.commands.argc() != 2:
+        if self.client.engine.commands.argc() != 2:
             printing.printf("usage: condump <filename>\n")
             return
         if self.linewidth >= 1024:
             printing.printf("con.linewidth too large!\n")
             return
         # a server can stuff this command: keep the file in the game directory
-        if ".." in engine.commands.arg(1):
+        if ".." in self.client.engine.commands.arg(1):
             printing.printf("Refusing to dump to a path with ..\n")
             return
 
-        name = f"{filesystem.gamedir()}/{engine.commands.arg(1)}.txt"
+        name = f"{self.client.engine.filesystem.gamedir}/{self.client.engine.commands.arg(1)}.txt"
         printing.printf("Dumped console text to %s.\n", name)
-        filesystem.create_path(name)
+        self.client.engine.filesystem.create_path(name)
         try:
             with open(name, "w", encoding="latin-1", errors="replace") as f:
                 f.writelines(line + "\n" for line in self.dump_lines())
@@ -244,7 +245,7 @@ class Console:
         self.linewidth = -1
         self.check_resize()
         printing.printf("Console initialized.\n")
-        self.notifytime = engine.cvars.get("con_notifytime", "3", 0)
+        self.notifytime = self.client.engine.cvars.get("con_notifytime", "3", 0)
         commands = {
             "toggleconsole": self.toggle_console,
             "togglechat": self.toggle_chat,
@@ -254,7 +255,7 @@ class Console:
             "condump": self.dump,
         }
         for name, command in commands.items():
-            engine.commands.add_command(name, command)
+            self.client.engine.commands.add_command(name, command)
         self.initialized = True
 
     def _blink(self) -> int:

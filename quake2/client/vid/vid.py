@@ -15,72 +15,18 @@ from PIL import Image
 from quake2.client import scene
 from quake2.client.renderer import dispatch, interface
 from quake2.client.vid import window
-from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
+from quake2.engine import printing
 from quake2.engine.protocol import ERR_FATAL, PRINT_ALL
 from quake2.shared.game_api import CVAR_ARCHIVE
 from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.cvars import CvarRegistry
 
 # ------------------------------------------------------------ screenshots
 
 SCREENSHOT_FORMATS = ("tga", "bmp", "png", "jpg")
-
-
-def write_screenshot(width: int, height: int, comp: int, data: Any) -> None:
-    """The screenshot command: width x height pixels of comp bytes (RGB or
-    RGBA), row by row from the top left, as scrnshot/q2_NNNN.<format>.
-    "screenshot [format] [quality]": jpg quality 1-100, png compression 0-9.
-    """
-    image_format = 0
-    quality = 85
-    argc = engine.commands.argc()
-    if argc > 1:
-        requested = engine.commands.arg(1).lower()
-        if requested not in SCREENSHOT_FORMATS:
-            printing.printf("the (optional) second argument to 'screenshot' is the format, "
-                                "one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
-            return
-        image_format = SCREENSHOT_FORMATS.index(requested)
-        if argc > 2:
-            text = engine.commands.arg(2)
-            if any(c < "0" or c > "9" for c in text):
-                printing.printf("The (optional!) third argument to 'screenshot' is jpg "
-                                    "quality, a number between 1 and 100\n")
-                printing.printf("  or png compression level, between 0 and 9!\n")
-                return
-            quality = parse_int(text)
-            if image_format == 2:
-                quality = min(max(quality, 0), 9)
-            elif image_format == 3:
-                quality = min(max(quality, 1), 100)
-
-    # the screenshots directory is made with the file system
-    ext = SCREENSHOT_FORMATS[image_format]
-    directory = f"{filesystem.gamedir()}/scrnshot"
-    name = next((f"q2_{i:04d}.{ext}" for i in range(10000)
-                 if not os.path.exists(f"{directory}/q2_{i:04d}.{ext}")), None)
-    if name is None:
-        printing.printf("SCR_ScreenShot_f: Couldn't create a file\n")
-        return
-    path = f"{directory}/{name}"
-    image = Image.frombytes("RGB" if comp == 3 else "RGBA", (width, height), bytes(data))
-    # Yamagi writes with stb_image_write; Pillow writes the same formats
-    try:
-        if image_format == 0:
-            image.save(path, "TGA", compression="tga_rle")
-        elif image_format == 1:
-            image.save(path, "BMP")
-        elif image_format == 2:
-            image.save(path, "PNG", compress_level=quality if quality < 10 else 7)
-        else:
-            image.convert("RGB").save(path, "JPEG", quality=quality)
-    except (OSError, ValueError):
-        printing.printf("SCR_ScreenShot_f: Couldn't write %s\n", name)
-        return
-    printing.printf("Wrote %s\n", name)
 
 
 # ---------------------------------------------------------------- modes
@@ -234,7 +180,7 @@ class Video:
                     printing.error(ERR_FATAL, "No usable renderer found!\n")
                     return
                 printing.printf(f"Retrying with {RENDERER_ORDER[following]}...\n")
-                engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
+                self.client.engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
             self.client.persistent.disable_screen = False
         elif kind == scene.RestartKind.PARTIAL:
             self.client.level.refresh_prepped = False
@@ -247,17 +193,17 @@ class Video:
         # forces one for the tests; it is set, as other modules register the
         # cvar with its default first.
         self.cvars = VideoCvars(
-            gamma=engine.cvars.get("vid_gamma", "1", CVAR_ARCHIVE),
-            fullscreen=engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE),
-            renderer=engine.cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE))
+            gamma=self.client.engine.cvars.get("vid_gamma", "1", CVAR_ARCHIVE),
+            fullscreen=self.client.engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE),
+            renderer=self.client.engine.cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE))
         forced = os.environ.get("Q2_RENDERER", "")
         if forced:
-            engine.cvars.set("vid_renderer", forced)
-        engine.commands.add_command("vid_restart", self._restart_command)
-        engine.commands.add_command("vid_listmodes", _list_modes_command)
-        engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
+            self.client.engine.cvars.set("vid_renderer", forced)
+        self.client.engine.commands.add_command("vid_restart", self._restart_command)
+        self.client.engine.commands.add_command("vid_listmodes", _list_modes_command)
+        self.client.engine.commands.add_command("r_listmodes", _list_modes_command)  # as r_mode
         # the window system's support, not the renderer
-        if not window.game_window.init():
+        if not window.game_window.init(self.client.engine):
             printing.error(ERR_FATAL, "Couldn't initialize the graphics subsystem!\n")
         self.check_changes()
 
@@ -269,20 +215,20 @@ class Video:
         """What the client gives a renderer."""
 
         ri = scene.RefImport()
-        ri.add_command = engine.commands.add_command
-        ri.argc = engine.commands.argc
-        ri.argv = engine.commands.arg
-        ri.execute_text = engine.commands.execute_text
-        ri.remove_command = engine.commands.remove_command
-        ri.cvar_get = engine.cvars.get
-        ri.cvar_set = engine.cvars.set
-        ri.cvar_set_value = engine.cvars.set_value
-        ri.free_file = filesystem.free_file
-        ri.load_file = filesystem.load_file
+        ri.add_command = self.client.engine.commands.add_command
+        ri.argc = self.client.engine.commands.argc
+        ri.argv = self.client.engine.commands.arg
+        ri.execute_text = self.client.engine.commands.execute_text
+        ri.remove_command = self.client.engine.commands.remove_command
+        ri.cvar_get = self.client.engine.cvars.get
+        ri.cvar_set = self.client.engine.cvars.set
+        ri.cvar_set_value = self.client.engine.cvars.set_value
+        ri.free_file = self.client.engine.filesystem.free_file
+        ri.load_file = self.client.engine.filesystem.load_file
         ri.error = printing.error
         ri.mode_info = _mode_info
         ri.menu_init = self.client.menus.video.init
-        ri.write_screenshot = write_screenshot
+        ri.write_screenshot = self.write_screenshot
         ri.request_restart = self.request_restart
         # console output (only some renderer messages)
         ri.print = _print
@@ -291,13 +237,66 @@ class Video:
         ri.desktop_mode = window.game_window.desktop_mode
         return ri
 
+    def write_screenshot(self, width: int, height: int, comp: int, data: Any) -> None:
+        """The screenshot command: width x height pixels of comp bytes (RGB or
+        RGBA), row by row from the top left, as scrnshot/q2_NNNN.<format>.
+        "screenshot [format] [quality]": jpg quality 1-100, png compression 0-9.
+        """
+        image_format = 0
+        quality = 85
+        argc = self.client.engine.commands.argc()
+        if argc > 1:
+            requested = self.client.engine.commands.arg(1).lower()
+            if requested not in SCREENSHOT_FORMATS:
+                printing.printf("the (optional) second argument to 'screenshot' is the format, "
+                                    "one of \"tga\", \"bmp\", \"png\", \"jpg\"\n")
+                return
+            image_format = SCREENSHOT_FORMATS.index(requested)
+            if argc > 2:
+                text = self.client.engine.commands.arg(2)
+                if any(c < "0" or c > "9" for c in text):
+                    printing.printf("The (optional!) third argument to 'screenshot' is jpg "
+                                        "quality, a number between 1 and 100\n")
+                    printing.printf("  or png compression level, between 0 and 9!\n")
+                    return
+                quality = parse_int(text)
+                if image_format == 2:
+                    quality = min(max(quality, 0), 9)
+                elif image_format == 3:
+                    quality = min(max(quality, 1), 100)
 
-def renderer_cvar() -> Any:
+        # the screenshots directory is made with the file system
+        ext = SCREENSHOT_FORMATS[image_format]
+        directory = f"{self.client.engine.filesystem.gamedir}/scrnshot"
+        name = next((f"q2_{i:04d}.{ext}" for i in range(10000)
+                     if not os.path.exists(f"{directory}/q2_{i:04d}.{ext}")), None)
+        if name is None:
+            printing.printf("SCR_ScreenShot_f: Couldn't create a file\n")
+            return
+        path = f"{directory}/{name}"
+        image = Image.frombytes("RGB" if comp == 3 else "RGBA", (width, height), bytes(data))
+        # Yamagi writes with stb_image_write; Pillow writes the same formats
+        try:
+            if image_format == 0:
+                image.save(path, "TGA", compression="tga_rle")
+            elif image_format == 1:
+                image.save(path, "BMP")
+            elif image_format == 2:
+                image.save(path, "PNG", compress_level=quality if quality < 10 else 7)
+            else:
+                image.convert("RGB").save(path, "JPEG", quality=quality)
+        except (OSError, ValueError):
+            printing.printf("SCR_ScreenShot_f: Couldn't write %s\n", name)
+            return
+        printing.printf("Wrote %s\n", name)
+
+
+def renderer_cvar(cvars: "CvarRegistry") -> Any:
     """vid_renderer, registered with its default if video hasn't started
     (the menus and cinematics may ask first)."""
     if video.cvars is not None:
         return video.cvars.renderer
-    return engine.cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE)
+    return cvars.get("vid_renderer", "gl1", CVAR_ARCHIVE)
 
 
 def has_renderer(name: str) -> bool:

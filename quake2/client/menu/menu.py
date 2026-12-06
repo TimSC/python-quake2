@@ -14,11 +14,11 @@ from quake2.client.menu import (
 from quake2.client.sound import music
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.cvars import CvarRegistry
 
 NUM_CURSOR_FRAMES = 15
 MAX_MENU_DEPTH = 8
@@ -50,7 +50,8 @@ class MenuStack:
                            vid.display.height / 2 - (110 * scale), name, scale)
 
     def _ogg_paused_with_game(self, status: int) -> bool:
-        return (engine.cvars.value("ogg_pausewithgame") == 1 and self.client.music.status == status
+        return (self.client.engine.cvars.value("ogg_pausewithgame") == 1
+                and self.client.music.status == status
                 and not self.client.level.attract_loop)
 
     def force_menu_off(self) -> None:
@@ -64,7 +65,7 @@ class MenuStack:
         self.layers.clear()
         self.client.persistent.key_dest = state.KeyDest.GAME
         self.client.keys.mark_all_up()
-        engine.cvars.set("paused", "0")
+        self.client.engine.cvars.set("paused", "0")
 
     def pop_menu(self, silent: bool = False) -> None:
         """Closes the active menu (silently: without the sound, and leaving the
@@ -82,7 +83,7 @@ class MenuStack:
         if not self.layers:
             self.force_menu_off()
             if self._ogg_paused_with_game(music.MusicStatus.PAUSE):
-                engine.commands.add_text("ogg toggle\n")
+                self.client.engine.commands.add_text("ogg toggle\n")
 
     def push_with_defaults(self, framework: qmenu.MenuFramework,
                            key: qmenu.KeyHook = None) -> None:
@@ -95,10 +96,11 @@ class MenuStack:
         """Opens a menu; opening the active one closes it."""
         if framework is None:
             return
-        if engine.cvars.value("maxclients") == 1 and printing.server_state():
+        engine = self.client.engine
+        if engine.cvars.value("maxclients") == 1 and engine.frame_state.server_state:
             engine.cvars.set("paused", "1")
         if self._ogg_paused_with_game(music.MusicStatus.PLAY):
-            engine.commands.add_text("ogg toggle\n")
+            self.client.engine.commands.add_text("ogg toggle\n")
         if self.active_menu() is framework:
             self.pop_menu()
             return
@@ -139,7 +141,8 @@ class MenuStack:
             qmenu.adjust_cursor(framework, direction)
             return qmenu.MENU_MOVE_SOUND
         elif key_for_menu in (kb.K_LEFTARROW, kb.K_RIGHTARROW):
-            if qmenu.slide_item(framework, -1 if key_for_menu == kb.K_LEFTARROW else 1):
+            if qmenu.slide_item(framework, -1 if key_for_menu == kb.K_LEFTARROW else 1,
+                                 self.client.engine.cvars):
                 return qmenu.MENU_MOVE_SOUND
         elif key_for_menu == kb.K_ENTER and qmenu.select_item(framework):
             return qmenu.MENU_MOVE_SOUND
@@ -190,10 +193,10 @@ class MenuStack:
             "menu_video": lambda: menus.video.open(),
         }
         for name, function in commands.items():
-            engine.commands.add_command(name, function)
+            self.client.engine.commands.add_command(name, function)
         # the address book's cvars, so its entries are kept without opening it
         for index in range(state.NUM_ADDRESSBOOK_ENTRIES):
-            engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
+            self.client.engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
         for i in range(NUM_CURSOR_FRAMES):
             name = f"m_cursor{i}"
             vid.find_pic(name)
@@ -230,9 +233,9 @@ class MenuStack:
         self.client.menus.player_config.free()
 
 
-def is_game(name: str) -> bool:
+def is_game(cvars: "CvarRegistry", name: str) -> bool:
     """Whether the game directory is name ("" is the base game)."""
-    game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
+    game = cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO)
     return game.string == name or (name == protocol.BASEDIRNAME and game.string == "")
 
 

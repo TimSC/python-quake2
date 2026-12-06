@@ -20,7 +20,6 @@ import numpy as np
 
 from q2data import demo as q2demo
 from quake2.engine import entity_delta, player_delta, printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
 from quake2.server.state import Client, ClientFrame
@@ -91,34 +90,6 @@ def write_packet_entities(old: Sequence[EntityState],
     msg.write_short(0)  # end of packetentities
 
 
-def fat_pvs(org: np.ndarray) -> bytearray:
-    """The PVS of all the leafs within 8 units of org.
-
-    The client interpolates its view position, so one point's PVS isn't
-    enough.
-    """
-    mins = org - 8
-    maxs = org + 8
-    leafs, _ = engine.collision.box_leafnums(mins, maxs, 64)
-    count = len(leafs)
-    if count < 1:
-        printing.error(protocol.ERR_FATAL, "SV_FatPVS: count < 1")
-    size = ((engine.collision.numclusters + 31) >> 5) << 2
-
-    clusters = []
-    for leaf in leafs[:count]:
-        cluster = engine.collision.leaf_cluster(leaf)
-        if cluster not in clusters:
-            clusters.append(cluster)
-
-    pvs = np.frombuffer(bytes(engine.collision.cluster_pvs(clusters[0])[:size]), dtype=np.uint8)
-    for cluster in clusters[1:]:
-        pvs = pvs | np.frombuffer(bytes(engine.collision.cluster_pvs(cluster)[:size]),
-                                  dtype=np.uint8)
-    _fat_pvs[:size] = pvs.tobytes()
-    return _fat_pvs
-
-
 def _has_bit(bits, n: int) -> bool:
     return bool(bits[n >> 3] & (1 << (n & 7)))
 
@@ -131,36 +102,12 @@ def _sendable(ent) -> bool:
     return bool(s.modelindex or s.effects or s.sound or s.event)
 
 
-def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
-    """Whether a client at org (in clientarea) sees or hears ent."""
-    if not engine.collision.areas_connected(clientarea, ent.areanum):
-        # doors can straddle two areas
-        if not ent.areanum2 or not engine.collision.areas_connected(clientarea, ent.areanum2):
-            return False  # blocked by a door
-
-    if ent.s.renderfx & RF_BEAM:
-        return _has_bit(phs, ent.clusternums[0])  # beams check one point, in the PHS
-
-    if ent.num_clusters == -1:
-        # in too many leafs to list: go by the head node
-        if not engine.collision.headnode_visible(ent.headnode, pvs):
-            return False
-    elif not any(_has_bit(pvs, c) for c in ent.clusternums[:ent.num_clusters]):
-        return False
-
-    if not ent.s.modelindex:
-        # a sound that would be attenuated away
-        delta = org - ent.s.origin
-        if float(np.dot(delta, delta)) > SOUND_RANGE * SOUND_RANGE:
-            return False
-    return True
-
-
 class ClientFrames:
     """The frames the clients are sent: the entities each can see or hear,
     written as a delta from the frame it last acknowledged."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
 
     def frame_entities(self, frame: ClientFrame | None) -> list[EntityState]:
@@ -215,15 +162,15 @@ class ClientFrames:
         org = (np.asarray(ps.pmove.origin, dtype=np.float32) * np.float32(0.125)
                + ps.viewoffset).astype(np.float32)
 
-        leafnum = engine.collision.point_leafnum(org)
-        clientarea = engine.collision.leaf_area(leafnum)
-        clientcluster = engine.collision.leaf_cluster(leafnum)
+        leafnum = self.engine.collision.point_leafnum(org)
+        clientarea = self.engine.collision.leaf_area(leafnum)
+        clientcluster = self.engine.collision.leaf_cluster(leafnum)
 
-        frame.areabytes = engine.collision.write_area_bits(frame.areabits, clientarea)
+        frame.areabytes = self.engine.collision.write_area_bits(frame.areabits, clientarea)
         frame.ps = copy.deepcopy(ps)
 
-        pvs = fat_pvs(org)
-        phs = engine.collision.cluster_phs(clientcluster)
+        pvs = self.fat_pvs(org)
+        phs = self.engine.collision.cluster_phs(clientcluster)
 
         frame.num_entities = 0
         frame.first_entity = svs.next_client_entities
@@ -232,7 +179,7 @@ class ClientFrames:
             ent = self.server.edict(e)
             if not _sendable(ent):
                 continue
-            if ent is not clent and not _visible(ent, org, clientarea, phs, pvs):
+            if ent is not clent and not self._visible(ent, org, clientarea, phs, pvs):
                 continue
 
             if ent.s.number != e:
@@ -277,3 +224,56 @@ class ClientFrames:
         svs.demo_multicast.clear()
 
         q2demo.write_block(svs.demofile, buf.data[:buf.cursize])
+
+    def fat_pvs(self, org: np.ndarray) -> bytearray:
+        """The PVS of all the leafs within 8 units of org.
+
+        The client interpolates its view position, so one point's PVS isn't
+        enough.
+        """
+        mins = org - 8
+        maxs = org + 8
+        leafs, _ = self.engine.collision.box_leafnums(mins, maxs, 64)
+        count = len(leafs)
+        if count < 1:
+            printing.error(protocol.ERR_FATAL, "SV_FatPVS: count < 1")
+        size = ((self.engine.collision.numclusters + 31) >> 5) << 2
+
+        clusters = []
+        for leaf in leafs[:count]:
+            cluster = self.engine.collision.leaf_cluster(leaf)
+            if cluster not in clusters:
+                clusters.append(cluster)
+
+        collision = self.engine.collision
+        pvs = np.frombuffer(bytes(collision.cluster_pvs(clusters[0])[:size]), dtype=np.uint8)
+        for cluster in clusters[1:]:
+            pvs = pvs | np.frombuffer(bytes(collision.cluster_pvs(cluster)[:size]),
+                                      dtype=np.uint8)
+        _fat_pvs[:size] = pvs.tobytes()
+        return _fat_pvs
+
+    def _visible(self, ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
+        """Whether a client at org (in clientarea) sees or hears ent."""
+        if not self.engine.collision.areas_connected(clientarea, ent.areanum):
+            # doors can straddle two areas
+            if not ent.areanum2 or not self.engine.collision.areas_connected(clientarea,
+                                                                             ent.areanum2):
+                return False  # blocked by a door
+
+        if ent.s.renderfx & RF_BEAM:
+            return _has_bit(phs, ent.clusternums[0])  # beams check one point, in the PHS
+
+        if ent.num_clusters == -1:
+            # in too many leafs to list: go by the head node
+            if not self.engine.collision.headnode_visible(ent.headnode, pvs):
+                return False
+        elif not any(_has_bit(pvs, c) for c in ent.clusternums[:ent.num_clusters]):
+            return False
+
+        if not ent.s.modelindex:
+            # a sound that would be attenuated away
+            delta = org - ent.s.origin
+            if float(np.dot(delta, delta)) > SOUND_RANGE * SOUND_RANGE:
+                return False
+        return True

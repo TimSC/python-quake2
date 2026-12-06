@@ -15,12 +15,12 @@ from quake2.client import state as client_state
 from quake2.client.sound.sfx import WavInfo
 from quake2.client.sound.vorbis import VorbisError, VorbisStream
 from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
 from quake2.shared import rand
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_SERVERINFO
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 MAX_TRACKS = 128
 
@@ -61,6 +61,7 @@ class MusicPlayer:
     """The music: the track list, what plays, and the saved state."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.pausewithgame = None  # cvars
         self.enabled = None
@@ -88,7 +89,7 @@ class MusicPlayer:
         or the ReRelease's trackXX.ogg, in the raw search paths."""
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        game = engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO).string
+        game = self.engine.cvars.get("game", "", CVAR_LATCH | CVAR_SERVERINFO).string
         base = protocol.BASEDIRNAME
         if game in ("", base):
             music_dirs = [base + "/music/", "music/"]  # baseq2/music/, the GOG music dir
@@ -97,7 +98,7 @@ class MusicPlayer:
         game_type = {"xatrix": GameType.XATRIX, "rogue": GameType.ROGUE}.get(game,
                                                                               GameType.OTHER)
         for music_dir in music_dirs:
-            raw_path = engine.filesystem.next_raw_path(None)
+            raw_path = self.engine.filesystem.next_raw_path(None)
             while raw_path is not None:
                 directory = f"{raw_path}/{music_dir}"
                 if os.path.isdir(directory):
@@ -111,7 +112,7 @@ class MusicPlayer:
                             self._collect(lambda i, d=directory, p=pattern:
                                           f"{d}{p}{gog_track(i, game_type):02d}.ogg", 2)
                             return
-                raw_path = engine.filesystem.next_raw_path(raw_path)
+                raw_path = self.engine.filesystem.next_raw_path(raw_path)
         printing.printf("No Ogg Vorbis music tracks have been found, so there will be no music.\n")
 
     def _collect(self, name_of, first: int) -> None:
@@ -180,7 +181,7 @@ class MusicPlayer:
             return
 
         path = None
-        while (path := engine.filesystem.next_path(path)) is not None:
+        while (path := self.engine.filesystem.next_path(path)) is not None:
             name = f"{path}/music/{track}"
             f = filesystem.open_regular(name, "rb")
             if f is None:
@@ -361,24 +362,24 @@ class MusicPlayer:
             return
         # play_track() shuffles; switch shuffle off while recovering
         shuffle = self.shuffle.value
-        engine.cvars.set_value("ogg_shuffle", 0)
+        self.engine.cvars.set_value("ogg_shuffle", 0)
         self.play_track(f"{self.saved_curfile}", False, True)
         self.file.seek(self.saved_numsamples)
         self.numsamples = self.saved_numsamples
-        engine.cvars.set_value("ogg_shuffle", shuffle)
+        self.engine.cvars.set_value("ogg_shuffle", shuffle)
 
     # ------------------------------------------------------- start / stop
 
     def init(self) -> None:
-        self.pausewithgame = engine.cvars.get("ogg_pausewithgame", "0", CVAR_ARCHIVE)
-        self.shuffle = engine.cvars.get("ogg_shuffle", "0", CVAR_ARCHIVE)
-        self.ignoretrack0 = engine.cvars.get("ogg_ignoretrack0", "0", CVAR_ARCHIVE)
-        self.volume = engine.cvars.get("ogg_volume", "0.7", CVAR_ARCHIVE)
-        self.enabled = engine.cvars.get("ogg_enable", "1", CVAR_ARCHIVE)
+        self.pausewithgame = self.engine.cvars.get("ogg_pausewithgame", "0", CVAR_ARCHIVE)
+        self.shuffle = self.engine.cvars.get("ogg_shuffle", "0", CVAR_ARCHIVE)
+        self.ignoretrack0 = self.engine.cvars.get("ogg_ignoretrack0", "0", CVAR_ARCHIVE)
+        self.volume = self.engine.cvars.get("ogg_volume", "0.7", CVAR_ARCHIVE)
+        self.enabled = self.engine.cvars.get("ogg_enable", "1", CVAR_ARCHIVE)
         if self.enabled.value != 1:
             return
-        engine.commands.add_command("ogg", lambda: self.command(
-            [engine.commands.arg(i) for i in range(engine.commands.argc())]))
+        self.engine.commands.add_command("ogg", lambda: self.command(
+            [self.engine.commands.arg(i) for i in range(self.engine.commands.argc())]))
         self.curfile = -1
         self.numsamples = 0
         self.status = MusicStatus.STOP
@@ -392,14 +393,14 @@ class MusicPlayer:
         self.stop()
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        engine.commands.remove_command("ogg")
+        self.engine.commands.remove_command("ogg")
         self.started = False
 
 
-def load_as_wav(filename: str):
+def load_as_wav(fs: "EngineFileSystem", filename: str):
     """A whole .ogg file decoded into a wavinfo_t and 16-bit samples (for
     sounds given as .ogg); (None, None) if it can't be."""
-    size, data = filesystem.load_file(filename)
+    size, data = fs.load_file(filename)
     if data is None:
         return None, None
     info = buffer = None
@@ -425,7 +426,7 @@ def load_as_wav(filename: str):
             buffer = samples[:info.samples].tobytes()
     if decoder is not None:
         decoder.close()
-    filesystem.free_file(data)
+    fs.free_file(data)
     return info, buffer
 
 

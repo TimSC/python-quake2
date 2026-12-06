@@ -10,7 +10,6 @@ import numpy as np
 import OpenGL.GL as GL
 
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.platform import windowing
 from quake2.platform.windowing import Window, WindowError, WindowFlag
 
@@ -50,10 +49,12 @@ class GLContext:
         self.high_dpi_aware = bool(window.flags & WindowFlag.ALLOW_HIGHDPI)
         return True
 
-    def check_msaa(self, asked: float) -> None:
-        """r_msaa_samples is set to the samples the context got."""
+    def msaa_samples(self, asked: float) -> int | None:
+        """The multisampling the context got, for r_msaa_samples, when some
+        was asked for."""
         if asked and self.window is not None:
-            engine.cvars.set_value("r_msaa_samples", self.window.multisample_samples)
+            return self.window.multisample_samples
+        return None
 
     def has_stencil(self) -> bool:
         return self.window is not None and self.window.stencil_size >= 8

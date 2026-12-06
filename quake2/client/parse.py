@@ -26,7 +26,6 @@ from quake2.client.state import (
 )
 from quake2.client.vid import vid
 from quake2.engine import entity_delta, player_delta, printing
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.protocol import (
     DEFAULT_SOUND_PACKET_ATTENUATION,
@@ -83,10 +82,6 @@ SVC_NAMES = ["svc_bad", "svc_muzzleflash", "svc_muzzlflash2", "svc_temp_entity",
              "svc_packetentities", "svc_deltapacketentities", "svc_frame"]
 
 
-def _msg() -> SizeBuffer:
-    return engine.net_message
-
-
 def _no_lerp(state: EntityState, current: EntityState) -> bool:
     """Changes that mean the entity jumps instead of moving smoothly."""
     if (state.modelindex != current.modelindex or state.modelindex2 != current.modelindex2
@@ -138,22 +133,15 @@ def _disconnect() -> None:
     printing.error(ERR_DISCONNECT, "Server disconnected\n")
 
 
-def _stufftext() -> None:
-    text = (_msg()).read_string()
-    printing.dprintf("stufftext: %s\n", text)
-    engine.commands.add_text(text)
-
-
 def _out_of_place() -> None:
     printing.error(ERR_DROP, "Out of place frame data")
-
-
 
 
 class ServerMessageParser:
     """Reads the server's messages into the client."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         # each server command's handler
         self.commands: dict[int, Callable[[], None]] = {
@@ -162,7 +150,7 @@ class ServerMessageParser:
             SVC.RECONNECT: self._reconnect,
             SVC.PRINT: self._print,
             SVC.CENTERPRINT: self._centerprint,
-            SVC.STUFFTEXT: _stufftext,
+            SVC.STUFFTEXT: self._stufftext,
             SVC.SERVERDATA: self._serverdata,
             SVC.CONFIGSTRING: self.parse_configstring,
             SVC.SOUND: self.parse_start_sound,
@@ -182,16 +170,16 @@ class ServerMessageParser:
 
     def _shownet(self, text: str) -> None:
         if self.client.cvars.shownet.value >= 2:
-            printing.printf(f"{_msg().readcount - 1:3d}:{text}\n")
+            printing.printf(f"{self._msg().readcount - 1:3d}:{text}\n")
 
     def _show_net_command(self, cmd: int) -> None:
         if cmd < 0:
             printing.error(ERR_DROP, "%3i: unexpected message end",
-                                   _msg().readcount - 1)
+                                   self._msg().readcount - 1)
             return
         if self.client.cvars.shownet.value >= 2:
             if cmd >= len(SVC_NAMES):
-                printing.printf("%3i:BAD CMD %i\n", _msg().readcount - 1, cmd)
+                printing.printf("%3i:BAD CMD %i\n", self._msg().readcount - 1, cmd)
                 return
             self._shownet(SVC_NAMES[cmd])
 
@@ -216,7 +204,7 @@ class ServerMessageParser:
         state = self.client.parse_entities[cl.parse_entities & PARSE_MASK]
         cl.parse_entities += 1
         frame.num_entities += 1
-        entity_delta.read_delta(old, state, newnum, bits, _msg())
+        entity_delta.read_delta(old, state, newnum, bits, self._msg())
 
         if _no_lerp(state, ent.current):
             ent.server_frame = -99
@@ -253,12 +241,12 @@ class ServerMessageParser:
         old = _OldEntities(oldframe, self.client.parse_entities)
 
         while True:
-            newnum, bits = entity_delta.read_bits(_msg())
+            newnum, bits = entity_delta.read_bits(self._msg())
             if newnum > MAX_CL_ENTNUM:
                 printing.error(ERR_DROP, "%s: bad entity %d > %d\n",
                                        "CL_ParsePacketEntities", newnum, MAX_CL_ENTNUM)
                 return
-            if _msg().readcount > _msg().cursize:
+            if self._msg().readcount > self._msg().cursize:
                 printing.error(ERR_DROP, "%s: end of message",
                                        "CL_ParsePacketEntities")
                 return
@@ -303,7 +291,7 @@ class ServerMessageParser:
         else:
             newframe.player_state.clear()
         state = newframe.player_state
-        player_delta.read_delta(_msg(), state)
+        player_delta.read_delta(self._msg(), state)
         if self.client.level.attract_loop:
             state.pmove.pm_type = PmType.FREEZE  # a demo plays
 
@@ -358,13 +346,13 @@ class ServerMessageParser:
 
         if self.client.paused_at_load:
             if self.client.cvars.loadpaused.value == 1:
-                engine.cvars.set("paused", "0")
+                self.engine.cvars.set("paused", "0")
             self.client.paused_at_load = False
 
     def parse_frame(self) -> None:
         """A server frame: the area bits, the player state and the entities."""
         cl = self.client.level
-        msg = _msg()
+        msg = self._msg()
         frame = cl.frame
         frame.clear()
         frame.server_frame = msg.read_slong()
@@ -405,7 +393,7 @@ class ServerMessageParser:
 
     def parse_server_data(self) -> None:
         """The first message of a level: protocol, game directory, player number, level name."""
-        msg = _msg()
+        msg = self._msg()
         cl = self.client.level
         cls = self.client.persistent
 
@@ -418,7 +406,7 @@ class ServerMessageParser:
         protocol = msg.read_long()
         cls.server_protocol = protocol
         # a local server (playing a demo) may give an older protocol
-        if not printing.server_state() and protocol != PROTOCOL_VERSION:
+        if not self.engine.frame_state.server_state and protocol != PROTOCOL_VERSION:
             printing.error(ERR_DROP, "Server returned version %i, not %i",
                                    protocol, PROTOCOL_VERSION)
             return
@@ -428,9 +416,9 @@ class ServerMessageParser:
 
         gamedir = msg.read_string()
         cl.gamedir = gamedir[:MAX_QPATH - 1]
-        current = engine.filesystem.game.string
+        current = self.engine.filesystem.game.string
         if (gamedir and (not current or current != gamedir)) or (not gamedir and current == ""):
-            engine.cvars.set("game", gamedir)
+            self.engine.cvars.set("game", gamedir)
 
         cl.player_number = msg.read_short()
         levelname = msg.read_string()
@@ -444,9 +432,9 @@ class ServerMessageParser:
             cl.refresh_prepped = False  # prepare the refresh at the next chance
 
     def parse_baseline(self) -> None:
-        newnum, bits = entity_delta.read_bits(_msg())
+        newnum, bits = entity_delta.read_bits(self._msg())
         ent = self.client.alloc_entity(newnum)
-        entity_delta.read_delta(None, ent.baseline if ent else None, newnum, bits, _msg())
+        entity_delta.read_delta(None, ent.baseline if ent else None, newnum, bits, self._msg())
 
     def load_clientinfo(self, ci, text: str) -> None:
         """Loads a player's model, skin, weapons and icon from "name\\model/skin"."""
@@ -507,8 +495,8 @@ class ServerMessageParser:
 
     def parse_configstring(self) -> None:
         cl = self.client.level
-        index = (_msg()).read_short()
-        text = (_msg()).read_string()
+        index = (self._msg()).read_short()
+        text = (self._msg()).read_string()
 
         if index < 0 or index >= MAX_CONFIGSTRINGS:
             printing.printf("%s: bad index: %i\n", "CL_ParseConfigString", index)
@@ -539,7 +527,8 @@ class ServerMessageParser:
             if cl.refresh_prepped:
                 n = index - CS_MODELS
                 cl.model_draw[n] = vid.register_model(text)
-                cl.model_clip[n] = engine.collision.inline_model(text) if text[:1] == "*" else None
+                cl.model_clip[n] = (self.engine.collision.inline_model(text)
+                                    if text[:1] == "*" else None)
         # the C uses MAX_MODELS for the sounds' and images' ranges too
         elif _in_range(index, CS_SOUNDS, MAX_MODELS):
             if cl.refresh_prepped:
@@ -553,7 +542,7 @@ class ServerMessageParser:
 
     def parse_start_sound(self) -> None:
         """A sound: its flags, then the optional volume, attenuation, offset, entity and place."""
-        msg = _msg()
+        msg = self._msg()
         flags = msg.read_byte()
         sound_num = msg.read_byte()
         if sound_num < 0:
@@ -600,29 +589,29 @@ class ServerMessageParser:
         cls.connect_time = -99999  # check_for_resend() fires at once
 
     def _print(self) -> None:
-        level = (_msg()).read_byte()
+        level = (self._msg()).read_byte()
         if level < 0:
             self._shownet("END OF MESSAGE")
             return
         if level == PRINT_CHAT:
             self.client.sound.start_local_sound("misc/talk.wav")
             self.client.console.ormask = 128  # chat in the other colour
-        printing.printf("%s", (_msg()).read_string())
+        printing.printf("%s", (self._msg()).read_string())
         self.client.console.ormask = 0
 
     def _centerprint(self) -> None:
-        self.client.screen.center_print((_msg()).read_string())
+        self.client.screen.center_print((self._msg()).read_string())
 
     def _serverdata(self) -> None:
-        engine.commands.execute()  # the stuffed commands first
+        self.engine.commands.execute()  # the stuffed commands first
         self.parse_server_data()
 
     def _layout(self) -> None:
-        self.client.level.layout = (_msg()).read_string()[:LAYOUT_SIZE - 1]
+        self.client.level.layout = (self._msg()).read_string()[:LAYOUT_SIZE - 1]
 
     def parse_server_message(self) -> None:
         """Reads the message from the server in net_message."""
-        msg = _msg()
+        msg = self._msg()
         if self.client.cvars.shownet.value == 1:
             printing.printf("%i ", msg.cursize)
         elif self.client.cvars.shownet.value >= 2:
@@ -652,3 +641,11 @@ class ServerMessageParser:
         # a demo message can be saved only after its frame is parsed
         if self.client.persistent.demo_recording and not self.client.persistent.demo_waiting:
             self.client.write_demo_message()
+
+    def _msg(self) -> SizeBuffer:
+        return self.engine.net_message
+
+    def _stufftext(self) -> None:
+        text = (self._msg()).read_string()
+        printing.dprintf("stufftext: %s\n", text)
+        self.engine.commands.add_text(text)

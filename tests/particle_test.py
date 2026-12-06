@@ -20,6 +20,9 @@ from quake2.shared.movement import BUTTON_ATTACK
 from quake2.client import main
 from quake2.client.renderer.gl3 import entities
 from quake2.game.player import client as p_client
+from quake2.engine.engine import Engine
+
+engine = Engine()
 
 t0 = None
 particle_frames = 0
@@ -50,7 +53,7 @@ def ClientThink(game, ent, ucmd):
 
 	global t0
 
-	if main.client.persistent.state.name == "ACTIVE":
+	if engine.client.persistent.state.name == "ACTIVE":
 
 		if t0 is None:
 			t0 = time.monotonic()
@@ -69,4 +72,4 @@ def ClientThink(game, ent, ucmd):
 
 entities.EntityDrawing.draw_particles = DrawParticles
 p_client.client_think = ClientThink
-system.main()
+system.main(engine)

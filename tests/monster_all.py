@@ -5,7 +5,6 @@ sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 from quake2.platform import system
-from quake2.client import main
 from quake2.game import main as g_main, utils, spawn
 from quake2.game.monsters import ai
 from quake2.game.monsters import animation
@@ -21,7 +20,9 @@ from quake2.game.monsters import mutant as m_mutant
 from quake2.game.monsters import parasite as m_parasite
 from quake2.game.monsters import supertank as m_supertank
 from quake2.game.monsters import tank as m_tank
-from quake2.client import main
+from quake2.engine.engine import Engine
+
+engine = Engine()
 
 SPAWNS = [("monster_brain", 0), ("monster_chick", 0), ("monster_flipper", 0), ("monster_floater",
                                                                                0), ("monster_gladiator", 0),
@@ -50,10 +51,10 @@ def mons():
 	return [(e, c) for e,
          c in st["ents"] if e.inuse and e.classname == c]	# a freed edict may be reused by another entity
 
-o = main.client.run_frame
+o = engine.client.run_frame
 def CL_Frame(*args):
 	o(*args)
-	if main.client.persistent.state.name != "ACTIVE": return
+	if engine.client.persistent.state.name != "ACTIVE": return
 	if st["t0"] is None: st["t0"] = time.time()
 	t = time.time() - st["t0"]
 	player = g_main.game.edicts[1]
@@ -142,7 +143,7 @@ def CL_Frame(*args):
 	elif st["phase"] == 6 and t - st["dt"] > 4:
 		print("mon: finished calls %d errors %d" % (st["calls"], st["errors"]))
 		sys.stdout.flush(); os._exit(0)
-main.client.run_frame = CL_Frame
+engine.client.run_frame = CL_Frame
 import ast as _ast
 FILES = ["quake2/game/monsters/%s.py" % m for m in ("brain","chick","flipper","floater","gladiator","hover","insane","medic","mutant","parasite","supertank","tank")]
 called = set()
@@ -151,6 +152,7 @@ def prof(frame, event, arg):
 		f = frame.f_code.co_filename
 		if "/game/monster/" in f: called.add((f.split("/quake2/")[-1], frame.f_code.co_name))
 import threading
+
 sys.setprofile(prof)
 _o_exit = os._exit
 def _exit(code):
@@ -163,4 +165,4 @@ def _exit(code):
 	print("mon: coverage: %d functions never called: %s" % (len(missing), " ".join(missing)))
 	sys.stdout.flush(); _o_exit(code)
 os._exit = _exit
-system.main()
+system.main(engine)

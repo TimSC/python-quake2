@@ -6,17 +6,18 @@ import numpy as np
 import quake2.platform.system  # noqa: F401
 from quake2.client import lights as cl_lights, particles, view
 from quake2.client import main
+from tests.unit.shared_engine import engine
 
 
 def capture(monkeypatch, name):
     calls = []
-    monkeypatch.setattr(main.client.scene, name, lambda *args: calls.append(args))
+    monkeypatch.setattr(engine.client.scene, name, lambda *args: calls.append(args))
     return calls
 
 
 def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = particles.ParticleSystem(main.client, count=3)
+    system = particles.ParticleSystem(engine.client, count=3)
     made = [system.new() for _ in range(3)]
     assert system.full() and system.new() is None
     for i, p in enumerate(made):
@@ -29,7 +30,7 @@ def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
 
 def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = particles.ParticleSystem(main.client, count=1)
+    system = particles.ParticleSystem(engine.client, count=1)
     p = system.new()
     p.time, p.alpha, p.alphavel = 1000, 2.0, -0.5
     p.org[:] = (1, 2, 3)
@@ -43,7 +44,7 @@ def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
 
 def test_instant_particle_is_drawn_once(monkeypatch):
     added = capture(monkeypatch, "add_particle")
-    system = particles.ParticleSystem(main.client, count=1)
+    system = particles.ParticleSystem(engine.client, count=1)
     p = system.new()
     p.alpha, p.alphavel = 1.0, particles.INSTANT
     system.add_to_view(0)
@@ -52,7 +53,7 @@ def test_instant_particle_is_drawn_once(monkeypatch):
 
 
 def test_clear_frees_every_particle_in_order():
-    system = particles.ParticleSystem(main.client, count=4)
+    system = particles.ParticleSystem(engine.client, count=4)
     for _ in range(4):
         system.new()
     system.clear()
@@ -64,7 +65,7 @@ def test_light_style_brightness():
 
 
 def test_light_styles_step_ten_times_a_second():
-    styles = cl_lights.LightStyles(main.client)
+    styles = cl_lights.LightStyles(engine.client)
     styles.clear()
     styles.set(0, "am")
     styles.run(0)
@@ -77,7 +78,7 @@ def test_light_styles_step_ten_times_a_second():
 
 
 def test_dynamic_light_alloc_prefers_its_key_then_an_expired_light():
-    lights = cl_lights.DynamicLights(main.client, count=3)
+    lights = cl_lights.DynamicLights(engine.client, count=3)
     first = lights.alloc(5, time=0)
     first.die = 100
     assert lights.alloc(5, time=50) is first
@@ -90,7 +91,7 @@ def test_dynamic_light_alloc_prefers_its_key_then_an_expired_light():
 
 def test_dynamic_lights_decay_and_go_out(monkeypatch):
     added = capture(monkeypatch, "add_light")
-    lights = cl_lights.DynamicLights(main.client, count=2)
+    lights = cl_lights.DynamicLights(engine.client, count=2)
     light = lights.alloc(1, time=0)
     light.radius, light.decay, light.die = 100.0, 200.0, 1000
     lights.run(time=500, frametime=0.1)

@@ -6,6 +6,11 @@ ends the process.
 The format strings are the C's printf ones (``%s``, ``%i``): the messages,
 the console's and the log's, stay the C's.
 
+The printing goes to the process's ``ConsoleOutput``, which the engine
+installs when it's made: a process-wide singleton on purpose, as the C's,
+since there's one terminal and one log, and every part of the engine prints
+(723 calls), as a logging module would.
+
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
@@ -13,8 +18,7 @@ import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import errors, filesystem
-from quake2.engine.engine import engine
+from quake2.engine import errors
 from quake2.engine.protocol import ERR_DISCONNECT, ERR_DROP, PRINT_ALL, PRINT_DEVELOPER
 from quake2.platform import system
 
@@ -79,7 +83,7 @@ class ConsoleOutput:
             self.rd_buffer += msg
             return
 
-        engine.client.console.console_print(msg)
+        self.engine.client.console.console_print(msg)
 
         # the terminal: the colour marker skipped where it shows colours, the
         # unprintable characters replaced
@@ -96,7 +100,7 @@ class ConsoleOutput:
         if msg[:1] in ("\x01", "\x02"):
             msg = " " + msg[1:]  # remove the colour marker
         if self.logfile is None:
-            name = f"{filesystem.gamedir()}/qconsole.log"
+            name = f"{self.engine.filesystem.gamedir}/qconsole.log"
             try:
                 self.logfile = open(name, "a" if self.logfile_active.value > 2 else "w")
             except OSError:
@@ -112,37 +116,49 @@ class ConsoleOutput:
             self.logfile = None
 
 
+# The process's output: the engine installs its own when it's made.
+_output: ConsoleOutput | None = None
+
+
+def install(output: ConsoleOutput) -> None:
+    """Sends the printing to an engine's output."""
+    global _output
+    _output = output
+
+
+def _current() -> ConsoleOutput:
+    if _output is None:
+        raise RuntimeError("no engine to print to: make an Engine first")
+    return _output
+
+
 def begin_redirect(target: int, buffersize: int, flush: Callable[[int, str], None]) -> None:
-    output = engine.output
-    output.begin_redirect(target, buffersize, flush)
+    _current().begin_redirect(target, buffersize, flush)
 
 
 def end_redirect() -> None:
-    output = engine.output
-    output.end_redirect()
+    _current().end_redirect()
 
 
 def vprintf(print_level: int, fmt: str, args: tuple) -> None:
-    output = engine.output
-    output.vprintf(print_level, fmt, args)
+    _current().vprintf(print_level, fmt, args)
 
 
 def printf(fmt: str, *args: Any) -> None:
     """Printed everywhere: the console, the terminal, the log."""
-    output = engine.output
-    output.vprintf(PRINT_ALL, fmt, args)
+    _current().vprintf(PRINT_ALL, fmt, args)
 
 
 def dprintf(fmt: str, *args: Any) -> None:
     """Printed only with the developer cvar set."""
-    output = engine.output
-    output.vprintf(PRINT_DEVELOPER, fmt, args)
+    _current().vprintf(PRINT_DEVELOPER, fmt, args)
 
 
 def mdprintf(fmt: str, *args: Any) -> None:
     """Printed only with the modder or the developer cvar set."""
-    if ((engine.frame_cvars.modder is None or not engine.frame_cvars.modder.value)
-            and (engine.frame_cvars.developer is None or not engine.frame_cvars.developer.value)):
+    cvars = _current().engine.frame_cvars
+    if ((cvars.modder is None or not cvars.modder.value)
+            and (cvars.developer is None or not cvars.developer.value)):
         return
     printf("%s", ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1])
 
@@ -157,9 +173,10 @@ def error(code: int, fmt: str, *args: Any) -> None:
     """An error: a disconnect or a drop shuts the server and the client's
     game down and raises (the frame loop catches it, as the C's longjmp);
     a fatal one ends the process."""
-    output = engine.output
+    output = _current()
+    engine = output.engine
     if output.in_error:
-        system.error(f"recursive error after: {output.error_message}")
+        system.error(engine, f"recursive error after: {output.error_message}")
     output.in_error = True
     msg = ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1]
     output.error_message = msg
@@ -178,20 +195,12 @@ def error(code: int, fmt: str, *args: Any) -> None:
     engine.server.shutdown(f"Server fatal crashed: {msg}\n", False)
     engine.client.shutdown()
     output.close_log()
-    system.error(msg)
+    system.error(engine, msg)
     output.in_error = False
 
 
 def quit_game() -> None:
+    engine = _current().engine
     printf("\n----------- shutting down ----------\n")
     engine.server.shutdown("Server quit\n", False)
-    system.quit_game()
-
-
-def server_state() -> int:
-    """The server's state (Com_ServerState), for the client and the menus."""
-    return engine.frame_state.server_state
-
-
-def set_server_state(state: int) -> None:
-    engine.frame_state.server_state = state
+    system.quit_game(engine)

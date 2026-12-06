@@ -12,7 +12,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from typing import TYPE_CHECKING
 
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.protocol import ERR_FATAL
 from quake2.game import api
@@ -49,52 +48,12 @@ def error(fmt: str, *args) -> None:
     printing.error(protocol.ERR_DROP, "Game Error: %s", _format(fmt, args))
 
 
-def _in_set(p1, p2, cluster_set) -> bool:
-    """Whether p2 is in p1's PVS or PHS, and a door doesn't close it off."""
-    leafnum = engine.collision.point_leafnum(p1)
-    area1 = engine.collision.leaf_area(leafnum)
-    mask = cluster_set(engine.collision.leaf_cluster(leafnum))
-
-    leafnum = engine.collision.point_leafnum(p2)
-    cluster = engine.collision.leaf_cluster(leafnum)
-    area2 = engine.collision.leaf_area(leafnum)
-    if cluster < 0 or not (mask[cluster >> 3] & (1 << (cluster & 7))):
-        return False
-    return bool(engine.collision.areas_connected(area1, area2))
-
-
-def in_pvs(p1, p2) -> bool:
-    """Whether p2 may be visible from p1 (gi.in_pvs)."""
-    return _in_set(p1, p2, engine.collision.cluster_pvs)
-
-
-def in_phs(p1, p2) -> bool:
-    """Whether p2 may be heard from p1: at most one bounce away (gi.in_phs)."""
-    return _in_set(p1, p2, engine.collision.cluster_phs)
-
-
-def tag_malloc(size: int, tag: int):
-    if size < 0:
-        printing.error(ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
-        return None
-    if tag > USHRT_MAX or tag < 0:
-        printing.printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
-        tag = 0
-    return engine.memory.malloc(size, tag)
-
-
-def free_tags(tag: int) -> None:
-    if tag > USHRT_MAX or tag <= 0:
-        printing.printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
-        return
-    engine.memory.free_tags(tag)
-
-
 class GameInterface:
     """The server's side of the game interface: the functions the game is given (gi), and loading
     and shutting down the game."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
 
     def _client_number(self, ent) -> int | None:
@@ -143,7 +102,7 @@ class GameInterface:
 
         ent.s.modelindex = self.server.maps.model_index(name)
         if name[0] == "*":
-            model = engine.collision.inline_model(name)
+            model = self.engine.collision.inline_model(name)
             vectors.vector_copy(model.mins, ent.mins)
             vectors.vector_copy(model.maxs, ent.maxs)
             self.server.world.link_edict(ent)
@@ -212,9 +171,9 @@ class GameInterface:
             "trace": self.server.world.trace,
             "pointcontents": self.server.world.point_contents,
             "setmodel": self.setmodel,
-            "in_pvs": in_pvs,
-            "in_phs": in_phs,
-            "pmove": engine.movement.run,
+            "in_pvs": self.in_pvs,
+            "in_phs": self.in_phs,
+            "pmove": self.engine.movement.run,
             "modelindex": self.server.maps.model_index,
             "soundindex": self.server.maps.sound_index,
             "imageindex": self.server.maps.image_index,
@@ -230,19 +189,20 @@ class GameInterface:
             "write_position": self._multicast_writer(SizeBuffer.write_pos),
             "write_dir": self._multicast_writer(SizeBuffer.write_dir),
             "write_angle": self._multicast_writer(SizeBuffer.write_angle),
-            "tag_malloc": tag_malloc,
-            "tag_free": engine.memory.free,
-            "free_tags": free_tags,
-            "cvar": engine.cvars.get,
-            "cvar_set": engine.cvars.set,
-            "cvar_forceset": lambda name, value: engine.cvars.set(name, value, force=True),
-            "argc": engine.commands.argc,
-            "argv": engine.commands.arg,
-            "args": lambda: engine.commands.args,
-            "add_command_string": engine.commands.add_text,
-            "debug_graph": lambda value, color: engine.client.screen.debug_graph(value, color),
-            "set_area_portal_state": engine.collision.set_area_portal_state,
-            "areas_connected": engine.collision.areas_connected,
+            "tag_malloc": self.tag_malloc,
+            "tag_free": self.engine.memory.free,
+            "free_tags": self.free_tags,
+            "cvar": self.engine.cvars.get,
+            "cvar_set": self.engine.cvars.set,
+            "cvar_forceset": lambda name, value: self.engine.cvars.set(name, value, force=True),
+            "argc": self.engine.commands.argc,
+            "argv": self.engine.commands.arg,
+            "args": lambda: self.engine.commands.args,
+            "add_command_string": self.engine.commands.add_text,
+            "debug_graph": lambda value, color: self.engine.client.screen.debug_graph(value,
+                                                                                       color),
+            "set_area_portal_state": self.engine.collision.set_area_portal_state,
+            "areas_connected": self.engine.collision.areas_connected,
         }.items():
             setattr(gi, name, function)
         return gi
@@ -263,3 +223,39 @@ class GameInterface:
         game.init()
 
         printing.printf("------------------------------------\n\n")
+
+    def _in_set(self, p1, p2, cluster_set) -> bool:
+        """Whether p2 is in p1's PVS or PHS, and a door doesn't close it off."""
+        leafnum = self.engine.collision.point_leafnum(p1)
+        area1 = self.engine.collision.leaf_area(leafnum)
+        mask = cluster_set(self.engine.collision.leaf_cluster(leafnum))
+
+        leafnum = self.engine.collision.point_leafnum(p2)
+        cluster = self.engine.collision.leaf_cluster(leafnum)
+        area2 = self.engine.collision.leaf_area(leafnum)
+        if cluster < 0 or not (mask[cluster >> 3] & (1 << (cluster & 7))):
+            return False
+        return bool(self.engine.collision.areas_connected(area1, area2))
+
+    def in_pvs(self, p1, p2) -> bool:
+        """Whether p2 may be visible from p1 (gi.in_pvs)."""
+        return self._in_set(p1, p2, self.engine.collision.cluster_pvs)
+
+    def in_phs(self, p1, p2) -> bool:
+        """Whether p2 may be heard from p1: at most one bounce away (gi.in_phs)."""
+        return self._in_set(p1, p2, self.engine.collision.cluster_phs)
+
+    def tag_malloc(self, size: int, tag: int):
+        if size < 0:
+            printing.error(ERR_FATAL, "%s: size < 0: %i\n", "GI_TagMalloc", size)
+            return None
+        if tag > USHRT_MAX or tag < 0:
+            printing.printf("%s: tag outside [0, 65535]: %i\n", "GI_TagMalloc", tag)
+            tag = 0
+        return self.engine.memory.malloc(size, tag)
+
+    def free_tags(self, tag: int) -> None:
+        if tag > USHRT_MAX or tag <= 0:
+            printing.printf("%s: tag outside [1, 65535]: %i\n", "GI_FreeTags", tag)
+            return
+        self.engine.memory.free_tags(tag)

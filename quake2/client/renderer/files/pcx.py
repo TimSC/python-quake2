@@ -2,13 +2,18 @@
 indices with their palette, read with q2data.images, and the palette from
 pics/colormap.pcx."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from q2data import FormatError
 from q2data import pcx as q2pcx
-from quake2.engine import filesystem, md4, printing
+from quake2.engine import md4, printing
 from quake2.engine.protocol import ERR_FATAL
 from quake2.shared import text
+
+# the file system's load_file (the renderers' ri.load_file): the length and the data
+LoadFile = Callable[[str], tuple[int, Any]]
 
 # Jennell Jaquays' name, fixed in the quit screen: 98x11 palette indices of
 # baseq2's pics/quit.pcx, written at line 140, column 188 of its 320x240
@@ -104,11 +109,11 @@ def _fix_quit_screen(pixels: bytearray) -> None:
         pixels[start:start + 98] = QUIT_SCREEN_FIX[row * 98:(row + 1) * 98]
 
 
-def load_pcx(name: str) -> PcxImage | None:
+def load_pcx(load_file: LoadFile, name: str) -> PcxImage | None:
     """An 8 bit PCX picture; the name may lack its ".pcx". The renderers don't
     use true colour PCX files, so they are refused, as Yamagi's."""
     filename = with_extension(name, "pcx")
-    _, raw = filesystem.load_file(filename)
+    _, raw = load_file(filename)
     if raw is None:
         printing.printf("Bad pcx file %s\n", filename)
         return None
@@ -133,9 +138,9 @@ def load_pcx(name: str) -> PcxImage | None:
     return PcxImage(pixels, image.palette.tobytes(), image.width, image.height)
 
 
-def pcx_size(name: str) -> tuple[int, int] | None:
+def pcx_size(load_file: LoadFile, name: str) -> tuple[int, int] | None:
     """A PCX file's width and height from its header, None if it can't be read."""
-    _, raw = filesystem.load_file(name)
+    _, raw = load_file(name)
     if raw is None:
         return None
     try:
@@ -145,10 +150,10 @@ def pcx_size(name: str) -> tuple[int, int] | None:
     return header.width, header.height
 
 
-def load_palette() -> list[tuple[int, int, int, int]]:
+def load_palette(load_file: LoadFile) -> list[tuple[int, int, int, int]]:
     """The game's palette from pics/colormap.pcx, as (r, g, b, a): colour 255
     is transparent."""
-    image = load_pcx("pics/colormap.pcx")
+    image = load_pcx(load_file, "pics/colormap.pcx")
     if image is None:
         printing.error(ERR_FATAL, "Couldn't load pics/colormap.pcx")
         raise AssertionError  # error doesn't return

@@ -26,7 +26,6 @@ from quake2.platform import system
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO
 from quake2.shared.movement import UserCmd
 from quake2.shared.vectors import PITCH, YAW
-from quake2.engine.engine import engine
 from quake2.engine import printing
 from quake2.client.vid import vid
 from quake2.client.vid import window
@@ -283,18 +282,22 @@ class InputBackend:
         printing.printf("------- input initialization -------\n")
         self.mouse_x = self.mouse_y = 0.0
         for name, default, flags in CVARS:
-            self.cvars[name] = engine.cvars.get(name, default, flags)
+            self.cvars[name] = self.client.engine.cvars.get(name, default, flags)
         self.mouse_avail = bool(self.cvars["in_mouse"].value) and not os.environ.get(
             "Q2PORT_NOMOUSE")
-        engine.commands.add_command("+mlook", self._mlook_down)
-        engine.commands.add_command("-mlook", self._mlook_up)
-        engine.commands.add_command("+joyaltselector", lambda: self._set_joy_alt_selector(True))
-        engine.commands.add_command("-joyaltselector", lambda: self._set_joy_alt_selector(False))
+        self.client.engine.commands.add_command("+mlook", self._mlook_down)
+        self.client.engine.commands.add_command("-mlook", self._mlook_up)
+        commands = self.client.engine.commands
+        commands.add_command("+joyaltselector", lambda: self._set_joy_alt_selector(True))
+        commands.add_command("-joyaltselector", lambda: self._set_joy_alt_selector(False))
         printing.printf("------------------------------------\n\n")
 
-    def shutdown(self) -> None:
+    def shutdown(self, client: "Client") -> None:
+        # the client's, not self.client: it shuts the input down even when
+        # init never ran (a dedicated server), and the commands' removal
+        # prints "not added" then, as Yamagi's IN_Shutdown
         for name in ("+mlook", "-mlook", "+joyaltselector", "-joyaltselector"):
-            engine.commands.remove_command(name)
+            client.engine.commands.remove_command(name)
         printing.printf("Shutting down input.\n")
 
     def flush_queue(self) -> None:
@@ -306,7 +309,7 @@ class InputBackend:
     def _music_pauses_with_game(self, status: music.MusicStatus) -> bool:
         """The music is in this status, and pauses with the game
         (ogg_pausewithgame, not in the attract loop)."""
-        return (engine.cvars.value("ogg_pausewithgame") == 1
+        return (self.client.engine.cvars.value("ogg_pausewithgame") == 1
                 and not self.client.level.attract_loop
                 and self.client.music.status == status)
 
@@ -390,16 +393,16 @@ class InputBackend:
         if kind == WindowEventKind.FOCUS_LOST:
             self.client.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
-                engine.cvars.set_value("paused", 1)
+                self.client.engine.cvars.set_value("paused", 1)
             if self._music_pauses_with_game(music.MusicStatus.PLAY):
-                engine.commands.add_text("ogg toggle\n")
+                self.client.engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 self.client.sound.activate(False)
         elif kind == WindowEventKind.FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
-                engine.cvars.set_value("paused", 0)
+                self.client.engine.cvars.set_value("paused", 0)
             if self._music_pauses_with_game(music.MusicStatus.PAUSE) and paused.value == 0:
-                engine.commands.add_text("ogg toggle\n")
+                self.client.engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
                 self.client.sound.activate(True)
         elif kind == WindowEventKind.MOVED:
@@ -407,9 +410,9 @@ class InputBackend:
             window.game_window.refresh_rate = -1.0
         elif kind == WindowEventKind.SHOWN:
             if self.client.cvars.unpaused_scvis.value > 0:
-                engine.cvars.set_value("paused", 0)
+                self.client.engine.cvars.set_value("paused", 0)
             if self._music_pauses_with_game(music.MusicStatus.PAUSE) and paused.value == 0:
-                engine.commands.add_text("ogg toggle\n")
+                self.client.engine.commands.add_text("ogg toggle\n")
 
     def move(self, cmd: UserCmd) -> None:
         """Adds the mouse's motion to the command: turning, and moving with
@@ -465,11 +468,11 @@ class InputBackend:
             return
         preset = JOY_PRESETS[index]
         pitch_sign = math.copysign(1.0, self.cvars["joy_pitchspeed"].value)
-        engine.cvars.set_value("joy_yawspeed", preset.yawspeed)
-        engine.cvars.set_value("joy_pitchspeed", preset.pitchspeed * pitch_sign)
-        engine.cvars.set_value("joy_extra_yawspeed", preset.extra_yawspeed)
-        engine.cvars.set_value("joy_extra_pitchspeed", preset.extra_pitchspeed)
-        engine.cvars.set_value("joy_ramp_time", preset.ramp_time)
+        self.client.engine.cvars.set_value("joy_yawspeed", preset.yawspeed)
+        self.client.engine.cvars.set_value("joy_pitchspeed", preset.pitchspeed * pitch_sign)
+        self.client.engine.cvars.set_value("joy_extra_yawspeed", preset.extra_yawspeed)
+        self.client.engine.cvars.set_value("joy_extra_pitchspeed", preset.extra_pitchspeed)
+        self.client.engine.cvars.set_value("joy_ramp_time", preset.ramp_time)
 
     def match_joy_preset(self) -> bool:
         """Sets joy_sensitivity to the preset the speeds are, if any."""
@@ -482,7 +485,7 @@ class InputBackend:
                     and _close(preset.extra_yawspeed, value["joy_extra_yawspeed"])
                     and _close(preset.extra_pitchspeed, value["joy_extra_pitchspeed"])
                     and _close(preset.ramp_time, value["joy_ramp_time"])):
-                engine.cvars.set_value("joy_sensitivity", index)
+                self.client.engine.cvars.set_value("joy_sensitivity", index)
                 self.cvars["joy_sensitivity"].modified = False
                 return True
         return False

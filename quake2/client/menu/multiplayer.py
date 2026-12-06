@@ -5,12 +5,10 @@ import copy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from quake2.client import network as cl_network
 from quake2.client import state
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import protocol
 from quake2.platform import network
 from quake2.shared import game_api
 from quake2.shared.game_api import CVAR_ARCHIVE
@@ -18,6 +16,7 @@ from quake2.shared.text import parse_float, parse_token
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -48,6 +47,7 @@ class JoinServerMenu:
     """The servers that answered a search, and the address book."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.servers: list[FoundServer] = []
@@ -82,7 +82,7 @@ class JoinServerMenu:
                 or self.servers[index].name.lower() == NO_SERVER_STRING.lower()):
             return
         address = network.address_to_string(self.servers[index].address)
-        engine.commands.add_text(f"connect {address}\n")
+        self.engine.commands.add_text(f"connect {address}\n")
         self.client.menus.stack.force_menu_off()
 
     def search(self, _: object = None) -> None:
@@ -94,7 +94,7 @@ class JoinServerMenu:
             2000)
         self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
         vid.end_frame()  # the popup shows only after a buffer swap
-        cl_network.ping_servers()
+        self.client.connection.ping_servers()
 
     def open(self) -> None:
         scale = self.client.screen.menu_scale()
@@ -121,6 +121,7 @@ class JoinServerMenu:
 
 class AddressBook:
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         address_book_menu = self.client.menus.address_book_menu
         self.menu = address_book_menu
@@ -128,7 +129,7 @@ class AddressBook:
 
     def _close(self, _: object) -> None:
         for index, entry in enumerate(self.fields):
-            engine.cvars.set(f"adr{index}", entry.buffer)
+            self.engine.cvars.set(f"adr{index}", entry.buffer)
 
     def open(self) -> None:
         scale = self.client.screen.menu_scale()
@@ -138,7 +139,7 @@ class AddressBook:
         self.menu.items.clear()
         self.fields = []
         for index in range(state.NUM_ADDRESSBOOK_ENTRIES):
-            address = engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
+            address = self.engine.cvars.get(f"adr{index}", "", CVAR_ARCHIVE)
             entry = qmenu.Field(type=T.FIELD, y=index * 18)
             entry.localdata[0] = index
             qmenu.init_field(entry, address.string, 60, 30)
@@ -160,11 +161,11 @@ RULES = ["deathmatch", "cooperative"]
 ROGUE_RULES = [*RULES, "tag"]  # Ground Zero's tag
 
 
-def maps_in_list() -> list[str]:
+def maps_in_list(fs: "EngineFileSystem") -> list[str]:
     """maps.lst's maps, as 'Long name\\nSHORTNAME' (pairs of tokens: the map,
     then its name)."""
     maps: list[str] = []
-    length, data = filesystem.load_file("maps.lst")
+    length, data = fs.load_file("maps.lst")
     if length <= 0:
         return maps
     text = bytes(data[:length]).decode("latin-1")
@@ -190,9 +191,9 @@ def _short_name(entry: str) -> str | None:
     return None if newline < 0 else entry[newline + 1:]
 
 
-def add_maps_in_folder(maps: list[str]) -> None:
+def add_maps_in_folder(fs: "EngineFileSystem", maps: list[str]) -> None:
     """The maps/ directory's maps that maps.lst doesn't have, by file name."""
-    found = filesystem.list_files("maps/*.bsp", 0, 0)
+    found = fs.list_files("maps/*.bsp", 0, 0)
     for path in found:
         if len(path) <= 9 or len(path) > 63 + 9:  # maps/ and .bsp
             continue
@@ -208,6 +209,7 @@ class StartServerMenu:
     """The maps are found once, and kept until the game changes."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.maps: list[str] = []
@@ -234,7 +236,8 @@ class StartServerMenu:
         self.map_list.itemnames = None
 
     def _rules_changed(self, _: object) -> None:
-        if self.rules.curvalue == 0 or (menu.is_game("rogue") and self.rules.curvalue == 2):
+        rogue = menu.is_game(self.engine.cvars, "rogue")
+        if self.rules.curvalue == 0 or (rogue and self.rules.curvalue == 2):
             self.max_players.statusbar = None
             self.dm_flags.statusbar = None
 
@@ -247,38 +250,38 @@ class StartServerMenu:
         max_players = parse_float(self.max_players.buffer)
         time_limit = parse_float(self.time_limit.buffer)
         frag_limit = parse_float(self.frag_limit.buffer)
-        if menu.is_game("ctf"):
+        if menu.is_game(self.engine.cvars, "ctf"):
             capture_limit = parse_float(self.capture_limit.buffer)
-            engine.cvars.set_value("capturelimit",
+            self.engine.cvars.set_value("capturelimit",
                                    qmenu.clamp_cvar(0, capture_limit, capture_limit))
         for name, value in (("maxclients", max_players), ("timelimit", time_limit),
                             ("fraglimit", frag_limit)):
-            engine.cvars.set_value(name, qmenu.clamp_cvar(0, value, value))
-        engine.cvars.set("hostname", self.hostname.buffer)
-        engine.cvars.set_value("singleplayer", 0)
+            self.engine.cvars.set_value(name, qmenu.clamp_cvar(0, value, value))
+        self.engine.cvars.set("hostname", self.hostname.buffer)
+        self.engine.cvars.set_value("singleplayer", 0)
         rules = self.rules.curvalue
-        if rules < 2 or menu.is_game("rogue"):
-            engine.cvars.set_value("deathmatch", float(not rules))
-            engine.cvars.set_value("coop", float(rules))
+        if rules < 2 or menu.is_game(self.engine.cvars, "rogue"):
+            self.engine.cvars.set_value("deathmatch", float(not rules))
+            self.engine.cvars.set_value("coop", float(rules))
         else:
             # deathmatch for the other games' tag: works for the main game and both addons
-            engine.cvars.set_value("deathmatch", 1)
-            engine.cvars.set_value("coop", 0)
+            self.engine.cvars.set_value("deathmatch", 1)
+            self.engine.cvars.set_value("coop", 0)
         spot = START_SPOTS.get(start_map.lower()) if rules == 1 else None
         if spot:
-            if printing.server_state():
-                engine.commands.add_text("disconnect\n")
-            engine.commands.add_text(f'gamemap "*{start_map}${spot}"\n')
+            if self.engine.frame_state.server_state:
+                self.engine.commands.add_text("disconnect\n")
+            self.engine.commands.add_text(f'gamemap "*{start_map}${spot}"\n')
         else:
-            engine.commands.add_text(f"map {start_map}\n")
+            self.engine.commands.add_text(f"map {start_map}\n")
         self.client.menus.stack.force_menu_off()
 
     def open(self) -> None:
         scale = self.client.screen.menu_scale()
         if not self.maps:
             self.map_list.curvalue = 0
-            self.maps = maps_in_list()
-            add_maps_in_folder(self.maps)
+            self.maps = maps_in_list(self.engine.filesystem)
+            add_maps_in_folder(self.engine.filesystem, self.maps)
             if not self.maps:
                 self.client.menus.widgets.start_popup(self.client.menus.popup,
                                                       "No maps were found\nin maps.lst or folders",
@@ -288,20 +291,21 @@ class StartServerMenu:
         self.menu.items.clear()
         self.map_list.itemnames = self.maps
         rows: list[tuple[int, qmenu.MenuItem]] = []
-        if menu.is_game("ctf"):
-            qmenu.init_field(self.capture_limit, engine.cvars.string("capturelimit"), 3, 3)
+        if menu.is_game(self.engine.cvars, "ctf"):
+            qmenu.init_field(self.capture_limit, self.engine.cvars.string("capturelimit"), 3, 3)
             rows.append((26, self.capture_limit))
         else:
-            self.rules.itemnames = ROGUE_RULES if menu.is_game("rogue") else RULES
-            self.rules.curvalue = 1 if engine.cvars.value("coop") else 0
+            rogue = menu.is_game(self.engine.cvars, "rogue")
+            self.rules.itemnames = ROGUE_RULES if rogue else RULES
+            self.rules.curvalue = 1 if self.engine.cvars.value("coop") else 0
             rows.append((20, self.rules))
-        qmenu.init_field(self.time_limit, engine.cvars.string("timelimit"), 3, 3)
-        qmenu.init_field(self.frag_limit, engine.cvars.string("fraglimit"), 3, 3)
+        qmenu.init_field(self.time_limit, self.engine.cvars.string("timelimit"), 3, 3)
+        qmenu.init_field(self.frag_limit, self.engine.cvars.string("fraglimit"), 3, 3)
         # one player (single player) offers 8; the server clamps it on start
-        players = engine.cvars.string("maxclients")
+        players = self.engine.cvars.string("maxclients")
         qmenu.init_field(self.max_players,
-                         "8" if engine.cvars.value("maxclients") == 1 else players, 3, 3)
-        qmenu.init_field(self.hostname, engine.cvars.string("hostname"), 12, 12)
+                         "8" if self.engine.cvars.value("maxclients") == 1 else players, 3, 3)
+        qmenu.init_field(self.hostname, self.engine.cvars.string("hostname"), 12, 12)
         self.max_players.statusbar = None
         self.dm_flags.statusbar = None
         self.dm_flags.x = self.begin.x = int(24 * scale)
@@ -319,7 +323,6 @@ class StartServerMenu:
 
 
 # ------------------------------------------------------ deathmatch flags
-
 
 
 @dataclass(slots=True)
@@ -371,6 +374,7 @@ TEAMPLAY_NAMES = ["disabled", "by skin", "by model"]
 
 class DMOptionsMenu:
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         for option in (*FLAG_OPTIONS, *LATE_FLAG_OPTIONS, FRIENDLY_FIRE, *ROGUE_FLAG_OPTIONS,
@@ -380,12 +384,12 @@ class DMOptionsMenu:
         self.teamplay = _spin("teamplay", TEAMPLAY_NAMES, self._teamplay_changed)
 
     def _set_flags(self, flags: int) -> None:
-        engine.cvars.set_value("dmflags", float(flags))
+        self.engine.cvars.set_value("dmflags", float(flags))
         self.menu.statusbar = f"dmflags = {flags}"
 
     def _flag_changed(self, option: FlagOption) -> qmenu.Hook:
         def callback(_: object) -> None:
-            flags = int(engine.cvars.value("dmflags"))
+            flags = int(self.engine.cvars.value("dmflags"))
             if bool(option.item.curvalue) != option.inverted:
                 flags |= option.bit
             else:
@@ -394,24 +398,24 @@ class DMOptionsMenu:
         return callback
 
     def _teamplay_changed(self, _: object) -> None:
-        flags = int(engine.cvars.value("dmflags"))
+        flags = int(self.engine.cvars.value("dmflags"))
         flags &= ~(game_api.DF_MODELTEAMS | game_api.DF_SKINTEAMS)
         teams = {1: game_api.DF_SKINTEAMS, 2: game_api.DF_MODELTEAMS}
         flags |= teams.get(self.teamplay.curvalue, 0)
         self._set_flags(flags)
 
     def open(self) -> None:
-        flags = int(engine.cvars.value("dmflags"))
+        flags = int(self.engine.cvars.value("dmflags"))
         self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
-        ctf = menu.is_game("ctf")
+        ctf = menu.is_game(self.engine.cvars, "ctf")
         items: list[qmenu.MenuItem] = [option.item for option in FLAG_OPTIONS]
         if not ctf:
             items.append(self.teamplay)
         options = list(LATE_FLAG_OPTIONS)
         if not ctf:
             options.append(FRIENDLY_FIRE)
-        if menu.is_game("rogue"):
+        if menu.is_game(self.engine.cvars, "rogue"):
             options += ROGUE_FLAG_OPTIONS
         elif ctf:
             options += CTF_FLAG_OPTIONS
@@ -439,14 +443,11 @@ DOWNLOAD_OPTIONS = [
 ]
 
 
-def _set_download(cvar_name: str) -> qmenu.Hook:
-    return lambda item: engine.cvars.set_value(cvar_name, float(item.curvalue))
-
-
 class DownloadOptionsMenu:
     """The download options menu."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def open(self) -> None:
@@ -460,11 +461,14 @@ class DownloadOptionsMenu:
         y = 0
         for row, (name, cvar_name) in enumerate(DOWNLOAD_OPTIONS):
             y += 20 if row < 2 else 10
-            item = _spin(name, YES_NO_NAMES, _set_download(cvar_name),
-                         int(engine.cvars.value(cvar_name) != 0))
+            item = _spin(name, YES_NO_NAMES, self._set_download(cvar_name),
+                         int(self.engine.cvars.value(cvar_name) != 0))
             item.y = y
             qmenu.add_item(download_options, item)
         self.client.menus.widgets.center_menu(download_options)
         if download_options.cursor == 0:  # not on the title
             download_options.cursor = 1
         self.client.menus.stack.push_with_defaults(download_options)
+
+    def _set_download(self, cvar_name: str) -> qmenu.Hook:
+        return lambda item: self.engine.cvars.set_value(cvar_name, float(item.curvalue))

@@ -9,8 +9,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client.menu import menu, multiplayer
-from quake2.engine.engine import engine
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.engine.cvars import CvarRegistry
 from quake2.shared.game_api import DF_MODELTEAMS, DF_NO_FALLING, DF_WEAPONS_STAY
 
@@ -26,7 +25,7 @@ def commands(monkeypatch):
 @pytest.fixture
 def servers(monkeypatch, commands):
     monkeypatch.setattr(multiplayer.network, "address_to_string", lambda address: address.text)
-    menu = multiplayer.JoinServerMenu(main.client)
+    menu = multiplayer.JoinServerMenu(engine.client)
     menu._show_servers()
     return menu
 
@@ -59,17 +58,17 @@ def test_at_most_eight_servers(servers):
 
 def test_maps_lst(monkeypatch):
     text = b'base1 "Outer Base"\nq2dm1 "The Edge"\n' + b"x" * 70 + b' "too long"\n'
-    monkeypatch.setattr(multiplayer.filesystem, "load_file", lambda name: (len(text), text))
+    monkeypatch.setattr(engine.filesystem, "load_file", lambda name: (len(text), text))
     # a short name of 64 or more is skipped, and its long name read as the
     # next map's short name (which then has no long name: the end)
-    assert multiplayer.maps_in_list() == ["Outer Base\nBASE1", "The Edge\nQ2DM1"]
+    assert multiplayer.maps_in_list(engine.filesystem) == ["Outer Base\nBASE1", "The Edge\nQ2DM1"]
 
 
 def test_maps_in_the_folder_are_added_once(monkeypatch):
     found = ["maps/base1.bsp", "maps/mine.bsp", "maps/.bsp"]
-    monkeypatch.setattr(multiplayer.filesystem, "list_files", lambda *args: list(found))
+    monkeypatch.setattr(engine.filesystem, "list_files", lambda *args: list(found))
     maps = ["Outer Base\nBASE1"]
-    multiplayer.add_maps_in_folder(maps)
+    multiplayer.add_maps_in_folder(engine.filesystem, maps)
     assert maps == ["Outer Base\nBASE1", "mine\nmine"]
 
 
@@ -77,13 +76,13 @@ def test_maps_in_the_folder_are_added_once(monkeypatch):
 def cvars(monkeypatch):
     registry = CvarRegistry()
     monkeypatch.setattr(engine, "cvars", registry)
-    monkeypatch.setattr(multiplayer.menu, "is_game", lambda name: False)
+    monkeypatch.setattr(multiplayer.menu, "is_game", lambda cvars, name: False)
     return registry
 
 
 @pytest.mark.parametrize("rules", [0, 1])  # base1 has no coop start spot
 def test_starting_a_server(cvars, commands, rules):
-    menu = multiplayer.StartServerMenu(main.client)
+    menu = multiplayer.StartServerMenu(engine.client)
     menu.maps = ["Outer Base\nBASE1"]
     menu.rules.curvalue = rules
     for entry, text in ((menu.max_players, "8"), (menu.time_limit, "-5"),
@@ -97,8 +96,8 @@ def test_starting_a_server(cvars, commands, rules):
 
 
 def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
-    monkeypatch.setattr(multiplayer.printing, "server_state", lambda: 1)
-    menu = multiplayer.StartServerMenu(main.client)
+    monkeypatch.setattr(engine.frame_state, "server_state", 1)
+    menu = multiplayer.StartServerMenu(engine.client)
     menu.maps = ["Bunker\nBUNK1"]
     menu.rules.curvalue = 1
     menu._start(None)
@@ -106,7 +105,7 @@ def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
 
 
 def test_deathmatch_flags(cvars):
-    menu = multiplayer.DMOptionsMenu(main.client)
+    menu = multiplayer.DMOptionsMenu(engine.client)
     falls = multiplayer.FLAG_OPTIONS[0]
     weapons_stay = multiplayer.FLAG_OPTIONS[1]
     cvars.get("dmflags", "0", 0)

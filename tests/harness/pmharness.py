@@ -6,17 +6,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import numpy as np
 
 pass
-from quake2.engine import collision, filesystem
+from quake2.engine import collision, printing
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_PLAYERSOLID
 from quake2.shared.movement import Pmove, UserCmd
-from quake2.engine.engine import engine
+from quake2.engine.engine import Engine
+
+engine = Engine()
+printing.install(engine.output)
 
 
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
-filesystem.load_file = FS_LoadFile
+engine.filesystem.load_file = FS_LoadFile
 engine.collision.load_map("maps/x.bsp", False)
 
 WORLD, MODEL = object(), object()

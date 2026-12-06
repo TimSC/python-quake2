@@ -73,7 +73,9 @@ class Window:
                             "need (at least) 1.4!\n")
             return False
 
-        self.context.check_msaa(self.cvars.r_msaa_samples.value)
+        samples = self.context.msaa_samples(self.cvars.r_msaa_samples.value)
+        if samples is not None:
+            self.ri.cvar_set_value("r_msaa_samples", samples)
         self.set_vsync()
         if self.state.stencil and not self.context.has_stencil():
             self.state.stencil = False

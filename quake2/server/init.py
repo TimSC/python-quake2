@@ -17,7 +17,6 @@ import copy
 from typing import TYPE_CHECKING
 
 from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import network
 from quake2.server.state import (
@@ -57,42 +56,6 @@ SERVERINFO_LATCH = CVAR_SERVERINFO | CVAR_LATCH
 ID_MASTER = f"192.246.40.37:{protocol.PORT_MASTER}"  # heartbeats always go here
 
 
-
-def choose_gamemode() -> int:
-    """The game mode from deathmatch, coop and singleplayer; the others are cleared.
-
-    Deathmatch wins over coop, coop over single player; a dedicated server
-    without any is deathmatch.
-    """
-    ignored = []
-
-    def clear(name: str, flags: int) -> None:
-        engine.cvars.full_set(name, "0", flags)
-        ignored.append(name)
-
-    if engine.cvars.value("deathmatch"):
-        if engine.cvars.value("coop"):
-            clear("coop", SERVERINFO_LATCH)
-        if engine.cvars.value("singleplayer"):
-            clear("singleplayer", 0)
-        choice, gamemode = "deathmatch", GAMEMODE_DM
-    elif engine.cvars.value("coop"):
-        if engine.cvars.value("singleplayer"):
-            clear("singleplayer", 0)
-        choice, gamemode = "coop", GAMEMODE_COOP
-    elif engine.frame_cvars.dedicated.value and not engine.cvars.value("singleplayer"):
-        engine.cvars.full_set("deathmatch", "1", SERVERINFO_LATCH)
-        choice, gamemode = "deathmatch", GAMEMODE_DM
-    else:
-        engine.cvars.full_set("singleplayer", "1", SERVERINFO_LATCH)
-        choice, gamemode = "singleplayer", GAMEMODE_SP
-
-    if ignored:
-        printing.printf("Gamemode ambiguity: Chose: %s, ignored: %s\n",
-                                choice, "".join(name + " " for name in ignored))
-    return gamemode
-
-
 # the server states of the non-map "levels", by extension
 _MEDIA_STATES = {
     ".cin": SS.CINEMATIC,
@@ -106,6 +69,7 @@ class MapLoader:
     configstring indexes the game asks for."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
 
     def alloc_baseline(self, entnum: int) -> EntityState | None:
@@ -183,10 +147,10 @@ class MapLoader:
 
     def check_for_savegame(self, isautosave: bool) -> None:
         """Loads the level's state from the current save, if the level was visited."""
-        if self.server.cvars.noreload.value or engine.cvars.value("deathmatch"):
+        if self.server.cvars.noreload.value or self.engine.cvars.value("deathmatch"):
             return
 
-        name = f"{filesystem.gamedir()}/save/current/{self.server.level.name}.sav"
+        name = f"{self.engine.filesystem.gamedir}/save/current/{self.server.level.name}.sav"
         f = filesystem.open_regular(name, "rb")
         if f is None:
             return  # no save
@@ -205,19 +169,19 @@ class MapLoader:
 
     def _set_state(self, state: ServerState) -> None:
         self.server.level.state = state
-        printing.set_server_state(state.value)
+        self.engine.frame_state.server_state = state.value
 
     def spawn_server(self, name: str, spawnpoint: str, serverstate: ServerState,
                      attractloop: bool, loadgame: bool, isautosave: bool) -> None:
         """Changes the server to a new level, taking the connected clients along."""
         if attractloop:
-            engine.cvars.set("paused", "0")
+            self.engine.cvars.set("paused", "0")
 
         printing.printf("------- server initialization ------\n")
         printing.dprintf("SpawnServer: %s\n", name)
 
         if self.server.level.demofile:
-            filesystem.close_file(self.server.level.demofile)
+            self.engine.filesystem.close_file(self.server.level.demofile)
 
         self.server.persistent.spawncount += 1  # any partly connected client restarts
         self._set_state(SS.DEAD)
@@ -231,13 +195,13 @@ class MapLoader:
 
         # for levels that don't set a message
         self.server.level.configstrings[CS_NAME] = name
-        if engine.cvars.value("deathmatch"):
+        if self.engine.cvars.value("deathmatch"):
             airaccelerate = self.server.cvars.airaccelerate.value
             self.server.level.configstrings[CS_AIRACCEL] = f"{airaccelerate:g}"
-            engine.movement.airaccelerate = airaccelerate
+            self.engine.movement.airaccelerate = airaccelerate
         else:
             self.server.level.configstrings[CS_AIRACCEL] = "0"
-            engine.movement.airaccelerate = 0
+            self.engine.movement.airaccelerate = 0
 
         self.server.level.multicast.init(protocol.MAX_MSGLEN)
         self.server.level.name = name
@@ -251,23 +215,23 @@ class MapLoader:
         self.server.level.time = 1000
 
         if serverstate != SS.GAME:
-            self.server.level.models[1], checksum = engine.collision.load_map("",
-                                                                              False)  # no real map
+            # no real map
+            self.server.level.models[1], checksum = self.engine.collision.load_map("", False)
         else:
             mappath = f"maps/{name}.bsp"[:MAX_QPATH - 1]
             self.server.level.configstrings[CS_MODELS + 1] = mappath
-            self.server.level.models[1], checksum = engine.collision.load_map(mappath, False)
+            self.server.level.models[1], checksum = self.engine.collision.load_map(mappath, False)
         self.server.level.configstrings[CS_MAPCHECKSUM] = str(int(checksum))
 
         self.server.world.clear_world()
-        for i in range(1, engine.collision.numcmodels):
+        for i in range(1, self.engine.collision.numcmodels):
             self.server.level.configstrings[CS_MODELS + 1 + i] = f"*{i}"
-            self.server.level.models[i + 1] = engine.collision.inline_model(f"*{i}")
+            self.server.level.models[i + 1] = self.engine.collision.inline_model(f"*{i}")
 
         # spawn the entities, and run two frames to let everything settle
         self._set_state(SS.LOADING)
-        self.server.game.spawn_entities(self.server.level.name, engine.collision.entity_string,
-                                        spawnpoint)
+        self.server.game.spawn_entities(self.server.level.name,
+                                        self.engine.collision.entity_string, spawnpoint)
         self.server.game.run_frame()
         self.server.game.run_frame()
 
@@ -278,8 +242,8 @@ class MapLoader:
         self.create_baseline()
         self.check_for_savegame(isautosave)
 
-        engine.cvars.full_set("mapname", self.server.level.name,
-                              CVAR_SERVERINFO | CVAR_NOSET)
+        self.engine.cvars.full_set("mapname", self.server.level.name,
+                                   CVAR_SERVERINFO | CVAR_NOSET)
         printing.printf("------------------------------------\n\n")
 
     def _maxclients_for(self, gamemode: int) -> str | None:
@@ -300,16 +264,16 @@ class MapLoader:
         if self.server.persistent.initialized:
             self.server.shutdown("Server restarted\n", True)  # the clients reconnect
         else:
-            engine.client.connection.drop()  # the local client is down
-            engine.client.screen.begin_loading_plaque()
+            self.engine.client.connection.drop()  # the local client is down
+            self.engine.client.screen.begin_loading_plaque()
 
-        engine.cvars.apply_latched()  # maxclients and the like
+        self.engine.cvars.apply_latched()  # maxclients and the like
         self.server.persistent.initialized = True
 
-        gamemode = choose_gamemode()
+        gamemode = self.choose_gamemode()
         maxclients = self._maxclients_for(gamemode)
         if maxclients is not None:
-            engine.cvars.full_set("maxclients", maxclients, SERVERINFO_LATCH)
+            self.engine.cvars.full_set("maxclients", maxclients, SERVERINFO_LATCH)
 
         persistent = self.server.persistent
         persistent.gamemode = gamemode
@@ -321,8 +285,8 @@ class MapLoader:
                                       for _ in range(persistent.num_client_entities)]
 
         # a dedicated single player server still listens
-        listen = gamemode == GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
-        engine.network.config(listen or self.server.cvars.maxclients.value > 1)
+        listen = gamemode == GAMEMODE_SP if self.engine.frame_cvars.dedicated.value else False
+        self.engine.network.config(listen or self.server.cvars.maxclients.value > 1)
 
         self.server.persistent.last_heartbeat = -99999  # a heartbeat at once
         adr = network.string_to_address(ID_MASTER)
@@ -352,15 +316,15 @@ class MapLoader:
         level = levelstring
         if "+" in level:
             level, following = level.split("+", 1)
-            engine.cvars.set("nextserver", f'gamemap "{following}"')
+            self.engine.cvars.set("nextserver", f'gamemap "{following}"')
         else:
             # the next demo, if a list of demos is playing
-            engine.cvars.set("nextserver", engine.cvars.string("nextdemo"))
-            engine.cvars.set("nextdemo", "")
+            self.engine.cvars.set("nextserver", self.engine.cvars.string("nextdemo"))
+            self.engine.cvars.set("nextdemo", "")
 
         # the end game screen in coop
-        if engine.cvars.value("coop") and text.caseless_equal(level, "victory.pcx"):
-            engine.cvars.set("nextserver", 'gamemap "*base1"')
+        if self.engine.cvars.value("coop") and text.caseless_equal(level, "victory.pcx"):
+            self.engine.cvars.set("nextserver", 'gamemap "*base1"')
 
         level, _, spawnpoint = level.partition("$")
         if level[:1] == "*":
@@ -368,7 +332,7 @@ class MapLoader:
 
         state = _MEDIA_STATES.get(level[-4:]) if len(level) > 4 else None
 
-        engine.client.screen.begin_loading_plaque()  # for the local client
+        self.engine.client.screen.begin_loading_plaque()  # for the local client
         self.server.send.broadcast_command("changing\n")
         if state is not None:
             self.spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)
@@ -378,6 +342,41 @@ class MapLoader:
                 self.server.send.send_client_messages()
                 self.server.send.send_prep_client_messages()
             self.spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)
-            engine.commands.copy_to_defer()
+            self.engine.commands.copy_to_defer()
 
         self.server.send.broadcast_command("reconnect\n")
+
+    def choose_gamemode(self) -> int:
+        """The game mode from deathmatch, coop and singleplayer; the others are cleared.
+
+        Deathmatch wins over coop, coop over single player; a dedicated server
+        without any is deathmatch.
+        """
+        ignored = []
+
+        def clear(name: str, flags: int) -> None:
+            self.engine.cvars.full_set(name, "0", flags)
+            ignored.append(name)
+
+        if self.engine.cvars.value("deathmatch"):
+            if self.engine.cvars.value("coop"):
+                clear("coop", SERVERINFO_LATCH)
+            if self.engine.cvars.value("singleplayer"):
+                clear("singleplayer", 0)
+            choice, gamemode = "deathmatch", GAMEMODE_DM
+        elif self.engine.cvars.value("coop"):
+            if self.engine.cvars.value("singleplayer"):
+                clear("singleplayer", 0)
+            choice, gamemode = "coop", GAMEMODE_COOP
+        elif (self.engine.frame_cvars.dedicated.value
+              and not self.engine.cvars.value("singleplayer")):
+            self.engine.cvars.full_set("deathmatch", "1", SERVERINFO_LATCH)
+            choice, gamemode = "deathmatch", GAMEMODE_DM
+        else:
+            self.engine.cvars.full_set("singleplayer", "1", SERVERINFO_LATCH)
+            choice, gamemode = "singleplayer", GAMEMODE_SP
+
+        if ignored:
+            printing.printf("Gamemode ambiguity: Chose: %s, ignored: %s\n",
+                                    choice, "".join(name + " " for name in ignored))
+        return gamemode

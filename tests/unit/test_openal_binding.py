@@ -12,7 +12,7 @@ import pytest
     """
     # Restart must recreate usable effects as well as playback resources.
     for attempt in range(2):
-        backend = OpenALBackend.start(main.client.sound)
+        backend = OpenALBackend.start(engine.client.sound)
         assert backend is not None
         context, device = backend.context, backend.device
         assert isinstance(backend.stream_source, al.Source)
@@ -44,7 +44,7 @@ import pytest
         assert device.closed and context.closed
     """,
     """
-    backend = OpenALBackend.start(main.client.sound)
+    backend = OpenALBackend.start(engine.client.sound)
     try:
         sfx = Sfx()
         sfx.name = 'generated'
@@ -55,8 +55,8 @@ import pytest
         assert cache.size == 200 and cache.length == 4
         assert isinstance(cache.sound, al.Sound)
         ch = Channel()
-        main.client.sound.channels = [ch]
-        main.client.sound.num_channels = 1
+        engine.client.sound.channels = [ch]
+        engine.client.sound.num_channels = 1
         ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
         voice, source = ch.voice, ch.voice.source
@@ -67,7 +67,7 @@ import pytest
         backend.stop_channel(ch)
         assert voice.closed and source.closed and ch.sfx is None
         # New voices must inherit underwater filtering before playback starts.
-        main.client.sound.underwater = True
+        engine.client.sound.underwater = True
         backend._update_underwater_cvars()
         ch.sfx, ch.entity = sfx, -1
         backend.start_channel(ch, 0.5, 0.8)
@@ -80,7 +80,7 @@ import pytest
     """,
     """
     import numpy as np
-    backend = OpenALBackend.start(main.client.sound)
+    backend = OpenALBackend.start(engine.client.sound)
     try:
         ch = Channel()
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
@@ -88,16 +88,16 @@ import pytest
         ch.voice = backend.audio.play(asset, looping=True)
         ch.entity, ch.dist_mult = 2, 0.001
         origin, velocity = (100, 200, 300), (1, 2, 3)
-        with patch.object(main.client.sound, 'entity_sound_origin',
+        with patch.object(engine.client.sound, 'entity_sound_origin',
                           return_value=np.array(origin, dtype=np.float32)), \
-             patch.object(main.client.frame_entities, 'entity_sound_velocity',
+             patch.object(engine.client.frame_entities, 'entity_sound_velocity',
                           side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
             backend._spatialize(ch)
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
             assert ch.voice.source.get_send(0)[0] is backend.reverb_slot
-            main.client.sound.cvars.occlusion_strength.value = 0.5
-            with patch('quake2.client.sound.openal.engine.collision.box_trace',
+            engine.client.sound.cvars.occlusion_strength.value = 0.5
+            with patch.object(backend.engine.collision, 'box_trace',
                        return_value=SimpleNamespace(fraction=0.5)):
                 backend._spatialize(ch)
             assert ch.voice.source.direct_filter is backend.occlusion_filter
@@ -107,7 +107,7 @@ import pytest
     """,
     """
     # When a stream drains, only the samples queued since the last update survive.
-    backend = OpenALBackend.start(main.client.sound)
+    backend = OpenALBackend.start(engine.client.sound)
     try:
         backend.raw_samples(100, 22050, 2, 1, bytes(200), 1.0)
         old = next(iter(backend.buffers))
@@ -123,13 +123,13 @@ import pytest
     """,
     """
     with patch.object(al.Device, 'open', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start(main.client.sound) is None
+        assert OpenALBackend.start(engine.client.sound) is None
     """,
     """
     device = al.Device.open()
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Device, 'create_context', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start(main.client.sound) is None
+        assert OpenALBackend.start(engine.client.sound) is None
     assert device.closed
     """,
     """
@@ -138,7 +138,7 @@ import pytest
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Device, 'create_context', return_value=context), \\
          patch.object(al.Context, 'make_current', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start(main.client.sound) is None
+        assert OpenALBackend.start(engine.client.sound) is None
     assert context.closed and device.closed
     """,
     """
@@ -146,7 +146,7 @@ import pytest
     def supports(device, extension):
         return extension != 'ALC_EXT_EFX' and original(device, extension)
     with patch.object(al.Device, 'supports', supports):
-        backend = OpenALBackend.start(main.client.sound)
+        backend = OpenALBackend.start(engine.client.sound)
         assert backend is not None
         assert backend.reverb_slot is None and backend.underwater_filter is None
         ch = Channel()
@@ -154,8 +154,8 @@ import pytest
                                              sample_rate=22050)
         ch.voice = backend.audio.play(asset, looping=True)
         ch.entity, ch.dist_mult = 2, 0.001
-        main.client.sound.cvars.doppler.value = 0
-        with patch.object(main.client.sound, 'entity_sound_origin',
+        engine.client.sound.cvars.doppler.value = 0
+        with patch.object(engine.client.sound, 'entity_sound_origin',
                           return_value=np.zeros(3, dtype=np.float32)):
             backend._spatialize(ch)
         backend.underwater()
@@ -167,11 +167,11 @@ import pytest
     device = al.Device.open()
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Context, 'create_source', side_effect=al.ALLError(0xA005)):
-        assert OpenALBackend.start(main.client.sound) is None
+        assert OpenALBackend.start(engine.client.sound) is None
     assert device.closed
     """,
     """
-    backend = OpenALBackend.start(main.client.sound)
+    backend = OpenALBackend.start(engine.client.sound)
     try:
         with patch.object(al.Device, 'get_parameter', return_value=0), \\
              patch.object(engine.cvars, 'value', return_value=1), \\
@@ -184,7 +184,7 @@ import pytest
         backend.shutdown()
     """,
     """
-    backend = OpenALBackend.start(main.client.sound)
+    backend = OpenALBackend.start(engine.client.sound)
     try:
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
                                              sample_rate=22050)
@@ -193,12 +193,12 @@ import pytest
         ch.voice = backend.audio.play(asset, looping=True)
         source = ch.voice.source
         source.stop()
-        main.client.sound.channels, main.client.sound.num_channels = [ch], 1
-        main.client.sound.pending_plays = []
-        main.client.sound.cvars.doppler.value = 0
+        engine.client.sound.channels, engine.client.sound.num_channels = [ch], 1
+        engine.client.sound.pending_plays = []
+        engine.client.sound.cvars.doppler.value = 0
         with (
             patch.object(backend, '_add_loop_sounds'),
-            patch.object(main.client.music, 'stream'),
+            patch.object(engine.client.music, 'stream'),
         ):
             backend.update()
         assert source.closed and ch.sfx is None
@@ -218,7 +218,7 @@ import pytest
     data = encoded.getvalue()
     # Decode while OpenAL owns the current context, then clean up normally.
     for attempt in range(2):
-        backend = OpenALBackend.start(main.client.sound)
+        backend = OpenALBackend.start(engine.client.sound)
         assert backend is not None
         decoder = None
         try:
@@ -262,14 +262,14 @@ from quake2.client.sound import sound
 import numpy as np
 from quake2.client.sound.openal import OpenALBackend
 from quake2.client.sound.sfx import Channel, Sfx, WavInfo
-from quake2.engine.engine import engine
-main.client.sound.cvars = SimpleNamespace(**{
+from tests.unit.shared_engine import engine
+engine.client.sound.cvars = SimpleNamespace(**{
     name: SimpleNamespace(value=value, modified=True) for name, value in {
         'doppler': 1, 'underwater': 1, 'underwater_gain_hf': 0.25, 'reverb_preset': 0,
         'show': 0, 'occlusion_strength': 0, 'volume': 1, 'ambient': 1,
     }.items()})
-main.client.sound.channels = []
-main.client.sound.num_channels = 0
+engine.client.sound.channels = []
+engine.client.sound.num_channels = 0
 """
     result = subprocess.run(
         [sys.executable, "-c", preamble + textwrap.dedent(scenario)],

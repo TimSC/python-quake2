@@ -7,10 +7,12 @@ sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from quake2.platform import system
 from quake2.client import main
-from quake2.engine.engine import engine
+from quake2.engine.engine import Engine
 from quake2.server import context
 from quake2.game import main as g_main
 from quake2.server import main as server_main
+
+engine = Engine()
 
 st = {"phase": 0, "t": None, "n": 0}
 
@@ -22,11 +24,11 @@ def snapshot():
          "origin": [round(float(x)) for x in player.s.origin],
          "monsters": (g_main.game.level.total_monsters, g_main.game.level.killed_monsters)}
 
-orig_frame = main.client.run_frame
+orig_frame = engine.client.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	st["n"] += 1
-	active = main.client.persistent.state.name == "ACTIVE"
+	active = engine.client.persistent.state.name == "ACTIVE"
 	now = time.time()
 	if st["phase"] == 0 and active:
 		st["phase"] = 1; st["t"] = now
@@ -45,8 +47,8 @@ def CL_Frame(*args):
 		# (GetGameAPI picks these up from the module when the game restarts)
 		savegame.write_level = WriteLevel
 		savegame.read_level = ReadLevel
-		server_main.server.game.write_level = functools.partial(WriteLevel, g_main.game)
-		server_main.server.game.read_level = functools.partial(ReadLevel,
+		engine.server.game.write_level = functools.partial(WriteLevel, g_main.game)
+		engine.server.game.read_level = functools.partial(ReadLevel,
                                                   g_main.game)	# in case the load doesn't restart the game
 		print("save_load: saving")
 		engine.commands.add_text("save porttest\n")
@@ -57,8 +59,8 @@ def CL_Frame(*args):
 		engine.commands.add_text("load porttest\n")
 		st["phase"] = 3; st["t"] = now
 	elif st["phase"] == 3 and active and "loaded" in st:
-		print("save_load: back in game on %s, server state %s, loadgame %s" % (server_main.server.level.name,
-                                                                         server_main.server.level.state.name, server_main.server.level.loadgame))
+		print("save_load: back in game on %s, server state %s, loadgame %s" % (engine.server.level.name,
+                                                                         engine.server.level.state.name, engine.server.level.loadgame))
 		after, before = snapshot(), st["before"]
 		ok = True
 		if after["health"] != before["health"]:
@@ -76,5 +78,5 @@ def CL_Frame(*args):
 	if st["t"] is not None and now - st["t"] > 60:
 		print("save_load: timed out in phase %d" % st["phase"])
 		sys.stdout.flush(); os._exit(1)
-main.client.run_frame = CL_Frame
-system.main()
+engine.client.run_frame = CL_Frame
+system.main(engine)

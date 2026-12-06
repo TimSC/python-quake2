@@ -20,8 +20,7 @@ import pycurl
 
 from quake2.client.curl import qcurl
 from quake2.client.state import ConnectionState
-from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
+from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
 from quake2.shared.limits import MAX_QPATH
@@ -146,6 +145,7 @@ class HttpDownloads:
     """The download queue, the transfers and the server they come from."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.cvars = HttpCvars()
         self.quirks = Quirks()
@@ -299,12 +299,12 @@ class HttpDownloads:
         if pak:
             # paks are looked for here, the file system doesn't know them
             try:
-                with open(f"{filesystem.gamedir()}/{path}", "rb"):
+                with open(f"{self.engine.filesystem.gamedir}/{path}", "rb"):
                     exists = True
             except OSError:
                 exists = False
         elif game_local:
-            exists = engine.filesystem.file_in_gamedir(path)
+            exists = self.engine.filesystem.file_in_gamedir(path)
         else:
             self.client.precacher.check_or_download(path)
             return
@@ -326,7 +326,7 @@ class HttpDownloads:
         self.pending_count = 0
         for entry in list(self.queue):
             if entry.state == QueueState.NOT_STARTED:
-                if filesystem.file_exists(entry.path):
+                if self.engine.filesystem.file_exists(entry.path):
                     self._remove_from_queue(entry)
                 else:
                     self.pending_count += 1
@@ -340,8 +340,8 @@ class HttpDownloads:
         else:
             remote = (f"/{self.quirks.gamedir}/{entry.path}" if self.quirks.gamedir
                       else f"/{entry.path}")
-            handle.file_path = f"{filesystem.gamedir()}/{entry.path}.tmp"
-            filesystem.create_path(handle.file_path)
+            handle.file_path = f"{self.engine.filesystem.gamedir}/{entry.path}.tmp"
+            self.engine.filesystem.create_path(handle.file_path)
             try:
                 handle.file = open(handle.file_path, "wb")  # closed when it's done
             except OSError:
@@ -372,7 +372,7 @@ class HttpDownloads:
         curl.setopt(pycurl.MAXREDIRS, 5)
         curl.setopt(pycurl.NOPROGRESS, int(cvars.show_dw_progress.value != 1.0))
         curl.setopt(pycurl.XFERINFOFUNCTION, functools.partial(_progress, handle))
-        curl.setopt(pycurl.USERAGENT, engine.cvars.string("version").encode("latin-1"))
+        curl.setopt(pycurl.USERAGENT, self.engine.cvars.string("version").encode("latin-1"))
         curl.setopt(pycurl.REFERER, self.referer.encode("latin-1"))
         curl.setopt(pycurl.URL, handle.url.encode("latin-1"))
         # the server chooses the URL: only HTTP(S), after redirects too (no
@@ -472,11 +472,11 @@ class HttpDownloads:
             handle.entry = None
 
         if is_file:
-            final = f"{filesystem.gamedir()}/{entry.path}"
+            final = f"{self.engine.filesystem.gamedir}/{entry.path}"
             system.rename(handle.file_path, final)
             if is_pak(final):
                 # it may hold files still queued
-                engine.filesystem.add_pak_from_gamedir(entry.path)
+                self.engine.filesystem.add_pak_from_gamedir(entry.path)
                 self._reverify_queue()
                 self.downloading_pak = False
             self._remove_from_queue(entry)

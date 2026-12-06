@@ -22,7 +22,6 @@ from quake2.client import scene
 from quake2.client.particles import ParticleSystem
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.shared import rand, vectors
 from quake2.shared.effects import (
@@ -216,6 +215,7 @@ class TempEntities:
     """The running temporary effects, and the sounds and models they use."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.explosions = [Explosion() for _ in range(MAX_EXPLOSIONS)]
         self.beams = [Beam() for _ in range(MAX_BEAMS)]
@@ -375,7 +375,7 @@ class TempEntities:
 
     def parse(self) -> None:
         """Reads one svc_temp_entity from the message."""
-        msg = engine.net_message
+        msg = self.engine.net_message
         kind = msg.read_byte()
         handler = TEMP_ENTITIES.get(kind)
         if handler is None:

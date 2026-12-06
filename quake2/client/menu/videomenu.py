@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING
 
 from quake2.client.menu import qmenu
 from quake2.client.vid import vid
-from quake2.engine.engine import engine
 from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.cvars import CvarRegistry
 
 T = qmenu.ItemType
 
@@ -95,8 +95,8 @@ def pow2_position(value: float) -> int:
     return position
 
 
-def current_renderer() -> RendererKind:
-    return RENDERER_KINDS.get(vid.renderer_cvar().string.lower(), RendererKind.CUSTOM)
+def current_renderer(cvars: "CvarRegistry") -> RendererKind:
+    return RENDERER_KINDS.get(vid.renderer_cvar(cvars).string.lower(), RendererKind.CUSTOM)
 
 
 def _slider(name: str, cvar_name: str, low: float, high: float, step: float = 0.0,
@@ -117,6 +117,7 @@ class VideoMenu:
     """
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.renderers: list[str] = []  # the vid_renderer of each available renderer
@@ -165,21 +166,21 @@ class VideoMenu:
     def _renderer_items(self, kind: RendererKind) -> list[qmenu.MenuItem]:
         """The renderer's own items, with their values read from its cvars."""
         if kind == RendererKind.GL3:
-            self.gl3_colorlight_cvar = engine.cvars.get("gl3_colorlight", "1", CVAR_ARCHIVE)
+            self.gl3_colorlight_cvar = self.engine.cvars.get("gl3_colorlight", "1", CVAR_ARCHIVE)
             self.gl3_colorlight.itemnames = YESNO_NAMES
             self.gl3_colorlight.curvalue = int(self.gl3_colorlight_cvar.value != 0)
             return [self.gl3_intensity, self.gl3_overbrightbits, self.gl3_colorlight]
         if kind == RendererKind.GL4:
-            self.gl4_colorlight_cvar = engine.cvars.get("gl4_colorlight", "1", CVAR_ARCHIVE)
+            self.gl4_colorlight_cvar = self.engine.cvars.get("gl4_colorlight", "1", CVAR_ARCHIVE)
             self.gl4_colorlight.itemnames = YESNO_NAMES
             self.gl4_colorlight.curvalue = int(self.gl4_colorlight_cvar.value != 0)
-            self.gl4_bloom_cvar = engine.cvars.get("r_bloom", "1", CVAR_ARCHIVE)
+            self.gl4_bloom_cvar = self.engine.cvars.get("r_bloom", "1", CVAR_ARCHIVE)
             self.gl4_bloom.itemnames = YESNO_NAMES
             self.gl4_bloom.curvalue = int(self.gl4_bloom_cvar.value != 0)
             return [self.gl4_intensity, self.gl4_overbrightbits, self.gl4_colorlight,
                     self.gl4_bloom]
         if kind == RendererKind.VK:
-            vk_dynamic = engine.cvars.get("vk_dynamic", "1", CVAR_ARCHIVE)
+            vk_dynamic = self.engine.cvars.get("vk_dynamic", "1", CVAR_ARCHIVE)
             self.vk_dynamic.itemnames = YESNO_NAMES
             self.vk_dynamic.curvalue = int(vk_dynamic.value != 0)
             return [self.vk_intensity, self.vk_overbrightbits, self.vk_dynamic]
@@ -189,8 +190,8 @@ class VideoMenu:
         return []
 
     def _uiscale_position(self) -> int:
-        hud = engine.cvars.get("r_hudscale", "-1", CVAR_ARCHIVE).value
-        others = [engine.cvars.get(name, "-1", CVAR_ARCHIVE).value
+        hud = self.engine.cvars.get("r_hudscale", "-1", CVAR_ARCHIVE).value
+        others = [self.engine.cvars.get(name, "-1", CVAR_ARCHIVE).value
                   for name in ("r_consolescale", "r_menuscale", "crosshair_scale")]
         if any(hud != value for value in others):
             return CUSTOM_UISCALE
@@ -204,22 +205,22 @@ class VideoMenu:
         """The filter list's names and choice, for the renderers that have one."""
         if kind in (RendererKind.GL3, RendererKind.GL1):
             self.filter.itemnames = FILTER_NAMES
-            mode = engine.cvars.string("gl_texturemode").lower()
+            mode = self.engine.cvars.string("gl_texturemode").lower()
             filters = [name.lower() for name in GL_FILTERS]
             return filters.index(mode) if mode in filters else len(GL_FILTERS)
         if kind == RendererKind.SOFT:
             self.filter.itemnames = ONOFF_NAMES
-            return int(engine.cvars.string("sw_texture_filtering") == "1")
+            return int(self.engine.cvars.string("sw_texture_filtering") == "1")
         return None
 
     def build(self) -> None:
         """Lays the menu out for the current renderer, from the cvars."""
-        r_mode = engine.cvars.get("r_mode", "4", 0)
-        engine.cvars.get("vid_displayindex", "0", CVAR_ARCHIVE)
-        r_vsync = engine.cvars.get("r_vsync", "1", CVAR_ARCHIVE)
-        anisotropic = engine.cvars.get("r_anisotropic", "0", CVAR_ARCHIVE)
-        msaa = engine.cvars.get("r_msaa_samples", "0", CVAR_ARCHIVE)
-        kind = current_renderer()
+        r_mode = self.engine.cvars.get("r_mode", "4", 0)
+        self.engine.cvars.get("vid_displayindex", "0", CVAR_ARCHIVE)
+        r_vsync = self.engine.cvars.get("r_vsync", "1", CVAR_ARCHIVE)
+        anisotropic = self.engine.cvars.get("r_anisotropic", "0", CVAR_ARCHIVE)
+        msaa = self.engine.cvars.get("r_msaa_samples", "0", CVAR_ARCHIVE)
+        kind = current_renderer(self.engine.cvars)
 
         available = [(name, renderer) for name, renderer in RENDERERS
                      if vid.has_renderer(renderer)]
@@ -276,23 +277,23 @@ class VideoMenu:
 
     def _restart_needed_for_gles1(self, _: object) -> None:
         # Yamagi says so under SDL3 too; gles1 needs a restart for gamma
-        if vid.renderer_cvar().string.lower() == "gles1":
+        if vid.renderer_cvar(self.engine.cvars).string.lower() == "gles1":
             self._restart_needed(None)
 
     def _apply_filter(self, _: object) -> None:
-        kind = current_renderer()
+        kind = current_renderer(self.engine.cvars)
         if kind in (RendererKind.GL3, RendererKind.GL1):
             if self.filter.curvalue < len(GL_FILTERS):
-                engine.cvars.set("gl_texturemode", GL_FILTERS[self.filter.curvalue])
+                self.engine.cvars.set("gl_texturemode", GL_FILTERS[self.filter.curvalue])
         elif kind == RendererKind.SOFT and self.filter.curvalue in (0, 1):
-            engine.cvars.set("sw_texture_filtering", str(self.filter.curvalue))
+            self.engine.cvars.set("sw_texture_filtering", str(self.filter.curvalue))
 
     def _set_power_of_two(self, name: str, item: qmenu.ListItem) -> bool:
         """Sets r_anisotropic or r_msaa_samples from its list; True if it changed."""
         value = 0.0 if item.curvalue == 0 else 2.0 ** item.curvalue
-        if engine.cvars.value(name) == value:
+        if self.engine.cvars.value(name) == value:
             return False
-        engine.cvars.set_value(name, value)
+        self.engine.cvars.set_value(name, value)
         return True
 
     def apply_changes(self, _: object = None) -> None:
@@ -302,48 +303,48 @@ class VideoMenu:
         # the custom renderer can't be set: the menu doesn't know its name
         if (self.renderer.curvalue != self._current_renderer_index()
                 and self.renderer.curvalue != len(self.renderers)):
-            engine.cvars.set("vid_renderer", self.renderers[self.renderer.curvalue])
+            self.engine.cvars.set("vid_renderer", self.renderers[self.renderer.curvalue])
             restart = True
 
         mode_name = MODE_NAMES[self.mode.curvalue]
         if mode_name == AUTO_MODE_NAME:
-            engine.cvars.set_value("r_mode", -2)
+            self.engine.cvars.set_value("r_mode", -2)
         elif mode_name == CUSTOM_MODE_NAME:
-            engine.cvars.set_value("r_mode", -1)
+            self.engine.cvars.set_value("r_mode", -1)
         else:
-            engine.cvars.set_value("r_mode", MODES[self.mode.curvalue][0])
+            self.engine.cvars.set_value("r_mode", MODES[self.mode.curvalue][0])
         restart = True  # Yamagi restarts for any mode, even the same one
 
         if self.uiscale.curvalue == 0:
-            engine.cvars.set_value("r_hudscale", -1)
+            self.engine.cvars.set_value("r_hudscale", -1)
         elif self.uiscale.curvalue < CUSTOM_UISCALE:
-            engine.cvars.set_value("r_hudscale", self.uiscale.curvalue)
+            self.engine.cvars.set_value("r_hudscale", self.uiscale.curvalue)
         if self.uiscale.curvalue != CUSTOM_UISCALE:
-            hud = engine.cvars.value("r_hudscale")
+            hud = self.engine.cvars.value("r_hudscale")
             for name in ("r_consolescale", "r_menuscale", "crosshair_scale"):
-                engine.cvars.set_value(name, hud)
+                self.engine.cvars.set_value(name, hud)
 
         if vid.video.cvars.fullscreen.value != self.fullscreen.curvalue:
-            engine.cvars.set_value("vid_fullscreen", self.fullscreen.curvalue)
+            self.engine.cvars.set_value("vid_fullscreen", self.fullscreen.curvalue)
             restart = True
         if self.fullscreen.curvalue == 2:
-            engine.cvars.set_value("r_mode", -2.0)
+            self.engine.cvars.set_value("r_mode", -2.0)
 
-        if engine.cvars.value("r_vsync") != self.vsync.curvalue:
-            engine.cvars.set_value("r_vsync", self.vsync.curvalue)
+        if self.engine.cvars.value("r_vsync") != self.vsync.curvalue:
+            self.engine.cvars.set_value("r_vsync", self.vsync.curvalue)
             restart = True
 
         for var, item, name in ((self.gl3_colorlight_cvar, self.gl3_colorlight, "gl3_colorlight"),
                                 (self.gl4_colorlight_cvar, self.gl4_colorlight, "gl4_colorlight"),
                                 (self.gl4_bloom_cvar, self.gl4_bloom, "r_bloom")):
             if var is not None and var.value != item.curvalue:
-                engine.cvars.set_value(name, item.curvalue)
+                self.engine.cvars.set_value(name, item.curvalue)
 
         restart |= self._set_power_of_two("r_anisotropic", self.anisotropic)
         restart |= self._set_power_of_two("r_msaa_samples", self.msaa)
 
         if restart:
-            engine.commands.add_text("vid_restart\n")
+            self.engine.commands.add_text("vid_restart\n")
         self.client.menus.stack.force_menu_off()
 
     def init(self) -> None:

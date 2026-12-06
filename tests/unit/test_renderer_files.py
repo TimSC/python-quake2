@@ -11,7 +11,6 @@ from PIL import Image
 import quake2.platform.system  # noqa: F401  (the engine imports it first)
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images, models, pcx, pvs, surf
-from quake2.engine import filesystem
 from quake2.shared.collision import Plane
 from q2data import pcx as q2pcx
 from q2data import wal as q2wal
@@ -21,17 +20,18 @@ from tests.q2data.builders import cube_model, gradient_palette, pattern
 PALETTE = [(i, 255 - i, i // 2, 0 if i == 255 else 255) for i in range(256)]
 
 
-@pytest.fixture
-def files(monkeypatch):
-    """The game's files, as a dict the test fills."""
-    store: dict[str, bytes] = {}
+class Files(dict):
+    """The game's files, as a dict the test fills, with the file system's
+    load_file for the loaders."""
 
-    def load_file(name):
-        data = store.get(name)
+    def load_file(self, name):
+        data = self.get(name)
         return (-1, None) if data is None else (len(data), bytearray(data))
 
-    monkeypatch.setattr(filesystem, "load_file", load_file)
-    return store
+
+@pytest.fixture
+def files():
+    return Files()
 
 
 def record_pic(name, pixels, width, real_width, height, real_height, size, kind, bits):
@@ -44,20 +44,20 @@ def record_pic(name, pixels, width, real_width, height, real_height, size, kind,
 
 def test_a_pcx_and_its_palette(files):
     files["pics/colormap.pcx"] = q2pcx.write_pcx(pattern(8, 4), gradient_palette())
-    picture = pcx.load_pcx("pics/colormap")  # the extension is added
+    picture = pcx.load_pcx(files.load_file, "pics/colormap")  # the extension is added
     assert (picture.width, picture.height) == (8, 4)
     assert bytes(picture.pixels) == pattern(8, 4).tobytes()
-    assert pcx.pcx_size("pics/colormap.pcx") == (8, 4)
-    palette = pcx.load_palette()
+    assert pcx.pcx_size(files.load_file, "pics/colormap.pcx") == (8, 4)
+    palette = pcx.load_palette(files.load_file)
     assert palette[1] == (1, 254, 0, 255)
     assert palette[255] == (255, 0, 127, 0)  # transparent
-    assert pcx.load_pcx("pics/missing") is None and pcx.pcx_size("pics/missing.pcx") is None
+    assert pcx.load_pcx(files.load_file, "pics/missing") is None and pcx.pcx_size(files.load_file, "pics/missing.pcx") is None
 
 
 def test_only_the_baseq2_quit_screen_is_fixed(files):
     files["pics/quit.pcx"] = q2pcx.write_pcx(np.zeros((240, 320), np.uint8),
                                                 gradient_palette())
-    picture = pcx.load_pcx("pics/quit.pcx")
+    picture = pcx.load_pcx(files.load_file, "pics/quit.pcx")
     assert not any(picture.pixels)  # another file: its checksum differs
 
 
@@ -85,24 +85,24 @@ def test_load_image_by_format(files):
     files["textures/w.wal"] = wal(16, 8)
     files["pics/t.png"] = png(3, 5, (1, 2, 3, 4))
     kind = ref_shared.ImageType.PIC
-    p = images.load_image("pics/p.pcx", "pics/p", "pcx", kind, 0, record_pic)
+    p = images.load_image(files.load_file, "pics/p.pcx", "pics/p", "pcx", kind, 0, record_pic)
     assert (p.width, p.height, p.bits) == (4, 2, 8)
-    w = images.load_image("textures/w.wal", "textures/w", "wal", kind, 0, record_pic)
+    w = images.load_image(files.load_file, "textures/w.wal", "textures/w", "wal", kind, 0, record_pic)
     assert (w.width, w.real_width, w.bits, w.pixels[0]) == (16, 0, 8, 7)
-    t = images.load_image("pics/t.png", "pics/t", "png", kind, 0, record_pic)
+    t = images.load_image(files.load_file, "pics/t.png", "pics/t", "png", kind, 0, record_pic)
     assert (t.width, t.height, t.bits, bytes(t.pixels[:4])) == (3, 5, 32, b"\x01\x02\x03\x04")
-    assert images.load_image("pics/none.pcx", "pics/none", "pcx", kind, 0, record_pic) is None
+    assert images.load_image(files.load_file, "pics/none.pcx", "pics/none", "pcx", kind, 0, record_pic) is None
 
 
 def test_retexturing_takes_a_big_enough_replacement(files):
     files["textures/w.wal"] = wal(16, 8)
     files["textures/w.png"] = png(64, 32, (9, 9, 9, 255))
     kind = ref_shared.ImageType.WALL
-    image = images.load_image("textures/w.wal", "textures/w", "wal", kind, 1, record_pic)
+    image = images.load_image(files.load_file, "textures/w.wal", "textures/w", "wal", kind, 1, record_pic)
     # drawn at the original's size
     assert (image.width, image.real_width, image.height, image.real_height) == (64, 16, 32, 8)
     files["textures/w.png"] = png(8, 8, (9, 9, 9, 255))  # smaller: the original stays
-    image = images.load_image("textures/w.wal", "textures/w", "wal", kind, 1, record_pic)
+    image = images.load_image(files.load_file, "textures/w.wal", "textures/w", "wal", kind, 1, record_pic)
     assert image.bits == 8
 
 

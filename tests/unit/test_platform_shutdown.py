@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from quake2.platform import system
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 
 @pytest.mark.parametrize(
@@ -19,7 +19,7 @@ def test_main_always_shuts_down_on_frame_thread(monkeypatch, failure) -> None:
     monkeypatch.setattr(sys, "argv", ["main.py"])
     monkeypatch.setattr(engine.loop, "init", lambda: None)
     monkeypatch.setattr(engine.cvars, "get", lambda *args: None)
-    monkeypatch.setattr(engine.platform, "nostdout", None)
+    monkeypatch.setattr(system.platform, "nostdout", None)
 
     def frame() -> None:
         events.append(("frame", threading.get_ident()))
@@ -34,9 +34,9 @@ def test_main_always_shuts_down_on_frame_thread(monkeypatch, failure) -> None:
         engine.loop, "shutdown", lambda: events.append(("common", threading.get_ident()))
     )
     if failure is None:
-        system.main()
+        system.main(engine)
     else:
         with pytest.raises(type(failure)) as raised:
-            system.main()
+            system.main(engine)
         assert raised.value is failure
     assert events == [("frame", thread), ("client", thread), ("common", thread)]

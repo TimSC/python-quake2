@@ -10,12 +10,11 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.platform import network
-from quake2.server import main, state
+from quake2.server import state
 from quake2.shared import infostring, rand
 from quake2.shared.infostring import MAX_INFO_STRING
 from quake2.shared.text import parse_int
@@ -36,6 +35,7 @@ class Request:
     args: list[str]
     line: str  # the whole command line
     packet_text: str  # the packet after the 0xff marker, up to a NUL
+    netchan: Any = None  # the channel to reply through
 
     def arg(self, i: int) -> str:
         return self.args[i] if i < len(self.args) else ""
@@ -45,7 +45,7 @@ class Request:
         return parse_int(self.arg(i))
 
     def reply(self, text: str) -> None:
-        engine.netchan.out_of_band_print(protocol.NetSource.SERVER, self.adr, text)
+        self.netchan.out_of_band_print(protocol.NetSource.SERVER, self.adr, text)
 
 
 def info_line(hostname: str, mapname: str, clients: int, maxclients: int) -> str:
@@ -92,11 +92,6 @@ def rcon_command(args: list[str]) -> str:
     return text[:RCON_COMMAND_SIZE - 1]
 
 
-def _status(req: Request) -> None:
-    """Everything qplug or qspy can see: the server info and the players."""
-    req.reply("print\n" + main.server.status_string())
-
-
 def _ack(req: Request) -> None:
     printing.printf(f"Ping acknowledge from {network.address_to_string(req.adr)}\n")
 
@@ -110,12 +105,13 @@ class Connectionless:
     and info requests, challenges, connects and remote commands."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
         # the packets, by their first word
         self.commands: dict[str, Callable[[Request], None]] = {
             "ping": _ping,
             "ack": _ack,
-            "status": _status,
+            "status": self._status,
             "info": self._info,
             "getchallenge": self._get_challenge,
             "connect": self._direct_connect,
@@ -124,17 +120,18 @@ class Connectionless:
 
     def packet(self) -> None:
         """Handles the connectionless packet in net_message, from net_from."""
-        msg = engine.net_message
+        msg = self.engine.net_message
         msg.begin_reading()
         msg.read_long()  # the -1 marker
 
         line = msg.read_string_line()
-        engine.commands.tokenize(line, False)
-        args = [engine.commands.arg(i) for i in range(engine.commands.argc())]
+        self.engine.commands.tokenize(line, False)
+        args = [self.engine.commands.arg(i) for i in range(self.engine.commands.argc())]
 
         # the packet as the C string rcon prints; untrusted, so latin-1
         packet_text = bytes(msg.data[4:msg.cursize]).split(b"\0", 1)[0].decode("latin-1")
-        req = Request(engine.netchan.net_from, args, line, packet_text)
+        req = Request(self.engine.netchan.net_from, args, line, packet_text,
+                      self.engine.netchan)
 
         name = req.arg(0)
         printing.dprintf(f"Packet {network.address_to_string(req.adr)} : {name}\n")
@@ -170,7 +167,7 @@ class Connectionless:
         forged ones.
         """
         number = issue_challenge(self.server.persistent.challenges, req.adr,
-                                 engine.frame_state.curtime,
+                                 self.engine.frame_state.curtime,
                                  network.same_host, rand.randk)
         req.reply(f"challenge {number} p=34")
 
@@ -192,7 +189,7 @@ class Connectionless:
         # the IP, so the game can filter by it
         userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))
 
-        local = engine.network.is_local(adr)
+        local = self.engine.network.is_local(adr)
         if self.server.level.attractloop and not local:
             # demo and cinematic servers are only for local clients
             printing.printf("Remote connect in attract loop.  Ignored.\n")
@@ -247,5 +244,9 @@ class Connectionless:
         if not valid:
             printing.printf("Bad rcon_password.\n")
         else:
-            engine.commands.execute_string(rcon_command(req.args))
+            self.engine.commands.execute_string(rcon_command(req.args))
         printing.end_redirect()
+
+    def _status(self, req: Request) -> None:
+        """Everything qplug or qspy can see: the server info and the players."""
+        req.reply("print\n" + self.server.status_string())

@@ -17,7 +17,6 @@ import numpy as np
 
 from quake2.client import state
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.shared import text, vectors
 from quake2.shared.collision import Trace
 from quake2.shared.contents import MASK_PLAYERSOLID
@@ -64,6 +63,7 @@ class Prediction:
     """The client's prediction of the player's movement."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def check_prediction_error(self) -> None:
@@ -111,13 +111,13 @@ class Prediction:
                 headnode = cmodel.headnode
                 angles = ent.angles
             else:
-                headnode = engine.collision.headnode_for_box(*entity_bbox(ent.solid))
+                headnode = self.engine.collision.headnode_for_box(*entity_bbox(ent.solid))
                 angles = vectors.ORIGIN  # boxes don't rotate
 
             if tr.allsolid:
                 return tr
 
-            hit = engine.collision.transformed_box_trace(
+            hit = self.engine.collision.transformed_box_trace(
                 start, end, mins, maxs, headnode, MASK_PLAYERSOLID, ent.origin, angles)
             if hit.allsolid or hit.startsolid or hit.fraction < tr.fraction:
                 # the entity's state stands in for the server's edict
@@ -130,7 +130,7 @@ class Prediction:
     def trace(self, start: np.ndarray, mins: np.ndarray, maxs: np.ndarray,
               end: np.ndarray) -> Trace:
         """Traces a box through the world and the frame's solid entities, as the player moves."""
-        tr = engine.collision.box_trace(start, end, mins, maxs, 0, MASK_PLAYERSOLID)
+        tr = self.engine.collision.box_trace(start, end, mins, maxs, 0, MASK_PLAYERSOLID)
         if tr.fraction < 1.0:
             # the world; pmove only checks that something was hit
             tr.ent = 1
@@ -138,14 +138,14 @@ class Prediction:
 
     def point_contents(self, point: np.ndarray) -> int:
         """The contents at a point, in the world and in the frame's brush models."""
-        contents = engine.collision.point_contents(point, 0)
+        contents = self.engine.collision.point_contents(point, 0)
         for ent in self._frame_entities():
             if ent.solid != SOLID_BMODEL:
                 continue
             cmodel = self.client.level.model_clip[ent.modelindex]
             if cmodel:
-                contents |= engine.collision.transformed_point_contents(point, cmodel.headnode,
-                                                                        ent.origin, ent.angles)
+                contents |= self.engine.collision.transformed_point_contents(
+                    point, cmodel.headnode, ent.origin, ent.angles)
         return contents
 
     def predict_movement(self) -> None:
@@ -174,7 +174,7 @@ class Prediction:
         pm = Pmove()
         pm.trace = self.trace
         pm.pointcontents = self.point_contents
-        engine.movement.airaccelerate = text.parse_float(cl.configstrings[CS_AIRACCEL])
+        self.engine.movement.airaccelerate = text.parse_float(cl.configstrings[CS_AIRACCEL])
         pm.s = copy.deepcopy(server_state)
 
         # run the commands the server hasn't acknowledged
@@ -184,7 +184,7 @@ class Prediction:
             if not cmd.msec:
                 continue
             pm.cmd = copy.deepcopy(cmd)
-            engine.movement.run(pm)
+            self.engine.movement.run(pm)
             # kept for check_prediction_error
             cl.predicted_origins[frame][:] = pm.s.origin
 

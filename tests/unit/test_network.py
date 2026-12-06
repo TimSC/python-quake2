@@ -6,7 +6,7 @@ import pytest
 
 from quake2.platform import network
 from quake2.engine.protocol import NetAddress, NetAddressType, NetSource
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 
 def message() -> SimpleNamespace:

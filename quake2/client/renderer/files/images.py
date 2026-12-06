@@ -17,26 +17,28 @@ from PIL import Image
 
 from q2data import FormatError, miptex, pictures, wal
 from quake2.client.renderer.files import pcx
+from quake2.client.renderer.files.pcx import LoadFile
 from quake2.client.renderer.shared import ImageType
-from quake2.engine import filesystem, printing
+from quake2.engine import printing
 
 LoadPic = Callable[..., Any]
 FindImage = Callable[[str, ImageType], Any]
 Palette = Sequence[tuple[int, int, int, int]]
 
 
-def _read(name: str) -> bytes | None:
-    _, data = filesystem.load_file(name)
+def _read(load_file: LoadFile, name: str) -> bytes | None:
+    _, data = load_file(name)
     return None if data is None else bytes(data)
 
 
 # ----------------------------------------------------------- the formats
 
 
-def _load_wal(name: str, image_type: ImageType, load_pic: LoadPic) -> Any:
+def _load_wal(load_file: LoadFile, name: str, image_type: ImageType,
+              load_pic: LoadPic) -> Any:
     """An 8 bit .wal texture."""
     name = pcx.with_extension(name, "wal")
-    data = _read(name)
+    data = _read(load_file, name)
     if data is None:
         return None
     try:
@@ -48,10 +50,11 @@ def _load_wal(name: str, image_type: ImageType, load_pic: LoadPic) -> Any:
     return load_pic(name, pixels, texture.width, 0, texture.height, 0, len(pixels), image_type, 8)
 
 
-def _load_mip_texture(name: str, ext: str, image_type: ImageType, load_pic: LoadPic) -> Any:
+def _load_mip_texture(load_file: LoadFile, name: str, ext: str, image_type: ImageType,
+                      load_pic: LoadPic) -> Any:
     """A Heretic II texture: .m8 (8 bit with its own palette) or .m32, as RGBA."""
     name = pcx.with_extension(name, ext)
-    data = _read(name)
+    data = _read(load_file, name)
     if data is None:
         return None
     try:
@@ -68,13 +71,13 @@ def _load_mip_texture(name: str, ext: str, image_type: ImageType, load_pic: Load
                     texture.width * texture.height, image_type, 32)
 
 
-def _texture_size(name: str, ext: str) -> tuple[int, int] | None:
+def _texture_size(load_file: LoadFile, name: str, ext: str) -> tuple[int, int] | None:
     """The size of a .pcx, .wal, .m8 or .m32 file from its header."""
     if ext == "pcx":
-        return pcx.pcx_size(name)
+        return pcx.pcx_size(load_file, name)
     if ext not in ("wal", "m8", "m32"):
         return None
-    data = _read(pcx.with_extension(name, ext))
+    data = _read(load_file, pcx.with_extension(name, ext))
     if data is None:
         return None
     try:
@@ -85,11 +88,12 @@ def _texture_size(name: str, ext: str) -> tuple[int, int] | None:
         return None
 
 
-def load_rgba(name: str, ext: str) -> tuple[bytearray, int, int] | None:
+def load_rgba(load_file: LoadFile, name: str,
+              ext: str) -> tuple[bytearray, int, int] | None:
     """A TGA, PNG or JPEG file as RGBA pixels, width and height (the C's
     LoadSTB); the name may lack its extension."""
     filename = pcx.with_extension(name, ext)
-    raw = _read(filename)
+    raw = _read(load_file, filename)
     if raw is None:
         return None
     try:
@@ -102,13 +106,13 @@ def load_rgba(name: str, ext: str) -> tuple[bytearray, int, int] | None:
     return bytearray(image.pixels.tobytes()), image.width, image.height
 
 
-def _load_retexture(name: str, name_without_ext: str, ext: str, image_type: ImageType,
-                    load_pic: LoadPic) -> Any:
+def _load_retexture(load_file: LoadFile, name: str, name_without_ext: str, ext: str,
+                    image_type: ImageType, load_pic: LoadPic) -> Any:
     """A retexturing pack's TGA, PNG or JPEG in place of the original, if it is
     at least as big. It is drawn at the original's size."""
-    real_width, real_height = _texture_size(name, ext) or (0, 0)
+    real_width, real_height = _texture_size(load_file, name, ext) or (0, 0)
     for retexture_ext in ("tga", "png", "jpg"):
-        loaded = load_rgba(name_without_ext, retexture_ext)
+        loaded = load_rgba(load_file, name_without_ext, retexture_ext)
         if loaded:
             break
     else:
@@ -122,28 +126,28 @@ def _load_retexture(name: str, name_without_ext: str, ext: str, image_type: Imag
                     image_type, 32)
 
 
-def load_image(name: str, name_without_ext: str, ext: str, image_type: ImageType,
-               retexturing: float, load_pic: LoadPic) -> Any:
+def load_image(load_file: LoadFile, name: str, name_without_ext: str, ext: str,
+               image_type: ImageType, retexturing: float, load_pic: LoadPic) -> Any:
     """An image from its file: with retexturing, a pack's true colour
     replacement first."""
     image = None
     if retexturing:
-        image = _load_retexture(name, name_without_ext, ext, image_type, load_pic)
+        image = _load_retexture(load_file, name, name_without_ext, ext, image_type, load_pic)
     if image is not None:
         return image
     if ext == "pcx":
-        picture = pcx.load_pcx(name_without_ext)
+        picture = pcx.load_pcx(load_file, name_without_ext)
         if picture is None:
             return None
         size = picture.width * picture.height
         return load_pic(name, picture.pixels, picture.width, picture.width, picture.height,
                         picture.height, size, image_type, 8)
     if ext == "wal":
-        return _load_wal(name_without_ext, image_type, load_pic)
+        return _load_wal(load_file, name_without_ext, image_type, load_pic)
     if ext in ("m8", "m32"):
-        return _load_mip_texture(name_without_ext, ext, image_type, load_pic)
+        return _load_mip_texture(load_file, name_without_ext, ext, image_type, load_pic)
     if ext in ("tga", "png", "jpg"):
-        loaded = load_rgba(name_without_ext, ext)
+        loaded = load_rgba(load_file, name_without_ext, ext)
         if loaded is None:
             return None
         pixels, width, height = loaded

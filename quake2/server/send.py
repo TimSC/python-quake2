@@ -15,8 +15,7 @@ import numpy as np
 
 from q2data import FormatError
 from q2data import demo as q2demo
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import printing, protocol
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.game import edict
@@ -59,25 +58,6 @@ def _in_mask(mask, cluster: int) -> bool:
     return cluster >= 0 and bool(mask[cluster >> 3] & (1 << (cluster & 7)))
 
 
-def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
-    """Whether a client (in cluster and area, at origin) is in the multicast's mask."""
-    if _in_mask(mask, cluster) and engine.collision.areas_connected(from_area, area):
-        return True
-
-    # A client half in opaque water has its origin below the surface but its
-    # view above it, where it should see and hear things: try again higher up.
-    # (Shooting under water from just above it has the same problem.)
-    if engine.collision.point_contents(origin, 0) & MASK_WATER:
-        higher = np.array(origin, dtype=np.float32)
-        higher[2] += np.float32(32.0)
-        world = engine.collision
-        leafnum = world.point_leafnum(higher)
-        if (_in_mask(mask, world.leaf_cluster(leafnum))
-                and world.areas_connected(from_area, world.leaf_area(leafnum))):
-            return True
-    return False
-
-
 def _sound_origin(entity) -> np.ndarray:
     """Where an entity's sound comes from: its origin, or a brush model's centre."""
     if entity.solid == edict.SOLID_BSP:
@@ -92,6 +72,7 @@ class Sender:
     """What the server sends its clients: prints, multicasts, sounds and each frame's messages."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
 
     def _clients(self) -> list[state.Client]:
@@ -100,8 +81,9 @@ class Sender:
     def flush_redirect(self, target: int, text: str) -> None:
         """Sends redirected console output to the rcon sender or the client."""
         if target == state.Redirect.PACKET:
-            engine.netchan.out_of_band_print(protocol.NetSource.SERVER, engine.netchan.net_from,
-                                             "print\n" + text)
+            netchan = self.engine.netchan
+            netchan.out_of_band_print(protocol.NetSource.SERVER, netchan.net_from,
+                                      "print\n" + text)
         elif target == state.Redirect.CLIENT:
             _write_print(self.server.client.netchan.message, PRINT_HIGH, text)
 
@@ -109,7 +91,7 @@ class Sender:
         """Prints text on every client in the game (and a dedicated server's console)."""
         text = ((fmt % args) if args else fmt)[:2047]
 
-        if engine.frame_cvars.dedicated.value:
+        if self.engine.frame_cvars.dedicated.value:
             # without the high (coloured) bit
             printing.printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
 
@@ -132,9 +114,9 @@ class Sender:
         if (client.cached_framenum != self.server.level.framenum
                 or not vectors.vectors_equal(client.cached_origin, e.s.origin)):
             client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
-            client.cached_leafnum = engine.collision.point_leafnum(e.s.origin)
-            client.cached_area = engine.collision.leaf_area(client.cached_leafnum)
-            client.cached_cluster = engine.collision.leaf_cluster(client.cached_leafnum)
+            client.cached_leafnum = self.engine.collision.point_leafnum(e.s.origin)
+            client.cached_area = self.engine.collision.leaf_area(client.cached_leafnum)
+            client.cached_cluster = self.engine.collision.leaf_cluster(client.cached_leafnum)
             client.cached_framenum = self.server.level.framenum
         return client.cached_area, client.cached_cluster
 
@@ -154,10 +136,10 @@ class Sender:
         from_area = 0
         mask = None
         if which is not None:
-            leafnum = engine.collision.point_leafnum(origin)
-            from_area = engine.collision.leaf_area(leafnum)
-            cluster = engine.collision.leaf_cluster(leafnum)
-            world = engine.collision
+            leafnum = self.engine.collision.point_leafnum(origin)
+            from_area = self.engine.collision.leaf_area(leafnum)
+            cluster = self.engine.collision.leaf_cluster(leafnum)
+            world = self.engine.collision
             mask = (world.cluster_phs if which == "phs" else world.cluster_pvs)(cluster)
 
         data = bytes(sv.multicast.data[:sv.multicast.cursize])
@@ -172,7 +154,7 @@ class Sender:
             if mask is not None:
                 area, cluster = self._client_leaf(client)
                 origin = self.server.client_edict(client).s.origin
-                if not _reaches(cluster, area, origin, mask, from_area):
+                if not self._reaches(cluster, area, origin, mask, from_area):
                     continue
             (client.netchan.message if reliable else client.datagram).write(data)
 
@@ -265,13 +247,13 @@ class Sender:
             printing.dprintf("WARNING: msg overflowed for %s\n", client.name)
             msg.clear()
 
-        engine.netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
+        self.engine.netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
         # for the rate
         client.message_size[self.server.level.framenum % state.RATE_MESSAGES] = msg.cursize
 
     def _demo_completed(self) -> None:
         if self.server.level.demofile:
-            filesystem.close_file(self.server.level.demofile)
+            self.engine.filesystem.close_file(self.server.level.demofile)
             self.server.level.demofile = 0
         self.server.parser.next_server()
 
@@ -292,7 +274,8 @@ class Sender:
 
         demofile = self.server.level.demofile
         try:
-            return q2demo.read_block(lambda size: filesystem.read_chunks(size, 1, demofile))
+            fs = self.engine.filesystem
+            return q2demo.read_block(lambda size: fs.read_chunks(size, 1, demofile))
         except FormatError:
             printing.error(ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
             return None
@@ -303,7 +286,7 @@ class Sender:
         c.datagram.clear()
         self.broadcast_printf(PRINT_HIGH, "%s overflowed\n", c.name)
         self.server.drop_client(c)
-        engine.netchan.transmit(c.netchan, b"")
+        self.engine.netchan.transmit(c.netchan, b"")
 
     def _playing_media(self) -> bool:
         return self.server.level.state in (SS.CINEMATIC, SS.DEMO, SS.PIC)
@@ -328,7 +311,7 @@ class Sender:
                 self._send_disconnect(c)
                 continue
             if self._playing_media():
-                engine.netchan.transmit(c.netchan, demo_msg)
+                self.engine.netchan.transmit(c.netchan, demo_msg)
             elif c.state == CS.SPAWNED:
                 if not self._rate_drop(c):
                     self._send_client_datagram(c)
@@ -344,5 +327,23 @@ class Sender:
                 self._send_disconnect(c)
                 continue
             if (c.netchan.message.cursize
-                or engine.frame_state.curtime - c.netchan.last_sent > 1000):
-                engine.netchan.transmit(c.netchan, b"")  # the reliable part, if any
+                or self.engine.frame_state.curtime - c.netchan.last_sent > 1000):
+                self.engine.netchan.transmit(c.netchan, b"")  # the reliable part, if any
+
+    def _reaches(self, cluster: int, area: int, origin, mask, from_area: int) -> bool:
+        """Whether a client (in cluster and area, at origin) is in the multicast's mask."""
+        if _in_mask(mask, cluster) and self.engine.collision.areas_connected(from_area, area):
+            return True
+
+        # A client half in opaque water has its origin below the surface but its
+        # view above it, where it should see and hear things: try again higher up.
+        # (Shooting under water from just above it has the same problem.)
+        if self.engine.collision.point_contents(origin, 0) & MASK_WATER:
+            higher = np.array(origin, dtype=np.float32)
+            higher[2] += np.float32(32.0)
+            world = self.engine.collision
+            leafnum = world.point_leafnum(higher)
+            if (_in_mask(mask, world.leaf_cluster(leafnum))
+                    and world.areas_connected(from_area, world.leaf_area(leafnum))):
+                return True
+        return False

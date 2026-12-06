@@ -15,7 +15,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client.curl import download
 from quake2.client.state import ConnectionState
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 
 def value(v, string=""):
@@ -28,15 +28,16 @@ def game(tmp_path, monkeypatch):
     log = []
     gamedir = tmp_path / "game"
     gamedir.mkdir()
-    fs = download.filesystem
-    monkeypatch.setattr(fs, "gamedir", lambda: str(gamedir))
+    fs = engine.filesystem
+    monkeypatch.setattr(fs, "gamedir", str(gamedir))
     monkeypatch.setattr(engine.filesystem, "file_in_gamedir", lambda path: False)
     monkeypatch.setattr(fs, "create_path",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
     monkeypatch.setattr(engine.filesystem, "add_pak_from_gamedir",
                         lambda path: log.append(f"pak {path}"))
-    monkeypatch.setattr(download.filesystem, "file_exists", lambda path: False)
+    monkeypatch.setattr(engine.filesystem, "file_exists", lambda path: False)
     client = SimpleNamespace(
+        engine=engine,
         precacher=SimpleNamespace(reset=lambda: log.append("reset"),
                                   check_or_download=lambda path: log.append(f"check {path}"),
                                   request_next_download=lambda: log.append("next")),

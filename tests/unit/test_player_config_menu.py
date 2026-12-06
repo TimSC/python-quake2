@@ -8,7 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client.menu import player_config
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.engine.cvars import CvarRegistry
 
 FILES = {
@@ -27,25 +27,25 @@ def files(monkeypatch):
     def list_files(pattern, *_):
         found = FILES.get(pattern, [])
         return list(found)
-    monkeypatch.setattr(player_config.filesystem, "list_files", list_files)
-    monkeypatch.setattr(player_config.filesystem, "file_exists",
+    monkeypatch.setattr(engine.filesystem, "list_files", list_files)
+    monkeypatch.setattr(engine.filesystem, "file_exists",
                         lambda path: path.endswith("tris.md2") and "female" not in path)
 
 
 def test_directories_male_and_female_first_but_the_last(files):
     # the C sorts all but the last directory
-    assert player_config.player_directories() == [
+    assert player_config.player_directories(engine.filesystem) == [
         "players/male", "players/female", "players/cyborg", "players/zed", "players/empty"]
 
 
 def test_skins_need_an_icon(files):
     # Cipher's icon is cipher_i.pcx: the C's names are case sensitive
-    assert player_config.model_skins("players/male") == ["grunt", "viper"]
-    assert player_config.model_skins("players/female") == []  # no tris.md2
+    assert player_config.model_skins(engine.filesystem, "players/male") == ["grunt", "viper"]
+    assert player_config.model_skins(engine.filesystem, "players/female") == []  # no tris.md2
 
 
 def test_scan_keeps_the_models_with_skins(files):
-    menu = player_config.PlayerConfigMenu(main.client)
+    menu = player_config.PlayerConfigMenu(engine.client)
     assert menu.scan()
     assert menu.models == ["male", "cyborg"]
     assert menu.skins == [["grunt", "viper"], ["ps9000"]]
@@ -59,7 +59,6 @@ def test_scan_keeps_the_models_with_skins(files):
 def test_rate_index(monkeypatch, rate, index):
     registry = CvarRegistry()
     registry.get("rate", str(rate), 0)
-    monkeypatch.setattr(engine, "cvars", registry)
     # any other rate is "User defined" (the port showed T1/LAN)
-    assert player_config.current_rate_index() == index
+    assert player_config.current_rate_index(registry) == index
     assert player_config.RATE_NAMES[index]

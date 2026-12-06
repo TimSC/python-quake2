@@ -2,7 +2,8 @@
 
 import sys
 
+from quake2.engine.engine import Engine
 from quake2.platform import system
 
 if __name__ == "__main__":
-    sys.exit(system.main())
+    sys.exit(system.main(Engine()))

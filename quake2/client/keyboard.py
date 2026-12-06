@@ -18,7 +18,6 @@ from quake2.client import key_numbers as kb
 from quake2.client import state
 from quake2.client.input import sdl2
 from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.shared.game_api import CVAR_ARCHIVE, STAT_LAYOUTS
 from quake2.shared.text import caseless_equal
@@ -27,6 +26,7 @@ from quake2.shared.text import insert as insert_chars
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 _SCANCODE_KEYS = (
     "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z MINUS EQUALS LEFTBRACKET "
@@ -185,12 +185,12 @@ class Keys:
 
     def _complete_command(self) -> None:
         command_line = self.client.command_line
-        cmd = engine.commands.complete(_without_slash(command_line.text))
+        cmd = self.client.engine.commands.complete(_without_slash(command_line.text))
         if not cmd:
             return
         command_line.lines[command_line.edit] = ("/" + cmd)[:kb.MAXCMDLINE - 1]
         command_line.cursor = len(cmd) + 1
-        if engine.commands.is_complete(cmd):
+        if self.client.engine.commands.is_complete(cmd):
             command_line.lines[command_line.edit] += " "
             command_line.cursor += 1
 
@@ -199,15 +199,15 @@ class Keys:
         text = _without_slash(command_line.text)
         if not text.startswith("map "):
             return
-        name = _complete_map(text[4:])
+        name = _complete_map(self.client.engine.filesystem, text[4:])
         if name:
             command_line.set(f"/map {name}"[:kb.MAXCMDLINE - 1])
 
     def _enter_command(self) -> None:
         """Runs the typed line: a command with or without a slash (no chat from the console)."""
         command_line = self.client.command_line
-        engine.commands.add_text(_without_slash(command_line.text))
-        engine.commands.add_text("\n")
+        self.client.engine.commands.add_text(_without_slash(command_line.text))
+        self.client.engine.commands.add_text("\n")
         printing.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
         command_line.submit()
         if self.client.persistent.state == state.ConnectionState.DISCONNECTED:
@@ -236,7 +236,7 @@ class Keys:
         """Ctrl+L clears the console, Ctrl+C and Ctrl+X copy (and cut) and Ctrl+V pastes."""
         command_line = self.client.command_line
         if key == ord("l"):
-            engine.commands.add_text("clear\n")
+            self.client.engine.commands.add_text("clear\n")
         elif key in (ord("c"), ord("x")):
             if command_line.text:
                 if not sdl2.set_clipboard_text(command_line.text):
@@ -271,9 +271,9 @@ class Keys:
         chat = self.client.chat
         cls = self.client.persistent
         if key in (kb.K_ENTER, kb.K_KP_ENTER):
-            engine.commands.add_text('say_team "' if chat.team else 'say "')
-            engine.commands.add_text(chat.text)
-            engine.commands.add_text('"\n')
+            self.client.engine.commands.add_text('say_team "' if chat.team else 'say "')
+            self.client.engine.commands.add_text(chat.text)
+            self.client.engine.commands.add_text('"\n')
             cls.key_dest = state.KeyDest.GAME
             chat.clear()
         elif key == kb.K_ESCAPE:
@@ -298,18 +298,18 @@ class Keys:
             chat.cursor += 1
 
     def _bind(self) -> None:
-        argc = engine.commands.argc()
+        argc = self.client.engine.commands.argc()
         if argc < 2:
             printing.printf("bind <key> [command] : attach a command to a key\n")
             return
-        name = engine.commands.arg(1)
+        name = self.client.engine.commands.arg(1)
         key = key_number(name)
         if key == -1:
             printing.printf('"%s" isn\'t a valid key\n', name)
             return
         if key in UNBINDABLE_KEYS:
             # no warning for default.cfg's binds: it can't be changed
-            if engine.commands.done_with_default_cfg:
+            if self.client.engine.commands.done_with_default_cfg:
                 printing.printf('You can\'t bind the special key "%s"!\n', name)
             return
         if argc == 2:
@@ -318,16 +318,16 @@ class Keys:
             else:
                 printing.printf('"%s" is not bound\n', name)
             return
-        command = " ".join(engine.commands.arg(i) for i in range(2, argc))
+        command = " ".join(self.client.engine.commands.arg(i) for i in range(2, argc))
         self.bind(key, command[:BINDING_SIZE])
 
     def _unbind(self) -> None:
-        if engine.commands.argc() != 2:
+        if self.client.engine.commands.argc() != 2:
             printing.printf("unbind <key> : remove commands from a key\n")
             return
-        key = key_number(engine.commands.arg(1))
+        key = key_number(self.client.engine.commands.arg(1))
         if key == -1:
-            printing.printf('"%s" isn\'t a valid key\n', engine.commands.arg(1))
+            printing.printf('"%s" isn\'t a valid key\n', self.client.engine.commands.arg(1))
             return
         self.bind(key, "")
 
@@ -349,7 +349,7 @@ class Keys:
 
     def write_history(self) -> None:
         command_line = self.client.command_line
-        path = _history_path()
+        path = self._history_path()
         try:
             with open(path, "w", encoding="latin-1", errors="replace") as f:
                 f.writelines(line + "\n" for line in command_line.saved_lines())
@@ -359,7 +359,7 @@ class Keys:
     def read_history(self) -> None:
         """Loads the console's history (once the game directory is known)."""
         command_line = self.client.command_line
-        path = _history_path()
+        path = self._history_path()
         try:
             with open(path, encoding="latin-1", errors="replace") as f:
                 lines = []
@@ -377,7 +377,7 @@ class Keys:
         command_line = self.client.command_line
         command_line.lines[:] = [""] * kb.NUM_KEY_LINES
         command_line.cursor = 0
-        self.unbindall = engine.cvars.get("cfg_unbindall", "1", CVAR_ARCHIVE)
+        self.unbindall = self.client.engine.cvars.get("cfg_unbindall", "1", CVAR_ARCHIVE)
         commands = {
             "bind": self._bind,
             "unbind": self._unbind,
@@ -385,7 +385,7 @@ class Keys:
             "bindlist": self._bind_list,
         }
         for name, command in commands.items():
-            engine.commands.add_command(name, command)
+            self.client.engine.commands.add_command(name, command)
 
     def char_event(self, key: int) -> None:
         """A typed character: to the chat, the menu or the console."""
@@ -415,7 +415,7 @@ class Keys:
         cls = self.client.persistent
         if self.client.level.frame.player_state.stats[STAT_LAYOUTS] and (
                 cls.key_dest == state.KeyDest.GAME):
-            engine.commands.add_text("cmd putaway\n")
+            self.client.engine.commands.add_text("cmd putaway\n")
         elif cls.key_dest == state.KeyDest.MESSAGE:
             self._chat_key(kb.K_ESCAPE)
         elif cls.key_dest == state.KeyDest.MENU:
@@ -461,9 +461,9 @@ class Keys:
             self.repeats[key] = 0
 
         if down and self.down[kb.K_ALT] and key == kb.K_ENTER:
-            fullscreen = engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE)
-            engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
-            engine.commands.add_text("vid_restart\n")
+            fullscreen = self.client.engine.cvars.get("vid_fullscreen", "0", CVAR_ARCHIVE)
+            self.client.engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
+            self.client.engine.commands.add_text("vid_restart\n")
             return
 
         if key == kb.K_CONSOLE or (self.down[kb.K_SHIFT] and key == kb.K_ESCAPE):
@@ -498,17 +498,17 @@ class Keys:
         if not down:
             binding = self.bindings[key]
             if binding and binding[0] == "+":
-                engine.commands.add_text(f"-{binding[1:]} {key} {time}\n")
+                self.client.engine.commands.add_text(f"-{binding[1:]} {key} {time}\n")
             return
 
         if self._runs_binding(key):
             binding = self.bindings[key]
             if binding:
                 if binding[0] == "+":  # a button: its key and time
-                    engine.commands.add_text(f"{binding} {key} {time}\n")
+                    self.client.engine.commands.add_text(f"{binding} {key} {time}\n")
                 else:
-                    engine.commands.add_text(binding)
-                    engine.commands.add_text("\n")
+                    self.client.engine.commands.add_text(binding)
+                    self.client.engine.commands.add_text("\n")
             return
 
         # Ctrl+letter in the console and the menu isn't sent as a character
@@ -524,6 +524,11 @@ class Keys:
             self.client.menus.stack.keydown(key)
         elif cls.key_dest in (state.KeyDest.GAME, state.KeyDest.CONSOLE):
             self._console_key(key)
+
+    def _history_path(self) -> str:
+        portable = self.client.engine.frame_state.is_portable
+        folder = filesystem.binary_dir() if portable else system.home_dir()
+        return f"{folder}console_history.txt"
 
 
 @dataclass(slots=True)
@@ -635,15 +640,14 @@ class Chat:
         self.cursor = 0
 
 
-
 def _without_slash(text: str) -> str:
     return text[1:] if text[:1] in ("\\", "/") else text
 
 
-def _complete_map(partial: str) -> str:
+def _complete_map(fs: "EngineFileSystem", partial: str) -> str:
     """A map name completed; with several matches, print them and return
     their common prefix (ignoring case)."""
-    names = filesystem.list_files("maps/*.bsp", 0, 0)
+    names = fs.list_files("maps/*.bsp", 0, 0)
     result = ""
     if not names:
         return result
@@ -689,6 +693,3 @@ CONSOLE_KEY_ACTIONS: dict[int, Callable[[Keys], object]] = {
 CTRL_EDIT_KEYS = {ord("h"): kb.K_BACKSPACE, ord("p"): kb.K_UPARROW, ord("n"): kb.K_DOWNARROW}
 
 
-def _history_path() -> str:
-    folder = filesystem.binary_dir() if engine.frame_state.is_portable else system.home_dir()
-    return f"{folder}console_history.txt"

@@ -18,7 +18,6 @@ from quake2.client import scene as ref
 from quake2.client import state
 from quake2.client.vid import vid
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
 from quake2.shared import vectors
@@ -222,7 +221,8 @@ class View:
                     self.weapon_models.append(name[1:][:MAX_QPATH - 1])
             else:
                 cl.model_draw[i] = vid.register_model(name)
-                cl.model_clip[i] = engine.collision.inline_model(name) if name[0] == "*" else None
+                cl.model_clip[i] = (self.client.engine.collision.inline_model(name)
+                                    if name[0] == "*" else None)
 
         self._loading("images")
         for i in range(1, MAX_IMAGES):
@@ -255,8 +255,8 @@ class View:
         """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
         light there."""
         scene = self.client.scene
-        crosshair_3d = engine.cvars.get("crosshair_3d", "0", CVAR_ARCHIVE)
-        glow = engine.cvars.get("crosshair_3d_glow", "0", CVAR_ARCHIVE)
+        crosshair_3d = self.client.engine.cvars.get("crosshair_3d", "0", CVAR_ARCHIVE)
+        glow = self.client.engine.cvars.get("crosshair_3d_glow", "0", CVAR_ARCHIVE)
         if not crosshair_3d.value and not glow.value:
             return
         cl = self.client.level
@@ -264,7 +264,7 @@ class View:
         vectors.vector_ma(cl.refdef.vieworg, 8192, cl.v_forward, end)
         hit = self.client.prediction.trace(cl.refdef.vieworg, vectors.ORIGIN, vectors.ORIGIN, end)
         if glow.value:
-            colors = [engine.cvars.get(f"crosshair_3d_glow_{c}", default,
+            colors = [self.client.engine.cvars.get(f"crosshair_3d_glow_{c}", default,
                                        CVAR_ARCHIVE).value
                       for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
             scene.add_light(hit.endpos, glow.value, *colors)
@@ -337,7 +337,7 @@ class View:
             # not in a level, or still loading
             vid.end_world_renderpass()
             return
-        if engine.frame_cvars.timedemo.value:
+        if self.client.engine.frame_cvars.timedemo.value:
             if not cl.timedemo_start:
                 cl.timedemo_start = system.milliseconds()
             cl.timedemo_frames += 1
@@ -364,7 +364,8 @@ class View:
 
         if self.cvars.cl_stats.value:
             printing.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
-                                    scene.num_lights, scene.num_particles)
+                            scene.num_lights, scene.num_particles)
+        engine = self.client.engine
         if engine.frame_cvars.log_stats.value and engine.frame_state.log_stats_file is not None:
             engine.frame_state.log_stats_file.write(
                 f"{scene.num_entities},{scene.num_lights},{scene.num_particles},")
@@ -381,10 +382,11 @@ class View:
         printing.printf("frame %i\n", self.gun_frame)
 
     def _gun_model(self) -> None:
-        if engine.commands.argc() != 2:
+        if self.client.engine.commands.argc() != 2:
             self.gun_model = None
             return
-        self.gun_model = vid.register_model(f"models/{engine.commands.arg(1)}/tris.md2")
+        name = self.client.engine.commands.arg(1)
+        self.gun_model = vid.register_model(f"models/{name}/tris.md2")
 
     def _viewpos(self) -> None:
         refdef = self.client.level.refdef
@@ -400,10 +402,10 @@ class View:
             "viewpos": self._viewpos,
         }
         for name, command in commands.items():
-            engine.commands.add_command(name, command)
+            self.client.engine.commands.add_command(name, command)
 
         def get(name: str, default: str, flags: int = CVAR_ARCHIVE) -> Any:
-            return engine.cvars.get(name, default, flags)
+            return self.client.engine.cvars.get(name, default, flags)
 
         self.cvars = ViewCvars(
             crosshair=get("crosshair", "0"),

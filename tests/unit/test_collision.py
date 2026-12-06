@@ -8,7 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.engine import collision
 from quake2.shared.contents import CONTENTS_MONSTER, CONTENTS_SOLID, MASK_PLAYERSOLID, MASK_SOLID, MASK_WATER
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from q2data import bsp as q2bsp
 
 SOLID = CONTENTS_SOLID
@@ -49,7 +49,7 @@ def floor_map() -> bytes:
 def world():
     data = floor_map()
     mp = pytest.MonkeyPatch()
-    mp.setattr(collision.filesystem, "load_file", lambda name: (len(data), data))
+    mp.setattr(engine.filesystem, "load_file", lambda name: (len(data), data))
     model = collision.CollisionModel(engine)
     cmodel, checksum = model.load_map("maps/floor.bsp", False)
     mp.undo()

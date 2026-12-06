@@ -6,13 +6,14 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from tests.unit.shared_engine import engine
 from quake2.client import console as cl_console, keyboard, main
 from quake2.client import state
 from quake2.client.vid import vid
 
 
 def make_console(width=10):
-    console = cl_console.Console(main.client)
+    console = cl_console.Console(engine.client)
     console.resize(width)
     console.initialized = True
     return console
@@ -86,20 +87,20 @@ def drawing(monkeypatch):
     monkeypatch.setattr(vid, "draw_char_scaled",
                         lambda x, y, ch, scale: calls.append((x, y, ch)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=320, height=240))
-    monkeypatch.setattr(main.client.screen, "console_scale", lambda: 1)
-    monkeypatch.setattr(main.client.screen, "add_dirty_point", lambda x, y: None)
+    monkeypatch.setattr(engine.client.screen, "console_scale", lambda: 1)
+    monkeypatch.setattr(engine.client.screen, "add_dirty_point", lambda x, y: None)
     console = make_console(38)
     console.notifytime = SimpleNamespace(value=3)
-    monkeypatch.setattr(main.client, "console", console)
+    monkeypatch.setattr(engine.client, "console", console)
     return calls
 
 
 def test_draw_notify_and_chat(drawing, monkeypatch):
-    monkeypatch.setattr(main.client.persistent, "realtime", 1000)
-    monkeypatch.setattr(main.client.persistent, "key_dest", state.KeyDest.MESSAGE)
-    monkeypatch.setattr(main.client, "chat", keyboard.Chat(main.client, "yo"))
-    main.client.console.write("hi\n", 900)
-    main.client.console.draw_notify()
+    monkeypatch.setattr(engine.client.persistent, "realtime", 1000)
+    monkeypatch.setattr(engine.client.persistent, "key_dest", state.KeyDest.MESSAGE)
+    monkeypatch.setattr(engine.client, "chat", keyboard.Chat(engine.client, "yo"))
+    engine.client.console.write("hi\n", 900)
+    engine.client.console.draw_notify()
     assert drawing[:2] == [(8, 0, ord("h")), (16, 0, ord("i"))]
     chat = [(x, ch) for x, y, ch in drawing if y == 8]
     assert [chr(ch) for _, ch in chat[:4]] == list("say:")

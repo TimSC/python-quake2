@@ -28,6 +28,7 @@ from quake2.engine.protocol import (
     NetAddressType,
     NetSource,
 )
+from quake2.platform import system
 from quake2.shared.game_api import CVAR_NOSET
 from quake2.shared.text import caseless_equal
 
@@ -426,5 +427,5 @@ class Network:
         dedicated = self.engine.frame_cvars.dedicated
         if not server_sockets or (dedicated is not None and not dedicated.value):
             return
-        waiting: list[Any] = [sys.stdin] if self.engine.platform.stdin_active else []
+        waiting: list[Any] = [sys.stdin] if system.platform.stdin_active else []
         select.select(waiting + server_sockets, [], [], msec / 1000.0)

@@ -9,7 +9,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import key_numbers as kb
 from quake2.client.menu import qmenu
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 T = qmenu.ItemType
 
@@ -75,23 +75,23 @@ def test_slider_steps_and_stops_at_its_ends(cvars):
     slider = qmenu.Slider(type=T.SLIDER, cvar="sensitivity", minvalue=0, maxvalue=1,
                           slidestep=0.25)
     cvars["sensitivity"] = 0.9
-    assert qmenu.slide_slider(slider, 1)
+    assert qmenu.slide_slider(slider, 1, engine.cvars)
     assert cvars["sensitivity"] == 1  # clamped
-    assert not qmenu.slide_slider(slider, 1)
+    assert not qmenu.slide_slider(slider, 1, engine.cvars)
 
 
 def test_slider_on_an_absolute_value_keeps_its_sign(cvars):
     slider = qmenu.Slider(type=T.SLIDER, cvar="m_pitch", minvalue=0, maxvalue=1,
                           slidestep=0.5, abs=True)
     cvars["m_pitch"] = -0.5
-    qmenu.slide_slider(slider, 1)
+    qmenu.slide_slider(slider, 1, engine.cvars)
     assert cvars["m_pitch"] == -1.0
 
 
 @pytest.fixture
 def keys(monkeypatch):
     down = [False] * kb.K_LAST
-    monkeypatch.setattr(main.client, "keys", SimpleNamespace(down=down))
+    monkeypatch.setattr(engine.client, "keys", SimpleNamespace(down=down))
     return down
 
 
@@ -99,17 +99,17 @@ def test_field_editing(keys):
     field = qmenu.Field(type=T.FIELD)
     qmenu.init_field(field, "abc", 5, 3)
     assert (field.buffer, field.cursor, field.visible_length) == ("abc", 3, 3)
-    assert main.client.menus.widgets.field_key(field, ord("d"))
-    main.client.menus.widgets.field_key(field, ord("e"))  # full: 4 characters and the C's \0
+    assert engine.client.menus.widgets.field_key(field, ord("d"))
+    engine.client.menus.widgets.field_key(field, ord("e"))  # full: 4 characters and the C's \0
     assert field.buffer == "abcd"
-    main.client.menus.widgets.field_key(field, kb.K_HOME)  # not a field key: types nothing
-    main.client.menus.widgets.field_key(field, kb.K_BACKSPACE)
+    engine.client.menus.widgets.field_key(field, kb.K_HOME)  # not a field key: types nothing
+    engine.client.menus.widgets.field_key(field, kb.K_BACKSPACE)
     assert field.buffer == "abc"
-    main.client.menus.widgets.field_key(field, kb.K_END)  # at the end: to the start
+    engine.client.menus.widgets.field_key(field, kb.K_END)  # at the end: to the start
     assert field.cursor == 0
-    assert not main.client.menus.widgets.field_key(field, kb.K_ENTER)  # the menu's
+    assert not engine.client.menus.widgets.field_key(field, kb.K_ENTER)  # the menu's
     keys[kb.K_CTRL] = True
-    main.client.menus.widgets.field_key(field, ord("l"))
+    engine.client.menus.widgets.field_key(field, ord("l"))
     assert (field.buffer, field.cursor) == ("", 0)
 
 
@@ -117,8 +117,8 @@ def test_numbers_only_field(keys):
     field = qmenu.Field(type=T.FIELD, flags=qmenu.ItemFlags.NUMBERS_ONLY)
     qmenu.init_field(field, "12x", 10, 10)
     assert field.buffer == ""  # not a number: dropped
-    assert not main.client.menus.widgets.field_key(field, ord("a"))
-    assert main.client.menus.widgets.field_key(field, ord("7")) and field.buffer == "7"
+    assert not engine.client.menus.widgets.field_key(field, ord("a"))
+    assert engine.client.menus.widgets.field_key(field, ord("7")) and field.buffer == "7"
 
 
 @pytest.mark.parametrize(("text", "size"), [("", (0, 0)), ("ab\ncde", (3, 2)),
@@ -133,12 +133,12 @@ def test_draw_menu_draws_items_cursor_and_status_bar(monkeypatch):
                         lambda x, y, ch, scale: calls.append(("char", x, y, ch)))
     monkeypatch.setattr(qmenu.vid, "draw_fill", lambda *args: calls.append(("fill",) + args))
     monkeypatch.setattr(qmenu.vid, "display", SimpleNamespace(width=320, height=240))
-    monkeypatch.setattr(main.client.screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(engine.client.screen, "menu_scale", lambda: 1)
     monkeypatch.setattr(qmenu.system, "milliseconds", lambda: 0)
     menu = make_menu(qmenu.Action(type=T.ACTION, name="go", x=0, y=10,
                                   flags=qmenu.ItemFlags.LEFT_JUSTIFY, statusbar="hi"))
     menu.x, menu.y = 100, 20
-    main.client.menus.widgets.draw_menu(menu)
+    engine.client.menus.widgets.draw_menu(menu)
     chars = [(x, y, chr(ch)) for kind, x, y, ch in (c for c in calls if c[0] == "char")]
     assert chars[:2] == [(84, 30, "g"), (92, 30, "o")]
     assert chars[2] == (76, 30, "\x0c")  # the cursor, left of a left-justified item

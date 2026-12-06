@@ -3,13 +3,16 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import numpy as np
 pass
-from quake2.engine import filesystem
-from quake2.engine import collision
-from quake2.engine.engine import engine
+
+from quake2.engine import collision, printing
+from quake2.engine.engine import Engine
+
+engine = Engine()
+printing.install(engine.output)
 def FS_LoadFile(path):
 	d = open(os.environ["BSP"], "rb").read()
 	return len(d), d
-filesystem.load_file = FS_LoadFile
+engine.filesystem.load_file = FS_LoadFile
 cm, checksum = engine.collision.load_map("maps/x.bsp", False)
 print("checksum %u numinline %d" % (checksum & 0xffffffff, engine.collision.numcmodels))
 for line in sys.stdin:

@@ -315,7 +315,8 @@ class MainLoop:
                                                      is_async)
 
             # the dedicated server's terminal console
-            while s := system.console_input():
+            dedicated = bool(cvars.dedicated is not None and cvars.dedicated.value)
+            while s := system.console_input(dedicated):
                 self.engine.commands.add_text(f"{s}\n")
             self.engine.commands.execute()
 

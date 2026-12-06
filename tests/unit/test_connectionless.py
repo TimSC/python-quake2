@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from types import SimpleNamespace
+
 import pytest
 
 # imported the way the game imports the server (through the platform layer)
@@ -95,5 +97,5 @@ def test_request_numbers_parse_as_strtol():
 
 
 def test_every_connectionless_command_has_a_handler():
-    assert set(connectionless.Connectionless(None).commands) == {
+    assert set(connectionless.Connectionless(SimpleNamespace(engine=None)).commands) == {
         "ping", "ack", "status", "info", "getchallenge", "connect", "rcon"}

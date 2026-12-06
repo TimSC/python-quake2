@@ -1,6 +1,7 @@
 """The server's area tree: building it, and finding the entities touching a box."""
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -9,8 +10,8 @@ import quake2.platform.system  # noqa: F401
 from quake2.game import edict
 from quake2.server import world
 
-# the area tree needs no server
-area = world.World(None)
+# the area tree needs no server, nor its engine
+area = world.World(SimpleNamespace(engine=None))
 
 
 def vec(*v: float) -> np.ndarray:

@@ -164,6 +164,8 @@ The self-contained loading library (step 1 of the plan).
   - They build their fixtures in code with the `q2data` writers: tiny
     maps, models, images, archives and sounds.
   - No window or OpenGL context is needed. Test renderer logic without GL.
+  - They share one engine, `tests.unit.shared_engine.engine`, whose printing
+    `conftest.py` installs; patch its parts with `monkeypatch`.
 - **Engine tests** (`tests/run_all.sh`) and the C harnesses
   (`tests/harness/`) use the real data. They skip when it is missing.
 - **When behaviour changes on purpose**, say so in the plan and update the

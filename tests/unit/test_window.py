@@ -12,8 +12,7 @@ from quake2.platform import windowing
 from quake2.platform.keys import Keycode, KeyMod, Scancode
 from quake2.platform.windowing import DisplayMode, Fullscreen, WindowError, WindowFlag
 from quake2.client.vid import window as game_window_module
-from quake2.engine.engine import engine
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.engine.cvars import CvarRegistry
 
 
@@ -178,6 +177,7 @@ def game(monkeypatch):
         system = FakeSystem(failures)
         monkeypatch.setattr(windowing, "system", system)
         window = game_window_module.GameWindow()
+        window.engine = SimpleNamespace(cvars=registry)
         for name, default in (("vid_displayrefreshrate", "-1"), ("vid_displayindex", "0"),
                               ("vid_highdpiaware", "0"), ("vid_rate", "-1")):
             window.cvars[name] = registry.get(name, default, 0)

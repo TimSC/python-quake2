@@ -486,7 +486,7 @@ class Images:
     def find_image(self, name: str | None, kind: ref_shared.ImageType) -> Any:
         """The image of a name, loaded if it isn't (None if it can't be)."""
         def load(full_name: str, base: str, ext: str) -> Any:
-            return files_images.load_image(full_name, base, ext, kind,
+            return files_images.load_image(self.ri.load_file, full_name, base, ext, kind,
                                            self.cvars.r_retexturing.value, self.load_pic)
 
         return self.images.find(name, kind, self.models.registration_sequence, load,
@@ -518,7 +518,7 @@ class Images:
         state = self.state
         state.sw_gamma = gamma
         state.inverse_intensity = gamma / self.intensity.value
-        self.palette[:] = files_pcx.load_palette()
+        self.palette[:] = files_pcx.load_palette(self.ri.load_file)
         if self.config.paletted_texture:
             _, state.table_16_to_8 = self.ri.load_file("pics/16to8.dat")
             if not state.table_16_to_8:

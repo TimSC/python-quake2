@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 from quake2.client.input import sdl2
 from quake2.client.state import CMD_BACKUP, ConnectionState, KeyDest
 from quake2.engine import crc, printing, protocol, usercmd_delta
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.shared import text, vectors
 from quake2.shared.game_api import CVAR_ARCHIVE
@@ -122,6 +121,7 @@ class Controls:
     """The movement buttons and what goes with building a command from them."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.buttons = {name: Button() for name in BUTTON_COMMANDS.values()}
         self.impulse = 0
@@ -260,17 +260,17 @@ class Controls:
                          ConnectionState.CONNECTING):
             return
         if cls.state == ConnectionState.CONNECTED:
-            since_sent = engine.frame_state.curtime - cls.netchan.last_sent
+            since_sent = self.engine.frame_state.curtime - cls.netchan.last_sent
             if cls.netchan.message.cursize or since_sent > 1000:
-                engine.netchan.transmit(cls.netchan, b"")
+                self.engine.netchan.transmit(cls.netchan, b"")
             return
 
         # the userinfo, when it has changed
-        if engine.cvars.userinfo_modified:
+        if self.engine.cvars.userinfo_modified:
             self.client.fix_up_gender()
-            engine.cvars.userinfo_modified = False
+            self.engine.cvars.userinfo_modified = False
             cls.netchan.message.write_byte(protocol.ClcOp.USERINFO)
-            cls.netchan.message.write_string(engine.cvars.user_info().encode("ascii"))
+            cls.netchan.message.write_string(self.engine.cvars.user_info().encode("ascii"))
 
         if (cls.realtime > self.client.cinematic.abort_time and cl.cinematic_time > 0
                 and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
@@ -298,7 +298,7 @@ class Controls:
         buf.data[checksum_index] = crc.sequence_crc_byte(
             buf.data, checksum_index + 1, buf.cursize - checksum_index - 1,
             cls.netchan.outgoing_sequence)
-        engine.netchan.transmit(cls.netchan, buf.data[:buf.cursize])
+        self.engine.netchan.transmit(cls.netchan, buf.data[:buf.cursize])
 
         # a fresh command for the next frame
         self._current_cmd().reset()
@@ -325,8 +325,8 @@ class Controls:
         button = self.buttons[name]
 
         def command() -> None:
-            key = engine.commands.arg(1)
-            time = text.parse_int(engine.commands.arg(2))
+            key = self.engine.commands.arg(1)
+            time = text.parse_int(self.engine.commands.arg(2))
             if down:
                 # no key: typed at the console, down until released
                 button.press(text.parse_int(key) if key else -1, time, sdl2.backend.frame_time)
@@ -335,7 +335,7 @@ class Controls:
         return command
 
     def _impulse(self) -> None:
-        self.impulse = text.parse_int(engine.commands.arg(1))
+        self.impulse = text.parse_int(self.engine.commands.arg(1))
 
     def init(self) -> None:
         commands = {"centerview": self.center_view, "force_centerview": self._force_center_view}
@@ -348,9 +348,9 @@ class Controls:
         commands["+klook"] = self._button_command("klook", True)
         commands["-klook"] = self._button_command("klook", False)
         for command, function in commands.items():
-            engine.commands.add_command(command, function)
-        self.cvars.nodelta = engine.cvars.get("cl_nodelta", "0", 0)
-        self.cvars.centertime = engine.cvars.get("cl_centertime", "180", CVAR_ARCHIVE)
+            self.engine.commands.add_command(command, function)
+        self.cvars.nodelta = self.engine.cvars.get("cl_nodelta", "0", 0)
+        self.cvars.centertime = self.engine.cvars.get("cl_centertime", "180", CVAR_ARCHIVE)
 
 
 def center_progress(elapsed: float, duration: float) -> float:

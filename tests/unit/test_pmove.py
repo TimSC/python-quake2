@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from quake2.shared import vectors
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.shared.collision import CollisionSurface, Trace
 from quake2.shared.movement import PMF_DUCKED, PMF_JUMP_HELD, PMF_ON_GROUND, PMF_TIME_TELEPORT, PmType, Pmove, UserCmd
 

@@ -19,13 +19,13 @@ from quake2.client import key_numbers as kb
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.shared import vectors
 from quake2.shared.text import delete, insert, is_digits
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.cvars import CvarRegistry
 
 RCOLUMN_OFFSET = 16
 LCOLUMN_OFFSET = -16
@@ -223,12 +223,12 @@ def _insert(item: Field, text: str) -> None:
     item.cursor += added
 
 
-def slide_slider(item: Slider, direction: int) -> bool:
+def slide_slider(item: Slider, direction: int, cvars: "CvarRegistry") -> bool:
     """Moves a slider a step; False at its end (or without a cvar)."""
     if not item.cvar:
         return False
     step = item.slidestep or 0.1
-    value = engine.cvars.value(item.cvar)
+    value = cvars.value(item.cvar)
     sign = 1.0
     if item.abs and value < 0:
         value = -value
@@ -237,7 +237,7 @@ def slide_slider(item: Slider, direction: int) -> bool:
     if (value == item.minvalue and direction == -1) or (value == item.maxvalue and direction == 1):
         return False
     value += direction * step
-    engine.cvars.set_value(item.cvar, clamp_cvar(item.minvalue, item.maxvalue, value) * sign)
+    cvars.set_value(item.cvar, clamp_cvar(item.minvalue, item.maxvalue, value) * sign)
     if item.callback:
         item.callback(item)
     return True
@@ -317,13 +317,13 @@ def select_item(menu: MenuFramework) -> bool:
     return False
 
 
-def slide_item(menu: MenuFramework, direction: int) -> bool:
+def slide_item(menu: MenuFramework, direction: int, cvars: "CvarRegistry") -> bool:
     """Slides the cursor's slider or spin control."""
     item = item_at_cursor(menu)
     if not item:
         return False
     if item.type == ItemType.SLIDER:
-        return slide_slider(item, direction)
+        return slide_slider(item, direction, cvars)
     if item.type == ItemType.SPINCONTROL:
         return slide_list(item, direction)
     return False
@@ -334,6 +334,7 @@ class MenuWidgets:
     popups, at the client's time."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         # each item type's drawing
         self.draw_item: dict[int, Callable[[Any], None]] = {
@@ -551,7 +552,7 @@ class MenuWidgets:
         vid.draw_char_scaled(right + i * 8 + 8, y * scale, 130, scale)
 
         if item.cvar:
-            value = engine.cvars.value(item.cvar)
+            value = self.engine.cvars.value(item.cvar)
             if item.abs and value < 0:
                 value = -value
             fraction = ((clamp_cvar(item.minvalue, item.maxvalue, value) - item.minvalue)

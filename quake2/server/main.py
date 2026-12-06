@@ -24,8 +24,7 @@ import traceback
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from quake2.engine import errors, filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import errors, printing, protocol
 from quake2.platform import network, system
 from quake2.server import (
     commands,
@@ -53,6 +52,7 @@ from quake2.shared.game_api import (
 from quake2.shared.infostring import MAX_INFO_STRING
 
 if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
     from quake2.server import (
         commands,
         connectionless,
@@ -73,21 +73,6 @@ STATUS_SIZE = protocol.MAX_MSGLEN - 16  # the C's static char status[MAX_MSGLEN 
 NAME_SIZE = 32
 
 
-def _untrusted_data_error(err: Exception, what: str) -> None:
-    """Reports an exception while handling a packet (not in the C).
-
-    Packets are untrusted data, and an exception a bad one causes (where
-    the C would read garbage or drop the client) would otherwise end the
-    whole server: a connectionless packet is ignored instead, and a
-    client's message drops that client. The traceback shows with
-    developer 1.
-    """
-    sender = network.address_to_string(engine.netchan.net_from)
-    printing.printf("{}: {} in {} from {}, ignored\n".format(
-        "SV_ReadPackets", type(err).__name__, what, sender))
-    printing.dprintf("{}".format("".join(traceback.format_exception(err))))
-
-
 class Server:
     """The level, the persistent server state, the current client, and the
     server's parts.
@@ -95,7 +80,8 @@ class Server:
     The parts are made when first used: their modules import this one.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
         self.level = state.Level()
         self.persistent = state.Persistent()
         self.client: state.Client | None = None  # whose message is being handled
@@ -206,7 +192,7 @@ class Server:
             self.game.client_disconnect(self.client_edict(drop))
 
         if drop.download:
-            filesystem.free_file(drop.download)
+            self.engine.filesystem.free_file(drop.download)
             drop.download = None
 
         drop.state = CS.ZOMBIE
@@ -214,7 +200,7 @@ class Server:
 
     def status_string(self) -> str:
         """The server info and the players, for heartbeats and ``status`` replies."""
-        status = (engine.cvars.server_info() + "\n")[:STATUS_SIZE - 1]
+        status = (self.engine.cvars.server_info() + "\n")[:STATUS_SIZE - 1]
         for cl in self._clients():
             if cl.state in (CS.CONNECTED, CS.SPAWNED):
                 frags = self.client_edict(cl).client.ps.stats[STAT_FRAGS]
@@ -241,7 +227,7 @@ class Server:
             reason = infostring.value_for_key(userinfo, "rejmsg")
             refusal = f"print\n{reason}\nConnection refused.\n" if reason else \
                 "print\nConnection refused.\n"
-            engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, refusal)
+            self.engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, refusal)
             printing.dprintf("Game rejected a connection.\n")
             return
 
@@ -251,9 +237,9 @@ class Server:
         connect = "client_connect"
         if cvars.downloadserver.string:
             connect += f" dlserver={cvars.downloadserver.string}"
-        engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, connect)
+        self.engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, connect)
 
-        engine.netchan.setup(protocol.NetSource.SERVER, newcl.netchan, adr, qport)
+        self.engine.netchan.setup(protocol.NetSource.SERVER, newcl.netchan, adr, qport)
         newcl.state = CS.CONNECTED
 
         newcl.datagram.init(protocol.MAX_MSGLEN)
@@ -281,18 +267,18 @@ class Server:
     def _client_for_packet(self, qport: int) -> state.Client | None:
         for cl in self._clients():
             if (cl.state != CS.FREE
-                and network.same_host(engine.netchan.net_from, cl.netchan.remote_address)
+                and network.same_host(self.engine.netchan.net_from, cl.netchan.remote_address)
                     and cl.netchan.qport == qport):
                 return cl
         return None
 
     def _read_packets(self) -> None:
-        msg = engine.net_message
+        msg = self.engine.net_message
         while True:
-            sender = engine.network.get_packet(protocol.NetSource.SERVER, msg)
+            sender = self.engine.network.get_packet(protocol.NetSource.SERVER, msg)
             if sender is None:
                 break
-            engine.netchan.net_from = sender
+            self.engine.netchan.net_from = sender
 
             # a connectionless packet starts with 0xffffffff
             if msg.cursize >= 4 and struct.unpack_from("<i", msg.data, 0)[0] == -1:
@@ -301,7 +287,7 @@ class Server:
                 except errors.DropError:
                     raise
                 except Exception as err:
-                    _untrusted_data_error(err, "connectionless packet")
+                    self._untrusted_data_error(err, "connectionless packet")
                 continue
 
             # the qport, to fix up routers that translate addresses
@@ -314,11 +300,11 @@ class Server:
             if cl is None:
                 continue
 
-            if cl.netchan.remote_address.port != engine.netchan.net_from.port:
+            if cl.netchan.remote_address.port != self.engine.netchan.net_from.port:
                 printing.printf("%s: fixing up a translated port\n", "SV_ReadPackets")
-                cl.netchan.remote_address.port = engine.netchan.net_from.port
+                cl.netchan.remote_address.port = self.engine.netchan.net_from.port
 
-            if not engine.netchan.process(cl.netchan, msg) or cl.state == CS.ZOMBIE:
+            if not self.engine.netchan.process(cl.netchan, msg) or cl.state == CS.ZOMBIE:
                 continue  # not a valid, sequenced packet
             cl.lastmessage = self.persistent.realtime  # no timeout
             if self.level.demofile and self.level.state == state.ServerState.DEMO:
@@ -328,7 +314,7 @@ class Server:
             except errors.DropError:
                 raise
             except Exception as err:
-                _untrusted_data_error(err, f"message from {cl.name}")
+                self._untrusted_data_error(err, f"message from {cl.name}")
                 self.drop_client(cl)
 
     def _check_timeouts(self) -> None:
@@ -365,8 +351,8 @@ class Server:
     def _run_game_frame(self) -> None:
         cvars = self.cvars
         sv = self.level
-        if engine.frame_cvars.host_speeds.value:
-            engine.frame_state.time_before_game = system.milliseconds()
+        if self.engine.frame_cvars.host_speeds.value:
+            self.engine.frame_state.time_before_game = system.milliseconds()
 
         # the frame number moves on even when paused, or the delta compression
         # gets confused when a client has the "current" frame
@@ -382,8 +368,8 @@ class Server:
                     printing.printf("sv highclamp\n")
                 self.persistent.realtime = sv.time
 
-        if engine.frame_cvars.host_speeds.value:
-            engine.frame_state.time_after_game = system.milliseconds()
+        if self.engine.frame_cvars.host_speeds.value:
+            self.engine.frame_state.time_after_game = system.milliseconds()
 
     def optimizations(self) -> int:
         """The sv_optimize_*_loadtime flags of this game mode."""
@@ -399,7 +385,7 @@ class Server:
         cvars = self.cvars
         sv = self.level
         svs = self.persistent
-        engine.frame_state.time_before_game = engine.frame_state.time_after_game = 0
+        self.engine.frame_state.time_before_game = self.engine.frame_state.time_after_game = 0
 
         if not svs.initialized:
             return
@@ -422,7 +408,7 @@ class Server:
                 if cvars.showclamp.value:
                     printing.printf("sv lowclamp\n")
                 svs.realtime = sv.time - 100
-            engine.network.sleep(sv.time - svs.realtime)
+            self.engine.network.sleep(sv.time - svs.realtime)
             return
 
         self._calc_pings()
@@ -439,7 +425,7 @@ class Server:
 
     def _public_dedicated(self) -> bool:
         cvars = self.cvars
-        dedicated = engine.frame_cvars.dedicated
+        dedicated = self.engine.frame_cvars.dedicated
         # only public dedicated servers talk to masters
         return (dedicated is not None and bool(dedicated.value)
                 and cvars is not None and bool(cvars.public.value))
@@ -460,7 +446,7 @@ class Server:
         for adr in self.masters:
             if adr.port:
                 printing.printf("Sending heartbeat to %s\n", network.address_to_string(adr))
-                engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr,
+                self.engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr,
                                                "heartbeat\n" + status)
 
     def _master_shutdown(self) -> None:
@@ -471,7 +457,7 @@ class Server:
             if adr.port:
                 if i > 0:
                     printing.printf("Sending heartbeat to %s\n", network.address_to_string(adr))
-                engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, "shutdown")
+                self.engine.netchan.out_of_band_print(protocol.NetSource.SERVER, adr, "shutdown")
 
     def userinfo_changed(self, cl: state.Client) -> None:
         """Takes the name and the rate from a client's new userinfo."""
@@ -488,7 +474,7 @@ class Server:
         """Sets the server up, once at start-up (not for each game)."""
         self.operator_commands.init()
 
-        get = engine.cvars.get
+        get = self.engine.cvars.get
         info_latch = CVAR_SERVERINFO | CVAR_LATCH
         optimize_sp = get("sv_optimize_sp_loadtime", "31", 0)
         optimize_mp = get("sv_optimize_mp_loadtime", "7", 0)
@@ -527,11 +513,11 @@ class Server:
             entfile=get("sv_entfile", "1", CVAR_ARCHIVE),
         )
 
-        engine.net_message.init(protocol.MAX_MSGLEN)
+        self.engine.net_message.init(protocol.MAX_MSGLEN)
 
     def _final_message(self, message: str, reconnect: bool) -> None:
         """Sends every client a last message, at once (the server is about to stop)."""
-        msg = engine.net_message
+        msg = self.engine.net_message
         msg.clear()
         msg.write_byte(SVC.PRINT)
         msg.write_byte(PRINT_HIGH)
@@ -546,7 +532,7 @@ class Server:
                      if cl.state >= CS.CONNECTED]
         for _ in range(2):  # twice, against OS buffers that are too small
             for cl in connected:
-                engine.netchan.transmit(cl.netchan, msg.data[:msg.cursize])
+                self.engine.netchan.transmit(cl.netchan, msg.data[:msg.cursize])
 
     def clear_baselines(self) -> None:
         self.level.baselines = []
@@ -562,16 +548,26 @@ class Server:
 
         sv = self.level
         if sv.demofile:
-            filesystem.close_file(sv.demofile)
+            self.engine.filesystem.close_file(sv.demofile)
         sv.configstrings_overflow = []
         self.clear_baselines()
         sv.clear()
-        printing.set_server_state(sv.state.value)
+        self.engine.frame_state.server_state = sv.state.value
 
         if self.persistent.demofile is not None:
             self.persistent.demofile.close()
         self.persistent.clear()
 
+    def _untrusted_data_error(self, err: Exception, what: str) -> None:
+        """Reports an exception while handling a packet (not in the C).
 
-# The process's one server: the engine's frame and the game's imports reach it here.
-server = Server()
+        Packets are untrusted data, and an exception a bad one causes (where
+        the C would read garbage or drop the client) would otherwise end the
+        whole server: a connectionless packet is ignored instead, and a
+        client's message drops that client. The traceback shows with
+        developer 1.
+        """
+        sender = network.address_to_string(self.engine.netchan.net_from)
+        printing.printf("{}: {} in {} from {}, ignored\n".format(
+            "SV_ReadPackets", type(err).__name__, what, sender))
+        printing.dprintf("{}".format("".join(traceback.format_exception(err))))

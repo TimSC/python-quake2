@@ -20,7 +20,6 @@ from quake2.client import console
 from quake2.client.state import CMD_BACKUP, ConnectionState, KeyDest
 from quake2.client.vid import vid
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.platform import system
 from quake2.shared.game_api import (
     CVAR_ARCHIVE,
@@ -131,6 +130,7 @@ class Screen:
     """The screen's state between frames."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         # the layout commands, with this screen's
         self.layout_commands: dict[str, Callable[[_Layout], None]] = LAYOUT_COMMANDS | {
@@ -271,9 +271,9 @@ class Screen:
     def _calc_vrect(self) -> None:
         viewsize = self.cvars.viewsize
         if viewsize.value < 40:
-            engine.cvars.set("viewsize", "40")
+            self.engine.cvars.set("viewsize", "40")
         if viewsize.value > 100:
-            engine.cvars.set("viewsize", "100")
+            self.engine.cvars.set("viewsize", "100")
         vrect = self.vrect
         vrect.x, vrect.y, vrect.width, vrect.height = calc_vrect(
             vid.display.width, vid.display.height, viewsize.value)
@@ -309,7 +309,7 @@ class Screen:
         conspeed = self.cvars.conspeed
         # it must be positive
         if conspeed.value < 0.1:
-            engine.cvars.set("scr_conspeed", "0.1")
+            self.engine.cvars.set("scr_conspeed", "0.1")
         # half the screen when it's open
         self.conlines = 0.5 if self.client.persistent.key_dest == KeyDest.CONSOLE else 0
         step = conspeed.value * self.client.persistent.render_frame_time
@@ -345,7 +345,7 @@ class Screen:
         self.client.music.stop()
         if cls.disable_screen:
             return
-        if engine.frame_cvars.developer.value:
+        if self.engine.frame_cvars.developer.value:
             # No plaque, so the palette isn't reset later on: make sure the
             # cinematic's isn't left on the world.
             if cl.cinematic_time > 0:
@@ -374,7 +374,7 @@ class Screen:
         if self.client.persistent.state != ConnectionState.ACTIVE:
             return
         start = system.milliseconds()
-        if engine.commands.argc() == 2:
+        if self.engine.commands.argc() == 2:
             # without page flipping
             for _ in range(1000):
                 vid.begin_frame(0)
@@ -658,7 +658,7 @@ class Screen:
         if showspeed < 1:
             return
         scale = self.console_scale()
-        speed, speedxy = engine.movement.player_speed()
+        speed, speedxy = self.engine.movement.player_speed()
         if showspeed == 1:
             text = f"{speed:6.2f} ({speedxy:6.2f}) QU/s"
             x = vid.display.width - int(scale * (len(text) * CHAR_SIZE + 2))
@@ -823,11 +823,11 @@ class Screen:
 
     def _resize_view(self, step: int) -> None:
         """sizeup, sizedown: the view 10% bigger or smaller."""
-        engine.cvars.set_value("viewsize", self.cvars.viewsize.value + step)
+        self.engine.cvars.set_value("viewsize", self.cvars.viewsize.value + step)
 
     def init(self) -> None:
         def get(name: str, default: str, flags: int = 0) -> Any:
-            return engine.cvars.get(name, default, flags)
+            return self.engine.cvars.get(name, default, flags)
 
         self.cvars = ScreenCvars(
             viewsize=get("viewsize", "100", CVAR_ARCHIVE),
@@ -851,11 +851,24 @@ class Screen:
             "loading": self.begin_loading_plaque,
             "sizeup": lambda: self._resize_view(10),
             "sizedown": lambda: self._resize_view(-10),
-            "sky": _sky,
+            "sky": self._sky,
         }
         for name, command in commands.items():
-            engine.commands.add_command(name, command)
+            self.engine.commands.add_command(name, command)
         self.initialized = True
+
+    def _sky(self) -> None:
+        """sky <name> [rotate [axis x y z]]: changes the sky."""
+        argc = self.engine.commands.argc()
+        if argc < 2:
+            printing.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
+            return
+        rotate = float(parse_float(self.engine.commands.arg(2))) if argc > 2 else 0
+        axis = np.array([0, 0, 1], dtype=np.float32)
+        if argc == 6:
+            for i in range(3):
+                axis[i] = float(parse_float(self.engine.commands.arg(3 + i)))
+        vid.set_sky(self.engine.commands.arg(1), rotate, axis)
 
 
 # --- scales
@@ -965,15 +978,3 @@ LAYOUT_COMMANDS: dict[str, Callable[[_Layout], None]] = {
 }
 
 
-def _sky() -> None:
-    """sky <name> [rotate [axis x y z]]: changes the sky."""
-    argc = engine.commands.argc()
-    if argc < 2:
-        printing.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
-        return
-    rotate = float(parse_float(engine.commands.arg(2))) if argc > 2 else 0
-    axis = np.array([0, 0, 1], dtype=np.float32)
-    if argc == 6:
-        for i in range(3):
-            axis[i] = float(parse_float(engine.commands.arg(3 + i)))
-    vid.set_sky(engine.commands.arg(1), rotate, axis)

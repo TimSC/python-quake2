@@ -2,8 +2,8 @@
 
 It holds the cvars, the console commands and the frame clock, and makes the
 other subsystems (the file system, the collision model, the network, ...)
-when first used. The modules reach it through ``quake2.engine.engine.engine``
-until their callers are given the engine directly.
+when first used. The program makes one (``platform.system.main``) and passes
+it to the server and the client, which pass it to their parts.
 """
 
 from __future__ import annotations
@@ -13,30 +13,28 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from quake2.engine import protocol
+from quake2.engine import printing, protocol
+from quake2.engine.collision import CollisionModel
+from quake2.engine.command_line import CommandLine
 from quake2.engine.commands import CommandSystem
 from quake2.engine.cvars import CvarRegistry
+from quake2.engine.filesystem import EngineFileSystem
+from quake2.engine.frame import FrameCvars, FrameState, MainLoop
 from quake2.engine.frame_timing import FrameClock
 from quake2.engine.messages import SizeBuffer
+from quake2.engine.netchan import Netchan
 from quake2.engine.player_movement import PlayerMovement
+from quake2.engine.printing import ConsoleOutput
 from quake2.engine.protocol import ERR_FATAL
+from quake2.engine.zone import Zone
+from quake2.platform import system
+from quake2.platform.network import Network
 from quake2.shared import rand
+from quake2.shared.rand import Kiss
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
-    from quake2.engine.collision import CollisionModel
-    from quake2.engine.command_line import CommandLine
-    from quake2.engine.filesystem import EngineFileSystem
-    from quake2.engine.frame import FrameCvars, FrameState, MainLoop
-    from quake2.engine.messages import SizeBuffer
-    from quake2.engine.netchan import Netchan
-    from quake2.engine.player_movement import PlayerMovement
-    from quake2.engine.printing import ConsoleOutput
-    from quake2.engine.zone import Zone
-    from quake2.platform.network import Network
-    from quake2.platform.system import Platform
     from quake2.server.main import Server
-    from quake2.shared.rand import Kiss
 
 
 @dataclass(slots=True)
@@ -56,7 +54,11 @@ class EngineHooks:
 class Engine:
     """An engine's cvars, commands, frame clock and subsystems."""
 
-    def __init__(self, hooks: EngineHooks) -> None:
+    def __init__(self, hooks: EngineHooks | None = None) -> None:
+        """The hooks are the engine's own (the printing, the file system, the
+        client) unless a test gives its own."""
+        if hooks is None:
+            hooks = _hooks(self)
         self.hooks = hooks
         self.clock = FrameClock()
         self.cvars = CvarRegistry(print_=hooks.print_, server_running=hooks.server_running,
@@ -70,15 +72,13 @@ class Engine:
             load_file=hooks.load_file, milliseconds=hooks.milliseconds,
             forward_to_server=hooks.forward_to_server)
 
-    # The subsystems below are made when first used: their modules import this
-    # one (for the cvars and commands), so they can't be made with it.
+    # The subsystems below are made when first used, so a test that needs only
+    # the cvars and the commands makes only those.
 
     @functools.cached_property
     def collision(self) -> CollisionModel:
         """The server's map, which a local client shares, as the C's globals
         (Yamagi's CM_ functions)."""
-        from quake2.engine.collision import CollisionModel
-
         return CollisionModel(self)
 
     @functools.cached_property
@@ -93,37 +93,27 @@ class Engine:
     @functools.cached_property
     def memory(self) -> Zone:
         """The game's tagged allocations (Yamagi's Z_ functions)."""
-        from quake2.engine.zone import Zone
-
         return Zone()
 
     @functools.cached_property
     def filesystem(self) -> EngineFileSystem:
         """The search path, the game directory and the open files."""
-        from quake2.engine.filesystem import EngineFileSystem
-
         return EngineFileSystem(self)
 
     @functools.cached_property
     def frame_cvars(self) -> FrameCvars:
         """The main loop's cvars."""
-        from quake2.engine.frame import FrameCvars
-
         return FrameCvars()
 
     @functools.cached_property
     def loop(self) -> MainLoop:
         """The start-up and the frames."""
-        from quake2.engine.frame import MainLoop
-
         return MainLoop(self)
 
     @functools.cached_property
     def netchan(self) -> Netchan:
         """The network channels' sending and receiving, and where the last
         packet came from."""
-        from quake2.engine.netchan import Netchan
-
         return Netchan(self)
 
     @functools.cached_property
@@ -136,22 +126,16 @@ class Engine:
     @functools.cached_property
     def frame_state(self) -> FrameState:
         """The main loop's state: the time, the game asked for, host_speeds'."""
-        from quake2.engine.frame import FrameState
-
         return FrameState()
 
     @functools.cached_property
     def command_line(self) -> CommandLine:
         """The command line, as the program was given it."""
-        from quake2.engine.command_line import CommandLine
-
         return CommandLine()
 
     @functools.cached_property
     def output(self) -> ConsoleOutput:
         """Where printing goes: the console, stdout, the log and redirects."""
-        from quake2.engine.printing import ConsoleOutput
-
         return ConsoleOutput(self)
 
     @functools.cached_property
@@ -163,35 +147,26 @@ class Engine:
     @functools.cached_property
     def network(self) -> Network:
         """The sockets and the loopback."""
-        from quake2.platform.network import Network
-
         return Network(self)
 
-    @functools.cached_property
-    def platform(self) -> Platform:
-        """The platform layer's state: the config directory, stdin, the clock."""
-        from quake2.platform.system import Platform
-
-        return Platform()
-
-    # The client and the server the engine runs: the process's (Yamagi's
-    # engine is linked with one of each). Reached here, so the engine's
-    # modules don't import theirs.
+    # The client and the server the engine runs (Yamagi's engine is linked
+    # with one of each). Made here, so the engine's modules don't import
+    # theirs.
 
     @functools.cached_property
     def client(self) -> Client:
         """The client: started, run each frame and told of errors and game
         changes."""
-        from quake2.client import main
+        from quake2.client.main import Client
 
-        return main.client
+        return Client(self)
 
     @functools.cached_property
     def server(self) -> Server:
         """The server: started, run each frame and shut down on errors."""
-        from quake2.server import main
+        from quake2.server.main import Server
 
-        return main.server
+        return Server(self)
 
     def register_cvar_commands(self) -> None:
         """Clears the cvars, and adds their console commands (set, cvarlist, ...)."""
@@ -201,20 +176,16 @@ class Engine:
                 name, lambda command=command: command(list(self.commands.argv)))
 
 
-def _hooks() -> EngineHooks:
-    # The parts of the engine not yet reworked, imported when called: they
-    # import the modules that use this one.
+def _hooks(engine: Engine) -> EngineHooks:
+    # What the cvars and the commands need from the rest of the engine.
     def print_(text: str) -> None:
-        from quake2.engine import printing
         printing.printf(text)
 
     def fatal_error(text: str) -> None:
-        from quake2.engine import printing
         printing.error(ERR_FATAL, text)
 
     def server_running() -> bool:
-        from quake2.engine import printing
-        return bool(printing.server_state())
+        return bool(engine.frame_state.server_state)
 
     def game_changed(game: str) -> None:
         engine.filesystem.build_game_search_path(game)
@@ -223,12 +194,10 @@ def _hooks() -> EngineHooks:
         engine.frame_state.user_given_game = game
 
     def load_file(name: str) -> bytes | None:
-        from quake2.engine import filesystem
-        length, data = filesystem.load_file(name)
+        length, data = engine.filesystem.load_file(name)
         return None if data is None else bytes(data[:length])
 
     def milliseconds() -> int:
-        from quake2.platform import system
         return system.milliseconds()
 
     def forward_to_server() -> None:
@@ -237,7 +206,3 @@ def _hooks() -> EngineHooks:
     return EngineHooks(print_, fatal_error, server_running, game_changed, user_game_changed,
                        load_file, milliseconds, forward_to_server)
 
-
-# The process's engine (a single one until the server and client take it as a
-# parameter).
-engine = Engine(_hooks())

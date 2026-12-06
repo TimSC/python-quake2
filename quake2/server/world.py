@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.game import edict
 from quake2.server import state
 from quake2.shared import vectors
@@ -144,6 +143,7 @@ class World:
     a box, traces and contents."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
         self.root: AreaNode | None = None  # the area tree, made for each map
 
@@ -158,12 +158,13 @@ class World:
         ent.areanum = 0
         ent.areanum2 = 0
 
-        leafs, topnode = engine.collision.box_leafnums(ent.absmin, ent.absmax, MAX_TOTAL_ENT_LEAFS)
+        leafs, topnode = self.engine.collision.box_leafnums(ent.absmin, ent.absmax,
+                                                            MAX_TOTAL_ENT_LEAFS)
         num_leafs = len(leafs)
         clusters = []
         for leaf in leafs:
-            clusters.append(engine.collision.leaf_cluster(leaf))
-            area = engine.collision.leaf_area(leaf)
+            clusters.append(self.engine.collision.leaf_cluster(leaf))
+            area = self.engine.collision.leaf_area(leaf)
             if not area:
                 continue
             if ent.areanum and ent.areanum != area:
@@ -238,15 +239,15 @@ class World:
             mi = ent.s.modelindex
             model = self.server.level.models[mi] if 0 <= mi < MAX_MODELS else None
             return model.headnode if model else 0
-        return engine.collision.headnode_for_box(ent.mins, ent.maxs)
+        return self.engine.collision.headnode_for_box(ent.mins, ent.maxs)
 
     def point_contents(self, p) -> int:
         """The contents at p: the world's and every solid entity's there."""
-        contents = engine.collision.point_contents(p, self.server.level.models[1].headnode)
+        contents = self.engine.collision.point_contents(p, self.server.level.models[1].headnode)
         for hit in self.find_area_edicts(p, p, MAX_EDICTS, AREA_SOLID):
             # as the C: the entity's angles, even for boxes (which don't rotate)
-            contents |= engine.collision.transformed_point_contents(p, self._hull_for_entity(hit),
-                                                                    hit.s.origin, hit.s.angles)
+            contents |= self.engine.collision.transformed_point_contents(
+                p, self._hull_for_entity(hit), hit.s.origin, hit.s.angles)
         return contents
 
     def _clip_move_to_entities(self, clip: _MoveClip) -> None:
@@ -268,7 +269,7 @@ class World:
 
             angles = touch.s.angles if touch.solid == edict.SOLID_BSP else vectors.ORIGIN
             monster = touch.svflags & edict.SVF_MONSTER
-            trace = engine.collision.transformed_box_trace(
+            trace = self.engine.collision.transformed_box_trace(
                 clip.start, clip.end, clip.mins2 if monster else clip.mins,
                 clip.maxs2 if monster else clip.maxs, self._hull_for_entity(touch),
                 clip.contentmask, touch.s.origin, angles)
@@ -291,7 +292,7 @@ class World:
         if maxs is None:
             maxs = vectors.ORIGIN
 
-        world_trace = engine.collision.box_trace(start, end, mins, maxs, 0, contentmask)
+        world_trace = self.engine.collision.box_trace(start, end, mins, maxs, 0, contentmask)
         world_trace.ent = self.server.game.edicts[0]
         if world_trace.fraction == 0:
             return world_trace  # blocked by the world

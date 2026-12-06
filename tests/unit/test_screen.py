@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from tests.unit.shared_engine import engine
 from quake2.client import console, main, screen
 from quake2.client import state
 from quake2.client.vid import vid
@@ -34,12 +35,12 @@ def drawing(monkeypatch):
                         lambda x, y, text, scale: calls.append(("string", x, y, text)))
     monkeypatch.setattr(console, "draw_alt_string",
                         lambda x, y, text, scale: calls.append(("alt", x, y, text)))
-    monkeypatch.setattr(main.client.persistent, "state", state.ConnectionState.ACTIVE)
+    monkeypatch.setattr(engine.client.persistent, "state", state.ConnectionState.ACTIVE)
     cl = state.ClientState()
     cl.refresh_prepped = True
-    monkeypatch.setattr(main.client, "level", cl)
-    monkeypatch.setattr(main.client, "screen",
-                        screen.Screen(main.client))  # not initialized: scale 1
+    monkeypatch.setattr(engine.client, "level", cl)
+    monkeypatch.setattr(engine.client, "screen",
+                        screen.Screen(engine.client))  # not initialized: scale 1
     return calls
 
 
@@ -48,29 +49,29 @@ def pics(calls):
 
 
 def test_layout_positions_and_pictures(drawing):
-    main.client.level.configstrings[CS_IMAGES + 5] = "i_health"
-    main.client.level.frame.player_state.stats[1] = 5
-    main.client.screen.execute_layout("xl 10 yb -24 pic 1 xv 0 yv 0 picn p_quad xr -30 yt 4 picn a")
+    engine.client.level.configstrings[CS_IMAGES + 5] = "i_health"
+    engine.client.level.frame.player_state.stats[1] = 5
+    engine.client.screen.execute_layout("xl 10 yb -24 pic 1 xv 0 yv 0 picn p_quad xr -30 yt 4 picn a")
     assert pics(drawing) == [(10, 456, "i_health"), (160, 120, "p_quad"), (610, 4, "a")]
 
 
 def test_layout_if_skips_to_endif(drawing):
-    stats = main.client.level.frame.player_state.stats
+    stats = engine.client.level.frame.player_state.stats
     stats[2], stats[3] = 0, 1
-    main.client.screen.execute_layout("if 2 picn hidden endif if 3 picn shown endif picn after")
+    engine.client.screen.execute_layout("if 2 picn hidden endif if 3 picn shown endif picn after")
     assert [name for _, _, name in pics(drawing)] == ["shown", "after"]
 
 
 def test_layout_health_flashes_red_when_low(drawing):
-    stats = main.client.level.frame.player_state.stats
+    stats = engine.client.level.frame.player_state.stats
     stats[STAT_HEALTH] = 10
-    main.client.level.frame.server_frame = 4  # the red half of the flash
-    main.client.screen.execute_layout("hnum")
+    engine.client.level.frame.server_frame = 4  # the red half of the flash
+    engine.client.screen.execute_layout("hnum")
     assert [name for _, _, name in pics(drawing)] == ["anum_1", "anum_0"]
 
 
 def test_layout_strings(drawing):
-    main.client.screen.execute_layout('xv 0 yv 0 string "hi there" string2 alt cstring centred')
+    engine.client.screen.execute_layout('xv 0 yv 0 string "hi there" string2 alt cstring centred')
     assert ("string", 160, 120, "hi there") in drawing
     assert ("alt", 160, 120, "alt") in drawing
     centred = [call for call in drawing if call[0] == "draw_char_scaled"]
@@ -78,21 +79,21 @@ def test_layout_strings(drawing):
 
 
 def test_layout_scoreboard_block(drawing):
-    main.client.level.client_info[2].name = "bob"
-    main.client.level.client_info[2].icon = object()
-    main.client.level.client_info[2].icon_name = "/players/male/grunt_i.pcx"
-    main.client.screen.execute_layout("client 0 0 2 15 120 3")
+    engine.client.level.client_info[2].name = "bob"
+    engine.client.level.client_info[2].icon = object()
+    engine.client.level.client_info[2].icon_name = "/players/male/grunt_i.pcx"
+    engine.client.screen.execute_layout("client 0 0 2 15 120 3")
     assert ("alt", 192, 120, "bob") in drawing
     assert ("string", 192, 136, "Ping:  120") in drawing
     assert ("string", 192, 144, "Time:  3") in drawing
 
 
 def test_field_right_aligns_and_cuts(drawing):
-    main.client.screen.draw_field(0, 0, 0, 3, -45, 1)
+    engine.client.screen.draw_field(0, 0, 0, 3, -45, 1)
     assert [(x, name) for x, _, name in pics(drawing)] == [
         (2, "num_minus"), (18, "num_4"), (34, "num_5")]
     drawing.clear()
-    main.client.screen.draw_field(0, 0, 1, 2, 12345, 1)  # too wide: the first digits
+    engine.client.screen.draw_field(0, 0, 1, 2, 12345, 1)  # too wide: the first digits
     assert [name for _, _, name in pics(drawing)] == ["anum_1", "anum_2"]
 
 
@@ -100,20 +101,20 @@ def test_center_print_echoes_centred_lines(monkeypatch):
     printed = []
     monkeypatch.setattr(screen.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
-    monkeypatch.setattr(main.client, "console", console.Console(main.client))
-    monkeypatch.setattr(main.client, "screen", screen.Screen(main.client))
-    main.client.screen.cvars = SimpleNamespace(centertime=SimpleNamespace(value=2.5))
-    main.client.screen.center_print("Hello\nworld!")
+    monkeypatch.setattr(engine.client, "console", console.Console(engine.client))
+    monkeypatch.setattr(engine.client, "screen", screen.Screen(engine.client))
+    engine.client.screen.cvars = SimpleNamespace(centertime=SimpleNamespace(value=2.5))
+    engine.client.screen.center_print("Hello\nworld!")
     assert printed[1:3] == [" " * 17 + "Hello\n", " " * 17 + "world!\n"]
-    assert main.client.screen.center.lines == 2
+    assert engine.client.screen.center.lines == 2
 
 
 def test_console_slides_at_its_speed(monkeypatch):
-    monkeypatch.setattr(main.client, "screen", screen.Screen(main.client))
-    main.client.screen.cvars = SimpleNamespace(conspeed=SimpleNamespace(value=3))
-    monkeypatch.setattr(main.client.persistent, "key_dest", state.KeyDest.CONSOLE)
-    monkeypatch.setattr(main.client.persistent, "render_frame_time", 0.1)
-    main.client.screen.run_console()
-    assert main.client.screen.con_current == pytest.approx(0.3)
-    main.client.screen.run_console()
-    assert main.client.screen.con_current == 0.5  # stops half way down
+    monkeypatch.setattr(engine.client, "screen", screen.Screen(engine.client))
+    engine.client.screen.cvars = SimpleNamespace(conspeed=SimpleNamespace(value=3))
+    monkeypatch.setattr(engine.client.persistent, "key_dest", state.KeyDest.CONSOLE)
+    monkeypatch.setattr(engine.client.persistent, "render_frame_time", 0.1)
+    engine.client.screen.run_console()
+    assert engine.client.screen.con_current == pytest.approx(0.3)
+    engine.client.screen.run_console()
+    assert engine.client.screen.con_current == 0.5  # stops half way down

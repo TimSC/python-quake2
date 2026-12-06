@@ -16,16 +16,14 @@ from typing import TYPE_CHECKING
 from quake2.engine import (
     crc,
     entity_delta,
-    filesystem,
     messages,
     printing,
     protocol,
     usercmd_delta,
 )
-from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.protocol import ERR_DROP
-from quake2.server import main, state
+from quake2.server import state
 from quake2.shared import infostring
 from quake2.shared.infostring import MAX_INFO_STRING
 from quake2.shared.limits import (
@@ -59,14 +57,6 @@ def _stufftext(msg: SizeBuffer, text: str) -> None:
     msg.write_string(text)
 
 
-def _arg_int(i: int) -> int:
-    return parse_int(engine.commands.arg(i))
-
-
-def _start_arg() -> int:
-    return max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
-
-
 def _enough_space(msg: SizeBuffer, size: int, optimized: int) -> bool:
     """Whether size more bytes fit in a sign-on message."""
     if not optimized and msg.cursize >= protocol.MAX_MSGLEN // 2:
@@ -80,38 +70,12 @@ def _write_download_refusal(msg: SizeBuffer) -> None:
     msg.write_byte(0)
 
 
-def _next_download(cl: state.Client) -> None:
-    """Sends the next chunk of the client's download."""
-    if not cl.download:
-        return
-
-    n = min(cl.downloadsize - cl.downloadcount, DOWNLOAD_CHUNK)
-    msg = cl.netchan.message
-    msg.write_byte(SVC.DOWNLOAD)
-    msg.write_short(n)
-
-    cl.downloadcount += n
-    msg.write_byte(cl.downloadcount * 100 // (cl.downloadsize or 1))  # percent
-    msg.write(cl.download[cl.downloadcount - n:cl.downloadcount])
-
-    if cl.downloadcount == cl.downloadsize:
-        filesystem.free_file(cl.download)
-        cl.download = None
-
-
-def _disconnect(cl: state.Client) -> None:
-    main.server.drop_client(cl)
-
-
-def _show_serverinfo(cl: state.Client) -> None:
-    infostring.print_info(engine.cvars.server_info())
-
-
 class ClientMessageParser:
     """What the clients send the server: their moves, their string commands (sign-on, downloads, or
     the game's) and their userinfo."""
 
     def __init__(self, server: "Server") -> None:
+        self.engine = server.engine
         self.server = server
         # the string commands the server runs itself; the others go to the game
         self.user_commands: dict[str, Callable[[state.Client], None]] = {
@@ -121,20 +85,21 @@ class ClientMessageParser:
             "baselines": self._baselines,
             "begin": self._begin,
             "nextserver": self._nextserver,
-            "disconnect": _disconnect,
+            "disconnect": self._disconnect,
             # typed at the client's console
-            "info": _show_serverinfo,
+            "info": self._show_serverinfo,
             "download": self._begin_download,
-            "nextdl": _next_download,
+            "nextdl": self._next_download,
         }
 
     def _same_level(self) -> bool:
         """Whether the command's spawn count is this level's (not one changed while connecting)."""
-        return engine.commands.argc() > 1 and _arg_int(1) == self.server.persistent.spawncount
+        return (self.engine.commands.argc() > 1
+                and self._arg_int(1) == self.server.persistent.spawncount)
 
     def _begin_demo_server(self) -> None:
         name = f"demos/{self.server.level.name}"
-        _, self.server.level.demofile = filesystem.open_file(name, False)
+        _, self.server.level.demofile = self.engine.filesystem.open_file(name, False)
         if not self.server.level.demofile:
             printing.error(ERR_DROP, "Couldn't open %s\n", name)
 
@@ -156,7 +121,7 @@ class ClientMessageParser:
         msg.write_long(protocol.PROTOCOL_VERSION)
         msg.write_long(self.server.persistent.spawncount)
         msg.write_byte(1 if sv.attractloop else 0)
-        msg.write_string(engine.cvars.string("gamedir"))
+        msg.write_string(self.engine.cvars.string("gamedir"))
 
         playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
         msg.write_short(playernum)
@@ -224,7 +189,7 @@ class ClientMessageParser:
 
     def _configstrings(self, cl: state.Client) -> None:
         """Sends the configstrings from the given index that fit, and the next command."""
-        start = _start_arg()
+        start = self._start_arg()
         printing.dprintf("Configstrings(%i) from %s\n", start, cl.name)
         if cl.state != CS.CONNECTED:
             printing.printf("configstrings not valid -- already spawned\n")
@@ -263,7 +228,7 @@ class ClientMessageParser:
             _stufftext(msg, f"cmd baselines {self.server.persistent.spawncount} 0\n")
 
     def _baselines(self, cl: state.Client) -> None:
-        start = _start_arg()
+        start = self._start_arg()
         printing.dprintf("Baselines(%i) from %s\n", start, cl.name)
         if cl.state != CS.CONNECTED:
             printing.printf("baselines not valid -- already spawned\n")
@@ -277,14 +242,14 @@ class ClientMessageParser:
     def _begin(self, cl: state.Client) -> None:
         """The client has everything: it enters the game."""
         printing.dprintf("Begin() from %s\n", cl.name)
-        if _arg_int(1) != self.server.persistent.spawncount:
+        if self._arg_int(1) != self.server.persistent.spawncount:
             printing.printf("SV_Begin_f from different level\n")
             self._new(cl)
             return
 
         cl.state = CS.SPAWNED
         self.server.game.client_begin(self.server.player)
-        engine.commands.insert_from_defer()
+        self.engine.commands.insert_from_defer()
 
     def download_allowed(self, name: str) -> bool:
         """Whether the allow_download cvars let a client download a file (zoid's rules)."""
@@ -303,46 +268,46 @@ class ClientMessageParser:
 
     def _begin_download(self, cl: state.Client) -> None:
         """Starts a download (from an offset, to resume one)."""
-        name = engine.commands.arg(1)
-        offset = max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
+        name = self.engine.commands.arg(1)
+        offset = max(self._arg_int(2), 0) if self.engine.commands.argc() > 2 else 0
 
         if not self.download_allowed(name):
             _write_download_refusal(cl.netchan.message)
             return
 
         if cl.download:
-            filesystem.free_file(cl.download)
+            self.engine.filesystem.free_file(cl.download)
 
-        cl.downloadsize, cl.download = filesystem.load_file(name)
+        cl.downloadsize, cl.download = self.engine.filesystem.load_file(name)
         cl.downloadcount = min(offset, cl.downloadsize)
 
         # maps from the game's own paks can't be downloaded
         if not cl.download or (name.startswith("maps/")
-                               and engine.filesystem.file_from_protected_pak):
+                               and self.engine.filesystem.file_from_protected_pak):
             printing.dprintf("Couldn't download %s to %s\n", name, cl.name)
             if cl.download:
-                filesystem.free_file(cl.download)
+                self.engine.filesystem.free_file(cl.download)
                 cl.download = None
             _write_download_refusal(cl.netchan.message)
             return
 
-        _next_download(cl)
+        self._next_download(cl)
         printing.dprintf("Downloading %s to %s\n", name, cl.name)
 
     def next_server(self) -> None:
         """Goes on to the nextserver cvar's command (after a cinematic, demo or end picture)."""
         sv = self.server.level
-        if sv.state == SS.GAME or (sv.state == SS.PIC and not engine.cvars.value("coop")):
+        if sv.state == SS.GAME or (sv.state == SS.PIC and not self.engine.cvars.value("coop")):
             return  # not while playing a normal game
 
         self.server.persistent.spawncount += 1  # so another doesn't sneak in
-        v = engine.cvars.string("nextserver")
-        engine.commands.add_text(f"{v}\n" if v else "killserver\n")
-        engine.cvars.set("nextserver", "")
+        v = self.engine.cvars.string("nextserver")
+        self.engine.commands.add_text(f"{v}\n" if v else "killserver\n")
+        self.engine.cvars.set("nextserver", "")
 
     def _nextserver(self, cl: state.Client) -> None:
         """A client finished or skipped a cinematic."""
-        if _arg_int(1) != self.server.persistent.spawncount:
+        if self._arg_int(1) != self.server.persistent.spawncount:
             printing.dprintf("Nextserver() from wrong level, from %s\n", cl.name)
             return  # left over from the last server
         printing.dprintf("Nextserver() from %s\n", cl.name)
@@ -351,10 +316,10 @@ class ClientMessageParser:
     def execute_user_command(self, cl: state.Client, text: str) -> None:
         """Runs a client's string command, or hands it to the game."""
         # no $cvar expansion: clients mustn't read the server's cvars
-        engine.commands.tokenize(text, False)
+        self.engine.commands.tokenize(text, False)
         self.server.set_client(cl)
 
-        handler = self.user_commands.get(engine.commands.arg(0))
+        handler = self.user_commands.get(self.engine.commands.arg(0))
         if handler is not None:
             handler(cl)
         elif self.server.level.state == SS.GAME:
@@ -426,7 +391,7 @@ class ClientMessageParser:
     def execute_client_message(self, cl: state.Client) -> None:
         """Reads the client's packet in net_message."""
         self.server.set_client(cl)
-        msg = engine.net_message
+        msg = self.engine.net_message
 
         move_issued = False  # one move a packet
         string_commands = 0
@@ -468,3 +433,33 @@ class ClientMessageParser:
                 printing.printf("SV_ReadClientMessage: unknown command char\n")
                 self.server.drop_client(cl)
                 return
+
+    def _arg_int(self, i: int) -> int:
+        return parse_int(self.engine.commands.arg(i))
+
+    def _start_arg(self) -> int:
+        return max(self._arg_int(2), 0) if self.engine.commands.argc() > 2 else 0
+
+    def _show_serverinfo(self, cl: state.Client) -> None:
+        infostring.print_info(self.engine.cvars.server_info())
+
+    def _disconnect(self, cl: state.Client) -> None:
+        self.server.drop_client(cl)
+
+    def _next_download(self, cl: state.Client) -> None:
+        """Sends the next chunk of the client's download."""
+        if not cl.download:
+            return
+
+        n = min(cl.downloadsize - cl.downloadcount, DOWNLOAD_CHUNK)
+        msg = cl.netchan.message
+        msg.write_byte(SVC.DOWNLOAD)
+        msg.write_short(n)
+
+        cl.downloadcount += n
+        msg.write_byte(cl.downloadcount * 100 // (cl.downloadsize or 1))  # percent
+        msg.write(cl.download[cl.downloadcount - n:cl.downloadcount])
+
+        if cl.downloadcount == cl.downloadsize:
+            self.engine.filesystem.free_file(cl.download)
+            cl.download = None

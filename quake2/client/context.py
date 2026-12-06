@@ -1,7 +1,7 @@
 """The client's cvars (``ClientCvars``, made by the client's ``init``).
 
 The client itself, ``Client`` in ``client.main``, holds what the C keeps in
-its client globals; ``main.client`` is the process's one client.
+its client globals; the engine makes it (``engine.client``).
 """
 
 from dataclasses import dataclass

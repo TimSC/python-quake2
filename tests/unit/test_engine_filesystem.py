@@ -8,7 +8,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import filesystem
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from q2data import archives
 
 

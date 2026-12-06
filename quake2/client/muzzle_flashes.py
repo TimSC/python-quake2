@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 
 from quake2.client import effects, state
 from quake2.engine import printing, protocol
-from quake2.engine.engine import engine
 from quake2.shared import monster_flashes, rand, vectors
 from quake2.shared.effects import (
     MZ_BFG,
@@ -127,14 +126,6 @@ PLAYER_FLASHES: dict[int, PlayerFlash] = {
     MZ_NUKE4: PlayerFlash((0, 0, 1), duration=100),
     MZ_NUKE8: PlayerFlash((0, 1, 1), duration=100),
 }
-
-
-def _read_entity(caller: str) -> int:
-    entity = engine.net_message.read_short()
-    if entity < 1 or entity > state.MAX_CL_ENTNUM:
-        printing.error(protocol.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
-                       state.MAX_CL_ENTNUM)
-    return entity
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,12 +248,13 @@ class MuzzleFlashes:
     """The muzzle flashes the server sends: their lights and sounds."""
 
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
 
     def add_muzzle_flash(self) -> None:
         """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
-        entity = _read_entity("CL_AddMuzzleFlash")
-        weapon = engine.net_message.read_byte()
+        entity = self._read_entity("CL_AddMuzzleFlash")
+        weapon = self.engine.net_message.read_byte()
         silenced = weapon & MZ_SILENCED
         weapon &= ~MZ_SILENCED
         player = self.client.alloc_entity(entity)
@@ -299,8 +291,8 @@ class MuzzleFlashes:
 
     def add_monster_muzzle_flash(self) -> None:
         """Reads svc_muzzleflash2: a monster fired, from one of its flash points."""
-        entity = _read_entity("CL_AddMuzzleFlash2")
-        flash_number = engine.net_message.read_byte()
+        entity = self._read_entity("CL_AddMuzzleFlash2")
+        flash_number = self.engine.net_message.read_byte()
         if flash_number > MAX_MONSTER_FLASH:
             printing.dprintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
             return
@@ -341,3 +333,10 @@ class MuzzleFlashes:
             name = kind.sound if isinstance(kind.sound, str) else kind.sound()
             self.client.sound.start_sound(None, entity, CHAN_WEAPON,
                                           self.client.sound.register(name), 1, kind.attenuation, 0)
+
+    def _read_entity(self, caller: str) -> int:
+        entity = self.engine.net_message.read_short()
+        if entity < 1 or entity > state.MAX_CL_ENTNUM:
+            printing.error(protocol.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
+                           state.MAX_CL_ENTNUM)
+        return entity

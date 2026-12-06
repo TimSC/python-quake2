@@ -13,7 +13,7 @@ from quake2.client import key_numbers as kb
 from quake2.client.input import sdl2
 from quake2.shared.movement import UserCmd
 from quake2.shared.vectors import PITCH, YAW
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 
 
 def value(v):
@@ -26,7 +26,7 @@ def backend(monkeypatch):
     backend.cvars = {name: value(float(default) if name != "joy_haptic_filter" else 0)
                      for name, default, _ in sdl2.CVARS}
     backend.mouse_avail = True
-    backend.client = main.client
+    backend.client = engine.client
     monkeypatch.setattr(sdl2, "backend", backend)
     return backend
 
@@ -41,9 +41,9 @@ def events(monkeypatch, backend):
     monkeypatch.setattr(keyboard.Keys, "key_event",
                         lambda self, key, down, special: got.append((key, down)))
     monkeypatch.setattr(keyboard.Keys, "char_event", lambda self, c: got.append(chr(c)))
-    monkeypatch.setattr(main.client, "persistent", SimpleNamespace(
+    monkeypatch.setattr(engine.client, "persistent", SimpleNamespace(
         key_dest=sdl2.state.KeyDest.GAME))
-    monkeypatch.setattr(main.client, "cvars", SimpleNamespace(paused=value(0)))
+    monkeypatch.setattr(engine.client, "cvars", SimpleNamespace(paused=value(0)))
     monkeypatch.setattr(sdl2.vid.video, "cvars",
                         sdl2.vid.VideoCvars(gamma=value(1), fullscreen=value(0), renderer=None))
     monkeypatch.setattr(sdl2.window.game_window, "grab_input", lambda grab: None)
@@ -102,9 +102,9 @@ def test_wheel_presses_and_releases(events, backend):
 @pytest.fixture
 def view(monkeypatch):
     cl = SimpleNamespace(viewangles=[0.0, 0.0, 0.0])
-    monkeypatch.setattr(main.client, "level", cl)
+    monkeypatch.setattr(engine.client, "level", cl)
     held = set()
-    monkeypatch.setattr(main.client, "controls", SimpleNamespace(held=held.__contains__))
+    monkeypatch.setattr(engine.client, "controls", SimpleNamespace(held=held.__contains__))
     return SimpleNamespace(angles=cl.viewangles, held=held)
 
 

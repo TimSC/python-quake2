@@ -20,11 +20,14 @@ from quake2.game import main as g_main
 from quake2.game.player import client as p_client
 from quake2.server import context
 from quake2.server import main as server_main
+from quake2.engine.engine import Engine
+
+engine = Engine()
 
 st = {"phase": 0, "t0": None, "n": 0, "last": None}
 o_think = p_client.client_think
 def ClientThink(game, ent, ucmd):
-	if main.client.persistent.state.name == "ACTIVE":
+	if engine.client.persistent.state.name == "ACTIVE":
 		if st["phase"] == 0:
 			# teleport
 			for i in range(3):
@@ -42,7 +45,7 @@ def ClientThink(game, ent, ucmd):
 	if st["phase"] == 1:
 		st["n"] += 1
 		mins = ent.mins; maxs = ent.maxs
-		tr = server_main.server.world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, MASK_PLAYERSOLID)
+		tr = engine.server.world.trace(ent.s.origin, mins, maxs, ent.s.origin, ent, MASK_PLAYERSOLID)
 		ge = ent.groundentity
 		row = ([round(float(x), 1) for x in ent.s.origin], ge.classname if ge else None,
          bool(tr.startsolid), tr.ent.classname if tr.startsolid and tr.ent else "")
@@ -57,4 +60,4 @@ def ClientThink(game, ent, ucmd):
 			sys.stdout.flush(); os._exit(0)
 p_client.client_think = ClientThink
 
-system.main()
+system.main(engine)

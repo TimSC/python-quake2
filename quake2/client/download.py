@@ -18,8 +18,7 @@ from typing import TYPE_CHECKING, Any
 from q2data import FormatError
 from q2data import md2 as q2md2
 from quake2.client import state
-from quake2.engine import filesystem, printing, protocol
-from quake2.engine.engine import engine
+from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
 from quake2.shared import text
@@ -40,6 +39,7 @@ from quake2.shared.limits import (
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.filesystem import EngineFileSystem
 
 # the files of each player: model, weapon model, weapon skin, skin and icon
 PLAYER_FILES = ("{model}/tris.md2", "{model}/weapon.md2", "{model}/weapon.pcx",
@@ -112,7 +112,7 @@ class Precacher:
                 printing.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
                 return True
         # it exists, no need to download
-        return filesystem.file_exists(filename)
+        return self.client.engine.filesystem.file_exists(filename)
 
     def _request_download(self, name: str) -> None:
         """Asks the server for a file over the game connection, resuming a partial one."""
@@ -122,7 +122,8 @@ class Precacher:
         # download leaves no runt file
         cls.download_temp_name = text.strip_extension(name) + ".tmp"
         try:
-            partial = open(download_path(cls.download_temp_name), "r+b")
+            partial = open(download_path(self.client.engine.filesystem, cls.download_temp_name),
+                           "r+b")
         except OSError:
             partial = None
         cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
@@ -167,7 +168,7 @@ class Precacher:
         """The models, and the skins inside them; False when a download started."""
         p = self
         configstrings = self.client.level.configstrings
-        if not engine.server.cvars.allow_download_models.value:
+        if not self.client.engine.server.cvars.allow_download_models.value:
             return True
         end = CS_MODELS + MAX_MODELS
         while p.check < end and configstrings[p.check]:
@@ -184,7 +185,7 @@ class Precacher:
             if self.client.http_downloads.pending():
                 return False
             if p.model is None:
-                p.model = _model_skins(name)
+                p.model = _model_skins(self.client.engine.filesystem, name)
                 if p.model is None:
                     # not an alias model, or couldn't load it
                     p.model_skin = 0
@@ -246,7 +247,7 @@ class Precacher:
     def _check_configstrings(self) -> bool:
         """The files the configstrings name; False when a download started."""
         p = self
-        cvars = engine.server.cvars
+        cvars = self.client.engine.server.cvars
         cl = self.client.level
         if p.check == CS_MODELS:
             # the map
@@ -274,7 +275,7 @@ class Precacher:
     def _check_map_files(self) -> bool:
         """The sky's sides and the map's textures; False when a download started."""
         p = self
-        cvars = engine.server.cvars
+        cvars = self.client.engine.server.cvars
         allowed = cvars.allow_download.value and cvars.allow_download_maps.value
         if ENV_CNT < p.check < TEXTURE_CNT:
             if allowed:
@@ -291,8 +292,8 @@ class Precacher:
             p.texture = 0
         if p.check == TEXTURE_CNT + 1:
             if allowed:
-                while p.texture < engine.collision.numtexinfo:
-                    name = engine.collision.surfaces[p.texture].rname
+                while p.texture < self.client.engine.collision.numtexinfo:
+                    name = self.client.engine.collision.surfaces[p.texture].rname
                     p.texture += 1
                     if not self.check_or_download(f"textures/{name}.wal"):
                         return False
@@ -323,7 +324,7 @@ class Precacher:
         self._set_url_style()
         if cls.state != state.ConnectionState.CONNECTED:
             return
-        if not engine.server.cvars.allow_download.value and p.check < ENV_CNT:
+        if not self.client.engine.server.cvars.allow_download.value and p.check < ENV_CNT:
             p.check = ENV_CNT
         if not self._check_configstrings():
             return
@@ -340,7 +341,8 @@ class Precacher:
         # the configstrings' files are here
         if not p.dont_restart_texture_stage:
             p.check = ENV_CNT + 1
-        _, map_checksum = engine.collision.load_map(cl.configstrings[CS_MODELS + 1], True)
+        collision = self.client.engine.collision
+        _, map_checksum = collision.load_map(cl.configstrings[CS_MODELS + 1], True)
         # the server's is a signed int
         if map_checksum != text.parse_int(cl.configstrings[CS_MAPCHECKSUM]) & 0xFFFFFFFF:
             printing.error(ERR_DROP,
@@ -355,17 +357,17 @@ class Precacher:
         self.client.parser.register_sounds()
         self.client.view.prep_refresh()
         # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
-        engine.cvars.userinfo_modified = True
+        self.client.engine.cvars.userinfo_modified = True
         cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
         cls.netchan.message.write_string(f"begin {p.spawncount}\n")
         cls.force_packet = True
 
     def download_command(self) -> None:
         """download <filename>: asks the server for a file."""
-        if engine.commands.argc() != 2:
+        if self.client.engine.commands.argc() != 2:
             printing.printf("Usage: download <filename>\n")
             return
-        filename = engine.commands.arg(1)[:MAX_OSPATH - 1]
+        filename = self.client.engine.commands.arg(1)[:MAX_OSPATH - 1]
         if self._filtered(filename):
             return
         cls = self.client.persistent
@@ -378,7 +380,7 @@ class Precacher:
 
     def parse_download(self) -> None:
         """Reads svc_download: a block of the file being downloaded."""
-        msg = engine.net_message
+        msg = self.client.engine.net_message
         cls = self.client.persistent
         p = self
         size = msg.read_short()
@@ -400,8 +402,8 @@ class Precacher:
         p.second_try = False
 
         if not cls.download:
-            name = download_path(cls.download_temp_name)
-            filesystem.create_path(name)
+            name = download_path(self.client.engine.filesystem, cls.download_temp_name)
+            self.client.engine.filesystem.create_path(name)
             try:
                 cls.download = open(name, "wb")
             except OSError:
@@ -420,8 +422,8 @@ class Precacher:
             cls.force_packet = True
             return
         cls.download.close()
-        if not system.rename(download_path(cls.download_temp_name),
-                             download_path(cls.download_name)):
+        if not system.rename(download_path(self.client.engine.filesystem, cls.download_temp_name),
+                             download_path(self.client.engine.filesystem, cls.download_name)):
             printing.printf("failed to rename.\n")
         cls.download = None
         cls.download_percent = 0
@@ -429,11 +431,11 @@ class Precacher:
         self.request_next_download()
 
 
-def download_path(name: str) -> str:
+def download_path(fs: "EngineFileSystem", name: str) -> str:
     """Where a downloaded file goes: players under baseq2, the rest in the game's directory."""
     if name[:7] == "players":
         return f"{protocol.BASEDIRNAME}/{name}"
-    return f"{filesystem.gamedir()}/{name}"
+    return f"{fs.gamedir}/{name}"
 
 
 def refused(filename: str) -> str | None:
@@ -447,9 +449,9 @@ def refused(filename: str) -> str | None:
     return None
 
 
-def _model_skins(name: str) -> tuple[Any, bytes] | None:
+def _model_skins(fs: "EngineFileSystem", name: str) -> tuple[Any, bytes] | None:
     """An alias model's header and data, for its skins; None for others or bad ones."""
-    _, data = filesystem.load_file(name)
+    _, data = fs.load_file(name)
     if data is None:
         return None
     data = bytes(data)

@@ -20,7 +20,6 @@ from quake2.client import state
 from quake2.client.sound import reverb_presets
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, Sfx, SfxCache, WavInfo
 from quake2.engine import printing
-from quake2.engine.engine import engine
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_DEADSOLID, MASK_PLAYERSOLID
 from quake2.shared.game_api import CVAR_ARCHIVE
@@ -92,6 +91,7 @@ class OpenALBackend:
     name: str = "openal"
 
     def __init__(self, audio: ChannelAudioEngine, sound: "SoundSystem") -> None:
+        self.engine = sound.engine
         self.audio: ChannelAudioEngine = audio
         self.sound = sound
         self.device: al.Device = audio.device
@@ -117,8 +117,8 @@ class OpenALBackend:
     def start(cls, sound: "SoundSystem") -> Self | None:
         """Open the device and sources for the sound system; report failures
         through the console."""
-        selected = engine.cvars.get("al_device", "", CVAR_ARCHIVE)
-        driver = engine.cvars.get("al_driver", "libopenal.so.1", CVAR_ARCHIVE)
+        selected = sound.engine.cvars.get("al_device", "", CVAR_ARCHIVE)
+        driver = sound.engine.cvars.get("al_driver", "libopenal.so.1", CVAR_ARCHIVE)
         assert selected is not None and driver is not None
         if ".." in driver.string or any(c in driver.string for c in ":/\\"):
             printing.printf(
@@ -339,7 +339,7 @@ class OpenALBackend:
         length = np.zeros((3,), dtype=np.float32)
         origin = self.sound.listener.origin
         for direction in _REVERB_DIRECTIONS:
-            trace = engine.collision.box_trace(origin, direction, _ZERO, _ZERO, 0,
+            trace = self.engine.collision.box_trace(origin, direction, _ZERO, _ZERO, 0,
                                                MASK_DEADSOLID)
             vectors.vector_subtract(trace.endpos, origin, length)
             average += vectors.vector_length(length)
@@ -435,7 +435,7 @@ class OpenALBackend:
         occluded = False
         strength = self.sound.cvars.occlusion_strength.value
         if not self.sound.underwater and strength and self.occlusion_filter is not None:
-            trace = engine.collision.box_trace(origin, self.sound.listener.origin, _ZERO,
+            trace = self.engine.collision.box_trace(origin, self.sound.listener.origin, _ZERO,
                                                _ZERO, 0, MASK_PLAYERSOLID)
             if trace.fraction < 1.0:
                 distance = np.zeros((3,), dtype=np.float32)
@@ -696,9 +696,9 @@ class OpenALBackend:
             if self.device.get_parameter("ALC_CONNECTED"):
                 return True
             self.disconnect_frames = 1
-        elif self.disconnect_frames < int(engine.cvars.value("cl_maxfps") * 2.5):
+        elif self.disconnect_frames < int(self.engine.cvars.value("cl_maxfps") * 2.5):
             self.disconnect_frames += 1
         else:
-            engine.commands.add_text("snd_restart\n")
+            self.engine.commands.add_text("snd_restart\n")
             self.disconnect_frames = 0
         return False

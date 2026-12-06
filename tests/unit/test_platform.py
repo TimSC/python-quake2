@@ -2,14 +2,14 @@
 
 import pytest
 
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.platform import system
 
 
 @pytest.fixture
 def platform(monkeypatch):
     fresh = system.Platform()
-    monkeypatch.setattr(engine, "platform", fresh)
+    monkeypatch.setattr(system, "platform", fresh)
     return fresh
 
 
@@ -59,12 +59,12 @@ def test_file_helpers(tmp_path):
     (["main.py", "-cfgdir"], "-cfgdir needs an argument"),
 ])
 def test_bad_options(argv, message, capsys, platform):
-    assert not system._parse_options(argv)
+    assert not system._parse_options(engine, argv)
     assert capsys.readouterr().out.strip() == message
 
 
 def test_options(tmp_path, platform, monkeypatch):
     monkeypatch.setattr(engine.filesystem, "datadir", "")
-    assert system._parse_options(["main.py", "-datadir", str(tmp_path), "-cfgdir", "x"])
+    assert system._parse_options(engine, ["main.py", "-datadir", str(tmp_path), "-cfgdir", "x"])
     assert engine.filesystem.datadir == str(tmp_path.resolve())
     assert platform.cfgdir == "x" and platform.custom_cfgdir

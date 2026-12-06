@@ -1,7 +1,7 @@
 import pytest
 
 from quake2.engine.commands import BUFFER_SIZE, CommandSystem, tokenize_line
-from quake2.engine.engine import engine
+from tests.unit.shared_engine import engine
 from quake2.engine import protocol
 
 

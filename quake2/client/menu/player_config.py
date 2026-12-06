@@ -7,8 +7,7 @@ from typing import TYPE_CHECKING
 from quake2.client import scene, view
 from quake2.client.menu import qmenu
 from quake2.client.vid import vid
-from quake2.engine import filesystem, printing
-from quake2.engine.engine import engine
+from quake2.engine import printing
 from quake2.platform import system
 from quake2.shared import text, vectors
 from quake2.shared.effects import RDF_NOWORLDMODEL, RF_FULLBRIGHT
@@ -17,6 +16,8 @@ from quake2.shared.limits import MAX_QPATH
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
+    from quake2.engine.cvars import CvarRegistry
+    from quake2.engine.filesystem import EngineFileSystem
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -41,11 +42,11 @@ def player_order(a: str, b: str) -> int:
     return (a > b) - (a < b)
 
 
-def player_directories() -> list[str]:
+def player_directories(fs: "EngineFileSystem") -> list[str]:
     """The players/ directories (from the files in them: paks list no
     directories), male and female first."""
     prefix = "players/*"
-    found = filesystem.list_files(prefix, 0, 0)
+    found = fs.list_files(prefix, 0, 0)
     directories: list[str] = []
     for path in found:
         slash = text.find_first_of(path[len(prefix):], "/\\")
@@ -63,11 +64,11 @@ def player_directories() -> list[str]:
     return directories
 
 
-def _files_in(directory: str, extension: str) -> list[str]:
+def _files_in(fs: "EngineFileSystem", directory: str, extension: str) -> list[str]:
     pattern = f"{directory}/*.{extension}"
     if len(pattern) >= MAX_QPATH:
         return []
-    found = filesystem.list_files(pattern, 0, 0)
+    found = fs.list_files(pattern, 0, 0)
     return [path for path in found
             if "/" not in path[len(directory) + 1:]]
 
@@ -79,11 +80,11 @@ def icon_exists(skin: str, files: list[str], extension: str) -> bool:
     return len(icon) < MAX_QPATH and icon in files
 
 
-def model_skins(directory: str) -> list[str]:
+def model_skins(fs: "EngineFileSystem", directory: str) -> list[str]:
     """The model's skins that have an icon, sorted; none without a tris.md2."""
-    if not directory or not filesystem.file_exists(f"{directory}/tris.md2"):
+    if not directory or not fs.file_exists(f"{directory}/tris.md2"):
         return []
-    files = _files_in(directory, "pcx") + _files_in(directory, "png")
+    files = _files_in(fs, directory, "pcx") + _files_in(fs, directory, "png")
     skins = []
     for path in files:
         if "_i.png" in path or "_i.pcx" in path:
@@ -97,14 +98,15 @@ def model_skins(directory: str) -> list[str]:
     return sorted(skins, key=lambda name: name.encode("latin-1", "replace").lower())
 
 
-def current_rate_index() -> int:
+def current_rate_index(cvars: "CvarRegistry") -> int:
     """The rate's entry in RATES, or the "User defined" one after them."""
-    rate = int(engine.cvars.value("rate"))
+    rate = int(cvars.value("rate"))
     return RATES.index(rate) if rate in RATES else len(RATES)
 
 
 class PlayerConfigMenu:
     def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
         self.client = client
         self.menu = qmenu.MenuFramework()
         self.models: list[str] = []
@@ -115,7 +117,7 @@ class PlayerConfigMenu:
         self.icon = qmenu.Bitmap(type=T.BITMAP, flags=F.INACTIVE, name="")
         self.model = self._spin(70, self._model_changed)
         self.skin = self._spin(94, self._skin_changed)
-        self.handedness = self._spin(118, lambda item: engine.cvars.set_value(
+        self.handedness = self._spin(118, lambda item: self.engine.cvars.set_value(
             "hand", float(item.curvalue)))
         self.rate = self._spin(166, self._rate_changed)
 
@@ -125,13 +127,13 @@ class PlayerConfigMenu:
 
     def scan(self) -> bool:
         """Finds the models with skins; False (and a message) if there are none."""
-        directories = player_directories()
+        directories = player_directories(self.engine.filesystem)
         if not directories:
             printing.printf("No valid player directories found.\n")
             return False
         self.models, self.skins = [], []
         for directory in directories:
-            skins = model_skins(directory)
+            skins = model_skins(self.engine.filesystem, directory)
             if skins:
                 self.models.append(directory[directory.rfind("/") + 1:])
                 self.skins.append(skins)
@@ -169,17 +171,17 @@ class PlayerConfigMenu:
 
     def _rate_changed(self, _: object) -> None:
         if 0 <= self.rate.curvalue < len(RATES):
-            engine.cvars.set_value("rate", RATES[self.rate.curvalue])
+            self.engine.cvars.set_value("rate", RATES[self.rate.curvalue])
 
     def _close(self, _: object) -> None:
-        engine.cvars.set("name", self.name.buffer)
+        self.engine.cvars.set("name", self.name.buffer)
         model, skin = self.selected()
         if model and skin:
-            engine.cvars.set("skin", f"{model}/{skin}"[:MAX_QPATH - 1])
+            self.engine.cvars.set("skin", f"{model}/{skin}"[:MAX_QPATH - 1])
         self.free()
 
     def build(self) -> None:
-        hand = engine.cvars.get("hand", "0", CVAR_USERINFO | CVAR_ARCHIVE)
+        hand = self.engine.cvars.get("hand", "0", CVAR_USERINFO | CVAR_ARCHIVE)
         scale = self.client.screen.menu_scale()
         if not self.scan():
             self.client.menus.widgets.start_popup(self.client.menus.popup,
@@ -196,7 +198,7 @@ class PlayerConfigMenu:
         skin_index = next((i for i, name in enumerate(skins)
                            if text.caseless_equal(name, skin_name)), 0)
         if hand.value < 0 or hand.value > 2:
-            engine.cvars.set_value("hand", 0)
+            self.engine.cvars.set_value("hand", 0)
 
         self.menu.x = int(vid.display.width / 2 - 95 * scale)
         self.menu.y = int(vid.display.height / (2 * scale) - 97)
@@ -210,7 +212,7 @@ class PlayerConfigMenu:
         self._skin_changed(None)
         self.handedness.curvalue = int(qmenu.clamp_cvar(0, 2, hand.value))
         self.handedness.itemnames = HANDEDNESS
-        self.rate.curvalue = current_rate_index()
+        self.rate.curvalue = current_rate_index(self.engine.cvars)
         self.rate.itemnames = RATE_NAMES
 
         def title(name: str, x: float, y: int) -> qmenu.Separator:
@@ -227,10 +229,10 @@ class PlayerConfigMenu:
 
     def _animate(self, entities: list[scene.Entity], time: int) -> None:
         if not self.preview_start:
-            self.preview_start = engine.cvars.get("cl_model_preview_start", "84",
+            self.preview_start = self.engine.cvars.get("cl_model_preview_start", "84",
                                                CVAR_ARCHIVE)
         if not self.preview_end:
-            self.preview_end = engine.cvars.get("cl_model_preview_end", "94", CVAR_ARCHIVE)
+            self.preview_end = self.engine.cvars.get("cl_model_preview_end", "94", CVAR_ARCHIVE)
         start, end = int(self.preview_start.value), int(self.preview_end.value)
         if start >= 0 and end > start:
             for entity in entities:

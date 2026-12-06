@@ -255,7 +255,7 @@ class Images:
     def find_image(self, name: str | None, kind: ref_shared.ImageType) -> Any:
         """The image of a name, loaded if it isn't (None if it can't be)."""
         def load(full_name: str, base: str, ext: str) -> Any:
-            return files_images.load_image(full_name, base, ext, kind,
+            return files_images.load_image(self.ri.load_file, full_name, base, ext, kind,
                                            self.cvars.r_retexturing.value, self.load_pic)
 
         return self.images.find(name, kind, self.models.registration_sequence, load,

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import quake2.platform.system  # noqa: F401  (the engine imports it first)
+from tests.unit.shared_engine import engine
 from quake2.client.sound import sound
 from quake2.client.sound.sfx import SfxCache, WavInfo
 from quake2.shared.limits import CS_PLAYERSKINS
@@ -48,7 +49,7 @@ def system(monkeypatch):
     client = SimpleNamespace(entities=[SimpleNamespace(current=SimpleNamespace(modelindex=0),
                                                        lerp_origin=np.zeros(3, np.float32))
                                        for _ in range(8)],
-                             max_clients=lambda: 1,
+                             max_clients=lambda: 1, engine=engine,
                              level=SimpleNamespace(player_number=0, model_clip=[None] * 4))
     system = sound.SoundSystem(client)
     system.backend = Backend()
@@ -59,10 +60,10 @@ def system(monkeypatch):
     system._game = cvar("")
     system.stop_all_sounds()
     wav = bytes(44) + bytes([128] * 200)
-    monkeypatch.setattr(sound.filesystem, "load_file",
+    monkeypatch.setattr(engine.filesystem, "load_file",
                         lambda name: (len(wav), bytearray(wav)) if name.endswith(".wav")
                         else (-1, None))
-    monkeypatch.setattr(sound.music, "load_as_wav", lambda name: (None, None))
+    monkeypatch.setattr(sound.music, "load_as_wav", lambda fs, name: (None, None))
     monkeypatch.setattr(sound, "read_wav_info",
                         lambda name, data, size: WavInfo(rate=11025, width=1, channels=1,
                                                          loop_start=-1, samples=200,
@@ -71,7 +72,7 @@ def system(monkeypatch):
 
 
 def test_nothing_without_a_backend():
-    system = sound.SoundSystem(SimpleNamespace())
+    system = sound.SoundSystem(SimpleNamespace(engine=engine))
     assert system.register("misc/talk.wav") is None
     system.start_local_sound("misc/talk.wav")  # nothing to do, no error
 
@@ -132,7 +133,7 @@ def test_stop_all_sounds(system):
 
 
 def test_a_player_sound_falls_back_to_male(system, monkeypatch):
-    monkeypatch.setattr(sound.filesystem, "file_exists", lambda name: False)
+    monkeypatch.setattr(engine.filesystem, "file_exists", lambda name: False)
     monkeypatch.setattr(system.client.level, "configstrings",
                         {CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
     sfx = system._register_sexed(1, "*jump1.wav")

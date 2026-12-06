@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 from q2data import FormatError, archives
 from q2data import filesystem as q2fs
 from quake2.engine import glob, printing, protocol
-from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL, SFF_HIDDEN, SFF_RDONLY, SFF_SUBDIR
 from quake2.platform import system
 from quake2.shared import text
@@ -380,6 +379,9 @@ class EngineFileSystem:
         self.close_file(f)
         return size, data
 
+    def file_exists(self, path: str) -> bool:
+        return self.load_file(path)[0] >= 0
+
     def free_file(self, data: Any) -> None:
         if data is None:
             self.dprintf("FS_FreeFile: NULL buffer.\n")
@@ -628,7 +630,7 @@ class EngineFileSystem:
 
     # the listings
 
-    def list_files(self, findname: str, musthave: int, canthave: int) -> list[str]:
+    def list_files(self, findname: str, musthave: int = 0, canthave: int = 0) -> list[str]:
         """The files matching findname in every directory and archive of the
         search path, once each, relative to them."""
         found: list[str] = []
@@ -723,52 +725,3 @@ class EngineFileSystem:
                 printing.printf("%s\n", name[name.rfind("/") + 1:])
             printing.printf("\n")
 
-
-def gamedir() -> str:
-    """Where the game writes (the configs, saves, screenshots, demos)."""
-    fs = engine.filesystem
-    return fs.gamedir
-
-
-def load_file(path: str) -> tuple[int, bytes | None]:
-    fs = engine.filesystem
-    return fs.load_file(path)
-
-
-def file_exists(path: str) -> bool:
-    return load_file(path)[0] >= 0
-
-
-def open_file(path: str, gamedir_only: bool = False) -> tuple[int, int]:
-    fs = engine.filesystem
-    return fs.open_file(path, gamedir_only)
-
-
-def read(size: int, f: Any) -> bytes:
-    fs = engine.filesystem
-    return fs.read(size, f)
-
-
-def read_chunks(size: int, count: int, f: Any) -> bytes:
-    fs = engine.filesystem
-    return fs.read_chunks(size, count, f)
-
-
-def close_file(f: int) -> None:
-    fs = engine.filesystem
-    fs.close_file(f)
-
-
-def free_file(data: Any) -> None:
-    fs = engine.filesystem
-    fs.free_file(data)
-
-
-def create_path(path: str) -> None:
-    fs = engine.filesystem
-    fs.create_path(path)
-
-
-def list_files(findname: str, musthave: int = 0, canthave: int = 0) -> list[str]:
-    fs = engine.filesystem
-    return fs.list_files(findname, musthave, canthave)
