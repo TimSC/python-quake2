@@ -1,0 +1,72 @@
+"""The tracing mesh uses the BSP's oriented edges and world model."""
+
+import numpy as np
+
+from q2data.bsp import SurfaceFlags
+from quake2.client.renderer.vulkan.mesh import world_mesh
+from tests.q2data.builders import box_room
+
+
+def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
+    bsp = box_room()
+    edge = bsp.surf_edges[0]
+    bsp.edges["v"][edge] = bsp.edges["v"][edge][::-1]
+    bsp.surf_edges[0] = -edge
+
+    mesh = world_mesh(bsp)
+
+    assert mesh.indices.shape == (12, 3)
+    np.testing.assert_array_equal(mesh.indices[0], [5, 7, 6])
+    np.testing.assert_array_equal(mesh.normals[:2], [[-1, 0, 0], [-1, 0, 0]])
+    np.testing.assert_array_equal(mesh.material_indices, np.repeat(np.arange(6), 2))
+
+
+def test_world_mesh_excludes_hidden_surfaces_and_brush_models() -> None:
+    bsp = box_room()
+    bsp.texinfo["flags"][0] = SurfaceFlags.NODRAW
+    bsp.texinfo["flags"][1] = SurfaceFlags.SKY
+    bsp.models["num_faces"][0] = 5
+
+    mesh = world_mesh(bsp)
+
+    assert mesh.indices.shape == (6, 3)
+    np.testing.assert_array_equal(mesh.material_indices, [2, 2, 3, 3, 4, 4])
+
+
+def test_trace_frame_matches_shader_layout() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_BYTES, PreviewCamera, _frame_data
+    from quake2.client.scene import DynamicLight
+
+    camera = PreviewCamera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0))
+    light = DynamicLight(np.array([4.0, 5.0, 6.0]), np.array([1.0, 0.5, 0.0]), 200.0)
+
+    frame = _frame_data(camera, 320, 240, [light])
+
+    assert frame.nbytes == FRAME_BYTES
+    np.testing.assert_array_equal(
+        frame[:6],
+        [
+            [1, 2, 3, 320],
+            [1, 0, 0, 240],
+            [0, -1, 0, 1],
+            [0, 0, 0.75, 0],
+            [4, 5, 6, 200],
+            [1, 0.5, 0, 0],
+        ],
+    )
+    assert not frame[6:].any()
+
+
+def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
+    from quake2.client.renderer.vulkan.world import _polygon_lights
+
+    mesh = world_mesh(box_room())
+    surfaces = np.zeros((len(mesh.indices), 4, 4), dtype=np.float32)
+    surfaces[0, 0, 3] = 1.0
+    surfaces[2, 0, 3] = 3.0
+
+    lights = _polygon_lights(mesh, surfaces)
+
+    np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
+    np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
+    np.testing.assert_array_equal(lights[:, 2, 3], [0, 8])

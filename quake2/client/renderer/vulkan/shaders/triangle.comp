@@ -1,0 +1,19 @@
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 2) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(std430, set = 0, binding = 1) buffer Results {
+    uint intersections[2];
+};
+
+void main() {
+    uint index = gl_LocalInvocationID.x;
+    vec3 origin = vec3(float(index) * 3.0, 0.0, 1.0);
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, 0xff,
+                          origin, 0.001, vec3(0.0, 0.0, -1.0), 10.0);
+    while (rayQueryProceedEXT(query)) {
+    }
+    intersections[index] = rayQueryGetIntersectionTypeEXT(query, true);
+}

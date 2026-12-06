@@ -1,0 +1,2 @@
+# Optional dependency for vid_renderer rtx and the Vulkan smoke programs.
+vulkan==1.3.275.1

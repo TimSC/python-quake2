@@ -1,0 +1,213 @@
+# Q2RTX renderer port to the Pythonic branch
+
+Add an opt-in Vulkan path-tracing renderer to the root Python engine.
+Use the Q2RTX checkout at `f2526e9a` as the rendering reference and the
+existing Python engine as the reference for game behavior. The first
+milestone is a stock BSP map rendered with path-traced lighting. The
+release milestone is playing a stock map and demo with the full client UI.
+
+Keep protocol 34, map and asset formats, entity definitions, saves, demos,
+console and config behavior, and engine output files compatible. The
+existing GL1 and GL3 renderers keep their presets, output and performance.
+Q2PRO networking and game changes such as the flare gun are outside the
+port. Follow the compatibility and test rules in
+[the Pythonic plan](pythonic_plan.md) and [the layout plan](pythonic_plan2.md).
+
+## Internal structure
+
+[AGENTS.md](../AGENTS.md) allows changes to module layout, names, data
+structures, internal APIs and algorithms. The files below show where the
+work starts. Reshape the renderer, scene and window interfaces where that
+gives GL and Vulkan a cleaner way to share client services. For example,
+move GL context setup out of shared window management if doing so gives
+both backends a clear window lifecycle. Update all callers in the same
+step and keep the game runnable after each change. Give the Vulkan
+renderer ownership of its device and GPU resources, pass engine services
+explicitly, and use NumPy for bulk scene data. Use Yamagi C at `4e2ad5e7`
+to resolve questions about inherited game behavior.
+
+## Integration points
+
+| Existing code | Role in the port |
+| --- | --- |
+| [Renderer entry points](../quake2/client/renderer/interface.py) and [dispatch](../quake2/client/renderer/dispatch.py) | Add a renderer package and adapt the registration, frame and drawing API as needed for both GL and Vulkan. Use `vid_renderer` to select it and load Vulkan only when selected. |
+| [Scene data](../quake2/client/scene.py) | Translate `RefDef` camera, entities, light styles, dynamic lights, area visibility and particles into GPU inputs. Pass any additional client data explicitly after identifying the effect that needs it. |
+| [Video lifecycle](../quake2/client/vid/vid.py), [window management](../quake2/client/vid/window.py) and [platform windowing](../quake2/platform/windowing.py) | Add Vulkan window surface creation and presentation with the usual input, resize, fullscreen and restart behavior. Preserve renderer selection and fallback behavior while refactoring the video lifecycle as needed. |
+| [q2data](../q2data/README.md) and the engine filesystem | Load BSP, models and textures through existing loaders and search paths. Build triangle meshes, GPU buffers and acceleration structures inside the renderer. |
+| [Q2RTX Vulkan renderer](../Q2RTX/src/refresh/vkpt) | Reference for scene conversion, material and light sampling, shaders, and the rendering passes. Adapt calls that currently reach into Q2PRO or SDL to the Python engine's interfaces. |
+
+## Steps
+
+### 1. Prove Vulkan access from Python
+
+Use a local prototype to load the system Vulkan loader through Python
+bindings and exercise the Vulkan calls used by the selected Q2RTX tracing
+path. Start with one GPU, one platform and a working Q2RTX shader
+configuration. Verify acceleration-structure creation, command submission,
+and a shader dispatch on the target driver. Record the driver, required
+features and extensions, and the choice of bindings. Keep renderer code
+pure Python with no compiled extension or required build step. Compile
+shader sources only when developing or regenerating shader assets, and
+distribute the corresponding SPIR-V files so installation and launch
+require no shader compiler. Document the regeneration command and keep
+Vulkan dependencies out of `q2data`.
+
+Inventory the Q2RTX shader includes, generated definitions, CPU/GPU buffer
+layouts and assets used by that path. Review the source and asset licenses
+before copying or distributing them. Record provenance, preserve notices,
+and identify which assets must be supplied separately. Keep proprietary
+game data and captures out of the repository.
+
+### 2. Add the Vulkan window and renderer lifecycle
+
+Prototype surface and swapchain creation on the first target platform.
+Use that result to decide how to organize window creation, graphics setup
+and presentation. Split shared input and display handling from
+backend-specific setup if the current window interface couples them to
+OpenGL. Cover the GL window lifecycle before changing shared code.
+
+Exercise clear and present, resize, minimize and restore, fullscreen,
+renderer restart and shutdown. Test failed initialization and partial
+resource cleanup, including fallback to the existing GL renderers on
+unsupported hardware. Keep the unfinished backend opt-in for development
+until it can draw gameplay and the UI.
+
+### 3. Render one stock BSP map
+
+Convert BSP faces to indexed triangles with texture coordinates. Preserve
+sky, liquid and translucent surface classifications for the later passes.
+Load stock textures through the game filesystem. Build static acceleration
+structures at map registration and upload the camera and scene data at
+frame time. Port the minimum Q2RTX material and light sampling needed for
+a stock indoor scene, then render and present it with the chosen tracing
+shaders. Establish a portable stock-texture material fallback before using
+optional Q2RTX asset overrides.
+
+Verify triangle winding, UVs, material assignment, light extraction and
+shader buffer layout with synthetic fixtures. Inspect a fixed camera view
+of a stock map for direct light, shadows and indirect light, and test
+unloading and reloading the map. Document which lighting and materials
+are in use so the prototype is reproducible.
+
+### 4. Render the full moving scene
+
+Add BSP submodels and animated MD2 models, followed by the other model
+formats supported by the current client. Handle interpolation, view
+weapons, entity effects, dynamic lights, animated light styles, particles,
+sky, water and transparency. Match the client scene inputs against GL
+during demo playback. Treat Q2RTX effects that require additional game
+state as optional work outside this renderer port.
+
+Cache static geometry and textures across frames and update instance
+transforms and animated data in batches. Check resource lifetime across
+map transitions and in-flight GPU work. Profile Python scene preparation
+and GPU passes separately before optimizing uploads or acceleration
+structure updates.
+
+### 5. Draw the client UI and complete renderer behavior
+
+Implement the client’s 2D drawing operations for pictures, fonts,
+console, menus, HUD and cinematics, including palette handling and the
+world-to-UI transition. Wire up screenshots through the existing command
+and output conventions. Verify switching between Vulkan and GL, including
+model and image re-registration. Add the renderer to the video menu once
+a stock map and demo are playable and startup fallback has been tested.
+
+### 6. Bring over the remaining rendering passes
+
+Port denoising, temporal accumulation, tone mapping, and the material and
+lighting features needed for the target RTX appearance. Reset temporal
+history on map changes, resize and camera cuts. Add optional effects
+after the baseline pipeline works. Compare fixed views with the pinned
+Q2RTX build using matching camera, resolution, quality settings and
+assets where possible. Record deliberate visual differences due to stock
+assets or scene data.
+
+## Verification at each step
+
+- Add tests before changing behavior behind an existing interface. Use
+  synthetic assets and keep unit tests runnable without a window, Vulkan
+  driver or proprietary data. Cover renderer selection, scene conversion,
+  binary layout and resource lifecycle as those pieces are introduced.
+- Run `env/bin/python -m pytest`, `env/bin/python -m mypy` and `ruff check`.
+  Run `scripts/test_q2data_wheel.sh` if `q2data` changes.
+- With game data available, run `tests/run_all.sh` and
+  `tests/harness/run.sh`. Exercise the new renderer on a supported GPU
+  with Vulkan validation enabled, including resize, repeated map loads
+  and switching renderers.
+- For frame-path changes, run paired GL1 and GL3 timedemos with
+  `+demomap demo1.dm2 +timedemo 1` and `r_vsync 0` and check for
+  regressions. Once Vulkan can play the demo, record a separate baseline
+  with the GPU, driver, resolution and quality settings. Use CPU and GPU
+  timings to track changes within the Vulkan renderer.
+
+Record each completed step and its verification here. Document planned
+player-visible behavior changes and update their tests in the same change.
+
+## Running the experimental preview
+
+Install the optional Python binding in the engine environment. The system
+Vulkan driver needs Vulkan 1.2, a compute queue, buffer device addresses,
+acceleration structures, deferred host operations and ray queries.
+
+```sh
+env/bin/python -m pip install -r requirements-rtx.txt
+env/bin/python -m quake2.client.renderer.vulkan.probe
+env/bin/python -m quake2.client.renderer.vulkan.triangle
+env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer rtx +map base1
+```
+
+The same world tracing code can write a PNG without a window:
+
+```sh
+env/bin/python -m quake2.client.renderer.vulkan.preview /path/to/quake2data/Data/baseq2 base1 /tmp/base1.png
+```
+
+The demo shaders are original to this project. For shader changes, run
+the following from the project root with a Vulkan SDK shader compiler:
+
+```sh
+shader_dir=quake2/client/renderer/vulkan/shaders
+glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangle.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
+```
+
+## Progress
+
+- **Device and dispatch.** The extension probe enumerates both tracing paths.
+  The optional `vulkan` binding opens a ray-query compute device. The
+  synthetic triangle program builds bottom- and top-level acceleration
+  structures, dispatches a shader and reads back a hit and a miss. Verified
+  with Khronos validation on Mesa lavapipe.
+- **Stock world.** The renderer converts the world BSP to indexed geometry,
+  samples its WAL textures, and traces shadow rays to emissive polygons and
+  live dynamic lights. It samples a diffuse bounce and uses a simple sky
+  and camera fill light. The headless preview rendered `base1` with
+  texture sampling and ray queries. It reuses the scene across frames and
+  accumulates up to 64 samples of an unchanged view. Verified accumulation
+  and history reset when a live dynamic light changes.
+- **Live client preview.** `vid_renderer rtx` uses Vulkan for the static
+  world color pass at 320×240 and reads it back for GL3 presentation. GL3
+  still draws world depth, all moving models, particles, translucency, the
+  UI, and the underwater view. The new renderer is console-selectable
+  during development. Tested `base1`, the HUD and weapon, and switching
+  RTX → GL3 → RTX on an NVIDIA GeForce RTX 3090 with driver 620.73.04.
+  `demo1.dm2` completed all 689 frames at 83.3 fps with Vulkan synchronization
+  validation enabled in a 640×400 window. Verified that startup selects
+  GL3 if the optional Vulkan binding is unavailable.
+- **Remaining.** Native Vulkan presentation, ray-traced moving geometry,
+  Q2RTX material and shader layouts, per-cluster light lists, and denoising
+  remain to be ported. The Q2RTX reference builds ray-generation sources as
+  compute shaders with `KHR_RAY_QUERY` defined for its ray-query path.
+  The preview uses its own shader and a global emissive triangle
+  distribution as an integration step.
+
+
+All 1,008 unit tests, the `q2data` type check, and the Yamagi harnesses passed.
+The game-data smoke checks passed. The smoke runner's static check reported
+import errors in the pre-existing local `py-modern-opengl` examples. Ruff
+passed for the Python project, with the separate Q2RTX checkout excluded.
+
+Alternating GL timedemos against the branch before the preview gave
+75.8–76.7 fps before and 75.9–77.6 fps after on GL1. The GL3 pair gave
+110.6 fps before and 111.8 fps after.

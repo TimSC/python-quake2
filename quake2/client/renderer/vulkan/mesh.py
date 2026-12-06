@@ -1,0 +1,62 @@
+"""Convert Quake II BSP world faces into indexed tracing geometry."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from q2data.bsp import Bsp, SurfaceFlags
+from q2data.errors import FormatError
+
+
+@dataclass(slots=True)
+class WorldMesh:
+    """Indexed positions and per-triangle attributes in build order."""
+
+    positions: np.ndarray
+    indices: np.ndarray
+    normals: np.ndarray
+    material_indices: np.ndarray
+
+
+def world_mesh(bsp: Bsp) -> WorldMesh:
+    """Fan triangulate convex BSP faces, leaving brush submodels for instancing."""
+    if not len(bsp.models):
+        raise FormatError("BSP has no world model")
+    world = bsp.models[0]
+    first, count = int(world["first_face"]), int(world["num_faces"])
+    if first < 0 or count < 0 or first + count > len(bsp.faces):
+        raise FormatError("BSP world face range is invalid")
+
+    excluded = SurfaceFlags.NODRAW | SurfaceFlags.SKY | SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    triangles: list[tuple[int, int, int]] = []
+    face_indices: list[int] = []
+    for index in range(first, first + count):
+        face = bsp.faces[index]
+        material = int(face["texinfo"])
+        if not 0 <= material < len(bsp.texinfo):
+            raise FormatError(f"BSP face {index} references an invalid material")
+        if bsp.texinfo["flags"][material] & excluded:
+            continue
+        start, size = int(face["first_edge"]), int(face["num_edges"])
+        if start < 0 or size < 3 or start + size > len(bsp.surf_edges):
+            raise FormatError(f"BSP face {index} has an invalid edge range")
+        signed = bsp.surf_edges[start : start + size].astype(np.int64)
+        edges = np.abs(signed)
+        if np.any(edges >= len(bsp.edges)):
+            raise FormatError(f"BSP face {index} references an invalid edge")
+        ring = bsp.edges["v"][edges, (signed < 0).astype(np.intp)].tolist()
+        triangles.extend((ring[0], ring[i], ring[i + 1]) for i in range(1, size - 1))
+        face_indices.extend([index] * (size - 2))
+
+    indices = np.asarray(triangles, dtype="<u4").reshape(-1, 3)
+    faces = bsp.faces[face_indices]
+    if np.any(indices >= len(bsp.vertices)) or np.any(faces["plane"] >= len(bsp.planes)):
+        raise FormatError("BSP world mesh references an invalid vertex or plane")
+    normals = bsp.planes["normal"][faces["plane"]].copy()
+    normals[faces["side"] != 0] *= -1
+    return WorldMesh(
+        np.ascontiguousarray(bsp.vertices["point"], dtype="<f4"),
+        indices,
+        normals,
+        faces["texinfo"].astype(np.intp),
+    )

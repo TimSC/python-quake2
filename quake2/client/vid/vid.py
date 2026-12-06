@@ -300,8 +300,8 @@ def renderer_cvar(cvars: "CvarRegistry") -> Any:
 
 
 def has_renderer(name: str) -> bool:
-    """The renderers are modules here: gl1 and gl3."""
-    return name in ("gl1", "gl3")
+    """Whether the Python project includes a renderer under this name."""
+    return name in ("gl1", "gl3", "rtx")
 
 
 def _print(print_level: int, message: Any) -> None:
