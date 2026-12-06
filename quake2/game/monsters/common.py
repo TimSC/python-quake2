@@ -418,7 +418,7 @@ def monster_start(game: "Game", self: Any) -> bool:
         info.checkattack = ai.check_attack
     vectors.vector_copy(self.s.origin, self.s.old_origin)
     if game.spawn_temp.item:
-        self.item = items.find_item_by_classname(game.spawn_temp.item)
+        self.item = items.find_item_by_classname(game, game.spawn_temp.item)
         if not self.item:
             game.gi.dprintf("%s at %s has bad item: %s\n", self.classname,
                             utils.vtos(self.s.origin), game.spawn_temp.item)

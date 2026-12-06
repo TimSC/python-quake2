@@ -8,7 +8,6 @@ the save games find them by name.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from quake2.engine import shared, text, vectors
@@ -33,16 +32,6 @@ HURT_SLOW = 16  # once a second
 
 MULTI_SOUNDS = {1: "misc/secret.wav", 2: "misc/talk.wav", 3: "misc/trigger1.wav"}
 POWER_CUBE_BITS = 8
-
-
-@dataclass(slots=True)
-class TriggerSounds:
-    """The C's static: the push triggers' sound, found by their spawn."""
-
-    wind: int = 0
-
-
-sounds = TriggerSounds()
 
 
 def _has_angles(ent: Any) -> bool:
@@ -180,7 +169,7 @@ def trigger_key_use(game: "Game", self: Any, other: Any, activator: Any) -> None
     if not self or not activator or not self.item or not activator.client:
         return
     gi, level = game.gi, game.level
-    index = local.item_index(self.item)
+    index = local.item_index(game, self.item)
     if not activator.client.pers.inventory[index]:
         if level.time < self.touch_debounce_time:
             return
@@ -218,7 +207,7 @@ def spawn_trigger_key(game: "Game", self: Any) -> None:
     if not st.item:
         gi.dprintf("no key item for trigger_key at %s\n", utils.vtos(self.s.origin))
         return
-    self.item = items.find_item_by_classname(st.item)
+    self.item = items.find_item_by_classname(game, st.item)
     if not self.item:
         gi.dprintf("item %s not found for trigger_key at %s\n", st.item,
                    utils.vtos(self.s.origin))
@@ -282,7 +271,7 @@ def trigger_push_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
             other.client.oldvelocity[:] = other.velocity
             if other.fly_sound_debounce_time < game.level.time:
                 other.fly_sound_debounce_time = game.level.time + 1.5
-                game.gi.sound(other, shared.CHAN_AUTO, sounds.wind, 1, shared.ATTN_NORM, 0)
+                game.gi.sound(other, shared.CHAN_AUTO, game.wind_sound, 1, shared.ATTN_NORM, 0)
     if self.spawnflags & PUSH_ONCE:
         utils.free_edict(game, self)
 
@@ -291,7 +280,7 @@ def spawn_trigger_push(game: "Game", self: Any) -> None:
     if not self:
         return
     init_trigger(game, self)
-    sounds.wind = game.gi.soundindex("misc/windfly.wav")
+    game.wind_sound = game.gi.soundindex("misc/windfly.wav")
     self.touch = trigger_push_touch
     if not self.speed:
         self.speed = 1000

@@ -107,7 +107,7 @@ def _no_ammo(game: "Game", ent: Any) -> None:
                       1,
                       shared.ATTN_NORM, 0)
         ent.pain_debounce_time = level.time + 1
-    no_ammo_weapon_change(ent)
+    no_ammo_weapon_change(game, ent)
 
 
 def _kick_back(ent: Any, forward: np.ndarray, amount: float) -> None:
@@ -234,7 +234,7 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
         return False
     dmflags = int(game.dmflags.value)
     pers = other.client.pers
-    index = local.item_index(ent.item)
+    index = local.item_index(game, ent.item)
     if (dmflags & shared.DF_WEAPONS_STAY or game.coop.value) and pers.inventory[index]:
         if not (ent.spawnflags & (local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM)) and (
                 not game.coop_pickup_weapons.value or ent.flags & local.FL_COOP_TAKEN):
@@ -242,8 +242,9 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
     pers.inventory[index] += 1
 
     if not ent.spawnflags & local.DROPPED_ITEM:
-        ammo = items.find_item(ent.item.ammo)
-        items.add_ammo(other, ammo, 1000 if dmflags & shared.DF_INFINITE_AMMO else ammo.quantity)
+        ammo = items.find_item(game, ent.item.ammo)
+        count = 1000 if dmflags & shared.DF_INFINITE_AMMO else ammo.quantity
+        items.add_ammo(game, other, ammo, count)
         if not ent.spawnflags & local.DROPPED_PLAYER_ITEM:
             if game.deathmatch.value:
                 if dmflags & shared.DF_WEAPONS_STAY:
@@ -254,7 +255,7 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
                 ent.flags |= local.FL_RESPAWN | local.FL_COOP_TAKEN
 
     if (pers.weapon != ent.item and pers.inventory[index] == 1
-        and (not game.deathmatch.value or pers.weapon == items.find_item("blaster"))):
+        and (not game.deathmatch.value or pers.weapon == items.find_item(game, "blaster"))):
         other.client.newweapon = ent.item
     return True
 
@@ -294,7 +295,7 @@ def change_weapon(game: "Game", ent: Any) -> None:
         weapon_model = (client.pers.weapon.weapmodel & 0xFF) << 8 if client.pers.weapon else 0
         ent.s.skinnum = (game.edicts.index(ent) - 1) | weapon_model
 
-    client.ammo_index = items.weapon_ammo_index(client.pers.weapon)
+    client.ammo_index = items.weapon_ammo_index(game, client.pers.weapon)
     if not client.pers.weapon:
         client.ps.gunindex = 0  # dead
         return
@@ -304,15 +305,15 @@ def change_weapon(game: "Game", ent: Any) -> None:
     _pain_animation(ent, reverse=False)
 
 
-def no_ammo_weapon_change(ent: Any) -> None:
+def no_ammo_weapon_change(game: "Game", ent: Any) -> None:
     inventory = ent.client.pers.inventory
     for ammo, weapon, needed in NO_AMMO_CHANGES:
-        count = inventory[local.item_index(items.find_item(ammo))]
+        count = inventory[local.item_index(game, items.find_item(game, ammo))]
         if (count > 1 if needed == 2 else count) and inventory[
-                local.item_index(items.find_item(weapon))]:
-            ent.client.newweapon = items.find_item(weapon)
+                local.item_index(game, items.find_item(game, weapon))]:
+            ent.client.newweapon = items.find_item(game, weapon)
             return
-    ent.client.newweapon = items.find_item("blaster")
+    ent.client.newweapon = items.find_item(game, "blaster")
 
 
 def think_weapon(game: "Game", ent: Any) -> None:
@@ -335,8 +336,8 @@ def use_weapon(game: "Game", ent: Any, item: Any) -> None:
     if ent is None or item is None or item == ent.client.pers.weapon:
         return
     if item.ammo and not game.g_select_empty.value and not item.flags & local.IT_AMMO:
-        ammo = items.find_item(item.ammo)
-        count = ent.client.pers.inventory[local.item_index(ammo)]
+        ammo = items.find_item(game, item.ammo)
+        count = ent.client.pers.inventory[local.item_index(game, ammo)]
         if not count:
             game.gi.cprintf(ent, shared.PRINT_HIGH,
                             f"No {ammo.pickup_name} for {item.pickup_name}.\n")
@@ -351,7 +352,7 @@ def use_weapon(game: "Game", ent: Any, item: Any) -> None:
 def drop_weapon(game: "Game", ent: Any, item: Any) -> None:
     if ent is None or item is None or int(game.dmflags.value) & shared.DF_WEAPONS_STAY:
         return
-    index = local.item_index(item)
+    index = local.item_index(game, item)
     client = ent.client
     if item in (client.pers.weapon, client.newweapon) and client.pers.inventory[index] == 1:
         game.gi.cprintf(ent, shared.PRINT_HIGH, "Can't drop current weapon\n")

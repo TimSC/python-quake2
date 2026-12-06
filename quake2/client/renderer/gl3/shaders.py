@@ -231,8 +231,7 @@ VERTEX_COMMON_3D = """
 			float alpha;
 			float overbrightbits;
 			float particleFadeFactor;
-			float lightScaleForTurb; // surfaces with SURF_DRAWTURB (water,
-                                                            lava) don't have lightmaps, use this instead
+			float lightScaleForTurb; // surfaces with SURF_DRAWTURB (water, lava) don't have lightmaps, use this instead
 			float _pad_1; // AMDs legacy windows driver needs this, otherwise uni3D has wrong size
 			float _pad_2;
 		};
@@ -263,8 +262,7 @@ FRAGMENT_COMMON_3D = """
 			float alpha;
 			float overbrightbits;
 			float particleFadeFactor;
-			float lightScaleForTurb; // surfaces with SURF_DRAWTURB (water,
-                                                            lava) don't have lightmaps, use this instead
+			float lightScaleForTurb; // surfaces with SURF_DRAWTURB (water, lava) don't have lightmaps, use this instead
 			float _pad_1; // AMDs legacy windows driver needs this, otherwise uni3D has wrong size
 			float _pad_2;
 		};
@@ -700,8 +698,7 @@ FRAGMENT_PARTICLES = """
 
 		void main()
 		{
-			vec2 offsetFromCenter = 2.0*(gl_PointCoord - vec2(0.5,
-                                                     0.5)); // normalize so offset is between 0 and 1 instead 0 and 0.5
+			vec2 offsetFromCenter = 2.0*(gl_PointCoord - vec2(0.5, 0.5)); // normalize so offset is between 0 and 1 instead 0 and 0.5
 			float distSquared = dot(offsetFromCenter, offsetFromCenter);
 			if(distSquared > 1.0) // this makes sure the particle is round
 				discard;

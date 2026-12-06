@@ -22,7 +22,7 @@ def sv(monkeypatch, tmp_path):
                          cvar=lambda name, value, flags: SimpleNamespace(string="mygame"))
     monkeypatch.setattr(main.game, "gi", gi, raising=False)
     monkeypatch.setattr(main.game, "filterban", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(server_commands, "ip_filters", server_commands.IpFilterList())
+    monkeypatch.setattr(main.game, "ip_filters", server_commands.IpFilterList())
     monkeypatch.chdir(tmp_path)
 
     def run(*words):
@@ -47,12 +47,12 @@ def test_bad_filters(sv):
     assert sv.run("removeip") == "Usage:  sv removeip <ip-mask>\n"
     # a bad addip takes a slot, but leaves it free for the next
     sv.run("addip", "5.6")
-    assert len(server_commands.ip_filters.filters) == 1
+    assert len(main.game.ip_filters.filters) == 1
 
 
 def test_banning(sv):
     sv.run("addip", "192.168")
-    filters = server_commands.ip_filters
+    filters = main.game.ip_filters
     assert filters.is_banned(main.game, "192.168.4.7:27901")
     assert not filters.is_banned(main.game, "10.0.0.1")
     assert not filters.is_banned(main.game, "loopback")

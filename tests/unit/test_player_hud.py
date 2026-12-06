@@ -74,10 +74,10 @@ def test_help_computer(written, monkeypatch):
 
 def test_set_stats(written, monkeypatch):
     items = hud.items
-    monkeypatch.setattr(items, "power_armor_type", lambda ent: 0)
-    monkeypatch.setattr(items, "armor_index", lambda ent: 0)
-    monkeypatch.setattr(items, "get_item_by_index", lambda index: None)
-    monkeypatch.setattr(items.items, "items", [None, SimpleNamespace(icon="a_shells")])
+    monkeypatch.setattr(items, "power_armor_type", lambda game, ent: 0)
+    monkeypatch.setattr(items, "armor_index", lambda game, ent: 0)
+    monkeypatch.setattr(items, "get_item_by_index", lambda game, index: None)
+    monkeypatch.setattr(main.game.items, "items", [None, SimpleNamespace(icon="a_shells")])
     monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
     client = SimpleNamespace(
         ammo_index=1, pickup_msg_time=0.0, quad_framenum=0, invincible_framenum=1500,

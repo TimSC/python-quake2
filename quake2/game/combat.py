@@ -113,9 +113,9 @@ def _power_armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: 
     index = 0
     power = 0
     if client:
-        armor = items.power_armor_type(ent)
+        armor = items.power_armor_type(game, ent)
         if armor != local.POWER_ARMOR_NONE:
-            index = items.items.index(items.find_item("Cells"))
+            index = game.items.index(items.find_item(game, "Cells"))
             power = client.pers.inventory[index]
     elif ent.svflags & SVF_MONSTER:
         armor = ent.monsterinfo.power_armor_type
@@ -164,10 +164,10 @@ def _armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int, s
     if not ent or not damage or not ent.client or dflags & local.DAMAGE_NO_ARMOR:
         return 0
     inventory = ent.client.pers.inventory
-    index = items.armor_index(ent)
+    index = items.armor_index(game, ent)
     if not index:
         return 0
-    info = items.get_item_by_index(index).info
+    info = items.get_item_by_index(game, index).info
     protection = info.energy_protection if dflags & local.DAMAGE_ENERGY else info.normal_protection
     # in float, as the C (ceil(0.3f * 50) is 16; in double it's 15)
     saved = min(int(math.ceil(np.float32(protection) * np.float32(damage))), inventory[index])

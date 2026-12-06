@@ -137,22 +137,21 @@ class IpFilterList:
             _print(game, f"Couldn't open {name}\n")
 
 
-ip_filters = IpFilterList()
 
 
 def _with_address(game: "Game", command: str, usage: str) -> None:
     if game.gi.argc() < 3:
         _print(game, usage)
         return
-    getattr(ip_filters, command)(game, game.gi.argv(2))
+    getattr(game.ip_filters, command)(game, game.gi.argv(2))
 
 
 COMMANDS = {
     "test": lambda game: _print(game, "Svcmd_Test_f()\n"),
     "addip": lambda game: _with_address(game, "add", "Usage:  addip <ip-mask>\n"),
     "removeip": lambda game: _with_address(game, "remove", "Usage:  sv removeip <ip-mask>\n"),
-    "listip": lambda game: ip_filters.list(game),
-    "writeip": lambda game: ip_filters.write(game),
+    "listip": lambda game: game.ip_filters.list(game),
+    "writeip": lambda game: game.ip_filters.write(game),
 }
 
 

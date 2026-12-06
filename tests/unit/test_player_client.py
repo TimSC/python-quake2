@@ -170,7 +170,7 @@ def dying(monkeypatch):
         model))
     monkeypatch.setattr(death.gibs, "throw_client_head", lambda game, ent,
                         damage: thrown.append("head"))
-    monkeypatch.setattr(death.items, "items", [])
+    monkeypatch.setattr(main.game, "items", [])
     monkeypatch.setattr(death.death_animations, "next", 0)
     return thrown
 

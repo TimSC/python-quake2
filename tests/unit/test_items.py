@@ -41,16 +41,16 @@ def game(monkeypatch):
                         ("dmflags", SimpleNamespace(value=0)),
                         ("skill", SimpleNamespace(value=1))):
         monkeypatch.setattr(main.game, name, value, raising=False)
-    monkeypatch.setattr(items.commands, "validate_selected_item", lambda client: None)
+    monkeypatch.setattr(items.commands, "validate_selected_item", lambda game, client: None)
     monkeypatch.setattr(items.utils, "free_edict", lambda game, ent: log.append(("free", ent)))
     monkeypatch.setattr(items.utils, "use_targets", lambda game, ent, activator: None)
-    monkeypatch.setattr(items, "items", items.ItemList())
+    monkeypatch.setattr(main.game, "items", items.ItemList())
     items.set_item_names(main.game)
     return SimpleNamespace(log=log, main=main)
 
 
 def index(name):
-    return local.item_index(items.find_item(name))
+    return local.item_index(main.game, items.find_item(main.game, name))
 
 
 def player(**inventory):
@@ -66,7 +66,7 @@ def player(**inventory):
 
 def item_entity(name, **fields):
     s = SimpleNamespace(origin=np.zeros(3, dtype=np.float32), effects=0, renderfx=0)
-    ent = SimpleNamespace(item=items.find_item(name), spawnflags=0, count=0, style=0, flags=0,
+    ent = SimpleNamespace(item=items.find_item(main.game, name), spawnflags=0, count=0, style=0, flags=0,
                           svflags=0, solid=0, nextthink=0.0, think=None, classname=None, s=s,
                           model=None)
     ent.classname = ent.item.classname
@@ -76,37 +76,37 @@ def item_entity(name, **fields):
 
 
 def test_the_table_order(game):
-    assert [item.pickup_name for item in items.items] == PICKUP_NAMES
+    assert [item.pickup_name for item in main.game.items] == PICKUP_NAMES
 
 
 def test_finding_items(game):
-    assert items.find_item("rocket LAUNCHER") is items.items[PICKUP_NAMES.index(
+    assert items.find_item(main.game, "rocket LAUNCHER") is main.game.items[PICKUP_NAMES.index(
         "Rocket Launcher")]
-    assert items.find_item_by_classname("ITEM_QUAD").pickup_name == "Quad Damage"
-    assert items.find_item(None) is None and items.find_item("nothing") is None
-    assert items.get_item_by_index(0) is None
-    assert items.get_item_by_index(len(PICKUP_NAMES)) is None
-    assert items.weapon_ammo_index(items.find_item("Railgun")) == index("Slugs")
-    assert items.weapon_ammo_index(items.find_item("Blaster")) == 0
+    assert items.find_item_by_classname(main.game, "ITEM_QUAD").pickup_name == "Quad Damage"
+    assert items.find_item(main.game, None) is None and items.find_item(main.game, "nothing") is None
+    assert items.get_item_by_index(main.game, 0) is None
+    assert items.get_item_by_index(main.game, len(PICKUP_NAMES)) is None
+    assert items.weapon_ammo_index(main.game, items.find_item(main.game, "Railgun")) == index("Slugs")
+    assert items.weapon_ammo_index(main.game, items.find_item(main.game, "Blaster")) == 0
 
 
 def test_a_game_gets_fresh_items(game):
-    items.items[1].drop = None  # as coop does to the items that stay
-    items.items.reset()
-    assert items.items[1].drop is None and items.ITEMS[1].drop is None  # armor has none
-    shotgun = items.find_item("Shotgun")
+    main.game.items[1].drop = None  # as coop does to the items that stay
+    main.game.items.reset()
+    assert main.game.items[1].drop is None and items.ITEMS[1].drop is None  # armor has none
+    shotgun = items.find_item(main.game, "Shotgun")
     shotgun.drop = None
-    items.items.reset()
-    assert items.find_item("Shotgun").drop is not None and items.find_item("Shotgun") \
+    main.game.items.reset()
+    assert items.find_item(main.game, "Shotgun").drop is not None and items.find_item(main.game, "Shotgun") \
         is not shotgun
 
 
 def test_ammo_up_to_the_maximum(game):
     ent = player(Shells=95)
-    assert items.add_ammo(ent, items.find_item("Shells"), 10)
+    assert items.add_ammo(main.game, ent, items.find_item(main.game, "Shells"), 10)
     assert ent.client.pers.inventory[index("Shells")] == 100
-    assert not items.add_ammo(ent, items.find_item("Shells"), 10)  # full
-    assert not items.add_ammo(ent, items.Item(tag=99), 1)  # not an ammo
+    assert not items.add_ammo(main.game, ent, items.find_item(main.game, "Shells"), 10)  # full
+    assert not items.add_ammo(main.game, ent, items.Item(tag=99), 1)  # not an ammo
 
 
 def test_better_armor_salvages_the_old(game):
@@ -116,7 +116,7 @@ def test_better_armor_salvages_the_old(game):
     # 50 + 40 * 0.3 / 0.6, the jacket armor gone
     assert inventory[index("Combat Armor")] == pytest.approx(70)
     assert inventory[index("Jacket Armor")] == 0
-    assert items.armor_index(ent) == index("Combat Armor")
+    assert items.armor_index(main.game, ent) == index("Combat Armor")
     # worse armor adds what it's worth, up to the maximum (100)
     items.pickup_armor(main.game, item_entity("Jacket Armor"), ent)
     assert inventory[index("Combat Armor")] == pytest.approx(70 + 25 * 0.3 / 0.6)
@@ -156,7 +156,7 @@ def test_a_dropped_quad_keeps_its_time(game):
     # used at once, with the 12 seconds it had left
     assert ent.client.quad_framenum == 100 + 120
     assert ent.client.pers.inventory[index("Quad Damage")] == 0
-    items.use_quad(main.game, ent, items.find_item("Quad Damage"))
+    items.use_quad(main.game, ent, items.find_item(main.game, "Quad Damage"))
     assert ent.client.quad_framenum == 220 + items.POWERUP_FRAMES
 
 

@@ -201,7 +201,7 @@ def init_game(game: "Game") -> None:
     game.persistent.__init__()
     if len(items.ITEMS) > shared.MAX_ITEMS:
         gi.error("Defined items more than %d\n", shared.MAX_ITEMS)
-    items.items.reset()
+    game.items.reset()
     _init_allocations(game)
 
 
@@ -398,7 +398,7 @@ def _field_in_place(game: "Game", field: Any, obj: Any, temp: bytearray, sd: Str
     elif field.type == FieldType.EDICT:
         number = -1 if value is None else game.edicts.index(value)
     elif field.type == FieldType.ITEM:
-        number = -1 if value is None else items.items.index(value)
+        number = -1 if value is None else game.items.index(value)
     elif field.type == FieldType.FUNCTION:
         number = _function_length(game, value, _function_list(field.path, sd))
     elif field.type == FieldType.MMOVE:
@@ -492,7 +492,7 @@ def _read_field(game: "Game", f: BinaryIO, field: Any, obj: Any, data: bytes,
         value = None if number < 0 or number >= game.persistent.maxentities else (
             game.edicts[number])
     elif field.type == FieldType.ITEM:
-        value = items.get_item_by_index(number)
+        value = items.get_item_by_index(game, number)
     elif field.type == FieldType.FUNCTION:
         value = _read_function(game, f, number, _function_list(field.path, sd))
     elif field.type == FieldType.MMOVE:
@@ -554,18 +554,18 @@ def _write_client(game: "Game", f: BinaryIO, client: Any) -> None:
     _write_struct(game, f, client, _copy(game, client, CLIENT.layout), CLIENT)
 
 
-def _sanitize_client(client: Any) -> None:
+def _sanitize_client(game: "Game", client: Any) -> None:
     for pers in (client.pers, client.resp.coop_respawn):
         pers.userinfo = pers.userinfo[:shared.MAX_INFO_STRING - 1]
         pers.netname = pers.netname[:NETNAME_SIZE - 1]
-    commands.validate_selected_item(client)
-    client.ammo_index = items.weapon_ammo_index(client.pers.weapon)
+    commands.validate_selected_item(game, client)
+    client.ammo_index = items.weapon_ammo_index(game, client.pers.weapon)
     client.flood_whenhead = 0
 
 
 def _read_client(game: "Game", f: BinaryIO, client: Any, save_ver: int) -> None:
     _read_struct(game, f, client, CLIENT, save_ver)
-    _sanitize_client(client)
+    _sanitize_client(game, client)
     if save_ver < 3:
         p_client.init_client_resp(game, client)
 

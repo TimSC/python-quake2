@@ -82,23 +82,23 @@ def on_same_team(game: "Game", ent1: Any, ent2: Any) -> bool:
     return team != "" and team == client_team(game, ent2)
 
 
-def _select_item(client: Any, itflags: int, step: int) -> int:
+def _select_item(game: "Game", client: Any, itflags: int, step: int) -> int:
     # the next (or previous) item in the inventory, from the selected one,
     # that can be used and has the flags; -1 if none
-    count = len(items.items)
+    count = len(game.items)
     selected = client.pers.selected_item
     for i in range(1, count + 1):
         index = (selected + step * i + count) % count
         if not client.pers.inventory[index]:
             continue
-        item = items.items[index]
+        item = game.items[index]
         if item.use and item.flags & itflags:
             return index
     return -1
 
 
-def select_next_item(client: Any, itflags: int) -> int:
-    return _select_item(client, itflags, 1)
+def select_next_item(game: "Game", client: Any, itflags: int) -> int:
+    return _select_item(game, client, itflags, 1)
 
 
 def _select_next(game: "Game", ent: Any, itflags: int) -> None:
@@ -107,7 +107,7 @@ def _select_next(game: "Game", ent: Any, itflags: int) -> None:
     if ent.client.chase_target:
         chase.chase_next(game, ent)
         return
-    ent.client.pers.selected_item = select_next_item(ent.client, itflags)
+    ent.client.pers.selected_item = select_next_item(game, ent.client, itflags)
 
 
 def _select_prev(game: "Game", ent: Any, itflags: int) -> None:
@@ -117,17 +117,17 @@ def _select_prev(game: "Game", ent: Any, itflags: int) -> None:
         chase.chase_prev(game, ent)
         return
     # as the C: any item, whatever the command's flags
-    ent.client.pers.selected_item = _select_item(ent.client, -1, -1)
+    ent.client.pers.selected_item = _select_item(game, ent.client, -1, -1)
 
 
-def validate_selected_item(client: Any) -> None:
+def validate_selected_item(game: "Game", client: Any) -> None:
     """The selected item, or the next one if it can't be used or has run out."""
     if not client:
         return
     selected = client.pers.selected_item
-    item = items.get_item_by_index(selected)
+    item = items.get_item_by_index(game, selected)
     if not item or not item.use or not client.pers.inventory[selected]:
-        client.pers.selected_item = select_next_item(client, -1)
+        client.pers.selected_item = select_next_item(game, client, -1)
 
 
 def _give_item(game: "Game", ent: Any, item: Any) -> None:
@@ -140,20 +140,20 @@ def _give_item(game: "Game", ent: Any, item: Any) -> None:
         utils.free_edict(game, it_ent)
 
 
-def _pickups(flags: int) -> list[tuple[int, Any]]:
-    return [(i, item) for i, item in enumerate(items.items)
+def _pickups(game: "Game", flags: int) -> list[tuple[int, Any]]:
+    return [(i, item) for i, item in enumerate(game.items)
             if item.pickup and item.flags & flags]
 
 
-def _give_armor(ent: Any) -> None:
+def _give_armor(game: "Game", ent: Any) -> None:
     inventory = ent.client.pers.inventory
     for name in ("Jacket Armor", "Combat Armor"):
-        item = items.find_item(name)
+        item = items.find_item(game, name)
         if item:
-            inventory[items.items.index(item)] = 0
-    item = items.find_item("Body Armor")
+            inventory[game.items.index(item)] = 0
+    item = items.find_item(game, "Body Armor")
     if item:
-        inventory[items.items.index(item)] = item.info.max_count
+        inventory[game.items.index(item)] = item.info.max_count
 
 
 def cmd_give(game: "Game", ent: Any) -> None:
@@ -174,40 +174,40 @@ def cmd_give(game: "Game", ent: Any) -> None:
         if not give_all:
             return
     if give_all or caseless_equal(name, "weapons"):
-        for i, _ in _pickups(IT_WEAPON):
+        for i, _ in _pickups(game, IT_WEAPON):
             inventory[i] += 1
         if not give_all:
             return
     if give_all or caseless_equal(name, "ammo"):
-        for _, item in _pickups(IT_AMMO):
-            items.add_ammo(ent, item, 1000)
+        for _, item in _pickups(game, IT_AMMO):
+            items.add_ammo(game, ent, item, 1000)
         if not give_all:
             return
     if give_all or caseless_equal(name, "armor"):
-        _give_armor(ent)
+        _give_armor(game, ent)
         if not give_all:
             return
     if give_all or caseless_equal(name, "Power Shield"):
-        item = items.find_item("Power Shield")
+        item = items.find_item(game, "Power Shield")
         if item:
             _give_item(game, ent, item)
         if not give_all:
             return
     if give_all:
         # everything else: one of each
-        for i, item in enumerate(items.items):
+        for i, item in enumerate(game.items):
             if item.pickup and not item.flags & (IT_ARMOR | IT_WEAPON | IT_AMMO):
                 inventory[i] = 1
         return
 
-    item = items.find_item(name) or items.find_item(gi.argv(1))
+    item = items.find_item(game, name) or items.find_item(game, gi.argv(1))
     if not item:
         _print(game, ent, "unknown item\n")
         return
     if not item.pickup:
         _print(game, ent, "non-pickup item\n")
         return
-    index = items.items.index(item)
+    index = game.items.index(item)
     if item.flags & IT_AMMO:
         if gi.argc() == 3:
             inventory[index] = stringlib.parse_int(gi.argv(2))
@@ -240,14 +240,14 @@ def _inventory_item(game: "Game", ent: Any, action: str, refusal: str) -> None:
     if not ent:
         return
     name = game.gi.args()
-    item = items.find_item(name)
+    item = items.find_item(game, name)
     if not item:
         _print(game, ent, "unknown item: %s\n", name)
         return
     if not getattr(item, action):
         _print(game, ent, refusal)
         return
-    if not ent.client.pers.inventory[items.items.index(item)]:
+    if not ent.client.pers.inventory[game.items.index(item)]:
         _print(game, ent, "Out of item: %s\n", name)
         return
     getattr(item, action)(game, ent, item)
@@ -307,11 +307,11 @@ def _selected_item(game: "Game", ent: Any, action: str, none: str, refusal: str)
     # use or drop the selected item
     if not ent:
         return
-    validate_selected_item(ent.client)
+    validate_selected_item(game, ent.client)
     if ent.client.pers.selected_item == -1:
         _print(game, ent, none)
         return
-    item = items.items[ent.client.pers.selected_item]
+    item = game.items[ent.client.pers.selected_item]
     if not getattr(item, action):
         _print(game, ent, refusal)
         return
@@ -322,7 +322,7 @@ def _show_new_weapon(game: "Game", client: Any, time: float) -> None:
     # the weapon switched to, as a pickup's icon and name
     weapon = client.newweapon
     client.ps.stats[shared.STAT_PICKUP_ICON] = game.gi.imageindex(weapon.icon)
-    client.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + items.items.index(weapon)
+    client.ps.stats[shared.STAT_PICKUP_STRING] = shared.CS_ITEMS + game.items.index(weapon)
     client.pickup_msg_time = game.level.time + time
 
 
@@ -338,13 +338,13 @@ def _cycle_weapon(game: "Game", ent: Any, step: int) -> None:
         current = client.pers.weapon
     else:
         return
-    count = len(items.items)
-    selected = items.items.index(current)
+    count = len(game.items)
+    selected = game.items.index(current)
     for i in range(1, count + 1):
         index = (selected + step * i + count) % count
         if not client.pers.inventory[index]:
             continue
-        item = items.items[index]
+        item = game.items[index]
         if not item.use or not item.flags & IT_WEAPON:
             continue
         item.use(game, ent, item)
@@ -360,10 +360,10 @@ def cmd_weaplast(game: "Game", ent: Any) -> None:
     client = ent.client
     if not client.pers.weapon or not client.pers.lastweapon:
         return
-    index = items.items.index(client.pers.lastweapon)
+    index = game.items.index(client.pers.lastweapon)
     if not client.pers.inventory[index]:
         return
-    item = items.items[index]
+    item = game.items[index]
     if item.use and item.flags & IT_WEAPON:
         item.use(game, ent, item)
 
@@ -617,23 +617,23 @@ def _ammo_usage(weapon: Any) -> int:
     return 1 if weapon.flags & IT_AMMO else weapon.quantity
 
 
-def _usable_weapon(client: Any, classname: str, fallbacks: list[Any]) -> Any:
+def _usable_weapon(game: "Game", client: Any, classname: str, fallbacks: list[Any]) -> Any:
     # the weapon by its class name if it can be switched to; else None,
     # remembering the first without ammo (fallbacks[0]) and the first not
     # had (fallbacks[1])
-    weapon = items.find_item_by_classname(classname)
+    weapon = items.find_item_by_classname(game, classname)
     if not weapon or not weapon.flags & IT_WEAPON or not weapon.use:
         return None
     inventory = client.pers.inventory
-    if inventory[items.items.index(weapon)] <= 0:
+    if inventory[game.items.index(weapon)] <= 0:
         if not fallbacks[1]:
             fallbacks[1] = weapon
         return None
     if not weapon.ammo:
         return weapon
-    ammo = items.find_item(weapon.ammo)
+    ammo = items.find_item(game, weapon.ammo)
     if ammo:
-        if inventory[items.items.index(ammo)] >= _ammo_usage(weapon):
+        if inventory[game.items.index(ammo)] >= _ammo_usage(weapon):
             return weapon
         if not fallbacks[0]:
             fallbacks[0] = weapon
@@ -666,9 +666,9 @@ def cycle_weapon(game: "Game", ent: Any) -> Any:
     fallbacks = [None, None]
     while True:
         classname = gi.argv(i)
-        weapon = items.find_item_by_classname(classname)
+        weapon = items.find_item_by_classname(game, classname)
         if weapon is not client.pers.weapon:
-            found = _usable_weapon(client, classname, fallbacks)
+            found = _usable_weapon(game, client, classname, fallbacks)
             if found:
                 return found
         i += 1
@@ -680,7 +680,7 @@ def cycle_weapon(game: "Game", ent: Any) -> Any:
 
 
 def _switch_to(game: "Game", ent: Any, weapon: Any) -> bool:
-    if ent.client.pers.inventory[items.items.index(weapon)] <= 0:
+    if ent.client.pers.inventory[game.items.index(weapon)] <= 0:
         _print(game, ent, "Out of item: %s\n", weapon.pickup_name)
         return False
     weapon.use(game, ent, weapon)
@@ -711,7 +711,7 @@ def preferred_weapon(game: "Game", ent: Any) -> Any:
     gi = game.gi
     fallbacks = [None, None]
     for i in range(1, gi.argc()):
-        found = _usable_weapon(ent.client, gi.argv(i), fallbacks)
+        found = _usable_weapon(game, ent.client, gi.argv(i), fallbacks)
         if found:
             return found
     return fallbacks[0] or fallbacks[1]

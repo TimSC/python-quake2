@@ -643,7 +643,7 @@ by accident.
     before step 6, loaded by both trees: identical; the timedemo as fast
     (gl1 44.8 to 45.7 fps against 45.2 to 45.7; gl3 65.3 to 65.6 against
     64.5 to 65.2).
-- [ ] **7. Objects instead of singletons:** in progress.
+- [x] **7. Objects instead of singletons:** done.
   - **Done, the renderers:** `Gl1Renderer` and `Gl3Renderer` (in each
     renderer's `main.py`) own all the renderer's state: the client's
     imports, the video size, config, state, cvars and view, the GL context,
@@ -923,5 +923,44 @@ by accident.
     - The static check skips names in annotations: they are evaluated
       when the module is imported (which it checks), or never.
     - **Checked:** as above, all identical.
-  - **Left:**
-    - The renderers' functions into methods.
+  - **Done, the renderers' functions into methods:** the functions that
+    took the renderer as `r` (139 of gl1's, 138 of gl3's) are its methods.
+    Each module keeps its topic and adds them as a mixin (`Images`,
+    `Surfaces`, `Drawing`, `Shaders`, ...), which `Gl1Renderer` and
+    `Gl3Renderer` inherit; `main.py`'s are the renderer class's own.
+    `functools.partial(f, r)` in the client's entry points is now `r.f`.
+    - The modules' shared definitions left `main.py`, which the mixins can't
+      import (its class is made of them): gl1's stereo modes, config, GL
+      state and constants are in the new `gl1/state.py`; gl3's version,
+      beam segments, `vector` and `reset_clear_color` in `gl3/state.py`,
+      and the batch's maximum in `batching.py`. Every renderer module can
+      be imported first again.
+    - Tests patch a method on its mixin (`sdl.Window.end_frame`,
+      `entities.EntityDrawing.draw_particles`).
+    - Three of gl3's GLSL sources had lines wrapped inside the string by
+      an earlier tidying, one of them breaking the particle shader's
+      compile; they are as Yamagi's again, and the tidying no longer
+      touches strings. No other string literal differs from before in
+      whitespace (checked over every changed file).
+    - **Checked:** as above, all identical; the timedemo, alternating the
+      trees: gl1 77.4 to 77.8 fps against 77.7 to 78.2, gl3 111.8 to
+      112.0 against 112.1 to 112.9 (half a percent, at the edge of the
+      noise).
+  - **Done, the game's last module state on the game:** the item list
+    (`game.items`, an `ItemList`), the operator's IP filters
+    (`game.ip_filters`) and the push triggers' wind sound
+    (`game.wind_sound`) were the game modules' globals; they are the
+    `Game`'s now, as the rest of its state. The item helpers that read the
+    list (`find_item`, `find_item_by_classname`, `get_item_by_index`,
+    `armor_index`, `power_armor_type`, `weapon_ammo_index`, `add_ammo`,
+    `local.item_index`, the inventory selection, `init_client_persistant`,
+    `no_ammo_weapon_change`) take the game first, as the game's other
+    functions do.
+    - **Checked:** as above, all identical (the timedemo plays a demo,
+      which doesn't run the game).
+  - **Left:** nothing of step 7's list. Process-wide objects that remain,
+    each with a comment saying why: the engine, the client and the server
+    (`engine`, `client.main.client`, `server.main.server`, reached through
+    the engine by its modules), the window system and the video and input
+    backends, the game made for the server (`game.main.game`), libcurl's
+    initialisation, and module-level scratch buffers and static tables.

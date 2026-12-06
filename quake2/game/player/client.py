@@ -25,7 +25,6 @@ from quake2.game import (
     edict,
     items,
     local,
-    server_commands,
     utils,
 )
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT
@@ -84,13 +83,13 @@ def player_edicts(game: "Game") -> list[Any]:
     return [game.edicts[i] for i in range(1, int(game.maxclients.value) + 1)]
 
 
-def init_client_persistant(client: Any) -> None:
+def init_client_persistant(game: "Game", client: Any) -> None:
     """A new player's state: the blaster and full health."""
     if client is None:
         return
     pers = client.pers = local.ClientPersistent()
-    item = items.find_item("Blaster")
-    pers.selected_item = local.item_index(item)
+    item = items.find_item(game, "Blaster")
+    pers.selected_item = local.item_index(game, item)
     pers.inventory[pers.selected_item] = 1
     pers.weapon = item
     pers.health = pers.max_health = 100
@@ -218,7 +217,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
         # deathmatch wipes most of it each spawn
         userinfo = client.pers.userinfo
         resp = client.resp
-        init_client_persistant(client)
+        init_client_persistant(game, client)
         client_userinfo_changed(game, ent, userinfo)
     elif int(game.coop.value):
         userinfo = client.pers.userinfo
@@ -240,7 +239,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
     client.clear()
     client.pers = saved
     if client.pers.health <= 0:
-        init_client_persistant(client)
+        init_client_persistant(game, client)
     client.resp = resp
     _fetch_client_ent_data(game, ent)
 
@@ -386,7 +385,7 @@ def client_connect(game: "Game", ent: Any, userinfo: str) -> tuple[bool, str]:
     when it may not)."""
     if ent is None or userinfo is None:
         return False, userinfo
-    if server_commands.ip_filters.is_banned(game, value_for_key(userinfo, "ip")):
+    if game.ip_filters.is_banned(game, value_for_key(userinfo, "ip")):
         return _refused(userinfo, "Banned.")
     spectator = value_for_key(userinfo, "spectator")
     if int(game.deathmatch.value) and spectator and spectator != "0":
@@ -402,7 +401,7 @@ def client_connect(game: "Game", ent: Any, userinfo: str) -> tuple[bool, str]:
     if not ent.inuse:
         init_client_resp(game, ent.client)
         if not game.persistent.autosaved or not ent.client.pers.weapon:
-            init_client_persistant(ent.client)
+            init_client_persistant(game, ent.client)
     client_userinfo_changed(game, ent, userinfo)
     if game.persistent.maxclients > 1:
         game.gi.dprintf(f"{ent.client.pers.netname} connected\n")

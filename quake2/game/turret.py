@@ -326,7 +326,7 @@ def spawn_turret_driver(game: "Game", self: Any) -> None:
     self.monsterinfo.aiflags |= local.AI_STAND_GROUND | local.AI_DUCKED
     item = game.spawn_temp.item
     if item:
-        self.item = items.find_item_by_classname(item)
+        self.item = items.find_item_by_classname(game, item)
         if not self.item:
             game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} "
                             f"has bad item: {item}\n")

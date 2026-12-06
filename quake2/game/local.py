@@ -549,11 +549,9 @@ class SpawnTemp:
     music: str | None = None  # Yamagi's
 
 
-def item_index(item: Any) -> int:
-    """An item's index in the item list (the C's ITEM_INDEX)."""
-    from quake2.game import items  # here, as g_items imports this module
-
-    return items.items.index(item)
+def item_index(game: "Game", item: Any) -> int:
+    """An item's index in the game's item list (the C's ITEM_INDEX)."""
+    return game.items.index(item)
 
 
 def reset(state: Any) -> None:

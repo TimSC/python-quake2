@@ -163,7 +163,7 @@ def call_spawn(game: "Game", ent: Any) -> None:
         game.gi.dprintf("%s: NULL classname\n", "ED_CallSpawn")
         utils.free_edict(game, ent)
         return
-    for item in items.items:
+    for item in game.items:
         if item.classname and item.classname == ent.classname:
             items.spawn_item(game, ent, item)
             return
@@ -504,7 +504,7 @@ def spawn_worldspawn(game: "Game", self: Any) -> None:
             level.pic_health = index
     gi.cvar_set("sv_gravity", str(st.gravity) if st.gravity else "800")
     game.snd_fry = gi.soundindex("player/fry.wav")  # in lava or slime
-    items.precache_item(game, items.find_item("Blaster"))
+    items.precache_item(game, items.find_item(game, "Blaster"))
     for sound in PLAYER_SOUNDS:
         gi.soundindex(sound)
     # as the C, only in coop and deathmatch (the port indexed all but the

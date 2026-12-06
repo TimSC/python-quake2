@@ -56,7 +56,7 @@ def test_a_level_read_back(game):
     door.moveinfo.remaining_distance = 12.5
     door.enemy = target
     door.monsterinfo.currentmove = soldier.soldier_move_stand1
-    door.item = items.find_item("Shells")
+    door.item = items.find_item(main.game, "Shells")
     target.classname = "path_corner"
     main.game.level.time = 42.5
     main.game.level.changemap = "base2"
@@ -75,7 +75,7 @@ def test_a_level_read_back(game):
     assert list(door.s.origin) == [1.5, -2, 300] and door.speed == 200.0
     assert door.think is movers.move_done and door.moveinfo.endfunc is doors.door_hit_top
     assert door.moveinfo.remaining_distance == 12.5
-    assert door.enemy is target and door.item is items.find_item("Shells")
+    assert door.enemy is target and door.item is items.find_item(main.game, "Shells")
     assert door.monsterinfo.currentmove is soldier.soldier_move_stand1
     assert target.classname == "path_corner" and not main.game.edicts[4].inuse
     level = main.game.level
@@ -86,9 +86,9 @@ def test_a_level_read_back(game):
 def test_a_game_read_back(game):
     client = main.game.persistent.clients[0]
     client.pers.netname = "Player"
-    client.pers.weapon = items.find_item("Shotgun")
-    client.pers.inventory[local.item_index(items.find_item("Shells"))] = 25
-    client.resp.coop_respawn.weapon = items.find_item("Blaster")
+    client.pers.weapon = items.find_item(main.game, "Shotgun")
+    client.pers.inventory[local.item_index(main.game, items.find_item(main.game, "Shells"))] = 25
+    client.resp.coop_respawn.weapon = items.find_item(main.game, "Blaster")
     main.game.persistent.helpmessage1 = "Find the exit"
 
     path = str(game.tmp / "game.ssv")
@@ -100,11 +100,11 @@ def test_a_game_read_back(game):
     client = main.game.persistent.clients[0]
     assert game.freed == [local.TAG_GAME]
     assert main.game.persistent.helpmessage1 == "Find the exit" and main.game.persistent.autosaved
-    assert client.pers.netname == "Player" and client.pers.weapon is items.find_item("Shotgun")
-    assert client.pers.inventory[local.item_index(items.find_item("Shells"))] == 25
+    assert client.pers.netname == "Player" and client.pers.weapon is items.find_item(main.game, "Shotgun")
+    assert client.pers.inventory[local.item_index(main.game, items.find_item(main.game, "Shells"))] == 25
     # the coop respawn's weapon, since the third version of the save games
-    assert client.resp.coop_respawn.weapon is items.find_item("Blaster")
-    assert client.ammo_index == local.item_index(items.find_item("Shells"))
+    assert client.resp.coop_respawn.weapon is items.find_item(main.game, "Blaster")
+    assert client.ammo_index == local.item_index(main.game, items.find_item(main.game, "Shells"))
 
 
 def test_an_incompatible_save_is_refused(game):

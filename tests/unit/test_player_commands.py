@@ -20,7 +20,7 @@ class Edict(SimpleNamespace):
 
 
 def player(name="Player", skin="male/grunt"):
-    inventory = [0] * len(items.items)
+    inventory = [0] * len(main.game.items)
     pers = SimpleNamespace(inventory=inventory, selected_item=-1, weapon=None, lastweapon=None,
                            netname=name, userinfo=f"\\skin\\{skin}", connected=True,
                            helpchanged=1)
@@ -62,7 +62,7 @@ def game(monkeypatch):
                         ("level", SimpleNamespace(time=10.0, intermissiontime=0, framenum=0)),
                         ("edicts", edicts)):
         monkeypatch.setattr(main.game, name, value, raising=False)
-    items.items.reset()
+    main.game.items.reset()
 
     def run(*words, ent=you):
         args[:] = list(words)
@@ -90,11 +90,11 @@ def test_give(game):
     assert you.health == 1
     game.run("give", "health")
     assert you.health == 100
-    shells = items.items.index(items.find_item("Shells"))
+    shells = main.game.items.index(items.find_item(main.game, "Shells"))
     game.run("give", "shells", "33")
     assert you.client.pers.inventory[shells] == 33
     game.run("give", "armor")
-    body = items.items.index(items.find_item("Body Armor"))
+    body = main.game.items.index(items.find_item(main.game, "Body Armor"))
     assert you.client.pers.inventory[body] == 200
     assert game.run("give", "frobnicator") == ["unknown item\n"]
 
@@ -103,10 +103,10 @@ def test_the_inventory_selection(game):
     you = game.you
     inventory = you.client.pers.inventory
     for name in ("Shotgun", "Quad Damage", "Machinegun"):
-        inventory[items.items.index(items.find_item(name))] = 1
-    shotgun = items.items.index(items.find_item("Shotgun"))
-    machinegun = items.items.index(items.find_item("Machinegun"))
-    quad = items.items.index(items.find_item("Quad Damage"))
+        inventory[main.game.items.index(items.find_item(main.game, name))] = 1
+    shotgun = main.game.items.index(items.find_item(main.game, "Shotgun"))
+    machinegun = main.game.items.index(items.find_item(main.game, "Machinegun"))
+    quad = main.game.items.index(items.find_item(main.game, "Quad Damage"))
     game.run("invnext")
     assert you.client.pers.selected_item == shotgun
     game.run("invnextw")
@@ -123,9 +123,9 @@ def test_weapnext_wraps_through_the_weapons(game, monkeypatch):
     you = game.you
     inventory = you.client.pers.inventory
     names = ("Blaster", "Shotgun", "Railgun")
-    weapons = [items.find_item(name) for name in names]
+    weapons = [items.find_item(main.game, name) for name in names]
     for weapon in weapons:
-        inventory[items.items.index(weapon)] = 1
+        inventory[main.game.items.index(weapon)] = 1
     used = []
     for weapon in weapons:
         monkeypatch.setattr(weapon, "use", lambda game, ent, item: (
@@ -141,13 +141,13 @@ def test_weapnext_wraps_through_the_weapons(game, monkeypatch):
 def test_cycleweap_and_prefweap(game, monkeypatch):
     you = game.you
     inventory = you.client.pers.inventory
-    shotgun = items.find_item("Shotgun")
-    railgun = items.find_item("Railgun")
+    shotgun = items.find_item(main.game, "Shotgun")
+    railgun = items.find_item(main.game, "Railgun")
     for weapon in (shotgun, railgun):
-        inventory[items.items.index(weapon)] = 1
+        inventory[main.game.items.index(weapon)] = 1
         monkeypatch.setattr(weapon, "use", lambda game, ent, item: setattr(ent.client, "newweapon",
                                                                            item))
-    shells = items.items.index(items.find_item("Shells"))
+    shells = main.game.items.index(items.find_item(main.game, "Shells"))
     inventory[shells] = 5
     # the railgun has no slugs: the shotgun
     game.run("prefweap", "weapon_railgun", "weapon_shotgun")

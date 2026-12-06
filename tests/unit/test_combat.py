@@ -38,7 +38,7 @@ def entity(**fields):
 
 
 def player(**fields):
-    inventory = [0] * len(items.items)
+    inventory = [0] * len(main.game.items)
     pers = SimpleNamespace(inventory=inventory)
     client = SimpleNamespace(pers=pers, invincible_framenum=0, damage_parmor=0, damage_armor=0,
                              damage_blood=0, damage_knockback=0, damage_from=vec(),
@@ -61,10 +61,10 @@ def world(monkeypatch):
                         ("coop", SimpleNamespace(value=0)),
                         ("dmflags", SimpleNamespace(value=0))):
         monkeypatch.setattr(main.game, name, value, raising=False)
-    items.items.reset()
+    main.game.items.reset()
     for kind in ("jacket", "combat", "body"):
-        index = items.items.index(items.find_item(f"{kind.title()} Armor"))
-        monkeypatch.setattr(items.items, f"{kind}_armor", index)
+        index = main.game.items.index(items.find_item(main.game, f"{kind.title()} Armor"))
+        monkeypatch.setattr(main.game.items, f"{kind}_armor", index)
     return SimpleNamespace(events=events, level=level, monkeypatch=monkeypatch)
 
 
@@ -77,7 +77,7 @@ def hurt(target, damage, attacker=None, dflags=0, knockback=0, direction=None):
 
 def test_armor_takes_its_share(world):
     target = player()
-    jacket = items.items.index(items.find_item("Jacket Armor"))
+    jacket = main.game.items.index(items.find_item(main.game, "Jacket Armor"))
     target.client.pers.inventory[jacket] = 5
     hurt(target, 10)
     # jacket armor takes 30%, rounded up: 3; then the 2 left
@@ -212,7 +212,7 @@ def test_radius_damage_falls_off(world, monkeypatch):
 ])
 def test_armor_works_in_float_as_the_c(world, armor, damage, saved):
     target = player(health=1000)
-    index = items.items.index(items.find_item(armor))
+    index = main.game.items.index(items.find_item(main.game, armor))
     target.client.pers.inventory[index] = 100
     hurt(target, damage)
     assert 100 - target.client.pers.inventory[index] == saved

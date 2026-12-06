@@ -473,7 +473,7 @@ class PlayerView:
         if ent.health <= 0 or level.intermissiontime:
             return
         if ent.powerarmor_time > level.time:
-            armor = items.power_armor_type(ent)
+            armor = items.power_armor_type(game, ent)
             if armor == local.POWER_ARMOR_SCREEN:
                 ent.s.effects |= shared.EF_POWERSCREEN
             elif armor == local.POWER_ARMOR_SHIELD:

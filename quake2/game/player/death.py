@@ -166,7 +166,7 @@ def toss_client_weapon(game: "Game", self: Any) -> None:
         drop.spawnflags = local.DROPPED_PLAYER_ITEM
     if quad:
         client.v_angle[YAW] += spread
-        drop = items.drop_item(game, self, items.find_item_by_classname("item_quad"))
+        drop = items.drop_item(game, self, items.find_item_by_classname(game, "item_quad"))
         client.v_angle[YAW] -= spread
         drop.spawnflags |= local.DROPPED_PLAYER_ITEM
         drop.touch = items.touch_item
@@ -223,8 +223,8 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
         if int(game.deathmatch.value):
             commands.cmd_help(game, self)  # the scores
         # the inventory goes; in coop the keys are kept for the respawn
-        for index in range(len(items.items)):
-            if int(game.coop.value) and items.items[index].flags & local.IT_KEY:
+        for index in range(len(game.items)):
+            if int(game.coop.value) and game.items[index].flags & local.IT_KEY:
                 client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
             client.pers.inventory[index] = 0
 

@@ -28,8 +28,8 @@ def game(monkeypatch):
         sound=lambda ent, channel, sound, *a: sounds.append(sound),
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)
-    monkeypatch.setattr(p_weapon.items, "find_item", ITEMS.__getitem__)
-    monkeypatch.setattr(p_weapon.local, "item_index", lambda item: INDEX[item.name])
+    monkeypatch.setattr(p_weapon.items, "find_item", lambda game, name: ITEMS[name])
+    monkeypatch.setattr(p_weapon.local, "item_index", lambda game, item: INDEX[item.name])
     return SimpleNamespace(sounds=sounds)
 
 
@@ -103,7 +103,7 @@ def test_no_ammo_clicks_and_changes(game):
 ])
 def test_no_ammo_weapon_change(game, inventory, weapon):
     ent = player(inventory)
-    p_weapon.no_ammo_weapon_change(ent)
+    p_weapon.no_ammo_weapon_change(main.game, ent)
     assert ent.client.newweapon is ITEMS[weapon]
 
 

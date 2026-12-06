@@ -121,11 +121,11 @@ def test_items_spawn_first_and_unknowns_are_reported(game, monkeypatch):
     from quake2.game import items
 
     monkeypatch.setattr(items, "spawn_item", lambda game, ent, item: spawned.append(item))
-    items.items.reset()
+    main.game.items.reset()
     ent = Edict()
     ent.classname = "weapon_shotgun"
     spawn.call_spawn(main.game, ent)
-    assert spawned == [items.find_item("Shotgun")]
+    assert spawned == [items.find_item(main.game, "Shotgun")]
     monkeypatch.setattr(spawn, "_spawn_function", lambda name: None)
     ent.classname = "monster_frog"
     spawn.call_spawn(main.game, ent)

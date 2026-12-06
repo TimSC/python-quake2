@@ -16,6 +16,7 @@ from quake2.game import (
     api,
     commands,
     edict,
+    items,
     local,
     physics,
     server_commands,
@@ -49,6 +50,11 @@ class Game:
         # Yamagi's limits on the gibs and debris thrown in one frame
         self.gibs_this_frame = 0
         self.debris_this_frame = 0
+        # the game's copy of the item table, the operator's IP filters and the
+        # push triggers' sound (the C's statics)
+        self.items = items.ItemList()
+        self.ip_filters = server_commands.IpFilterList()
+        self.wind_sound = 0
         # the cvars
         self.deathmatch: Any = None
         self.coop: Any = None

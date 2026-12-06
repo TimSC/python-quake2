@@ -94,7 +94,7 @@ def player_with(inventory=None, cubes=0):
 
 def test_a_key_is_needed_and_taken(game, monkeypatch):
     key = SimpleNamespace(classname="key_blue_key", pickup_name="Blue Key")
-    monkeypatch.setattr(local, "item_index", lambda item: 7)
+    monkeypatch.setattr(local, "item_index", lambda game, item: 7)
     trigger = entity(item=key, use=g_trigger.trigger_key_use, touch_debounce_time=0.0)
     player = player_with()
     g_trigger.trigger_key_use(main.game, trigger, None, player)
@@ -108,7 +108,7 @@ def test_a_key_is_needed_and_taken(game, monkeypatch):
 def test_coop_takes_the_power_cube_from_everyone(game, monkeypatch):
     game.main.game.coop.value = 1
     cube = SimpleNamespace(classname="key_power_cube", pickup_name="Power Cube")
-    monkeypatch.setattr(local, "item_index", lambda item: 3)
+    monkeypatch.setattr(local, "item_index", lambda game, item: 3)
     players = [player_with({3: 2}, cubes=0b110), player_with({3: 1}, cubes=0b010),
                player_with({3: 1}, cubes=0b100)]
     monkeypatch.setattr(game.main.game, "edicts", [None, *players], raising=False)
@@ -311,7 +311,7 @@ def test_an_earthquake_shakes_the_players_on_the_ground(game, monkeypatch):
 
 def test_items_for_keys(game):
     game.main.game.spawn_temp.item = "key_blue_key"
-    items.items.reset()
+    main.game.items.reset()
     trigger = entity(target="door")
     g_trigger.spawn_trigger_key(main.game, trigger)
     assert trigger.item.pickup_name == "Blue Key" and trigger.use is g_trigger.trigger_key_use
