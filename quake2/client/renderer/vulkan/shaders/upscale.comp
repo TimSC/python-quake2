@@ -1,0 +1,141 @@
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 1) readonly buffer Resolved {
+    uint resolved[];
+};
+layout(std430, set = 0, binding = 2) readonly buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+};
+
+struct SurfaceSample {
+    vec4 lighting;
+    vec4 normal_distance;
+    vec4 color;
+    vec4 emission;
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer History {
+    SurfaceSample history[];
+};
+layout(std430, set = 0, binding = 7) writeonly buffer Pixels {
+    uint pixels[];
+};
+layout(std430, set = 0, binding = 8) writeonly buffer DisplayHistory {
+    uvec4 display_history[];
+};
+layout(std430, set = 0, binding = 9) readonly buffer PreviousDisplayHistory {
+    uvec4 previous_display[];
+};
+
+vec3 view_ray(vec2 ndc) {
+    return normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(material_info.zw);
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    ivec2 trace_size = ivec2(origin_width.w, forward_height.w);
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec2 raster = uv * vec2(trace_size) - 0.5 - jitter;
+    ivec2 nearest = clamp(ivec2(floor(raster + 0.5)), ivec2(0), trace_size - 1);
+    int anchor = nearest.y * trace_size.x + nearest.x;
+    int planes = trace_size.x * trace_size.y;
+    vec4 guide = history[anchor].normal_distance;
+    vec3 normal = guide.xyz;
+    vec3 color = unpackUnorm4x8(resolved[anchor]).rgb;
+    vec3 low = color;
+    vec3 high = color;
+    float depth = -1.0;
+    vec3 ray = view_ray(uv * 2.0 - 1.0);
+    float plane = uintBitsToFloat(resolved[planes + anchor]);
+    float projection = dot(ray, normal);
+    if (guide.w > 0.0 && abs(projection) > 0.01) {
+        depth = plane / projection;
+    }
+    float tolerance = max(1.0, abs(plane) * 0.015);
+    vec3 sum = vec3(0.0);
+    float weights = 0.0;
+    ivec2 base = ivec2(floor(raster));
+    vec2 fraction = fract(raster);
+    // A steeper transition preserves texture detail within the same footprint.
+    fraction = fraction * fraction * (3.0 - 2.0 * fraction);
+    for (int tap = 0; tap < 4; ++tap) {
+        ivec2 offset = ivec2(tap & 1, tap >> 1);
+        ivec2 sample_pixel = clamp(base + offset, ivec2(0), trace_size - 1);
+        int sample_index = sample_pixel.y * trace_size.x + sample_pixel.x;
+        vec4 sample_guide = history[sample_index].normal_distance;
+        if ((sample_guide.w < 0.0) != (guide.w < 0.0)) {
+            continue;
+        }
+        if (guide.w >= 0.0 && sample_index != anchor) {
+            float alignment = dot(sample_guide.xyz, normal);
+            if (alignment < 0.9) {
+                continue;
+            }
+            float sample_plane = uintBitsToFloat(resolved[planes + sample_index]);
+            if (alignment < 0.99999) {
+                vec2 ndc = 2.0 * (vec2(sample_pixel) + 0.5 + jitter) / vec2(trace_size) - 1.0;
+                sample_plane = dot(view_ray(ndc), normal) * sample_guide.w;
+            }
+            if (abs(sample_plane - plane) > tolerance) {
+                continue;
+            }
+        }
+        vec3 sample_color = unpackUnorm4x8(resolved[sample_index]).rgb;
+        vec2 bilinear = mix(1.0 - fraction, fraction, vec2(offset));
+        float weight = bilinear.x * bilinear.y;
+        sum += weight * sample_color;
+        weights += weight;
+        low = min(low, sample_color);
+        high = max(high, sample_color);
+    }
+    if (weights > 0.0) {
+        color = sum / weights;
+    }
+
+    uint count = 1u;
+    if (history_info.x != 0.0 && depth > 0.0) {
+        vec3 relative = origin_width.xyz + ray * depth - previous_camera[0].xyz;
+        vec3 forward = previous_camera[1].xyz;
+        vec3 horizontal = previous_camera[2].xyz;
+        vec3 vertical = previous_camera[3].xyz;
+        float forward_distance = dot(relative, forward);
+        if (forward_distance > 0.0) {
+            vec2 previous_uv = 0.5 + 0.5 * vec2(
+                dot(relative, horizontal) / dot(horizontal, horizontal),
+                -dot(relative, vertical) / dot(vertical, vertical)
+            ) / forward_distance;
+            if (all(greaterThanEqual(previous_uv, vec2(0.0))) &&
+                all(lessThan(previous_uv, vec2(1.0)))) {
+                ivec2 previous_pixel = ivec2(previous_uv * vec2(size));
+                uvec4 previous = previous_display[previous_pixel.y * size.x + previous_pixel.x];
+                float previous_depth = uintBitsToFloat(previous.y);
+                vec3 previous_normal = unpackSnorm4x8(previous.z).xyz;
+                if (previous_depth > 0.0 && dot(normal, previous_normal) > 0.95 &&
+                    abs(previous_depth - length(relative)) <= max(2.0, depth * 0.025)) {
+                    // Bound old color to the current footprint before blending.
+                    vec3 past = clamp(unpackUnorm4x8(previous.x).rgb, low, high);
+                    count = min(previous.w + 1u, 8u);
+                    color = mix(past, color, 1.0 / float(count));
+                }
+            }
+        }
+    }
+    uint packed = packUnorm4x8(vec4(color, 1.0));
+    int index = pixel.y * size.x + pixel.x;
+    pixels[index] = packed;
+    display_history[index] = uvec4(packed, floatBitsToUint(depth),
+                                   packSnorm4x8(vec4(normal, 0.0)), count);
+}

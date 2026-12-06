@@ -146,6 +146,8 @@ def dispatch_query(
     groups: tuple[int, int, int],
     builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = None,
     resolve: tuple[Any, Any, Any] | None = None,
+    *,
+    upscale: tuple[tuple[Any, Any, Any], tuple[int, int, int]] | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host readback."""
     vk = device.vk
@@ -179,9 +181,12 @@ def dispatch_query(
             vk.vkCmdPipelineBarrier(
                 command, build_stage, compute_stage, 0, 1, [build_barrier], 0, None, 0, None
             )
-        for index, (pipeline, layout, descriptors) in enumerate(
-            (query,) if resolve is None else (query, resolve),
-        ):
+        passes = [(query, groups)]
+        if resolve is not None:
+            passes.append((resolve, groups))
+        if upscale is not None:
+            passes.append(upscale)
+        for index, ((pipeline, layout, descriptors), dispatch_size) in enumerate(passes):
             if index:
                 vk.vkCmdPipelineBarrier(
                     command,
@@ -199,7 +204,7 @@ def dispatch_query(
             vk.vkCmdBindDescriptorSets(
                 command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, descriptors, 0, None
             )
-            vk.vkCmdDispatch(command, *groups)
+            vk.vkCmdDispatch(command, *dispatch_size)
         vk.vkCmdPipelineBarrier(
             command,
             compute_stage,

@@ -14,7 +14,7 @@ from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
 from quake2.client.renderer.vulkan.materials import RtxMaterials
-from quake2.client.renderer.vulkan.world import PreviewCamera, WorldTracer
+from quake2.client.renderer.vulkan.world import SUBPIXEL_JITTER, PreviewCamera, WorldTracer
 
 
 def spawn_camera(bsp: Bsp) -> PreviewCamera:
@@ -36,6 +36,10 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="Output PNG path")
     parser.add_argument(
         "--size", type=int, nargs=2, default=(640, 480), metavar=("WIDTH", "HEIGHT")
+    )
+    parser.add_argument(
+        "--upscale", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
+        help="Reconstruct the traced image at the given output size",
     )
     parser.add_argument("--rtx-media", type=Path, help="Use a Q2RTX media archive for materials")
     parser.add_argument("--no-reflections", action="store_true", help="Use diffuse lighting")
@@ -62,12 +66,16 @@ def main() -> int:
                 tracer = WorldTracer(
                     device, lifetime, fs.read, bsp, *args.size, overrides=overrides
                 )
-                pixels = tracer.frame(
-                    camera,
-                    denoise=not args.no_denoise,
-                    reflections=not args.no_reflections,
-                )
-                Image.frombytes("RGBA", tuple(args.size), pixels).save(args.output)
+                if args.upscale is not None:
+                    tracer.resize(*args.size, output_size=tuple(args.upscale))
+                frames = len(SUBPIXEL_JITTER) if tracer.upscale_groups is not None else 1
+                for _ in range(frames):
+                    pixels = tracer.frame(
+                        camera,
+                        denoise=not args.no_denoise,
+                        reflections=not args.no_reflections,
+                    )
+                Image.frombytes("RGBA", tracer.output_size, pixels).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:
         sys.stderr.write(f"{error}\n")
         return 1

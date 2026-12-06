@@ -44,6 +44,11 @@ HISTORY_LIMIT = 64
 SURFACE_VECTORS = 7
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
+UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
+SUBPIXEL_JITTER = (
+    (-3 / 8, -1 / 8), (1 / 8, 3 / 8), (3 / 8, -3 / 8), (-1 / 8, 1 / 8),
+    (3 / 8, 1 / 8), (-1 / 8, -3 / 8), (-3 / 8, 3 / 8), (1 / 8, -1 / 8),
+)
 ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
 ALIAS_TEXTURE_BYTES = 4 * 1024 * 1024
 
@@ -254,6 +259,9 @@ class WorldTracer:
     ) -> None:
         self.device = device
         self.width = self.height = 0
+        self.output_size = (0, 0)
+        self.upscale_groups: tuple[int, int, int] | None = None
+        self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
         self.history_buffer = 0
@@ -344,15 +352,19 @@ class WorldTracer:
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
+        self.upscale_shader = shaders / "upscale.spv"
         # Frame descriptors reference map buffers and must be released first.
         lifetime.callback(self.frame_resources.close)
         self.resize(width, height)
 
-    def resize(self, width: int, height: int) -> None:
+    def resize(
+        self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
+    ) -> None:
         """Replace per-pixel buffers while keeping the static scene."""
-        if (width, height) == (self.width, self.height):
+        output_size = output_size or (width, height)
+        if (width, height) == (self.width, self.height) and output_size == self.output_size:
             return
-        if width <= 0 or height <= 0:
+        if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
         device = self.device
         vk = device.vk
@@ -362,8 +374,13 @@ class WorldTracer:
             history_stride += REFLECTION_BYTES_PER_PIXEL
         history_size = width * height * history_stride
         groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
-        if history_size > self.properties.limits.maxStorageBufferRange or any(
-            groups[axis] > self.properties.limits.maxComputeWorkGroupCount[axis]
+        upscaling = output_size != (width, height)
+        output_pixels = output_size[0] * output_size[1]
+        upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
+        output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
+        if max(history_size, upscale_size) > self.properties.limits.maxStorageBufferRange or any(
+            max(groups[axis], output_groups[axis])
+            > self.properties.limits.maxComputeWorkGroupCount[axis]
             for axis in range(3)
         ):
             raise ValueError("Trace resolution exceeds Vulkan device buffer or dispatch limits")
@@ -371,20 +388,38 @@ class WorldTracer:
         usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         with vulkan_errors(vk), ExitStack() as resources:
             output = resources.enter_context(
-                allocate_buffer(device, size, usage, host_visible=True),
+                allocate_buffer(device, output_pixels * 4, usage, host_visible=True),
             )
             history = [
                 resources.enter_context(allocate_buffer(device, history_size, usage))
                 for _ in range(2)
             ]
-            storage = (output, self.world, self.textures, self.light_polygons)
+            low = (
+                resources.enter_context(allocate_buffer(device, size * 2, usage))
+                if upscaling else output
+            )
+            storage = (low, self.world, self.textures, self.light_polygons)
+            shaders: tuple[bytes, ...] = (self.trace_shader, self.resolve_shader)
+            sets: tuple[tuple[Buffer, ...], ...] = (
+                (*storage, history[0], history[1]), (*storage, history[1], history[0]),
+            )
+            if upscaling:
+                display = [
+                    resources.enter_context(allocate_buffer(device, upscale_size, usage))
+                    for _ in range(2)
+                ]
+                shaders += (self.upscale_shader.read_bytes(),)
+                sets = (
+                    (*sets[0], output, display[0], display[1]),
+                    (*sets[1], output, display[1], display[0]),
+                )
             # Both shaders share the two descriptor sets that swap current and old history.
             passes = create_query_pipelines(
                 device,
                 resources,
                 self.scene,
-                (self.trace_shader, self.resolve_shader),
-                ((*storage, history[0], history[1]), (*storage, history[1], history[0])),
+                shaders,
+                sets,
                 reflections=self.has_specular,
             )
             self.frame_resources.close()
@@ -392,11 +427,14 @@ class WorldTracer:
         self.output = output
         self.passes = passes
         self.groups = groups
+        self.upscale_groups = output_groups if upscaling else None
+        self.output_size = output_size
         self.width, self.height = width, height
         self.previous_frame = None
         self.history_count = 0
         self.history_buffer = 0
         self.sample_index = 0
+        self.previous_jitter = (0.0, 0.0)
 
     def _upload(self, lifetime: ExitStack, data: bytes, reserve: int = 0) -> Buffer:
         buffer = lifetime.enter_context(
@@ -564,6 +602,8 @@ class WorldTracer:
         frame[HISTORY_ROW, 1] = denoise
         frame[-1, 0] = self.has_normal_maps
         frame[-1, 1] = self.has_specular and reflections
+        if self.upscale_groups is not None:
+            frame[-1, 2:4] = self.output_size
         frame_data = frame.tobytes()
         stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:
@@ -571,21 +611,37 @@ class WorldTracer:
                 previous = np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
                 # Changing brushes can invalidate lighting far beyond their silhouettes.
                 mode = (
-                    HistoryMode.RESET if scene_changed else _history_mode(frame, previous, denoise)
+                    HistoryMode.RESET if scene_changed else _history_mode(
+                        frame, previous, denoise or self.upscale_groups is not None,
+                    )
                 )
+                if self.upscale_groups is not None and mode == HistoryMode.STATIC:
+                    mode = HistoryMode.REPROJECT
                 if scene_changed and denoise and not np.array_equal(frame[:4], previous[:4]):
                     frame[HISTORY_ROW, 3] = 1
                 if mode != HistoryMode.RESET:
                     frame[HISTORY_ROW, 0] = mode
                     frame[HISTORY_ROW, 2] = self.sample_index
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5] = previous[:4]
+                    # The camera rows' spare components carry subpixel offsets.
+                    frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
                 else:
                     self.sample_index = 0
-            trace, resolve = self.passes[self.history_buffer]
+            trace, resolve, *display = self.passes[self.history_buffer]
+            upscale = None
+            if self.upscale_groups is not None:
+                jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
+                frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
+                frame[HISTORY_ROW + 3 : HISTORY_ROW + 5, 3] = self.previous_jitter
+                upscale = display[0], self.upscale_groups
             with vulkan_errors(self.device.vk):
                 with self.world.mapped() as mapped:
                     mapped[:FRAME_BYTES] = frame.tobytes()
-                dispatch_query(self.device, trace, self.groups, self.builds, resolve)
+                dispatch_query(
+                    self.device, trace, self.groups, self.builds, resolve, upscale=upscale,
+                )
+            if upscale is not None:
+                self.previous_jitter = jitter
             self.builds = None
             for geometry in self.retired_aliases:
                 geometry.resources.close()

@@ -171,6 +171,12 @@ secondary rays. Use `2` to also show eligible opaque MD2s in the traced
 camera view, or `0` to restore GL3 model color. The default is 0. The
 mode takes effect on the next frame.
 
+Use `set rtx_upscale 1` to reconstruct a viewport-sized image while ray
+tracing at `rtx_scale`. It defaults to 0 and can be toggled live. At
+100% render scale, the renderer presents the native trace directly.
+For the headless preview, `--size 320 200 --upscale 640 400` uses eight
+jittered frames to produce a 640×400 PNG.
+
 For Q2RTX world textures, run `set rtx_media /path/to/q2rtx_media.pkz`
 and `vid_restart`. The preview reads the archive separately from the
 engine filesystem. Set `rtx_media` to an empty string and restart to
@@ -193,6 +199,7 @@ shader_dir=quake2/client/renderer/vulkan/shaders
 glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangle.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
 ```
 
 ## Progress
@@ -295,9 +302,33 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
   validated 689-frame RTX 3090 run, mode 0 measured 78.4–81.2 fps,
   mode 1 measured 66.5 fps and mode 2 measured 63.8 fps. The first
   three measurements overlapped the trailing game smoke check.
+- **Variance-guided diffuse reconstruction.** Moving frames reproject
+  a bilinear history footprint and discard taps with incompatible
+  normals, material colors or surface planes. The spatial filter
+  spreads short histories over a wider area, then uses luminance
+  variance to preserve lighting edges once history has accumulated.
+  The second moment fits in existing history storage. Emission and
+  base textures stay unfiltered. This uses parts of the SVGF approach
+  within the preview's existing trace and resolve passes.
+  Against a 64-frame unfiltered reference, the final frames of two
+  moving `base1` interior paths improved from 0.577 to 0.532 and
+  from 0.567 to 0.493 RGB RMSE on the 8-bit output. The unfiltered
+  captures were byte-identical. A moving-camera occlusion test
+  confirmed that a newly exposed wall starts fresh histories while
+  visible neighbors reuse theirs on the RTX 3090 and Mesa lavapipe.
+  Validated RTX 3090 timedemos ran at 82.5–85.5 fps before and
+  83.3–85.6 fps after.
+- **Temporal upscaling.** An optional viewport-sized Vulkan pass combines
+  jittered low-resolution samples and reprojects display history through
+  the previous camera. Surface depth and normals guide spatial filtering
+  and history rejection. The current neighborhood bounds the reused color.
+  Camera cuts, changing lights and moving traced instances reset the history.
+  GL3 presents the reconstructed image alongside the remaining raster
+  effects. This is the preview's first temporal upscaler.
 - **Remaining.** Native Vulkan presentation, smooth animated model normals,
-  full Q2RTX material and shader layouts, per-cluster light lists, and the
-  Q2RTX SVGF reconstruction passes remain to be ported. The C reference builds
+  full Q2RTX material and shader layouts, per-cluster light lists, the
+  other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
+  The C reference builds
   ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
   for its ray-query path.
   The preview uses its own shader and a global emissive triangle
@@ -335,3 +366,8 @@ type checks, the engine-only static scan, the Yamagi harnesses and the
 game-data smoke cases. The unscoped static check reported the existing
 local OpenGL example import errors. Vulkan validation covered the
 synthetic scene on the RTX 3090 and Mesa lavapipe.
+
+The diffuse reconstruction change passed all 1,025 unit tests,
+the type checks, Ruff, the Yamagi harnesses, and the game-data smoke
+cases. The engine-only static scan passed. The full-tree scan still
+reports import errors in the existing local OpenGL examples.

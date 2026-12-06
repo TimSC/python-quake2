@@ -72,6 +72,7 @@ class PreviewRenderer(Gl3Renderer):
         self.traced_brushes: set[int] = set()
         self.trace_scale: Cvar = imports.cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
         self.denoise: Cvar = imports.cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
+        self.upscale: Cvar = imports.cvar_get("rtx_upscale", "0", CVAR_ARCHIVE)
         self.reflections: Cvar = imports.cvar_get("rtx_reflections", "1", CVAR_ARCHIVE)
         self.media_pack: Cvar = imports.cvar_get("rtx_media", "", CVAR_ARCHIVE)
         self.alias_shadows: Cvar = imports.cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
@@ -250,7 +251,8 @@ class PreviewRenderer(Gl3Renderer):
         )
         try:
             width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
-            self.tracer.resize(width, height)
+            display_size = (refdef.width, refdef.height) if self.upscale.value else None
+            self.tracer.resize(width, height, output_size=display_size)
             pixels = self.tracer.frame(
                 camera,
                 dynamic_lights(refdef),
@@ -267,6 +269,7 @@ class PreviewRenderer(Gl3Renderer):
             return
 
         self.set_gl_2d()
+        width, height = self.tracer.output_size
         self.draw_stretch_raw(
             refdef.x,
             refdef.y,

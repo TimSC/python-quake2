@@ -21,7 +21,7 @@ struct SurfaceSample {
     vec4 lighting;
     vec4 normal_distance;
     vec4 color;
-    vec4 emission;
+    vec4 emission;  // Emissive RGB and the diffuse luminance second moment.
 };
 
 layout(std430, set = 0, binding = 5) readonly buffer History {
@@ -48,39 +48,81 @@ void main() {
     }
     vec3 reflection = specular.rgb;
     float depth = center.normal_distance.w;
-    if (depth >= 0.0 && history_info.y != 0.0) {
+    bool upscaling = material_info.z > 0.0;
+    bool filter_lighting = depth >= 0.0 && history_info.y != 0.0;
+    vec3 normal = center.normal_distance.xyz;
+    vec3 camera_ray;
+    float plane_depth = 0.0;
+    if (depth >= 0.0 && (filter_lighting || upscaling)) {
+        vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+        vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+        camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
+        plane_depth = dot(normalize(camera_ray), normal) * depth;
+    }
+    if (upscaling) {
+        // Display pixels sharing a trace sample also share its plane distance.
+        pixels[size.x * size.y + index] = floatBitsToUint(plane_depth);
+    }
+    if (filter_lighting) {
         float weights = 1.0;
         float reflection_weights = 1.0;
-        for (int y = -2; y <= 2; ++y) {
-            for (int x = -2; x <= 2; ++x) {
-                ivec2 p = pixel + ivec2(x, y);
-                if ((x == 0 && y == 0) || abs(x) + abs(y) > 2 || any(lessThan(p, ivec2(0))) ||
-                    any(greaterThanEqual(p, size))) {
-                    continue;
-                }
-                int neighbor = p.y * size.x + p.x;
-                SurfaceSample sample_value = history[neighbor];
-                float neighbor_depth = sample_value.normal_distance.w;
-                float alignment = dot(center.normal_distance.xyz, sample_value.normal_distance.xyz);
-                if (neighbor_depth < 0.0 || alignment < 0.95) {
-                    continue;
-                }
-                // Reject depth discontinuities and keep strong material boundaries.
-                float depth_delta = abs(depth - neighbor_depth) / max(2.0, depth * 0.05);
-                float color_delta = length(center.color.rgb - sample_value.color.rgb);
-                float weight = exp(-depth_delta - 2.0 * color_delta) /
-                               (1.0 + 0.35 * float(x * x + y * y));
-                lighting += sample_value.lighting.rgb * weight;
-                weights += weight;
-                // Keep mirror detail, only smoothing neighboring rough reflections.
-                if (SPECULAR_PIPELINE && specular.w > 0.18) {
-                    vec4 neighbor_reflection = reflection_history[reflection_start + neighbor];
-                    if (neighbor_reflection.w > 0.18) {
-                        float reflection_weight = weight * max(0.0, 1.0 - 4.0 *
-                            abs(specular.w - neighbor_reflection.w));
-                        reflection += neighbor_reflection.rgb * reflection_weight;
-                        reflection_weights += reflection_weight;
-                    }
+        const ivec2 offsets[12] = ivec2[12](
+            ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1),
+            ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1),
+            ivec2(-2, 0), ivec2(2, 0), ivec2(0, -2), ivec2(0, 2)
+        );
+        vec3 ray_x = right.xyz * (2.0 / float(size.x));
+        vec3 ray_y = -up.xyz * (2.0 / float(size.y));
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        float mean = dot(lighting, luma);
+        float variance = max(0.0, center.emission.w - mean * mean);
+        // Widen the low-history footprint after motion or disocclusion.
+        int spacing = center.lighting.w < 7.0 ? 2 : 1;
+        for (int tap = 0; tap < 12; ++tap) {
+            ivec2 offset = offsets[tap] * (tap >= 8 ? spacing : 1);
+            ivec2 p = pixel + offset;
+            if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size))) {
+                continue;
+            }
+            int neighbor = p.y * size.x + p.x;
+            SurfaceSample sample_value = history[neighbor];
+            float neighbor_depth = sample_value.normal_distance.w;
+            float alignment = dot(normal, sample_value.normal_distance.xyz);
+            if (neighbor_depth < 0.0 || alignment < 0.95) {
+                continue;
+            }
+            // Measure separation across the surface plane, so oblique walls
+            // can share samples without blurring across parallel surfaces.
+            vec3 ray = normalize(camera_ray + ray_x * float(offset.x) + ray_y * float(offset.y));
+            float plane_delta = abs(dot(ray, normal) * neighbor_depth - plane_depth);
+            float tolerance = max(1.0, abs(plane_depth) * 0.015);
+            if (plane_delta > 3.0 * tolerance) {
+                continue;
+            }
+            float color_delta = distance(center.color.rgb, sample_value.color.rgb);
+            float weight = exp(-plane_delta / tolerance - 2.0 * color_delta) /
+                           (1.0 + 0.35 * float(dot(vec2(offsets[tap]), vec2(offsets[tap]))));
+            // Weak history cannot distinguish a lighting edge from a noisy sample.
+            float diffuse_weight = weight;
+            if (min(center.lighting.w, sample_value.lighting.w) >= 3.0) {
+                float neighbor_mean = dot(sample_value.lighting.rgb, luma);
+                float neighbor_variance = max(0.0, sample_value.emission.w -
+                                                   neighbor_mean * neighbor_mean);
+                float noise = sqrt(variance / center.lighting.w +
+                                   neighbor_variance / sample_value.lighting.w);
+                diffuse_weight *= exp(-abs(mean - neighbor_mean) /
+                                      (0.04 + 0.15 * mean + 2.0 * noise));
+            }
+            lighting += sample_value.lighting.rgb * diffuse_weight;
+            weights += diffuse_weight;
+            // Keep mirrors sharp, and keep the existing local radius for rough reflections.
+            if (SPECULAR_PIPELINE && specular.w > 0.18 && (tap < 8 || spacing == 1)) {
+                vec4 neighbor_reflection = reflection_history[reflection_start + neighbor];
+                if (neighbor_reflection.w > 0.18) {
+                    float reflection_weight = weight * max(0.0, 1.0 - 4.0 *
+                        abs(specular.w - neighbor_reflection.w));
+                    reflection += neighbor_reflection.rgb * reflection_weight;
+                    reflection_weights += reflection_weight;
                 }
             }
         }

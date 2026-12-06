@@ -32,7 +32,7 @@ struct SurfaceSample {
     vec4 lighting;
     vec4 normal_distance;
     vec4 color;
-    vec4 emission;
+    vec4 emission;  // Emissive RGB and the diffuse luminance second moment.
 };
 
 layout(std430, set = 0, binding = 5) writeonly buffer History {
@@ -53,48 +53,88 @@ layout(std430, set = 0, binding = 6) readonly buffer PreviousReflectionHistory {
     vec4 previous_reflection_history[];
 };
 
-float accumulate_history(
-    uint index, uvec2 size, vec3 point, vec4 guide, vec3 color, inout vec3 lighting
-) {
+float luminance(vec3 light) {
+    return dot(light, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec4 reproject_history(uvec2 size, vec3 relative, vec4 guide, vec3 color,
+                       out float moment) {
+    moment = 0.0;
+    float forward_distance = dot(relative, previous_forward.xyz);
+    if (guide.w < 0.0 || forward_distance <= 0.0) {
+        return vec4(0.0);
+    }
+    vec3 horizontal = previous_right.xyz;
+    vec3 vertical = previous_up.xyz;
+    vec2 ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
+                    -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
+    vec2 past_jitter = vec2(previous_right.w, previous_up.w);
+    vec2 raster = (0.5 * ndc + 0.5) * vec2(size) - 0.5 - past_jitter;
+    if (any(lessThan(raster, vec2(-0.5))) ||
+        any(greaterThanEqual(raster, vec2(size) - 0.5))) {
+        return vec4(0.0);
+    }
+    ivec2 base = ivec2(floor(raster));
+    vec2 fraction = fract(raster);
+    float plane_distance = dot(guide.xyz, relative);
+    float tolerance = max(1.0, abs(plane_distance) * 0.015);
+    vec4 history_sum = vec4(0.0);
+    float weight_sum = 0.0;
+    for (int tap = 0; tap < 4; ++tap) {
+        ivec2 offset = ivec2(tap & 1, tap >> 1);
+        ivec2 pixel = base + offset;
+        if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, ivec2(size)))) {
+            continue;
+        }
+        SurfaceSample sample_value = previous_history[pixel.y * int(size.x) + pixel.x];
+        if (sample_value.normal_distance.w < 0.0 ||
+            dot(sample_value.normal_distance.xyz, guide.xyz) < 0.95 ||
+            distance(sample_value.color.rgb, color) > 0.35) {
+            continue;
+        }
+        vec2 sample_ndc = 2.0 * (vec2(pixel) + 0.5 + past_jitter) / vec2(size) - 1.0;
+        vec3 ray = normalize(previous_forward.xyz + horizontal * sample_ndc.x
+                                                  - vertical * sample_ndc.y);
+        float sample_plane = dot(ray, guide.xyz) * sample_value.normal_distance.w;
+        if (abs(sample_plane - plane_distance) > tolerance) {
+            continue;
+        }
+        vec2 bilinear = mix(1.0 - fraction, fraction, vec2(offset));
+        float weight = bilinear.x * bilinear.y;
+        history_sum += weight * sample_value.lighting;
+        moment += weight * sample_value.emission.w;
+        weight_sum += weight;
+    }
+    // A tiny surviving bilinear footprint is unreliable at a disocclusion.
+    if (weight_sum < 0.25) {
+        return vec4(0.0);
+    }
+    moment /= weight_sum;
+    return history_sum / weight_sum;
+}
+
+float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 color,
+                         inout vec3 lighting, out float moment) {
+    float lum = luminance(lighting);
+    moment = lum * lum;
     if (history_info.x == 0.0) {
         return 1.0;
     }
+    float previous_moment;
+    vec4 previous_light;
     float limit = 63.0;
     if (history_info.x == 2.0) {
-        if (guide.w < 0.0) {
-            return 1.0;
-        }
-        vec3 relative = point - previous_origin.xyz;
-        float forward_distance = dot(relative, previous_forward.xyz);
-        if (forward_distance <= 0.0) {
-            return 1.0;
-        }
-        vec3 previous_horizontal = previous_right.xyz;
-        vec3 previous_vertical = previous_up.xyz;
-        vec2 previous_ndc = vec2(
-            dot(relative, previous_horizontal) / dot(previous_horizontal, previous_horizontal),
-            -dot(relative, previous_vertical) / dot(previous_vertical, previous_vertical)
-        ) / forward_distance;
-        vec2 uv = 0.5 * previous_ndc + 0.5;
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
-            return 1.0;
-        }
-        uvec2 pixel = min(uvec2(uv * vec2(size)), size - 1u);
-        index = pixel.y * size.x + pixel.x;
-        SurfaceSample previous = previous_history[index];
-        float expected_depth = length(relative);
-        if (previous.normal_distance.w < 0.0 ||
-            abs(previous.normal_distance.w - expected_depth) > max(1.5, expected_depth * 0.02) ||
-            dot(previous.normal_distance.xyz, guide.xyz) < 0.95 ||
-            distance(previous.color.rgb, color) > 0.35) {
-            return 1.0;
-        }
-        // Favor fresh samples during motion to limit trails at edges.
+        previous_light = reproject_history(size, point - previous_origin.xyz, guide, color,
+                                           previous_moment);
         limit = 5.0;
+    } else {
+        SurfaceSample previous = previous_history[index];
+        previous_light = previous.lighting;
+        previous_moment = previous.emission.w;
     }
-    SurfaceSample previous = previous_history[index];
-    float count = min(previous.lighting.w, limit) + 1.0;
-    lighting = mix(previous.lighting.rgb, lighting, 1.0 / count);
+    float count = min(previous_light.w, limit) + 1.0;
+    lighting = mix(previous_light.rgb, lighting, 1.0 / count);
+    moment = mix(previous_moment, moment, 1.0 / count);
     return count;
 }
 
@@ -419,7 +459,8 @@ void main() {
         return;
     }
     uint index = pixel.y * size.x + pixel.x;
-    vec2 sample_position = 2.0 * (vec2(pixel) + 0.5) / vec2(size) - 1.0;
+    vec2 jitter = vec2(previous_origin.w, previous_forward.w);
+    vec2 sample_position = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
     vec3 direction = normalize(forward_height.xyz + right.xyz * sample_position.x
                                                   - up.xyz * sample_position.y);
     vec3 origin = origin_width.xyz;
@@ -472,9 +513,10 @@ void main() {
                                           -direction, color, seed);
         }
     }
-    float history_count = accumulate_history(index, size, point, guide, color, lighting);
+    float moment;
+    float history_count = accumulate_history(index, size, point, guide, color, lighting, moment);
     history[index] = SurfaceSample(
-        vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, 0.0)
+        vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, moment)
     );
     if (SPECULAR_PIPELINE && material_info.y != 0.0) {
         // Reflection data follows diffuse history only for maps with specular materials.
