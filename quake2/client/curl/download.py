@@ -14,17 +14,19 @@ or later.
 import functools
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import pycurl
 
-from quake2.client import download, main
 from quake2.client import state as client_h
 from quake2.client.curl import qcurl
 from quake2.engine import filesystem, printing, protocol, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 MAX_HTTP_HANDLES = 4
 MAX_URL = 576  # the C's buffers, the strings cut to fit
@@ -141,7 +143,8 @@ def _progress(handle: DownloadHandle, total: int, now: int, uptotal: int, upnow:
 class HttpDownloads:
     """The download queue, the transfers and the server they come from."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.cvars = HttpCvars()
         self.quirks = Quirks()
         self.queue: list[QueuedFile] = []
@@ -209,7 +212,7 @@ class HttpDownloads:
     def cancel(self, permanent: bool) -> None:
         """Drops the files not started; permanently, no more from this server."""
         if permanent:
-            main.client.precacher.reset()
+            self.client.precacher.reset()
             self.abort = Abort.HARD
         else:
             self.abort = Abort.SOFT
@@ -301,7 +304,7 @@ class HttpDownloads:
         elif game_local:
             exists = engine.filesystem.file_in_gamedir(path)
         else:
-            download.check_or_download(path)
+            self.client.precacher.check_or_download(path)
             return
         if not exists:
             self.queue_file(path)
@@ -505,8 +508,9 @@ class HttpDownloads:
                 self.server_retry = self.server
                 self.server = ""
         # a file list or a map may have named more files
-        if main.cls.state == client_h.ConnectionState.CONNECTED and not self.pending():
-            download.request_next_download()
+        connected = self.client.persistent.state == client_h.ConnectionState.CONNECTED
+        if connected and not self.pending():
+            self.client.precacher.request_next_download()
 
     def run(self) -> None:
         """Drives cURL; every frame, or it starves."""

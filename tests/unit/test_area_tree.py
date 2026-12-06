@@ -9,6 +9,9 @@ import quake2.platform.system  # noqa: F401
 from quake2.game import edict
 from quake2.server import world
 
+# the area tree needs no server
+area = world.World(None)
+
 
 def vec(*v: float) -> np.ndarray:
     return np.array(v, dtype=np.float32)
@@ -26,7 +29,7 @@ class Ent:
 def build() -> world.AreaNode:
     """A world 2048 x 1024 x 512, centred on the origin."""
     root = world._create_area_node(0, vec(-1024, -512, -256), vec(1024, 512, 256))
-    world._root = root
+    area.root = root
     return root
 
 
@@ -38,7 +41,7 @@ def leaves(node: world.AreaNode) -> list[world.AreaNode]:
 
 def place(ent: Ent) -> None:
     """Links ent into the node it fits in, as link_edict does after its box."""
-    node = world._root
+    node = area.root
     while node.axis != -1:
         if ent.absmin[node.axis] > node.dist:
             node = node.children[0]
@@ -69,11 +72,11 @@ def test_find_touching_entities_in_tree_order():
     for e in (crossing, east, west):
         place(e)
 
-    found = world.find_area_edicts(vec(-600, 0, 0), vec(600, 200, 8), 100, 1)
+    found = area.find_area_edicts(vec(-600, 0, 0), vec(600, 200, 8), 100, 1)
     # the node's own entities first, then the front (high) side, then the back
     assert [e.name for e in found] == ["crossing", "east", "west"]
 
-    found = world.find_area_edicts(vec(490, 90, 0), vec(530, 130, 8), 100, 1)
+    found = area.find_area_edicts(vec(490, 90, 0), vec(530, 130, 8), 100, 1)
     assert [e.name for e in found] == ["east"]
 
 
@@ -84,11 +87,11 @@ def test_triggers_and_solids_are_separate_and_inactive_ones_skipped():
     place(trigger)
     place(solid)
     box = (vec(-1, -1, -1), vec(9, 9, 9))
-    assert [e.name for e in world.find_area_edicts(*box, 100, 1)] == ["solid"]
-    assert [e.name for e in world.find_area_edicts(*box, 100, 2)] == ["trigger"]
+    assert [e.name for e in area.find_area_edicts(*box, 100, 1)] == ["solid"]
+    assert [e.name for e in area.find_area_edicts(*box, 100, 2)] == ["trigger"]
 
     solid.solid = edict.SOLID_NOT  # deactivated, though still linked
-    assert world.find_area_edicts(*box, 100, 1) == []
+    assert area.find_area_edicts(*box, 100, 1) == []
 
 
 def test_unlink_removes_only_that_entity():
@@ -99,7 +102,7 @@ def test_unlink_removes_only_that_entity():
     place(b)
     world.unlink_edict(a)
     assert a.area.prev is None
-    assert [e.name for e in world.find_area_edicts(vec(0, 0, 0), vec(8, 8, 8), 100, 1)] == ["b"]
+    assert [e.name for e in area.find_area_edicts(vec(0, 0, 0), vec(8, 8, 8), 100, 1)] == ["b"]
     world.unlink_edict(a)  # not linked: nothing happens
 
 
@@ -107,5 +110,5 @@ def test_area_edicts_fills_the_games_list():
     build()
     place(Ent("a", vec(0, 0, 0), vec(8, 8, 8)))
     out = [None] * 4
-    assert world.area_edicts(vec(0, 0, 0), vec(8, 8, 8), out, 4, 1) == 1
+    assert area.area_edicts(vec(0, 0, 0), vec(8, 8, 8), out, 4, 1) == 1
     assert out[0].name == "a" and out[1] is None

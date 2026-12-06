@@ -17,7 +17,8 @@ def T(): return time.time() - st["t0"] if st["t0"] else 0
 pass
 from quake2.engine import shared
 from quake2.server import entities
-from quake2.server import init
+from quake2.server import context
+from quake2.server import main as server_main
 o_tr = g_main.game.gi
 _trace_log = []
 def wrap_trace():
@@ -29,65 +30,68 @@ def wrap_trace():
 		return r
 	g_main.game.gi.trace = tr
 o_fb = weapon.fire_blaster
-def fire_blaster(self, start, dir, damage, speed, effect, hyper):
+def fire_blaster(game, self, start, dir, damage, speed, effect, hyper):
 	n_before = g_main.game.exports.num_edicts
-	o_fb(self, start, dir, damage, speed, effect, hyper)
+	o_fb(game, self, start, dir, damage, speed, effect, hyper)
 	st["fired"] += 1
 	# find the bolt just spawned
 	for i in range(1, g_main.game.exports.num_edicts):
 		e = g_main.game.edicts[i]
 		if e.inuse and e.classname == "bolt" and id(e) not in [b["id"] for b in st["bolts"].values() if b["alive"]]:
 			st["seq"] += 1
-			st["bolts"][st["seq"]] = {"id": id(e), "num": i, "alive": True, "t": T(), "sent": 0, "recv": 0, "end": None}
-			print("fire: %.2f bolt %d spawned edict %d origin %s" % (T(), st["seq"], i, [round(float(x)) for x in e.s.origin]))
+			st["bolts"][st["seq"]] = {"id": id(e), "num": i, "alive": True, "t": T(), "sent": 0, "recv": 0,
+                             "end": None}
+			print("fire: %.2f bolt %d spawned edict %d origin %s" % (T(), st["seq"], i,
+                                                            [round(float(x)) for x in e.s.origin]))
 			break
 	else:
 		print("fire: %.2f fire_blaster called but no live bolt found (freed immediately?)" % T())
 weapon.fire_blaster = fire_blaster
 
 o_free = utils.free_edict
-def free_edict(ed):
+def free_edict(game, ed):
 	for k, b in st["bolts"].items():
 		if b["alive"] and b["id"] == id(ed):
 			b["alive"] = False; b["end"] = T()
-			print("fire: %.2f bolt %d freed after %.2fs sent-in-frames %d received %d" % (T(), k, b["end"] - b["t"], b["sent"], b["recv"]))
-	return o_free(ed)
+			print("fire: %.2f bolt %d freed after %.2fs sent-in-frames %d received %d" % (T(), k,
+                                                                                 b["end"] - b["t"], b["sent"], b["recv"]))
+	return o_free(game, ed)
 utils.free_edict = free_edict
 
 o_think = p_client.client_think
-def ClientThink(ent, ucmd):
-	if main.cls.state.name == "ACTIVE":
+def ClientThink(game, ent, ucmd):
+	if main.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time(); wrap_trace()
 		if T() > 1 and T() < 5:
 			ucmd.buttons |= shared.BUTTON_ATTACK
-	o_think(ent, ucmd)
+	o_think(game, ent, ucmd)
 	if st["t0"] and T() > 8:
 		print("fire: done fired %d bolts tracked %d" % (st["fired"], len(st["bolts"])))
 		sys.stdout.flush(); os._exit(0)
 p_client.client_think = ClientThink
 
-o_build = entities.build_client_frame
-def SV_BuildClientFrame(cl):
-	o_build(cl)
-	frame = cl.frames[init.sv.framenum & 15]
+o_build = entities.ClientFrames.build_client_frame
+def SV_BuildClientFrame(self, cl):
+	o_build(self, cl)
+	frame = cl.frames[server_main.server.level.framenum & 15]
 	nums = set()
 	for i in range(frame.num_entities):
-		s = init.svs.client_entities[(frame.first_entity + i) % init.svs.num_client_entities]
+		s = server_main.server.persistent.client_entities[(frame.first_entity + i) % server_main.server.persistent.num_client_entities]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["sent"] += 1
-entities.build_client_frame = SV_BuildClientFrame
+entities.ClientFrames.build_client_frame = SV_BuildClientFrame
 
-o_cf = main.run_frame
+o_cf = main.client.run_frame
 def CL_Frame(*args):
 	o_cf(*args)
-	if main.cls.state.name != "ACTIVE": return
-	fr = main.cl.frame
+	if main.client.persistent.state.name != "ACTIVE": return
+	fr = main.client.level.frame
 	nums = set()
 	for i in range(fr.num_entities):
 		s = main.client.parse_entities[(fr.parse_entities + i) & (state.MAX_PARSE_ENTITIES - 1)]
 		nums.add(s.number)
 	for b in st["bolts"].values():
 		if b["alive"] and b["num"] in nums: b["recv"] += 1
-main.run_frame = CL_Frame
+main.client.run_frame = CL_Frame
 system.main()

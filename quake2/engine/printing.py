@@ -11,13 +11,14 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from quake2.client import console, main, network
 from quake2.engine import errors, filesystem, shared
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.server import main as sv_main
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 MAXPRINTMSG = 4096
 
@@ -31,7 +32,8 @@ class ConsoleOutput:
     console, one terminal and one log, whether the client or the server
     prints."""
 
-    def __init__(self) -> None:
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
         self.logfile: Any = None
         self.logfile_active: Any = None  # the logfile cvar: 1 buffered, 2 flushed, 3 appended
         self.color_terminal: Any = None  # the colorterminal cvar
@@ -41,6 +43,10 @@ class ConsoleOutput:
         self.rd_buffer: str | None = None
         self.rd_buffersize = 0
         self.rd_flush: Callable[[int, str], None] | None = None
+        # an error being handled, and its message: an error while one is
+        # handled ends the process
+        self.in_error = False
+        self.error_message = ""
 
     def begin_redirect(self, target: int, buffersize: int,
                        flush: Callable[[int, str], None]) -> None:
@@ -59,8 +65,8 @@ class ConsoleOutput:
         self.rd_flush = None
 
     def vprintf(self, print_level: int, fmt: str, args: tuple) -> None:
-        if print_level == shared.PRINT_DEVELOPER and (engine.frame_cvars.developer is None
-                                                      or not engine.frame_cvars.developer.value):
+        developer = self.engine.frame_cvars.developer
+        if print_level == shared.PRINT_DEVELOPER and (developer is None or not developer.value):
             return  # don't confuse non-developers with techie stuff...
         msg = (fmt % args) if args else fmt
         msg = msg[:MAXPRINTMSG - 1]
@@ -72,7 +78,7 @@ class ConsoleOutput:
             self.rd_buffer += msg
             return
 
-        console.console_print(msg)
+        engine.client.console.console_print(msg)
 
         # the terminal: the colour marker skipped where it shows colours, the
         # unprintable characters replaced
@@ -103,11 +109,6 @@ class ConsoleOutput:
         if self.logfile is not None:
             self.logfile.close()
             self.logfile = None
-
-
-_server_state = 0  # Com_SetServerState's: the process's, as the C's global
-_error_message = ""  # the last error's, for a recursive one
-_error_recursive = False
 
 
 def begin_redirect(target: int, buffersize: int, flush: Callable[[int, str], None]) -> None:
@@ -156,42 +157,40 @@ def error(code: int, fmt: str, *args: Any) -> None:
     game down and raises (the frame loop catches it, as the C's longjmp);
     a fatal one ends the process."""
     output = engine.output
-    global _error_message, _error_recursive
-
-    if _error_recursive:
-        system.error(f"recursive error after: {_error_message}")
-    _error_recursive = True
+    if output.in_error:
+        system.error(f"recursive error after: {output.error_message}")
+    output.in_error = True
     msg = ((fmt % args) if args else fmt)[:MAXPRINTMSG - 1]
-    _error_message = msg
+    output.error_message = msg
 
     if code == shared.ERR_DISCONNECT:
-        network.drop()
-        _error_recursive = False
+        engine.client.connection.drop()
+        output.in_error = False
         raise errors.DisconnectError(msg)
     if code == shared.ERR_DROP:
         printf("********************\nERROR: %s\n********************\n", msg)
-        sv_main.shutdown(f"Server crashed: {msg}\n", False)
-        network.drop()
-        _error_recursive = False
+        engine.server.shutdown(f"Server crashed: {msg}\n", False)
+        engine.client.connection.drop()
+        output.in_error = False
         raise errors.DropError(msg)
 
-    sv_main.shutdown(f"Server fatal crashed: {msg}\n", False)
-    main.shutdown()
+    engine.server.shutdown(f"Server fatal crashed: {msg}\n", False)
+    engine.client.shutdown()
     output.close_log()
     system.error(msg)
-    _error_recursive = False
+    output.in_error = False
 
 
 def quit_game() -> None:
     printf("\n----------- shutting down ----------\n")
-    sv_main.shutdown("Server quit\n", False)
+    engine.server.shutdown("Server quit\n", False)
     system.quit_game()
 
 
 def server_state() -> int:
-    return _server_state
+    """The server's state (Com_ServerState), for the client and the menus."""
+    return engine.frame_state.server_state
 
 
 def set_server_state(state: int) -> None:
-    global _server_state
-    _server_state = state
+    engine.frame_state.server_state = state

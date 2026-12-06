@@ -9,6 +9,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game.monsters import ai, common
 from quake2.game import local
 from quake2.game.monsters.animation import Move, frames
@@ -22,7 +23,7 @@ def entity(**fields):
     info = SimpleNamespace(aiflags=0, attack=None, melee=None, attack_finished=0.0,
                            attack_state=0, checkattack=None, currentmove=None, sight=None,
                            search_time=0.0, last_sighting=vec(), trail_time=0.0, pausetime=0.0,
-                           stand=lambda e: None, run=lambda e: None, walk=lambda e: None)
+                           stand=lambda game, e: None, run=lambda game, e: None, walk=lambda game, e: None)
     ent = SimpleNamespace(s=SimpleNamespace(origin=vec(), angles=vec(), old_origin=vec(),
                                             renderfx=0, effects=0, skinnum=0, frame=0),
                           monsterinfo=info, enemy=None, oldenemy=None, goalentity=None,
@@ -51,10 +52,10 @@ def world(monkeypatch):
                          sound=lambda ent, ch, snd, *a: log.append(snd),
                          soundindex=lambda name: name, dprintf=lambda *a: log.append(a))
     for module in (ai, common):
-        monkeypatch.setattr(module.main.game, "level", level, raising=False)
-        monkeypatch.setattr(module.main.game, "gi", gi, raising=False)
-        monkeypatch.setattr(module.main.game, "skill", SimpleNamespace(value=1), raising=False)
-        monkeypatch.setattr(module.main.game, "coop", SimpleNamespace(value=0), raising=False)
+        monkeypatch.setattr(main.game, "level", level, raising=False)
+        monkeypatch.setattr(main.game, "gi", gi, raising=False)
+        monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=1), raising=False)
+        monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
     return SimpleNamespace(level=level, gi=gi, clear=clear, log=log, monkeypatch=monkeypatch)
 
 
@@ -66,12 +67,12 @@ def test_an_ambush_monster_waits_to_see_a_player(world):
     world.level.sound_entity_framenum = 100
     seen = []
     ambusher = entity(spawnflags=1)
-    ambusher.monsterinfo.sight = lambda e, other: seen.append(other)
+    ambusher.monsterinfo.sight = lambda game, e, other: seen.append(other)
     # the noise is heard, but an ambush monster must see what made it
     world.gi.trace = lambda *a: SimpleNamespace(fraction=0.5, ent=None)
-    assert not ai.find_target(ambusher)
+    assert not ai.find_target(main.game, ambusher)
     world.gi.trace = lambda *a: world.clear
-    assert ai.find_target(ambusher)
+    assert ai.find_target(main.game, ambusher)
     assert ambusher.enemy is noise and ambusher.monsterinfo.aiflags & local.AI_SOUND_TARGET
     assert seen == []  # no sight sound for a sound
 
@@ -82,54 +83,55 @@ def test_a_monster_sees_a_player_in_front(world):
     world.level.sight_client = player
     seen = []
     monster = entity()
-    monster.monsterinfo.sight = lambda e, other: seen.append(other)
-    assert ai.find_target(monster)
+    monster.monsterinfo.sight = lambda game, e, other: seen.append(other)
+    assert ai.find_target(main.game, monster)
     assert monster.enemy is player and seen == [player] and monster.goalentity is player
     world.level.sight_entity_framenum = 0  # not through the monster that saw it
     behind = entity()
     behind.s.angles[shared.YAW] = 180
-    assert not ai.find_target(behind)  # near, behind, not hostile lately
+    assert not ai.find_target(main.game, behind)  # near, behind, not hostile lately
     player.show_hostile = 11.0
-    assert ai.find_target(behind)  # it just fought: noticed anyway
+    assert ai.find_target(main.game, behind)  # it just fought: noticed anyway
 
 
 def test_good_guys_and_notarget(world):
     player = entity(client=object(), flags=local.FL_NOTARGET)
     world.level.sight_client = player
-    assert not ai.find_target(entity())
+    assert not ai.find_target(main.game, entity())
     player.flags = 0
     good = entity()
     good.monsterinfo.aiflags = local.AI_GOOD_GUY
-    assert not ai.find_target(good)
+    assert not ai.find_target(main.game, good)
 
 
 @pytest.mark.parametrize(("skill", "attack"), [(0, False), (1, True), (3, True)])
 def test_the_default_checkattack(world, monkeypatch, skill, attack):
-    world.monkeypatch.setattr(ai.main.game, "skill", SimpleNamespace(value=skill), raising=False)
+    world.monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=skill), raising=False)
     enemy = entity(client=object())
     monster = entity(enemy=enemy)
-    monster.monsterinfo.attack = lambda e: None
+    monster.monsterinfo.attack = lambda game, e: None
     world.gi.trace = lambda *a: SimpleNamespace(fraction=1.0, ent=enemy)
-    monkeypatch.setattr(ai.main.game, "last_check", local.EnemyCheck(range=local.RANGE_NEAR))
+    monkeypatch.setattr(main.game, "last_check", local.EnemyCheck(range=local.RANGE_NEAR))
     # near: a 0.1 chance, halved in easy and doubled on hard
     monkeypatch.setattr(ai.local, "random", lambda: 0.15)
-    assert ai.check_attack(monster) == (skill >= 2)
+    assert ai.check_attack(main.game, monster) == (skill >= 2)
     monkeypatch.setattr(ai.local, "random", lambda: 0.07)
     monster.monsterinfo.attack_finished = 0.0
-    assert ai.check_attack(monster) == attack
+    assert ai.check_attack(main.game, monster) == attack
     assert (monster.monsterinfo.attack_state == local.AS_MISSILE) == attack
 
 
 def test_a_dead_enemy_is_forgotten(world):
     stood = []
     monster = entity(enemy=entity(health=0, client=object()))
-    monster.monsterinfo.stand = stood.append
-    assert ai.ai_checkattack(monster)
+    monster.monsterinfo.stand = lambda game, x: stood.append(x)
+    assert ai.ai_checkattack(main.game, monster)
     assert monster.enemy is None and stood == [monster]
     assert monster.monsterinfo.pausetime > 1e7  # stands until it sees something
     brutal = entity(enemy=entity(health=-50))
     brutal.monsterinfo.aiflags = local.AI_BRUTAL
-    assert not ai.enemy_is_dead(brutal)  # a brutal monster keeps at a corpse till it's gibs
+    assert not ai.enemy_is_dead(main.game,
+                                brutal)  # a brutal monster keeps at a corpse till it's gibs
 
 
 def test_water_levels(world):
@@ -138,35 +140,36 @@ def test_water_levels(world):
     for surface, level in ((-30, 0), (-20, 1), (10, 2), (40, 3)):
         heights["surface"] = surface
         ent = entity()
-        common.categorize_position(ent)
+        common.categorize_position(main.game, ent)
         assert ent.waterlevel == level, surface
 
 
 def test_drowning_by_the_second(world, monkeypatch):
     hurt = []
     monkeypatch.setattr(common.combat, "deal_damage",
-                        lambda target, inflictor, attacker, *a: hurt.append((inflictor, a[3])))
-    monkeypatch.setattr(common.main.game, "edicts", ["world"], raising=False)
+                        lambda game, target, inflictor, attacker, *a: hurt.append((inflictor,
+                                                                                   a[3])))
+    monkeypatch.setattr(main.game, "edicts", ["world"], raising=False)
     ent = entity(waterlevel=3, air_finished=4.5, flags=local.FL_INWATER,
                  watertype=shared.CONTENTS_WATER)
-    common.world_effects(ent)
+    common.world_effects(main.game, ent)
     assert hurt == [("world", 12)] and ent.pain_debounce_time == 11.0
-    common.world_effects(ent)
+    common.world_effects(main.game, ent)
     assert len(hurt) == 1  # a second between
     fish = entity(flags=local.FL_SWIM | local.FL_INWATER, waterlevel=0, air_finished=0.0)
-    common.world_effects(fish)
+    common.world_effects(main.game, fish)
     assert hurt[-1] == ("world", 15)  # out of water, at most 15
 
 
 def test_starting_a_monster(world, monkeypatch):
-    monkeypatch.setattr(common.main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
-    monkeypatch.setattr(common.main.game, "spawn_temp", SimpleNamespace(item=None), raising=False)
-    monkeypatch.setattr(common.main.game, "g_fix_triggered", SimpleNamespace(value=0),
+    monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=0), raising=False)
+    monkeypatch.setattr(main.game, "spawn_temp", SimpleNamespace(item=None), raising=False)
+    monkeypatch.setattr(main.game, "g_fix_triggered", SimpleNamespace(value=0),
                         raising=False)
     monkeypatch.setattr(common.rand, "randk", lambda: 7)
     monster = entity(spawnflags=common.SPAWN_SIGHT, max_health=0)
     monster.monsterinfo.currentmove = Move(10, 14, frames(None, count=5))
-    assert common.monster_start(monster)
+    assert common.monster_start(main.game, monster)
     assert monster.spawnflags == common.SPAWN_AMBUSH  # the old sight flag
     assert monster.max_health == 100 and world.level.total_monsters == 1
     assert monster.monsterinfo.checkattack is ai.check_attack

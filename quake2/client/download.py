@@ -12,16 +12,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import os
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from q2data import FormatError
 from q2data import md2 as q2md2
-from quake2.client import main, parse, state, view
+from quake2.client import state
 from quake2.engine import filesystem, printing, protocol, shared, text
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.server import context
+from quake2.server import main as server_main
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 # the files of each player: model, weapon model, weapon skin, skin and icon
 PLAYER_FILES = ("{model}/tris.md2", "{model}/weapon.md2", "{model}/weapon.pcx",
@@ -41,6 +44,7 @@ REFUSED_EXTENSIONS = (".dll", ".dylib", ".lib", ".so", ".a")
 class Precacher:
     """Where the checks for a level's files have got to."""
 
+    client: "Client" = field(repr=False, compare=False)
     check: int = 0  # a configstring index, or ENV_CNT and on
     spawncount: int = 0  # the server's, sent back with "begin"
     texture: int = 0  # the next texture to check
@@ -69,7 +73,7 @@ class Precacher:
     def start(self, spawncount: int) -> None:
         self.reset()
         self.spawncount = spawncount
-        request_next_download()
+        self.request_next_download()
 
     def finish_level(self) -> None:
         """The level is done: start the next one from scratch."""
@@ -78,6 +82,336 @@ class Precacher:
         self.gamedir_for_filelist = False
         self.http_second_chance = True
         self.dont_restart_texture_stage = False
+
+    def _filtered(self, filename: str) -> bool:
+        """Whether to skip a file: refused, in cl_nodownload_list, or already here."""
+        reason = refused(filename)
+        if reason:
+            printing.printf("%s", reason)
+            return True
+        for token in self.client.cvars.nodownload_list.string.split(" "):
+            if not token:
+                continue
+            printing.printf("Token: %s\n", token)
+            if text.find_caseless(filename, token):
+                printing.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
+                return True
+        # it exists, no need to download
+        return protocol.file_exists(filename)
+
+    def _request_download(self, name: str) -> None:
+        """Asks the server for a file over the game connection, resuming a partial one."""
+        cls = self.client.persistent
+        cls.download_name = name
+        # downloaded to a temporary name, renamed when done, so an interrupted
+        # download leaves no runt file
+        cls.download_temp_name = text.strip_extension(name) + ".tmp"
+        try:
+            partial = open(download_path(cls.download_temp_name), "r+b")
+        except OSError:
+            partial = None
+        cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
+        if partial is not None:
+            partial.seek(0, os.SEEK_END)
+            cls.download = partial
+            # where the server should start
+            printing.printf("Resuming %s\n", name)
+            cls.netchan.message.write_string(f"download {name} {partial.tell()}")
+        else:
+            printing.printf("Downloading %s\n", name)
+            cls.netchan.message.write_string(f"download {name}")
+        cls.download_number += 1
+        cls.force_packet = True
+
+    def check_or_download(self, filename: str) -> bool:
+        """True if the file is here (or is being fetched over HTTP); otherwise starts a
+        download over the game connection and returns False."""
+        # backslashes to slashes, mostly for Unix
+        filename = filename.replace("\\", "/")
+        if self._filtered(filename):
+            return True
+        if not self.force_udp:
+            if self.client.http_downloads.queue_file(filename, self.gamedir_for_filelist):
+                # True keeps the checks feeding files: the HTTP connections
+                # take many requests at once
+                return True
+        else:
+            # Either a 404 forced UDP, for this one file (later files try HTTP
+            # again), or another error, which aborted all HTTP downloads.
+            self.force_udp = False
+            # An r1q2 server missing a single file sends us on to q2pro URLs,
+            # which all fail there, and then to UDP. So r1q2 gets one more go,
+            # but only one, or r1q2 -> q2pro -> UDP would go round for ever.
+            if self.http_second_chance:
+                self.iteration = 0
+                self.http_second_chance = False
+        self._request_download(filename)
+        return False
+
+    def _check_models(self) -> bool:
+        """The models, and the skins inside them; False when a download started."""
+        p = self
+        configstrings = self.client.level.configstrings
+        if not server_main.server.cvars.allow_download_models.value:
+            return True
+        end = shared.CS_MODELS + shared.MAX_MODELS
+        while p.check < end and configstrings[p.check]:
+            name = configstrings[p.check]
+            if name[0] in "*#":
+                # inline brush models and weapon models
+                p.check += 1
+                continue
+            if p.model_skin == 0:
+                p.model_skin = 1
+                if not self.check_or_download(name):
+                    return False
+            # wait for the models to download before checking their skins
+            if self.client.http_downloads.pending():
+                return False
+            if p.model is None:
+                p.model = _model_skins(name)
+                if p.model is None:
+                    # not an alias model, or couldn't load it
+                    p.model_skin = 0
+                    p.check += 1
+                    continue
+            header, data = p.model
+            while p.model_skin - 1 < header.num_skins:
+                start = header.ofs_skins + (p.model_skin - 1) * q2md2.SKIN_NAME_SIZE
+                skin = data[start:start + q2md2.SKIN_NAME_SIZE].split(b"\0")[0].decode("latin-1")
+                p.model_skin += 1
+                if not self.check_or_download(skin):
+                    return False
+            p.model = None
+            p.model_skin = 0
+            p.check += 1
+        return True
+
+    def _check_named(self, first: int, count: int, path: str, skip: str = "") -> bool:
+        """The sounds or images: configstrings from ``first + 1`` (0 is blank)."""
+        p = self
+        configstrings = self.client.level.configstrings
+        if p.check == first:
+            p.check += 1
+        while p.check < first + count and configstrings[p.check]:
+            name = configstrings[p.check]
+            p.check += 1
+            if skip and name[0] == skip:
+                continue
+            if not self.check_or_download(path.format(name)):
+                return False
+        return True
+
+    def _check_player_files(self) -> bool:
+        """Each player's model, weapon model and skin, and skin and icon."""
+        p = self
+        configstrings = self.client.level.configstrings
+        end = shared.CS_PLAYERSKINS + shared.MAX_CLIENTS * PLAYER_MULT
+        while p.check < end:
+            player, first = divmod(p.check - shared.CS_PLAYERSKINS, PLAYER_MULT)
+            next_player = shared.CS_PLAYERSKINS + (player + 1) * PLAYER_MULT
+            userinfo = configstrings[shared.CS_PLAYERSKINS + player]
+            if not userinfo:
+                p.check = next_player
+                continue
+            # "name\model/skin"
+            model = userinfo[userinfo.find("\\") + 1:]
+            cut = model.find("/")
+            if cut == -1:
+                cut = model.find("\\")
+            model, skin = (model[:cut], model[cut + 1:]) if cut != -1 else (model, "")
+            for n in range(first, PLAYER_MULT):
+                name = "players/" + PLAYER_FILES[n].format(model=model, skin=skin)
+                if not self.check_or_download(name):
+                    p.check = shared.CS_PLAYERSKINS + player * PLAYER_MULT + n + 1
+                    return False
+            p.check = next_player
+        return True
+
+    def _check_configstrings(self) -> bool:
+        """The files the configstrings name; False when a download started."""
+        p = self
+        cvars = server_main.server.cvars
+        cl = self.client.level
+        if p.check == shared.CS_MODELS:
+            # the map
+            p.check = shared.CS_MODELS + 2  # 0 isn't used
+            if cvars.allow_download_maps.value and not self.check_or_download(
+                    cl.configstrings[shared.CS_MODELS + 1]):
+                return False
+        if shared.CS_MODELS <= p.check < shared.CS_MODELS + shared.MAX_MODELS:
+            if not self._check_models():
+                return False
+            p.check = shared.CS_SOUNDS
+        if shared.CS_SOUNDS <= p.check < shared.CS_SOUNDS + shared.MAX_SOUNDS:
+            if cvars.allow_download_sounds.value and not self._check_named(
+                    shared.CS_SOUNDS, shared.MAX_SOUNDS, "sound/{}", skip="*"):
+                return False
+            p.check = shared.CS_IMAGES
+        if shared.CS_IMAGES <= p.check < shared.CS_IMAGES + shared.MAX_IMAGES:
+            if not self._check_named(shared.CS_IMAGES, shared.MAX_IMAGES, "pics/{}.pcx"):
+                return False
+            p.check = shared.CS_PLAYERSKINS
+        if shared.CS_PLAYERSKINS <= p.check < ENV_CNT and cvars.allow_download_players.value:
+            return self._check_player_files()
+        return True
+
+    def _check_map_files(self) -> bool:
+        """The sky's sides and the map's textures; False when a download started."""
+        p = self
+        cvars = server_main.server.cvars
+        allowed = cvars.allow_download.value and cvars.allow_download_maps.value
+        if ENV_CNT < p.check < TEXTURE_CNT:
+            if allowed:
+                sky = self.client.level.configstrings[shared.CS_SKY]
+                while p.check < TEXTURE_CNT:
+                    n = p.check - ENV_CNT - 1
+                    p.check += 1
+                    extension = "pcx" if n & 1 else "tga"
+                    if not self.check_or_download(f"env/{sky}{SKY_SIDES[n // 2]}.{extension}"):
+                        return False
+            p.check = TEXTURE_CNT
+        if p.check == TEXTURE_CNT:
+            p.check = TEXTURE_CNT + 1
+            p.texture = 0
+        if p.check == TEXTURE_CNT + 1:
+            if allowed:
+                while p.texture < engine.collision.numtexinfo:
+                    name = engine.collision.surfaces[p.texture].rname
+                    p.texture += 1
+                    if not self.check_or_download(f"textures/{name}.wal"):
+                        return False
+            p.check = DONE
+        return True
+
+    def _set_url_style(self) -> None:
+        """The HTTP quirks for the fallback's iteration."""
+        gamedir = self.client.level.gamedir[:shared.MAX_QPATH - 1]
+        if self.iteration == 0:
+            # r1q2-style URLs
+            self.client.http_downloads.quirks.gamedir = gamedir
+        elif self.iteration == 1:
+            # q2pro-style URLs, and another try with the file list
+            self.client.http_downloads.quirks.gamedir = gamedir or protocol.BASEDIRNAME
+            self.client.http_downloads.quirks.filelist = True
+            self.gamedir_for_filelist = True
+        elif self.iteration == 2:
+            # UDP
+            self.force_udp = True
+
+    def request_next_download(self) -> None:
+        """Checks the level's files from where the checks left off; when all are here, loads
+        the level and tells the server to begin."""
+        p = self
+        cl = self.client.level
+        cls = self.client.persistent
+        self._set_url_style()
+        if cls.state != state.ConnectionState.CONNECTED:
+            return
+        if not server_main.server.cvars.allow_download.value and p.check < ENV_CNT:
+            p.check = ENV_CNT
+        if not self._check_configstrings():
+            return
+        if self.client.http_downloads.pending():
+            return
+        if self.client.http_downloads.quirks.error:
+            # there were download errors: start over, the next way
+            self.client.http_downloads.quirks.error = False
+            p.iteration += 1
+            p.reset()
+            self.request_next_download()
+            return
+
+        # the configstrings' files are here
+        if not p.dont_restart_texture_stage:
+            p.check = ENV_CNT + 1
+        _, map_checksum = engine.collision.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
+        # the server's is a signed int
+        if map_checksum != text.parse_int(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
+            printing.error(shared.ERR_DROP,
+                           "Local map version differs from server: %s != '%s'\n",
+                           map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
+            return
+        if not self._check_map_files() or self.client.http_downloads.pending():
+            return
+
+        p.finish_level()
+        self.client.http_downloads.quirks.filelist = True
+        self.client.parser.register_sounds()
+        self.client.view.prep_refresh()
+        # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
+        engine.cvars.userinfo_modified = True
+        cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
+        cls.netchan.message.write_string(f"begin {p.spawncount}\n")
+        cls.force_packet = True
+
+    def download_command(self) -> None:
+        """download <filename>: asks the server for a file."""
+        if engine.commands.argc() != 2:
+            printing.printf("Usage: download <filename>\n")
+            return
+        filename = engine.commands.arg(1)[:shared.MAX_OSPATH - 1]
+        if self._filtered(filename):
+            return
+        cls = self.client.persistent
+        cls.download_name = filename
+        printing.printf("Downloading %s\n", filename)
+        cls.download_temp_name = text.strip_extension(filename) + ".tmp"
+        cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
+        cls.netchan.message.write_string(f"download {filename}")
+        cls.download_number += 1
+
+    def parse_download(self) -> None:
+        """Reads svc_download: a block of the file being downloaded."""
+        msg = engine.net_message
+        cls = self.client.persistent
+        p = self
+        size = msg.read_short()
+        percent = msg.read_byte()
+        if size == -1:
+            printing.printf("Server does not have this file.\n")
+            if cls.download:
+                # a resume the server refused
+                cls.download.close()
+                cls.download = None
+            if p.second_try:
+                p.check += 1
+                p.dont_restart_texture_stage = True
+                p.second_try = False
+            else:
+                p.second_try = True
+            self.request_next_download()
+            return
+        p.second_try = False
+
+        if not cls.download:
+            name = download_path(cls.download_temp_name)
+            filesystem.create_path(name)
+            try:
+                cls.download = open(name, "wb")
+            except OSError:
+                msg.readcount += size
+                printing.printf("Failed to open %s\n", cls.download_temp_name)
+                self.request_next_download()
+                return
+        cls.download.write(msg.data[msg.readcount:msg.readcount + size])
+        msg.readcount += size
+
+        if percent != 100:
+            # ask for the next block
+            cls.download_percent = percent
+            cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
+            cls.netchan.message.append_text("nextdl")
+            cls.force_packet = True
+            return
+        cls.download.close()
+        if not system.rename(download_path(cls.download_temp_name),
+                             download_path(cls.download_name)):
+            printing.printf("failed to rename.\n")
+        cls.download = None
+        cls.download_percent = 0
+        # the next file, if any
+        self.request_next_download()
 
 
 def download_path(name: str) -> str:
@@ -98,75 +432,6 @@ def refused(filename: str) -> str | None:
     return None
 
 
-def _filtered(filename: str) -> bool:
-    """Whether to skip a file: refused, in cl_nodownload_list, or already here."""
-    reason = refused(filename)
-    if reason:
-        printing.printf("%s", reason)
-        return True
-    for token in main.client.cvars.nodownload_list.string.split(" "):
-        if not token:
-            continue
-        printing.printf("Token: %s\n", token)
-        if text.find_caseless(filename, token):
-            printing.printf("Filename is filtered by cl_nodownload_list: %s\n", filename)
-            return True
-    # it exists, no need to download
-    return protocol.file_exists(filename)
-
-
-def _request_download(name: str) -> None:
-    """Asks the server for a file over the game connection, resuming a partial one."""
-    cls = main.cls
-    cls.download_name = name
-    # downloaded to a temporary name, renamed when done, so an interrupted
-    # download leaves no runt file
-    cls.download_temp_name = text.strip_extension(name) + ".tmp"
-    try:
-        partial = open(download_path(cls.download_temp_name), "r+b")
-    except OSError:
-        partial = None
-    cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
-    if partial is not None:
-        partial.seek(0, os.SEEK_END)
-        cls.download = partial
-        # where the server should start
-        printing.printf("Resuming %s\n", name)
-        cls.netchan.message.write_string(f"download {name} {partial.tell()}")
-    else:
-        printing.printf("Downloading %s\n", name)
-        cls.netchan.message.write_string(f"download {name}")
-    cls.download_number += 1
-    cls.force_packet = True
-
-
-def check_or_download(filename: str) -> bool:
-    """True if the file is here (or is being fetched over HTTP); otherwise starts a
-    download over the game connection and returns False."""
-    # backslashes to slashes, mostly for Unix
-    precacher = main.client.precacher
-    filename = filename.replace("\\", "/")
-    if _filtered(filename):
-        return True
-    if not precacher.force_udp:
-        if main.client.http_downloads.queue_file(filename, precacher.gamedir_for_filelist):
-            # True keeps the checks feeding files: the HTTP connections
-            # take many requests at once
-            return True
-    else:
-        # Either a 404 forced UDP, for this one file (later files try HTTP
-        # again), or another error, which aborted all HTTP downloads.
-        precacher.force_udp = False
-        # An r1q2 server missing a single file sends us on to q2pro URLs,
-        # which all fail there, and then to UDP. So r1q2 gets one more go,
-        # but only one, or r1q2 -> q2pro -> UDP would go round for ever.
-        if precacher.http_second_chance:
-            precacher.iteration = 0
-            precacher.http_second_chance = False
-    _request_download(filename)
-    return False
-
-
 def _model_skins(name: str) -> tuple[Any, bytes] | None:
     """An alias model's header and data, for its skins; None for others or bad ones."""
     _, data = filesystem.load_file(name)
@@ -181,282 +446,3 @@ def _model_skins(name: str) -> tuple[Any, bytes] | None:
         return None
 
 
-def _check_models() -> bool:
-    """The models, and the skins inside them; False when a download started."""
-    precacher = main.client.precacher
-    p = precacher
-    configstrings = main.cl.configstrings
-    if not context.server.cvars.allow_download_models.value:
-        return True
-    end = shared.CS_MODELS + shared.MAX_MODELS
-    while p.check < end and configstrings[p.check]:
-        name = configstrings[p.check]
-        if name[0] in "*#":
-            # inline brush models and weapon models
-            p.check += 1
-            continue
-        if p.model_skin == 0:
-            p.model_skin = 1
-            if not check_or_download(name):
-                return False
-        # wait for the models to download before checking their skins
-        if main.client.http_downloads.pending():
-            return False
-        if p.model is None:
-            p.model = _model_skins(name)
-            if p.model is None:
-                # not an alias model, or couldn't load it
-                p.model_skin = 0
-                p.check += 1
-                continue
-        header, data = p.model
-        while p.model_skin - 1 < header.num_skins:
-            start = header.ofs_skins + (p.model_skin - 1) * q2md2.SKIN_NAME_SIZE
-            skin = data[start:start + q2md2.SKIN_NAME_SIZE].split(b"\0")[0].decode("latin-1")
-            p.model_skin += 1
-            if not check_or_download(skin):
-                return False
-        p.model = None
-        p.model_skin = 0
-        p.check += 1
-    return True
-
-
-def _check_named(first: int, count: int, path: str, skip: str = "") -> bool:
-    """The sounds or images: configstrings from ``first + 1`` (0 is blank)."""
-    precacher = main.client.precacher
-    p = precacher
-    configstrings = main.cl.configstrings
-    if p.check == first:
-        p.check += 1
-    while p.check < first + count and configstrings[p.check]:
-        name = configstrings[p.check]
-        p.check += 1
-        if skip and name[0] == skip:
-            continue
-        if not check_or_download(path.format(name)):
-            return False
-    return True
-
-
-def _check_player_files() -> bool:
-    """Each player's model, weapon model and skin, and skin and icon."""
-    precacher = main.client.precacher
-    p = precacher
-    configstrings = main.cl.configstrings
-    end = shared.CS_PLAYERSKINS + shared.MAX_CLIENTS * PLAYER_MULT
-    while p.check < end:
-        player, first = divmod(p.check - shared.CS_PLAYERSKINS, PLAYER_MULT)
-        next_player = shared.CS_PLAYERSKINS + (player + 1) * PLAYER_MULT
-        userinfo = configstrings[shared.CS_PLAYERSKINS + player]
-        if not userinfo:
-            p.check = next_player
-            continue
-        # "name\model/skin"
-        model = userinfo[userinfo.find("\\") + 1:]
-        cut = model.find("/")
-        if cut == -1:
-            cut = model.find("\\")
-        model, skin = (model[:cut], model[cut + 1:]) if cut != -1 else (model, "")
-        for n in range(first, PLAYER_MULT):
-            name = "players/" + PLAYER_FILES[n].format(model=model, skin=skin)
-            if not check_or_download(name):
-                p.check = shared.CS_PLAYERSKINS + player * PLAYER_MULT + n + 1
-                return False
-        p.check = next_player
-    return True
-
-
-def _check_configstrings() -> bool:
-    """The files the configstrings name; False when a download started."""
-    precacher = main.client.precacher
-    p = precacher
-    cvars = context.server.cvars
-    cl = main.cl
-    if p.check == shared.CS_MODELS:
-        # the map
-        p.check = shared.CS_MODELS + 2  # 0 isn't used
-        if cvars.allow_download_maps.value and not check_or_download(
-                cl.configstrings[shared.CS_MODELS + 1]):
-            return False
-    if shared.CS_MODELS <= p.check < shared.CS_MODELS + shared.MAX_MODELS:
-        if not _check_models():
-            return False
-        p.check = shared.CS_SOUNDS
-    if shared.CS_SOUNDS <= p.check < shared.CS_SOUNDS + shared.MAX_SOUNDS:
-        if cvars.allow_download_sounds.value and not _check_named(
-                shared.CS_SOUNDS, shared.MAX_SOUNDS, "sound/{}", skip="*"):
-            return False
-        p.check = shared.CS_IMAGES
-    if shared.CS_IMAGES <= p.check < shared.CS_IMAGES + shared.MAX_IMAGES:
-        if not _check_named(shared.CS_IMAGES, shared.MAX_IMAGES, "pics/{}.pcx"):
-            return False
-        p.check = shared.CS_PLAYERSKINS
-    if shared.CS_PLAYERSKINS <= p.check < ENV_CNT and cvars.allow_download_players.value:
-        return _check_player_files()
-    return True
-
-
-def _check_map_files() -> bool:
-    """The sky's sides and the map's textures; False when a download started."""
-    precacher = main.client.precacher
-    p = precacher
-    cvars = context.server.cvars
-    allowed = cvars.allow_download.value and cvars.allow_download_maps.value
-    if ENV_CNT < p.check < TEXTURE_CNT:
-        if allowed:
-            sky = main.cl.configstrings[shared.CS_SKY]
-            while p.check < TEXTURE_CNT:
-                n = p.check - ENV_CNT - 1
-                p.check += 1
-                extension = "pcx" if n & 1 else "tga"
-                if not check_or_download(f"env/{sky}{SKY_SIDES[n // 2]}.{extension}"):
-                    return False
-        p.check = TEXTURE_CNT
-    if p.check == TEXTURE_CNT:
-        p.check = TEXTURE_CNT + 1
-        p.texture = 0
-    if p.check == TEXTURE_CNT + 1:
-        if allowed:
-            while p.texture < engine.collision.numtexinfo:
-                name = engine.collision.surfaces[p.texture].rname
-                p.texture += 1
-                if not check_or_download(f"textures/{name}.wal"):
-                    return False
-        p.check = DONE
-    return True
-
-
-def _set_url_style() -> None:
-    """The HTTP quirks for the fallback's iteration."""
-    precacher = main.client.precacher
-    gamedir = main.cl.gamedir[:shared.MAX_QPATH - 1]
-    if precacher.iteration == 0:
-        # r1q2-style URLs
-        main.client.http_downloads.quirks.gamedir = gamedir
-    elif precacher.iteration == 1:
-        # q2pro-style URLs, and another try with the file list
-        main.client.http_downloads.quirks.gamedir = gamedir or protocol.BASEDIRNAME
-        main.client.http_downloads.quirks.filelist = True
-        precacher.gamedir_for_filelist = True
-    elif precacher.iteration == 2:
-        # UDP
-        precacher.force_udp = True
-
-
-def request_next_download() -> None:
-    """Checks the level's files from where the checks left off; when all are here, loads
-    the level and tells the server to begin."""
-    precacher = main.client.precacher
-    p = precacher
-    cl = main.cl
-    cls = main.cls
-    _set_url_style()
-    if cls.state != state.ConnectionState.CONNECTED:
-        return
-    if not context.server.cvars.allow_download.value and p.check < ENV_CNT:
-        p.check = ENV_CNT
-    if not _check_configstrings():
-        return
-    if main.client.http_downloads.pending():
-        return
-    if main.client.http_downloads.quirks.error:
-        # there were download errors: start over, the next way
-        main.client.http_downloads.quirks.error = False
-        p.iteration += 1
-        p.reset()
-        request_next_download()
-        return
-
-    # the configstrings' files are here
-    if not p.dont_restart_texture_stage:
-        p.check = ENV_CNT + 1
-    _, map_checksum = engine.collision.load_map(cl.configstrings[shared.CS_MODELS + 1], True)
-    # the server's is a signed int
-    if map_checksum != text.parse_int(cl.configstrings[shared.CS_MAPCHECKSUM]) & 0xFFFFFFFF:
-        printing.error(shared.ERR_DROP,
-                       "Local map version differs from server: %s != '%s'\n",
-                       map_checksum, cl.configstrings[shared.CS_MAPCHECKSUM])
-        return
-    if not _check_map_files() or main.client.http_downloads.pending():
-        return
-
-    p.finish_level()
-    main.client.http_downloads.quirks.filelist = True
-    parse.register_sounds()
-    view.prep_refresh()
-    # so ClientUserinfoChanged runs on a reconnect, and the skin is sent on
-    engine.cvars.userinfo_modified = True
-    cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
-    cls.netchan.message.write_string(f"begin {p.spawncount}\n")
-    cls.force_packet = True
-
-
-def download_command() -> None:
-    """download <filename>: asks the server for a file."""
-    if engine.commands.argc() != 2:
-        printing.printf("Usage: download <filename>\n")
-        return
-    filename = engine.commands.arg(1)[:shared.MAX_OSPATH - 1]
-    if _filtered(filename):
-        return
-    cls = main.cls
-    cls.download_name = filename
-    printing.printf("Downloading %s\n", filename)
-    cls.download_temp_name = text.strip_extension(filename) + ".tmp"
-    cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
-    cls.netchan.message.write_string(f"download {filename}")
-    cls.download_number += 1
-
-
-def parse_download() -> None:
-    """Reads svc_download: a block of the file being downloaded."""
-    precacher = main.client.precacher
-    msg = engine.net_message
-    cls = main.cls
-    p = precacher
-    size = msg.read_short()
-    percent = msg.read_byte()
-    if size == -1:
-        printing.printf("Server does not have this file.\n")
-        if cls.download:
-            # a resume the server refused
-            cls.download.close()
-            cls.download = None
-        if p.second_try:
-            p.check += 1
-            p.dont_restart_texture_stage = True
-            p.second_try = False
-        else:
-            p.second_try = True
-        request_next_download()
-        return
-    p.second_try = False
-
-    if not cls.download:
-        name = download_path(cls.download_temp_name)
-        filesystem.create_path(name)
-        try:
-            cls.download = open(name, "wb")
-        except OSError:
-            msg.readcount += size
-            printing.printf("Failed to open %s\n", cls.download_temp_name)
-            request_next_download()
-            return
-    cls.download.write(msg.data[msg.readcount:msg.readcount + size])
-    msg.readcount += size
-
-    if percent != 100:
-        # ask for the next block
-        cls.download_percent = percent
-        cls.netchan.message.write_byte(protocol.ClcOp.STRINGCMD)
-        cls.netchan.message.append_text("nextdl")
-        cls.force_packet = True
-        return
-    cls.download.close()
-    if not system.rename(download_path(cls.download_temp_name), download_path(cls.download_name)):
-        printing.printf("failed to rename.\n")
-    cls.download = None
-    cls.download_percent = 0
-    # the next file, if any
-    request_next_download()

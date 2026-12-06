@@ -7,13 +7,13 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared
 from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -32,6 +32,9 @@ from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict
 from quake2.game.weapon import fire_hit
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain1="flipper/flppain1.wav", pain2="flipper/flppain2.wav",
                 death="flipper/flpdeth1.wav", chomp="flipper/flpatck1.wav",
                 attack="flipper/flpatck2.wav", idle="flipper/flpidle1.wav",
@@ -40,89 +43,89 @@ sounds = Sounds(pain1="flipper/flppain1.wav", pain2="flipper/flppain2.wav",
 FLIPPER_RUN_SPEED = 24
 
 
-def flipper_idle(self: Any) -> None:
+def flipper_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, shared.ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, shared.ATTN_IDLE, 0)
 
 
-def flipper_stand(self: Any) -> None:
+def flipper_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_stand
 
 
-def flipper_run_loop(self: Any) -> None:
+def flipper_run_loop(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_run_loop
 
 
-def flipper_run(self: Any) -> None:
+def flipper_run(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_run_start
 
 
-def flipper_search(self: Any) -> None:
+def flipper_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def flipper_walk(self: Any) -> None:
+def flipper_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_walk
 
 
-def flipper_start_run(self: Any) -> None:
+def flipper_start_run(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_start_run
 
 
-def flipper_bite(self: Any) -> None:
+def flipper_bite(game: "Game", self: Any) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
     aim[:] = (MELEE_DISTANCE, 0, 0)
-    fire_hit(self, aim, 5, 0)
+    fire_hit(game, self, aim, 5, 0)
 
 
-def flipper_preattack(self: Any) -> None:
+def flipper_preattack(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.chomp, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.chomp, 1, ATTN_NORM, 0)
 
 
-def flipper_melee(self: Any) -> None:
+def flipper_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_attack
 
 
-def flipper_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def flipper_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = (rand.randk() + 1) % 2
     if n == 0:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flipper_move_pain1
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flipper_move_pain2
 
 
-def flipper_dead(self: Any) -> None:
+def flipper_dead(game: "Game", self: Any) -> None:
     p = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -130,53 +133,54 @@ def flipper_dead(self: Any) -> None:
     p[0] = self.s.origin[0]
     p[1] = self.s.origin[1]
     p[2] = self.s.origin[2] - 8
-    tr = main.game.gi.trace(self.s.origin, self.mins, self.maxs, p, self, self.clipmask)
+    tr = game.gi.trace(self.s.origin, self.mins, self.maxs, p, self, self.clipmask)
     self.mins[2] = tr.endpos[2] - self.s.origin[2]
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def flipper_sight(self: Any, other: Any) -> None:
+def flipper_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def flipper_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def flipper_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                point: Any) -> None:
     # check for gib
     if not self:
         return
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = flipper_move_death
 
 
-def spawn_monster_flipper(self: Any) -> None:
+def spawn_monster_flipper(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    sounds.load()
+    sounds.load(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/flipper/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/flipper/tris.md2")
     self.mins[:] = (-16, -16, 0)
     self.maxs[:] = (16, 16, 32)
     self.health = 50
@@ -191,10 +195,10 @@ def spawn_monster_flipper(self: Any) -> None:
     self.monsterinfo.sight = flipper_sight
     self.monsterinfo.idle = flipper_idle
     self.monsterinfo.search = flipper_search
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = flipper_move_stand
     self.monsterinfo.scale = flipper_frames.MODEL_SCALE
-    swimmonster_start(self)
+    swimmonster_start(game, self)
 
 
 # the moves

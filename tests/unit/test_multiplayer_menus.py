@@ -7,7 +7,8 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client.menu import multiplayer
+from quake2.client import main
+from quake2.client.menu import menu, multiplayer
 from quake2.engine.engine import engine
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
@@ -18,14 +19,14 @@ from quake2.engine import shared
 def commands(monkeypatch):
     sent = []
     monkeypatch.setattr(engine.commands, "add_text", sent.append)
-    monkeypatch.setattr(multiplayer.menu, "force_menu_off", lambda: None)
+    monkeypatch.setattr(menu.MenuStack, "force_menu_off", lambda self: None)
     return sent
 
 
 @pytest.fixture
 def servers(monkeypatch, commands):
     monkeypatch.setattr(multiplayer.network, "address_to_string", lambda address: address.text)
-    menu = multiplayer.JoinServerMenu()
+    menu = multiplayer.JoinServerMenu(main.client)
     menu._show_servers()
     return menu
 
@@ -82,7 +83,7 @@ def cvars(monkeypatch):
 
 @pytest.mark.parametrize("rules", [0, 1])  # base1 has no coop start spot
 def test_starting_a_server(cvars, commands, rules):
-    menu = multiplayer.StartServerMenu()
+    menu = multiplayer.StartServerMenu(main.client)
     menu.maps = ["Outer Base\nBASE1"]
     menu.rules.curvalue = rules
     for entry, text in ((menu.max_players, "8"), (menu.time_limit, "-5"),
@@ -97,7 +98,7 @@ def test_starting_a_server(cvars, commands, rules):
 
 def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
     monkeypatch.setattr(multiplayer.printing, "server_state", lambda: 1)
-    menu = multiplayer.StartServerMenu()
+    menu = multiplayer.StartServerMenu(main.client)
     menu.maps = ["Bunker\nBUNK1"]
     menu.rules.curvalue = 1
     menu._start(None)
@@ -105,7 +106,7 @@ def test_a_coop_start_map_uses_its_spot(cvars, commands, monkeypatch):
 
 
 def test_deathmatch_flags(cvars):
-    menu = multiplayer.DMOptionsMenu()
+    menu = multiplayer.DMOptionsMenu(main.client)
     falls = multiplayer.FLAG_OPTIONS[0]
     weapons_stay = multiplayer.FLAG_OPTIONS[1]
     cvars.get("dmflags", "0", 0)

@@ -2,17 +2,16 @@
 
 ``execute_client_message`` reads a client's packet: user info, its moves
 (checksummed, and replayed for dropped packets) and string commands. The
-string commands the server knows are the ``USER_COMMANDS``: the sign-on
-sequence (``new``, ``configstrings``, ``baselines``, ``begin``),
+string commands the server knows are the parser's ``user_commands``: the
+sign-on sequence (``new``, ``configstrings``, ``baselines``, ``begin``),
 downloads, ``nextserver``, ``disconnect`` and ``info``; the game gets the
 others.
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from quake2.engine import (
     crc,
@@ -28,7 +27,10 @@ from quake2.engine import (
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.server import init, main, state
+from quake2.server import main, state
+
+if TYPE_CHECKING:
+    from quake2.server.main import Server
 
 CS = state.ClientState
 SS = state.ServerState
@@ -52,50 +54,8 @@ def _arg_int(i: int) -> int:
     return stringlib.parse_int(engine.commands.arg(i))
 
 
-def _same_level() -> bool:
-    """Whether the command's spawn count is this level's (not one changed while connecting)."""
-    return engine.commands.argc() > 1 and _arg_int(1) == init.svs.spawncount
-
-
 def _start_arg() -> int:
     return max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
-
-
-def _begin_demo_server() -> None:
-    name = f"demos/{init.sv.name}"
-    _, init.sv.demofile = filesystem.open_file(name, False)
-    if not init.sv.demofile:
-        printing.error(shared.ERR_DROP, "Couldn't open %s\n", name)
-
-
-def _new(cl: state.Client) -> None:
-    """The server's first message to a client, on connecting and on each level."""
-    printing.dprintf("New() from %s\n", cl.name)
-    if cl.state != CS.CONNECTED:
-        printing.printf("New not valid -- already spawned\n")
-        return
-
-    sv = init.sv
-    if sv.state == SS.DEMO:
-        _begin_demo_server()  # demo servers just send the file
-        return
-
-    # the serverdata, for every kind of server: the protocol and the game directory
-    msg = cl.netchan.message
-    msg.write_byte(SVC.SERVERDATA)
-    msg.write_long(protocol.PROTOCOL_VERSION)
-    msg.write_long(init.svs.spawncount)
-    msg.write_byte(1 if sv.attractloop else 0)
-    msg.write_string(engine.cvars.string("gamedir"))
-
-    playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
-    msg.write_short(playernum)
-    msg.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
-
-    if sv.state == SS.GAME:
-        state.client_number_edict(playernum).s.number = playernum + 1
-        cl.lastcmd = shared.UserCmd()
-        _stufftext(msg, f"cmd configstrings {init.svs.spawncount} 0\n")
 
 
 def _enough_space(msg: SizeBuffer, size: int, optimized: int) -> bool:
@@ -103,131 +63,6 @@ def _enough_space(msg: SizeBuffer, size: int, optimized: int) -> bool:
     if not optimized and msg.cursize >= protocol.MAX_MSGLEN // 2:
         return False
     return msg.cursize + size <= protocol.MAX_MSGLEN - (CMD_MARGIN + SAFE_MARGIN)
-
-
-def _print_overflowed_configstrings() -> None:
-    overflow = init.sv.configstrings_overflow
-    if not overflow:
-        return
-    printing.printf("Failed to load %i resources: configstrings overflowed\n",
-                    len(overflow))
-    for name in overflow:
-        printing.printf("  %s\n", name)
-
-
-def _index_skips(start: int, end: int) -> int:
-    """The configstrings after start that its text runs into.
-
-    A configstring that fills its MAX_QPATH buffer runs into the next ones,
-    as the statusbar program does. Here the whole text is in the first
-    index, and the ones its length covers are skipped.
-    """
-    length = len(init.sv.configstrings[start])
-    i = start
-    while i < end - 1 and length >= shared.MAX_QPATH * (i - start + 1):
-        i += 1
-    return i - start
-
-
-def _next_configstring(i: int, opt: int) -> int:
-    # the statusbar program goes as one string
-    if opt & state.OPTIMIZE_HUDSEND and shared.CS_STATUSBAR <= i < shared.CS_STATUSBAR_END:
-        return i + 1 + _index_skips(i, shared.CS_STATUSBAR_END)
-    return i + 1
-
-
-def _add_baselines(cl: state.Client, start: int, allow_zero: bool) -> None:
-    """Sends the entity baselines from start that fit, and the next command."""
-    sv = init.sv
-    msg = cl.netchan.message
-    optimized = main.optimizations() & state.OPTIMIZE_MSGUTIL
-    start = max(start, 0)
-
-    i = start
-    while i < sv.numbaselines:
-        base = sv.baselines[i]
-        if base.modelindex or base.sound or base.effects:
-            if not _enough_space(msg, entity_delta.delta_size(None, base, True, True), optimized):
-                break
-            msg.write_byte(SVC.SPAWNBASELINE)
-            entity_delta.write_delta(None, base, msg, True, True)
-        i += 1
-
-    if not allow_zero and i == start and i < sv.numbaselines:
-        printing.printf("%s: skipping index %i: too big to send\n", "SV_AddBaselines", i)
-        i += 1
-
-    if i >= sv.numbaselines:
-        _stufftext(msg, f"precache {init.svs.spawncount}\n")
-    else:
-        _stufftext(msg, f"cmd baselines {init.svs.spawncount} {i}\n")
-
-
-def _configstrings(cl: state.Client) -> None:
-    """Sends the configstrings from the given index that fit, and the next command."""
-    start = _start_arg()
-    printing.dprintf("Configstrings(%i) from %s\n", start, cl.name)
-    if cl.state != CS.CONNECTED:
-        printing.printf("configstrings not valid -- already spawned\n")
-        return
-    if not _same_level():
-        printing.printf("SV_Configstrings_f from different level\n")
-        _new(cl)
-        return
-
-    msg = cl.netchan.message
-    opt = main.optimizations()
-    i = start
-    while i < shared.MAX_CONFIGSTRINGS:
-        cs = init.sv.configstrings[i]
-        if cs != "":
-            if not _enough_space(msg, messages.config_string_size(cs),
-                                 opt & state.OPTIMIZE_MSGUTIL):
-                break
-            msg.write_byte(SVC.CONFIGSTRING)
-            msg.write_config_string(i, cs)
-        i = _next_configstring(i, opt)
-
-    if i == start and i < shared.MAX_CONFIGSTRINGS:
-        printing.printf("%s: skipping index %i: too big to send\n",
-                        "SV_Configstrings_f", i)
-        i = _next_configstring(i, opt)
-
-    if i < shared.MAX_CONFIGSTRINGS:
-        _stufftext(msg, f"cmd configstrings {init.svs.spawncount} {i}\n")
-        return
-
-    _print_overflowed_configstrings()
-    if opt & state.OPTIMIZE_CSBASE:
-        _add_baselines(cl, 0, True)  # the rest of the packet for baselines
-    else:
-        _stufftext(msg, f"cmd baselines {init.svs.spawncount} 0\n")
-
-
-def _baselines(cl: state.Client) -> None:
-    start = _start_arg()
-    printing.dprintf("Baselines(%i) from %s\n", start, cl.name)
-    if cl.state != CS.CONNECTED:
-        printing.printf("baselines not valid -- already spawned\n")
-        return
-    if not _same_level():
-        printing.printf("SV_Baselines_f from different level\n")
-        _new(cl)
-        return
-    _add_baselines(cl, start, False)
-
-
-def _begin(cl: state.Client) -> None:
-    """The client has everything: it enters the game."""
-    printing.dprintf("Begin() from %s\n", cl.name)
-    if _arg_int(1) != init.svs.spawncount:
-        printing.printf("SV_Begin_f from different level\n")
-        _new(cl)
-        return
-
-    cl.state = CS.SPAWNED
-    init.server.game.client_begin(init.server.player)
-    engine.commands.insert_from_defer()
 
 
 def _write_download_refusal(msg: SizeBuffer) -> None:
@@ -255,213 +90,372 @@ def _next_download(cl: state.Client) -> None:
         cl.download = None
 
 
-def download_allowed(name: str) -> bool:
-    """Whether the allow_download cvars let a client download a file (zoid's rules)."""
-    cvars = init.server.cvars
-    if ".." in name or "\\" in name or ":" in name or not cvars.allow_download.value:
-        return False
-    if name[:1] in (".", "/"):
-        return False  # no leading dot, and it must be relative
-    for prefix, allowed in (("players/", cvars.allow_download_players),
-                            ("models/", cvars.allow_download_models),
-                            ("sound/", cvars.allow_download_sounds),
-                            ("maps/", cvars.allow_download_maps)):
-        if name.startswith(prefix) and not allowed.value:
-            return False
-    return "/" in name  # it must be in a directory
-
-
-def _begin_download(cl: state.Client) -> None:
-    """Starts a download (from an offset, to resume one)."""
-    name = engine.commands.arg(1)
-    offset = max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
-
-    if not download_allowed(name):
-        _write_download_refusal(cl.netchan.message)
-        return
-
-    if cl.download:
-        filesystem.free_file(cl.download)
-
-    cl.downloadsize, cl.download = filesystem.load_file(name)
-    cl.downloadcount = min(offset, cl.downloadsize)
-
-    # maps from the game's own paks can't be downloaded
-    if not cl.download or (name.startswith("maps/") and engine.filesystem.file_from_protected_pak):
-        printing.dprintf("Couldn't download %s to %s\n", name, cl.name)
-        if cl.download:
-            filesystem.free_file(cl.download)
-            cl.download = None
-        _write_download_refusal(cl.netchan.message)
-        return
-
-    _next_download(cl)
-    printing.dprintf("Downloading %s to %s\n", name, cl.name)
-
-
 def _disconnect(cl: state.Client) -> None:
-    main.drop_client(cl)
+    main.server.drop_client(cl)
 
 
 def _show_serverinfo(cl: state.Client) -> None:
     infostring.print_info(engine.cvars.server_info())
 
 
-def next_server() -> None:
-    """Goes on to the nextserver cvar's command (after a cinematic, demo or end picture)."""
-    sv = init.sv
-    if sv.state == SS.GAME or (sv.state == SS.PIC and not engine.cvars.value("coop")):
-        return  # not while playing a normal game
+class ClientMessageParser:
+    """What the clients send the server: their moves, their string commands (sign-on, downloads, or
+    the game's) and their userinfo."""
 
-    init.svs.spawncount += 1  # so another doesn't sneak in
-    v = engine.cvars.string("nextserver")
-    engine.commands.add_text(f"{v}\n" if v else "killserver\n")
-    engine.cvars.set("nextserver", "")
+    def __init__(self, server: "Server") -> None:
+        self.server = server
+        # the string commands the server runs itself; the others go to the game
+        self.user_commands: dict[str, Callable[[state.Client], None]] = {
+            # sent by the client itself
+            "new": self._new,
+            "configstrings": self._configstrings,
+            "baselines": self._baselines,
+            "begin": self._begin,
+            "nextserver": self._nextserver,
+            "disconnect": _disconnect,
+            # typed at the client's console
+            "info": _show_serverinfo,
+            "download": self._begin_download,
+            "nextdl": _next_download,
+        }
 
+    def _same_level(self) -> bool:
+        """Whether the command's spawn count is this level's (not one changed while connecting)."""
+        return engine.commands.argc() > 1 and _arg_int(1) == self.server.persistent.spawncount
 
-def _nextserver(cl: state.Client) -> None:
-    """A client finished or skipped a cinematic."""
-    if _arg_int(1) != init.svs.spawncount:
-        printing.dprintf("Nextserver() from wrong level, from %s\n", cl.name)
-        return  # left over from the last server
-    printing.dprintf("Nextserver() from %s\n", cl.name)
-    next_server()
+    def _begin_demo_server(self) -> None:
+        name = f"demos/{self.server.level.name}"
+        _, self.server.level.demofile = filesystem.open_file(name, False)
+        if not self.server.level.demofile:
+            printing.error(shared.ERR_DROP, "Couldn't open %s\n", name)
 
+    def _new(self, cl: state.Client) -> None:
+        """The server's first message to a client, on connecting and on each level."""
+        printing.dprintf("New() from %s\n", cl.name)
+        if cl.state != CS.CONNECTED:
+            printing.printf("New not valid -- already spawned\n")
+            return
 
-USER_COMMANDS: dict[str, Callable[[state.Client], None]] = {
-    # sent by the client itself
-    "new": _new,
-    "configstrings": _configstrings,
-    "baselines": _baselines,
-    "begin": _begin,
-    "nextserver": _nextserver,
-    "disconnect": _disconnect,
-    # typed at the client's console
-    "info": _show_serverinfo,
-    "download": _begin_download,
-    "nextdl": _next_download,
-}
+        sv = self.server.level
+        if sv.state == SS.DEMO:
+            self._begin_demo_server()  # demo servers just send the file
+            return
 
+        # the serverdata, for every kind of server: the protocol and the game directory
+        msg = cl.netchan.message
+        msg.write_byte(SVC.SERVERDATA)
+        msg.write_long(protocol.PROTOCOL_VERSION)
+        msg.write_long(self.server.persistent.spawncount)
+        msg.write_byte(1 if sv.attractloop else 0)
+        msg.write_string(engine.cvars.string("gamedir"))
 
-def execute_user_command(cl: state.Client, text: str) -> None:
-    """Runs a client's string command, or hands it to the game."""
-    # no $cvar expansion: clients mustn't read the server's cvars
-    engine.commands.tokenize(text, False)
-    init.server.set_client(cl)
+        playernum = -1 if sv.state in (SS.CINEMATIC, SS.PIC) else cl.slot
+        msg.write_short(playernum)
+        msg.write_string(sv.configstrings[shared.CS_NAME])  # the full level name
 
-    handler = USER_COMMANDS.get(engine.commands.arg(0))
-    if handler is not None:
-        handler(cl)
-    elif init.sv.state == SS.GAME:
-        init.server.game.client_command(init.server.player)
+        if sv.state == SS.GAME:
+            state.client_number_edict(playernum).s.number = playernum + 1
+            cl.lastcmd = shared.UserCmd()
+            _stufftext(msg, f"cmd configstrings {self.server.persistent.spawncount} 0\n")
 
+    def _print_overflowed_configstrings(self) -> None:
+        overflow = self.server.level.configstrings_overflow
+        if not overflow:
+            return
+        printing.printf("Failed to load %i resources: configstrings overflowed\n",
+                        len(overflow))
+        for name in overflow:
+            printing.printf("  %s\n", name)
 
-def _client_think(cl: state.Client, cmd: shared.UserCmd) -> None:
-    cl.command_msec -= cmd.msec
-    if cl.command_msec < 0 and init.server.cvars.enforcetime.value:
-        printing.dprintf("command_msec underflow from %s\n", cl.name)
-        return
-    init.server.game.client_think(state.client_edict(cl), cmd)
+    def _index_skips(self, start: int, end: int) -> int:
+        """The configstrings after start that its text runs into.
 
+        A configstring that fills its MAX_QPATH buffer runs into the next ones,
+        as the statusbar program does. Here the whole text is in the first
+        index, and the ones its length covers are skipped.
+        """
+        length = len(self.server.level.configstrings[start])
+        i = start
+        while i < end - 1 and length >= shared.MAX_QPATH * (i - start + 1):
+            i += 1
+        return i - start
 
-def _read_move(cl: state.Client, msg: SizeBuffer) -> bool:
-    """Reads a move and runs it (and the ones lost with dropped packets).
+    def _next_configstring(self, i: int, opt: int) -> int:
+        # the statusbar program goes as one string
+        if opt & state.OPTIMIZE_HUDSEND and shared.CS_STATUSBAR <= i < shared.CS_STATUSBAR_END:
+            return i + 1 + self._index_skips(i, shared.CS_STATUSBAR_END)
+        return i + 1
 
-    False when the rest of the packet is to be ignored (a bad checksum).
-    """
-    checksum_index = msg.readcount
-    checksum = msg.read_byte()
-    lastframe = msg.read_slong()  # signed: -1 is no frame yet
+    def _add_baselines(self, cl: state.Client, start: int, allow_zero: bool) -> None:
+        """Sends the entity baselines from start that fit, and the next command."""
+        sv = self.server.level
+        msg = cl.netchan.message
+        optimized = self.server.optimizations() & state.OPTIMIZE_MSGUTIL
+        start = max(start, 0)
 
-    if lastframe != cl.lastframe:
-        cl.lastframe = lastframe
-        if cl.lastframe > 0:
-            cl.frame_latency[cl.lastframe & (state.LATENCY_COUNTS - 1)] = \
-                init.svs.realtime - cl.frames[cl.lastframe & protocol.UPDATE_MASK].senttime
+        i = start
+        while i < sv.numbaselines:
+            base = sv.baselines[i]
+            if base.modelindex or base.sound or base.effects:
+                if not _enough_space(msg, entity_delta.delta_size(None, base, True, True),
+                                     optimized):
+                    break
+                msg.write_byte(SVC.SPAWNBASELINE)
+                entity_delta.write_delta(None, base, msg, True, True)
+            i += 1
 
-    oldest = shared.UserCmd()
-    oldcmd = shared.UserCmd()
-    newcmd = shared.UserCmd()
-    usercmd_delta.read_delta(msg, shared.UserCmd(), oldest)
-    usercmd_delta.read_delta(msg, oldest, oldcmd)
-    usercmd_delta.read_delta(msg, oldcmd, newcmd)
+        if not allow_zero and i == start and i < sv.numbaselines:
+            printing.printf("%s: skipping index %i: too big to send\n", "SV_AddBaselines", i)
+            i += 1
 
-    if cl.state != CS.SPAWNED:
-        cl.lastframe = -1
+        if i >= sv.numbaselines:
+            _stufftext(msg, f"precache {self.server.persistent.spawncount}\n")
+        else:
+            _stufftext(msg, f"cmd baselines {self.server.persistent.spawncount} {i}\n")
+
+    def _configstrings(self, cl: state.Client) -> None:
+        """Sends the configstrings from the given index that fit, and the next command."""
+        start = _start_arg()
+        printing.dprintf("Configstrings(%i) from %s\n", start, cl.name)
+        if cl.state != CS.CONNECTED:
+            printing.printf("configstrings not valid -- already spawned\n")
+            return
+        if not self._same_level():
+            printing.printf("SV_Configstrings_f from different level\n")
+            self._new(cl)
+            return
+
+        msg = cl.netchan.message
+        opt = self.server.optimizations()
+        i = start
+        while i < shared.MAX_CONFIGSTRINGS:
+            cs = self.server.level.configstrings[i]
+            if cs != "":
+                if not _enough_space(msg, messages.config_string_size(cs),
+                                     opt & state.OPTIMIZE_MSGUTIL):
+                    break
+                msg.write_byte(SVC.CONFIGSTRING)
+                msg.write_config_string(i, cs)
+            i = self._next_configstring(i, opt)
+
+        if i == start and i < shared.MAX_CONFIGSTRINGS:
+            printing.printf("%s: skipping index %i: too big to send\n",
+                            "SV_Configstrings_f", i)
+            i = self._next_configstring(i, opt)
+
+        if i < shared.MAX_CONFIGSTRINGS:
+            _stufftext(msg, f"cmd configstrings {self.server.persistent.spawncount} {i}\n")
+            return
+
+        self._print_overflowed_configstrings()
+        if opt & state.OPTIMIZE_CSBASE:
+            self._add_baselines(cl, 0, True)  # the rest of the packet for baselines
+        else:
+            _stufftext(msg, f"cmd baselines {self.server.persistent.spawncount} 0\n")
+
+    def _baselines(self, cl: state.Client) -> None:
+        start = _start_arg()
+        printing.dprintf("Baselines(%i) from %s\n", start, cl.name)
+        if cl.state != CS.CONNECTED:
+            printing.printf("baselines not valid -- already spawned\n")
+            return
+        if not self._same_level():
+            printing.printf("SV_Baselines_f from different level\n")
+            self._new(cl)
+            return
+        self._add_baselines(cl, start, False)
+
+    def _begin(self, cl: state.Client) -> None:
+        """The client has everything: it enters the game."""
+        printing.dprintf("Begin() from %s\n", cl.name)
+        if _arg_int(1) != self.server.persistent.spawncount:
+            printing.printf("SV_Begin_f from different level\n")
+            self._new(cl)
+            return
+
+        cl.state = CS.SPAWNED
+        self.server.game.client_begin(self.server.player)
+        engine.commands.insert_from_defer()
+
+    def download_allowed(self, name: str) -> bool:
+        """Whether the allow_download cvars let a client download a file (zoid's rules)."""
+        cvars = self.server.cvars
+        if ".." in name or "\\" in name or ":" in name or not cvars.allow_download.value:
+            return False
+        if name[:1] in (".", "/"):
+            return False  # no leading dot, and it must be relative
+        for prefix, allowed in (("players/", cvars.allow_download_players),
+                                ("models/", cvars.allow_download_models),
+                                ("sound/", cvars.allow_download_sounds),
+                                ("maps/", cvars.allow_download_maps)):
+            if name.startswith(prefix) and not allowed.value:
+                return False
+        return "/" in name  # it must be in a directory
+
+    def _begin_download(self, cl: state.Client) -> None:
+        """Starts a download (from an offset, to resume one)."""
+        name = engine.commands.arg(1)
+        offset = max(_arg_int(2), 0) if engine.commands.argc() > 2 else 0
+
+        if not self.download_allowed(name):
+            _write_download_refusal(cl.netchan.message)
+            return
+
+        if cl.download:
+            filesystem.free_file(cl.download)
+
+        cl.downloadsize, cl.download = filesystem.load_file(name)
+        cl.downloadcount = min(offset, cl.downloadsize)
+
+        # maps from the game's own paks can't be downloaded
+        if not cl.download or (name.startswith("maps/")
+                               and engine.filesystem.file_from_protected_pak):
+            printing.dprintf("Couldn't download %s to %s\n", name, cl.name)
+            if cl.download:
+                filesystem.free_file(cl.download)
+                cl.download = None
+            _write_download_refusal(cl.netchan.message)
+            return
+
+        _next_download(cl)
+        printing.dprintf("Downloading %s to %s\n", name, cl.name)
+
+    def next_server(self) -> None:
+        """Goes on to the nextserver cvar's command (after a cinematic, demo or end picture)."""
+        sv = self.server.level
+        if sv.state == SS.GAME or (sv.state == SS.PIC and not engine.cvars.value("coop")):
+            return  # not while playing a normal game
+
+        self.server.persistent.spawncount += 1  # so another doesn't sneak in
+        v = engine.cvars.string("nextserver")
+        engine.commands.add_text(f"{v}\n" if v else "killserver\n")
+        engine.cvars.set("nextserver", "")
+
+    def _nextserver(self, cl: state.Client) -> None:
+        """A client finished or skipped a cinematic."""
+        if _arg_int(1) != self.server.persistent.spawncount:
+            printing.dprintf("Nextserver() from wrong level, from %s\n", cl.name)
+            return  # left over from the last server
+        printing.dprintf("Nextserver() from %s\n", cl.name)
+        self.next_server()
+
+    def execute_user_command(self, cl: state.Client, text: str) -> None:
+        """Runs a client's string command, or hands it to the game."""
+        # no $cvar expansion: clients mustn't read the server's cvars
+        engine.commands.tokenize(text, False)
+        self.server.set_client(cl)
+
+        handler = self.user_commands.get(engine.commands.arg(0))
+        if handler is not None:
+            handler(cl)
+        elif self.server.level.state == SS.GAME:
+            self.server.game.client_command(self.server.player)
+
+    def _client_think(self, cl: state.Client, cmd: shared.UserCmd) -> None:
+        cl.command_msec -= cmd.msec
+        if cl.command_msec < 0 and self.server.cvars.enforcetime.value:
+            printing.dprintf("command_msec underflow from %s\n", cl.name)
+            return
+        self.server.game.client_think(state.client_edict(cl), cmd)
+
+    def _read_move(self, cl: state.Client, msg: SizeBuffer) -> bool:
+        """Reads a move and runs it (and the ones lost with dropped packets).
+
+        False when the rest of the packet is to be ignored (a bad checksum).
+        """
+        checksum_index = msg.readcount
+        checksum = msg.read_byte()
+        lastframe = msg.read_slong()  # signed: -1 is no frame yet
+
+        if lastframe != cl.lastframe:
+            cl.lastframe = lastframe
+            if cl.lastframe > 0:
+                sent = cl.frames[cl.lastframe & protocol.UPDATE_MASK].senttime
+                cl.frame_latency[cl.lastframe & (state.LATENCY_COUNTS - 1)] = \
+                    self.server.persistent.realtime - sent
+
+        oldest = shared.UserCmd()
+        oldcmd = shared.UserCmd()
+        newcmd = shared.UserCmd()
+        usercmd_delta.read_delta(msg, shared.UserCmd(), oldest)
+        usercmd_delta.read_delta(msg, oldest, oldcmd)
+        usercmd_delta.read_delta(msg, oldcmd, newcmd)
+
+        if cl.state != CS.SPAWNED:
+            cl.lastframe = -1
+            return True
+
+        if msg.readcount > msg.cursize:
+            # cut short by the end of the packet (the C checksums what lies
+            # past it in its buffer, which fails)
+            printing.dprintf("Failed command checksum for %s (truncated move)\n", cl.name)
+            return False
+
+        calculated = crc.sequence_crc_byte(msg.data, checksum_index + 1,
+                                           msg.readcount - checksum_index - 1,
+                                           cl.netchan.incoming_sequence)
+        if calculated != checksum:
+            printing.dprintf("Failed command checksum for %s (%d != %d)/%d\n",
+                             cl.name, calculated, checksum, cl.netchan.incoming_sequence)
+            return False
+
+        if not self.server.cvars.paused.value:
+            dropped = cl.netchan.dropped
+            if dropped < 20:
+                # replay what the dropped packets carried
+                for _ in range(dropped - 2):
+                    self._client_think(cl, cl.lastcmd)
+                if dropped > 1:
+                    self._client_think(cl, oldest)
+                if dropped > 0:
+                    self._client_think(cl, oldcmd)
+            self._client_think(cl, newcmd)
+
+        cl.lastcmd = newcmd
         return True
 
-    if msg.readcount > msg.cursize:
-        # cut short by the end of the packet (the C checksums what lies
-        # past it in its buffer, which fails)
-        printing.dprintf("Failed command checksum for %s (truncated move)\n", cl.name)
-        return False
+    def execute_client_message(self, cl: state.Client) -> None:
+        """Reads the client's packet in net_message."""
+        self.server.set_client(cl)
+        msg = engine.net_message
 
-    calculated = crc.sequence_crc_byte(msg.data, checksum_index + 1,
-                                       msg.readcount - checksum_index - 1,
-                                       cl.netchan.incoming_sequence)
-    if calculated != checksum:
-        printing.dprintf("Failed command checksum for %s (%d != %d)/%d\n",
-                         cl.name, calculated, checksum, cl.netchan.incoming_sequence)
-        return False
+        move_issued = False  # one move a packet
+        string_commands = 0
 
-    if not init.server.cvars.paused.value:
-        dropped = cl.netchan.dropped
-        if dropped < 20:
-            # replay what the dropped packets carried
-            for _ in range(dropped - 2):
-                _client_think(cl, cl.lastcmd)
-            if dropped > 1:
-                _client_think(cl, oldest)
-            if dropped > 0:
-                _client_think(cl, oldcmd)
-        _client_think(cl, newcmd)
-
-    cl.lastcmd = newcmd
-    return True
-
-
-def execute_client_message(cl: state.Client) -> None:
-    """Reads the client's packet in net_message."""
-    init.server.set_client(cl)
-    msg = engine.net_message
-
-    move_issued = False  # one move a packet
-    string_commands = 0
-
-    while True:
-        if msg.readcount > msg.cursize:
-            printing.printf("SV_ReadClientMessage: badread\n")
-            main.drop_client(cl)
-            return
-
-        c = msg.read_byte()
-        if c == -1:
-            break
-
-        if c == CLC.NOP:
-            pass
-
-        elif c == CLC.USERINFO:
-            cl.userinfo = msg.read_string()[:shared.MAX_INFO_STRING - 1]
-            main.userinfo_changed(cl)
-
-        elif c == CLC.MOVE:
-            if move_issued:
-                return  # someone is trying to cheat
-            move_issued = True
-            if not _read_move(cl, msg):
+        while True:
+            if msg.readcount > msg.cursize:
+                printing.printf("SV_ReadClientMessage: badread\n")
+                self.server.drop_client(cl)
                 return
 
-        elif c == CLC.STRINGCMD:
-            text = msg.read_string()
-            # against floods of string commands
-            string_commands += 1
-            if string_commands < MAX_STRINGCMDS:
-                execute_user_command(cl, text)
-            if cl.state == CS.ZOMBIE:
-                return  # it disconnected
+            c = msg.read_byte()
+            if c == -1:
+                break
 
-        else:
-            printing.printf("SV_ReadClientMessage: unknown command char\n")
-            main.drop_client(cl)
-            return
+            if c == CLC.NOP:
+                pass
+
+            elif c == CLC.USERINFO:
+                cl.userinfo = msg.read_string()[:shared.MAX_INFO_STRING - 1]
+                self.server.userinfo_changed(cl)
+
+            elif c == CLC.MOVE:
+                if move_issued:
+                    return  # someone is trying to cheat
+                move_issued = True
+                if not self._read_move(cl, msg):
+                    return
+
+            elif c == CLC.STRINGCMD:
+                text = msg.read_string()
+                # against floods of string commands
+                string_commands += 1
+                if string_commands < MAX_STRINGCMDS:
+                    self.execute_user_command(cl, text)
+                if cl.state == CS.ZOMBIE:
+                    return  # it disconnected
+
+            else:
+                printing.printf("SV_ReadClientMessage: unknown command char\n")
+                self.server.drop_client(cl)
+                return

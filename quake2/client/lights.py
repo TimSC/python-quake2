@@ -9,10 +9,14 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from quake2.client import main, scene
+from quake2.client import scene
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 NORMAL = np.float32(1.0)
 
@@ -32,7 +36,8 @@ class LightStyle:
 class LightStyles:
     """The level's light styles, stepped by ``run``."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.styles = [LightStyle() for _ in range(scene.MAX_LIGHTSTYLES)]
         self.last_tick = 0
 
@@ -57,7 +62,7 @@ class LightStyles:
 
     def add_to_view(self) -> None:
         for index, style in enumerate(self.styles):
-            main.client.scene.add_light_style(index, style.value, style.value, style.value)
+            self.client.scene.add_light_style(index, style.value, style.value, style.value)
 
 
 def _vector() -> np.ndarray:
@@ -78,7 +83,8 @@ class DynamicLight:
 class DynamicLights:
     """The fixed set of dynamic lights."""
 
-    def __init__(self, count: int = scene.MAX_DLIGHTS) -> None:
+    def __init__(self, client: "Client", count: int = scene.MAX_DLIGHTS) -> None:
+        self.client = client
         self.lights = [DynamicLight() for _ in range(count)]
 
     def clear(self) -> None:
@@ -115,6 +121,6 @@ class DynamicLights:
     def add_to_view(self) -> None:
         for light in self.lights:
             if light.radius:
-                main.client.scene.add_light(light.origin, light.radius, *light.color)
+                self.client.scene.add_light(light.origin, light.radius, *light.color)
 
 

@@ -13,15 +13,12 @@ modules use.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from __future__ import annotations
-
 import copy
+from typing import TYPE_CHECKING
 
-from quake2.client import network as cl_network
-from quake2.client import screen
+from quake2.client import main as client_main
 from quake2.engine import (
     filesystem,
-    player_movement,
     printing,
     protocol,
     rand,
@@ -31,8 +28,10 @@ from quake2.engine import (
 )
 from quake2.engine.engine import engine
 from quake2.platform import network
-from quake2.server import context, game_imports, main, save, send, world
 from quake2.server import state as server_h
+
+if TYPE_CHECKING:
+    from quake2.server.main import Server
 
 SS = server_h.ServerState
 CS = server_h.ClientState
@@ -42,189 +41,6 @@ MAX_SV_ENTNUM = 32767  # SHRT_MAX
 SERVERINFO_LATCH = shared.CVAR_SERVERINFO | shared.CVAR_LATCH
 ID_MASTER = f"192.246.40.37:{protocol.PORT_MASTER}"  # heartbeats always go here
 
-server = context.server
-svs = server.persistent
-sv = server.level
-
-
-def alloc_baseline(entnum: int) -> shared.EntityState | None:
-    """An entity's baseline, growing the list in powers of two as the C does."""
-    if entnum < 0 or entnum > MAX_SV_ENTNUM:
-        return None
-    if entnum >= sv.numbaselines:
-        if sv.numbaselines or entnum >= ALLOC_ENTITIES_MIN:
-            size = vectors.next_pow2_above(entnum)
-        else:
-            size = ALLOC_ENTITIES_MIN
-        while len(sv.baselines) < size:
-            sv.baselines.append(shared.EntityState())
-        sv.numbaselines = size
-    return sv.baselines[entnum]
-
-
-def _overflowed(name: str, message: str, *args) -> None:
-    """Notes a resource that didn't fit in the configstrings (printed once, after loading)."""
-    if name not in sv.configstrings_overflow:
-        if sv.state != SS.LOADING:
-            printing.printf(message, *args)
-        sv.configstrings_overflow.append(name)
-
-
-def find_index(name: str, start: int, count: int, create: bool) -> int:
-    """The configstring slot (from 1) of a resource, given one if create is set; 0 for none."""
-    if not name:
-        return 0
-
-    i = 1
-    while i < count and sv.configstrings[start + i]:
-        if sv.configstrings[start + i] == name:
-            return i
-        i += 1
-
-    if not create:
-        return 0
-    if i == count:
-        _overflowed(name, "Failed to load %s: configstrings overflowed\n", name)
-        return 0
-    if len(name) >= shared.MAX_QPATH:
-        sv.configstrings[start + i] = ""
-        _overflowed(name, "Failed to load %s: configstring too long: %d > %d\n",
-                    name, len(name), shared.MAX_QPATH - 1)
-        return 0
-
-    sv.configstrings[start + i] = name
-    if sv.state != SS.LOADING:
-        # tell everyone
-        sv.multicast.write_char(protocol.SvcOp.CONFIGSTRING)
-        sv.multicast.write_config_string(start + i, name)
-        send.multicast(vectors.ORIGIN, shared.Multicast.ALL_R)
-    return i
-
-
-def model_index(name: str) -> int:
-    return find_index(name, shared.CS_MODELS, shared.MAX_MODELS, True)
-
-
-def sound_index(name: str) -> int:
-    return find_index(name, shared.CS_SOUNDS, shared.MAX_SOUNDS, True)
-
-
-def image_index(name: str) -> int:
-    return find_index(name, shared.CS_IMAGES, shared.MAX_IMAGES, True)
-
-
-def create_baseline() -> None:
-    """The entities' states now, as the baselines their updates are compressed against."""
-    for entnum in range(1, server.game.num_edicts):
-        ent = server_h.edict_num(entnum)
-        if not ent.inuse:
-            continue
-        if not ent.s.modelindex and not ent.s.sound and not ent.s.effects:
-            continue
-        ent.s.number = entnum
-        vectors.vector_copy(ent.s.origin, ent.s.old_origin)
-        if alloc_baseline(entnum) is not None:
-            sv.baselines[entnum] = copy.deepcopy(ent.s)
-
-
-def check_for_savegame(isautosave: bool) -> None:
-    """Loads the level's state from the current save, if the level was visited."""
-    if server.cvars.noreload.value or engine.cvars.value("deathmatch"):
-        return
-
-    name = f"{filesystem.gamedir()}/save/current/{sv.name}.sav"
-    f = filesystem.open_regular(name, "rb")
-    if f is None:
-        return  # no save
-    f.close()
-
-    world.clear_world()
-    save.read_level_file()  # the configstrings and area portals
-
-    if not sv.loadgame or isautosave:
-        # back in a level after being in another: run it for ten seconds
-        previous = sv.state
-        sv.state = SS.LOADING
-        for _ in range(100):
-            server.game.run_frame()
-        sv.state = previous
-
-
-def _set_state(state: server_h.ServerState) -> None:
-    sv.state = state
-    printing.set_server_state(state.value)
-
-
-def spawn_server(name: str, spawnpoint: str, serverstate: server_h.ServerState,
-                 attractloop: bool, loadgame: bool, isautosave: bool) -> None:
-    """Changes the server to a new level, taking the connected clients along."""
-    if attractloop:
-        engine.cvars.set("paused", "0")
-
-    printing.printf("------- server initialization ------\n")
-    printing.dprintf("SpawnServer: %s\n", name)
-
-    if sv.demofile:
-        filesystem.close_file(sv.demofile)
-
-    svs.spawncount += 1  # any partly connected client restarts
-    _set_state(SS.DEAD)
-
-    # wipe the level
-    main.clear_baselines()
-    sv.clear()
-    svs.realtime = 0
-    sv.loadgame = loadgame
-    sv.attractloop = attractloop
-
-    sv.configstrings[shared.CS_NAME] = name  # for levels that don't set a message
-    if engine.cvars.value("deathmatch"):
-        airaccelerate = server.cvars.airaccelerate.value
-        sv.configstrings[shared.CS_AIRACCEL] = f"{airaccelerate:g}"
-        player_movement.airaccelerate = airaccelerate
-    else:
-        sv.configstrings[shared.CS_AIRACCEL] = "0"
-        player_movement.airaccelerate = 0
-
-    sv.multicast.init(protocol.MAX_MSGLEN)
-    sv.name = name
-
-    # the first slots are the clients'; they have to reconnect
-    for cl in svs.clients[:server.maxclients]:
-        if cl.state > CS.CONNECTED:
-            cl.state = CS.CONNECTED
-        cl.lastframe = -1
-
-    sv.time = 1000
-
-    if serverstate != SS.GAME:
-        sv.models[1], checksum = engine.collision.load_map("", False)  # no real map
-    else:
-        mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
-        sv.configstrings[shared.CS_MODELS + 1] = mappath
-        sv.models[1], checksum = engine.collision.load_map(mappath, False)
-    sv.configstrings[shared.CS_MAPCHECKSUM] = str(int(checksum))
-
-    world.clear_world()
-    for i in range(1, engine.collision.numcmodels):
-        sv.configstrings[shared.CS_MODELS + 1 + i] = f"*{i}"
-        sv.models[i + 1] = engine.collision.inline_model(f"*{i}")
-
-    # spawn the entities, and run two frames to let everything settle
-    _set_state(SS.LOADING)
-    server.game.spawn_entities(sv.name, engine.collision.entity_string, spawnpoint)
-    server.game.run_frame()
-    server.game.run_frame()
-
-    if checksum != text.parse_int(sv.configstrings[shared.CS_MAPCHECKSUM]):
-        printing.error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
-
-    _set_state(serverstate)  # every precache is done
-    create_baseline()
-    check_for_savegame(isautosave)
-
-    engine.cvars.full_set("mapname", sv.name, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-    printing.printf("------------------------------------\n\n")
 
 
 def choose_gamemode() -> int:
@@ -262,58 +78,6 @@ def choose_gamemode() -> int:
     return gamemode
 
 
-def _maxclients_for(gamemode: int) -> str | None:
-    """The maxclients a game mode needs, or None to keep it."""
-    maxclients = server.cvars.maxclients.value
-    if gamemode == server_h.GAMEMODE_DM:
-        if maxclients <= 1:
-            return "8"
-        if maxclients > shared.MAX_CLIENTS:
-            return str(shared.MAX_CLIENTS)
-        return None
-    if gamemode == server_h.GAMEMODE_COOP:
-        return "4" if maxclients <= 1 or maxclients > 4 else None
-    return "1"  # single player
-
-
-def new_game() -> None:
-    """A brand new game: the game mode, the client slots, the network and the game."""
-    if svs.initialized:
-        main.shutdown("Server restarted\n", True)  # the clients reconnect
-    else:
-        cl_network.drop()  # the local client is down
-        screen.begin_loading_plaque()
-
-    engine.cvars.apply_latched()  # maxclients and the like
-    svs.initialized = True
-
-    gamemode = choose_gamemode()
-    maxclients = _maxclients_for(gamemode)
-    if maxclients is not None:
-        engine.cvars.full_set("maxclients", maxclients, SERVERINFO_LATCH)
-
-    svs.gamemode = gamemode
-    svs.spawncount = rand.randk()
-    server.make_clients(server.maxclients)
-    svs.num_client_entities = int(server.cvars.maxclients.value * protocol.UPDATE_BACKUP * 64)
-    svs.client_entities = [shared.EntityState() for _ in range(svs.num_client_entities)]
-
-    # a dedicated single player server still listens
-    listen = gamemode == server_h.GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
-    engine.network.config(listen or server.cvars.maxclients.value > 1)
-
-    svs.last_heartbeat = -99999  # a heartbeat at once
-    adr = network.string_to_address(ID_MASTER)
-    if adr is not None:
-        server.masters[0] = adr
-
-    game_imports.init_game()
-
-    for i in range(server.maxclients):
-        server_h.client_number_edict(i).s.number = i + 1
-        svs.clients[i].lastcmd = shared.UserCmd()
-
-
 # the server states of the non-map "levels", by extension
 _MEDIA_STATES = {
     ".cin": SS.CINEMATIC,
@@ -322,49 +86,283 @@ _MEDIA_STATES = {
 }
 
 
-def start_map(attractloop: bool, levelstring: str, loadgame: bool,
-              isautosave: bool = False) -> None:
-    """Goes to a map: ``[*]<map>$<spawnpoint>+<next>``.
+class MapLoader:
+    """Starting games and maps: the map syntax, a new game's set-up, a level's spawning, and the
+    configstring indexes the game asks for."""
 
-    The map can also be a cinematic (.cin), a demo (.dm2) or a picture;
-    ``+<next>`` is what comes after it (``map tram.cin+jail_e3``), and a
-    leading '*' starts a new unit.
-    """
-    sv.loadgame = loadgame
-    sv.attractloop = attractloop
+    def __init__(self, server: "Server") -> None:
+        self.server = server
 
-    if sv.state == SS.DEAD and not sv.loadgame:
-        new_game()  # the game is just starting
+    def alloc_baseline(self, entnum: int) -> shared.EntityState | None:
+        """An entity's baseline, growing the list in powers of two as the C does."""
+        if entnum < 0 or entnum > MAX_SV_ENTNUM:
+            return None
+        if entnum >= self.server.level.numbaselines:
+            if self.server.level.numbaselines or entnum >= ALLOC_ENTITIES_MIN:
+                size = vectors.next_pow2_above(entnum)
+            else:
+                size = ALLOC_ENTITIES_MIN
+            while len(self.server.level.baselines) < size:
+                self.server.level.baselines.append(shared.EntityState())
+            self.server.level.numbaselines = size
+        return self.server.level.baselines[entnum]
 
-    level = levelstring
-    if "+" in level:
-        level, following = level.split("+", 1)
-        engine.cvars.set("nextserver", f'gamemap "{following}"')
-    else:
-        # the next demo, if a list of demos is playing
-        engine.cvars.set("nextserver", engine.cvars.string("nextdemo"))
-        engine.cvars.set("nextdemo", "")
+    def _overflowed(self, name: str, message: str, *args) -> None:
+        """Notes a resource that didn't fit in the configstrings (printed once, after loading)."""
+        if name not in self.server.level.configstrings_overflow:
+            if self.server.level.state != SS.LOADING:
+                printing.printf(message, *args)
+            self.server.level.configstrings_overflow.append(name)
 
-    # the end game screen in coop
-    if engine.cvars.value("coop") and text.caseless_equal(level, "victory.pcx"):
-        engine.cvars.set("nextserver", 'gamemap "*base1"')
+    def find_index(self, name: str, start: int, count: int, create: bool) -> int:
+        """The configstring slot (from 1) of a resource, given one if create is set; 0 for none."""
+        if not name:
+            return 0
 
-    level, _, spawnpoint = level.partition("$")
-    if level[:1] == "*":
-        level = level[1:]  # the end-of-unit flag
+        i = 1
+        while i < count and self.server.level.configstrings[start + i]:
+            if self.server.level.configstrings[start + i] == name:
+                return i
+            i += 1
 
-    state = _MEDIA_STATES.get(level[-4:]) if len(level) > 4 else None
+        if not create:
+            return 0
+        if i == count:
+            self._overflowed(name, "Failed to load %s: configstrings overflowed\n", name)
+            return 0
+        if len(name) >= shared.MAX_QPATH:
+            self.server.level.configstrings[start + i] = ""
+            self._overflowed(name, "Failed to load %s: configstring too long: %d > %d\n",
+                             name, len(name), shared.MAX_QPATH - 1)
+            return 0
 
-    screen.begin_loading_plaque()  # for the local client
-    send.broadcast_command("changing\n")
-    if state is not None:
-        spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)
-    else:
-        # sending here can mean a long reconnect delay
-        if not main.optimizations() & server_h.OPTIMIZE_RECONNECT:
-            send.send_client_messages()
-            send.send_prep_client_messages()
-        spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)
-        engine.commands.copy_to_defer()
+        self.server.level.configstrings[start + i] = name
+        if self.server.level.state != SS.LOADING:
+            # tell everyone
+            self.server.level.multicast.write_char(protocol.SvcOp.CONFIGSTRING)
+            self.server.level.multicast.write_config_string(start + i, name)
+            self.server.send.multicast(vectors.ORIGIN, shared.Multicast.ALL_R)
+        return i
 
-    send.broadcast_command("reconnect\n")
+    def model_index(self, name: str) -> int:
+        return self.find_index(name, shared.CS_MODELS, shared.MAX_MODELS, True)
+
+    def sound_index(self, name: str) -> int:
+        return self.find_index(name, shared.CS_SOUNDS, shared.MAX_SOUNDS, True)
+
+    def image_index(self, name: str) -> int:
+        return self.find_index(name, shared.CS_IMAGES, shared.MAX_IMAGES, True)
+
+    def create_baseline(self) -> None:
+        """The entities' states now, as the baselines their updates are compressed against."""
+        for entnum in range(1, self.server.game.num_edicts):
+            ent = server_h.edict_num(entnum)
+            if not ent.inuse:
+                continue
+            if not ent.s.modelindex and not ent.s.sound and not ent.s.effects:
+                continue
+            ent.s.number = entnum
+            vectors.vector_copy(ent.s.origin, ent.s.old_origin)
+            if self.alloc_baseline(entnum) is not None:
+                self.server.level.baselines[entnum] = copy.deepcopy(ent.s)
+
+    def check_for_savegame(self, isautosave: bool) -> None:
+        """Loads the level's state from the current save, if the level was visited."""
+        if self.server.cvars.noreload.value or engine.cvars.value("deathmatch"):
+            return
+
+        name = f"{filesystem.gamedir()}/save/current/{self.server.level.name}.sav"
+        f = filesystem.open_regular(name, "rb")
+        if f is None:
+            return  # no save
+        f.close()
+
+        self.server.world.clear_world()
+        self.server.saves.read_level_file()  # the configstrings and area portals
+
+        if not self.server.level.loadgame or isautosave:
+            # back in a level after being in another: run it for ten seconds
+            previous = self.server.level.state
+            self.server.level.state = SS.LOADING
+            for _ in range(100):
+                self.server.game.run_frame()
+            self.server.level.state = previous
+
+    def _set_state(self, state: server_h.ServerState) -> None:
+        self.server.level.state = state
+        printing.set_server_state(state.value)
+
+    def spawn_server(self, name: str, spawnpoint: str, serverstate: server_h.ServerState,
+                     attractloop: bool, loadgame: bool, isautosave: bool) -> None:
+        """Changes the server to a new level, taking the connected clients along."""
+        if attractloop:
+            engine.cvars.set("paused", "0")
+
+        printing.printf("------- server initialization ------\n")
+        printing.dprintf("SpawnServer: %s\n", name)
+
+        if self.server.level.demofile:
+            filesystem.close_file(self.server.level.demofile)
+
+        self.server.persistent.spawncount += 1  # any partly connected client restarts
+        self._set_state(SS.DEAD)
+
+        # wipe the level
+        self.server.clear_baselines()
+        self.server.level.clear()
+        self.server.persistent.realtime = 0
+        self.server.level.loadgame = loadgame
+        self.server.level.attractloop = attractloop
+
+        # for levels that don't set a message
+        self.server.level.configstrings[shared.CS_NAME] = name
+        if engine.cvars.value("deathmatch"):
+            airaccelerate = self.server.cvars.airaccelerate.value
+            self.server.level.configstrings[shared.CS_AIRACCEL] = f"{airaccelerate:g}"
+            engine.movement.airaccelerate = airaccelerate
+        else:
+            self.server.level.configstrings[shared.CS_AIRACCEL] = "0"
+            engine.movement.airaccelerate = 0
+
+        self.server.level.multicast.init(protocol.MAX_MSGLEN)
+        self.server.level.name = name
+
+        # the first slots are the clients'; they have to reconnect
+        for cl in self.server.persistent.clients[:self.server.maxclients]:
+            if cl.state > CS.CONNECTED:
+                cl.state = CS.CONNECTED
+            cl.lastframe = -1
+
+        self.server.level.time = 1000
+
+        if serverstate != SS.GAME:
+            self.server.level.models[1], checksum = engine.collision.load_map("",
+                                                                              False)  # no real map
+        else:
+            mappath = f"maps/{name}.bsp"[:shared.MAX_QPATH - 1]
+            self.server.level.configstrings[shared.CS_MODELS + 1] = mappath
+            self.server.level.models[1], checksum = engine.collision.load_map(mappath, False)
+        self.server.level.configstrings[shared.CS_MAPCHECKSUM] = str(int(checksum))
+
+        self.server.world.clear_world()
+        for i in range(1, engine.collision.numcmodels):
+            self.server.level.configstrings[shared.CS_MODELS + 1 + i] = f"*{i}"
+            self.server.level.models[i + 1] = engine.collision.inline_model(f"*{i}")
+
+        # spawn the entities, and run two frames to let everything settle
+        self._set_state(SS.LOADING)
+        self.server.game.spawn_entities(self.server.level.name, engine.collision.entity_string,
+                                        spawnpoint)
+        self.server.game.run_frame()
+        self.server.game.run_frame()
+
+        if checksum != text.parse_int(self.server.level.configstrings[shared.CS_MAPCHECKSUM]):
+            printing.error(shared.ERR_DROP, "Game DLL corrupted server configstrings")
+
+        self._set_state(serverstate)  # every precache is done
+        self.create_baseline()
+        self.check_for_savegame(isautosave)
+
+        engine.cvars.full_set("mapname", self.server.level.name,
+                              shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+        printing.printf("------------------------------------\n\n")
+
+    def _maxclients_for(self, gamemode: int) -> str | None:
+        """The maxclients a game mode needs, or None to keep it."""
+        maxclients = self.server.cvars.maxclients.value
+        if gamemode == server_h.GAMEMODE_DM:
+            if maxclients <= 1:
+                return "8"
+            if maxclients > shared.MAX_CLIENTS:
+                return str(shared.MAX_CLIENTS)
+            return None
+        if gamemode == server_h.GAMEMODE_COOP:
+            return "4" if maxclients <= 1 or maxclients > 4 else None
+        return "1"  # single player
+
+    def new_game(self) -> None:
+        """A brand new game: the game mode, the client slots, the network and the game."""
+        if self.server.persistent.initialized:
+            self.server.shutdown("Server restarted\n", True)  # the clients reconnect
+        else:
+            client_main.client.connection.drop()  # the local client is down
+            client_main.client.screen.begin_loading_plaque()
+
+        engine.cvars.apply_latched()  # maxclients and the like
+        self.server.persistent.initialized = True
+
+        gamemode = choose_gamemode()
+        maxclients = self._maxclients_for(gamemode)
+        if maxclients is not None:
+            engine.cvars.full_set("maxclients", maxclients, SERVERINFO_LATCH)
+
+        persistent = self.server.persistent
+        persistent.gamemode = gamemode
+        persistent.spawncount = rand.randk()
+        self.server.make_clients(self.server.maxclients)
+        persistent.num_client_entities = int(
+            self.server.cvars.maxclients.value * protocol.UPDATE_BACKUP * 64)
+        persistent.client_entities = [shared.EntityState()
+                                      for _ in range(persistent.num_client_entities)]
+
+        # a dedicated single player server still listens
+        listen = gamemode == server_h.GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
+        engine.network.config(listen or self.server.cvars.maxclients.value > 1)
+
+        self.server.persistent.last_heartbeat = -99999  # a heartbeat at once
+        adr = network.string_to_address(ID_MASTER)
+        if adr is not None:
+            self.server.masters[0] = adr
+
+        self.server.game_interface.init_game()
+
+        for i in range(self.server.maxclients):
+            server_h.client_number_edict(i).s.number = i + 1
+            self.server.persistent.clients[i].lastcmd = shared.UserCmd()
+
+    def start_map(self, attractloop: bool, levelstring: str, loadgame: bool,
+                  isautosave: bool = False) -> None:
+        """Goes to a map: ``[*]<map>$<spawnpoint>+<next>``.
+
+        The map can also be a cinematic (.cin), a demo (.dm2) or a picture;
+        ``+<next>`` is what comes after it (``map tram.cin+jail_e3``), and a
+        leading '*' starts a new unit.
+        """
+        self.server.level.loadgame = loadgame
+        self.server.level.attractloop = attractloop
+
+        if self.server.level.state == SS.DEAD and not self.server.level.loadgame:
+            self.new_game()  # the game is just starting
+
+        level = levelstring
+        if "+" in level:
+            level, following = level.split("+", 1)
+            engine.cvars.set("nextserver", f'gamemap "{following}"')
+        else:
+            # the next demo, if a list of demos is playing
+            engine.cvars.set("nextserver", engine.cvars.string("nextdemo"))
+            engine.cvars.set("nextdemo", "")
+
+        # the end game screen in coop
+        if engine.cvars.value("coop") and text.caseless_equal(level, "victory.pcx"):
+            engine.cvars.set("nextserver", 'gamemap "*base1"')
+
+        level, _, spawnpoint = level.partition("$")
+        if level[:1] == "*":
+            level = level[1:]  # the end-of-unit flag
+
+        state = _MEDIA_STATES.get(level[-4:]) if len(level) > 4 else None
+
+        client_main.client.screen.begin_loading_plaque()  # for the local client
+        self.server.send.broadcast_command("changing\n")
+        if state is not None:
+            self.spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)
+        else:
+            # sending here can mean a long reconnect delay
+            if not self.server.optimizations() & server_h.OPTIMIZE_RECONNECT:
+                self.server.send.send_client_messages()
+                self.server.send.send_prep_client_messages()
+            self.spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)
+            engine.commands.copy_to_defer()
+
+        self.server.send.broadcast_command("reconnect\n")

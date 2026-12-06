@@ -7,11 +7,11 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import rand
 from quake2.engine.shared import ATTN_IDLE, CHAN_VOICE
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -32,6 +32,9 @@ from quake2.game.monsters.common import flymonster_start, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(fist="insane/insane11.wav", shake="insane/insane5.wav", moan="insane/insane7.wav")
 footsteps = Footsteps("player/step1.wav", "player/step2.wav", "player/step3.wav",
                       "player/step4.wav", volume=0.7)
@@ -40,41 +43,41 @@ SPAWNFLAG_CRUSIFIED = 8
 sound_scream = [0] * 8
 
 
-def insane_footstep(self: Any) -> None:
-    footsteps.play(self)
+def insane_footstep(game: "Game", self: Any) -> None:
+    footsteps.play(game, self)
 
 
-def insane_fist(self: Any) -> None:
+def insane_fist(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.fist, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.fist, 1, ATTN_IDLE, 0)
 
 
-def insane_shake(self: Any) -> None:
+def insane_shake(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.shake, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.shake, 1, ATTN_IDLE, 0)
 
 
-def insane_moan(self: Any) -> None:
-    if not self:
-        return
-    # suppress screaming so pain sound can play
-    if self.fly_sound_debounce_time > main.game.level.time:
-        return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.moan, 1, ATTN_IDLE, 0)
-
-
-def insane_scream(self: Any) -> None:
+def insane_moan(game: "Game", self: Any) -> None:
     if not self:
         return
     # suppress screaming so pain sound can play
-    if self.fly_sound_debounce_time > main.game.level.time:
+    if self.fly_sound_debounce_time > game.level.time:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sound_scream[rand.randk() % 8], 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.moan, 1, ATTN_IDLE, 0)
 
 
-def insane_cross(self: Any) -> None:
+def insane_scream(game: "Game", self: Any) -> None:
+    if not self:
+        return
+    # suppress screaming so pain sound can play
+    if self.fly_sound_debounce_time > game.level.time:
+        return
+    game.gi.sound(self, CHAN_VOICE, sound_scream[rand.randk() % 8], 1, ATTN_IDLE, 0)
+
+
+def insane_cross(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() < 0.8:
@@ -83,7 +86,7 @@ def insane_cross(self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_struggle_cross
 
 
-def insane_walk(self: Any) -> None:
+def insane_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.spawnflags & 16:
@@ -99,7 +102,7 @@ def insane_walk(self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_walk_insane
 
 
-def insane_run(self: Any) -> None:
+def insane_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.spawnflags & 16:
@@ -121,20 +124,20 @@ def _crawling_or_on_the_ground(self: Any) -> bool:
             or insane_frames.FRAME_stand99 <= frame <= insane_frames.FRAME_stand160)
 
 
-def insane_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def insane_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
+    self.pain_debounce_time = game.level.time + 3
     r = 1 + (rand.randk() & 1)
     bracket = next(b for b in (25, 50, 75, 100) if self.health < b or b == 100)
-    main.game.gi.sound(self, CHAN_VOICE,
-                       main.game.gi.soundindex(f"player/male/pain{bracket}_{r}.wav"),
-                       1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE,
+                  game.gi.soundindex(f"player/male/pain{bracket}_{r}.wav"),
+                  1, ATTN_IDLE, 0)
     # suppress screaming and moaning for 1 second so pain sound plays
-    self.fly_sound_debounce_time = main.game.level.time + 1
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.fly_sound_debounce_time = game.level.time + 1
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     # Don't go into pain frames if crucified.
@@ -147,13 +150,13 @@ def insane_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = insane_move_stand_pain
 
 
-def insane_onground(self: Any) -> None:
+def insane_onground(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = insane_move_down
 
 
-def insane_checkdown(self: Any) -> None:
+def insane_checkdown(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.spawnflags & 32:
@@ -166,7 +169,7 @@ def insane_checkdown(self: Any) -> None:
             self.monsterinfo.currentmove = insane_move_jumpdown
 
 
-def insane_checkup(self: Any) -> None:
+def insane_checkup(game: "Game", self: Any) -> None:
     # If Hold_Ground and Crawl are set
     if not self:
         return
@@ -176,7 +179,7 @@ def insane_checkup(self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_downtoup
 
 
-def insane_stand(self: Any) -> None:
+def insane_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.spawnflags & SPAWNFLAG_CRUSIFIED:
@@ -191,7 +194,7 @@ def insane_stand(self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_stand_insane
 
 
-def insane_dead(self: Any) -> None:
+def insane_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.spawnflags & SPAWNFLAG_CRUSIFIED:
@@ -202,31 +205,32 @@ def insane_dead(self: Any) -> None:
         self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def insane_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def insane_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+               point: Any) -> None:
     if not self:
         return
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_IDLE, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_IDLE, 0)
         for _ in range(2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
-    main.game.gi.sound(self, CHAN_VOICE,
-                       main.game.gi.soundindex(f"player/male/death{rand.randk() % 4 + 1}.wav"),
-                       1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE,
+                  game.gi.soundindex(f"player/male/death{rand.randk() % 4 + 1}.wav"),
+                  1, ATTN_IDLE, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     if self.spawnflags & SPAWNFLAG_CRUSIFIED:
-        insane_dead(self)
+        insane_dead(game, self)
     else:
         if _crawling_or_on_the_ground(self):
             self.monsterinfo.currentmove = insane_move_crawl_death
@@ -234,27 +238,27 @@ def insane_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
             self.monsterinfo.currentmove = insane_move_stand_death
 
 
-def spawn_misc_insane(self: Any) -> None:
+def spawn_misc_insane(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.
     footsteps.reset()
-    sounds.load()
-    sound_scream[0] = main.game.gi.soundindex("insane/insane1.wav")
-    sound_scream[1] = main.game.gi.soundindex("insane/insane2.wav")
-    sound_scream[2] = main.game.gi.soundindex("insane/insane3.wav")
-    sound_scream[3] = main.game.gi.soundindex("insane/insane4.wav")
-    sound_scream[4] = main.game.gi.soundindex("insane/insane6.wav")
-    sound_scream[5] = main.game.gi.soundindex("insane/insane8.wav")
-    sound_scream[6] = main.game.gi.soundindex("insane/insane9.wav")
-    sound_scream[7] = main.game.gi.soundindex("insane/insane10.wav")
+    sounds.load(game)
+    sound_scream[0] = game.gi.soundindex("insane/insane1.wav")
+    sound_scream[1] = game.gi.soundindex("insane/insane2.wav")
+    sound_scream[2] = game.gi.soundindex("insane/insane3.wav")
+    sound_scream[3] = game.gi.soundindex("insane/insane4.wav")
+    sound_scream[4] = game.gi.soundindex("insane/insane6.wav")
+    sound_scream[5] = game.gi.soundindex("insane/insane8.wav")
+    sound_scream[6] = game.gi.soundindex("insane/insane9.wav")
+    sound_scream[7] = game.gi.soundindex("insane/insane10.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/insane/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/insane/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.health = 100
@@ -270,7 +274,7 @@ def spawn_misc_insane(self: Any) -> None:
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
     self.monsterinfo.aiflags |= AI_GOOD_GUY
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     if self.spawnflags & 16:
         # Stand Ground
         self.monsterinfo.aiflags |= AI_STAND_GROUND
@@ -281,9 +285,9 @@ def spawn_misc_insane(self: Any) -> None:
         self.mins[:] = (-16, 0, 0)
         self.maxs[:] = (16, 8, 32)
         self.flags |= FL_NO_KNOCKBACK
-        flymonster_start(self)
+        flymonster_start(game, self)
     else:
-        walkmonster_start(self)
+        walkmonster_start(game, self)
         self.s.skinnum = rand.randk() % 3
 
 

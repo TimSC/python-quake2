@@ -8,13 +8,16 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared, vectors
 from quake2.engine.vectors import ORIGIN, angle_mod
-from quake2.game import local, main, utils
+from quake2.game import local, utils
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 STEPSIZE = 18
 NO_DIRECTION = -1
@@ -24,11 +27,11 @@ def _corner(x: int, y: int, mins: list, maxs: list) -> tuple:
     return (maxs[0] if x else mins[0]), (maxs[1] if y else mins[1])
 
 
-def check_bottom(ent: Any) -> bool:
+def check_bottom(game: "Game", ent: Any) -> bool:
     """False if part of the monster's bottom is over an edge that isn't a stair."""
     if not ent:
         return False
-    gi = main.game.gi
+    gi = game.gi
     mins = [0, 0, 0]
     maxs = [0, 0, 0]
     start = [0, 0, 0]
@@ -64,22 +67,22 @@ def check_bottom(ent: Any) -> bool:
     return True
 
 
-def _relink(ent: Any, relink: bool) -> None:
+def _relink(game: "Game", ent: Any, relink: bool) -> None:
     if relink:
-        main.game.gi.linkentity(ent)
-        utils.touch_triggers(ent)
+        game.gi.linkentity(ent)
+        utils.touch_triggers(game, ent)
 
 
-def _contents_below(ent: Any, trace: Any) -> int:
+def _contents_below(game: "Game", ent: Any, trace: Any) -> int:
     """What's at the monster's feet at the end of the trace."""
     test = [trace.endpos[0], trace.endpos[1], trace.endpos[2] + ent.mins[2] + 1]
-    return main.game.gi.pointcontents(test)
+    return game.gi.pointcontents(test)
 
 
-def _fly_step(ent: Any, move: Any, neworg: list, relink: bool) -> bool:
+def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> bool:
     """A flying or swimming monster's step: with a move up or down to its goal
     first (if it has an enemy), then level."""
-    gi = main.game.gi
+    gi = game.gi
     for attempt in range(2):
         vectors.vector_add(ent.s.origin, move, neworg)
         if attempt == 0 and ent.enemy:
@@ -102,33 +105,33 @@ def _fly_step(ent: Any, move: Any, neworg: list, relink: bool) -> bool:
         trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, neworg, ent, shared.MASK_MONSTERSOLID)
         # flyers don't go into water, swimmers don't leave it
         if ent.flags & local.FL_FLY and not ent.waterlevel:
-            if _contents_below(ent, trace) & shared.MASK_WATER:
+            if _contents_below(game, ent, trace) & shared.MASK_WATER:
                 return False
         if ent.flags & local.FL_SWIM and ent.waterlevel < 2:
-            if not (_contents_below(ent, trace) & shared.MASK_WATER):
+            if not (_contents_below(game, ent, trace) & shared.MASK_WATER):
                 return False
         if trace.fraction == 1:
             vectors.vector_copy(trace.endpos, ent.s.origin)
-            _relink(ent, relink)
+            _relink(game, ent, relink)
             return True
         if not ent.enemy:
             break
     return False
 
 
-def move_step(ent: Any, move: Any, relink: bool) -> bool:
+def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
     """Moves the monster a step, up stairs and down slopes; False (and not
     moved) if it can't."""
     if not ent:
         return False
-    gi = main.game.gi
+    gi = game.gi
     oldorg = [0.0, 0.0, 0.0]
     neworg = [0.0, 0.0, 0.0]
     end = [0.0, 0.0, 0.0]
     vectors.vector_copy(ent.s.origin, oldorg)
     vectors.vector_add(ent.s.origin, move, neworg)
     if ent.flags & (local.FL_SWIM | local.FL_FLY):
-        return _fly_step(ent, move, neworg, relink)
+        return _fly_step(game, ent, move, neworg, relink)
     # down from a step above where it wants to be
     stepsize = STEPSIZE if not (ent.monsterinfo.aiflags & local.AI_NOSTEP) else 1
     neworg[2] += stepsize
@@ -142,28 +145,28 @@ def move_step(ent: Any, move: Any, relink: bool) -> bool:
         trace = gi.trace(neworg, ent.mins, ent.maxs, end, ent, shared.MASK_MONSTERSOLID)
         if trace.allsolid or trace.startsolid:
             return False
-    if ent.waterlevel == 0 and _contents_below(ent, trace) & shared.MASK_WATER:
+    if ent.waterlevel == 0 and _contents_below(game, ent, trace) & shared.MASK_WATER:
         return False  # not into water
     if trace.fraction == 1:
         if ent.flags & local.FL_PARTIALGROUND:
             # the ground went from under it: it falls
             vectors.vector_add(ent.s.origin, move, ent.s.origin)
-            _relink(ent, relink)
+            _relink(game, ent, relink)
             ent.groundentity = None
             return True
         return False  # off an edge
     vectors.vector_copy(trace.endpos, ent.s.origin)
-    if not check_bottom(ent):
+    if not check_bottom(game, ent):
         if ent.flags & local.FL_PARTIALGROUND:
             # most of the floor went from under it, and it's getting off
-            _relink(ent, relink)
+            _relink(game, ent, relink)
             return True
         vectors.vector_copy(oldorg, ent.s.origin)
         return False
     ent.flags &= ~local.FL_PARTIALGROUND
     ent.groundentity = trace.ent
     ent.groundentity_linkcount = trace.ent.linkcount
-    _relink(ent, relink)
+    _relink(game, ent, relink)
     return True
 
 
@@ -194,7 +197,7 @@ def _step_vector(yaw: float, dist: float) -> list:
     return [math.cos(yaw) * dist, math.sin(yaw) * dist, 0]
 
 
-def step_direction(ent: Any, yaw: float, dist: float) -> bool:
+def step_direction(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
     """Turns to the direction, and steps if facing near enough it."""
     if not ent:
         return False
@@ -203,17 +206,17 @@ def step_direction(ent: Any, yaw: float, dist: float) -> bool:
     change_yaw(ent)
     move = _step_vector(yaw, dist)
     vectors.vector_copy(ent.s.origin, oldorigin)
-    moved = move_step(ent, move, False)
+    moved = move_step(game, ent, move, False)
     if moved:
         delta = ent.s.angles[shared.YAW] - ent.ideal_yaw
         if 45 < delta < 315:
             vectors.vector_copy(oldorigin, ent.s.origin)  # not turned far enough to step
-    main.game.gi.linkentity(ent)
-    utils.touch_triggers(ent)
+    game.gi.linkentity(ent)
+    utils.touch_triggers(game, ent)
     return moved
 
 
-def new_chase_dir(actor: Any, enemy: Any, dist: float) -> None:
+def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
     """A new direction towards the enemy: straight at it, along either axis,
     the old way, any way but back, and back."""
     if not actor or not enemy:
@@ -231,27 +234,27 @@ def new_chase_dir(actor: Any, enemy: Any, dist: float) -> None:
             tdir = 45 if d[2] == 90 else 315
         else:
             tdir = 135 if d[2] == 90 else 215
-        if tdir != turnaround and step_direction(actor, tdir, dist):
+        if tdir != turnaround and step_direction(game, actor, tdir, dist):
             return
     # along the axes, the longer first (or at random)
     if (rand.randk() & 3) & 1 or abs(deltay) > abs(deltax):
         d[1], d[2] = d[2], d[1]
     for axis in (1, 2):
         if d[axis] != NO_DIRECTION and d[axis] != turnaround and step_direction(
-                actor, d[axis], dist):
+                game, actor, d[axis], dist):
             return
     # no direct way to the enemy
-    if olddir != NO_DIRECTION and step_direction(actor, olddir, dist):
+    if olddir != NO_DIRECTION and step_direction(game, actor, olddir, dist):
         return
     directions = range(0, 316, 45) if rand.randk() & 1 else range(315, -1, -45)
     for tdir in directions:
-        if tdir != turnaround and step_direction(actor, tdir, dist):
+        if tdir != turnaround and step_direction(game, actor, tdir, dist):
             return
-    if turnaround != NO_DIRECTION and step_direction(actor, turnaround, dist):
+    if turnaround != NO_DIRECTION and step_direction(game, actor, turnaround, dist):
         return
     actor.ideal_yaw = olddir
     # a bridge pulled out from under it can leave it nowhere to stand
-    if not check_bottom(actor):
+    if not check_bottom(game, actor):
         actor.flags |= local.FL_PARTIALGROUND
 
 
@@ -263,7 +266,7 @@ def close_enough(ent: Any, goal: Any, dist: float) -> bool:
                for i in range(3))
 
 
-def move_to_goal(ent: Any, dist: float) -> None:
+def move_to_goal(game: "Game", ent: Any, dist: float) -> None:
     """A step towards the goal, finding a way around what's in the way."""
     if not ent:
         return
@@ -273,15 +276,15 @@ def move_to_goal(ent: Any, dist: float) -> None:
     if ent.enemy and close_enough(ent, ent.enemy, dist):
         return  # the next step would hit the enemy
     # bump around
-    if (rand.randk() & 3) == 1 or not step_direction(ent, ent.ideal_yaw, dist):
+    if (rand.randk() & 3) == 1 or not step_direction(game, ent, ent.ideal_yaw, dist):
         if ent.inuse:
-            new_chase_dir(ent, goal, dist)
+            new_chase_dir(game, ent, goal, dist)
 
 
-def walk_move(ent: Any, yaw: float, dist: float) -> bool:
+def walk_move(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
     """A step along yaw; False if something's in the way."""
     if not ent:
         return False
     if not ent.groundentity and not (ent.flags & (local.FL_FLY | local.FL_SWIM)):
         return False
-    return move_step(ent, _step_vector(yaw, dist), True)
+    return move_step(game, ent, _step_vector(yaw, dist), True)

@@ -6,14 +6,14 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, vectors
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_CHICK_ROCKET_1
 from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -37,6 +37,9 @@ from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(missile_prelaunch="chick/chkatck1.wav", missile_launch="chick/chkatck2.wav",
                 melee_swing="chick/chkatck3.wav", melee_hit="chick/chkatck4.wav",
                 missile_reload="chick/chkatck5.wav", death1="chick/chkdeth1.wav",
@@ -47,20 +50,20 @@ sounds = Sounds(missile_prelaunch="chick/chkatck1.wav", missile_launch="chick/ch
 footsteps = Footsteps("bitch/step1.wav", "bitch/step2.wav")
 
 
-def chick_footstep(self: Any) -> None:
-    footsteps.play(self)
+def chick_footstep(game: "Game", self: Any) -> None:
+    footsteps.play(game, self)
 
 
-def chick_moan(self: Any) -> None:
+def chick_moan(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() < 0.5:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.idle2, 1, ATTN_IDLE, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.idle2, 1, ATTN_IDLE, 0)
 
 
-def chick_fidget(self: Any) -> None:
+def chick_fidget(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -69,25 +72,25 @@ def chick_fidget(self: Any) -> None:
         self.monsterinfo.currentmove = chick_move_fidget
 
 
-def chick_stand(self: Any) -> None:
+def chick_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_stand
 
 
-def chick_search(self: Any) -> None:
+def chick_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def chick_walk(self: Any) -> None:
+def chick_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_walk
 
 
-def chick_run(self: Any) -> None:
+def chick_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -99,22 +102,22 @@ def chick_run(self: Any) -> None:
         self.monsterinfo.currentmove = chick_move_start_run
 
 
-def chick_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def chick_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
+    self.pain_debounce_time = game.level.time + 3
     r = local.random()
     if r < 0.33:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     elif r < 0.66:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+        game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 10:
@@ -125,7 +128,7 @@ def chick_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = chick_move_pain3
 
 
-def chick_dead(self: Any) -> None:
+def chick_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, 0)
@@ -133,28 +136,29 @@ def chick_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def chick_fall_down(self: Any) -> None:
+def chick_fall_down(game: "Game", self: Any) -> None:
     if not self:
         return
     # CHAN_VOICE so gibbing the body cancels this sound
-    main.game.gi.sound(self, CHAN_VOICE, sounds.fall_down, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.fall_down, 1, ATTN_NORM, 0)
 
 
-def chick_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def chick_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+              point: Any) -> None:
     if not self:
         return
     # check for gib
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -164,13 +168,13 @@ def chick_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
     self.takedamage = DAMAGE_YES
     if rand.randk() % 2 == 0:
         self.monsterinfo.currentmove = chick_move_death1
-        main.game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
     else:
         self.monsterinfo.currentmove = chick_move_death2
-        main.game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)
 
 
-def chick_duck_down(self: Any) -> None:
+def chick_duck_down(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -178,49 +182,49 @@ def chick_duck_down(self: Any) -> None:
     self.monsterinfo.aiflags |= AI_DUCKED
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
-    self.monsterinfo.pausetime = main.game.level.time + 1
-    main.game.gi.linkentity(self)
+    self.monsterinfo.pausetime = game.level.time + 1
+    game.gi.linkentity(self)
 
 
-def chick_duck_hold(self: Any) -> None:
+def chick_duck_hold(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.level.time >= self.monsterinfo.pausetime:
+    if game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def chick_duck_up(self: Any) -> None:
+def chick_duck_up(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
     self.maxs[2] += 32
     self.takedamage = DAMAGE_AIM
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def chick_dodge(self: Any, attacker: Any, eta: float) -> None:
+def chick_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
     if local.random() > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
-        ai.found_target(self)
+        ai.found_target(game, self)
     self.monsterinfo.currentmove = chick_move_duck
 
 
-def chick_slash_hit(self: Any) -> None:
+def chick_slash_hit(game: "Game", self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, self.mins[0], 10)
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.melee_swing, 1, ATTN_NORM, 0)
-    fire_hit(self, aim, (10 + (rand.randk() % 6)), 100)
+    game.gi.sound(self, CHAN_WEAPON, sounds.melee_swing, 1, ATTN_NORM, 0)
+    fire_hit(game, self, aim, (10 + (rand.randk() % 6)), 100)
 
 
-def chick_rocket(self: Any) -> None:
+def chick_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -234,40 +238,40 @@ def chick_rocket(self: Any) -> None:
     vec[2] += self.enemy.viewheight
     vectors.vector_subtract(vec, start, dir)
     vectors.vector_normalize(dir)
-    monster_fire_rocket(self, start, dir, 50, 500, MZ2_CHICK_ROCKET_1)
+    monster_fire_rocket(game, self, start, dir, 50, 500, MZ2_CHICK_ROCKET_1)
 
 
-def chick_pre_attack1(self: Any) -> None:
+def chick_pre_attack1(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.missile_prelaunch, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.missile_prelaunch, 1, ATTN_NORM, 0)
 
 
-def chick_reload(self: Any) -> None:
+def chick_reload(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.missile_reload, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.missile_reload, 1, ATTN_NORM, 0)
 
 
-def chick_rerocket(self: Any) -> None:
+def chick_rerocket(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.enemy.health > 0:
         if ai.ai_range(self, self.enemy) > RANGE_MELEE:
-            if ai.visible(self, self.enemy):
+            if ai.visible(game, self, self.enemy):
                 if local.random() <= 0.6:
                     self.monsterinfo.currentmove = chick_move_attack1
                     return
     self.monsterinfo.currentmove = chick_move_end_attack1
 
 
-def chick_attack1(self: Any) -> None:
+def chick_attack1(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_attack1
 
 
-def chick_reslash(self: Any) -> None:
+def chick_reslash(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.enemy.health > 0:
@@ -281,43 +285,43 @@ def chick_reslash(self: Any) -> None:
     self.monsterinfo.currentmove = chick_move_end_slash
 
 
-def chick_slash(self: Any) -> None:
+def chick_slash(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_slash
 
 
-def chick_melee(self: Any) -> None:
+def chick_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_start_slash
 
 
-def chick_attack(self: Any) -> None:
+def chick_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_start_attack1
 
 
-def chick_sight(self: Any, other: Any) -> None:
+def chick_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def spawn_monster_chick(self: Any) -> None:
+def spawn_monster_chick(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.
     footsteps.reset()
-    sounds.load()
+    sounds.load(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/bitch/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/bitch/tris.md2")
     self.mins[:] = (-16, -16, 0)
     self.maxs[:] = (16, 16, 56)
     self.health = 175
@@ -333,10 +337,10 @@ def spawn_monster_chick(self: Any) -> None:
     self.monsterinfo.melee = chick_melee
     self.monsterinfo.sight = chick_sight
     self.monsterinfo.search = chick_search
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = chick_move_stand
     self.monsterinfo.scale = chick_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
 # the moves

@@ -8,6 +8,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine.infostring import value_for_key
+from quake2.game import main
 from quake2.game import server_commands
 from quake2.game.player import client as p_client
 
@@ -19,24 +20,25 @@ def sv(monkeypatch, tmp_path):
     gi = SimpleNamespace(cprintf=lambda ent, level, text: printed.append(text),
                          argc=lambda: len(args), argv=lambda i: args[i] if i < len(args) else "",
                          cvar=lambda name, value, flags: SimpleNamespace(string="mygame"))
-    monkeypatch.setattr(server_commands.main.game, "gi", gi, raising=False)
-    monkeypatch.setattr(server_commands.main.game, "filterban", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(main.game, "gi", gi, raising=False)
+    monkeypatch.setattr(main.game, "filterban", SimpleNamespace(value=1), raising=False)
     monkeypatch.setattr(server_commands, "ip_filters", server_commands.IpFilterList())
     monkeypatch.chdir(tmp_path)
 
     def run(*words):
         args[:] = ["sv", *words]
         printed.clear()
-        server_commands.server_command()
+        server_commands.server_command(main.game)
         return "".join(printed)
 
     return SimpleNamespace(run=run, printed=printed)
 
 
 def test_parsing_a_filter():
-    f = server_commands.string_to_filter("192.168.0")
+    f = server_commands.string_to_filter(main.game, "192.168.0")
     assert f == server_commands.IpFilter(mask=0x00FFFF, compare=0x00A8C0)
-    assert server_commands.string_to_filter("10.300.1.2").compare == 0x0201_2C0A  # 300 wraps, as C
+    assert server_commands.string_to_filter(main.game,
+                                            "10.300.1.2").compare == 0x0201_2C0A  # 300 wraps, as C
 
 
 def test_bad_filters(sv):
@@ -51,11 +53,12 @@ def test_bad_filters(sv):
 def test_banning(sv):
     sv.run("addip", "192.168")
     filters = server_commands.ip_filters
-    assert filters.is_banned("192.168.4.7:27901")
-    assert not filters.is_banned("10.0.0.1")
-    assert not filters.is_banned("loopback")
-    server_commands.main.game.filterban.value = 0  # only the filtered may come in
-    assert not filters.is_banned("192.168.4.7:27901") and filters.is_banned("10.0.0.1")
+    assert filters.is_banned(main.game, "192.168.4.7:27901")
+    assert not filters.is_banned(main.game, "10.0.0.1")
+    assert not filters.is_banned(main.game, "loopback")
+    main.game.filterban.value = 0  # only the filtered may come in
+    assert not filters.is_banned(main.game, "192.168.4.7:27901") and filters.is_banned(main.game,
+                                                                                       "10.0.0.1")
 
 
 def test_list_remove_and_write(sv, tmp_path):
@@ -78,5 +81,5 @@ def test_writing_to_a_missing_directory(sv):
 
 def test_a_banned_client_is_refused(sv, monkeypatch):
     sv.run("addip", "10.1")
-    ok, userinfo = p_client.client_connect(object(), "\\name\\x\\ip\\10.1.2.3:27901")
+    ok, userinfo = p_client.client_connect(main.game, object(), "\\name\\x\\ip\\10.1.2.3:27901")
     assert not ok and value_for_key(userinfo, "rejmsg") == "Banned."

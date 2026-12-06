@@ -61,9 +61,9 @@ from quake2.engine.engine import engine
 
 st = {"t0": None, "step": 0}
 
-oe = sdl.end_frame
+oe = sdl.Window.end_frame
 def EF(r):
-	if main.cls.state.name == "ACTIVE":
+	if main.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None:
 			st["t0"] = time.time()
 		t = time.time() - st["t0"]
@@ -128,5 +128,5 @@ def EF(r):
 			sys.stdout.flush()
 			raise SystemExit(0) # system.main shuts down playback before exiting
 	return oe(r)
-sdl.end_frame = EF
+sdl.Window.end_frame = EF
 system.main()

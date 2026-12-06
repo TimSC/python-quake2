@@ -11,11 +11,14 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, vectors
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 STOPSPEED = 100.0
 MAXSPEED = 300.0
@@ -32,10 +35,6 @@ MIN_STEP_NORMAL = 0.7  # no stepping onto steeper slopes
 MAX_CLIP_PLANES = 5
 
 PMF_TIMERS = shared.PMF_TIME_WATERJUMP | shared.PMF_TIME_LAND | shared.PMF_TIME_TELEPORT
-
-# deathmatch's sv_airaccelerate, as the server or the server's configstring
-# sets it: the process's, as the C's global
-airaccelerate: float = 0.0
 
 PM_NORMAL = shared.PmType.NORMAL
 PM_SPECTATOR = shared.PmType.SPECTATOR
@@ -76,11 +75,20 @@ def clip_velocity(in_vec: Any, normal: Any, out_vec: Any, overbounce: float) -> 
             out_vec[i] = 0.0
 
 
-class _Move:
-    """One move's state (the C's pml), kept between moves: the speedometer
-    reads the last one's velocity, and the underwater sound its water."""
+class PlayerMovement:
+    """The player's movement (pmove), and one move's state (the C's pml),
+    kept between moves: the speedometer reads the last one's velocity, and
+    the underwater sound its water.
 
-    def __init__(self) -> None:
+    The process has one (``engine.movement``): the client and the server
+    take turns with it, as with the C's statics.
+    """
+
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
+        # deathmatch's sv_airaccelerate, as the server or the server's
+        # configstring sets it
+        self.airaccelerate = 0.0
         self.pm: Any = None
         self.origin = _vec3()  # full float precision
         self.velocity = _vec3()
@@ -356,7 +364,7 @@ class _Move:
             self._step_slide_move()
         else:
             # not on ground, so little effect on velocity
-            if airaccelerate:
+            if self.airaccelerate:
                 self._air_accelerate(wishdir, wishspeed, ACCELERATE)
             else:
                 self._accelerate(wishdir, wishspeed, 1)
@@ -675,13 +683,11 @@ class _Move:
 
     def _update_underwater_sound(self) -> None:
         """The sound's underwater filter, as the view goes under or out."""
-        from quake2.client import main  # here: the client imports this module
-
         underwater = self.pm.waterlevel == 3
         if underwater == self.underwater:
             return
         self.underwater = underwater
-        system = main.client.sound
+        system = self.engine.client.sound
         system.underwater = underwater
         if system.backend is not None:
             if underwater:
@@ -726,9 +732,7 @@ class _Move:
             pm.cmd.sidemove = 0
             pm.cmd.upmove = 0
         if pm_type == PM_FREEZE:
-            from quake2.client import main  # here: the client imports this module
-
-            if main.cl.attract_loop:
+            if self.engine.client.level.attract_loop:
                 self._demo_view_height()
                 self._demo_water_level()
                 self._update_underwater_sound()
@@ -784,20 +788,8 @@ class _Move:
         self._update_underwater_sound()
         self._snap_position()
 
-
-# The process's move state: the client and the server take turns with it,
-# as the C's static pml.
-_move = _Move()
-
-
-def pmove(pm: Any) -> None:
-    """A move command's movement of pm (the server's, or the client's
-    prediction)."""
-    _move.run(pm)
-
-
-def get_player_speed() -> tuple[float, float]:
-    """The last move's speed, and its horizontal speed (the speedometer)."""
-    velocity = _move.velocity
-    speedxy = math.sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1])
-    return vectors.vector_length(velocity), speedxy
+    def player_speed(self) -> tuple[float, float]:
+        """The last move's speed, and its horizontal speed (the speedometer)."""
+        velocity = self.velocity
+        speedxy = math.sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1])
+        return vectors.vector_length(velocity), speedxy

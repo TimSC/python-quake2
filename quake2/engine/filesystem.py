@@ -15,13 +15,16 @@ import io
 import os
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from q2data import FormatError, archives
 from q2data import filesystem as q2fs
-from quake2.engine import frame, glob, printing, protocol, shared, text
+from quake2.engine import glob, printing, protocol, shared, text
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 MAX_HANDLES = 512
 MAX_MODS = 32
@@ -198,7 +201,8 @@ def _has_valid_pack(directory: str) -> bool:
 
 
 class EngineFileSystem:
-    def __init__(self) -> None:
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
         self.handles = [Handle() for _ in range(MAX_HANDLES)]
         self.links: list[Link] = []  # newest first
         self.search_paths: list[SearchPath] = []  # first searched first
@@ -517,10 +521,8 @@ class EngineFileSystem:
         """A mod's directories in front of baseq2's (the game cvar
         changed): the configs read again, the renderer and the sound
         restarted, the music and the maps listed again."""
-        from quake2.client import main
-
         # the config, or the current mod's changes are lost
-        main.write_configuration()
+        self.engine.client.write_configuration()
         if game == "":
             game = protocol.BASEDIRNAME
         # against PEBCAK: xatrix/ or /home/stupid/quake2/xatrix
@@ -537,29 +539,30 @@ class EngineFileSystem:
                 self.close_file(i)
 
         # a renderer and sound restart, to purge their caches
-        if engine.frame_cvars.dedicated is not None and engine.frame_cvars.dedicated.value != 1:
-            engine.commands.add_text("vid_restart\nsnd_restart\n")
+        dedicated = self.engine.frame_cvars.dedicated
+        if dedicated is not None and dedicated.value != 1:
+            self.engine.commands.add_text("vid_restart\nsnd_restart\n")
 
         if text.caseless_equal(game, protocol.BASEDIRNAME):
-            engine.cvars.full_set("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-            engine.cvars.full_set("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+            self.engine.cvars.full_set("gamedir", "", shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+            self.engine.cvars.full_set("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
             # back to the generic search path's last directory
             self.gamedir = f"{self.raw_paths[0].path}/{protocol.BASEDIRNAME}"[
                 :shared.MAX_OSPATH - 1]
         else:
-            engine.cvars.full_set("gamedir", game, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+            self.engine.cvars.full_set("gamedir", game, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
             for raw in self.raw_paths:
                 self._add_dir_to_search_path(f"{raw.path}/{game}", raw.create)
 
         self._make_gamedir()
-        frame.exec_configs(False)
-        main.client.music.init_track_list()  # the mod's music
-        main.client.menus.start_server.forget_maps()
+        self.engine.loop.exec_configs(False)
+        self.engine.client.music.init_track_list()  # the mod's music
+        self.engine.client.menus.start_server.forget_maps()
         # the demo loop, when the menu asked for it: it's aliases, which
         # only see the new game from here
-        if main.client.menus.stack.start_demo_loop:
-            engine.commands.add_text("d1\n")
-            main.client.menus.stack.start_demo_loop = False
+        if self.engine.client.menus.stack.start_demo_loop:
+            self.engine.commands.add_text("d1\n")
+            self.engine.client.menus.stack.start_demo_loop = False
 
     def _add_raw_path(self, rawdir: str, create: bool, required: bool) -> None:
         directory = system.realpath(rawdir)
@@ -578,7 +581,7 @@ class EngineFileSystem:
     def _build_raw_path(self) -> None:
         # the home directory last of all, required: the config is written
         # there
-        if not engine.frame_state.is_portable:
+        if not self.engine.frame_state.is_portable:
             home = system.home_dir()
             if home is not None:
                 self._add_raw_path(home, True, True)
@@ -593,13 +596,13 @@ class EngineFileSystem:
             self._add_raw_path(self.cddir.string, False, True)
 
     def init(self) -> None:
-        engine.commands.add_command("path", self.path_command)
-        engine.commands.add_command("link", self.link_command)
-        engine.commands.add_command("dir", self.dir_command)
-        self.basedir = engine.cvars.get("basedir", ".", shared.CVAR_NOSET)
-        self.cddir = engine.cvars.get("cddir", "", shared.CVAR_NOSET)
-        self.game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
-        self.debug = engine.cvars.get("fs_debug", "0", 0)
+        self.engine.commands.add_command("path", self.path_command)
+        self.engine.commands.add_command("link", self.link_command)
+        self.engine.commands.add_command("dir", self.dir_command)
+        self.basedir = self.engine.cvars.get("basedir", ".", shared.CVAR_NOSET)
+        self.cddir = self.engine.cvars.get("cddir", "", shared.CVAR_NOSET)
+        self.game = self.engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+        self.debug = self.engine.cvars.get("fs_debug", "0", 0)
         if self.basedir.string != ".":
             printing.printf("+set basedir is deprecated, use -datadir instead\n")
             self.datadir = self.basedir.string[:shared.MAX_OSPATH - 1]
@@ -611,9 +614,7 @@ class EngineFileSystem:
         if self.game.string != "":
             self.build_game_search_path(self.game.string)
         else:
-            from quake2.client import main  # here: the client imports this module
-
-            main.client.music.init_track_list()  # the music, of baseq2
+            self.engine.client.music.init_track_list()  # the music, of baseq2
         printing.printf("Using '%s' for writing.\n", self.gamedir)
 
     def shutdown(self) -> None:
@@ -693,10 +694,10 @@ class EngineFileSystem:
 
     def link_command(self) -> None:
         """``link <from> <to>``; an empty to deletes it."""
-        if engine.commands.argc() != 3:
+        if self.engine.commands.argc() != 3:
             printing.printf("USAGE: link <from> <to>\n")
             return
-        from_, to = engine.commands.arg(1), engine.commands.arg(2)
+        from_, to = self.engine.commands.arg(1), self.engine.commands.arg(2)
         for link in self.links:
             if link.from_ == from_:
                 if not to:
@@ -708,7 +709,7 @@ class EngineFileSystem:
 
     def dir_command(self) -> None:
         """``dir [wildcard]``: the files of each directory of the search path."""
-        wildcard = engine.commands.arg(1) if engine.commands.argc() > 1 else "*.*"
+        wildcard = self.engine.commands.arg(1) if self.engine.commands.argc() > 1 else "*.*"
         path = None
         while (path := self.next_path(path)) is not None:
             findname = f"{path}/{wildcard}"

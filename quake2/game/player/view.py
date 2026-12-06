@@ -7,7 +7,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -21,10 +21,13 @@ from quake2.engine.vectors import (
     vector_ma,
     vector_normalize,
 )
-from quake2.game import combat, items, local, main
+from quake2.game import combat, items, local
 from quake2.game.player import frames
 from quake2.game.player import hud as p_hud
 from quake2.game.player import weapon as p_weapon
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
 POWER_COLOR = np.array([0.0, 1.0, 0.0], dtype=np.float32)  # absorbed by power armor
@@ -95,13 +98,13 @@ class PlayerView:
         self.bob_fracsin = 0.0
         self.pain_animation = 0
 
-    def calc_roll(self, velocity: Any) -> float:
+    def calc_roll(self, game: "Game", velocity: Any) -> float:
         """The view's roll from moving sideways."""
         side = dot_product(velocity, self.right)
         sign = -1 if side < 0 else 1
         side = abs(side)
-        value = float(main.game.sv_rollangle.value)
-        speed = float(main.game.sv_rollspeed.value)
+        value = float(game.sv_rollangle.value)
+        speed = float(game.sv_rollspeed.value)
         side = side * value / speed if side < speed else value
         return side * sign
 
@@ -117,12 +120,12 @@ class PlayerView:
         player.s.frame = first - 1
         client.anim_end = last
 
-    def damage_feedback(self, player: Any) -> None:
+    def damage_feedback(self, game: "Game", player: Any) -> None:
         """The frame's damage: the status bar's flashes, the pain animation and
         sound, the red (or armor's) blend and the view's kick."""
         if player is None:
             return
-        gi, level = main.game.gi, main.game.level
+        gi, level = game.gi, game.level
         # the death or gib sound, gathered up and played here
         if player.sounds:
             gi.sound(player, shared.CHAN_VOICE, player.sounds, 1, shared.ATTN_NORM, 0)
@@ -188,12 +191,12 @@ class PlayerView:
         client.damage_blood = client.damage_armor = client.damage_parmor = 0
         client.damage_knockback = 0
 
-    def _fall_ratio(self, client: Any) -> float:
-        return max((client.fall_time - main.game.level.time) / local.FALL_TIME, 0)
+    def _fall_ratio(self, game: "Game", client: Any) -> float:
+        return max((client.fall_time - game.level.time) / local.FALL_TIME, 0)
 
-    def calc_view_offset(self, ent: Any) -> None:
+    def calc_view_offset(self, game: "Game", ent: Any) -> None:
         """The view's angles (kicks, bob, roll) and its offset from the origin."""
-        client, level = ent.client, main.game.level
+        client, level = ent.client, game.level
         angles = client.ps.kick_angles
         if ent.deadflag:
             # fixed, and no kicks
@@ -212,18 +215,18 @@ class PlayerView:
             angles[PITCH] += ratio * client.v_dmg_pitch
             angles[ROLL] += ratio * client.v_dmg_roll
             # a fall's kick
-            angles[PITCH] += self._fall_ratio(client) * client.fall_value
+            angles[PITCH] += self._fall_ratio(game, client) * client.fall_value
             # moving
-            run_pitch = float(main.game.run_pitch.value)
+            run_pitch = float(game.run_pitch.value)
             angles[PITCH] += dot_product(ent.velocity, self.forward) * run_pitch
-            angles[ROLL] += dot_product(ent.velocity, self.right) * float(main.game.run_roll.value)
+            angles[ROLL] += dot_product(ent.velocity, self.right) * float(game.run_roll.value)
             # the bob, six times as much crouching
             ducked = client.ps.pmove.pm_flags & shared.PMF_DUCKED
-            delta = self.bob_fracsin * float(main.game.bob_pitch.value) * self.xyspeed
+            delta = self.bob_fracsin * float(game.bob_pitch.value) * self.xyspeed
             if ducked:
                 delta *= 6
             angles[PITCH] += delta
-            delta = self.bob_fracsin * float(main.game.bob_roll.value) * self.xyspeed
+            delta = self.bob_fracsin * float(game.bob_roll.value) * self.xyspeed
             if ducked:
                 delta *= 6
             if self.bob_cycle & 1:
@@ -232,13 +235,13 @@ class PlayerView:
 
         offset = np.zeros(3, dtype=np.float32)
         offset[2] += ent.viewheight
-        offset[2] -= self._fall_ratio(client) * client.fall_value * 0.4
-        offset[2] += min(self.bob_fracsin * self.xyspeed * float(main.game.bob_up.value), 6)
+        offset[2] -= self._fall_ratio(game, client) * client.fall_value * 0.4
+        offset[2] += min(self.bob_fracsin * self.xyspeed * float(game.bob_up.value), 6)
         vector_add(offset, client.kick_origin, offset)
         np.clip(offset, VIEW_OFFSET_MIN, VIEW_OFFSET_MAX, out=offset)
         client.ps.viewoffset[:] = offset
 
-    def calc_gun_offset(self, ent: Any) -> None:
+    def calc_gun_offset(self, game: "Game", ent: Any) -> None:
         """The gun's sway: the bob, and lagging behind turns."""
         if ent is None:
             return
@@ -269,15 +272,15 @@ class PlayerView:
         offset = ent.client.ps.gunoffset
         offset[:] = 0
         for axis in range(3):
-            offset[axis] += self.forward[axis] * float(main.game.gun_y.value)
-            offset[axis] += self.right[axis] * float(main.game.gun_x.value)
-            offset[axis] += self.up[axis] * (-float(main.game.gun_z.value))
+            offset[axis] += self.forward[axis] * float(game.gun_y.value)
+            offset[axis] += self.right[axis] * float(game.gun_x.value)
+            offset[axis] += self.up[axis] * (-float(game.gun_z.value))
 
-    def calc_blend(self, ent: Any) -> None:
+    def calc_blend(self, game: "Game", ent: Any) -> None:
         """The screen's colour: liquids, powerups, damage and pickups."""
         if ent is None:
             return
-        gi, client, framenum = main.game.gi, ent.client, main.game.level.framenum
+        gi, client, framenum = game.gi, ent.client, game.level.framenum
         blend = client.ps.blend
         blend[0] = blend[1] = blend[2] = blend[3] = 0
 
@@ -316,7 +319,7 @@ class PlayerView:
         if client.bonus_alpha < 0:
             client.bonus_alpha = 0
 
-    def falling_damage(self, ent: Any) -> None:
+    def falling_damage(self, game: "Game", ent: Any) -> None:
         """Landing: a footstep, a short fall, or a hard one that hurts."""
         if ent is None or ent.s.modelindex != PLAYER_MODEL:
             return
@@ -348,40 +351,40 @@ class PlayerView:
         client.fall_value = delta * 0.5
         if client.fall_value > 40:
             client.fall_value = 40
-        client.fall_time = main.game.level.time + local.FALL_TIME
+        client.fall_time = game.level.time + local.FALL_TIME
         if delta <= 30:
             ent.s.event = shared.EntityEvent.FALLSHORT
             return
         if ent.health > 0:
             ent.s.event = shared.EntityEvent.FALLFAR if delta >= 55 else shared.EntityEvent.FALL
-        ent.pain_debounce_time = main.game.level.time  # no normal pain sound
+        ent.pain_debounce_time = game.level.time  # no normal pain sound
         damage = (delta - 30) / 2
         if damage < 1:
             damage = 1
         up = np.zeros(3, dtype=np.float32)
         up[:] = (0, 0, 1)
-        if not int(main.game.deathmatch.value) or not (
-                int(main.game.dmflags.value) & shared.DF_NO_FALLING):
-            world = main.game.edicts[0]
-            combat.deal_damage(ent, world, world, up, ent.s.origin, ORIGIN, damage, 0, 0,
+        if not int(game.deathmatch.value) or not (
+                int(game.dmflags.value) & shared.DF_NO_FALLING):
+            world = game.edicts[0]
+            combat.deal_damage(game, ent, world, world, up, ent.s.origin, ORIGIN, damage, 0, 0,
                                local.MOD_FALLING)
 
-    def _sound(self, channel: int, name: str) -> None:
-        gi = main.game.gi
+    def _sound(self, game: "Game", channel: int, name: str) -> None:
+        gi = game.gi
         gi.sound(self.player, channel, gi.soundindex(name), 1, shared.ATTN_NORM, 0)
 
-    def _noise(self) -> None:
-        p_weapon.player_noise(self.player, self.player.s.origin, local.PNOISE_SELF)
+    def _noise(self, game: "Game") -> None:
+        p_weapon.player_noise(game, self.player, self.player.s.origin, local.PNOISE_SELF)
 
-    def _hurt(self, damage: int, flags: int, means: int) -> None:
+    def _hurt(self, game: "Game", damage: int, flags: int, means: int) -> None:
         # from the world (the port had the first player: in coop, a teammate)
-        world = main.game.edicts[0]
-        combat.deal_damage(self.player, world, world, ORIGIN, self.player.s.origin,
+        world = game.edicts[0]
+        combat.deal_damage(game, self.player, world, world, ORIGIN, self.player.s.origin,
                            ORIGIN, damage, 0, flags, means)
 
-    def world_effects(self) -> None:
+    def world_effects(self, game: "Game") -> None:
         """Water: the splashes, gasps and drowning; lava and slime burn."""
-        player, client, level = self.player, self.client, main.game.level
+        player, client, level = self.player, self.client, game.level
         if player.movetype == local.MOVETYPE_NOCLIP:
             player.air_finished = level.time + 12  # no air needed
             return
@@ -393,38 +396,39 @@ class PlayerView:
 
         if not old_waterlevel and waterlevel:
             # in
-            self._noise()
+            self._noise(game)
             if player.watertype & shared.CONTENTS_LAVA:
-                self._sound(shared.CHAN_BODY, "player/lava_in.wav")
+                self._sound(game, shared.CHAN_BODY, "player/lava_in.wav")
             elif player.watertype & (shared.CONTENTS_SLIME | shared.CONTENTS_WATER):
-                self._sound(shared.CHAN_BODY, "player/watr_in.wav")
+                self._sound(game, shared.CHAN_BODY, "player/watr_in.wav")
             player.flags |= local.FL_INWATER
             # so the pain sound plays at once
             player.damage_debounce_time = level.time - 1
         if old_waterlevel and not waterlevel:
             # all the way out
-            self._noise()
-            self._sound(shared.CHAN_BODY, "player/watr_out.wav")
+            self._noise(game)
+            self._sound(game, shared.CHAN_BODY, "player/watr_out.wav")
             player.flags &= ~local.FL_INWATER
         if old_waterlevel != 3 and waterlevel == 3:
-            self._sound(shared.CHAN_BODY, "player/watr_un.wav")  # the head under
+            self._sound(game, shared.CHAN_BODY, "player/watr_un.wav")  # the head under
         if old_waterlevel == 3 and waterlevel != 3:
             # the head out
             if player.air_finished < level.time:
-                self._sound(shared.CHAN_VOICE, "player/gasp1.wav")
-                self._noise()
+                self._sound(game, shared.CHAN_VOICE, "player/gasp1.wav")
+                self._noise(game)
             elif player.air_finished < level.time + 11:
-                self._sound(shared.CHAN_VOICE, "player/gasp2.wav")  # just surfacing
+                self._sound(game, shared.CHAN_VOICE, "player/gasp2.wav")  # just surfacing
 
         if waterlevel == 3:
             if breather or envirosuit:
                 # they give air
                 player.air_finished = level.time + 10
                 if int(client.breather_framenum - level.framenum) % 25 == 0:
-                    self._sound(shared.CHAN_AUTO, "player/u_breath2.wav" if client.breather_sound
+                    self._sound(game, shared.CHAN_AUTO,
+                                "player/u_breath2.wav" if client.breather_sound
                                 else "player/u_breath1.wav")
                     client.breather_sound ^= 1
-                    self._noise()
+                    self._noise(game)
             if player.air_finished < level.time and (
                     client.next_drown_time < level.time and player.health > 0):
                 # drowning, more the longer under
@@ -434,13 +438,13 @@ class PlayerView:
                     player.dmg = 15
                 # a gurp, not the normal pain sound
                 if player.health <= player.dmg:
-                    self._sound(shared.CHAN_VOICE, "player/drown1.wav")
+                    self._sound(game, shared.CHAN_VOICE, "player/drown1.wav")
                 elif rand.randk() & 1:
-                    self._sound(shared.CHAN_VOICE, "*gurp1.wav")
+                    self._sound(game, shared.CHAN_VOICE, "*gurp1.wav")
                 else:
-                    self._sound(shared.CHAN_VOICE, "*gurp2.wav")
+                    self._sound(game, shared.CHAN_VOICE, "*gurp2.wav")
                 player.pain_debounce_time = level.time
-                self._hurt(player.dmg, local.DAMAGE_NO_ARMOR, local.MOD_WATER)
+                self._hurt(game, player.dmg, local.DAMAGE_NO_ARMOR, local.MOD_WATER)
         else:
             player.air_finished = level.time + 12
             player.dmg = 2
@@ -451,21 +455,21 @@ class PlayerView:
             if (player.health > 0 and player.pain_debounce_time <= level.time
                     and client.invincible_framenum < level.framenum
                     and not (player.flags & local.FL_GODMODE)):
-                self._sound(shared.CHAN_VOICE,
+                self._sound(game, shared.CHAN_VOICE,
                             "player/burn1.wav" if rand.randk() & 1 else "player/burn2.wav")
                 player.pain_debounce_time = level.time + 1
             # a third with the envirosuit
-            self._hurt((1 if envirosuit else 3) * waterlevel, 0, local.MOD_LAVA)
+            self._hurt(game, (1 if envirosuit else 3) * waterlevel, 0, local.MOD_LAVA)
         if player.watertype & shared.CONTENTS_SLIME and not envirosuit:
-            self._hurt(1 * waterlevel, 0, local.MOD_SLIME)  # none with the envirosuit
+            self._hurt(game, 1 * waterlevel, 0, local.MOD_SLIME)  # none with the envirosuit
 
-    def set_client_effects(self, ent: Any) -> None:
+    def set_client_effects(self, game: "Game", ent: Any) -> None:
         """The shells and glows: power armor, quad, invulnerability, god mode."""
         if ent is None:
             return
         ent.s.effects = 0
         ent.s.renderfx = shared.RF_IR_VISIBLE
-        level = main.game.level
+        level = game.level
         if ent.health <= 0 or level.intermissiontime:
             return
         if ent.powerarmor_time > level.time:
@@ -487,12 +491,12 @@ class PlayerView:
             ent.s.effects |= shared.EF_COLOR_SHELL
             ent.s.renderfx |= shared.RF_SHELL_RED | shared.RF_SHELL_GREEN | shared.RF_SHELL_BLUE
 
-    def set_client_event(self, ent: Any) -> None:
+    def set_client_event(self, game: "Game", ent: Any) -> None:
         """A footstep each bob cycle (g_footsteps: 1 running on the ground, 2 on
         the ground, 3 always)."""
         if ent is None or ent.s.event or ent.health <= 0:
             return
-        footsteps = main.game.g_footsteps.value
+        footsteps = game.g_footsteps.value
         if footsteps == 1:
             stepping = ent.groundentity and self.xyspeed > 225
         elif footsteps == 2:
@@ -502,23 +506,23 @@ class PlayerView:
         if stepping and int(self.client.bobtime + self.bob_move) != self.bob_cycle:
             ent.s.event = shared.EntityEvent.FOOTSTEP
 
-    def set_client_sound(self, ent: Any) -> None:
+    def set_client_sound(self, game: "Game", ent: Any) -> None:
         """The help beep, and the player's own sound: frying, a weapon's hum."""
         if ent is None:
             return
-        gi, pers = main.game.gi, ent.client.pers
-        if pers.game_helpchanged != main.game.persistent.helpchanged:
-            pers.game_helpchanged = main.game.persistent.helpchanged
+        gi, pers = game.gi, ent.client.pers
+        if pers.game_helpchanged != game.persistent.helpchanged:
+            pers.game_helpchanged = game.persistent.helpchanged
             pers.helpchanged = 1
         # the help beep, three times at most
-        if pers.helpchanged and pers.helpchanged <= 3 and not (main.game.level.framenum & 63):
+        if pers.helpchanged and pers.helpchanged <= 3 and not (game.level.framenum & 63):
             pers.helpchanged += 1
             gi.sound(ent, shared.CHAN_VOICE, gi.soundindex("misc/pc_up.wav"), 1,
                      shared.ATTN_STATIC, 0)
 
         weapon = pers.weapon.classname if pers.weapon else ""
         if ent.waterlevel and ent.watertype & (shared.CONTENTS_LAVA | shared.CONTENTS_SLIME):
-            ent.s.sound = main.game.snd_fry
+            ent.s.sound = game.snd_fry
         elif weapon == "weapon_railgun":
             ent.s.sound = gi.soundindex("weapons/rg_hum.wav")
         elif weapon == "weapon_bfg":
@@ -603,22 +607,22 @@ class PlayerView:
         self.bob_cycle = int(bobtime)
         self.bob_fracsin = abs(math.sin(bobtime * math.pi))
 
-    def _update_layouts(self, ent: Any) -> None:
+    def _update_layouts(self, game: "Game", ent: Any) -> None:
         """The scoreboard and help computer every 32 frames, the inventory each frame."""
-        gi, client = main.game.gi, ent.client
-        if not (main.game.level.framenum & 31):
+        gi, client = game.gi, ent.client
+        if not (game.level.framenum & 31):
             if client.showscores:
-                p_hud.deathmatch_scoreboard_message(ent, ent.enemy)
+                p_hud.deathmatch_scoreboard_message(game, ent, ent.enemy)
                 gi.unicast(ent, False)
             if client.showhelp:
                 client.pers.helpchanged = 0
-                p_hud.help_computer_message(ent)
+                p_hud.help_computer_message(game, ent)
                 gi.unicast(ent, False)
         if client.showinventory:
-            p_hud.inventory_message(ent)
+            p_hud.inventory_message(game, ent)
             gi.unicast(ent, False)
 
-    def end_server_frame(self, ent: Any) -> None:
+    def end_server_frame(self, game: "Game", ent: Any) -> None:
         """Sets the player's view and state to send, after every entity has run."""
         if ent is None:
             return
@@ -631,14 +635,14 @@ class PlayerView:
             client.ps.pmove.velocity[axis] = ent.velocity[axis] * 8.0
 
         # the end of the unit: no movement
-        if main.game.level.intermissiontime:
+        if game.level.intermissiontime:
             client.ps.blend[3] = 0
             client.ps.fov = 90
-            p_hud.set_stats(ent)
+            p_hud.set_stats(game, ent)
             return
 
         angle_vectors(client.v_angle, self.forward, self.right, self.up)
-        self.world_effects()
+        self.world_effects(game)
 
         # the model's angles from the view's
         if client.v_angle[PITCH] > 180:
@@ -647,25 +651,25 @@ class PlayerView:
             ent.s.angles[PITCH] = client.v_angle[PITCH] / 3
         ent.s.angles[YAW] = client.v_angle[YAW]
         ent.s.angles[ROLL] = 0
-        ent.s.angles[ROLL] = self.calc_roll(ent.velocity) * 4
+        ent.s.angles[ROLL] = self.calc_roll(game, ent.velocity) * 4
 
         self._bob(ent)
-        self.falling_damage(ent)
-        self.damage_feedback(ent)
-        self.calc_view_offset(ent)
-        self.calc_gun_offset(ent)
-        self.calc_blend(ent)
+        self.falling_damage(game, ent)
+        self.damage_feedback(game, ent)
+        self.calc_view_offset(game, ent)
+        self.calc_gun_offset(game, ent)
+        self.calc_blend(game, ent)
 
         # the chase cameras
         if client.resp.spectator:
-            p_hud.set_spectator_stats(ent)
+            p_hud.set_spectator_stats(game, ent)
         else:
-            p_hud.set_stats(ent)
-        p_hud.check_chase_stats(ent)
+            p_hud.set_stats(game, ent)
+        p_hud.check_chase_stats(game, ent)
 
-        self.set_client_event(ent)
-        self.set_client_effects(ent)
-        self.set_client_sound(ent)
+        self.set_client_event(game, ent)
+        self.set_client_effects(game, ent)
+        self.set_client_sound(game, ent)
         self.set_client_frame(ent)
 
         client.oldvelocity[:] = ent.velocity
@@ -673,7 +677,7 @@ class PlayerView:
         # the weapon's kicks are for one frame
         client.kick_origin[:] = 0
         client.kick_angles[:] = 0
-        self._update_layouts(ent)
+        self._update_layouts(game, ent)
 
 
 # Module state, as the game's, until the game's state is an object

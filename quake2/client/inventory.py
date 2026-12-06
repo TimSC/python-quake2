@@ -7,20 +7,19 @@ selected item marked by a blinking cursor.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from quake2.client import key_numbers, main, screen
+from typing import TYPE_CHECKING
+
+from quake2.client import key_numbers
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
 from quake2.engine import shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 
+if TYPE_CHECKING:
+    from quake2.client.main import Client
+
 DISPLAY_ITEMS = 17
-
-
-def parse_inventory() -> None:
-    """Reads svc_inventory: how many of each item the player has."""
-    for i in range(shared.MAX_ITEMS):
-        main.cl.inventory[i] = engine.net_message.read_short()
 
 
 def high_bit(text: str) -> str:
@@ -50,39 +49,49 @@ def first_shown(count: int, selected_index: int) -> int:
     return max(top, 0)
 
 
-def _binding(command: str) -> str:
-    """The name of the first key bound to ``command``, or ""."""
-    for key in range(key_numbers.K_LAST):
-        bound = main.client.keys.bindings[key]
-        if bound and stringlib.caseless_equal(bound, command):
-            return cl_keyboard.key_name(key)
-    return ""
+class Inventory:
+    """The inventory screen: the item counts the server sent, drawn."""
 
+    def __init__(self, client: "Client") -> None:
+        self.client = client
 
-def draw_inventory() -> None:
-    cl = main.cl
-    scale = screen.hud_scale()
-    selected = cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM]
-    held, selected_index = held_items(cl.inventory, selected)
-    top = first_shown(len(held), selected_index)
+    def parse_inventory(self) -> None:
+        """Reads svc_inventory: how many of each item the player has."""
+        for i in range(shared.MAX_ITEMS):
+            self.client.level.inventory[i] = engine.net_message.read_short()
 
-    x = int((vid.display.width - scale * 256) / 2)
-    y = int((vid.display.height - scale * 240) / 2)
-    # repaint everything next frame
-    screen.dirty_screen()
-    vid.draw_pic_scaled(x, int(y + scale * 8), "inventory", scale)
-    y = int(y + scale * 24)
-    x = int(x + scale * 24)
-    _draw_string(x, y, "hotkey ### item", scale)
-    _draw_string(x, int(y + scale * 8), "------ --- ----", scale)
-    y = int(y + scale * 16)
-    for item in held[top:top + DISPLAY_ITEMS]:
-        name = cl.configstrings[shared.CS_ITEMS + item]
-        line = f"{_binding(f'use {name}')[:6]:>6} {cl.inventory[item]:3d} {name}"
-        if item != selected:
-            line = high_bit(line)
-        elif (main.cls.realtime * 10) & 1:
-            # a blinking cursor by the selected item
-            vid.draw_char_scaled(int(x - scale * 8), y, 15, scale)
-        _draw_string(x, y, line, scale)
-        y = int(y + scale * 8)
+    def _binding(self, command: str) -> str:
+        """The name of the first key bound to ``command``, or ""."""
+        for key in range(key_numbers.K_LAST):
+            bound = self.client.keys.bindings[key]
+            if bound and stringlib.caseless_equal(bound, command):
+                return cl_keyboard.key_name(key)
+        return ""
+
+    def draw_inventory(self) -> None:
+        cl = self.client.level
+        scale = self.client.screen.hud_scale()
+        selected = cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM]
+        held, selected_index = held_items(cl.inventory, selected)
+        top = first_shown(len(held), selected_index)
+
+        x = int((vid.display.width - scale * 256) / 2)
+        y = int((vid.display.height - scale * 240) / 2)
+        # repaint everything next frame
+        self.client.screen.dirty_screen()
+        vid.draw_pic_scaled(x, int(y + scale * 8), "inventory", scale)
+        y = int(y + scale * 24)
+        x = int(x + scale * 24)
+        _draw_string(x, y, "hotkey ### item", scale)
+        _draw_string(x, int(y + scale * 8), "------ --- ----", scale)
+        y = int(y + scale * 16)
+        for item in held[top:top + DISPLAY_ITEMS]:
+            name = cl.configstrings[shared.CS_ITEMS + item]
+            line = f"{self._binding(f'use {name}')[:6]:>6} {cl.inventory[item]:3d} {name}"
+            if item != selected:
+                line = high_bit(line)
+            elif (self.client.persistent.realtime * 10) & 1:
+                # a blinking cursor by the selected item
+                vid.draw_char_scaled(int(x - scale * 8), y, 15, scale)
+            _draw_string(x, y, line, scale)
+            y = int(y + scale * 8)

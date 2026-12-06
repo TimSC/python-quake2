@@ -9,11 +9,15 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from quake2.client import main, scene
+from quake2.client import scene
 from quake2.engine import rand
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 GRAVITY = 40
 # a particle's alphavel for one drawn for a single frame
@@ -44,7 +48,8 @@ class ParticleSystem:
     from the newest, and adds them to the view in the C's order.
     """
 
-    def __init__(self, count: int = scene.MAX_PARTICLES) -> None:
+    def __init__(self, client: "Client", count: int = scene.MAX_PARTICLES) -> None:
+        self.client = client
         self.pool = [Particle() for _ in range(count)]
         self.free: list[Particle] = []  # a stack; the next to use is last
         self.active: list[Particle] = []
@@ -72,7 +77,7 @@ class ParticleSystem:
     def add_to_view(self, time: float) -> None:
         """Adds the particles to the view at ``time`` (ms), and frees the faded ones."""
         still_active = []
-        add_particle = main.client.scene.add_particle
+        add_particle = self.client.scene.add_particle
         for p in reversed(self.active):
             if p.alphavel != INSTANT:
                 age = (time - p.time) * 0.001
@@ -95,49 +100,49 @@ class ParticleSystem:
         still_active.reverse()
         self.active[:] = still_active
 
+    def _spray(self, org: np.ndarray, direction: np.ndarray, color: int, count: int,
+               color_mask: int, spread: int, gravity: float, fade: float) -> None:
+        """Particles scattered around ``org`` and along ``direction``, falling and fading.
 
-def _spray(org: np.ndarray, direction: np.ndarray, color: int, count: int,
-           color_mask: int, spread: int, gravity: float, fade: float) -> None:
-    """Particles scattered around ``org`` and along ``direction``, falling and fading.
+        ``color_mask`` picks from the colors after ``color`` (0 for the one
+        color), ``spread`` how far along ``direction`` they go, and ``fade``
+        how much longer than half a second they may last.
+        """
+        time = self.client.level.time
+        for _ in range(count):
+            p = self.new()
+            if p is None:
+                return
+            p.time = time
+            p.color = color + (rand.randk() & color_mask) if color_mask > 1 else color
+            d = rand.randk() & spread
+            for j in range(3):
+                p.org[j] = org[j] + ((rand.randk() & 7) - 4) + d * direction[j]
+                p.vel[j] = rand.crandk() * 20
+            p.accel[0] = p.accel[1] = 0
+            p.accel[2] = gravity
+            p.alpha = 1.0
+            p.alphavel = -1.0 / (0.5 + rand.frandk() * fade)
 
-    ``color_mask`` picks from the colors after ``color`` (0 for the one
-    color), ``spread`` how far along ``direction`` they go, and ``fade``
-    how much longer than half a second they may last.
-    """
-    particles = main.client.particles
-    time = main.cl.time
-    for _ in range(count):
-        p = particles.new()
-        if p is None:
-            return
-        p.time = time
-        p.color = color + (rand.randk() & color_mask) if color_mask > 1 else color
-        d = rand.randk() & spread
-        for j in range(3):
-            p.org[j] = org[j] + ((rand.randk() & 7) - 4) + d * direction[j]
-            p.vel[j] = rand.crandk() * 20
-        p.accel[0] = p.accel[1] = 0
-        p.accel[2] = gravity
-        p.alpha = 1.0
-        p.alphavel = -1.0 / (0.5 + rand.frandk() * fade)
+    def particle_effect(self, org: np.ndarray, direction: np.ndarray, color: int,
+                        count: int) -> None:
+        """Wall impact puffs: eight shades of ``color``, falling a little slower."""
+        self._spray(org, direction, color, count, 7, 31, -GRAVITY + 0.2, 0.3)
+
+    def particle_effect2(self, org: np.ndarray, direction: np.ndarray, color: int,
+                         count: int) -> None:
+        """A tighter puff, in eight shades of ``color``."""
+        self._spray(org, direction, color, count, 7, 7, -GRAVITY, 0.3)
+
+    def particle_effect3(self, org: np.ndarray, direction: np.ndarray, color: int,
+                         count: int) -> None:
+        """A tight puff of one color that rises."""
+        self._spray(org, direction, color, count, 0, 7, GRAVITY, 0.3)
+
+    def generic_particle_effect(self, org: np.ndarray, direction: np.ndarray, color: int,
+                                count: int,
+                                numcolors: int, dirspread: int, alphavel: float) -> None:
+        """A puff with every parameter given (Yamagi's, for mods)."""
+        self._spray(org, direction, color, count, numcolors, dirspread, -GRAVITY, alphavel)
 
 
-def particle_effect(org: np.ndarray, direction: np.ndarray, color: int, count: int) -> None:
-    """Wall impact puffs: eight shades of ``color``, falling a little slower."""
-    _spray(org, direction, color, count, 7, 31, -GRAVITY + 0.2, 0.3)
-
-
-def particle_effect2(org: np.ndarray, direction: np.ndarray, color: int, count: int) -> None:
-    """A tighter puff, in eight shades of ``color``."""
-    _spray(org, direction, color, count, 7, 7, -GRAVITY, 0.3)
-
-
-def particle_effect3(org: np.ndarray, direction: np.ndarray, color: int, count: int) -> None:
-    """A tight puff of one color that rises."""
-    _spray(org, direction, color, count, 0, 7, GRAVITY, 0.3)
-
-
-def generic_particle_effect(org: np.ndarray, direction: np.ndarray, color: int, count: int,
-                            numcolors: int, dirspread: int, alphavel: float) -> None:
-    """A puff with every parameter given (Yamagi's, for mods)."""
-    _spray(org, direction, color, count, numcolors, dirspread, -GRAVITY, alphavel)

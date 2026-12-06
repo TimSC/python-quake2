@@ -55,5 +55,5 @@ def test_darkest_color(monkeypatch):
     palette[7] = (1, 2, 3)
     palette[9] = (1, 2, 3)  # the first of equals wins
     palette[255] = 0  # the last isn't looked at
-    monkeypatch.setattr(main.cl, "cinematic_palette", palette.tobytes())
-    assert cinematic.Cinematic._darkest_color() == 7
+    monkeypatch.setattr(main.client.level, "cinematic_palette", palette.tobytes())
+    assert cinematic.Cinematic(main.client)._darkest_color() == 7

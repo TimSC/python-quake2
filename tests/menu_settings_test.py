@@ -29,7 +29,8 @@ def shot(r, name):
 	vp = GL.glGetIntegerv(GL.GL_VIEWPORT); w, h = int(vp[2]), int(vp[3])
 	GL.glReadBuffer(GL.GL_BACK)
 	r.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
-	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
+	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB,
+                                                GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
 
 def slide(item, dir_):
 	cv = item.cvar if item.type == qmenu.ItemType.SLIDER else None
@@ -38,9 +39,9 @@ def slide(item, dir_):
 	else: qmenu.slide_list(item, dir_)
 	return before, (engine.cvars.value(cv) if cv else item.curvalue)
 
-oe = sdl.end_frame
+oe = sdl.Window.end_frame
 def EF(r):
-	if main.cls.state.name == "ACTIVE":
+	if main.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time()
 		t = time.time() - st["t0"]
 		s = st["step"]
@@ -50,13 +51,13 @@ def EF(r):
 			# one menu per frame, so each is drawn before the next opens
 			if st["menus"]:
 				name = st["menus"].pop(0)
-				menu.force_menu_off()
+				main.client.menus.stack.force_menu_off()
 				engine.commands.functions[name]()
-				top = menu.active_menu()
+				top = main.client.menus.stack.active_menu()
 				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
 				if name == "menu_options": shot(r, "options.png")
 			else:
-				menu.force_menu_off()
+				main.client.menus.stack.force_menu_off()
 				print("ms: all menus opened")
 				st["step"] = 2
 		elif s == 2:
@@ -65,21 +66,22 @@ def EF(r):
 			print("ms: options always run %s -> %s (cl_run %s)" % (*slide(main.client.menus.options.always_run, 1), engine.cvars.value("cl_run")))
 			slide(main.client.menus.options.always_run, -1)
 			# walk the menu with the keys
-			m = menu.active_menu(); c0 = m.cursor
-			menu.keydown(key_numbers.K_DOWNARROW); menu.keydown(key_numbers.K_DOWNARROW)
+			m = main.client.menus.stack.active_menu(); c0 = m.cursor
+			main.client.menus.stack.keydown(key_numbers.K_DOWNARROW); main.client.menus.stack.keydown(key_numbers.K_DOWNARROW)
 			print("ms: options cursor %d -> %d after two down arrows" % (c0, m.cursor))
-			menu.keydown(key_numbers.K_ESCAPE)
+			main.client.menus.stack.keydown(key_numbers.K_ESCAPE)
 			print("ms: after escape the menu depth is %d" % len(main.client.menus.stack.layers))
-			menu.force_menu_off()
-			videomenu.open_menu()
+			main.client.menus.stack.force_menu_off()
+			main.client.menus.video.open()
 			print("ms: video fov %s -> %s" % slide(main.client.menus.video.fov, 1))
 			slide(main.client.menus.video.fov, -1)
 			shot(r, "video.png")
 			main.client.menus.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
-			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"), main.cls.key_dest.name))
+			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"),
+                                                                 main.client.persistent.key_dest.name))
 			sys.stdout.flush(); os._exit(0)
 	return oe(r)
-sdl.end_frame = EF
+sdl.Window.end_frame = EF
 system.main()

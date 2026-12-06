@@ -31,24 +31,25 @@ def requests(monkeypatch):
     def check(name):
         asked.append(name)
         return name not in state["missing"]
-    monkeypatch.setattr(download, "check_or_download", check)
-    monkeypatch.setattr(main.client, "precacher", download.Precacher())
-    monkeypatch.setattr(main, "cl", client_h.ClientState())
+    monkeypatch.setattr(download.Precacher, "check_or_download", lambda self, name: check(name))
+    monkeypatch.setattr(main.client, "precacher", download.Precacher(main.client))
+    level = client_h.ClientState()
+    monkeypatch.setattr(main.client, "level", level)
     return asked, state
 
 
 def test_player_files_resume_after_a_download(requests):
     asked, state = requests
-    main.cl.configstrings[shared.CS_PLAYERSKINS + 1] = "bob\\female/athena"
+    main.client.level.configstrings[shared.CS_PLAYERSKINS + 1] = "bob\\female/athena"
     state["missing"] = {"players/female/weapon.pcx"}
     precacher = main.client.precacher
     precacher.check = shared.CS_PLAYERSKINS
-    assert not download._check_player_files()
+    assert not main.client.precacher._check_player_files()
     assert asked == ["players/female/tris.md2", "players/female/weapon.md2",
                      "players/female/weapon.pcx"]
     # the download done, the checks go on from the next file
     state["missing"] = set()
-    assert download._check_player_files()
+    assert main.client.precacher._check_player_files()
     assert asked[3:] == ["players/female/athena.pcx", "players/female/athena_i.pcx"]
     assert precacher.check == download.ENV_CNT
 
@@ -60,12 +61,12 @@ def test_model_skins_are_checked(requests, monkeypatch):
                         lambda name: (len(model), model) if name == "models/a/tris.md2"
                         else (-1, None))
     monkeypatch.setattr(main.client.http_downloads, "pending", lambda: False)
-    monkeypatch.setattr(download.context.server, "cvars",
+    monkeypatch.setattr(download.server_main.server, "cvars",
                         type("Cvars", (), {"allow_download_models": type("C", (), {"value": 1})}))
-    main.cl.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"
-    main.cl.configstrings[shared.CS_MODELS + 3] = "*1"
-    main.cl.configstrings[shared.CS_MODELS + 4] = "models/b/tris.md2"
+    main.client.level.configstrings[shared.CS_MODELS + 2] = "models/a/tris.md2"
+    main.client.level.configstrings[shared.CS_MODELS + 3] = "*1"
+    main.client.level.configstrings[shared.CS_MODELS + 4] = "models/b/tris.md2"
     main.client.precacher.check = shared.CS_MODELS + 2
-    assert download._check_models()
+    assert main.client.precacher._check_models()
     assert asked == ["models/a/tris.md2", "models/a/one.pcx", "models/a/two.pcx",
                      "models/b/tris.md2"]

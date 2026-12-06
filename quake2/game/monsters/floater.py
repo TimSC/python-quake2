@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -23,7 +23,7 @@ from quake2.engine.shared import (
     TempEvent,
 )
 from quake2.engine.vectors import ORIGIN
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.combat import deal_damage
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import become_explosion1
@@ -44,25 +44,28 @@ from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(attack2="floater/fltatck2.wav", attack3="floater/fltatck3.wav",
                 death1="floater/fltdeth1.wav", idle="floater/fltidle1.wav",
                 pain1="floater/fltpain1.wav", pain2="floater/fltpain2.wav",
                 sight="floater/fltsght1.wav")
 
 
-def floater_sight(self: Any, other: Any) -> None:
+def floater_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def floater_idle(self: Any) -> None:
+def floater_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def floater_fire_blaster(self: Any) -> None:
+def floater_fire_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -79,10 +82,10 @@ def floater_fire_blaster(self: Any) -> None:
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     vectors.vector_subtract(end, start, dir)
-    monster_fire_blaster(self, start, dir, 1, 1000, MZ2_FLOAT_BLASTER_1, effect)
+    monster_fire_blaster(game, self, start, dir, 1, 1000, MZ2_FLOAT_BLASTER_1, effect)
 
 
-def floater_stand(self: Any) -> None:
+def floater_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() <= 0.5:
@@ -91,7 +94,7 @@ def floater_stand(self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_stand2
 
 
-def floater_run(self: Any) -> None:
+def floater_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -100,19 +103,19 @@ def floater_run(self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_run
 
 
-def floater_walk(self: Any) -> None:
+def floater_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = floater_move_walk
 
 
-def floater_wham(self: Any) -> None:
+def floater_wham(game: "Game", self: Any) -> None:
     aim = np.array([MELEE_DISTANCE, 0, 0], dtype=np.float32)
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.attack3, 1, ATTN_NORM, 0)
-    fire_hit(self, aim, 5 + rand.randk() % 6, -50)
+    game.gi.sound(self, CHAN_WEAPON, sounds.attack3, 1, ATTN_NORM, 0)
+    fire_hit(game, self, aim, 5 + rand.randk() % 6, -50)
 
 
-def floater_zap(self: Any) -> None:
+def floater_zap(game: "Game", self: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
@@ -123,28 +126,28 @@ def floater_zap(self: Any) -> None:
     vectors.angle_vectors(self.s.angles, forward, right, None)
     offset[:] = (18.5, -0.9, 10)
     origin = project_source(self.s.origin, offset, forward, right)
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.attack2, 1, ATTN_NORM, 0)
-    main.game.gi.write_byte(SVC_TEMP_ENTITY)
-    main.game.gi.write_byte(TempEvent.SPLASH)
-    main.game.gi.write_byte(32)
-    main.game.gi.write_position(origin)
-    main.game.gi.write_dir(dir)
-    main.game.gi.write_byte(1)
+    game.gi.sound(self, CHAN_WEAPON, sounds.attack2, 1, ATTN_NORM, 0)
+    game.gi.write_byte(SVC_TEMP_ENTITY)
+    game.gi.write_byte(TempEvent.SPLASH)
+    game.gi.write_byte(32)
+    game.gi.write_position(origin)
+    game.gi.write_dir(dir)
+    game.gi.write_byte(1)
     # sparks
-    main.game.gi.multicast(origin, Multicast.PVS)
+    game.gi.multicast(origin, Multicast.PVS)
     if (ai.ai_range(self, self.enemy) == local.RANGE_MELEE and ai.infront(self, self.enemy)
-            and ai.visible(self, self.enemy)):
-        deal_damage(self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN,
+        and ai.visible(game, self, self.enemy)):
+        deal_damage(game, self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN,
                     5 + rand.randk() % 6, -10, DAMAGE_ENERGY, MOD_UNKNOWN)
 
 
-def floater_attack(self: Any) -> None:
+def floater_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = floater_move_attack1
 
 
-def floater_melee(self: Any) -> None:
+def floater_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() < 0.5:
@@ -153,27 +156,27 @@ def floater_melee(self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_attack2
 
 
-def floater_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def floater_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = (rand.randk() + 1) % 3
     if n == 0:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = floater_move_pain1
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = floater_move_pain2
 
 
-def floater_dead(self: Any) -> None:
+def floater_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -181,28 +184,29 @@ def floater_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def floater_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def floater_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                point: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
-    become_explosion1(self)
+    game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
+    become_explosion1(game, self)
 
 
-def spawn_monster_floater(self: Any) -> None:
+def spawn_monster_floater(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    sounds.load()
-    main.game.gi.soundindex("floater/fltatck1.wav")
-    self.s.sound = main.game.gi.soundindex("floater/fltsrch1.wav")
+    sounds.load(game)
+    game.gi.soundindex("floater/fltatck1.wav")
+    self.s.sound = game.gi.soundindex("floater/fltsrch1.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/float/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/float/tris.md2")
     self.mins[:] = (-24, -24, -24)
     self.maxs[:] = (24, 24, 32)
     self.health = 200
@@ -217,13 +221,13 @@ def spawn_monster_floater(self: Any) -> None:
     self.monsterinfo.melee = floater_melee
     self.monsterinfo.sight = floater_sight
     self.monsterinfo.idle = floater_idle
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     if local.random() <= 0.5:
         self.monsterinfo.currentmove = floater_move_stand1
     else:
         self.monsterinfo.currentmove = floater_move_stand2
     self.monsterinfo.scale = floater_frames.MODEL_SCALE
-    flymonster_start(self)
+    flymonster_start(game, self)
 
 
 # the moves

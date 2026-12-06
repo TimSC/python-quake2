@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import OpenGL.GL as GL
 
-from quake2.client.renderer.gl3 import image, main, shaders
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model
 from quake2.client.renderer.gl3.state import DrawCommand, DrawFlag
@@ -18,6 +17,8 @@ from quake2.engine import printing
 
 if TYPE_CHECKING:
     from quake2.client.renderer.gl3.main import Gl3Renderer
+
+MAX_BATCH_VERTICES = 65535  # the indices are 16 bits
 
 # the vertices of the 3D batches
 BRUSH_VERTEX = model.BRUSH_VERTEX
@@ -101,11 +102,11 @@ class Batch:
     def add(self, vertices: np.ndarray, count: int, mode: int, command: DrawCommand) -> None:
         """Adds a fan, strip or triangles of the vertices, drawn with a copy of
         the command's state."""
-        if count > main.MAX_BATCH_VERTICES:
+        if count > MAX_BATCH_VERTICES:
             printing.printf(f"WARNING: Discarding a draw command with {count} vertices "
-                            f"(max {main.MAX_BATCH_VERTICES} allowed)!\n")
+                            f"(max {MAX_BATCH_VERTICES} allowed)!\n")
             return
-        if self.vertex_count + count > main.MAX_BATCH_VERTICES:
+        if self.vertex_count + count > MAX_BATCH_VERTICES:
             self.draw()
         command = command.copy()
         first = self.vertex_count
@@ -182,9 +183,9 @@ class Batch:
                 shader = command.shader
                 self.r.state.use_program(shader.program)
             if command.texnum != self.r.state.current_texture:
-                image.bind(self.r, command.texnum)
+                self.r.bind(command.texnum)
             if command.lightmap >= 0:
-                image.bind_lightmap(self.r, command.lightmap)
+                self.r.bind_lightmap(command.lightmap)
 
             if changed & DrawFlag.DISABLE_DEPTH_MASK:
                 GL.glDepthMask((flags & DrawFlag.DISABLE_DEPTH_MASK) == 0)
@@ -226,7 +227,7 @@ class Batch:
                     uni_common[start + 1] = color[1] * (1.0 / 255.0)
                     uni_common[start + 2] = color[2] * (1.0 / 255.0)
                     uni_common[start + 3] = command.alpha
-                    shaders.update_ubo_common(self.r)
+                    self.r.update_ubo_common()
             elif flags & DrawFlag.BLEND and command.alpha != uni_3d[local.UNI_3D_ALPHA]:
                 uni_3d[local.UNI_3D_ALPHA] = command.alpha
                 update_3d = True
@@ -237,7 +238,7 @@ class Batch:
                 update_3d = True
 
             if update_3d:
-                shaders.update_ubo_3d(self.r)
+                self.r.update_ubo_3d()
 
             GL.glDrawElements(GL.GL_TRIANGLES, command.element_count, GL.GL_UNSIGNED_SHORT,
                               ctypes.c_void_p(command.index_offset * 2))  # 16-bit indices
@@ -253,7 +254,7 @@ class Batch:
         # back to the defaults for the other drawing (models, particles, 2D)
         if current.model_matrix != 0:
             uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
-            shaders.update_ubo_3d(self.r)
+            self.r.update_ubo_3d()
         if current.flags & DrawFlag.BLEND:
             GL.glDisable(GL.GL_BLEND)
         if current.flags & DrawFlag.DISABLE_DEPTH_MASK:

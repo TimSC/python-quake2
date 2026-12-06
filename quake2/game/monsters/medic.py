@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -25,7 +25,7 @@ from quake2.engine.shared import (
     Multicast,
     TempEvent,
 )
-from quake2.game import local, main, spawn
+from quake2.game import local, spawn
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER, SVF_MONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -58,6 +58,9 @@ from quake2.game.monsters.common import monster_fire_blaster, walkmonster_start
 from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import find_radius, free_edict, project_source, vector_to_angles
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(idle1="medic/idle.wav", pain1="medic/medpain1.wav", pain2="medic/medpain2.wav",
                 die="medic/meddeth1.wav", sight="medic/medsght1.wav", search="medic/medsrch1.wav",
                 hook_launch="medic/medatck2.wav", hook_hit="medic/medatck3.wav",
@@ -78,17 +81,17 @@ medic_cable_offsets = [
 ]
 
 
-def medic_footstep(self: Any) -> None:
-    footsteps.play(self)
+def medic_footstep(game: "Game", self: Any) -> None:
+    footsteps.play(game, self)
 
 
-def medic_find_dead_monster(self: Any) -> bool:
+def medic_find_dead_monster(game: "Game", self: Any) -> bool:
     if not self:
         return None
     ent = None
     best = None
     while True:
-        ent = find_radius(ent, self.s.origin, 1024)
+        ent = find_radius(game, ent, self.s.origin, 1024)
         if ent is None:
             break
         if ent == self:
@@ -103,7 +106,7 @@ def medic_find_dead_monster(self: Any) -> bool:
             continue
         if ent.nextthink:
             continue
-        if not ai.visible(self, ent):
+        if not ai.visible(game, self, ent):
             continue
         if not best:
             best = ent
@@ -114,61 +117,61 @@ def medic_find_dead_monster(self: Any) -> bool:
     return best
 
 
-def medic_idle(self: Any) -> None:
+def medic_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
-    ent = medic_find_dead_monster(self)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
+    ent = medic_find_dead_monster(game, self)
     if ent:
         self.enemy = ent
         self.enemy.owner = self
         self.monsterinfo.aiflags |= AI_MEDIC
-        found_target(self)
+        found_target(game, self)
 
 
-def medic_search(self: Any) -> None:
+def medic_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_IDLE, 0)
     if not self.oldenemy:
-        ent = medic_find_dead_monster(self)
+        ent = medic_find_dead_monster(game, self)
         if ent:
             self.oldenemy = self.enemy
             self.enemy = ent
             self.enemy.owner = self
             self.monsterinfo.aiflags |= AI_MEDIC
-            found_target(self)
+            found_target(game, self)
 
 
-def medic_sight(self: Any, other: Any) -> None:
+def medic_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def medic_stand(self: Any) -> None:
+def medic_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = medic_move_stand
 
 
-def medic_walk(self: Any) -> None:
+def medic_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = medic_move_walk
 
 
-def medic_run(self: Any) -> None:
+def medic_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if not (self.monsterinfo.aiflags & AI_MEDIC):
-        ent = medic_find_dead_monster(self)
+        ent = medic_find_dead_monster(game, self)
         if ent:
             self.oldenemy = self.enemy
             self.enemy = ent
             self.enemy.owner = self
             self.monsterinfo.aiflags |= AI_MEDIC
-            found_target(self)
+            found_target(game, self)
             return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
         self.monsterinfo.currentmove = medic_move_stand
@@ -176,26 +179,26 @@ def medic_run(self: Any) -> None:
         self.monsterinfo.currentmove = medic_move_run
 
 
-def medic_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def medic_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if local.random() < 0.5:
         self.monsterinfo.currentmove = medic_move_pain1
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
         self.monsterinfo.currentmove = medic_move_pain2
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
 
 
-def medic_fire_blaster(self: Any) -> None:
+def medic_fire_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -215,10 +218,10 @@ def medic_fire_blaster(self: Any) -> None:
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     vectors.vector_subtract(end, start, dir)
-    monster_fire_blaster(self, start, dir, 2, 1000, MZ2_MEDIC_BLASTER_1, effect)
+    monster_fire_blaster(game, self, start, dir, 2, 1000, MZ2_MEDIC_BLASTER_1, effect)
 
 
-def medic_dead(self: Any) -> None:
+def medic_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -226,10 +229,11 @@ def medic_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def medic_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def medic_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+              point: Any) -> None:
     # if we had a pending patient, free him up for another medic
     if not self:
         return
@@ -237,25 +241,25 @@ def medic_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any)
         self.enemy.owner = None
     # check for gib
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = medic_move_death
 
 
-def medic_duck_down(self: Any) -> None:
+def medic_duck_down(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -263,54 +267,54 @@ def medic_duck_down(self: Any) -> None:
     self.monsterinfo.aiflags |= AI_DUCKED
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
-    self.monsterinfo.pausetime = main.game.level.time + 1
-    main.game.gi.linkentity(self)
+    self.monsterinfo.pausetime = game.level.time + 1
+    game.gi.linkentity(self)
 
 
-def medic_duck_hold(self: Any) -> None:
+def medic_duck_hold(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.level.time >= self.monsterinfo.pausetime:
+    if game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def medic_duck_up(self: Any) -> None:
+def medic_duck_up(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
     self.maxs[2] += 32
     self.takedamage = DAMAGE_AIM
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def medic_dodge(self: Any, attacker: Any, eta: float) -> None:
+def medic_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
     if local.random() > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
-        found_target(self)
+        found_target(game, self)
     self.monsterinfo.currentmove = medic_move_duck
 
 
-def medic_continue(self: Any) -> None:
+def medic_continue(game: "Game", self: Any) -> None:
     if not self:
         return
-    if ai.visible(self, self.enemy):
+    if ai.visible(game, self, self.enemy):
         if local.random() <= 0.95:
             self.monsterinfo.currentmove = medic_move_attack_hyper_blaster
 
 
-def medic_hook_launch(self: Any) -> None:
+def medic_hook_launch(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.hook_launch, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.hook_launch, 1, ATTN_NORM, 0)
 
 
-def medic_cable_attack(self: Any) -> None:
+def medic_cable_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     if not self.enemy.inuse:
@@ -334,11 +338,11 @@ def medic_cable_attack(self: Any) -> None:
         angles[0] += 360
     if abs(angles[0]) > 45:
         return
-    tr = main.game.gi.trace(start, None, None, self.enemy.s.origin, self, MASK_SHOT)
+    tr = game.gi.trace(start, None, None, self.enemy.s.origin, self, MASK_SHOT)
     if tr.fraction != 1.0 and tr.ent != self.enemy:
         return
     if self.s.frame == medic_frames.FRAME_attack43:
-        main.game.gi.sound(self.enemy, CHAN_AUTO, sounds.hook_hit, 1, ATTN_NORM, 0)
+        game.gi.sound(self.enemy, CHAN_AUTO, sounds.hook_hit, 1, ATTN_NORM, 0)
         self.enemy.monsterinfo.aiflags |= AI_RESURRECTING
     elif self.s.frame == medic_frames.FRAME_attack50:
         self.enemy.spawnflags = 0
@@ -348,39 +352,39 @@ def medic_cable_attack(self: Any) -> None:
         self.enemy.combattarget = None
         self.enemy.deathtarget = None
         self.enemy.owner = self
-        spawn.call_spawn(self.enemy)
+        spawn.call_spawn(game, self.enemy)
         self.enemy.owner = None
         if self.enemy.think:
-            self.enemy.nextthink = main.game.level.time
-            self.enemy.think(self.enemy)
+            self.enemy.nextthink = game.level.time
+            self.enemy.think(game, self.enemy)
         self.enemy.monsterinfo.aiflags |= AI_RESURRECTING
         if self.oldenemy and self.oldenemy.client:
             self.enemy.enemy = self.oldenemy
-            found_target(self.enemy)
+            found_target(game, self.enemy)
     else:
         if self.s.frame == medic_frames.FRAME_attack44:
-            main.game.gi.sound(self, CHAN_WEAPON, sounds.hook_heal, 1, ATTN_NORM, 0)
+            game.gi.sound(self, CHAN_WEAPON, sounds.hook_heal, 1, ATTN_NORM, 0)
     # adjust start for beam origin being in middle of a segment
     vectors.vector_ma(start, 8, f, start)
     # adjust end z for end spot since the monster is currently dead
     end[:] = self.enemy.s.origin
     end[2] = self.enemy.absmin[2] + self.enemy.size[2] / 2
-    main.game.gi.write_byte(SVC_TEMP_ENTITY)
-    main.game.gi.write_byte(TempEvent.MEDIC_CABLE_ATTACK)
-    main.game.gi.write_short(main.game.edicts.index(self))
-    main.game.gi.write_position(start)
-    main.game.gi.write_position(end)
-    main.game.gi.multicast(self.s.origin, Multicast.PVS)
+    game.gi.write_byte(SVC_TEMP_ENTITY)
+    game.gi.write_byte(TempEvent.MEDIC_CABLE_ATTACK)
+    game.gi.write_short(game.edicts.index(self))
+    game.gi.write_position(start)
+    game.gi.write_position(end)
+    game.gi.multicast(self.s.origin, Multicast.PVS)
 
 
-def medic_hook_retract(self: Any) -> None:
+def medic_hook_retract(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.hook_retract, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.hook_retract, 1, ATTN_NORM, 0)
     self.enemy.monsterinfo.aiflags &= ~AI_RESURRECTING
 
 
-def medic_attack(self: Any) -> None:
+def medic_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_MEDIC:
@@ -389,29 +393,29 @@ def medic_attack(self: Any) -> None:
         self.monsterinfo.currentmove = medic_move_attack_blaster
 
 
-def medic_checkattack(self: Any) -> bool:
+def medic_checkattack(game: "Game", self: Any) -> bool:
     if not self:
         return False
     if self.monsterinfo.aiflags & AI_MEDIC:
-        medic_attack(self)
+        medic_attack(game, self)
         return True
-    return check_attack(self)
+    return check_attack(game, self)
 
 
-def spawn_monster_medic(self: Any) -> None:
+def spawn_monster_medic(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.
     footsteps.reset()
-    sounds.load()
-    main.game.gi.soundindex("medic/medatck1.wav")
+    sounds.load(game)
+    game.gi.soundindex("medic/medatck1.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/medic/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/medic/tris.md2")
     self.mins[:] = (-24, -24, -24)
     self.maxs[:] = (24, 24, 32)
     self.health = 300
@@ -429,10 +433,10 @@ def spawn_monster_medic(self: Any) -> None:
     self.monsterinfo.idle = medic_idle
     self.monsterinfo.search = medic_search
     self.monsterinfo.checkattack = medic_checkattack
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = medic_move_stand
     self.monsterinfo.scale = medic_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
 # the moves

@@ -9,7 +9,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import keyboard as cl_keyboard
 from quake2.client import key_numbers as kb
-from quake2.client.menu import controls, qmenu
+from quake2.client.menu import controls, menu, qmenu
 from quake2.engine.engine import engine
 
 Filter = qmenu.KeyFilter
@@ -17,7 +17,7 @@ Filter = qmenu.KeyFilter
 
 @pytest.fixture
 def keys(monkeypatch):
-    keys = cl_keyboard.Keys()
+    keys = cl_keyboard.Keys(main.client)
     monkeypatch.setattr(main.client, "keys", keys)
     return keys
 
@@ -28,11 +28,14 @@ def test_keys_for_command_looks_in_its_scope(keys):
     keys.bind(kb.K_BTN_SOUTH, "+attack")
     keys.bind(ord("z"), "+attack")
     # the first two, in key order
-    assert controls.keys_for_command("+attack", Filter.KEYBOARD_MOUSE) == sorted(
+    assert main.client.menus.controller_menus.keys_for_command("+attack",
+                                                               Filter.KEYBOARD_MOUSE) == sorted(
         [ord("a"), ord("z"), kb.K_MOUSE1])[:2]
-    assert controls.keys_for_command("+attack", Filter.CONTROLLER) == [kb.K_BTN_SOUTH]
-    controls.unbind_command("+attack", Filter.KEYBOARD_MOUSE)
-    assert controls.keys_for_command("+attack", Filter.ALL) == [kb.K_BTN_SOUTH]
+    assert main.client.menus.controller_menus.keys_for_command("+attack",
+                                                               Filter.CONTROLLER) == [kb.K_BTN_SOUTH]
+    main.client.menus.controller_menus.unbind_command("+attack", Filter.KEYBOARD_MOUSE)
+    assert main.client.menus.controller_menus.keys_for_command("+attack",
+                                                               Filter.ALL) == [kb.K_BTN_SOUTH]
 
 
 def test_which_keys_each_menu_binds(keys):
@@ -50,8 +53,8 @@ def test_which_keys_each_menu_binds(keys):
 def opened(monkeypatch, keys):
     """The binding menus, opened without drawing."""
     monkeypatch.setattr(controls.vid, "display", SimpleNamespace(width=640, height=480))
-    monkeypatch.setattr(qmenu.screen, "menu_scale", lambda: 1)
-    monkeypatch.setattr(controls.menu, "push_menu", lambda framework: None)
+    monkeypatch.setattr(main.client.screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(menu.MenuStack, "push_menu", lambda self, framework: None)
     inserted = []
     monkeypatch.setattr(engine.commands, "insert_text", inserted.append)
     monkeypatch.setattr(main.client.menus, "capture", controls.KeyCapture())
@@ -99,7 +102,8 @@ def test_backspace_clears_the_bindings(opened, keys):
 
 
 @pytest.mark.parametrize(("rgb", "index"), [
-    ((1.0, 1.0, 1.0), 0), ((0.9, 0.1, 0.0), 1), ((1.0, 0.4, 0.0), 7), ((0.5, 0.5, 1.0), 0),  # a tie: the first
+    ((1.0, 1.0, 1.0), 0), ((0.9, 0.1, 0.0), 1), ((1.0, 0.4, 0.0), 7), ((0.5, 0.5, 1.0),
+                                                                       0),  # a tie: the first
     ((1000.0, 0.0, 0.0), 0)])
 def test_nearest_crosshair_color(rgb, index):
     assert controls.nearest_crosshair_color(rgb) == index

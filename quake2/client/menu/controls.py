@@ -3,10 +3,11 @@ gamepad, its sticks and its gyro."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from quake2.client import key_numbers as kb
 from quake2.client import keyboard as cl_keyboard
-from quake2.client import main, screen, state
+from quake2.client import state
 from quake2.client.input import gyro as gyro_settings
 from quake2.client.input import sdl2
 from quake2.client.input.gyro import GyroSpace, LocalRoll
@@ -15,6 +16,9 @@ from quake2.client.vid import vid
 from quake2.engine import printing, shared
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -53,20 +57,6 @@ def lay_out(framework: qmenu.MenuFramework, rows: list[tuple[int, qmenu.MenuItem
         qmenu.add_item(framework, item)
 
 
-def push(framework: qmenu.MenuFramework, key: qmenu.KeyHook = None) -> None:
-    framework.draw = menu.default_draw
-    framework.key = key or menu.default_key
-    menu.push_menu(framework)
-
-
-def reopen(open_menu: Callable[[], None]) -> Callable[[object], None]:
-    """A callback that builds the menu again (its items depend on its values)."""
-    def callback(_: object) -> None:
-        menu.pop_menu(silent=True)
-        open_menu()
-    return callback
-
-
 # ------------------------------------------------------------- bindings
 
 # The keys each binding menu looks at
@@ -76,20 +66,6 @@ KEY_RANGES = {
     Filter.CONTROLLER: (kb.K_JOY_FIRST_BTN, kb.K_JOY_FIRST_BTN_ALT),
     Filter.CONTROLLER_ALT: (kb.K_JOY_FIRST_BTN_ALT, kb.K_LAST),
 }
-
-
-def keys_for_command(command: str, scope: Filter) -> list[int]:
-    """The first two keys in scope bound to command."""
-    begin, end = KEY_RANGES[scope]
-    bindings = main.client.keys.bindings
-    return [key for key in range(begin, end) if bindings[key] == command][:2]
-
-
-def unbind_command(command: str, scope: Filter) -> None:
-    begin, end = KEY_RANGES[scope]
-    for key in range(begin, end):
-        if main.client.keys.bindings[key] == command:
-            main.client.keys.bind(key, "")
 
 
 # (command, label)
@@ -157,23 +133,12 @@ class KeyCapture:
     waiting: bool = False
 
 
-def _draw_key_cursor(framework: qmenu.MenuFramework) -> None:
-    capture = main.client.menus.capture
-    if not qmenu.item_at_cursor(framework):
-        return
-    if capture.waiting:
-        char = ord("=")
-    else:
-        char = 12 + (int(system.milliseconds() / 250) & 1)  # blinks
-    scale = screen.menu_scale()
-    vid.draw_char_scaled(framework.x, (framework.y + framework.cursor * 9) * scale, char, scale)
-
-
 class BindingMenu:
     """A list of commands, with the keys or buttons bound to each."""
 
-    def __init__(self, bindings: list[tuple[str, str]], scope: Filter, gamepad: bool,
-                 prompt: str) -> None:
+    def __init__(self, client: "Client", bindings: list[tuple[str, str]], scope: Filter,
+                 gamepad: bool, prompt: str) -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.bindings = bindings
         self.scope = scope
@@ -200,25 +165,26 @@ class BindingMenu:
 
     def _draw_binding(self, item: qmenu.MenuItem) -> None:
         assert item.parent is not None
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         x, y = item.x + item.parent.x, item.y + item.parent.y
-        keys = keys_for_command(self._command(item), self.scope)
+        keys = self.client.menus.controller_menus.keys_for_command(self._command(item), self.scope)
         if not keys:
-            qmenu.draw_string(x + qmenu.RCOLUMN_OFFSET * scale, y, "???")
+            self.client.menus.widgets.draw_string(x + qmenu.RCOLUMN_OFFSET * scale, y, "???")
             return
         name = self._key_name(keys[0])
-        qmenu.draw_string(x + qmenu.RCOLUMN_OFFSET * scale, y, name)
+        self.client.menus.widgets.draw_string(x + qmenu.RCOLUMN_OFFSET * scale, y, name)
         if len(keys) > 1:
             width = len(name) * 8
-            qmenu.draw_string(x + 24 * scale + width * scale, y, "or")
-            qmenu.draw_string(x + 48 * scale + width * scale, y, self._key_name(keys[1]))
+            self.client.menus.widgets.draw_string(x + 24 * scale + width * scale, y, "or")
+            self.client.menus.widgets.draw_string(x + 48 * scale + width * scale, y,
+                                                  self._key_name(keys[1]))
 
     def _start_binding(self, item: qmenu.MenuItem) -> None:
         # a third key replaces both
-        capture = main.client.menus.capture
+        capture = self.client.menus.capture
         command = self._command(item)
-        if len(keys_for_command(command, self.scope)) > 1:
-            unbind_command(command, self.scope)
+        if len(self.client.menus.controller_menus.keys_for_command(command, self.scope)) > 1:
+            self.client.menus.controller_menus.unbind_command(command, self.scope)
         capture.waiting = True
         qmenu.set_status_bar(self.menu, self.prompt)
 
@@ -231,10 +197,10 @@ class BindingMenu:
         if self.scope == Filter.CONTROLLER:
             return key >= kb.K_JOY_FIRST_BTN
         # not the button that selects the alt buttons
-        return key >= kb.K_JOY_FIRST_BTN and main.client.keys.bindings[key] != "+joyaltselector"
+        return key >= kb.K_JOY_FIRST_BTN and self.client.keys.bindings[key] != "+joyaltselector"
 
     def _key(self, framework: qmenu.MenuFramework, key: int) -> str | None:
-        capture = main.client.menus.capture
+        capture = self.client.menus.capture
         item = qmenu.item_at_cursor(framework)
         if capture.waiting:
             if self.accepts(key):
@@ -251,22 +217,22 @@ class BindingMenu:
             self._start_binding(item)
             return qmenu.MENU_IN_SOUND
         if key in (kb.K_DEL, kb.K_BACKSPACE):
-            unbind_command(self._command(item), self.scope)
+            self.client.menus.controller_menus.unbind_command(self._command(item), self.scope)
             return qmenu.MENU_OUT_SOUND
-        return menu.default_key(framework, key)
+        return self.client.menus.stack.default_key(framework, key)
 
     def open(self) -> None:
         self.menu.x = int(vid.display.width * 0.50)
         self.menu.items.clear()
-        self.menu.cursordraw = _draw_key_cursor
+        self.menu.cursordraw = self.client.menus.controller_menus._draw_key_cursor
         for index, (_, label) in enumerate(self.bindings):
             item = qmenu.Action(type=T.ACTION, flags=F.GRAYED, y=index * 9, name=label,
                                 ownerdraw=self._draw_binding)
             item.localdata[0] = index
             qmenu.add_item(self.menu, item)
         self._set_status()
-        qmenu.center_menu(self.menu)
-        push(self.menu, self._key)
+        self.client.menus.widgets.center_menu(self.menu)
+        self.client.menus.controller_menus.push(self.menu, self._key)
 
 
 # --------------------------------------------------------------- sticks
@@ -276,65 +242,11 @@ STICK_LAYOUTS = ["default", "southpaw", "legacy", "legacy southpaw"]
 FLICK_STICK_LAYOUTS = [*STICK_LAYOUTS, "flick stick", "flick stick spaw"]
 
 
-def open_sticks() -> None:
-    """The menu_sticks command."""
-    sticks = main.client.menus.sticks
-    scale = screen.menu_scale()
-    sticks.x = int(vid.display.width * 0.50)
-    sticks.items.clear()
-    joy_layout = sdl2.backend.cvar("joy_layout").value
-    layouts = FLICK_STICK_LAYOUTS if sdl2.backend.show_gyro or joy_layout > 3 else STICK_LAYOUTS
-    layout = spin("layout", layouts,
-                  lambda item: engine.cvars.set_value("joy_layout", int(item.curvalue)))
-    layout.curvalue = int(qmenu.clamp_cvar(0, len(layouts) - 1, joy_layout))
-    rows: list[tuple[int, qmenu.MenuItem]] = [(0, layout)]
-    title_x = int(48 * scale)
-    for side in ("left", "right"):
-        rows += [
-            (22, separator(f"{side} stick", title_x)),
-            (14, slider("expo", f"joy_{side}_expo", 1, 5)),
-            (10, slider("snap to axis", f"joy_{side}_snapaxis", 0.0, 0.50, 0.01, "%.2f")),
-            (10, slider("deadzone", f"joy_{side}_deadzone", 0.0, 0.50, 0.01, "%.2f")),
-        ]
-    rows += [
-        (22, separator("both sticks", title_x)),
-        (14, slider("outer thresh", "joy_outer_threshold", 0.0, 0.30, 0.01, "%.2f")),
-    ]
-    lay_out(sticks, rows)
-    qmenu.center_menu(sticks)
-    push(sticks)
-
-
 # ----------------------------------------------------------------- gyro
 
 GYRO_MODES = ["always off", "off, button enables", "on, button disables", "always on"]
 GYRO_SPACES = ["local", "player", "world"]
 GYRO_LOCAL_ROLLS = ["off", "on", "on, invert"]
-
-
-def _calibrate(_: object) -> None:
-    if not sdl2.backend.show_gyro:
-        return
-    qmenu.start_popup(main.client.menus.popup, "Calibrating, please wait...", 4650)
-    qmenu.draw_popup(320, 240, main.client.menus.popup)
-    vid.end_frame()
-    sdl2.backend.start_calibration()
-
-
-def calibration_finished() -> None:
-    """The gyro's calibration is done (the input layer calls it)."""
-    gyro = main.client.menus.gyro
-    qmenu.set_status_bar(gyro, None)
-    qmenu.start_popup(main.client.menus.popup, "Calibration complete!", 1900)
-    qmenu.draw_popup(320, 240, main.client.menus.popup)
-    vid.end_frame()
-
-
-def _set_and_reopen_gyro(name: str) -> qmenu.Hook:
-    def callback(item: qmenu.ListItem) -> None:
-        engine.cvars.set_value(name, item.curvalue)
-        reopen(open_gyro)(None)
-    return callback
 
 
 def _clamp_upper_threshold(_: object) -> None:
@@ -345,120 +257,15 @@ def _clamp_upper_threshold(_: object) -> None:
                        qmenu.clamp_cvar(low, gyro_settings.ACCEL_THRESHOLD[1], value))
 
 
-def open_gyro() -> None:
-    """The menu_gyro command."""
-    gyro = main.client.menus.gyro
-    scale = screen.menu_scale()
-    gyro.x = int(vid.display.width * 0.50)
-    gyro.items.clear()
-    mode = spin("gyro mode", GYRO_MODES,
-                lambda item: engine.cvars.set_value("gyro_mode", int(item.curvalue)))
-    mode.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.backend.cvar("gyro_mode").value))
-    space = spin("gyro space", GYRO_SPACES, _set_and_reopen_gyro("gyro_space"))
-    space.curvalue = int(qmenu.clamp_cvar(GyroSpace.LOCAL, GyroSpace.WORLD,
-                                          engine.cvars.value("gyro_space")))
-    rows: list[tuple[int, qmenu.MenuItem]] = [(0, mode), (10, space)]
-    if space.curvalue == GyroSpace.LOCAL:
-        roll = spin("local roll", GYRO_LOCAL_ROLLS,
-                    lambda item: engine.cvars.set_value("gyro_local_roll", item.curvalue))
-        roll.curvalue = int(qmenu.clamp_cvar(LocalRoll.OFF, LocalRoll.INVERT,
-                                             engine.cvars.value("gyro_local_roll")))
-        rows.append((10, roll))
-    sensitivity = gyro_settings.SENSITIVITY
-    tighten = gyro_settings.TIGHTEN_THRESHOLD
-    smooth = gyro_settings.SMOOTH_THRESHOLD
-    acceleration = spin("acceleration", ONOFF_NAMES, _set_and_reopen_gyro("gyro_acceleration"))
-    acceleration.curvalue = int(engine.cvars.value("gyro_acceleration") > 0)
-    rows += [
-        (20, slider("yaw sensitivity", "gyro_yawsensitivity", *sensitivity, absolute=True)),
-        (10, slider("pitch sensitivity", "gyro_pitchsensitivity", *sensitivity, absolute=True)),
-        (20, slider("tightening", "gyro_tightening", *tighten)),
-        (10, slider("smoothing", "gyro_smoothing", *smooth)),
-        (20, acceleration),
-    ]
-    if acceleration.curvalue:
-        threshold = (*gyro_settings.ACCEL_THRESHOLD, "%.0f", _clamp_upper_threshold)
-        rows += [
-            (10, slider("multiplier", "gyro_accel_multiplier", *gyro_settings.ACCEL_MULTIPLIER)),
-            (10, slider("lower thresh", "gyro_accel_lower_thresh", *threshold)),
-            (10, slider("upper thresh", "gyro_accel_upper_thresh", *threshold)),
-        ]
-    text_x = int(48 * scale + 32)
-    rows += [
-        (20, separator("place the gamepad on a flat,", text_x)),
-        (10, separator("stable surface to...", text_x)),
-        (15, action("calibrate", _calibrate)),
-    ]
-    lay_out(gyro, rows)
-    # the status bar stays as it was otherwise, as the C's
-    if sdl2.backend.calibration_is_zero():
-        qmenu.set_status_bar(gyro, "Calibration required")
-    qmenu.center_menu(gyro)
-    push(gyro)
-
-
 # ------------------------------------------------------------- joystick
 
 # the preset control when the settings match no preset
 CUSTOM_PRESET_NAMES = ["", "custom", ""]
 
 
-def _apply_joy_preset(_: object) -> None:
-    sdl2.backend.apply_joy_preset()
-    reopen(open_joy)(None)
-
-
-def _set_joy_advanced(item: qmenu.ListItem) -> None:
-    engine.cvars.set_value("joy_advanced", item.curvalue)
-    reopen(open_joy)(None)
-
-
 def _invert_joy_pitch(item: qmenu.ListItem) -> None:
     speed = abs(engine.cvars.value("joy_pitchspeed"))
     engine.cvars.set_value("joy_pitchspeed", -speed if item.curvalue else speed)
-
-
-def open_joy() -> None:
-    """The menu_joy command."""
-    joy = main.client.menus.joy
-    joy.x = int(vid.display.width * 0.50)
-    joy.items.clear()
-    preset: qmenu.MenuItem
-    if sdl2.backend.match_joy_preset():
-        preset = slider("look sensitivity", "joy_sensitivity", 0.0, 8.0, 1.0, "%.0f",
-                        _apply_joy_preset)
-    else:
-        preset = spin("look sensitivity", CUSTOM_PRESET_NAMES, _apply_joy_preset)
-        preset.curvalue = 1
-    advanced = spin("show advanced", YESNO_NAMES, _set_joy_advanced)
-    advanced.curvalue = int(engine.cvars.value("joy_advanced") > 0)
-    rows: list[tuple[int, qmenu.MenuItem]] = [(0, preset), (10, advanced)]
-    if advanced.curvalue:
-        # the speeds can make the settings match a preset, or stop matching
-        refresh = reopen(open_joy)
-        speeds = (0.0, 720.0, 10.0, "%.0f", refresh)
-        rows += [
-            (10, slider("yaw speed", "joy_yawspeed", *speeds)),
-            (10, slider("pitch speed", "joy_pitchspeed", *speeds, absolute=True)),
-            (10, slider("extra yaw speed", "joy_extra_yawspeed", *speeds)),
-            (10, slider("extra pitch speed", "joy_extra_pitchspeed", *speeds)),
-            (10, slider("ramp time", "joy_ramp_time", 0.0, 1.0, 0.05, "%.2f", refresh)),
-        ]
-    invert = spin("invert pitch", YESNO_NAMES, _invert_joy_pitch)
-    invert.curvalue = int(engine.cvars.value("joy_pitchspeed") < 0)
-    rows.append((10, invert))
-    if sdl2.backend.show_haptic:
-        rows.append((20, slider("rumble intensity", "joy_haptic_magnitude", 0.0, 2.0)))
-    rows.append((20, action("sticks config", lambda _: open_sticks())))
-    if sdl2.backend.show_gyro:
-        rows.append((10, action("gyro options", lambda _: open_gyro())))
-    rows += [
-        (20, action("customize buttons", lambda _: main.client.menus.buttons_menu.open())),
-        (10, action("custom. alt buttons", lambda _: main.client.menus.alt_buttons_menu.open())),
-    ]
-    lay_out(joy, rows)
-    qmenu.center_menu(joy)
-    push(joy)
 
 
 # -------------------------------------------------------------- options
@@ -487,7 +294,8 @@ def nearest_crosshair_color(rgb: tuple[float, float, float]) -> int:
 class OptionsMenu:
     """The options menu; its items are kept, as reset defaults reads them back."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.sfx_volume = slider("effects volume", "s_volume", 0.0, 1.0)
         self.ogg_volume = slider("OGG volume", "ogg_volume", 0.0, 1.0)
@@ -506,11 +314,13 @@ class OptionsMenu:
         self.crosshair = spin("crosshair", CROSSHAIR_NAMES, self._set_crosshair)
         self.crosshair_color = spin("crosshair color", [name for name, _ in CROSSHAIR_COLORS],
                                     self._set_crosshair_color)
-        self.customize_gamepad = action("customize gamepad", lambda _: open_joy())
+        self.customize_gamepad = action("customize gamepad",
+                                        lambda _: self.client.menus.controller_menus.open_joy())
         self.customize_controls = action("customize controls",
-                                         lambda _: main.client.menus.keys_menu.open())
+                                         lambda _: self.client.menus.keys_menu.open())
         self.reset_defaults = action("reset defaults", self._reset_defaults)
-        self.go_to_console = action("go to console", _go_to_console)
+        self.go_to_console = action("go to console",
+                                    self.client.menus.controller_menus._go_to_console)
 
     @staticmethod
     def _setter(name: str, item: Callable[[], qmenu.ListItem]) -> qmenu.Hook:
@@ -521,12 +331,12 @@ class OptionsMenu:
         self.ogg_shuffle.curvalue = int(engine.cvars.value("ogg_shuffle"))
         self.ogg_enable.curvalue = int(engine.cvars.value("ogg_enable") != 0)
         self.sound_backend.curvalue = int(engine.cvars.value("s_openal") == 0)
-        self.always_run.curvalue = int(main.client.controls.cvars.run.value != 0)
+        self.always_run.curvalue = int(self.client.controls.cvars.run.value != 0)
         self.invert_mouse.curvalue = int(sdl2.backend.cvar("m_pitch").value < 0)
         self.lookstrafe.curvalue = int(sdl2.backend.cvar("lookstrafe").value != 0)
         self.freelook.curvalue = int(sdl2.backend.cvar("freelook").value != 0)
         self.crosshair.curvalue = int(qmenu.clamp_cvar(0, 3,
-                                                       main.client.view.cvars.crosshair.value))
+                                                       self.client.view.cvars.crosshair.value))
         self.crosshair_color.curvalue = nearest_crosshair_color(tuple(  # type: ignore[arg-type]
             engine.cvars.value(f"crosshair_color_{c}") for c in "rgb"))
 
@@ -547,21 +357,24 @@ class OptionsMenu:
     def _enable_ogg(self, _: object) -> None:
         engine.cvars.set_value("ogg_enable", self.ogg_enable.curvalue)
         if not self.ogg_enable.curvalue:
-            main.client.music.shutdown()
+            self.client.music.shutdown()
             return
-        main.client.music.init()
-        main.client.music.init_track_list()
-        main.client.music.stop()
-        if main.cls.state == state.ConnectionState.ACTIVE:
-            main.client.music.play_track(main.cl.configstrings[shared.CS_CDTRACK], True, True)
+        self.client.music.init()
+        self.client.music.init_track_list()
+        client = self.client
+        client.music.stop()
+        if client.persistent.state == state.ConnectionState.ACTIVE:
+            client.music.play_track(client.level.configstrings[shared.CS_CDTRACK], True, True)
 
     def _set_sound_backend(self, _: object) -> None:
         engine.cvars.set("s_openal", "1" if self.sound_backend.curvalue == 0 else "0")
-        qmenu.start_popup(main.client.menus.popup, "Restarting the sound system. This\n"
-                          "could take up to a minute, so\nplease be patient.", 2000)
-        qmenu.draw_popup(320, 240, main.client.menus.popup)
+        self.client.menus.widgets.start_popup(
+            self.client.menus.popup,
+            "Restarting the sound system. This\ncould take up to a minute, so\nplease be patient.",
+            2000)
+        self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
         vid.end_frame()  # the popup shows only after a buffer swap
-        main.snd_restart()
+        self.client.snd_restart()
 
     def _reset_defaults(self, _: object) -> None:
         engine.commands.add_text("exec default.cfg\n")
@@ -571,7 +384,7 @@ class OptionsMenu:
         self.ogg_shuffle.curvalue = 0
 
     def open(self) -> None:
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         self.menu.x = int(vid.display.width / 2)
         self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = "m_banner_options"
@@ -590,29 +403,218 @@ class OptionsMenu:
         rows += [(gap, self.customize_controls), (10, self.reset_defaults),
                  (10, self.go_to_console)]
         lay_out(self.menu, rows)  # not centred, as the C's
-        push(self.menu)
+        self.client.menus.controller_menus.push(self.menu)
 
 
-def _go_to_console(_: object) -> None:
-    screen.end_loading_plaque()
-    if main.cl.attract_loop:
-        engine.commands.add_text("killserver\n")
-        return
-    main.client.command_line.clear()
-    main.client.console.clear_notify()
-    menu.force_menu_off()
-    main.cls.key_dest = state.KeyDest.CONSOLE
-    if engine.cvars.value("maxclients") == 1 and printing.server_state():
-        engine.cvars.set("paused", "1")
+class ControllerMenus:
+    """The controller menus (sticks, gyro, joystick) and the binding helpers."""
 
+    def __init__(self, client: "Client") -> None:
+        self.client = client
 
-COMMANDS = {
-    "menu_options": lambda: main.client.menus.options.open(),
-    "menu_keys": lambda: main.client.menus.keys_menu.open(),
-    "menu_multiplayer_keys": lambda: main.client.menus.multiplayer_keys_menu.open(),
-    "menu_buttons": lambda: main.client.menus.buttons_menu.open(),
-    "menu_altbuttons": lambda: main.client.menus.alt_buttons_menu.open(),
-    "menu_sticks": open_sticks,
-    "menu_gyro": open_gyro,
-    "menu_joy": open_joy,
-}
+    def push(self, framework: qmenu.MenuFramework, key: qmenu.KeyHook = None) -> None:
+        framework.draw = self.client.menus.stack.default_draw
+        framework.key = key or self.client.menus.stack.default_key
+        self.client.menus.stack.push_menu(framework)
+
+    def reopen(self, open_menu: Callable[[], None]) -> Callable[[object], None]:
+        """A callback that builds the menu again (its items depend on its values)."""
+        def callback(_: object) -> None:
+            self.client.menus.stack.pop_menu(silent=True)
+            open_menu()
+        return callback
+
+    def keys_for_command(self, command: str, scope: Filter) -> list[int]:
+        """The first two keys in scope bound to command."""
+        begin, end = KEY_RANGES[scope]
+        bindings = self.client.keys.bindings
+        return [key for key in range(begin, end) if bindings[key] == command][:2]
+
+    def unbind_command(self, command: str, scope: Filter) -> None:
+        begin, end = KEY_RANGES[scope]
+        for key in range(begin, end):
+            if self.client.keys.bindings[key] == command:
+                self.client.keys.bind(key, "")
+
+    def _draw_key_cursor(self, framework: qmenu.MenuFramework) -> None:
+        capture = self.client.menus.capture
+        if not qmenu.item_at_cursor(framework):
+            return
+        if capture.waiting:
+            char = ord("=")
+        else:
+            char = 12 + (int(system.milliseconds() / 250) & 1)  # blinks
+        scale = self.client.screen.menu_scale()
+        vid.draw_char_scaled(framework.x, (framework.y + framework.cursor * 9) * scale, char,
+                             scale)
+
+    def open_sticks(self) -> None:
+        """The menu_sticks command."""
+        sticks = self.client.menus.sticks
+        scale = self.client.screen.menu_scale()
+        sticks.x = int(vid.display.width * 0.50)
+        sticks.items.clear()
+        joy_layout = sdl2.backend.cvar("joy_layout").value
+        flick = sdl2.backend.show_gyro or joy_layout > 3
+        layouts = FLICK_STICK_LAYOUTS if flick else STICK_LAYOUTS
+        layout = spin("layout", layouts,
+                      lambda item: engine.cvars.set_value("joy_layout", int(item.curvalue)))
+        layout.curvalue = int(qmenu.clamp_cvar(0, len(layouts) - 1, joy_layout))
+        rows: list[tuple[int, qmenu.MenuItem]] = [(0, layout)]
+        title_x = int(48 * scale)
+        for side in ("left", "right"):
+            rows += [
+                (22, separator(f"{side} stick", title_x)),
+                (14, slider("expo", f"joy_{side}_expo", 1, 5)),
+                (10, slider("snap to axis", f"joy_{side}_snapaxis", 0.0, 0.50, 0.01, "%.2f")),
+                (10, slider("deadzone", f"joy_{side}_deadzone", 0.0, 0.50, 0.01, "%.2f")),
+            ]
+        rows += [
+            (22, separator("both sticks", title_x)),
+            (14, slider("outer thresh", "joy_outer_threshold", 0.0, 0.30, 0.01, "%.2f")),
+        ]
+        lay_out(sticks, rows)
+        self.client.menus.widgets.center_menu(sticks)
+        self.push(sticks)
+
+    def _calibrate(self, _: object) -> None:
+        if not sdl2.backend.show_gyro:
+            return
+        self.client.menus.widgets.start_popup(self.client.menus.popup,
+                                              "Calibrating, please wait...",
+                                              4650)
+        self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
+        vid.end_frame()
+        sdl2.backend.start_calibration()
+
+    def calibration_finished(self) -> None:
+        """The gyro's calibration is done (the input layer calls it)."""
+        gyro = self.client.menus.gyro
+        qmenu.set_status_bar(gyro, None)
+        self.client.menus.widgets.start_popup(self.client.menus.popup, "Calibration complete!",
+                                              1900)
+        self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
+        vid.end_frame()
+
+    def _set_and_reopen_gyro(self, name: str) -> qmenu.Hook:
+        def callback(item: qmenu.ListItem) -> None:
+            engine.cvars.set_value(name, item.curvalue)
+            self.reopen(self.open_gyro)(None)
+        return callback
+
+    def open_gyro(self) -> None:
+        """The menu_gyro command."""
+        gyro = self.client.menus.gyro
+        scale = self.client.screen.menu_scale()
+        gyro.x = int(vid.display.width * 0.50)
+        gyro.items.clear()
+        mode = spin("gyro mode", GYRO_MODES,
+                    lambda item: engine.cvars.set_value("gyro_mode", int(item.curvalue)))
+        mode.curvalue = int(qmenu.clamp_cvar(0, 3, sdl2.backend.cvar("gyro_mode").value))
+        space = spin("gyro space", GYRO_SPACES, self._set_and_reopen_gyro("gyro_space"))
+        space.curvalue = int(qmenu.clamp_cvar(GyroSpace.LOCAL, GyroSpace.WORLD,
+                                              engine.cvars.value("gyro_space")))
+        rows: list[tuple[int, qmenu.MenuItem]] = [(0, mode), (10, space)]
+        if space.curvalue == GyroSpace.LOCAL:
+            roll = spin("local roll", GYRO_LOCAL_ROLLS,
+                        lambda item: engine.cvars.set_value("gyro_local_roll", item.curvalue))
+            roll.curvalue = int(qmenu.clamp_cvar(LocalRoll.OFF, LocalRoll.INVERT,
+                                                 engine.cvars.value("gyro_local_roll")))
+            rows.append((10, roll))
+        sensitivity = gyro_settings.SENSITIVITY
+        tighten = gyro_settings.TIGHTEN_THRESHOLD
+        smooth = gyro_settings.SMOOTH_THRESHOLD
+        acceleration = spin("acceleration", ONOFF_NAMES,
+                            self._set_and_reopen_gyro("gyro_acceleration"))
+        acceleration.curvalue = int(engine.cvars.value("gyro_acceleration") > 0)
+        rows += [
+            (20, slider("yaw sensitivity", "gyro_yawsensitivity", *sensitivity, absolute=True)),
+            (10, slider("pitch sensitivity", "gyro_pitchsensitivity", *sensitivity,
+                        absolute=True)),
+            (20, slider("tightening", "gyro_tightening", *tighten)),
+            (10, slider("smoothing", "gyro_smoothing", *smooth)),
+            (20, acceleration),
+        ]
+        if acceleration.curvalue:
+            threshold = (*gyro_settings.ACCEL_THRESHOLD, "%.0f", _clamp_upper_threshold)
+            rows += [
+                (10, slider("multiplier", "gyro_accel_multiplier",
+                            *gyro_settings.ACCEL_MULTIPLIER)),
+                (10, slider("lower thresh", "gyro_accel_lower_thresh", *threshold)),
+                (10, slider("upper thresh", "gyro_accel_upper_thresh", *threshold)),
+            ]
+        text_x = int(48 * scale + 32)
+        rows += [
+            (20, separator("place the gamepad on a flat,", text_x)),
+            (10, separator("stable surface to...", text_x)),
+            (15, action("calibrate", self._calibrate)),
+        ]
+        lay_out(gyro, rows)
+        # the status bar stays as it was otherwise, as the C's
+        if sdl2.backend.calibration_is_zero():
+            qmenu.set_status_bar(gyro, "Calibration required")
+        self.client.menus.widgets.center_menu(gyro)
+        self.push(gyro)
+
+    def _apply_joy_preset(self, _: object) -> None:
+        sdl2.backend.apply_joy_preset()
+        self.reopen(self.open_joy)(None)
+
+    def _set_joy_advanced(self, item: qmenu.ListItem) -> None:
+        engine.cvars.set_value("joy_advanced", item.curvalue)
+        self.reopen(self.open_joy)(None)
+
+    def open_joy(self) -> None:
+        """The menu_joy command."""
+        joy = self.client.menus.joy
+        joy.x = int(vid.display.width * 0.50)
+        joy.items.clear()
+        preset: qmenu.MenuItem
+        if sdl2.backend.match_joy_preset():
+            preset = slider("look sensitivity", "joy_sensitivity", 0.0, 8.0, 1.0, "%.0f",
+                            self._apply_joy_preset)
+        else:
+            preset = spin("look sensitivity", CUSTOM_PRESET_NAMES, self._apply_joy_preset)
+            preset.curvalue = 1
+        advanced = spin("show advanced", YESNO_NAMES, self._set_joy_advanced)
+        advanced.curvalue = int(engine.cvars.value("joy_advanced") > 0)
+        rows: list[tuple[int, qmenu.MenuItem]] = [(0, preset), (10, advanced)]
+        if advanced.curvalue:
+            # the speeds can make the settings match a preset, or stop matching
+            refresh = self.reopen(self.open_joy)
+            speeds = (0.0, 720.0, 10.0, "%.0f", refresh)
+            rows += [
+                (10, slider("yaw speed", "joy_yawspeed", *speeds)),
+                (10, slider("pitch speed", "joy_pitchspeed", *speeds, absolute=True)),
+                (10, slider("extra yaw speed", "joy_extra_yawspeed", *speeds)),
+                (10, slider("extra pitch speed", "joy_extra_pitchspeed", *speeds)),
+                (10, slider("ramp time", "joy_ramp_time", 0.0, 1.0, 0.05, "%.2f", refresh)),
+            ]
+        invert = spin("invert pitch", YESNO_NAMES, _invert_joy_pitch)
+        invert.curvalue = int(engine.cvars.value("joy_pitchspeed") < 0)
+        rows.append((10, invert))
+        if sdl2.backend.show_haptic:
+            rows.append((20, slider("rumble intensity", "joy_haptic_magnitude", 0.0, 2.0)))
+        rows.append((20, action("sticks config", lambda _: self.open_sticks())))
+        if sdl2.backend.show_gyro:
+            rows.append((10, action("gyro options", lambda _: self.open_gyro())))
+        rows += [
+            (20, action("customize buttons", lambda _: self.client.menus.buttons_menu.open())),
+            (10, action("custom. alt buttons",
+                        lambda _: self.client.menus.alt_buttons_menu.open())),
+        ]
+        lay_out(joy, rows)
+        self.client.menus.widgets.center_menu(joy)
+        self.push(joy)
+
+    def _go_to_console(self, _: object) -> None:
+        self.client.screen.end_loading_plaque()
+        if self.client.level.attract_loop:
+            engine.commands.add_text("killserver\n")
+            return
+        self.client.command_line.clear()
+        self.client.console.clear_notify()
+        self.client.menus.stack.force_menu_off()
+        self.client.persistent.key_dest = state.KeyDest.CONSOLE
+        if engine.cvars.value("maxclients") == 1 and printing.server_state():
+            engine.cvars.set("paused", "1")

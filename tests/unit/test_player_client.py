@@ -29,7 +29,7 @@ def world(monkeypatch):
     spots = [spot(x) for x in (0, 100, 200, 300, 400)]
     players = [SimpleNamespace(inuse=True, health=100, s=spot(5).s)]  # by the first spot
 
-    def find(after, field, classname):
+    def find(game, after, field, classname):
         found = [s for s in spots if s.classname == classname]
         if after is None:
             return found[0] if found else None
@@ -50,11 +50,11 @@ def test_random_deathmatch_spot_skips_the_two_nearest(world, random, chosen):
     # the player is by spots 0 and 1: as the C's do-while, those are skipped
     # (the port stopped one spot early, and could pick spot 0)
     world.monkeypatch.setattr(rand, "randk", lambda: random)
-    assert spawn_points.select_random_deathmatch_spawn_point() is world.spots[chosen]
+    assert spawn_points.select_random_deathmatch_spawn_point(main.game) is world.spots[chosen]
 
 
 def test_farthest_deathmatch_spot(world):
-    assert spawn_points.select_farthest_deathmatch_spawn_point() is world.spots[4]
+    assert spawn_points.select_farthest_deathmatch_spawn_point(main.game) is world.spots[4]
 
 
 def test_the_coop_respawn_state_is_a_copy(monkeypatch):
@@ -64,7 +64,7 @@ def test_the_coop_respawn_state_is_a_copy(monkeypatch):
     client.pers.weapon = weapon
     client.pers.inventory[5] = 1
     monkeypatch.setattr(main.game, "level", SimpleNamespace(framenum=7), raising=False)
-    p_client.init_client_resp(client)
+    p_client.init_client_resp(main.game, client)
     kept = client.resp.coop_respawn
     assert kept is not client.pers and kept.inventory == client.pers.inventory
     client.pers.inventory[5] = 0
@@ -88,7 +88,7 @@ def test_a_body_gets_its_own_state(monkeypatch):
     monkeypatch.setattr(main.game, "level", SimpleNamespace(body_que=0), raising=False)
     monkeypatch.setattr(main.game, "gi", SimpleNamespace(
         unlinkentity=lambda e: None, linkentity=lambda e: None), raising=False)
-    death.copy_to_body_queue(player)
+    death.copy_to_body_queue(main.game, player)
     # the port shared the player's state: the body moved with it, and it was renumbered
     assert body.s is not player.s and body.s.number == 2 and player.s.number == 1
     assert list(body.s.origin) == [1, 2, 3]
@@ -101,7 +101,7 @@ def test_a_refused_client_gets_the_reason(monkeypatch):
     monkeypatch.setattr(main.game, "filterban", SimpleNamespace(value=1), raising=False)
     passwords = {"password": "secret"}
     monkeypatch.setattr(engine.cvars, "string", passwords.get)
-    accepted, userinfo = p_client.client_connect(SimpleNamespace(), "\\name\\Player")
+    accepted, userinfo = p_client.client_connect(main.game, SimpleNamespace(), "\\name\\Player")
     # the server reads rejmsg from the userinfo it gets back
     assert not accepted
     assert infostring.value_for_key(userinfo, "rejmsg") == "Password required or incorrect."
@@ -126,7 +126,7 @@ def test_obituaries_for_oneself(world, mod, gender, message):
     world.monkeypatch.setattr(main.game, "means_of_death", mod, raising=False)
     player = victim(gender=gender)
     world_entity = None if mod == local.MOD_FALLING else player
-    death.client_obituary(player, world_entity, world_entity)
+    death.client_obituary(main.game, player, world_entity, world_entity)
     assert world.printed == [message] and player.client.resp.score == -1
 
 
@@ -136,7 +136,7 @@ def test_obituary_for_a_kill(world):
     world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
     world.monkeypatch.setattr(main.game, "means_of_death", local.MOD_ROCKET, raising=False)
     player, killer = victim(), victim("Killer")
-    death.client_obituary(player, killer, killer)
+    death.client_obituary(main.game, player, killer, killer)
     assert world.printed == ["Player ate Killer's rocket\n"]
     assert killer.client.resp.score == 1 and player.enemy is killer
 
@@ -165,9 +165,11 @@ def dying(monkeypatch):
         monkeypatch.setattr(main.game, name, value, raising=False)
     for name in ("look_at_killer", "client_obituary", "toss_client_weapon"):
         monkeypatch.setattr(death, name, lambda *a: None)
-    monkeypatch.setattr(death.gibs, "throw_gib", lambda ent, model, damage, kind: thrown.append(
+    monkeypatch.setattr(death.gibs, "throw_gib", lambda game, ent, model, damage,
+                        kind: thrown.append(
         model))
-    monkeypatch.setattr(death.gibs, "throw_client_head", lambda ent, damage: thrown.append("head"))
+    monkeypatch.setattr(death.gibs, "throw_client_head", lambda game, ent,
+                        damage: thrown.append("head"))
     monkeypatch.setattr(death.items, "items", [])
     monkeypatch.setattr(death.death_animations, "next", 0)
     return thrown
@@ -175,7 +177,7 @@ def dying(monkeypatch):
 
 def test_a_player_below_gib_health_gibs(dying):
     player = dying_player(death.GIB_HEALTH - 1)
-    death.player_die(player, player, player, 50, None)
+    death.player_die(main.game, player, player, player, 50, None)
     assert dying == [death.GIB_MODEL] * 4 + ["head"]
     assert player.sounds == "misc/udeath.wav" and player.takedamage == local.DAMAGE_NO
 
@@ -185,7 +187,7 @@ def test_the_death_animations_go_round(dying):
     for _ in range(4):
         player = dying_player(0)
         player.sounds = "set"
-        death.player_die(player, player, player, 10, None)
+        death.player_die(main.game, player, player, player, 10, None)
         first_frames.append(player.s.frame + 1)
         assert player.client.anim_priority == local.ANIM_DEATH and not dying
     starts = [first for first, last in death.DEATH_ANIMATIONS]

@@ -12,18 +12,21 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared, vectors
 from quake2.engine.shared import Multicast, TempEvent
 from quake2.engine.vectors import ORIGIN
-from quake2.game import combat, gibs, local, main, utils
+from quake2.game import combat, gibs, local, utils
 from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER
 from quake2.game.local import SVC_TEMP_ENTITY
 from quake2.game.monsters import ai
 from quake2.game.player import weapon as p_weapon
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 HYPERBLASTER_BOLT = 1  # a bolt's spawnflag
 HAND_GRENADE = 1  # a grenade's spawnflags
@@ -36,40 +39,40 @@ SPLASH_COLOURS = ((shared.CONTENTS_SLIME, shared.SPLASH_SLIME),
                   (shared.CONTENTS_LAVA, shared.SPLASH_LAVA))
 
 
-def _write_temp_entity(event: int, *writes: tuple[str, Any]) -> None:
-    gi = main.game.gi
+def _write_temp_entity(game: "Game", event: int, *writes: tuple[str, Any]) -> None:
+    gi = game.gi
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(event)
     for kind, value in writes:
         getattr(gi, kind)(value)
 
 
-def _impact_noise(owner: Any, origin: Any) -> None:
+def _impact_noise(game: "Game", owner: Any, origin: Any) -> None:
     # the monsters hear where a player's shot lands
     if owner and owner.client:
-        p_weapon.player_noise(owner, origin, local.PNOISE_IMPACT)
+        p_weapon.player_noise(game, owner, origin, local.PNOISE_IMPACT)
 
 
-def check_dodge(self: Any, start: Any, direction: Any, speed: float) -> None:
+def check_dodge(game: "Game", self: Any, start: Any, direction: Any, speed: float) -> None:
     """A monster the player shoots at may dodge (in easy, a quarter of the
     time): it's told how long the shot will take."""
     if not self:
         return
-    if main.game.skill.value == local.SKILL_EASY and local.random() > 0.25:
+    if game.skill.value == local.SKILL_EASY and local.random() > 0.25:
         return
     end = [0, 0, 0]
     vectors.vector_ma(start, SHOT_RANGE, direction, end)
-    tr = main.game.gi.trace(start, None, None, end, self, shared.MASK_SHOT)
+    tr = game.gi.trace(start, None, None, end, self, shared.MASK_SHOT)
     target = tr.ent
     if (target and target.svflags & SVF_MONSTER and target.health > 0
             and target.monsterinfo.dodge and ai.infront(target, self)):
         to_target = [0, 0, 0]
         vectors.vector_subtract(tr.endpos, start, to_target)
         eta = (vectors.vector_length(to_target) - target.maxs[0]) / speed
-        target.monsterinfo.dodge(target, self, eta)
+        target.monsterinfo.dodge(game, target, self, eta)
 
 
-def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
+def fire_hit(game: "Game", self: Any, aim: Any, damage: int, kick: int) -> bool:
     """A melee hit (a punch, a slash) at the enemy, if it's in reach: aim is
     the reach, how far right and how far up."""
     if not self:
@@ -91,7 +94,7 @@ def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
         # from the side: out to the edge of its box
         aim[1] = enemy.mins[0] if aim[1] < 0 else enemy.maxs[0]
     vectors.vector_ma(self.s.origin, reach, direction, point)
-    tr = main.game.gi.trace(self.s.origin, None, None, point, self, shared.MASK_SHOT)
+    tr = game.gi.trace(self.s.origin, None, None, point, self, shared.MASK_SHOT)
     if tr.fraction < 1:
         if not tr.ent.takedamage:
             return False
@@ -104,7 +107,7 @@ def fire_hit(self: Any, aim: Any, damage: int, kick: int) -> bool:
     vectors.vector_ma(point, aim[1], right, point)
     vectors.vector_ma(point, aim[2], up, point)
     vectors.vector_subtract(point, enemy.s.origin, direction)
-    combat.deal_damage(tr.ent, self, self, direction, point, ORIGIN, damage, kick // 2,
+    combat.deal_damage(game, tr.ent, self, self, direction, point, ORIGIN, damage, kick // 2,
                          local.DAMAGE_NO_KNOCKBACK, local.MOD_HIT)
     if not tr.ent.svflags & SVF_MONSTER and not tr.ent.client:
         return False
@@ -140,30 +143,31 @@ def _spread_end(start: Any, forward: Any, right: Any, up: Any, hspread: float,
     vectors.vector_ma(end, u, up, end)
 
 
-def _bubble_trail(tr: Any, water_start: Any, direction: Any) -> None:
+def _bubble_trail(game: "Game", tr: Any, water_start: Any, direction: Any) -> None:
     # from where it went in to where it stopped (or left the water)
     pos = [0, 0, 0]
     vectors.vector_subtract(tr.endpos, water_start, direction)
     vectors.vector_normalize(direction)
     vectors.vector_ma(tr.endpos, -2, direction, pos)
-    if main.game.gi.pointcontents(pos) & shared.MASK_WATER:
+    if game.gi.pointcontents(pos) & shared.MASK_WATER:
         vectors.vector_copy(pos, tr.endpos)
     else:
-        tr = main.game.gi.trace(pos, None, None, water_start, tr.ent, shared.MASK_WATER)
+        tr = game.gi.trace(pos, None, None, water_start, tr.ent, shared.MASK_WATER)
     vectors.vector_add(water_start, tr.endpos, pos)
     vectors.vector_scale(pos, 0.5, pos)
-    _write_temp_entity(TempEvent.BUBBLETRAIL, ("write_position", water_start),
+    _write_temp_entity(game, TempEvent.BUBBLETRAIL, ("write_position", water_start),
                        ("write_position", tr.endpos))
-    main.game.gi.multicast(pos, Multicast.PVS)
+    game.gi.multicast(pos, Multicast.PVS)
 
 
-def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_impact: int,
+def fire_lead(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+              te_impact: int,
               hspread: float, vspread: float, mod: int) -> None:
     """A bullet or pellet: spread about the aim; into water it splashes,
     turns (spread twice as far) and leaves a trail of bubbles."""
     if not self:
         return
-    gi = main.game.gi
+    gi = game.gi
     direction = [0, 0, 0]
     forward = [0, 0, 0]
     right = [0, 0, 0]
@@ -190,7 +194,7 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
             if not vectors.vectors_equal(start, tr.endpos):
                 colour = _splash_colour(tr)
                 if colour != shared.SPLASH_UNKNOWN:
-                    _write_temp_entity(TempEvent.SPLASH, ("write_byte", 8),
+                    _write_temp_entity(game, TempEvent.SPLASH, ("write_byte", 8),
                                        ("write_position", tr.endpos),
                                        ("write_dir", tr.plane.normal), ("write_byte", colour))
                     gi.multicast(tr.endpos, Multicast.PVS)
@@ -205,68 +209,74 @@ def fire_lead(self: Any, start: Any, aimdir: Any, damage: int, kick: int, te_imp
     # the puff, unless it went into the sky
     if not (tr.surface and tr.surface.flags & shared.SURF_SKY) and tr.fraction < 1.0:
         if tr.ent.takedamage:
-            combat.deal_damage(tr.ent, self, self, aimdir, tr.endpos, tr.plane.normal, damage,
+            combat.deal_damage(game, tr.ent, self, self, aimdir, tr.endpos, tr.plane.normal,
+                               damage,
                                  kick, local.DAMAGE_BULLET, mod)
         elif tr.surface and tr.surface.name[:3] != "sky":
-            _write_temp_entity(te_impact, ("write_position", tr.endpos),
+            _write_temp_entity(game, te_impact, ("write_position", tr.endpos),
                                ("write_dir", tr.plane.normal))
             gi.multicast(tr.endpos, Multicast.PVS)
             if self.client:
-                p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
+                p_weapon.player_noise(game, self, tr.endpos, local.PNOISE_IMPACT)
     if water:
-        _bubble_trail(tr, water_start, direction)
+        _bubble_trail(game, tr, water_start, direction)
 
 
-def fire_bullet(self: Any, start: Any, aimdir: Any, damage: int, kick: int, hspread: float,
+def fire_bullet(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+                hspread: float,
                 vspread: float, mod: int) -> None:
     """A round of the machinegun or chaingun."""
     if self:
-        fire_lead(self, start, aimdir, damage, kick, TempEvent.GUNSHOT, hspread, vspread, mod)
+        fire_lead(game, self, start, aimdir, damage, kick, TempEvent.GUNSHOT, hspread, vspread,
+                  mod)
 
 
-def fire_shotgun(self: Any, start: Any, aimdir: Any, damage: int, kick: int, hspread: float,
+def fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+                 hspread: float,
                  vspread: float, count: int, mod: int) -> None:
     """The pellets of the shotgun or super shotgun."""
     if not self:
         return
     for _ in range(count):
-        fire_lead(self, start, aimdir, damage, kick, TempEvent.SHOTGUN, hspread, vspread, mod)
+        fire_lead(game, self, start, aimdir, damage, kick, TempEvent.SHOTGUN, hspread, vspread,
+                  mod)
 
 
-def _missile_lost(self: Any, other: Any, surf: Any) -> bool:
+def _missile_lost(game: "Game", self: Any, other: Any, surf: Any) -> bool:
     # gone without a hit: nothing touched, or into the sky; or it touched its
     # owner (and goes on)
     if not self or not other:
-        utils.free_edict(self)
+        utils.free_edict(game, self)
         return True
     if other is self.owner:
         return True
     if surf and surf.flags & shared.SURF_SKY:
-        utils.free_edict(self)
+        utils.free_edict(game, self)
         return True
     return False
 
 
-def blaster_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
-    if _missile_lost(self, other, surf):
+def blaster_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+    if _missile_lost(game, self, other, surf):
         return
-    _impact_noise(self.owner, self.s.origin)
+    _impact_noise(game, self.owner, self.s.origin)
     if other.takedamage:
         mod = local.MOD_HYPERBLASTER if self.spawnflags & HYPERBLASTER_BOLT else local.MOD_BLASTER
         # fire_blaster touches with no plane when the bolt starts in its
         # target: the C reads plane->normal anyway (rarely, so no crash)
         normal = plane.normal if plane else ORIGIN
-        combat.deal_damage(other, self, self.owner, self.velocity, self.s.origin, normal,
+        combat.deal_damage(game, other, self, self.owner, self.velocity, self.s.origin, normal,
                              self.dmg, 1, local.DAMAGE_ENERGY, mod)
     else:
-        _write_temp_entity(TempEvent.BLASTER, ("write_position", self.s.origin),
+        _write_temp_entity(game, TempEvent.BLASTER, ("write_position", self.s.origin),
                            ("write_dir", plane.normal if plane else ORIGIN))
-        main.game.gi.multicast(self.s.origin, Multicast.PVS)
-    utils.free_edict(self)
+        game.gi.multicast(self.s.origin, Multicast.PVS)
+    utils.free_edict(game, self)
 
 
-def _missile(start: Any, direction: Any, speed: float, owner: Any, model: str) -> Any:
-    missile = utils.spawn()
+def _missile(game: "Game", start: Any, direction: Any, speed: float, owner: Any,
+             model: str) -> Any:
+    missile = utils.spawn(game)
     vectors.vector_copy(start, missile.s.origin)
     missile.s.angles[:] = utils.vector_to_angles(direction)
     vectors.vector_scale(direction, speed, missile.velocity)
@@ -275,18 +285,19 @@ def _missile(start: Any, direction: Any, speed: float, owner: Any, model: str) -
     missile.solid = SOLID_BBOX
     vectors.vector_clear(missile.mins)
     vectors.vector_clear(missile.maxs)
-    missile.s.modelindex = main.game.gi.modelindex(model)
+    missile.s.modelindex = game.gi.modelindex(model)
     missile.owner = owner
     return missile
 
 
-def fire_blaster(self: Any, start: Any, direction: Any, damage: int, speed: float, effect: int,
+def fire_blaster(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
+                 effect: int,
                  hyper: bool) -> None:
     """A bolt of the blaster or hyperblaster (and the monsters' blasters)."""
     if not self:
         return
     vectors.vector_normalize(direction)
-    bolt = utils.spawn()
+    bolt = utils.spawn(game)
     bolt.svflags = SVF_DEADMONSTER
     vectors.vector_copy(start, bolt.s.origin)
     vectors.vector_copy(start, bolt.s.old_origin)
@@ -299,32 +310,32 @@ def fire_blaster(self: Any, start: Any, direction: Any, damage: int, speed: floa
     bolt.s.renderfx |= shared.RF_NOSHADOW
     vectors.vector_clear(bolt.mins)
     vectors.vector_clear(bolt.maxs)
-    bolt.s.modelindex = main.game.gi.modelindex("models/objects/laser/tris.md2")
-    bolt.s.sound = main.game.gi.soundindex("misc/lasfly.wav")
+    bolt.s.modelindex = game.gi.modelindex("models/objects/laser/tris.md2")
+    bolt.s.sound = game.gi.soundindex("misc/lasfly.wav")
     bolt.owner = self
     bolt.touch = blaster_touch
-    bolt.nextthink = main.game.level.time + 2
+    bolt.nextthink = game.level.time + 2
     bolt.think = utils.free_edict
     bolt.dmg = damage
     bolt.classname = "bolt"
     if hyper:
         bolt.spawnflags = HYPERBLASTER_BOLT
-    main.game.gi.linkentity(bolt)
+    game.gi.linkentity(bolt)
     if self.client:
-        check_dodge(self, bolt.s.origin, direction, speed)
+        check_dodge(game, self, bolt.s.origin, direction, speed)
     # a muzzle in something: it's hit at once
-    tr = main.game.gi.trace(self.s.origin, None, None, bolt.s.origin, bolt, shared.MASK_SHOT)
+    tr = game.gi.trace(self.s.origin, None, None, bolt.s.origin, bolt, shared.MASK_SHOT)
     if tr.fraction < 1.0:
         vectors.vector_ma(bolt.s.origin, -10, direction, bolt.s.origin)
-        bolt.touch(bolt, tr.ent, None, None)
+        bolt.touch(game, bolt, tr.ent, None, None)
 
 
-def grenade_explode(ent: Any) -> None:
+def grenade_explode(game: "Game", ent: Any) -> None:
     """What it hit takes the full blast, less with its distance from the
     centre; everything round about takes the radius damage."""
     if not ent:
         return
-    _impact_noise(ent.owner, ent.s.origin)
+    _impact_noise(game, ent.owner, ent.s.origin)
     if ent.enemy:
         v = [0, 0, 0]
         direction = [0, 0, 0]
@@ -334,7 +345,7 @@ def grenade_explode(ent: Any) -> None:
         points = ent.dmg - 0.5 * vectors.vector_length(v)
         vectors.vector_subtract(ent.enemy.s.origin, ent.s.origin, direction)
         mod = local.MOD_HANDGRENADE if ent.spawnflags & HAND_GRENADE else local.MOD_GRENADE
-        combat.deal_damage(ent.enemy, ent, ent.owner, direction, ent.s.origin, ORIGIN,
+        combat.deal_damage(game, ent.enemy, ent, ent.owner, direction, ent.s.origin, ORIGIN,
                              int(points), int(points), local.DAMAGE_RADIUS, mod)
     if ent.spawnflags & HELD_GRENADE:
         mod = local.MOD_HELD_GRENADE
@@ -342,7 +353,7 @@ def grenade_explode(ent: Any) -> None:
         mod = local.MOD_HG_SPLASH
     else:
         mod = local.MOD_G_SPLASH
-    combat.deal_radius_damage(ent, ent.owner, ent.dmg, ent.enemy, ent.dmg_radius, mod)
+    combat.deal_radius_damage(game, ent, ent.owner, ent.dmg, ent.enemy, ent.dmg_radius, mod)
 
     origin = [0, 0, 0]
     vectors.vector_ma(ent.s.origin, -0.02, ent.velocity, origin)
@@ -351,35 +362,36 @@ def grenade_explode(ent: Any) -> None:
                  else TempEvent.ROCKET_EXPLOSION_WATER)
     else:
         event = TempEvent.GRENADE_EXPLOSION if ent.groundentity else TempEvent.ROCKET_EXPLOSION
-    _write_temp_entity(event.value, ("write_position", origin))
-    main.game.gi.multicast(ent.s.origin, Multicast.PHS)
-    utils.free_edict(ent)
+    _write_temp_entity(game, event.value, ("write_position", origin))
+    game.gi.multicast(ent.s.origin, Multicast.PHS)
+    utils.free_edict(game, ent)
 
 
-def grenade_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def grenade_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
     """A grenade bounces off what can't be hurt, and explodes on what can."""
-    if _missile_lost(ent, other, surf):
+    if _missile_lost(game, ent, other, surf):
         return
     if not other.takedamage:
         if ent.spawnflags & HAND_GRENADE:
             bounce = "weapons/hgrenb1a.wav" if local.random() > 0.5 else "weapons/hgrenb2a.wav"
         else:
             bounce = "weapons/grenlb1b.wav"
-        main.game.gi.sound(ent, shared.CHAN_VOICE, main.game.gi.soundindex(bounce), 1,
-                           shared.ATTN_NORM, 0)
+        game.gi.sound(ent, shared.CHAN_VOICE, game.gi.soundindex(bounce), 1,
+                      shared.ATTN_NORM, 0)
         return
     ent.enemy = other
-    grenade_explode(ent)
+    grenade_explode(game, ent)
 
 
-def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, timer: float,
+def _grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+             timer: float,
              damage_radius: float, model: str, classname: str) -> Any:
     forward = [0, 0, 0]
     right = [0, 0, 0]
     up = [0, 0, 0]
     angles = utils.vector_to_angles(aimdir)
     vectors.angle_vectors(angles, forward, right, up)
-    grenade = utils.spawn()
+    grenade = utils.spawn(game)
     vectors.vector_copy(start, grenade.s.origin)
     # thrown up a little, and spread a little
     vectors.vector_scale(aimdir, speed, grenade.velocity)
@@ -392,10 +404,10 @@ def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, time
     grenade.s.effects |= shared.EF_GRENADE
     vectors.vector_clear(grenade.mins)
     vectors.vector_clear(grenade.maxs)
-    grenade.s.modelindex = main.game.gi.modelindex(model)
+    grenade.s.modelindex = game.gi.modelindex(model)
     grenade.owner = self
     grenade.touch = grenade_touch
-    grenade.nextthink = main.game.level.time + timer
+    grenade.nextthink = game.level.time + timer
     grenade.think = grenade_explode
     grenade.dmg = damage
     grenade.dmg_radius = damage_radius
@@ -403,85 +415,88 @@ def _grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, time
     return grenade
 
 
-def fire_grenade(self: Any, start: Any, aimdir: Any, damage: int, speed: float, timer: float,
+def fire_grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+                 timer: float,
                  damage_radius: float) -> None:
     """A grenade launcher's grenade."""
     if not self:
         return
-    grenade = _grenade(self, start, aimdir, damage, speed, timer, damage_radius,
+    grenade = _grenade(game, self, start, aimdir, damage, speed, timer, damage_radius,
                        "models/objects/grenade/tris.md2", "grenade")
-    main.game.gi.linkentity(grenade)
+    game.gi.linkentity(grenade)
 
 
-def fire_grenade2(self: Any, start: Any, aimdir: Any, damage: int, speed: float, timer: float,
+def fire_grenade2(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+                  timer: float,
                   damage_radius: float, held: bool) -> None:
     """A hand grenade: one held too long explodes in the hand."""
     if not self:
         return
-    grenade = _grenade(self, start, aimdir, damage, speed, timer, damage_radius,
+    grenade = _grenade(game, self, start, aimdir, damage, speed, timer, damage_radius,
                        "models/objects/grenade2/tris.md2", "hgrenade")
     grenade.spawnflags = HAND_GRENADE | HELD_GRENADE if held else HAND_GRENADE
-    grenade.s.sound = main.game.gi.soundindex("weapons/hgrenc1b.wav")
+    grenade.s.sound = game.gi.soundindex("weapons/hgrenc1b.wav")
     if timer <= 0.0:
-        grenade_explode(grenade)
+        grenade_explode(game, grenade)
     else:
-        main.game.gi.sound(self, shared.CHAN_WEAPON,
-                           main.game.gi.soundindex("weapons/hgrent1a.wav"),
-                           1, shared.ATTN_NORM, 0)
-        main.game.gi.linkentity(grenade)
+        game.gi.sound(self, shared.CHAN_WEAPON,
+                      game.gi.soundindex("weapons/hgrent1a.wav"),
+                      1, shared.ATTN_NORM, 0)
+        game.gi.linkentity(grenade)
 
 
-def rocket_touch(ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def rocket_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
     """A rocket hits: its damage to what it hit, debris off the walls (not in
     multiplayer), and its radius damage."""
     origin = np.zeros(3, dtype=np.float32)
-    if _missile_lost(ent, other, surf):
+    if _missile_lost(game, ent, other, surf):
         return
-    _impact_noise(ent.owner, ent.s.origin)
+    _impact_noise(game, ent.owner, ent.s.origin)
     # the explosion a little back from the wall
     vectors.vector_ma(ent.s.origin, -0.02, ent.velocity, origin)
     if other.takedamage:
         normal = plane.normal if plane else ORIGIN
-        combat.deal_damage(other, ent, ent.owner, ent.velocity, ent.s.origin, normal, ent.dmg,
+        combat.deal_damage(game, other, ent, ent.owner, ent.velocity, ent.s.origin, normal,
+                           ent.dmg,
                              0, 0, local.MOD_ROCKET)
-    elif not main.game.deathmatch.value and not main.game.coop.value:
+    elif not game.deathmatch.value and not game.coop.value:
         if surf and not surf.flags & NO_DEBRIS_SURFACES:
             for _ in range(rand.randk() % 5):
-                gibs.throw_debris(ent, "models/objects/debris2/tris.md2", 2, ent.s.origin)
-    combat.deal_radius_damage(ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius,
+                gibs.throw_debris(game, ent, "models/objects/debris2/tris.md2", 2, ent.s.origin)
+    combat.deal_radius_damage(game, ent, ent.owner, ent.radius_dmg, other, ent.dmg_radius,
                                 local.MOD_R_SPLASH)
     event = TempEvent.ROCKET_EXPLOSION_WATER if ent.waterlevel else TempEvent.ROCKET_EXPLOSION
-    _write_temp_entity(event.value, ("write_position", origin))
-    main.game.gi.multicast(ent.s.origin, Multicast.PHS)
-    utils.free_edict(ent)
+    _write_temp_entity(game, event.value, ("write_position", origin))
+    game.gi.multicast(ent.s.origin, Multicast.PHS)
+    utils.free_edict(game, ent)
 
 
-def fire_rocket(self: Any, start: Any, direction: Any, damage: int, speed: float,
+def fire_rocket(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
                 damage_radius: float, radius_damage: int) -> None:
     if not self:
         return
-    rocket = _missile(start, direction, speed, self, "models/objects/rocket/tris.md2")
+    rocket = _missile(game, start, direction, speed, self, "models/objects/rocket/tris.md2")
     vectors.vector_copy(direction, rocket.movedir)
     rocket.s.effects |= shared.EF_ROCKET
     rocket.touch = rocket_touch
-    rocket.nextthink = main.game.level.time + 8000 / speed
+    rocket.nextthink = game.level.time + 8000 / speed
     rocket.think = utils.free_edict
     rocket.dmg = damage
     rocket.radius_dmg = radius_damage
     rocket.dmg_radius = damage_radius
-    rocket.s.sound = main.game.gi.soundindex("weapons/rockfly.wav")
+    rocket.s.sound = game.gi.soundindex("weapons/rockfly.wav")
     rocket.classname = "rocket"
     if self.client:
-        check_dodge(self, rocket.s.origin, direction, speed)
-    main.game.gi.linkentity(rocket)
+        check_dodge(game, self, rocket.s.origin, direction, speed)
+    game.gi.linkentity(rocket)
 
 
-def fire_rail(self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> None:
+def fire_rail(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> None:
     """A rail: through every player, monster and gib in its way (Zoid's), and
     through slime and lava (shown twice)."""
     if not self:
         return
-    gi = main.game.gi
+    gi = game.gi
     from_ = [0, 0, 0]
     end = [0, 0, 0]
     ignore = self
@@ -501,24 +516,25 @@ def fire_rail(self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> Non
             else:
                 ignore = None
             if hit is not self and hit.takedamage:
-                combat.deal_damage(hit, self, self, aimdir, tr.endpos, tr.plane.normal, damage,
+                combat.deal_damage(game, hit, self, self, aimdir, tr.endpos, tr.plane.normal,
+                                   damage,
                                      kick, 0, local.MOD_RAILGUN)
             else:
                 ignore = None
         vectors.vector_copy(tr.endpos, from_)
 
-    _write_temp_entity(TempEvent.RAILTRAIL, ("write_position", start),
+    _write_temp_entity(game, TempEvent.RAILTRAIL, ("write_position", start),
                        ("write_position", tr.endpos))
     gi.multicast(self.s.origin, Multicast.PHS)
     if water:
-        _write_temp_entity(TempEvent.RAILTRAIL, ("write_position", start),
+        _write_temp_entity(game, TempEvent.RAILTRAIL, ("write_position", start),
                            ("write_position", tr.endpos))
         gi.multicast(tr.endpos, Multicast.PHS)
     if self.client:
-        p_weapon.player_noise(self, tr.endpos, local.PNOISE_IMPACT)
+        p_weapon.player_noise(game, self, tr.endpos, local.PNOISE_IMPACT)
 
 
-def bfg_explode(self: Any) -> None:
+def bfg_explode(game: "Game", self: Any) -> None:
     """The BFG's explosion: on its first frame, everything in its radius
     that it and its owner can both reach is hurt (more the nearer); five
     frames, then it's gone."""
@@ -527,10 +543,11 @@ def bfg_explode(self: Any) -> None:
     if self.s.frame == 0:
         v = [0, 0, 0]
         ent = None
-        while (ent := utils.find_radius(ent, self.s.origin, self.dmg_radius)) is not None:
+        while (ent := utils.find_radius(game, ent, self.s.origin, self.dmg_radius)) is not None:
             if not ent.takedamage or ent is self.owner:
                 continue
-            if not combat.can_damage(ent, self) or not combat.can_damage(ent, self.owner):
+            if not combat.can_damage(game, ent, self) or not combat.can_damage(game, ent,
+                                                                               self.owner):
                 continue
             vectors.vector_add(ent.mins, ent.maxs, v)
             vectors.vector_ma(ent.s.origin, 0.5, v, v)
@@ -538,28 +555,29 @@ def bfg_explode(self: Any) -> None:
             dist = vectors.vector_length(v)
             points = self.radius_dmg * (1.0 - math.sqrt(dist / self.dmg_radius))
             # (the C halves it for the owner, who was passed over)
-            _write_temp_entity(TempEvent.BFG_EXPLOSION, ("write_position", ent.s.origin))
-            main.game.gi.multicast(ent.s.origin, Multicast.PHS)
-            combat.deal_damage(ent, self, self.owner, self.velocity, ent.s.origin, ORIGIN,
+            _write_temp_entity(game, TempEvent.BFG_EXPLOSION, ("write_position", ent.s.origin))
+            game.gi.multicast(ent.s.origin, Multicast.PHS)
+            combat.deal_damage(game, ent, self, self.owner, self.velocity, ent.s.origin, ORIGIN,
                                int(points), 0, local.DAMAGE_ENERGY, local.MOD_BFG_EFFECT)
-    self.nextthink = main.game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + local.FRAMETIME
     self.s.frame += 1
     if self.s.frame == 5:
         self.think = utils.free_edict
 
 
-def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
+def bfg_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
     """The BFG's ball hits: its core damage, then it stops and explodes."""
-    if _missile_lost(self, other, surf):
+    if _missile_lost(game, self, other, surf):
         return
-    _impact_noise(self.owner, self.s.origin)
-    gi = main.game.gi
+    _impact_noise(game, self.owner, self.s.origin)
+    gi = game.gi
     # the core (so it can't be fired into a wall at one's feet)
     if other.takedamage:
         normal = plane.normal if plane else ORIGIN
-        combat.deal_damage(other, self, self.owner, self.velocity, self.s.origin, normal, 200,
+        combat.deal_damage(game, other, self, self.owner, self.velocity, self.s.origin, normal,
+                           200,
                              0, 0, local.MOD_BFG_BLAST)
-    combat.deal_radius_damage(self, self.owner, 200, other, 100, local.MOD_BFG_BLAST)
+    combat.deal_radius_damage(game, self, self.owner, 200, other, 100, local.MOD_BFG_BLAST)
     gi.sound(self, shared.CHAN_VOICE, gi.soundindex("weapons/bfg__x1b.wav"), 1,
              shared.ATTN_NORM, 0)
     self.solid = SOLID_NOT
@@ -574,17 +592,17 @@ def bfg_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     self.s.sound = 0
     self.s.effects &= ~shared.EF_ANIM_ALLFAST
     self.think = bfg_explode
-    self.nextthink = main.game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + local.FRAMETIME
     self.enemy = other
     gi.linkentity(self)
-    _write_temp_entity(TempEvent.BFG_BIGEXPLOSION, ("write_position", self.s.origin))
+    _write_temp_entity(game, TempEvent.BFG_BIGEXPLOSION, ("write_position", self.s.origin))
     gi.multicast(self.s.origin, Multicast.PVS)
 
 
-def _bfg_laser(self: Any, target: Any, damage: int) -> None:
+def _bfg_laser(game: "Game", self: Any, target: Any, damage: int) -> None:
     # a laser at a player, monster or barrel: through those, hurting each
     # (not its owner, nor what's immune), to the first other thing
-    gi = main.game.gi
+    gi = game.gi
     point = [0, 0, 0]
     direction = [0, 0, 0]
     start = [0, 0, 0]
@@ -602,52 +620,52 @@ def _bfg_laser(self: Any, target: Any, damage: int) -> None:
         if not hit:
             break
         if hit.takedamage and not hit.flags & local.FL_IMMUNE_LASER and hit is not self.owner:
-            combat.deal_damage(hit, self, self.owner, direction, tr.endpos, ORIGIN, damage,
+            combat.deal_damage(game, hit, self, self.owner, direction, tr.endpos, ORIGIN, damage,
                                  1, local.DAMAGE_ENERGY, local.MOD_BFG_LASER)
         if not hit.svflags & SVF_MONSTER and not hit.client:
-            _write_temp_entity(TempEvent.LASER_SPARKS, ("write_byte", 4),
+            _write_temp_entity(game, TempEvent.LASER_SPARKS, ("write_byte", 4),
                                ("write_position", tr.endpos), ("write_dir", tr.plane.normal),
                                ("write_byte", self.s.skinnum))
             gi.multicast(tr.endpos, Multicast.PVS)
             break
         ignore = hit
         vectors.vector_copy(tr.endpos, start)
-    _write_temp_entity(TempEvent.BFG_LASER, ("write_position", self.s.origin),
+    _write_temp_entity(game, TempEvent.BFG_LASER, ("write_position", self.s.origin),
                        ("write_position", tr.endpos))
     gi.multicast(self.s.origin, Multicast.PHS)
 
 
-def bfg_think(self: Any) -> None:
+def bfg_think(game: "Game", self: Any) -> None:
     """The flying ball's lasers, each frame, at what's near."""
     if not self:
         return
-    damage = 5 if main.game.deathmatch.value else 10
+    damage = 5 if game.deathmatch.value else 10
     ent = None
-    while (ent := utils.find_radius(ent, self.s.origin, BFG_LASER_RANGE)) is not None:
+    while (ent := utils.find_radius(game, ent, self.s.origin, BFG_LASER_RANGE)) is not None:
         if ent is self or ent is self.owner or not ent.takedamage:
             continue
         if not ent.svflags & SVF_MONSTER and not ent.client and ent.classname != "misc_explobox":
             continue
-        _bfg_laser(self, ent, damage)
-    self.nextthink = main.game.level.time + local.FRAMETIME
+        _bfg_laser(game, self, ent, damage)
+    self.nextthink = game.level.time + local.FRAMETIME
 
 
-def fire_bfg(self: Any, start: Any, direction: Any, damage: int, speed: float,
+def fire_bfg(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
              damage_radius: float) -> None:
     if not self:
         return
-    bfg = _missile(start, direction, speed, self, "sprites/s_bfg1.sp2")
+    bfg = _missile(game, start, direction, speed, self, "sprites/s_bfg1.sp2")
     vectors.vector_copy(direction, bfg.movedir)
     bfg.s.effects |= shared.EF_BFG | shared.EF_ANIM_ALLFAST
     bfg.touch = bfg_touch
     bfg.radius_dmg = damage
     bfg.dmg_radius = damage_radius
     bfg.classname = "bfg blast"
-    bfg.s.sound = main.game.gi.soundindex("weapons/bfg__l1a.wav")
+    bfg.s.sound = game.gi.soundindex("weapons/bfg__l1a.wav")
     bfg.think = bfg_think
-    bfg.nextthink = main.game.level.time + local.FRAMETIME
+    bfg.nextthink = game.level.time + local.FRAMETIME
     bfg.teammaster = bfg
     bfg.teamchain = None
     if self.client:
-        check_dodge(self, bfg.s.origin, direction, speed)
-    main.game.gi.linkentity(bfg)
+        check_dodge(game, self, bfg.s.origin, direction, speed)
+    game.gi.linkentity(bfg)

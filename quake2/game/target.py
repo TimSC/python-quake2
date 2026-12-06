@@ -9,15 +9,18 @@ the save games find them by name.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, text, vectors
 from quake2.engine.shared import Multicast, TempEvent
-from quake2.game import combat, local, main, spawn, utils, weapon
+from quake2.game import combat, local, spawn, utils, weapon
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
 from quake2.game.player import hud as p_hud
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 # spawnflags
 SPEAKER_LOOPED_ON = 1
@@ -43,16 +46,17 @@ def _origin(ent: Any) -> str:
     return utils.vtos(ent.s.origin)
 
 
-def _remove_in_deathmatch(ent: Any) -> bool:
-    if main.game.deathmatch.value:
-        utils.free_edict(ent)
+def _remove_in_deathmatch(game: "Game", ent: Any) -> bool:
+    if game.deathmatch.value:
+        utils.free_edict(game, ent)
         return True
     return False
 
 
-def _temp_entity(event: int, origin: Any, multicast: int, *fields: tuple[str, Any]) -> None:
+def _temp_entity(game: "Game", event: int, origin: Any, multicast: int,
+                 *fields: tuple[str, Any]) -> None:
     """A temporary entity at origin: the event, then the fields, then the position."""
-    gi = main.game.gi
+    gi = game.gi
     gi.write_byte(local.SVC_TEMP_ENTITY)
     gi.write_byte(event)
     for kind, value in fields:
@@ -63,13 +67,13 @@ def _temp_entity(event: int, origin: Any, multicast: int, *fields: tuple[str, An
 # target_temp_entity: fires a temporary entity, "style" its event
 
 
-def use_target_tent(ent: Any, other: Any, activator: Any) -> None:
+def use_target_tent(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    _temp_entity(ent.style, ent.s.origin, Multicast.PVS, ("write_position", ent.s.origin))
+    _temp_entity(game, ent.style, ent.s.origin, Multicast.PVS, ("write_position", ent.s.origin))
 
 
-def spawn_target_temp_entity(ent: Any) -> None:
+def spawn_target_temp_entity(game: "Game", ent: Any) -> None:
     if not ent:
         return
     ent.use = use_target_tent
@@ -78,7 +82,7 @@ def spawn_target_temp_entity(ent: Any) -> None:
 # target_speaker: plays a sound, or switches a looped one
 
 
-def use_target_speaker(ent: Any, other: Any, activator: Any) -> None:
+def use_target_speaker(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
     if ent.spawnflags & (SPEAKER_LOOPED_ON | SPEAKER_LOOPED_OFF):
@@ -88,18 +92,18 @@ def use_target_speaker(ent: Any, other: Any, activator: Any) -> None:
     if ent.spawnflags & SPEAKER_RELIABLE:
         channel |= shared.CHAN_RELIABLE
     # positioned: the speaker is invisible, so it isn't sent to the clients
-    main.game.gi.positioned_sound(ent.s.origin, ent, channel, ent.noise_index, ent.volume,
-                                  ent.attenuation, 0)
+    game.gi.positioned_sound(ent.s.origin, ent, channel, ent.noise_index, ent.volume,
+                             ent.attenuation, 0)
 
 
-def spawn_target_speaker(ent: Any) -> None:
+def spawn_target_speaker(game: "Game", ent: Any) -> None:
     if not ent:
         return
-    noise = main.game.spawn_temp.noise
+    noise = game.spawn_temp.noise
     if not noise:
-        main.game.gi.dprintf("target_speaker with no noise set at %s\n", _origin(ent))
+        game.gi.dprintf("target_speaker with no noise set at %s\n", _origin(ent))
         return
-    ent.noise_index = main.game.gi.soundindex(noise if ".wav" in noise else f"{noise}.wav")
+    ent.noise_index = game.gi.soundindex(noise if ".wav" in noise else f"{noise}.wav")
     if not ent.volume:
         ent.volume = 1.0
     if not ent.attenuation:
@@ -110,35 +114,35 @@ def spawn_target_speaker(ent: Any) -> None:
         ent.s.sound = ent.noise_index
     ent.use = use_target_speaker
     # linked for its areas and clusters: the server sends the sound by them
-    main.game.gi.linkentity(ent)
+    game.gi.linkentity(ent)
 
 
 # target_help: sets the help computer's objectives
 
 
-def apply_help_message(message: str | None, primary: int) -> None:
+def apply_help_message(game: "Game", message: str | None, primary: int) -> None:
     if message is None:
         return
-    game = main.game.persistent
+    persistent = game.persistent
     field = "helpmessage1" if primary else "helpmessage2"
-    if getattr(game, field) == message:
+    if getattr(persistent, field) == message:
         return
-    setattr(game, field, message[:HELP_MESSAGE_SIZE - 2])  # the C's Q_strlcpy(sz - 1)
-    game.helpchanged += 1
+    setattr(persistent, field, message[:HELP_MESSAGE_SIZE - 2])  # the C's Q_strlcpy(sz - 1)
+    persistent.helpchanged += 1
 
 
-def target_help_think(ent: Any) -> None:
+def target_help_think(game: "Game", ent: Any) -> None:
     if not ent:
         return
-    apply_help_message(ent.message, ent.spawnflags & HELP_PRIMARY)
+    apply_help_message(game, ent.message, ent.spawnflags & HELP_PRIMARY)
     ent.think = None
 
 
-def use_target_help(ent: Any, other: Any, activator: Any) -> None:
+def use_target_help(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    if main.game.level.time > HELP_THINK_DELAY:
-        apply_help_message(ent.message, ent.spawnflags & HELP_PRIMARY)
+    if game.level.time > HELP_THINK_DELAY:
+        apply_help_message(game, ent.message, ent.spawnflags & HELP_PRIMARY)
     else:
         # Yamagi: while the level loads the change waits, or it would leak into
         # the game state that save games keep
@@ -146,12 +150,12 @@ def use_target_help(ent: Any, other: Any, activator: Any) -> None:
         ent.nextthink = HELP_THINK_DELAY
 
 
-def spawn_target_help(ent: Any) -> None:
-    if not ent or _remove_in_deathmatch(ent):
+def spawn_target_help(game: "Game", ent: Any) -> None:
+    if not ent or _remove_in_deathmatch(game, ent):
         return
     if not ent.message:
-        main.game.gi.dprintf("%s with no message at %s\n", ent.classname, _origin(ent))
-        utils.free_edict(ent)
+        game.gi.dprintf("%s with no message at %s\n", ent.classname, _origin(ent))
+        utils.free_edict(game, ent)
         return
     ent.use = use_target_help
 
@@ -159,80 +163,80 @@ def spawn_target_help(ent: Any) -> None:
 # target_secret and target_goal: counted for the help computer
 
 
-def use_target_secret(ent: Any, other: Any, activator: Any) -> None:
+def use_target_secret(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    main.game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
-    main.game.level.found_secrets += 1
-    utils.use_targets(ent, activator)
-    utils.free_edict(ent)
+    game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
+    game.level.found_secrets += 1
+    utils.use_targets(game, ent, activator)
+    utils.free_edict(game, ent)
 
 
-def _counted(ent: Any) -> None:
-    if not main.game.spawn_temp.noise:
-        main.game.spawn_temp.noise = SECRET_SOUND
-    ent.noise_index = main.game.gi.soundindex(main.game.spawn_temp.noise)
+def _counted(game: "Game", ent: Any) -> None:
+    if not game.spawn_temp.noise:
+        game.spawn_temp.noise = SECRET_SOUND
+    ent.noise_index = game.gi.soundindex(game.spawn_temp.noise)
     ent.svflags = SVF_NOCLIENT
 
 
-def spawn_target_secret(ent: Any) -> None:
-    if not ent or _remove_in_deathmatch(ent):
+def spawn_target_secret(game: "Game", ent: Any) -> None:
+    if not ent or _remove_in_deathmatch(game, ent):
         return
     ent.use = use_target_secret
-    _counted(ent)
-    main.game.level.total_secrets += 1
+    _counted(game, ent)
+    game.level.total_secrets += 1
     # a map's bug: this secret has no message
-    if text.caseless_equal(main.game.level.mapname, "mine3") and tuple(ent.s.origin) == (
+    if text.caseless_equal(game.level.mapname, "mine3") and tuple(ent.s.origin) == (
             280, -2048, -624):
         ent.message = "You have found a secret area."
 
 
-def use_target_goal(ent: Any, other: Any, activator: Any) -> None:
+def use_target_goal(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     if not ent:
         return
-    level = main.game.level
-    main.game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
+    level = game.level
+    game.gi.sound(ent, shared.CHAN_VOICE, ent.noise_index, 1, shared.ATTN_NORM, 0)
     level.found_goals += 1
     if level.found_goals == level.total_goals:
-        main.game.gi.configstring(shared.CS_CDTRACK, "0")  # the music stops
-    utils.use_targets(ent, activator)
-    utils.free_edict(ent)
+        game.gi.configstring(shared.CS_CDTRACK, "0")  # the music stops
+    utils.use_targets(game, ent, activator)
+    utils.free_edict(game, ent)
 
 
-def spawn_target_goal(ent: Any) -> None:
-    if not ent or _remove_in_deathmatch(ent):
+def spawn_target_goal(game: "Game", ent: Any) -> None:
+    if not ent or _remove_in_deathmatch(game, ent):
         return
     ent.use = use_target_goal
-    _counted(ent)
-    main.game.level.total_goals += 1
+    _counted(game, ent)
+    game.level.total_goals += 1
 
 
 # target_explosion: an explosion with radius damage, after "delay"
 
 
-def target_explosion_explode(self: Any) -> None:
+def target_explosion_explode(game: "Game", self: Any) -> None:
     if not self:
         return
-    _temp_entity(TempEvent.EXPLOSION1, self.s.origin, Multicast.PHS,
+    _temp_entity(game, TempEvent.EXPLOSION1, self.s.origin, Multicast.PHS,
                  ("write_position", self.s.origin))
-    combat.deal_radius_damage(self, self.activator, self.dmg, None, self.dmg + 40,
+    combat.deal_radius_damage(game, self, self.activator, self.dmg, None, self.dmg + 40,
                             local.MOD_EXPLOSIVE)
     # the targets now: the delay was the explosion's
     delay, self.delay = self.delay, 0
-    utils.use_targets(self, self.activator)
+    utils.use_targets(game, self, self.activator)
     self.delay = delay
 
 
-def use_target_explosion(self: Any, other: Any, activator: Any) -> None:
+def use_target_explosion(game: "Game", self: Any, other: Any, activator: Any) -> None:
     self.activator = activator
     if not self.delay:
-        target_explosion_explode(self)
+        target_explosion_explode(game, self)
         return
     self.think = target_explosion_explode
-    self.nextthink = main.game.level.time + self.delay
+    self.nextthink = game.level.time + self.delay
 
 
-def spawn_target_explosion(ent: Any) -> None:
+def spawn_target_explosion(game: "Game", ent: Any) -> None:
     if not ent:
         return
     ent.use = use_target_explosion
@@ -242,38 +246,38 @@ def spawn_target_explosion(ent: Any) -> None:
 # target_changelevel: the level's exit
 
 
-def use_target_changelevel(self: Any, other: Any, activator: Any) -> None:
+def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not other:
         return
-    level, edicts = main.game.level, main.game.edicts
+    level, edicts = game.level, game.edicts
     if level.intermissiontime:
         return  # already exiting
-    if not main.game.deathmatch.value and not main.game.coop.value and edicts[1].health <= 0:
+    if not game.deathmatch.value and not game.coop.value and edicts[1].health <= 0:
         return  # not when the player is dead
-    if (main.game.deathmatch.value and not (int(main.game.dmflags.value) & shared.DF_ALLOW_EXIT)
+    if (game.deathmatch.value and not (int(game.dmflags.value) & shared.DF_ALLOW_EXIT)
             and other is not edicts[0]):
         # no exiting deathmatch: whoever tries dies. The port spared the first
         # player instead of the world
-        combat.deal_damage(other, self, self, vectors.ORIGIN, other.s.origin,
+        combat.deal_damage(game, other, self, self, vectors.ORIGIN, other.s.origin,
                           vectors.ORIGIN, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
         return
-    if main.game.deathmatch.value and activator and activator.client:
-        main.game.gi.bprintf(shared.PRINT_HIGH, "%s exited the level.\n",
-                             activator.client.pers.netname)
+    if game.deathmatch.value and activator and activator.client:
+        game.gi.bprintf(shared.PRINT_HIGH, "%s exited the level.\n",
+                        activator.client.pers.netname)
     if "*" in self.map:  # a new unit: the cross-level triggers are cleared
-        main.game.persistent.serverflags &= ~local.SFL_CROSS_TRIGGER_MASK
-    p_hud.begin_intermission(self)
+        game.persistent.serverflags &= ~local.SFL_CROSS_TRIGGER_MASK
+    p_hud.begin_intermission(game, self)
 
 
-def spawn_target_changelevel(ent: Any) -> None:
+def spawn_target_changelevel(game: "Game", ent: Any) -> None:
     if not ent:
         return
     if not ent.map:
-        main.game.gi.dprintf("target_changelevel with no map at %s\n", _origin(ent))
-        utils.free_edict(ent)
+        game.gi.dprintf("target_changelevel with no map at %s\n", _origin(ent))
+        utils.free_edict(game, ent)
         return
     # a map's bug: fact1's secret exit goes to fact3's secret spot
-    if (text.caseless_equal(main.game.level.mapname, "fact1")
+    if (text.caseless_equal(game.level.mapname, "fact1")
             and text.caseless_equal(ent.map, "fact3")):
         ent.map = "fact3$secret1"
     ent.use = use_target_changelevel
@@ -283,18 +287,18 @@ def spawn_target_changelevel(ent: Any) -> None:
 # target_splash: a splash of particles, "sounds" its kind
 
 
-def use_target_splash(self: Any, other: Any, activator: Any) -> None:
+def use_target_splash(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    _temp_entity(TempEvent.SPLASH, self.s.origin, Multicast.PVS, ("write_byte", self.count),
+    _temp_entity(game, TempEvent.SPLASH, self.s.origin, Multicast.PVS, ("write_byte", self.count),
                  ("write_position", self.s.origin), ("write_dir", self.movedir),
                  ("write_byte", self.sounds))
     if self.dmg:
-        combat.deal_radius_damage(self, activator, self.dmg, None, self.dmg + 40,
+        combat.deal_radius_damage(game, self, activator, self.dmg, None, self.dmg + 40,
                                 local.MOD_SPLASH)
 
 
-def spawn_target_splash(self: Any) -> None:
+def spawn_target_splash(game: "Game", self: Any) -> None:
     if not self:
         return
     self.use = use_target_splash
@@ -309,28 +313,28 @@ def spawn_target_splash(self: Any) -> None:
 FACT2_BAD_SPAWNER = (-1504, 512, 72)
 
 
-def use_target_spawner(self: Any, other: Any, activator: Any) -> None:
+def use_target_spawner(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
-    ent = utils.spawn()
+    ent = utils.spawn(game)
     ent.classname = self.target
     ent.s.origin[:] = self.s.origin
     ent.s.angles[:] = self.s.angles
-    spawn.call_spawn(ent)
-    main.game.gi.unlinkentity(ent)
-    utils.kill_box(ent)
-    main.game.gi.linkentity(ent)
+    spawn.call_spawn(game, ent)
+    game.gi.unlinkentity(ent)
+    utils.kill_box(game, ent)
+    game.gi.linkentity(ent)
     if self.speed:
         ent.velocity[:] = self.movedir
 
 
-def spawn_target_spawner(self: Any) -> None:
+def spawn_target_spawner(game: "Game", self: Any) -> None:
     if not self:
         return
     self.use = use_target_spawner
     self.svflags = SVF_NOCLIENT
     # a map's bug (from KMQuake2): fact2's spawner is in the floor
-    if text.caseless_equal(main.game.level.mapname, "fact2") and vectors.vectors_equal(
+    if text.caseless_equal(game.level.mapname, "fact2") and vectors.vectors_equal(
             self.s.origin, np.array(FACT2_BAD_SPAWNER, dtype=np.float32)):
         up = np.array((0, 0, 1), dtype=np.float32)
         vectors.vector_ma(self.s.origin, -8, up, self.s.origin)
@@ -342,20 +346,20 @@ def spawn_target_spawner(self: Any) -> None:
 # target_blaster: fires a blaster bolt
 
 
-def use_target_blaster(self: Any, other: Any, activator: Any) -> None:
+def use_target_blaster(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
-    weapon.fire_blaster(self, self.s.origin, self.movedir, self.dmg, self.speed,
+    weapon.fire_blaster(game, self, self.s.origin, self.movedir, self.dmg, self.speed,
                           shared.EF_BLASTER, local.MOD_TARGET_BLASTER)
-    main.game.gi.sound(self, shared.CHAN_VOICE, self.noise_index, 1, shared.ATTN_NORM, 0)
+    game.gi.sound(self, shared.CHAN_VOICE, self.noise_index, 1, shared.ATTN_NORM, 0)
 
 
-def spawn_target_blaster(self: Any) -> None:
+def spawn_target_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
     self.use = use_target_blaster
     utils.set_movedir(self)
-    self.noise_index = main.game.gi.soundindex("weapons/laser2.wav")
+    self.noise_index = game.gi.soundindex("weapons/laser2.wav")
     if not self.dmg:
         self.dmg = 15
     if not self.speed:
@@ -366,48 +370,48 @@ def spawn_target_blaster(self: Any) -> None:
 # the cross-level triggers: a unit's levels pass flags in the server flags
 
 
-def trigger_crosslevel_trigger_use(self: Any, other: Any, activator: Any) -> None:
+def trigger_crosslevel_trigger_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    main.game.persistent.serverflags |= self.spawnflags
-    utils.use_targets(self, activator)
-    utils.free_edict(self)
+    game.persistent.serverflags |= self.spawnflags
+    utils.use_targets(game, self, activator)
+    utils.free_edict(game, self)
 
 
-def spawn_target_crosslevel_trigger(self: Any) -> None:
+def spawn_target_crosslevel_trigger(game: "Game", self: Any) -> None:
     if not self:
         return
     self.svflags = SVF_NOCLIENT
     self.use = trigger_crosslevel_trigger_use
 
 
-def target_crosslevel_target_think(self: Any) -> None:
+def target_crosslevel_target_think(game: "Game", self: Any) -> None:
     """Fires once the level starts if all its flags are set."""
     if not self:
         return
-    if self.spawnflags == (main.game.persistent.serverflags & local.SFL_CROSS_TRIGGER_MASK
+    if self.spawnflags == (game.persistent.serverflags & local.SFL_CROSS_TRIGGER_MASK
                            & self.spawnflags):
-        utils.use_targets(self, self)
-        utils.free_edict(self)
+        utils.use_targets(game, self, self)
+        utils.free_edict(game, self)
 
 
-def spawn_target_crosslevel_target(self: Any) -> None:
+def spawn_target_crosslevel_target(game: "Game", self: Any) -> None:
     if not self:
         return
     if not self.delay:
         self.delay = 1
     self.svflags = SVF_NOCLIENT
     self.think = target_crosslevel_target_think
-    self.nextthink = main.game.level.time + self.delay
+    self.nextthink = game.level.time + self.delay
 
 
 # target_laser: a beam that hurts what it passes through, aimed at its target
 
 
-def target_laser_think(self: Any) -> None:
+def target_laser_think(game: "Game", self: Any) -> None:
     if not self:
         return
-    gi = main.game.gi
+    gi = game.gi
     sparks = 8 if self.spawnflags & LASER_SPARKS else 4
     if self.enemy:
         # follows the target; sparks once more when it moves
@@ -428,31 +432,31 @@ def target_laser_think(self: Any) -> None:
         if not hit:
             break
         if hit.takedamage and not (hit.flags & local.FL_IMMUNE_LASER):
-            combat.deal_damage(hit, self, self.activator, self.movedir, trace.endpos,
+            combat.deal_damage(game, hit, self, self.activator, self.movedir, trace.endpos,
                               vectors.ORIGIN, self.dmg, 1, local.DAMAGE_ENERGY,
                               local.MOD_TARGET_LASER)
         # through monsters and players, to the first other thing
         if not (hit.svflags & SVF_MONSTER) and not hit.client:
             if self.spawnflags & LASER_SPARKS:
                 self.spawnflags &= ~LASER_SPARKS
-                _temp_entity(TempEvent.LASER_SPARKS, trace.endpos, Multicast.PVS,
+                _temp_entity(game, TempEvent.LASER_SPARKS, trace.endpos, Multicast.PVS,
                              ("write_byte", sparks), ("write_position", trace.endpos),
                              ("write_dir", trace.plane.normal), ("write_byte", self.s.skinnum))
             break
         ignore = hit
         start[:] = trace.endpos
     self.s.old_origin[:] = trace.endpos  # the beam's end
-    self.nextthink = main.game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + local.FRAMETIME
 
 
-def target_laser_on(self: Any) -> None:
+def target_laser_on(game: "Game", self: Any) -> None:
     if not self:
         return
     if not self.activator:
         self.activator = self
     self.spawnflags |= LASER_SPARKS | LASER_ON
     self.svflags &= ~SVF_NOCLIENT
-    target_laser_think(self)
+    target_laser_think(game, self)
 
 
 def target_laser_off(self: Any) -> None:
@@ -463,17 +467,17 @@ def target_laser_off(self: Any) -> None:
     self.nextthink = 0
 
 
-def target_laser_use(self: Any, other: Any, activator: Any) -> None:
+def target_laser_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
     self.activator = activator
     if self.spawnflags & LASER_ON:
         target_laser_off(self)
     else:
-        target_laser_on(self)
+        target_laser_on(game, self)
 
 
-def target_laser_start(self: Any) -> None:
+def target_laser_start(game: "Game", self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_NONE
@@ -487,10 +491,10 @@ def target_laser_start(self: Any) -> None:
             break
     if not self.enemy:
         if self.target:
-            ent = utils.find(None, "targetname", self.target)
+            ent = utils.find(game, None, "targetname", self.target)
             if not ent:
-                main.game.gi.dprintf("%s at %s: %s is a bad target\n", self.classname,
-                                     _origin(self), self.target)
+                game.gi.dprintf("%s at %s: %s is a bad target\n", self.classname,
+                                _origin(self), self.target)
             self.enemy = ent
         else:
             utils.set_movedir(self)
@@ -500,32 +504,32 @@ def target_laser_start(self: Any) -> None:
         self.dmg = 1
     self.mins[:] = (-8, -8, -8)
     self.maxs[:] = (8, 8, 8)
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     if self.spawnflags & LASER_ON:
-        target_laser_on(self)
+        target_laser_on(game, self)
     else:
         target_laser_off(self)
 
 
-def spawn_target_laser(self: Any) -> None:
+def spawn_target_laser(game: "Game", self: Any) -> None:
     if not self:
         return
     # it starts a second in, once everything else has spawned
     self.think = target_laser_start
-    self.nextthink = main.game.level.time + 1
+    self.nextthink = game.level.time + 1
 
 
 # target_lightramp: ramps a light's style between two letters over "speed"
 # seconds; movedir holds the ramp: the start, the end and the step a frame
 
 
-def target_lightramp_think(self: Any) -> None:
+def target_lightramp_think(game: "Game", self: Any) -> None:
     if not self:
         return
-    level = main.game.level
+    level = game.level
     elapsed = level.time - self.timestamp
     style = chr(ord("a") + int(self.movedir[0] + elapsed / local.FRAMETIME * self.movedir[2]))
-    main.game.gi.configstring(shared.CS_LIGHTS + self.enemy.style, style)
+    game.gi.configstring(shared.CS_LIGHTS + self.enemy.style, style)
     if elapsed < self.speed:
         self.nextthink = level.time + local.FRAMETIME
     elif self.spawnflags & LIGHTRAMP_TOGGLE:
@@ -534,14 +538,14 @@ def target_lightramp_think(self: Any) -> None:
         self.movedir[2] *= -1
 
 
-def target_lightramp_use(self: Any, other: Any, activator: Any) -> None:
+def target_lightramp_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
-    gi = main.game.gi
+    gi = game.gi
     if not self.enemy:
         # the last light among the targets
         ent = None
-        while ent := utils.find(ent, "targetname", self.target):
+        while ent := utils.find(game, ent, "targetname", self.target):
             if ent.classname != "light":
                 gi.dprintf("%s at %s ", self.classname, _origin(self))
                 gi.dprintf("target %s (%s at %s) is not a light\n", self.target, ent.classname,
@@ -551,10 +555,10 @@ def target_lightramp_use(self: Any, other: Any, activator: Any) -> None:
         if not self.enemy:
             gi.dprintf("%s target %s not found at %s\n", self.classname, self.target,
                        _origin(self))
-            utils.free_edict(self)
+            utils.free_edict(game, self)
             return
-    self.timestamp = main.game.level.time
-    target_lightramp_think(self)
+    self.timestamp = game.level.time
+    target_lightramp_think(game, self)
 
 
 def _valid_ramp(message: str | None) -> bool:
@@ -563,19 +567,19 @@ def _valid_ramp(message: str | None) -> bool:
             and message[0] != message[1])
 
 
-def spawn_target_lightramp(self: Any) -> None:
+def spawn_target_lightramp(game: "Game", self: Any) -> None:
     if not self:
         return
     if not _valid_ramp(self.message):
-        main.game.gi.dprintf("target_lightramp has bad ramp (%s) at %s\n", self.message,
-                             _origin(self))
-        utils.free_edict(self)
+        game.gi.dprintf("target_lightramp has bad ramp (%s) at %s\n", self.message,
+                        _origin(self))
+        utils.free_edict(game, self)
         return
-    if _remove_in_deathmatch(self):
+    if _remove_in_deathmatch(game, self):
         return
     if not self.target:
-        main.game.gi.dprintf("%s with no target at %s\n", self.classname, _origin(self))
-        utils.free_edict(self)
+        game.gi.dprintf("%s with no target at %s\n", self.classname, _origin(self))
+        utils.free_edict(game, self)
         return
     self.svflags |= SVF_NOCLIENT
     self.use = target_lightramp_use
@@ -588,16 +592,16 @@ def spawn_target_lightramp(self: Any) -> None:
 # target_earthquake: shakes the players on the ground for "count" seconds
 
 
-def target_earthquake_think(self: Any) -> None:
+def target_earthquake_think(game: "Game", self: Any) -> None:
     if not self:
         return
-    level = main.game.level
+    level = game.level
     if self.last_move_time < level.time:
-        main.game.gi.positioned_sound(self.s.origin, self, shared.CHAN_AUTO, self.noise_index,
-                                      1.0, shared.ATTN_NONE, 0)
+        game.gi.positioned_sound(self.s.origin, self, shared.CHAN_AUTO, self.noise_index,
+                                 1.0, shared.ATTN_NONE, 0)
         self.last_move_time = level.time + 0.5
-    edicts = main.game.edicts
-    for index in range(1, main.game.exports.num_edicts):
+    edicts = game.edicts
+    for index in range(1, game.exports.num_edicts):
         ent = edicts[index]
         if not ent.inuse or not ent.client or not ent.groundentity:
             continue
@@ -609,21 +613,21 @@ def target_earthquake_think(self: Any) -> None:
         self.nextthink = level.time + local.FRAMETIME
 
 
-def target_earthquake_use(self: Any, other: Any, activator: Any) -> None:
+def target_earthquake_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not activator:
         return
-    level = main.game.level
+    level = game.level
     self.timestamp = level.time + self.count
     self.nextthink = level.time + local.FRAMETIME
     self.activator = activator
     self.last_move_time = 0
 
 
-def spawn_target_earthquake(self: Any) -> None:
+def spawn_target_earthquake(game: "Game", self: Any) -> None:
     if not self:
         return
     if not self.targetname:
-        main.game.gi.dprintf("untargeted %s at %s\n", self.classname, _origin(self))
+        game.gi.dprintf("untargeted %s at %s\n", self.classname, _origin(self))
     if not self.count:
         self.count = 5
     if not self.speed:
@@ -631,4 +635,4 @@ def spawn_target_earthquake(self: Any) -> None:
     self.svflags |= SVF_NOCLIENT
     self.think = target_earthquake_think
     self.use = target_earthquake_use
-    self.noise_index = main.game.gi.soundindex("world/quake.wav")
+    self.noise_index = game.gi.soundindex("world/quake.wav")

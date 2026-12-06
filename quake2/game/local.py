@@ -17,11 +17,14 @@ import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 GAMEVERSION = "baseq2"
 
@@ -380,7 +383,7 @@ class MoveInfo:
     next_speed: float = 0.0
     remaining_distance: float = 0.0
     decel_distance: float = 0.0
-    endfunc: Callable[[Any], None] | None = None
+    endfunc: Callable[["Game", Any], None] | None = None
 
 
 @dataclass(slots=True, eq=False)

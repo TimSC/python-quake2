@@ -3,9 +3,10 @@ a server, the deathmatch flags and the download options."""
 
 import copy
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from quake2.client import main, screen, state
 from quake2.client import network as cl_network
+from quake2.client import state
 from quake2.client.menu import menu, qmenu
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared
@@ -13,16 +14,13 @@ from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import network
 
+if TYPE_CHECKING:
+    from quake2.client.main import Client
+
 T = qmenu.ItemType
 F = qmenu.ItemFlags
 
 YES_NO_NAMES = ["no", "yes"]
-
-
-def _push(framework: qmenu.MenuFramework) -> None:
-    framework.draw = menu.default_draw
-    framework.key = menu.default_key
-    menu.push_menu(framework)
 
 
 def _spin(name: str, names: list[str], callback: qmenu.Hook, curvalue: int = 0
@@ -47,7 +45,8 @@ class FoundServer:
 class JoinServerMenu:
     """The servers that answered a search, and the address book."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.servers: list[FoundServer] = []
         self.entries = [qmenu.Action(type=T.ACTION, flags=F.LEFT_JUSTIFY, y=40 + i * 10,
@@ -82,25 +81,27 @@ class JoinServerMenu:
             return
         address = network.address_to_string(self.servers[index].address)
         engine.commands.add_text(f"connect {address}\n")
-        menu.force_menu_off()
+        self.client.menus.stack.force_menu_off()
 
     def search(self, _: object = None) -> None:
         self.servers = []
         self._show_servers()
-        qmenu.start_popup(main.client.menus.popup, "Searching for local servers. This\n"
-                          "could take up to a minute, so\nplease be patient.", 2000)
-        qmenu.draw_popup(320, 240, main.client.menus.popup)
+        self.client.menus.widgets.start_popup(
+            self.client.menus.popup,
+            "Searching for local servers. This\ncould take up to a minute, so\nplease be patient.",
+            2000)
+        self.client.menus.widgets.draw_popup(320, 240, self.client.menus.popup)
         vid.end_frame()  # the popup shows only after a buffer swap
         cl_network.ping_servers()
 
     def open(self) -> None:
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         self.menu.x = int(int(vid.display.width * 0.50) - 120 * scale)
         self.menu.items.clear()
         self.menu.banner = "m_banner_join_server"
         qmenu.add_item(self.menu, qmenu.Action(
             type=T.ACTION, flags=F.LEFT_JUSTIFY, name="address book",
-            callback=lambda _: main.client.menus.address_book.open()))
+            callback=lambda _: self.client.menus.address_book.open()))
         qmenu.add_item(self.menu, qmenu.Separator(type=T.SEPARATOR, name="connect to...",
                                                   x=int(80 * scale), y=30))
         qmenu.add_item(self.menu, qmenu.Action(
@@ -108,17 +109,18 @@ class JoinServerMenu:
             statusbar="search for servers", callback=self.search))
         for entry in self.entries:
             qmenu.add_item(self.menu, entry)
-        qmenu.center_menu(self.menu)
+        self.client.menus.widgets.center_menu(self.menu)
         self.search()
-        _push(self.menu)
+        self.client.menus.stack.push_with_defaults(self.menu)
 
 
 # --------------------------------------------------------- address book
 
 
 class AddressBook:
-    def __init__(self) -> None:
-        address_book_menu = main.client.menus.address_book_menu
+    def __init__(self, client: "Client") -> None:
+        self.client = client
+        address_book_menu = self.client.menus.address_book_menu
         self.menu = address_book_menu
         self.fields: list[qmenu.Field] = []
 
@@ -127,7 +129,7 @@ class AddressBook:
             engine.cvars.set(f"adr{index}", entry.buffer)
 
     def open(self) -> None:
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         self.menu.x = int(vid.display.width / 2 - (142 * scale))
         self.menu.y = int(vid.display.height / (2 * scale) - 58)
         self.menu.banner = "m_banner_addressbook"
@@ -141,7 +143,7 @@ class AddressBook:
             qmenu.add_item(self.menu, entry)
             self.fields.append(entry)
         self.menu.close = self._close
-        _push(self.menu)
+        self.client.menus.stack.push_with_defaults(self.menu)
 
 
 # --------------------------------------------------------- start server
@@ -203,7 +205,8 @@ def add_maps_in_folder(maps: list[str]) -> None:
 class StartServerMenu:
     """The maps are found once, and kept until the game changes."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.maps: list[str] = []
         self.map_list = qmenu.ListItem(type=T.SPINCONTROL, name="initial map", y=18)
@@ -215,7 +218,7 @@ class StartServerMenu:
         self.hostname = qmenu.Field(type=T.FIELD, name="hostname")
         self.dm_flags = qmenu.Action(
             type=T.ACTION, name=" deathmatch flags", flags=F.LEFT_JUSTIFY,
-            callback=lambda _: main.client.menus.dm_options.open())
+            callback=lambda _: self.client.menus.dm_options.open())
         self.begin = qmenu.Action(type=T.ACTION, name=" begin", flags=F.LEFT_JUSTIFY,
                                   callback=self._start)
 
@@ -266,18 +269,18 @@ class StartServerMenu:
             engine.commands.add_text(f'gamemap "*{start_map}${spot}"\n')
         else:
             engine.commands.add_text(f"map {start_map}\n")
-        menu.force_menu_off()
+        self.client.menus.stack.force_menu_off()
 
     def open(self) -> None:
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         if not self.maps:
             self.map_list.curvalue = 0
             self.maps = maps_in_list()
             add_maps_in_folder(self.maps)
             if not self.maps:
-                qmenu.start_popup(main.client.menus.popup,
-                                  "No maps were found\nin maps.lst or folders",
-                                  2000)
+                self.client.menus.widgets.start_popup(self.client.menus.popup,
+                                                      "No maps were found\nin maps.lst or folders",
+                                                      2000)
         self.menu.x = int(vid.display.width * 0.50)
         self.menu.banner = "m_banner_start_server"
         self.menu.items.clear()
@@ -308,9 +311,9 @@ class StartServerMenu:
             y += gap
             item.y = y
             qmenu.add_item(self.menu, item)
-        qmenu.center_menu(self.menu)
+        self.client.menus.widgets.center_menu(self.menu)
         self._rules_changed(None)
-        _push(self.menu)
+        self.client.menus.stack.push_with_defaults(self.menu)
 
 
 # ------------------------------------------------------ deathmatch flags
@@ -366,7 +369,8 @@ TEAMPLAY_NAMES = ["disabled", "by skin", "by model"]
 
 
 class DMOptionsMenu:
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         for option in (*FLAG_OPTIONS, *LATE_FLAG_OPTIONS, FRIENDLY_FIRE, *ROGUE_FLAG_OPTIONS,
                        *CTF_FLAG_OPTIONS):
@@ -415,9 +419,9 @@ class DMOptionsMenu:
         for row, item in enumerate(items):
             item.y = row * 10
             qmenu.add_item(self.menu, item)
-        qmenu.center_menu(self.menu)
+        self.client.menus.widgets.center_menu(self.menu)
         self._set_flags(flags)  # shows them
-        _push(self.menu)
+        self.client.menus.stack.push_with_defaults(self.menu)
 
 
 # ------------------------------------------------------------ downloads
@@ -437,31 +441,28 @@ def _set_download(cvar_name: str) -> qmenu.Hook:
     return lambda item: engine.cvars.set_value(cvar_name, float(item.curvalue))
 
 
-def open_download_options() -> None:
-    """The menu_downloadoptions command."""
-    download_options = main.client.menus.download_options
-    scale = screen.menu_scale()
-    download_options.x = int(vid.display.width * 0.50)
-    download_options.items.clear()
-    qmenu.add_item(download_options, qmenu.Separator(type=T.SEPARATOR, name="Download Options",
-                                                     x=int(48 * scale)))
-    y = 0
-    for row, (name, cvar_name) in enumerate(DOWNLOAD_OPTIONS):
-        y += 20 if row < 2 else 10
-        item = _spin(name, YES_NO_NAMES, _set_download(cvar_name),
-                     int(engine.cvars.value(cvar_name) != 0))
-        item.y = y
-        qmenu.add_item(download_options, item)
-    qmenu.center_menu(download_options)
-    if download_options.cursor == 0:  # not on the title
-        download_options.cursor = 1
-    _push(download_options)
+class DownloadOptionsMenu:
+    """The download options menu."""
 
+    def __init__(self, client: "Client") -> None:
+        self.client = client
 
-COMMANDS = {
-    "menu_joinserver": lambda: main.client.menus.join_server.open(),
-    "menu_addressbook": lambda: main.client.menus.address_book.open(),
-    "menu_startserver": lambda: main.client.menus.start_server.open(),
-    "menu_dmoptions": lambda: main.client.menus.dm_options.open(),
-    "menu_downloadoptions": open_download_options,
-}
+    def open(self) -> None:
+        """The menu_downloadoptions command."""
+        download_options = self.client.menus.download_options
+        scale = self.client.screen.menu_scale()
+        download_options.x = int(vid.display.width * 0.50)
+        download_options.items.clear()
+        qmenu.add_item(download_options, qmenu.Separator(type=T.SEPARATOR, name="Download Options",
+                                                         x=int(48 * scale)))
+        y = 0
+        for row, (name, cvar_name) in enumerate(DOWNLOAD_OPTIONS):
+            y += 20 if row < 2 else 10
+            item = _spin(name, YES_NO_NAMES, _set_download(cvar_name),
+                         int(engine.cvars.value(cvar_name) != 0))
+            item.y = y
+            qmenu.add_item(download_options, item)
+        self.client.menus.widgets.center_menu(download_options)
+        if download_options.cursor == 0:  # not on the title
+            download_options.cursor = 1
+        self.client.menus.stack.push_with_defaults(download_options)

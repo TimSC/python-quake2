@@ -10,6 +10,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.engine import vectors
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import misc
 from quake2.game import clock
 from quake2.game import gibs
@@ -35,12 +36,11 @@ def world(monkeypatch):
         dprintf=lambda fmt, *a: log.append(fmt % a if a else fmt), unlinkentity=lambda e: None,
         write_byte=lambda b: log.append(("byte", b)), write_position=lambda p: None,
         multicast=lambda origin, to: None)
-    main = misc.main
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0)),
                         ("deathmatch", SimpleNamespace(value=0)), ("sm_meat_index", 0)):
         monkeypatch.setattr(main.game, name, value, raising=False)
 
-    def spawn():
+    def spawn(game):
         ent = Edict()
         ent.inuse = True
         spawned.append(ent)
@@ -48,7 +48,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(misc.utils, "spawn_optional", spawn)
     monkeypatch.setattr(misc.utils, "spawn", spawn)
-    monkeypatch.setattr(misc.utils, "free_edict", freed.append)
+    monkeypatch.setattr(misc.utils, "free_edict", lambda game, x: freed.append(x))
     monkeypatch.setattr(main.game, "gibs_this_frame", 0)
     monkeypatch.setattr(main.game, "debris_this_frame", 0)
     return SimpleNamespace(log=log, configstrings=configstrings, spawned=spawned, freed=freed,
@@ -59,7 +59,8 @@ def test_gibs_are_limited_each_frame(world):
     body = Edict()
     body.size[:] = (32, 32, 56)
     for _ in range(local.MAX_GIBS + 5):
-        gibs.throw_gib(body, "models/objects/gibs/sm_meat/tris.md2", 50, local.GIB_ORGANIC)
+        gibs.throw_gib(main.game, body, "models/objects/gibs/sm_meat/tris.md2", 50,
+                       local.GIB_ORGANIC)
     assert len(world.spawned) == local.MAX_GIBS
     gib = world.spawned[0]
     assert gib.movetype == local.MOVETYPE_TOSS and gib.touch is gibs.gib_touch
@@ -69,14 +70,15 @@ def test_gibs_are_limited_each_frame(world):
 
 
 def test_metal_gibs_bounce(world):
-    gibs.throw_gib(Edict(), "models/objects/gibs/sm_metal/tris.md2", 10, local.GIB_METALLIC)
+    gibs.throw_gib(main.game, Edict(), "models/objects/gibs/sm_metal/tris.md2", 10,
+                   local.GIB_METALLIC)
     gib = world.spawned[0]
     assert gib.movetype == local.MOVETYPE_BOUNCE and gib.touch is None
 
 
 def test_debris_are_limited_each_frame(world):
     for _ in range(local.MAX_DEBRIS + 3):
-        gibs.throw_debris(Edict(), "models/objects/debris1/tris.md2", 1, vec())
+        gibs.throw_debris(main.game, Edict(), "models/objects/debris1/tris.md2", 1, vec())
     assert len(world.spawned) == local.MAX_DEBRIS
     assert world.spawned[0].classname == "debris" and world.spawned[0].solid == SOLID_NOT
 
@@ -86,37 +88,38 @@ def test_a_switchable_light(world):
     light.targetname = "lamp"
     light.style = 32
     light.spawnflags = misc.START_OFF
-    misc.spawn_light(light)
+    misc.spawn_light(main.game, light)
     assert world.configstrings[shared.CS_LIGHTS + 32] == "a"
-    light.use(light, None, None)
+    light.use(main.game, light, None, None)
     assert world.configstrings[shared.CS_LIGHTS + 32] == "m"
     plain = Edict()
-    misc.spawn_light(plain)  # no targetname: not needed
+    misc.spawn_light(main.game, plain)  # no targetname: not needed
     assert world.freed == [plain]
 
 
 def test_a_toggled_wall(world, monkeypatch):
-    monkeypatch.setattr(misc.utils, "kill_box", lambda ent: True)
+    monkeypatch.setattr(misc.utils, "kill_box", lambda game, ent: True)
     wall = Edict()
     wall.spawnflags = misc.WALL_START_ON
-    misc.spawn_func_wall(wall)
+    misc.spawn_func_wall(main.game, wall)
     # START_ON needs TOGGLE, and a trigger spawn
     assert wall.spawnflags & misc.WALL_TOGGLE and wall.spawnflags & misc.WALL_TRIGGER_SPAWN
     assert "func_wall START_ON without TOGGLE\n" in world.log
     assert wall.solid == SOLID_BSP
-    wall.use(wall, None, None)
+    wall.use(main.game, wall, None, None)
     assert wall.solid == SOLID_NOT and wall.svflags & SVF_NOCLIENT and wall.use
 
 
 def test_an_explosive_brushes_chunks(world, monkeypatch):
     thrown = []
-    monkeypatch.setattr(gibs, "throw_debris", lambda self, model, speed, origin: thrown.append(
+    monkeypatch.setattr(gibs, "throw_debris", lambda game, self, model, speed,
+                        origin: thrown.append(
         model))
-    monkeypatch.setattr(misc.utils, "use_targets", lambda ent, activator: None)
+    monkeypatch.setattr(misc.utils, "use_targets", lambda game, ent, activator: None)
     box = Edict()
     box.mass = 250
     box.size[:] = (64, 64, 64)
-    misc.func_explosive_explode(box, box, Edict(), 100, vec())
+    misc.func_explosive_explode(main.game, box, box, Edict(), 100, vec())
     # two big chunks, ten small
     assert thrown.count("models/objects/debris1/tris.md2") == 2
     assert thrown.count("models/objects/debris2/tris.md2") == 10
@@ -125,7 +128,7 @@ def test_an_explosive_brushes_chunks(world, monkeypatch):
 
 def test_the_clock_counts_down_and_fires(world, monkeypatch):
     fired = []
-    monkeypatch.setattr(misc.utils, "use_targets", lambda ent, activator: fired.append(
+    monkeypatch.setattr(misc.utils, "use_targets", lambda game, ent, activator: fired.append(
         ent.target))
     chars = []
     master = Edict()
@@ -147,14 +150,14 @@ def test_the_clock_counts_down_and_fires(world, monkeypatch):
     timer.style = clock.CLOCK_TYPE_MS
     timer.spawnflags = clock.FUNC_CLOCK_SF_DOWN
     timer.enemy = master
-    clock.spawn_func_clock(timer)
+    clock.spawn_func_clock(main.game, timer)
     assert timer.health == 2 and timer.nextthink == 11.0
-    clock.func_clock_think(timer)
+    clock.func_clock_think(main.game, timer)
     # " 0:02": blank, 0, colon, 0, 2
     assert [c.s.frame for c in chars] == [clock.TARGET_CHAR_BLANK, 0, clock.TARGET_CHAR_COLON,
                                           0, 2]
     for _ in range(2):  # 1, 0, then -1: done
-        clock.func_clock_think(timer)
+        clock.func_clock_think(main.game, timer)
     assert fired == ["boom"] and timer.target == "display"
     assert timer.think is misc.utils.free_edict
 
@@ -165,14 +168,14 @@ def test_clock_strings():
 
 
 def test_the_teleporter(world, monkeypatch):
-    monkeypatch.setattr(misc.utils, "kill_box", lambda ent: True)
+    monkeypatch.setattr(misc.utils, "kill_box", lambda game, ent: True)
     dest = Edict()
     dest.s.origin[:] = (100, 200, 300)
     dest.s.angles[:] = (0, 90, 0)
-    monkeypatch.setattr(misc.utils, "find", lambda start, field, match: dest)
+    monkeypatch.setattr(misc.utils, "find", lambda game, start, field, match: dest)
     disc = Edict()
     disc.target = "there"
-    misc.spawn_misc_teleporter(disc)
+    misc.spawn_misc_teleporter(main.game, disc)
     trigger = world.spawned[0]
     assert trigger.touch is misc.teleporter_touch and trigger.owner is disc
     player = Edict()
@@ -180,7 +183,7 @@ def test_the_teleporter(world, monkeypatch):
         pmove=SimpleNamespace(pm_time=0, pm_flags=0, delta_angles=[0, 0, 0]), viewangles=vec()),
         resp=SimpleNamespace(cmd_angles=vec()), v_angle=vec())
     player.velocity[:] = (50, 0, 0)
-    trigger.touch(trigger, player, None, None)
+    trigger.touch(main.game, trigger, player, None, None)
     assert list(player.s.origin) == [100, 200, 310] and not player.velocity.any()
     assert player.s.event == shared.EntityEvent.PLAYER_TELEPORT == disc.s.event
     assert player.client.ps.pmove.pm_time == 20
@@ -190,5 +193,5 @@ def test_the_teleporter(world, monkeypatch):
 def test_a_dead_soldiers_pose(world):
     soldier = Edict()
     soldier.spawnflags = 8
-    props.spawn_misc_deadsoldier(soldier)
+    props.spawn_misc_deadsoldier(main.game, soldier)
     assert soldier.s.frame == 3 and soldier.deadflag == local.DEAD_DEAD

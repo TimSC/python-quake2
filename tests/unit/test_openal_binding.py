@@ -12,7 +12,7 @@ import pytest
     """
     # Restart must recreate usable effects as well as playback resources.
     for attempt in range(2):
-        backend = OpenALBackend.start()
+        backend = OpenALBackend.start(main.client.sound)
         assert backend is not None
         context, device = backend.context, backend.device
         assert isinstance(backend.stream_source, al.Source)
@@ -44,7 +44,7 @@ import pytest
         assert device.closed and context.closed
     """,
     """
-    backend = OpenALBackend.start()
+    backend = OpenALBackend.start(main.client.sound)
     try:
         sfx = Sfx()
         sfx.name = 'generated'
@@ -80,7 +80,7 @@ import pytest
     """,
     """
     import numpy as np
-    backend = OpenALBackend.start()
+    backend = OpenALBackend.start(main.client.sound)
     try:
         ch = Channel()
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
@@ -90,8 +90,8 @@ import pytest
         origin, velocity = (100, 200, 300), (1, 2, 3)
         with patch.object(main.client.sound, 'entity_sound_origin',
                           return_value=np.array(origin, dtype=np.float32)), \
-             patch('quake2.client.sound.openal.entities.entity_sound_velocity',
-                   side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
+             patch.object(main.client.frame_entities, 'entity_sound_velocity',
+                          side_effect=lambda ent: np.array(velocity, dtype=np.float32)):
             backend._spatialize(ch)
             assert ch.voice.source.position == (-200, 300, -100)
             assert ch.voice.source.velocity == pytest.approx((-0.063, 0.0945, -0.0315))
@@ -107,7 +107,7 @@ import pytest
     """,
     """
     # When a stream drains, only the samples queued since the last update survive.
-    backend = OpenALBackend.start()
+    backend = OpenALBackend.start(main.client.sound)
     try:
         backend.raw_samples(100, 22050, 2, 1, bytes(200), 1.0)
         old = next(iter(backend.buffers))
@@ -123,13 +123,13 @@ import pytest
     """,
     """
     with patch.object(al.Device, 'open', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start() is None
+        assert OpenALBackend.start(main.client.sound) is None
     """,
     """
     device = al.Device.open()
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Device, 'create_context', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start() is None
+        assert OpenALBackend.start(main.client.sound) is None
     assert device.closed
     """,
     """
@@ -138,7 +138,7 @@ import pytest
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Device, 'create_context', return_value=context), \\
          patch.object(al.Context, 'make_current', side_effect=al.ALCError(0xA005)):
-        assert OpenALBackend.start() is None
+        assert OpenALBackend.start(main.client.sound) is None
     assert context.closed and device.closed
     """,
     """
@@ -146,7 +146,7 @@ import pytest
     def supports(device, extension):
         return extension != 'ALC_EXT_EFX' and original(device, extension)
     with patch.object(al.Device, 'supports', supports):
-        backend = OpenALBackend.start()
+        backend = OpenALBackend.start(main.client.sound)
         assert backend is not None
         assert backend.reverb_slot is None and backend.underwater_filter is None
         ch = Channel()
@@ -167,11 +167,11 @@ import pytest
     device = al.Device.open()
     with patch.object(al.Device, 'open', return_value=device), \\
          patch.object(al.Context, 'create_source', side_effect=al.ALLError(0xA005)):
-        assert OpenALBackend.start() is None
+        assert OpenALBackend.start(main.client.sound) is None
     assert device.closed
     """,
     """
-    backend = OpenALBackend.start()
+    backend = OpenALBackend.start(main.client.sound)
     try:
         with patch.object(al.Device, 'get_parameter', return_value=0), \\
              patch.object(engine.cvars, 'value', return_value=1), \\
@@ -184,7 +184,7 @@ import pytest
         backend.shutdown()
     """,
     """
-    backend = OpenALBackend.start()
+    backend = OpenALBackend.start(main.client.sound)
     try:
         asset = backend.audio.sound_from_pcm(bytes(200), format=al.AudioFormat.MONO16,
                                              sample_rate=22050)
@@ -218,7 +218,7 @@ import pytest
     data = encoded.getvalue()
     # Decode while OpenAL owns the current context, then clean up normally.
     for attempt in range(2):
-        backend = OpenALBackend.start()
+        backend = OpenALBackend.start(main.client.sound)
         assert backend is not None
         decoder = None
         try:

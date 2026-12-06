@@ -7,6 +7,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import local
 from quake2.game.player import weapon as p_weapon
 
@@ -19,11 +20,11 @@ INDEX = {name: i for i, name in enumerate(ITEMS)}
 @pytest.fixture
 def game(monkeypatch):
     sounds = []
-    monkeypatch.setattr(p_weapon.main.game, "level", SimpleNamespace(time=10.0, framenum=100),
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(time=10.0, framenum=100),
                         raising=False)
-    monkeypatch.setattr(p_weapon.main.game, "g_swap_speed", SimpleNamespace(value=1),
+    monkeypatch.setattr(main.game, "g_swap_speed", SimpleNamespace(value=1),
                         raising=False)
-    monkeypatch.setattr(p_weapon.main.game, "gi", SimpleNamespace(
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(
         sound=lambda ent, channel, sound, *a: sounds.append(sound),
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)
@@ -51,9 +52,10 @@ FRAMES = p_weapon.WeaponFrames(4, 8, 52, 55, (19, 32), (5,))
 def run(ent, times=1):
     fired = []
     for _ in range(times):
-        p_weapon.weapon_generic(ent, FRAMES, lambda e: (fired.append(e.client.ps.gunframe),
-                                                        setattr(e.client.ps, "gunframe",
-                                                                e.client.ps.gunframe + 1)))
+        p_weapon.weapon_generic(main.game, ent, FRAMES,
+                                lambda game, e: (fired.append(e.client.ps.gunframe),
+                                                 setattr(e.client.ps, "gunframe",
+                                                         e.client.ps.gunframe + 1)))
     return fired
 
 
@@ -107,7 +109,7 @@ def test_no_ammo_weapon_change(game, inventory, weapon):
 
 def test_putting_away_changes_weapon(game, monkeypatch):
     changed = []
-    monkeypatch.setattr(p_weapon, "change_weapon", changed.append)
+    monkeypatch.setattr(p_weapon, "change_weapon", lambda game, x: changed.append(x))
     ent = player()
     ent.client.newweapon = ITEMS["shotgun"]
     run(ent)

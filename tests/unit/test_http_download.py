@@ -32,21 +32,19 @@ def game(tmp_path, monkeypatch):
     monkeypatch.setattr(engine.filesystem, "file_in_gamedir", lambda path: False)
     monkeypatch.setattr(fs, "create_path",
                         lambda path: os.makedirs(os.path.dirname(path), exist_ok=True))
-    monkeypatch.setattr(engine.filesystem, "add_pak_from_gamedir", lambda path: log.append(f"pak {path}"))
+    monkeypatch.setattr(engine.filesystem, "add_pak_from_gamedir",
+                        lambda path: log.append(f"pak {path}"))
     monkeypatch.setattr(download.protocol, "file_exists", lambda path: False)
-    monkeypatch.setattr(download.download, "check_or_download",
-                        lambda path: log.append(f"check {path}"))
-    monkeypatch.setattr(download.download, "request_next_download",
-                        lambda: log.append("next"))
-    monkeypatch.setattr(main.client, "precacher",
-                        SimpleNamespace(reset=lambda: log.append("reset")))
-    monkeypatch.setattr(download.main, "cls", SimpleNamespace(
-        state=download.client_h.ConnectionState.CONNECTED))
+    client = SimpleNamespace(
+        precacher=SimpleNamespace(reset=lambda: log.append("reset"),
+                                  check_or_download=lambda path: log.append(f"check {path}"),
+                                  request_next_download=lambda: log.append("next")),
+        persistent=SimpleNamespace(state=download.client_h.ConnectionState.CONNECTED))
     printed = []
     monkeypatch.setattr(download.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))
     monkeypatch.setattr(download.qcurl, "initialized", True)
-    http = download.HttpDownloads()
+    http = download.HttpDownloads(client)
     http.cvars = download.HttpCvars(
         verifypeer=value(1), proxy=value(0, ""), filelists=value(1), downloads=value(1),
         max_connections=value(4), show_dw_progress=value(0), bw_limit_rate=value(0),

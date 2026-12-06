@@ -24,43 +24,38 @@
  * =======================================================================
 """
 
-import functools
 from typing import TYPE_CHECKING
 
 from quake2.client.renderer import shared
-from quake2.client.renderer.gl1 import image
 
 if TYPE_CHECKING:
-    from quake2.client.renderer.gl1.main import Gl1Renderer
+    pass
 
 
-def init_models(r: "Gl1Renderer") -> None:
-    r.models.init()
+class Models:
+    """The renderer's methods: Registering and loading the models."""
 
+    def init_models(self) -> None:
+        self.models.init()
 
-def cluster_pvs(r: "Gl1Renderer", cluster: int, model_: shared.Model):
-    return r.models.cluster_pvs(cluster, model_)
+    def cluster_pvs(self, cluster: int, model_: shared.Model):
+        return self.models.cluster_pvs(cluster, model_)
 
+    def model_list_command(self) -> None:
+        self.models.list_command()
 
-def model_list_command(r: "Gl1Renderer") -> None:
-    r.models.list_command()
+    def free_all_models(self) -> None:
+        self.models.free_all()
 
+    def begin_registration(self, map_name: str) -> None:
+        """Specifies the model that will be used as the world."""
+        self.view.old_cluster = -1  # force markleafs
+        self.view.world_model = self.models.begin_registration(map_name)
+        self.view.cluster = -1
 
-def free_all_models(r: "Gl1Renderer") -> None:
-    r.models.free_all()
+    def register_model(self, name: str) -> shared.Model | None:
+        return self.models.register(name, self.view.world_model)
 
-
-def begin_registration(r: "Gl1Renderer", map_name: str) -> None:
-    """Specifies the model that will be used as the world."""
-    r.view.old_cluster = -1  # force markleafs
-    r.view.world_model = r.models.begin_registration(map_name)
-    r.view.cluster = -1
-
-
-def register_model(r: "Gl1Renderer", name: str) -> shared.Model | None:
-    return r.models.register(name, r.view.world_model)
-
-
-def end_registration(r: "Gl1Renderer") -> None:
-    r.models.end_registration(functools.partial(image.image_has_free_space, r),
-                              functools.partial(image.free_unused_images, r))
+    def end_registration(self) -> None:
+        self.models.end_registration(self.image_has_free_space,
+                                     self.free_unused_images)

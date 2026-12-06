@@ -9,16 +9,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, vectors
 from quake2.engine.shared import PITCH, YAW
 from quake2.engine.vectors import ORIGIN
-from quake2.game import combat, items, local, main, utils, weapon
+from quake2.game import combat, items, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SOLID_BSP, SVF_MONSTER
 from quake2.game.monsters import ai, common, infantry
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 # the driver tells the gun to fire by this spawnflag (the C's FIXME)
 FIRE = 65536
@@ -54,16 +57,16 @@ def _wrap(angle: Any) -> Any:
     return angle
 
 
-def turret_blocked(self: Any, other: Any) -> None:
+def turret_blocked(game: "Game", self: Any, other: Any) -> None:
     """Whatever blocks a turret is crushed, on behalf of its driver."""
     if not self or not other or not other.takedamage:
         return
     attacker = self.teammaster.owner or self.teammaster
-    combat.deal_damage(other, self, attacker, ORIGIN, other.s.origin, ORIGIN,
+    combat.deal_damage(game, other, self, attacker, ORIGIN, other.s.origin, ORIGIN,
                          self.teammaster.dmg, CRUSH_KNOCKBACK, 0, local.MOD_CRUSH)
 
 
-def _fire(self: Any) -> None:
+def _fire(game: "Game", self: Any) -> None:
     forward = np.zeros(3, dtype=np.float32)
     right = np.zeros(3, dtype=np.float32)
     up = np.zeros(3, dtype=np.float32)
@@ -74,12 +77,12 @@ def _fire(self: Any) -> None:
     vectors.vector_ma(start, self.move_origin[2], up, start)
     # whole numbers, as the C's ints (the port kept the fractions)
     damage = int(100 + local.random() * 50)
-    speed = int(550 + 50 * main.game.skill.value)
-    weapon.fire_rocket(self.teammaster.owner, start, forward, damage, speed, ROCKET_RADIUS,
+    speed = int(550 + 50 * game.skill.value)
+    weapon.fire_rocket(game, self.teammaster.owner, start, forward, damage, speed, ROCKET_RADIUS,
                        damage)
-    main.game.gi.positioned_sound(start, self, shared.CHAN_WEAPON,
-                                  main.game.gi.soundindex("weapons/rocklf1a.wav"), 1,
-                                  shared.ATTN_NORM, 0)
+    game.gi.positioned_sound(start, self, shared.CHAN_WEAPON,
+                             game.gi.soundindex("weapons/rocklf1a.wav"), 1,
+                             shared.ATTN_NORM, 0)
 
 
 def _clamp_aim(self: Any) -> None:
@@ -117,7 +120,7 @@ def _carry_driver(self: Any, driver: Any) -> None:
     driver.velocity[2] = (height - driver.s.origin[2]) * 1.0 / local.FRAMETIME
 
 
-def turret_breach_think(self: Any) -> None:
+def turret_breach_think(game: "Game", self: Any) -> None:
     """Turn the gun toward its aim, at its speed, with its base; carry the
     driver round; fire when the driver says."""
     if not self:
@@ -139,7 +142,7 @@ def turret_breach_think(self: Any) -> None:
         if delta[i] < -1 * turn:
             delta[i] = -1 * turn
     vectors.vector_scale(delta, 1.0 / local.FRAMETIME, self.avelocity)
-    self.nextthink = main.game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + local.FRAMETIME
 
     ent = self.teammaster
     while ent:
@@ -148,36 +151,36 @@ def turret_breach_think(self: Any) -> None:
     if self.owner:
         _carry_driver(self, self.owner)
         if self.spawnflags & FIRE:
-            _fire(self)
+            _fire(game, self)
             self.spawnflags &= ~FIRE
 
 
-def turret_breach_finish_init(self: Any) -> None:
+def turret_breach_finish_init(game: "Game", self: Any) -> None:
     """The muzzle's offset, from the gun's target (then freed)."""
     if not self:
         return
     if not self.target:
-        main.game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} needs a target\n")
+        game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} needs a target\n")
     else:
-        self.target_ent = utils.pick_target(self.target)
+        self.target_ent = utils.pick_target(game, self.target)
         vectors.vector_subtract(self.target_ent.s.origin, self.s.origin, self.move_origin)
-        utils.free_edict(self.target_ent)
+        utils.free_edict(game, self.target_ent)
     self.teammaster.dmg = self.dmg
     self.think = turret_breach_think
-    self.think(self)
+    self.think(game, self)
 
 
-def spawn_turret_breach(self: Any) -> None:
+def spawn_turret_breach(game: "Game", self: Any) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
     self.movetype = local.MOVETYPE_PUSH
-    main.game.gi.setmodel(self, self.model)
+    game.gi.setmodel(self, self.model)
     if not self.speed:
         self.speed = DEFAULT_SPEED
     if not self.dmg:
         self.dmg = DEFAULT_DAMAGE
-    st = main.game.spawn_temp
+    st = game.spawn_temp
     if not st.minpitch:
         st.minpitch = DEFAULT_PITCH[0]
     if not st.maxpitch:
@@ -193,21 +196,21 @@ def spawn_turret_breach(self: Any) -> None:
     self.move_angles[YAW] = self.ideal_yaw
     self.blocked = turret_blocked
     self.think = turret_breach_finish_init
-    self.nextthink = main.game.level.time + local.FRAMETIME
-    main.game.gi.linkentity(self)
+    self.nextthink = game.level.time + local.FRAMETIME
+    game.gi.linkentity(self)
 
 
-def spawn_turret_base(self: Any) -> None:
+def spawn_turret_base(game: "Game", self: Any) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
     self.movetype = local.MOVETYPE_PUSH
-    main.game.gi.setmodel(self, self.model)
+    game.gi.setmodel(self, self.model)
     self.blocked = turret_blocked
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def turret_driver_die(self: Any, inflictor: Any, attacker: Any, damage: int,
+def turret_driver_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
                       point: Any) -> None:
     """The gun levels and stops; the driver leaves its team and dies as an
     infantry."""
@@ -223,25 +226,25 @@ def turret_driver_die(self: Any, inflictor: Any, attacker: Any, damage: int,
     self.flags &= ~local.FL_TEAMSLAVE
     gun.owner = None
     gun.teammaster.owner = None
-    infantry.infantry_die(self, inflictor, attacker, damage, point)
+    infantry.infantry_die(game, self, inflictor, attacker, damage, point)
 
 
-def turret_driver_think(self: Any) -> None:
+def turret_driver_think(game: "Game", self: Any) -> None:
     """Aim the gun at the enemy; fire once the driver has seen it for its
     reaction time (by skill)."""
     if not self:
         return
-    level = main.game.level
+    level = game.level
     info = self.monsterinfo
     self.nextthink = level.time + local.FRAMETIME
     if self.enemy and (not self.enemy.inuse or self.enemy.health <= 0):
         self.enemy = None
     if not self.enemy:
-        if not ai.find_target(self):
+        if not ai.find_target(game, self):
             return
         info.trail_time = level.time
         info.aiflags &= ~local.AI_LOST_SIGHT
-    elif ai.visible(self, self.enemy):
+    elif ai.visible(game, self, self.enemy):
         if info.aiflags & local.AI_LOST_SIGHT:
             info.trail_time = level.time
             info.aiflags &= ~local.AI_LOST_SIGHT
@@ -258,20 +261,20 @@ def turret_driver_think(self: Any) -> None:
 
     if level.time < info.attack_finished:
         return
-    reaction_time = (3 - main.game.skill.value) * 1.0
+    reaction_time = (3 - game.skill.value) * 1.0
     if level.time - info.trail_time < reaction_time:
         return
     info.attack_finished = level.time + reaction_time + 1.0
     self.target_ent.spawnflags |= FIRE
 
 
-def turret_driver_link(self: Any) -> None:
+def turret_driver_link(game: "Game", self: Any) -> None:
     """Join the gun's team, last, at its distance and angle from the gun."""
     if not self:
         return
     self.think = turret_driver_think
-    self.nextthink = main.game.level.time + local.FRAMETIME
-    gun = self.target_ent = utils.pick_target(self.target)
+    self.nextthink = game.level.time + local.FRAMETIME
+    gun = self.target_ent = utils.pick_target(game, self.target)
     gun.owner = self
     gun.teammaster.owner = self
     vectors.vector_copy(gun.s.angles, self.s.angles)
@@ -295,15 +298,15 @@ def turret_driver_link(self: Any) -> None:
     self.flags |= local.FL_TEAMSLAVE
 
 
-def spawn_turret_driver(self: Any) -> None:
+def spawn_turret_driver(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        utils.free_edict(self)
+    if game.deathmatch.value:
+        utils.free_edict(game, self)
         return
     self.movetype = local.MOVETYPE_PUSH
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/infantry/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/infantry/tris.md2")
     vectors.vector_set(self.mins, -16, -16, -24)
     vectors.vector_set(self.maxs, 16, 16, 32)
     self.health = 100
@@ -313,7 +316,7 @@ def spawn_turret_driver(self: Any) -> None:
     self.die = turret_driver_die
     self.monsterinfo.stand = infantry.infantry_stand
     self.flags |= local.FL_NO_KNOCKBACK
-    main.game.level.total_monsters += 1
+    game.level.total_monsters += 1
     self.svflags |= SVF_MONSTER
     self.s.renderfx |= shared.RF_FRAMELERP
     self.takedamage = local.DAMAGE_AIM
@@ -321,12 +324,12 @@ def spawn_turret_driver(self: Any) -> None:
     self.clipmask = shared.MASK_MONSTERSOLID
     vectors.vector_copy(self.s.origin, self.s.old_origin)
     self.monsterinfo.aiflags |= local.AI_STAND_GROUND | local.AI_DUCKED
-    item = main.game.spawn_temp.item
+    item = game.spawn_temp.item
     if item:
         self.item = items.find_item_by_classname(item)
         if not self.item:
-            main.game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} "
-                                 f"has bad item: {item}\n")
+            game.gi.dprintf(f"{self.classname} at {utils.vtos(self.s.origin)} "
+                            f"has bad item: {item}\n")
     self.think = turret_driver_link
-    self.nextthink = main.game.level.time + local.FRAMETIME
-    main.game.gi.linkentity(self)
+    self.nextthink = game.level.time + local.FRAMETIME
+    game.gi.linkentity(self)

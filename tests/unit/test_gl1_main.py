@@ -4,8 +4,8 @@ import pytest
 
 # imported the way the game imports them (see test_renderer)
 import quake2.platform.system  # noqa: F401
-from quake2.client.renderer.gl1 import main, startup, stereo
-from quake2.client.renderer.gl1.main import SpecialBuffer, StereoMode
+from quake2.client.renderer.gl1 import startup, stereo
+from quake2.client.renderer.gl1.state import SpecialBuffer, StereoMode, special_buffer
 
 
 @pytest.mark.parametrize(("mode", "buffer"), [
@@ -20,7 +20,7 @@ from quake2.client.renderer.gl1.main import SpecialBuffer, StereoMode
     (9.0, SpecialBuffer.NONE),  # gl1_stereo out of range
 ])
 def test_special_buffers(mode: float, buffer: SpecialBuffer) -> None:
-    assert main.special_buffer(mode) is buffer
+    assert special_buffer(mode) is buffer
 
 
 # The C's switch falls through from the letter's case to the last, so a

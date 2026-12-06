@@ -2,7 +2,7 @@
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client import network
+from quake2.client import main, network
 
 
 def test_packet_text_turns_backslash_n_into_newlines():
@@ -12,5 +12,5 @@ def test_packet_text_turns_backslash_n_into_newlines():
 
 
 def test_every_connectionless_command_has_a_handler():
-    assert set(network.CONNECTIONLESS) == {
+    assert set(network.Connection(main.client).connectionless) == {
         "client_connect", "info", "cmd", "print", "ping", "challenge", "echo"}

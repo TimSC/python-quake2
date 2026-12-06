@@ -9,6 +9,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import spawn
 from quake2.game import local
 from quake2.game.edict import Edict
@@ -26,26 +27,26 @@ def test_new_lines_in_strings():
 def game(monkeypatch):
     log = []
     gi = SimpleNamespace(dprintf=lambda fmt, *a: log.append(fmt % a if a else fmt))
-    monkeypatch.setattr(spawn.main.game, "gi", gi, raising=False)
-    monkeypatch.setattr(spawn.main.game, "spawn_temp", local.SpawnTemp(), raising=False)
+    monkeypatch.setattr(main.game, "gi", gi, raising=False)
+    monkeypatch.setattr(main.game, "spawn_temp", local.SpawnTemp(), raising=False)
     return SimpleNamespace(log=log, monkeypatch=monkeypatch)
 
 
 def test_parsing_fields(game):
     ent = Edict()
-    spawn.parse_field("origin", "1 -2.5 3e1", ent)
+    spawn.parse_field(main.game, "origin", "1 -2.5 3e1", ent)
     assert list(ent.s.origin) == [1, -2.5, 30]
-    spawn.parse_field("angle", "90", ent)
+    spawn.parse_field(main.game, "angle", "90", ent)
     assert list(ent.s.angles) == [0, 90, 0]
-    spawn.parse_field("angles", "10 20", ent)  # incomplete: cleared
+    spawn.parse_field(main.game, "angles", "10 20", ent)  # incomplete: cleared
     assert not np.any(ent.s.angles) and "incomplete 'angles'" in game.log[-1]
-    spawn.parse_field("message", "hi\\nthere", ent)
+    spawn.parse_field(main.game, "message", "hi\\nthere", ent)
     assert ent.message == "hi\nthere"
-    spawn.parse_field("count", "7", ent)
+    spawn.parse_field(main.game, "count", "7", ent)
     assert ent.count == 7
-    spawn.parse_field("sky", "space", ent)  # a spawn temporary
-    assert spawn.main.game.spawn_temp.sky == "space"
-    spawn.parse_field("colour", "red", ent)
+    spawn.parse_field(main.game, "sky", "space", ent)  # a spawn temporary
+    assert main.game.spawn_temp.sky == "space"
+    spawn.parse_field(main.game, "colour", "red", ent)
     assert game.log[-1] == "'colour' is not a field. Value is 'red'\n"
 
 
@@ -53,7 +54,7 @@ def test_parsing_an_entity(game):
     ent = Edict()
     data = '{ "classname" "light" "_color" "1 0 0" "style" "3" }'
     (entity,) = q2entities.parse_entities(data)
-    spawn.load_fields(entity, ent)
+    spawn.load_fields(main.game, entity, ent)
     assert ent.classname == "light" and ent.style == 3
 
 
@@ -66,9 +67,9 @@ def test_entity_string_errors(game, data, message):
     def error(fmt, *args):
         raise RuntimeError(fmt % args)
 
-    game.monkeypatch.setattr(spawn.main.game.gi, "error", error, raising=False)
+    game.monkeypatch.setattr(main.game.gi, "error", error, raising=False)
     with pytest.raises(RuntimeError) as raised:
-        list(spawn._entities(data))
+        list(spawn._entities(main.game, data))
     assert str(raised.value) == message
 
 
@@ -81,11 +82,11 @@ def test_entity_string_errors(game, data, message):
     (0, 2, local.SPAWNFLAG_NOT_MEDIUM, False),
 ])
 def test_left_out_by_skill_and_deathmatch(game, deathmatch, skill, flags, left_out):
-    game.monkeypatch.setattr(spawn.main.game, "deathmatch", SimpleNamespace(value=deathmatch),
+    game.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=deathmatch),
                              raising=False)
-    game.monkeypatch.setattr(spawn.main.game, "skill", SimpleNamespace(value=skill),
+    game.monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=skill),
                              raising=False)
-    assert spawn._inhibited(SimpleNamespace(spawnflags=flags)) == left_out
+    assert spawn._inhibited(main.game, SimpleNamespace(spawnflags=flags)) == left_out
 
 
 def test_teams_chain_to_their_master(game):
@@ -94,10 +95,10 @@ def test_teams_chain_to_their_master(game):
         edicts[i].inuse = True
         edicts[i].team = team
     edicts[4].inuse = False
-    game.monkeypatch.setattr(spawn.main.game, "edicts", edicts, raising=False)
-    game.monkeypatch.setattr(spawn.main.game, "exports", SimpleNamespace(num_edicts=5),
+    game.monkeypatch.setattr(main.game, "edicts", edicts, raising=False)
+    game.monkeypatch.setattr(main.game, "exports", SimpleNamespace(num_edicts=5),
                              raising=False)
-    spawn.find_teams()
+    spawn.find_teams(main.game)
     master = edicts[1]
     assert master.teammaster is master and master.teamchain is edicts[3]
     assert edicts[3].teammaster is master and edicts[3].flags & local.FL_TEAMSLAVE
@@ -119,15 +120,15 @@ def test_items_spawn_first_and_unknowns_are_reported(game, monkeypatch):
     monkeypatch.setattr(spawn, "_spawn_function", lambda name: spawned.append)
     from quake2.game import items
 
-    monkeypatch.setattr(items, "spawn_item", lambda ent, item: spawned.append(item))
+    monkeypatch.setattr(items, "spawn_item", lambda game, ent, item: spawned.append(item))
     items.items.reset()
     ent = Edict()
     ent.classname = "weapon_shotgun"
-    spawn.call_spawn(ent)
+    spawn.call_spawn(main.game, ent)
     assert spawned == [items.find_item("Shotgun")]
     monkeypatch.setattr(spawn, "_spawn_function", lambda name: None)
     ent.classname = "monster_frog"
-    spawn.call_spawn(ent)
+    spawn.call_spawn(main.game, ent)
     assert game.log == ["monster_frog doesn't have a spawn function\n"]
 
 
@@ -139,7 +140,6 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
                          imageindex=lambda name: len(name), cvar_set=lambda *a: None,
                          soundindex=lambda name: 0, modelindex=models.append,
                          dprintf=lambda *a: None)
-    main = spawn.main
     for name, value in (("gi", gi), ("deathmatch", SimpleNamespace(value=deathmatch)),
                         ("coop", SimpleNamespace(value=0)),
                         ("maxclients", SimpleNamespace(value=4)),
@@ -148,12 +148,12 @@ def test_the_view_weapons_only_in_multiplayer(game, monkeypatch, deathmatch, vie
     from quake2.game import items
     from quake2.game.player import death
 
-    monkeypatch.setattr(death, "init_body_queue", lambda: None)
-    monkeypatch.setattr(items, "set_item_names", lambda: None)
-    monkeypatch.setattr(items, "precache_item", lambda item: None)
+    monkeypatch.setattr(death, "init_body_queue", lambda game: None)
+    monkeypatch.setattr(items, "set_item_names", lambda game: None)
+    monkeypatch.setattr(items, "precache_item", lambda game, item: None)
     world = Edict()
     world.sounds = 4
-    spawn.spawn_worldspawn(world)
+    spawn.spawn_worldspawn(main.game, world)
     assert any(m.startswith("#") for m in models) == view_weapons
     assert configstrings[shared.CS_CDTRACK] == "4" and configstrings[shared.CS_SKY] == "unit1_"
     assert configstrings[shared.CS_LIGHTS + 63] == "a"

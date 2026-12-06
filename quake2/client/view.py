@@ -10,17 +10,20 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.client import entities, main, parse, prediction, screen, state
 from quake2.client import scene as ref
+from quake2.client import state
 from quake2.client.vid import vid
 from quake2.engine import printing, shared, vectors
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 
 class Scene:
@@ -108,6 +111,7 @@ class ViewCvars:
 class View:
     """The view's state between frames."""
 
+    client: "Client" = field(repr=False, compare=False)
     cvars: ViewCvars | None = None  # None until init
     # the weapon models players can carry (their names, from the level's `#`
     # models, after the default weapon.md2); none until a level is loaded
@@ -116,64 +120,285 @@ class View:
     gun_frame: int = 0
     gun_model: Any = None
 
+    def _test_particles(self) -> None:
+        """cl_testparticles: a grid of particles in front of the view."""
+        scene = self.client.scene
+        cl = self.client.level
+        scene.num_particles = ref.MAX_PARTICLES
+        for i in range(scene.num_particles):
+            d = i * 0.25
+            r = 4 * ((i & 7) - 3.5)
+            u = 4 * (((i >> 3) & 7) - 3.5)
+            p = scene.particles[i]
+            for j in range(3):
+                p.origin[j] = (cl.refdef.vieworg[j] + cl.v_forward[j] * d + cl.v_right[j] * r
+                               + cl.v_up[j] * u)
+            p.color = 8
+            p.alpha = self.cvars.cl_testparticles.value
 
-def _test_particles() -> None:
-    """cl_testparticles: a grid of particles in front of the view."""
-    scene = main.client.scene
-    view = main.client.view
-    cl = main.cl
-    scene.num_particles = ref.MAX_PARTICLES
-    for i in range(scene.num_particles):
-        d = i * 0.25
-        r = 4 * ((i & 7) - 3.5)
-        u = 4 * (((i >> 3) & 7) - 3.5)
-        p = scene.particles[i]
-        for j in range(3):
-            p.origin[j] = (cl.refdef.vieworg[j] + cl.v_forward[j] * d + cl.v_right[j] * r
-                           + cl.v_up[j] * u)
-        p.color = 8
-        p.alpha = view.cvars.cl_testparticles.value
+    def _test_entities(self) -> None:
+        """cl_testentities: 32 player models in front of the view."""
+        scene = self.client.scene
+        cl = self.client.level
+        scene.entities[:] = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
+        scene.num_entities = 32
+        for i in range(scene.num_entities):
+            ent = scene.entities[i]
+            r = 64.0 * (float(i % 4) - 1.5)
+            f = float(64 * (i // 4) + 128)
+            for j in range(3):
+                ent.origin[j] = cl.refdef.vieworg[j] + cl.v_forward[j] * f + cl.v_right[j] * r
+            ent.model = cl.base_client_info.model
+            ent.skin = cl.base_client_info.skin
 
+    def _test_lights(self) -> None:
+        """cl_testlights: 32 colored lights in front of the view."""
+        scene = self.client.scene
+        cl = self.client.level
+        scene.lights[:] = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
+        scene.num_lights = 32
+        for i in range(scene.num_lights):
+            light = scene.lights[i]
+            r = 64 * ((i % 4) - 1.5)
+            f = 64 * (i / 4.0) + 128
+            for j in range(3):
+                light.origin[j] = cl.refdef.vieworg[j] + cl.v_forward[j] * f + cl.v_right[j] * r
+            bits = (i % 6) + 1
+            light.color[0] = float(bits & 1)
+            light.color[1] = float((bits & 2) >> 1)
+            light.color[2] = float((bits & 4) >> 2)
+            light.intensity = 200
 
-def _test_entities() -> None:
-    """cl_testentities: 32 player models in front of the view."""
-    scene = main.client.scene
-    cl = main.cl
-    scene.entities[:] = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
-    scene.num_entities = 32
-    for i in range(scene.num_entities):
-        ent = scene.entities[i]
-        r = 64.0 * (float(i % 4) - 1.5)
-        f = float(64 * (i // 4) + 128)
-        for j in range(3):
-            ent.origin[j] = cl.refdef.vieworg[j] + cl.v_forward[j] * f + cl.v_right[j] * r
-        ent.model = cl.base_client_info.model
-        ent.skin = cl.base_client_info.skin
+    def _loading(self, stage: str) -> None:
+        """Shows how far loading has got, on the console's last line."""
+        printing.printf("%s\r", stage)
+        self.client.screen.update_screen()
 
+    def prep_refresh(self) -> None:
+        """Loads the level's models, images, player skins and sky (before a new level)."""
+        cl = self.client.level
+        configstrings = cl.configstrings
+        if not configstrings[shared.CS_MODELS + 1]:
+            return
+        self.client.screen.add_dirty_point(0, 0)
+        self.client.screen.add_dirty_point(vid.display.width - 1, vid.display.height - 1)
 
-def _test_lights() -> None:
-    """cl_testlights: 32 colored lights in front of the view."""
-    scene = main.client.scene
-    cl = main.cl
-    scene.lights[:] = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
-    scene.num_lights = 32
-    for i in range(scene.num_lights):
-        light = scene.lights[i]
-        r = 64 * ((i % 4) - 1.5)
-        f = 64 * (i / 4.0) + 128
-        for j in range(3):
-            light.origin[j] = cl.refdef.vieworg[j] + cl.v_forward[j] * f + cl.v_right[j] * r
-        bits = (i % 6) + 1
-        light.color[0] = float(bits & 1)
-        light.color[1] = float((bits & 2) >> 1)
-        light.color[2] = float((bits & 4) >> 2)
-        light.intensity = 200
+        # the map: "maps/<name>.bsp"
+        mapname = configstrings[shared.CS_MODELS + 1][5:][:shared.MAX_QPATH - 1]
+        mapname = mapname[:len(mapname) - 4]
+        self._loading(f"Map: {mapname}")
+        vid.begin_registration(mapname)
+        self._loading("pics")
+        self.client.screen.touch_pics()
+        self.client.temp_entities.register_models()
 
+        self.weapon_models = ["weapon.md2"]
+        self._loading("models")
+        for i in range(1, shared.MAX_MODELS):
+            name = configstrings[shared.CS_MODELS + i]
+            if not name:
+                break
+            if name[0] == "#":
+                # a player weapon model
+                if len(self.weapon_models) < state.MAX_CLIENTWEAPONMODELS:
+                    self.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
+            else:
+                cl.model_draw[i] = vid.register_model(name)
+                cl.model_clip[i] = engine.collision.inline_model(name) if name[0] == "*" else None
 
-def _loading(stage: str) -> None:
-    """Shows how far loading has got, on the console's last line."""
-    printing.printf("%s\r", stage)
-    screen.update_screen()
+        self._loading("images")
+        for i in range(1, shared.MAX_IMAGES):
+            name = configstrings[shared.CS_IMAGES + i]
+            if not name:
+                break
+            cl.image_precache[i] = vid.find_pic(name)
+
+        self._loading("clients")
+        for i in range(shared.MAX_CLIENTS):
+            if configstrings[shared.CS_PLAYERSKINS + i]:
+                self.client.parser.parse_clientinfo(i)
+        self.client.parser.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
+
+        self._loading("sky")
+        rotate = stringlib.parse_float(configstrings[shared.CS_SKYROTATE])
+        vid.set_sky(configstrings[shared.CS_SKY], rotate,
+                    sky_axis(configstrings[shared.CS_SKYAXIS]))
+        printing.printf("                                     \r")
+
+        # the renderer can now free what it doesn't need
+        vid.end_registration()
+        self.client.console.clear_notify()
+        self.client.screen.update_screen()
+        cl.refresh_prepped = True
+        cl.force_refdef = True  # make sure there is a valid refdef
+        self.client.music.play_track(configstrings[shared.CS_CDTRACK], True, True)
+
+    def _render_3d_crosshair(self) -> None:
+        """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
+        light there."""
+        scene = self.client.scene
+        crosshair_3d = engine.cvars.get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
+        glow = engine.cvars.get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
+        if not crosshair_3d.value and not glow.value:
+            return
+        cl = self.client.level
+        end = np.zeros(3, dtype=np.float32)
+        vectors.vector_ma(cl.refdef.vieworg, 8192, cl.v_forward, end)
+        hit = self.client.prediction.trace(cl.refdef.vieworg, vectors.ORIGIN, vectors.ORIGIN, end)
+        if glow.value:
+            colors = [engine.cvars.get(f"crosshair_3d_glow_{c}", default,
+                                       shared.CVAR_ARCHIVE).value
+                      for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
+            scene.add_light(hit.endpos, glow.value, *colors)
+        if crosshair_3d.value:
+            ent = ref.Entity()
+            ent.origin[:] = hit.endpos
+            ent.model = vid.register_model("models/crosshair/tris.md2")
+            vectors.vector_to_angles(hit.plane.normal, ent.angles)
+            ent.flags = shared.RF_DEPTHHACK | shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
+            scene.add_entity(ent)
+
+    def _offset_view(self, stereo_separation: float) -> None:
+        """Moves the eye for stereo, and off the exact 1/8 grid.
+
+        The eye never sits exactly on a node line, where a water plane can
+        disappear: the protocol only gives 1/8 units, so 1/16 is added.
+        """
+        cl = self.client.level
+        if stereo_separation != 0:
+            offset = np.zeros(3, dtype=np.float32)
+            vectors.vector_scale(cl.v_right, stereo_separation, offset)
+            vectors.vector_add(cl.refdef.vieworg, offset, cl.refdef.vieworg)
+        for i in range(3):
+            cl.refdef.vieworg[i] += 1.0 / 16
+        cl.refdef.time = cl.time * 0.001
+
+    def _build_scene(self, stereo_separation: float) -> None:
+        scene = self.client.scene
+        cl = self.client.level
+        refdef = cl.refdef
+        cvars = self.cvars
+        scene.clear()
+        # the entities, and cl.refdef's view (v_forward, ...)
+        self.client.frame_entities.add_entities()
+        # before the viewport changes
+        self._render_3d_crosshair()
+        if cvars.cl_testparticles.value:
+            self._test_particles()
+        if cvars.cl_testentities.value:
+            self._test_entities()
+        if cvars.cl_testlights.value:
+            self._test_lights()
+        if cvars.cl_testblend.value:
+            refdef.blend[:] = (1, 0.5, 0.25, 0.5)
+        self._offset_view(stereo_separation)
+        refdef.areabits = cl.frame.area_bits
+
+        if not self.client.cvars.add_entities.value:
+            scene.num_entities = 0
+        if not self.client.cvars.add_particles.value:
+            scene.num_particles = 0
+        if not self.client.cvars.add_lights.value:
+            scene.num_lights = 0
+        if not self.client.cvars.add_blend.value:
+            vectors.vector_clear(refdef.blend)
+        refdef.num_entities = scene.num_entities
+        refdef.entities = scene.entities
+        refdef.num_particles = scene.num_particles
+        refdef.particles = scene.particles
+        refdef.num_dlights = scene.num_lights
+        refdef.dlights = scene.lights
+        refdef.lightstyles = scene.light_styles
+        refdef.rdflags = cl.frame.player_state.rdflags
+        scene.sort_entities()
+
+    def render_view(self, stereo_separation: float) -> None:
+        scene = self.client.scene
+        cl = self.client.level
+        if self.client.persistent.state != state.ConnectionState.ACTIVE or not cl.refresh_prepped:
+            # not in a level, or still loading
+            vid.end_world_renderpass()
+            return
+        if engine.frame_cvars.timedemo.value:
+            if not cl.timedemo_start:
+                cl.timedemo_start = system.milliseconds()
+            cl.timedemo_frames += 1
+
+        # an invalid frame keeps the previous refdef, unless the video mode
+        # changed
+        if cl.frame.valid and (cl.force_refdef or not self.client.cvars.paused.value):
+            cl.force_refdef = False
+            self._build_scene(stereo_separation)
+        elif (cl.frame.valid and self.client.cvars.paused.value
+              and self.client.cvars.gl1_stereo.value):
+            # stereo while paused: the view still needs each eye's offset
+            self.client.frame_entities.calc_view_values()
+            self._offset_view(stereo_separation)
+
+        refdef = cl.refdef
+        vrect = self.client.screen.vrect
+        refdef.x = vrect.x
+        refdef.y = vrect.y
+        refdef.width = vrect.width
+        refdef.height = vrect.height
+        refdef.fov_y = calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
+        vid.render_frame(refdef)
+
+        if self.cvars.cl_stats.value:
+            printing.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
+                                    scene.num_lights, scene.num_particles)
+        if engine.frame_cvars.log_stats.value and engine.frame_state.log_stats_file is not None:
+            engine.frame_state.log_stats_file.write(
+                f"{scene.num_entities},{scene.num_lights},{scene.num_particles},")
+        self.client.screen.add_dirty_point(vrect.x, vrect.y)
+        self.client.screen.add_dirty_point(vrect.x + vrect.width - 1, vrect.y + vrect.height - 1)
+        self.client.screen.draw_crosshair()
+
+    def _gun_next(self) -> None:
+        self.gun_frame += 1
+        printing.printf("frame %i\n", self.gun_frame)
+
+    def _gun_prev(self) -> None:
+        self.gun_frame = max(self.gun_frame - 1, 0)
+        printing.printf("frame %i\n", self.gun_frame)
+
+    def _gun_model(self) -> None:
+        if engine.commands.argc() != 2:
+            self.gun_model = None
+            return
+        self.gun_model = vid.register_model(f"models/{engine.commands.arg(1)}/tris.md2")
+
+    def _viewpos(self) -> None:
+        refdef = self.client.level.refdef
+        printing.printf("position: %i %i %i, angles: %i %i %i\n", *refdef.vieworg,
+                                refdef.viewangles[shared.PITCH], refdef.viewangles[shared.YAW],
+                                refdef.viewangles[shared.ROLL])
+
+    def init(self) -> None:
+        commands = {
+            "gun_next": self._gun_next,
+            "gun_prev": self._gun_prev,
+            "gun_model": self._gun_model,
+            "viewpos": self._viewpos,
+        }
+        for name, command in commands.items():
+            engine.commands.add_command(name, command)
+
+        def get(name: str, default: str, flags: int = shared.CVAR_ARCHIVE) -> Any:
+            return engine.cvars.get(name, default, flags)
+
+        self.cvars = ViewCvars(
+            crosshair=get("crosshair", "0"),
+            crosshair_scale=get("crosshair_scale", "-1"),
+            crosshair_color_r=get("crosshair_color_r", "1"),
+            crosshair_color_g=get("crosshair_color_g", "1"),
+            crosshair_color_b=get("crosshair_color_b", "1"),
+            cl_testblend=get("cl_testblend", "0", 0),
+            cl_testparticles=get("cl_testparticles", "0", 0),
+            cl_testentities=get("cl_testentities", "0", 0),
+            cl_testlights=get("cl_testlights", "0", 0),
+            cl_stats=get("cl_stats", "0", 0),
+        )
 
 
 def sky_axis(text: str) -> np.ndarray:
@@ -188,252 +413,9 @@ def sky_axis(text: str) -> np.ndarray:
     return axis
 
 
-def prep_refresh() -> None:
-    """Loads the level's models, images, player skins and sky (before a new level)."""
-    view = main.client.view
-    cl = main.cl
-    configstrings = cl.configstrings
-    if not configstrings[shared.CS_MODELS + 1]:
-        return
-    screen.add_dirty_point(0, 0)
-    screen.add_dirty_point(vid.display.width - 1, vid.display.height - 1)
-
-    # the map: "maps/<name>.bsp"
-    mapname = configstrings[shared.CS_MODELS + 1][5:][:shared.MAX_QPATH - 1]
-    mapname = mapname[:len(mapname) - 4]
-    _loading(f"Map: {mapname}")
-    vid.begin_registration(mapname)
-    _loading("pics")
-    screen.touch_pics()
-    main.client.temp_entities.register_models()
-
-    view.weapon_models = ["weapon.md2"]
-    _loading("models")
-    for i in range(1, shared.MAX_MODELS):
-        name = configstrings[shared.CS_MODELS + i]
-        if not name:
-            break
-        if name[0] == "#":
-            # a player weapon model
-            if len(view.weapon_models) < state.MAX_CLIENTWEAPONMODELS:
-                view.weapon_models.append(name[1:][:shared.MAX_QPATH - 1])
-        else:
-            cl.model_draw[i] = vid.register_model(name)
-            cl.model_clip[i] = engine.collision.inline_model(name) if name[0] == "*" else None
-
-    _loading("images")
-    for i in range(1, shared.MAX_IMAGES):
-        name = configstrings[shared.CS_IMAGES + i]
-        if not name:
-            break
-        cl.image_precache[i] = vid.find_pic(name)
-
-    _loading("clients")
-    for i in range(shared.MAX_CLIENTS):
-        if configstrings[shared.CS_PLAYERSKINS + i]:
-            parse.parse_clientinfo(i)
-    parse.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
-
-    _loading("sky")
-    rotate = stringlib.parse_float(configstrings[shared.CS_SKYROTATE])
-    vid.set_sky(configstrings[shared.CS_SKY], rotate, sky_axis(configstrings[shared.CS_SKYAXIS]))
-    printing.printf("                                     \r")
-
-    # the renderer can now free what it doesn't need
-    vid.end_registration()
-    main.client.console.clear_notify()
-    screen.update_screen()
-    cl.refresh_prepped = True
-    cl.force_refdef = True  # make sure there is a valid refdef
-    main.client.music.play_track(configstrings[shared.CS_CDTRACK], True, True)
-
-
 def calc_fov(fov_x: float, width: float, height: float) -> float:
     """The vertical field of view for a horizontal one."""
     if fov_x < 1 or fov_x > 179:
         printing.error(shared.ERR_DROP, "Bad fov: %f", fov_x)
     x = width / math.tan(fov_x / 360 * math.pi)
     return math.atan(height / x) * 360 / math.pi
-
-
-def _render_3d_crosshair() -> None:
-    """crosshair_3d: a model where the view's line meets something; crosshair_3d_glow: a
-    light there."""
-    scene = main.client.scene
-    crosshair_3d = engine.cvars.get("crosshair_3d", "0", shared.CVAR_ARCHIVE)
-    glow = engine.cvars.get("crosshair_3d_glow", "0", shared.CVAR_ARCHIVE)
-    if not crosshair_3d.value and not glow.value:
-        return
-    cl = main.cl
-    end = np.zeros(3, dtype=np.float32)
-    vectors.vector_ma(cl.refdef.vieworg, 8192, cl.v_forward, end)
-    hit = prediction.trace(cl.refdef.vieworg, vectors.ORIGIN, vectors.ORIGIN, end)
-    if glow.value:
-        colors = [engine.cvars.get(f"crosshair_3d_glow_{c}", default, shared.CVAR_ARCHIVE).value
-                  for c, default in (("r", "5"), ("g", "1"), ("b", "4"))]
-        scene.add_light(hit.endpos, glow.value, *colors)
-    if crosshair_3d.value:
-        ent = ref.Entity()
-        ent.origin[:] = hit.endpos
-        ent.model = vid.register_model("models/crosshair/tris.md2")
-        vectors.vector_to_angles(hit.plane.normal, ent.angles)
-        ent.flags = shared.RF_DEPTHHACK | shared.RF_FULLBRIGHT | shared.RF_NOSHADOW
-        scene.add_entity(ent)
-
-
-def _offset_view(stereo_separation: float) -> None:
-    """Moves the eye for stereo, and off the exact 1/8 grid.
-
-    The eye never sits exactly on a node line, where a water plane can
-    disappear: the protocol only gives 1/8 units, so 1/16 is added.
-    """
-    cl = main.cl
-    if stereo_separation != 0:
-        offset = np.zeros(3, dtype=np.float32)
-        vectors.vector_scale(cl.v_right, stereo_separation, offset)
-        vectors.vector_add(cl.refdef.vieworg, offset, cl.refdef.vieworg)
-    for i in range(3):
-        cl.refdef.vieworg[i] += 1.0 / 16
-    cl.refdef.time = cl.time * 0.001
-
-
-def _build_scene(stereo_separation: float) -> None:
-    scene = main.client.scene
-    view = main.client.view
-    cl = main.cl
-    refdef = cl.refdef
-    cvars = view.cvars
-    scene.clear()
-    # the entities, and cl.refdef's view (v_forward, ...)
-    entities.add_entities()
-    # before the viewport changes
-    _render_3d_crosshair()
-    if cvars.cl_testparticles.value:
-        _test_particles()
-    if cvars.cl_testentities.value:
-        _test_entities()
-    if cvars.cl_testlights.value:
-        _test_lights()
-    if cvars.cl_testblend.value:
-        refdef.blend[:] = (1, 0.5, 0.25, 0.5)
-    _offset_view(stereo_separation)
-    refdef.areabits = cl.frame.area_bits
-
-    if not main.client.cvars.add_entities.value:
-        scene.num_entities = 0
-    if not main.client.cvars.add_particles.value:
-        scene.num_particles = 0
-    if not main.client.cvars.add_lights.value:
-        scene.num_lights = 0
-    if not main.client.cvars.add_blend.value:
-        vectors.vector_clear(refdef.blend)
-    refdef.num_entities = scene.num_entities
-    refdef.entities = scene.entities
-    refdef.num_particles = scene.num_particles
-    refdef.particles = scene.particles
-    refdef.num_dlights = scene.num_lights
-    refdef.dlights = scene.lights
-    refdef.lightstyles = scene.light_styles
-    refdef.rdflags = cl.frame.player_state.rdflags
-    scene.sort_entities()
-
-
-def render_view(stereo_separation: float) -> None:
-    scene = main.client.scene
-    view = main.client.view
-    cl = main.cl
-    if main.cls.state != state.ConnectionState.ACTIVE or not cl.refresh_prepped:
-        # not in a level, or still loading
-        vid.end_world_renderpass()
-        return
-    if engine.frame_cvars.timedemo.value:
-        if not cl.timedemo_start:
-            cl.timedemo_start = system.milliseconds()
-        cl.timedemo_frames += 1
-
-    # an invalid frame keeps the previous refdef, unless the video mode
-    # changed
-    if cl.frame.valid and (cl.force_refdef or not main.client.cvars.paused.value):
-        cl.force_refdef = False
-        _build_scene(stereo_separation)
-    elif (cl.frame.valid and main.client.cvars.paused.value
-          and main.client.cvars.gl1_stereo.value):
-        # stereo while paused: the view still needs each eye's offset
-        entities.calc_view_values()
-        _offset_view(stereo_separation)
-
-    refdef = cl.refdef
-    vrect = main.client.screen.vrect
-    refdef.x = vrect.x
-    refdef.y = vrect.y
-    refdef.width = vrect.width
-    refdef.height = vrect.height
-    refdef.fov_y = calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
-    vid.render_frame(refdef)
-
-    if view.cvars.cl_stats.value:
-        printing.printf("ent:%i  lt:%i  part:%i\n", scene.num_entities,
-                                scene.num_lights, scene.num_particles)
-    if engine.frame_cvars.log_stats.value and engine.frame_state.log_stats_file is not None:
-        engine.frame_state.log_stats_file.write(
-            f"{scene.num_entities},{scene.num_lights},{scene.num_particles},")
-    screen.add_dirty_point(vrect.x, vrect.y)
-    screen.add_dirty_point(vrect.x + vrect.width - 1, vrect.y + vrect.height - 1)
-    screen.draw_crosshair()
-
-
-def _gun_next() -> None:
-    view = main.client.view
-    view.gun_frame += 1
-    printing.printf("frame %i\n", view.gun_frame)
-
-
-def _gun_prev() -> None:
-    view = main.client.view
-    view.gun_frame = max(view.gun_frame - 1, 0)
-    printing.printf("frame %i\n", view.gun_frame)
-
-
-def _gun_model() -> None:
-    view = main.client.view
-    if engine.commands.argc() != 2:
-        view.gun_model = None
-        return
-    view.gun_model = vid.register_model(f"models/{engine.commands.arg(1)}/tris.md2")
-
-
-def _viewpos() -> None:
-    refdef = main.cl.refdef
-    printing.printf("position: %i %i %i, angles: %i %i %i\n", *refdef.vieworg,
-                            refdef.viewangles[shared.PITCH], refdef.viewangles[shared.YAW],
-                            refdef.viewangles[shared.ROLL])
-
-
-COMMANDS = {
-    "gun_next": _gun_next,
-    "gun_prev": _gun_prev,
-    "gun_model": _gun_model,
-    "viewpos": _viewpos,
-}
-
-
-def init() -> None:
-    view = main.client.view
-    for name, command in COMMANDS.items():
-        engine.commands.add_command(name, command)
-
-    def get(name: str, default: str, flags: int = shared.CVAR_ARCHIVE) -> Any:
-        return engine.cvars.get(name, default, flags)
-
-    view.cvars = ViewCvars(
-        crosshair=get("crosshair", "0"),
-        crosshair_scale=get("crosshair_scale", "-1"),
-        crosshair_color_r=get("crosshair_color_r", "1"),
-        crosshair_color_g=get("crosshair_color_g", "1"),
-        crosshair_color_b=get("crosshair_color_b", "1"),
-        cl_testblend=get("cl_testblend", "0", 0),
-        cl_testparticles=get("cl_testparticles", "0", 0),
-        cl_testentities=get("cl_testentities", "0", 0),
-        cl_testlights=get("cl_testlights", "0", 0),
-        cl_stats=get("cl_stats", "0", 0),
-    )

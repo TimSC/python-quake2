@@ -8,7 +8,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -19,7 +19,7 @@ from quake2.engine.monster_flashes import (
     MZ2_FLYER_BLASTER_2,
 )
 from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, EF_HYPERBLASTER
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.gibs import become_explosion1
 from quake2.game.local import AI_STAND_GROUND, MELEE_DISTANCE, MOVETYPE_STEP, RANGE_MELEE
@@ -30,6 +30,9 @@ from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 sounds = Sounds(sight="flyer/flysght1.wav", idle="flyer/flysrch1.wav", pain1="flyer/flypain1.wav",
                 pain2="flyer/flypain2.wav", slash="flyer/flyatck2.wav",
@@ -51,25 +54,25 @@ class Flyers:
 flyers = Flyers()
 
 
-def flyer_sight(self: Any, other: Any) -> None:
+def flyer_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def flyer_idle(self: Any) -> None:
+def flyer_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def flyer_pop_blades(self: Any) -> None:
+def flyer_pop_blades(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sproing, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sproing, 1, ATTN_NORM, 0)
 
 
-def flyer_run(self: Any) -> None:
+def flyer_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -78,13 +81,13 @@ def flyer_run(self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_run
 
 
-def flyer_walk(self: Any) -> None:
+def flyer_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_walk
 
 
-def flyer_stand(self: Any) -> None:
+def flyer_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_stand
@@ -102,7 +105,7 @@ def flyer_start(self: Any) -> None:
     self.monsterinfo.currentmove = flyer_move_start
 
 
-def flyer_fire(self: Any, flash_number: Any) -> None:
+def flyer_fire(game: "Game", self: Any, flash_number: Any) -> None:
     if not self or not self.enemy:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -119,46 +122,46 @@ def flyer_fire(self: Any, flash_number: Any) -> None:
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     vectors.vector_subtract(end, start, dir)
-    monster_fire_blaster(self, start, dir, 1, 1000, flash_number, effect)
+    monster_fire_blaster(game, self, start, dir, 1, 1000, flash_number, effect)
 
 
-def flyer_fireleft(self: Any) -> None:
+def flyer_fireleft(game: "Game", self: Any) -> None:
     if not self:
         return
-    flyer_fire(self, MZ2_FLYER_BLASTER_1)
+    flyer_fire(game, self, MZ2_FLYER_BLASTER_1)
 
 
-def flyer_fireright(self: Any) -> None:
+def flyer_fireright(game: "Game", self: Any) -> None:
     if not self:
         return
-    flyer_fire(self, MZ2_FLYER_BLASTER_2)
+    flyer_fire(game, self, MZ2_FLYER_BLASTER_2)
 
 
-def flyer_slash_left(self: Any) -> None:
+def flyer_slash_left(game: "Game", self: Any) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
     aim[:] = (MELEE_DISTANCE, self.mins[0], 0)
-    fire_hit(self, aim, 5, 0)
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
+    fire_hit(game, self, aim, 5, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
-def flyer_slash_right(self: Any) -> None:
+def flyer_slash_right(game: "Game", self: Any) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
     aim[:] = (MELEE_DISTANCE, self.maxs[0], 0)
-    fire_hit(self, aim, 5, 0)
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
+    fire_hit(game, self, aim, 5, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
-def flyer_loop_melee(self: Any) -> None:
+def flyer_loop_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_loop_melee
 
 
-def flyer_attack(self: Any) -> None:
+def flyer_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_attack2
@@ -171,7 +174,7 @@ def flyer_setstart(self: Any) -> None:
     self.monsterinfo.currentmove = flyer_move_start
 
 
-def flyer_nextmove(self: Any) -> None:
+def flyer_nextmove(game: "Game", self: Any) -> None:
     if not self:
         return
     if flyers.next_move == ACTION_ATTACK1:
@@ -182,13 +185,13 @@ def flyer_nextmove(self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_run
 
 
-def flyer_melee(self: Any) -> None:
+def flyer_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_start_melee
 
 
-def flyer_check_melee(self: Any) -> None:
+def flyer_check_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -200,54 +203,55 @@ def flyer_check_melee(self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_end_melee
 
 
-def flyer_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def flyer_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = rand.randk() % 3
     if n == 0:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain1
     elif n == 1:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain2
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = flyer_move_pain3
 
 
-def flyer_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def flyer_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+              point: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
-    become_explosion1(self)
+    game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    become_explosion1(game, self)
 
 
-def spawn_monster_flyer(self: Any) -> None:
+def spawn_monster_flyer(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
     # fix a map bug in jail5.bsp
-    if text.caseless_equal(main.game.level.mapname, "jail5") and (self.s.origin[2] == -104):
+    if text.caseless_equal(game.level.mapname, "jail5") and (self.s.origin[2] == -104):
         self.targetname = self.target
         self.target = None
-    sounds.load()
-    main.game.gi.soundindex("flyer/flyatck3.wav")
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/flyer/tris.md2")
+    sounds.load(game)
+    game.gi.soundindex("flyer/flyatck3.wav")
+    self.s.modelindex = game.gi.modelindex("models/monsters/flyer/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.sound = main.game.gi.soundindex("flyer/flyidle1.wav")
+    self.s.sound = game.gi.soundindex("flyer/flyidle1.wav")
     self.health = 50
     self.mass = 50
     self.pain = flyer_pain
@@ -259,10 +263,10 @@ def spawn_monster_flyer(self: Any) -> None:
     self.monsterinfo.melee = flyer_melee
     self.monsterinfo.sight = flyer_sight
     self.monsterinfo.idle = flyer_idle
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = flyer_move_stand
     self.monsterinfo.scale = flyer_frames.MODEL_SCALE
-    flymonster_start(self)
+    flymonster_start(game, self)
 
 
 # the moves

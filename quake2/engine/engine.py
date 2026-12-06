@@ -18,16 +18,20 @@ from quake2.engine.cvars import CvarRegistry
 from quake2.engine.frame_timing import FrameClock
 
 if TYPE_CHECKING:
+    from quake2.client.main import Client
     from quake2.engine.collision import CollisionModel
     from quake2.engine.command_line import CommandLine
     from quake2.engine.filesystem import EngineFileSystem
-    from quake2.engine.frame import FrameCvars, FrameState
+    from quake2.engine.frame import FrameCvars, FrameState, MainLoop
     from quake2.engine.messages import SizeBuffer
+    from quake2.engine.netchan import Netchan
+    from quake2.engine.player_movement import PlayerMovement
     from quake2.engine.printing import ConsoleOutput
     from quake2.engine.rand import Kiss
     from quake2.engine.zone import Zone
     from quake2.platform.network import Network
     from quake2.platform.system import Platform
+    from quake2.server.main import Server
 
 
 @dataclass(slots=True)
@@ -70,7 +74,7 @@ class Engine:
         (Yamagi's CM_ functions)."""
         from quake2.engine.collision import CollisionModel
 
-        return CollisionModel()
+        return CollisionModel(self)
 
     @functools.cached_property
     def net_message(self) -> SizeBuffer:
@@ -95,7 +99,7 @@ class Engine:
         """The search path, the game directory and the open files."""
         from quake2.engine.filesystem import EngineFileSystem
 
-        return EngineFileSystem()
+        return EngineFileSystem(self)
 
     @functools.cached_property
     def frame_cvars(self) -> FrameCvars:
@@ -103,6 +107,29 @@ class Engine:
         from quake2.engine.frame import FrameCvars
 
         return FrameCvars()
+
+    @functools.cached_property
+    def loop(self) -> MainLoop:
+        """The start-up and the frames."""
+        from quake2.engine.frame import MainLoop
+
+        return MainLoop(self)
+
+    @functools.cached_property
+    def netchan(self) -> Netchan:
+        """The network channels' sending and receiving, and where the last
+        packet came from."""
+        from quake2.engine.netchan import Netchan
+
+        return Netchan(self)
+
+    @functools.cached_property
+    def movement(self) -> PlayerMovement:
+        """The player's movement, which the client and the server take
+        turns with."""
+        from quake2.engine.player_movement import PlayerMovement
+
+        return PlayerMovement(self)
 
     @functools.cached_property
     def frame_state(self) -> FrameState:
@@ -123,7 +150,7 @@ class Engine:
         """Where printing goes: the console, stdout, the log and redirects."""
         from quake2.engine.printing import ConsoleOutput
 
-        return ConsoleOutput()
+        return ConsoleOutput(self)
 
     @functools.cached_property
     def random(self) -> Kiss:
@@ -137,7 +164,7 @@ class Engine:
         """The sockets and the loopback."""
         from quake2.platform.network import Network
 
-        return Network()
+        return Network(self)
 
     @functools.cached_property
     def platform(self) -> Platform:
@@ -145,6 +172,25 @@ class Engine:
         from quake2.platform.system import Platform
 
         return Platform()
+
+    # The client and the server the engine runs: the process's (Yamagi's
+    # engine is linked with one of each). Reached here, so the engine's
+    # modules don't import theirs.
+
+    @functools.cached_property
+    def client(self) -> Client:
+        """The client: started, run each frame and told of errors and game
+        changes."""
+        from quake2.client import main
+
+        return main.client
+
+    @functools.cached_property
+    def server(self) -> Server:
+        """The server: started, run each frame and shut down on errors."""
+        from quake2.server import main
+
+        return main.server
 
     def register_cvar_commands(self) -> None:
         """Clears the cvars, and adds their console commands (set, cvarlist, ...)."""
@@ -185,8 +231,7 @@ def _hooks() -> EngineHooks:
         return system.milliseconds()
 
     def forward_to_server() -> None:
-        from quake2.client import network
-        network.forward_to_server()
+        engine.client.connection.forward_to_server()
 
     return EngineHooks(print_, fatal_error, server_running, game_changed, user_game_changed,
                        load_file, milliseconds, forward_to_server)

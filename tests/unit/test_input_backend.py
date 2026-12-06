@@ -6,7 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client import main
+from quake2.client import keyboard, main
 from quake2.platform import windowing
 from quake2.platform.keys import Keycode, KeyMod, MouseButton, Scancode
 from quake2.client import key_numbers as kb
@@ -25,6 +25,7 @@ def backend(monkeypatch):
     backend.cvars = {name: value(float(default) if name != "joy_haptic_filter" else 0)
                      for name, default, _ in sdl2.CVARS}
     backend.mouse_avail = True
+    backend.client = main.client
     monkeypatch.setattr(sdl2, "backend", backend)
     return backend
 
@@ -36,12 +37,12 @@ def events(monkeypatch, backend):
     monkeypatch.setattr(windowing, "system", system)
     queue = system.events
     got = []
-    monkeypatch.setattr(sdl2.cl_keyboard, "key_event",
-                        lambda key, down, special: got.append((key, down)))
-    monkeypatch.setattr(sdl2.cl_keyboard, "char_event", lambda c: got.append(chr(c)))
-    monkeypatch.setattr(sdl2.main, "cls", SimpleNamespace(
+    monkeypatch.setattr(keyboard.Keys, "key_event",
+                        lambda self, key, down, special: got.append((key, down)))
+    monkeypatch.setattr(keyboard.Keys, "char_event", lambda self, c: got.append(chr(c)))
+    monkeypatch.setattr(main.client, "persistent", SimpleNamespace(
         key_dest=sdl2.state.KeyDest.GAME))
-    monkeypatch.setattr(sdl2.main.client, "cvars", SimpleNamespace(paused=value(0)))
+    monkeypatch.setattr(main.client, "cvars", SimpleNamespace(paused=value(0)))
     monkeypatch.setattr(sdl2.vid.video, "cvars",
                         sdl2.vid.VideoCvars(gamma=value(1), fullscreen=value(0), renderer=None))
     monkeypatch.setattr(sdl2.window.game_window, "grab_input", lambda grab: None)
@@ -100,7 +101,7 @@ def test_wheel_presses_and_releases(events, backend):
 @pytest.fixture
 def view(monkeypatch):
     cl = SimpleNamespace(viewangles=[0.0, 0.0, 0.0])
-    monkeypatch.setattr(sdl2.main, "cl", cl)
+    monkeypatch.setattr(main.client, "level", cl)
     held = set()
     monkeypatch.setattr(main.client, "controls", SimpleNamespace(held=held.__contains__))
     return SimpleNamespace(angles=cl.viewangles, held=held)

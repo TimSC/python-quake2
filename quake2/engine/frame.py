@@ -7,23 +7,22 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import sys
 from dataclasses import dataclass
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
-from quake2.client import keyboard, main, screen
 from quake2.client.vid import vid
 from quake2.engine import (
     errors,
     frame_timing,
-    netchan,
     printing,
     protocol,
     rand,
     shared,
 )
 from quake2.engine import text as stringlib
-from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.server import main as sv_main
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 HELP_ARGS = ("--help", "-h", "-help", "-?", "/?")
 
@@ -89,6 +88,7 @@ class FrameState:
     is_portable: bool = False  # -portable: everything written next to the program
     user_given_game: str = ""  # the game the command line asked for
     quit_next_frame: bool = False  # for the signal handlers
+    server_state: int = 0  # the server's state, as the server last set it
     log_stats_file: TextIO | None = None
     # host_speeds' times, in milliseconds
     time_before_game: int = 0
@@ -114,236 +114,237 @@ def check_for_help(argv: list[str]) -> bool:
     return True
 
 
-def add_early_commands(clear: bool) -> None:
-    """Queues the command line's "+set name value" (before the client and
-    server start), removing them from the arguments if clear."""
-    line = engine.command_line
-    i = 0
-    while i < line.count:
-        if line.get(i) != "+set":
+class MainLoop:
+    """The engine's start-up and frames: the subsystems started early to
+    late, then each frame's timing, server frame and client frame."""
+
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
+
+    def add_early_commands(self, clear: bool) -> None:
+        """Queues the command line's "+set name value" (before the client and
+        server start), removing them from the arguments if clear."""
+        line = self.engine.command_line
+        i = 0
+        while i < line.count:
+            if line.get(i) != "+set":
+                i += 1
+                continue
+            self.engine.commands.add_text(f"set {line.get(i + 1)} {line.get(i + 2)}\n")
+            if clear:
+                for j in range(i, i + 3):
+                    line.clear(j)
+            i += 3
+
+    def add_late_commands(self) -> bool:
+        """Queues the command line's other + commands (e.g. +map base1); each runs
+        to the next + or " -". Returns whether there were any."""
+        line = self.engine.command_line
+        text = " ".join(line.get(i) for i in range(1, line.count))
+        if not text:
+            return False
+        found = False
+        i = 0
+        while i < len(text) - 1:
+            if text[i] == "+":
+                i += 1
+                j = i
+                while (j < len(text) and text[j] != "+"
+                       and not (text[j] == "-" and text[j - 1] == " ")):
+                    j += 1
+                self.engine.commands.add_text(text[i:j] + "\n")
+                found = True
+                i = j - 1
             i += 1
-            continue
-        engine.commands.add_text(f"set {line.get(i + 1)} {line.get(i + 2)}\n")
-        if clear:
-            for j in range(i, i + 3):
-                line.clear(j)
-        i += 3
+        return found
 
+    def exec_configs(self, game_start_up: bool) -> None:
+        for name in ("default.cfg", "yq2.cfg", "config.cfg", "autoexec.cfg"):
+            self.engine.commands.add_text(f"exec {name}\n")
+        if game_start_up:
+            # the command line's +set only at the start
+            self.add_early_commands(True)
+        self.engine.commands.execute()
 
-def add_late_commands() -> bool:
-    """Queues the command line's other + commands (e.g. +map base1); each runs
-    to the next + or " -". Returns whether there were any."""
-    line = engine.command_line
-    text = " ".join(line.get(i) for i in range(1, line.count))
-    if not text:
-        return False
-    found = False
-    i = 0
-    while i < len(text) - 1:
-        if text[i] == "+":
-            i += 1
-            j = i
-            while j < len(text) and text[j] != "+" and not (text[j] == "-" and text[j - 1] == " "):
-                j += 1
-            engine.commands.add_text(text[i:j] + "\n")
-            found = True
-            i = j - 1
-        i += 1
-    return found
+    def init(self) -> None:
+        """The subsystems, early to late; then the command line's + commands, or
+        the demo loop (or the dedicated server). A Com_Error here ends the
+        program."""
+        cvars = self.engine.frame_cvars
+        state = self.engine.frame_state
+        if check_for_help(sys.argv):
+            sys.exit(1)
+        build_string()
+        rand.randk_seed()
+        self.engine.memory.clear()
 
+        # the early subsystems
+        self.engine.command_line.load(sys.argv)
+        printing.print_byte_order()
+        self.engine.commands.text = ""
+        self.engine.commands.register_builtins()
+        self.engine.register_cvar_commands()
+        self.engine.client.keys.init()
 
-def exec_configs(game_start_up: bool) -> None:
-    for name in ("default.cfg", "yq2.cfg", "config.cfg", "autoexec.cfg"):
-        engine.commands.add_text(f"exec {name}\n")
-    if game_start_up:
-        # the command line's +set only at the start
-        add_early_commands(True)
-    engine.commands.execute()
+        # the early commands twice: a basedir or cddir before the configs, and
+        # the other settings after them
+        self.add_early_commands(False)
+        self.engine.commands.execute()
 
+        # the game the command line asked for
+        game_cvar = self.engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
+        state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
 
-def init() -> None:
-    """The subsystems, early to late; then the command line's + commands, or
-    the demo loop (or the dedicated server). A Com_Error here ends the
-    program."""
-    cvars = engine.frame_cvars
-    state = engine.frame_state
-    if check_for_help(sys.argv):
-        sys.exit(1)
-    build_string()
-    rand.randk_seed()
-    engine.memory.clear()
+        self.engine.filesystem.init()  # after the cvars
+        self.exec_configs(True)
+        self.engine.commands.add_command("z_stats", self.engine.memory.print_stats)
 
-    # the early subsystems
-    engine.command_line.load(sys.argv)
-    printing.print_byte_order()
-    engine.commands.text = ""
-    engine.commands.register_builtins()
-    engine.register_cvar_commands()
-    keyboard.init()
+        get = self.engine.cvars.get
+        cvars.cl_maxfps = get("cl_maxfps", "-1", shared.CVAR_ARCHIVE)
+        cvars.developer = get("developer", "0", 0)
+        cvars.fixedtime = get("fixedtime", "0", 0)
+        self.engine.output.color_terminal = get("colorterminal", "1", shared.CVAR_ARCHIVE)
+        self.engine.output.logfile_active = get("logfile", "1", shared.CVAR_ARCHIVE)
+        cvars.modder = get("modder", "0", 0)
+        cvars.timescale = get("timescale", "1", 0)
+        version = (f"{protocol.YQ2VERSION} {protocol.YQ2ARCH} {protocol.BUILD_DATE} "
+                   f"{protocol.YQ2OSTYPE}")
+        get("version", version, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
+        cvars.busywait = get("busywait", "1", shared.CVAR_ARCHIVE)
+        cvars.cl_async = get("cl_async", "1", shared.CVAR_ARCHIVE)
+        cvars.timedemo = get("timedemo", "0", 0)
+        cvars.dedicated = get("dedicated", "0", shared.CVAR_NOSET)
+        cvars.vid_maxfps = get("vid_maxfps", "300", shared.CVAR_ARCHIVE)
+        cvars.host_speeds = get("host_speeds", "0", 0)
+        cvars.log_stats = get("log_stats", "0", 0)
+        cvars.showtrace = get("showtrace", "0", 0)
 
-    # the early commands twice: a basedir or cddir before the configs, and
-    # the other settings after them
-    add_early_commands(False)
-    engine.commands.execute()
+        # the client's "quit" isn't there when dedicated
+        if cvars.dedicated.value:
+            self.engine.commands.add_command("quit", printing.quit_game)
 
-    # the game the command line asked for
-    game_cvar = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO)
-    state.user_given_game = (game_cvar.string or "")[:shared.MAX_QPATH - 1]
+        # the late subsystems
+        self.engine.netchan.init()
+        self.engine.server.init()
+        self.engine.client.init()
 
-    engine.filesystem.init()  # after the cvars
-    exec_configs(True)
-    engine.commands.add_command("z_stats", engine.memory.print_stats)
+        if not self.add_late_commands():
+            # the demo loop, or the dedicated server
+            self.engine.commands.add_text("dedicated_start\n" if cvars.dedicated.value else "d1\n")
+            self.engine.commands.execute()
+        else:
+            # the user asked for something explicit: drop the loading plaque
+            self.engine.client.screen.end_loading_plaque()
 
-    get = engine.cvars.get
-    cvars.cl_maxfps = get("cl_maxfps", "-1", shared.CVAR_ARCHIVE)
-    cvars.developer = get("developer", "0", 0)
-    cvars.fixedtime = get("fixedtime", "0", 0)
-    engine.output.color_terminal = get("colorterminal", "1", shared.CVAR_ARCHIVE)
-    engine.output.logfile_active = get("logfile", "1", shared.CVAR_ARCHIVE)
-    cvars.modder = get("modder", "0", 0)
-    cvars.timescale = get("timescale", "1", 0)
-    version = (f"{protocol.YQ2VERSION} {protocol.YQ2ARCH} {protocol.BUILD_DATE} "
-               f"{protocol.YQ2OSTYPE}")
-    get("version", version, shared.CVAR_SERVERINFO | shared.CVAR_NOSET)
-    cvars.busywait = get("busywait", "1", shared.CVAR_ARCHIVE)
-    cvars.cl_async = get("cl_async", "1", shared.CVAR_ARCHIVE)
-    cvars.timedemo = get("timedemo", "0", 0)
-    cvars.dedicated = get("dedicated", "0", shared.CVAR_NOSET)
-    cvars.vid_maxfps = get("vid_maxfps", "300", shared.CVAR_ARCHIVE)
-    cvars.host_speeds = get("host_speeds", "0", 0)
-    cvars.log_stats = get("log_stats", "0", 0)
-    cvars.showtrace = get("showtrace", "0", 0)
+        printing.printf(f"==== {protocol.APPNAME} Initialized ====\n\n")
+        printing.printf("*************************************\n\n")
 
-    # the client's "quit" isn't there when dedicated
-    if cvars.dedicated.value:
-        engine.commands.add_command("quit", printing.quit_game)
+    def main_loop(self) -> None:
+        """The frames, for ever (system.main runs it after init)."""
+        cvars = self.engine.frame_cvars
+        state = self.engine.frame_state
+        oldtime = system.microseconds()
+        while True:
+            if not cvars.timedemo.value:
+                # throttle the game a little bit
+                if cvars.busywait.value:
+                    spintime = system.microseconds()
+                    # Yamagi runs a CPU pause hint in this spin
+                    while system.microseconds() - spintime < 5:
+                        pass
+                else:
+                    system.sleep(5000)
+            newtime = system.microseconds()
+            state.curtime = int(newtime // 1000)
+            self.run_frame(newtime - oldtime)
+            oldtime = newtime
 
-    # the late subsystems
-    netchan.init()
-    sv_main.init()
-    main.init()
-
-    if not add_late_commands():
-        # the demo loop, or the dedicated server
-        engine.commands.add_text("dedicated_start\n" if cvars.dedicated.value else "d1\n")
-        engine.commands.execute()
-    else:
-        # the user asked for something explicit: drop the loading plaque
-        screen.end_loading_plaque()
-
-    printing.printf(f"==== {protocol.APPNAME} Initialized ====\n\n")
-    printing.printf("*************************************\n\n")
-
-
-def main_loop() -> None:
-    """The frames, for ever (system.main runs it after init)."""
-    cvars = engine.frame_cvars
-    state = engine.frame_state
-    oldtime = system.microseconds()
-    while True:
-        if not cvars.timedemo.value:
-            # throttle the game a little bit
-            if cvars.busywait.value:
-                spintime = system.microseconds()
-                # Yamagi runs a CPU pause hint in this spin
-                while system.microseconds() - spintime < 5:
-                    pass
-            else:
-                system.sleep(5000)
-        newtime = system.microseconds()
-        state.curtime = int(newtime // 1000)
-        run_frame(newtime - oldtime)
-        oldtime = newtime
-
-
-def _update_log_stats() -> None:
-    cvars = engine.frame_cvars
-    state = engine.frame_state
-    if not cvars.log_stats.modified:
-        return
-    cvars.log_stats.modified = False
-    if state.log_stats_file:
-        state.log_stats_file.close()
-        state.log_stats_file = None
-    if cvars.log_stats.value:
-        try:
-            state.log_stats_file = open("stats.log", "w")
-        except OSError:
-            state.log_stats_file = None
+    def _update_log_stats(self) -> None:
+        cvars = self.engine.frame_cvars
+        state = self.engine.frame_state
+        if not cvars.log_stats.modified:
+            return
+        cvars.log_stats.modified = False
         if state.log_stats_file:
-            state.log_stats_file.write("entities,dlights,parts,frame time\n")
+            state.log_stats_file.close()
+            state.log_stats_file = None
+        if cvars.log_stats.value:
+            try:
+                state.log_stats_file = open("stats.log", "w")
+            except OSError:
+                state.log_stats_file = None
+            if state.log_stats_file:
+                state.log_stats_file.write("entities,dlights,parts,frame time\n")
 
+    def run_frame(self, usec: int) -> None:
+        """One pass of the loop: the server frame and the client frame, when
+        their rates (frame_timing) say they're due. A drop error ends the frame
+        (the C's longjmp to abortframe)."""
+        # the signal handlers' quit
+        cvars = self.engine.frame_cvars
+        state = self.engine.frame_state
+        if state.quit_next_frame:
+            self.engine.commands.add_text("quit")
+        try:
+            self._update_log_stats()
 
-def run_frame(usec: int) -> None:
-    """One pass of the loop: the server frame and the client frame, when
-    their rates (frame_timing) say they're due. A drop error ends the frame
-    (the C's longjmp to abortframe)."""
-    # the signal handlers' quit
-    cvars = engine.frame_cvars
-    state = engine.frame_state
-    if state.quit_next_frame:
-        engine.commands.add_text("quit")
-    try:
-        _update_log_stats()
+            # timing debug crap, just for historical reasons
+            if cvars.fixedtime.value:
+                usec = int(cvars.fixedtime.value)
+            elif cvars.timescale.value:
+                usec = int(usec * cvars.timescale.value)
 
-        # timing debug crap, just for historical reasons
-        if cvars.fixedtime.value:
-            usec = int(cvars.fixedtime.value)
-        elif cvars.timescale.value:
-            usec = int(usec * cvars.timescale.value)
+            if cvars.showtrace.value:
+                world = self.engine.collision
+                printing.printf("%4i traces  %4i points\n", world.trace_count,
+                                world.point_contents_count)
+                world.trace_count = 0
+                world.brush_trace_count = 0
+                world.point_contents_count = 0
 
-        if cvars.showtrace.value:
-            world = engine.collision
-            printing.printf("%4i traces  %4i points\n", world.trace_count,
-                            world.point_contents_count)
-            world.trace_count = 0
-            world.brush_trace_count = 0
-            world.point_contents_count = 0
+            # 1 to 999 frames rendered a second (the client's frame time is a
+            # millisecond at least), 250 packets
+            if cvars.vid_maxfps.value > 999 or cvars.vid_maxfps.value < 1:
+                self.engine.cvars.set_value("vid_maxfps", 999)
+            if cvars.cl_maxfps.value > 250:
+                self.engine.cvars.set_value("cl_maxfps", 250)
 
-        # 1 to 999 frames rendered a second (the client's frame time is a
-        # millisecond at least), 250 packets
-        if cvars.vid_maxfps.value > 999 or cvars.vid_maxfps.value < 1:
-            engine.cvars.set_value("vid_maxfps", 999)
-        if cvars.cl_maxfps.value > 250:
-            engine.cvars.set_value("cl_maxfps", 250)
+            vsync = vid.is_vsync_active()
+            is_async = cvars.cl_async.value != 0.0
+            rfps, pfps = frame_timing.target_rates(vsync, vid.refresh_rate() if vsync else 0,
+                                                   cvars.vid_maxfps.value, cvars.cl_maxfps.value,
+                                                   is_async)
+            clock = self.engine.clock
+            packetframe, renderframe = clock.advance(usec, rfps, pfps, bool(cvars.timedemo.value),
+                                                     is_async)
 
-        vsync = vid.is_vsync_active()
-        is_async = cvars.cl_async.value != 0.0
-        rfps, pfps = frame_timing.target_rates(vsync, vid.refresh_rate() if vsync else 0,
-                                               cvars.vid_maxfps.value, cvars.cl_maxfps.value,
-                                               is_async)
-        clock = engine.clock
-        packetframe, renderframe = clock.advance(usec, rfps, pfps, bool(cvars.timedemo.value),
-                                                 is_async)
+            # the dedicated server's terminal console
+            while s := system.console_input():
+                self.engine.commands.add_text(f"{s}\n")
+            self.engine.commands.execute()
 
-        # the dedicated server's terminal console
-        while s := system.console_input():
-            engine.commands.add_text(f"{s}\n")
-        engine.commands.execute()
+            speeds = cvars.host_speeds.value
+            time_before = system.milliseconds() if speeds else 0
+            if packetframe:
+                self.engine.server.run_frame(clock.server_delta)
+                clock.server_ran()
+            time_between = system.milliseconds() if speeds else 0
+            if packetframe or renderframe:
+                self.engine.client.run_frame(clock.packet_delta, clock.render_delta,
+                                             clock.client_delta, packetframe, renderframe)
+                clock.client_ran()
+            if speeds:
+                time_after = system.milliseconds()
+                game = state.time_after_game - state.time_before_game
+                ref = state.time_after_ref - state.time_before_ref
+                printing.printf("all:%3i sv:%3i gm:%3i cl:%3i rf:%3i\n",
+                                time_after - time_before, time_between - time_before - game,
+                                game, time_after - time_between - ref, ref)
 
-        speeds = cvars.host_speeds.value
-        time_before = system.milliseconds() if speeds else 0
-        if packetframe:
-            sv_main.run_frame(clock.server_delta)
-            clock.server_ran()
-        time_between = system.milliseconds() if speeds else 0
-        if packetframe or renderframe:
-            main.run_frame(clock.packet_delta, clock.render_delta, clock.client_delta,
-                              packetframe, renderframe)
-            clock.client_ran()
-        if speeds:
-            time_after = system.milliseconds()
-            game = state.time_after_game - state.time_before_game
-            ref = state.time_after_ref - state.time_before_ref
-            printing.printf("all:%3i sv:%3i gm:%3i cl:%3i rf:%3i\n",
-                                time_after - time_before, time_between - time_before - game, game,
-                                time_after - time_between - ref, ref)
+            clock.frame_done(packetframe, renderframe)
+        except errors.DropError:
+            return
 
-        clock.frame_done(packetframe, renderframe)
-    except errors.DropError:
-        return
-
-
-def shutdown() -> None:
-    """Nothing yet: the C's filesystem, cvar, key and command shutdowns
-    aren't needed in Python."""
+    def shutdown(self) -> None:
+        """Nothing yet: the C's filesystem, cvar, key and command shutdowns
+        aren't needed in Python."""

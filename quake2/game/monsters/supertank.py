@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -20,7 +20,7 @@ from quake2.engine.monster_flashes import (
     MZ2_SUPERTANK_ROCKET_3,
 )
 from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, Multicast, TempEvent
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -42,28 +42,31 @@ from quake2.game.monsters.common import monster_fire_bullet, monster_fire_rocket
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain1="bosstank/btkpain1.wav", pain2="bosstank/btkpain2.wav",
                 pain3="bosstank/btkpain3.wav", death="bosstank/btkdeth1.wav",
                 search1="bosstank/btkunqv1.wav", search2="bosstank/btkunqv2.wav",
                 tread="bosstank/btkengn1.wav")
 
 
-def tread_sound(self: Any) -> None:
+def tread_sound(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.tread, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.tread, 1, ATTN_NORM, 0)
 
 
-def supertank_search(self: Any) -> None:
+def supertank_search(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() < 0.5:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
 
 
-def supertank_stand(self: Any) -> None:
+def supertank_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = supertank_move_stand
@@ -75,13 +78,13 @@ def supertank_forward(self: Any) -> None:
     self.monsterinfo.currentmove = supertank_move_forward
 
 
-def supertank_walk(self: Any) -> None:
+def supertank_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = supertank_move_forward
 
 
-def supertank_run(self: Any) -> None:
+def supertank_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -90,10 +93,10 @@ def supertank_run(self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_run
 
 
-def supertank_reattack1(self: Any) -> None:
+def supertank_reattack1(game: "Game", self: Any) -> None:
     if not self:
         return
-    if ai.visible(self, self.enemy):
+    if ai.visible(game, self, self.enemy):
         if local.random() < 0.9:
             self.monsterinfo.currentmove = supertank_move_attack1
         else:
@@ -102,37 +105,37 @@ def supertank_reattack1(self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_end_attack1
 
 
-def supertank_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def supertank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
         if local.random() < 0.2:
             return
     # Don't go into pain if he's firing his rockets
-    if main.game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= local.SKILL_HARD:
         if supertank_frames.FRAME_attak2_1 <= self.s.frame <= supertank_frames.FRAME_attak2_14:
             return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 10:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = supertank_move_pain1
     elif damage <= 25:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = supertank_move_pain2
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = supertank_move_pain3
 
 
-def supertank_rocket(self: Any) -> None:
+def supertank_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -152,10 +155,10 @@ def supertank_rocket(self: Any) -> None:
     vec[2] += self.enemy.viewheight
     vectors.vector_subtract(vec, start, dir)
     vectors.vector_normalize(dir)
-    monster_fire_rocket(self, start, dir, 50, 500, flash_number)
+    monster_fire_rocket(game, self, start, dir, 50, 500, flash_number)
 
 
-def supertank_machine_gun(self: Any) -> None:
+def supertank_machine_gun(game: "Game", self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -175,11 +178,12 @@ def supertank_machine_gun(self: Any) -> None:
         vec[2] += self.enemy.viewheight
         vectors.vector_subtract(vec, start, forward)
         vectors.vector_normalize(forward)
-    monster_fire_bullet(self, start, forward, 6, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
+    monster_fire_bullet(game, self, start, forward, 6, 4, DEFAULT_BULLET_HSPREAD,
+                        DEFAULT_BULLET_VSPREAD,
                         flash_number)
 
 
-def supertank_attack(self: Any) -> None:
+def supertank_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
@@ -197,7 +201,7 @@ def supertank_attack(self: Any) -> None:
             self.monsterinfo.currentmove = supertank_move_attack2
 
 
-def supertank_dead(self: Any) -> None:
+def supertank_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-60, -60, 0)
@@ -205,10 +209,10 @@ def supertank_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def boss_explode(self: Any) -> None:
+def boss_explode(game: "Game", self: Any) -> None:
     org = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -244,40 +248,41 @@ def boss_explode(self: Any) -> None:
     elif _switch == 8:
         self.s.sound = 0
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", 500, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", 500, GIB_ORGANIC)
         for _ in range(8):
-            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", 500, GIB_METALLIC)
-        throw_gib(self, "models/objects/gibs/chest/tris.md2", 500, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/gear/tris.md2", 500, GIB_METALLIC)
+            throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", 500, GIB_METALLIC)
+        throw_gib(game, self, "models/objects/gibs/chest/tris.md2", 500, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/gear/tris.md2", 500, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
-    main.game.gi.write_byte(SVC_TEMP_ENTITY)
-    main.game.gi.write_byte(TempEvent.EXPLOSION1)
-    main.game.gi.write_position(org)
-    main.game.gi.multicast(self.s.origin, Multicast.PVS)
-    self.nextthink = main.game.level.time + 0.1
+    game.gi.write_byte(SVC_TEMP_ENTITY)
+    game.gi.write_byte(TempEvent.EXPLOSION1)
+    game.gi.write_position(org)
+    game.gi.multicast(self.s.origin, Multicast.PVS)
+    self.nextthink = game.level.time + 0.1
 
 
-def supertank_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def supertank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                  point: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_NO
     self.count = 0
     self.monsterinfo.currentmove = supertank_move_death
 
 
-def spawn_monster_supertank(self: Any) -> None:
+def spawn_monster_supertank(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    sounds.load()
+    sounds.load(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/boss1/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/boss1/tris.md2")
     self.mins[:] = (-64, -64, 0)
     self.maxs[:] = (64, 64, 112)
     self.health = 1500
@@ -293,10 +298,10 @@ def spawn_monster_supertank(self: Any) -> None:
     self.monsterinfo.search = supertank_search
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = supertank_move_stand
     self.monsterinfo.scale = supertank_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
 # the moves

@@ -10,19 +10,22 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from q2data import FormatError, pictures
 from q2data import cinematic as q2cinematic
 from q2data import pcx as q2pcx
-from quake2.client import main, screen, state
+from quake2.client import state
 from quake2.client.input import sdl2
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared, text
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 FRAME_RATE = q2cinematic.FRAMES_PER_SECOND
 STILL_EXTENSIONS = (".pcx", ".tga", ".jpg", ".png")
@@ -86,7 +89,8 @@ def letterbox(screen_width: int, screen_height: int, width: int,
 class Cinematic:
     """The cinematic or still picture being shown."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.sound_rate = 0
         self.sound_width = 0  # bytes a sample
         self.sound_channels = 0
@@ -102,7 +106,7 @@ class Cinematic:
         self.force43: Any = None  # the cin_force43 cvar (made by cl_main)
 
     def stop(self) -> None:
-        cl = main.cl
+        cl = self.client.level
         cl.cinematic_time = 0  # done
         self.pic = None
         self.pic_pending = None
@@ -116,18 +120,17 @@ class Cinematic:
         # back down to 11 kHz sound if needed
         if self.restart_sound:
             self.restart_sound = False
-            main.snd_restart()
+            self.client.snd_restart()
 
-    @staticmethod
-    def finish() -> None:
+    def finish(self) -> None:
         """The cinematic ended or was skipped: tells the server to go on."""
-        message = main.cls.netchan.message
+        message = self.client.persistent.netchan.message
         message.write_byte(protocol.ClcOp.STRINGCMD)
-        message.append_text(f"nextserver {main.cl.server_count}\n")
+        message.append_text(f"nextserver {self.client.level.server_count}\n")
 
     def _read_frame(self) -> bytes | None:
         """The next frame's pixels, playing its sound; None at the end."""
-        cl = main.cl
+        cl = self.client.level
         frame = self._next_frame()
         if frame is None:
             return None
@@ -136,7 +139,7 @@ class Cinematic:
             cl.cinematic_palette_active = 0
         # 16-bit samples stay little-endian bytes, as S_RawSamples takes them
         count = q2cinematic.frame_sample_count(cl.cinematic_frame, self.sound_rate)
-        main.client.sound.raw_samples(count, self.sound_rate, self.sound_width,
+        self.client.sound.raw_samples(count, self.sound_rate, self.sound_width,
                                       self.sound_channels,
                                    frame.samples, engine.cvars.value("s_volume"))
         for warning in frame.warnings:
@@ -151,19 +154,18 @@ class Cinematic:
             self._read_error(err)
             return None
 
-    @staticmethod
-    def _read_error(err: FormatError) -> None:
+    def _read_error(self, err: FormatError) -> None:
         """Quake II's errors for a bad cinematic: a frame size out of range
         drops to the console; the file ending mid-frame is fatal (FS_Read)."""
         if str(err) == "Bad compressed frame size":
             printing.error(shared.ERR_DROP, "Bad compressed frame size")
-        name = engine.filesystem.handle(main.cl.cinematic_file).name
+        name = engine.filesystem.handle(self.client.level.cinematic_file).name
         printing.error(shared.ERR_FATAL, "%s: 0 bytes read from '%s'", "FS_Read", name)
 
     def run(self) -> None:
         """Moves on to the frame due now."""
-        cl = main.cl
-        cls = main.cls
+        cl = self.client.level
+        cls = self.client.persistent
         if cl.cinematic_time <= 0:
             self.stop()
             return
@@ -185,21 +187,20 @@ class Cinematic:
             self.stop()
             self.finish()
             cl.cinematic_time = 1  # so the loading plaque has a black screen behind it
-            screen.begin_loading_plaque()
+            self.client.screen.begin_loading_plaque()
             cl.cinematic_time = 0
 
-    @staticmethod
-    def _darkest_color() -> int:
+    def _darkest_color(self) -> int:
         """The darkest of the cinematic palette's first 255 colors."""
-        palette = np.frombuffer(bytes(main.cl.cinematic_palette[:765]), dtype=np.uint8)
+        palette = np.frombuffer(bytes(self.client.level.cinematic_palette[:765]), dtype=np.uint8)
         return int(np.argmin(palette.reshape(255, 3).astype(int).sum(axis=1)))
 
     def draw(self) -> bool:
         """Draws the cinematic; True if one is showing (so the view isn't drawn)."""
-        cl = main.cl
+        cl = self.client.level
         if cl.cinematic_time <= 0:
             return False
-        if main.cls.key_dest == state.KeyDest.MENU:
+        if self.client.persistent.key_dest == state.KeyDest.MENU:
             # a blank screen while the menu is up
             vid.set_palette(None)
             cl.cinematic_palette_active = False
@@ -236,7 +237,7 @@ class Cinematic:
 
     def _show_still(self, name: str, extension: str) -> None:
         """A still picture: the high color ones first (r_retexturing), then the named one."""
-        cl = main.cl
+        cl = self.client.level
         base = name[:len(name) - len(extension)]
         candidates = []
         if engine.cvars.get("r_retexturing", "1", shared.CVAR_ARCHIVE).value:
@@ -251,8 +252,8 @@ class Cinematic:
                 break
         cl.cinematic_frame = -1
         cl.cinematic_time = 1
-        screen.end_loading_plaque()
-        main.cls.state = state.ConnectionState.ACTIVE
+        self.client.screen.end_loading_plaque()
+        self.client.persistent.state = state.ConnectionState.ACTIVE
         if still is None:
             self.pic = None
             printing.printf("%s not found.\n", name)
@@ -265,11 +266,11 @@ class Cinematic:
 
     def play(self, name: str) -> None:
         """Starts a cinematic (``video/<name>``) or a still picture (``pics/<name>``)."""
-        cl = main.cl
-        sdl2.flush_queue()
+        cl = self.client.level
+        sdl2.backend.flush_queue()
         self.abort_time = INT_MAX
         # no background music
-        main.client.music.stop()
+        self.client.music.stop()
         cl.cinematic_frame = 0
         dot = name.find(".")
         extension = name[dot:] if dot >= 0 else ""
@@ -283,9 +284,9 @@ class Cinematic:
             self.finish()
             cl.cinematic_time = 0  # done
             return
-        screen.end_loading_plaque()
+        self.client.screen.end_loading_plaque()
         self.color_bits = 8
-        main.cls.state = state.ConnectionState.ACTIVE
+        self.client.persistent.state = state.ConnectionState.ACTIVE
         file = cl.cinematic_file
         try:
             self.reader = q2cinematic.CinematicReader(

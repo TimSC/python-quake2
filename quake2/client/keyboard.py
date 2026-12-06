@@ -9,18 +9,21 @@ The mouse buttons, wheel and gamepad buttons are keys too.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from quake2.client import console as cl_console
 from quake2.client import key_numbers as kb
-from quake2.client import main, screen, state
+from quake2.client import state
 from quake2.client.input import sdl2
-from quake2.client.menu import main_menu, menu
 from quake2.engine import filesystem, printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 _SCANCODE_KEYS = (
     "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z MINUS EQUALS LEFTBRACKET "
@@ -152,11 +155,13 @@ def gamepad_key_name(key: int) -> str:
 class Keys:
     """The bindings, and the keys held down."""
 
+    client: "Client" = field(repr=False, compare=False)
     bindings: list[str | None] = field(default_factory=lambda: [None] * kb.K_LAST)
     down: list[bool] = field(default_factory=lambda: [False] * kb.K_LAST)
     repeats: list[int] = field(default_factory=lambda: [0] * kb.K_LAST)  # >1: autorepeating
     # the keys held, for the intermission's "press any key" (BUTTON_ANY)
     any_down: int = 0
+    unbindall: Any = None  # the cfg_unbindall cvar: config.cfg starts with unbindall
 
     def bind(self, key: int, command: str) -> None:
         """Binds a key to a command; "" unbinds it."""
@@ -167,6 +172,356 @@ class Keys:
         self.repeats[:] = [0] * kb.K_LAST
         self.down[:] = [False] * kb.K_LAST
 
+    def in_console(self) -> bool:
+        """Whether typing goes to the console: it's down, or full screen while not in a game."""
+        cls = self.client.persistent
+        return cls.key_dest == state.KeyDest.CONSOLE or (
+            cls.key_dest == state.KeyDest.GAME
+            and cls.state in (state.ConnectionState.DISCONNECTED,
+                              state.ConnectionState.CONNECTING))
+
+    def _complete_command(self) -> None:
+        command_line = self.client.command_line
+        cmd = engine.commands.complete(_without_slash(command_line.text))
+        if not cmd:
+            return
+        command_line.lines[command_line.edit] = ("/" + cmd)[:kb.MAXCMDLINE - 1]
+        command_line.cursor = len(cmd) + 1
+        if engine.commands.is_complete(cmd):
+            command_line.lines[command_line.edit] += " "
+            command_line.cursor += 1
+
+    def _complete_map_name(self) -> None:
+        command_line = self.client.command_line
+        text = _without_slash(command_line.text)
+        if not text.startswith("map "):
+            return
+        name = _complete_map(text[4:])
+        if name:
+            command_line.set(f"/map {name}"[:kb.MAXCMDLINE - 1])
+
+    def _enter_command(self) -> None:
+        """Runs the typed line: a command with or without a slash (no chat from the console)."""
+        command_line = self.client.command_line
+        engine.commands.add_text(_without_slash(command_line.text))
+        engine.commands.add_text("\n")
+        printing.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
+        command_line.submit()
+        if self.client.persistent.state == state.ConnectionState.DISCONNECTED:
+            self.client.screen.update_screen()  # show it now: the command may take a while
+
+    def _scroll(self, lines: int) -> None:
+        console = self.client.console
+        console.display = min(console.display + lines, console.current)
+
+    def _home(self) -> None:
+        command_line = self.client.command_line
+        if self.down[kb.K_CTRL]:
+            console = self.client.console
+            console.display = console.current - console.totallines + 10  # the top
+        else:
+            command_line.cursor = 0
+
+    def _end(self) -> None:
+        command_line = self.client.command_line
+        if self.down[kb.K_CTRL]:
+            self.client.console.display = self.client.console.current
+        else:
+            command_line.cursor = len(command_line.text)
+
+    def _console_ctrl_key(self, key: int) -> bool:
+        """Ctrl+L clears the console, Ctrl+C and Ctrl+X copy (and cut) and Ctrl+V pastes."""
+        command_line = self.client.command_line
+        if key == ord("l"):
+            engine.commands.add_text("clear\n")
+        elif key in (ord("c"), ord("x")):
+            if command_line.text:
+                if not sdl2.set_clipboard_text(command_line.text):
+                    printing.printf("Copy to clipboard failed.\n")
+                elif key == ord("x"):
+                    command_line.clear()
+        elif key == ord("v"):
+            pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
+            if pasted:
+                command_line.insert(pasted)
+        else:
+            return False
+        return True
+
+    def _console_key(self, key: int) -> None:
+        """Line editing and scrollback in the console."""
+        command_line = self.client.command_line
+        if key in KEYPAD_KEYS:
+            return  # they come as characters too
+        if self.down[kb.K_CTRL]:
+            if self._console_ctrl_key(key):
+                return
+            key = CTRL_EDIT_KEYS.get(key, key)
+        action = CONSOLE_KEY_ACTIONS.get(key)
+        if action:
+            action(self)
+        elif 32 <= key <= 127:
+            command_line.insert(chr(key))
+
+    def _chat_key(self, key: int) -> None:
+        """Typing a chat message; enter says it, escape drops it."""
+        chat = self.client.chat
+        cls = self.client.persistent
+        if key in (kb.K_ENTER, kb.K_KP_ENTER):
+            engine.commands.add_text('say_team "' if chat.team else 'say "')
+            engine.commands.add_text(chat.text)
+            engine.commands.add_text('"\n')
+            cls.key_dest = state.KeyDest.GAME
+            chat.clear()
+        elif key == kb.K_ESCAPE:
+            cls.key_dest = state.KeyDest.GAME
+            chat.clear()
+        elif key == kb.K_BACKSPACE:
+            if chat.cursor:
+                chat.text = chat.text[:chat.cursor - 1] + chat.text[chat.cursor:]
+                chat.cursor -= 1
+        elif key == kb.K_DEL:
+            chat.text = chat.text[:chat.cursor] + chat.text[chat.cursor + 1:]
+        elif key == kb.K_LEFTARROW:
+            chat.cursor = max(chat.cursor - 1, 0)
+        elif key == kb.K_HOME:
+            chat.cursor = 0
+        elif key == kb.K_END:
+            chat.cursor = len(chat.text)
+        elif key == kb.K_RIGHTARROW:
+            chat.cursor = min(chat.cursor + 1, len(chat.text))
+        elif 32 <= key <= 127 and len(chat.text) < kb.MAXCMDLINE - 1:
+            chat.text = chat.text[:chat.cursor] + chr(key) + chat.text[chat.cursor:]
+            chat.cursor += 1
+
+    def _bind(self) -> None:
+        argc = engine.commands.argc()
+        if argc < 2:
+            printing.printf("bind <key> [command] : attach a command to a key\n")
+            return
+        name = engine.commands.arg(1)
+        key = key_number(name)
+        if key == -1:
+            printing.printf('"%s" isn\'t a valid key\n', name)
+            return
+        if key in UNBINDABLE_KEYS:
+            # no warning for default.cfg's binds: it can't be changed
+            if engine.commands.done_with_default_cfg:
+                printing.printf('You can\'t bind the special key "%s"!\n', name)
+            return
+        if argc == 2:
+            if self.bindings[key]:
+                printing.printf('"%s" = "%s"\n', name, self.bindings[key])
+            else:
+                printing.printf('"%s" is not bound\n', name)
+            return
+        command = " ".join(engine.commands.arg(i) for i in range(2, argc))
+        self.bind(key, command[:BINDING_SIZE])
+
+    def _unbind(self) -> None:
+        if engine.commands.argc() != 2:
+            printing.printf("unbind <key> : remove commands from a key\n")
+            return
+        key = key_number(engine.commands.arg(1))
+        if key == -1:
+            printing.printf('"%s" isn\'t a valid key\n', engine.commands.arg(1))
+            return
+        self.bind(key, "")
+
+    def _unbind_all(self) -> None:
+        self.bindings[:] = [None] * kb.K_LAST
+
+    def _bind_list(self) -> None:
+        for key, command in enumerate(self.bindings):
+            if command:
+                printing.printf('%s "%s"\n', key_name(key), command)
+
+    def write_bindings(self, f: TextIO) -> None:
+        """The binds, for config.cfg."""
+        if self.unbindall.value:
+            f.write("unbindall\n")
+        for key, command in enumerate(self.bindings):
+            if command:
+                f.write(f'bind {key_name(key)} "{command}"\n')
+
+    def write_history(self) -> None:
+        command_line = self.client.command_line
+        path = _history_path()
+        try:
+            with open(path, "w", encoding="latin-1", errors="replace") as f:
+                f.writelines(line + "\n" for line in command_line.saved_lines())
+        except OSError:
+            printing.printf("Opening console history %s for writing failed!\n", path)
+
+    def read_history(self) -> None:
+        """Loads the console's history (once the game directory is known)."""
+        command_line = self.client.command_line
+        path = _history_path()
+        try:
+            with open(path, encoding="latin-1", errors="replace") as f:
+                lines = []
+                while len(lines) < kb.NUM_KEY_LINES:
+                    line = f.readline(kb.MAXCMDLINE - 1)  # as the C's fgets
+                    if not line:
+                        break
+                    lines.append(line.rstrip("\r\n"))
+        except OSError:
+            printing.dprintf("Opening console history %s for reading failed!\n", path)
+            return
+        command_line.load(lines)
+
+    def init(self) -> None:
+        command_line = self.client.command_line
+        command_line.lines[:] = [""] * kb.NUM_KEY_LINES
+        command_line.cursor = 0
+        self.unbindall = engine.cvars.get("cfg_unbindall", "1", shared.CVAR_ARCHIVE)
+        commands = {
+            "bind": self._bind,
+            "unbind": self._unbind,
+            "unbindall": self._unbind_all,
+            "bindlist": self._bind_list,
+        }
+        for name, command in commands.items():
+            engine.commands.add_command(name, command)
+
+    def char_event(self, key: int) -> None:
+        """A typed character: to the chat, the menu or the console."""
+        cls = self.client.persistent
+        if cls.key_dest == state.KeyDest.MESSAGE:
+            self._chat_key(key)
+        elif cls.key_dest == state.KeyDest.MENU:
+            self.client.menus.stack.keydown(key)
+        elif self.in_console():
+            self._console_key(key)
+
+    def _with_alt_selector(self, key: int) -> int:
+        """A gamepad button pressed with the alt selector held is its _ALT button.
+
+        Unless the button is the selector, or only the plain button is bound.
+        """
+        if not (sdl2.backend.joy_alt_selector
+                and kb.K_JOY_FIRST_BTN <= key < kb.K_JOY_FIRST_BTN_ALT):
+            return key
+        if self.bindings[key] == "+joyaltselector":
+            return key
+        alt = key + (kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN)
+        return alt if self.bindings[alt] is not None or self.bindings[key] is None else key
+
+    def _escape(self) -> None:
+        """Escape: puts the help computer away, drops the chat, goes up a menu, or opens it."""
+        cls = self.client.persistent
+        if self.client.level.frame.player_state.stats[shared.STAT_LAYOUTS] and (
+                cls.key_dest == state.KeyDest.GAME):
+            engine.commands.add_text("cmd putaway\n")
+        elif cls.key_dest == state.KeyDest.MESSAGE:
+            self._chat_key(kb.K_ESCAPE)
+        elif cls.key_dest == state.KeyDest.MENU:
+            self.client.menus.stack.keydown(kb.K_ESCAPE)
+        else:
+            self.client.menus.main_menus.open_main()  # pausing the game, or leaving the console
+
+    def _runs_binding(self, key: int) -> bool:
+        """Whether a key press runs its binding, rather than go to the menu or the console."""
+        cls = self.client.persistent
+        dest = cls.key_dest
+        if dest == state.KeyDest.MENU:
+            return key in MENU_KEYS
+        if dest == state.KeyDest.CONSOLE:
+            return key not in CONSOLE_KEYS
+        if dest == state.KeyDest.GAME:
+            return cls.state == state.ConnectionState.ACTIVE or key not in CONSOLE_KEYS
+        return False
+
+    def key_event(self, key: int, down: bool, special: bool) -> None:
+        """A key pressed or released.
+
+        Bindings starting with + are buttons: the press runs "+cmd key time"
+        and the release "-cmd key time", even in the console, so an action
+        started before it came down stops. ``special`` is a key that isn't
+        also sent as a character (to ``char_event``).
+        """
+        cls = self.client.persistent
+        time = system.milliseconds()
+        key = self._with_alt_selector(key)
+        self.down[key] = down
+
+        # any key but escape (and not with shift, the console's) ends a cinematic,
+        # once it has played a moment
+        if down and key != kb.K_ESCAPE and not self.down[kb.K_SHIFT]:
+            self.client.cinematic.abort_time = cls.realtime
+
+        if down:
+            self.repeats[key] += 1
+            if key not in REPEATING_KEYS and self.repeats[key] > 1:
+                return
+        else:
+            self.repeats[key] = 0
+
+        if down and self.down[kb.K_ALT] and key == kb.K_ENTER:
+            fullscreen = engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
+            engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
+            engine.commands.add_text("vid_restart\n")
+            return
+
+        if key == kb.K_CONSOLE or (self.down[kb.K_SHIFT] and key == kb.K_ESCAPE):
+            if down:
+                self.client.console.toggle_console()
+            return
+
+        if (key >= kb.K_MOUSE1 and not self.bindings[key]
+                and cls.key_dest != state.KeyDest.CONSOLE
+                and cls.state == state.ConnectionState.ACTIVE):
+            printing.printf("%s (%d) is unbound, hit F4 to set.\n", key_name(key), key)
+
+        # in the attract loop every key but F1 to F12 (quick load and the like)
+        # is escape
+        if (self.client.level.attract_loop and cls.key_dest != state.KeyDest.MENU
+                and not kb.K_F1 <= key <= kb.K_F12):
+            key = kb.K_ESCAPE
+
+        if key == kb.K_ESCAPE and not cls.disable_screen:
+            if down:
+                self._escape()
+            return
+
+        # the keys held, for the intermission: BUTTON_ANY in the move command
+        # ends it (the only use of BUTTON_ANY)
+        if down:
+            if self.repeats[key] == 1:
+                self.any_down += 1
+        else:
+            self.any_down = max(self.any_down - 1, 0)
+
+        if not down:
+            binding = self.bindings[key]
+            if binding and binding[0] == "+":
+                engine.commands.add_text(f"-{binding[1:]} {key} {time}\n")
+            return
+
+        if self._runs_binding(key):
+            binding = self.bindings[key]
+            if binding:
+                if binding[0] == "+":  # a button: its key and time
+                    engine.commands.add_text(f"{binding} {key} {time}\n")
+                else:
+                    engine.commands.add_text(binding)
+                    engine.commands.add_text("\n")
+            return
+
+        # Ctrl+letter in the console and the menu isn't sent as a character
+        if (self.down[kb.K_CTRL] and (self.in_console() or cls.key_dest == state.KeyDest.MENU)
+                and ord("a") <= key <= ord("z")):
+            special = True
+        if not special:
+            return  # char_event has it
+
+        if cls.key_dest == state.KeyDest.MESSAGE:
+            self._chat_key(key)
+        elif cls.key_dest == state.KeyDest.MENU:
+            self.client.menus.stack.keydown(key)
+        elif cls.key_dest in (state.KeyDest.GAME, state.KeyDest.CONSOLE):
+            self._console_key(key)
+
 
 @dataclass(slots=True)
 class CommandLine:
@@ -176,6 +531,7 @@ class CommandLine:
     ``history`` the one up and down have got to.
     """
 
+    client: "Client" = field(repr=False, compare=False)
     lines: list[str] = field(default_factory=lambda: [""] * kb.NUM_KEY_LINES)
     edit: int = 0
     history: int = 0
@@ -266,6 +622,7 @@ class CommandLine:
 class Chat:
     """The chat line being typed (messagemode)."""
 
+    client: "Client" = field(repr=False, compare=False)
     text: str = ""
     cursor: int = 0
     team: bool = False  # say_team, not say
@@ -275,42 +632,9 @@ class Chat:
         self.cursor = 0
 
 
-cfg_unbindall: Any = None
-
-
-def in_console() -> bool:
-    """Whether typing goes to the console: it's down, or full screen while not in a game."""
-    cls = main.cls
-    return cls.key_dest == state.KeyDest.CONSOLE or (
-        cls.key_dest == state.KeyDest.GAME
-        and cls.state in (state.ConnectionState.DISCONNECTED,
-                          state.ConnectionState.CONNECTING))
-
 
 def _without_slash(text: str) -> str:
     return text[1:] if text[:1] in ("\\", "/") else text
-
-
-def _complete_command() -> None:
-    command_line = main.client.command_line
-    cmd = engine.commands.complete(_without_slash(command_line.text))
-    if not cmd:
-        return
-    command_line.lines[command_line.edit] = ("/" + cmd)[:kb.MAXCMDLINE - 1]
-    command_line.cursor = len(cmd) + 1
-    if engine.commands.is_complete(cmd):
-        command_line.lines[command_line.edit] += " "
-        command_line.cursor += 1
-
-
-def _complete_map_name() -> None:
-    command_line = main.client.command_line
-    text = _without_slash(command_line.text)
-    if not text.startswith("map "):
-        return
-    name = _complete_map(text[4:])
-    if name:
-        command_line.set(f"/map {name}"[:kb.MAXCMDLINE - 1])
 
 
 def _complete_map(partial: str) -> str:
@@ -341,380 +665,27 @@ def _complete_map(partial: str) -> str:
     return result
 
 
-def _enter_command() -> None:
-    """Runs the typed line: a command with or without a slash (no chat from the console)."""
-    command_line = main.client.command_line
-    engine.commands.add_text(_without_slash(command_line.text))
-    engine.commands.add_text("\n")
-    printing.printf("%c%s\n", cl_console.INPUT_INDICATOR, command_line.text)
-    command_line.submit()
-    if main.cls.state == state.ConnectionState.DISCONNECTED:
-        screen.update_screen()  # show it now: the command may take a while
-
-
-def _scroll(lines: int) -> None:
-    console = main.client.console
-    console.display = min(console.display + lines, console.current)
-
-
-def _home() -> None:
-    command_line = main.client.command_line
-    keys = main.client.keys
-    if keys.down[kb.K_CTRL]:
-        console = main.client.console
-        console.display = console.current - console.totallines + 10  # the top
-    else:
-        command_line.cursor = 0
-
-
-def _end() -> None:
-    command_line = main.client.command_line
-    keys = main.client.keys
-    if keys.down[kb.K_CTRL]:
-        main.client.console.display = main.client.console.current
-    else:
-        command_line.cursor = len(command_line.text)
-
-
-def _console_ctrl_key(key: int) -> bool:
-    """Ctrl+L clears the console, Ctrl+C and Ctrl+X copy (and cut) and Ctrl+V pastes."""
-    command_line = main.client.command_line
-    if key == ord("l"):
-        engine.commands.add_text("clear\n")
-    elif key in (ord("c"), ord("x")):
-        if command_line.text:
-            if not sdl2.set_clipboard_text(command_line.text):
-                printing.printf("Copy to clipboard failed.\n")
-            elif key == ord("x"):
-                command_line.clear()
-    elif key == ord("v"):
-        pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
-        if pasted:
-            command_line.insert(pasted)
-    else:
-        return False
-    return True
-
-
-CONSOLE_KEY_ACTIONS = {
-    kb.K_ENTER: _enter_command,
-    kb.K_KP_ENTER: _enter_command,
-    kb.K_TAB: lambda: (_complete_command(), _complete_map_name()),
-    kb.K_LEFTARROW: lambda: main.client.command_line.left(),
-    kb.K_RIGHTARROW: lambda: main.client.command_line.right(),
-    kb.K_BACKSPACE: lambda: main.client.command_line.backspace(),
-    kb.K_DEL: lambda: main.client.command_line.delete(),
-    kb.K_UPARROW: lambda: main.client.command_line.previous(),
-    kb.K_DOWNARROW: lambda: main.client.command_line.next(),
-    **dict.fromkeys((kb.K_PGUP, kb.K_MWHEELUP, kb.K_MOUSE4), lambda: _scroll(-2)),
-    **dict.fromkeys((kb.K_PGDN, kb.K_MWHEELDOWN, kb.K_MOUSE5), lambda: _scroll(2)),
-    kb.K_HOME: _home,
-    kb.K_END: _end,
+# the console's editing keys, each given the keys
+CONSOLE_KEY_ACTIONS: dict[int, Callable[[Keys], object]] = {
+    kb.K_ENTER: Keys._enter_command,
+    kb.K_KP_ENTER: Keys._enter_command,
+    kb.K_TAB: lambda keys: (keys._complete_command(), keys._complete_map_name()),
+    kb.K_LEFTARROW: lambda keys: keys.client.command_line.left(),
+    kb.K_RIGHTARROW: lambda keys: keys.client.command_line.right(),
+    kb.K_BACKSPACE: lambda keys: keys.client.command_line.backspace(),
+    kb.K_DEL: lambda keys: keys.client.command_line.delete(),
+    kb.K_UPARROW: lambda keys: keys.client.command_line.previous(),
+    kb.K_DOWNARROW: lambda keys: keys.client.command_line.next(),
+    **dict.fromkeys((kb.K_PGUP, kb.K_MWHEELUP, kb.K_MOUSE4), lambda keys: keys._scroll(-2)),
+    **dict.fromkeys((kb.K_PGDN, kb.K_MWHEELDOWN, kb.K_MOUSE5),
+                    lambda keys: keys._scroll(2)),
+    kb.K_HOME: Keys._home,
+    kb.K_END: Keys._end,
 }
 # Ctrl+H, P and N are backspace, up and down
 CTRL_EDIT_KEYS = {ord("h"): kb.K_BACKSPACE, ord("p"): kb.K_UPARROW, ord("n"): kb.K_DOWNARROW}
 
 
-def _console_key(key: int) -> None:
-    """Line editing and scrollback in the console."""
-    command_line = main.client.command_line
-    keys = main.client.keys
-    if key in KEYPAD_KEYS:
-        return  # they come as characters too
-    if keys.down[kb.K_CTRL]:
-        if _console_ctrl_key(key):
-            return
-        key = CTRL_EDIT_KEYS.get(key, key)
-    action = CONSOLE_KEY_ACTIONS.get(key)
-    if action:
-        action()
-    elif 32 <= key <= 127:
-        command_line.insert(chr(key))
-
-
-def _chat_key(key: int) -> None:
-    """Typing a chat message; enter says it, escape drops it."""
-    chat = main.client.chat
-    cls = main.cls
-    if key in (kb.K_ENTER, kb.K_KP_ENTER):
-        engine.commands.add_text('say_team "' if chat.team else 'say "')
-        engine.commands.add_text(chat.text)
-        engine.commands.add_text('"\n')
-        cls.key_dest = state.KeyDest.GAME
-        chat.clear()
-    elif key == kb.K_ESCAPE:
-        cls.key_dest = state.KeyDest.GAME
-        chat.clear()
-    elif key == kb.K_BACKSPACE:
-        if chat.cursor:
-            chat.text = chat.text[:chat.cursor - 1] + chat.text[chat.cursor:]
-            chat.cursor -= 1
-    elif key == kb.K_DEL:
-        chat.text = chat.text[:chat.cursor] + chat.text[chat.cursor + 1:]
-    elif key == kb.K_LEFTARROW:
-        chat.cursor = max(chat.cursor - 1, 0)
-    elif key == kb.K_HOME:
-        chat.cursor = 0
-    elif key == kb.K_END:
-        chat.cursor = len(chat.text)
-    elif key == kb.K_RIGHTARROW:
-        chat.cursor = min(chat.cursor + 1, len(chat.text))
-    elif 32 <= key <= 127 and len(chat.text) < kb.MAXCMDLINE - 1:
-        chat.text = chat.text[:chat.cursor] + chr(key) + chat.text[chat.cursor:]
-        chat.cursor += 1
-
-
-def _bind() -> None:
-    keys = main.client.keys
-    argc = engine.commands.argc()
-    if argc < 2:
-        printing.printf("bind <key> [command] : attach a command to a key\n")
-        return
-    name = engine.commands.arg(1)
-    key = key_number(name)
-    if key == -1:
-        printing.printf('"%s" isn\'t a valid key\n', name)
-        return
-    if key in UNBINDABLE_KEYS:
-        # no warning for default.cfg's binds: it can't be changed
-        if engine.commands.done_with_default_cfg:
-            printing.printf('You can\'t bind the special key "%s"!\n', name)
-        return
-    if argc == 2:
-        if keys.bindings[key]:
-            printing.printf('"%s" = "%s"\n', name, keys.bindings[key])
-        else:
-            printing.printf('"%s" is not bound\n', name)
-        return
-    command = " ".join(engine.commands.arg(i) for i in range(2, argc))
-    keys.bind(key, command[:BINDING_SIZE])
-
-
-def _unbind() -> None:
-    keys = main.client.keys
-    if engine.commands.argc() != 2:
-        printing.printf("unbind <key> : remove commands from a key\n")
-        return
-    key = key_number(engine.commands.arg(1))
-    if key == -1:
-        printing.printf('"%s" isn\'t a valid key\n', engine.commands.arg(1))
-        return
-    keys.bind(key, "")
-
-
-def _unbind_all() -> None:
-    keys = main.client.keys
-    keys.bindings[:] = [None] * kb.K_LAST
-
-
-def _bind_list() -> None:
-    keys = main.client.keys
-    for key, command in enumerate(keys.bindings):
-        if command:
-            printing.printf('%s "%s"\n', key_name(key), command)
-
-
-COMMANDS = {
-    "bind": _bind,
-    "unbind": _unbind,
-    "unbindall": _unbind_all,
-    "bindlist": _bind_list,
-}
-
-
-def write_bindings(f: TextIO) -> None:
-    """The binds, for config.cfg."""
-    keys = main.client.keys
-    if cfg_unbindall.value:
-        f.write("unbindall\n")
-    for key, command in enumerate(keys.bindings):
-        if command:
-            f.write(f'bind {key_name(key)} "{command}"\n')
-
-
 def _history_path() -> str:
     folder = filesystem.binary_dir() if engine.frame_state.is_portable else system.home_dir()
     return f"{folder}console_history.txt"
-
-
-def write_history() -> None:
-    command_line = main.client.command_line
-    path = _history_path()
-    try:
-        with open(path, "w", encoding="latin-1", errors="replace") as f:
-            f.writelines(line + "\n" for line in command_line.saved_lines())
-    except OSError:
-        printing.printf("Opening console history %s for writing failed!\n", path)
-
-
-def read_history() -> None:
-    """Loads the console's history (once the game directory is known)."""
-    command_line = main.client.command_line
-    path = _history_path()
-    try:
-        with open(path, encoding="latin-1", errors="replace") as f:
-            lines = []
-            while len(lines) < kb.NUM_KEY_LINES:
-                line = f.readline(kb.MAXCMDLINE - 1)  # as the C's fgets
-                if not line:
-                    break
-                lines.append(line.rstrip("\r\n"))
-    except OSError:
-        printing.dprintf("Opening console history %s for reading failed!\n", path)
-        return
-    command_line.load(lines)
-
-
-def init() -> None:
-    command_line = main.client.command_line
-    global cfg_unbindall
-    command_line.lines[:] = [""] * kb.NUM_KEY_LINES
-    command_line.cursor = 0
-    cfg_unbindall = engine.cvars.get("cfg_unbindall", "1", shared.CVAR_ARCHIVE)
-    for name, command in COMMANDS.items():
-        engine.commands.add_command(name, command)
-
-
-def char_event(key: int) -> None:
-    """A typed character: to the chat, the menu or the console."""
-    cls = main.cls
-    if cls.key_dest == state.KeyDest.MESSAGE:
-        _chat_key(key)
-    elif cls.key_dest == state.KeyDest.MENU:
-        menu.keydown(key)
-    elif in_console():
-        _console_key(key)
-
-
-def _with_alt_selector(key: int) -> int:
-    """A gamepad button pressed with the alt selector held is its _ALT button.
-
-    Unless the button is the selector, or only the plain button is bound.
-    """
-    keys = main.client.keys
-    if not (sdl2.backend.joy_alt_selector
-            and kb.K_JOY_FIRST_BTN <= key < kb.K_JOY_FIRST_BTN_ALT):
-        return key
-    if keys.bindings[key] == "+joyaltselector":
-        return key
-    alt = key + (kb.K_JOY_FIRST_BTN_ALT - kb.K_JOY_FIRST_BTN)
-    return alt if keys.bindings[alt] is not None or keys.bindings[key] is None else key
-
-
-def _escape() -> None:
-    """Escape: puts the help computer away, drops the chat, goes up a menu, or opens it."""
-    cls = main.cls
-    if main.cl.frame.player_state.stats[shared.STAT_LAYOUTS] and (
-            cls.key_dest == state.KeyDest.GAME):
-        engine.commands.add_text("cmd putaway\n")
-    elif cls.key_dest == state.KeyDest.MESSAGE:
-        _chat_key(kb.K_ESCAPE)
-    elif cls.key_dest == state.KeyDest.MENU:
-        menu.keydown(kb.K_ESCAPE)
-    else:
-        main_menu.open_main()  # pausing the game, or leaving the console
-
-
-def _runs_binding(key: int) -> bool:
-    """Whether a key press runs its binding, rather than go to the menu or the console."""
-    cls = main.cls
-    dest = cls.key_dest
-    if dest == state.KeyDest.MENU:
-        return key in MENU_KEYS
-    if dest == state.KeyDest.CONSOLE:
-        return key not in CONSOLE_KEYS
-    if dest == state.KeyDest.GAME:
-        return cls.state == state.ConnectionState.ACTIVE or key not in CONSOLE_KEYS
-    return False
-
-
-def key_event(key: int, down: bool, special: bool) -> None:
-    """A key pressed or released.
-
-    Bindings starting with + are buttons: the press runs "+cmd key time"
-    and the release "-cmd key time", even in the console, so an action
-    started before it came down stops. ``special`` is a key that isn't
-    also sent as a character (to ``char_event``).
-    """
-    keys = main.client.keys
-    cls = main.cls
-    time = system.milliseconds()
-    key = _with_alt_selector(key)
-    keys.down[key] = down
-
-    # any key but escape (and not with shift, the console's) ends a cinematic,
-    # once it has played a moment
-    if down and key != kb.K_ESCAPE and not keys.down[kb.K_SHIFT]:
-        main.client.cinematic.abort_time = cls.realtime
-
-    if down:
-        keys.repeats[key] += 1
-        if key not in REPEATING_KEYS and keys.repeats[key] > 1:
-            return
-    else:
-        keys.repeats[key] = 0
-
-    if down and keys.down[kb.K_ALT] and key == kb.K_ENTER:
-        fullscreen = engine.cvars.get("vid_fullscreen", "0", shared.CVAR_ARCHIVE)
-        engine.cvars.set("vid_fullscreen", "0" if fullscreen.value else "1")
-        engine.commands.add_text("vid_restart\n")
-        return
-
-    if key == kb.K_CONSOLE or (keys.down[kb.K_SHIFT] and key == kb.K_ESCAPE):
-        if down:
-            cl_console.toggle_console()
-        return
-
-    if (key >= kb.K_MOUSE1 and not keys.bindings[key]
-            and cls.key_dest != state.KeyDest.CONSOLE
-            and cls.state == state.ConnectionState.ACTIVE):
-        printing.printf("%s (%d) is unbound, hit F4 to set.\n", key_name(key), key)
-
-    # in the attract loop every key but F1 to F12 (quick load and the like)
-    # is escape
-    if (main.cl.attract_loop and cls.key_dest != state.KeyDest.MENU
-            and not kb.K_F1 <= key <= kb.K_F12):
-        key = kb.K_ESCAPE
-
-    if key == kb.K_ESCAPE and not cls.disable_screen:
-        if down:
-            _escape()
-        return
-
-    # the keys held, for the intermission: BUTTON_ANY in the move command
-    # ends it (the only use of BUTTON_ANY)
-    if down:
-        if keys.repeats[key] == 1:
-            keys.any_down += 1
-    else:
-        keys.any_down = max(keys.any_down - 1, 0)
-
-    if not down:
-        binding = keys.bindings[key]
-        if binding and binding[0] == "+":
-            engine.commands.add_text(f"-{binding[1:]} {key} {time}\n")
-        return
-
-    if _runs_binding(key):
-        binding = keys.bindings[key]
-        if binding:
-            if binding[0] == "+":
-                engine.commands.add_text(f"{binding} {key} {time}\n")  # the button's key and time
-            else:
-                engine.commands.add_text(binding)
-                engine.commands.add_text("\n")
-        return
-
-    # Ctrl+letter in the console and the menu isn't sent as a character
-    if (keys.down[kb.K_CTRL] and (in_console() or cls.key_dest == state.KeyDest.MENU)
-            and ord("a") <= key <= ord("z")):
-        special = True
-    if not special:
-        return  # char_event has it
-
-    if cls.key_dest == state.KeyDest.MESSAGE:
-        _chat_key(key)
-    elif cls.key_dest == state.KeyDest.MENU:
-        menu.keydown(key)
-    elif cls.key_dest in (state.KeyDest.GAME, state.KeyDest.CONSOLE):
-        _console_key(key)

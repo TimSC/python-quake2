@@ -6,7 +6,6 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import copy
-import functools
 import math
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +26,7 @@ from quake2.client.renderer.gl3 import (
     entities,
     hmm,
     image,
+    mesh,
     misc,
     sdl,
     shaders,
@@ -39,11 +39,8 @@ from quake2.client.renderer.gl3 import lightmap as gl3_lightmap
 from quake2.client.renderer.gl3 import model as gl3_model
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import surf as gl3_surf
+from quake2.client.renderer.gl3.state import reset_clear_color, vector
 from quake2.engine import printing, shared, text, vectors
-
-REF_VERSION = "Yamagi Quake II OpenGL3 Refresher"
-MAX_BATCH_VERTICES = 65535  # the indices are 16 bits
-BEAM_SEGMENTS = 6
 
 
 @dataclass(slots=True)
@@ -173,10 +170,6 @@ _CVARS = (
 )
 
 
-def vector() -> np.ndarray:
-    return np.zeros(3, dtype=np.float32)
-
-
 @dataclass(slots=True)
 class View:
     """The world and the frame being drawn: the refdef, where the view is,
@@ -203,10 +196,13 @@ class View:
     alias_polys: int = 0
 
 
-class Gl3Renderer:
-    """The gl3 renderer's state: one for each time the renderer is loaded
-    (Yamagi loads it as a library, so a restart starts from nothing). The
-    renderer's functions take it as ``r``."""
+class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models, image.Images,
+                  gl3_lightmap.Lightmaps, gl3_surf.Surfaces, warp.Warps, mesh.MeshDrawing,
+                  entities.EntityDrawing, gl3_light.Lighting, gl3_draw.Drawing, misc.Misc):
+    """The gl3 renderer: its state, and its methods, which each module adds
+    as a mixin (the shaders', the surfaces', the 2D drawing's, ...). One is
+    made each time the renderer is loaded (Yamagi loads it as a library, so
+    a restart starts from nothing)."""
 
     def __init__(self, imports: Any) -> None:
         self.ri = imports  # the client's imports (get_ref_api's)
@@ -259,383 +255,366 @@ class Gl3Renderer:
         self.lightmaps = local.LightmapState()
 
         self.models = model_cache.ModelCache(model_cache.ModelHooks(
-            find_image=functools.partial(image.find_image, self),
+            find_image=self.find_image,
             notexture=lambda: self.notexture,
             subdivide_surface=warp.subdivide_surface,
             fix_surface_sky=lambda: bool(self.cvars.r_fixsurfsky.value),
-            begin_lightmaps=functools.partial(gl3_lightmap.begin_building_lightmaps, self),
-            create_surface_lightmap=functools.partial(gl3_lightmap.create_surface_lightmap,
-                                                      self),
+            begin_lightmaps=self.begin_building_lightmaps,
+            create_surface_lightmap=self.create_surface_lightmap,
             build_polygon=gl3_lightmap.build_polygon_from_surface,
-            end_lightmaps=functools.partial(gl3_lightmap.end_building_lightmaps, self),
+            end_lightmaps=self.end_building_lightmaps,
             load_file=lambda name: self.ri.load_file(name),
             free_file=lambda buf: self.ri.free_file(buf),
             cvar_get=lambda *args: self.ri.cvar_get(*args),
         ))
 
+    def print_strings(self, show_extensions: bool) -> None:
+        """The GL strings; the extensions too, else only to the developer."""
+        print_extensions = printing.printf if show_extensions else printing.dprintf
+        printing.printf(f"GL_VENDOR: {self.config.vendor_string}\n")
+        printing.printf(f"GL_RENDERER: {self.config.renderer_string}\n")
+        printing.printf(f"GL_VERSION: {self.config.version_string}\n")
+        printing.printf(f"GL_SHADING_LANGUAGE_VERSION: {self.config.glsl_version_string}\n")
+        count = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
+        print_extensions("GL_EXTENSIONS:")
+        for i in range(count):
+            print_extensions(" {}".format(GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii")))
+        print_extensions("\n")
+        printing.printf(f"GL_NUM_EXTENSIONS: {count}\n")
 
-def print_strings(r: "Gl3Renderer", show_extensions: bool) -> None:
-    """The GL strings; the extensions too, else only to the developer."""
-    print_extensions = printing.printf if show_extensions else printing.dprintf
-    printing.printf(f"GL_VENDOR: {r.config.vendor_string}\n")
-    printing.printf(f"GL_RENDERER: {r.config.renderer_string}\n")
-    printing.printf(f"GL_VERSION: {r.config.version_string}\n")
-    printing.printf(f"GL_SHADING_LANGUAGE_VERSION: {r.config.glsl_version_string}\n")
-    count = GL.glGetIntegerv(GL.GL_NUM_EXTENSIONS)
-    print_extensions("GL_EXTENSIONS:")
-    for i in range(count):
-        print_extensions(" {}".format(GL.glGetStringi(GL.GL_EXTENSIONS, i).decode("ascii")))
-    print_extensions("\n")
-    printing.printf(f"GL_NUM_EXTENSIONS: {count}\n")
+    def strings_command(self) -> None:
+        """gl_strings"""
+        self.print_strings(True)
 
+    def register_cvars(self) -> None:
+        """The cvars and the commands."""
+        for name, cvar_name, default, flags in _CVARS:
+            setattr(self.cvars, name, self.ri.cvar_get(cvar_name, default, flags))
+        self.ri.add_command("imagelist", self.image_list_command)
+        self.ri.add_command("screenshot", self.screenshot)
+        self.ri.add_command("modellist", self.model_list_command)
+        self.ri.add_command("gl_strings", self.strings_command)
 
-def strings_command(r: "Gl3Renderer") -> None:
-    """gl_strings"""
-    print_strings(r, True)
+    def _other_cluster(self, point: np.ndarray) -> None:
+        """The point's cluster as the second, when it's in a different one that
+        isn't solid."""
+        leaf = files_models.point_in_leaf(point, self.view.world_model.nodes[0])
+        if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != self.view.cluster2:
+            self.view.cluster2 = leaf.cluster
 
+    def setup_frame(self) -> None:
+        """The view's vectors and PVS clusters, and the frame's counts; clears
+        the view of a refdef without a world (the player menu's model)."""
+        refdef = self.view.refdef
+        self.view.frame_count += 1
+        self.view.origin[:] = refdef.vieworg
+        vectors.angle_vectors(refdef.viewangles, self.view.forward, self.view.right, self.view.up)
 
-def register_cvars(r: "Gl3Renderer") -> None:
-    """The cvars and the commands."""
-    for name, cvar_name, default, flags in _CVARS:
-        setattr(r.cvars, name, r.ri.cvar_get(cvar_name, default, flags))
-    r.ri.add_command("imagelist", functools.partial(image.image_list_command, r))
-    r.ri.add_command("screenshot", functools.partial(misc.screenshot, r))
-    r.ri.add_command("modellist", functools.partial(gl3_model.model_list_command, r))
-    r.ri.add_command("gl_strings", functools.partial(strings_command, r))
+        if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            if self.view.world_model is None:
+                printing.error(shared.ERR_DROP, "SetupFrame: bad world model")
+                return
+            self.view.old_cluster = self.view.cluster
+            self.view.old_cluster2 = self.view.cluster2
+            leaf = files_models.point_in_leaf(self.view.origin, self.view.world_model.nodes[0])
+            self.view.cluster = self.view.cluster2 = leaf.cluster
+            # also the cluster a little below (in the open) or above, so that
+            # crossing solid water doesn't draw wrong
+            point = self.view.origin.copy()
+            point[2] += -16 if not leaf.contents else 16
+            self._other_cluster(point)
 
+        self.view.blend[:] = refdef.blend[:4]
+        self.view.brush_polys = 0
+        self.view.alias_polys = 0
 
-def reset_clear_color() -> None:
-    GL.glClearColor(1, 0, 0.5, 0.5)
+        if refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            GL.glEnable(GL.GL_SCISSOR_TEST)
+            GL.glClearColor(0.3, 0.3, 0.3, 1)
+            GL.glScissor(refdef.x, self.vid.height - refdef.height - refdef.y, refdef.width,
+                         refdef.height)
+            GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+            reset_clear_color()
+            GL.glDisable(GL.GL_SCISSOR_TEST)
 
-
-def _other_cluster(r: "Gl3Renderer", point: np.ndarray) -> None:
-    """The point's cluster as the second, when it's in a different one that
-    isn't solid."""
-    leaf = files_models.point_in_leaf(point, r.view.world_model.nodes[0])
-    if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != r.view.cluster2:
-        r.view.cluster2 = leaf.cluster
-
-
-def setup_frame(r: "Gl3Renderer") -> None:
-    """The view's vectors and PVS clusters, and the frame's counts; clears
-    the view of a refdef without a world (the player menu's model)."""
-    refdef = r.view.refdef
-    r.view.frame_count += 1
-    r.view.origin[:] = refdef.vieworg
-    vectors.angle_vectors(refdef.viewangles, r.view.forward, r.view.right, r.view.up)
-
-    if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        if r.view.world_model is None:
-            printing.error(shared.ERR_DROP, "SetupFrame: bad world model")
-            return
-        r.view.old_cluster = r.view.cluster
-        r.view.old_cluster2 = r.view.cluster2
-        leaf = files_models.point_in_leaf(r.view.origin, r.view.world_model.nodes[0])
-        r.view.cluster = r.view.cluster2 = leaf.cluster
-        # also the cluster a little below (in the open) or above, so that
-        # crossing solid water doesn't draw wrong
-        point = r.view.origin.copy()
-        point[2] += -16 if not leaf.contents else 16
-        _other_cluster(r, point)
-
-    r.view.blend[:] = refdef.blend[:4]
-    r.view.brush_polys = 0
-    r.view.alias_polys = 0
-
-    if refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        GL.glEnable(GL.GL_SCISSOR_TEST)
-        GL.glClearColor(0.3, 0.3, 0.3, 1)
-        GL.glScissor(refdef.x, r.vid.height - refdef.height - refdef.y, refdef.width,
-                     refdef.height)
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
-        reset_clear_color()
-        GL.glDisable(GL.GL_SCISSOR_TEST)
-
-
-def set_gl_2d(r: "Gl3Renderer") -> None:
-    """Drawing in 2D: the whole window, in its pixels."""
-    GL.glViewport(0, 0, r.vid.width, r.vid.height)
-    matrix = hmm.orthographic(0, r.vid.width, r.vid.height, 0, -99999, 99999)
-    r.state.uni_2d[local.UNI_2D_TRANSFORM:local.UNI_2D_TRANSFORM + 16] = matrix.flatten()
-    shaders.update_ubo_2d(r)
-    GL.glDisable(GL.GL_DEPTH_TEST)
-    GL.glDisable(GL.GL_CULL_FACE)
-    GL.glDisable(GL.GL_BLEND)
-
-
-def perspective(r: "Gl3Renderer", fov_y: float) -> np.ndarray:
-    """The projection: glFrustum's matrix, with the old gl backend's
-    left/right/top/bottom (not quite gluPerspective's)."""
-    z_near = max(r.cvars.gl_znear.value, 0.1)
-    z_far = 8192.0 if r.cvars.r_farsee.value else 4096.0
-    aspect = float(r.view.refdef.width) / r.view.refdef.height
-    top = z_near * math.tan(fov_y * math.pi / 360.0)
-    right = top * aspect
-    bottom = -top
-    left = -right
-    a = (right + left) / (right - left)
-    b = (top + bottom) / (top - bottom)
-    c = -(z_far + z_near) / (z_far - z_near)
-    d = -(2.0 * z_far * z_near) / (z_far - z_near)
-    return np.array([  # by columns
-        [(2.0 * z_near) / (right - left), 0, 0, 0],
-        [0, (2.0 * z_near) / (top - bottom), 0, 0],
-        [a, b, c, -1.0],
-        [0, 0, d, 0],
-    ], dtype=np.float32)
-
-
-def _bind_post_process_fbo(r: "Gl3Renderer", width: int, height: int) -> None:
-    """Draws to the framebuffer object, (re)made at the view's size."""
-    GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, r.state.fbo)
-    r.state.fbo_bound = True
-    if r.state.fbo_texture == 0:
-        r.state.fbo_width = -1  # the storage is made below
-        r.state.fbo_texture = GL.glGenTextures(1)
-    if r.state.fbo_renderbuffer == 0:
-        r.state.fbo_width = -1
-        r.state.fbo_renderbuffer = GL.glGenRenderbuffers(1)
-
-    if r.state.fbo_width != width or r.state.fbo_height != height:
-        r.state.fbo_width = width
-        r.state.fbo_height = height
-        image.bind(r, r.state.fbo_texture)
-        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, width, height, 0, GL.GL_RGB,
-                        GL.GL_UNSIGNED_BYTE, None)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-        image.bind(r, 0)
-        GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D,
-                                  r.state.fbo_texture, 0)
-        # its depth and stencil buffer
-        GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, r.state.fbo_renderbuffer)
-        GL.glRenderbufferStorage(GL.GL_RENDERBUFFER, GL.GL_DEPTH24_STENCIL8, width, height)
-        GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, 0)
-        GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT,
-                                     GL.GL_RENDERBUFFER, r.state.fbo_renderbuffer)
-        status = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
-        if status != GL.GL_FRAMEBUFFER_COMPLETE:
-            printing.printf(
-                f"GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{status:x}\n")
-            r.state.fbo_width = -1  # to try again next frame
-            r.state.fbo_bound = False
-            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
-    clear(r)
-
-
-def setup_gl(r: "Gl3Renderer") -> None:
-    """The viewport (or the framebuffer object, under water), the projection
-    and view matrices, and the 3D state."""
-    refdef = r.view.refdef
-    x = math.floor(refdef.x * r.vid.width / float(r.vid.width))
-    x2 = math.ceil((refdef.x + refdef.width) * r.vid.width / float(r.vid.width))
-    y = math.floor(r.vid.height - refdef.y * r.vid.height / float(r.vid.height))
-    y2 = math.ceil(r.vid.height - (refdef.y + refdef.height) * r.vid.height / float(r.vid.height))
-    w = x2 - x
-    h = y - y2
-
-    # the framebuffer object only for the world under water (it costs on
-    # some systems; not for the player menu's model)
-    if (r.cvars.gl3_usefbo.value and r.state.fbo != 0
-        and refdef.rdflags & (shared.RDF_NOWORLDMODEL | shared.RDF_UNDERWATER)
-        == shared.RDF_UNDERWATER):
-        _bind_post_process_fbo(r, w, h)
-        GL.glViewport(0, 0, w, h)  # it's put at the view's place when drawn
-    else:
-        GL.glViewport(x, y2, w, h)
-
-    r.state.projection_matrix = perspective(r, refdef.fov_y)
-    GL.glCullFace(GL.GL_FRONT)
-
-    # the view: z up, turned by the view's angles, moved to its origin
-    view_matrix = np.array([  # by columns
-        [0, 0, -1, 0],
-        [-1, 0, 0, 0],
-        [0, 1, 0, 0],
-        [0, 0, 0, 1],
-    ], dtype=np.float32)
-    angles = refdef.viewangles
-    view_matrix = hmm.multiply(view_matrix,
-                               entities.rotation_xyz(-angles[2], -angles[0], -angles[1]))
-    origin = refdef.vieworg
-    view_matrix = hmm.multiply(view_matrix,
-                               hmm.translate(hmm.vec3(-origin[0], -origin[1], -origin[2])))
-    r.state.view_matrix = view_matrix
-
-    # one matrix for the projection and view, one multiplication less in
-    # the shaders
-    uni_3d = r.state.uni_3d
-    uni_3d[local.UNI_3D_PROJECTION_VIEW:local.UNI_3D_PROJECTION_VIEW + 16] = \
-        hmm.multiply(r.state.projection_matrix, view_matrix).flatten()
-    uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
-    uni_3d[local.UNI_3D_TIME] = refdef.time
-    shaders.update_ubo_3d(r)
-
-    if r.cvars.r_cull.value:
-        GL.glEnable(GL.GL_CULL_FACE)
-    else:
+    def set_gl_2d(self) -> None:
+        """Drawing in 2D: the whole window, in its pixels."""
+        GL.glViewport(0, 0, self.vid.width, self.vid.height)
+        matrix = hmm.orthographic(0, self.vid.width, self.vid.height, 0, -99999, 99999)
+        self.state.uni_2d[local.UNI_2D_TRANSFORM:local.UNI_2D_TRANSFORM + 16] = matrix.flatten()
+        self.update_ubo_2d()
+        GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glDisable(GL.GL_CULL_FACE)
-    GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDisable(GL.GL_BLEND)
 
+    def perspective(self, fov_y: float) -> np.ndarray:
+        """The projection: glFrustum's matrix, with the old gl backend's
+        left/right/top/bottom (not quite gluPerspective's)."""
+        z_near = max(self.cvars.gl_znear.value, 0.1)
+        z_far = 8192.0 if self.cvars.r_farsee.value else 4096.0
+        aspect = float(self.view.refdef.width) / self.view.refdef.height
+        top = z_near * math.tan(fov_y * math.pi / 360.0)
+        right = top * aspect
+        bottom = -top
+        left = -right
+        a = (right + left) / (right - left)
+        b = (top + bottom) / (top - bottom)
+        c = -(z_far + z_near) / (z_far - z_near)
+        d = -(2.0 * z_far * z_near) / (z_far - z_near)
+        return np.array([  # by columns
+            [(2.0 * z_near) / (right - left), 0, 0, 0],
+            [0, (2.0 * z_near) / (top - bottom), 0, 0],
+            [a, b, c, -1.0],
+            [0, 0, d, 0],
+        ], dtype=np.float32)
 
-def render_view(r: "Gl3Renderer", refdef: Any) -> None:
-    if r.cvars.r_norefresh.value:
-        return
-    r.view.refdef = copy.copy(refdef)
-    if r.view.world_model is None and not r.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        printing.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
-    r_speeds = r.cvars.r_speeds.value
-    if r_speeds:
-        r.view.brush_polys = 0
-        r.view.alias_polys = 0
+    def _bind_post_process_fbo(self, width: int, height: int) -> None:
+        """Draws to the framebuffer object, (re)made at the view's size."""
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.state.fbo)
+        self.state.fbo_bound = True
+        if self.state.fbo_texture == 0:
+            self.state.fbo_width = -1  # the storage is made below
+            self.state.fbo_texture = GL.glGenTextures(1)
+        if self.state.fbo_renderbuffer == 0:
+            self.state.fbo_width = -1
+            self.state.fbo_renderbuffer = GL.glGenRenderbuffers(1)
 
-    gl3_light.push_dlights(r)
-    if r.cvars.gl_finish.value:
-        GL.glFinish()
-    setup_frame(r)
-    files_surf.set_frustum(r.view.up, r.view.forward, r.view.right, r.view.origin,
-                           r.view.refdef.fov_x, r.view.refdef.fov_y, r.view.frustum)
-    setup_gl(r)
-    gl3_surf.mark_leaves(r)  # here, so that it's known whether the view is in water
-    gl3_surf.draw_world(r)
-    entities.draw_entities(r)
-    entities.draw_particles(r)
-    gl3_surf.draw_alpha_surfaces(r)
-    r.batch.draw()  # what is still batched
-    # the flash (the C's R_Flash) is drawn by render_frame
+        if self.state.fbo_width != width or self.state.fbo_height != height:
+            self.state.fbo_width = width
+            self.state.fbo_height = height
+            self.bind(self.state.fbo_texture)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB, width, height, 0, GL.GL_RGB,
+                            GL.GL_UNSIGNED_BYTE, None)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+            self.bind(0)
+            GL.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D,
+                                      self.state.fbo_texture, 0)
+            # its depth and stencil buffer
+            GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, self.state.fbo_renderbuffer)
+            GL.glRenderbufferStorage(GL.GL_RENDERBUFFER, GL.GL_DEPTH24_STENCIL8, width, height)
+            GL.glBindRenderbuffer(GL.GL_RENDERBUFFER, 0)
+            GL.glFramebufferRenderbuffer(GL.GL_FRAMEBUFFER, GL.GL_DEPTH_STENCIL_ATTACHMENT,
+                                         GL.GL_RENDERBUFFER, self.state.fbo_renderbuffer)
+            status = GL.glCheckFramebufferStatus(GL.GL_FRAMEBUFFER)
+            if status != GL.GL_FRAMEBUFFER_COMPLETE:
+                printing.printf(
+                    f"GL3 SetupGL(): WARNING: FBO is not complete, status = 0x{status:x}\n")
+                self.state.fbo_width = -1  # to try again next frame
+                self.state.fbo_bound = False
+                GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
+        self.clear()
 
-    if r_speeds:
-        printing.printf(f"{r.view.brush_polys:4} wpoly {r.view.alias_polys:4} epoly "
-                        f"{r.c_visible_textures} tex "
-                        f"{r.c_visible_lightmaps} lmaps\n")
+    def setup_gl(self) -> None:
+        """The viewport (or the framebuffer object, under water), the projection
+        and view matrices, and the 3D state."""
+        refdef = self.view.refdef
+        x = math.floor(refdef.x * self.vid.width / float(self.vid.width))
+        x2 = math.ceil((refdef.x + refdef.width) * self.vid.width / float(self.vid.width))
+        height = self.vid.height
+        y = math.floor(height - refdef.y * height / float(height))
+        y2 = math.ceil(height - (refdef.y + refdef.height) * height / float(height))
+        w = x2 - x
+        h = y - y2
 
-
-def set_light_level(r: "Gl3Renderer") -> None:
-    """r_lightlevel, for the server: the brightest of the light at the
-    view (as the software renderer's mono value)."""
-    if r.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        return
-    light = vector()
-    light[:] = gl3_light.light_point(r, None, r.view.refdef.vieworg)
-    if light[0] > light[1]:
-        brightest = light[0] if light[0] > light[2] else light[2]
-    else:
-        brightest = light[1] if light[1] > light[2] else light[2]
-    r.cvars.r_lightlevel.value = 150 * brightest
-
-
-def render_frame(r: "Gl3Renderer", refdef: Any) -> None:
-    # batched 2D first, to keep the order (the player menu's model)
-    gl3_draw.flush_batch(r)
-    render_view(r, refdef)
-    set_light_level(r)
-    used_fbo = r.state.fbo_bound
-    if used_fbo:
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)  # the default framebuffer again
-        r.state.fbo_bound = False
-    set_gl_2d(r)
-
-    refdef = r.view.refdef
-    x = (r.vid.width - refdef.width) // 2
-    y = (r.vid.height - refdef.height) // 2
-    if used_fbo:
-        gl3_draw.draw_frame_buffer_object(r, x, y, refdef.width, refdef.height,
-                                          r.state.fbo_texture,
-                                          r.view.blend)
-    elif r.view.blend[3] != 0.0:
-        gl3_draw.draw_flash(r, r.view.blend, x, y, refdef.width, refdef.height)
-
-
-def clear(r: "Gl3Renderer") -> None:
-    """Clears the depth buffer (the colour too with r_clear, the stencil for
-    the shadows), and sets the depth range."""
-    flags = GL.GL_DEPTH_BUFFER_BIT
-    if r.cvars.r_clear.value:
-        flags |= GL.GL_COLOR_BUFFER_BIT
-    if r.cvars.r_shadows.value and r.config.stencil:
-        GL.glClearStencil(1)
-        flags |= GL.GL_STENCIL_BUFFER_BIT
-    GL.glClear(flags)
-
-    r.view.depth_min = 0
-    r.view.depth_max = 1
-    GL.glDepthFunc(GL.GL_LEQUAL)
-    GL.glDepthRange(r.view.depth_min, r.view.depth_max)
-    if r.cvars.gl_zfix.value:
-        if r.view.depth_max > r.view.depth_min:
-            GL.glPolygonOffset(0.05, 1)
+        # the framebuffer object only for the world under water (it costs on
+        # some systems; not for the player menu's model)
+        if (self.cvars.gl3_usefbo.value and self.state.fbo != 0
+            and refdef.rdflags & (shared.RDF_NOWORLDMODEL | shared.RDF_UNDERWATER)
+            == shared.RDF_UNDERWATER):
+            self._bind_post_process_fbo(w, h)
+            GL.glViewport(0, 0, w, h)  # it's put at the view's place when drawn
         else:
-            GL.glPolygonOffset(-0.05, -1)
+            GL.glViewport(x, y2, w, h)
 
+        self.state.projection_matrix = self.perspective(refdef.fov_y)
+        GL.glCullFace(GL.GL_FRONT)
 
-def begin_frame(r: "Gl3Renderer", camera_separation: float) -> None:
-    """What the changed cvars change, then 2D and a clear screen."""
-    vid_gamma, intensity, intensity_2d = (r.cvars.vid_gamma, r.cvars.gl3_intensity,
-                                          r.cvars.gl3_intensity_2d)
-    if vid_gamma.modified or intensity.modified or intensity_2d.modified:
-        vid_gamma.modified = intensity.modified = intensity_2d.modified = False
-        r.state.uni_common[local.UNI_COMMON_GAMMA] = 1.0 / vid_gamma.value
-        r.state.uni_common[local.UNI_COMMON_INTENSITY] = intensity.value
-        r.state.uni_common[local.UNI_COMMON_INTENSITY_2D] = intensity_2d.value
-        shaders.update_ubo_common(r)
+        # the view: z up, turned by the view's angles, moved to its origin
+        view_matrix = np.array([  # by columns
+            [0, 0, -1, 0],
+            [-1, 0, 0, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+        ], dtype=np.float32)
+        angles = refdef.viewangles
+        view_matrix = hmm.multiply(view_matrix,
+                                   entities.rotation_xyz(-angles[2], -angles[0], -angles[1]))
+        origin = refdef.vieworg
+        view_matrix = hmm.multiply(view_matrix,
+                                   hmm.translate(hmm.vec3(-origin[0], -origin[1], -origin[2])))
+        self.state.view_matrix = view_matrix
 
-    # any positive overbright bits
-    overbright = r.cvars.gl3_overbrightbits
-    if overbright.modified:
-        overbright.modified = False
-        if overbright.value < 0.0:
-            r.ri.cvar_set("gl3_overbrightbits", "0")
-        r.state.uni_3d[local.UNI_3D_OVERBRIGHT_BITS] = \
-            1.0 if overbright.value <= 0.0 else overbright.value
-        shaders.update_ubo_3d(r)
+        # one matrix for the projection and view, one multiplication less in
+        # the shaders
+        uni_3d = self.state.uni_3d
+        uni_3d[local.UNI_3D_PROJECTION_VIEW:local.UNI_3D_PROJECTION_VIEW + 16] = \
+            hmm.multiply(self.state.projection_matrix, view_matrix).flatten()
+        uni_3d[local.UNI_3D_MODEL:local.UNI_3D_MODEL + 16] = local.IDENTITY.flatten()
+        uni_3d[local.UNI_3D_TIME] = refdef.time
+        self.update_ubo_3d()
 
-    fade = r.cvars.gl3_particle_fade_factor
-    if fade.modified:
-        fade.modified = False
-        r.state.uni_3d[local.UNI_3D_PARTICLE_FADE_FACTOR] = fade.value
-        shaders.update_ubo_3d(r)
+        if self.cvars.r_cull.value:
+            GL.glEnable(GL.GL_CULL_FACE)
+        else:
+            GL.glDisable(GL.GL_CULL_FACE)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
-    if r.cvars.gl3_particle_square.modified or r.cvars.gl3_colorlight.modified:
-        r.cvars.gl3_particle_square.modified = False
-        r.cvars.gl3_colorlight.modified = False
-        shaders.recreate_shaders(r)
+    def render_view(self, refdef: Any) -> None:
+        if self.cvars.r_norefresh.value:
+            return
+        self.view.refdef = copy.copy(refdef)
+        if (self.view.world_model is None
+                and not self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL):
+            printing.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
+        r_speeds = self.cvars.r_speeds.value
+        if r_speeds:
+            self.view.brush_polys = 0
+            self.view.alias_polys = 0
 
-    set_gl_2d(r)
+        self.push_dlights()
+        if self.cvars.gl_finish.value:
+            GL.glFinish()
+        self.setup_frame()
+        files_surf.set_frustum(self.view.up, self.view.forward, self.view.right, self.view.origin,
+                               self.view.refdef.fov_x, self.view.refdef.fov_y, self.view.frustum)
+        self.setup_gl()
+        self.mark_leaves()  # here, so that it's known whether the view is in water
+        self.draw_world()
+        self.draw_entities()
+        self.draw_particles()
+        self.draw_alpha_surfaces()
+        self.batch.draw()  # what is still batched
+        # the flash (the C's R_Flash) is drawn by render_frame
 
-    draw_buffer = r.cvars.gl_drawbuffer
-    if draw_buffer.modified:
-        draw_buffer.modified = False
-        front = text.caseless_equal(draw_buffer.string, "GL_FRONT")
-        GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
+        if r_speeds:
+            printing.printf(f"{self.view.brush_polys:4} wpoly {self.view.alias_polys:4} epoly "
+                            f"{self.c_visible_textures} tex "
+                            f"{self.c_visible_lightmaps} lmaps\n")
 
-    filtering = (r.cvars.gl_texturemode, r.cvars.r_anisotropic, r.cvars.r_nolerp_list,
-                 r.cvars.r_lerp_list, r.cvars.r_2d_unfiltered, r.cvars.r_videos_unfiltered)
-    cvars = r.cvars
-    if (cvars.gl_texturemode.modified or (r.config.anisotropic and cvars.r_anisotropic.modified)
-            or any(cvar.modified for cvar in filtering[2:])):
-        image.texture_mode(r, r.cvars.gl_texturemode.string)
-        for cvar in filtering:
-            cvar.modified = False
+    def set_light_level(self) -> None:
+        """r_lightlevel, for the server: the brightest of the light at the
+        view (as the software renderer's mono value)."""
+        if self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            return
+        light = vector()
+        light[:] = self.light_point(None, self.view.refdef.vieworg)
+        if light[0] > light[1]:
+            brightest = light[0] if light[0] > light[2] else light[2]
+        else:
+            brightest = light[1] if light[1] > light[2] else light[2]
+        self.cvars.r_lightlevel.value = 150 * brightest
 
-    if r.cvars.r_vsync.modified:
-        r.cvars.r_vsync.modified = False
-        sdl.set_vsync(r)
+    def render_frame(self, refdef: Any) -> None:
+        # batched 2D first, to keep the order (the player menu's model)
+        self.flush_batch()
+        self.render_view(refdef)
+        self.set_light_level()
+        used_fbo = self.state.fbo_bound
+        if used_fbo:
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)  # the default framebuffer again
+            self.state.fbo_bound = False
+        self.set_gl_2d()
 
-    clear(r)
+        refdef = self.view.refdef
+        x = (self.vid.width - refdef.width) // 2
+        y = (self.vid.height - refdef.height) // 2
+        if used_fbo:
+            self.draw_frame_buffer_object(x, y, refdef.width, refdef.height,
+                                          self.state.fbo_texture,
+                                          self.view.blend)
+        elif self.view.blend[3] != 0.0:
+            self.draw_flash(self.view.blend, x, y, refdef.width, refdef.height)
 
+    def clear(self) -> None:
+        """Clears the depth buffer (the colour too with r_clear, the stencil for
+        the shadows), and sets the depth range."""
+        flags = GL.GL_DEPTH_BUFFER_BIT
+        if self.cvars.r_clear.value:
+            flags |= GL.GL_COLOR_BUFFER_BIT
+        if self.cvars.r_shadows.value and self.config.stencil:
+            GL.glClearStencil(1)
+            flags |= GL.GL_STENCIL_BUFFER_BIT
+        GL.glClear(flags)
 
-def set_palette(r: "Gl3Renderer", palette: Any) -> None:
-    """The palette for the raw (cinematic) pictures: the given one, or the
-    game's for None; and a black screen."""
-    rgba = r.raw_palette.view(np.uint8).reshape(256, 4)
-    if palette is not None:
-        rgba[:, :3] = np.frombuffer(bytes(palette[:768]), dtype=np.uint8).reshape(256, 3)
-    else:
-        rgba[:, :3] = np.array(r.palette, dtype=np.uint8)[:, :3]
-    rgba[:, 3] = 0xFF
-    GL.glClearColor(0, 0, 0, 0)
-    GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-    reset_clear_color()
+        self.view.depth_min = 0
+        self.view.depth_max = 1
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glDepthRange(self.view.depth_min, self.view.depth_max)
+        if self.cvars.gl_zfix.value:
+            if self.view.depth_max > self.view.depth_min:
+                GL.glPolygonOffset(0.05, 1)
+            else:
+                GL.glPolygonOffset(-0.05, -1)
+
+    def begin_frame(self, camera_separation: float) -> None:
+        """What the changed cvars change, then 2D and a clear screen."""
+        vid_gamma, intensity, intensity_2d = (self.cvars.vid_gamma, self.cvars.gl3_intensity,
+                                              self.cvars.gl3_intensity_2d)
+        if vid_gamma.modified or intensity.modified or intensity_2d.modified:
+            vid_gamma.modified = intensity.modified = intensity_2d.modified = False
+            self.state.uni_common[local.UNI_COMMON_GAMMA] = 1.0 / vid_gamma.value
+            self.state.uni_common[local.UNI_COMMON_INTENSITY] = intensity.value
+            self.state.uni_common[local.UNI_COMMON_INTENSITY_2D] = intensity_2d.value
+            self.update_ubo_common()
+
+        # any positive overbright bits
+        overbright = self.cvars.gl3_overbrightbits
+        if overbright.modified:
+            overbright.modified = False
+            if overbright.value < 0.0:
+                self.ri.cvar_set("gl3_overbrightbits", "0")
+            self.state.uni_3d[local.UNI_3D_OVERBRIGHT_BITS] = \
+                1.0 if overbright.value <= 0.0 else overbright.value
+            self.update_ubo_3d()
+
+        fade = self.cvars.gl3_particle_fade_factor
+        if fade.modified:
+            fade.modified = False
+            self.state.uni_3d[local.UNI_3D_PARTICLE_FADE_FACTOR] = fade.value
+            self.update_ubo_3d()
+
+        if self.cvars.gl3_particle_square.modified or self.cvars.gl3_colorlight.modified:
+            self.cvars.gl3_particle_square.modified = False
+            self.cvars.gl3_colorlight.modified = False
+            self.recreate_shaders()
+
+        self.set_gl_2d()
+
+        draw_buffer = self.cvars.gl_drawbuffer
+        if draw_buffer.modified:
+            draw_buffer.modified = False
+            front = text.caseless_equal(draw_buffer.string, "GL_FRONT")
+            GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
+
+        cvars = self.cvars
+        filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,
+                     cvars.r_lerp_list, cvars.r_2d_unfiltered, cvars.r_videos_unfiltered)
+        if (cvars.gl_texturemode.modified
+                or (self.config.anisotropic and cvars.r_anisotropic.modified)
+                or any(cvar.modified for cvar in filtering[2:])):
+            self.texture_mode(self.cvars.gl_texturemode.string)
+            for cvar in filtering:
+                cvar.modified = False
+
+        if self.cvars.r_vsync.modified:
+            self.cvars.r_vsync.modified = False
+            self.set_vsync()
+
+        self.clear()
+
+    def set_palette(self, palette: Any) -> None:
+        """The palette for the raw (cinematic) pictures: the given one, or the
+        game's for None; and a black screen."""
+        rgba = self.raw_palette.view(np.uint8).reshape(256, 4)
+        if palette is not None:
+            rgba[:, :3] = np.frombuffer(bytes(palette[:768]), dtype=np.uint8).reshape(256, 3)
+        else:
+            rgba[:, :3] = np.array(self.palette, dtype=np.uint8)[:, :3]
+        rgba[:, 3] = 0xFF
+        GL.glClearColor(0, 0, 0, 0)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        reset_clear_color()
 
 
 def end_world_renderpass() -> bool:
@@ -647,31 +626,31 @@ def get_ref_api(imports: Any) -> interface.Renderer:
     # the client is told the renderer uses the new restart API
     r.ri.request_restart(scene.RestartKind.NO)
     return interface.Renderer(
-        init=functools.partial(startup.init, r),
-        shutdown=functools.partial(startup.shutdown, r),
-        prepare_for_window=functools.partial(sdl.prepare_for_window, r),
-        init_context=functools.partial(sdl.init_context, r),
+        init=r.init,
+        shutdown=r.shutdown,
+        prepare_for_window=r.prepare_for_window,
+        init_context=r.init_context,
         get_drawable_size=r.context.drawable_size,
         shutdown_context=r.context.shutdown,
         is_vsync_active=r.context.is_vsync_active,
-        begin_registration=functools.partial(gl3_model.begin_registration, r),
-        register_model=functools.partial(gl3_model.register_model, r),
-        register_skin=functools.partial(image.register_skin, r),
-        set_sky=functools.partial(warp.set_sky, r),
-        end_registration=functools.partial(gl3_model.end_registration, r),
-        render_frame=functools.partial(render_frame, r),
-        find_pic=functools.partial(gl3_draw.find_pic, r),
-        pic_size=functools.partial(gl3_draw.pic_size, r),
-        draw_pic_scaled=functools.partial(gl3_draw.draw_pic_scaled, r),
-        draw_pic_scaled_col=functools.partial(gl3_draw.draw_pic_scaled_col, r),
-        draw_stretch_pic=functools.partial(gl3_draw.draw_stretch_pic, r),
-        draw_char_scaled=functools.partial(gl3_draw.draw_char_scaled, r),
-        draw_tile_clear=functools.partial(gl3_draw.draw_tile_clear, r),
-        draw_fill=functools.partial(gl3_draw.draw_fill, r),
-        draw_fade_screen=functools.partial(gl3_draw.draw_fade_screen, r),
-        draw_stretch_raw=functools.partial(gl3_draw.draw_stretch_raw, r),
-        set_palette=functools.partial(set_palette, r),
-        begin_frame=functools.partial(begin_frame, r),
+        begin_registration=r.begin_registration,
+        register_model=r.register_model,
+        register_skin=r.register_skin,
+        set_sky=r.set_sky,
+        end_registration=r.end_registration,
+        render_frame=r.render_frame,
+        find_pic=r.find_pic,
+        pic_size=r.pic_size,
+        draw_pic_scaled=r.draw_pic_scaled,
+        draw_pic_scaled_col=r.draw_pic_scaled_col,
+        draw_stretch_pic=r.draw_stretch_pic,
+        draw_char_scaled=r.draw_char_scaled,
+        draw_tile_clear=r.draw_tile_clear,
+        draw_fill=r.draw_fill,
+        draw_fade_screen=r.draw_fade_screen,
+        draw_stretch_raw=r.draw_stretch_raw,
+        set_palette=r.set_palette,
+        begin_frame=r.begin_frame,
         end_world_renderpass=end_world_renderpass,
-        end_frame=functools.partial(gl3_draw.end_frame, r),
+        end_frame=r.end_frame,
     )

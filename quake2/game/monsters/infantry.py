@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -18,7 +18,7 @@ from quake2.engine.monster_flashes import (
     MZ2_INFANTRY_MACHINEGUN_2,
 )
 from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_BODY, CHAN_VOICE, CHAN_WEAPON
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -45,6 +45,9 @@ from quake2.game.monsters.sounds import Footsteps, Sounds
 from quake2.game.utils import free_edict, project_source
 from quake2.game.weapon import fire_hit
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain1="infantry/infpain1.wav", pain2="infantry/infpain2.wav",
                 die1="infantry/infdeth1.wav", die2="infantry/infdeth2.wav",
                 gunshot="infantry/infatck1.wav", weapon_cock="infantry/infatck3.wav",
@@ -69,62 +72,62 @@ aimangles = [
 ]
 
 
-def infantry_footstep(self: Any) -> None:
-    footsteps.play(self)
+def infantry_footstep(game: "Game", self: Any) -> None:
+    footsteps.play(game, self)
 
 
-def infantry_stand(self: Any) -> None:
+def infantry_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_stand
 
 
-def infantry_fidget(self: Any) -> None:
+def infantry_fidget(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_fidget
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def infantry_search(self: Any) -> None:
+def infantry_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def infantry_walk(self: Any) -> None:
+def infantry_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_walk
 
 
-def infantry_run(self: Any) -> None:
+def infantry_run(game: "Game", self: Any) -> None:
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
         self.monsterinfo.currentmove = infantry_move_stand
     else:
         self.monsterinfo.currentmove = infantry_move_run
 
 
-def infantry_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def infantry_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if rand.randk() % 2 == 0:
         self.monsterinfo.currentmove = infantry_move_pain1
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
         self.monsterinfo.currentmove = infantry_move_pain2
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
 
 
-def infantry_machine_gun(self: Any) -> None:
+def infantry_machine_gun(game: "Game", self: Any) -> None:
     if not self:
         return
     target = [0.0, 0.0, 0.0]
@@ -152,39 +155,41 @@ def infantry_machine_gun(self: Any) -> None:
         vectors.vector_subtract(self.s.angles, aimangles[flash_number - MZ2_INFANTRY_MACHINEGUN_2],
                               vec)
         vectors.angle_vectors(vec, forward, None, None)
-    monster_fire_bullet(self, start, forward, 3, 4, DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD,
+    monster_fire_bullet(game, self, start, forward, 3, 4, DEFAULT_BULLET_HSPREAD,
+                        DEFAULT_BULLET_VSPREAD,
                         flash_number)
 
 
-def infantry_sight(self: Any, other: Any) -> None:
+def infantry_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def infantry_dead(self: Any) -> None:
+def infantry_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, -8)
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
-    main.game.gi.linkentity(self)
-    common.fly_check(self)
+    game.gi.linkentity(self)
+    common.fly_check(game, self)
 
 
-def infantry_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def infantry_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                 point: Any) -> None:
     if not self:
         return
     # check for gib
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
@@ -197,16 +202,16 @@ def infantry_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: A
     n = rand.randk() % 3
     if n == 0:
         self.monsterinfo.currentmove = infantry_move_death1
-        main.game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
     elif n == 1:
         self.monsterinfo.currentmove = infantry_move_death2
-        main.game.gi.sound(self, CHAN_VOICE, sounds.die1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.die1, 1, ATTN_NORM, 0)
     else:
         self.monsterinfo.currentmove = infantry_move_death3
-        main.game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
 
 
-def infantry_duck_down(self: Any) -> None:
+def infantry_duck_down(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -214,73 +219,73 @@ def infantry_duck_down(self: Any) -> None:
     self.monsterinfo.aiflags |= AI_DUCKED
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
-    self.monsterinfo.pausetime = main.game.level.time + 1
-    main.game.gi.linkentity(self)
+    self.monsterinfo.pausetime = game.level.time + 1
+    game.gi.linkentity(self)
 
 
-def infantry_duck_hold(self: Any) -> None:
+def infantry_duck_hold(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.level.time >= self.monsterinfo.pausetime:
+    if game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def infantry_duck_up(self: Any) -> None:
+def infantry_duck_up(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
     self.maxs[2] += 32
     self.takedamage = DAMAGE_AIM
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def infantry_dodge(self: Any, attacker: Any, eta: float) -> None:
+def infantry_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
     if local.random() > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
-        ai.found_target(self)
+        ai.found_target(game, self)
     self.monsterinfo.currentmove = infantry_move_duck
 
 
-def infantry_cock_gun(self: Any) -> None:
+def infantry_cock_gun(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.weapon_cock, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.weapon_cock, 1, ATTN_NORM, 0)
     n = (rand.randk() & 15) + 3 + 7
-    self.monsterinfo.pausetime = main.game.level.time + n * FRAMETIME
+    self.monsterinfo.pausetime = game.level.time + n * FRAMETIME
 
 
-def infantry_fire(self: Any) -> None:
+def infantry_fire(game: "Game", self: Any) -> None:
     if not self:
         return
-    infantry_machine_gun(self)
-    if main.game.level.time >= self.monsterinfo.pausetime:
+    infantry_machine_gun(game, self)
+    if game.level.time >= self.monsterinfo.pausetime:
         self.monsterinfo.aiflags &= ~AI_HOLD_FRAME
     else:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def infantry_swing(self: Any) -> None:
+def infantry_swing(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.punch_swing, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.punch_swing, 1, ATTN_NORM, 0)
 
 
-def infantry_smack(self: Any) -> None:
+def infantry_smack(game: "Game", self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, 0, 0)
-    if fire_hit(self, aim, (5 + (rand.randk() % 5)), 50):
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.punch_hit, 1, ATTN_NORM, 0)
+    if fire_hit(game, self, aim, (5 + (rand.randk() % 5)), 50):
+        game.gi.sound(self, CHAN_WEAPON, sounds.punch_hit, 1, ATTN_NORM, 0)
 
 
-def infantry_attack(self: Any) -> None:
+def infantry_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -289,19 +294,19 @@ def infantry_attack(self: Any) -> None:
         self.monsterinfo.currentmove = infantry_move_attack1
 
 
-def spawn_monster_infantry(self: Any) -> None:
+def spawn_monster_infantry(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
     # Force recaching at next footstep to ensure
     # that the sound indices are correct.
     footsteps.reset()
-    sounds.load()
+    sounds.load(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/infantry/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/infantry/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.health = 100
@@ -318,10 +323,10 @@ def spawn_monster_infantry(self: Any) -> None:
     self.monsterinfo.sight = infantry_sight
     self.monsterinfo.idle = infantry_fidget
     self.monsterinfo.search = infantry_search
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = infantry_move_stand
     self.monsterinfo.scale = infantry_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
 # the moves

@@ -7,13 +7,13 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, vectors
 from quake2.engine.shared import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.combat import deal_damage
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
@@ -40,6 +40,9 @@ from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict
 from quake2.game.weapon import fire_hit
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(swing="mutant/mutatck1.wav", hit="mutant/mutatck2.wav", hit2="mutant/mutatck3.wav",
                 death="mutant/mutdeth1.wav", idle="mutant/mutidle1.wav",
                 pain1="mutant/mutpain1.wav", pain2="mutant/mutpain2.wav",
@@ -48,67 +51,67 @@ sounds = Sounds(swing="mutant/mutatck1.wav", hit="mutant/mutatck2.wav", hit2="mu
                 thud="mutant/thud1.wav")
 
 
-def mutant_step(self: Any) -> None:
+def mutant_step(game: "Game", self: Any) -> None:
     if not self:
         return
     n = (rand.randk() + 1) % 3
     if n == 0:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.step1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.step1, 1, ATTN_NORM, 0)
     elif n == 1:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.step2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.step2, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.step3, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.step3, 1, ATTN_NORM, 0)
 
 
-def mutant_sight(self: Any, other: Any) -> None:
+def mutant_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def mutant_search(self: Any) -> None:
-    main.game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
+def mutant_search(game: "Game", self: Any) -> None:
+    game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def mutant_swing(self: Any) -> None:
+def mutant_swing(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.swing, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_stand(self: Any) -> None:
+def mutant_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_stand
 
 
-def mutant_idle_loop(self: Any) -> None:
+def mutant_idle_loop(game: "Game", self: Any) -> None:
     if not self:
         return
     if local.random() < 0.75:
         self.monsterinfo.nextframe = mutant_frames.FRAME_stand155
 
 
-def mutant_idle(self: Any) -> None:
+def mutant_idle(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_idle
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def mutant_walk_loop(self: Any) -> None:
+def mutant_walk_loop(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_walk
 
 
-def mutant_walk(self: Any) -> None:
+def mutant_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_start_walk
 
 
-def mutant_run(self: Any) -> None:
+def mutant_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -117,45 +120,45 @@ def mutant_run(self: Any) -> None:
         self.monsterinfo.currentmove = mutant_move_run
 
 
-def mutant_hit_left(self: Any) -> None:
+def mutant_hit_left(game: "Game", self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, self.mins[0], 8)
-    if fire_hit(self, aim, (10 + (rand.randk() % 5)), 100):
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.hit, 1, ATTN_NORM, 0)
+    if fire_hit(game, self, aim, (10 + (rand.randk() % 5)), 100):
+        game.gi.sound(self, CHAN_WEAPON, sounds.hit, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_hit_right(self: Any) -> None:
+def mutant_hit_right(game: "Game", self: Any) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
     aim[:] = (MELEE_DISTANCE, self.maxs[0], 8)
-    if fire_hit(self, aim, (10 + (rand.randk() % 5)), 100):
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.hit2, 1, ATTN_NORM, 0)
+    if fire_hit(game, self, aim, (10 + (rand.randk() % 5)), 100):
+        game.gi.sound(self, CHAN_WEAPON, sounds.hit2, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_check_refire(self: Any) -> None:
+def mutant_check_refire(game: "Game", self: Any) -> None:
     if not self:
         return
     if not self.enemy or not self.enemy.inuse or (self.enemy.health <= 0):
         return
-    if (main.game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
+    if (game.skill.value == local.SKILL_HARDPLUS and local.random() < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack09
 
 
-def mutant_melee(self: Any) -> None:
+def mutant_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_attack
 
 
-def mutant_jump_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
+def mutant_jump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not self:
         return
     if self.health <= 0:
@@ -169,9 +172,9 @@ def mutant_jump_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
             vectors.vector_normalize(normal)
             vectors.vector_ma(self.s.origin, self.maxs[0], normal, point)
             damage = 40 + 10 * local.random()
-            deal_damage(other, self, self, self.velocity, point, normal, damage, damage, 0,
+            deal_damage(game, other, self, self, self.velocity, point, normal, damage, damage, 0,
                      MOD_UNKNOWN)
-    if not check_bottom(self):
+    if not check_bottom(game, self):
         if self.groundentity:
             self.monsterinfo.nextframe = mutant_frames.FRAME_attack02
             self.touch = None
@@ -179,36 +182,36 @@ def mutant_jump_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
     self.touch = None
 
 
-def mutant_jump_takeoff(self: Any) -> None:
+def mutant_jump_takeoff(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
     vectors.angle_vectors(self.s.angles, forward, None, None)
     self.s.origin[2] += 1
     vectors.vector_scale(forward, 600, self.velocity)
     self.velocity[2] = 250
     self.groundentity = None
     self.monsterinfo.aiflags |= AI_DUCKED
-    self.monsterinfo.attack_finished = main.game.level.time + 3
+    self.monsterinfo.attack_finished = game.level.time + 3
     self.touch = mutant_jump_touch
 
 
-def mutant_check_landing(self: Any) -> None:
+def mutant_check_landing(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.groundentity:
-        main.game.gi.sound(self, CHAN_WEAPON, sounds.thud, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_WEAPON, sounds.thud, 1, ATTN_NORM, 0)
         self.monsterinfo.attack_finished = 0
         self.monsterinfo.aiflags &= ~AI_DUCKED
         return
-    if main.game.level.time > self.monsterinfo.attack_finished:
+    if game.level.time > self.monsterinfo.attack_finished:
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack02
     else:
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack05
 
 
-def mutant_jump(self: Any) -> None:
+def mutant_jump(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_jump
@@ -242,7 +245,7 @@ def mutant_check_jump(self: Any) -> bool:
     return True
 
 
-def mutant_checkattack(self: Any) -> bool:
+def mutant_checkattack(game: "Game", self: Any) -> bool:
     if not self:
         return False
     if not self.enemy or self.enemy.health <= 0:
@@ -257,54 +260,55 @@ def mutant_checkattack(self: Any) -> bool:
     return False
 
 
-def mutant_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def mutant_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     r = local.random()
     if r < 0.33:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = mutant_move_pain1
     elif r < 0.66:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = mutant_move_pain2
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = mutant_move_pain3
 
 
-def mutant_dead(self: Any) -> None:
+def mutant_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, -8)
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
-    main.game.gi.linkentity(self)
-    fly_check(self)
+    game.gi.linkentity(self)
+    fly_check(game, self)
 
 
-def mutant_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def mutant_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+               point: Any) -> None:
     if not self:
         return
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 4):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.s.skinnum = 1
@@ -314,16 +318,16 @@ def mutant_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         self.monsterinfo.currentmove = mutant_move_death2
 
 
-def spawn_monster_mutant(self: Any) -> None:
+def spawn_monster_mutant(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    sounds.load()
+    sounds.load(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/mutant/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/mutant/tris.md2")
     self.mins[:] = (-32, -32, -24)
     self.maxs[:] = (32, 32, 48)
     self.health = 300
@@ -341,10 +345,10 @@ def spawn_monster_mutant(self: Any) -> None:
     self.monsterinfo.search = mutant_search
     self.monsterinfo.idle = mutant_idle
     self.monsterinfo.checkattack = mutant_checkattack
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = mutant_move_stand
     self.monsterinfo.scale = mutant_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
 # the moves

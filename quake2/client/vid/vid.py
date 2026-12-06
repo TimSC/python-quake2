@@ -8,16 +8,19 @@ none is loaded.
 
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
-from quake2.client import main, scene
+from quake2.client import scene
 from quake2.client.renderer import interface
 from quake2.client.vid import window
 from quake2.engine import filesystem, printing, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 # ------------------------------------------------------------ screenshots
 
@@ -142,6 +145,14 @@ class VideoCvars:
 
 
 class Video:
+    """The window's video: the renderer loaded in it, restarted on request.
+
+    The client is given at init: a renderer change reloads its models and
+    lets its keys up.
+    """
+
+    client: "Client"
+
     def __init__(self) -> None:
         self.cvars: VideoCvars | None = None  # registered by init
         # the loaded renderer's entry points, None when none is loaded
@@ -165,7 +176,7 @@ class Video:
             self.renderer.shutdown()
             window.game_window.shutdown_graphics()
             self.renderer = None
-            main.client.temp_entities.clear_models()
+            self.client.temp_entities.clear_models()
 
     def _load_renderer(self) -> bool:
         """Loads and starts the renderer vid_renderer names."""
@@ -181,7 +192,7 @@ class Video:
         # Yamagi loads the library; here the renderer is a module
         from quake2.client.renderer import dispatch
 
-        loaded = dispatch.get_renderer().get_ref_api(_renderer_imports())
+        loaded = dispatch.get_renderer().get_ref_api(self._renderer_imports())
         self.renderer = loaded
         if loaded.api_version != interface.API_VERSION:
             printing.printf(f"{library} has incompatible api_version {loaded.api_version}!\n")
@@ -192,7 +203,7 @@ class Video:
             printing.printf(f"ERROR: Loading {library} as rendering backend failed.\n")
             printing.printf("------------------------------------\n\n")
             return False
-        main.client.keys.mark_all_up()  # no key stays down over the change
+        self.client.keys.mark_all_up()  # no key stays down over the change
         printing.printf(f"Successfully loaded {library} as rendering backend.\n")
         printing.printf("------------------------------------\n\n")
         return True
@@ -212,10 +223,10 @@ class Video:
             self.restart = scene.RestartKind.NO
         if kind == scene.RestartKind.FULL:
             # the sound would lose its timing while the client waits
-            main.client.sound.stop_all_sounds()
-            main.cl.refresh_prepped = False
-            main.cl.cinematic_palette_active = False
-            main.cls.disable_screen = True
+            self.client.sound.stop_all_sounds()
+            self.client.level.refresh_prepped = False
+            self.client.level.cinematic_palette_active = False
+            self.client.persistent.disable_screen = True
             while not self._load_renderer():
                 name = self.cvars.renderer.string
                 following = RENDERER_ORDER.index(name) + 1 if name in RENDERER_ORDER else 0
@@ -224,11 +235,14 @@ class Video:
                     return
                 printing.printf(f"Retrying with {RENDERER_ORDER[following]}...\n")
                 engine.cvars.set("vid_renderer", RENDERER_ORDER[following])
-            main.cls.disable_screen = False
+            self.client.persistent.disable_screen = False
         elif kind == scene.RestartKind.PARTIAL:
-            main.cl.refresh_prepped = False
+            self.client.level.refresh_prepped = False
 
-    def init(self) -> None:
+    def init(self, client: "Client") -> None:
+        """Start the video for the client: its cvars, commands, window and
+        renderer."""
+        self.client = client
         # The port's default renderer is gl1 (Yamagi's is gl3). Q2_RENDERER
         # forces one for the tests; it is set, as other modules register the
         # cvar with its default first.
@@ -251,6 +265,32 @@ class Video:
         self.shutdown_renderer()
         window.game_window.shutdown()
 
+    def _renderer_imports(self) -> scene.RefImport:
+        """What the client gives a renderer."""
+
+        ri = scene.RefImport()
+        ri.add_command = engine.commands.add_command
+        ri.argc = engine.commands.argc
+        ri.argv = engine.commands.arg
+        ri.execute_text = engine.commands.execute_text
+        ri.remove_command = engine.commands.remove_command
+        ri.cvar_get = engine.cvars.get
+        ri.cvar_set = engine.cvars.set
+        ri.cvar_set_value = engine.cvars.set_value
+        ri.free_file = filesystem.free_file
+        ri.load_file = filesystem.load_file
+        ri.error = printing.error
+        ri.mode_info = _mode_info
+        ri.menu_init = self.client.menus.video.init
+        ri.write_screenshot = write_screenshot
+        ri.request_restart = self.request_restart
+        # console output (only some renderer messages)
+        ri.print = _print
+        # Yamagi's, for gl3
+        ri.init_graphics = window.game_window.init_graphics
+        ri.desktop_mode = window.game_window.desktop_mode
+        return ri
+
 
 def renderer_cvar() -> Any:
     """vid_renderer, registered with its default if video hasn't started
@@ -270,34 +310,6 @@ def _print(print_level: int, message: Any) -> None:
         printing.printf(str(message))
     else:
         printing.dprintf(str(message))
-
-
-def _renderer_imports() -> scene.RefImport:
-    """What the client gives a renderer."""
-    from quake2.client.menu import videomenu  # here: the menus need the client loaded
-
-    ri = scene.RefImport()
-    ri.add_command = engine.commands.add_command
-    ri.argc = engine.commands.argc
-    ri.argv = engine.commands.arg
-    ri.execute_text = engine.commands.execute_text
-    ri.remove_command = engine.commands.remove_command
-    ri.cvar_get = engine.cvars.get
-    ri.cvar_set = engine.cvars.set
-    ri.cvar_set_value = engine.cvars.set_value
-    ri.free_file = filesystem.free_file
-    ri.load_file = filesystem.load_file
-    ri.error = printing.error
-    ri.mode_info = _mode_info
-    ri.menu_init = videomenu.init
-    ri.write_screenshot = write_screenshot
-    ri.request_restart = video.request_restart
-    # console output (only some renderer messages)
-    ri.print = _print
-    # Yamagi's, for gl3
-    ri.init_graphics = window.game_window.init_graphics
-    ri.desktop_mode = window.game_window.desktop_mode
-    return ri
 
 
 # the process's, as there is one window

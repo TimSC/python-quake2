@@ -7,14 +7,14 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import vectors
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET, MZ2_HOVER_BLASTER_1
 from quake2.engine.shared import ATTN_NORM, CHAN_VOICE, EF_HYPERBLASTER
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX
 from quake2.game.gibs import become_explosion1, throw_gib, throw_head
 from quake2.game.local import (
@@ -33,37 +33,40 @@ from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain1="hover/hovpain1.wav", pain2="hover/hovpain2.wav",
                 death1="hover/hovdeth1.wav", death2="hover/hovdeth2.wav",
                 sight="hover/hovsght1.wav", search1="hover/hovsrch1.wav",
                 search2="hover/hovsrch2.wav")
 
 
-def hover_sight(self: Any, other: Any) -> None:
+def hover_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def hover_search(self: Any) -> None:
+def hover_search(game: "Game", self: Any) -> None:
     if local.random() < 0.5:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
 
 
-def hover_reattack(self: Any) -> None:
+def hover_reattack(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.enemy.health > 0:
-        if ai.visible(self, self.enemy):
+        if ai.visible(game, self, self.enemy):
             if local.random() <= 0.6:
                 self.monsterinfo.currentmove = hover_move_attack1
                 return
     self.monsterinfo.currentmove = hover_move_end_attack
 
 
-def hover_fire_blaster(self: Any) -> None:
+def hover_fire_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -80,16 +83,16 @@ def hover_fire_blaster(self: Any) -> None:
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     vectors.vector_subtract(end, start, dir)
-    monster_fire_blaster(self, start, dir, 1, 1000, MZ2_HOVER_BLASTER_1, effect)
+    monster_fire_blaster(game, self, start, dir, 1, 1000, MZ2_HOVER_BLASTER_1, effect)
 
 
-def hover_stand(self: Any) -> None:
+def hover_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_stand
 
 
-def hover_run(self: Any) -> None:
+def hover_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -98,106 +101,107 @@ def hover_run(self: Any) -> None:
         self.monsterinfo.currentmove = hover_move_run
 
 
-def hover_walk(self: Any) -> None:
+def hover_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_walk
 
 
-def hover_start_attack(self: Any) -> None:
+def hover_start_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_start_attack
 
 
-def hover_attack(self: Any) -> None:
+def hover_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_attack1
 
 
-def hover_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def hover_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 25:
         if local.random() < 0.5:
-            main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+            game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = hover_move_pain3
         else:
-            main.game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
+            game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = hover_move_pain2
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = hover_move_pain1
 
 
-def hover_deadthink(self: Any) -> None:
+def hover_deadthink(game: "Game", self: Any) -> None:
     if not self:
         return
-    if not self.groundentity and main.game.level.time < self.timestamp:
-        self.nextthink = main.game.level.time + FRAMETIME
+    if not self.groundentity and game.level.time < self.timestamp:
+        self.nextthink = game.level.time + FRAMETIME
         return
-    become_explosion1(self)
+    become_explosion1(game, self)
 
 
-def hover_dead(self: Any) -> None:
+def hover_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, -8)
     self.movetype = MOVETYPE_TOSS
     self.think = hover_deadthink
-    self.nextthink = main.game.level.time + FRAMETIME
-    self.timestamp = main.game.level.time + 15
-    main.game.gi.linkentity(self)
+    self.nextthink = game.level.time + FRAMETIME
+    self.timestamp = game.level.time + 15
+    game.gi.linkentity(self)
 
 
-def hover_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def hover_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+              point: Any) -> None:
     # check for gib
     if not self:
         return
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage, GIB_ORGANIC)
         for _ in range(0, 2):
-            throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+            throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
     if local.random() < 0.5:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
     else:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = hover_move_death1
 
 
-def spawn_monster_hover(self: Any) -> None:
+def spawn_monster_hover(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    sounds.load()
-    main.game.gi.soundindex("hover/hovatck1.wav")
-    self.s.sound = main.game.gi.soundindex("hover/hovidle1.wav")
+    sounds.load(game)
+    game.gi.soundindex("hover/hovatck1.wav")
+    self.s.sound = game.gi.soundindex("hover/hovidle1.wav")
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/hover/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/hover/tris.md2")
     self.mins[:] = (-24, -24, -24)
     self.maxs[:] = (24, 24, 32)
     self.health = 240
@@ -211,10 +215,10 @@ def spawn_monster_hover(self: Any) -> None:
     self.monsterinfo.attack = hover_start_attack
     self.monsterinfo.sight = hover_sight
     self.monsterinfo.search = hover_search
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = hover_move_stand
     self.monsterinfo.scale = hover_frames.MODEL_SCALE
-    flymonster_start(self)
+    flymonster_start(game, self)
 
 
 # the moves

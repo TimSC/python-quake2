@@ -5,12 +5,15 @@ players to the intermission.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import rand, shared, text
-from quake2.game import items, local, main, utils
+from quake2.game import items, local, utils
 from quake2.game.edict import SOLID_NOT
 from quake2.game.player import client as p_client
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 LAYOUT_SIZE = 1024  # the C's string buffers, the layouts cut to fit
 SCOREBOARD_ROWS = 12  # in two columns of six
@@ -20,22 +23,22 @@ POWERUP_TIMERS = (("quad_framenum", "p_quad"), ("invincible_framenum", "p_invuln
                   ("enviro_framenum", "p_envirosuit"), ("breather_framenum", "p_rebreather"))
 
 
-def _deathmatch_or_coop() -> bool:
-    return bool(int(main.game.deathmatch.value) or int(main.game.coop.value))
+def _deathmatch_or_coop(game: "Game") -> bool:
+    return bool(int(game.deathmatch.value) or int(game.coop.value))
 
 
-def _players() -> list[Any]:
+def _players(game: "Game") -> list[Any]:
     """The players' edicts in use."""
-    edicts = main.game.edicts
-    return [edicts[1 + i] for i in range(int(main.game.maxclients.value)) if edicts[1 + i].inuse]
+    edicts = game.edicts
+    return [edicts[1 + i] for i in range(int(game.maxclients.value)) if edicts[1 + i].inuse]
 
 
-def move_client_to_intermission(ent: Any) -> None:
+def move_client_to_intermission(game: "Game", ent: Any) -> None:
     """Freezes the player at the intermission spot, with the scores up."""
     if ent is None:
         return
-    level, client = main.game.level, ent.client
-    if _deathmatch_or_coop():
+    level, client = game.level, ent.client
+    if _deathmatch_or_coop(game):
         client.showscores = True
     ent.s.origin[:] = level.intermission_origin
     for axis in range(3):
@@ -57,15 +60,17 @@ def move_client_to_intermission(ent: Any) -> None:
     ent.s.effects = 0
     ent.s.sound = 0
     ent.solid = SOLID_NOT
-    main.game.gi.linkentity(ent)
+    game.gi.linkentity(ent)
 
-    if _deathmatch_or_coop():
-        deathmatch_scoreboard_message(ent, None)
-        main.game.gi.unicast(ent, True)
+    if _deathmatch_or_coop(game):
+        deathmatch_scoreboard_message(game, ent, None)
+        game.gi.unicast(ent, True)
 
 
-def _intermission_spot() -> Any:
-    find = utils.find
+def _intermission_spot(game: "Game") -> Any:
+    def find(start: Any, field: str, match: str) -> Any:
+        return utils.find(game, start, field, match)
+
     spot = find(None, "classname", "info_player_intermission")
     if not spot:
         # the map has none
@@ -79,45 +84,45 @@ def _intermission_spot() -> Any:
     return spot
 
 
-def begin_intermission(changelevel: Any) -> None:
+def begin_intermission(game: "Game", changelevel: Any) -> None:
     """A target_changelevel fired: the level ends."""
     if changelevel is None:
         return
-    level = main.game.level
+    level = game.level
     if level.intermissiontime:
         return  # already
-    main.game.persistent.autosaved = False
+    game.persistent.autosaved = False
 
-    for player in _players():
+    for player in _players(game):
         if player.health <= 0:
-            p_client.respawn(player)
+            p_client.respawn(game, player)
 
     level.intermissiontime = level.time
     level.changemap = changelevel.map
 
     if changelevel.map and "*" in changelevel.map:
         # the end of a unit: in coop the keys go
-        if int(main.game.coop.value):
-            for player in _players():
+        if int(game.coop.value):
+            for player in _players(game):
                 inventory = player.client.pers.inventory
                 for index in range(len(items.items)):
                     if items.items[index].flags & local.IT_KEY:
                         inventory[index] = 0
                 player.client.pers.power_cubes = 0
-    elif not int(main.game.deathmatch.value):
+    elif not int(game.deathmatch.value):
         level.exitintermission = 1  # on to the next level at once
         return
     level.exitintermission = 0
 
-    spot = _intermission_spot()
+    spot = _intermission_spot(game)
     level.intermission_origin[:] = spot.s.origin
     level.intermission_angle[:] = spot.s.angles
     # in fact1 the intermission spot is in an area portal, which flickers
     if text.caseless_equal(level.mapname, "fact1"):
         level.intermission_origin[:] = (1037.0, 1100.0, 222.0)
 
-    for player in _players():
-        move_client_to_intermission(player)
+    for player in _players(game):
+        move_client_to_intermission(game, player)
 
 
 def _add_to_layout(layout: str, entry: str) -> str | None:
@@ -125,17 +130,17 @@ def _add_to_layout(layout: str, entry: str) -> str | None:
     return layout + entry if len(layout) + len(entry) <= LAYOUT_SIZE else None
 
 
-def deathmatch_scoreboard_message(ent: Any, killer: Any) -> None:
+def deathmatch_scoreboard_message(game: "Game", ent: Any, killer: Any) -> None:
     """Writes the scoreboard: the best twelve, with tags for ent and its killer."""
-    game, edicts = main.game.persistent, main.game.edicts
-    playing = [i for i in range(game.maxclients)
-               if edicts[1 + i].inuse and not game.clients[i].resp.spectator]
+    persistent, edicts = game.persistent, game.edicts
+    playing = [i for i in range(persistent.maxclients)
+               if edicts[1 + i].inuse and not persistent.clients[i].resp.spectator]
     # highest first; equal scores in slot order, as the C's insertion
-    ranked = sorted(playing, key=lambda i: -game.clients[i].resp.score)
+    ranked = sorted(playing, key=lambda i: -persistent.clients[i].resp.score)
 
     layout = ""
     for row, slot in enumerate(ranked[:SCOREBOARD_ROWS]):
-        client, player = game.clients[slot], edicts[1 + slot]
+        client, player = persistent.clients[slot], edicts[1 + slot]
         x = 160 if row >= 6 else 0
         y = 32 + 32 * (row % 6)
         tag = "tag1" if player is ent else "tag2" if player is killer else None
@@ -144,7 +149,7 @@ def deathmatch_scoreboard_message(ent: Any, killer: Any) -> None:
             if added is None:
                 break
             layout = added
-        minutes = (main.game.level.framenum - client.resp.enterframe) // 600
+        minutes = (game.level.framenum - client.resp.enterframe) // 600
         # %i in the C's: whole numbers
         score, ping = int(client.resp.score), int(client.ping)
         added = _add_to_layout(layout, f"client {x} {y} {slot} {score} {ping} {int(minutes)} ")
@@ -152,16 +157,16 @@ def deathmatch_scoreboard_message(ent: Any, killer: Any) -> None:
             break
         layout = added
 
-    main.game.gi.write_byte(local.SVC_LAYOUT)
-    main.game.gi.write_string(layout)
+    game.gi.write_byte(local.SVC_LAYOUT)
+    game.gi.write_string(layout)
 
 
-def help_computer_message(ent: Any) -> None:
+def help_computer_message(game: "Game", ent: Any) -> None:
     """Writes the help computer: the skill, the goals and the level's counts."""
     if ent is None:
         return
-    level, game = main.game.level, main.game.persistent
-    skill = SKILL_NAMES.get(main.game.skill.value, "hard+")
+    level, persistent = game.level, game.persistent
+    skill = SKILL_NAMES.get(game.skill.value, "hard+")
     # %i in the C's: whole numbers
     kills, monsters = int(level.killed_monsters), int(level.total_monsters)
     goals = f"{int(level.found_goals)}/{int(level.total_goals)}"
@@ -170,31 +175,31 @@ def help_computer_message(ent: Any) -> None:
         "xv 32 yv 8 picn help "  # the background
         f'xv 202 yv 12 string2 "{skill}" '
         f'xv 0 yv 24 cstring2 "{level.level_name}" '
-        f'xv 0 yv 54 cstring2 "{game.helpmessage1}" '
-        f'xv 0 yv 110 cstring2 "{game.helpmessage2}" '
+        f'xv 0 yv 54 cstring2 "{persistent.helpmessage1}" '
+        f'xv 0 yv 110 cstring2 "{persistent.helpmessage2}" '
         'xv 50 yv 164 string2 " kills     goals    secrets" '
         f'xv 50 yv 172 string2 "{kills:3d}/{monsters:3d}     {goals}       {secrets}" '
     )[:LAYOUT_SIZE - 1]
-    main.game.gi.write_byte(local.SVC_LAYOUT)
-    main.game.gi.write_string(layout)
+    game.gi.write_byte(local.SVC_LAYOUT)
+    game.gi.write_string(layout)
 
 
-def inventory_message(ent: Any) -> None:
+def inventory_message(game: "Game", ent: Any) -> None:
     if ent is None:
         return
-    main.game.gi.write_byte(local.SVC_INVENTORY)
+    game.gi.write_byte(local.SVC_INVENTORY)
     for count in ent.client.pers.inventory[:shared.MAX_ITEMS]:
-        main.game.gi.write_short(count)
+        game.gi.write_short(count)
 
 
-def _set_selected_item_stats(client: Any) -> None:
+def _set_selected_item_stats(game: "Game", client: Any) -> None:
     selected = client.pers.selected_item
     item = items.get_item_by_index(selected)
     if selected <= 0 or selected >= len(items.items):
         selected = -1
     client.ps.stats[shared.STAT_SELECTED_ITEM] = selected
     client.ps.stats[shared.STAT_SELECTED_ICON] = (
-        main.game.gi.imageindex(item.icon) if item and item.icon else 0)
+        game.gi.imageindex(item.icon) if item and item.icon else 0)
 
 
 def _layouts(client: Any, scores: bool) -> int:
@@ -205,8 +210,8 @@ def _layouts(client: Any, scores: bool) -> int:
     return bits
 
 
-def _set_armor_stats(ent: Any) -> None:
-    gi, stats = main.game.gi, ent.client.ps.stats
+def _set_armor_stats(game: "Game", ent: Any) -> None:
+    gi, stats = game.gi, ent.client.ps.stats
     cells = 0
     power_armor = items.power_armor_type(ent)
     if power_armor:
@@ -218,7 +223,7 @@ def _set_armor_stats(ent: Any) -> None:
                      shared.ATTN_NORM, 0)
             power_armor = 0
     index = items.armor_index(ent)
-    if power_armor and (not index or (main.game.level.framenum & 8)):
+    if power_armor and (not index or (game.level.framenum & 8)):
         # flashing between the power armor and the other armor
         stats[shared.STAT_ARMOR_ICON] = gi.imageindex("i_powershield")
         stats[shared.STAT_ARMOR] = cells
@@ -230,9 +235,9 @@ def _set_armor_stats(ent: Any) -> None:
         stats[shared.STAT_ARMOR] = 0
 
 
-def _help_icon(client: Any) -> int:
+def _help_icon(game: "Game", client: Any) -> int:
     """The help icon flashing for new help, else the weapon's when the gun isn't shown."""
-    gi, level = main.game.gi, main.game.level
+    gi, level = game.gi, game.level
     if client.pers.helpchanged and (level.framenum & 8):
         return gi.imageindex("i_help")
     if (client.pers.hand == local.CENTER_HANDED or client.ps.fov > 91) and client.pers.weapon:
@@ -241,11 +246,11 @@ def _help_icon(client: Any) -> int:
     return 0
 
 
-def set_stats(ent: Any) -> None:
+def set_stats(game: "Game", ent: Any) -> None:
     """The status bar's numbers and icons for this frame."""
     if ent is None:
         return
-    gi, level, client = main.game.gi, main.game.level, ent.client
+    gi, level, client = game.gi, game.level, ent.client
     stats = client.ps.stats
 
     stats[shared.STAT_HEALTH_ICON] = level.pic_health
@@ -258,7 +263,7 @@ def set_stats(ent: Any) -> None:
         stats[shared.STAT_AMMO_ICON] = gi.imageindex(items.items[client.ammo_index].icon)
         stats[shared.STAT_AMMO] = client.pers.inventory[client.ammo_index]
 
-    _set_armor_stats(ent)
+    _set_armor_stats(game, ent)
 
     if level.time > client.pickup_msg_time:
         stats[shared.STAT_PICKUP_ICON] = 0
@@ -273,44 +278,44 @@ def set_stats(ent: Any) -> None:
             stats[shared.STAT_TIMER] = (until - level.framenum) // 10
             break
 
-    _set_selected_item_stats(client)
+    _set_selected_item_stats(game, client)
 
-    if int(main.game.deathmatch.value):
+    if int(game.deathmatch.value):
         scores = bool(client.pers.health <= 0 or level.intermissiontime or client.showscores)
     else:
         scores = bool(client.showscores or client.showhelp)
     stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
     stats[shared.STAT_FRAGS] = client.resp.score
-    stats[shared.STAT_HELPICON] = _help_icon(client)
+    stats[shared.STAT_HELPICON] = _help_icon(game, client)
     stats[shared.STAT_SPECTATOR] = 0
 
 
-def check_chase_stats(ent: Any) -> None:
+def check_chase_stats(game: "Game", ent: Any) -> None:
     """The spectators chasing ent see its status bar."""
     if ent is None:
         return
-    for player in main.game.edicts[1:int(main.game.maxclients.value) + 1]:
+    for player in game.edicts[1:int(game.maxclients.value) + 1]:
         client = player.client
         if not player.inuse or client.chase_target is not ent:
             continue
         client.ps.stats = list(ent.client.ps.stats)
-        set_spectator_stats(player)
+        set_spectator_stats(game, player)
 
 
-def set_spectator_stats(ent: Any) -> None:
+def set_spectator_stats(game: "Game", ent: Any) -> None:
     if ent is None:
         return
     client = ent.client
     if not client.chase_target:
-        set_stats(ent)
+        set_stats(game, ent)
     client.ps.stats[shared.STAT_SPECTATOR] = 1
     # a spectator's layouts are its own
-    scores = bool(client.pers.health <= 0 or main.game.level.intermissiontime
+    scores = bool(client.pers.health <= 0 or game.level.intermissiontime
                   or client.showscores)
     client.ps.stats[shared.STAT_LAYOUTS] = _layouts(client, scores)
     target = client.chase_target
     if target and target.inuse:
         client.ps.stats[shared.STAT_CHASE] = (
-            shared.CS_PLAYERSKINS + main.game.edicts.index(target) - 1)
+            shared.CS_PLAYERSKINS + game.edicts.index(target) - 1)
     else:
         client.ps.stats[shared.STAT_CHASE] = 0

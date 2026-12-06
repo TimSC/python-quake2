@@ -7,11 +7,15 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from quake2.client import effects, main, particles, state
+from quake2.client import effects, state
 from quake2.engine import monster_flashes, printing, protocol, rand, shared, vectors
 from quake2.engine.engine import engine
 from quake2.engine.monster_flashes import MONSTER_FLASH_OFFSET
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 # the highest monster flash number the client knows
 MAX_MONSTER_FLASH = 210
@@ -99,45 +103,6 @@ def _read_entity(caller: str) -> int:
         printing.error(protocol.ERR_DROP, "%s: bad entity %d > %d\n", caller, entity,
                        state.MAX_CL_ENTNUM)
     return entity
-
-
-def add_muzzle_flash() -> None:
-    """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
-    entity = _read_entity("CL_AddMuzzleFlash")
-    weapon = engine.net_message.read_byte()
-    silenced = weapon & shared.MZ_SILENCED
-    weapon &= ~shared.MZ_SILENCED
-    player = main.client.alloc_entity(entity)
-    if not player:
-        return
-
-    time = main.cl.time
-    light = main.client.dynamic_lights.alloc(entity, time)
-    forward, right = effects.vector(), effects.vector()
-    light.origin[:] = player.current.origin
-    vectors.angle_vectors(player.current.angles, forward, right, None)
-    vectors.vector_ma(light.origin, 18, forward, light.origin)
-    vectors.vector_ma(light.origin, 16, right, light.origin)
-    light.radius = (100.0 if silenced else 200.0) + (rand.randk() & 31)
-    light.minlight = 32
-    light.die = time
-
-    kind = PLAYER_FLASHES.get(weapon)
-    if kind is None:
-        return
-    if kind.radius is not None:
-        light.radius = kind.radius + (rand.randk() & 31)
-    light.color[:] = kind.color
-    if kind.duration:
-        light.die = time + kind.duration
-    volume = 1 if kind.login or not silenced else 0.2
-    for sound, channel, offset in kind.sounds:
-        name = sound if isinstance(sound, str) else sound()
-        main.client.sound.start_sound(None, entity, channel, main.client.sound.register(name),
-                                      volume,
-                             shared.ATTN_NORM, offset)
-    if kind.login:
-        effects.logout_effect(player.current.origin, weapon)
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,50 +218,94 @@ def _monster_flashes() -> dict[int, MonsterFlash]:
             for names, kind in groups for name in names.split()}
 
 
-def add_monster_muzzle_flash() -> None:
-    """Reads svc_muzzleflash2: a monster fired, from one of its flash points."""
-    entity = _read_entity("CL_AddMuzzleFlash2")
-    flash_number = engine.net_message.read_byte()
-    if flash_number > MAX_MONSTER_FLASH:
-        printing.dprintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
-        return
-    monster = main.client.alloc_entity(entity)
-    if not monster:
-        return
-
-    # where the flash is, from the monster's flash point table
-    forward, right = effects.vector(), effects.vector()
-    vectors.angle_vectors(monster.current.angles, forward, right, None)
-    offset = MONSTER_FLASH_OFFSET[flash_number]
-    current = monster.current.origin
-    origin = effects.vector()
-    for i in range(3):
-        origin[i] = current[i] + forward[i] * offset[0] + right[i] * offset[1] + (
-            offset[2] if i == 2 else 0)
-
-    time = main.cl.time
-    light = main.client.dynamic_lights.alloc(entity, time)
-    light.origin[:] = origin
-    light.radius = 200.0 + (rand.randk() & 31)
-    light.minlight = 32
-    light.die = time
-    kind = MONSTER_FLASHES.get(flash_number)
-    if kind is None:
-        return
-    if kind.radius is not None:
-        base, mask = kind.radius
-        light.radius = base + (rand.randk() & mask)
-    light.color[:] = kind.color
-    if kind.duration:
-        light.die = time + kind.duration
-    if kind.puff:
-        particles.particle_effect(origin, vectors.ORIGIN, 0, 40)
-    if kind.smoke:
-        main.client.temp_entities.smoke_and_flash(origin)
-    if kind.sound:
-        name = kind.sound if isinstance(kind.sound, str) else kind.sound()
-        main.client.sound.start_sound(None, entity, shared.CHAN_WEAPON,
-                                   main.client.sound.register(name), 1, kind.attenuation, 0)
-
-
 MONSTER_FLASHES = _monster_flashes()
+
+
+class MuzzleFlashes:
+    """The muzzle flashes the server sends: their lights and sounds."""
+
+    def __init__(self, client: "Client") -> None:
+        self.client = client
+
+    def add_muzzle_flash(self) -> None:
+        """Reads svc_muzzleflash: a player's weapon fired (or they logged in or out)."""
+        entity = _read_entity("CL_AddMuzzleFlash")
+        weapon = engine.net_message.read_byte()
+        silenced = weapon & shared.MZ_SILENCED
+        weapon &= ~shared.MZ_SILENCED
+        player = self.client.alloc_entity(entity)
+        if not player:
+            return
+
+        time = self.client.level.time
+        light = self.client.dynamic_lights.alloc(entity, time)
+        forward, right = effects.vector(), effects.vector()
+        light.origin[:] = player.current.origin
+        vectors.angle_vectors(player.current.angles, forward, right, None)
+        vectors.vector_ma(light.origin, 18, forward, light.origin)
+        vectors.vector_ma(light.origin, 16, right, light.origin)
+        light.radius = (100.0 if silenced else 200.0) + (rand.randk() & 31)
+        light.minlight = 32
+        light.die = time
+
+        kind = PLAYER_FLASHES.get(weapon)
+        if kind is None:
+            return
+        if kind.radius is not None:
+            light.radius = kind.radius + (rand.randk() & 31)
+        light.color[:] = kind.color
+        if kind.duration:
+            light.die = time + kind.duration
+        volume = 1 if kind.login or not silenced else 0.2
+        for sound, channel, offset in kind.sounds:
+            name = sound if isinstance(sound, str) else sound()
+            self.client.sound.start_sound(None, entity, channel, self.client.sound.register(name),
+                                          volume,
+                                 shared.ATTN_NORM, offset)
+        if kind.login:
+            self.client.effects.logout_effect(player.current.origin, weapon)
+
+    def add_monster_muzzle_flash(self) -> None:
+        """Reads svc_muzzleflash2: a monster fired, from one of its flash points."""
+        entity = _read_entity("CL_AddMuzzleFlash2")
+        flash_number = engine.net_message.read_byte()
+        if flash_number > MAX_MONSTER_FLASH:
+            printing.dprintf("%s: bad offset\n", "CL_AddMuzzleFlash2")
+            return
+        monster = self.client.alloc_entity(entity)
+        if not monster:
+            return
+
+        # where the flash is, from the monster's flash point table
+        forward, right = effects.vector(), effects.vector()
+        vectors.angle_vectors(monster.current.angles, forward, right, None)
+        offset = MONSTER_FLASH_OFFSET[flash_number]
+        current = monster.current.origin
+        origin = effects.vector()
+        for i in range(3):
+            origin[i] = current[i] + forward[i] * offset[0] + right[i] * offset[1] + (
+                offset[2] if i == 2 else 0)
+
+        time = self.client.level.time
+        light = self.client.dynamic_lights.alloc(entity, time)
+        light.origin[:] = origin
+        light.radius = 200.0 + (rand.randk() & 31)
+        light.minlight = 32
+        light.die = time
+        kind = MONSTER_FLASHES.get(flash_number)
+        if kind is None:
+            return
+        if kind.radius is not None:
+            base, mask = kind.radius
+            light.radius = base + (rand.randk() & mask)
+        light.color[:] = kind.color
+        if kind.duration:
+            light.die = time + kind.duration
+        if kind.puff:
+            self.client.particles.particle_effect(origin, vectors.ORIGIN, 0, 40)
+        if kind.smoke:
+            self.client.temp_entities.smoke_and_flash(origin)
+        if kind.sound:
+            name = kind.sound if isinstance(kind.sound, str) else kind.sound()
+            self.client.sound.start_sound(None, entity, shared.CHAN_WEAPON,
+                                          self.client.sound.register(name), 1, kind.attenuation, 0)

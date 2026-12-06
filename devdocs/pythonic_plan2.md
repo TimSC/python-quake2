@@ -744,9 +744,184 @@ by accident.
       first (the same 8); the engine suite (only `static`'s 14), the
       harnesses; the game and console logs, the demo and a save from
       before: identical; gl1 and gl3 frames identical (41 of 41).
-  - **Left:** the client, the engine and the game passed in instead of
-    imported (`main.client`, `main.cl`, `engine`, `main.game`). Each is a
-    large closure: most of the client's functions reach `main.cl`. The
-    game's callbacks (`think`, `touch`, ...) have fixed signatures and names
-    stored in save games, so they will need to reach the game through the
-    entity, not a new argument.
+  - **How the state is passed in** (decided after the objects were made):
+    - **The client and the engine:** their parts are classes that keep a
+      reference to their owner, given when the owner makes them
+      (`Screen(client)`, `EngineFileSystem(engine)`), and reach the state
+      through it (`self.client.level`, `self.engine.cvars`). The modules
+      that are still loose functions become classes the same way; pure
+      functions and constants stay at module level. Hot paths bind a local
+      first (`cl = self.client.level`).
+    - **The renderers:** their functions, which take `r` first, become
+      methods of `Gl1Renderer` and `Gl3Renderer`.
+    - **The game:** an explicit argument. The callbacks (`think`, `touch`,
+      the move tables' AI functions, the items' `pickup`, ...) take the game
+      first, and every call passes it. The save games store the callbacks'
+      names, not their arguments, so they don't change; the names must
+      stay. Methods would not suit the game: the move tables are built at
+      import, before any game exists, and a save's names would have to be
+      bound to the game again when loaded.
+  - **Done, the part classes given their owner:**
+    - The client's: the light styles and dynamic lights, the temporary
+      entities, the particles, the cinematic, the sound system, the HTTP
+      downloads, and the menus (`Menus(client)`, which gives each menu the
+      client: the binding, options, mods, save and load, join and start
+      server, address book and player menus). Temp entities' helpers that
+      used the client (the gun position, the beam offset, its sounds)
+      became its methods. `lights.py` and `sound/sound.py` no longer import
+      the client's `main`.
+    - The engine's: the collision model, the file system, the console
+      output and the network take the engine.
+    - Tests build them with a fake owner where they used to patch `main`.
+  - **Done, the game given explicitly:** the game's functions that use its
+    state, every callback, and every function that calls one of them take
+    `game: "Game"` first (1043 of the game's functions). That covers the
+    entity callbacks (`ent.think(game, ent)`), the move tables' AI and
+    think functions and end functions, the items' `pickup`, `use` and
+    `drop`, the command tables, the spawn functions (found by class name in
+    `spawn.SPAWNS`) and the IP filter commands (found by `getattr`).
+    - `main.game` is now only the process's game, made for the server:
+      `get_game_api` binds each export to it with `functools.partial`, so
+      the server's calls don't change. Nothing else in the game imports
+      `main`.
+    - A local that was called `game` (the C's `game`, the whole game's
+      state) is now `persistent`, as the attribute is.
+    - The save games are unchanged: they store the callbacks' names, and
+      the names are the same.
+    - The player's movement trace (`pm.trace`, called by the engine's
+      movement code) is a closure over the game and the player, in place of
+      the module's `Players.moving`.
+    - The `Callable` hints of the callbacks (the move tables', the items',
+      the command tables', the spawn table's) include the game.
+    - The engine tests that call the game's functions directly
+      (`fire_test`, `walk_test`, `particle_test`, `monster_all`,
+      `save_load`) pass it the game.
+    - **Checked:** the unit tests (967), ruff, mypy, and a mypy pass over
+      the game for call arities; the engine suite (only `static`'s 14), the
+      harnesses; the game and console logs, the demo and a save from
+      before: identical; gl1 and gl3 frames identical (41 of 41).
+  - **Done, the client's modules of functions into parts:** the functions
+    that reach the client (and those that call them) moved into a class the
+    client makes, as methods that reach it through `self.client`; the
+    helpers that need no client stay functions.
+    - New parts: `client.effects` (`Effects`), `client.entity_effects`
+      (`EntityEffects`, which also keeps the fly and BFG particles' turning
+      speeds, a module array before), `client.inventory` (`Inventory`),
+      `client.prediction` (`Prediction`), `client.muzzle_flashes`
+      (`MuzzleFlashes`), `client.connection` (`Connection`, network.py)
+      and `client.frame_entities` (`FrameEntities`, entities.py). The
+      particle effects moved into `ParticleSystem`.
+    - Tables: the temporary entities' puffs hold `ParticleSystem`'s
+      methods, called on the client's; the connectionless packets'
+      handlers are the connection's bound methods. The console commands'
+      table still reaches the connection through `main.client` until the
+      client's own functions are methods.
+    - Tests that replaced `main.cl` replace the client's `level` too.
+    - **Checked:** the unit tests (967), ruff, mypy; the engine suite
+      (only `static`'s 14), the harnesses; the game and console logs, the
+      demo and a save from before: identical; gl1 and gl3 frames identical
+      (41 of 41).
+    - Then the parts that existed but didn't keep the client: the
+      console, the screen, the view, the keys, the command line and chat,
+      the controls and the precacher take it (a `client` field first, in
+      the dataclasses), and their modules' functions that reach the client
+      became their methods (13 of the console's 16 functions, 47 of the
+      screen's 58, 14 of the view's 16, 23 of the keyboard's 29, 13 of the
+      controls' 16, 12 of the precacher's 15). `sizeup` and `sizedown` call
+      a method in place of a function each made by a factory.
+    - Tests replace a part's method on the client's part, or on its class
+      for the slotted dataclasses.
+    - **Checked:** as above, all identical.
+    - Then the parser (`client.parser`, `ServerMessageParser`, whose
+      server-command table is its own, of bound methods), the cinematic
+      (its static methods that used the client are methods), and the
+      menus: the menu stack's functions are `MenuStack` methods, the
+      widgets' drawing and keys `client.menus.widgets` (`MenuWidgets`),
+      and the main, game and controller menus' functions
+      `client.menus.main_menus`, `game_menus` and `controller_menus`; the
+      video menu takes the client; the download options menu is a class.
+      "Push a menu with the default draw and key", written out in three
+      modules, is `MenuStack.push_with_defaults`. `VideoMenu.open_menu`
+      and the download options' opener are `open`, as the other menus'.
+    - Continuation lines the renames moved off their brackets are
+      realigned.
+    - **Checked:** as above, all identical; every module's annotations
+      bind under Python 3.12 (no deferred evaluation there).
+    - Then the client's own functions: `Client` moved from `context.py`
+      (which keeps `ClientCvars`) to `main.py`, and 21 of `main.py`'s 23
+      functions are its methods (`main.client.run_frame`, `.init`,
+      `.shutdown`, ...). The `main.cl` and `main.cls` aliases are gone:
+      everything uses `client.level` and `client.persistent`.
+    - The parts' console commands are built in their `init`s from bound
+      methods (the console's, the screen's, the view's, the keys', the
+      client's own, with the connection's handlers, now public); the
+      menus' commands are one table in `MenuStack.init`, in the old order
+      (`cmdlist` lists them so), each opening its menu when first used.
+    - The other tables a part dispatches through hold its bound methods
+      (the screen's layout commands, the widgets' drawers, the connection's
+      packets, the parser's commands) or take it (the console's editing
+      keys); the main and multiplayer menus' items say which menu they
+      open, given the menus.
+    - **Checked:** as above, all identical.
+    - Then the sound backends and the window system. The OpenAL backend
+      is started for the sound system (`OpenALBackend.start(sound)`) and
+      reaches the client through it; the music player takes the client
+      and imports the engine's modules directly, in place of a lazy
+      importer (the modules that used `MusicStatus` import the music
+      module, so either may be imported first). The video and the input
+      backend stay the process's, as the window is, and are given the
+      client when it starts them (`video.init(client)`,
+      `backend.init(client)`); `flush_queue` is the backend's.
+    - No module of the client reaches `main.client` now, but `main.py`,
+      which makes it.
+    - **Checked:** as above, all identical.
+  - **Done, the server's modules of functions into parts:** as the
+    client's. `Server` moved from `context.py` (which keeps `ServerCvars`)
+    to `server/main.py`, whose functions are its methods
+    (`main.server.run_frame`, `.init`, `.shutdown`, `.drop_client`, ...);
+    the process's one server is `main.server`. The `init.sv`, `init.svs`
+    and `init.server` aliases are gone.
+    - The parts, made when first used: `server.world` (`World`, which also
+      keeps the area tree, a module global before), `.frames`
+      (`ClientFrames`, entities.py), `.send` (`Sender`), `.connectionless`
+      (`Connectionless`), `.saves` (`SaveGames`), `.operator_commands`
+      (`OperatorCommands`), `.parser` (`ClientMessageParser`, user.py),
+      `.game_interface` (`GameInterface`, game_imports.py) and `.maps`
+      (`MapLoader`, init.py). Helpers that need no server stay functions.
+    - The connectionless packets' and the clients' string commands'
+      tables are built by their parts, of bound methods, in the old order.
+    - The engine's and the client's few reaches into the server (the
+      entity file cvar, the download cvars, the edict lookups) import the
+      server's `main` where they did `context`, locally where they did.
+    - Only `game.player.weapon` still fails to be imported first (of the
+      8 before).
+    - Tests that patched `init.server` give the part a fake server.
+    - **Checked:** as above, all identical.
+  - **Done, the engine's modules of functions into parts:**
+    - The engine reaches the client and the server through itself
+      (`engine.client`, `engine.server`, made when first used as its
+      other parts): the frame, the printing's errors, the file system's
+      game change, the movement code, the collision model's entity file
+      and the platform layer's shutdown no longer import the client's or
+      the server's `main`.
+    - The frame's functions are `engine.loop` (`MainLoop`: `init`,
+      `main_loop`, `run_frame`, `exec_configs`, ...); the network
+      channel's are `engine.netchan` (`Netchan`), which also keeps where
+      the last packet came from (`net_from`) and its cvars; the movement
+      code's state (the C's `pml` and `pm_airaccelerate`) is
+      `engine.movement` (`PlayerMovement`: `run`, `player_speed`,
+      `airaccelerate`). The game moves the player with `gi.pmove`, as
+      Yamagi's does, not the engine's module.
+    - The printing's module state moved: the server state to the frame
+      state, the error being handled (the recursion guard) to the console
+      output. `printing.printf`, `dprintf` and `error` stay functions of
+      the process's engine: they are called from some 700 places, as the
+      C's `Com_Printf`.
+    - The keys keep the `cfg_unbindall` cvar (`keys.unbindall`), a module
+      global before. libcurl's initialised flag stays the module's: it is
+      the process's.
+    - The static check skips names in annotations: they are evaluated
+      when the module is imported (which it checks), or never.
+    - **Checked:** as above, all identical.
+  - **Left:**
+    - The renderers' functions into methods.

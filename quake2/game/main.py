@@ -1,11 +1,13 @@
 """The game's entry points and state (Yamagi's g_main.c): the exports the
 server calls, the frame that runs every entity, and the deathmatch rules.
 
-The game's state is the ``Game`` object, ``game``.
+The game's state is a ``Game``: the server's game is ``game``, given to the
+exports (``get_game_api``), and each of the game's functions is given it.
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+import functools
 from typing import Any
 
 from quake2.engine import rand, shared, vectors
@@ -93,14 +95,15 @@ class Game:
         self.g_swap_speed: Any = None
 
 
-# The game the server runs: one for the process, as the C's library.
+# The game the server runs: one for the process, as the C's library. Only
+# get_game_api uses it; everything else is given the game.
 game = Game()
 
 NEEDPASS_PLAYER = 1
 NEEDPASS_SPECTATOR = 2
 
 
-def shutdown_game() -> None:
+def shutdown_game(game: "Game") -> None:
     gi = game.gi
     gi.dprintf("==== ShutdownGame ====\n")
     gi.free_tags(local.TAG_LEVEL)
@@ -108,45 +111,48 @@ def shutdown_game() -> None:
 
 
 def get_game_api(imports: Any) -> Any:
-    """The game's exports, for the server's imports."""
+    """The game's exports, for the server's imports: the game's functions,
+    given the game."""
     game.gi = imports
-    glob = game.exports
-    glob.api_version = api.GAME_API_VERSION
-    glob.init = savegame.init_game
-    glob.shutdown = shutdown_game
-    glob.spawn_entities = spawn.spawn_entities
-    glob.write_game = savegame.write_game
-    glob.read_game = savegame.read_game
-    glob.write_level = savegame.write_level
-    glob.read_level = savegame.read_level
-    glob.client_think = p_client.client_think
-    glob.client_connect = p_client.client_connect
-    glob.client_userinfo_changed = p_client.client_userinfo_changed
-    glob.client_disconnect = p_client.client_disconnect
-    glob.client_begin = p_client.client_begin
-    glob.client_command = commands.client_command
-    glob.run_frame = run_frame
-    glob.server_command = server_commands.server_command
+    exports = game.exports
+    exports.api_version = api.GAME_API_VERSION
+    for name, function in (
+            ("init", savegame.init_game),
+            ("shutdown", shutdown_game),
+            ("spawn_entities", spawn.spawn_entities),
+            ("write_game", savegame.write_game),
+            ("read_game", savegame.read_game),
+            ("write_level", savegame.write_level),
+            ("read_level", savegame.read_level),
+            ("client_think", p_client.client_think),
+            ("client_connect", p_client.client_connect),
+            ("client_userinfo_changed", p_client.client_userinfo_changed),
+            ("client_disconnect", p_client.client_disconnect),
+            ("client_begin", p_client.client_begin),
+            ("client_command", commands.client_command),
+            ("run_frame", run_frame),
+            ("server_command", server_commands.server_command)):
+        setattr(exports, name, functools.partial(function, game))
     rand.randk_seed()
-    return glob
+    return exports
 
 
-def _players() -> list[Any]:
+def _players(game: "Game") -> list[Any]:
     return game.edicts[1:int(game.maxclients.value) + 1]
 
 
-def client_end_server_frames() -> None:
+def client_end_server_frames(game: "Game") -> None:
     """The players' views, now that the frame's pushes and damage are in."""
-    for ent in _players():
+    for ent in _players(game):
         if ent.inuse and ent.client:
-            p_view.view.end_server_frame(ent)
+            p_view.view.end_server_frame(game, ent)
 
 
-def create_target_changelevel(map_name: str | None) -> Any:
+def create_target_changelevel(game: "Game", map_name: str | None) -> Any:
     """A changelevel to a map, for the end of a deathmatch level."""
     if map_name is None:
         return None
-    ent = utils.spawn()
+    ent = utils.spawn(game)
     ent.classname = "target_changelevel"
     level = game.level
     level.nextmap = map_name
@@ -154,7 +160,7 @@ def create_target_changelevel(map_name: str | None) -> Any:
     return ent
 
 
-def _next_in_map_list(maps: list[str]) -> str | None:
+def _next_in_map_list(game: "Game", maps: list[str]) -> str | None:
     # the map after this one in sv_maplist (round to the first), or None if
     # it isn't there; a list of only this map gives the map as it's named now
     level = game.level
@@ -166,29 +172,29 @@ def _next_in_map_list(maps: list[str]) -> str | None:
     return None
 
 
-def end_dm_level() -> None:
+def end_dm_level(game: "Game") -> None:
     """The time or frag limit is hit: on to the same map (with
     DF_SAME_LEVEL), the next in sv_maplist, the level's next map, its
     changelevel, or else the same map again."""
     level = game.level
     sv_maplist = game.sv_maplist
     if int(game.dmflags.value) & shared.DF_SAME_LEVEL:
-        p_hud.begin_intermission(create_target_changelevel(level.mapname))
+        p_hud.begin_intermission(game, create_target_changelevel(game, level.mapname))
         return
     if sv_maplist.string:
-        next_map = _next_in_map_list(sv_maplist.string.replace(",", " ").split())
+        next_map = _next_in_map_list(game, sv_maplist.string.replace(",", " ").split())
         if next_map is not None:
-            p_hud.begin_intermission(create_target_changelevel(next_map))
+            p_hud.begin_intermission(game, create_target_changelevel(game, next_map))
             return
     if level.nextmap:
-        p_hud.begin_intermission(create_target_changelevel(level.nextmap))
+        p_hud.begin_intermission(game, create_target_changelevel(game, level.nextmap))
         return
-    ent = utils.find(None, "classname", "target_changelevel")
+    ent = utils.find(game, None, "classname", "target_changelevel")
     # a map without a changelevel goes round again
-    p_hud.begin_intermission(ent or create_target_changelevel(level.mapname))
+    p_hud.begin_intermission(game, ent or create_target_changelevel(game, level.mapname))
 
 
-def check_need_pass() -> None:
+def check_need_pass(game: "Game") -> None:
     """Keep needpass (for the server browsers) up to date with the
     passwords."""
     password = game.password
@@ -204,7 +210,7 @@ def check_need_pass() -> None:
     game.gi.cvar_set("needpass", f"{need}")
 
 
-def check_dm_rules() -> None:
+def check_dm_rules(game: "Game") -> None:
     gi = game.gi
     level = game.level
     timelimit = game.timelimit
@@ -213,17 +219,17 @@ def check_dm_rules() -> None:
         return
     if timelimit.value and level.time >= timelimit.value * 60:
         gi.bprintf(shared.PRINT_HIGH, "Timelimit hit.\n")
-        end_dm_level()
+        end_dm_level(game)
         return
     if fraglimit.value:
-        for client, ent in zip(game.persistent.clients, _players(), strict=False):
+        for client, ent in zip(game.persistent.clients, _players(game), strict=False):
             if ent.inuse and client.resp.score >= fraglimit.value:
                 gi.bprintf(shared.PRINT_HIGH, "Fraglimit hit.\n")
-                end_dm_level()
+                end_dm_level(game)
                 return
 
 
-def exit_level() -> None:
+def exit_level(game: "Game") -> None:
     """Leave the intermission for the next map; the players keep no more
     health than their maximum."""
     level = game.level
@@ -231,15 +237,15 @@ def exit_level() -> None:
     level.changemap = None
     level.exitintermission = 0
     level.intermissiontime = 0
-    client_end_server_frames()
-    for ent in _players():
+    client_end_server_frames(game)
+    for ent in _players(game):
         if ent.inuse and ent.health > ent.max_health:
             ent.health = ent.max_health
     game.debris_this_frame = 0
     game.gibs_this_frame = 0
 
 
-def run_frame() -> None:
+def run_frame(game: "Game") -> None:
     """A tenth of a second of the world: every entity in use runs (the world
     too), the players' last; then the deathmatch rules and the players'
     views."""
@@ -249,9 +255,9 @@ def run_frame() -> None:
     game.gibs_this_frame = 0
     game.debris_this_frame = 0
     # the player the monsters look for this frame
-    ai.set_sight_client()
+    ai.set_sight_client(game)
     if level.exitintermission:
-        exit_level()
+        exit_level(game)
         return
 
     players = int(game.maxclients.value)
@@ -268,12 +274,12 @@ def run_frame() -> None:
             ent.groundentity = None
             if (not ent.flags & (local.FL_SWIM | local.FL_FLY)
                     and ent.svflags & edict.SVF_MONSTER):
-                common.check_ground(ent)
+                common.check_ground(game, ent)
         if 0 < i <= players:
-            p_client.client_begin_server_frame(ent)
+            p_client.client_begin_server_frame(game, ent)
             continue
-        physics.run_entity(ent)
+        physics.run_entity(game, ent)
 
-    check_dm_rules()
-    check_need_pass()
-    client_end_server_frames()
+    check_dm_rules(game)
+    check_need_pass(game)
+    client_end_server_frames(game)

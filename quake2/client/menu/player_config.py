@@ -2,13 +2,17 @@
 with the model turning beside it."""
 
 import functools
+from typing import TYPE_CHECKING
 
-from quake2.client import main, scene, screen, view
-from quake2.client.menu import menu, multiplayer, qmenu
+from quake2.client import scene, view
+from quake2.client.menu import qmenu
 from quake2.client.vid import vid
 from quake2.engine import filesystem, printing, protocol, shared, text, vectors
 from quake2.engine.engine import engine
 from quake2.platform import system
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 T = qmenu.ItemType
 F = qmenu.ItemFlags
@@ -96,7 +100,8 @@ def current_rate_index() -> int:
 
 
 class PlayerConfigMenu:
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.models: list[str] = []
         self.skins: list[list[str]] = []  # each model's
@@ -171,12 +176,13 @@ class PlayerConfigMenu:
 
     def build(self) -> None:
         hand = engine.cvars.get("hand", "0", shared.CVAR_USERINFO | shared.CVAR_ARCHIVE)
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         if not self.scan():
-            qmenu.start_popup(main.client.menus.popup, "No player models\nwere found", 3000)
+            self.client.menus.widgets.start_popup(self.client.menus.popup,
+                                                  "No player models\nwere found", 3000)
 
         # the skin cvar is model/skin
-        skin_cvar = main.client.cvars.skin.string[:shared.MAX_QPATH - 1]
+        skin_cvar = self.client.cvars.skin.string[:shared.MAX_QPATH - 1]
         slash = text.find_first_of(skin_cvar, "/\\")
         model_name, skin_name = ((skin_cvar[:slash], skin_cvar[slash + 1:]) if slash is not None
                                  else ("male", "grunt"))
@@ -191,7 +197,7 @@ class PlayerConfigMenu:
         self.menu.x = int(vid.display.width / 2 - 95 * scale)
         self.menu.y = int(vid.display.height / (2 * scale) - 97)
         self.menu.items.clear()
-        qmenu.init_field(self.name, main.client.cvars.name.string, 20, 20)
+        qmenu.init_field(self.name, self.client.cvars.name.string, 20, 20)
         self.icon.x = int(((vid.display.width / scale - 95) / 2) - 87)
         self.icon.y = int(((vid.display.height / (2 * scale))) - 72)
         self.model.x = self.skin.x = self.handedness.x = self.rate.x = int(-56 * scale)
@@ -206,9 +212,10 @@ class PlayerConfigMenu:
         def title(name: str, x: float, y: int) -> qmenu.Separator:
             return qmenu.Separator(type=T.SEPARATOR, name=name, x=int(x * scale), y=y)
 
+        download_options = self.client.menus.download_options_menu
         download = qmenu.Action(type=T.ACTION, name="download options", flags=F.LEFT_JUSTIFY,
                                 x=int(-24 * scale), y=186,
-                                callback=lambda _: multiplayer.open_download_options())
+                                callback=lambda _: download_options.open())
         for item in (self.name, self.icon, title("model", -8, 60), self.model,
                      title("skin", -16, 84), self.skin, title("handedness", 32, 108),
                      self.handedness, title("connect speed", 56, 156), self.rate, download):
@@ -227,7 +234,7 @@ class PlayerConfigMenu:
                 entity.frame = int(time / 100) % (end - start) + start
 
     def _draw_model(self) -> None:
-        scale = screen.menu_scale()
+        scale = self.client.screen.menu_scale()
         model, skin = self.selected()
         if not model or not skin:
             return
@@ -238,13 +245,13 @@ class PlayerConfigMenu:
         refdef.height = int(168 * scale)
         refdef.fov_x = 40
         refdef.fov_y = view.calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
-        refdef.time = main.cls.realtime * 0.001
+        refdef.time = self.client.persistent.realtime * 0.001
 
         entities = [scene.Entity(), scene.Entity()]
         entities[0].model = vid.register_model(f"players/{model}/tris.md2")
         entities[0].skin = vid.register_skin(f"players/{model}/{skin}.pcx")
         now = system.milliseconds()
-        weapons = main.client.view.weapon_models
+        weapons = self.client.view.weapon_models
         if weapons:  # the multiplayer weapons: a different one every 3 turns
             weapon = weapons[int(now / 9000) % len(weapons)]
             entities[1].model = vid.register_model(f"players/{model}/{weapon}")
@@ -266,35 +273,30 @@ class PlayerConfigMenu:
         refdef.entities = entities
         refdef.lightstyles = None
         refdef.rdflags = shared.RDF_NOWORLDMODEL
-        qmenu.draw_text_box(int(int(refdef.x) * (320.0 / vid.display.width) - 8),
-                           int((vid.display.height / 2) * (240.0 / vid.display.height) - 77),
-                           int(refdef.width / (8 * scale)), int(refdef.height / (8 * scale)))
+        self.client.menus.widgets.draw_text_box(
+            int(int(refdef.x) * (320.0 / vid.display.width) - 8),
+            int((vid.display.height / 2) * (240.0 / vid.display.height) - 77),
+            int(refdef.width / (8 * scale)), int(refdef.height / (8 * scale)))
         refdef.height += int(4 * scale)
         vid.render_frame(refdef)
 
     def _draw(self, framework: qmenu.MenuFramework) -> None:
         self._draw_model()
-        menu.default_draw(framework)
+        self.client.menus.stack.default_draw(framework)
 
     def open(self) -> None:
         """The menu_playerconfig command."""
         self.build()
-        qmenu.set_status_bar(main.client.menus.multiplayer_menu, None)
+        qmenu.set_status_bar(self.client.menus.multiplayer_menu, None)
         self.menu.draw = self._draw
-        self.menu.key = menu.default_key
+        self.menu.key = self.client.menus.stack.default_key
         self.menu.close = self._close
-        menu.push_menu(self.menu)
+        self.client.menus.stack.push_menu(self.menu)
 
-
-def list_models() -> None:
-    """The playermodels command: every model/skin."""
-    player_config = main.client.menus.player_config
-    player_config.scan()
-    for model, skins in zip(player_config.models, player_config.skins, strict=True):
-        for skin in skins:
-            printing.printf("%s/%s\n", model, skin)
-    player_config.free()
-
-
-COMMANDS = {"menu_playerconfig": lambda: main.client.menus.player_config.open(),
-            "playermodels": list_models}
+    def list_models(self) -> None:
+        """The playermodels command: every model/skin."""
+        self.scan()
+        for model, skins in zip(self.models, self.skins, strict=True):
+            for skin in skins:
+                printing.printf("%s/%s\n", model, skin)
+        self.free()

@@ -13,17 +13,20 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, vectors
 from quake2.engine.shared import Multicast, TempEvent
 from quake2.engine.vectors import ORIGIN
-from quake2.game import commands, items, local, main, utils
+from quake2.game import commands, items, local, utils
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.local import SVC_TEMP_ENTITY
 from quake2.game.monsters import ai, common
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 # what an explosion can hurt round a corner: the target's centre and four
 # points about it
@@ -39,11 +42,11 @@ KNOCKBACK_SCALE = 500.0
 ROCKET_JUMP_SCALE = 1600.0  # a player's own knockback: rocket jumps
 
 
-def _clear_shot(start: Any, end: Any, inflictor: Any) -> Any:
-    return main.game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
+def _clear_shot(game: "Game", start: Any, end: Any, inflictor: Any) -> Any:
+    return game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, shared.MASK_SOLID)
 
 
-def can_damage(target: Any, inflictor: Any) -> bool:
+def can_damage(game: "Game", target: Any, inflictor: Any) -> bool:
     """Whether the inflictor can hurt the target directly: nothing solid
     between them (explosions and melee)."""
     if not target or not inflictor:
@@ -54,44 +57,45 @@ def can_damage(target: Any, inflictor: Any) -> bool:
         middle = np.zeros(3, dtype=np.float32)
         vectors.vector_add(target.absmin, target.absmax, middle)
         vectors.vector_scale(middle, 0.5, middle)
-        trace = _clear_shot(start, middle, inflictor)
+        trace = _clear_shot(game, start, middle, inflictor)
         return trace.fraction == 1.0 or trace.ent is target
-    if _clear_shot(start, target.s.origin, inflictor).fraction == 1.0:
+    if _clear_shot(game, start, target.s.origin, inflictor).fraction == 1.0:
         return True
     point = np.zeros(3, dtype=np.float32)
     for dx, dy in CORNERS:
         point[:] = target.s.origin
         point[0] += dx
         point[1] += dy
-        if _clear_shot(start, point, inflictor).fraction == 1.0:
+        if _clear_shot(game, start, point, inflictor).fraction == 1.0:
             return True
     return False
 
 
-def killed(target: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def killed(game: "Game", target: Any, inflictor: Any, attacker: Any, damage: int,
+           point: Any) -> None:
     if not target or not inflictor or not attacker:
         return
     target.enemy = attacker
     dying_monster = target.svflags & SVF_MONSTER and target.deadflag != local.DEAD_DEAD
     if dying_monster and not target.monsterinfo.aiflags & local.AI_GOOD_GUY:
-        main.game.level.killed_monsters += 1
-        if main.game.coop.value and attacker.client:
+        game.level.killed_monsters += 1
+        if game.coop.value and attacker.client:
             attacker.client.resp.score += 1
         # a medic won't heal a monster it killed itself
         if attacker.classname == "monster_medic":
             target.owner = attacker
     if target.movetype in FIXED:  # doors, triggers, ...
-        target.die(target, inflictor, attacker, damage, point)
+        target.die(game, target, inflictor, attacker, damage, point)
         return
     if dying_monster:
         target.touch = None
-        common.monster_death_use(target)
-    target.die(target, inflictor, attacker, damage, point)
+        common.monster_death_use(game, target)
+    target.die(game, target, inflictor, attacker, damage, point)
 
 
-def spawn_damage(kind: int, origin: Any, normal: Any) -> None:
+def spawn_damage(game: "Game", kind: int, origin: Any, normal: Any) -> None:
     """The temporary entity for a hit: blood, sparks."""
-    gi = main.game.gi
+    gi = game.gi
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(kind)
     gi.write_position(origin)
@@ -99,7 +103,8 @@ def spawn_damage(kind: int, origin: Any, normal: Any) -> None:
     gi.multicast(origin, Multicast.PVS)
 
 
-def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: int) -> int:
+def _power_armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int,
+                       dflags: int) -> int:
     """How much of the damage the power armor (a player's, using cells, or a
     monster's) takes."""
     if not ent or not damage or dflags & local.DAMAGE_NO_ARMOR:
@@ -142,8 +147,8 @@ def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: i
         return 0
     # as the C: a hit too small to save anything still sparks
     saved = min(saved, damage)
-    spawn_damage(sparks, point, normal)
-    ent.powerarmor_time = main.game.level.time + 0.2
+    spawn_damage(game, sparks, point, normal)
+    ent.powerarmor_time = game.level.time + 0.2
     used = int(saved / damage_per_cell)
     if client:
         client.pers.inventory[index] -= used
@@ -152,7 +157,7 @@ def _power_armor_saves(ent: Any, point: Any, normal: Any, damage: int, dflags: i
     return saved
 
 
-def _armor_saves(ent: Any, point: Any, normal: Any, damage: int, sparks: int,
+def _armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int, sparks: int,
                  dflags: int) -> int:
     """How much of the damage a player's armor takes (rounded up), at most
     what's left of it."""
@@ -169,20 +174,20 @@ def _armor_saves(ent: Any, point: Any, normal: Any, damage: int, sparks: int,
     if not saved:
         return 0
     inventory[index] -= saved
-    spawn_damage(sparks, point, normal)
+    spawn_damage(game, sparks, point, normal)
     return saved
 
 
-def _get_angry(target: Any, enemy: Any) -> None:
+def _get_angry(game: "Game", target: Any, enemy: Any) -> None:
     # the player it was after is kept for later
     if target.enemy and target.enemy.client:
         target.oldenemy = target.enemy
     target.enemy = enemy
     if not target.monsterinfo.aiflags & local.AI_DUCKED:
-        ai.found_target(target)
+        ai.found_target(game, target)
 
 
-def react_to_damage(target: Any, attacker: Any) -> None:
+def react_to_damage(game: "Game", target: Any, attacker: Any) -> None:
     """A hurt monster turns on whoever hurt it: a player always; a monster of
     its kind of movement but another class (not those that spray); one that
     meant to hurt it; or else whoever that one is after."""
@@ -203,24 +208,24 @@ def react_to_damage(target: Any, attacker: Any) -> None:
         # in coop, a monster after one player keeps at them while it can
         # see them
         if target.enemy and target.enemy.client:
-            if ai.visible(target, target.enemy):
+            if ai.visible(game, target, target.enemy):
                 target.oldenemy = attacker
                 return
             target.oldenemy = target.enemy
         target.enemy = attacker
         if not info.aiflags & local.AI_DUCKED:
-            ai.found_target(target)
+            ai.found_target(game, target)
         return
 
     movement = local.FL_FLY | local.FL_SWIM
     if (target.flags & movement == attacker.flags & movement
             and target.classname != attacker.classname
             and attacker.classname not in SPRAYERS):
-        _get_angry(target, attacker)
+        _get_angry(game, target, attacker)
     elif attacker.enemy is target:
-        _get_angry(target, attacker)
+        _get_angry(game, target, attacker)
     elif attacker.enemy:
-        _get_angry(target, attacker.enemy)
+        _get_angry(game, target, attacker.enemy)
 
 
 def _knockback(target: Any, direction: Any, knockback: float, scale: float) -> None:
@@ -233,37 +238,39 @@ def _knockback(target: Any, direction: Any, knockback: float, scale: float) -> N
     vectors.vector_add(target.velocity, push, target.velocity)
 
 
-def _friendly_fire(target: Any, attacker: Any, damage: int, mod: int) -> tuple[int, int]:
+def _friendly_fire(game: "Game", target: Any, attacker: Any, damage: int, mod: int) -> tuple[int,
+                                                                                             int]:
     # with teams in deathmatch, and in coop, teammates aren't hurt (with
     # no friendly fire), or the death is marked friendly fire; but one can
     # always hurt oneself, and the knockback is the same
-    dmflags = int(main.game.dmflags.value)
-    teams = main.game.deathmatch.value and dmflags & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS)
-    if target is not attacker and (teams or main.game.coop.value):
-        if commands.on_same_team(target, attacker):
+    dmflags = int(game.dmflags.value)
+    teams = game.deathmatch.value and dmflags & (shared.DF_MODELTEAMS | shared.DF_SKINTEAMS)
+    if target is not attacker and (teams or game.coop.value):
+        if commands.on_same_team(game, target, attacker):
             if dmflags & shared.DF_NO_FRIENDLY_FIRE:
                 return 0, mod
             return damage, mod | local.MOD_FRIENDLY_FIRE
     return damage, mod
 
 
-def _pain(target: Any, attacker: Any, knockback: int, take: int) -> None:
+def _pain(game: "Game", target: Any, attacker: Any, knockback: int, take: int) -> None:
     client = target.client
     if target.svflags & SVF_MONSTER:
-        react_to_damage(target, attacker)
+        react_to_damage(game, target, attacker)
         if not target.monsterinfo.aiflags & local.AI_DUCKED and take:
-            target.pain(target, attacker, knockback, take)
+            target.pain(game, target, attacker, knockback, take)
             # nightmare mode monsters don't go into pain frames often
-            if main.game.skill.value == local.SKILL_HARDPLUS:
-                target.pain_debounce_time = main.game.level.time + 5
+            if game.skill.value == local.SKILL_HARDPLUS:
+                target.pain_debounce_time = game.level.time + 5
     elif client:
         if not target.flags & local.FL_GODMODE and take:
-            target.pain(target, attacker, knockback, take)
+            target.pain(game, target, attacker, knockback, take)
     elif take and target.pain:
-        target.pain(target, attacker, knockback, take)
+        target.pain(game, target, attacker, knockback, take)
 
 
-def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, point: Any,
+def deal_damage(game: "Game", target: Any, inflictor: Any, attacker: Any, direction: Any,
+                point: Any,
                 normal: Any, damage: int, knockback: int, dflags: int, mod: int) -> None:
     """Hurt an entity: the knockback, then god mode, invulnerability, power
     armor and armor save what they can; what's left is taken from its health,
@@ -271,13 +278,13 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
     the frame."""
     if not target or not inflictor or not attacker or not target.takedamage:
         return
-    damage, mod = _friendly_fire(target, attacker, damage, mod)
-    main.game.means_of_death = mod
-    level = main.game.level
+    damage, mod = _friendly_fire(game, target, attacker, damage, mod)
+    game.means_of_death = mod
+    level = game.level
     client = target.client
 
     # easy mode takes half damage
-    if main.game.skill.value == local.SKILL_EASY and main.game.deathmatch.value == 0 and client:
+    if game.skill.value == local.SKILL_EASY and game.deathmatch.value == 0 and client:
         damage = int(damage * 0.5) or 1
     sparks = TempEvent.BULLET_SPARKS if dflags & local.DAMAGE_BULLET else TempEvent.SPARKS
     # a surprised monster takes double
@@ -297,34 +304,34 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
     if target.flags & local.FL_GODMODE and protected:
         take = 0
         saved = damage
-        spawn_damage(sparks, point, normal)
+        spawn_damage(game, sparks, point, normal)
     if client and client.invincible_framenum > level.framenum and protected:
         if target.pain_debounce_time < level.time:
-            main.game.gi.sound(target, shared.CHAN_ITEM,
-                               main.game.gi.soundindex("items/protect4.wav"),
-                               1, shared.ATTN_NORM, 0)
+            game.gi.sound(target, shared.CHAN_ITEM,
+                          game.gi.soundindex("items/protect4.wav"),
+                          1, shared.ATTN_NORM, 0)
             target.pain_debounce_time = level.time + 2
         take = 0
         saved = damage
 
-    power_saved = _power_armor_saves(target, point, normal, take, dflags)
+    power_saved = _power_armor_saves(game, target, point, normal, take, dflags)
     take -= power_saved
-    armor_saved = _armor_saves(target, point, normal, take, sparks, dflags)
+    armor_saved = _armor_saves(game, target, point, normal, take, sparks, dflags)
     take -= armor_saved
     # god mode's and the invulnerability's savings show as armor's
     armor_saved += saved
 
     if take:
         living = target.svflags & SVF_MONSTER or client
-        spawn_damage(TempEvent.BLOOD if living else sparks, point, normal)
+        spawn_damage(game, TempEvent.BLOOD if living else sparks, point, normal)
         target.health = target.health - take
         if target.health <= 0:
             if living:
                 target.flags |= local.FL_NO_KNOCKBACK
-            killed(target, inflictor, attacker, take, point)
+            killed(game, target, inflictor, attacker, take, point)
             return
 
-    _pain(target, attacker, knockback, take)
+    _pain(game, target, attacker, knockback, take)
 
     # the frame's damage to a player: screen blends and view kicks
     if client:
@@ -335,7 +342,7 @@ def deal_damage(target: Any, inflictor: Any, attacker: Any, direction: Any, poin
         vectors.vector_copy(point, client.damage_from)
 
 
-def deal_radius_damage(inflictor: Any, attacker: Any, damage: float, ignore: Any,
+def deal_radius_damage(game: "Game", inflictor: Any, attacker: Any, damage: float, ignore: Any,
                        radius: float, mod: int) -> None:
     """An explosion: everything within the radius that it can reach is hurt,
     less with distance from its centre; the attacker half as much."""
@@ -345,7 +352,7 @@ def deal_radius_damage(inflictor: Any, attacker: Any, damage: float, ignore: Any
     direction = np.zeros(3, dtype=np.float32)
     origin = inflictor.s.origin
     ent = None
-    while (ent := utils.find_radius(ent, origin, radius)) is not None:
+    while (ent := utils.find_radius(game, ent, origin, radius)) is not None:
         if ent is ignore or not ent.takedamage:
             continue
         vectors.vector_add(ent.mins, ent.maxs, centre)
@@ -354,7 +361,7 @@ def deal_radius_damage(inflictor: Any, attacker: Any, damage: float, ignore: Any
         points = damage - 0.5 * vectors.vector_length(centre)
         if ent is attacker:
             points = points * 0.5
-        if points > 0 and can_damage(ent, inflictor):
+        if points > 0 and can_damage(game, ent, inflictor):
             vectors.vector_subtract(ent.s.origin, origin, direction)
-            deal_damage(ent, inflictor, attacker, direction, origin, ORIGIN, int(points),
+            deal_damage(game, ent, inflictor, attacker, direction, origin, ORIGIN, int(points),
                         int(points), local.DAMAGE_RADIUS, mod)

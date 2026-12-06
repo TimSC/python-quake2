@@ -43,7 +43,13 @@ def cvar(value):
 
 @pytest.fixture
 def system(monkeypatch):
-    system = sound.SoundSystem()
+    # a client with a few entities
+    client = SimpleNamespace(entities=[SimpleNamespace(current=SimpleNamespace(modelindex=0),
+                                                       lerp_origin=np.zeros(3, np.float32))
+                                       for _ in range(8)],
+                             max_clients=lambda: 1,
+                             level=SimpleNamespace(player_number=0, model_clip=[None] * 4))
+    system = sound.SoundSystem(client)
     system.backend = Backend()
     system.num_channels = Backend.num_channels
     system.active = True
@@ -51,14 +57,6 @@ def system(monkeypatch):
                                    ps_sorting=cvar(1))
     system._game = cvar("")
     system.stop_all_sounds()
-    # a client with a few entities
-    client = SimpleNamespace(entities=[SimpleNamespace(current=SimpleNamespace(modelindex=0),
-                                                       lerp_origin=np.zeros(3, np.float32))
-                                       for _ in range(8)],
-                             max_clients=lambda: 1)
-    monkeypatch.setattr(sound.main, "client", client)
-    monkeypatch.setattr(sound.main, "cl", SimpleNamespace(player_number=0,
-                                                             model_clip=[None] * 4))
     wav = bytes(44) + bytes([128] * 200)
     monkeypatch.setattr(sound.filesystem, "load_file",
                         lambda name: (len(wav), bytearray(wav)) if name.endswith(".wav")
@@ -72,7 +70,7 @@ def system(monkeypatch):
 
 
 def test_nothing_without_a_backend():
-    system = sound.SoundSystem()
+    system = sound.SoundSystem(SimpleNamespace())
     assert system.register("misc/talk.wav") is None
     system.start_local_sound("misc/talk.wav")  # nothing to do, no error
 
@@ -134,7 +132,7 @@ def test_stop_all_sounds(system):
 
 def test_a_player_sound_falls_back_to_male(system, monkeypatch):
     monkeypatch.setattr(sound.protocol, "file_exists", lambda name: False)
-    monkeypatch.setattr(sound.main.cl, "configstrings",
+    monkeypatch.setattr(system.client.level, "configstrings",
                         {sound.shared.CS_PLAYERSKINS: "bob\\female/athena"}, raising=False)
     sfx = system._register_sexed(1, "*jump1.wav")
     assert (sfx.name, sfx.true_name) == ("#players/female/jump1.wav",

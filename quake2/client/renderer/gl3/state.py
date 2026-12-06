@@ -25,6 +25,9 @@ TEX_ALPHA_FORMAT = GL.GL_RGBA
 
 MAX_TEXTURES = 1024
 
+REF_VERSION = "Yamagi Quake II OpenGL3 Refresher"
+BEAM_SEGMENTS = 6
+
 # the lightmaps' blocks
 BLOCK_WIDTH = 1024
 BLOCK_HEIGHT = 512
@@ -273,3 +276,11 @@ class LightmapState:
         self.blocks = BlockAllocator(BLOCK_WIDTH, BLOCK_HEIGHT)
         self.lightmap_buffers = [bytearray(LIGHTMAP_BYTES * BLOCK_WIDTH * BLOCK_HEIGHT)
                                  for _ in range(MAX_LIGHTMAPS_PER_SURFACE)]
+
+
+def vector() -> np.ndarray:
+    return np.zeros(3, dtype=np.float32)
+
+
+def reset_clear_color() -> None:
+    GL.glClearColor(1, 0, 0.5, 0.5)

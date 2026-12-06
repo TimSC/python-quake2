@@ -7,12 +7,15 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import math
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from quake2.game import local, main, utils
+from quake2.game import local, utils
 from quake2.game.edict import (
     SOLID_BSP,
 )
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 # target_character's frames
 TARGET_CHAR_DASH = 10
@@ -51,14 +54,14 @@ def _character_frame(c: str) -> int:
     return TARGET_CHAR_BLANK
 
 
-def spawn_target_character(self: Any) -> None:
+def spawn_target_character(game: "Game", self: Any) -> None:
     if not self:
         return
     self.movetype = local.MOVETYPE_PUSH
-    main.game.gi.setmodel(self, self.model)
+    game.gi.setmodel(self, self.model)
     self.solid = SOLID_BSP
     self.s.frame = TARGET_CHAR_BLANK
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
 def _show_string(master: Any, text: str | None) -> None:
@@ -72,11 +75,11 @@ def _show_string(master: Any, text: str | None) -> None:
         ent = ent.teamchain
 
 
-def target_string_use(self: Any, other: Any, activator: Any) -> None:
+def target_string_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     _show_string(self.teammaster, self.message)
 
 
-def spawn_target_string(self: Any) -> None:
+def spawn_target_string(game: "Game", self: Any) -> None:
     self.use = target_string_use
 
 
@@ -116,22 +119,22 @@ def ent_is_target_string(ent: Any) -> bool:
     return bool(ent and ent.inuse and ent.classname and ent.classname == "target_string")
 
 
-def _clock_string(self: Any) -> bool:
+def _clock_string(game: "Game", self: Any) -> bool:
     # the clock's target_string, found again if it went
     if ent_is_target_string(self.enemy):
         return True
-    self.enemy = utils.find(None, "targetname", self.target)
+    self.enemy = utils.find(game, None, "targetname", self.target)
     if not ent_is_target_string(self.enemy):
         self.enemy = None
         return False
     return True
 
 
-def func_clock_think(self: Any) -> None:
+def func_clock_think(game: "Game", self: Any) -> None:
     if not self:
         return
     flags = self.spawnflags
-    if _clock_string(self):
+    if _clock_string(game, self):
         if flags & (FUNC_CLOCK_SF_UP | FUNC_CLOCK_SF_DOWN):
             text = _clock_counter(self.style, self.health, CLOCK_MESSAGE_SIZE)
         else:
@@ -148,19 +151,19 @@ def func_clock_think(self: Any) -> None:
             target, message = self.target, self.message
             self.target = self.pathtarget
             self.message = None
-            utils.use_targets(self, self.activator)
+            utils.use_targets(game, self, self.activator)
             self.target, self.message = target, message
         if not flags & FUNC_CLOCK_SF_MULUSE:
             self.think = utils.free_edict
-            self.nextthink = main.game.level.time + 1
+            self.nextthink = game.level.time + 1
             return
         _clock_reset(self)
         if flags & FUNC_CLOCK_SF_OFF:
             return
-    self.nextthink = main.game.level.time + 1
+    self.nextthink = game.level.time + 1
 
 
-def func_clock_use(self: Any, other: Any, activator: Any) -> None:
+def func_clock_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self or not self.think:
         return
     if not self.spawnflags & FUNC_CLOCK_SF_MULUSE:
@@ -168,20 +171,20 @@ def func_clock_use(self: Any, other: Any, activator: Any) -> None:
     if self.activator:
         return
     self.activator = activator
-    self.think(self)
+    self.think(game, self)
 
 
-def spawn_func_clock(self: Any) -> None:
+def spawn_func_clock(game: "Game", self: Any) -> None:
     if not self:
         return
     origin = utils.vtos(self.s.origin)
     if not self.target:
-        main.game.gi.dprintf("%s with no target at %s\n", self.classname, origin)
-        utils.free_edict(self)
+        game.gi.dprintf("%s with no target at %s\n", self.classname, origin)
+        utils.free_edict(game, self)
         return
     if self.spawnflags & FUNC_CLOCK_SF_DOWN and self.count <= 0:
-        main.game.gi.dprintf("%s with no count at %s\n", self.classname, origin)
-        utils.free_edict(self)
+        game.gi.dprintf("%s with no count at %s\n", self.classname, origin)
+        utils.free_edict(game, self)
         return
     if self.spawnflags & FUNC_CLOCK_SF_UP and self.count <= 0:
         self.count = CLOCK_UP_DEFAULT
@@ -190,4 +193,4 @@ def spawn_func_clock(self: Any) -> None:
     if self.spawnflags & FUNC_CLOCK_SF_OFF:
         self.use = func_clock_use
     else:
-        self.nextthink = main.game.level.time + 1
+        self.nextthink = game.level.time + 1

@@ -9,6 +9,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import commands, items
 from quake2.game import local
 
@@ -45,7 +46,6 @@ def game(monkeypatch):
         argc=lambda: len(args), argv=lambda i: args[i] if i < len(args) else "",
         args=lambda: " ".join(args[1:]), imageindex=lambda name: 7,
         cvar_forceset=lambda *a: None, unicast=lambda ent, reliable: None)
-    main = commands.main
     you = player()
     edicts = [Edict(), you]
     for name, value in (("gi", gi), ("deathmatch", SimpleNamespace(value=0)),
@@ -67,7 +67,7 @@ def game(monkeypatch):
     def run(*words, ent=you):
         args[:] = list(words)
         printed.clear()
-        commands.client_command(ent)
+        commands.client_command(main.game, ent)
         return [text for _, _, text in printed]
 
     return SimpleNamespace(run=run, you=you, printed=printed, edicts=edicts,
@@ -128,7 +128,7 @@ def test_weapnext_wraps_through_the_weapons(game, monkeypatch):
         inventory[items.items.index(weapon)] = 1
     used = []
     for weapon in weapons:
-        monkeypatch.setattr(weapon, "use", lambda ent, item: (
+        monkeypatch.setattr(weapon, "use", lambda game, ent, item: (
             used.append(item.pickup_name), setattr(ent.client, "newweapon", item)))
     you.client.pers.weapon = weapons[2]
     game.run("weapnext")
@@ -145,8 +145,8 @@ def test_cycleweap_and_prefweap(game, monkeypatch):
     railgun = items.find_item("Railgun")
     for weapon in (shotgun, railgun):
         inventory[items.items.index(weapon)] = 1
-        monkeypatch.setattr(weapon, "use", lambda ent, item: setattr(ent.client, "newweapon",
-                                                                     item))
+        monkeypatch.setattr(weapon, "use", lambda game, ent, item: setattr(ent.client, "newweapon",
+                                                                           item))
     shells = items.items.index(items.find_item("Shells"))
     inventory[shells] = 5
     # the railgun has no slugs: the shotgun
@@ -183,7 +183,8 @@ def test_unknown_commands_are_said(game):
 ])
 def test_teams(game, dmflags, same):
     game.main.game.dmflags.value = dmflags
-    assert commands.on_same_team(player(skin="male/grunt"), player(skin="male/viper")) == same
+    assert commands.on_same_team(main.game, player(skin="male/grunt"),
+                                 player(skin="male/viper")) == same
 
 
 def test_waves(game):
@@ -198,7 +199,7 @@ def test_waves(game):
 def test_players_and_kill(game, monkeypatch):
     assert game.run("players") == ["  0 Player\n\n1 players\n"]
     died = []
-    monkeypatch.setattr(commands.death, "player_die", lambda *a: died.append(a[3]))
+    monkeypatch.setattr(commands.death, "player_die", lambda game, *a: died.append(a[3]))
     game.you.client.respawn_time = 8.0
     game.run("kill")  # within five seconds of the respawn
     assert died == []

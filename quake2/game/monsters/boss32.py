@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -31,7 +31,7 @@ from quake2.engine.shared import (
     CONTENTS_SOLID,
     EF_BLASTER,
 )
-from quake2.game import edict, local, main, utils
+from quake2.game import edict, local, utils
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -73,6 +73,9 @@ from quake2.game.monsters.common import (
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles, vector_to_yaw
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makron/pain1.wav",
                 death="makron/death.wav", step_left="makron/step1.wav",
                 step_right="makron/step2.wav", attack_bfg="makron/bfg_fire.wav",
@@ -81,67 +84,67 @@ sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makro
                 taunt3="makron/voice.wav", hit="makron/bhit.wav")
 
 
-def makron_taunt(self: Any) -> None:
+def makron_taunt(game: "Game", self: Any) -> None:
     if not self:
         return
     r = local.random()
     if r <= 0.3:
-        main.game.gi.sound(self, CHAN_AUTO, sounds.taunt1, 1, ATTN_NONE, 0)
+        game.gi.sound(self, CHAN_AUTO, sounds.taunt1, 1, ATTN_NONE, 0)
     elif r <= 0.6:
-        main.game.gi.sound(self, CHAN_AUTO, sounds.taunt2, 1, ATTN_NONE, 0)
+        game.gi.sound(self, CHAN_AUTO, sounds.taunt2, 1, ATTN_NONE, 0)
     else:
-        main.game.gi.sound(self, CHAN_AUTO, sounds.taunt3, 1, ATTN_NONE, 0)
+        game.gi.sound(self, CHAN_AUTO, sounds.taunt3, 1, ATTN_NONE, 0)
 
 
-def makron_stand(self: Any) -> None:
+def makron_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = makron_move_stand
 
 
-def makron_hit(self: Any) -> None:
+def makron_hit(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_AUTO, sounds.hit, 1, ATTN_NONE, 0)
+    game.gi.sound(self, CHAN_AUTO, sounds.hit, 1, ATTN_NONE, 0)
 
 
-def makron_popup(self: Any) -> None:
+def makron_popup(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.popup, 1, ATTN_NONE, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.popup, 1, ATTN_NONE, 0)
 
 
-def makron_step_left(self: Any) -> None:
+def makron_step_left(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
 
 
-def makron_step_right(self: Any) -> None:
+def makron_step_right(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
 
 
-def makron_brainsplorch(self: Any) -> None:
+def makron_brainsplorch(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.brainsplorch, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.brainsplorch, 1, ATTN_NORM, 0)
 
 
-def makron_prerailgun(self: Any) -> None:
+def makron_prerailgun(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.prerailgun, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.prerailgun, 1, ATTN_NORM, 0)
 
 
-def makron_walk(self: Any) -> None:
+def makron_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = makron_move_walk
 
 
-def makron_run(self: Any) -> None:
+def makron_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -150,7 +153,7 @@ def makron_run(self: Any) -> None:
         self.monsterinfo.currentmove = makron_move_run
 
 
-def makron_bfg(self: Any) -> None:
+def makron_bfg(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -165,18 +168,18 @@ def makron_bfg(self: Any) -> None:
     vec[2] += self.enemy.viewheight
     vectors.vector_subtract(vec, start, dir)
     vectors.vector_normalize(dir)
-    main.game.gi.sound(self, CHAN_VOICE, sounds.attack_bfg, 1, ATTN_NORM, 0)
-    monster_fire_bfg(self, start, dir, 50, 300, 100, 300, MZ2_MAKRON_BFG)
+    game.gi.sound(self, CHAN_VOICE, sounds.attack_bfg, 1, ATTN_NORM, 0)
+    monster_fire_bfg(game, self, start, dir, 50, 300, 100, 300, MZ2_MAKRON_BFG)
 
 
-def makron_saveloc(self: Any) -> None:
+def makron_saveloc(game: "Game", self: Any) -> None:
     if not self:
         return
     vectors.vector_copy(self.enemy.s.origin, self.pos1)  # save for aiming the shot
     self.pos1[2] += self.enemy.viewheight
 
 
-def makron_railgun(self: Any) -> None:
+def makron_railgun(game: "Game", self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -189,10 +192,10 @@ def makron_railgun(self: Any) -> None:
     # calc direction to where we targted
     vectors.vector_subtract(self.pos1, start, dir)
     vectors.vector_normalize(dir)
-    monster_fire_railgun(self, start, dir, 50, 100, MZ2_MAKRON_RAILGUN_1)
+    monster_fire_railgun(game, self, start, dir, 50, 100, MZ2_MAKRON_RAILGUN_1)
 
 
-def makron_hyperblaster(self: Any) -> None:
+def makron_hyperblaster(game: "Game", self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -217,38 +220,38 @@ def makron_hyperblaster(self: Any) -> None:
         dir[1] = self.s.angles[1] + 10 * (self.s.frame - boss32_frames.FRAME_attak421)
     dir[2] = 0
     vectors.angle_vectors(dir, forward, None, None)
-    monster_fire_blaster(self, start, forward, 15, 1000, MZ2_MAKRON_BLASTER_1, EF_BLASTER)
+    monster_fire_blaster(game, self, start, forward, 15, 1000, MZ2_MAKRON_BLASTER_1, EF_BLASTER)
 
 
-def makron_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
         if local.random() < 0.2:
             return
-    self.pain_debounce_time = main.game.level.time + 3
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 40:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain4, 1, ATTN_NONE, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain4, 1, ATTN_NONE, 0)
         self.monsterinfo.currentmove = makron_move_pain4
     elif damage <= 110:
-        main.game.gi.sound(self, CHAN_VOICE, sounds.pain5, 1, ATTN_NONE, 0)
+        game.gi.sound(self, CHAN_VOICE, sounds.pain5, 1, ATTN_NONE, 0)
         self.monsterinfo.currentmove = makron_move_pain5
     else:
         if damage <= 150:
             if local.random() <= 0.45:
-                main.game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
+                game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
         else:
             if local.random() <= 0.35:
-                main.game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
+                game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
 
 
@@ -256,7 +259,7 @@ def makron_sight(self: Any, other: Any) -> None:
     pass
 
 
-def makron_attack(self: Any) -> None:
+def makron_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     r = local.random()
@@ -268,7 +271,7 @@ def makron_attack(self: Any) -> None:
         self.monsterinfo.currentmove = makron_move_attack5
 
 
-def makron_torso_think(self: Any) -> None:
+def makron_torso_think(game: "Game", self: Any) -> None:
     if not self:
         return
     # detach from the makron if the legs are gone completely
@@ -276,43 +279,44 @@ def makron_torso_think(self: Any) -> None:
         self.owner = None
     # if the makron is revived the torso was put back on him
     if self.owner and self.owner.deadflag != DEAD_DEAD:
-        free_edict(self)
+        free_edict(game, self)
         return
     self.s.frame += 1  # the port's ++ didn't advance it: the torso stayed still
     if self.s.frame >= boss32_frames.FRAME_death320:
         self.s.frame = boss32_frames.FRAME_death301
-    self.nextthink = main.game.level.time + FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
 
 
-def makron_torso_origin(self: Any, torso: Any) -> None:
+def makron_torso_origin(game: "Game", self: Any, torso: Any) -> None:
     v = np.zeros((3,), dtype=np.float32)
     vectors.angle_vectors(self.s.angles, v, None, None)
     vectors.vector_ma(self.s.origin, -84.0, v, v)
-    tr = main.game.gi.trace(self.s.origin, torso.mins, torso.maxs, v, self, shared.MASK_SOLID)
+    tr = game.gi.trace(self.s.origin, torso.mins, torso.maxs, v, self, shared.MASK_SOLID)
     torso.s.origin[:] = tr.endpos
 
 
-def makron_torso_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def makron_torso_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                     point: Any) -> None:
     if self.health > self.gib_health:
         return
-    main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM,
-                       0)
-    throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+    game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM,
+                  0)
+    throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
     for _ in range(4):
-        throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-    free_edict(self)
+        throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+    free_edict(game, self)
 
 
-def makron_torso(self: Any) -> None:
+def makron_torso(game: "Game", self: Any) -> None:
     if not self:
         return
-    torso = utils.spawn_optional()
+    torso = utils.spawn_optional(game)
     if not torso:
         return
     torso.s.angles[:] = self.s.angles
     torso.mins[:] = (-24, -24, 0)
     torso.maxs[:] = (24, 24, 16)
-    makron_torso_origin(self, torso)
+    makron_torso_origin(game, self, torso)
     torso.gib_health = -800
     torso.takedamage = DAMAGE_YES
     torso.die = makron_torso_die
@@ -323,14 +327,14 @@ def makron_torso(self: Any) -> None:
     torso.svflags = edict.SVF_MONSTER|SVF_DEADMONSTER
     torso.clipmask = shared.MASK_MONSTERSOLID
     torso.s.frame = boss32_frames.FRAME_death301
-    torso.s.modelindex = main.game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
+    torso.s.modelindex = game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
     torso.think = makron_torso_think
-    torso.nextthink = main.game.level.time + 2 * FRAMETIME
-    torso.s.sound = main.game.gi.soundindex("makron/spine.wav")
-    main.game.gi.linkentity(torso)
+    torso.nextthink = game.level.time + 2 * FRAMETIME
+    torso.s.sound = game.gi.soundindex("makron/spine.wav")
+    game.gi.linkentity(torso)
 
 
-def makron_dead(self: Any) -> None:
+def makron_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-48, -48, 0)
@@ -338,37 +342,38 @@ def makron_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def makron_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def makron_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+               point: Any) -> None:
     if not self:
         return
     self.s.sound = 0
     # check for gib
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
-        throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
+        throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-        throw_head(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
+            throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+        throw_head(game, self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NONE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NONE, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
-    makron_torso(self)
+    makron_torso(game, self)
     # lower bbox since the torso is gone
     self.maxs[2] = 64
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = makron_move_death2
 
 
-def makron_checkattack(self: Any) -> bool:
+def makron_checkattack(game: "Game", self: Any) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -380,8 +385,8 @@ def makron_checkattack(self: Any) -> bool:
         spot1[2] += self.viewheight
         spot2[:] = self.enemy.s.origin
         spot2[2] += self.enemy.viewheight
-        tr = main.game.gi.trace(spot1, None, None, spot2, self,
-                                CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
+        tr = game.gi.trace(spot1, None, None, spot2, self,
+                           CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_SLIME | CONTENTS_LAVA)
         # do we have a clear shot?
         if tr.ent != self.enemy:
             return False
@@ -399,7 +404,7 @@ def makron_checkattack(self: Any) -> bool:
     # missile attack
     if not self.monsterinfo.attack:
         return False
-    if main.game.level.time < self.monsterinfo.attack_finished:
+    if game.level.time < self.monsterinfo.attack_finished:
         return False
     if enemy_range == RANGE_FAR:
         return False
@@ -413,7 +418,7 @@ def makron_checkattack(self: Any) -> bool:
         return False
     if local.random() < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = main.game.level.time + 2 * local.random()
+        self.monsterinfo.attack_finished = game.level.time + 2 * local.random()
         return True
     if self.flags & FL_FLY:
         if local.random() < 0.3:
@@ -423,21 +428,21 @@ def makron_checkattack(self: Any) -> bool:
     return False
 
 
-def makron_precache() -> None:
-    sounds.load()
-    main.game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
+def makron_precache(game: "Game") -> None:
+    sounds.load(game)
+    game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
 
 
-def spawn_monster_makron(self: Any) -> None:
+def spawn_monster_makron(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    makron_precache()
+    makron_precache(game)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
     self.mins[:] = (-30, -30, 0)
     self.maxs[:] = (30, 30, 90)
     self.health = 3000
@@ -453,13 +458,13 @@ def spawn_monster_makron(self: Any) -> None:
     self.monsterinfo.melee = None
     self.monsterinfo.sight = None
     self.monsterinfo.checkattack = makron_checkattack
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = makron_move_sight
     self.monsterinfo.scale = boss32_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
 
 
-def makron_spawn(self: Any) -> None:
+def makron_spawn(game: "Game", self: Any) -> None:
     vec = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -468,9 +473,9 @@ def makron_spawn(self: Any) -> None:
     self.enemy = None
     oldenemy = self.oldenemy
     self.oldenemy = None
-    spawn_monster_makron(self)
+    spawn_monster_makron(game, self)
     if self.think:
-        self.think(self)
+        self.think(game, self)
     # and re-link enemy state now that he's spawned
     if enemy and enemy.inuse and enemy.deadflag != DEAD_DEAD:
         self.enemy = enemy
@@ -481,9 +486,9 @@ def makron_spawn(self: Any) -> None:
         self.oldenemy = None
     enemy = self.enemy
     if enemy:
-        ai.found_target(self)
+        ai.found_target(game, self)
         self.monsterinfo.last_sighting[:] = self.pos1
-    if enemy and visible(self, enemy):
+    if enemy and visible(game, self, enemy):
         vectors.vector_subtract(enemy.s.origin, self.s.origin, vec)
         self.s.angles[shared.YAW] = vector_to_yaw(vec)
         vectors.vector_normalize(vec)
@@ -491,20 +496,20 @@ def makron_spawn(self: Any) -> None:
         vectors.angle_vectors(self.s.angles, vec, None, None)
     vectors.vector_scale(vec, 400, self.velocity)
     # the jump frames are fixed length so best to normalize the up speed
-    self.velocity[2] = 200.0 * (main.game.sv_gravity.value / 800.0)
+    self.velocity[2] = 200.0 * (game.sv_gravity.value / 800.0)
     self.groundentity = None
     self.s.origin[2] += 1
-    main.game.gi.linkentity(self)
-    self.pain_debounce_time = main.game.level.time + 1
+    game.gi.linkentity(self)
+    self.pain_debounce_time = game.level.time + 1
     self.monsterinfo.currentmove = makron_move_sight
 
 
-def makron_toss(self: Any) -> None:
+def makron_toss(game: "Game", self: Any) -> None:
     if not self:
         return
-    ent = utils.spawn()
+    ent = utils.spawn(game)
     ent.classname = "monster_makron"
-    ent.nextthink = main.game.level.time + 0.8
+    ent.nextthink = game.level.time + 0.8
     ent.think = makron_spawn
     ent.target = self.target
     ent.s.origin[:] = self.s.origin

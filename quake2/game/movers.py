@@ -14,15 +14,18 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import math
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, vectors
 from quake2.engine.vectors import ORIGIN
-from quake2.game import combat, gibs, main
+from quake2.game import combat, gibs
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.local import FL_TEAMSLAVE, FRAMETIME, MOD_CRUSH
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 MOVER_CHANNEL = shared.CHAN_NO_PHS_ADD + shared.CHAN_VOICE
 
@@ -106,35 +109,35 @@ def team_members(ent: Any) -> Iterator[Any]:
         ent = ent.teamchain
 
 
-def move_done(ent: Any) -> None:
+def move_done(game: "Game", ent: Any) -> None:
     ent.velocity[:] = 0
     if ent.moveinfo.endfunc:
-        ent.moveinfo.endfunc(ent)
+        ent.moveinfo.endfunc(game, ent)
 
 
-def move_final(ent: Any) -> None:
+def move_final(game: "Game", ent: Any) -> None:
     if ent.moveinfo.remaining_distance == 0:
-        move_done(ent)
+        move_done(game, ent)
         return
     vectors.vector_scale(ent.moveinfo.dir, ent.moveinfo.remaining_distance / FRAMETIME,
                          ent.velocity)
     ent.think = move_done
-    ent.nextthink = main.game.level.time + FRAMETIME
+    ent.nextthink = game.level.time + FRAMETIME
 
 
-def move_begin(ent: Any) -> None:
+def move_begin(game: "Game", ent: Any) -> None:
     moveinfo = ent.moveinfo
     if moveinfo.speed * FRAMETIME >= moveinfo.remaining_distance:
-        move_final(ent)
+        move_final(game, ent)
         return
     vectors.vector_scale(moveinfo.dir, moveinfo.speed, ent.velocity)
     frames = math.floor((moveinfo.remaining_distance / moveinfo.speed) / FRAMETIME)
     moveinfo.remaining_distance -= frames * moveinfo.speed * FRAMETIME
-    ent.nextthink = main.game.level.time + (frames * FRAMETIME)
+    ent.nextthink = game.level.time + (frames * FRAMETIME)
     ent.think = move_final
 
 
-def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
+def move_calc(game: "Game", ent: Any, dest: Any, func: Callable[["Game", Any], None]) -> None:
     """Start ent moving to dest, then call func."""
     moveinfo = ent.moveinfo
     ent.velocity[:] = 0
@@ -144,15 +147,15 @@ def move_calc(ent: Any, dest: Any, func: Callable[[Any], None]) -> None:
 
     if moveinfo.speed == moveinfo.accel and moveinfo.speed == moveinfo.decel:
         # the team's master starts this frame; the others the next, as the C
-        if main.game.level.current_entity is _master(ent):
-            move_begin(ent)
+        if game.level.current_entity is _master(ent):
+            move_begin(game, ent)
         else:
-            ent.nextthink = main.game.level.time + FRAMETIME
+            ent.nextthink = game.level.time + FRAMETIME
             ent.think = move_begin
     else:
         moveinfo.current_speed = 0
         ent.think = accel_move_think
-        ent.nextthink = main.game.level.time + FRAMETIME
+        ent.nextthink = game.level.time + FRAMETIME
 
 
 def _angles_to_go(ent: Any) -> Any:
@@ -163,42 +166,42 @@ def _angles_to_go(ent: Any) -> Any:
     return delta
 
 
-def angle_move_done(ent: Any) -> None:
+def angle_move_done(game: "Game", ent: Any) -> None:
     ent.avelocity[:] = 0
     if ent.moveinfo.endfunc:
-        ent.moveinfo.endfunc(ent)
+        ent.moveinfo.endfunc(game, ent)
 
 
-def angle_move_final(ent: Any) -> None:
+def angle_move_final(game: "Game", ent: Any) -> None:
     move = _angles_to_go(ent)
     if not move.any():
-        angle_move_done(ent)
+        angle_move_done(game, ent)
         return
     vectors.vector_scale(move, 1.0 / FRAMETIME, ent.avelocity)
     ent.think = angle_move_done
-    ent.nextthink = main.game.level.time + FRAMETIME
+    ent.nextthink = game.level.time + FRAMETIME
 
 
-def angle_move_begin(ent: Any) -> None:
+def angle_move_begin(game: "Game", ent: Any) -> None:
     destdelta = _angles_to_go(ent)
     traveltime = vectors.vector_length(destdelta) / ent.moveinfo.speed
     if traveltime < FRAMETIME:
-        angle_move_final(ent)
+        angle_move_final(game, ent)
         return
     frames = math.floor(traveltime / FRAMETIME)
     # the speed that gets there in traveltime; the rest in the final frame
     vectors.vector_scale(destdelta, 1.0 / traveltime, ent.avelocity)
-    ent.nextthink = main.game.level.time + frames * FRAMETIME
+    ent.nextthink = game.level.time + frames * FRAMETIME
     ent.think = angle_move_final
 
 
-def angle_move_calc(ent: Any, func: Callable[[Any], None]) -> None:
+def angle_move_calc(game: "Game", ent: Any, func: Callable[["Game", Any], None]) -> None:
     ent.avelocity[:] = 0
     ent.moveinfo.endfunc = func
-    if main.game.level.current_entity is _master(ent):
-        angle_move_begin(ent)
+    if game.level.current_entity is _master(ent):
+        angle_move_begin(game, ent)
     else:
-        ent.nextthink = main.game.level.time + FRAMETIME
+        ent.nextthink = game.level.time + FRAMETIME
         ent.think = angle_move_begin
 
 
@@ -267,7 +270,7 @@ def _accelerate(moveinfo: Any) -> None:
         moveinfo.next_speed = moveinfo.move_speed - moveinfo.decel * (p2_distance / distance)
 
 
-def accel_move_think(ent: Any) -> None:
+def accel_move_think(game: "Game", ent: Any) -> None:
     """A frame of the team's move done: the speed for the next."""
     moveinfo = ent.moveinfo
     moveinfo.remaining_distance -= moveinfo.current_speed
@@ -276,46 +279,46 @@ def accel_move_think(ent: Any) -> None:
     _accelerate(moveinfo)
 
     if moveinfo.remaining_distance <= moveinfo.current_speed:
-        move_final(ent)
+        move_final(game, ent)
         return
     vectors.vector_scale(moveinfo.dir, moveinfo.current_speed * 10, ent.velocity)
-    ent.nextthink = main.game.level.time + FRAMETIME
+    ent.nextthink = game.level.time + FRAMETIME
     ent.think = accel_move_think
 
 
-def start_sound(ent: Any) -> None:
+def start_sound(game: "Game", ent: Any) -> None:
     """The start sound, then the moving loop; only the team's master's."""
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_start:
-            main.game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, shared.ATTN_STATIC,
-                               0)
+            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_start, 1, shared.ATTN_STATIC,
+                          0)
         ent.s.sound = ent.moveinfo.sound_middle
 
 
-def end_sound(ent: Any) -> None:
+def end_sound(game: "Game", ent: Any) -> None:
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_end:
-            main.game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, shared.ATTN_STATIC,
-                               0)
+            game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, shared.ATTN_STATIC,
+                          0)
         ent.s.sound = 0
 
 
-def crush(self: Any, other: Any, damage: int) -> None:
-    combat.deal_damage(other, self, self, ORIGIN, other.s.origin, ORIGIN, damage, 1, 0,
+def crush(game: "Game", self: Any, other: Any, damage: int) -> None:
+    combat.deal_damage(game, other, self, self, ORIGIN, other.s.origin, ORIGIN, damage, 1, 0,
                          MOD_CRUSH)
 
 
-def crush_debris(self: Any, other: Any) -> bool:
+def crush_debris(game: "Game", self: Any, other: Any) -> bool:
     """Anything in the way that isn't a monster or a player (gibs, items)
     is destroyed, and if it's still there, blown up: True if it was."""
     if other.svflags & SVF_MONSTER or other.client:
         return False
     # a chance to go away on its own terms (like gibs)
-    crush(self, other, 100000)
+    crush(game, self, other, 100000)
     if other.inuse:
         # for entities without their origin near the model
         vectors.vector_ma(other.absmin, 0.5, other.size, other.s.origin)
-        gibs.become_explosion1(other)
+        gibs.become_explosion1(game, other)
     return True
 
 

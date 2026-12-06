@@ -63,11 +63,11 @@ def test_a_level_read_back(game):
     main.game.level.sight_client = target
 
     path = str(game.tmp / "base1.sv2")
-    savegame.write_level(path)
+    savegame.write_level(main.game, path)
     for ent in main.game.edicts:
         ent.clear()
     local.reset(main.game.level)
-    savegame.read_level(path)
+    savegame.read_level(main.game, path)
 
     door, target = main.game.edicts[2], main.game.edicts[3]
     assert game.freed == [local.TAG_LEVEL]
@@ -92,10 +92,10 @@ def test_a_game_read_back(game):
     main.game.persistent.helpmessage1 = "Find the exit"
 
     path = str(game.tmp / "game.ssv")
-    savegame.write_game(path, True)
+    savegame.write_game(main.game, path, True)
     main.game.persistent.clients = [GameClient()]
     main.game.persistent.helpmessage1 = ""
-    savegame.read_game(path)
+    savegame.read_game(main.game, path)
 
     client = main.game.persistent.clients[0]
     assert game.freed == [local.TAG_GAME]
@@ -109,9 +109,9 @@ def test_a_game_read_back(game):
 
 def test_an_incompatible_save_is_refused(game):
     path = game.tmp / "game.ssv"
-    savegame.write_game(str(path), True)
+    savegame.write_game(main.game, str(path), True)
     data = bytearray(path.read_bytes())
     data[:6] = b"YQ2-0\0"
     path.write_bytes(bytes(data))
     with pytest.raises(SaveError, match="incompatible"):
-        savegame.read_game(str(path))
+        savegame.read_game(main.game, str(path))

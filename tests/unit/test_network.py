@@ -53,7 +53,7 @@ def test_socket_addresses_round_trip():
 
 
 def test_the_loopback_keeps_four_packets():
-    net = network.Network()
+    net = network.Network(engine)
     local = network.string_to_address("localhost")
     for i in range(6):
         net.send_packet(NetSource.CLIENT, bytes([i]), local)
@@ -66,7 +66,7 @@ def test_the_loopback_keeps_four_packets():
 
 
 def test_udp_between_two_sockets():
-    net = network.Network()
+    net = network.Network(engine)
     server = net._socket("localhost", network.PORT_ANY, NetSource.SERVER, network.socket.AF_INET)
     client = net._socket("localhost", network.PORT_ANY, NetSource.CLIENT, network.socket.AF_INET)
     if server is None or client is None:

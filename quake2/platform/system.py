@@ -15,8 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from quake2.client import main as cl_main
-from quake2.engine import frame, printing, protocol, shared
+from quake2.engine import printing, protocol, shared
 from quake2.engine.engine import engine
 from quake2.game import main as g_main
 
@@ -100,15 +99,15 @@ def console_output(text: str) -> None:
 
 def error(message: str) -> NoReturn:
     """A fatal error: shuts down and exits with the message."""
-    cl_main.shutdown()
-    frame.shutdown()
+    engine.client.shutdown()
+    engine.loop.shutdown()
     sys.stderr.write(f"Error: {message}\n")
     sys.exit(1)
 
 
 def quit_game() -> NoReturn:
-    cl_main.shutdown()
-    frame.shutdown()
+    engine.client.shutdown()
+    engine.loop.shutdown()
     sys.stdout.flush()  # _exit doesn't flush Python's buffered stdout
     os._exit(0)
 
@@ -248,16 +247,16 @@ def main() -> int:
     platform = engine.platform
     if not _parse_options(sys.argv):
         return 1
-    frame.init()
+    engine.loop.init()
     platform.nostdout = engine.cvars.get("nostdout", "0", 0)
     # Yamagi's init runs the main loop; here it returns first, so nostdout
     # is set. The music, the audio device and the window are released on
     # this thread, also when an interrupt or a test unwinds the loop.
     try:
-        frame.main_loop()
+        engine.loop.main_loop()
     finally:
         try:
-            cl_main.shutdown()
+            engine.client.shutdown()
         finally:
-            frame.shutdown()
+            engine.loop.shutdown()
     return 0

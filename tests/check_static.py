@@ -83,9 +83,23 @@ def check(p):
 		b = bound_in(fn) | outer.get(fn, set())
 		for n in ast.walk(fn):
 			if isinstance(n, ast.FunctionDef) and n is not fn: outer[n] = outer.get(n, set()) | b
+	# names in annotations: evaluated when the module was imported above,
+	# or never (from __future__ import annotations, or TYPE_CHECKING names)
+	in_annotations = set()
+	for n in ast.walk(tree):
+		anns = []
+		if isinstance(n, ast.FunctionDef):
+			anns.append(n.returns)
+		elif isinstance(n, ast.arg):
+			anns.append(n.annotation)
+		elif isinstance(n, ast.AnnAssign):
+			anns.append(n.annotation)
+		for a in anns:
+			if a is not None: in_annotations.update(id(x) for x in ast.walk(a))
 	for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
 		local = bound_in(fn) | outer.get(fn, set())
 		for n in ast.walk(fn):
+			if id(n) in in_annotations: continue
 			if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in local and n.id not in g:
 				problems.append("%s:%d: %s: undefined name %s" % (p, n.lineno, fn.name, n.id))
 	# module.attr references (module-level aliases only; a function that rebinds the alias is skipped)

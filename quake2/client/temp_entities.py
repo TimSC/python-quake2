@@ -14,16 +14,20 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.client import effects, main, particles, scene
+from quake2.client import scene
+from quake2.client.particles import ParticleSystem
 from quake2.client.vid import vid
 from quake2.engine import printing, protocol, rand, shared, vectors
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.engine.shared import TempEvent
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 MAX_EXPLOSIONS = 64
 MAX_BEAMS = 64
@@ -186,38 +190,6 @@ def beam_segments(length: float, model_length: float) -> tuple[int, float]:
     return steps, step
 
 
-def _hand_multiplier() -> float:
-    """1 for a right-handed gun, -1 left-handed, 0 centred."""
-    hand = main.client.cvars.hand
-    if not hand:
-        return 1.0
-    return {1: -1.0, 2: 0.0}.get(hand.value, 1.0)
-
-
-def _apply_beam_offset(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
-    cl = main.cl
-    vectors.vector_ma(out, hand * offset[0], cl.v_right, out)
-    vectors.vector_ma(out, offset[1], cl.v_forward, out)
-    vectors.vector_ma(out, offset[2], cl.v_up, out)
-    if hand == 0.0:
-        vectors.vector_ma(out, -1, cl.v_up, out)
-
-
-def _gun_position(offset: np.ndarray, hand: float, out: np.ndarray) -> None:
-    """Where the player's gun is, lerped as the view is, plus a beam's offset."""
-    cl = main.cl
-    ps = cl.frame.player_state
-    oldframe = cl.frames[(cl.frame.server_frame - 1) & protocol.UPDATE_MASK]
-    if oldframe.server_frame != cl.frame.server_frame - 1 or not oldframe.valid:
-        # the previous frame was dropped or invalid
-        oldframe = cl.frame
-    ops = oldframe.player_state
-    for i in range(3):
-        out[i] = (cl.refdef.vieworg[i] + ops.gunoffset[i]
-                  + cl.lerpfrac * (ps.gunoffset[i] - ops.gunoffset[i]))
-    _apply_beam_offset(offset, hand, out)
-
-
 def _read_pos(msg: SizeBuffer) -> np.ndarray:
     pos = _vector()
     msg.read_pos(pos)
@@ -230,14 +202,11 @@ def _read_dir(msg: SizeBuffer) -> np.ndarray:
     return direction
 
 
-def _start_sound(pos: np.ndarray, sfx: Any, attenuation: float = shared.ATTN_NORM) -> None:
-    main.client.sound.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
-
-
 class TempEntities:
     """The running temporary effects, and the sounds and models they use."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.explosions = [Explosion() for _ in range(MAX_EXPLOSIONS)]
         self.beams = [Beam() for _ in range(MAX_BEAMS)]
         self.heat_beams = [Beam() for _ in range(MAX_BEAMS)]
@@ -249,18 +218,51 @@ class TempEntities:
 
     # --- loading and clearing
 
+    def _hand_multiplier(self) -> float:
+        """1 for a right-handed gun, -1 left-handed, 0 centred."""
+        hand = self.client.cvars.hand
+        if not hand:
+            return 1.0
+        return {1: -1.0, 2: 0.0}.get(hand.value, 1.0)
+
+    def _apply_beam_offset(self, offset: np.ndarray, hand: float, out: np.ndarray) -> None:
+        cl = self.client.level
+        vectors.vector_ma(out, hand * offset[0], cl.v_right, out)
+        vectors.vector_ma(out, offset[1], cl.v_forward, out)
+        vectors.vector_ma(out, offset[2], cl.v_up, out)
+        if hand == 0.0:
+            vectors.vector_ma(out, -1, cl.v_up, out)
+
+    def _gun_position(self, offset: np.ndarray, hand: float, out: np.ndarray) -> None:
+        """Where the player's gun is, lerped as the view is, plus a beam's offset."""
+        cl = self.client.level
+        ps = cl.frame.player_state
+        oldframe = cl.frames[(cl.frame.server_frame - 1) & protocol.UPDATE_MASK]
+        if oldframe.server_frame != cl.frame.server_frame - 1 or not oldframe.valid:
+            # the previous frame was dropped or invalid
+            oldframe = cl.frame
+        ops = oldframe.player_state
+        for i in range(3):
+            out[i] = (cl.refdef.vieworg[i] + ops.gunoffset[i]
+                      + cl.lerpfrac * (ps.gunoffset[i] - ops.gunoffset[i]))
+        self._apply_beam_offset(offset, hand, out)
+
+    def _start_sound(self, pos: np.ndarray, sfx: Any,
+                     attenuation: float = shared.ATTN_NORM) -> None:
+        self.client.sound.start_sound(pos, 0, 0, sfx, 1, attenuation, 0)
+
     def register_sounds(self) -> None:
         sounds = iter(SOUNDS.items())
         # the C's order: lightning and disrexp after the player's sounds
         for name, path in sounds:
-            self.sounds[name] = main.client.sound.register(path)
+            self.sounds[name] = self.client.sound.register(path)
             if name == "watrexp":
                 break
         for path in PRECACHED_SOUNDS:
-            main.client.sound.register(path)
-        self.footsteps = [main.client.sound.register(path) for path in FOOTSTEP_SOUNDS]
+            self.client.sound.register(path)
+        self.footsteps = [self.client.sound.register(path) for path in FOOTSTEP_SOUNDS]
         for name, path in sounds:
-            self.sounds[name] = main.client.sound.register(path)
+            self.sounds[name] = self.client.sound.register(path)
 
     def register_models(self) -> None:
         models = iter(MODELS.items())
@@ -300,7 +302,7 @@ class TempEntities:
         index = next((i for i, ex in enumerate(self.explosions)
                       if ex.type == ExplosionType.FREE), None)
         if index is None:
-            time = main.cl.time
+            time = self.client.level.time
             index = 0
             for i, ex in enumerate(self.explosions):
                 if ex.start < time:
@@ -317,7 +319,7 @@ class TempEntities:
         ex.type = kind
         ex.ent.flags = flags
         # drawn from its second frame
-        ex.start = main.cl.frame.server_time - age
+        ex.start = self.client.level.frame.server_time - age
         ex.light = light
         ex.lightcolor[:] = color
         ex.ent.model = self.models[model]
@@ -338,15 +340,14 @@ class TempEntities:
         for beam in beams:
             if (src < 0 or beam.entity == src) and (dest < 0 or beam.dest_entity == dest):
                 return beam, True
-        time = main.cl.time
+        time = self.client.level.time
         for beam in beams:
             if not beam.model or beam.endtime < time:
                 return beam, False
         printing.printf("beam list overflow!\n")
         return None, False
 
-    @staticmethod
-    def _set_beam(beam: Beam, src: int, dest: int, model: Any, start: np.ndarray,
+    def _set_beam(self, beam: Beam, src: int, dest: int, model: Any, start: np.ndarray,
                   end: np.ndarray, offset: np.ndarray | None, duration: int) -> None:
         beam.entity = src
         beam.dest_entity = dest
@@ -354,7 +355,7 @@ class TempEntities:
         beam.start[:] = start
         beam.end[:] = end
         beam.offset[:] = 0 if offset is None else offset
-        beam.endtime = main.cl.time + duration
+        beam.endtime = self.client.level.time + duration
 
     def _free_sustain(self) -> Sustain:
         """A free sustain slot, or a throwaway one when all are in use."""
@@ -375,36 +376,36 @@ class TempEntities:
     def _gunshot(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         if kind == TempEvent.GUNSHOT:
-            particles.particle_effect(pos, direction, 0, 40)
+            self.client.particles.particle_effect(pos, direction, 0, 40)
         else:
-            particles.particle_effect(pos, direction, 0xE0, 6)
+            self.client.particles.particle_effect(pos, direction, 0xE0, 6)
         if kind == TempEvent.SPARKS:
             return
         self.smoke_and_flash(pos)
         # a ricochet now and then; each test rolls again, as the C does
         for i, name in enumerate(("ric1", "ric2", "ric3"), 1):
             if rand.randk() & 15 == i:
-                _start_sound(pos, self.sounds[name])
+                self._start_sound(pos, self.sounds[name])
                 break
 
     def _power_sparks(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         color = 0xD0 if kind == TempEvent.SCREEN_SPARKS else 0xB0
-        particles.particle_effect(pos, direction, color, 40)
-        if main.client.cvars.limitsparksounds.value:
+        self.client.particles.particle_effect(pos, direction, color, 40)
+        if self.client.cvars.limitsparksounds.value:
             # Many of these sounds in one frame (the super shotgun into a
             # brain's power screen) made OpenAL Soft before 0.19 turn every
             # other sound and the music down. Yamagi keeps its limit of 16
             # a frame behind this cvar, for old OpenALs and for players who
             # like it.
-            main.client.power_sounds += 1
-            if main.client.power_sounds >= 16:
+            self.client.power_sounds += 1
+            if self.client.power_sounds >= 16:
                 return
-        _start_sound(pos, self.sounds["lashit"])
+        self._start_sound(pos, self.sounds["lashit"])
 
     def _shotgun(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
-        particles.particle_effect(pos, direction, 0, 20)
+        self.client.particles.particle_effect(pos, direction, 0, 20)
         self.smoke_and_flash(pos)
 
     def _splash(self, msg: SizeBuffer, kind: int) -> None:
@@ -412,7 +413,7 @@ class TempEntities:
         pos, direction = _read_pos(msg), _read_dir(msg)
         splash = msg.read_byte()
         color = SPLASH_COLORS[splash] if 0 <= splash < len(SPLASH_COLORS) else 0x00
-        particles.particle_effect(pos, direction, color, count)
+        self.client.particles.particle_effect(pos, direction, color, count)
         if splash != shared.SPLASH_SPARKS:
             return
         if rand.randk() & 3 == 0:
@@ -421,7 +422,7 @@ class TempEntities:
             sound = "spark6"
         else:
             sound = "spark7"
-        _start_sound(pos, self.sounds[sound], shared.ATTN_STATIC)
+        self._start_sound(pos, self.sounds[sound], shared.ATTN_STATIC)
 
     def _counted_sparks(self, msg: SizeBuffer, kind: int) -> None:
         """Laser, welding and tunnel sparks: a count and color from the server."""
@@ -429,9 +430,9 @@ class TempEntities:
         pos, direction = _read_pos(msg), _read_dir(msg)
         color = msg.read_byte()
         if kind == TempEvent.TUNNEL_SPARKS:
-            particles.particle_effect3(pos, direction, color, count)
+            self.client.particles.particle_effect3(pos, direction, color, count)
             return
-        particles.particle_effect2(pos, direction, color, count)
+        self.client.particles.particle_effect2(pos, direction, color, count)
         if kind == TempEvent.WELDING_SPARKS:
             # the C's start is 0.1 ms back, not 100
             self._explosion(pos, ExplosionType.FLASH, shared.RF_BEAM, "flash", 2,
@@ -439,32 +440,32 @@ class TempEntities:
 
     def _blaster(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
-        effects.blaster_particles(pos, direction)
+        self.client.effects.blaster_particles(pos, direction)
         ex = self._explosion(pos, ExplosionType.MISC, 0, "explode", 4, 150, (1, 1, 0))
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
-        _start_sound(pos, self.sounds["lashit"])
+        self._start_sound(pos, self.sounds["lashit"])
 
     def _blaster2(self, msg: SizeBuffer, kind: int) -> None:
         """The green blaster, and the flechette's impact."""
         pos, direction = _read_pos(msg), _read_dir(msg)
         blaster2 = kind == TempEvent.BLASTER2
-        effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
+        self.client.effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
         color = (0, 1, 0) if blaster2 else (0.19, 0.41, 0.75)
         ex = self._explosion(pos, ExplosionType.MISC, shared.RF_FULLBRIGHT | shared.RF_TRANSLUCENT,
                              "explode", 4, 150, color)
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
         ex.ent.skinnum = 1 if blaster2 else 2
-        _start_sound(pos, self.sounds["lashit"])
+        self._start_sound(pos, self.sounds["lashit"])
 
     def _blue_hyperblaster(self, msg: SizeBuffer, kind: int) -> None:
         # the direction is sent as a position
         pos, direction = _read_pos(msg), _read_pos(msg)
-        effects.blaster_particles(pos, direction)
+        self.client.effects.blaster_particles(pos, direction)
 
     def _railtrail(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
-        effects.rail_trail(start, end)
-        _start_sound(end, self.sounds["railg"])
+        self.client.effects.rail_trail(start, end)
+        self._start_sound(end, self.sounds["railg"])
 
     def _grenade_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
@@ -472,9 +473,9 @@ class TempEntities:
         ex.frames = 19
         ex.baseframe = 30
         ex.ent.angles[1] = rand.randk() % 360
-        effects.explosion_particles(pos)
+        self.client.effects.explosion_particles(pos)
         water = kind == TempEvent.GRENADE_EXPLOSION_WATER
-        _start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
+        self._start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
 
     def _rocket_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
@@ -487,9 +488,9 @@ class TempEntities:
             ex.baseframe = 15
         ex.frames = 15
         if not big and kind != TempEvent.EXPLOSION1_NP:
-            effects.explosion_particles(pos)
+            self.client.effects.explosion_particles(pos)
         water = kind == TempEvent.ROCKET_EXPLOSION_WATER
-        _start_sound(pos, self.sounds["watrexp" if water else "rockexp"])
+        self._start_sound(pos, self.sounds["watrexp" if water else "rockexp"])
 
     def _plain_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
@@ -498,7 +499,7 @@ class TempEntities:
         if rand.frandk() < 0.5:
             ex.baseframe = 15
         ex.frames = 15
-        _start_sound(pos, self.sounds["rockexp"])
+        self._start_sound(pos, self.sounds["rockexp"])
 
     def _bfg_explosion(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
@@ -512,14 +513,14 @@ class TempEntities:
     def _laser(self, msg: SizeBuffer, colors: int) -> None:
         """A laser beam for 100 ms, in one of the four colors packed in ``colors``."""
         start, end = _read_pos(msg), _read_pos(msg)
-        time = main.cl.time
+        time = self.client.level.time
         laser = next((laser for laser in self.lasers if laser.endtime < time), None)
         if laser is None:
             return
         laser.ent.flags = shared.RF_TRANSLUCENT | shared.RF_BEAM
         laser.ent.origin[:] = start
         laser.ent.oldorigin[:] = end
-        laser.ent.alpha = min(max(main.client.cvars.laseralpha.value, 0.0), 1.0)
+        laser.ent.alpha = min(max(self.client.cvars.laseralpha.value, 0.0), 1.0)
         laser.ent.skinnum = (colors >> ((rand.randk() % 4) * 8)) & 0xFF
         laser.ent.model = None
         laser.ent.frame = 4  # the beam's width
@@ -560,11 +561,11 @@ class TempEntities:
         src = msg.read_short()
         if src < 0:
             printing.error(protocol.ERR_DROP, "%s: unexpected message end",
-                                   "CL_ParseLightning")
+                           "CL_ParseLightning")
         dest = msg.read_short()
         if dest < 0:
             printing.error(protocol.ERR_DROP, "%s: unexpected message end",
-                                   "CL_ParseLightning")
+                           "CL_ParseLightning")
         start, end = _read_pos(msg), _read_pos(msg)
         model = self.models["lightning"]
         if model:
@@ -572,66 +573,68 @@ class TempEntities:
             beam, _ = self._beam_slot(self.beams, src, dest)
             if beam:
                 self._set_beam(beam, src, dest, model, start, end, None, 200)
-        main.client.sound.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
-                             shared.ATTN_NORM, 0)
+        self.client.sound.start_sound(None, src, shared.CHAN_WEAPON, self.sounds["lightning"], 1,
+                                      shared.ATTN_NORM, 0)
 
     def _puff(self, msg: SizeBuffer, kind: int) -> None:
         """The impacts that are only a puff of particles (and maybe a sound)."""
         pos, direction = _read_pos(msg), _read_dir(msg)
         effect, color, count, sound = PUFFS[kind]
-        effect(pos, direction, color, count)
+        effect(self.client.particles, pos, direction, color, count)
         if sound:
-            _start_sound(pos, self.sounds[sound])
+            self._start_sound(pos, self.sounds[sound])
 
     def _trail(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
         if kind == TempEvent.BUBBLETRAIL:
-            effects.bubble_trail(start, end)
+            self.client.effects.bubble_trail(start, end)
         elif kind == TempEvent.DEBUGTRAIL:
-            effects.debug_trail(start, end)
+            self.client.effects.debug_trail(start, end)
         else:
-            effects.bubble_trail2(start, end, 8)
-            _start_sound(start, self.sounds["lashit"])
+            self.client.effects.bubble_trail2(start, end, 8)
+            self._start_sound(start, self.sounds["lashit"])
 
     def _at_position(self, msg: SizeBuffer, kind: int) -> None:
         """The effects that only need a position."""
         pos = _read_pos(msg)
         if kind == TempEvent.BFG_BIGEXPLOSION:
-            effects.bfg_explosion_particles(pos)
+            self.client.effects.bfg_explosion_particles(pos)
         elif kind == TempEvent.BOSSTPORT:
             # the boss teleporting to the station
-            effects.big_teleport_particles(pos)
-            _start_sound(pos, main.client.sound.register("misc/bigtele.wav"), shared.ATTN_NONE)
+            self.client.effects.big_teleport_particles(pos)
+            self._start_sound(pos, self.client.sound.register("misc/bigtele.wav"),
+                              shared.ATTN_NONE)
         elif kind == TempEvent.TRACKER_EXPLOSION:
-            effects.color_flash(pos, 0, 150, -1, -1, -1)
-            effects.color_explosion_particles(pos, 0, 1)
-            _start_sound(pos, self.sounds["disrexp"])
+            self.client.effects.color_flash(pos, 0, 150, -1, -1, -1)
+            self.client.effects.color_explosion_particles(pos, 0, 1)
+            self._start_sound(pos, self.sounds["disrexp"])
         elif kind == TempEvent.WIDOWSPLASH:
-            effects.widow_splash(pos)
+            self.client.effects.widow_splash(pos)
         else:  # TE_TELEPORT_EFFECT, TE_DBALL_GOAL
-            effects.teleport_particles(pos)
+            self.client.effects.teleport_particles(pos)
 
     def _flashlight(self, msg: SizeBuffer, kind: int) -> None:
         pos = _read_pos(msg)
-        effects.flashlight(msg.read_short(), pos)
+        self.client.effects.flashlight(msg.read_short(), pos)
 
     def _forcewall(self, msg: SizeBuffer, kind: int) -> None:
         start, end = _read_pos(msg), _read_pos(msg)
-        effects.force_wall(start, end, msg.read_byte())
+        self.client.effects.force_wall(start, end, msg.read_byte())
 
     def _heatbeam_steam(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         if kind == TempEvent.HEATBEAM_SPARKS:
-            effects.particle_steam_effect(pos, direction, 8, 50, 60)
+            self.client.effects.particle_steam_effect(pos, direction, 8, 50, 60)
         else:
-            effects.particle_steam_effect(pos, direction, 0xE0, 20, 60)
-        _start_sound(pos, self.sounds["lashit"])
+            self.client.effects.particle_steam_effect(pos, direction, 0xE0, 20, 60)
+        self._start_sound(pos, self.sounds["lashit"])
 
     def _chainfist_smoke(self, msg: SizeBuffer, kind: int) -> None:
         up = np.array([0, 0, 1], dtype=np.float32)
-        effects.particle_smoke_effect(_read_pos(msg), up, 0, 20, 20)
+        self.client.effects.particle_smoke_effect(_read_pos(msg), up, 0, 20, 20)
 
     def _steam(self, msg: SizeBuffer, kind: int) -> None:
+        cl = self.client.level
         sustain_id = msg.read_short()
         if sustain_id == -1:
             # an instant effect
@@ -639,7 +642,7 @@ class TempEntities:
             pos, direction = _read_pos(msg), _read_dir(msg)
             color = msg.read_byte() & 0xFF
             magnitude = msg.read_short()
-            effects.particle_steam_effect(pos, direction, color, count, magnitude)
+            self.client.effects.particle_steam_effect(pos, direction, color, count, magnitude)
             return
         s = self._free_sustain()
         s.id = sustain_id
@@ -648,32 +651,31 @@ class TempEntities:
         msg.read_dir(s.dir)
         s.color = msg.read_byte() & 0xFF
         s.magnitude = msg.read_short()
-        s.endtime = main.cl.time + msg.read_long()
-        s.think = effects.steam_sustain
+        s.endtime = cl.time + msg.read_long()
+        s.think = self.client.effects.steam_sustain
         s.thinkinterval = 100
-        s.nextthink = main.cl.time
+        s.nextthink = cl.time
 
     def _widow_beam_out(self, msg: SizeBuffer, kind: int) -> None:
         sustain_id = msg.read_short()
         s = self._free_sustain()
         s.id = sustain_id
         msg.read_pos(s.org)
-        self._start_sustain(s, 2100, effects.widow_beam_out)
+        self._start_sustain(s, 2100, self.client.effects.widow_beam_out)
 
     def _nuke_blast(self, msg: SizeBuffer, kind: int) -> None:
         s = self._free_sustain()
         s.id = 21000
         msg.read_pos(s.org)
-        self._start_sustain(s, 1000, effects.nuke_blast)
+        self._start_sustain(s, 1000, self.client.effects.nuke_blast)
 
-    @staticmethod
-    def _start_sustain(s: Sustain, duration: int,
+    def _start_sustain(self, s: Sustain, duration: int,
                        think: Callable[[Sustain], None]) -> None:
         """Starts a sustain that thinks every frame for ``duration`` ms."""
-        s.endtime = main.cl.time + duration
+        s.endtime = self.client.level.time + duration
         s.think = think
         s.thinkinterval = 1
-        s.nextthink = main.cl.time
+        s.nextthink = self.client.level.time
 
     # --- adding to the view
 
@@ -685,7 +687,7 @@ class TempEntities:
         self._run_sustains()
 
     def _add_beams(self) -> None:
-        cl = main.cl
+        cl = self.client.level
         lightning = self.models["lightning"]
         dist = _vector()
         org = _vector()
@@ -720,7 +722,7 @@ class TempEntities:
                 ent.angles[0] = pitch
                 ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
-                main.client.scene.add_entity(ent)
+                self.client.scene.add_entity(ent)
                 continue
 
             while d > 0:
@@ -733,21 +735,21 @@ class TempEntities:
                     ent.angles[0] = pitch
                     ent.angles[1] = yaw
                 ent.angles[2] = rand.randk() % 360
-                main.client.scene.add_entity(ent)
+                self.client.scene.add_entity(ent)
                 vectors.vector_ma(org, step, dist, org)
                 d -= model_length
 
     def _add_heat_beams(self) -> None:
-        cl = main.cl
+        cl = self.client.level
         dist = _vector()
         org = _vector()
-        hand = _hand_multiplier()
+        hand = self._hand_multiplier()
         for b in self.heat_beams:
             if not b.model or b.endtime < cl.time:
                 continue
             by_us = b.entity == cl.player_number + 1
             if by_us:
-                _gun_position(b.offset, hand, org)
+                self._gun_position(b.offset, hand, org)
             else:
                 org[:] = b.start
 
@@ -755,24 +757,24 @@ class TempEntities:
             if by_us:
                 length = vectors.vector_length(dist)
                 vectors.vector_scale(cl.v_forward, length, dist)
-                _apply_beam_offset(b.offset, hand, dist)
+                self._apply_beam_offset(b.offset, hand, dist)
             pitch, yaw = pitch_yaw(dist)
 
             if by_us:
                 frame = 1
-                effects.heatbeam(org, dist)  # the rings
+                self.client.effects.heatbeam(org, dist)  # the rings
             else:
                 frame = 2
-                effects.monster_plasma_shell(org)
+                self.client.effects.monster_plasma_shell(org)
 
             # left-handed: RF_WEAPONMODEL mirrors the beam's start, so
             # start it on the right for the renderer to mirror to the left
             if by_us and hand == -1.0:
-                _gun_position(b.offset, 1.0, org)
+                self._gun_position(b.offset, 1.0, org)
                 vectors.vector_subtract(b.end, org, dist)
                 length = vectors.vector_length(dist)
                 vectors.vector_scale(cl.v_forward, length, dist)
-                _apply_beam_offset(b.offset, 1.0, dist)
+                self._apply_beam_offset(b.offset, 1.0, dist)
                 pitch, yaw = pitch_yaw(dist)
 
             d = vectors.vector_normalize(dist)
@@ -790,12 +792,12 @@ class TempEntities:
             ent.frame = frame
             while d > 0:
                 ent.origin[:] = org
-                main.client.scene.add_entity(ent)
+                self.client.scene.add_entity(ent)
                 vectors.vector_ma(org, step, dist, org)
                 d -= model_length
 
     def _add_explosions(self) -> None:
-        cl = main.cl
+        cl = self.client.level
         for ex in self.explosions:
             if ex.type == ExplosionType.FREE:
                 continue
@@ -824,21 +826,21 @@ class TempEntities:
                 ent.flags |= shared.RF_TRANSLUCENT
 
             if ex.light:
-                main.client.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
+                self.client.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
             ent.oldorigin[:] = ent.origin
             f = max(f, 0)
             ent.frame = ex.baseframe + f + 1
             ent.oldframe = ex.baseframe + f
             ent.backlerp = 1.0 - cl.lerpfrac
-            main.client.scene.add_entity(ent)
+            self.client.scene.add_entity(ent)
 
     def _add_lasers(self) -> None:
         for laser in self.lasers:
-            if laser.endtime >= main.cl.time:
-                main.client.scene.add_entity(laser.ent)
+            if laser.endtime >= self.client.level.time:
+                self.client.scene.add_entity(laser.ent)
 
     def _run_sustains(self) -> None:
-        time = main.cl.time
+        time = self.client.level.time
         for s in self.sustains:
             if not s.id:
                 continue
@@ -849,12 +851,12 @@ class TempEntities:
 
 
 # the puffs of TE_* that need only a position and direction:
-# (effect, color, count, sound)
+# (the particle system's effect, color, count, sound)
 PUFFS: dict[int, tuple[Callable[..., None], int, int, str | None]] = {
-    TempEvent.BLOOD: (particles.particle_effect, 0xE8, 60, None),  # bullet hitting flesh
-    TempEvent.GREENBLOOD: (particles.particle_effect2, 0xDF, 30, None),
-    TempEvent.MOREBLOOD: (particles.particle_effect, 0xE8, 250, None),
-    TempEvent.ELECTRIC_SPARKS: (particles.particle_effect, 0x75, 40, "lashit"),
+    TempEvent.BLOOD: (ParticleSystem.particle_effect, 0xE8, 60, None),  # bullet hitting flesh
+    TempEvent.GREENBLOOD: (ParticleSystem.particle_effect2, 0xDF, 30, None),
+    TempEvent.MOREBLOOD: (ParticleSystem.particle_effect, 0xE8, 250, None),
+    TempEvent.ELECTRIC_SPARKS: (ParticleSystem.particle_effect, 0x75, 40, "lashit"),
 }
 
 # each TE_* the server sends, and its handler

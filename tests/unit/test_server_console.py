@@ -19,22 +19,22 @@ def test_setmaster_defaults_the_port(monkeypatch):
     monkeypatch.setattr(engine.commands, "argc", lambda: len(args))
     monkeypatch.setattr(engine.commands, "arg", lambda i: args[i])
     monkeypatch.setattr(commands.printing, "printf", lambda fmt, *a: printed.append(fmt % a))
-    monkeypatch.setattr(commands.netchan, "out_of_band_print",
+    monkeypatch.setattr(engine.netchan, "out_of_band_print",
                         lambda source, address, text: pinged.append(address))
     monkeypatch.setattr(commands.network, "string_to_address",
                         lambda text: None if "invalid" in text else _address(text))
     masters = [protocol.NetAddress() for _ in range(commands.state.MAX_MASTERS)]
-    monkeypatch.setattr(commands.init, "server", SimpleNamespace(masters=masters))
-    monkeypatch.setattr(commands.init, "svs", SimpleNamespace(last_heartbeat=0))
+    persistent = SimpleNamespace(last_heartbeat=0)
+    server = SimpleNamespace(masters=masters, persistent=persistent)
 
-    commands._set_master()
+    commands.OperatorCommands(server)._set_master()
 
     # without a port, the masters' (in network order, as addresses keep it)
     assert masters[1].port == socket.htons(protocol.PORT_MASTER)
     assert masters[2].port == socket.htons(1234)
     assert pinged == masters[1:3]
     assert "Bad address: no such host.invalid\n" in printed
-    assert commands.init.svs.last_heartbeat == -9999999
+    assert persistent.last_heartbeat == -9999999
 
 
 def _address(text: str) -> protocol.NetAddress:

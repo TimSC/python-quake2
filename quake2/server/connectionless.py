@@ -8,16 +8,18 @@ or ``rcon``. Clients already in the game can still send them.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from quake2.engine import infostring, netchan, printing, protocol, rand, shared
+from quake2.engine import infostring, printing, protocol, rand, shared
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.platform import network
-from quake2.server import init, main, send, state
+from quake2.server import main, state
+
+if TYPE_CHECKING:
+    from quake2.server.main import Server
 
 PROTOCOL_VERSION = protocol.PROTOCOL_VERSION
 INFO_REPLY_SIZE = 64  # the C's char string[64]
@@ -41,7 +43,7 @@ class Request:
         return stringlib.parse_int(self.arg(i))
 
     def reply(self, text: str) -> None:
-        netchan.out_of_band_print(protocol.NetSource.SERVER, self.adr, text)
+        engine.netchan.out_of_band_print(protocol.NetSource.SERVER, self.adr, text)
 
 
 def info_line(hostname: str, mapname: str, clients: int, maxclients: int) -> str:
@@ -88,159 +90,160 @@ def rcon_command(args: list[str]) -> str:
     return text[:RCON_COMMAND_SIZE - 1]
 
 
-def _maxclients() -> int:
-    return init.server.maxclients
-
-
 def _status(req: Request) -> None:
     """Everything qplug or qspy can see: the server info and the players."""
-    req.reply("print\n" + main.status_string())
+    req.reply("print\n" + main.server.status_string())
 
 
 def _ack(req: Request) -> None:
     printing.printf(f"Ping acknowledge from {network.address_to_string(req.adr)}\n")
 
 
-def _info(req: Request) -> None:
-    """Short info for broadcast scans; the argument is the protocol version."""
-    if _maxclients() == 1:
-        return  # ignore in single player
-
-    if req.int_arg(1) != PROTOCOL_VERSION:
-        text = f"{init.server.cvars.hostname.string}: wrong version\n"[:INFO_REPLY_SIZE - 1]
-    else:
-        clients = init.svs.clients[:_maxclients()]
-        count = sum(cl.state >= state.ClientState.CONNECTED for cl in clients)
-        hostname = init.server.cvars.hostname.string
-        text = info_line(hostname, init.sv.name, count, _maxclients())
-    req.reply("info\n" + text)
-
-
 def _ping(req: Request) -> None:
     req.reply("ack")
 
 
-def _get_challenge(req: Request) -> None:
-    """A challenge number for a later ``connect``.
+class Connectionless:
+    """The packets sent to the server outside a connection: pings, status
+    and info requests, challenges, connects and remote commands."""
 
-    It makes a client prove its address, against floods of connects from
-    forged ones.
-    """
-    number = issue_challenge(init.svs.challenges, req.adr, engine.frame_state.curtime,
-                             network.same_host, rand.randk)
-    req.reply(f"challenge {number} p=34")
+    def __init__(self, server: "Server") -> None:
+        self.server = server
+        # the packets, by their first word
+        self.commands: dict[str, Callable[[Request], None]] = {
+            "ping": _ping,
+            "ack": _ack,
+            "status": _status,
+            "info": self._info,
+            "getchallenge": self._get_challenge,
+            "connect": self._direct_connect,
+            "rcon": self._remote_command,
+        }
 
+    def packet(self) -> None:
+        """Handles the connectionless packet in net_message, from net_from."""
+        msg = engine.net_message
+        msg.begin_reading()
+        msg.read_long()  # the -1 marker
 
-def _direct_connect(req: Request) -> None:
-    """A client's connect request (not through a master server)."""
-    adr = req.adr
-    printing.dprintf("SVC_DirectConnect ()\n")
+        line = msg.read_string_line()
+        engine.commands.tokenize(line, False)
+        args = [engine.commands.arg(i) for i in range(engine.commands.argc())]
 
-    version = req.int_arg(1)
-    if version != PROTOCOL_VERSION:
-        req.reply("print\nServer is protocol version 34.\n")
-        printing.dprintf(f"    rejected connect from version {version}\n")
-        return
+        # the packet as the C string rcon prints; untrusted, so latin-1
+        packet_text = bytes(msg.data[4:msg.cursize]).split(b"\0", 1)[0].decode("latin-1")
+        req = Request(engine.netchan.net_from, args, line, packet_text)
 
-    qport = req.int_arg(2)
-    challenge = req.int_arg(3)
-    userinfo = req.arg(4)[:shared.MAX_INFO_STRING - 1]
+        name = req.arg(0)
+        printing.dprintf(f"Packet {network.address_to_string(req.adr)} : {name}\n")
 
-    # the IP, so the game can filter by it
-    userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))
+        handler = self.commands.get(name)
+        if handler is None:
+            who = network.address_to_string(req.adr)
+            printing.printf(f"bad connectionless packet from {who}:\n{line}\n")
+            return
+        handler(req)
 
-    local = engine.network.is_local(adr)
-    if init.sv.attractloop and not local:
-        # demo and cinematic servers are only for local clients
-        printing.printf("Remote connect in attract loop.  Ignored.\n")
-        req.reply("print\nConnection refused.\n")
-        return
+    def _maxclients(self) -> int:
+        return self.server.maxclients
 
-    if not local:
-        refused = check_challenge(init.svs.challenges, adr, challenge,
-                                  network.same_host)
-        if refused:
-            req.reply(f"print\n{refused}\n")
+    def _info(self, req: Request) -> None:
+        """Short info for broadcast scans; the argument is the protocol version."""
+        if self._maxclients() == 1:
+            return  # ignore in single player
+
+        if req.int_arg(1) != PROTOCOL_VERSION:
+            text = f"{self.server.cvars.hostname.string}: wrong version\n"[:INFO_REPLY_SIZE - 1]
+        else:
+            clients = self.server.persistent.clients[:self._maxclients()]
+            count = sum(cl.state >= state.ClientState.CONNECTED for cl in clients)
+            hostname = self.server.cvars.hostname.string
+            text = info_line(hostname, self.server.level.name, count, self._maxclients())
+        req.reply("info\n" + text)
+
+    def _get_challenge(self, req: Request) -> None:
+        """A challenge number for a later ``connect``.
+
+        It makes a client prove its address, against floods of connects from
+        forged ones.
+        """
+        number = issue_challenge(self.server.persistent.challenges, req.adr,
+                                 engine.frame_state.curtime,
+                                 network.same_host, rand.randk)
+        req.reply(f"challenge {number} p=34")
+
+    def _direct_connect(self, req: Request) -> None:
+        """A client's connect request (not through a master server)."""
+        adr = req.adr
+        printing.dprintf("SVC_DirectConnect ()\n")
+
+        version = req.int_arg(1)
+        if version != PROTOCOL_VERSION:
+            req.reply("print\nServer is protocol version 34.\n")
+            printing.dprintf(f"    rejected connect from version {version}\n")
             return
 
-    clients = init.svs.clients[:_maxclients()]
+        qport = req.int_arg(2)
+        challenge = req.int_arg(3)
+        userinfo = req.arg(4)[:shared.MAX_INFO_STRING - 1]
 
-    # a client reconnecting from the same address and port gets its slot back
-    for cl in clients:
-        if cl.state < state.ClientState.CONNECTED:
-            continue
-        remote = cl.netchan.remote_address
-        if (network.same_host(adr, remote)
-                and (cl.netchan.qport == qport or adr.port == remote.port)):
-            if not local:
-                printing.dprintf(
-                    f"{network.address_to_string(adr)}:reconnect rejected : too soon\n")
+        # the IP, so the game can filter by it
+        userinfo = infostring.set_value_for_key(userinfo, "ip", network.address_to_string(adr))
+
+        local = engine.network.is_local(adr)
+        if self.server.level.attractloop and not local:
+            # demo and cinematic servers are only for local clients
+            printing.printf("Remote connect in attract loop.  Ignored.\n")
+            req.reply("print\nConnection refused.\n")
+            return
+
+        if not local:
+            refused = check_challenge(self.server.persistent.challenges, adr, challenge,
+                                      network.same_host)
+            if refused:
+                req.reply(f"print\n{refused}\n")
                 return
-            printing.printf(f"{network.address_to_string(adr)}:reconnect\n")
-            main.accept_client(cl, adr, qport, userinfo, challenge)
+
+        clients = self.server.persistent.clients[:self._maxclients()]
+
+        # a client reconnecting from the same address and port gets its slot back
+        for cl in clients:
+            if cl.state < state.ClientState.CONNECTED:
+                continue
+            remote = cl.netchan.remote_address
+            if (network.same_host(adr, remote)
+                    and (cl.netchan.qport == qport or adr.port == remote.port)):
+                if not local:
+                    printing.dprintf(
+                        f"{network.address_to_string(adr)}:reconnect rejected : too soon\n")
+                    return
+                printing.printf(f"{network.address_to_string(adr)}:reconnect\n")
+                self.server.accept_client(cl, adr, qport, userinfo, challenge)
+                return
+
+        newcl = next((cl for cl in clients if cl.state == state.ClientState.FREE), None)
+        if newcl is None:
+            req.reply("print\nServer is full.\n")
+            printing.dprintf("Rejected a connection.\n")
             return
 
-    newcl = next((cl for cl in clients if cl.state == state.ClientState.FREE), None)
-    if newcl is None:
-        req.reply("print\nServer is full.\n")
-        printing.dprintf("Rejected a connection.\n")
-        return
+        self.server.accept_client(newcl, adr, qport, userinfo, challenge)
 
-    main.accept_client(newcl, adr, qport, userinfo, challenge)
+    def _rcon_valid(self, req: Request) -> bool:
+        password = self.server.cvars.rcon_password.string
+        return bool(password) and req.arg(1) == password
 
-
-def _rcon_valid(req: Request) -> bool:
-    password = init.server.cvars.rcon_password.string
-    return bool(password) and req.arg(1) == password
-
-
-def _remote_command(req: Request) -> None:
-    """An rcon command: run it, and send its console output back."""
-    valid = _rcon_valid(req)
-    who = network.address_to_string(req.adr)
-    printing.printf("{} from {}:\n{}\n".format(
-        "Rcon" if valid else "Bad rcon", who, req.packet_text))
-
-    printing.begin_redirect(state.Redirect.PACKET, state.SV_OUTPUTBUF_LENGTH,
-                                send.flush_redirect)
-    if not valid:
-        printing.printf("Bad rcon_password.\n")
-    else:
-        engine.commands.execute_string(rcon_command(req.args))
-    printing.end_redirect()
-
-
-COMMANDS: dict[str, Callable[[Request], None]] = {
-    "ping": _ping,
-    "ack": _ack,
-    "status": _status,
-    "info": _info,
-    "getchallenge": _get_challenge,
-    "connect": _direct_connect,
-    "rcon": _remote_command,
-}
-
-
-def connectionless_packet() -> None:
-    """Handles the connectionless packet in net_message, from net_from."""
-    msg = engine.net_message
-    msg.begin_reading()
-    msg.read_long()  # the -1 marker
-
-    line = msg.read_string_line()
-    engine.commands.tokenize(line, False)
-    args = [engine.commands.arg(i) for i in range(engine.commands.argc())]
-
-    # the packet as the C string rcon prints; untrusted, so latin-1
-    packet_text = bytes(msg.data[4:msg.cursize]).split(b"\0", 1)[0].decode("latin-1")
-    req = Request(netchan.net_from, args, line, packet_text)
-
-    name = req.arg(0)
-    printing.dprintf(f"Packet {network.address_to_string(req.adr)} : {name}\n")
-
-    handler = COMMANDS.get(name)
-    if handler is None:
+    def _remote_command(self, req: Request) -> None:
+        """An rcon command: run it, and send its console output back."""
+        valid = self._rcon_valid(req)
         who = network.address_to_string(req.adr)
-        printing.printf(f"bad connectionless packet from {who}:\n{line}\n")
-        return
-    handler(req)
+        printing.printf("{} from {}:\n{}\n".format(
+            "Rcon" if valid else "Bad rcon", who, req.packet_text))
+
+        printing.begin_redirect(state.Redirect.PACKET, state.SV_OUTPUTBUF_LENGTH,
+                                self.server.send.flush_redirect)
+        if not valid:
+            printing.printf("Bad rcon_password.\n")
+        else:
+            engine.commands.execute_string(rcon_command(req.args))
+        printing.end_redirect()

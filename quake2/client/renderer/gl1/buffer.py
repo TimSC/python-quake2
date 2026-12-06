@@ -13,7 +13,6 @@ import numpy as np
 import OpenGL.GL as GL
 
 from quake2.client.renderer import shared as ref_shared
-from quake2.client.renderer.gl1 import image, main
 from quake2.engine import printing, shared
 
 if TYPE_CHECKING:
@@ -140,7 +139,7 @@ class DrawBuffer:
         elif kind == _SHADOW:
             texture = False
 
-        image.enable_multitexture(self.r, multi_tex)
+        self.r.enable_multitexture(multi_tex)
         flags = self.flags
         if alias:
             texture = self._begin_alias(flags) and texture
@@ -157,10 +156,10 @@ class DrawBuffer:
             # no overbright on the scene but warps lit right, 2 and 4 have it
             # on the scene but not on warps (they'd oversaturate).
             if self.r.cvars.gl1_overbrightbits.value:
-                image.tex_env(self.r, GL.GL_COMBINE)
+                self.r.tex_env(GL.GL_COMBINE)
                 GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE, 1)
             else:
-                image.tex_env(self.r, GL.GL_MODULATE)
+                self.r.tex_env(GL.GL_MODULATE)
                 GL.glColor4f(inverse_intensity, inverse_intensity, inverse_intensity, 1.0)
 
         GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
@@ -171,17 +170,17 @@ class DrawBuffer:
                 lightmap = self.r.state.lightmap_textures + self.textures[1]
                 if self.r.config.tile_rendering:
                     lightmap += MAX_LIGHTMAPS * self.lightmap_copy  # this frame's copy
-                image.mbind(self.r, GL.GL_TEXTURE1, lightmap)
+                self.r.mbind(GL.GL_TEXTURE1, lightmap)
                 if self.r.cvars.gl1_overbrightbits.value:
-                    image.tex_env(self.r, GL.GL_COMBINE)
+                    self.r.tex_env(GL.GL_COMBINE)
                     GL.glTexEnvi(GL.GL_TEXTURE_ENV, GL.GL_RGB_SCALE,
                                  int(self.r.cvars.gl1_overbrightbits.value))
                 GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
                 GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, self.tex_coords[1])
                 # unit 0: the colour texture
-                image.mbind(self.r, GL.GL_TEXTURE0, self.textures[0])
+                self.r.mbind(GL.GL_TEXTURE0, self.textures[0])
             else:
-                image.bind(self.r, self.textures[0])
+                self.r.bind(self.textures[0])
             GL.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY)
             GL.glTexCoordPointer(2, GL.GL_FLOAT, 0, self.tex_coords[0])
         if color:
@@ -197,7 +196,7 @@ class DrawBuffer:
             GL.glDisableClientState(GL.GL_TEXTURE_COORD_ARRAY)
         GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
         if texenv_set:
-            image.tex_env(self.r, GL.GL_REPLACE)
+            self.r.tex_env(GL.GL_REPLACE)
         if alias:
             self._end_alias(flags)
         self.reset()
@@ -215,12 +214,12 @@ class DrawBuffer:
             if self.r.cvars.hand.value == 1.0:
                 GL.glScalef(-1, 1, 1)
             gun_fov = self.r.cvars.r_gunfov.value
-            main.set_perspective(self.r, self.r.view.refdef.fov_y if gun_fov < 0 else gun_fov)
+            self.r.set_perspective(self.r.view.refdef.fov_y if gun_fov < 0 else gun_fov)
             GL.glMatrixMode(GL.GL_MODELVIEW)
             if self.r.cvars.hand.value == 1.0:
                 GL.glCullFace(GL.GL_BACK)
         GL.glShadeModel(GL.GL_SMOOTH)
-        image.tex_env(self.r, GL.GL_MODULATE)
+        self.r.tex_env(GL.GL_MODULATE)
         if flags & shared.RF_TRANSLUCENT:
             GL.glEnable(GL.GL_BLEND)
         if flags & SHELLS:
@@ -233,7 +232,7 @@ class DrawBuffer:
             GL.glEnable(GL.GL_TEXTURE_2D)
         if flags & shared.RF_TRANSLUCENT:
             GL.glDisable(GL.GL_BLEND)
-        image.tex_env(self.r, GL.GL_REPLACE)
+        self.r.tex_env(GL.GL_REPLACE)
         GL.glShadeModel(GL.GL_FLAT)
         if flags & shared.RF_WEAPONMODEL:
             GL.glMatrixMode(GL.GL_PROJECTION)

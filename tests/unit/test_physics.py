@@ -9,6 +9,7 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.game import main
 from quake2.game import physics
 from quake2.game import local
 from quake2.game.edict import SOLID_BSP, SOLID_NOT
@@ -57,7 +58,6 @@ def world(monkeypatch):
                          sound=lambda ent, ch, snd, *a: log.append(("sound", snd)),
                          soundindex=lambda name: name, dprintf=lambda *a: log.append(a),
                          box_edicts=lambda *a: 0)
-    main = physics.main
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0, framenum=50)),
                         ("sv_gravity", SimpleNamespace(value=800)),
                         ("sv_maxvelocity", SimpleNamespace(value=2000)),
@@ -70,10 +70,11 @@ def world(monkeypatch):
 
 def test_run_think_on_time(world):
     thought = []
-    ent = entity(think=thought.append, nextthink=10.0005)  # within a millisecond
-    assert not physics.run_think(ent) and thought == [ent] and ent.nextthink == 0
+    ent = entity(think=lambda game, x: thought.append(x),
+                 nextthink=10.0005)  # within a millisecond
+    assert not physics.run_think(main.game, ent) and thought == [ent] and ent.nextthink == 0
     ent.nextthink = 10.2
-    assert physics.run_think(ent) and len(thought) == 1
+    assert physics.run_think(main.game, ent) and len(thought) == 1
 
 
 def test_clip_velocity():
@@ -88,7 +89,7 @@ def test_fly_move_slides_and_lands(world):
     floor = entity(solid=SOLID_BSP, linkcount=7)
     ent = entity(velocity=vec(100, 0, -100))
     world.traces[:] = [trace(0.5, (5, 0, -5), (0, 0, 1), ent=floor), trace(1.0, (10, 0, -5))]
-    blocked = physics.fly_move(ent, 0.1, 0)
+    blocked = physics.fly_move(main.game, ent, 0.1, 0)
     assert blocked == physics.BLOCKED_FLOOR
     assert ent.groundentity is floor and ent.groundentity_linkcount == 7
     assert list(ent.velocity) == [100, 0, 0] and list(ent.s.origin) == [10, 0, -5]
@@ -97,7 +98,7 @@ def test_fly_move_slides_and_lands(world):
 def test_fly_move_trapped(world):
     ent = entity(velocity=vec(100, 0, 0))
     world.traces[:] = [trace(0.0, allsolid=True)]
-    assert physics.fly_move(ent, 0.1, 0) == physics.TRAPPED and not ent.velocity.any()
+    assert physics.fly_move(main.game, ent, 0.1, 0) == physics.TRAPPED and not ent.velocity.any()
 
 
 def test_a_turned_brush_models_real_bounds():
@@ -117,14 +118,14 @@ def test_a_push_snaps_to_eighths_and_carries_riders(world):
     world.main.game.exports.num_edicts = 3
     move = vec(0, 0, 10.06)
     physics.pushed.clear()
-    assert physics.push(lift, move, vec()) is None
+    assert physics.push(main.game, lift, move, vec()) is None
     assert move[2] == 10.0  # the nearest eighth
     assert lift.s.origin[2] == 10 and rider.s.origin[2] == 42
 
 
 def test_a_blocked_push_puts_everything_back(world):
     door = entity(movetype=local.MOVETYPE_PUSH, maxs=vec(64, 64, 64),
-                  blocked=lambda part, other: blocked.append(other), nextthink=11.0)
+                  blocked=lambda game, part, other: blocked.append(other), nextthink=11.0)
     blocked = []
     crate = entity(movetype=local.MOVETYPE_TOSS, absmin=vec(10, 10, 10), absmax=vec(20, 20, 20))
     world.main.game.edicts[:] = [world.main.game.edicts[0], door, crate]
@@ -132,7 +133,7 @@ def test_a_blocked_push_puts_everything_back(world):
     door.velocity[:] = (100, 0, 0)
     # the crate is in the way wherever it goes
     world.main.game.gi.trace = lambda *a: trace(startsolid=True)
-    physics.physics_pusher(door)
+    physics.physics_pusher(main.game, door)
     assert blocked == [crate] and list(door.s.origin) == [0, 0, 0]
     assert list(crate.s.origin) == [0, 0, 0] and door.nextthink == pytest.approx(11.1)
 
@@ -142,7 +143,7 @@ def test_a_toss_falls_and_rests(world):
     gib = entity(velocity=vec(0, 0, -100))
     world.traces[:] = [trace(0.5, (0, 0, -5), (0, 0, 1), ent=floor, plane=plane(0, 0, 1,
                                                                               kind=2))]
-    physics.physics_toss(gib)
+    physics.physics_toss(main.game, gib)
     assert gib.groundentity is floor and not gib.velocity.any()
     assert list(gib.s.origin) == [0, 0, -5]
 
@@ -150,7 +151,7 @@ def test_a_toss_falls_and_rests(world):
 def test_a_bounce_keeps_going_while_fast(world):
     grenade = entity(movetype=local.MOVETYPE_BOUNCE, velocity=vec(0, 0, -400))
     world.traces[:] = [trace(0.5, (0, 0, -20), ent=entity())]
-    physics.physics_toss(grenade)
+    physics.physics_toss(main.game, grenade)
     # gravity first (-80), then bounced at 1.5: up at 240
     assert grenade.groundentity is None and grenade.velocity[2] == pytest.approx(240)
 
@@ -158,26 +159,26 @@ def test_a_bounce_keeps_going_while_fast(world):
 def test_splashes_but_not_at_the_start(world):
     ent = entity(velocity=vec(0, 0, -10))
     world.main.game.gi.pointcontents = lambda p: 8  # CONTENTS_WATER
-    physics.physics_toss(ent)
+    physics.physics_toss(main.game, ent)
     assert ("splash", "misc/h2ohit1.wav") in world.log and ent.waterlevel == 1
     world.log.clear()
     world.main.game.level.framenum = 2
     fresh = entity(velocity=vec(0, 0, -10))
-    physics.physics_toss(fresh)
+    physics.physics_toss(main.game, fresh)
     assert world.log == []
 
 
 def test_monsters_slow_on_the_ground(world, monkeypatch):
-    monkeypatch.setattr(physics.common, "check_ground", lambda ent: None)
+    monkeypatch.setattr(physics.common, "check_ground", lambda game, ent: None)
     monster = entity(movetype=local.MOVETYPE_STEP, groundentity=entity(), health=100,
                      velocity=vec(300, 0, 0))
-    physics.physics_step(monster)
+    physics.physics_step(main.game, monster)
     # 300 less 0.1 * 300 * 6
     assert monster.velocity[0] == pytest.approx(120)
 
 
 def test_a_bad_movetype_becomes_none(world):
     thought = []
-    ent = entity(movetype=99, think=thought.append, nextthink=1.0)
-    physics.run_entity(ent)
+    ent = entity(movetype=99, think=lambda game, x: thought.append(x), nextthink=1.0)
+    physics.run_entity(main.game, ent)
     assert ent.movetype == local.MOVETYPE_NONE and thought == [ent]

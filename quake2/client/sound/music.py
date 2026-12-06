@@ -5,18 +5,20 @@ ReRelease names), plays the CD track a map asks for (or a shuffled one), and
 streams the decoded samples to the sound backend as raw samples.
 """
 
-from __future__ import annotations
-
-import importlib
 import os
 from enum import Enum, IntEnum
-from types import ModuleType
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from quake2.client import state as client_state
 from quake2.client.sound.sfx import WavInfo
 from quake2.client.sound.vorbis import VorbisError, VorbisStream
+from quake2.engine import filesystem, printing, protocol, rand, shared
 from quake2.engine.engine import engine
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 MAX_TRACKS = 128
 
@@ -53,34 +55,11 @@ def gog_track(track: int, game: GameType) -> int:
     return XATRIX_TRACKS.get(track, track)
 
 
-class _Engine:
-    """The engine modules used, imported when first needed (they import this)."""
-
-    _modules = {
-        "cl_main": "quake2.client.main", "client_h": "quake2.client.state",
-        "common_h": "quake2.engine.protocol",
-        "shared": "quake2.engine.shared",
-        "rand": "quake2.engine.rand", "clientserver": "quake2.engine.printing",
-        "filesystem": "quake2.engine.filesystem",
-    }
-
-    def __getattr__(self, name: str) -> ModuleType:
-        module = importlib.import_module(self._modules[name])
-        setattr(self, name, module)
-        return module
-
-
-E = _Engine()
-
-
-def _print(text: str, *args) -> None:
-    E.clientserver.printf(text, *args)
-
-
 class MusicPlayer:
     """The music: the track list, what plays, and the saved state."""
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.pausewithgame = None  # cvars
         self.enabled = None
         self.shuffle = None
@@ -107,8 +86,8 @@ class MusicPlayer:
         or the ReRelease's trackXX.ogg, in the raw search paths."""
         self.tracks = [None] * MAX_TRACKS
         self.maxfileindex = 0
-        game = engine.cvars.get("game", "", E.shared.CVAR_LATCH | E.shared.CVAR_SERVERINFO).string
-        base = E.common_h.BASEDIRNAME
+        game = engine.cvars.get("game", "", shared.CVAR_LATCH | shared.CVAR_SERVERINFO).string
+        base = protocol.BASEDIRNAME
         if game in ("", base):
             music_dirs = [base + "/music/", "music/"]  # baseq2/music/, the GOG music dir
         else:
@@ -131,7 +110,7 @@ class MusicPlayer:
                                           f"{d}{p}{gog_track(i, game_type):02d}.ogg", 2)
                             return
                 raw_path = engine.filesystem.next_raw_path(raw_path)
-        _print("No Ogg Vorbis music tracks have been found, so there will be no music.\n")
+        printing.printf("No Ogg Vorbis music tracks have been found, so there will be no music.\n")
 
     def _collect(self, name_of, first: int) -> None:
         for i in range(first, MAX_TRACKS):
@@ -149,7 +128,7 @@ class MusicPlayer:
         count = self.file.read(samples)
         if count > 0:
             self.numsamples += count
-            E.cl_main.client.sound.raw_samples(count, self.file.sample_rate, 2, self.file.channels,
+            self.client.sound.raw_samples(count, self.file.sample_rate, 2, self.file.channels,
                                    samples.tobytes(), volume)
         else:
             # Not stop(): that would flush the queued samples (about 12 seconds
@@ -174,10 +153,10 @@ class MusicPlayer:
                 self.toggle_playback()
             self.pausewithgame.modified = False
 
-        if self.status == MusicStatus.PLAY and E.cl_main.client.sound.started:
+        if self.status == MusicStatus.PLAY and self.client.sound.started:
             # Keep 256 OpenAL buffers (about 12 seconds) more than the ones
             # active, against underruns; active_buffers counts sfx and music.
-            backend = E.cl_main.client.sound.backend
+            backend = self.client.sound.backend
             if self.numbufs == 0 or backend.active_buffers < self.numbufs - 256:
                 self.numbufs = backend.active_buffers + 256
             while backend.active_buffers <= self.numbufs:
@@ -186,7 +165,7 @@ class MusicPlayer:
         if self.status == MusicStatus.PLAY and self.shuffle.modified:
             self.shuffle.modified = False  # changed before the last track finished
         elif self.status == MusicStatus.STOP and self.shuffle.modified:
-            if E.cl_main.cls.state == E.client_h.ConnectionState.DISCONNECTED:
+            if self.client.persistent.state == client_state.ConnectionState.DISCONNECTED:
                 self.mapcdtrack = 0  # the full screen console: track 0, no music
             # playback stopped and shuffle changed: play the map's track
             self.shuffle.modified = False
@@ -195,13 +174,13 @@ class MusicPlayer:
     def play_track(self, track: str, cdtrack: bool, immediate: bool) -> None:
         """Play the file music/<track> if there is one, else CD track number
         <track> (or, with ogg_shuffle, the next or a random one)."""
-        if not E.cl_main.client.sound.started or not self.started:
+        if not self.client.sound.started or not self.started:
             return
 
         path = None
         while (path := engine.filesystem.next_path(path)) is not None:
             name = f"{path}/music/{track}"
-            f = E.filesystem.open_regular(name, "rb")
+            f = filesystem.open_regular(name, "rb")
             if f is None:
                 continue
             if self.status == MusicStatus.PLAY:
@@ -209,8 +188,8 @@ class MusicPlayer:
             try:
                 self.file = VorbisStream(f, True)
             except VorbisError as err:
-                _print(f"OGG_PlayTrack: '{name}' is not a valid Ogg Vorbis file "
-                       f"(error {err.code}).\n")
+                printing.printf(f"OGG_PlayTrack: '{name}' is not a valid Ogg Vorbis file "
+                                f"(error {err.code}).\n")
                 return
             self.curfile = 0
             self.numsamples = 0
@@ -235,8 +214,8 @@ class MusicPlayer:
             self.mapcdtrack = number
 
         playback = self.shuffle.value
-        state = E.cl_main.cls.state
-        connstate = E.client_h.ConnectionState
+        state = self.client.persistent.state
+        connstate = client_state.ConnectionState
         # Loading a map, restarting sound or video, the console or nothing
         # played yet: play the asked track, and shuffle from it next time.
         if ((not immediate and state in (connstate.CONNECTING, connstate.CONNECTED))
@@ -254,7 +233,7 @@ class MusicPlayer:
         elif playback == 2:    # sequential
             new = current + 1 if (current + 1) % (last + 1) != 0 else 2
         elif playback == 3:    # random
-            new = E.rand.randk() % (last - 1) + 2
+            new = rand.randk() % (last - 1) + 2
             new = new + 1 if new == current else new
             new = 2 if new > last else new
         else:
@@ -264,10 +243,10 @@ class MusicPlayer:
         if last == -1:
             return  # no music at all: no warnings every time
         if number < 2 or number > last:
-            _print("OGG_PlayTrack: %d out of range.\n", number)
+            printing.printf("OGG_PlayTrack: %d out of range.\n", number)
             return
         if self.tracks[number] is None:
-            _print("OGG_PlayTrack: Don't have a .ogg file for track %d\n", number)
+            printing.printf("OGG_PlayTrack: Don't have a .ogg file for track %d\n", number)
 
         if self.status == MusicStatus.PLAY:
             if self.curfile == number:
@@ -275,20 +254,20 @@ class MusicPlayer:
             self.stop()
 
         if self.tracks[number] is None:
-            _print("OGG_PlayTrack: I don't have a file for track %d!\n", number)
+            printing.printf("OGG_PlayTrack: I don't have a file for track %d!\n", number)
             return
 
-        f = E.filesystem.open_regular(self.tracks[number], "rb")
+        f = filesystem.open_regular(self.tracks[number], "rb")
         if f is None:
-            _print("%s: could not open file %s for track %d: %s.\n", "OGG_PlayTrack",
-                   self.tracks[number], number, "No such file or directory")
+            printing.printf("%s: could not open file %s for track %d: %s.\n", "OGG_PlayTrack",
+                            self.tracks[number], number, "No such file or directory")
             self.tracks[number] = None
             return
         try:
             self.file = VorbisStream(f, True)
         except VorbisError as err:
-            _print("%s: '%s' is not a valid Ogg Vorbis file (error %i).\n", "OGG_PlayTrack",
-                   self.tracks[number], err.code)
+            printing.printf("%s: '%s' is not a valid Ogg Vorbis file (error %i).\n",
+                            "OGG_PlayTrack", self.tracks[number], err.code)
             return
         self.curfile = number
         self.numsamples = 0
@@ -297,7 +276,7 @@ class MusicPlayer:
     def stop(self) -> None:
         if self.status == MusicStatus.STOP:
             return
-        backend = E.cl_main.client.sound.backend
+        backend = self.client.sound.backend
         if backend is not None:
             backend.unqueue_raw_samples()
         self.file.close()
@@ -309,7 +288,7 @@ class MusicPlayer:
         if self.status == MusicStatus.PLAY:
             self.status = MusicStatus.PAUSE
             self.numbufs = 0
-            backend = E.cl_main.client.sound.backend
+            backend = self.client.sound.backend
             if backend is not None:
                 backend.unqueue_raw_samples()
         elif self.status == MusicStatus.PAUSE:
@@ -319,19 +298,20 @@ class MusicPlayer:
 
     def info(self) -> None:
         """ogg info: the tracks and the playback state."""
-        _print("Tracks:\n")
+        printing.printf("Tracks:\n")
         for i in range(2, self.maxfileindex + 1):
-            _print(" - %02d %s\n", i, self.tracks[i] if self.tracks[i] else "<none>")
-        _print("Total: %d Ogg/Vorbis files.\n", self.maxfileindex + 1)
+            printing.printf(" - %02d %s\n", i, self.tracks[i] if self.tracks[i] else "<none>")
+        printing.printf("Total: %d Ogg/Vorbis files.\n", self.maxfileindex + 1)
         if self.status in (MusicStatus.PLAY, MusicStatus.PAUSE):
             state = "Playing" if self.status == MusicStatus.PLAY else "Paused"
-            _print("State: %s file %d (%s) at %i samples.\n", state, self.curfile,
-                   self.tracks[self.curfile], self.file.tell())
+            printing.printf("State: %s file %d (%s) at %i samples.\n", state, self.curfile,
+                            self.tracks[self.curfile], self.file.tell())
         elif self.status == MusicStatus.STOP:
             if self.curfile == -1:
-                _print("State: Stopped.\n")
+                printing.printf("State: Stopped.\n")
             else:
-                _print("State: Stopped file %d (%s).\n", self.curfile, self.tracks[self.curfile])
+                printing.printf("State: Stopped file %d (%s).\n", self.curfile,
+                                self.tracks[self.curfile])
 
     def command(self, args: list[str]) -> None:
         """The 'ogg' console command."""
@@ -342,7 +322,7 @@ class MusicPlayer:
             self.muted = not self.muted
         elif sub == "play":
             if len(args) != 3:
-                _print("ogg play <track> : Play <track>")
+                printing.printf("ogg play <track> : Play <track>")
                 return
             self.play_track(args[2], False, True)
         elif sub == "skip":
@@ -354,13 +334,13 @@ class MusicPlayer:
         elif sub == "toggle":
             self.toggle_playback()
         else:
-            _print("Unknown sub command %s\n\n", args[1] if len(args) > 1 else "")
-            _print("Commands:\n")
-            _print(" - info: Print information about playback state and tracks\n")
-            _print(" - play <track>: Play track number <track>\n")
-            _print(" - stop: Stop playback\n")
-            _print(" - toggle: Toggle pause\n")
-            _print(" - mute: Mute playback\n")
+            printing.printf("Unknown sub command %s\n\n", args[1] if len(args) > 1 else "")
+            printing.printf("Commands:\n")
+            printing.printf(" - info: Print information about playback state and tracks\n")
+            printing.printf(" - play <track>: Play track number <track>\n")
+            printing.printf(" - stop: Stop playback\n")
+            printing.printf(" - toggle: Toggle pause\n")
+            printing.printf(" - mute: Mute playback\n")
 
     # ------------------------------------------------------ save / recover
 
@@ -388,7 +368,6 @@ class MusicPlayer:
     # ------------------------------------------------------- start / stop
 
     def init(self) -> None:
-        shared = E.shared
         self.pausewithgame = engine.cvars.get("ogg_pausewithgame", "0", shared.CVAR_ARCHIVE)
         self.shuffle = engine.cvars.get("ogg_shuffle", "0", shared.CVAR_ARCHIVE)
         self.ignoretrack0 = engine.cvars.get("ogg_ignoretrack0", "0", shared.CVAR_ARCHIVE)
@@ -418,7 +397,7 @@ class MusicPlayer:
 def load_as_wav(filename: str):
     """A whole .ogg file decoded into a wavinfo_t and 16-bit samples (for
     sounds given as .ogg); (None, None) if it can't be."""
-    size, data = E.filesystem.load_file(filename)
+    size, data = filesystem.load_file(filename)
     if data is None:
         return None, None
     info = buffer = None
@@ -438,13 +417,13 @@ def load_as_wav(filename: str):
         count = decoder.read(samples)
         if count > 0:
             if count * info.channels != info.samples:
-                E.clientserver.dprintf("%s: incorrect size: %d != %d\n", filename,
+                printing.dprintf("%s: incorrect size: %d != %d\n", filename,
                                            info.samples, count * info.channels)
                 info.samples = count * info.channels
             buffer = samples[:info.samples].tobytes()
     if decoder is not None:
         decoder.close()
-    E.filesystem.free_file(data)
+    filesystem.free_file(data)
     return info, buffer
 
 

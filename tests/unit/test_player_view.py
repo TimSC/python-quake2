@@ -8,6 +8,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import local
 from quake2.game.player import frames
 from quake2.game.player import view as p_view
@@ -86,10 +87,10 @@ def test_reversing_then_standing():
 ])
 def test_quad_shell_with_a_loaded_save_s_float_frame_numbers(monkeypatch, remaining, shows):
     # a loaded save gives the client's frame numbers as floats (gclient_t's are)
-    monkeypatch.setattr(p_view.main.game, "level", SimpleNamespace(
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(
         time=10.0, framenum=100, intermissiontime=0), raising=False)
     client = SimpleNamespace(quad_framenum=100 + remaining, invincible_framenum=0.0)
     ent = SimpleNamespace(health=100, client=client, powerarmor_time=0, flags=0,
                           s=SimpleNamespace(effects=0, renderfx=0))
-    p_view.view.set_client_effects(ent)
+    p_view.view.set_client_effects(main.game, ent)
     assert bool(ent.s.effects & shared.EF_QUAD) == shows

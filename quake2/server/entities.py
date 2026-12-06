@@ -12,10 +12,9 @@ The frames' entity states live in one ring shared by all clients,
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from __future__ import annotations
-
 import copy
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -24,8 +23,10 @@ from quake2.engine import entity_delta, player_delta, printing, protocol, shared
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
-from quake2.server import init
 from quake2.server import state as server_h
+
+if TYPE_CHECKING:
+    from quake2.server.context import Server
 
 NO_ENTITY = 99999  # past the last entity number, ends the merge in write_packet_entities()
 SOUND_RANGE = 400.0  # sounds of entities without a model are sent within this distance
@@ -33,15 +34,6 @@ DEMO_MESSAGE_SIZE = 32768
 
 # the PVS around the view position (see fat_pvs())
 _fat_pvs = bytearray(65536 // 8)
-
-
-def frame_entities(frame: server_h.ClientFrame | None) -> list[shared.EntityState]:
-    """A client frame's entity states, in entity number order."""
-    if frame is None:
-        return []
-    ring = init.svs.client_entities
-    size = init.svs.num_client_entities
-    return [ring[(frame.first_entity + i) % size] for i in range(frame.num_entities)]
 
 
 def write_remove(msg: SizeBuffer, number: int) -> None:
@@ -95,37 +87,6 @@ def write_packet_entities(old: Sequence[shared.EntityState],
             oldindex += 1
 
     msg.write_short(0)  # end of packetentities
-
-
-def write_frame_to_client(client: server_h.Client, msg: SizeBuffer) -> None:
-    """Writes the client's frame for this server frame."""
-    sv = init.sv
-    frame = client.frames[sv.framenum & protocol.UPDATE_MASK]
-
-    if client.lastframe <= 0 or sv.framenum - client.lastframe >= protocol.UPDATE_BACKUP - 3:
-        # the client asks for a full frame, or hasn't got one through in a
-        # long time: no delta
-        oldframe = None
-        lastframe = -1
-    else:
-        oldframe = client.frames[client.lastframe & protocol.UPDATE_MASK]
-        lastframe = client.lastframe
-
-    msg.write_byte(protocol.SvcOp.FRAME)
-    msg.write_long(sv.framenum)
-    msg.write_long(lastframe)  # what the delta is from
-    msg.write_byte(client.suppressed_count)  # packets dropped for the rate
-    client.suppressed_count = 0
-
-    msg.write_byte(frame.areabytes)
-    msg.write(bytes(frame.areabits[:frame.areabytes]))
-
-    msg.write_byte(protocol.SvcOp.PLAYERINFO)
-    player_delta.write_delta(oldframe.ps if oldframe else None, frame.ps, msg)
-
-    baselines = sv.baselines[:sv.numbaselines]
-    write_packet_entities(frame_entities(oldframe), frame_entities(frame), msg,
-                          baselines, init.server.maxclients)
 
 
 def fat_pvs(org: np.ndarray) -> bytearray:
@@ -193,80 +154,124 @@ def _visible(ent, org: np.ndarray, clientarea: int, phs, pvs) -> bool:
     return True
 
 
-def build_client_frame(client: server_h.Client) -> None:
-    """Builds the client's frame: its player state, areas and visible entities."""
-    clent = server_h.client_edict(client)
-    if not clent.client:
-        return  # not in the game yet
+class ClientFrames:
+    """The frames the clients are sent: the entities each can see or hear,
+    written as a delta from the frame it last acknowledged."""
 
-    svs = init.svs
-    frame = client.frames[init.sv.framenum & protocol.UPDATE_MASK]
-    frame.senttime = svs.realtime  # for the ping
+    def __init__(self, server: "Server") -> None:
+        self.server = server
 
-    ps = clent.client.ps
-    org = (np.asarray(ps.pmove.origin, dtype=np.float32) * np.float32(0.125)
-           + ps.viewoffset).astype(np.float32)
+    def frame_entities(self, frame: server_h.ClientFrame | None) -> list[shared.EntityState]:
+        """A client frame's entity states, in entity number order."""
+        if frame is None:
+            return []
+        ring = self.server.persistent.client_entities
+        size = self.server.persistent.num_client_entities
+        return [ring[(frame.first_entity + i) % size] for i in range(frame.num_entities)]
 
-    leafnum = engine.collision.point_leafnum(org)
-    clientarea = engine.collision.leaf_area(leafnum)
-    clientcluster = engine.collision.leaf_cluster(leafnum)
+    def write_frame_to_client(self, client: server_h.Client, msg: SizeBuffer) -> None:
+        """Writes the client's frame for this server frame."""
+        sv = self.server.level
+        frame = client.frames[sv.framenum & protocol.UPDATE_MASK]
 
-    frame.areabytes = engine.collision.write_area_bits(frame.areabits, clientarea)
-    frame.ps = copy.deepcopy(ps)
+        if client.lastframe <= 0 or sv.framenum - client.lastframe >= protocol.UPDATE_BACKUP - 3:
+            # the client asks for a full frame, or hasn't got one through in a
+            # long time: no delta
+            oldframe = None
+            lastframe = -1
+        else:
+            oldframe = client.frames[client.lastframe & protocol.UPDATE_MASK]
+            lastframe = client.lastframe
 
-    pvs = fat_pvs(org)
-    phs = engine.collision.cluster_phs(clientcluster)
+        msg.write_byte(protocol.SvcOp.FRAME)
+        msg.write_long(sv.framenum)
+        msg.write_long(lastframe)  # what the delta is from
+        msg.write_byte(client.suppressed_count)  # packets dropped for the rate
+        client.suppressed_count = 0
 
-    frame.num_entities = 0
-    frame.first_entity = svs.next_client_entities
+        msg.write_byte(frame.areabytes)
+        msg.write(bytes(frame.areabits[:frame.areabytes]))
 
-    for e in range(1, init.server.game.num_edicts):
-        ent = server_h.edict_num(e)
-        if not _sendable(ent):
-            continue
-        if ent is not clent and not _visible(ent, org, clientarea, phs, pvs):
-            continue
+        msg.write_byte(protocol.SvcOp.PLAYERINFO)
+        player_delta.write_delta(oldframe.ps if oldframe else None, frame.ps, msg)
 
-        if ent.s.number != e:
-            printing.dprintf("FIXING ENT->S.NUMBER!!!\n")
-            ent.s.number = e
+        baselines = sv.baselines[:sv.numbaselines]
+        write_packet_entities(self.frame_entities(oldframe), self.frame_entities(frame), msg,
+                              baselines, self.server.maxclients)
 
-        state = svs.client_entities[svs.next_client_entities % svs.num_client_entities]
-        state.copy_from(ent.s)
-        if ent.owner is clent:
-            state.solid = 0  # the player's own missiles aren't solid to them
+    def build_client_frame(self, client: server_h.Client) -> None:
+        """Builds the client's frame: its player state, areas and visible entities."""
+        clent = server_h.client_edict(client)
+        if not clent.client:
+            return  # not in the game yet
 
-        svs.next_client_entities += 1
-        frame.num_entities += 1
+        svs = self.server.persistent
+        frame = client.frames[self.server.level.framenum & protocol.UPDATE_MASK]
+        frame.senttime = svs.realtime  # for the ping
 
+        ps = clent.client.ps
+        org = (np.asarray(ps.pmove.origin, dtype=np.float32) * np.float32(0.125)
+               + ps.viewoffset).astype(np.float32)
 
-def record_demo_message() -> None:
-    """Writes the whole world, without deltas, to the server demo.
+        leafnum = engine.collision.point_leafnum(org)
+        clientarea = engine.collision.leaf_area(leafnum)
+        clientcluster = engine.collision.leaf_cluster(leafnum)
 
-    For footage to merge or assemble into demos (``serverrecord``).
-    """
-    svs = init.svs
-    if not svs.demofile:
-        return
+        frame.areabytes = engine.collision.write_area_bits(frame.areabits, clientarea)
+        frame.ps = copy.deepcopy(ps)
 
-    buf = SizeBuffer()
-    buf.init(DEMO_MESSAGE_SIZE)
+        pvs = fat_pvs(org)
+        phs = engine.collision.cluster_phs(clientcluster)
 
-    # a frame message without a player state
-    buf.write_byte(protocol.SvcOp.FRAME)
-    buf.write_long(init.sv.framenum)
-    buf.write_byte(protocol.SvcOp.PACKETENTITIES)
+        frame.num_entities = 0
+        frame.first_entity = svs.next_client_entities
 
-    nostate = shared.EntityState()
-    for e in range(1, init.server.game.num_edicts):
-        ent = server_h.edict_num(e)
-        if ent.inuse and ent.s.number and _sendable(ent):
-            entity_delta.write_delta(nostate, ent.s, buf, False, True)
+        for e in range(1, self.server.game.num_edicts):
+            ent = server_h.edict_num(e)
+            if not _sendable(ent):
+                continue
+            if ent is not clent and not _visible(ent, org, clientarea, phs, pvs):
+                continue
 
-    buf.write_short(0)  # end of packetentities
+            if ent.s.number != e:
+                printing.dprintf("FIXING ENT->S.NUMBER!!!\n")
+                ent.s.number = e
 
-    # and the multicasts since the last frame
-    buf.write(bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))
-    svs.demo_multicast.clear()
+            state = svs.client_entities[svs.next_client_entities % svs.num_client_entities]
+            state.copy_from(ent.s)
+            if ent.owner is clent:
+                state.solid = 0  # the player's own missiles aren't solid to them
 
-    q2demo.write_block(svs.demofile, buf.data[:buf.cursize])
+            svs.next_client_entities += 1
+            frame.num_entities += 1
+
+    def record_demo_message(self) -> None:
+        """Writes the whole world, without deltas, to the server demo.
+
+        For footage to merge or assemble into demos (``serverrecord``).
+        """
+        svs = self.server.persistent
+        if not svs.demofile:
+            return
+
+        buf = SizeBuffer()
+        buf.init(DEMO_MESSAGE_SIZE)
+
+        # a frame message without a player state
+        buf.write_byte(protocol.SvcOp.FRAME)
+        buf.write_long(self.server.level.framenum)
+        buf.write_byte(protocol.SvcOp.PACKETENTITIES)
+
+        nostate = shared.EntityState()
+        for e in range(1, self.server.game.num_edicts):
+            ent = server_h.edict_num(e)
+            if ent.inuse and ent.s.number and _sendable(ent):
+                entity_delta.write_delta(nostate, ent.s, buf, False, True)
+
+        buf.write_short(0)  # end of packetentities
+
+        # and the multicasts since the last frame
+        buf.write(bytes(svs.demo_multicast.data[:svs.demo_multicast.cursize]))
+        svs.demo_multicast.clear()
+
+        q2demo.write_block(svs.demofile, buf.data[:buf.cursize])

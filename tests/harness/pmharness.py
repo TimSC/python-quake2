@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import numpy as np
 
 pass
-from quake2.engine import collision, filesystem, vectors, player_movement
+from quake2.engine import collision, filesystem, vectors
 from quake2.engine import shared
 from quake2.engine import shared as shared_h
 from quake2.engine.engine import engine
@@ -60,7 +60,7 @@ while toks:
 		pm.cmd = c
 		pm.snapinitial = bool(v[21]) if f == 0 else False
 		pm.trace = H_Trace; pm.pointcontents = H_PointContents
-		player_movement.pmove(pm)
+		engine.movement.run(pm)
 		g = "None" if pm.groundentity is None else ("world" if pm.groundentity is WORLD else "model")
 		print("f %d origin %d %d %d velocity %d %d %d flags %d time %d ground %s" % (f, pm.s.origin[0], pm.s.origin[1], pm.s.origin[2],
 			pm.s.velocity[0], pm.s.velocity[1], pm.s.velocity[2], pm.s.pm_flags, pm.s.pm_time, g))

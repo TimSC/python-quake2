@@ -24,7 +24,7 @@ from quake2.game.player import client as p_client
 t0 = None
 particle_frames = 0
 visible_frames = 0
-draw_particles = entities.draw_particles
+draw_particles = entities.EntityDrawing.draw_particles
 client_think = p_client.client_think
 
 
@@ -46,11 +46,11 @@ def DrawParticles(r):
 		visible_frames += 1
 
 
-def ClientThink(ent, ucmd):
+def ClientThink(game, ent, ucmd):
 
 	global t0
 
-	if main.cls.state.name == "ACTIVE":
+	if main.client.persistent.state.name == "ACTIVE":
 
 		if t0 is None:
 			t0 = time.monotonic()
@@ -64,9 +64,9 @@ def ClientThink(ent, ucmd):
 				"passed" if passed else "FAILED", particle_frames, visible_frames), flush=True)
 			os._exit(0 if passed else 1)
 
-	client_think(ent, ucmd)
+	client_think(game, ent, ucmd)
 
 
-entities.draw_particles = DrawParticles
+entities.EntityDrawing.draw_particles = DrawParticles
 p_client.client_think = ClientThink
 system.main()

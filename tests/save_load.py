@@ -1,29 +1,32 @@
 # Save a game on base1, load it back, and check the level comes back with the player in it,
 # the same entities, and the player's health and position.
 # Writes the save to the port's own home directory (save/porttest), never to the game data.
-import os, sys, time
+import functools, os, sys, time
 os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from quake2.platform import system
 from quake2.client import main
 from quake2.engine.engine import engine
-from quake2.server import init
+from quake2.server import context
 from quake2.game import main as g_main
+from quake2.server import main as server_main
 
 st = {"phase": 0, "t": None, "n": 0}
 
 def snapshot():
-	ents = sorted((i, e.classname, e.inuse) for i, e in enumerate(g_main.game.edicts[:g_main.game.exports.num_edicts]) if e.inuse)
+	ents = sorted((i, e.classname, e.inuse) for i,
+               e in enumerate(g_main.game.edicts[:g_main.game.exports.num_edicts]) if e.inuse)
 	player = g_main.game.edicts[1]
-	return {"ents": ents, "health": player.health, "origin": [round(float(x)) for x in player.s.origin],
+	return {"ents": ents, "health": player.health,
+         "origin": [round(float(x)) for x in player.s.origin],
          "monsters": (g_main.game.level.total_monsters, g_main.game.level.killed_monsters)}
 
-orig_frame = main.run_frame
+orig_frame = main.client.run_frame
 def CL_Frame(*args):
 	orig_frame(*args)
 	st["n"] += 1
-	active = main.cls.state.name == "ACTIVE"
+	active = main.client.persistent.state.name == "ACTIVE"
 	now = time.time()
 	if st["phase"] == 0 and active:
 		st["phase"] = 1; st["t"] = now
@@ -32,19 +35,19 @@ def CL_Frame(*args):
 		# take the snapshot as the level is written, so nothing changes in between
 		from quake2.game.savegame import savegame
 		orig_write = savegame.write_level
-		def WriteLevel(filename):
+		def WriteLevel(game, filename):
 			st["before"] = snapshot()
-			orig_write(filename)
+			orig_write(game, filename)
 		orig_read = savegame.read_level
-		def ReadLevel(filename):
-			orig_read(filename)
+		def ReadLevel(game, filename):
+			orig_read(game, filename)
 			st["loaded"] = snapshot()	# the entities, before the game runs on
 		# (GetGameAPI picks these up from the module when the game restarts)
 		savegame.write_level = WriteLevel
 		savegame.read_level = ReadLevel
-		from quake2.server import game_imports
-		init.server.game.write_level = WriteLevel
-		init.server.game.read_level = ReadLevel	# in case the load doesn't restart the game
+		server_main.server.game.write_level = functools.partial(WriteLevel, g_main.game)
+		server_main.server.game.read_level = functools.partial(ReadLevel,
+                                                  g_main.game)	# in case the load doesn't restart the game
 		print("save_load: saving")
 		engine.commands.add_text("save porttest\n")
 		st["phase"] = 2; st["t"] = now
@@ -54,7 +57,8 @@ def CL_Frame(*args):
 		engine.commands.add_text("load porttest\n")
 		st["phase"] = 3; st["t"] = now
 	elif st["phase"] == 3 and active and "loaded" in st:
-		print("save_load: back in game on %s, server state %s, loadgame %s" % (init.sv.name, init.sv.state.name, init.sv.loadgame))
+		print("save_load: back in game on %s, server state %s, loadgame %s" % (server_main.server.level.name,
+                                                                         server_main.server.level.state.name, server_main.server.level.loadgame))
 		after, before = snapshot(), st["before"]
 		ok = True
 		if after["health"] != before["health"]:
@@ -65,11 +69,12 @@ def CL_Frame(*args):
 			print("save_load: monsters %s, saved %s" % (after["monsters"], before["monsters"])); ok = False
 		lost = set(before["ents"]) - set(st["loaded"]["ents"])
 		if lost:
-			print("save_load: %d entities not restored, e.g. %s" % (len(lost), sorted(lost)[:5])); ok = False
+			print("save_load: %d entities not restored, e.g. %s" % (len(lost),
+                                                           sorted(lost)[:5])); ok = False
 		print("save_load: level contents %s" % ("restored" if ok else "NOT restored"))
 		sys.stdout.flush(); os._exit(0 if ok else 1)
 	if st["t"] is not None and now - st["t"] > 60:
 		print("save_load: timed out in phase %d" % st["phase"])
 		sys.stdout.flush(); os._exit(1)
-main.run_frame = CL_Frame
+main.client.run_frame = CL_Frame
 system.main()

@@ -12,7 +12,7 @@ from quake2.client.vid import vid
 
 
 def make_console(width=10):
-    console = cl_console.Console()
+    console = cl_console.Console(main.client)
     console.resize(width)
     console.initialized = True
     return console
@@ -86,8 +86,8 @@ def drawing(monkeypatch):
     monkeypatch.setattr(vid, "draw_char_scaled",
                         lambda x, y, ch, scale: calls.append((x, y, ch)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=320, height=240))
-    monkeypatch.setattr(cl_console.screen, "console_scale", lambda: 1)
-    monkeypatch.setattr(cl_console.screen, "add_dirty_point", lambda x, y: None)
+    monkeypatch.setattr(main.client.screen, "console_scale", lambda: 1)
+    monkeypatch.setattr(main.client.screen, "add_dirty_point", lambda x, y: None)
     console = make_console(38)
     console.notifytime = SimpleNamespace(value=3)
     monkeypatch.setattr(main.client, "console", console)
@@ -95,11 +95,11 @@ def drawing(monkeypatch):
 
 
 def test_draw_notify_and_chat(drawing, monkeypatch):
-    monkeypatch.setattr(main.cls, "realtime", 1000)
-    monkeypatch.setattr(main.cls, "key_dest", state.KeyDest.MESSAGE)
-    monkeypatch.setattr(main.client, "chat", keyboard.Chat("yo"))
+    monkeypatch.setattr(main.client.persistent, "realtime", 1000)
+    monkeypatch.setattr(main.client.persistent, "key_dest", state.KeyDest.MESSAGE)
+    monkeypatch.setattr(main.client, "chat", keyboard.Chat(main.client, "yo"))
     main.client.console.write("hi\n", 900)
-    cl_console.draw_notify()
+    main.client.console.draw_notify()
     assert drawing[:2] == [(8, 0, ord("h")), (16, 0, ord("i"))]
     chat = [(x, ch) for x, y, ch in drawing if y == 8]
     assert [chr(ch) for _, ch in chat[:4]] == list("say:")

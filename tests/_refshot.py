@@ -17,16 +17,16 @@ out=os.environ.get("SHOT","/tmp/refshot.png"); CAP=int(os.environ.get("CAPFRAME"
 Q2CONSOLE=os.environ.get("Q2CONSOLE")
 if Q2CONSOLE:
     from quake2.client import screen
-orv=gl1_main.render_view
+orv=gl1_main.Gl1Renderer.render_view
 def RV(r, fd):
     if done[0]:
         fd.vieworg[:] = frozen[0]; fd.viewangles[:] = frozen[1]
         fd.time = 0.0; fd.blend[:] = (0.0,0.0,0.0,0.0)
     return orv(r, fd)
-gl1_main.render_view=RV
-oe=sdl.end_frame
+gl1_main.Gl1Renderer.render_view=RV
+oe=sdl.Window.end_frame
 def EF(r):
-    if main.cls.state.name=="ACTIVE" and not done[0]:
+    if main.client.persistent.state.name=="ACTIVE" and not done[0]:
         frame[0]+=1
         if frame[0]==CAP:
             frozen[0]=np.array(r.view.refdef.vieworg,dtype=np.float32)
@@ -47,5 +47,5 @@ def EF(r):
                     a=np.frombuffer(buf,dtype=np.uint8).reshape(-1,4)[:,:3].astype(np.int32).mean()
                     print ("Q2LMDUMP lm%d mean=%.1f" % (li, a))
     return oe(r)
-sdl.end_frame=EF
+sdl.Window.end_frame=EF
 system.main()

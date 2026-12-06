@@ -9,6 +9,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import chase
 
 
@@ -40,9 +41,9 @@ def players(monkeypatch):
                              fraction=1.0, endpos=np.array(end, dtype=np.float32)),
                          linkentity=linked.append,
                          centerprintf=lambda ent, msg: centered.append(msg))
-    monkeypatch.setattr(chase.main.game, "edicts", edicts, raising=False)
-    monkeypatch.setattr(chase.main.game, "maxclients", SimpleNamespace(value=4), raising=False)
-    monkeypatch.setattr(chase.main.game, "gi", gi, raising=False)
+    monkeypatch.setattr(main.game, "edicts", edicts, raising=False)
+    monkeypatch.setattr(main.game, "maxclients", SimpleNamespace(value=4), raising=False)
+    monkeypatch.setattr(main.game, "gi", gi, raising=False)
     return SimpleNamespace(edicts=edicts, linked=linked, centered=centered)
 
 
@@ -50,11 +51,11 @@ def test_stepping_skips_spectators_and_wraps(players):
     e = players.edicts
     watcher = e[2]
     watcher.client.chase_target = e[1]
-    chase.chase_next(watcher)
+    chase.chase_next(main.game, watcher)
     assert watcher.client.chase_target is e[3] and watcher.client.update_chase
-    chase.chase_next(watcher)  # past the empty slot, round to the first
+    chase.chase_next(main.game, watcher)  # past the empty slot, round to the first
     assert watcher.client.chase_target is e[1]
-    chase.chase_prev(watcher)
+    chase.chase_prev(main.game, watcher)
     assert watcher.client.chase_target is e[3]
 
 
@@ -63,7 +64,7 @@ def test_the_only_player_is_chased_again(players):
     e[3].inuse = False
     watcher = e[2]
     watcher.client.chase_target = e[1]
-    chase.chase_next(watcher)
+    chase.chase_next(main.game, watcher)
     assert watcher.client.chase_target is e[1]
 
 
@@ -73,7 +74,7 @@ def test_the_camera_is_behind_and_above(players):
     target.s.origin[:] = (100, 0, 0)
     target.client.v_angle[:] = (80, 90, 0)  # looking far down: held at 56
     watcher = e[2]
-    chase.get_chase_target(watcher)
+    chase.get_chase_target(main.game, watcher)
     assert watcher.client.chase_target is target
     origin = watcher.s.origin
     # behind (the target faces +y), at least 20 above its feet
@@ -88,7 +89,7 @@ def test_a_dead_target_is_seen_looking_at_its_killer(players):
     e = players.edicts
     e[1].deadflag = 1
     e[1].client.killer_yaw = 45.0
-    chase.get_chase_target(e[2])
+    chase.get_chase_target(main.game, e[2])
     view = e[2].client.ps.viewangles
     assert list(view) == [-15, 45, 40]
     assert e[2].client.ps.pmove.pm_type == shared.PmType.DEAD
@@ -101,7 +102,7 @@ def test_the_chase_stops_when_no_one_is_left(players):
     watcher.client.ps.pmove.pm_flags = shared.PMF_NO_PREDICTION
     e[1].client.resp.spectator = True
     e[3].inuse = False
-    chase.update_chase_cam(watcher)
+    chase.update_chase_cam(main.game, watcher)
     assert watcher.client.chase_target is None and not watcher.client.ps.pmove.pm_flags
-    chase.get_chase_target(watcher)
+    chase.get_chase_target(main.game, watcher)
     assert players.centered == ["No other players to chase."]

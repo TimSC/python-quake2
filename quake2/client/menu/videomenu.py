@@ -5,12 +5,15 @@ entries here.
 """
 
 from enum import Enum, auto
+from typing import TYPE_CHECKING
 
-from quake2.client import main
-from quake2.client.menu import menu, qmenu
+from quake2.client.menu import qmenu
 from quake2.client.vid import vid
 from quake2.engine import shared
 from quake2.engine.engine import engine
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 T = qmenu.ItemType
 
@@ -113,7 +116,8 @@ class VideoMenu:
     and are applied again if the cvar they were read from is still known.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.menu = qmenu.MenuFramework()
         self.renderers: list[str] = []  # the vid_renderer of each available renderer
         self.renderer = _spin("renderer")
@@ -264,7 +268,7 @@ class VideoMenu:
         for item in [*items, self.defaults, self.apply]:
             qmenu.add_item(self.menu, item)
         qmenu.set_status_bar(self.menu, None)
-        qmenu.center_menu(self.menu)
+        self.client.menus.widgets.center_menu(self.menu)
         self.menu.x -= 8
 
     def _restart_needed(self, _: object) -> None:
@@ -340,19 +344,17 @@ class VideoMenu:
 
         if restart:
             engine.commands.add_text("vid_restart\n")
-        menu.force_menu_off()
+        self.client.menus.stack.force_menu_off()
+
+    def init(self) -> None:
+        """Builds the menu (the renderers call it, as the C's VID_MenuInit)."""
+        self.build()
+
+    def open(self) -> None:
+        """The menu_video command."""
+        self.build()
+        self.menu.draw = self.client.menus.stack.default_draw
+        self.menu.key = self.client.menus.stack.default_key
+        self.client.menus.stack.push_menu(self.menu)
 
 
-def init() -> None:
-    """Builds the menu (the renderers call it, as the C's VID_MenuInit)."""
-    video = main.client.menus.video
-    video.build()
-
-
-def open_menu() -> None:
-    """The menu_video command."""
-    video = main.client.menus.video
-    video.build()
-    video.menu.draw = menu.default_draw
-    video.menu.key = menu.default_key
-    menu.push_menu(video.menu)

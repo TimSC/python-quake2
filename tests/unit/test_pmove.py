@@ -4,7 +4,8 @@ against the C on a real map)."""
 import numpy as np
 import pytest
 
-from quake2.engine import vectors, player_movement
+from quake2.engine import vectors
+from quake2.engine.engine import engine
 from quake2.engine import shared
 
 GROUND = object()
@@ -42,7 +43,7 @@ def mover(origin=(0, 0, 24), velocity=(0, 0, 0), **cmd):
 
 def run(pm, frames):
     for _ in range(frames):
-        player_movement.pmove(pm)
+        engine.movement.run(pm)
     return pm
 
 
@@ -55,7 +56,7 @@ def test_standing_still():
 
 def test_walking_forward_reaches_full_speed():
     pm = run(mover(forwardmove=400), 40)
-    speed, speedxy = player_movement.get_player_speed()
+    speed, speedxy = engine.movement.player_speed()
     assert speedxy == pytest.approx(300, abs=1) and pm.s.origin[0] > 0
     assert pm.s.origin[2] == 24 * 8
 
@@ -95,13 +96,13 @@ def test_the_teleport_pause():
 
 def test_air_acceleration_is_the_servers():
     pm = mover(origin=(0, 0, 500), sidemove=400)
-    player_movement.airaccelerate = 0
+    engine.movement.airaccelerate = 0
     try:
         run(pm, 2)
         # without it, a little control in the air; with it, up to 30 at once
         assert abs(pm.s.velocity[1]) == 15 * 8
-        player_movement.airaccelerate = 10
+        engine.movement.airaccelerate = 10
         pm = run(mover(origin=(0, 0, 500), sidemove=400), 2)
         assert abs(pm.s.velocity[1]) == 30 * 8
     finally:
-        player_movement.airaccelerate = 0
+        engine.movement.airaccelerate = 0

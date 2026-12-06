@@ -9,7 +9,7 @@ rate.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -17,7 +17,6 @@ from q2data import FormatError
 from q2data import demo as q2demo
 from quake2.engine import (
     filesystem,
-    netchan,
     printing,
     protocol,
     shared,
@@ -26,7 +25,10 @@ from quake2.engine import (
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
-from quake2.server import entities, init, main, state, user
+from quake2.server import state
+
+if TYPE_CHECKING:
+    from quake2.server.main import Server
 
 CS = state.ClientState
 SS = state.ServerState
@@ -43,51 +45,15 @@ _MULTICASTS = {
 }
 
 
-def _clients() -> list[state.Client]:
-    return init.svs.clients[:init.server.maxclients]
-
-
 def _write_print(msg: SizeBuffer, level: int, text: str) -> None:
     msg.write_byte(protocol.SvcOp.PRINT)
     msg.write_byte(level)
     msg.write_string(text)
 
 
-def flush_redirect(target: int, text: str) -> None:
-    """Sends redirected console output to the rcon sender or the client."""
-    if target == state.Redirect.PACKET:
-        netchan.out_of_band_print(protocol.NetSource.SERVER, netchan.net_from,
-                                  "print\n" + text)
-    elif target == state.Redirect.CLIENT:
-        _write_print(init.server.client.netchan.message, shared.PRINT_HIGH, text)
-
-
 def client_printf(cl: state.Client, level: int, fmt: str, *args) -> None:
     """Prints text on one client (it shows if its msg level lets it)."""
     _write_print(cl.netchan.message, level, ((fmt % args) if args else fmt)[:1023])
-
-
-def broadcast_printf(level: int, fmt: str, *args) -> None:
-    """Prints text on every client in the game (and a dedicated server's console)."""
-    text = ((fmt % args) if args else fmt)[:2047]
-
-    if engine.frame_cvars.dedicated.value:
-        # without the high (coloured) bit
-        printing.printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
-
-    for cl in _clients():
-        if cl.state == CS.SPAWNED:
-            _write_print(cl.netchan.message, level, text)
-
-
-def broadcast_command(fmt: str, *args) -> None:
-    """Runs a command on every client (e.g. ``changing``, ``reconnect``)."""
-    if not init.sv.state.value:
-        return
-    text = ((fmt % args) if args else fmt)[:1023]
-    init.sv.multicast.write_byte(protocol.SvcOp.STUFFTEXT)
-    init.sv.multicast.write_string(text)
-    multicast(None, shared.Multicast.ALL_R)
 
 
 def _in_mask(mask, cluster: int) -> bool:
@@ -114,60 +80,6 @@ def _reaches(cluster: int, area: int, origin, mask, from_area: int) -> bool:
     return False
 
 
-def _client_leaf(client: state.Client) -> tuple[int, int]:
-    """The client's (area, cluster), worked out once a frame while it doesn't move."""
-    e = state.client_edict(client)
-    if (client.cached_framenum != init.sv.framenum
-            or not vectors.vectors_equal(client.cached_origin, e.s.origin)):
-        client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
-        client.cached_leafnum = engine.collision.point_leafnum(e.s.origin)
-        client.cached_area = engine.collision.leaf_area(client.cached_leafnum)
-        client.cached_cluster = engine.collision.leaf_cluster(client.cached_leafnum)
-        client.cached_framenum = init.sv.framenum
-    return client.cached_area, client.cached_cluster
-
-
-def multicast(origin, to) -> None:
-    """Sends sv.multicast to the clients it is for, then clears it.
-
-    ``MULTICAST_ALL`` goes to everyone (origin can be None), ``PVS`` to the
-    clients that may see origin, ``PHS`` to those that may hear it. The
-    ``_R`` kinds are reliable and also reach clients not yet in the game.
-    """
-    to = shared.Multicast(to)  # the game passes the enum's integer
-    if to not in _MULTICASTS:
-        printing.error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
-    reliable, which = _MULTICASTS[to]
-
-    sv = init.sv
-    from_area = 0
-    mask = None
-    if which is not None:
-        leafnum = engine.collision.point_leafnum(origin)
-        from_area = engine.collision.leaf_area(leafnum)
-        cluster = engine.collision.leaf_cluster(leafnum)
-        world = engine.collision
-        mask = (world.cluster_phs if which == "phs" else world.cluster_pvs)(cluster)
-
-    data = bytes(sv.multicast.data[:sv.multicast.cursize])
-    if init.svs.demofile:
-        init.svs.demo_multicast.write(data)  # serverrecord keeps everything
-
-    for client in _clients():
-        if client.state in (CS.FREE, CS.ZOMBIE):
-            continue
-        if client.state != CS.SPAWNED and not reliable:
-            continue
-        if mask is not None:
-            area, cluster = _client_leaf(client)
-            origin = state.client_edict(client).s.origin
-            if not _reaches(cluster, area, origin, mask, from_area):
-                continue
-        (client.netchan.message if reliable else client.datagram).write(data)
-
-    sv.multicast.clear()
-
-
 def _sound_origin(entity) -> np.ndarray:
     """Where an entity's sound comes from: its origin, or a brush model's centre."""
     if entity.solid == edict.SOLID_BSP:
@@ -175,178 +87,264 @@ def _sound_origin(entity) -> np.ndarray:
     return np.array(entity.s.origin, dtype=np.float32)
 
 
-def start_sound(origin, entity, channel: int, soundindex: int,
-                volume: float, attenuation: float, timeofs: float) -> None:
-    """Plays a sound on an entity's channel, for the clients that can hear it.
-
-    An entity has eight channels (voice, weapon, feet...); channel 0 picks a
-    free one, the others replace what plays on them. Channel bit 8 sends
-    the sound to everyone, not only the PHS; an attenuation of 0 plays at
-    full volume everywhere (up to 4 fades fastest). timeofs (0 to 0.255 s)
-    starts the sound later in the frame. Without an origin the sound comes
-    from the entity (the centre of a brush model).
-    """
-    if volume < 0.0 or volume > 1.0:
-        printing.dprintf("%s: volume out of bounds [0-1]: %f\n", "SV_StartSound", volume)
-        volume = 1.0
-    if attenuation < 0.0 or attenuation > 4.0:
-        printing.dprintf("%s: attenuation out of bounds [0-4]: %f\n",
-                         "SV_StartSound", attenuation)
-        attenuation = 0.0
-    if timeofs < 0.0 or timeofs > 0.255:
-        printing.dprintf("%s: timeofs out of bounds [0-0.255]: %f\n",
-                         "SV_StartSound", timeofs)
-        timeofs = 0.0
-
-    ent = state.edict_number(entity)
-    if ent > SND_MAX_ENTNUM:
-        return
-
-    flags = protocol.SND_ENT  # always the entity number, for the channel overrides
-    if volume != protocol.DEFAULT_SOUND_PACKET_VOLUME:
-        flags |= protocol.SND_VOLUME
-    if attenuation != protocol.DEFAULT_SOUND_PACKET_ATTENUATION:
-        flags |= protocol.SND_ATTENUATION
-    # the client doesn't know brush models' odd origins, and an origin can
-    # be given
-    if (entity.svflags & edict.SVF_NOCLIENT or entity.solid == edict.SOLID_BSP
-            or origin is not None):
-        flags |= protocol.SND_POS
-    if timeofs:
-        flags |= protocol.SND_OFFSET
-
-    if origin is None:
-        origin = _sound_origin(entity)
-
-    msg = init.sv.multicast
-    msg.write_byte(protocol.SvcOp.SOUND)
-    msg.write_byte(flags)
-    msg.write_byte(soundindex)
-    if flags & protocol.SND_VOLUME:
-        msg.write_byte(int(volume * 255))
-    if flags & protocol.SND_ATTENUATION:
-        msg.write_byte(int(attenuation * 64))
-    if flags & protocol.SND_OFFSET:
-        msg.write_byte(int(timeofs * 1000))
-    msg.write_short((ent << 3) | (channel & 7))
-    if flags & protocol.SND_POS:
-        msg.write_pos(origin)
-
-    # a sound that doesn't fade (radio chatter, voice-overs) goes to everyone
-    use_phs = not (channel & shared.CHAN_NO_PHS_ADD) and attenuation != shared.ATTN_NONE
-    if channel & shared.CHAN_RELIABLE:
-        to = shared.Multicast.PHS_R if use_phs else shared.Multicast.ALL_R
-    else:
-        to = shared.Multicast.PHS if use_phs else shared.Multicast.ALL
-    multicast(origin, to)
-
-
-def _send_client_datagram(client: state.Client) -> None:
-    """Sends the client its frame and the multicasts collected for it."""
-    entities.build_client_frame(client)
-
-    msg = SizeBuffer()
-    msg.init(protocol.MAX_MSGLEN)
-    msg.allowoverflow = True
-
-    entities.write_frame_to_client(client, msg)
-
-    # the multicasts after the entities, so their entity references are current
-    if client.datagram.overflowed:
-        printing.dprintf("WARNING: datagram overflowed for %s\n", client.name)
-    else:
-        msg.write(bytes(client.datagram.data[:client.datagram.cursize]))
-    client.datagram.clear()
-
-    if msg.overflowed:
-        # it must leave room for the packet header
-        printing.dprintf("WARNING: msg overflowed for %s\n", client.name)
-        msg.clear()
-
-    netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
-    client.message_size[init.sv.framenum % state.RATE_MESSAGES] = msg.cursize  # for the rate
-
-
-def _demo_completed() -> None:
-    if init.sv.demofile:
-        filesystem.close_file(init.sv.demofile)
-        init.sv.demofile = 0
-    user.next_server()
-
-
-def _rate_drop(c: state.Client) -> bool:
-    """Whether the client is over its rate and gets no packet this frame."""
-    if c.netchan.remote_address.type == protocol.NetAddressType.LOOPBACK:
-        return False  # never over the loopback
-    if sum(c.message_size) > c.rate:
-        c.suppressed_count += 1
-        c.message_size[init.sv.framenum % state.RATE_MESSAGES] = 0
-        return True
-    return False
-
-
-def _next_demo_chunk() -> bytes | None:
-    """The next message of the demo the server plays; None at its end."""
-    if init.server.cvars.paused.value:
-        return b""
-
-    demofile = init.sv.demofile
-    try:
-        return q2demo.read_block(lambda size: filesystem.read_chunks(size, 1, demofile))
-    except FormatError:
-        printing.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
-        return None
-
-
-def _send_disconnect(c: state.Client) -> None:
-    """Drops a client whose reliable message overflowed."""
-    c.netchan.message.clear()
-    c.datagram.clear()
-    broadcast_printf(shared.PRINT_HIGH, "%s overflowed\n", c.name)
-    main.drop_client(c)
-    netchan.transmit(c.netchan, b"")
-
-
-def _playing_media() -> bool:
-    return init.sv.state in (SS.CINEMATIC, SS.DEMO, SS.PIC)
-
-
-def send_client_messages() -> None:
-    """Sends this frame's packet to every client in the game.
-
-    A demo server sends each client the demo's next message instead.
-    """
-    if init.sv.demofile and init.sv.state == SS.DEMO:
-        demo_msg = _next_demo_chunk()
-        if demo_msg is None:
-            _demo_completed()
-            return
-    else:
-        demo_msg = b""
-
-    for c in _clients():
-        if c.state == CS.FREE:
-            continue
-        if c.netchan.message.overflowed:
-            _send_disconnect(c)
-            continue
-        if _playing_media():
-            netchan.transmit(c.netchan, demo_msg)
-        elif c.state == CS.SPAWNED:
-            if not _rate_drop(c):
-                _send_client_datagram(c)
         # the clients not yet in the game get send_prep_client_messages()
 
 
-def send_prep_client_messages() -> None:
-    """Sends the reliable messages of the clients still connecting."""
-    if _playing_media():
-        return
-    for c in _clients():
-        if c.state in (CS.FREE, CS.SPAWNED):
-            continue
-        if c.netchan.message.overflowed:
-            _send_disconnect(c)
-            continue
-        if c.netchan.message.cursize or engine.frame_state.curtime - c.netchan.last_sent > 1000:
-            netchan.transmit(c.netchan, b"")  # the reliable part, if any
+class Sender:
+    """What the server sends its clients: prints, multicasts, sounds and each frame's messages."""
+
+    def __init__(self, server: "Server") -> None:
+        self.server = server
+
+    def _clients(self) -> list[state.Client]:
+        return self.server.persistent.clients[:self.server.maxclients]
+
+    def flush_redirect(self, target: int, text: str) -> None:
+        """Sends redirected console output to the rcon sender or the client."""
+        if target == state.Redirect.PACKET:
+            engine.netchan.out_of_band_print(protocol.NetSource.SERVER, engine.netchan.net_from,
+                                             "print\n" + text)
+        elif target == state.Redirect.CLIENT:
+            _write_print(self.server.client.netchan.message, shared.PRINT_HIGH, text)
+
+    def broadcast_printf(self, level: int, fmt: str, *args) -> None:
+        """Prints text on every client in the game (and a dedicated server's console)."""
+        text = ((fmt % args) if args else fmt)[:2047]
+
+        if engine.frame_cvars.dedicated.value:
+            # without the high (coloured) bit
+            printing.printf("%s", "".join(chr(ord(c) & 127) for c in text[:1023]))
+
+        for cl in self._clients():
+            if cl.state == CS.SPAWNED:
+                _write_print(cl.netchan.message, level, text)
+
+    def broadcast_command(self, fmt: str, *args) -> None:
+        """Runs a command on every client (e.g. ``changing``, ``reconnect``)."""
+        if not self.server.level.state.value:
+            return
+        text = ((fmt % args) if args else fmt)[:1023]
+        self.server.level.multicast.write_byte(protocol.SvcOp.STUFFTEXT)
+        self.server.level.multicast.write_string(text)
+        self.multicast(None, shared.Multicast.ALL_R)
+
+    def _client_leaf(self, client: state.Client) -> tuple[int, int]:
+        """The client's (area, cluster), worked out once a frame while it doesn't move."""
+        e = state.client_edict(client)
+        if (client.cached_framenum != self.server.level.framenum
+                or not vectors.vectors_equal(client.cached_origin, e.s.origin)):
+            client.cached_origin = [e.s.origin[0], e.s.origin[1], e.s.origin[2]]
+            client.cached_leafnum = engine.collision.point_leafnum(e.s.origin)
+            client.cached_area = engine.collision.leaf_area(client.cached_leafnum)
+            client.cached_cluster = engine.collision.leaf_cluster(client.cached_leafnum)
+            client.cached_framenum = self.server.level.framenum
+        return client.cached_area, client.cached_cluster
+
+    def multicast(self, origin, to) -> None:
+        """Sends sv.multicast to the clients it is for, then clears it.
+
+        ``MULTICAST_ALL`` goes to everyone (origin can be None), ``PVS`` to the
+        clients that may see origin, ``PHS`` to those that may hear it. The
+        ``_R`` kinds are reliable and also reach clients not yet in the game.
+        """
+        to = shared.Multicast(to)  # the game passes the enum's integer
+        if to not in _MULTICASTS:
+            printing.error(shared.ERR_FATAL, "%s: bad to:%i", "SV_Multicast", to.value)
+        reliable, which = _MULTICASTS[to]
+
+        sv = self.server.level
+        from_area = 0
+        mask = None
+        if which is not None:
+            leafnum = engine.collision.point_leafnum(origin)
+            from_area = engine.collision.leaf_area(leafnum)
+            cluster = engine.collision.leaf_cluster(leafnum)
+            world = engine.collision
+            mask = (world.cluster_phs if which == "phs" else world.cluster_pvs)(cluster)
+
+        data = bytes(sv.multicast.data[:sv.multicast.cursize])
+        if self.server.persistent.demofile:
+            self.server.persistent.demo_multicast.write(data)  # serverrecord keeps everything
+
+        for client in self._clients():
+            if client.state in (CS.FREE, CS.ZOMBIE):
+                continue
+            if client.state != CS.SPAWNED and not reliable:
+                continue
+            if mask is not None:
+                area, cluster = self._client_leaf(client)
+                origin = state.client_edict(client).s.origin
+                if not _reaches(cluster, area, origin, mask, from_area):
+                    continue
+            (client.netchan.message if reliable else client.datagram).write(data)
+
+        sv.multicast.clear()
+
+    def start_sound(self, origin, entity, channel: int, soundindex: int,
+                    volume: float, attenuation: float, timeofs: float) -> None:
+        """Plays a sound on an entity's channel, for the clients that can hear it.
+
+        An entity has eight channels (voice, weapon, feet...); channel 0 picks a
+        free one, the others replace what plays on them. Channel bit 8 sends
+        the sound to everyone, not only the PHS; an attenuation of 0 plays at
+        full volume everywhere (up to 4 fades fastest). timeofs (0 to 0.255 s)
+        starts the sound later in the frame. Without an origin the sound comes
+        from the entity (the centre of a brush model).
+        """
+        if volume < 0.0 or volume > 1.0:
+            printing.dprintf("%s: volume out of bounds [0-1]: %f\n", "SV_StartSound", volume)
+            volume = 1.0
+        if attenuation < 0.0 or attenuation > 4.0:
+            printing.dprintf("%s: attenuation out of bounds [0-4]: %f\n",
+                             "SV_StartSound", attenuation)
+            attenuation = 0.0
+        if timeofs < 0.0 or timeofs > 0.255:
+            printing.dprintf("%s: timeofs out of bounds [0-0.255]: %f\n",
+                             "SV_StartSound", timeofs)
+            timeofs = 0.0
+
+        ent = state.edict_number(entity)
+        if ent > SND_MAX_ENTNUM:
+            return
+
+        flags = protocol.SND_ENT  # always the entity number, for the channel overrides
+        if volume != protocol.DEFAULT_SOUND_PACKET_VOLUME:
+            flags |= protocol.SND_VOLUME
+        if attenuation != protocol.DEFAULT_SOUND_PACKET_ATTENUATION:
+            flags |= protocol.SND_ATTENUATION
+        # the client doesn't know brush models' odd origins, and an origin can
+        # be given
+        if (entity.svflags & edict.SVF_NOCLIENT or entity.solid == edict.SOLID_BSP
+                or origin is not None):
+            flags |= protocol.SND_POS
+        if timeofs:
+            flags |= protocol.SND_OFFSET
+
+        if origin is None:
+            origin = _sound_origin(entity)
+
+        msg = self.server.level.multicast
+        msg.write_byte(protocol.SvcOp.SOUND)
+        msg.write_byte(flags)
+        msg.write_byte(soundindex)
+        if flags & protocol.SND_VOLUME:
+            msg.write_byte(int(volume * 255))
+        if flags & protocol.SND_ATTENUATION:
+            msg.write_byte(int(attenuation * 64))
+        if flags & protocol.SND_OFFSET:
+            msg.write_byte(int(timeofs * 1000))
+        msg.write_short((ent << 3) | (channel & 7))
+        if flags & protocol.SND_POS:
+            msg.write_pos(origin)
+
+        # a sound that doesn't fade (radio chatter, voice-overs) goes to everyone
+        use_phs = not (channel & shared.CHAN_NO_PHS_ADD) and attenuation != shared.ATTN_NONE
+        if channel & shared.CHAN_RELIABLE:
+            to = shared.Multicast.PHS_R if use_phs else shared.Multicast.ALL_R
+        else:
+            to = shared.Multicast.PHS if use_phs else shared.Multicast.ALL
+        self.multicast(origin, to)
+
+    def _send_client_datagram(self, client: state.Client) -> None:
+        """Sends the client its frame and the multicasts collected for it."""
+        self.server.frames.build_client_frame(client)
+
+        msg = SizeBuffer()
+        msg.init(protocol.MAX_MSGLEN)
+        msg.allowoverflow = True
+
+        self.server.frames.write_frame_to_client(client, msg)
+
+        # the multicasts after the entities, so their entity references are current
+        if client.datagram.overflowed:
+            printing.dprintf("WARNING: datagram overflowed for %s\n", client.name)
+        else:
+            msg.write(bytes(client.datagram.data[:client.datagram.cursize]))
+        client.datagram.clear()
+
+        if msg.overflowed:
+            # it must leave room for the packet header
+            printing.dprintf("WARNING: msg overflowed for %s\n", client.name)
+            msg.clear()
+
+        engine.netchan.transmit(client.netchan, bytes(msg.data[:msg.cursize]))
+        # for the rate
+        client.message_size[self.server.level.framenum % state.RATE_MESSAGES] = msg.cursize
+
+    def _demo_completed(self) -> None:
+        if self.server.level.demofile:
+            filesystem.close_file(self.server.level.demofile)
+            self.server.level.demofile = 0
+        self.server.parser.next_server()
+
+    def _rate_drop(self, c: state.Client) -> bool:
+        """Whether the client is over its rate and gets no packet this frame."""
+        if c.netchan.remote_address.type == protocol.NetAddressType.LOOPBACK:
+            return False  # never over the loopback
+        if sum(c.message_size) > c.rate:
+            c.suppressed_count += 1
+            c.message_size[self.server.level.framenum % state.RATE_MESSAGES] = 0
+            return True
+        return False
+
+    def _next_demo_chunk(self) -> bytes | None:
+        """The next message of the demo the server plays; None at its end."""
+        if self.server.cvars.paused.value:
+            return b""
+
+        demofile = self.server.level.demofile
+        try:
+            return q2demo.read_block(lambda size: filesystem.read_chunks(size, 1, demofile))
+        except FormatError:
+            printing.error(shared.ERR_DROP, "SV_SendClientMessages: msglen > MAX_MSGLEN")
+            return None
+
+    def _send_disconnect(self, c: state.Client) -> None:
+        """Drops a client whose reliable message overflowed."""
+        c.netchan.message.clear()
+        c.datagram.clear()
+        self.broadcast_printf(shared.PRINT_HIGH, "%s overflowed\n", c.name)
+        self.server.drop_client(c)
+        engine.netchan.transmit(c.netchan, b"")
+
+    def _playing_media(self) -> bool:
+        return self.server.level.state in (SS.CINEMATIC, SS.DEMO, SS.PIC)
+
+    def send_client_messages(self) -> None:
+        """Sends this frame's packet to every client in the game.
+
+        A demo server sends each client the demo's next message instead.
+        """
+        if self.server.level.demofile and self.server.level.state == SS.DEMO:
+            demo_msg = self._next_demo_chunk()
+            if demo_msg is None:
+                self._demo_completed()
+                return
+        else:
+            demo_msg = b""
+
+        for c in self._clients():
+            if c.state == CS.FREE:
+                continue
+            if c.netchan.message.overflowed:
+                self._send_disconnect(c)
+                continue
+            if self._playing_media():
+                engine.netchan.transmit(c.netchan, demo_msg)
+            elif c.state == CS.SPAWNED:
+                if not self._rate_drop(c):
+                    self._send_client_datagram(c)
+
+    def send_prep_client_messages(self) -> None:
+        """Sends the reliable messages of the clients still connecting."""
+        if self._playing_media():
+            return
+        for c in self._clients():
+            if c.state in (CS.FREE, CS.SPAWNED):
+                continue
+            if c.netchan.message.overflowed:
+                self._send_disconnect(c)
+                continue
+            if (c.netchan.message.cursize
+                or engine.frame_state.curtime - c.netchan.last_sent > 1000):
+                engine.netchan.transmit(c.netchan, b"")  # the reliable part, if any

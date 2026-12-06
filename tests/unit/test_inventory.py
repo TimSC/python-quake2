@@ -31,20 +31,20 @@ def test_draw_inventory_lists_the_items(monkeypatch):
     monkeypatch.setattr(vid, "draw_char_scaled", lambda x, y, ch, scale: chars.append((y, ch)))
     monkeypatch.setattr(vid, "draw_pic_scaled", lambda *args: None)
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
-    monkeypatch.setattr(screen, "hud_scale", lambda: 1.0)
-    monkeypatch.setattr(screen, "dirty_screen", lambda: None)
-    keys = keyboard.Keys()
+    monkeypatch.setattr(main.client.screen, "hud_scale", lambda: 1.0)
+    monkeypatch.setattr(main.client.screen, "dirty_screen", lambda: None)
+    keys = keyboard.Keys(main.client)
     keys.bindings[256] = "use Shells"
     monkeypatch.setattr(main.client, "keys", keys)
     monkeypatch.setattr(keyboard, "key_name", lambda key: "K")
-    monkeypatch.setattr(main.cls, "realtime", 0)
+    monkeypatch.setattr(main.client.persistent, "realtime", 0)
     cl = state.ClientState()
-    monkeypatch.setattr(main, "cl", cl)
+    monkeypatch.setattr(main.client, "level", cl)
     cl.inventory[1], cl.inventory[2] = 50, 3
     cl.configstrings[shared.CS_ITEMS + 1] = "Shells"
     cl.configstrings[shared.CS_ITEMS + 2] = "Grenades"
     cl.frame.player_state.stats[shared.STAT_SELECTED_ITEM] = 1
-    cl_inventory.draw_inventory()
+    main.client.inventory.draw_inventory()
 
     lines = {}
     for y, ch in chars:

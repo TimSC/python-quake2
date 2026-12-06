@@ -9,18 +9,21 @@ audio device.
 
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from q2data import FormatError
 from q2data import wav as q2wav
-from quake2.client import main, state
+from quake2.client import state
 from quake2.client.sound import backend as sound_backend
 from quake2.client.sound import music, openal
 from quake2.client.sound.sfx import MAX_CHANNELS, Channel, PlaySound, Sfx, SfxCache, WavInfo
 from quake2.engine import filesystem, printing, protocol, shared, text, vectors
 from quake2.engine.engine import engine
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 
 # More sounds than a level can use, as nothing is freed during registration
 # until it's sure not to be needed
@@ -256,7 +259,8 @@ def _model_name(configstring: str | None) -> str:
 
 
 class SoundSystem:
-    def __init__(self) -> None:
+    def __init__(self, client: "Client") -> None:
+        self.client = client
         self.cvars: SoundCvars | None = None  # registered by init
         self.backend: sound_backend.SoundBackend | None = None  # while running
         self.channels = [Channel() for _ in range(MAX_CHANNELS)]
@@ -387,8 +391,8 @@ class SoundSystem:
     def _register_sexed(self, entity: int, base: str) -> Sfx | None:
         """A player's sound ("*name") of the player's model, or the male one."""
         configstring = None
-        if 0 < entity <= main.client.max_clients():
-            configstring = main.cl.configstrings[shared.CS_PLAYERSKINS + entity - 1]
+        if 0 < entity <= self.client.max_clients():
+            configstring = self.client.level.configstrings[shared.CS_PLAYERSKINS + entity - 1]
         model = _model_name(configstring) or "male"  # if we can't tell, they're male
         sexed = f"#players/{model}/{base[1:]}"[:shared.MAX_QPATH - 1]
         sfx = self._find(sexed)
@@ -426,7 +430,7 @@ class SoundSystem:
     def pick_channel(self, entity: int, entity_channel: int) -> Channel | None:
         """A channel for a sound: the one the entity's channel plays on, or
         the one closest to its end (not the player's for another entity's)."""
-        player = main.cl.player_number + 1
+        player = self.client.level.player_number + 1
         if entity_channel < 0:
             printing.error(shared.ERR_DROP, "%s: entchannel<0", "S_PickChannel")
         first_to_die = -1
@@ -495,7 +499,7 @@ class SoundSystem:
             return
         assert self.cvars is not None
         # -1 is local (the menus)
-        if entity < -1 or entity >= len(main.client.entities):
+        if entity < -1 or entity >= len(self.client.entities):
             return
         if sfx.name[0] == "*":
             sfx = self._register_sexed(entity, sfx.name)
@@ -568,14 +572,15 @@ class SoundSystem:
     def build_sound_list(self) -> list[int]:
         """The sound of each entity in the frame (s_ambient 2 keeps only the
         visible ones', 3 only the player's)."""
+        cl = self.client.level
         assert self.cvars is not None
         ambient = self.cvars.ambient.value
-        player = main.cl.player_number + 1
-        frame = main.cl.frame
+        player = cl.player_number + 1
+        frame = cl.frame
         sounds = []
         for i in range(min(frame.num_entities, state.MAX_CL_ENTNUM + 1)):
             num = (frame.parse_entities + i) & (state.MAX_PARSE_ENTITIES - 1)
-            ent = main.client.parse_entities[num]
+            ent = self.client.parse_entities[num]
             if (ambient == 2 and not ent.modelindex) or (ambient == 3 and ent.number != player):
                 sounds.append(0)
             else:
@@ -613,11 +618,11 @@ class SoundSystem:
         """Where a brush model entity's sound comes from (doors, lifts...): its
         model's centre, or with s_bsp_soundpos 2 its nearest point. None for
         other entities."""
-        if entity < 0 or entity >= len(main.client.entities):
+        if entity < 0 or entity >= len(self.client.entities):
             return None
-        ent = main.client.entities[entity]
+        ent = self.client.entities[entity]
         index = ent.current.modelindex
-        model = main.cl.model_clip[index] if 0 < index < shared.MAX_MODELS else None
+        model = self.client.level.model_clip[index] if 0 < index < shared.MAX_MODELS else None
         if not model:
             return None
         if not self._bsp_sound_pos:
@@ -642,8 +647,8 @@ class SoundSystem:
         origin = self._bsp_entity_sound_origin(entity, self.listener.origin)
         if origin is not None:
             return origin
-        if 0 <= entity < len(main.client.entities):
-            return np.array(main.client.entities[entity].lerp_origin, dtype=np.float32)
+        if 0 <= entity < len(self.client.entities):
+            return np.array(self.client.entities[entity].lerp_origin, dtype=np.float32)
         return np.zeros(3, np.float32)
 
     # ------------------------------------------------------- commands
@@ -657,7 +662,7 @@ class SoundSystem:
                 printing.printf("Bad filename %s\n", name)
                 return
             sfx = self.register(name)
-            self.start_sound(None, main.cl.player_number + 1, 0, sfx, 1.0, 1.0, 0)
+            self.start_sound(None, self.client.level.player_number + 1, 0, sfx, 1.0, 1.0, 0)
 
     def _list_command(self) -> None:
         """soundlist: the sounds, loaded or not."""
@@ -715,7 +720,7 @@ class SoundSystem:
         # OpenAL is the only backend (client/sound/backend.py): without it,
         # no sound
         if engine.cvars.get("s_openal", "1", shared.CVAR_ARCHIVE).value:
-            self.backend = openal.OpenALBackend.start()
+            self.backend = openal.OpenALBackend.start(self)
         if self.backend is None:
             printing.printf(
                 "SDL audio backend is not available, there is no software mixer.\n")
@@ -725,7 +730,7 @@ class SoundSystem:
         self.painted_time = 0
         self.max_used = 0
         self.active = True
-        main.client.music.init()
+        self.client.music.init()
         # Yamagi prints the software mixer's rate: 0 with OpenAL
         printing.printf("Sound sampling rate: %i\n", 0)
         self.stop_all_sounds()
@@ -736,7 +741,7 @@ class SoundSystem:
             return
         assert self.backend is not None
         self.stop_all_sounds()
-        main.client.music.shutdown()
+        self.client.music.shutdown()
         for sfx in self.known_sfx[:self.num_sfx]:
             if sfx.name:
                 self.backend.delete_sfx(sfx)

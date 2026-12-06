@@ -8,6 +8,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import items
 from quake2.game import local
 
@@ -33,7 +34,6 @@ def game(monkeypatch):
         dprintf=lambda fmt, *a: log.append(("dprint", fmt % a)),
         linkentity=lambda ent: None, configstring=lambda index, text: None,
         error=lambda fmt, *a: log.append(("error", fmt % a)))
-    main = items.main
     for name, value in (("gi", gi), ("level", SimpleNamespace(time=10.0, framenum=100,
                                                                power_cubes=0)),
                         ("deathmatch", SimpleNamespace(value=0)),
@@ -42,10 +42,10 @@ def game(monkeypatch):
                         ("skill", SimpleNamespace(value=1))):
         monkeypatch.setattr(main.game, name, value, raising=False)
     monkeypatch.setattr(items.commands, "validate_selected_item", lambda client: None)
-    monkeypatch.setattr(items.utils, "free_edict", lambda ent: log.append(("free", ent)))
-    monkeypatch.setattr(items.utils, "use_targets", lambda ent, activator: None)
+    monkeypatch.setattr(items.utils, "free_edict", lambda game, ent: log.append(("free", ent)))
+    monkeypatch.setattr(items.utils, "use_targets", lambda game, ent, activator: None)
     monkeypatch.setattr(items, "items", items.ItemList())
-    items.set_item_names()
+    items.set_item_names(main.game)
     return SimpleNamespace(log=log, main=main)
 
 
@@ -111,23 +111,23 @@ def test_ammo_up_to_the_maximum(game):
 
 def test_better_armor_salvages_the_old(game):
     ent = player(Jacket_Armor=40)
-    assert items.touch_item(item_entity("Combat Armor"), ent, None, None) is None
+    assert items.touch_item(main.game, item_entity("Combat Armor"), ent, None, None) is None
     inventory = ent.client.pers.inventory
     # 50 + 40 * 0.3 / 0.6, the jacket armor gone
     assert inventory[index("Combat Armor")] == pytest.approx(70)
     assert inventory[index("Jacket Armor")] == 0
     assert items.armor_index(ent) == index("Combat Armor")
     # worse armor adds what it's worth, up to the maximum (100)
-    items.pickup_armor(item_entity("Jacket Armor"), ent)
+    items.pickup_armor(main.game, item_entity("Jacket Armor"), ent)
     assert inventory[index("Combat Armor")] == pytest.approx(70 + 25 * 0.3 / 0.6)
     # a shard adds two to the armor worn
-    items.pickup_armor(item_entity("Armor Shard"), ent)
+    items.pickup_armor(main.game, item_entity("Armor Shard"), ent)
     assert inventory[index("Combat Armor")] == pytest.approx(84.5)
 
 
 def test_the_pack_raises_the_limits(game):
     ent = player(Bullets=190)
-    assert items.pickup_pack(item_entity("Ammo Pack"), ent)
+    assert items.pickup_pack(main.game, item_entity("Ammo Pack"), ent)
     pers = ent.client.pers
     assert (pers.max_bullets, pers.max_rockets, pers.max_slugs) == (300, 100, 100)
     assert pers.inventory[index("Bullets")] == 240
@@ -141,7 +141,7 @@ def test_the_pack_raises_the_limits(game):
 def test_health_sounds_by_size(game, count, sound):
     ent = player()
     ent.health = 50
-    items.touch_item(item_entity("Health", count=count, style=items.HEALTH_IGNORE_MAX),
+    items.touch_item(main.game, item_entity("Health", count=count, style=items.HEALTH_IGNORE_MAX),
                        ent, None, None)
     assert ("sound", sound) in game.log and ent.health == 50 + count
 
@@ -152,11 +152,11 @@ def test_a_dropped_quad_keeps_its_time(game):
     # a dead player's (dropped, and the player's)
     quad = item_entity("Quad Damage", spawnflags=local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM,
                        nextthink=22.0)
-    items.touch_item(quad, ent, None, None)
+    items.touch_item(main.game, quad, ent, None, None)
     # used at once, with the 12 seconds it had left
     assert ent.client.quad_framenum == 100 + 120
     assert ent.client.pers.inventory[index("Quad Damage")] == 0
-    items.use_quad(ent, items.find_item("Quad Damage"))
+    items.use_quad(main.game, ent, items.find_item("Quad Damage"))
     assert ent.client.quad_framenum == 220 + items.POWERUP_FRAMES
 
 
@@ -164,9 +164,9 @@ def test_coop_keeps_the_keys_in_place(game):
     game.main.game.coop.value = 1
     ent = player()
     key = item_entity("Blue Key")
-    assert items.pickup_key(key, ent)
-    assert not items.pickup_key(key, ent)  # one each
-    items.touch_item(key, player(), None, None)
+    assert items.pickup_key(main.game, key, ent)
+    assert not items.pickup_key(main.game, key, ent)  # one each
+    items.touch_item(main.game, key, player(), None, None)
     assert ("free", key) not in game.log
 
 
@@ -178,7 +178,7 @@ def test_the_precache_string():
 
 def test_bad_precache_strings_are_errors(game):
     item = items.Item("thing", precaches="a.wav  b.md2")
-    items.precache_item(item)
+    items.precache_item(main.game, item)
     assert ("error", "PrecacheItem: thing has bad precache string") in game.log
 
 
@@ -188,6 +188,6 @@ def test_infinite_ammo_takes_away_ammo(game, name, kept):
     game.main.game.deathmatch.value = 1
     game.main.game.dmflags.value = shared.DF_INFINITE_AMMO
     ent = item_entity(name)
-    items.spawn_item(ent, ent.item)
+    items.spawn_item(main.game, ent, ent.item)
     # as the C: the hand grenades, ammo and a weapon, stay
     assert (("free", ent) not in game.log) == kept

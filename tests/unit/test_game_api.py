@@ -5,11 +5,12 @@ import dataclasses
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.game import api, main
-from quake2.server import game_imports
+from quake2.server import context
+from quake2.server import main as server_main
 
 
 def test_the_server_fills_every_import():
-    imports = game_imports._game_imports()
+    imports = server_main.server.game_interface._game_imports()
     assert [f.name for f in dataclasses.fields(imports) if getattr(imports, f.name) is None] == []
 
 

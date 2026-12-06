@@ -4,10 +4,8 @@ the view's matrices, the flash, and the entry points the client calls.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-import functools
 import math
 from dataclasses import dataclass, field
-from enum import IntEnum
 from typing import Any
 
 import numpy as np
@@ -26,6 +24,7 @@ from quake2.client.renderer.gl1 import (
     entities,
     image,
     lightmap,
+    mesh,
     misc,
     model,
     qgl,
@@ -37,93 +36,16 @@ from quake2.client.renderer.gl1 import (
 from quake2.client.renderer.gl1 import light as gl1_light
 from quake2.client.renderer.gl1 import surf as gl1_surf
 from quake2.client.renderer.gl1 import warp as gl1_warp
+from quake2.client.renderer.gl1.state import (
+    INTERLEAVED,
+    Config,
+    State,
+    StereoMode,
+    VideoSize,
+    special_buffer,
+    vector,
+)
 from quake2.engine import printing, protocol, shared, text, vectors
-
-REF_VERSION = "Yamagi Quake II OpenGL Refresher"
-BEAM_SEGMENTS = 6
-NPOT_EXTENSION = "GL_ARB_texture_non_power_of_two"
-
-
-class StereoMode(IntEnum):
-    """gl1_stereo's values."""
-
-    NONE = 0
-    OPENGL = 1
-    ANAGLYPH = 2
-    ROW_INTERLEAVED = 3
-    COLUMN_INTERLEAVED = 4
-    PIXEL_INTERLEAVED = 5
-    SPLIT_HORIZONTAL = 6
-    SPLIT_VERTICAL = 7
-
-
-INTERLEAVED = (StereoMode.ROW_INTERLEAVED, StereoMode.COLUMN_INTERLEAVED,
-               StereoMode.PIXEL_INTERLEAVED)
-
-
-class SpecialBuffer(IntEnum):
-    """What a stereo mode needs of the context: changing between modes that
-    need different ones restarts the video."""
-
-    NONE = 0
-    STEREO = 1
-    STENCIL = 2
-
-
-def special_buffer(stereo_mode: float) -> SpecialBuffer:
-    if stereo_mode == StereoMode.OPENGL:
-        return SpecialBuffer.STEREO
-    if stereo_mode in INTERLEAVED:
-        return SpecialBuffer.STENCIL
-    return SpecialBuffer.NONE
-
-
-@dataclass(slots=True)
-class VideoSize:
-    """The window's drawable size (the C's vid)."""
-
-    width: int = 0
-    height: int = 0
-
-
-@dataclass(slots=True)
-class Config:
-    """What the GL context offers (and what is used of it)."""
-
-    renderer_string: str = ""
-    vendor_string: str = ""
-    version_string: str = ""
-    extensions_string: str = ""
-    num_extensions: int = 0
-    major_version: int = 0
-    minor_version: int = 0
-    anisotropic: bool = False
-    npot_textures: bool = False
-    paletted_texture: bool = False
-    point_parameters: bool = False
-    multitexture: bool = False
-    # gl1_tilerendering, for tile-based GPUs (embedded, mobile): copies of
-    # the lightmaps, and a whole clear each frame
-    tile_rendering: bool = False
-    max_anisotropy: float = 0.0
-
-
-@dataclass(slots=True)
-class State:
-    """The renderer's GL state."""
-
-    inverse_intensity: float = 0.0
-    sw_gamma: float = 1.0  # always 1 with the window's hardware gamma
-    minlight_set: bool = False  # gl1_minlight > 0
-    prev_mode: int = 0  # the last mode that worked
-    table_16_to_8: Any = None  # pics/16to8.dat, for paletted textures
-    lightmap_textures: int = 0  # the first lightmap's texture
-    current_textures: list[int] = field(default_factory=lambda: [0, 0])  # on each unit
-    current_tmu: int = 0
-    current_target: int = 0
-    camera_separation: float = 0.0
-    stereo_mode: int = StereoMode.NONE
-    stencil: bool = False  # whether there's a stencil buffer
 
 
 @dataclass(slots=True)
@@ -279,10 +201,6 @@ _CVARS = (
 )
 
 
-def vector() -> np.ndarray:
-    return np.zeros(3, dtype=np.float32)
-
-
 @dataclass(slots=True)
 class View:
     """The world and the frame being drawn: the refdef, where the view is,
@@ -311,10 +229,13 @@ class View:
     alias_polys: int = 0
 
 
-class Gl1Renderer:
-    """The gl1 renderer's state: one for each time the renderer is loaded
-    (Yamagi loads it as a library, so a restart starts from nothing). The
-    renderer's functions take it as ``r``."""
+class Gl1Renderer(startup.StartUp, sdl.Window, model.Models, image.Images, lightmap.Lightmaps,
+                  gl1_surf.Surfaces, gl1_warp.Warps, mesh.MeshDrawing, entities.EntityDrawing,
+                  gl1_light.Lighting, draw.Drawing, misc.Misc, stereo.Stereo):
+    """The gl1 renderer: its state, and its methods, which each module adds
+    as a mixin (the images', the surfaces', the 2D drawing's, ...). One is
+    made each time the renderer is loaded (Yamagi loads it as a library, so
+    a restart starts from nothing)."""
 
     def __init__(self, imports: Any) -> None:
         self.ri = imports  # the client's imports (get_ref_api's)
@@ -365,391 +286,381 @@ class Gl1Renderer:
         self.tile_changes = gl1_surf.TileChanges()
 
         self.models = model_cache.ModelCache(model_cache.ModelHooks(
-            find_image=functools.partial(image.find_image, self),
+            find_image=self.find_image,
             notexture=lambda: self.notexture,
             subdivide_surface=gl1_warp.subdivide_surface,
             fix_surface_sky=lambda: bool(self.cvars.r_fixsurfsky.value),
-            begin_lightmaps=functools.partial(lightmap.begin_building_lightmaps, self),
-            create_surface_lightmap=functools.partial(lightmap.create_surface_lightmap, self),
+            begin_lightmaps=self.begin_building_lightmaps,
+            create_surface_lightmap=self.create_surface_lightmap,
             build_polygon=lightmap.build_polygon_from_surface,
-            end_lightmaps=functools.partial(lightmap.end_building_lightmaps, self),
+            end_lightmaps=self.end_building_lightmaps,
             load_file=lambda name: self.ri.load_file(name),
             free_file=lambda buf: self.ri.free_file(buf),
             cvar_get=lambda *args: self.ri.cvar_get(*args),
         ))
 
+    def register_cvars(self) -> None:
+        """The cvars and the commands."""
+        for name, cvar_name, default, flags in _CVARS:
+            setattr(self.cvars, name, self.ri.cvar_get(cvar_name, default, flags))
+        self.ri.add_command("imagelist", self.image_list_command)
+        self.ri.add_command("screenshot", self.screenshot)
+        self.ri.add_command("modellist", self.model_list_command)
+        self.ri.add_command("gl_strings", self.strings_command)
 
-def register_cvars(r: "Gl1Renderer") -> None:
-    """The cvars and the commands."""
-    for name, cvar_name, default, flags in _CVARS:
-        setattr(r.cvars, name, r.ri.cvar_get(cvar_name, default, flags))
-    r.ri.add_command("imagelist", functools.partial(image.image_list_command, r))
-    r.ri.add_command("screenshot", functools.partial(misc.screenshot, r))
-    r.ri.add_command("modellist", functools.partial(model.model_list_command, r))
-    r.ri.add_command("gl_strings", functools.partial(strings_command, r))
+    def strings_command(self) -> None:
+        """gl_strings"""
+        self.print_strings(True)
 
+    def poly_blend(self) -> None:
+        """The flash (the refdef's blend) over the view."""
+        if not self.cvars.gl_polyblend.value or not self.view.blend[3]:
+            return
+        GL.glDisable(GL.GL_ALPHA_TEST)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glDisable(GL.GL_TEXTURE_2D)
+        GL.glLoadIdentity()
+        GL.glRotatef(-90, 1, 0, 0)  # z up
+        GL.glRotatef(90, 0, 0, 1)
+        blend = self.view.blend
+        GL.glColor4f(blend[0], blend[1], blend[2], blend[3])
+        entities.draw_arrays(GL.GL_TRIANGLE_FAN, 4, _FLASH_QUAD)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_TEXTURE_2D)
+        GL.glEnable(GL.GL_ALPHA_TEST)
+        GL.glColor4f(1, 1, 1, 1)
 
-def strings_command(r: "Gl1Renderer") -> None:
-    """gl_strings"""
-    misc.print_strings(r, True)
+    def reset_clear_color(self) -> None:
+        if self.config.tile_rendering and not self.cvars.r_clear.value:
+            GL.glClearColor(0, 0, 0, 0.5)
+        else:
+            GL.glClearColor(1, 0, 0.5, 0.5)
+
+    def _other_cluster(self, point: np.ndarray) -> None:
+        """The point's cluster as the second, when it's in a different one that
+        isn't solid."""
+        leaf = files_models.point_in_leaf(point, self.view.world_model.nodes[0])
+        if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != self.view.cluster2:
+            self.view.cluster2 = leaf.cluster
+
+    def setup_frame(self) -> None:
+        """The view's vectors and PVS clusters, the flash and the frame's
+        counts; clears the view of a refdef without a world (the player menu's
+        model)."""
+        refdef = self.view.refdef
+        self.view.frame_count += 1
+        self.view.origin[:] = refdef.vieworg
+        vectors.angle_vectors(refdef.viewangles, self.view.forward, self.view.right, self.view.up)
+
+        if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            if self.view.world_model is None:
+                printing.error(shared.ERR_DROP, "R_SetupFrame: bad world model")
+                return
+            self.view.old_cluster = self.view.cluster
+            self.view.old_cluster2 = self.view.cluster2
+            leaf = files_models.point_in_leaf(self.view.origin, self.view.world_model.nodes[0])
+            self.view.cluster = self.view.cluster2 = leaf.cluster
+            # also the cluster a little below (in the open) or above, so that
+            # crossing solid water doesn't draw wrong
+            point = self.view.origin.copy()
+            point[2] += -16 if not leaf.contents else 16
+            self._other_cluster(point)
+
+        for i in range(3):
+            self.view.blend[i] = refdef.blend[i] * self.state.sw_gamma
+        self.view.blend[3] = refdef.blend[3]
+        self.view.brush_polys = 0
+        self.view.alias_polys = 0
+
+        if refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            GL.glEnable(GL.GL_SCISSOR_TEST)
+            GL.glClearColor(0.3, 0.3, 0.3, 1)
+            GL.glScissor(refdef.x, self.vid.height - refdef.height - refdef.y, refdef.width,
+                         refdef.height)
+            GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+            self.reset_clear_color()
+            GL.glDisable(GL.GL_SCISSOR_TEST)
+
+    def set_perspective(self, fov_y: float) -> None:
+        """glFrustum for the field of view (gluPerspective's), wobbling under
+        water with gl1_waterwarp, and shifted for the stereo eye."""
+        refdef = self.view.refdef
+        z_near = vectors.larger(self.cvars.gl_znear.value, 0.1)
+        z_far = 8192.0 if self.cvars.r_farsee.value else 4096.0
+        aspect = refdef.width / refdef.height
+        y_max = z_near * math.tan(fov_y * math.pi / 360.0)
+        x_max = y_max * aspect
+        waterwarp = self.cvars.gl1_waterwarp.value
+        if refdef.rdflags & shared.RDF_UNDERWATER and waterwarp:
+            warp = math.sin(refdef.time * 1.5) * 0.03 * waterwarp
+            y_max *= 1.0 - warp
+            x_max *= 1.0 + warp
+        y_min = -y_max
+        x_min = -x_max
+        if self.state.camera_separation:
+            convergence = self.cvars.gl1_stereo_convergence.value
+            separation = -convergence * (2 * self.state.camera_separation) / z_near
+            x_min += separation
+            x_max += separation
+        GL.glFrustum(x_min, x_max, y_min, y_max, z_near, z_far)
+
+    def setup_gl(self) -> None:
+        """The viewport (half of it for a split stereo eye), the projection and
+        the view's matrix, and the 3D state."""
+        refdef = self.view.refdef
+        x = math.floor(refdef.x * self.vid.width / self.vid.width)
+        x2 = math.ceil((refdef.x + refdef.width) * self.vid.width / self.vid.width)
+        y = math.floor(self.vid.height - refdef.y * self.vid.height / self.vid.height)
+        height = self.vid.height
+        y2 = math.ceil(height - (refdef.y + refdef.height) * height / height)
+        w = x2 - x
+        h = y - y2
+        left_eye, split_tb, split_lr = self.split_stereo()
+        if split_lr:
+            w = int(w / 2)
+            x = int(x / 2) if left_eye else int((x + self.vid.width) / 2)
+        if split_tb:
+            h = int(h / 2)
+            y2 = int((y2 + self.vid.height) / 2) if left_eye else int(y2 / 2)
+        GL.glViewport(x, y2, w, h)
+
+        GL.glMatrixMode(GL.GL_PROJECTION)
+        GL.glLoadIdentity()
+        self.set_perspective(refdef.fov_y)
+        GL.glCullFace(GL.GL_FRONT)
+
+        # z up, turned by the view's angles, moved to its origin
+        GL.glMatrixMode(GL.GL_MODELVIEW)
+        GL.glLoadIdentity()
+        GL.glRotatef(-90, 1, 0, 0)
+        GL.glRotatef(90, 0, 0, 1)
+        angles = refdef.viewangles
+        GL.glRotatef(-angles[2], 1, 0, 0)
+        GL.glRotatef(-angles[0], 0, 1, 0)
+        GL.glRotatef(-angles[1], 0, 0, 1)
+        origin = refdef.vieworg
+        GL.glTranslatef(-origin[0], -origin[1], -origin[2])
+        GL.glGetFloatv(GL.GL_MODELVIEW_MATRIX, self.view.world_matrix)
+
+        if self.cvars.r_cull.value:
+            GL.glEnable(GL.GL_CULL_FACE)
+        else:
+            GL.glDisable(GL.GL_CULL_FACE)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_ALPHA_TEST)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def clear(self) -> None:
+        """Clears what needs it (the stencil for the interleaved stereo modes
+        and the shadows) and sets the depth range: with gl1_ztrick, half of it
+        each frame in turn, without clearing the depth."""
+        flags = 0
+        depth_func = GL.GL_LEQUAL
+        if self.cvars.r_clear.value:  # it breaks the stereo modes; the user's choice
+            flags |= GL.GL_COLOR_BUFFER_BIT
+        # no stencil shadows in the interleaved modes ("wallhack")
+        if self.state.stereo_mode in INTERLEAVED:
+            GL.glClearStencil(0)
+            flags |= GL.GL_STENCIL_BUFFER_BIT
+        elif (self.cvars.r_shadows.value and self.state.stencil
+              and self.cvars.gl1_stencilshadow.value):
+            GL.glClearStencil(1)
+            flags |= GL.GL_STENCIL_BUFFER_BIT
+
+        if self.cvars.gl1_ztrick.value:
+            self.view.ztrick_frame += 1
+            if self.view.ztrick_frame & 1:
+                self.view.depth_min = 0
+                self.view.depth_max = 0.49999
+            else:
+                self.view.depth_min = 1
+                self.view.depth_max = 0.5
+                depth_func = GL.GL_GEQUAL
+        else:
+            flags |= GL.GL_DEPTH_BUFFER_BIT
+            self.view.depth_min = 0
+            self.view.depth_max = 1
+
+        if self.config.tile_rendering:
+            flags |= GL.GL_STENCIL_BUFFER_BIT
+            if self.state.stereo_mode == StereoMode.NONE:
+                flags |= GL.GL_COLOR_BUFFER_BIT
+        if flags:
+            GL.glClear(flags)
+        GL.glDepthFunc(depth_func)
+        GL.glDepthRange(self.view.depth_min, self.view.depth_max)
+        if self.cvars.gl_zfix.value:
+            if self.view.depth_max > self.view.depth_min:
+                GL.glPolygonOffset(0.05, 1)
+            else:
+                GL.glPolygonOffset(-0.05, -1)
+
+    def set_gl_2d(self) -> None:
+        """Drawing in 2D: the window (or the stereo eye's half), in its pixels."""
+        left_eye, split_tb, split_lr = self.split_stereo()
+        x, y, w, h = 0, 0, self.vid.width, self.vid.height
+        if split_lr:
+            w = int(w / 2)
+            x = 0 if left_eye else w
+        if split_tb:
+            h = int(h / 2)
+            y = h if left_eye else 0
+        GL.glViewport(x, y, w, h)
+        GL.glMatrixMode(GL.GL_PROJECTION)
+        GL.glLoadIdentity()
+        GL.glOrtho(0, self.vid.width, self.vid.height, 0, -99999, 99999)
+        GL.glMatrixMode(GL.GL_MODELVIEW)
+        GL.glLoadIdentity()
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glDisable(GL.GL_CULL_FACE)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_ALPHA_TEST)
+        GL.glColor4f(1, 1, 1, 1)
+
+    def render_view(self, refdef: Any) -> None:
+        self.begin_stereo_eye()
+        if self.cvars.r_norefresh.value:
+            return
+        self.view.refdef = refdef.copy()
+        if (self.view.world_model is None
+            and not self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL):
+            printing.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
+        r_speeds = self.cvars.r_speeds.value
+        if r_speeds:
+            self.view.brush_polys = 0
+            self.view.alias_polys = 0
+
+        self.push_dlights()
+        if self.cvars.gl_finish.value:
+            GL.glFinish()
+        self.setup_frame()
+        files_surf.set_frustum(self.view.up, self.view.forward, self.view.right, self.view.origin,
+                               self.view.refdef.fov_x, self.view.refdef.fov_y, self.view.frustum)
+        self.setup_gl()
+        self.mark_leaves()  # here, so that it's known whether the view is in water
+        self.draw_world()
+        self.draw_entities()
+        self.render_dlights()
+        self.draw_particles()
+        self.draw_alpha_surfaces()
+        self.poly_blend()
+
+        if r_speeds:
+            printing.printf(f"{self.view.brush_polys:4d} wpoly {self.view.alias_polys:4d} epoly "
+                            f"{self.c_visible_textures} tex "
+                            f"{self.c_visible_lightmaps} lmaps\n")
+        self.end_stereo_eye()
+
+    def set_light_level(self) -> None:
+        """r_lightlevel, for the server: the brightest of the light at the
+        view (as the software renderer's mono value)."""
+        if self.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
+            return
+        light = vector()
+        light[:] = self.light_point(None, self.view.refdef.vieworg)
+        if light[0] > light[1]:
+            brightest = light[0] if light[0] > light[2] else light[2]
+        else:
+            brightest = light[1] if light[1] > light[2] else light[2]
+        self.cvars.r_lightlevel.value = 150 * brightest
+
+    def render_frame(self, refdef: Any) -> None:
+        self.buffer.apply()  # the batched 2D first (the player menu's model)
+        self.render_view(refdef)
+        self.set_light_level()
+        self.set_gl_2d()
+
+    def begin_frame(self, camera_separation: float) -> None:
+        """The stereo eye, what the changed cvars change, then 2D and a clear
+        screen."""
+        self.state.camera_separation = camera_separation
+        # a stereo mode needing other buffers needs a vid_restart
+        stereo = self.cvars.gl1_stereo.value
+        if self.state.stereo_mode != stereo:
+            if special_buffer(self.state.stereo_mode) == special_buffer(stereo):
+                self.state.stereo_mode = int(stereo)
+            else:
+                printing.printf("stereo supermode changed, restarting video!\n")
+                self.ri.execute_text(protocol.EXEC_APPEND, "vid_restart\n")
+
+        if self.cvars.vid_gamma.modified:
+            self.cvars.vid_gamma.modified = False
+            self.update_gamma()
+
+        # overbright bits: 0, 1, 2 or 4
+        overbright = self.cvars.gl1_overbrightbits
+        if overbright.modified:
+            value = vectors.clamp(int(overbright.value), 0, 4)
+            if value == 3:
+                value = 2
+            self.ri.cvar_set_value("gl1_overbrightbits", value)
+            overbright.modified = False
+
+        self.set_gl_2d()
+
+        square = self.cvars.gl1_particle_square
+        if square.modified:
+            if self.config.point_parameters:
+                # GL_POINT_SMOOTH isn't in some drivers (Mesa's i915); square
+                # points are no problem for Quake II
+                if square.value:
+                    GL.glDisable(GL.GL_POINT_SMOOTH)
+                else:
+                    GL.glEnable(GL.GL_POINT_SMOOTH)
+            else:
+                # the particles are textured triangles: their texture changes
+                self.init_particle_texture()
+            square.modified = False
+
+        draw_buffer = self.cvars.gl_drawbuffer
+        if draw_buffer.modified:
+            draw_buffer.modified = False
+            if self.state.camera_separation == 0 or self.state.stereo_mode != StereoMode.OPENGL:
+                front = text.caseless_equal(draw_buffer.string, "GL_FRONT")
+                GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
+
+        cvars = self.cvars
+        filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,
+                     cvars.r_lerp_list, cvars.r_2d_unfiltered, cvars.r_videos_unfiltered)
+        if (cvars.gl_texturemode.modified
+            or (self.config.anisotropic and cvars.r_anisotropic.modified)
+                or any(cvar.modified for cvar in filtering[2:])):
+            self.texture_mode(self.cvars.gl_texturemode.string)
+            for cvar in filtering:
+                cvar.modified = False
+        if self.cvars.gl1_texturealphamode.modified:
+            self.texture_alpha_mode(self.cvars.gl1_texturealphamode.string)
+            self.cvars.gl1_texturealphamode.modified = False
+        if self.cvars.gl1_texturesolidmode.modified:
+            self.texture_solid_mode(self.cvars.gl1_texturesolidmode.string)
+            self.cvars.gl1_texturesolidmode.modified = False
+        if self.cvars.r_vsync.modified:
+            self.cvars.r_vsync.modified = False
+            self.set_vsync()
+
+        self.clear()
+
+    def set_palette(self, palette: Any) -> None:
+        """The palette for the raw (cinematic) pictures: the given one (through
+        the gamma table), or the game's for None; and a black screen."""
+        rgba = np.empty((256, 4), dtype=np.uint8)
+        if palette is not None:
+            gamma = np.frombuffer(bytes(self.gamma_table), dtype=np.uint8)
+            rgba[:, :3] = gamma[np.frombuffer(bytes(palette[:768]), dtype=np.uint8).reshape(256,
+                                                                                            3)]
+        else:
+            rgba[:, :3] = np.array(self.palette, dtype=np.uint8)[:, :3]
+        rgba[:, 3] = 0xFF
+        self.raw_palette[:] = rgba.view("<u4").ravel().tolist()
+        self.set_texture_palette(self.raw_palette)
+        GL.glClearColor(0, 0, 0, 0)
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        self.reset_clear_color()
 
 
 _FLASH_QUAD = np.array([(10, 100, 100), (10, -100, 100), (10, -100, -100), (10, 100, -100)],
                        dtype=np.float32)
-
-
-def poly_blend(r: "Gl1Renderer") -> None:
-    """The flash (the refdef's blend) over the view."""
-    if not r.cvars.gl_polyblend.value or not r.view.blend[3]:
-        return
-    GL.glDisable(GL.GL_ALPHA_TEST)
-    GL.glEnable(GL.GL_BLEND)
-    GL.glDisable(GL.GL_DEPTH_TEST)
-    GL.glDisable(GL.GL_TEXTURE_2D)
-    GL.glLoadIdentity()
-    GL.glRotatef(-90, 1, 0, 0)  # z up
-    GL.glRotatef(90, 0, 0, 1)
-    blend = r.view.blend
-    GL.glColor4f(blend[0], blend[1], blend[2], blend[3])
-    entities.draw_arrays(GL.GL_TRIANGLE_FAN, 4, _FLASH_QUAD)
-    GL.glDisable(GL.GL_BLEND)
-    GL.glEnable(GL.GL_TEXTURE_2D)
-    GL.glEnable(GL.GL_ALPHA_TEST)
-    GL.glColor4f(1, 1, 1, 1)
-
-
-def reset_clear_color(r: "Gl1Renderer") -> None:
-    if r.config.tile_rendering and not r.cvars.r_clear.value:
-        GL.glClearColor(0, 0, 0, 0.5)
-    else:
-        GL.glClearColor(1, 0, 0.5, 0.5)
-
-
-def _other_cluster(r: "Gl1Renderer", point: np.ndarray) -> None:
-    """The point's cluster as the second, when it's in a different one that
-    isn't solid."""
-    leaf = files_models.point_in_leaf(point, r.view.world_model.nodes[0])
-    if not leaf.contents & shared.CONTENTS_SOLID and leaf.cluster != r.view.cluster2:
-        r.view.cluster2 = leaf.cluster
-
-
-def setup_frame(r: "Gl1Renderer") -> None:
-    """The view's vectors and PVS clusters, the flash and the frame's
-    counts; clears the view of a refdef without a world (the player menu's
-    model)."""
-    refdef = r.view.refdef
-    r.view.frame_count += 1
-    r.view.origin[:] = refdef.vieworg
-    vectors.angle_vectors(refdef.viewangles, r.view.forward, r.view.right, r.view.up)
-
-    if not refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        if r.view.world_model is None:
-            printing.error(shared.ERR_DROP, "R_SetupFrame: bad world model")
-            return
-        r.view.old_cluster = r.view.cluster
-        r.view.old_cluster2 = r.view.cluster2
-        leaf = files_models.point_in_leaf(r.view.origin, r.view.world_model.nodes[0])
-        r.view.cluster = r.view.cluster2 = leaf.cluster
-        # also the cluster a little below (in the open) or above, so that
-        # crossing solid water doesn't draw wrong
-        point = r.view.origin.copy()
-        point[2] += -16 if not leaf.contents else 16
-        _other_cluster(r, point)
-
-    for i in range(3):
-        r.view.blend[i] = refdef.blend[i] * r.state.sw_gamma
-    r.view.blend[3] = refdef.blend[3]
-    r.view.brush_polys = 0
-    r.view.alias_polys = 0
-
-    if refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        GL.glEnable(GL.GL_SCISSOR_TEST)
-        GL.glClearColor(0.3, 0.3, 0.3, 1)
-        GL.glScissor(refdef.x, r.vid.height - refdef.height - refdef.y, refdef.width,
-                     refdef.height)
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
-        reset_clear_color(r)
-        GL.glDisable(GL.GL_SCISSOR_TEST)
-
-
-def set_perspective(r: "Gl1Renderer", fov_y: float) -> None:
-    """glFrustum for the field of view (gluPerspective's), wobbling under
-    water with gl1_waterwarp, and shifted for the stereo eye."""
-    refdef = r.view.refdef
-    z_near = vectors.larger(r.cvars.gl_znear.value, 0.1)
-    z_far = 8192.0 if r.cvars.r_farsee.value else 4096.0
-    aspect = refdef.width / refdef.height
-    y_max = z_near * math.tan(fov_y * math.pi / 360.0)
-    x_max = y_max * aspect
-    waterwarp = r.cvars.gl1_waterwarp.value
-    if refdef.rdflags & shared.RDF_UNDERWATER and waterwarp:
-        warp = math.sin(refdef.time * 1.5) * 0.03 * waterwarp
-        y_max *= 1.0 - warp
-        x_max *= 1.0 + warp
-    y_min = -y_max
-    x_min = -x_max
-    if r.state.camera_separation:
-        separation = (-r.cvars.gl1_stereo_convergence.value * (2 * r.state.camera_separation)
-                      / z_near)
-        x_min += separation
-        x_max += separation
-    GL.glFrustum(x_min, x_max, y_min, y_max, z_near, z_far)
-
-
-def setup_gl(r: "Gl1Renderer") -> None:
-    """The viewport (half of it for a split stereo eye), the projection and
-    the view's matrix, and the 3D state."""
-    refdef = r.view.refdef
-    x = math.floor(refdef.x * r.vid.width / r.vid.width)
-    x2 = math.ceil((refdef.x + refdef.width) * r.vid.width / r.vid.width)
-    y = math.floor(r.vid.height - refdef.y * r.vid.height / r.vid.height)
-    y2 = math.ceil(r.vid.height - (refdef.y + refdef.height) * r.vid.height / r.vid.height)
-    w = x2 - x
-    h = y - y2
-    left_eye, split_tb, split_lr = stereo.split_stereo(r)
-    if split_lr:
-        w = int(w / 2)
-        x = int(x / 2) if left_eye else int((x + r.vid.width) / 2)
-    if split_tb:
-        h = int(h / 2)
-        y2 = int((y2 + r.vid.height) / 2) if left_eye else int(y2 / 2)
-    GL.glViewport(x, y2, w, h)
-
-    GL.glMatrixMode(GL.GL_PROJECTION)
-    GL.glLoadIdentity()
-    set_perspective(r, refdef.fov_y)
-    GL.glCullFace(GL.GL_FRONT)
-
-    # z up, turned by the view's angles, moved to its origin
-    GL.glMatrixMode(GL.GL_MODELVIEW)
-    GL.glLoadIdentity()
-    GL.glRotatef(-90, 1, 0, 0)
-    GL.glRotatef(90, 0, 0, 1)
-    angles = refdef.viewangles
-    GL.glRotatef(-angles[2], 1, 0, 0)
-    GL.glRotatef(-angles[0], 0, 1, 0)
-    GL.glRotatef(-angles[1], 0, 0, 1)
-    origin = refdef.vieworg
-    GL.glTranslatef(-origin[0], -origin[1], -origin[2])
-    GL.glGetFloatv(GL.GL_MODELVIEW_MATRIX, r.view.world_matrix)
-
-    if r.cvars.r_cull.value:
-        GL.glEnable(GL.GL_CULL_FACE)
-    else:
-        GL.glDisable(GL.GL_CULL_FACE)
-    GL.glDisable(GL.GL_BLEND)
-    GL.glDisable(GL.GL_ALPHA_TEST)
-    GL.glEnable(GL.GL_DEPTH_TEST)
-
-
-def clear(r: "Gl1Renderer") -> None:
-    """Clears what needs it (the stencil for the interleaved stereo modes
-    and the shadows) and sets the depth range: with gl1_ztrick, half of it
-    each frame in turn, without clearing the depth."""
-    flags = 0
-    depth_func = GL.GL_LEQUAL
-    if r.cvars.r_clear.value:  # it breaks the stereo modes; the user's choice
-        flags |= GL.GL_COLOR_BUFFER_BIT
-    # no stencil shadows in the interleaved modes ("wallhack")
-    if r.state.stereo_mode in INTERLEAVED:
-        GL.glClearStencil(0)
-        flags |= GL.GL_STENCIL_BUFFER_BIT
-    elif r.cvars.r_shadows.value and r.state.stencil and r.cvars.gl1_stencilshadow.value:
-        GL.glClearStencil(1)
-        flags |= GL.GL_STENCIL_BUFFER_BIT
-
-    if r.cvars.gl1_ztrick.value:
-        r.view.ztrick_frame += 1
-        if r.view.ztrick_frame & 1:
-            r.view.depth_min = 0
-            r.view.depth_max = 0.49999
-        else:
-            r.view.depth_min = 1
-            r.view.depth_max = 0.5
-            depth_func = GL.GL_GEQUAL
-    else:
-        flags |= GL.GL_DEPTH_BUFFER_BIT
-        r.view.depth_min = 0
-        r.view.depth_max = 1
-
-    if r.config.tile_rendering:
-        flags |= GL.GL_STENCIL_BUFFER_BIT
-        if r.state.stereo_mode == StereoMode.NONE:
-            flags |= GL.GL_COLOR_BUFFER_BIT
-    if flags:
-        GL.glClear(flags)
-    GL.glDepthFunc(depth_func)
-    GL.glDepthRange(r.view.depth_min, r.view.depth_max)
-    if r.cvars.gl_zfix.value:
-        if r.view.depth_max > r.view.depth_min:
-            GL.glPolygonOffset(0.05, 1)
-        else:
-            GL.glPolygonOffset(-0.05, -1)
-
-
-def set_gl_2d(r: "Gl1Renderer") -> None:
-    """Drawing in 2D: the window (or the stereo eye's half), in its pixels."""
-    left_eye, split_tb, split_lr = stereo.split_stereo(r)
-    x, y, w, h = 0, 0, r.vid.width, r.vid.height
-    if split_lr:
-        w = int(w / 2)
-        x = 0 if left_eye else w
-    if split_tb:
-        h = int(h / 2)
-        y = h if left_eye else 0
-    GL.glViewport(x, y, w, h)
-    GL.glMatrixMode(GL.GL_PROJECTION)
-    GL.glLoadIdentity()
-    GL.glOrtho(0, r.vid.width, r.vid.height, 0, -99999, 99999)
-    GL.glMatrixMode(GL.GL_MODELVIEW)
-    GL.glLoadIdentity()
-    GL.glDisable(GL.GL_DEPTH_TEST)
-    GL.glDisable(GL.GL_CULL_FACE)
-    GL.glDisable(GL.GL_BLEND)
-    GL.glEnable(GL.GL_ALPHA_TEST)
-    GL.glColor4f(1, 1, 1, 1)
-
-
-def render_view(r: "Gl1Renderer", refdef: Any) -> None:
-    stereo.begin_stereo_eye(r)
-    if r.cvars.r_norefresh.value:
-        return
-    r.view.refdef = refdef.copy()
-    if r.view.world_model is None and not r.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        printing.error(shared.ERR_DROP, "R_RenderView: NULL worldmodel")
-    r_speeds = r.cvars.r_speeds.value
-    if r_speeds:
-        r.view.brush_polys = 0
-        r.view.alias_polys = 0
-
-    gl1_light.push_dlights(r)
-    if r.cvars.gl_finish.value:
-        GL.glFinish()
-    setup_frame(r)
-    files_surf.set_frustum(r.view.up, r.view.forward, r.view.right, r.view.origin,
-                           r.view.refdef.fov_x, r.view.refdef.fov_y, r.view.frustum)
-    setup_gl(r)
-    gl1_surf.mark_leaves(r)  # here, so that it's known whether the view is in water
-    gl1_surf.draw_world(r)
-    entities.draw_entities(r)
-    gl1_light.render_dlights(r)
-    entities.draw_particles(r)
-    gl1_surf.draw_alpha_surfaces(r)
-    poly_blend(r)
-
-    if r_speeds:
-        printing.printf(f"{r.view.brush_polys:4d} wpoly {r.view.alias_polys:4d} epoly "
-                        f"{r.c_visible_textures} tex "
-                        f"{r.c_visible_lightmaps} lmaps\n")
-    stereo.end_stereo_eye(r)
-
-
-def set_light_level(r: "Gl1Renderer") -> None:
-    """r_lightlevel, for the server: the brightest of the light at the
-    view (as the software renderer's mono value)."""
-    if r.view.refdef.rdflags & shared.RDF_NOWORLDMODEL:
-        return
-    light = vector()
-    light[:] = gl1_light.light_point(r, None, r.view.refdef.vieworg)
-    if light[0] > light[1]:
-        brightest = light[0] if light[0] > light[2] else light[2]
-    else:
-        brightest = light[1] if light[1] > light[2] else light[2]
-    r.cvars.r_lightlevel.value = 150 * brightest
-
-
-def render_frame(r: "Gl1Renderer", refdef: Any) -> None:
-    r.buffer.apply()  # the batched 2D first (the player menu's model)
-    render_view(r, refdef)
-    set_light_level(r)
-    set_gl_2d(r)
-
-
-def begin_frame(r: "Gl1Renderer", camera_separation: float) -> None:
-    """The stereo eye, what the changed cvars change, then 2D and a clear
-    screen."""
-    r.state.camera_separation = camera_separation
-    # a stereo mode needing other buffers needs a vid_restart
-    stereo = r.cvars.gl1_stereo.value
-    if r.state.stereo_mode != stereo:
-        if special_buffer(r.state.stereo_mode) == special_buffer(stereo):
-            r.state.stereo_mode = int(stereo)
-        else:
-            printing.printf("stereo supermode changed, restarting video!\n")
-            r.ri.execute_text(protocol.EXEC_APPEND, "vid_restart\n")
-
-    if r.cvars.vid_gamma.modified:
-        r.cvars.vid_gamma.modified = False
-        sdl.update_gamma(r)
-
-    # overbright bits: 0, 1, 2 or 4
-    overbright = r.cvars.gl1_overbrightbits
-    if overbright.modified:
-        value = vectors.clamp(int(overbright.value), 0, 4)
-        if value == 3:
-            value = 2
-        r.ri.cvar_set_value("gl1_overbrightbits", value)
-        overbright.modified = False
-
-    set_gl_2d(r)
-
-    square = r.cvars.gl1_particle_square
-    if square.modified:
-        if r.config.point_parameters:
-            # GL_POINT_SMOOTH isn't in some drivers (Mesa's i915); square
-            # points are no problem for Quake II
-            if square.value:
-                GL.glDisable(GL.GL_POINT_SMOOTH)
-            else:
-                GL.glEnable(GL.GL_POINT_SMOOTH)
-        else:
-            # the particles are textured triangles: their texture changes
-            misc.init_particle_texture(r)
-        square.modified = False
-
-    draw_buffer = r.cvars.gl_drawbuffer
-    if draw_buffer.modified:
-        draw_buffer.modified = False
-        if r.state.camera_separation == 0 or r.state.stereo_mode != StereoMode.OPENGL:
-            front = text.caseless_equal(draw_buffer.string, "GL_FRONT")
-            GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
-
-    filtering = (r.cvars.gl_texturemode, r.cvars.r_anisotropic, r.cvars.r_nolerp_list,
-                 r.cvars.r_lerp_list, r.cvars.r_2d_unfiltered, r.cvars.r_videos_unfiltered)
-    cvars = r.cvars
-    if (cvars.gl_texturemode.modified or (r.config.anisotropic and cvars.r_anisotropic.modified)
-            or any(cvar.modified for cvar in filtering[2:])):
-        image.texture_mode(r, r.cvars.gl_texturemode.string)
-        for cvar in filtering:
-            cvar.modified = False
-    if r.cvars.gl1_texturealphamode.modified:
-        image.texture_alpha_mode(r, r.cvars.gl1_texturealphamode.string)
-        r.cvars.gl1_texturealphamode.modified = False
-    if r.cvars.gl1_texturesolidmode.modified:
-        image.texture_solid_mode(r, r.cvars.gl1_texturesolidmode.string)
-        r.cvars.gl1_texturesolidmode.modified = False
-    if r.cvars.r_vsync.modified:
-        r.cvars.r_vsync.modified = False
-        sdl.set_vsync(r)
-
-    clear(r)
-
-
-def set_palette(r: "Gl1Renderer", palette: Any) -> None:
-    """The palette for the raw (cinematic) pictures: the given one (through
-    the gamma table), or the game's for None; and a black screen."""
-    rgba = np.empty((256, 4), dtype=np.uint8)
-    if palette is not None:
-        gamma = np.frombuffer(bytes(r.gamma_table), dtype=np.uint8)
-        rgba[:, :3] = gamma[np.frombuffer(bytes(palette[:768]), dtype=np.uint8).reshape(256, 3)]
-    else:
-        rgba[:, :3] = np.array(r.palette, dtype=np.uint8)[:, :3]
-    rgba[:, 3] = 0xFF
-    r.raw_palette[:] = rgba.view("<u4").ravel().tolist()
-    image.set_texture_palette(r, r.raw_palette)
-    GL.glClearColor(0, 0, 0, 0)
-    GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-    reset_clear_color(r)
 
 
 def end_world_renderpass() -> bool:
@@ -761,31 +672,31 @@ def get_ref_api(imports: Any) -> interface.Renderer:
     # the client is told the renderer uses the new restart API
     r.ri.request_restart(scene.RestartKind.NO)
     return interface.Renderer(
-        init=functools.partial(startup.init, r),
-        shutdown=functools.partial(startup.shutdown, r),
-        prepare_for_window=functools.partial(sdl.prepare_for_window, r),
-        init_context=functools.partial(sdl.init_context, r),
+        init=r.init,
+        shutdown=r.shutdown,
+        prepare_for_window=r.prepare_for_window,
+        init_context=r.init_context,
         get_drawable_size=r.context.drawable_size,
         shutdown_context=r.context.shutdown,
         is_vsync_active=r.context.is_vsync_active,
-        begin_registration=functools.partial(model.begin_registration, r),
-        register_model=functools.partial(model.register_model, r),
-        register_skin=functools.partial(image.register_skin, r),
-        set_sky=functools.partial(gl1_warp.set_sky, r),
-        end_registration=functools.partial(model.end_registration, r),
-        render_frame=functools.partial(render_frame, r),
-        find_pic=functools.partial(draw.find_pic, r),
-        pic_size=functools.partial(draw.pic_size, r),
-        draw_pic_scaled=functools.partial(draw.draw_pic_scaled, r),
-        draw_pic_scaled_col=functools.partial(draw.draw_pic_scaled_col, r),
-        draw_stretch_pic=functools.partial(draw.draw_stretch_pic, r),
-        draw_char_scaled=functools.partial(draw.draw_char_scaled, r),
-        draw_tile_clear=functools.partial(draw.draw_tile_clear, r),
-        draw_fill=functools.partial(draw.draw_fill, r),
-        draw_fade_screen=functools.partial(draw.draw_fade_screen, r),
-        draw_stretch_raw=functools.partial(draw.draw_stretch_raw, r),
-        set_palette=functools.partial(set_palette, r),
-        begin_frame=functools.partial(begin_frame, r),
+        begin_registration=r.begin_registration,
+        register_model=r.register_model,
+        register_skin=r.register_skin,
+        set_sky=r.set_sky,
+        end_registration=r.end_registration,
+        render_frame=r.render_frame,
+        find_pic=r.find_pic,
+        pic_size=r.pic_size,
+        draw_pic_scaled=r.draw_pic_scaled,
+        draw_pic_scaled_col=r.draw_pic_scaled_col,
+        draw_stretch_pic=r.draw_stretch_pic,
+        draw_char_scaled=r.draw_char_scaled,
+        draw_tile_clear=r.draw_tile_clear,
+        draw_fill=r.draw_fill,
+        draw_fade_screen=r.draw_fade_screen,
+        draw_stretch_raw=r.draw_stretch_raw,
+        set_palette=r.set_palette,
+        begin_frame=r.begin_frame,
         end_world_renderpass=end_world_renderpass,
-        end_frame=functools.partial(sdl.end_frame, r),
+        end_frame=r.end_frame,
     )

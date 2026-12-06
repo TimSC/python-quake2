@@ -42,7 +42,7 @@ def level(monkeypatch):
 def test_the_gun_turns_at_its_speed(level):
     breach = gun()
     breach.move_angles[:] = (-80, 90, 0)  # beyond its pitch: held at 30 up
-    turret.turret_breach_think(breach)
+    turret.turret_breach_think(main.game, breach)
     assert breach.move_angles[0] == -30
     # 50 degrees a second, a tenth of it a frame
     assert list(breach.avelocity) == pytest.approx([-50, 50, 0])
@@ -52,17 +52,17 @@ def test_the_gun_turns_at_its_speed(level):
 def test_the_yaw_goes_to_the_nearer_limit(level):
     breach = gun(pos1=vec(30, 100, 0), pos2=vec(-30, 200, 0))
     breach.move_angles[1] = 220
-    turret.turret_breach_think(breach)
+    turret.turret_breach_think(main.game, breach)
     assert breach.move_angles[1] == 200
     breach.move_angles[1] = 60
-    turret.turret_breach_think(breach)
+    turret.turret_breach_think(main.game, breach)
     assert breach.move_angles[1] == 100
 
 
 def test_the_rockets_damage_is_whole(monkeypatch):
     fired = []
     monkeypatch.setattr(turret.weapon, "fire_rocket",
-                        lambda owner, start, d, damage, speed, radius, radius_damage:
+                        lambda game, owner, start, d, damage, speed, radius, radius_damage:
                         fired.append((damage, speed, radius_damage)))
     monkeypatch.setattr(turret.local, "random", lambda: 0.37)
     monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=1.0), raising=False)
@@ -71,7 +71,7 @@ def test_the_rockets_damage_is_whole(monkeypatch):
                         raising=False)
     breach = gun(move_origin=vec(10, 0, 0))
     breach.owner = object()
-    turret._fire(breach)
+    turret._fire(main.game, breach)
     # as the C's ints: 118, not 118.5
     assert fired == [(118, 600, 118)]
     assert all(isinstance(value, int) for value in fired[0])
@@ -80,16 +80,16 @@ def test_the_rockets_damage_is_whole(monkeypatch):
 @pytest.fixture
 def rules(monkeypatch):
     began = []
-    monkeypatch.setattr(main.p_hud, "begin_intermission", began.append)
+    monkeypatch.setattr(main.p_hud, "begin_intermission", lambda game, x: began.append(x))
     changes = []
 
-    def spawn():
+    def spawn(game):
         ent = SimpleNamespace()
         changes.append(ent)
         return ent
 
     monkeypatch.setattr(main.utils, "spawn", spawn)
-    monkeypatch.setattr(main.utils, "find", lambda start, field, match: None)
+    monkeypatch.setattr(main.utils, "find", lambda game, start, field, match: None)
     level = SimpleNamespace(mapname="base2", nextmap=None, intermissiontime=0, time=0.0)
     monkeypatch.setattr(main.game, "level", level)
     for name in ("dmflags", "sv_maplist"):
@@ -106,29 +106,30 @@ def rules(monkeypatch):
 def test_the_map_list(rules, maplist, mapname, nextmap):
     main.game.sv_maplist.string = maplist
     rules.level.mapname = mapname
-    main.end_dm_level()
+    main.end_dm_level(main.game)
     assert rules.began[0].map == nextmap
 
 
 def test_same_level_and_the_next_map(rules):
     main.game.dmflags.value = shared.DF_SAME_LEVEL
-    main.end_dm_level()
+    main.end_dm_level(main.game)
     assert rules.began[0].map == "base2"
     main.game.dmflags.value = 0
     rules.level.nextmap = "base4"
-    main.end_dm_level()
+    main.end_dm_level(main.game)
     assert rules.began[1].map == "base4"
 
 
 def test_need_pass(monkeypatch):
     set_to = []
-    monkeypatch.setattr(main.game, "gi", SimpleNamespace(cvar_set=lambda name, value: set_to.append(
+    monkeypatch.setattr(main.game, "gi", SimpleNamespace(cvar_set=lambda name,
+                                                         value: set_to.append(
         (name, value))), raising=False)
     monkeypatch.setattr(main.game, "password", SimpleNamespace(modified=True, string="secret"),
                         raising=False)
     monkeypatch.setattr(main.game, "spectator_password",
                         SimpleNamespace(modified=False, string="none"), raising=False)
-    main.check_need_pass()
+    main.check_need_pass(main.game)
     assert set_to == [("needpass", "1")] and not main.game.password.modified
-    main.check_need_pass()
+    main.check_need_pass(main.game)
     assert len(set_to) == 1  # only when one changes

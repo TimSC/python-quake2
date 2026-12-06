@@ -8,13 +8,13 @@ depends on the rounding.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared, vectors
 from quake2.engine.shared import YAW
-from quake2.game import local, main, utils
+from quake2.game import local, utils
 from quake2.game.edict import (
     SOLID_BBOX,
     SOLID_NOT,
@@ -23,6 +23,9 @@ from quake2.game.edict import (
 )
 from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC, SVC_TEMP_ENTITY
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 
 def random_avelocity(ent: Any, scale: float) -> None:
     ent.avelocity[0] = local.random() * scale
@@ -30,8 +33,8 @@ def random_avelocity(ent: Any, scale: float) -> None:
     ent.avelocity[2] = local.random() * scale
 
 
-def _temp_explosion(ent: Any, event: int) -> None:
-    gi = main.game.gi
+def _temp_explosion(game: "Game", ent: Any, event: int) -> None:
+    gi = game.gi
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(event)
     gi.write_position(ent.s.origin)
@@ -62,38 +65,39 @@ def clip_gib_velocity(ent: Any) -> None:
         velocity[2] = 500
 
 
-def gib_think(self: Any) -> None:
+def gib_think(game: "Game", self: Any) -> None:
     """A bit of meat squashes on the floor, then goes."""
     if not self:
         return
     self.s.frame += 1
-    self.nextthink = main.game.level.time + FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
     if self.s.frame == 10:
         self.think = utils.free_edict
-        self.nextthink = main.game.level.time + 8 + local.random() * 10
+        self.nextthink = game.level.time + 8 + local.random() * 10
 
 
-def gib_touch(self: Any, other: Any, plane: Any, surf: Any) -> None:
+def gib_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
     """A gib lands (once on the ground): it lies along the floor."""
     if not self or not self.groundentity:
         return
     right = [0, 0, 0]
     self.touch = None
     if plane:
-        main.game.gi.sound(self, shared.CHAN_VOICE, main.game.gi.soundindex("misc/fhit3.wav"), 1,
-                           shared.ATTN_NORM, 0)
+        game.gi.sound(self, shared.CHAN_VOICE, game.gi.soundindex("misc/fhit3.wav"), 1,
+                      shared.ATTN_NORM, 0)
         normal_angles = utils.vector_to_angles(plane.normal)
         vectors.angle_vectors(normal_angles, None, right, None)
         self.s.angles[:] = utils.vector_to_angles(right)
-        if self.s.modelindex == main.game.sm_meat_index:
+        if self.s.modelindex == game.sm_meat_index:
             self.s.frame += 1
             self.think = gib_think
-            self.nextthink = main.game.level.time + FRAMETIME
+            self.nextthink = game.level.time + FRAMETIME
 
 
-def gib_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def gib_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+            point: Any) -> None:
     if self:
-        utils.free_edict(self)
+        utils.free_edict(game, self)
 
 
 def _gib_motion(ent: Any, gib_type: int) -> float:
@@ -106,9 +110,8 @@ def _gib_motion(ent: Any, gib_type: int) -> float:
     return 1.0
 
 
-def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
+def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
     """A gib from somewhere in an entity's box (at most MAX_GIBS a frame)."""
-    game = main.game
     if not self or gibname is None:
         return
     damage_velocity = np.zeros(3, dtype=np.float32)
@@ -116,7 +119,7 @@ def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> Non
     size = np.zeros(3, dtype=np.float32)
     if game.gibs_this_frame >= local.MAX_GIBS:
         return
-    gib = utils.spawn_optional()
+    gib = utils.spawn_optional(game)
     if not gib:
         return
     game.gibs_this_frame += 1
@@ -124,7 +127,7 @@ def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> Non
     vectors.vector_add(self.absmin, size, origin)
     for i in range(3):
         gib.s.origin[i] = origin[i] + local.crandom() * size[i]
-    main.game.gi.setmodel(gib, gibname)
+    game.gi.setmodel(gib, gibname)
     gib.solid = SOLID_BBOX
     gib.svflags = SVF_DEADMONSTER
     gib.s.effects |= shared.EF_GIB
@@ -138,11 +141,11 @@ def throw_gib(self: Any, gibname: str | None, damage: int, gib_type: int) -> Non
     clip_gib_velocity(gib)
     random_avelocity(gib, 600)
     gib.think = utils.free_edict
-    gib.nextthink = main.game.level.time + 10 + local.random() * 10
-    main.game.gi.linkentity(gib)
+    gib.nextthink = game.level.time + 10 + local.random() * 10
+    game.gi.linkentity(gib)
 
 
-def throw_head(self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
+def throw_head(game: "Game", self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
     """The entity itself becomes its head, thrown."""
     if not self or gibname is None:
         return
@@ -152,7 +155,7 @@ def throw_head(self: Any, gibname: str | None, damage: int, gib_type: int) -> No
     vectors.vector_clear(self.mins)
     vectors.vector_clear(self.maxs)
     self.s.modelindex2 = 0
-    main.game.gi.setmodel(self, gibname)
+    game.gi.setmodel(self, gibname)
     self.solid = SOLID_BBOX
     self.s.effects |= shared.EF_GIB
     self.s.effects &= ~shared.EF_FLIES
@@ -169,11 +172,11 @@ def throw_head(self: Any, gibname: str | None, damage: int, gib_type: int) -> No
     clip_gib_velocity(self)
     self.avelocity[YAW] = local.crandom() * 600
     self.think = utils.free_edict
-    self.nextthink = main.game.level.time + 10 + local.random() * 10
-    main.game.gi.linkentity(self)
+    self.nextthink = game.level.time + 10 + local.random() * 10
+    game.gi.linkentity(self)
 
 
-def throw_client_head(self: Any, damage: int) -> None:
+def throw_client_head(game: "Game", self: Any, damage: int) -> None:
     """A gibbed player (or a body in the queue) becomes a head or skull."""
     if not self:
         return
@@ -186,7 +189,7 @@ def throw_client_head(self: Any, damage: int) -> None:
         self.s.skinnum = 0
     self.s.origin[2] += 32
     self.s.frame = 0
-    main.game.gi.setmodel(self, gibname)
+    game.gi.setmodel(self, gibname)
     vectors.vector_set(self.mins, -16, -16, 0)
     vectors.vector_set(self.maxs, 16, 16, 16)
     self.takedamage = DAMAGE_NO
@@ -204,28 +207,29 @@ def throw_client_head(self: Any, damage: int) -> None:
     else:
         self.think = None
         self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def debris_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def debris_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+               point: Any) -> None:
     if self:
-        utils.free_edict(self)
+        utils.free_edict(game, self)
 
 
-def throw_debris(self: Any, modelname: str | None, speed: float, origin: Any) -> None:
+def throw_debris(game: "Game", self: Any, modelname: str | None, speed: float,
+                 origin: Any) -> None:
     """A chunk thrown from a point (at most MAX_DEBRIS a frame)."""
-    game = main.game
     if not self or modelname is None:
         return
     v = np.zeros(3, dtype=np.float32)
     if game.debris_this_frame >= local.MAX_DEBRIS:
         return
-    chunk = utils.spawn_optional()
+    chunk = utils.spawn_optional(game)
     if not chunk:
         return
     game.debris_this_frame += 1
     vectors.vector_copy(origin, chunk.s.origin)
-    main.game.gi.setmodel(chunk, modelname)
+    game.gi.setmodel(chunk, modelname)
     v[0] = 100 * local.crandom()
     v[1] = 100 * local.crandom()
     v[2] = 100 + 100 * local.crandom()
@@ -234,25 +238,25 @@ def throw_debris(self: Any, modelname: str | None, speed: float, origin: Any) ->
     chunk.solid = SOLID_NOT
     random_avelocity(chunk, 600)
     chunk.think = utils.free_edict
-    chunk.nextthink = main.game.level.time + 5 + local.random() * 5
+    chunk.nextthink = game.level.time + 5 + local.random() * 5
     chunk.s.frame = 0
     chunk.flags = 0
     chunk.classname = "debris"
     chunk.takedamage = DAMAGE_YES
     chunk.die = debris_die
     chunk.health = 250
-    main.game.gi.linkentity(chunk)
+    game.gi.linkentity(chunk)
 
 
-def become_explosion1(self: Any) -> None:
+def become_explosion1(game: "Game", self: Any) -> None:
     if not self:
         return
-    _temp_explosion(self, shared.TempEvent.EXPLOSION1)
-    utils.free_edict(self)
+    _temp_explosion(game, self, shared.TempEvent.EXPLOSION1)
+    utils.free_edict(game, self)
 
 
-def become_explosion2(self: Any) -> None:
+def become_explosion2(game: "Game", self: Any) -> None:
     if not self:
         return
-    _temp_explosion(self, shared.TempEvent.EXPLOSION2)
-    utils.free_edict(self)
+    _temp_explosion(game, self, shared.TempEvent.EXPLOSION2)
+    utils.free_edict(game, self)

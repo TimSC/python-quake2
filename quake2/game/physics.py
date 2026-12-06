@@ -20,16 +20,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import shared, vectors
 from quake2.engine.vectors import ORIGIN
-from quake2.game import edict, local, main, utils
+from quake2.game import edict, local, utils
 from quake2.game.edict import SOLID_BSP, SOLID_NOT
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 STOP_EPSILON = 0.1
 MAX_CLIP_PLANES = 5
@@ -56,7 +59,7 @@ FLYING = (local.MOVETYPE_FLY, local.MOVETYPE_FLYMISSILE)
 PLANE_Z = 2  # a plane's type when it's level (its normal is along z)
 
 
-def test_entity_position(ent: Any) -> Any:
+def test_entity_position(game: "Game", ent: Any) -> Any:
     """The world if the entity is stuck in something, else None. Corpses
     only test against the world, so they never block a pusher."""
     if not ent:
@@ -65,41 +68,41 @@ def test_entity_position(ent: Any) -> Any:
         mask = ent.clipmask
     else:
         mask = shared.MASK_SOLID
-    trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
-    return main.game.edicts[0] if trace.startsolid else None
+    trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
+    return game.edicts[0] if trace.startsolid else None
 
 
-def check_velocity(ent: Any) -> None:
+def check_velocity(game: "Game", ent: Any) -> None:
     """No faster than sv_maxvelocity."""
     if not ent:
         return
-    if vectors.vector_length(ent.velocity) > main.game.sv_maxvelocity.value:
+    if vectors.vector_length(ent.velocity) > game.sv_maxvelocity.value:
         vectors.vector_normalize(ent.velocity)
-        vectors.vector_scale(ent.velocity, main.game.sv_maxvelocity.value, ent.velocity)
+        vectors.vector_scale(ent.velocity, game.sv_maxvelocity.value, ent.velocity)
 
 
-def run_think(ent: Any) -> bool:
+def run_think(game: "Game", ent: Any) -> bool:
     """Think if it's time; True if it didn't (the entity can move on)."""
     if not ent:
         return False
     thinktime = ent.nextthink
-    if thinktime <= 0 or thinktime > main.game.level.time + 0.001:
+    if thinktime <= 0 or thinktime > game.level.time + 0.001:
         return True
     ent.nextthink = 0
     if ent.think:
-        ent.think(ent)
+        ent.think(game, ent)
     return False
 
 
-def impact(ent: Any, trace: Any) -> None:
+def impact(game: "Game", ent: Any, trace: Any) -> None:
     """Two entities touched: both their touches run."""
     if not ent or not trace:
         return
     other = trace.ent
     if ent.touch and ent.solid != SOLID_NOT:
-        ent.touch(ent, other, trace.plane, trace.surface)
+        ent.touch(game, ent, other, trace.plane, trace.surface)
     if other.touch and other.solid != SOLID_NOT:
-        other.touch(other, ent, None, None)
+        other.touch(game, other, ent, None, None)
 
 
 def clip_velocity(velocity: Any, normal: Any, overbounce: float) -> np.ndarray:
@@ -126,7 +129,7 @@ def _slide_velocity(velocity: Any, planes: list[np.ndarray]) -> np.ndarray | Non
     return None
 
 
-def fly_move(ent: Any, time: float, mask: int) -> int:
+def fly_move(game: "Game", ent: Any, time: float, mask: int) -> int:
     """Move by the velocity for a time, sliding along up to five planes;
     the blocked flags (BLOCKED_*) if something solid was hit."""
     if not ent:
@@ -142,7 +145,7 @@ def fly_move(ent: Any, time: float, mask: int) -> int:
     for _ in range(MAX_BUMPS):
         for i in range(3):
             end[i] = ent.s.origin[i] + time_left * ent.velocity[i]
-        trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent, mask)
+        trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, end, ent, mask)
         if trace.allsolid:
             # trapped in something
             ent.velocity[:] = ORIGIN
@@ -163,7 +166,7 @@ def fly_move(ent: Any, time: float, mask: int) -> int:
                 ent.groundentity_linkcount = hit.linkcount
         if not trace.plane.normal[2]:
             blocked |= BLOCKED_WALL
-        impact(ent, trace)
+        impact(game, ent, trace)
         if not ent.inuse:
             break  # removed by the touch
         time_left -= time_left * trace.fraction
@@ -193,10 +196,10 @@ def fly_move(ent: Any, time: float, mask: int) -> int:
     return blocked
 
 
-def add_gravity(ent: Any) -> None:
+def add_gravity(game: "Game", ent: Any) -> None:
     if not ent:
         return
-    ent.velocity[2] -= ent.gravity * main.game.sv_gravity.value * local.FRAMETIME
+    ent.velocity[2] -= ent.gravity * game.sv_gravity.value * local.FRAMETIME
 
 
 def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
@@ -224,13 +227,13 @@ def _clip_mask(ent: Any) -> int:
     return ent.clipmask or shared.MASK_SOLID
 
 
-def push_entity(ent: Any, push: Any) -> Any:
+def push_entity(game: "Game", ent: Any, push: Any) -> Any:
     """Move an entity (not its velocity) as far as it goes, touching what it
     hits; again if what it hit went away."""
     start = np.array(ent.s.origin, dtype=np.float32)
     end = np.zeros(3, dtype=np.float32)
     vectors.vector_add(start, push, end)
-    gi = main.game.gi
+    gi = game.gi
     while True:
         mask = _clip_mask(ent)
         trace = gi.trace(start, ent.mins, ent.maxs, end, ent, mask)
@@ -249,7 +252,7 @@ def push_entity(ent: Any, push: Any) -> Any:
                     or ent.classname == "debris" or ent.s.effects & shared.EF_GIB):
                 vectors.vector_add(ent.s.origin, trace.plane.normal, ent.s.origin)
         if trace.fraction != 1.0:
-            impact(ent, trace)
+            impact(game, ent, trace)
             # what it hit went away (and it didn't): back, and again
             if not trace.ent.inuse and ent.inuse:
                 ent.s.origin[:] = start
@@ -257,7 +260,7 @@ def push_entity(ent: Any, push: Any) -> Any:
                 continue
         break
     if ent.inuse:
-        utils.touch_triggers(ent)
+        utils.touch_triggers(game, ent)
     return trace
 
 
@@ -282,17 +285,17 @@ class PushedStack:
         if self.moved:
             self.moved.pop()
 
-    def undo(self) -> None:
+    def undo(self, game: "Game") -> None:
         # backwards: one pushed twice goes back to where it started
         for ent, origin, angles in reversed(self.moved):
             ent.s.origin[:] = origin
             ent.s.angles[:] = angles
-            main.game.gi.linkentity(ent)
+            game.gi.linkentity(ent)
         self.moved.clear()
 
-    def touch_triggers(self) -> None:
+    def touch_triggers(self, game: "Game") -> None:
         for ent, _, _ in reversed(self.moved):
-            utils.touch_triggers(ent)
+            utils.touch_triggers(game, ent)
 
 
 pushed = PushedStack()  # the C's static; only used within a push
@@ -315,7 +318,7 @@ def _outside(check: Any, mins: Any, maxs: Any) -> bool:
                 or check.absmax[1] <= mins[1] or check.absmax[2] <= mins[2])
 
 
-def push(pusher: Any, move: Any, amove: Any) -> Any:
+def push(game: "Game", pusher: Any, move: Any, amove: Any) -> Any:
     """Move and turn a pusher (its move snapped to eighths), carrying what
     rides it and pushing what's in the way. The entity that blocks it, after
     everything is put back, or None."""
@@ -334,19 +337,19 @@ def push(pusher: Any, move: Any, amove: Any) -> Any:
         return None
     vectors.vector_add(pusher.s.origin, move, pusher.s.origin)
     vectors.vector_add(pusher.s.angles, amove, pusher.s.angles)
-    main.game.gi.linkentity(pusher)
+    game.gi.linkentity(pusher)
     mins, maxs = real_bounding_box(pusher)
 
     offset = np.zeros(3, dtype=np.float32)
-    for e in range(1, main.game.exports.num_edicts):
-        check = main.game.edicts[e]
+    for e in range(1, game.exports.num_edicts):
+        check = game.edicts[e]
         if not check.inuse or check.movetype in NOT_PUSHED:
             continue
         if not check.area.prev:
             continue  # not linked in
         # a rider is moved; anything else only if it's in the way
         riding = check.groundentity is pusher
-        if not riding and (_outside(check, mins, maxs) or not test_entity_position(check)):
+        if not riding and (_outside(check, mins, maxs) or not test_entity_position(game, check)):
             continue
         if pusher.movetype == local.MOVETYPE_PUSH or riding:
             if not pushed.append(check):
@@ -364,22 +367,22 @@ def push(pusher: Any, move: Any, amove: Any) -> Any:
             # it may be pushed off an edge
             if check.groundentity is not pusher:
                 check.groundentity = None
-            if not test_entity_position(check):
-                main.game.gi.linkentity(check)
+            if not test_entity_position(game, check):
+                game.gi.linkentity(check)
                 continue
             # a rider that can stay where it was does (not one pushed)
             vectors.vector_subtract(check.s.origin, move, check.s.origin)
-            if not test_entity_position(check):
+            if not test_entity_position(game, check):
                 pushed.pop()
                 continue
         # blocked: everything back
-        pushed.undo()
+        pushed.undo(game)
         return check
-    pushed.touch_triggers()
+    pushed.touch_triggers(game)
     return None
 
 
-def physics_pusher(ent: Any) -> None:
+def physics_pusher(game: "Game", ent: Any) -> None:
     """A team captain moves its whole team, or none of it if one part is
     blocked (and then nothing thinks, and the part's blocked runs)."""
     if not ent or ent.flags & local.FL_TEAMSLAVE:
@@ -394,7 +397,7 @@ def physics_pusher(ent: Any) -> None:
                 and vectors.vectors_equal(part.avelocity, ORIGIN)):
             vectors.vector_scale(part.velocity, local.FRAMETIME, move)
             vectors.vector_scale(part.avelocity, local.FRAMETIME, amove)
-            obstacle = push(part, move, amove)
+            obstacle = push(game, part, move, amove)
             if obstacle:
                 break
         part = part.teamchain
@@ -406,38 +409,38 @@ def physics_pusher(ent: Any) -> None:
                 member.nextthink += local.FRAMETIME
             member = member.teamchain
         if part.blocked:
-            part.blocked(part, obstacle)
+            part.blocked(game, part, obstacle)
     else:
         part = ent
         while part:
-            run_think(part)
+            run_think(game, part)
             part = part.teamchain
 
 
-def physics_none(ent: Any) -> None:
+def physics_none(game: "Game", ent: Any) -> None:
     if ent:
-        run_think(ent)
+        run_think(game, ent)
 
 
-def physics_noclip(ent: Any) -> None:
-    if not ent or not run_think(ent):
+def physics_noclip(game: "Game", ent: Any) -> None:
+    if not ent or not run_think(game, ent):
         return
     vectors.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
     vectors.vector_ma(ent.s.origin, local.FRAMETIME, ent.velocity, ent.s.origin)
-    main.game.gi.linkentity(ent)
+    game.gi.linkentity(ent)
 
 
-def _splash(origin: Any) -> None:
-    gi = main.game.gi
-    gi.positioned_sound(origin, main.game.edicts[0], shared.CHAN_AUTO,
+def _splash(game: "Game", origin: Any) -> None:
+    gi = game.gi
+    gi.positioned_sound(origin, game.edicts[0], shared.CHAN_AUTO,
                         gi.soundindex("misc/h2ohit1.wav"), 1, 1, 0)
 
 
-def physics_toss(ent: Any) -> None:
+def physics_toss(game: "Game", ent: Any) -> None:
     """Toss, bounce and fly: nothing while it rests on the ground."""
     if not ent:
         return
-    run_think(ent)
+    run_think(game, ent)
     # entities are often freed by their thinks
     if not ent.inuse or ent.flags & local.FL_TEAMSLAVE:
         return
@@ -449,13 +452,13 @@ def physics_toss(ent: Any) -> None:
         return
 
     old_origin = np.array(ent.s.origin, dtype=np.float32)
-    check_velocity(ent)
+    check_velocity(game, ent)
     if ent.movetype not in FLYING:
-        add_gravity(ent)
+        add_gravity(game, ent)
     vectors.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
     move = np.zeros(3, dtype=np.float32)
     vectors.vector_scale(ent.velocity, local.FRAMETIME, move)
-    trace = push_entity(ent, move)
+    trace = push_entity(game, ent, move)
     if not ent.inuse:
         return
 
@@ -471,20 +474,20 @@ def physics_toss(ent: Any) -> None:
                 ent.avelocity[:] = ORIGIN
 
     was_in_water = ent.watertype & shared.MASK_WATER
-    ent.watertype = main.game.gi.pointcontents(ent.s.origin)
+    ent.watertype = game.gi.pointcontents(ent.s.origin)
     in_water = ent.watertype & shared.MASK_WATER
     ent.waterlevel = 1 if in_water else 0
     if not was_in_water and in_water:
         # not for the entities in water as the level starts
-        if main.game.level.framenum > 3:
-            _splash(old_origin)
+        if game.level.framenum > 3:
+            _splash(game, old_origin)
     elif was_in_water and not in_water:
-        _splash(ent.s.origin)
+        _splash(game, ent.s.origin)
 
     slave = ent.teamchain
     while slave:
         slave.s.origin[:] = ent.s.origin
-        main.game.gi.linkentity(slave)
+        game.gi.linkentity(slave)
         slave = slave.teamchain
 
 
@@ -527,7 +530,7 @@ def _ground_friction(ent: Any) -> None:
         vel[1] *= newspeed
 
 
-def physics_step(ent: Any) -> None:
+def physics_step(game: "Game", ent: Any) -> None:
     """The monsters: they fall off the ground (the fliers, and the swimmers
     in deep water, don't), slow with friction, and slide along what they
     hit; then they think."""
@@ -535,19 +538,19 @@ def physics_step(ent: Any) -> None:
         return
     # in the air, they look for the ground
     if not ent.groundentity:
-        common.check_ground(ent)
+        common.check_ground(game, ent)
     was_on_ground = bool(ent.groundentity)
-    check_velocity(ent)
+    check_velocity(game, ent)
     if ent.avelocity[0] or ent.avelocity[1] or ent.avelocity[2]:
         add_rotational_friction(ent)
 
     hitsound = False
     if (not was_on_ground and not ent.flags & local.FL_FLY
             and not (ent.flags & local.FL_SWIM and ent.waterlevel > 2)):
-        if ent.velocity[2] < main.game.sv_gravity.value * -0.1:
+        if ent.velocity[2] < game.sv_gravity.value * -0.1:
             hitsound = True
         if ent.waterlevel == 0:
-            add_gravity(ent)
+            add_gravity(game, ent)
     # fliers and swimmers given a vertical speed are slowed
     if ent.flags & local.FL_FLY and ent.velocity[2] != 0:
         _vertical_friction(ent, FRICTION / 3)
@@ -557,49 +560,49 @@ def physics_step(ent: Any) -> None:
     if ent.velocity[2] or ent.velocity[1] or ent.velocity[0]:
         # friction on the ground (a dead monster not wholly on it slides)
         if was_on_ground or ent.flags & (local.FL_SWIM | local.FL_FLY):
-            if not (ent.health <= 0.0 and not m_move.check_bottom(ent)):
+            if not (ent.health <= 0.0 and not m_move.check_bottom(game, ent)):
                 _ground_friction(ent)
         if ent.svflags & edict.SVF_MONSTER:
             mask = shared.MASK_MONSTERSOLID
         else:
             mask = shared.MASK_SOLID
         old_origin = np.array(ent.s.origin, dtype=np.float32)
-        fly_move(ent, local.FRAMETIME, mask)
+        fly_move(game, ent, local.FRAMETIME, mask)
         # Yamagi's: a move that ends in the world (dead parasites fell
         # through it into the void) is undone
         if not vectors.vectors_equal(ent.s.origin, old_origin):
-            trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
+            trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, ent, mask)
             if trace.startsolid:
                 ent.s.origin[:] = old_origin
-        main.game.gi.linkentity(ent)
-        utils.touch_triggers(ent)
+        game.gi.linkentity(ent)
+        utils.touch_triggers(game, ent)
         if not ent.inuse:
             return
         if ent.groundentity and not was_on_ground and hitsound:
-            main.game.gi.sound(ent, 0, main.game.gi.soundindex("world/land.wav"), 1, 1, 0)
-    run_think(ent)
+            game.gi.sound(ent, 0, game.gi.soundindex("world/land.wav"), 1, 1, 0)
+    run_think(game, ent)
 
 
-def run_entity(ent: Any) -> None:
+def run_entity(game: "Game", ent: Any) -> None:
     """An entity's frame: its prethink, then its physics."""
     if not ent:
         return
     if ent.prethink:
-        ent.prethink(ent)
+        ent.prethink(game, ent)
     movetype = int(ent.movetype)
     if movetype in PUSHERS:
-        physics_pusher(ent)
+        physics_pusher(game, ent)
     elif movetype == local.MOVETYPE_NONE:
-        physics_none(ent)
+        physics_none(game, ent)
     elif movetype == local.MOVETYPE_NOCLIP:
-        physics_noclip(ent)
+        physics_noclip(game, ent)
     elif movetype == local.MOVETYPE_STEP:
-        physics_step(ent)
+        physics_step(game, ent)
     elif movetype in TOSSED:
-        physics_toss(ent)
+        physics_toss(game, ent)
     else:
         # Yamagi's: a bad movetype is reported and made none
-        main.game.gi.dprintf("%s:%d has bad movetype: %d\n", ent.classname, ent.s.number,
-                             ent.movetype)
+        game.gi.dprintf("%s:%d has bad movetype: %d\n", ent.classname, ent.s.number,
+                        ent.movetype)
         ent.movetype = local.MOVETYPE_NONE
-        physics_none(ent)
+        physics_none(game, ent)

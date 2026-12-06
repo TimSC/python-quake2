@@ -10,7 +10,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -18,7 +18,9 @@ from q2data import FormatError
 from q2data import bsp as q2bsp
 from quake2.engine import crc as crc_mod
 from quake2.engine import filesystem, md4, printing, shared, vectors
-from quake2.engine.engine import engine
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 DIST_EPSILON = 0.03125  # 1/32 epsilon to keep floating point happy
 MAX_TRACE_LEAFS = 1024
@@ -93,7 +95,8 @@ class CollisionModel:
     keep their size (and, past the counts, what an earlier map left) from
     map to map, and the box hull lives just past the map's own entries."""
 
-    def __init__(self) -> None:
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
         self.checkcount = 0
         self.map_name: str | None = None
         self.numbrushsides: Any = None
@@ -865,9 +868,7 @@ class CollisionModel:
         return False
 
     def _load_entity_string(self, lump_info: Any, name: str) -> None:
-        from quake2.server import context  # here: sv_entfile is the server's cvar
-
-        cvars = context.server.cvars
+        cvars = self.engine.server.cvars
         if cvars is not None and cvars.entfile.value and self._load_entity_file(lump_info, name):
             return
         self.numentitychars = lump_info.length
@@ -889,9 +890,9 @@ class CollisionModel:
         """The map and its inline models: the world's model and the map's
         checksum. The client loading the map the server has loaded keeps
         it."""
-        self.noareas = engine.cvars.get("map_noareas", "0", 0)
+        self.noareas = self.engine.cvars.get("map_noareas", "0", 0)
         # the C's !Cvar_VariableValue ("flushmap"): kept unless flushmap is set
-        if self.map_name == name and (clientload or not engine.cvars.value("flushmap")):
+        if self.map_name == name and (clientload or not self.engine.cvars.value("flushmap")):
             if not clientload:
                 self._close_portals()
             return self.cmodels[0], self.last_checksum  # still have the right version

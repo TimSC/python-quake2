@@ -4,10 +4,12 @@ Yamagi's footsteps.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import rand, shared
-from quake2.game import main
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 
 class Sounds:
@@ -17,11 +19,11 @@ class Sounds:
         self._paths = paths
         self._indexes = dict.fromkeys(paths, 0)
 
-    def load(self, *names: str) -> None:
+    def load(self, game: "Game", *names: str) -> None:
         """Looks the sounds up, in the order given (all, in their order, if none):
         the order is the configstrings'."""
         for name in names or self._paths:
-            self._indexes[name] = main.game.gi.soundindex(self._paths[name])
+            self._indexes[name] = game.gi.soundindex(self._paths[name])
 
     def __getattr__(self, name: str) -> int:
         try:
@@ -43,13 +45,13 @@ class Footsteps:
     def reset(self) -> None:
         self.indexes = [0] * len(self.paths)
 
-    def load(self) -> None:
-        self.indexes = [main.game.gi.soundindex(path) for path in self.paths]
+    def load(self, game: "Game") -> None:
+        self.indexes = [game.gi.soundindex(path) for path in self.paths]
 
-    def play(self, ent: Any) -> None:
-        if not main.game.g_monsterfootsteps.value:
+    def play(self, game: "Game", ent: Any) -> None:
+        if not game.g_monsterfootsteps.value:
             return
         if 0 in self.indexes:
-            self.load()
+            self.load(game)
         sound = self.indexes[rand.randk() % len(self.indexes)]
-        main.game.gi.sound(ent, shared.CHAN_BODY, sound, self.volume, shared.ATTN_NORM, 0)
+        game.gi.sound(ent, shared.CHAN_BODY, sound, self.volume, shared.ATTN_NORM, 0)

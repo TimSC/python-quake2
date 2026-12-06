@@ -6,7 +6,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import rand, shared, vectors
 from quake2.engine.infostring import value_for_key
@@ -17,10 +17,12 @@ from quake2.game import (
     gibs,
     items,
     local,
-    main,
     utils,
 )
 from quake2.game.player import client, frames
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 GIB_HEALTH = -40  # under it a body gibs
 GIB_MODEL = "models/objects/gibs/sm_meat/tris.md2"
@@ -78,7 +80,7 @@ DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
                     (frames.FRAME_death301, frames.FRAME_death308))
 
 
-def player_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def player_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     """The pain is the view's, at the frame's end (damage_feedback)."""
 
 
@@ -105,16 +107,16 @@ def _pronoun(ent: Any, message: str) -> str:
     return message.format(neutral if is_neutral(ent) else female if is_female(ent) else male)
 
 
-def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
+def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> None:
     """Who killed whom, to everyone, and the frags (in coop and deathmatch)."""
-    gi = main.game.gi
-    deathmatch = int(main.game.deathmatch.value)
-    if int(main.game.coop.value) and attacker and attacker.client:
-        main.game.means_of_death |= local.MOD_FRIENDLY_FIRE
+    gi = game.gi
+    deathmatch = int(game.deathmatch.value)
+    if int(game.coop.value) and attacker and attacker.client:
+        game.means_of_death |= local.MOD_FRIENDLY_FIRE
 
-    if deathmatch or int(main.game.coop.value):
-        friendly_fire = bool(main.game.means_of_death & local.MOD_FRIENDLY_FIRE)
-        mod = main.game.means_of_death & ~local.MOD_FRIENDLY_FIRE
+    if deathmatch or int(game.coop.value):
+        friendly_fire = bool(game.means_of_death & local.MOD_FRIENDLY_FIRE)
+        mod = game.means_of_death & ~local.MOD_FRIENDLY_FIRE
         message = WORLD_DEATHS.get(mod)
         if attacker == self:
             if mod == local.MOD_HELD_GRENADE:
@@ -144,27 +146,27 @@ def client_obituary(self: Any, inflictor: Any, attacker: Any) -> None:
         self.client.resp.score -= 1
 
 
-def toss_client_weapon(self: Any) -> None:
+def toss_client_weapon(game: "Game", self: Any) -> None:
     """In deathmatch the dead drop their weapon, and the quad (DF_QUAD_DROP)."""
-    if self is None or not int(main.game.deathmatch.value):
+    if self is None or not int(game.deathmatch.value):
         return
-    client, level = self.client, main.game.level
+    client, level = self.client, game.level
     item = client.pers.weapon
     if not client.pers.inventory[client.ammo_index]:
         item = None
     if item and item.pickup_name == "Blaster":
         item = None
-    quad = bool(int(main.game.dmflags.value) & shared.DF_QUAD_DROP) and (
+    quad = bool(int(game.dmflags.value) & shared.DF_QUAD_DROP) and (
         client.quad_framenum > level.framenum + 10)
     spread = 22.5 if item and quad else 0.0  # the two apart
     if item:
         client.v_angle[YAW] -= spread
-        drop = items.drop_item(self, item)
+        drop = items.drop_item(game, self, item)
         client.v_angle[YAW] += spread
         drop.spawnflags = local.DROPPED_PLAYER_ITEM
     if quad:
         client.v_angle[YAW] += spread
-        drop = items.drop_item(self, items.find_item_by_classname("item_quad"))
+        drop = items.drop_item(game, self, items.find_item_by_classname("item_quad"))
         client.v_angle[YAW] -= spread
         drop.spawnflags |= local.DROPPED_PLAYER_ITEM
         drop.touch = items.touch_item
@@ -172,11 +174,11 @@ def toss_client_weapon(self: Any) -> None:
         drop.think = utils.free_edict
 
 
-def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
+def look_at_killer(game: "Game", self: Any, inflictor: Any, attacker: Any) -> None:
     """Turns the dead player's view to the killer (or what killed them)."""
     if self is None:
         return
-    world = main.game.edicts[0]
+    world = game.edicts[0]
     if attacker and attacker is not world and attacker is not self:
         direction = attacker.s.origin - self.s.origin
     elif inflictor and inflictor is not world and inflictor is not self:
@@ -196,10 +198,11 @@ def look_at_killer(self: Any, inflictor: Any, attacker: Any) -> None:
         self.client.killer_yaw += 360
 
 
-def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+               point: Any) -> None:
     if self is None or inflictor is None or attacker is None:
         return
-    client, gi = self.client, main.game.gi
+    client, gi = self.client, game.gi
     vectors.vector_clear(self.avelocity)
     self.takedamage = local.DAMAGE_YES
     self.movetype = local.MOVETYPE_TOSS
@@ -212,16 +215,16 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     self.svflags |= edict.SVF_DEADMONSTER
 
     if not self.deadflag:
-        client.respawn_time = main.game.level.time + 1.0
-        look_at_killer(self, inflictor, attacker)
+        client.respawn_time = game.level.time + 1.0
+        look_at_killer(game, self, inflictor, attacker)
         client.ps.pmove.pm_type = shared.PmType.DEAD
-        client_obituary(self, inflictor, attacker)
-        toss_client_weapon(self)
-        if int(main.game.deathmatch.value):
-            commands.cmd_help(self)  # the scores
+        client_obituary(game, self, inflictor, attacker)
+        toss_client_weapon(game, self)
+        if int(game.deathmatch.value):
+            commands.cmd_help(game, self)  # the scores
         # the inventory goes; in coop the keys are kept for the respawn
         for index in range(len(items.items)):
-            if int(main.game.coop.value) and items.items[index].flags & local.IT_KEY:
+            if int(game.coop.value) and items.items[index].flags & local.IT_KEY:
                 client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
             client.pers.inventory[index] = 0
 
@@ -234,8 +237,8 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
         # the sound is played at the frame's end
         self.sounds = gi.soundindex("misc/udeath.wav")
         for _ in range(4):
-            gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
-        gibs.throw_client_head(self, damage)
+            gibs.throw_gib(game, self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        gibs.throw_client_head(game, self, damage)
         self.takedamage = local.DAMAGE_NO
     elif not self.deadflag:
         death_animations.next = (death_animations.next + 1) % 3
@@ -254,36 +257,37 @@ def player_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any
     gi.linkentity(self)
 
 
-def init_body_queue() -> None:
-    if main.game.deathmatch.value or main.game.coop.value:
-        main.game.level.body_que = 0
+def init_body_queue(game: "Game") -> None:
+    if game.deathmatch.value or game.coop.value:
+        game.level.body_que = 0
         for _ in range(local.BODY_QUEUE_SIZE):
-            utils.spawn().classname = "bodyque"
+            utils.spawn(game).classname = "bodyque"
 
 
-def body_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+             point: Any) -> None:
     if self is None or self.health >= GIB_HEALTH:
         return
-    gi = main.game.gi
+    gi = game.gi
     gi.sound(self, shared.CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, shared.ATTN_NORM, 0)
     for _ in range(4):
-        gibs.throw_gib(self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        gibs.throw_gib(game, self, GIB_MODEL, damage, local.GIB_ORGANIC)
     self.s.origin[2] -= 48
-    gibs.throw_client_head(self, damage)
+    gibs.throw_client_head(game, self, damage)
     self.takedamage = local.DAMAGE_NO
 
 
-def copy_to_body_queue(ent: Any) -> None:
+def copy_to_body_queue(game: "Game", ent: Any) -> None:
     """Leaves the player's body behind, in the next of the queue's bodies."""
-    level = main.game.level
-    body = main.game.edicts[int(main.game.maxclients.value) + level.body_que + 1]
+    level = game.level
+    body = game.edicts[int(game.maxclients.value) + level.body_que + 1]
     level.body_que = (level.body_que + 1) % local.BODY_QUEUE_SIZE
-    main.game.gi.unlinkentity(ent)
-    main.game.gi.unlinkentity(body)
+    game.gi.unlinkentity(ent)
+    game.gi.unlinkentity(body)
     # a copy, as the C's struct assignment: the port shared the player's,
     # so the body moved with the respawned player (and renumbered it)
     body.s.copy_from(ent.s)
-    body.s.number = client.number(body)
+    body.s.number = client.number(game, body)
     body.svflags = ent.svflags
     for field in ("mins", "maxs", "absmin", "absmax", "size"):
         vectors.vector_copy(getattr(ent, field), getattr(body, field))
@@ -293,4 +297,4 @@ def copy_to_body_queue(ent: Any) -> None:
     body.movetype = ent.movetype
     body.die = body_die
     body.takedamage = local.DAMAGE_YES
-    main.game.gi.linkentity(body)
+    game.gi.linkentity(body)

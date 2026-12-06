@@ -24,11 +24,15 @@ from quake2.game.monsters import supertank as m_supertank
 from quake2.game.monsters import tank as m_tank
 from quake2.client import main
 
-SPAWNS = [("monster_brain", 0), ("monster_chick", 0), ("monster_flipper", 0), ("monster_floater", 0), ("monster_gladiator", 0),
-	("monster_hover", 0), ("misc_insane", 0), ("misc_insane", 4), ("misc_insane", 8), ("misc_insane", 16), ("monster_medic", 0),
-	("monster_mutant", 0), ("monster_parasite", 0), ("monster_supertank", 0), ("monster_tank", 0), ("monster_tank_commander", 0)]
+SPAWNS = [("monster_brain", 0), ("monster_chick", 0), ("monster_flipper", 0), ("monster_floater",
+                                                                               0), ("monster_gladiator", 0),
+	("monster_hover", 0), ("misc_insane", 0), ("misc_insane", 4), ("misc_insane", 8), ("misc_insane",
+                                                                                    16), ("monster_medic", 0),
+	("monster_mutant", 0), ("monster_parasite", 0), ("monster_supertank", 0), ("monster_tank",
+                                                                            0), ("monster_tank_commander", 0)]
 if os.environ.get("MON_ONLY"): SPAWNS = [x for x in SPAWNS if x[0] == os.environ["MON_ONLY"]]
-MODS = {"monster_brain": m_brain, "monster_chick": m_chick, "monster_flipper": m_flipper, "monster_floater": m_float,
+MODS = {"monster_brain": m_brain, "monster_chick": m_chick, "monster_flipper": m_flipper,
+        "monster_floater": m_float,
 	"monster_gladiator": m_gladiator, "monster_hover": m_hover, "misc_insane": m_insane, "monster_medic": m_medic,
 	"monster_mutant": m_mutant, "monster_parasite": m_parasite, "monster_supertank": m_supertank,
 	"monster_tank": m_tank, "monster_tank_commander": m_tank}
@@ -37,36 +41,39 @@ st = {"t0": None, "phase": 0, "ents": [], "moves": {}, "errors": 0, "calls": 0}
 def guard(label, fn, *a):
 	st["calls"] += 1
 	try:
-		fn(*a)
+		fn(g_main.game, *a)	# the game's functions and callbacks take the game first
 	except Exception:
 		st["errors"] += 1
 		print("mon: ERROR in %s" % label)
 		traceback.print_exc(limit=6, file=sys.stdout)
 
 def mons():
-	return [(e, c) for e, c in st["ents"] if e.inuse and e.classname == c]	# a freed edict may be reused by another entity
+	return [(e, c) for e,
+         c in st["ents"] if e.inuse and e.classname == c]	# a freed edict may be reused by another entity
 
-o = main.run_frame
+o = main.client.run_frame
 def CL_Frame(*args):
 	o(*args)
-	if main.cls.state.name != "ACTIVE": return
+	if main.client.persistent.state.name != "ACTIVE": return
 	if st["t0"] is None: st["t0"] = time.time()
 	t = time.time() - st["t0"]
 	player = g_main.game.edicts[1]
 	if os.environ.get("MON_ONLY") and st["ents"]:
 		e = st["ents"][0][0]
-		row = (st["phase"], e.inuse, e.health, e.deadflag, e.classname, [round(float(x)) for x in e.s.origin])
+		row = (st["phase"], e.inuse, e.health, e.deadflag, e.classname,
+         [round(float(x)) for x in e.s.origin])
 		if row != st.get("lastrow"):
 			print("mon: state", row); st["lastrow"] = row
 	if st["phase"] == 0 and t > 1:
 		i = len(st["ents"])
 		if t < 1 + 0.4 * i: return
 		for i, (cls, flags) in [(i, SPAWNS[i])]:
-			e = utils.spawn()
+			e = utils.spawn(g_main.game)
 			e.classname = cls
 			e.spawnflags = flags
 			ang = i * (2 * np.pi / len(SPAWNS))
-			for j, v in enumerate((player.s.origin[0] + 160 * np.cos(ang), player.s.origin[1] + 160 * np.sin(ang), player.s.origin[2] + 8)):
+			for j, v in enumerate((player.s.origin[0] + 160 * np.cos(ang),
+                          player.s.origin[1] + 160 * np.sin(ang), player.s.origin[2] + 8)):
 				e.s.origin[j] = v
 			guard("spawn " + cls, spawn.call_spawn, e)
 			st["ents"].append((e, cls))
@@ -109,7 +116,9 @@ def CL_Frame(*args):
 	elif st["phase"] == 3:
 		# cycle each monster through all its moves, letting the game run them
 		for e, cls in mons():
-			moves = st["moves"].setdefault(id(e), [v for k, v in sorted(vars(MODS[cls]).items()) if isinstance(v, animation.Move)])
+			moves = st["moves"].setdefault(id(e), [v for k,
+                                          v in sorted(vars(MODS[cls]).items()) if isinstance(v,
+                                                                                             animation.Move)])
 			if moves and int((t - st["mt"]) * 4) < len(moves) * 1:
 				idx = int((t - st["mt"]) * 4) % len(moves)
 				if e.monsterinfo.currentmove is not moves[idx]:
@@ -134,7 +143,7 @@ def CL_Frame(*args):
 	elif st["phase"] == 6 and t - st["dt"] > 4:
 		print("mon: finished calls %d errors %d" % (st["calls"], st["errors"]))
 		sys.stdout.flush(); os._exit(0)
-main.run_frame = CL_Frame
+main.client.run_frame = CL_Frame
 import ast as _ast
 FILES = ["quake2/game/monsters/%s.py" % m for m in ("brain","chick","flipper","floater","gladiator","hover","insane","medic","mutant","parasite","supertank","tank")]
 called = set()
@@ -149,7 +158,8 @@ def _exit(code):
 	missing = []
 	for p in FILES:
 		for n in _ast.parse(open(p).read()).body:
-			if isinstance(n, _ast.FunctionDef) and n.name not in ("_mf", "_mm") and (p, n.name) not in called:
+			if isinstance(n, _ast.FunctionDef) and n.name not in ("_mf", "_mm") and (p,
+                                                                            n.name) not in called:
 				missing.append("%s:%s" % (p.split("/")[-1], n.name))
 	print("mon: coverage: %d functions never called: %s" % (len(missing), " ".join(missing)))
 	sys.stdout.flush(); _o_exit(code)

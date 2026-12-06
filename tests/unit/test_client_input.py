@@ -65,7 +65,7 @@ def speed(value):
 
 
 def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
-    controls = move_commands.Controls()
+    controls = move_commands.Controls(main.client)
     controls.cvars = move_commands.InputCvars(
         nodelta=speed(0), centertime=speed(0), upspeed=speed(200), forwardspeed=speed(200),
         sidespeed=speed(200), yawspeed=speed(140), pitchspeed=speed(150),
@@ -73,13 +73,13 @@ def test_base_move_cuts_the_moves_as_the_c_does(monkeypatch):
     controls.frame_msec = 1000
     monkeypatch.setattr(main.client, "controls", controls)
     monkeypatch.setattr(sdl2.backend, "frame_time", 10000)
-    monkeypatch.setattr(main.cls, "net_frame_time", 0.0)
-    monkeypatch.setattr(main.cl, "viewangles", [10.7, -20.7, 0.0])
+    monkeypatch.setattr(main.client.persistent, "net_frame_time", 0.0)
+    monkeypatch.setattr(main.client.level, "viewangles", [10.7, -20.7, 0.0])
     # forward down for 337 ms of the frame, back for 153
     controls.buttons["forward"].msec = 337
     controls.buttons["back"].msec = 153
     cmd = shared.UserCmd()
-    move_commands.base_move(cmd)
+    main.client.controls.base_move(cmd)
     # 200 * 0.337 = 67.4 -> 67; 67 - 30.6 = 36.4 -> 36; doubled (running): 72.
     # Without the C's cuts it would be (67.4 - 30.6) * 2 = 73.6 -> 73.
     assert cmd.forwardmove == 72

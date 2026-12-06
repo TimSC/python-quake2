@@ -12,7 +12,7 @@ GPL version 2 or later.
 import math
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # isort: off
 # in the order the old module had: the client's modules import each other in
@@ -30,8 +30,11 @@ from quake2.client.vid import vid
 from quake2.client.vid import window
 from quake2.client import state
 from quake2.client import key_numbers as kb
-from quake2.client import keyboard as cl_keyboard, move_commands, main
-from quake2.client.sound.music import MusicStatus
+from quake2.client import move_commands
+from quake2.client.sound import music
+
+if TYPE_CHECKING:
+    from quake2.client.main import Client
 # isort: on
 
 # the exponential speedup's limits
@@ -208,17 +211,6 @@ def set_clipboard_text(text: str) -> bool:
     return True
 
 
-def flush_queue() -> None:
-    """Drops the pending events and lets every key up."""
-    windowing.system.flush_events()
-    main.client.keys.mark_all_up()
-    backend.joy_alt_selector = False
-
-
-def _ogg_paused_with_game() -> bool:
-    return engine.cvars.value("ogg_pausewithgame") == 1 and not main.cl.attract_loop
-
-
 @dataclass(slots=True, frozen=True)
 class JoyPreset:
     """The joystick speeds the joy_sensitivity setting picks."""
@@ -248,7 +240,12 @@ def _close(a: float, b: float) -> bool:
 
 
 class InputBackend:
-    """The window's input: the mouse's motion and the frame time of the last events."""
+    """The window's input: the mouse's motion and the frame time of the last events.
+
+    The client is given at init: it gets the keys and the mouse's moves.
+    """
+
+    client: "Client"
 
     def __init__(self) -> None:
         self.cvars: dict[str, Any] = {}
@@ -278,7 +275,9 @@ class InputBackend:
     def cvar(self, name: str) -> Any:
         return self.cvars[name]
 
-    def init(self) -> None:
+    def init(self, client: "Client") -> None:
+        """Start the input for the client, which gets the keys."""
+        self.client = client
         printing.printf("------- input initialization -------\n")
         self.mouse_x = self.mouse_y = 0.0
         for name, default, flags in CVARS:
@@ -296,6 +295,19 @@ class InputBackend:
             engine.commands.remove_command(name)
         printing.printf("Shutting down input.\n")
 
+    def flush_queue(self) -> None:
+        """Drops the pending events and lets every key up."""
+        windowing.system.flush_events()
+        self.client.keys.mark_all_up()
+        self.joy_alt_selector = False
+
+    def _music_pauses_with_game(self, status: music.MusicStatus) -> bool:
+        """The music is in this status, and pauses with the game
+        (ogg_pausewithgame, not in the attract loop)."""
+        return (engine.cvars.value("ogg_pausewithgame") == 1
+                and not self.client.level.attract_loop
+                and self.client.music.status == status)
+
     def _set_joy_alt_selector(self, down: bool) -> None:
         self.joy_alt_selector = down
 
@@ -304,7 +316,7 @@ class InputBackend:
 
     def _mlook_up(self) -> None:
         self.mlooking = False
-        move_commands.center_view()
+        self.client.controls.center_view()
 
     def update(self) -> None:
         """Reads the window's events; called every frame."""
@@ -312,25 +324,25 @@ class InputBackend:
             match event:
                 case MouseWheelEvent():
                     key = kb.K_MWHEELUP if event.y > 0 else kb.K_MWHEELDOWN
-                    cl_keyboard.key_event(key, True, True)
-                    cl_keyboard.key_event(key, False, True)
+                    self.client.keys.key_event(key, True, True)
+                    self.client.keys.key_event(key, False, True)
                 case MouseButtonEvent():
                     key = MOUSE_BUTTONS.get(event.button)
                     if key is None:
                         # as the C: the rest of the frame's events wait, and
                         # the grab and frame time aren't updated
                         return
-                    cl_keyboard.key_event(key, event.down, True)
+                    self.client.keys.key_event(key, event.down, True)
                 case MouseMotionEvent():
-                    if (main.cls.key_dest == state.KeyDest.GAME
-                            and int(main.client.cvars.paused.value) == 0):
+                    if (self.client.persistent.key_dest == state.KeyDest.GAME
+                        and int(self.client.cvars.paused.value) == 0):
                         self.mouse_x += event.dx
                         self.mouse_y += event.dy
                 case TextEvent():
                     char = ord(event.text[0]) if event.text else 0
                     # not the console key's character ("^" or "`")
                     if ord(" ") <= char <= ord("~") and char != self.console_keycode:
-                        cl_keyboard.char_event(char)
+                        self.client.keys.char_event(char)
                 case KeyEvent():
                     self._key(event)
                 case WindowEvent():
@@ -353,50 +365,48 @@ class InputBackend:
         scancode, keycode, down = event.scancode, event.keycode, event.down
         digit = number_row_key(scancode)
         if digit is not None:
-            cl_keyboard.key_event(digit, down, False)
+            self.client.keys.key_event(digit, down, False)
         elif scancode == Scancode.GRAVE and keycode not in (ord("'"), ord('"')):
             # the key under Escape opens the console, unless it types a
             # quote (Brazilian keyboards) or a modifier is down (numlock is
             # a modifier too, so not just mod == 0)
             if not event.mod & CONSOLE_KEY_MODIFIERS:
-                cl_keyboard.key_event(kb.K_CONSOLE, down, True)
+                self.client.keys.key_event(kb.K_CONSOLE, down, True)
                 self.console_keycode = keycode
         elif Keycode.SPACE <= keycode < Keycode.DELETE:
-            cl_keyboard.key_event(keycode, down, False)
+            self.client.keys.key_event(keycode, down, False)
         else:
             key = translate_keycode(keycode) or translate_scancode(scancode)
             if key:
-                cl_keyboard.key_event(key, down, True)
+                self.client.keys.key_event(key, down, True)
             else:
                 printing.dprintf(f"Pressed unknown key with SDL_Keycode {int(keycode)}, "
                                      f"SDL_Scancode {int(scancode)}.\n")
 
     def _window_event(self, kind: WindowEventKind) -> None:
-        paused = main.client.cvars.paused
+        paused = self.client.cvars.paused
         if kind == WindowEventKind.FOCUS_LOST:
-            main.client.keys.mark_all_up()
+            self.client.keys.mark_all_up()
             if self.cvars["vid_pauseonfocuslost"].value != 1:
                 engine.cvars.set_value("paused", 1)
-            if _ogg_paused_with_game() and main.client.music.status == MusicStatus.PLAY:
+            if self._music_pauses_with_game(music.MusicStatus.PLAY):
                 engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                main.client.sound.activate(False)
+                self.client.sound.activate(False)
         elif kind == WindowEventKind.FOCUS_GAINED:
             if self.cvars["vid_pauseonfocuslost"].value == 2:
                 engine.cvars.set_value("paused", 0)
-            if (_ogg_paused_with_game() and main.client.music.status == MusicStatus.PAUSE
-                    and paused.value == 0):
+            if self._music_pauses_with_game(music.MusicStatus.PAUSE) and paused.value == 0:
                 engine.commands.add_text("ogg toggle\n")
             if self.cvars["s_muteonfocusloss"].value == 1:
-                main.client.sound.activate(True)
+                self.client.sound.activate(True)
         elif kind == WindowEventKind.MOVED:
             # the window may be on another display: ask for its refresh rate again
             window.game_window.refresh_rate = -1.0
         elif kind == WindowEventKind.SHOWN:
-            if main.client.cvars.unpaused_scvis.value > 0:
+            if self.client.cvars.unpaused_scvis.value > 0:
                 engine.cvars.set_value("paused", 0)
-            if (_ogg_paused_with_game() and main.client.music.status == MusicStatus.PAUSE
-                    and paused.value == 0):
+            if self._music_pauses_with_game(music.MusicStatus.PAUSE) and paused.value == 0:
                 engine.commands.add_text("ogg toggle\n")
 
     def move(self, cmd: shared.UserCmd) -> None:
@@ -424,8 +434,8 @@ class InputBackend:
             x = min(max(x * x * x / 4, -MOUSE_MAX), MOUSE_MAX)
             y = min(max(y * y * y / 4, -MOUSE_MAX), MOUSE_MAX)
 
-        strafing = main.client.controls.held("strafe")
-        viewangles = main.cl.viewangles
+        strafing = self.client.controls.held("strafe")
+        viewangles = self.client.level.viewangles
         if strafing or (cvars["lookstrafe"].value and self.mlooking):
             cmd.sidemove = move_commands.to_short(cmd.sidemove + cvars["m_side"].value * x)
         else:

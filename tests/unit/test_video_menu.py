@@ -6,7 +6,8 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client.menu import videomenu
+from quake2.client import main
+from quake2.client.menu import menu, videomenu
 from quake2.engine.engine import engine
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
@@ -23,12 +24,12 @@ def video(monkeypatch):
         renderer=registry.get("vid_renderer", "gl1", 0)))
     monkeypatch.setattr(vid, "display", SimpleNamespace(width=640, height=480))
     monkeypatch.setattr(vid, "has_renderer", lambda name: name in ("gl1", "gl3"))
-    monkeypatch.setattr(videomenu.qmenu.screen, "menu_scale", lambda: 1)
+    monkeypatch.setattr(main.client.screen, "menu_scale", lambda: 1)
     commands = []
     monkeypatch.setattr(engine.commands, "add_text", commands.append)
-    monkeypatch.setattr(videomenu.menu, "force_menu_off", lambda: None)
-    menu = videomenu.VideoMenu()
-    return SimpleNamespace(menu=menu, registry=registry, commands=commands)
+    monkeypatch.setattr(menu.MenuStack, "force_menu_off", lambda self: None)
+    video_menu = videomenu.VideoMenu(main.client)
+    return SimpleNamespace(menu=video_menu, registry=registry, commands=commands)
 
 
 def names(video):
@@ -102,5 +103,6 @@ def test_apply_keeps_custom_choices(video):
     menu = video.menu
     menu.renderer.curvalue = len(menu.renderers)  # custom: can't be set
     menu.apply_changes()
-    assert (video.registry.string("vid_renderer"), video.registry.string("r_mode")) == ("gl1", "-1")
+    assert (video.registry.string("vid_renderer"), video.registry.string("r_mode")) == ("gl1",
+                                                                                        "-1")
     assert video.registry.string("r_consolescale") == "2"

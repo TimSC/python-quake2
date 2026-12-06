@@ -13,9 +13,9 @@ pass
 from quake2.engine.engine import engine
 from quake2.client import main
 t0 = [None]; st = {"restart": False, "shot": False}
-oe = sdl.end_frame
+oe = sdl.Window.end_frame
 def EF(r):
-	if main.cls.state.name == "ACTIVE":
+	if main.client.persistent.state.name == "ACTIVE":
 		if t0[0] is None: t0[0] = time.time()
 		t = time.time() - t0[0]
 		if t > 2 and not st["restart"]:
@@ -29,8 +29,8 @@ def EF(r):
 			Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB, GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.environ.get("SHOT", "/tmp/q2tests/vr_t%d.png") % int(t))
 			from quake2.client import screen
 			from quake2.client import console
-			print("vr: t=%d polys %d viewcluster %s old %s key_dest %s con.current %.0f vid %dx%d refdef %dx%d" % (t, r.view.brush_polys, r.view.cluster, r.view.old_cluster, main.cls.key_dest.name, main.client.screen.con_current, r.vid.width, r.vid.height, main.cl.refdef.width, main.cl.refdef.height))
+			print("vr: t=%d polys %d viewcluster %s old %s key_dest %s con.current %.0f vid %dx%d refdef %dx%d" % (t, r.view.brush_polys, r.view.cluster, r.view.old_cluster, main.client.persistent.key_dest.name, main.client.screen.con_current, r.vid.width, r.vid.height, main.client.level.refdef.width, main.client.level.refdef.height))
 			if int(t) == 12: sys.stdout.flush(); os._exit(0)
 	return oe(r)
-sdl.end_frame = EF
+sdl.Window.end_frame = EF
 system.main()

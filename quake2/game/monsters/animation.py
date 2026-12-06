@@ -10,10 +10,13 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-AiFunction = Callable[[Any, float], None]
-Think = Callable[[Any], None]
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
+AiFunction = Callable[["Game", Any, float], None]
+Think = Callable[["Game", Any], None]
 
 
 @dataclass(slots=True, frozen=True)

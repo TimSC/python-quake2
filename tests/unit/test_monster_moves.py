@@ -11,6 +11,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game.monsters import common
 from quake2.game import local
 from quake2.game.monsters import animation as monster_frames
@@ -41,18 +42,18 @@ def monster(move_, frame, nextframe=0, aiflags=0):
 
 @pytest.fixture
 def level(monkeypatch):
-    monkeypatch.setattr(common.main.game, "level", SimpleNamespace(time=5.0), raising=False)
+    monkeypatch.setattr(main.game, "level", SimpleNamespace(time=5.0), raising=False)
 
 
 def test_the_frame_loop(level):
     calls = []
-    ai = lambda ent, dist: calls.append(("ai", ent.s.frame, dist))  # noqa: E731
-    think = lambda ent: calls.append(("think", ent.s.frame))  # noqa: E731
+    ai = lambda game, ent, dist: calls.append(("ai", ent.s.frame, dist))  # noqa: E731
+    think = lambda game, ent: calls.append(("think", ent.s.frame))  # noqa: E731
     ended = []
-    walk = Move(10, 12, frames(ai, 1, 2, 3, think={2: think}), ended.append)
+    walk = Move(10, 12, frames(ai, 1, 2, 3, think={2: think}), lambda game, x: ended.append(x))
     ent = monster(walk, 10)
     for _ in range(4):
-        common.move_frame(ent)
+        common.move_frame(main.game, ent)
     # the distances are scaled; at the last frame the end runs, then it loops
     assert calls == [("ai", 11, 4.0), ("ai", 12, 6.0), ("think", 12), ("ai", 10, 2.0),
                      ("ai", 11, 4.0)]
@@ -61,12 +62,12 @@ def test_the_frame_loop(level):
 
 def test_a_held_frame_moves_nowhere(level):
     calls = []
-    walk = Move(0, 2, frames(lambda ent, dist: calls.append(dist), 5, 5, 5))
+    walk = Move(0, 2, frames(lambda game, ent, dist: calls.append(dist), 5, 5, 5))
     ent = monster(walk, 1, aiflags=local.AI_HOLD_FRAME)
-    common.move_frame(ent)
+    common.move_frame(main.game, ent)
     assert ent.s.frame == 1 and calls == [0]
     ent.monsterinfo.nextframe = 2  # a set next frame clears the hold
-    common.move_frame(ent)
+    common.move_frame(main.game, ent)
     assert ent.s.frame == 2 and not ent.monsterinfo.aiflags & local.AI_HOLD_FRAME
 
 
@@ -76,8 +77,8 @@ def gi(monkeypatch):
     stub = SimpleNamespace(soundindex=lambda path: log.append(path) or len(log),
                            sound=lambda ent, channel, sound, volume, attn, ofs: log.append(
                                ("sound", channel, sound, volume)))
-    monkeypatch.setattr(monster_sounds.main.game, "gi", stub, raising=False)
-    monkeypatch.setattr(monster_sounds.main.game, "g_monsterfootsteps", SimpleNamespace(value=1),
+    monkeypatch.setattr(main.game, "gi", stub, raising=False)
+    monkeypatch.setattr(main.game, "g_monsterfootsteps", SimpleNamespace(value=1),
                         raising=False)
     return log
 
@@ -85,9 +86,9 @@ def gi(monkeypatch):
 def test_sounds_load_in_order(gi):
     sounds = monster_sounds.Sounds(pain="a.wav", die="b.wav", sight="c.wav")
     assert sounds.pain == 0  # until the spawn
-    sounds.load("sight", "pain")
+    sounds.load(main.game, "sight", "pain")
     assert gi == ["c.wav", "a.wav"] and (sounds.sight, sounds.pain, sounds.die) == (1, 2, 0)
-    sounds.load()
+    sounds.load(main.game)
     assert gi[2:] == ["a.wav", "b.wav", "c.wav"]
     with pytest.raises(AttributeError):
         sounds.idle  # noqa: B018
@@ -96,12 +97,12 @@ def test_sounds_load_in_order(gi):
 def test_footsteps_load_at_the_first_step(gi, monkeypatch):
     steps = monster_sounds.Footsteps("1.wav", "2.wav", volume=0.7)
     monkeypatch.setattr(monster_sounds.rand, "randk", lambda: 3)
-    steps.play(object())
+    steps.play(main.game, object())
     assert gi == ["1.wav", "2.wav", ("sound", shared.CHAN_BODY, 2, 0.7)]
     steps.reset()
     assert steps.indexes == [0, 0]
-    monster_sounds.main.game.g_monsterfootsteps.value = 0
-    steps.play(object())
+    main.game.g_monsterfootsteps.value = 0
+    steps.play(main.game, object())
     assert len(gi) == 3  # off: nothing looked up or played
 
 
@@ -130,13 +131,13 @@ def test_close_enough():
 
 def test_a_cornered_monster_falls_back_to_45_degrees(monkeypatch):
     tried = []
-    monkeypatch.setattr(movement, "step_direction", lambda ent, yaw, dist: tried.append(yaw))
-    monkeypatch.setattr(movement, "check_bottom", lambda ent: True)
+    monkeypatch.setattr(movement, "step_direction", lambda game, ent, yaw, dist: tried.append(yaw))
+    monkeypatch.setattr(movement, "check_bottom", lambda game, ent: True)
     monkeypatch.setattr(movement.rand, "randk", lambda: 0)
     origin = lambda *v: SimpleNamespace(origin=np.array(v, dtype=np.float32))  # noqa: E731
     actor = SimpleNamespace(ideal_yaw=100.0, s=origin(0, 0, 0), flags=0)
     enemy = SimpleNamespace(s=origin(100, 100, 0))
-    movement.new_chase_dir(actor, enemy, 10)
+    movement.new_chase_dir(main.game, actor, enemy, 10)
     # the C truncates the old direction to 90; the port used 100
     assert actor.ideal_yaw == 90
     assert tried[0] == 45  # straight at the enemy
@@ -144,13 +145,14 @@ def test_a_cornered_monster_falls_back_to_45_degrees(monkeypatch):
 
 
 def test_makrons_torso_animates(monkeypatch):
-    monkeypatch.setattr(boss32.main, "level", SimpleNamespace(time=1.0), raising=False)
-    torso = SimpleNamespace(owner=None, s=SimpleNamespace(frame=boss32.boss32_frames.FRAME_death301),
+    monkeypatch.setattr(main, "level", SimpleNamespace(time=1.0), raising=False)
+    torso = SimpleNamespace(owner=None,
+                            s=SimpleNamespace(frame=boss32.boss32_frames.FRAME_death301),
                             nextthink=0)
-    boss32.makron_torso_think(torso)
+    boss32.makron_torso_think(main.game, torso)
     assert torso.s.frame == boss32.boss32_frames.FRAME_death301 + 1  # the port's ++ left it
     torso.s.frame = boss32.boss32_frames.FRAME_death320 - 1
-    boss32.makron_torso_think(torso)
+    boss32.makron_torso_think(main.game, torso)
     assert torso.s.frame == boss32.boss32_frames.FRAME_death301
 
 

@@ -7,7 +7,7 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -30,7 +30,7 @@ from quake2.engine.shared import (
     CHAN_WEAPON,
     EF_BLASTER,
 )
-from quake2.game import local, main
+from quake2.game import local
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.local import (
@@ -57,55 +57,58 @@ from quake2.game.monsters.common import (
 from quake2.game.monsters.sounds import Sounds
 from quake2.game.utils import free_edict, project_source, vector_to_angles
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 sounds = Sounds(pain="tank/tnkpain2.wav", thud="tank/tnkdeth2.wav", idle="tank/tnkidle1.wav",
                 die="tank/death.wav", step="tank/step.wav", windup="tank/tnkatck4.wav",
                 strike="tank/tnkatck5.wav",
                 sight="tank/sight1.wav")
 
 
-def tank_sight(self: Any, other: Any) -> None:
+def tank_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def tank_footstep(self: Any) -> None:
+def tank_footstep(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.step, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.step, 1, ATTN_NORM, 0)
 
 
-def tank_thud(self: Any) -> None:
+def tank_thud(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_BODY, sounds.thud, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_BODY, sounds.thud, 1, ATTN_NORM, 0)
 
 
-def tank_windup(self: Any) -> None:
+def tank_windup(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.windup, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_WEAPON, sounds.windup, 1, ATTN_NORM, 0)
 
 
-def tank_idle(self: Any) -> None:
+def tank_idle(game: "Game", self: Any) -> None:
     if not self:
         return
-    main.game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def tank_stand(self: Any) -> None:
+def tank_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_stand
 
 
-def tank_walk(self: Any) -> None:
+def tank_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_walk
 
 
-def tank_run(self: Any) -> None:
+def tank_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.enemy and self.enemy.client:
@@ -121,27 +124,27 @@ def tank_run(self: Any) -> None:
         self.monsterinfo.currentmove = tank_move_start_run
 
 
-def tank_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def tank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
         self.s.skinnum |= 1
     if damage <= 10:
         return
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
     if damage <= 30:
         if local.random() > 0.2:
             return
     # If hard or nightmare, don't go into pain while attacking
-    if main.game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= local.SKILL_HARD:
         if tank_frames.FRAME_attak301 <= self.s.frame <= tank_frames.FRAME_attak330:
             return
         if tank_frames.FRAME_attak101 <= self.s.frame <= tank_frames.FRAME_attak116:
             return
-    self.pain_debounce_time = main.game.level.time + 3
-    main.game.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    game.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
+    if game.skill.value == local.SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 30:
@@ -152,7 +155,7 @@ def tank_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = tank_move_pain3
 
 
-def tank_blaster(self: Any) -> None:
+def tank_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -171,14 +174,14 @@ def tank_blaster(self: Any) -> None:
     end[:] = self.enemy.s.origin
     end[2] += self.enemy.viewheight
     vectors.vector_subtract(end, start, dir)
-    monster_fire_blaster(self, start, dir, 30, 800, flash_number, EF_BLASTER)
+    monster_fire_blaster(game, self, start, dir, 30, 800, flash_number, EF_BLASTER)
 
 
-def tank_strike(self: Any) -> None:
-    main.game.gi.sound(self, CHAN_WEAPON, sounds.strike, 1, ATTN_NORM, 0)
+def tank_strike(game: "Game", self: Any) -> None:
+    game.gi.sound(self, CHAN_WEAPON, sounds.strike, 1, ATTN_NORM, 0)
 
 
-def tank_rocket(self: Any) -> None:
+def tank_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -198,10 +201,10 @@ def tank_rocket(self: Any) -> None:
     vec[2] += self.enemy.viewheight
     vectors.vector_subtract(vec, start, dir)
     vectors.vector_normalize(dir)
-    monster_fire_rocket(self, start, dir, 50, 550, flash_number)
+    monster_fire_rocket(game, self, start, dir, 50, 550, flash_number)
 
 
-def tank_machine_gun(self: Any) -> None:
+def tank_machine_gun(game: "Game", self: Any) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -225,15 +228,15 @@ def tank_machine_gun(self: Any) -> None:
         dir[1] = self.s.angles[1] + 8 * (self.s.frame - tank_frames.FRAME_attak419)
     dir[2] = 0
     vectors.angle_vectors(dir, forward, None, None)
-    monster_fire_bullet(self, start, forward, 20, 4, DEFAULT_BULLET_HSPREAD,
+    monster_fire_bullet(game, self, start, forward, 20, 4, DEFAULT_BULLET_HSPREAD,
                         DEFAULT_BULLET_VSPREAD, flash_number)
 
 
-def tank_reattack_blaster(self: Any) -> None:
+def tank_reattack_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.skill.value >= local.SKILL_HARD:
-        if ai.visible(self, self.enemy):
+    if game.skill.value >= local.SKILL_HARD:
+        if ai.visible(game, self, self.enemy):
             if self.enemy.health > 0:
                 if local.random() <= 0.6:
                     self.monsterinfo.currentmove = tank_move_reattack_blast
@@ -241,33 +244,33 @@ def tank_reattack_blaster(self: Any) -> None:
     self.monsterinfo.currentmove = tank_move_attack_post_blast
 
 
-def tank_poststrike(self: Any) -> None:
+def tank_poststrike(game: "Game", self: Any) -> None:
     if not self:
         return
     self.enemy = None
-    tank_run(self)
+    tank_run(game, self)
 
 
-def tank_refire_rocket(self: Any) -> None:
+def tank_refire_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     # Only on hard or nightmare
-    if main.game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= local.SKILL_HARD:
         if self.enemy.health > 0:
-            if ai.visible(self, self.enemy):
+            if ai.visible(game, self, self.enemy):
                 if local.random() <= 0.4:
                     self.monsterinfo.currentmove = tank_move_attack_fire_rocket
                     return
     self.monsterinfo.currentmove = tank_move_attack_post_rocket
 
 
-def tank_doattack_rocket(self: Any) -> None:
+def tank_doattack_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_attack_fire_rocket
 
 
-def tank_attack(self: Any) -> None:
+def tank_attack(game: "Game", self: Any) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
@@ -293,12 +296,12 @@ def tank_attack(self: Any) -> None:
             self.monsterinfo.currentmove = tank_move_attack_chain
         elif r < 0.66:
             self.monsterinfo.currentmove = tank_move_attack_pre_rocket
-            self.pain_debounce_time = main.game.level.time + 5.0  # no pain for a while
+            self.pain_debounce_time = game.level.time + 5.0  # no pain for a while
         else:
             self.monsterinfo.currentmove = tank_move_attack_blast
 
 
-def tank_dead(self: Any) -> None:
+def tank_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -16)
@@ -306,51 +309,52 @@ def tank_dead(self: Any) -> None:
     self.movetype = MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def tank_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def tank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+             point: Any) -> None:
     if not self:
         return
     # check for gib
     if self.health <= self.gib_health:
-        main.game.gi.sound(self, CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"), 1,
-                           ATTN_NORM, 0)
-        throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
+        game.gi.sound(self, CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"), 1,
+                      ATTN_NORM, 0)
+        throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
         for _ in range(4):
-            throw_gib(self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
-        throw_gib(self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
-        throw_head(self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
+            throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", damage, GIB_METALLIC)
+        throw_gib(game, self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
+        throw_head(game, self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
         self.deadflag = DEAD_DEAD
         return
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    main.game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
+    game.gi.sound(self, CHAN_VOICE, sounds.die, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.monsterinfo.currentmove = tank_move_death
 
 
-def spawn_monster_tank(self: Any) -> None:
+def spawn_monster_tank(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        free_edict(self)
+    if game.deathmatch.value:
+        free_edict(game, self)
         return
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/tank/tris.md2")
+    self.s.modelindex = game.gi.modelindex("models/monsters/tank/tris.md2")
     self.mins[:] = (-32, -32, -16)
     self.maxs[:] = (32, 32, 72)
     self.movetype = MOVETYPE_STEP
     self.solid = SOLID_BBOX
-    sounds.load()
-    main.game.gi.soundindex("tank/tnkatck1.wav")
-    main.game.gi.soundindex("tank/tnkatk2a.wav")
-    main.game.gi.soundindex("tank/tnkatk2b.wav")
-    main.game.gi.soundindex("tank/tnkatk2c.wav")
-    main.game.gi.soundindex("tank/tnkatk2d.wav")
-    main.game.gi.soundindex("tank/tnkatk2e.wav")
-    main.game.gi.soundindex("tank/tnkatck3.wav")
+    sounds.load(game)
+    game.gi.soundindex("tank/tnkatck1.wav")
+    game.gi.soundindex("tank/tnkatk2a.wav")
+    game.gi.soundindex("tank/tnkatk2b.wav")
+    game.gi.soundindex("tank/tnkatk2c.wav")
+    game.gi.soundindex("tank/tnkatk2d.wav")
+    game.gi.soundindex("tank/tnkatk2e.wav")
+    game.gi.soundindex("tank/tnkatck3.wav")
     if (self.classname == "monster_tank_commander"):
         self.health = 1000
         self.gib_health = -225
@@ -368,10 +372,10 @@ def spawn_monster_tank(self: Any) -> None:
     self.monsterinfo.melee = None
     self.monsterinfo.sight = tank_sight
     self.monsterinfo.idle = tank_idle
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
     self.monsterinfo.currentmove = tank_move_stand
     self.monsterinfo.scale = tank_frames.MODEL_SCALE
-    walkmonster_start(self)
+    walkmonster_start(game, self)
     if (self.classname == "monster_tank_commander"):
         self.s.skinnum = 2
 

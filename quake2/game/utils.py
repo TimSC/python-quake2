@@ -10,13 +10,16 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import math
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared, text, vectors
-from quake2.game import combat, local, main
+from quake2.game import combat, local
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 MOVEDIR_UP = np.array([0, 0, 1], dtype=np.float32)
 MOVEDIR_DOWN = np.array([0, 0, -1], dtype=np.float32)
@@ -41,14 +44,14 @@ def project_source(point: Any, distance: Any, forward: Any, right: Any) -> np.nd
         dtype=np.float32)
 
 
-def find(start: Any, field: str, match: str | None) -> Any:
+def find(game: "Game", start: Any, field: str, match: str | None) -> Any:
     """The next entity in use after start (or the first) whose field matches,
     ignoring case; None at the end."""
     if match is None:
         return None
-    edicts = main.game.edicts
+    edicts = game.edicts
     first = edicts.index(start) + 1 if start else 0
-    for i in range(first, main.game.exports.num_edicts):
+    for i in range(first, game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse:
             continue
@@ -58,22 +61,22 @@ def find(start: Any, field: str, match: str | None) -> Any:
     return None
 
 
-def find_all(field: str, match: str | None) -> Iterator[Any]:
+def find_all(game: "Game", field: str, match: str | None) -> Iterator[Any]:
     """Every entity in use whose field matches, ignoring case. As the C's
     loop over find, one freed on the way is passed over, one spawned beyond
     is found."""
     ent = None
-    while ent := find(ent, field, match):
+    while ent := find(game, ent, field, match):
         yield ent
 
 
-def find_radius(start: Any, origin: Any, radius: float) -> Any:
+def find_radius(game: "Game", start: Any, origin: Any, radius: float) -> Any:
     """The next solid entity in use after start (or the first) whose centre is
     within radius of origin; None at the end."""
-    edicts = main.game.edicts
+    edicts = game.edicts
     first = edicts.index(start) + 1 if start else 0
     offset = np.zeros(3, dtype=np.float32)
-    for i in range(first, main.game.exports.num_edicts):
+    for i in range(first, game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse or ent.solid == SOLID_NOT:
             continue
@@ -84,56 +87,56 @@ def find_radius(start: Any, origin: Any, radius: float) -> Any:
     return None
 
 
-def pick_target(targetname: str | None) -> Any:
+def pick_target(game: "Game", targetname: str | None) -> Any:
     """One of the entities with a targetname, at random (among the first
     eight)."""
     if targetname is None:
-        main.game.gi.dprintf("G_PickTarget called with NULL targetname\n")
+        game.gi.dprintf("G_PickTarget called with NULL targetname\n")
         return None
     choices = []
-    for ent in find_all("targetname", targetname):
+    for ent in find_all(game, "targetname", targetname):
         choices.append(ent)
         if len(choices) == MAX_CHOICES:
             break
     if not choices:
-        main.game.gi.dprintf("G_PickTarget: target %s not found\n", targetname)
+        game.gi.dprintf("G_PickTarget: target %s not found\n", targetname)
         return None
     return choices[rand.randk() % len(choices)]
 
 
-def think_delay(ent: Any) -> None:
+def think_delay(game: "Game", ent: Any) -> None:
     """A delayed use: fire the targets now."""
     if not ent:
         return
-    use_targets(ent, ent.activator)
-    free_edict(ent)
+    use_targets(game, ent, ent.activator)
+    free_edict(game, ent)
 
 
-def _delay(ent: Any, activator: Any) -> None:
+def _delay(game: "Game", ent: Any, activator: Any) -> None:
     # a temporary entity fires the targets later, with the message
-    delayed = spawn()
+    delayed = spawn(game)
     delayed.classname = "DelayedUse"
-    delayed.nextthink = main.game.level.time + ent.delay
+    delayed.nextthink = game.level.time + ent.delay
     delayed.think = think_delay
     delayed.activator = activator
     if not activator:
-        main.game.gi.dprintf("Think_Delay with no activator\n")
+        game.gi.dprintf("Think_Delay with no activator\n")
     delayed.message = ent.message
     delayed.target = ent.target
     delayed.killtarget = ent.killtarget
 
 
-def _remove_target(ent: Any) -> None:
+def _remove_target(game: "Game", ent: Any) -> None:
     # a removed secret or goal isn't counted; with the last goal found the
     # music stops
-    level = main.game.level
+    level = game.level
     if text.caseless_equal(ent.classname, "target_secret"):
         level.total_secrets -= 1
     elif text.caseless_equal(ent.classname, "target_goal"):
         level.total_goals -= 1
         if level.found_goals >= level.total_goals:
-            main.game.gi.configstring(shared.CS_CDTRACK, "0")
-    free_edict(ent)
+            game.gi.configstring(shared.CS_CDTRACK, "0")
+    free_edict(game, ent)
 
 
 def _is_door(ent: Any) -> bool:
@@ -141,38 +144,38 @@ def _is_door(ent: Any) -> bool:
         ent.classname, "func_door_rotating")
 
 
-def use_targets(ent: Any, activator: Any) -> None:
+def use_targets(game: "Game", ent: Any, activator: Any) -> None:
     """Fire an entity's targets, after its delay if it has one: show its
     message to the activator (unless a monster), remove its killtargets, and
     use every entity named by its target."""
     if not ent:
         return
     if ent.delay:
-        _delay(ent, activator)
+        _delay(game, ent, activator)
         return
 
-    gi = main.game.gi
+    gi = game.gi
     if activator and ent.message and not activator.svflags & SVF_MONSTER:
         gi.centerprintf(activator, "%s", ent.message)
         noise = ent.noise_index or gi.soundindex("misc/talk1.wav")
         gi.sound(activator, shared.CHAN_AUTO, noise, 1, shared.ATTN_NORM, 0)
 
     if ent.killtarget:
-        for target in find_all("targetname", ent.killtarget):
-            _remove_target(target)
+        for target in find_all(game, "targetname", ent.killtarget):
+            _remove_target(game, target)
             if not ent.inuse:
                 gi.dprintf("entity was removed while using killtargets\n")
                 return
 
     if ent.target:
-        for target in find_all("targetname", ent.target):
+        for target in find_all(game, "targetname", ent.target):
             # the doors open their area portals themselves
             if text.caseless_equal(target.classname, "func_areaportal") and _is_door(ent):
                 continue
             if target is ent:
                 gi.dprintf("WARNING: %s used itself.\n", target.classname)
             elif target.use:
-                target.use(target, ent, activator)
+                target.use(game, target, ent, activator)
             if not ent.inuse:
                 gi.dprintf("entity was removed while using targets\n")
                 return
@@ -228,91 +231,91 @@ def vector_to_angles(vec: Any) -> np.ndarray:
     return np.array([-pitch, yaw, 0], dtype=np.float32)
 
 
-def init_edict(ent: Any) -> None:
+def init_edict(game: "Game", ent: Any) -> None:
     ent.inuse = True
     ent.classname = "noclass"
     ent.gravity = 1.0
-    ent.s.number = main.game.edicts.index(ent)
+    ent.s.number = game.edicts.index(ent)
 
 
-def _find_free_edict(desperate: bool) -> Any:
-    level_time = main.game.level.time
-    edicts = main.game.edicts
-    for i in range(main.game.persistent.maxclients + 1, main.game.exports.num_edicts):
+def _find_free_edict(game: "Game", desperate: bool) -> Any:
+    level_time = game.level.time
+    edicts = game.edicts
+    for i in range(game.persistent.maxclients + 1, game.exports.num_edicts):
         ent = edicts[i]
         if not ent.inuse and (desperate or ent.freetime < FREE_WAIT_START
                               or level_time - ent.freetime > FREE_WAIT):
-            init_edict(ent)
+            init_edict(game, ent)
             return ent
     return None
 
 
-def spawn_optional() -> Any:
+def spawn_optional(game: "Game") -> Any:
     """A free entity, or None if there are none left (for the things a level
     can do without: gibs, debris, noises)."""
-    ent = _find_free_edict(desperate=False)
+    ent = _find_free_edict(game, desperate=False)
     if ent:
         return ent
-    if main.game.exports.num_edicts >= main.game.persistent.maxentities:
-        return _find_free_edict(desperate=True)
-    ent = main.game.edicts[main.game.exports.num_edicts]
-    main.game.exports.num_edicts += 1
-    init_edict(ent)
+    if game.exports.num_edicts >= game.persistent.maxentities:
+        return _find_free_edict(game, desperate=True)
+    ent = game.edicts[game.exports.num_edicts]
+    game.exports.num_edicts += 1
+    init_edict(game, ent)
     return ent
 
 
-def spawn() -> Any:
+def spawn(game: "Game") -> Any:
     """A free entity: one not freed lately, else a new one; an error when
     there are none left."""
-    ent = spawn_optional()
+    ent = spawn_optional(game)
     if not ent:
-        main.game.gi.error("%s: no free edicts", "G_Spawn")
+        game.gi.error("%s: no free edicts", "G_Spawn")
     return ent
 
 
-def free_edict(ent: Any) -> None:
+def free_edict(game: "Game", ent: Any) -> None:
     """Unlink an entity and clear it. The players' entities (and in
     multiplayer the body queue's) are never freed."""
     if not ent:
         return
-    main.game.gi.unlinkentity(ent)
-    kept = main.game.maxclients.value
-    if main.game.deathmatch.value or main.game.coop.value:
+    game.gi.unlinkentity(ent)
+    kept = game.maxclients.value
+    if game.deathmatch.value or game.coop.value:
         kept += local.BODY_QUEUE_SIZE
-    if main.game.edicts.index(ent) <= kept:
+    if game.edicts.index(ent) <= kept:
         return
     ent.clear()
     ent.classname = "freed"
-    ent.freetime = main.game.level.time
+    ent.freetime = game.level.time
     ent.inuse = False
 
 
-def touch_triggers(ent: Any) -> None:
+def touch_triggers(game: "Game", ent: Any) -> None:
     """Touch the triggers a player or monster is in (dead ones don't)."""
     if not ent:
         return
     if (ent.client or ent.svflags & SVF_MONSTER) and ent.health <= 0:
         return
     touched = [None] * shared.MAX_EDICTS
-    count = main.game.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
-                                    shared.AREA_TRIGGERS)
+    count = game.gi.box_edicts(ent.absmin, ent.absmax, touched, shared.MAX_EDICTS,
+                               shared.AREA_TRIGGERS)
     # one may be removed by an earlier one's touch (a killtarget)
     for hit in touched[:count]:
         if hit.inuse and hit.touch:
-            hit.touch(hit, ent, None, None)
+            hit.touch(game, hit, ent, None, None)
 
 
-def kill_box(ent: Any) -> bool:
+def kill_box(game: "Game", ent: Any) -> bool:
     """Telefrag everything where an entity (unlinked) is to go; False if
     something there survives."""
     if not ent:
         return False
     while True:
-        trace = main.game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, None,
-                                   shared.MASK_PLAYERSOLID)
+        trace = game.gi.trace(ent.s.origin, ent.mins, ent.maxs, ent.s.origin, None,
+                              shared.MASK_PLAYERSOLID)
         if not trace.ent:
             return True
-        combat.deal_damage(trace.ent, ent, ent, vectors.ORIGIN, ent.s.origin,
+        combat.deal_damage(game, trace.ent, ent, ent, vectors.ORIGIN, ent.s.origin,
                           vectors.ORIGIN, TELEFRAG_DAMAGE, 0, local.DAMAGE_NO_PROTECTION,
                           local.MOD_TELEFRAG)
         if trace.ent.solid:

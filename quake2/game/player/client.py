@@ -9,11 +9,11 @@ them by name.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.engine import player_movement, shared, vectors
+from quake2.engine import shared, vectors
 from quake2.engine import text as stringlib
 from quake2.engine.engine import engine
 from quake2.engine.infostring import set_value_for_key, value_for_key
@@ -25,7 +25,6 @@ from quake2.game import (
     edict,
     items,
     local,
-    main,
     server_commands,
     utils,
 )
@@ -37,41 +36,33 @@ from quake2.game.player import trail as p_trail
 from quake2.game.player import view as p_view
 from quake2.game.player import weapon as p_weapon
 
+if TYPE_CHECKING:
+    from quake2.game.main import Game
+
 PLAYER_MODEL = 255  # s.modelindex while the player is in the player model
 NETNAME_SIZE = 16  # the C's buffer: names are cut to fit
 SPAWN_MINS = (-16, -16, -24)
 SPAWN_MAXS = (16, 16, 32)
 
 
-class Players:
-    """The C's file static: the player being moved (for the movement's
-    traces)."""
-
-    def __init__(self) -> None:
-        self.moving: Any = None
+def mapname_is(game: "Game", name: str) -> bool:
+    return caseless_equal(game.level.mapname, name)
 
 
-players = Players()
+def number(game: "Game", ent: Any) -> int:
+    return game.edicts.index(ent)
 
 
-def mapname_is(name: str) -> bool:
-    return caseless_equal(main.game.level.mapname, name)
-
-
-def number(ent: Any) -> int:
-    return main.game.edicts.index(ent)
-
-
-def _muzzle_flash(ent: Any, flash: int) -> None:
-    gi = main.game.gi
+def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
+    gi = game.gi
     gi.write_byte(local.SVC_MUZZLEFLASH)
-    gi.write_short(number(ent))
+    gi.write_short(number(game, ent))
     gi.write_byte(flash)
     gi.multicast(ent.s.origin, shared.Multicast.PVS)
 
 
-def _stuff(ent: Any, text: str) -> None:
-    gi = main.game.gi
+def _stuff(game: "Game", ent: Any, text: str) -> None:
+    gi = game.gi
     gi.write_byte(local.SVC_STUFFTEXT)
     gi.write_string(text)
     gi.unicast(ent, True)
@@ -83,14 +74,14 @@ def _password_refused(cvar_name: str, given: str) -> bool:
     return bool(password) and password != "none" and password != given
 
 
-def _count_spectators() -> int:
-    edicts = main.game.edicts
-    return sum(1 for i in range(1, int(main.game.maxclients.value) + 1)
+def _count_spectators(game: "Game") -> int:
+    edicts = game.edicts
+    return sum(1 for i in range(1, int(game.maxclients.value) + 1)
                if edicts[i].inuse and edicts[i].client.pers.spectator)
 
 
-def player_edicts() -> list[Any]:
-    return [main.game.edicts[i] for i in range(1, int(main.game.maxclients.value) + 1)]
+def player_edicts(game: "Game") -> list[Any]:
+    return [game.edicts[i] for i in range(1, int(game.maxclients.value) + 1)]
 
 
 def init_client_persistant(client: Any) -> None:
@@ -112,67 +103,67 @@ def init_client_persistant(client: Any) -> None:
     pers.connected = True
 
 
-def init_client_resp(client: Any) -> None:
+def init_client_resp(game: "Game", client: Any) -> None:
     if client is None:
         return
     client.resp = local.ClientRespawn()
-    client.resp.enterframe = main.game.level.framenum
+    client.resp.enterframe = game.level.framenum
     # a copy, as the C's struct assignment: the port shared one, so the
     # keys kept at death were cleared with the inventory
     client.resp.coop_respawn = client.pers.copy()
 
 
-def save_client_data() -> None:
+def save_client_data(game: "Game") -> None:
     """Keeps the players' health and flags across a level change (and the score in coop)."""
-    game = main.game.persistent
-    for index in range(int(game.maxclients)):
-        ent = main.game.edicts[1 + index]
+    persistent = game.persistent
+    for index in range(int(persistent.maxclients)):
+        ent = game.edicts[1 + index]
         if not ent.inuse:
             continue
-        pers = game.clients[index].pers
+        pers = persistent.clients[index].pers
         pers.health = ent.health
         pers.max_health = ent.max_health
         pers.savedFlags = ent.flags & (local.FL_GODMODE | local.FL_NOTARGET
                                        | local.FL_POWER_ARMOR)
-        if int(main.game.coop.value):
+        if int(game.coop.value):
             pers.score = ent.client.resp.score
 
 
-def _fetch_client_ent_data(ent: Any) -> None:
+def _fetch_client_ent_data(game: "Game", ent: Any) -> None:
     pers = ent.client.pers
     ent.health = pers.health
     ent.max_health = pers.max_health
     ent.flags |= pers.savedFlags
-    if int(main.game.coop.value):
+    if int(game.coop.value):
         ent.client.resp.score = pers.score
 
 
-def respawn(self: Any) -> None:
+def respawn(game: "Game", self: Any) -> None:
     """In coop and deathmatch a new player at a spawn point; in single player
     the load game menu."""
     if self is None:
         return
-    if not (int(main.game.deathmatch.value) or int(main.game.coop.value)):
-        main.game.gi.add_command_string("menu_loadgame\n")  # the whole server starts again
+    if not (int(game.deathmatch.value) or int(game.coop.value)):
+        game.gi.add_command_string("menu_loadgame\n")  # the whole server starts again
         return
     if self.movetype != local.MOVETYPE_NOCLIP:
-        death.copy_to_body_queue(self)  # spectators leave no body
+        death.copy_to_body_queue(game, self)  # spectators leave no body
     self.svflags &= ~edict.SVF_NOCLIENT
-    put_client_in_server(self)
+    put_client_in_server(game, self)
     self.s.event = shared.EntityEvent.PLAYER_TELEPORT
     # held in place briefly
     self.client.ps.pmove.pm_flags = shared.PMF_TIME_TELEPORT
     self.client.ps.pmove.pm_time = 14
-    self.client.respawn_time = main.game.level.time
+    self.client.respawn_time = game.level.time
 
 
-def _refuse_spectator_change(ent: Any, message: str, spectator: bool) -> None:
-    main.game.gi.cprintf(ent, shared.PRINT_HIGH, message)
+def _refuse_spectator_change(game: "Game", ent: Any, message: str, spectator: bool) -> None:
+    game.gi.cprintf(ent, shared.PRINT_HIGH, message)
     ent.client.pers.spectator = spectator
-    _stuff(ent, f"spectator {int(spectator)}\n")
+    _stuff(game, ent, f"spectator {int(spectator)}\n")
 
 
-def spectator_respawn(ent: Any) -> None:
+def spectator_respawn(game: "Game", ent: Any) -> None:
     """Joins the spectators or the game (the spectator userinfo changed), if the
     password and the spectator limit allow."""
     if ent is None:
@@ -180,31 +171,31 @@ def spectator_respawn(ent: Any) -> None:
     pers = ent.client.pers
     if pers.spectator:
         if _password_refused("spectator_password", value_for_key(pers.userinfo, "spectator")):
-            _refuse_spectator_change(ent, "Spectator password incorrect.\n", False)
+            _refuse_spectator_change(game, ent, "Spectator password incorrect.\n", False)
             return
-        if _count_spectators() >= int(engine.cvars.value("maxspectators")):
-            _refuse_spectator_change(ent, "Server spectator limit is full.", False)
+        if _count_spectators(game) >= int(engine.cvars.value("maxspectators")):
+            _refuse_spectator_change(game, ent, "Server spectator limit is full.", False)
             return
     elif _password_refused("password", value_for_key(pers.userinfo, "password")):
-        _refuse_spectator_change(ent, "Password incorrect.\n", True)
+        _refuse_spectator_change(game, ent, "Password incorrect.\n", True)
         return
 
     ent.client.resp.score = pers.score = 0
     ent.svflags &= ~edict.SVF_NOCLIENT
-    put_client_in_server(ent)
+    put_client_in_server(game, ent)
     if not pers.spectator:
-        _muzzle_flash(ent, shared.MZ_LOGIN)  # the teleport effect
+        _muzzle_flash(game, ent, shared.MZ_LOGIN)  # the teleport effect
         ent.client.ps.pmove.pm_flags = shared.PMF_TIME_TELEPORT  # held briefly
         ent.client.ps.pmove.pm_time = 14
-    ent.client.respawn_time = main.game.level.time
+    ent.client.respawn_time = game.level.time
     if pers.spectator:
-        main.game.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} has moved to the sidelines\n")
+        game.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} has moved to the sidelines\n")
     else:
-        main.game.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} joined the game\n")
+        game.gi.bprintf(shared.PRINT_HIGH, f"{pers.netname} joined the game\n")
 
 
-def _clamped_fov(userinfo: str) -> int:
-    if int(main.game.deathmatch.value) and int(main.game.dmflags.value) & shared.DF_FIXED_FOV:
+def _clamped_fov(game: "Game", userinfo: str) -> int:
+    if int(game.deathmatch.value) and int(game.dmflags.value) & shared.DF_FIXED_FOV:
         return 90
     fov = stringlib.parse_int(value_for_key(userinfo, "fov"))
     if fov < 1:
@@ -212,24 +203,24 @@ def _clamped_fov(userinfo: str) -> int:
     return min(fov, 160)
 
 
-def put_client_in_server(ent: Any) -> None:
+def put_client_in_server(game: "Game", ent: Any) -> None:
     """Puts the player at a spawn point, its state new but what it keeps."""
     if ent is None:
         return
     spawn_origin = np.zeros(3, dtype=np.float32)
     spawn_angles = np.zeros(3, dtype=np.float32)
     # before the health is back up, so the farthest spot doesn't count this player
-    spawn_points.select_spawn_point(ent, spawn_origin, spawn_angles)
+    spawn_points.select_spawn_point(game, ent, spawn_origin, spawn_angles)
 
-    index = number(ent) - 1
+    index = number(game, ent) - 1
     client = ent.client
-    if int(main.game.deathmatch.value):
+    if int(game.deathmatch.value):
         # deathmatch wipes most of it each spawn
         userinfo = client.pers.userinfo
         resp = client.resp
         init_client_persistant(client)
-        client_userinfo_changed(ent, userinfo)
-    elif int(main.game.coop.value):
+        client_userinfo_changed(game, ent, userinfo)
+    elif int(game.coop.value):
         userinfo = client.pers.userinfo
         resp = client.resp
         resp.coop_respawn.game_helpchanged = client.pers.game_helpchanged
@@ -237,12 +228,12 @@ def put_client_in_server(ent: Any) -> None:
         # the C's struct copy: the port's deepcopy also copied the items, so
         # the weapon wasn't in the item list any more
         client.pers = resp.coop_respawn.copy()
-        client_userinfo_changed(ent, userinfo)
+        client_userinfo_changed(game, ent, userinfo)
         if resp.score > client.pers.score:
             client.pers.score = resp.score
     else:
         resp = local.ClientRespawn()
-        client_userinfo_changed(ent, None)
+        client_userinfo_changed(game, ent, None)
 
     # all but the persistent state goes
     saved = client.pers
@@ -251,10 +242,10 @@ def put_client_in_server(ent: Any) -> None:
     if client.pers.health <= 0:
         init_client_persistant(client)
     client.resp = resp
-    _fetch_client_ent_data(ent)
+    _fetch_client_ent_data(game, ent)
 
     ent.groundentity = None
-    ent.client = main.game.persistent.clients[index]
+    ent.client = game.persistent.clients[index]
     ent.takedamage = local.DAMAGE_AIM
     ent.movetype = local.MOVETYPE_WALK
     ent.viewheight = 22
@@ -263,7 +254,7 @@ def put_client_in_server(ent: Any) -> None:
     ent.mass = 200
     ent.solid = SOLID_BBOX
     ent.deadflag = local.DEAD_NO
-    ent.air_finished = main.game.level.time + 12
+    ent.air_finished = game.level.time + 12
     ent.clipmask = shared.MASK_PLAYERSOLID
     ent.model = "players/male/tris.md2"
     ent.pain = death.player_pain
@@ -280,14 +271,14 @@ def put_client_in_server(ent: Any) -> None:
     client = ent.client
     for axis in range(3):
         client.ps.pmove.origin[axis] = int(spawn_origin[axis] * 8)
-    client.ps.fov = _clamped_fov(client.pers.userinfo)
-    client.ps.gunindex = main.game.gi.modelindex(client.pers.weapon.view_model)
+    client.ps.fov = _clamped_fov(game, client.pers.userinfo)
+    client.ps.gunindex = game.gi.modelindex(client.pers.weapon.view_model)
 
     ent.s.effects = 0
     ent.s.modelindex = PLAYER_MODEL  # the skin's model
     ent.s.modelindex2 = 255  # the weapon's
     # the player's number; changing weapon adds the weapon's
-    ent.s.skinnum = number(ent) - 1
+    ent.s.skinnum = number(game, ent) - 1
     ent.s.frame = 0
     vectors.vector_copy(spawn_origin, ent.s.origin)
     ent.s.origin[2] += 1  # off the ground
@@ -309,36 +300,36 @@ def put_client_in_server(ent: Any) -> None:
         ent.solid = SOLID_NOT
         ent.svflags |= edict.SVF_NOCLIENT
         ent.client.ps.gunindex = 0
-        main.game.gi.linkentity(ent)
+        game.gi.linkentity(ent)
         return
     client.resp.spectator = False
 
-    utils.kill_box(ent)  # whatever is there dies
-    main.game.gi.linkentity(ent)
+    utils.kill_box(game, ent)  # whatever is there dies
+    game.gi.linkentity(ent)
     # the weapon up
     client.newweapon = client.pers.weapon
-    p_weapon.change_weapon(ent)
+    p_weapon.change_weapon(game, ent)
 
 
-def _client_begin_deathmatch(ent: Any) -> None:
-    utils.init_edict(ent)
-    init_client_resp(ent.client)
-    put_client_in_server(ent)
-    if main.game.level.intermissiontime:
-        p_hud.move_client_to_intermission(ent)
+def _client_begin_deathmatch(game: "Game", ent: Any) -> None:
+    utils.init_edict(game, ent)
+    init_client_resp(game, ent.client)
+    put_client_in_server(game, ent)
+    if game.level.intermissiontime:
+        p_hud.move_client_to_intermission(game, ent)
     else:
-        _muzzle_flash(ent, shared.MZ_LOGIN)
-    main.game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
-    p_view.view.end_server_frame(ent)  # the view's state valid
+        _muzzle_flash(game, ent, shared.MZ_LOGIN)
+    game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
+    p_view.view.end_server_frame(game, ent)  # the view's state valid
 
 
-def client_begin(ent: Any) -> None:
+def client_begin(game: "Game", ent: Any) -> None:
     """The client is in: the player spawns (or takes its body from a save)."""
     if ent is None:
         return
-    ent.client = main.game.persistent.clients[number(ent) - 1]
-    if int(main.game.deathmatch.value):
-        _client_begin_deathmatch(ent)
+    ent.client = game.persistent.clients[number(game, ent) - 1]
+    if int(game.deathmatch.value):
+        _client_begin_deathmatch(game, ent)
         return
     if ent.inuse:
         # a body waiting, from a load: the client cleared its view angles on
@@ -348,19 +339,19 @@ def client_begin(ent: Any) -> None:
                 angle_to_short(ent.client.ps.viewangles[axis]))
     else:
         # all new but the persistent state ClientConnect made
-        utils.init_edict(ent)
+        utils.init_edict(game, ent)
         ent.classname = "player"
-        init_client_resp(ent.client)
-        put_client_in_server(ent)
-    if main.game.level.intermissiontime:
-        p_hud.move_client_to_intermission(ent)
-    elif main.game.persistent.maxclients > 1:
-        _muzzle_flash(ent, shared.MZ_LOGIN)
-        main.game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
-    p_view.view.end_server_frame(ent)
+        init_client_resp(game, ent.client)
+        put_client_in_server(game, ent)
+    if game.level.intermissiontime:
+        p_hud.move_client_to_intermission(game, ent)
+    elif game.persistent.maxclients > 1:
+        _muzzle_flash(game, ent, shared.MZ_LOGIN)
+        game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} entered the game\n")
+    p_view.view.end_server_frame(game, ent)
 
 
-def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
+def client_userinfo_changed(game: "Game", ent: Any, userinfo: str | None) -> None:
     """The name, spectator, skin, fov and hand from the userinfo (None: the kept one)."""
     if ent is None:
         return
@@ -372,11 +363,11 @@ def client_userinfo_changed(ent: Any, userinfo: str | None) -> None:
     pers.netname = value_for_key(userinfo, "name")[:NETNAME_SIZE - 1]
     # spectators in deathmatch only
     spectator = value_for_key(userinfo, "spectator")
-    pers.spectator = bool(int(main.game.deathmatch.value) and spectator and spectator != "0")
+    pers.spectator = bool(int(game.deathmatch.value) and spectator and spectator != "0")
     # the name and skin in the player's configstring
-    main.game.gi.configstring(shared.CS_PLAYERSKINS + number(ent) - 1,
-                              f"{pers.netname}\\{value_for_key(userinfo, 'skin')}")
-    ent.client.ps.fov = _clamped_fov(userinfo)
+    game.gi.configstring(shared.CS_PLAYERSKINS + number(game, ent) - 1,
+                         f"{pers.netname}\\{value_for_key(userinfo, 'skin')}")
+    ent.client.ps.fov = _clamped_fov(game, userinfo)
     hand = value_for_key(userinfo, "hand")
     if hand:
         pers.hand = stringlib.parse_int(hand)
@@ -390,55 +381,55 @@ def _refused(userinfo: str, reason: str) -> tuple[bool, str]:
     return False, set_value_for_key(userinfo, "rejmsg", reason)
 
 
-def client_connect(ent: Any, userinfo: str) -> tuple[bool, str]:
+def client_connect(game: "Game", ent: Any, userinfo: str) -> tuple[bool, str]:
     """Whether the client may join, and its userinfo (with the reason, rejmsg,
     when it may not)."""
     if ent is None or userinfo is None:
         return False, userinfo
-    if server_commands.ip_filters.is_banned(value_for_key(userinfo, "ip")):
+    if server_commands.ip_filters.is_banned(game, value_for_key(userinfo, "ip")):
         return _refused(userinfo, "Banned.")
     spectator = value_for_key(userinfo, "spectator")
-    if int(main.game.deathmatch.value) and spectator and spectator != "0":
+    if int(game.deathmatch.value) and spectator and spectator != "0":
         if _password_refused("spectator_password", spectator):
             return _refused(userinfo, "Spectator password required or incorrect.")
-        if _count_spectators() >= int(engine.cvars.value("maxspectators")):
+        if _count_spectators(game) >= int(engine.cvars.value("maxspectators")):
             return _refused(userinfo, "Server spectator limit is full.")
     elif _password_refused("password", value_for_key(userinfo, "password")):
         return _refused(userinfo, "Password required or incorrect.")
 
-    ent.client = main.game.persistent.clients[number(ent) - 1]
+    ent.client = game.persistent.clients[number(game, ent) - 1]
     # a body waiting (a load) keeps its state; otherwise a new one
     if not ent.inuse:
-        init_client_resp(ent.client)
-        if not main.game.persistent.autosaved or not ent.client.pers.weapon:
+        init_client_resp(game, ent.client)
+        if not game.persistent.autosaved or not ent.client.pers.weapon:
             init_client_persistant(ent.client)
-    client_userinfo_changed(ent, userinfo)
-    if main.game.persistent.maxclients > 1:
-        main.game.gi.dprintf(f"{ent.client.pers.netname} connected\n")
+    client_userinfo_changed(game, ent, userinfo)
+    if game.persistent.maxclients > 1:
+        game.gi.dprintf(f"{ent.client.pers.netname} connected\n")
     ent.svflags = 0
     ent.client.pers.connected = True
     return True, userinfo
 
 
-def client_disconnect(ent: Any) -> None:
+def client_disconnect(game: "Game", ent: Any) -> None:
     if ent is None or not ent.client:
         return
-    main.game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} disconnected\n")
-    _muzzle_flash(ent, shared.MZ_LOGOUT)
-    main.game.gi.unlinkentity(ent)
+    game.gi.bprintf(shared.PRINT_HIGH, f"{ent.client.pers.netname} disconnected\n")
+    _muzzle_flash(game, ent, shared.MZ_LOGOUT)
+    game.gi.unlinkentity(ent)
     ent.s.modelindex = 0
     ent.solid = SOLID_NOT
     ent.inuse = False
     ent.classname = "disconnected"
     ent.client.pers.connected = False
-    main.game.gi.configstring(shared.CS_PLAYERSKINS + number(ent) - 1, "")
+    game.gi.configstring(shared.CS_PLAYERSKINS + number(game, ent) - 1, "")
 
 
-def _pmove_trace(start: Any, mins: Any, maxs: Any, end: Any) -> Any:
-    """The movement's traces: the dead go through other bodies."""
-    ent = players.moving
+def _pmove_trace(game: "Game", ent: Any, start: Any, mins: Any, maxs: Any, end: Any) -> Any:
+    """The movement's traces for the player ent: the dead go through other
+    bodies."""
     mask = shared.MASK_PLAYERSOLID if ent.health > 0 else shared.MASK_DEADSOLID
-    return main.game.gi.trace(start, mins, maxs, end, ent, mask)
+    return game.gi.trace(start, mins, maxs, end, ent, mask)
 
 
 def _copy_pmove_state(state: Any) -> Any:
@@ -465,7 +456,7 @@ def _set_cmd_angles(client: Any, ucmd: Any) -> None:
         client.resp.cmd_angles[axis] = short_to_angle(ucmd.angles[axis])
 
 
-def _move(ent: Any, ucmd: Any) -> None:
+def _move(game: "Game", ent: Any, ucmd: Any) -> None:
     """Runs the player's movement, then touches what it moved into."""
     client = ent.client
     pm = shared.Pmove()
@@ -477,7 +468,7 @@ def _move(ent: Any, ucmd: Any) -> None:
         client.ps.pmove.pm_type = shared.PmType.DEAD
     else:
         client.ps.pmove.pm_type = shared.PmType.NORMAL
-    client.ps.pmove.gravity = main.game.sv_gravity.value
+    client.ps.pmove.gravity = game.sv_gravity.value
     pm.s = client.ps.pmove
     for axis in range(3):
         pm.s.origin[axis] = int(ent.s.origin[axis] * 8)
@@ -485,9 +476,9 @@ def _move(ent: Any, ucmd: Any) -> None:
     if _pmove_changed(pm.s, client.old_pmove):
         pm.snapinitial = True
     pm.cmd = ucmd
-    pm.trace = _pmove_trace
-    pm.pointcontents = main.game.gi.pointcontents
-    player_movement.pmove(pm)
+    pm.trace = lambda start, mins, maxs, end: _pmove_trace(game, ent, start, mins, maxs, end)
+    pm.pointcontents = game.gi.pointcontents
+    game.gi.pmove(pm)
 
     client.ps.pmove = pm.s
     client.old_pmove = _copy_pmove_state(pm.s)
@@ -499,9 +490,9 @@ def _move(ent: Any, ucmd: Any) -> None:
     _set_cmd_angles(client, ucmd)
 
     if ent.groundentity and not pm.groundentity and pm.cmd.upmove >= 10 and pm.waterlevel == 0:
-        main.game.gi.sound(ent, shared.CHAN_VOICE, main.game.gi.soundindex("*jump1.wav"), 1,
-                           shared.ATTN_NORM, 0)
-        p_weapon.player_noise(ent, ent.s.origin, local.PNOISE_SELF)
+        game.gi.sound(ent, shared.CHAN_VOICE, game.gi.soundindex("*jump1.wav"), 1,
+                      shared.ATTN_NORM, 0)
+        p_weapon.player_noise(game, ent, ent.s.origin, local.PNOISE_SELF)
     ent.viewheight = pm.viewheight
     ent.waterlevel = pm.waterlevel
     ent.watertype = pm.watertype
@@ -515,24 +506,24 @@ def _move(ent: Any, ucmd: Any) -> None:
     else:
         vectors.vector_copy(pm.viewangles, client.v_angle)
         vectors.vector_copy(pm.viewangles, client.ps.viewangles)
-    main.game.gi.linkentity(ent)
+    game.gi.linkentity(ent)
     if ent.movetype != local.MOVETYPE_NOCLIP:
-        utils.touch_triggers(ent)
+        utils.touch_triggers(game, ent)
 
     touched = pm.touchents[:pm.numtouch]
     for index, other in enumerate(touched):
         if other in touched[:index]:
             continue  # once each
         if other.touch:
-            other.touch(other, ent, None, None)
+            other.touch(game, other, ent, None, None)
 
 
-def client_think(ent: Any, ucmd: Any) -> None:
+def client_think(game: "Game", ent: Any, ucmd: Any) -> None:
     """A command from the player: its movement, the buttons, the weapon, the
     spectators' chase cameras."""
     if ent is None or not ucmd:
         return
-    level, client = main.game.level, ent.client
+    level, client = game.level, ent.client
     level.current_entity = ent
     if level.intermissiontime:
         client.ps.pmove.pm_type = shared.PmType.FREEZE
@@ -541,11 +532,10 @@ def client_think(ent: Any, ucmd: Any) -> None:
             level.exitintermission = True
         return
 
-    players.moving = ent
     if client.chase_target:
         _set_cmd_angles(client, ucmd)
     else:
-        _move(ent, ucmd)
+        _move(game, ent, ucmd)
 
     client.oldbuttons = client.buttons
     client.buttons = ucmd.buttons
@@ -561,40 +551,40 @@ def client_think(ent: Any, ucmd: Any) -> None:
                 client.chase_target = None
                 client.ps.pmove.pm_flags &= ~shared.PMF_NO_PREDICTION
             else:
-                chase.get_chase_target(ent)
+                chase.get_chase_target(game, ent)
         elif not client.weapon_thunk:
             client.weapon_thunk = True
-            p_weapon.think_weapon(ent)
+            p_weapon.think_weapon(game, ent)
 
     if client.resp.spectator:
         if ucmd.upmove >= 10:
             if not client.ps.pmove.pm_flags & shared.PMF_JUMP_HELD:
                 client.ps.pmove.pm_flags |= shared.PMF_JUMP_HELD
                 if client.chase_target:
-                    chase.chase_next(ent)
+                    chase.chase_next(game, ent)
                 else:
-                    chase.get_chase_target(ent)
+                    chase.get_chase_target(game, ent)
         else:
             client.ps.pmove.pm_flags &= ~shared.PMF_JUMP_HELD
 
-    for other in player_edicts():
+    for other in player_edicts(game):
         if other.inuse and other.client.chase_target == ent:
-            chase.update_chase_cam(other)
+            chase.update_chase_cam(game, other)
 
 
-def client_begin_server_frame(ent: Any) -> None:
+def client_begin_server_frame(game: "Game", ent: Any) -> None:
     """Before the frame's entities run: the weapon (if no command ran it), the
     respawn after death, and the trail."""
-    if ent is None or main.game.level.intermissiontime:
+    if ent is None or game.level.intermissiontime:
         return
-    level, client = main.game.level, ent.client
-    deathmatch = int(main.game.deathmatch.value)
+    level, client = game.level, ent.client
+    deathmatch = int(game.deathmatch.value)
     if (deathmatch and client.pers.spectator != client.resp.spectator
             and level.time - client.respawn_time >= 5):
-        spectator_respawn(ent)
+        spectator_respawn(game, ent)
         return
     if not client.weapon_thunk and not client.resp.spectator:
-        p_weapon.think_weapon(ent)
+        p_weapon.think_weapon(game, ent)
     else:
         client.weapon_thunk = False
 
@@ -603,12 +593,12 @@ def client_begin_server_frame(ent: Any) -> None:
         if level.time > client.respawn_time:
             buttons = shared.BUTTON_ATTACK if deathmatch else -1
             if client.latched_buttons & buttons or (
-                    deathmatch and int(main.game.dmflags.value) & shared.DF_FORCE_RESPAWN):
-                respawn(ent)
+                    deathmatch and int(game.dmflags.value) & shared.DF_FORCE_RESPAWN):
+                respawn(game, ent)
                 client.latched_buttons = 0
         return
 
     # the trail monsters follow
-    if not deathmatch and not ai.visible(ent, p_trail.trail.last_spot()):
-        p_trail.trail.add(ent.s.old_origin)
+    if not deathmatch and not ai.visible(game, ent, p_trail.trail.last_spot()):
+        p_trail.trail.add(game, ent.s.old_origin)
     client.latched_buttons = 0

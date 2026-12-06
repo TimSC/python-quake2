@@ -72,9 +72,9 @@ def world(monkeypatch):
     monkeypatch.setattr(main.client.sound, "start_sound",
                         lambda origin, ent, channel, sfx, volume, attn, ofs:
                         sounds.append((ent, channel, sfx, volume, ofs)))
-    monkeypatch.setattr(main.client, "dynamic_lights", lights.DynamicLights())
-    monkeypatch.setattr(main.client, "particles", particles.ParticleSystem())
-    monkeypatch.setattr(main.cl, "time", 1000)
+    monkeypatch.setattr(main.client, "dynamic_lights", lights.DynamicLights(main.client))
+    monkeypatch.setattr(main.client, "particles", particles.ParticleSystem(main.client))
+    monkeypatch.setattr(main.client.level, "time", 1000)
     entity = SimpleNamespace(current=shared.EntityState())
     monkeypatch.setattr(main.client, "alloc_entity", lambda number: entity)
     return SimpleNamespace(sounds=sounds, entity=entity)
@@ -83,7 +83,7 @@ def world(monkeypatch):
 def test_silenced_shotgun_flash(world, monkeypatch):
     monkeypatch.setattr(engine, "net_message",
                         flash_message(3, shared.MZ_SHOTGUN | shared.MZ_SILENCED))
-    muzzle_flashes.add_muzzle_flash()
+    main.client.muzzle_flashes.add_muzzle_flash()
     light = main.client.dynamic_lights.lights[0]
     assert light.key == 3 and light.color.tolist() == [1, 1, 0]
     assert 100 <= light.radius < 132 and light.die == 1000
@@ -94,7 +94,7 @@ def test_silenced_shotgun_flash(world, monkeypatch):
 def test_login_flash_is_loud_and_makes_particles(world, monkeypatch):
     monkeypatch.setattr(engine, "net_message",
                         flash_message(2, shared.MZ_LOGIN | shared.MZ_SILENCED))
-    muzzle_flashes.add_muzzle_flash()
+    main.client.muzzle_flashes.add_muzzle_flash()
     assert world.sounds[0][3] == 1  # full volume, though silenced
     assert len(main.client.particles.active) == 500
     assert main.client.dynamic_lights.lights[0].die == 1001
@@ -105,7 +105,7 @@ def test_monster_flash_with_a_random_sound(world, monkeypatch):
                         lambda origin: None)
     monkeypatch.setattr(engine, "net_message",
                         flash_message(5, monster_flashes.MZ2_TANK_MACHINEGUN_1))
-    muzzle_flashes.add_monster_muzzle_flash()
+    main.client.muzzle_flashes.add_monster_muzzle_flash()
     (_, _, sound, _, _), = world.sounds
     assert sound[:-5] == "tank/tnkatk2" and sound[-5] in "abcde"
     assert len(main.client.particles.active) == 40  # the puff
@@ -113,13 +113,13 @@ def test_monster_flash_with_a_random_sound(world, monkeypatch):
 
 def test_bad_monster_flash_is_ignored(world, monkeypatch):
     monkeypatch.setattr(engine, "net_message", flash_message(5, 211))
-    muzzle_flashes.add_monster_muzzle_flash()
+    main.client.muzzle_flashes.add_monster_muzzle_flash()
     assert world.sounds == [] and not main.client.dynamic_lights.lights[0].radius
 
 
 def test_rail_trail_core_follows_the_c(world):
     start = np.zeros(3, dtype=np.float32)
     end = np.array([100, 0, 0], dtype=np.float32)
-    effects.rail_trail(start, end)
+    main.client.effects.rail_trail(start, end)
     # 100 spiral particles, and a core of 100 (the C's int length), not 100 / 0.75
     assert len(main.client.particles.active) == 200

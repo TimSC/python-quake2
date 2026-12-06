@@ -6,6 +6,7 @@ import pytest
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
+from quake2.client import main
 from quake2.client.menu import player_config
 from quake2.engine.engine import engine
 from quake2.engine.cvars import CvarRegistry
@@ -44,7 +45,7 @@ def test_skins_need_an_icon(files):
 
 
 def test_scan_keeps_the_models_with_skins(files):
-    menu = player_config.PlayerConfigMenu()
+    menu = player_config.PlayerConfigMenu(main.client)
     assert menu.scan()
     assert menu.models == ["male", "cyborg"]
     assert menu.skins == [["grunt", "viper"], ["ps9000"]]

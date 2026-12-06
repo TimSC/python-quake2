@@ -95,5 +95,5 @@ def test_request_numbers_parse_as_strtol():
 
 
 def test_every_connectionless_command_has_a_handler():
-    assert set(connectionless.COMMANDS) == {
+    assert set(connectionless.Connectionless(None).commands) == {
         "ping", "ack", "status", "info", "getchallenge", "connect", "rcon"}

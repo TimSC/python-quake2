@@ -9,6 +9,7 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
+from quake2.game import main
 from quake2.game import combat, items
 from quake2.game import local
 from quake2.game.edict import SVF_MONSTER
@@ -55,7 +56,6 @@ def world(monkeypatch):
                          soundindex=lambda name: name,
                          trace=lambda *a: SimpleNamespace(fraction=1.0, ent=None))
     level = SimpleNamespace(time=10.0, framenum=100, killed_monsters=0)
-    main = combat.main
     for name, value in (("gi", gi), ("level", level), ("skill", SimpleNamespace(value=1)),
                         ("deathmatch", SimpleNamespace(value=0)),
                         ("coop", SimpleNamespace(value=0)),
@@ -70,7 +70,7 @@ def world(monkeypatch):
 
 def hurt(target, damage, attacker=None, dflags=0, knockback=0, direction=None):
     attacker = attacker or entity()
-    combat.deal_damage(target, attacker, attacker, direction if direction is not None
+    combat.deal_damage(main.game, target, attacker, attacker, direction if direction is not None
                          else vec(1, 0, 0), vec(), vec(0, 0, 1), damage, knockback, dflags,
                          local.MOD_BLASTER)
 
@@ -88,16 +88,16 @@ def test_armor_takes_its_share(world):
 
 
 def test_power_screen_only_from_the_front(world):
-    monster = entity(svflags=SVF_MONSTER, pain=lambda *a: None)
+    monster = entity(svflags=SVF_MONSTER, pain=lambda game, *a: None)
     monster.monsterinfo.power_armor_type = local.POWER_ARMOR_SCREEN
     monster.monsterinfo.power_armor_power = 100
     front = vec(10, 0, 0)
-    combat.deal_damage(monster, monster, entity(), vec(), front, vec(), 30, 0, 0, 0)
+    combat.deal_damage(main.game, monster, monster, entity(), vec(), front, vec(), 30, 0, 0, 0)
     # a third of the damage is saved, a cell for each
     assert monster.health == 80 and monster.monsterinfo.power_armor_power == 90
     assert monster.powerarmor_time == pytest.approx(10.2)
     behind = vec(-10, 0, 0)
-    combat.deal_damage(monster, monster, entity(), vec(), behind, vec(), 30, 0, 0, 0)
+    combat.deal_damage(main.game, monster, monster, entity(), vec(), behind, vec(), 30, 0, 0, 0)
     assert monster.health == 50
 
 
@@ -110,7 +110,7 @@ def test_god_mode_and_no_protection(world):
 
 
 def test_easy_halves_a_players_damage(world):
-    world.monkeypatch.setattr(combat.main.game, "skill", SimpleNamespace(value=0), raising=False)
+    world.monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=0), raising=False)
     target = player()
     hurt(target, 1)
     assert target.health == 99  # half of 1 is still 1
@@ -131,9 +131,9 @@ def test_knockback_by_mass_and_rocket_jumps(world):
 
 
 def test_a_surprised_monster_takes_double(world, monkeypatch):
-    monkeypatch.setattr(combat.ai, "found_target", lambda ent: None)
-    monkeypatch.setattr(combat.ai, "visible", lambda a, b: True)
-    monster = entity(svflags=SVF_MONSTER, pain=lambda *a: None)
+    monkeypatch.setattr(combat.ai, "found_target", lambda game, ent: None)
+    monkeypatch.setattr(combat.ai, "visible", lambda game, a, b: True)
+    monster = entity(svflags=SVF_MONSTER, pain=lambda game, *a: None)
     hurt(monster, 10, attacker=player())
     assert monster.health == 80
     hurt(monster, 10, attacker=player())  # now it has an enemy
@@ -143,10 +143,10 @@ def test_a_surprised_monster_takes_double(world, monkeypatch):
 def test_killing_a_monster(world, monkeypatch):
     deaths = []
     used = []
-    monkeypatch.setattr(combat.common, "monster_death_use", used.append)
+    monkeypatch.setattr(combat.common, "monster_death_use", lambda game, x: used.append(x))
     medic = entity(classname="monster_medic", svflags=SVF_MONSTER)
     victim = entity(svflags=SVF_MONSTER, health=5, touch=object(),
-                    die=lambda *a: deaths.append(a[3]))
+                    die=lambda game, *a: deaths.append(a[3]))
     hurt(victim, 20, attacker=medic)
     assert deaths == [20] and used == [victim] and victim.touch is None
     assert victim.enemy is medic and victim.owner is medic  # it won't heal its own kill
@@ -154,13 +154,13 @@ def test_killing_a_monster(world, monkeypatch):
 
 
 def test_friendly_fire(world, monkeypatch):
-    monkeypatch.setattr(combat.main.game, "coop", SimpleNamespace(value=1), raising=False)
-    monkeypatch.setattr(combat.commands, "on_same_team", lambda a, b: True)
+    monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=1), raising=False)
+    monkeypatch.setattr(combat.commands, "on_same_team", lambda game, a, b: True)
     friend = player()
     hurt(friend, 10, attacker=player())
-    assert friend.health == 90 and combat.main.game.means_of_death == (
+    assert friend.health == 90 and main.game.means_of_death == (
         local.MOD_BLASTER | local.MOD_FRIENDLY_FIRE)
-    monkeypatch.setattr(combat.main.game, "dmflags",
+    monkeypatch.setattr(main.game, "dmflags",
                         SimpleNamespace(value=shared.DF_NO_FRIENDLY_FIRE), raising=False)
     hurt(friend, 10, attacker=player())
     assert friend.health == 90
@@ -168,29 +168,29 @@ def test_friendly_fire(world, monkeypatch):
 
 def test_monsters_turn_on_whoever_hurts_them(world, monkeypatch):
     found = []
-    monkeypatch.setattr(combat.ai, "found_target", found.append)
-    monkeypatch.setattr(combat.ai, "visible", lambda a, b: True)
+    monkeypatch.setattr(combat.ai, "found_target", lambda game, x: found.append(x))
+    monkeypatch.setattr(combat.ai, "visible", lambda game, a, b: True)
     gunner = entity(svflags=SVF_MONSTER, classname="monster_gunner")
     soldier = entity(svflags=SVF_MONSTER, classname="monster_soldier")
-    combat.react_to_damage(soldier, gunner)
+    combat.react_to_damage(main.game, soldier, gunner)
     assert soldier.enemy is gunner and found == [soldier]
     tank = entity(svflags=SVF_MONSTER, classname="monster_tank")
     other = entity(svflags=SVF_MONSTER, classname="monster_berserk")
-    combat.react_to_damage(other, tank)  # a tank sprays: not meant
+    combat.react_to_damage(main.game, other, tank)  # a tank sprays: not meant
     assert other.enemy is None
     tank.enemy = target = player()
-    combat.react_to_damage(other, tank)  # helps the tank instead
+    combat.react_to_damage(main.game, other, tank)  # helps the tank instead
     assert other.enemy is target
     # in coop, keeps at a player it can see
     second = player()
-    combat.react_to_damage(other, second)
+    combat.react_to_damage(main.game, other, second)
     assert other.enemy is target and other.oldenemy is second
 
 
 def test_radius_damage_falls_off(world, monkeypatch):
     got = []
     monkeypatch.setattr(combat, "deal_damage",
-                        lambda target, inflictor, attacker, d, p, n, damage, *a: got.append(
+                        lambda game, target, inflictor, attacker, d, p, n, damage, *a: got.append(
                             (target, damage)))
     near = entity(solid=3)
     near.s.origin[:] = (40, 0, 0)
@@ -198,8 +198,8 @@ def test_radius_damage_falls_off(world, monkeypatch):
     far.s.origin[:] = (300, 0, 0)
     bomb = entity()
     found = iter([near, far, bomb, None])
-    monkeypatch.setattr(combat.utils, "find_radius", lambda start, origin, r: next(found))
-    combat.deal_radius_damage(bomb, bomb, 120, None, 200, local.MOD_R_SPLASH)
+    monkeypatch.setattr(combat.utils, "find_radius", lambda game, start, origin, r: next(found))
+    combat.deal_radius_damage(main.game, bomb, bomb, 120, None, 200, local.MOD_R_SPLASH)
     # 120 less half the distance; the attacker (the bomb itself) half again
     assert got == [(near, 100), (bomb, 60)]
 

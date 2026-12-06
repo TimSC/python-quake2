@@ -8,17 +8,20 @@ and the moves name them).
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared, vectors
 from quake2.engine.vectors import ORIGIN
-from quake2.game import local, main, utils
+from quake2.game import local, utils
 from quake2.game.edict import SVF_MONSTER
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
 from quake2.game.player import trail as p_trail
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 YAW = shared.YAW
 NEAR_RANGE = 500
@@ -28,14 +31,14 @@ CLEAR_SHOT = (shared.CONTENTS_SOLID | shared.CONTENTS_MONSTER | shared.CONTENTS_
               | shared.CONTENTS_LAVA | shared.CONTENTS_WINDOW)
 
 
-def set_sight_client() -> None:
+def set_sight_client(game: "Game") -> None:
     """Picks the next living player for the monsters to look for this frame."""
-    level, edicts = main.game.level, main.game.edicts
+    level, edicts = game.level, game.edicts
     start = 1 if level.sight_client is None else edicts.index(level.sight_client)
     check = start
     while True:
         check += 1
-        if check > int(main.game.maxclients.value):
+        if check > int(game.maxclients.value):
             check = 1
         ent = edicts[check]
         if ent.inuse and ent.health > 0 and not (ent.flags & local.FL_NOTARGET):
@@ -46,63 +49,63 @@ def set_sight_client() -> None:
             return
 
 
-def ai_move(self: Any, dist: float) -> None:
+def ai_move(game: "Game", self: Any, dist: float) -> None:
     """Moves dist along the facing."""
     if not self:
         return
-    m_move.walk_move(self, self.s.angles[YAW], dist)
+    m_move.walk_move(game, self, self.s.angles[YAW], dist)
 
 
-def ai_stand(self: Any, dist: float) -> None:
+def ai_stand(game: "Game", self: Any, dist: float) -> None:
     """Stands around looking for players."""
     if not self:
         return
-    info, level = self.monsterinfo, main.game.level
+    info, level = self.monsterinfo, game.level
     v = np.zeros((3,), dtype=np.float32)
     if dist:
-        m_move.walk_move(self, self.s.angles[YAW], dist)
+        m_move.walk_move(game, self, self.s.angles[YAW], dist)
     if info.aiflags & local.AI_STAND_GROUND:
         if self.enemy:
             vectors.vector_subtract(self.enemy.s.origin, self.s.origin, v)
             self.ideal_yaw = utils.vector_to_yaw(v)
             if self.s.angles[YAW] != self.ideal_yaw and info.aiflags & local.AI_TEMP_STAND_GROUND:
                 info.aiflags &= ~(local.AI_STAND_GROUND | local.AI_TEMP_STAND_GROUND)
-                info.run(self)
+                info.run(game, self)
             m_move.change_yaw(self)
-            ai_checkattack(self)
+            ai_checkattack(game, self)
         else:
-            find_target(self)
+            find_target(game, self)
         return
-    if find_target(self):
+    if find_target(game, self):
         return
     if level.time > info.pausetime:
-        info.walk(self)
+        info.walk(game, self)
         return
     if not (self.spawnflags & 1) and info.idle and level.time > info.idle_time:
         if info.idle_time:
-            info.idle(self)
+            info.idle(game, self)
             info.idle_time = level.time + 15 + local.random() * 15
         else:
             info.idle_time = level.time + local.random() * 15
 
 
-def ai_walk(self: Any, dist: float) -> None:
+def ai_walk(game: "Game", self: Any, dist: float) -> None:
     """Walks the monster's beat, looking for players."""
     if not self:
         return
-    info, level = self.monsterinfo, main.game.level
-    m_move.move_to_goal(self, dist)
-    if find_target(self):
+    info, level = self.monsterinfo, game.level
+    m_move.move_to_goal(game, self, dist)
+    if find_target(game, self):
         return
     if info.search and level.time > info.idle_time:
         if info.idle_time:
-            info.search(self)
+            info.search(game, self)
             info.idle_time = level.time + 15 + local.random() * 15
         else:
             info.idle_time = level.time + local.random() * 15
 
 
-def ai_charge(self: Any, dist: float) -> None:
+def ai_charge(game: "Game", self: Any, dist: float) -> None:
     """Turns towards the enemy and moves on."""
     if not self:
         return
@@ -112,16 +115,16 @@ def ai_charge(self: Any, dist: float) -> None:
     self.ideal_yaw = utils.vector_to_yaw(v)
     m_move.change_yaw(self)
     if dist:
-        m_move.walk_move(self, self.s.angles[YAW], dist)
+        m_move.walk_move(game, self, self.s.angles[YAW], dist)
 
 
-def ai_turn(self: Any, dist: float) -> None:
+def ai_turn(game: "Game", self: Any, dist: float) -> None:
     """Turns towards the ideal yaw without moving (but for dist)."""
     if not self:
         return
     if dist:
-        m_move.walk_move(self, self.s.angles[YAW], dist)
-    if find_target(self):
+        m_move.walk_move(game, self, self.s.angles[YAW], dist)
+    if find_target(game, self):
         return
     m_move.change_yaw(self)
 
@@ -142,7 +145,7 @@ def ai_range(self: Any, other: Any) -> int:
     return local.RANGE_FAR
 
 
-def visible(self: Any, other: Any) -> bool:
+def visible(game: "Game", self: Any, other: Any) -> bool:
     """Whether self's eyes see other's, in front or not."""
     if not self or not other:
         return False
@@ -152,7 +155,7 @@ def visible(self: Any, other: Any) -> bool:
     spot1[2] += self.viewheight
     vectors.vector_copy(other.s.origin, spot2)
     spot2[2] += other.viewheight
-    trace = main.game.gi.trace(spot1, ORIGIN, ORIGIN, spot2, self, shared.MASK_OPAQUE)
+    trace = game.gi.trace(spot1, ORIGIN, ORIGIN, spot2, self, shared.MASK_OPAQUE)
     return trace.fraction == 1.0
 
 
@@ -168,31 +171,31 @@ def infront(self: Any, other: Any) -> bool:
     return vectors.dot_product(vec, forward) > 0.3
 
 
-def hunt_target(self: Any) -> None:
+def hunt_target(game: "Game", self: Any) -> None:
     """Goes after the enemy."""
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
     self.goalentity = self.enemy
     if self.monsterinfo.aiflags & local.AI_STAND_GROUND:
-        self.monsterinfo.stand(self)
+        self.monsterinfo.stand(game, self)
     else:
-        self.monsterinfo.run(self)
-    if visible(self, self.enemy):
+        self.monsterinfo.run(game, self)
+    if visible(game, self, self.enemy):
         vectors.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
     else:
         vectors.vector_clear(vec)
     self.ideal_yaw = utils.vector_to_yaw(vec)
     if not (self.monsterinfo.aiflags & local.AI_STAND_GROUND):
-        common.attack_finished(self, 1)  # a while before the first attack
+        common.attack_finished(game, self, 1)  # a while before the first attack
 
 
-def found_target(self: Any) -> None:
+def found_target(game: "Game", self: Any) -> None:
     """The monster has a new enemy: to a combat point if it has one, else
     after the enemy."""
     if not self or not self.enemy or not self.enemy.inuse:
         return
-    level = main.game.level
+    level = game.level
     v = np.zeros((3,), dtype=np.float32)
     if self.enemy.client:
         # the other monsters see this one for a while
@@ -203,13 +206,13 @@ def found_target(self: Any) -> None:
     vectors.vector_copy(self.enemy.s.origin, self.monsterinfo.last_sighting)
     self.monsterinfo.trail_time = level.time
     if not self.combattarget:
-        hunt_target(self)
+        hunt_target(game, self)
         return
-    combatpoint = utils.pick_target(self.combattarget)
+    combatpoint = utils.pick_target(game, self.combattarget)
     if not combatpoint:
-        main.game.gi.dprintf("%s at %s, combattarget %s not found\n", self.classname,
-                             utils.vtos(self.s.origin), self.combattarget)
-        hunt_target(self)
+        game.gi.dprintf("%s at %s, combattarget %s not found\n", self.classname,
+                        utils.vtos(self.s.origin), self.combattarget)
+        hunt_target(game, self)
         return
     vectors.vector_subtract(combatpoint.s.origin, self.s.origin, v)
     self.ideal_yaw = utils.vector_to_yaw(v)
@@ -219,7 +222,7 @@ def found_target(self: Any) -> None:
     self.monsterinfo.pausetime = 0
     combatpoint.targetname = None
     self.goalentity = self.movetarget = combatpoint
-    self.monsterinfo.run(self)
+    self.monsterinfo.run(game, self)
 
 
 def _noticed(self: Any, level: Any) -> tuple[Any, bool, bool]:
@@ -238,11 +241,11 @@ def _noticed(self: Any, level: Any) -> tuple[Any, bool, bool]:
     return level.sight_client, False, False
 
 
-def find_target(self: Any) -> bool:
+def find_target(game: "Game", self: Any) -> bool:
     """Looks for an enemy, by sight or by sound; True if it found one."""
     if not self:
         return False
-    info, level = self.monsterinfo, main.game.level
+    info, level = self.monsterinfo, game.level
     if info.aiflags & (local.AI_GOOD_GUY | local.AI_COMBAT_POINT):
         return False  # a good guy, or on its way to a combat point
     client, heardit, monster = _noticed(self, level)
@@ -269,7 +272,7 @@ def find_target(self: Any) -> bool:
             return False
         if client.light_level <= 5:
             return False  # too dark to see
-        if not visible(self, client):
+        if not visible(game, self, client):
             return False
         if distance == local.RANGE_NEAR:
             if client.show_hostile < level.time and not infront(self, client):
@@ -289,25 +292,25 @@ def find_target(self: Any) -> bool:
     else:
         temp = np.zeros((3,), dtype=np.float32)
         if self.spawnflags & 1:
-            if not visible(self, client):
+            if not visible(game, self, client):
                 return False
-        elif not main.game.gi.in_phs(self.s.origin, client.s.origin):
+        elif not game.gi.in_phs(self.s.origin, client.s.origin):
             return False
         vectors.vector_subtract(client.s.origin, self.s.origin, temp)
         if vectors.vector_length(temp) > HEARING_RANGE:
             return False
         # not through closed area portals
-        if client.areanum != self.areanum and not main.game.gi.areas_connected(self.areanum,
-                                                                               client.areanum):
+        if client.areanum != self.areanum and not game.gi.areas_connected(self.areanum,
+                                                                          client.areanum):
             return False
         self.ideal_yaw = utils.vector_to_yaw(temp)
         m_move.change_yaw(self)
         # after the sound for a while, to find the player
         info.aiflags |= local.AI_SOUND_TARGET
         self.enemy = client
-    found_target(self)
+    found_target(game, self)
     if not (info.aiflags & local.AI_SOUND_TARGET) and info.sight:
-        info.sight(self, self.enemy)
+        info.sight(game, self, self.enemy)
     return True
 
 
@@ -318,13 +321,13 @@ def facing_ideal(self: Any) -> bool:
     return not 45 < delta < 315
 
 
-def check_attack(self: Any) -> bool:
+def check_attack(game: "Game", self: Any) -> bool:
     """The default checkattack: a melee attack in range, else a missile
     attack by chance (more likely nearer and on harder skills)."""
-    last_check = main.game.last_check
+    last_check = game.last_check
     if not self or not self.enemy or not self.enemy.inuse:
         return False
-    info, level, skill = self.monsterinfo, main.game.level, main.game.skill.value
+    info, level, skill = self.monsterinfo, game.level, game.skill.value
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     if self.enemy.health > 0:
@@ -333,7 +336,7 @@ def check_attack(self: Any) -> bool:
         spot1[2] += self.viewheight
         vectors.vector_copy(self.enemy.s.origin, spot2)
         spot2[2] += self.enemy.viewheight
-        trace = main.game.gi.trace(spot1, None, None, spot2, self, CLEAR_SHOT)
+        trace = game.gi.trace(spot1, None, None, spot2, self, CLEAR_SHOT)
         if trace.ent != self.enemy:
             return False
     if last_check.range == local.RANGE_MELEE:
@@ -366,43 +369,43 @@ def check_attack(self: Any) -> bool:
     return False
 
 
-def ai_run_melee(self: Any) -> None:
-    last_check = main.game.last_check
+def ai_run_melee(game: "Game", self: Any) -> None:
+    last_check = game.last_check
     if not self:
         return
     self.ideal_yaw = last_check.yaw
     m_move.change_yaw(self)
     if facing_ideal(self) and self.monsterinfo.melee:
-        self.monsterinfo.melee(self)
+        self.monsterinfo.melee(game, self)
         self.monsterinfo.attack_state = local.AS_STRAIGHT
 
 
-def ai_run_missile(self: Any) -> None:
-    last_check = main.game.last_check
+def ai_run_missile(game: "Game", self: Any) -> None:
+    last_check = game.last_check
     if not self:
         return
     self.ideal_yaw = last_check.yaw
     m_move.change_yaw(self)
     if facing_ideal(self) and self.monsterinfo.attack:
-        self.monsterinfo.attack(self)
+        self.monsterinfo.attack(game, self)
         self.monsterinfo.attack_state = local.AS_STRAIGHT
 
 
-def ai_run_slide(self: Any, distance: float) -> None:
+def ai_run_slide(game: "Game", self: Any, distance: float) -> None:
     """Strafes, at about the same range; the other way when blocked."""
-    last_check = main.game.last_check
+    last_check = game.last_check
     if not self:
         return
     offset = 90 if self.monsterinfo.lefty else -90
     self.ideal_yaw = last_check.yaw
     m_move.change_yaw(self)
-    if m_move.walk_move(self, self.ideal_yaw + offset, distance):
+    if m_move.walk_move(game, self, self.ideal_yaw + offset, distance):
         return
     self.monsterinfo.lefty = 1 - self.monsterinfo.lefty
-    m_move.walk_move(self, self.ideal_yaw - offset, distance)
+    m_move.walk_move(game, self, self.ideal_yaw - offset, distance)
 
 
-def enemy_is_dead(self: Any) -> bool:
+def enemy_is_dead(game: "Game", self: Any) -> bool:
     """Whether the enemy is gone: dead (a medic's alive, a brutal monster's
     gibbed), freed, or a player at the intermission."""
     enemy = self.enemy
@@ -410,27 +413,27 @@ def enemy_is_dead(self: Any) -> bool:
         return True
     if self.monsterinfo.aiflags & local.AI_MEDIC:
         return enemy.health > 0
-    if enemy.client and main.game.level.intermissiontime:
+    if enemy.client and game.level.intermissiontime:
         return True
     if self.monsterinfo.aiflags & local.AI_BRUTAL:
         return enemy.health <= -80
     return enemy.health <= 0
 
 
-def ai_checkattack(self: Any) -> bool:
+def ai_checkattack(game: "Game", self: Any) -> bool:
     """Decides whether to attack, or to do something else (for ai_run and
     ai_stand); True if it did."""
-    last_check = main.game.last_check
+    last_check = game.last_check
     if not self:
         last_check.visible = False
         return False
-    info, level = self.monsterinfo, main.game.level
+    info, level = self.monsterinfo, game.level
     temp = np.zeros((3,), dtype=np.float32)
     if self.goalentity:
         # to a combat point without firing
         if info.aiflags & local.AI_COMBAT_POINT:
             return False
-        if info.aiflags & local.AI_SOUND_TARGET and not visible(self, self.goalentity):
+        if info.aiflags & local.AI_SOUND_TARGET and not visible(game, self, self.goalentity):
             if level.time - self.enemy.last_sound_time > 5.0:
                 # the sound is old: back to the beat
                 if self.goalentity == self.enemy:
@@ -442,28 +445,28 @@ def ai_checkattack(self: Any) -> bool:
                 self.show_hostile = level.time + 1
                 return False
     last_check.visible = False
-    if enemy_is_dead(self):
+    if enemy_is_dead(game, self):
         self.enemy = None
         info.aiflags &= ~local.AI_MEDIC
         if self.oldenemy and self.oldenemy.health > 0:
             self.enemy = self.oldenemy
             self.oldenemy = None
-            hunt_target(self)
+            hunt_target(game, self)
         else:
             if self.movetarget:
                 self.goalentity = self.movetarget
-                info.walk(self)
+                info.walk(game, self)
             else:
                 # a long pause, or the stand would walk off hunting the world
                 info.pausetime = level.time + 100000000
-                info.stand(self)
+                info.stand(game, self)
             return True
     self.show_hostile = level.time + 1  # wakes up the other monsters
-    last_check.visible = visible(self, self.enemy)
+    last_check.visible = visible(game, self, self.enemy)
     if last_check.visible:
         info.search_time = level.time + 5
         vectors.vector_copy(self.enemy.s.origin, info.last_sighting)
-    if main.game.coop.value and info.search_time < level.time and find_target(self):
+    if game.coop.value and info.search_time < level.time and find_target(game, self):
         return True  # another coop player
     if self.enemy:
         last_check.in_front = infront(self, self.enemy)
@@ -471,20 +474,20 @@ def ai_checkattack(self: Any) -> bool:
         vectors.vector_subtract(self.enemy.s.origin, self.s.origin, temp)
         last_check.yaw = utils.vector_to_yaw(temp)
     if info.attack_state == local.AS_MISSILE:
-        ai_run_missile(self)
+        ai_run_missile(game, self)
         return True
     if info.attack_state == local.AS_MELEE:
-        ai_run_melee(self)
+        ai_run_melee(game, self)
         return True
     if not last_check.visible:
         return False  # no attacking what it can't see
-    return info.checkattack(self)
+    return info.checkattack(game, self)
 
 
-def _pursue(self: Any, dist: float) -> float:
+def _pursue(game: "Game", self: Any, dist: float) -> float:
     """Lost sight of the enemy: where to go, the spot last seen, or along the
     player's trail; the distance, shortened to reach the spot."""
-    info, level = self.monsterinfo, main.game.level
+    info, level = self.monsterinfo, game.level
     v = np.zeros((3,), dtype=np.float32)
     new = False
     if not (info.aiflags & local.AI_LOST_SIGHT):
@@ -502,7 +505,7 @@ def _pursue(self: Any, dist: float) -> float:
             new = True
         elif info.aiflags & local.AI_PURSUIT_LAST_SEEN:
             info.aiflags &= ~local.AI_PURSUIT_LAST_SEEN
-            marker = p_trail.trail.pick_first(self)
+            marker = p_trail.trail.pick_first(game, self)
         else:
             marker = p_trail.trail.pick_next(self)
         if marker:
@@ -517,15 +520,15 @@ def _pursue(self: Any, dist: float) -> float:
         dist = d1
     vectors.vector_copy(info.last_sighting, self.goalentity.s.origin)
     if new:
-        _around_obstacle(self)
+        _around_obstacle(game, self)
     return dist
 
 
-def _around_obstacle(self: Any) -> None:
+def _around_obstacle(game: "Game", self: Any) -> None:
     """Something in the way of the spot: a detour to whichever side is
     clearer."""
     info = self.monsterinfo
-    gi = main.game.gi
+    gi = game.gi
     v = np.zeros((3,), dtype=np.float32)
     v_forward = np.zeros((3,), dtype=np.float32)
     v_right = np.zeros((3,), dtype=np.float32)
@@ -565,16 +568,16 @@ def _around_obstacle(self: Any) -> None:
             break
 
 
-def ai_run(self: Any, dist: float) -> None:
+def ai_run(game: "Game", self: Any, dist: float) -> None:
     """Goes after the enemy: attacks, chases it, or hunts it down where it
     was last seen."""
-    last_check = main.game.last_check
+    last_check = game.last_check
     if not self:
         return
-    info, level = self.monsterinfo, main.game.level
+    info, level = self.monsterinfo, game.level
     v = np.zeros((3,), dtype=np.float32)
     if info.aiflags & local.AI_COMBAT_POINT:
-        m_move.move_to_goal(self, dist)
+        m_move.move_to_goal(game, self, dist)
         return
     if info.aiflags & local.AI_SOUND_TARGET:
         # Yamagi: a sound from a projectile that exploded has no enemy left;
@@ -583,33 +586,33 @@ def ai_run(self: Any, dist: float) -> None:
             vectors.vector_subtract(self.s.origin, self.enemy.s.origin, v)
             if vectors.vector_length(v) < 64:
                 info.aiflags |= local.AI_STAND_GROUND | local.AI_TEMP_STAND_GROUND
-                info.stand(self)
+                info.stand(game, self)
                 return
-        m_move.move_to_goal(self, dist)
-        if not find_target(self):
+        m_move.move_to_goal(game, self, dist)
+        if not find_target(game, self):
             return
-    if ai_checkattack(self):
+    if ai_checkattack(game, self):
         return
     if info.attack_state == local.AS_SLIDING:
-        ai_run_slide(self, dist)
+        ai_run_slide(game, self, dist)
         return
     if last_check.visible:
-        m_move.move_to_goal(self, dist)
+        m_move.move_to_goal(game, self, dist)
         info.aiflags &= ~local.AI_LOST_SIGHT
         vectors.vector_copy(self.enemy.s.origin, info.last_sighting)
         info.trail_time = level.time
         return
     if info.search_time and level.time > info.search_time + 20:
-        m_move.move_to_goal(self, dist)
+        m_move.move_to_goal(game, self, dist)
         info.search_time = 0
         return
-    tempgoal = utils.spawn_optional()
+    tempgoal = utils.spawn_optional(game)
     if not tempgoal:
-        m_move.move_to_goal(self, dist)
+        m_move.move_to_goal(game, self, dist)
         return
     save = self.goalentity
     self.goalentity = tempgoal
-    dist = _pursue(self, dist)
-    m_move.move_to_goal(self, dist)
-    utils.free_edict(tempgoal)
+    dist = _pursue(game, self, dist)
+    m_move.move_to_goal(game, self, dist)
+    utils.free_edict(game, tempgoal)
     self.goalentity = save

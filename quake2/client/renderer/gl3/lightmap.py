@@ -15,37 +15,16 @@ import OpenGL.GL as GL
 from quake2.client import scene
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
-from quake2.client.renderer.gl3 import image, light, state, vertices
+from quake2.client.renderer.gl3 import state, vertices
 from quake2.engine import printing, shared
 
 if TYPE_CHECKING:
-    from quake2.client.renderer.gl3.main import Gl3Renderer
+    pass
 
 GL_LIGHTMAP_FORMAT = GL.GL_RGBA
 
 # the light styles the lightmaps are built with: all at full light
 _full_light_styles = [scene.LightStyle() for _ in range(shared.MAX_LIGHTSTYLES)]
-
-
-def init_block(r: "Gl3Renderer") -> None:
-    r.lightmaps.blocks.clear()
-
-
-def upload_block(r: "Gl3Renderer") -> None:
-    """Uploads the current block's lightmaps (one a light style, each in its
-    own texture unit) and moves to the next block."""
-    lms = r.lightmaps
-    image.bind_lightmap(r, lms.current_lightmap_texture)
-    for i in range(state.MAX_LIGHTMAPS_PER_SURFACE):
-        r.state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
-        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, state.BLOCK_WIDTH,
-                        state.BLOCK_HEIGHT, 0, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
-                        lms.lightmap_buffers[i])
-    lms.current_lightmap_texture += 1
-    if lms.current_lightmap_texture == state.MAX_LIGHTMAPS:
-        printing.error(shared.ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
 
 
 def build_polygon_from_surface(brush: Any, surface: ref_shared.Surface) -> None:
@@ -69,39 +48,58 @@ def build_polygon_from_surface(brush: Any, surface: ref_shared.Surface) -> None:
         vert["lightFlags"] = 0
 
 
-def create_surface_lightmap(r: "Gl3Renderer", surface: ref_shared.Surface) -> None:
-    """Places the surface's lightmap in a block (the next if this one is full)
-    and builds it there."""
-    if surface.flags & (ref_shared.SURF_DRAWSKY | ref_shared.SURF_DRAWTURB):
-        return
-    width = (surface.extents[0] >> 4) + 1
-    height = (surface.extents[1] >> 4) + 1
-    blocks = r.lightmaps.blocks
-    place = blocks.alloc(width, height)
-    if place is None:
-        upload_block(r)
-        init_block(r)
+class Lightmaps:
+    """The renderer's methods: Building and uploading the lightmaps."""
+
+    def init_block(self) -> None:
+        self.lightmaps.blocks.clear()
+
+    def upload_block(self) -> None:
+        """Uploads the current block's lightmaps (one a light style, each in its
+        own texture unit) and moves to the next block."""
+        lms = self.lightmaps
+        self.bind_lightmap(lms.current_lightmap_texture)
+        for i in range(state.MAX_LIGHTMAPS_PER_SURFACE):
+            self.state.select_tmu(GL.GL_TEXTURE1 + i)  # GL_TEXTURE2 is GL_TEXTURE1 + 1, ...
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL_LIGHTMAP_FORMAT, state.BLOCK_WIDTH,
+                            state.BLOCK_HEIGHT, 0, GL_LIGHTMAP_FORMAT, GL.GL_UNSIGNED_BYTE,
+                            lms.lightmap_buffers[i])
+        lms.current_lightmap_texture += 1
+        if lms.current_lightmap_texture == state.MAX_LIGHTMAPS:
+            printing.error(shared.ERR_DROP, "LM_UploadBlock() - MAX_LIGHTMAPS exceeded\n")
+
+    def create_surface_lightmap(self, surface: ref_shared.Surface) -> None:
+        """Places the surface's lightmap in a block (the next if this one is full)
+        and builds it there."""
+        if surface.flags & (ref_shared.SURF_DRAWSKY | ref_shared.SURF_DRAWTURB):
+            return
+        width = (surface.extents[0] >> 4) + 1
+        height = (surface.extents[1] >> 4) + 1
+        blocks = self.lightmaps.blocks
         place = blocks.alloc(width, height)
         if place is None:
-            printing.error(shared.ERR_FATAL,
-                           f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
-    surface.light_s, surface.light_t = place
-    surface.lightmap_texture = r.lightmaps.current_lightmap_texture
-    light.build_lightmap(
-        r, surface, (surface.light_t * state.BLOCK_WIDTH + surface.light_s) * state.LIGHTMAP_BYTES,
-        state.BLOCK_WIDTH * state.LIGHTMAP_BYTES)
+            self.upload_block()
+            self.init_block()
+            place = blocks.alloc(width, height)
+            if place is None:
+                printing.error(shared.ERR_FATAL,
+                               f"Consecutive calls to LM_AllocBlock({width},{height}) failed\n")
+        surface.light_s, surface.light_t = place
+        surface.lightmap_texture = self.lightmaps.current_lightmap_texture
+        offset = (surface.light_t * state.BLOCK_WIDTH + surface.light_s) * state.LIGHTMAP_BYTES
+        self.build_lightmap(surface, offset, state.BLOCK_WIDTH * state.LIGHTMAP_BYTES)
 
+    def begin_building_lightmaps(self, brush: Any) -> None:
+        self.lightmaps.blocks.clear()
+        self.view.frame_count = 1  # no dlight cache
+        # the base light styles, so the lightmaps aren't built again when first seen
+        for style in _full_light_styles:
+            style.rgb[:] = 1
+            style.white = 3
+        self.view.refdef.lightstyles = _full_light_styles
+        self.lightmaps.current_lightmap_texture = 0
 
-def begin_building_lightmaps(r: "Gl3Renderer", brush: Any) -> None:
-    r.lightmaps.blocks.clear()
-    r.view.frame_count = 1  # no dlight cache
-    # the base light styles, so the lightmaps aren't built again when first seen
-    for style in _full_light_styles:
-        style.rgb[:] = 1
-        style.white = 3
-    r.view.refdef.lightstyles = _full_light_styles
-    r.lightmaps.current_lightmap_texture = 0
-
-
-def end_building_lightmaps(r: "Gl3Renderer") -> None:
-    upload_block(r)
+    def end_building_lightmaps(self) -> None:
+        self.upload_block()

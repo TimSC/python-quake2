@@ -7,17 +7,20 @@ moves, and the spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from quake2.engine import rand, shared
-from quake2.game import gibs, local, main, utils, weapon
+from quake2.game import gibs, local, utils, weapon
 from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.monsters import berserker_frames, common
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.sounds import Footsteps, Sounds
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 sounds = Sounds(pain="berserk/berpain2.wav", die="berserk/berdeth2.wav",
                 idle="berserk/beridle1.wav", punch="berserk/attack.wav",
@@ -25,48 +28,49 @@ sounds = Sounds(pain="berserk/berpain2.wav", die="berserk/berdeth2.wav",
 footsteps = Footsteps("berserk/step1.wav", "berserk/step2.wav")
 
 
-def _sound(self: Any, channel: int, sound: int, attenuation: float = shared.ATTN_NORM) -> None:
-    main.game.gi.sound(self, channel, sound, 1, attenuation, 0)
+def _sound(game: "Game", self: Any, channel: int, sound: int,
+           attenuation: float = shared.ATTN_NORM) -> None:
+    game.gi.sound(self, channel, sound, 1, attenuation, 0)
 
 
-def berserk_footstep(self: Any) -> None:
-    footsteps.play(self)
+def berserk_footstep(game: "Game", self: Any) -> None:
+    footsteps.play(game, self)
 
 
-def berserk_sight(self: Any, other: Any) -> None:
+def berserk_sight(game: "Game", self: Any, other: Any) -> None:
     if not self:
         return
-    _sound(self, shared.CHAN_VOICE, sounds.sight)
+    _sound(game, self, shared.CHAN_VOICE, sounds.sight)
 
 
-def berserk_search(self: Any) -> None:
+def berserk_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    _sound(self, shared.CHAN_VOICE, sounds.search)
+    _sound(game, self, shared.CHAN_VOICE, sounds.search)
 
 
-def berserk_stand(self: Any) -> None:
+def berserk_stand(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = berserk_move_stand
 
 
-def berserk_fidget(self: Any) -> None:
+def berserk_fidget(game: "Game", self: Any) -> None:
     if not self or self.enemy or self.monsterinfo.aiflags & local.AI_STAND_GROUND:
         return
     if local.random() > 0.15:
         return
     self.monsterinfo.currentmove = berserk_move_stand_fidget
-    _sound(self, shared.CHAN_WEAPON, sounds.idle, shared.ATTN_IDLE)
+    _sound(game, self, shared.CHAN_WEAPON, sounds.idle, shared.ATTN_IDLE)
 
 
-def berserk_walk(self: Any) -> None:
+def berserk_walk(game: "Game", self: Any) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = berserk_move_walk
 
 
-def berserk_run(self: Any) -> None:
+def berserk_run(game: "Game", self: Any) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & local.AI_STAND_GROUND:
@@ -75,33 +79,33 @@ def berserk_run(self: Any) -> None:
         self.monsterinfo.currentmove = berserk_move_run1
 
 
-def berserk_attack_spike(self: Any) -> None:
+def berserk_attack_spike(game: "Game", self: Any) -> None:
     """The faster attack, upwards and backwards."""
     if not self:
         return
     aim = np.array((local.MELEE_DISTANCE, 0, -24), dtype=np.float32)
-    weapon.fire_hit(self, aim, 15 + rand.randk() % 6, 400)
+    weapon.fire_hit(game, self, aim, 15 + rand.randk() % 6, 400)
 
 
-def berserk_swing(self: Any) -> None:
+def berserk_swing(game: "Game", self: Any) -> None:
     if not self:
         return
-    _sound(self, shared.CHAN_WEAPON, sounds.punch)
+    _sound(game, self, shared.CHAN_WEAPON, sounds.punch)
 
 
-def berserk_attack_club(self: Any) -> None:
+def berserk_attack_club(game: "Game", self: Any) -> None:
     """The slower attack."""
     if not self:
         return
     aim = np.array((local.MELEE_DISTANCE, self.mins[0], -4), dtype=np.float32)
-    weapon.fire_hit(self, aim, 5 + rand.randk() % 6, 400)
+    weapon.fire_hit(game, self, aim, 5 + rand.randk() % 6, 400)
 
 
-def berserk_strike(self: Any) -> None:
+def berserk_strike(game: "Game", self: Any) -> None:
     pass  # the C's FIXME: an impact sound
 
 
-def berserk_melee(self: Any) -> None:
+def berserk_melee(game: "Game", self: Any) -> None:
     if not self:
         return
     if rand.randk() % 2 == 0:
@@ -110,16 +114,16 @@ def berserk_melee(self: Any) -> None:
         self.monsterinfo.currentmove = berserk_move_attack_club
 
 
-def berserk_pain(self: Any, other: Any, kick: float, damage: int) -> None:
+def berserk_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < self.max_health / 2:
         self.s.skinnum = 1
-    if main.game.level.time < self.pain_debounce_time:
+    if game.level.time < self.pain_debounce_time:
         return
-    self.pain_debounce_time = main.game.level.time + 3
-    _sound(self, shared.CHAN_VOICE, sounds.pain)
-    if main.game.skill.value == local.SKILL_HARDPLUS:
+    self.pain_debounce_time = game.level.time + 3
+    _sound(game, self, shared.CHAN_VOICE, sounds.pain)
+    if game.skill.value == local.SKILL_HARDPLUS:
         return  # no pain animations in nightmare
     if damage < 20 or local.random() < 0.5:
         self.monsterinfo.currentmove = berserk_move_pain1
@@ -127,7 +131,7 @@ def berserk_pain(self: Any, other: Any, kick: float, damage: int) -> None:
         self.monsterinfo.currentmove = berserk_move_pain2
 
 
-def berserk_dead(self: Any) -> None:
+def berserk_dead(game: "Game", self: Any) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -135,25 +139,28 @@ def berserk_dead(self: Any) -> None:
     self.movetype = local.MOVETYPE_TOSS
     self.svflags |= SVF_DEADMONSTER
     self.nextthink = 0
-    main.game.gi.linkentity(self)
+    game.gi.linkentity(self)
 
 
-def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: Any) -> None:
+def berserk_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+                point: Any) -> None:
     if not self:
         return
     if self.health <= self.gib_health:
-        _sound(self, shared.CHAN_VOICE, main.game.gi.soundindex("misc/udeath.wav"))
+        _sound(game, self, shared.CHAN_VOICE, game.gi.soundindex("misc/udeath.wav"))
         for _ in range(2):
-            gibs.throw_gib(self, "models/objects/gibs/bone/tris.md2", damage, local.GIB_ORGANIC)
+            gibs.throw_gib(game, self, "models/objects/gibs/bone/tris.md2", damage,
+                           local.GIB_ORGANIC)
         for _ in range(4):
-            gibs.throw_gib(self, "models/objects/gibs/sm_meat/tris.md2", damage,
+            gibs.throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage,
                             local.GIB_ORGANIC)
-        gibs.throw_head(self, "models/objects/gibs/head2/tris.md2", damage, local.GIB_ORGANIC)
+        gibs.throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage,
+                        local.GIB_ORGANIC)
         self.deadflag = local.DEAD_DEAD
         return
     if self.deadflag == local.DEAD_DEAD:
         return
-    _sound(self, shared.CHAN_VOICE, sounds.die)
+    _sound(game, self, shared.CHAN_VOICE, sounds.die)
     self.deadflag = local.DEAD_DEAD
     self.takedamage = local.DAMAGE_YES
     if damage >= 50:
@@ -162,15 +169,15 @@ def berserk_die(self: Any, inflictor: Any, attacker: Any, damage: int, point: An
         self.monsterinfo.currentmove = berserk_move_death2
 
 
-def spawn_monster_berserk(self: Any) -> None:
+def spawn_monster_berserk(game: "Game", self: Any) -> None:
     if not self:
         return
-    if main.game.deathmatch.value:
-        utils.free_edict(self)
+    if game.deathmatch.value:
+        utils.free_edict(game, self)
         return
     footsteps.reset()  # looked up again at the next step, for this level's indexes
-    sounds.load()
-    self.s.modelindex = main.game.gi.modelindex("models/monsters/berserk/tris.md2")
+    sounds.load(game)
+    self.s.modelindex = game.gi.modelindex("models/monsters/berserk/tris.md2")
     self.mins[:] = (-16, -16, -24)
     self.maxs[:] = (16, 16, 32)
     self.movetype = local.MOVETYPE_STEP
@@ -191,8 +198,8 @@ def spawn_monster_berserk(self: Any) -> None:
     info.search = berserk_search
     info.currentmove = berserk_move_stand
     info.scale = berserker_frames.MODEL_SCALE
-    main.game.gi.linkentity(self)
-    common.walkmonster_start(self)
+    game.gi.linkentity(self)
+    common.walkmonster_start(game, self)
 
 
 # the moves (berserk_move_walk has a frame more than its range, as the C)

@@ -30,7 +30,7 @@ def fs(tmp_path, monkeypatch):
     (base / "maps" / "base1.bsp").write_bytes(b"loose")
     (base / "maps" / "mine.bsp").write_bytes(b"my map")
     (base / "config.cfg").write_bytes(b"bind x y\n")
-    model = filesystem.EngineFileSystem()
+    model = filesystem.EngineFileSystem(engine)
     model.game = cvar()
     model.debug = cvar("0")
     model._add_dir_to_search_path(str(base), False)

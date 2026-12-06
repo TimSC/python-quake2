@@ -1,7 +1,7 @@
 """The server's state (Yamagi's server/header/server.h): the level being played
 (``Level``, the C's server_t), what lasts across levels (``Persistent``,
 server_static_t), a client slot (``Client``) and its frames, and the
-challenges. ``server.context.Server`` holds one of each.
+challenges. ``quake2.server.main.Server`` holds one of each.
 
 The level and the persistent state are reused, so ``clear`` sets each back to
 a fresh one in place, as the C's memset.
@@ -47,9 +47,9 @@ OPTIMIZE_MASK_ALL = 31
 
 def edict_num(n: int) -> Any:
     """The game's entity n."""
-    from quake2.server import context  # here: this header is loaded first
+    from quake2.server import main as server_main  # here: this header is loaded first
 
-    return context.server.game.edicts[n]
+    return server_main.server.game.edicts[n]
 
 
 def client_edict(client: "Client") -> Any:
@@ -63,9 +63,9 @@ def client_number_edict(number: int) -> Any:
 
 
 def edict_number(ent: Any) -> int:
-    from quake2.server import context  # here: this header is loaded first
+    from quake2.server import main as server_main  # here: this header is loaded first
 
-    return context.server.game.edicts.index(ent)
+    return server_main.server.game.edicts.index(ent)
 
 
 class ServerState(IntEnum):

@@ -11,19 +11,11 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer.gl1 import (
     entities,
-    main,
 )
+from quake2.client.renderer.gl1.state import INTERLEAVED, StereoMode
 
 if TYPE_CHECKING:
-    from quake2.client.renderer.gl1.main import Gl1Renderer
-
-
-def split_stereo(r: "Gl1Renderer") -> tuple[bool, bool, bool]:
-    """(drawing the left eye, split top and bottom, split left and right)."""
-    separation = r.state.camera_separation
-    return (separation < 0,
-            bool(r.state.stereo_mode == main.StereoMode.SPLIT_VERTICAL and separation),
-            bool(r.state.stereo_mode == main.StereoMode.SPLIT_HORIZONTAL and separation))
+    pass
 
 
 # the anaglyph colours' letters; a letter's colour (bits: red 4, green 2,
@@ -47,61 +39,69 @@ def _anaglyph_colors(names: str) -> list[int]:
     return colors
 
 
-def _interleave_stencil(r: "Gl1Renderer", left_eye: bool) -> None:
-    """The stencil marks every other row, column or both, and the eye draws
-    only where its parity is."""
-    flip_eyes = True
-    client_x = client_y = 0  # the window's client area's offset
-    main.set_gl_2d(r)
-    GL.glEnable(GL.GL_STENCIL_TEST)
-    GL.glStencilMask(1)
-    GL.glColorMask(GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE)
-    GL.glStencilOp(GL.GL_REPLACE, GL.GL_KEEP, GL.GL_KEEP)
-    GL.glStencilFunc(GL.GL_NEVER, 0, 1)
-    width, height = r.vid.width, r.vid.height
-    screen = np.array([0, 0, width, 0, width, height, 0, height], dtype=np.int16)
-    entities.draw_arrays(GL.GL_TRIANGLE_FAN, 4, screen, size=2, vertex_type=GL.GL_SHORT)
-    GL.glStencilOp(GL.GL_INVERT, GL.GL_KEEP, GL.GL_KEEP)
-    GL.glStencilFunc(GL.GL_NEVER, 1, 1)
+class Stereo:
+    """The renderer's methods: The stereo modes."""
 
-    lines = r.buffer
-    vertices = lines.vertices
-    mode = r.state.stereo_mode
-    if mode in (main.StereoMode.ROW_INTERLEAVED, main.StereoMode.PIXEL_INTERLEAVED):
-        for y in range(0, height + 1, 2):
-            end = lines.vertex_end
-            vertices[end:end + 4] = (0, y - 0.5, width, y - 0.5)
-            lines.vertex_end += 4
-        flip_eyes ^= bool(client_y & 1)
-    if mode in (main.StereoMode.COLUMN_INTERLEAVED, main.StereoMode.PIXEL_INTERLEAVED):
-        for x in range(0, width + 1, 2):
-            end = lines.vertex_end
-            vertices[end:end + 4] = (x - 0.5, 0, x - 0.5, height)
-            lines.vertex_end += 4
-        flip_eyes ^= bool(client_x & 1)
-    entities.draw_arrays(GL.GL_LINES, lines.vertex_end // 2, vertices, size=2)
-    lines.vertex_end = 0
+    def split_stereo(self) -> tuple[bool, bool, bool]:
+        """(drawing the left eye, split top and bottom, split left and right)."""
+        separation = self.state.camera_separation
+        return (separation < 0,
+                bool(self.state.stereo_mode == StereoMode.SPLIT_VERTICAL and separation),
+                bool(self.state.stereo_mode == StereoMode.SPLIT_HORIZONTAL and separation))
 
-    GL.glStencilMask(0)
-    GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
-    GL.glStencilFunc(GL.GL_EQUAL, int(left_eye) ^ int(flip_eyes), 1)
-    GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_KEEP)
+    def _interleave_stencil(self, left_eye: bool) -> None:
+        """The stencil marks every other row, column or both, and the eye draws
+        only where its parity is."""
+        flip_eyes = True
+        client_x = client_y = 0  # the window's client area's offset
+        self.set_gl_2d()
+        GL.glEnable(GL.GL_STENCIL_TEST)
+        GL.glStencilMask(1)
+        GL.glColorMask(GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE, GL.GL_FALSE)
+        GL.glStencilOp(GL.GL_REPLACE, GL.GL_KEEP, GL.GL_KEEP)
+        GL.glStencilFunc(GL.GL_NEVER, 0, 1)
+        width, height = self.vid.width, self.vid.height
+        screen = np.array([0, 0, width, 0, width, height, 0, height], dtype=np.int16)
+        entities.draw_arrays(GL.GL_TRIANGLE_FAN, 4, screen, size=2, vertex_type=GL.GL_SHORT)
+        GL.glStencilOp(GL.GL_INVERT, GL.GL_KEEP, GL.GL_KEEP)
+        GL.glStencilFunc(GL.GL_NEVER, 1, 1)
 
+        lines = self.buffer
+        vertices = lines.vertices
+        mode = self.state.stereo_mode
+        if mode in (StereoMode.ROW_INTERLEAVED, StereoMode.PIXEL_INTERLEAVED):
+            for y in range(0, height + 1, 2):
+                end = lines.vertex_end
+                vertices[end:end + 4] = (0, y - 0.5, width, y - 0.5)
+                lines.vertex_end += 4
+            flip_eyes ^= bool(client_y & 1)
+        if mode in (StereoMode.COLUMN_INTERLEAVED, StereoMode.PIXEL_INTERLEAVED):
+            for x in range(0, width + 1, 2):
+                end = lines.vertex_end
+                vertices[end:end + 4] = (x - 0.5, 0, x - 0.5, height)
+                lines.vertex_end += 4
+            flip_eyes ^= bool(client_x & 1)
+        entities.draw_arrays(GL.GL_LINES, lines.vertex_end // 2, vertices, size=2)
+        lines.vertex_end = 0
 
-def begin_stereo_eye(r: "Gl1Renderer") -> None:
-    """The anaglyph eye's colours, or the interleaved eye's stencil."""
-    if r.state.stereo_mode == main.StereoMode.NONE or not r.state.camera_separation:
-        return
-    left_eye = r.state.camera_separation < 0
-    if r.state.stereo_mode == main.StereoMode.ANAGLYPH:
-        color = _anaglyph_colors(r.cvars.gl1_stereo_anaglyph_colors.string)[left_eye]
-        GL.glColorMask(bool(color & 0x4), bool(color & 0x2), bool(color & 0x1), GL.GL_TRUE)
-    elif r.state.stereo_mode in main.INTERLEAVED:
-        _interleave_stencil(r, left_eye)
-
-
-def end_stereo_eye(r: "Gl1Renderer") -> None:
-    if r.state.stereo_mode == main.StereoMode.ANAGLYPH:
+        GL.glStencilMask(0)
         GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
-    elif r.state.stereo_mode in main.INTERLEAVED:
-        GL.glDisable(GL.GL_STENCIL_TEST)
+        GL.glStencilFunc(GL.GL_EQUAL, int(left_eye) ^ int(flip_eyes), 1)
+        GL.glStencilOp(GL.GL_KEEP, GL.GL_KEEP, GL.GL_KEEP)
+
+    def begin_stereo_eye(self) -> None:
+        """The anaglyph eye's colours, or the interleaved eye's stencil."""
+        if self.state.stereo_mode == StereoMode.NONE or not self.state.camera_separation:
+            return
+        left_eye = self.state.camera_separation < 0
+        if self.state.stereo_mode == StereoMode.ANAGLYPH:
+            color = _anaglyph_colors(self.cvars.gl1_stereo_anaglyph_colors.string)[left_eye]
+            GL.glColorMask(bool(color & 0x4), bool(color & 0x2), bool(color & 0x1), GL.GL_TRUE)
+        elif self.state.stereo_mode in INTERLEAVED:
+            self._interleave_stencil(left_eye)
+
+    def end_stereo_eye(self) -> None:
+        if self.state.stereo_mode == StereoMode.ANAGLYPH:
+            GL.glColorMask(GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE, GL.GL_TRUE)
+        elif self.state.stereo_mode in INTERLEAVED:
+            GL.glDisable(GL.GL_STENCIL_TEST)

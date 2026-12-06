@@ -17,12 +17,14 @@ import socket
 import struct
 import sys
 from collections import deque
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.engine import printing, shared
 from quake2.engine import text as stringlib
-from quake2.engine.engine import engine
 from quake2.engine.protocol import PORT_ANY, PORT_SERVER, NetAddress, NetAddressType, NetSource
+
+if TYPE_CHECKING:
+    from quake2.engine.engine import Engine
 
 MAX_LOOPBACK = 4  # packets waiting each way; older ones are dropped
 QUAKE2MCAST = "ff12::666"
@@ -189,7 +191,8 @@ def string_to_address(text: str) -> NetAddress | None:
 
 
 class Network:
-    def __init__(self) -> None:
+    def __init__(self, engine: "Engine") -> None:
+        self.engine = engine
         self.local = NetAddress()  # the loopback's address
         # the packets on their way to each side (CLIENT, SERVER)
         self.loopbacks: list[deque[bytes]] = [deque(), deque()]
@@ -309,8 +312,8 @@ class Network:
                     sockets[i] = None
 
     def _open(self) -> None:
-        port = engine.cvars.get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
-        ip = engine.cvars.get("ip", "localhost", shared.CVAR_NOSET)
+        port = self.engine.cvars.get("port", f"{PORT_SERVER}", shared.CVAR_NOSET)
+        ip = self.engine.cvars.get("ip", "localhost", shared.CVAR_NOSET)
         for sockets, family in ((self.ip6_sockets, socket.AF_INET6),
                                 (self.ip_sockets, socket.AF_INET)):
             for source, port_number in ((NetSource.SERVER, int(port.value)),
@@ -375,7 +378,7 @@ class Network:
     def _join_multicast(self, sock: socket.socket, source: NetSource) -> None:
         """+set multicast <interface>: the interface multicast goes out on,
         for the client and the server; the server joins Quake II's group."""
-        cv = engine.cvars.get("multicast", "NULL", shared.CVAR_NOSET)
+        cv = self.engine.cvars.get("multicast", "NULL", shared.CVAR_NOSET)
         self.multicast_interface = cv.string if cv.string != "NULL" else None
         if self.multicast_interface is None:
             return
@@ -412,8 +415,8 @@ class Network:
         server_sockets = [sock for sock in (self.ip_sockets[NetSource.SERVER],
                                             self.ip6_sockets[NetSource.SERVER])
                           if sock is not None]
-        dedicated = engine.frame_cvars.dedicated
+        dedicated = self.engine.frame_cvars.dedicated
         if not server_sockets or (dedicated is not None and not dedicated.value):
             return
-        waiting: list[Any] = [sys.stdin] if engine.platform.stdin_active else []
+        waiting: list[Any] = [sys.stdin] if self.engine.platform.stdin_active else []
         select.select(waiting + server_sockets, [], [], msec / 1000.0)

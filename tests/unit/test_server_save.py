@@ -5,7 +5,8 @@ import time
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.engine import shared
-from quake2.server import init, save
+from quake2.server import context, init, save
+from quake2.server import main as server_main
 
 Q = shared.MAX_QPATH
 
@@ -24,8 +25,8 @@ def test_configstrings_round_trip_with_a_long_statusbar():
         f"i{shared.CS_STATUSBAR}": statusbar,
         f"i{shared.CS_MODELS + 1}": "maps/base1.bsp",
     })
-    init.sv.configstrings[:] = strings
-    blob = save.configstrings_blob()
+    server_main.server.level.configstrings[:] = strings
+    blob = server_main.server.saves.configstrings_blob()
     assert len(blob) == shared.MAX_CONFIGSTRINGS * Q
     # as the C's array: the statusbar runs on into the following slots
     start = shared.CS_STATUSBAR * Q
