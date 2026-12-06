@@ -255,12 +255,11 @@ applying them):
   move's `distance` is 0, before dividing by them; the port divides. The
   sums keep them away from 0 in the maps, so nothing changes in play, but a
   0 raises in Python where the C gets inf. Add the two guards.
-- [ ] **`setmaster` with an address without a port raises** (`server/sv_cmd.py`,
+- [x] **`setmaster` with an address without a port raises** (`server/sv_cmd.py`,
   `SV_SetMaster_f`): the port is set with `BigShort(PORT_MASTER)`, but the
   port's `BigShort` unpacks bytes, so an int raises `TypeError`. The C wants
   the default master port in network order: `socket.htons(PORT_MASTER)`.
-  Still open on the `yquake2` branch (checked 2026-12-06: its `BigShort`
-  unpacks bytes).
+  Applied on the `yquake2` branch on 2026-12-06 (commit 9c87681).
 - [x] **Loading a save during quad damage or invulnerability crashes**
   (`game/player/view.py`, `G_SetClientEffects`): a loaded save gives the
   client's `quad_framenum` and `invincible_framenum` as floats (the C's
@@ -273,7 +272,10 @@ applying them):
 
 Found from 2026-12-06 (each checked against the `yquake2` branch that day):
 
-- [ ] **The game shares the engine's random generator** (`game/g_main.py`,
+All the items below were applied on the `yquake2` branch on 2026-12-06
+(commit 9c87681, "Add fixes discovered in pythonic branch 2").
+
+- [x] **The game shares the engine's random generator** (`game/g_main.py`,
   `GetGameAPI`; `common/shared/rand.py`): Yamagi's game library links its
   own copy of `rand.c`, so the game has its own generator, seeded by
   `GetGameAPI` each time the library loads, and the engine seeds its own
@@ -285,23 +287,24 @@ Found from 2026-12-06 (each checked against the `yquake2` branch that day):
   game's `randk()` calls draw from it. This changes the game's random
   sequence from the port's (the `func_timer` waits, from the first frame),
   to Yamagi's. On `pythonic`: `Game.random`, checked by
-  `tests/unit/test_game_api.py`.
-- [ ] **A save name with `..` reaches outside the save directory**
+  `tests/unit/test_game_api.py`. On `yquake2`: `game/game_rand.py`, which
+  loads `common/shared/rand.py` a second time, reset by `GetGameAPI`.
+- [x] **A save name with `..` reaches outside the save directory**
   (`server/sv_save.py`, `SV_Savegame_f` and `SV_Loadgame_f`): both print
   "Bad savedir." for a name with `..`, `/` or `\`, and then go on with it,
   as Yamagi's C does. Return after the message (a `Q2PORT` change: the C
   has the same hole).
-- [ ] **A downloaded MD2 of the wrong version is kept** (`client/cl_download.py`,
+- [x] **A downloaded MD2 of the wrong version is kept** (`client/cl_download.py`,
   `CL_RequestNextDownload`, the model skins): the version check skips the
   model but leaves it in `precache_model`, so the next model's skins are
   read from it. Free it and set `precache_model` to None before going on
   (a `Q2PORT` change: the C does the same).
-- [ ] **`BOX_ON_PLANE_SIDE` gives the wrong values for an axial plane**
+- [x] **`BOX_ON_PLANE_SIDE` gives the wrong values for an axial plane**
   (`client/refresh/files/surf.py`): it returns `SIDE_FRONT` and `SIDE_BACK`
   (0 and 1), where the C macro returns the bits 1 and 2 (3 for both).
   Latent: the frustum's planes, its only users, are never axial. Return 1,
   2 and 3.
-- [ ] **gl3's uniform buffers are made too small** (`client/refresh/gl3/gl3_shaders.py`,
+- [x] **gl3's uniform buffers are made too small** (`client/refresh/gl3/gl3_shaders.py`,
   `_gen_ubo`): `glBufferData(..., len(data), ...)` gives the count of
   floats, not the size in bytes; each update then makes the buffer whole,
   so nothing shows. Use `data.nbytes`.

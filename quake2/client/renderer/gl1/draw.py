@@ -103,14 +103,6 @@ class Drawing:
         size = 8 * scale
         self._buffer_quad(self.draw_chars, x, y, x + size, y + size, *coords)
 
-    def find_pic(self, name: str) -> Any:
-        return files_images.find_pic(name, self.find_image)
-
-    def pic_size(self, name: str) -> tuple[int, int]:
-        """(-1, -1) if there's no such pic."""
-        image = self.find_pic(name)
-        return (-1, -1) if not image else (image.width, image.height)
-
     def draw_stretch_pic(self, x: int, y: int, w: int, h: int, name: str) -> None:
         image = self.find_pic(name)
         if not image:

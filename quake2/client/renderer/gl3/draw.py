@@ -176,14 +176,6 @@ class Drawing:
             self.draw_char_scaled(x, y, ord(char) ^ 0x80, factor)
             x += 8 * factor
 
-    def find_pic(self, name: str) -> Any:
-        return files_images.find_pic(name, self.find_image)
-
-    def pic_size(self, name: str) -> tuple[int, int]:
-        """(-1, -1) if there's no such pic."""
-        image = self.find_pic(name)
-        return (-1, -1) if image is None else (image.width, image.height)
-
     def _find_or_print(self, name: str) -> Any:
         image = self.find_pic(name)
         if image is None:

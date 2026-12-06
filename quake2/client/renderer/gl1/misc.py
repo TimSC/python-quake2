@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import OpenGL.GL as GL
 
-from quake2.client.renderer import gl_context, shared
+from quake2.client.renderer import shared
 from quake2.client.renderer.gl1 import qgl
 from quake2.engine import printing
 
@@ -43,11 +43,6 @@ class Misc:
         self.notexture = self.load_pic(
             "***r_notexture***", bytearray(shared.no_texture_pixels()), 8, 0, 8, 0, 8 * 8,
             shared.ImageType.WALL, 32)
-
-    def screenshot(self) -> None:
-        width, height = self.vid.width, self.vid.height
-        self.ri.write_screenshot(width, height, 3,
-                                 bytearray(gl_context.read_screenshot(width, height)))
 
     def print_strings(self, show_extensions: bool) -> None:
         """The GL strings (gl1_strings); the extensions only with show_extensions,

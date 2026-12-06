@@ -85,11 +85,6 @@ class Lighting:
             files_surf.mark_lights(dlight, 1 << i, root, self.dlight_frame_count,
                                    self.mark_surface_lights)
 
-    def light_point(self, entity: Any, point: Any) -> np.ndarray:
-        """The light on an entity at point (lighting.spot is where it was found)."""
-        return self.lighting.light_point(self.view.world_model, entity, point, self.view.refdef,
-                                         self.cvars.r_modulate.value)
-
     def _add_dynamic_lights(self, surface: ref_shared.Surface) -> None:
         """Adds the dynamic lights the surface was marked with to blocklights.
         For each texel, as the C's loops: td = abs((int)(local[1] - t * 16)),

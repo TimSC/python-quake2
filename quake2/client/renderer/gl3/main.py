@@ -14,12 +14,13 @@ import numpy as np
 import OpenGL.GL as GL
 
 from quake2.client import scene
-from quake2.client.renderer import gl_context, image_cache, interface, model_cache
+from quake2.client.renderer import gl_context, image_cache, interface
 from quake2.client.renderer import light as renderer_light
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer import warp as renderer_warp
 from quake2.client.renderer.block_alloc import BlockAllocator
-from quake2.client.renderer.files import models as files_models
+from quake2.client.renderer.common import api as common_api
+from quake2.client.renderer.common import frame as common_frame
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import (
     batching,
@@ -42,19 +43,10 @@ from quake2.client.renderer.gl3 import surf as gl3_surf
 from quake2.client.renderer.gl3.state import reset_clear_color, vector
 from quake2.engine import printing
 from quake2.engine.protocol import ERR_DROP
-from quake2.shared import text, vectors
+from quake2.shared import text
 from quake2.shared.collision import Plane
-from quake2.shared.contents import CONTENTS_SOLID
 from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_USERINFO
-
-
-@dataclass(slots=True)
-class VideoSize:
-    """The window's drawable size (the C's vid)."""
-
-    width: int = 0
-    height: int = 0
 
 
 @dataclass(slots=True)
@@ -204,11 +196,15 @@ class View:
 
 class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models, image.Images,
                   gl3_lightmap.Lightmaps, gl3_surf.Surfaces, warp.Warps, mesh.MeshDrawing,
-                  entities.EntityDrawing, gl3_light.Lighting, gl3_draw.Drawing, misc.Misc):
+                  entities.EntityDrawing, gl3_light.Lighting, gl3_draw.Drawing, misc.Misc,
+                  common_frame.Frame):
     """The gl3 renderer: its state, and its methods, which each module adds
-    as a mixin (the shaders', the surfaces', the 2D drawing's, ...). One is
-    made each time the renderer is loaded (Yamagi loads it as a library, so
-    a restart starts from nothing)."""
+    as a mixin (the shaders', the surfaces', the 2D drawing's, ...; what gl1
+    has too is in common/). One is made each time the renderer is loaded
+    (Yamagi loads it as a library, so a restart starts from nothing)."""
+
+    CVARS = _CVARS
+    SETUP_FRAME_NAME = "SetupFrame"
 
     def __init__(self, imports: Any) -> None:
         self.ri = imports  # the client's imports (get_ref_api's)
@@ -216,7 +212,7 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         self.state = local.State()
         # the palette SetPalette sets (a cinematic's, or the game's): RGBA bytes
         self.raw_palette = np.zeros(256, dtype=np.uint32)
-        self.vid = VideoSize()
+        self.vid = common_frame.VideoSize()
         self.cvars = Gl3Cvars()
         self.view = View()
         self.context = gl_context.GLContext()
@@ -260,19 +256,8 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         self.alpha_surfaces: list[ref_shared.Surface] = []
         self.lightmaps = local.LightmapState()
 
-        self.models = model_cache.ModelCache(model_cache.ModelHooks(
-            find_image=self.find_image,
-            notexture=lambda: self.notexture,
-            subdivide_surface=warp.subdivide_surface,
-            fix_surface_sky=lambda: bool(self.cvars.r_fixsurfsky.value),
-            begin_lightmaps=self.begin_building_lightmaps,
-            create_surface_lightmap=self.create_surface_lightmap,
-            build_polygon=gl3_lightmap.build_polygon_from_surface,
-            end_lightmaps=self.end_building_lightmaps,
-            load_file=lambda name: self.ri.load_file(name),
-            free_file=lambda buf: self.ri.free_file(buf),
-            cvar_get=lambda *args: self.ri.cvar_get(*args),
-        ))
+        self.models = self.make_model_cache(warp.subdivide_surface,
+                                            gl3_lightmap.build_polygon_from_surface)
 
     def print_strings(self, show_extensions: bool) -> None:
         """The GL strings; the extensions too, else only to the developer."""
@@ -288,60 +273,11 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         print_extensions("\n")
         printing.printf(f"GL_NUM_EXTENSIONS: {count}\n")
 
-    def strings_command(self) -> None:
-        """gl_strings"""
-        self.print_strings(True)
-
-    def register_cvars(self) -> None:
-        """The cvars and the commands."""
-        for name, cvar_name, default, flags in _CVARS:
-            setattr(self.cvars, name, self.ri.cvar_get(cvar_name, default, flags))
-        self.ri.add_command("imagelist", self.image_list_command)
-        self.ri.add_command("screenshot", self.screenshot)
-        self.ri.add_command("modellist", self.model_list_command)
-        self.ri.add_command("gl_strings", self.strings_command)
-
-    def _other_cluster(self, point: np.ndarray) -> None:
-        """The point's cluster as the second, when it's in a different one that
-        isn't solid."""
-        leaf = files_models.point_in_leaf(point, self.view.world_model.nodes[0])
-        if not leaf.contents & CONTENTS_SOLID and leaf.cluster != self.view.cluster2:
-            self.view.cluster2 = leaf.cluster
-
-    def setup_frame(self) -> None:
-        """The view's vectors and PVS clusters, and the frame's counts; clears
-        the view of a refdef without a world (the player menu's model)."""
-        refdef = self.view.refdef
-        self.view.frame_count += 1
-        self.view.origin[:] = refdef.vieworg
-        vectors.angle_vectors(refdef.viewangles, self.view.forward, self.view.right, self.view.up)
-
-        if not refdef.rdflags & RDF_NOWORLDMODEL:
-            if self.view.world_model is None:
-                printing.error(ERR_DROP, "SetupFrame: bad world model")
-                return
-            self.view.old_cluster = self.view.cluster
-            self.view.old_cluster2 = self.view.cluster2
-            leaf = files_models.point_in_leaf(self.view.origin, self.view.world_model.nodes[0])
-            self.view.cluster = self.view.cluster2 = leaf.cluster
-            # also the cluster a little below (in the open) or above, so that
-            # crossing solid water doesn't draw wrong
-            point = self.view.origin.copy()
-            point[2] += -16 if not leaf.contents else 16
-            self._other_cluster(point)
-
+    def _set_blend(self, refdef: Any) -> None:
         self.view.blend[:] = refdef.blend[:4]
-        self.view.brush_polys = 0
-        self.view.alias_polys = 0
 
-        if refdef.rdflags & RDF_NOWORLDMODEL:
-            GL.glEnable(GL.GL_SCISSOR_TEST)
-            GL.glClearColor(0.3, 0.3, 0.3, 1)
-            GL.glScissor(refdef.x, self.vid.height - refdef.height - refdef.y, refdef.width,
-                         refdef.height)
-            GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
-            reset_clear_color()
-            GL.glDisable(GL.GL_SCISSOR_TEST)
+    def reset_clear_color(self) -> None:
+        local.reset_clear_color()
 
     def set_gl_2d(self) -> None:
         """Drawing in 2D: the whole window, in its pixels."""
@@ -498,19 +434,6 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
                             f"{self.c_visible_textures} tex "
                             f"{self.c_visible_lightmaps} lmaps\n")
 
-    def set_light_level(self) -> None:
-        """r_lightlevel, for the server: the brightest of the light at the
-        view (as the software renderer's mono value)."""
-        if self.view.refdef.rdflags & RDF_NOWORLDMODEL:
-            return
-        light = vector()
-        light[:] = self.light_point(None, self.view.refdef.vieworg)
-        if light[0] > light[1]:
-            brightest = light[0] if light[0] > light[2] else light[2]
-        else:
-            brightest = light[1] if light[1] > light[2] else light[2]
-        self.cvars.r_lightlevel.value = 150 * brightest
-
     def render_frame(self, refdef: Any) -> None:
         # batched 2D first, to keep the order (the player menu's model)
         self.flush_batch()
@@ -593,15 +516,7 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
             front = text.caseless_equal(draw_buffer.string, "GL_FRONT")
             GL.glDrawBuffer(GL.GL_FRONT if front else GL.GL_BACK)
 
-        cvars = self.cvars
-        filtering = (cvars.gl_texturemode, cvars.r_anisotropic, cvars.r_nolerp_list,
-                     cvars.r_lerp_list, cvars.r_2d_unfiltered, cvars.r_videos_unfiltered)
-        if (cvars.gl_texturemode.modified
-                or (self.config.anisotropic and cvars.r_anisotropic.modified)
-                or any(cvar.modified for cvar in filtering[2:])):
-            self.texture_mode(self.cvars.gl_texturemode.string)
-            for cvar in filtering:
-                cvar.modified = False
+        self.update_texture_filters()
 
         if self.cvars.r_vsync.modified:
             self.cvars.r_vsync.modified = False
@@ -623,40 +538,5 @@ class Gl3Renderer(startup.StartUp, sdl.Window, shaders.Shaders, gl3_model.Models
         reset_clear_color()
 
 
-def end_world_renderpass() -> bool:
-    return True
-
-
 def get_ref_api(imports: Any) -> interface.Renderer:
-    r = Gl3Renderer(imports)
-    # the client is told the renderer uses the new restart API
-    r.ri.request_restart(scene.RestartKind.NO)
-    return interface.Renderer(
-        init=r.init,
-        shutdown=r.shutdown,
-        prepare_for_window=r.prepare_for_window,
-        init_context=r.init_context,
-        get_drawable_size=r.context.drawable_size,
-        shutdown_context=r.context.shutdown,
-        is_vsync_active=r.context.is_vsync_active,
-        begin_registration=r.begin_registration,
-        register_model=r.register_model,
-        register_skin=r.register_skin,
-        set_sky=r.set_sky,
-        end_registration=r.end_registration,
-        render_frame=r.render_frame,
-        find_pic=r.find_pic,
-        pic_size=r.pic_size,
-        draw_pic_scaled=r.draw_pic_scaled,
-        draw_pic_scaled_col=r.draw_pic_scaled_col,
-        draw_stretch_pic=r.draw_stretch_pic,
-        draw_char_scaled=r.draw_char_scaled,
-        draw_tile_clear=r.draw_tile_clear,
-        draw_fill=r.draw_fill,
-        draw_fade_screen=r.draw_fade_screen,
-        draw_stretch_raw=r.draw_stretch_raw,
-        set_palette=r.set_palette,
-        begin_frame=r.begin_frame,
-        end_world_renderpass=end_world_renderpass,
-        end_frame=r.end_frame,
-    )
+    return common_api.get_ref_api(Gl3Renderer(imports))

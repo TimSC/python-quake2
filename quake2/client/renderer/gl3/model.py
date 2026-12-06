@@ -20,44 +20,20 @@
  *
  * =======================================================================
  *
- * Model loading and caching for gl3 (client/refresh/model_cache.py).
+ * Model loading and caching for gl3 (client/renderer/model_cache.py and
+ * common/models.py).
  *
  * =======================================================================
 """
 
-from typing import TYPE_CHECKING
-
-from quake2.client.renderer import shared
-
-if TYPE_CHECKING:
-    pass
+from quake2.client.renderer.common import models as common_models
 
 
-class Models:
+class Models(common_models.Models):
     """The renderer's methods: Registering and loading the models."""
 
-    def init_models(self) -> None:
-        self.models.init()
-
-    def cluster_pvs(self, cluster: int, model_: shared.Model):
-        return self.models.cluster_pvs(cluster, model_)
-
-    def model_list_command(self) -> None:
-        self.models.list_command()
-
-    def free_all_models(self) -> None:
-        self.models.free_all()
-
     def begin_registration(self, map_name: str) -> None:
-        """Specifies the model that will be used as the world."""
-        self.view.old_cluster = -1  # force markleafs
+        """Specifies the model that will be used as the world (and forgets the
+        bound lightmap)."""
         self.state.current_lightmap = -1
-        self.view.world_model = self.models.begin_registration(map_name)
-        self.view.cluster = -1
-
-    def register_model(self, name: str) -> shared.Model | None:
-        return self.models.register(name, self.view.world_model)
-
-    def end_registration(self) -> None:
-        self.models.end_registration(self.image_has_free_space,
-                                     self.free_unused_images)
+        super().begin_registration(map_name)

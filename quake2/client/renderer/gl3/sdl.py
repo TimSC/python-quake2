@@ -60,9 +60,6 @@ class Window:
     def swap_window(self) -> None:
         self.context.swap()
 
-    def set_vsync(self) -> None:
-        self.context.set_vsync(self.cvars.r_vsync.value)
-
     def prepare_for_window(self) -> int:
         """Sets the GL attributes for a 3.2 core, forward compatible context; the
         window's flags."""

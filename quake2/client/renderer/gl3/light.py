@@ -54,11 +54,6 @@ class Lighting:
             data[refdef.num_dlights * 8:scene.MAX_DLIGHTS * 8] = 0
         self.update_ubo_lights()
 
-    def light_point(self, entity: Any, point: Any) -> np.ndarray:
-        """The light on an entity at point (lighting.spot is where it was found)."""
-        return self.lighting.light_point(self.view.world_model, entity, point, self.view.refdef,
-                                         self.cvars.r_modulate.value)
-
     def build_lightmap(self, surface: ref_shared.Surface, offset: int,
                        stride: int) -> None:
         """Copies the surface's lightmaps into the block's buffers, one a light

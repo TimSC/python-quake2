@@ -16,6 +16,7 @@ import OpenGL.GL as GL
 
 from quake2.client.renderer import image_cache
 from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.common import images as common_images
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.gl1 import qgl
@@ -79,11 +80,6 @@ SOLID_MODES = {"default": GL.GL_RGB, "GL_RGB": GL.GL_RGB, "GL_RGB8": GL.GL_RGB8,
                "GL_RGB5": GL.GL_RGB5, "GL_RGB4": GL.GL_RGB4, "GL_R3_G3_B2": GL.GL_R3_G3_B2}
 
 
-def _unfiltered_texture() -> None:
-    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-
-
 def _mip_map(pic: bytearray, width: int, height: int) -> None:
     """Quarters the RGBA texture in place: each texel the average of four
     (rounded down)."""
@@ -115,11 +111,7 @@ def _has_alpha(data: Any, count: int) -> bool:
                                  != 255))
 
 
-def _delete_texture(image: Any) -> None:
-    GL.glDeleteTextures(1, [image.texnum])
-
-
-class Images:
+class Images(common_images.Images):
     """The renderer's methods: The textures: loading, uploading, filtering and the image list."""
 
     def set_texture_palette(self, packed: list[int]) -> None:
@@ -188,51 +180,12 @@ class Images:
         self.multitexture_on = False
         self.texture_env[:] = [-1, -1]
 
-    def _filtered_without_mipmaps(self) -> None:
-        # gl_filter_min may be a mipmap filter; and no anisotropy without mipmaps
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, self.filter_max)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, self.filter_max)
-
-    def _anisotropy(self) -> None:
-        if self.config.anisotropic and self.cvars.r_anisotropic.value:
-            GL.glTexParameteri(GL.GL_TEXTURE_2D, qgl.GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                               int(vectors.larger(self.cvars.r_anisotropic.value, 1.0)))
-
-    def texture_mode(self, name: str) -> None:
-        """gl_texturemode: the filters, for every texture loaded and the filtered scraps."""
-
-        mode = image_cache.lookup_mode(image_cache.TEXTURE_MODES, name)
-        if mode is None:
-            printing.printf(f"bad filter name '{name}'\n")
-            return
-        self.filter_min, self.filter_max = mode
-        config = self.config
-        if config.anisotropic:
-            if self.cvars.r_anisotropic.value > config.max_anisotropy:
-                self.ri.cvar_set_value("r_anisotropic", config.max_anisotropy)
-        else:
-            self.ri.cvar_set_value("r_anisotropic", 0.0)
-
-        nolerp_list = self.cvars.r_nolerp_list.string
-        lerp_list = self.cvars.r_lerp_list.string
-        unfiltered_2d = self.cvars.r_2d_unfiltered.value != 0
-        for image in self.images.loaded():
-            nolerp = image_cache.unfiltered(image.name, image.type, unfiltered_2d, lerp_list,
-                                            nolerp_list)
-            if not self.bind(image.texnum):
-                continue  # bound already: left as it is
-            if image.type not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY):
-                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, self.filter_min)
-                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, self.filter_max)
-                self._anisotropy()
-            elif nolerp:
-                _unfiltered_texture()
-            else:
-                self._filtered_without_mipmaps()
+    def _after_texture_filters(self, unfiltered_2d: bool) -> None:
+        """The filtered scraps' filter too."""
         for scrap in range(gl1_scrap.MAX_SCRAPS_NOLERP, gl1_scrap.MAX_SCRAPS):
             self.bind(TEXNUM_SCRAPS + scrap)
             if unfiltered_2d:
-                _unfiltered_texture()
+                common_images.unfiltered_texture()
             else:
                 self._filtered_without_mipmaps()
 
@@ -471,7 +424,7 @@ class Images:
             image.paletted = result.paletted
             image.sl, image.sh, image.tl, image.th = 0, 1, 0, 1
             if nolerp:
-                _unfiltered_texture()
+                common_images.unfiltered_texture()
 
         if real_width and real_height:
             if real_width <= image.width and real_height <= image.height:
@@ -491,18 +444,6 @@ class Images:
 
         return self.images.find(name, kind, self.models.registration_sequence, load,
                                 self.cvars.r_validation.value > 0, "R_FindImage")
-
-    def register_skin(self, name: str) -> Any:
-        return self.find_image(name, ref_shared.ImageType.SKIN)
-
-    def free_unused_images(self) -> None:
-        """Frees what the level didn't register (not the pics, the missing
-        texture or the particles')."""
-        self.images.free_unused(self.models.registration_sequence,
-                             [self.notexture, self.particle_texture], _delete_texture)
-
-    def image_has_free_space(self) -> bool:
-        return self.images.has_free_space(self.models.registration_sequence)
 
     def init_images(self) -> None:
         """The scraps, the palette, and the intensity, gamma and minimum light tables."""
@@ -544,6 +485,3 @@ class Images:
                 self.minlight[i] = int(value)
             else:
                 self.minlight[i] = i
-
-    def shutdown_images(self) -> None:
-        self.images.shutdown(_delete_texture)

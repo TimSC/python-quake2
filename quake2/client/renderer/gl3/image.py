@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import OpenGL.GL as GL
-from OpenGL.GL.EXT.texture_filter_anisotropic import GL_TEXTURE_MAX_ANISOTROPY_EXT
 
 from quake2.client.renderer import image_cache
 from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.common import images as common_images
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.gl3 import state as local
 from quake2.engine import printing
@@ -28,17 +28,10 @@ SCRAP_HEIGHT = 1024
 MAX_SCRAP_PIC = 128  # the largest pic put in the scrap
 
 
-def _unfiltered_texture() -> None:
-    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
-    GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
-
-
-def _delete_texture(image: Any) -> None:
-    GL.glDeleteTextures(1, [image.texnum])
-
-
-class Images:
+class Images(common_images.Images):
     """The renderer's methods: The textures: loading, uploading, filtering and the image list."""
+
+    BAD_FILTER_SUFFIX = " (probably from gl_texturemode)"
 
     def scrap_init(self) -> None:
         self.scrap_blocks.clear()
@@ -57,49 +50,8 @@ class Images:
         self.scrap_dirty = True
         return x, y
 
-    def _filtered_without_mipmaps(self) -> None:
-        # gl_filter_min may be a mipmap filter; and no anisotropy without mipmaps
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, self.filter_max)
-        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, self.filter_max)
-
-    def _anisotropy(self) -> None:
-        if self.config.anisotropic and self.cvars.r_anisotropic.value:
-            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                               int(max(self.cvars.r_anisotropic.value, 1.0)))
-
-    def texture_mode(self, name: str) -> None:
-        """gl_texturemode: the filters, for every texture loaded too."""
-
-        mode = image_cache.lookup_mode(image_cache.TEXTURE_MODES, name)
-        if mode is None:
-            printing.printf(f"bad filter name '{name}' (probably from gl_texturemode)\n")
-            return
-        self.filter_min, self.filter_max = mode
-        # the anisotropy within what the driver has
-        config = self.config
-        if config.anisotropic:
-            if self.cvars.r_anisotropic.value > config.max_anisotropy:
-                self.ri.cvar_set_value("r_anisotropic", config.max_anisotropy)
-        else:
-            self.ri.cvar_set_value("r_anisotropic", 0.0)
-
-        nolerp_list = self.cvars.r_nolerp_list.string
-        lerp_list = self.cvars.r_lerp_list.string
-        unfiltered_2d = self.cvars.r_2d_unfiltered.value != 0
+    def _before_texture_filters(self) -> None:
         self.state.select_tmu(GL.GL_TEXTURE0)
-        for image in self.images.loaded():
-            nolerp = image_cache.unfiltered(image.name, image.type, unfiltered_2d, lerp_list,
-                                            nolerp_list)
-            if not self.bind(image.texnum):
-                continue  # bound already: left as it is
-            if image.type not in (ref_shared.ImageType.PIC, ref_shared.ImageType.SKY):
-                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, self.filter_min)
-                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, self.filter_max)
-                self._anisotropy()
-            elif nolerp:
-                _unfiltered_texture()
-            else:
-                self._filtered_without_mipmaps()
 
     def bind(self, texture: int) -> bool:
         """Binds the texture in unit 0; False if it was bound already."""
@@ -159,7 +111,7 @@ class Images:
         self.bind(self.scrap_texture)
         self.upload_32(self.scrap_texels, SCRAP_WIDTH, SCRAP_HEIGHT, False)
         if self.cvars.r_2d_unfiltered.value != 0:
-            _unfiltered_texture()
+            common_images.unfiltered_texture()
         else:
             self._filtered_without_mipmaps()
         self.scrap_dirty = False
@@ -240,7 +192,7 @@ class Images:
                 image.has_alpha = self.upload_32(pic, width, height, mipmap)
             image.sl, image.sh, image.tl, image.th = 0, 1, 0, 1
             if nolerp:
-                _unfiltered_texture()
+                common_images.unfiltered_texture()
 
         if real_width and real_height:
             if real_width <= image.width and real_height <= image.height:
@@ -261,20 +213,8 @@ class Images:
         return self.images.find(name, kind, self.models.registration_sequence, load,
                                 bool(self.cvars.r_validation.value), "GL3_FindImage")
 
-    def register_skin(self, name: str) -> Any:
-        return self.find_image(name, ref_shared.ImageType.SKIN)
-
-    def free_unused_images(self) -> None:
-        """Frees what the level didn't register (not the pics, the missing
-        texture or the particles')."""
-        self.images.free_unused(self.models.registration_sequence,
-                             [self.notexture, self.particle_texture], _delete_texture)
-
-    def image_has_free_space(self) -> bool:
-        return self.images.has_free_space(self.models.registration_sequence)
-
     def shutdown_images(self) -> None:
-        self.images.shutdown(_delete_texture)
+        super().shutdown_images()
         GL.glDeleteTextures(1, [self.scrap_texture])
 
     def image_list_command(self) -> None:

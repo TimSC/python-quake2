@@ -1,14 +1,14 @@
 """The gl1 renderer's start and shut down (from Yamagi's gl1_main.c): the
-video mode, the OpenGL extensions and their cvars.
+OpenGL extensions and their cvars (the video mode is common/startup.py).
 
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from enum import IntEnum
 from typing import TYPE_CHECKING
 
 import OpenGL.GL as GL
 
+from quake2.client.renderer.common import startup as common_startup
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.gl1 import (
     qgl,
@@ -21,12 +21,6 @@ from quake2.shared import text
 
 if TYPE_CHECKING:
     pass
-
-
-class ModeResult(IntEnum):
-    OK = 0
-    INVALID_MODE = 1
-    UNKNOWN = 2
 
 
 def _report(cvar_value: float, available: bool) -> bool:
@@ -49,84 +43,8 @@ def _version(version_string: str) -> tuple[int, int]:
     return major, minor
 
 
-class StartUp:
+class StartUp(common_startup.StartUp):
     """The renderer's methods: Starting the renderer and shutting it down."""
-
-    def _try_mode(self, width: int, height: int, mode: float,
-                  fullscreen: int) -> tuple[ModeResult, int, int]:
-        """Makes the window in the mode (-1: the given size; -2: the desktop's),
-        and the drawable's size."""
-        printing.printf(f"Setting mode {int(mode)}:")
-        if mode >= 0:
-            ok, w, h = self.ri.mode_info(int(mode))
-            if not ok:
-                printing.printf(" invalid mode\n")
-                return ModeResult.INVALID_MODE, width, height
-            width, height = w, h
-        if mode == -2:
-            ok, w, h = self.ri.desktop_mode()
-            if not ok:
-                printing.printf(" can't detect mode\n")
-                return ModeResult.INVALID_MODE, width, height
-            width, height = w, h
-        printing.printf(f" {width}x{height} (vid_fullscreen {int(fullscreen)})\n")
-        if not self.ri.init_graphics(int(fullscreen), width, height):
-            return ModeResult.INVALID_MODE, width, height
-
-        # The renderer has the size twice: the client's (in the refdef) and
-        # vid's. They are the same: the window's size goes to the client, which
-        # puts it in the refdef. But with high DPI the drawable can differ from
-        # the size asked for, and is known only now that there's a context, so
-        # vid takes the drawable's size as the client does. A fullscreen window
-        # (vid_fullscreen 2) takes it only for the desktop's mode; otherwise it
-        # would scale every mode to the window.
-        if self.context.high_dpi_aware:
-            if self.cvars.vid_fullscreen.value != 2 or self.cvars.r_mode.value == -2:
-                width, height = self.context.drawable_size()
-        return ModeResult.OK, width, height
-
-    def set_mode(self) -> bool:
-        """The window in r_mode; else without multisampling; else in the last
-        mode that worked."""
-        vid = self.vid
-        fullscreen = int(self.cvars.vid_fullscreen.value)
-        r_mode = self.cvars.r_mode
-        # mode -1 takes the custom size
-        vid.width = int(self.cvars.r_customwidth.value)
-        vid.height = int(self.cvars.r_customheight.value)
-
-        result, vid.width, vid.height = self._try_mode(vid.width, vid.height, r_mode.value,
-                                                       fullscreen)
-        if result == ModeResult.OK:
-            # 4: safe for a custom mode
-            self.state.prev_mode = 4 if r_mode.value == -1 else int(r_mode.value)
-            return True
-
-        if result == ModeResult.INVALID_MODE:
-            printing.printf("ref_gl::R_SetMode() - invalid mode\n")
-            msaa = self.cvars.r_msaa_samples
-            if msaa.value != 0.0:
-                printing.printf(f"gl_msaa_samples was {int(msaa.value)} - will try again "
-                                "with gl_msaa_samples = 0\n")
-                self.ri.cvar_set_value("r_msaa_samples", 0.0)
-                msaa.modified = False
-                result, vid.width, vid.height = self._try_mode(vid.width, vid.height, r_mode.value,
-                                                               0)
-                if result == ModeResult.OK:
-                    return True
-            if r_mode.value == self.state.prev_mode:
-                # trying again would crash anyway (it already failed in the safe mode)
-                return False
-            self.ri.cvar_set_value("r_mode", self.state.prev_mode)
-            r_mode.modified = False
-
-        # back to something safe
-        result, vid.width, vid.height = self._try_mode(vid.width, vid.height, self.state.prev_mode,
-                                                       0)
-        if result != ModeResult.OK:
-            printing.printf("ref_gl::R_SetMode() - could not revert to safe mode\n")
-            return False
-        return True
 
     def _probe_extensions(self) -> None:
         extensions = self.config.extensions_string

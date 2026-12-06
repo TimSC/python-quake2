@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import OpenGL.GL as GL
 
-from quake2.client.renderer import gl_context, shared
+from quake2.client.renderer import shared
 
 if TYPE_CHECKING:
     pass
@@ -58,7 +58,3 @@ class Misc:
         self.notexture = self.load_pic(
             "***r_notexture***", shared.no_texture_pixels(), 8, 0, 8, 0, 8 * 8,
             shared.ImageType.WALL, 32)
-
-    def screenshot(self) -> None:
-        width, height = self.vid.width, self.vid.height
-        self.ri.write_screenshot(width, height, 3, gl_context.read_screenshot(width, height))

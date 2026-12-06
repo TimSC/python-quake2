@@ -42,9 +42,6 @@ class Window:
         self.state.stencil = True
         return WindowFlag.OPENGL
 
-    def set_vsync(self) -> None:
-        self.context.set_vsync(self.cvars.r_vsync.value)
-
     def update_gamma(self) -> None:
         """vid_gamma as the display's gamma ramp (gl1 has no shader to do it)."""
         assert self.context.window is not None

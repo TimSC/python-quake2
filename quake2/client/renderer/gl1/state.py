@@ -52,14 +52,6 @@ def special_buffer(stereo_mode: float) -> SpecialBuffer:
 
 
 @dataclass(slots=True)
-class VideoSize:
-    """The window's drawable size (the C's vid)."""
-
-    width: int = 0
-    height: int = 0
-
-
-@dataclass(slots=True)
 class Config:
     """What the GL context offers (and what is used of it)."""
 

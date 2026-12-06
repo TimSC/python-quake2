@@ -15,13 +15,13 @@ import OpenGL.GL as GL
 
 from quake2.client import scene
 from quake2.client.renderer import shared as ref_shared
+from quake2.client.renderer.common import world as common_world
+from quake2.client.renderer.common.world import TRANSLUCENT
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.gl3 import state as local
 from quake2.client.renderer.gl3 import vertices as model
 from quake2.shared.contents import (
-    CONTENTS_SOLID,
     SURF_FLOWING,
-    SURF_SKY,
     SURF_TRANS33,
     SURF_TRANS66,
 )
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 FLOAT_SIZE = 4
 LINE_VERTEX_COUNT = 256 * 6
-TRANSLUCENT = SURF_TRANS33 | SURF_TRANS66
 
 
 def _offset(field: str) -> ctypes.c_void_p:
@@ -51,7 +50,7 @@ def _set_light_flags(surface: ref_shared.Surface, flags: int) -> None:
     poly.vertices["lightFlags"][:poly.num_verts] = flags
 
 
-class Surfaces:
+class Surfaces(common_world.World):
     """The renderer's methods: Drawing the world and the brush models' surfaces."""
 
     def surf_init(self) -> None:
@@ -264,48 +263,10 @@ class Surfaces:
         entity.angles[2] = -entity.angles[2]
         self._draw_inline_model(entity, brush, draw_cmd)
 
-    def _recursive_world_node(self, entity: Any, node: Any) -> None:
-        """The visible surfaces of the node's side the view is on first, chained
-        by texture; the sky widens the sky box, the translucent wait."""
-        if node.contents == CONTENTS_SOLID:
-            return
-        if node.vis_frame != self.view.vis_frame_count:
-            return
-        if self.cvars.r_cull.value and files_surf.cull_box(node.minmaxs[0:3], node.minmaxs[3:6],
-                                                           self.view.frustum):
-            return
-        if node.contents != ref_shared.CONTENTS_NODE:
-            # a leaf: its surfaces, if its area is connected (doors)
-            if files_surf.area_visible(self.view.refdef.areabits, node):
-                for mark in node.mark_surfaces[:node.num_mark_surfaces]:
-                    mark.vis_frame = self.view.frame_count
-            return
-
-        if files_surf.plane_side(self.modelorg, node.plane) >= 0:
-            side, side_bit = 0, 0
-        else:
-            side, side_bit = 1, ref_shared.SURF_PLANEBACK
-        self._recursive_world_node(entity, node.children[side])
-
-        surfaces = self.view.world_model.surfaces
-        for surface in surfaces[node.first_surface:node.first_surface + node.num_surfaces]:
-            if surface.vis_frame != self.view.frame_count:
-                continue
-            if surface.flags & ref_shared.SURF_PLANEBACK != side_bit:
-                continue  # the other side
-            flags = surface.texinfo.flags
-            if flags & SURF_SKY:
-                self.add_sky_surface(surface)
-            elif flags & TRANSLUCENT:
-                self.alpha_surfaces.append(surface)
-                surface.texinfo.image = files_surf.texture_animation(entity, surface.texinfo)
-            else:
-                image = files_surf.texture_animation(entity, surface.texinfo)
-                if image.texture_chain is None:
-                    image.texture_chain = []
-                image.texture_chain.append(surface)
-
-        self._recursive_world_node(entity, node.children[1 - side])
+    def _chain_surface(self, image: Any, surface: ref_shared.Surface, flags: int) -> None:
+        if image.texture_chain is None:
+            image.texture_chain = []
+        image.texture_chain.append(surface)
 
     def draw_world(self) -> None:
         refdef = self.view.refdef
@@ -321,19 +282,3 @@ class Surfaces:
         self.draw_sky_box()
         self._draw_triangle_outlines()
         self.batch.draw()
-
-    def mark_leaves(self) -> None:
-        """Marks the leaves and nodes in the view cluster's PVS, when it changed."""
-        if (self.view.old_cluster == self.view.cluster
-            and self.view.old_cluster2 == self.view.cluster2
-            and not self.cvars.r_novis.value and self.view.cluster != -1):
-            return
-        if self.cvars.r_lockpvs.value:
-            return  # to walk about and see where the PVS ends
-        self.view.vis_frame_count += 1
-        self.view.old_cluster = self.view.cluster
-        self.view.old_cluster2 = self.view.cluster2
-        files_surf.mark_leaves(self.view.world_model, self.view.vis_frame_count,
-                               self.view.cluster, self.view.cluster2,
-                               self.cluster_pvs,
-                               bool(self.cvars.r_novis.value) or self.view.cluster == -1)

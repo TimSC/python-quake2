@@ -258,16 +258,9 @@ updated in the same change.
        imports the client and the server. Moving the loop into `Engine`
        needs the subsystems passed in, which is step 7's work.
        `frame_timing` stays a pure, tested helper.
-     - **`gl1_model` and `gl3_model`:** the shared code is already in
-       `client/refresh/model_cache.py`. What is left (75 lines each) is each
-       renderer's wiring of that cache. It goes when the renderers become
-       classes (step 7).
-     - **The other gl1 and gl3 pairs (images, lightmaps, surfaces, warps):**
-       the shared work is already in `client/refresh/` (`image_cache`,
-       `light`, `warp`, `mesh`, `files/`). The lines they still have in common
-       are small GL-call helpers (texture filters, the registration
-       bookkeeping) bound to each renderer's own module state. A shared base
-       class takes them in step 7.
+     - **`gl1_model` and `gl3_model`, and the other gl1 and gl3 pairs:**
+       left for when the renderers became classes (step 7); done since, in
+       `client/renderer/common/` (see step 8).
      - **The monsters' frame numbers (`soldier_h.py`, ...):** 4839 lines of
        generated constants, 250 to 500 per monster. Pasted into the monster
        modules, they would bury the code. They stay separate tables, and step 5
@@ -1205,3 +1198,32 @@ by accident.
       earlier run (gl3 varies run to run on this machine, either tree), a
       save made and loaded, and a save from the old tree loaded: identical;
       the timedemo 77.5 to 78.0 fps.
+  - **Done, gl1's and gl3's shared code in `client/renderer/common/`:** the
+    methods both renderers had (identical, or differing in a line or a C
+    name) are mixins both renderer classes inherit:
+    - `startup.py`: setting the video mode (`set_mode`, `_try_mode`);
+    - `models.py`: registering the models, and making the model cache
+      (`gl1/model.py` is gone; gl3's adds its lightmap reset);
+    - `images.py`: the texture filters (`texture_mode`), the skins, freeing
+      unused images, `find_pic` and `pic_size`;
+    - `world.py`: `mark_leaves` and the BSP walk (`_recursive_world_node`);
+    - `frame.py`: the cvars and commands, `setup_frame`, `light_point`,
+      `set_light_level`, the filter cvars' check in `begin_frame`, the
+      screenshot, the vsync, and `VideoSize`;
+    - `api.py`: `get_ref_api`'s entry points.
+    - Where they differ, the renderer overrides a hook (`_set_blend`,
+      `_chain_surface`, `_after_init_graphics`, `_before_texture_filters`,
+      `_after_texture_filters`) or sets a class attribute: its cvar table
+      (`CVARS`) and the C's names in messages (`SET_MODE_NAME`,
+      `SETUP_FRAME_NAME`, `BAD_FILTER_SUFFIX`), so the console output is
+      unchanged.
+    - Left in each renderer, as they really differ: the draw pipelines
+      (`render_view`, `draw_world`, `draw_entities`), loading and uploading
+      pics, binding, the lightmaps, and `find_image` (Yamagi's gl1 tests
+      `r_validation > 0`, gl3 any non-zero value).
+    - gl1 and gl3 went from 8,919 lines to 8,152, with 542 in `common/`.
+    - **Checked:** the unit tests (1002), ruff, pyflakes as before; every
+      renderer module imported first; the engine suite (only `static`'s
+      14); gl1 and gl3 frames against the tree before (41 of 41 each); the
+      timedemo, alternating the trees: gl1 77.2 to 77.5 fps against 77.1
+      to 78.0, gl3 111.7 to 112.2 against 111.7 to 112.1.
