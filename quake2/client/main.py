@@ -25,18 +25,35 @@ from quake2.platform import system
 from quake2.client.input import sdl2  # isort: skip
 from q2data import demo as q2demo
 from quake2.client import (
+    cinematic,
+    console,
     context,
+    download,
+    effects,
+    entities,
+    entity_effects,
+    inventory,
+    keyboard,
+    lights,
+    move_commands,
+    muzzle_flashes,
     network,
+    parse,
+    particles,
+    prediction,
+    screen,
     state,
+    temp_entities,
+    view,
 )
 from quake2.client.curl import download as http_download
-from quake2.client.sound import music
+from quake2.client.menu import menus
+from quake2.client.sound import music, sound
 from quake2.client.vid import vid
 from quake2.engine import entity_delta, filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.shared import infostring, vectors
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO, EntityState
 from quake2.shared.limits import (
     CS_MAXCLIENTS,
@@ -47,6 +64,7 @@ from quake2.shared.limits import (
     MAX_CONFIGSTRINGS,
     MAX_OSPATH,
 )
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.client import (
@@ -70,27 +88,6 @@ if TYPE_CHECKING:
     )
     from quake2.client.menu import menus
     from quake2.client.sound import sound
-from quake2.client import (
-    cinematic,
-    console,
-    download,
-    effects,
-    entities,
-    entity_effects,
-    inventory,
-    keyboard,
-    lights,
-    move_commands,
-    muzzle_flashes,
-    parse,
-    particles,
-    prediction,
-    screen,
-    temp_entities,
-    view,
-)
-from quake2.client.menu import menus
-from quake2.client.sound import sound
 
 CA = state.ConnectionState
 SETENV_SIZE = 999  # the C's buffer, less its \0
@@ -289,7 +286,7 @@ class Client:
 
     def max_clients(self) -> int:
         """The players the server takes; 1 if its configstring is bad or empty."""
-        count = stringlib.parse_int(self.level.configstrings[CS_MAXCLIENTS])
+        count = parse_int(self.level.configstrings[CS_MAXCLIENTS])
         return min(count, MAX_CLIENTS) if count > 0 else 1
 
     def clear_state(self) -> None:
@@ -445,7 +442,7 @@ class Client:
             self.parser.register_sounds()
             self.view.prep_refresh()
             return
-        self.precacher.start(stringlib.parse_int(engine.commands.arg(1)))
+        self.precacher.start(parse_int(engine.commands.arg(1)))
 
     def _current_map(self) -> None:
         printing.printf("%s\n", self.level.configstrings[CS_MODELS + 1])

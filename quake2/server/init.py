@@ -20,7 +20,14 @@ from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import network
-from quake2.server import state as server_h
+from quake2.server.state import (
+    GAMEMODE_COOP,
+    GAMEMODE_DM,
+    GAMEMODE_SP,
+    OPTIMIZE_RECONNECT,
+    ClientState,
+    ServerState,
+)
 from quake2.shared import rand, text, vectors
 from quake2.shared.game_api import CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO, EntityState, Multicast
 from quake2.shared.limits import (
@@ -41,8 +48,8 @@ from quake2.shared.movement import UserCmd
 if TYPE_CHECKING:
     from quake2.server.main import Server
 
-SS = server_h.ServerState
-CS = server_h.ClientState
+SS = ServerState
+CS = ClientState
 
 ALLOC_ENTITIES_MIN = 32  # the baselines start with at least this many entities
 MAX_SV_ENTNUM = 32767  # SHRT_MAX
@@ -68,17 +75,17 @@ def choose_gamemode() -> int:
             clear("coop", SERVERINFO_LATCH)
         if engine.cvars.value("singleplayer"):
             clear("singleplayer", 0)
-        choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
+        choice, gamemode = "deathmatch", GAMEMODE_DM
     elif engine.cvars.value("coop"):
         if engine.cvars.value("singleplayer"):
             clear("singleplayer", 0)
-        choice, gamemode = "coop", server_h.GAMEMODE_COOP
+        choice, gamemode = "coop", GAMEMODE_COOP
     elif engine.frame_cvars.dedicated.value and not engine.cvars.value("singleplayer"):
         engine.cvars.full_set("deathmatch", "1", SERVERINFO_LATCH)
-        choice, gamemode = "deathmatch", server_h.GAMEMODE_DM
+        choice, gamemode = "deathmatch", GAMEMODE_DM
     else:
         engine.cvars.full_set("singleplayer", "1", SERVERINFO_LATCH)
-        choice, gamemode = "singleplayer", server_h.GAMEMODE_SP
+        choice, gamemode = "singleplayer", GAMEMODE_SP
 
     if ignored:
         printing.printf("Gamemode ambiguity: Chose: %s, ignored: %s\n",
@@ -196,11 +203,11 @@ class MapLoader:
                 self.server.game.run_frame()
             self.server.level.state = previous
 
-    def _set_state(self, state: server_h.ServerState) -> None:
+    def _set_state(self, state: ServerState) -> None:
         self.server.level.state = state
         printing.set_server_state(state.value)
 
-    def spawn_server(self, name: str, spawnpoint: str, serverstate: server_h.ServerState,
+    def spawn_server(self, name: str, spawnpoint: str, serverstate: ServerState,
                      attractloop: bool, loadgame: bool, isautosave: bool) -> None:
         """Changes the server to a new level, taking the connected clients along."""
         if attractloop:
@@ -278,13 +285,13 @@ class MapLoader:
     def _maxclients_for(self, gamemode: int) -> str | None:
         """The maxclients a game mode needs, or None to keep it."""
         maxclients = self.server.cvars.maxclients.value
-        if gamemode == server_h.GAMEMODE_DM:
+        if gamemode == GAMEMODE_DM:
             if maxclients <= 1:
                 return "8"
             if maxclients > MAX_CLIENTS:
                 return str(MAX_CLIENTS)
             return None
-        if gamemode == server_h.GAMEMODE_COOP:
+        if gamemode == GAMEMODE_COOP:
             return "4" if maxclients <= 1 or maxclients > 4 else None
         return "1"  # single player
 
@@ -314,7 +321,7 @@ class MapLoader:
                                       for _ in range(persistent.num_client_entities)]
 
         # a dedicated single player server still listens
-        listen = gamemode == server_h.GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
+        listen = gamemode == GAMEMODE_SP if engine.frame_cvars.dedicated.value else False
         engine.network.config(listen or self.server.cvars.maxclients.value > 1)
 
         self.server.persistent.last_heartbeat = -99999  # a heartbeat at once
@@ -367,7 +374,7 @@ class MapLoader:
             self.spawn_server(level, spawnpoint, state, attractloop, loadgame, isautosave)
         else:
             # sending here can mean a long reconnect delay
-            if not self.server.optimizations() & server_h.OPTIMIZE_RECONNECT:
+            if not self.server.optimizations() & OPTIMIZE_RECONNECT:
                 self.server.send.send_client_messages()
                 self.server.send.send_prep_client_messages()
             self.spawn_server(level, spawnpoint, SS.GAME, attractloop, loadgame, isautosave)

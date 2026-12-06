@@ -11,8 +11,37 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import commands, local, utils
-from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SOLID_TRIGGER, SVF_NOCLIENT
+from quake2.game import commands, utils
+from quake2.game.edict import (
+    FL_POWER_ARMOR,
+    FL_RESPAWN,
+    FL_TEAMSLAVE,
+    MOVETYPE_TOSS,
+    SOLID_BBOX,
+    SOLID_NOT,
+    SOLID_TRIGGER,
+    SVF_NOCLIENT,
+)
+from quake2.game.item_flags import (
+    ARMOR_BODY,
+    ARMOR_COMBAT,
+    ARMOR_JACKET,
+    ARMOR_SHARD,
+    DROPPED_ITEM,
+    DROPPED_PLAYER_ITEM,
+    IT_AMMO,
+    IT_INSTANT_USE,
+    IT_STAY_COOP,
+    IT_WEAPON,
+    ITEM_NO_TOUCH,
+    ITEM_TARGETS_USED,
+    ITEM_TRIGGER_SPAWN,
+    POWER_ARMOR_NONE,
+    POWER_ARMOR_SCREEN,
+    POWER_ARMOR_SHIELD,
+    Ammo,
+)
+from quake2.game.state import FRAMETIME, SKILL_HARD, SKILL_MEDIUM
 from quake2.shared import vectors
 from quake2.shared.contents import CONTENTS_SOLID, MASK_SOLID
 from quake2.shared.effects import EF_ROTATE, RF_GLOW, EntityEvent
@@ -52,9 +81,9 @@ class ArmorInfo:
     armor: int
 
 
-JACKET_ARMOR = ArmorInfo(25, 50, 0.30, 0.00, local.ARMOR_JACKET)
-COMBAT_ARMOR = ArmorInfo(50, 100, 0.60, 0.30, local.ARMOR_COMBAT)
-BODY_ARMOR = ArmorInfo(100, 200, 0.80, 0.60, local.ARMOR_BODY)
+JACKET_ARMOR = ArmorInfo(25, 50, 0.30, 0.00, ARMOR_JACKET)
+COMBAT_ARMOR = ArmorInfo(50, 100, 0.60, 0.30, ARMOR_COMBAT)
+BODY_ARMOR = ArmorInfo(100, 200, 0.80, 0.60, ARMOR_BODY)
 
 # the callbacks: an item's pickup returns whether it was taken
 Pickup = Callable[["Game", Any, Any], bool]
@@ -155,7 +184,7 @@ def weapon_ammo_index(game: "Game", weapon: Item | None) -> int:
     if weapon and weapon.ammo:
         ammo = find_item(game, weapon.ammo)
         if ammo:
-            return local.item_index(game, ammo)
+            return game.items.index(ammo)
     return 0
 
 
@@ -188,7 +217,7 @@ def set_respawn(game: "Game", ent: Any, delay: float) -> None:
     """Hides a taken item until it respawns, in deathmatch."""
     if not ent:
         return
-    ent.flags |= local.FL_RESPAWN
+    ent.flags |= FL_RESPAWN
     ent.svflags |= SVF_NOCLIENT
     ent.solid = SOLID_NOT
     ent.nextthink = game.level.time + delay
@@ -197,7 +226,7 @@ def set_respawn(game: "Game", ent: Any, delay: float) -> None:
 
 
 def _respawn_unless_dropped(game: "Game", ent: Any, delay: float) -> None:
-    if not (ent.spawnflags & local.DROPPED_ITEM) and _deathmatch(game):
+    if not (ent.spawnflags & DROPPED_ITEM) and _deathmatch(game):
         set_respawn(game, ent, delay)
 
 
@@ -207,14 +236,14 @@ def _respawn_unless_dropped(game: "Game", ent: Any, delay: float) -> None:
 def pickup_powerup(game: "Game", ent: Any, other: Any) -> bool:
     if not ent or not other:
         return False
-    index = local.item_index(game, ent.item)
+    index = game.items.index(ent.item)
     quantity = _inventory(other)[index]
     skill = game.skill.value
     # how many a player may carry: any on easy, two on medium, one on hard
-    if (skill == local.SKILL_MEDIUM and quantity >= 2) or (
-            skill >= local.SKILL_HARD and quantity >= 1):
+    if (skill == SKILL_MEDIUM and quantity >= 2) or (
+            skill >= SKILL_HARD and quantity >= 1):
         return False
-    if game.coop.value and ent.item.flags & local.IT_STAY_COOP and quantity > 0:
+    if game.coop.value and ent.item.flags & IT_STAY_COOP and quantity > 0:
         return False
     _inventory(other)[index] += 1
     _respawn_unless_dropped(game, ent, ent.item.quantity)
@@ -251,12 +280,12 @@ PACK = (("Bullets", "max_bullets", 300), ("Shells", "max_shells", 200),
 PACK_AMMO = ("Bullets", "Shells", "Cells", "Grenades", "Rockets", "Slugs")
 # an ammo's tag to its maximum's field
 AMMO_MAXIMUMS = {
-    local.Ammo.BULLETS: "max_bullets",
-    local.Ammo.SHELLS: "max_shells",
-    local.Ammo.ROCKETS: "max_rockets",
-    local.Ammo.GRENADES: "max_grenades",
-    local.Ammo.CELLS: "max_cells",
-    local.Ammo.SLUGS: "max_slugs",
+    Ammo.BULLETS: "max_bullets",
+    Ammo.SHELLS: "max_shells",
+    Ammo.ROCKETS: "max_rockets",
+    Ammo.GRENADES: "max_grenades",
+    Ammo.CELLS: "max_cells",
+    Ammo.SLUGS: "max_slugs",
 }
 MAXIMUM_FIELDS = {name: field for name, field, _ in PACK}
 
@@ -270,7 +299,7 @@ def _raise_ammo_limits(game: "Game", ent: Any, other: Any, limits: tuple,
     for name in ammo:
         item = find_item(game, name)
         if item:
-            index = local.item_index(game, item)
+            index = game.items.index(item)
             pers.inventory[index] = min(pers.inventory[index] + item.quantity,
                                         getattr(pers, MAXIMUM_FIELDS[name]))
     _respawn_unless_dropped(game, ent, ent.item.quantity)
@@ -292,7 +321,7 @@ def pickup_pack(game: "Game", ent: Any, other: Any) -> bool:
 def pickup_key(game: "Game", ent: Any, other: Any) -> bool:
     if not ent or not other:
         return False
-    inventory, index = _inventory(other), local.item_index(game, ent.item)
+    inventory, index = _inventory(other), game.items.index(ent.item)
     if game.coop.value:
         # in coop each player takes one of each key, and each power cube once
         if ent.classname == "key_power_cube":
@@ -318,7 +347,7 @@ def add_ammo(game: "Game", ent: Any, item: Item | None, count: int) -> bool:
     if field is None:
         return False
     maximum = getattr(ent.client.pers, field)
-    inventory, index = _inventory(ent), local.item_index(game, item)
+    inventory, index = _inventory(ent), game.items.index(item)
     if inventory[index] == maximum:
         return False
     inventory[index] = min(inventory[index] + count, maximum)
@@ -328,14 +357,14 @@ def add_ammo(game: "Game", ent: Any, item: Item | None, count: int) -> bool:
 def pickup_ammo(game: "Game", ent: Any, other: Any) -> bool:
     if not ent or not other:
         return False
-    weapon = ent.item.flags & local.IT_WEAPON  # the hand grenades
+    weapon = ent.item.flags & IT_WEAPON  # the hand grenades
     if weapon and int(game.dmflags.value) & DF_INFINITE_AMMO:
         count = 1000
     elif ent.count:
         count = ent.count
     else:
         count = ent.item.quantity
-    old_count = _inventory(other)[local.item_index(game, ent.item)]
+    old_count = _inventory(other)[game.items.index(ent.item)]
     if not add_ammo(game, other, ent.item, count):
         return False
     if weapon and not old_count:
@@ -343,7 +372,7 @@ def pickup_ammo(game: "Game", ent: Any, other: Any) -> bool:
         blaster = find_item(game, "blaster")
         if pers.weapon != ent.item and (not _deathmatch(game) or pers.weapon == blaster):
             other.client.newweapon = ent.item
-    dropped = ent.spawnflags & (local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM)
+    dropped = ent.spawnflags & (DROPPED_ITEM | DROPPED_PLAYER_ITEM)
     if not dropped and _deathmatch(game):
         set_respawn(game, ent, 30)
     return True
@@ -363,7 +392,7 @@ def pickup_health(game: "Game", ent: Any, other: Any) -> bool:
         ent.think = mega_health_think
         ent.nextthink = game.level.time + 5
         ent.owner = other
-        ent.flags |= local.FL_RESPAWN
+        ent.flags |= FL_RESPAWN
         ent.svflags |= SVF_NOCLIENT
         ent.solid = SOLID_NOT
     else:
@@ -380,7 +409,7 @@ def mega_health_think(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + 1
         self.owner.health -= 1
         return
-    if not (self.spawnflags & local.DROPPED_ITEM) and _deathmatch(game):
+    if not (self.spawnflags & DROPPED_ITEM) and _deathmatch(game):
         set_respawn(game, self, 20)
     else:
         utils.free_edict(game, self)
@@ -411,14 +440,14 @@ def pickup_armor(game: "Game", ent: Any, other: Any) -> bool:
     inventory = _inventory(other)
     new_info = ent.item.info
     old_index = armor_index(game, other)
-    if ent.item.tag == local.ARMOR_SHARD:
+    if ent.item.tag == ARMOR_SHARD:
         # a shard adds to the armor worn (to jacket armor if none)
         if not old_index:
             inventory[game.items.jacket_armor] = 2
         else:
             inventory[old_index] += 2
     elif not old_index:
-        inventory[local.item_index(game, ent.item)] = new_info.base_count
+        inventory[game.items.index(ent.item)] = new_info.base_count
     else:
         # the better armor is kept, with what the other is worth in it
         old_info = _armor_info(game, old_index)
@@ -427,7 +456,7 @@ def pickup_armor(game: "Game", ent: Any, other: Any) -> bool:
             new_count = min(new_info.base_count + salvage * inventory[old_index],
                             new_info.max_count)
             inventory[old_index] = 0
-            inventory[local.item_index(game, ent.item)] = new_count
+            inventory[game.items.index(ent.item)] = new_count
         else:
             salvage = new_info.normal_protection / old_info.normal_protection
             new_count = min(inventory[old_index] + salvage * new_info.base_count,
@@ -441,23 +470,23 @@ def pickup_armor(game: "Game", ent: Any, other: Any) -> bool:
 
 def power_armor_type(game: "Game", ent: Any) -> int:
     """The power armor switched on: the shield before the screen."""
-    if not ent or not ent.client or not (ent.flags & local.FL_POWER_ARMOR):
-        return local.POWER_ARMOR_NONE
+    if not ent or not ent.client or not (ent.flags & FL_POWER_ARMOR):
+        return POWER_ARMOR_NONE
     if _inventory(ent)[game.items.power_shield] > 0:
-        return local.POWER_ARMOR_SHIELD
+        return POWER_ARMOR_SHIELD
     if _inventory(ent)[game.items.power_screen] > 0:
-        return local.POWER_ARMOR_SCREEN
-    return local.POWER_ARMOR_NONE
+        return POWER_ARMOR_SCREEN
+    return POWER_ARMOR_NONE
 
 
 def pickup_power_armor(game: "Game", ent: Any, other: Any) -> bool:
     if not ent or not other:
         return False
-    index = local.item_index(game, ent.item)
+    index = game.items.index(ent.item)
     quantity = _inventory(other)[index]
     _inventory(other)[index] += 1
     if _deathmatch(game):
-        if not (ent.spawnflags & local.DROPPED_ITEM):
+        if not (ent.spawnflags & DROPPED_ITEM):
             set_respawn(game, ent, ent.item.quantity)
         if not quantity:  # switched on, in deathmatch, if it's the first
             ent.item.use(game, other, ent.item)
@@ -468,7 +497,7 @@ def pickup_power_armor(game: "Game", ent: Any, other: Any) -> bool:
 
 
 def _use_up(game: "Game", ent: Any, item: Item) -> None:
-    _inventory(ent)[local.item_index(game, item)] -= 1
+    _inventory(ent)[game.items.index(item)] -= 1
     commands.validate_selected_item(game, ent.client)
 
 
@@ -525,14 +554,14 @@ def use_power_armor(game: "Game", ent: Any, item: Item) -> None:
     if not ent or not item:
         return
     gi = game.gi
-    if ent.flags & local.FL_POWER_ARMOR:
-        ent.flags &= ~local.FL_POWER_ARMOR
+    if ent.flags & FL_POWER_ARMOR:
+        ent.flags &= ~FL_POWER_ARMOR
         gi.sound(ent, CHAN_AUTO, gi.soundindex("misc/power2.wav"), 1, ATTN_NORM, 0)
     else:
-        if not _inventory(ent)[local.item_index(game, find_item(game, "cells"))]:
+        if not _inventory(ent)[game.items.index(find_item(game, "cells"))]:
             gi.cprintf(ent, PRINT_HIGH, "No cells for power armor.\n")
             return
-        ent.flags |= local.FL_POWER_ARMOR
+        ent.flags |= FL_POWER_ARMOR
         gi.sound(ent, CHAN_AUTO, gi.soundindex("misc/power1.wav"), 1, ATTN_NORM, 0)
 
 
@@ -550,11 +579,11 @@ def drop_ammo(game: "Game", ent: Any, item: Item) -> None:
     """Drops a box of the ammo, or what's left if less."""
     if not ent or not item:
         return
-    inventory, index = _inventory(ent), local.item_index(game, item)
+    inventory, index = _inventory(ent), game.items.index(item)
     dropped = drop_item(game, ent, item)
     dropped.count = min(inventory[index], item.quantity)
     weapon = ent.client.pers.weapon
-    grenades = local.Ammo.GRENADES
+    grenades = Ammo.GRENADES
     if (weapon and weapon.tag == grenades and item.tag == grenades
             and inventory[index] - dropped.count <= 0):
         game.gi.cprintf(ent, PRINT_HIGH, "Can't drop current weapon\n")
@@ -567,7 +596,7 @@ def drop_ammo(game: "Game", ent: Any, item: Item) -> None:
 def drop_power_armor(game: "Game", ent: Any, item: Item) -> None:
     if not ent or not item:
         return
-    if ent.flags & local.FL_POWER_ARMOR and _inventory(ent)[local.item_index(game, item)] == 1:
+    if ent.flags & FL_POWER_ARMOR and _inventory(ent)[game.items.index(item)] == 1:
         use_power_armor(game, ent, item)  # off, with the last one
     drop_general(game, ent, item)
 
@@ -595,36 +624,36 @@ def touch_item(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> Non
         client = other.client
         client.bonus_alpha = 0.25  # the flash
         client.ps.stats[STAT_PICKUP_ICON] = gi.imageindex(item.icon)
-        client.ps.stats[STAT_PICKUP_STRING] = CS_ITEMS + local.item_index(game, item)
+        client.ps.stats[STAT_PICKUP_STRING] = CS_ITEMS + game.items.index(item)
         client.pickup_msg_time = level.time + 3.0
         if item.use:
             client.pers.selected_item = client.ps.stats[STAT_SELECTED_ITEM] = (
-                local.item_index(game, item))
+                game.items.index(item))
         sound = _pickup_sound(ent)
         if sound:
             gi.sound(other, CHAN_ITEM, gi.soundindex(sound), 1, ATTN_NORM, 0)
         # used at once if it's so (after the pickup sound, so its sound wins):
         # with instant items, and a quad a player dropped
         if _deathmatch(game):
-            dropped_quad = item.use == use_quad and ent.spawnflags & local.DROPPED_PLAYER_ITEM
+            dropped_quad = item.use == use_quad and ent.spawnflags & DROPPED_PLAYER_ITEM
             if (int(game.dmflags.value) & DF_INSTANT_ITEMS
-                    and item.flags & local.IT_INSTANT_USE) or dropped_quad:
+                    and item.flags & IT_INSTANT_USE) or dropped_quad:
                 if dropped_quad:
                     # the frames it had left; the C truncates
                     game.items.quad_drop_timeout = int(
-                        (ent.nextthink - level.time) / local.FRAMETIME)
+                        (ent.nextthink - level.time) / FRAMETIME)
                 if item.use:
                     item.use(game, other, item)
-    if not (ent.spawnflags & local.ITEM_TARGETS_USED):
+    if not (ent.spawnflags & ITEM_TARGETS_USED):
         utils.use_targets(game, ent, other)
-        ent.spawnflags |= local.ITEM_TARGETS_USED
+        ent.spawnflags |= ITEM_TARGETS_USED
     if not taken:
         return
     # the items that stay in coop stay, unless dropped
-    if not (game.coop.value and item.flags & local.IT_STAY_COOP) or (
-            ent.spawnflags & (local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM)):
-        if ent.flags & local.FL_RESPAWN:
-            ent.flags &= ~local.FL_RESPAWN
+    if not (game.coop.value and item.flags & IT_STAY_COOP) or (
+            ent.spawnflags & (DROPPED_ITEM | DROPPED_PLAYER_ITEM)):
+        if ent.flags & FL_RESPAWN:
+            ent.flags &= ~FL_RESPAWN
         else:
             utils.free_edict(game, ent)
 
@@ -653,7 +682,7 @@ def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
     dropped = utils.spawn(game)
     dropped.classname = item.classname
     dropped.item = item
-    dropped.spawnflags = local.DROPPED_ITEM
+    dropped.spawnflags = DROPPED_ITEM
     dropped.s.effects = item.world_model_flags
     dropped.s.renderfx = RF_GLOW
     if game.random.frandk() > 0.5:
@@ -664,7 +693,7 @@ def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
     dropped.maxs[:] = (16, 16, 16)
     gi.setmodel(dropped, item.world_model)
     dropped.solid = SOLID_TRIGGER
-    dropped.movetype = local.MOVETYPE_TOSS
+    dropped.movetype = MOVETYPE_TOSS
     dropped.touch = drop_temp_touch
     dropped.owner = ent
     forward = np.zeros(3, dtype=np.float32)
@@ -693,7 +722,7 @@ def use_item(game: "Game", ent: Any, other: Any, activator: Any) -> None:
         return
     ent.svflags &= ~SVF_NOCLIENT
     ent.use = None
-    if ent.spawnflags & local.ITEM_NO_TOUCH:
+    if ent.spawnflags & ITEM_NO_TOUCH:
         ent.solid = SOLID_BBOX
         ent.touch = None
     else:
@@ -711,7 +740,7 @@ def droptofloor(game: "Game", ent: Any) -> None:
     ent.maxs[:] = (15, 15, 15)
     gi.setmodel(ent, ent.model if ent.model else ent.item.world_model)
     ent.solid = SOLID_TRIGGER
-    ent.movetype = local.MOVETYPE_TOSS
+    ent.movetype = MOVETYPE_TOSS
     ent.touch = touch_item
     dest = ent.s.origin + np.array((0, 0, -128), dtype=np.float32)
     trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, dest, ent, MASK_SOLID)
@@ -723,20 +752,20 @@ def droptofloor(game: "Game", ent: Any) -> None:
     ent.s.origin[:] = trace.endpos
     if ent.team:
         # a team of items shows one of them at a time, the first by the master
-        ent.flags &= ~local.FL_TEAMSLAVE
+        ent.flags &= ~FL_TEAMSLAVE
         ent.chain = ent.teamchain
         ent.teamchain = None
         ent.svflags |= SVF_NOCLIENT
         ent.solid = SOLID_NOT
         if ent == ent.teammaster:
-            ent.nextthink = level.time + local.FRAMETIME
+            ent.nextthink = level.time + FRAMETIME
             ent.think = do_respawn
-    if ent.spawnflags & local.ITEM_NO_TOUCH:
+    if ent.spawnflags & ITEM_NO_TOUCH:
         ent.solid = SOLID_BBOX
         ent.touch = None
         ent.s.effects &= ~EF_ROTATE
         ent.s.renderfx &= ~RF_GLOW
-    if ent.spawnflags & local.ITEM_TRIGGER_SPAWN:
+    if ent.spawnflags & ITEM_TRIGGER_SPAWN:
         ent.svflags |= SVF_NOCLIENT
         ent.solid = SOLID_NOT
         ent.use = use_item
@@ -801,19 +830,19 @@ def spawn_item(game: "Game", ent: Any, item: Item | None) -> None:
                 and item.pickup in (pickup_health, pickup_adrenaline, pickup_ancient_head))
             # as the C, exactly IT_AMMO: the hand grenades stay
             or (dmflags & DF_INFINITE_AMMO
-                and (item.flags == local.IT_AMMO or ent.classname == "weapon_bfg")))
+                and (item.flags == IT_AMMO or ent.classname == "weapon_bfg")))
         if removed:
             utils.free_edict(game, ent)
             return
-    if game.coop.value and not (ent.spawnflags & local.ITEM_NO_TOUCH) and (
+    if game.coop.value and not (ent.spawnflags & ITEM_NO_TOUCH) and (
             ent.classname == "key_power_cube"):
         # each power cube of the level gets its own bit, for the players' tally
         ent.spawnflags |= 1 << (8 + game.level.power_cubes)
         game.level.power_cubes += 1
-    if game.coop.value and item.flags & local.IT_STAY_COOP:
+    if game.coop.value and item.flags & IT_STAY_COOP:
         item.drop = None  # the items that stay in coop can't be dropped
     ent.item = item
-    ent.nextthink = game.level.time + 2 * local.FRAMETIME  # after the other solids
+    ent.nextthink = game.level.time + 2 * FRAMETIME  # after the other solids
     ent.think = droptofloor
     ent.s.effects = item.world_model_flags
     ent.s.renderfx = RF_GLOW
@@ -825,7 +854,7 @@ def set_item_names(game: "Game") -> None:
     """Sends the items' names to the clients, and finds the armors (worldspawn)."""
     for index, item in enumerate(game.items):
         game.gi.configstring(CS_ITEMS + index, item.pickup_name)
-    index_of = lambda name: local.item_index(game, find_item(game, name))  # noqa: E731
+    index_of = lambda name: game.items.index(find_item(game, name))  # noqa: E731
     game.items.jacket_armor = index_of("Jacket Armor")
     game.items.combat_armor = index_of("Combat Armor")
     game.items.body_armor = index_of("Body Armor")

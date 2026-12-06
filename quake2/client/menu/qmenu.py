@@ -21,8 +21,8 @@ from quake2.client.vid import vid
 from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import text as stringlib
 from quake2.shared import vectors
+from quake2.shared.text import delete, insert, is_digits
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -204,7 +204,7 @@ def init_field(item: Field, text: str | None, length: int, visible: int) -> None
     item.buffer = ""
     # text that doesn't fit, or isn't a number in a numbers field, is dropped
     if text is not None and len(text) < length and not (
-            item.flags & ItemFlags.NUMBERS_ONLY and not stringlib.is_digits(text)):
+            item.flags & ItemFlags.NUMBERS_ONLY and not is_digits(text)):
         item.buffer = text
     item.length = length
     item.visible_length = visible
@@ -219,7 +219,7 @@ def reset_field_cursor(menu: MenuFramework) -> None:
 
 
 def _insert(item: Field, text: str) -> None:
-    item.buffer, added = stringlib.insert(item.buffer, text, item.cursor, item.length)
+    item.buffer, added = insert(item.buffer, text, item.cursor, item.length)
     item.cursor += added
 
 
@@ -494,7 +494,7 @@ class MenuWidgets:
             elif key == ord("v"):
                 pasted = sdl2.get_clipboard_text(CLIPBOARD_SIZE)
                 if pasted:
-                    if item.flags & ItemFlags.NUMBERS_ONLY and not stringlib.is_digits(pasted):
+                    if item.flags & ItemFlags.NUMBERS_ONLY and not is_digits(pasted):
                         return False
                     _insert(item, pasted)
             return True
@@ -505,13 +505,13 @@ class MenuWidgets:
             item.cursor = min(item.cursor + 1, len(item.buffer))
         elif key == kb.K_BACKSPACE:
             if item.cursor > 0:
-                item.buffer = stringlib.delete(item.buffer, item.cursor - 1, 1)
+                item.buffer = delete(item.buffer, item.cursor - 1, 1)
                 item.cursor -= 1
         elif key == kb.K_END:
             # to the end, or from the end to the start
             item.cursor = 0 if item.cursor >= len(item.buffer) else len(item.buffer)
         elif key in (kb.K_KP_DEL, kb.K_DEL):
-            item.buffer = stringlib.delete(item.buffer, item.cursor, 1)
+            item.buffer = delete(item.buffer, item.cursor, 1)
         elif key in (kb.K_KP_ENTER, kb.K_ENTER, kb.K_ESCAPE, kb.K_TAB):
             return False
         else:

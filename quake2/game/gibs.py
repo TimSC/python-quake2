@@ -12,14 +12,23 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local, utils
+from quake2.game import utils
+from quake2.game.api import SVC_TEMP_ENTITY
+from quake2.game.damage import GIB_ORGANIC, MAX_DEBRIS, MAX_GIBS
 from quake2.game.edict import (
+    ANIM_DEATH,
+    DAMAGE_NO,
+    DAMAGE_YES,
+    FL_NO_KNOCKBACK,
+    MOVETYPE_BOUNCE,
+    MOVETYPE_TOSS,
     SOLID_BBOX,
     SOLID_NOT,
     SVF_DEADMONSTER,
     SVF_MONSTER,
 )
-from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC, SVC_TEMP_ENTITY
+from quake2.game.random_numbers import crandom, random
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_SHOT
 from quake2.shared.effects import EF_FLIES, EF_GIB, TempEvent
@@ -31,9 +40,9 @@ if TYPE_CHECKING:
 
 
 def random_avelocity(game: "Game", ent: Any, scale: float) -> None:
-    ent.avelocity[0] = local.random(game) * scale
-    ent.avelocity[1] = local.random(game) * scale
-    ent.avelocity[2] = local.random(game) * scale
+    ent.avelocity[0] = random(game) * scale
+    ent.avelocity[1] = random(game) * scale
+    ent.avelocity[2] = random(game) * scale
 
 
 def _temp_explosion(game: "Game", ent: Any, event: int) -> None:
@@ -46,9 +55,9 @@ def _temp_explosion(game: "Game", ent: Any, event: int) -> None:
 
 def velocity_for_damage(game: "Game", damage: int, v: Any) -> None:
     """A gib's random velocity, up, faster for more damage."""
-    v[0] = 100.0 * local.crandom(game)
-    v[1] = 100.0 * local.crandom(game)
-    v[2] = 200.0 + 100.0 * local.random(game)
+    v[0] = 100.0 * crandom(game)
+    v[1] = 100.0 * crandom(game)
+    v[2] = 200.0 + 100.0 * random(game)
     vectors.vector_scale(v, 0.7 if damage < 50 else 1.2, v)
 
 
@@ -76,7 +85,7 @@ def gib_think(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + FRAMETIME
     if self.s.frame == 10:
         self.think = utils.free_edict
-        self.nextthink = game.level.time + 8 + local.random(game) * 10
+        self.nextthink = game.level.time + 8 + random(game) * 10
 
 
 def gib_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
@@ -106,10 +115,10 @@ def gib_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
 def _gib_motion(ent: Any, gib_type: int) -> float:
     # organic gibs fall and land; the rest bounce: the velocity's scale
     if gib_type == GIB_ORGANIC:
-        ent.movetype = local.MOVETYPE_TOSS
+        ent.movetype = MOVETYPE_TOSS
         ent.touch = gib_touch
         return 0.5
-    ent.movetype = local.MOVETYPE_BOUNCE
+    ent.movetype = MOVETYPE_BOUNCE
     return 1.0
 
 
@@ -120,7 +129,7 @@ def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_typ
     damage_velocity = np.zeros(3, dtype=np.float32)
     origin = np.zeros(3, dtype=np.float32)
     size = np.zeros(3, dtype=np.float32)
-    if game.gibs_this_frame >= local.MAX_GIBS:
+    if game.gibs_this_frame >= MAX_GIBS:
         return
     gib = utils.spawn_optional(game)
     if not gib:
@@ -129,12 +138,12 @@ def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_typ
     vectors.vector_scale(self.size, 0.5, size)
     vectors.vector_add(self.absmin, size, origin)
     for i in range(3):
-        gib.s.origin[i] = origin[i] + local.crandom(game) * size[i]
+        gib.s.origin[i] = origin[i] + crandom(game) * size[i]
     game.gi.setmodel(gib, gibname)
     gib.solid = SOLID_BBOX
     gib.svflags = SVF_DEADMONSTER
     gib.s.effects |= EF_GIB
-    gib.flags |= local.FL_NO_KNOCKBACK
+    gib.flags |= FL_NO_KNOCKBACK
     gib.takedamage = DAMAGE_YES
     gib.die = gib_die
     gib.health = 250
@@ -144,7 +153,7 @@ def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_typ
     clip_gib_velocity(gib)
     random_avelocity(game, gib, 600)
     gib.think = utils.free_edict
-    gib.nextthink = game.level.time + 10 + local.random(game) * 10
+    gib.nextthink = game.level.time + 10 + random(game) * 10
     game.gi.linkentity(gib)
 
 
@@ -163,7 +172,7 @@ def throw_head(game: "Game", self: Any, gibname: str | None, damage: int, gib_ty
     self.s.effects |= EF_GIB
     self.s.effects &= ~EF_FLIES
     self.s.sound = 0
-    self.flags |= local.FL_NO_KNOCKBACK
+    self.flags |= FL_NO_KNOCKBACK
     self.svflags &= ~SVF_MONSTER
     self.takedamage = DAMAGE_YES
     self.targetname = None
@@ -173,9 +182,9 @@ def throw_head(game: "Game", self: Any, gibname: str | None, damage: int, gib_ty
     velocity_for_damage(game, damage, damage_velocity)
     vectors.vector_ma(self.velocity, scale, damage_velocity, self.velocity)
     clip_gib_velocity(self)
-    self.avelocity[YAW] = local.crandom(game) * 600
+    self.avelocity[YAW] = crandom(game) * 600
     self.think = utils.free_edict
-    self.nextthink = game.level.time + 10 + local.random(game) * 10
+    self.nextthink = game.level.time + 10 + random(game) * 10
     game.gi.linkentity(self)
 
 
@@ -199,13 +208,13 @@ def throw_client_head(game: "Game", self: Any, damage: int) -> None:
     self.solid = SOLID_BBOX
     self.s.effects = EF_GIB
     self.s.sound = 0
-    self.flags |= local.FL_NO_KNOCKBACK
+    self.flags |= FL_NO_KNOCKBACK
     self.clipmask = MASK_SHOT
-    self.movetype = local.MOVETYPE_BOUNCE
+    self.movetype = MOVETYPE_BOUNCE
     velocity_for_damage(game, damage, damage_velocity)
     vectors.vector_add(self.velocity, damage_velocity, self.velocity)
     if self.client:  # the bodies in the queue have none
-        self.client.anim_priority = local.ANIM_DEATH
+        self.client.anim_priority = ANIM_DEATH
         self.client.anim_end = self.s.frame
     else:
         self.think = None
@@ -225,7 +234,7 @@ def throw_debris(game: "Game", self: Any, modelname: str | None, speed: float,
     if not self or modelname is None:
         return
     v = np.zeros(3, dtype=np.float32)
-    if game.debris_this_frame >= local.MAX_DEBRIS:
+    if game.debris_this_frame >= MAX_DEBRIS:
         return
     chunk = utils.spawn_optional(game)
     if not chunk:
@@ -233,15 +242,15 @@ def throw_debris(game: "Game", self: Any, modelname: str | None, speed: float,
     game.debris_this_frame += 1
     vectors.vector_copy(origin, chunk.s.origin)
     game.gi.setmodel(chunk, modelname)
-    v[0] = 100 * local.crandom(game)
-    v[1] = 100 * local.crandom(game)
-    v[2] = 100 + 100 * local.crandom(game)
+    v[0] = 100 * crandom(game)
+    v[1] = 100 * crandom(game)
+    v[2] = 100 + 100 * crandom(game)
     vectors.vector_ma(self.velocity, speed, v, chunk.velocity)
-    chunk.movetype = local.MOVETYPE_BOUNCE
+    chunk.movetype = MOVETYPE_BOUNCE
     chunk.solid = SOLID_NOT
     random_avelocity(game, chunk, 600)
     chunk.think = utils.free_edict
-    chunk.nextthink = game.level.time + 5 + local.random(game) * 5
+    chunk.nextthink = game.level.time + 5 + random(game) * 5
     chunk.s.frame = 0
     chunk.flags = 0
     chunk.classname = "debris"

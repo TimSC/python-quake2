@@ -12,7 +12,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from quake2.game.local import GAMEVERSION
+from quake2.game.state import GAMEVERSION
 from quake2.shared.game_api import PRINT_HIGH
 from quake2.shared.text import caseless_equal
 

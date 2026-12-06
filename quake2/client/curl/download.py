@@ -18,14 +18,14 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 import pycurl
 
-from quake2.client import state as client_h
 from quake2.client.curl import qcurl
+from quake2.client.state import ConnectionState
 from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
-from quake2.shared import text as stringlib
 from quake2.shared.limits import MAX_QPATH
+from quake2.shared.text import strip_extension
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -247,7 +247,7 @@ class HttpDownloads:
         # maps with lists of their own)
         if self.cvars.filelists.value and len(path) > 4 and path[-4:].lower() == ".bsp":
             remote = f"/{self.quirks.gamedir}/{path}" if self.quirks.gamedir else f"/{path}"
-            self.queue_file(stringlib.strip_extension(remote) + ".filelist")
+            self.queue_file(strip_extension(remote) + ".filelist")
 
         self.pending_count += 1  # finishing it is now certain
         printing.printf("HTTP download: %s - Queued\n", entry.path)
@@ -510,7 +510,7 @@ class HttpDownloads:
                 self.server_retry = self.server
                 self.server = ""
         # a file list or a map may have named more files
-        connected = self.client.persistent.state == client_h.ConnectionState.CONNECTED
+        connected = self.client.persistent.state == ConnectionState.CONNECTED
         if connected and not self.pending():
             self.client.precacher.request_next_download()
 

@@ -12,11 +12,12 @@ from quake2.shared import vectors
 from quake2.shared.effects import EntityEvent
 from quake2.shared.limits import CS_LIGHTS
 from quake2.game import main
-from quake2.game import misc
-from quake2.game import clock
+from quake2.game.entities import misc
+from quake2.game.entities import clock
 from quake2.game import gibs
-from quake2.game import props
-from quake2.game import local
+from quake2.game.entities import props
+from quake2.game.damage import GIB_METALLIC, GIB_ORGANIC, MAX_DEBRIS, MAX_GIBS
+from quake2.game.edict import DEAD_DEAD, MOVETYPE_BOUNCE, MOVETYPE_TOSS
 from quake2.game.edict import SOLID_BSP, SOLID_NOT, SVF_NOCLIENT, Edict
 
 
@@ -59,12 +60,12 @@ def world(monkeypatch):
 def test_gibs_are_limited_each_frame(world):
     body = Edict()
     body.size[:] = (32, 32, 56)
-    for _ in range(local.MAX_GIBS + 5):
+    for _ in range(MAX_GIBS + 5):
         gibs.throw_gib(main.game, body, "models/objects/gibs/sm_meat/tris.md2", 50,
-                       local.GIB_ORGANIC)
-    assert len(world.spawned) == local.MAX_GIBS
+                       GIB_ORGANIC)
+    assert len(world.spawned) == MAX_GIBS
     gib = world.spawned[0]
-    assert gib.movetype == local.MOVETYPE_TOSS and gib.touch is gibs.gib_touch
+    assert gib.movetype == MOVETYPE_TOSS and gib.touch is gibs.gib_touch
     # always some upwards, no more than 300 across
     assert 200 <= gib.velocity[2] <= 500 and abs(gib.velocity[0]) <= 300
     assert gib.die is gibs.gib_die and gib.health == 250
@@ -72,15 +73,15 @@ def test_gibs_are_limited_each_frame(world):
 
 def test_metal_gibs_bounce(world):
     gibs.throw_gib(main.game, Edict(), "models/objects/gibs/sm_metal/tris.md2", 10,
-                   local.GIB_METALLIC)
+                   GIB_METALLIC)
     gib = world.spawned[0]
-    assert gib.movetype == local.MOVETYPE_BOUNCE and gib.touch is None
+    assert gib.movetype == MOVETYPE_BOUNCE and gib.touch is None
 
 
 def test_debris_are_limited_each_frame(world):
-    for _ in range(local.MAX_DEBRIS + 3):
+    for _ in range(MAX_DEBRIS + 3):
         gibs.throw_debris(main.game, Edict(), "models/objects/debris1/tris.md2", 1, vec())
-    assert len(world.spawned) == local.MAX_DEBRIS
+    assert len(world.spawned) == MAX_DEBRIS
     assert world.spawned[0].classname == "debris" and world.spawned[0].solid == SOLID_NOT
 
 
@@ -195,4 +196,4 @@ def test_a_dead_soldiers_pose(world):
     soldier = Edict()
     soldier.spawnflags = 8
     props.spawn_misc_deadsoldier(main.game, soldier)
-    assert soldier.s.frame == 3 and soldier.deadflag == local.DEAD_DEAD
+    assert soldier.s.frame == 3 and soldier.deadflag == DEAD_DEAD

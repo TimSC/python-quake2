@@ -9,24 +9,35 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import combat, gibs, local, utils
+from quake2.game import combat, gibs, utils
+from quake2.game.damage import GIB_METALLIC, GIB_ORGANIC, MOD_BARREL, MOD_BOMB
 from quake2.game.edict import (
+    DAMAGE_NO,
+    DAMAGE_YES,
+    DEAD_DEAD,
+    FL_GODMODE,
+    MOVETYPE_NONE,
+    MOVETYPE_PUSH,
+    MOVETYPE_STEP,
+    MOVETYPE_TOSS,
     SOLID_BBOX,
     SOLID_NOT,
     SVF_DEADMONSTER,
     SVF_MONSTER,
     SVF_NOCLIENT,
 )
-from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME, GIB_ORGANIC
+from quake2.game.entities import trains
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
+from quake2.game.monsters.info import AI_GOOD_GUY, AI_NOSTEP
+from quake2.game.random_numbers import crandom
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.effects import EF_GIB, EF_ROCKET, RF_FRAMELERP, RF_NOSHADOW, RF_TRANSLUCENT
 from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
-from quake2.game import trains
 
 # a dead soldier's pose: its frame by spawnflag (else frame 0, on its back)
 DEADSOLDIER_FRAMES = ((2, 1), (4, 2), (8, 3), (16, 4), (32, 5))
@@ -56,7 +67,7 @@ def _prop(game: "Game", ent: Any, mins: tuple[int, int, int], maxs: tuple[int, i
           model: str,
           solid: int = SOLID_BBOX) -> None:
     # a still model
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.solid = solid
     vectors.vector_set(ent.mins, *mins)
     vectors.vector_set(ent.maxs, *maxs)
@@ -76,7 +87,7 @@ def barrel_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> 
 
 def _barrel_chunk(game: "Game", self: Any, model: str, speed: float, org: Any) -> None:
     for i in range(3):
-        org[i] = self.s.origin[i] + local.crandom(game) * self.size[i]
+        org[i] = self.s.origin[i] + crandom(game) * self.size[i]
     gibs.throw_debris(game, self, model, speed, org)
 
 
@@ -86,7 +97,7 @@ def barrel_explode(game: "Game", self: Any) -> None:
     org = [0, 0, 0]
     save = [0, 0, 0]
     combat.deal_radius_damage(game, self, self.activator, self.dmg, None, self.dmg + 40,
-                                local.MOD_BARREL)
+                                MOD_BARREL)
     vectors.vector_copy(self.s.origin, save)
     vectors.vector_ma(self.absmin, 0.5, self.size, self.s.origin)
     # a few big chunks
@@ -132,7 +143,7 @@ def spawn_misc_explobox(game: "Game", self: Any) -> None:
     for model in ("debris1", "debris2", "debris3"):
         game.gi.modelindex(f"models/objects/{model}/tris.md2")
     self.solid = SOLID_BBOX
-    self.movetype = local.MOVETYPE_STEP
+    self.movetype = MOVETYPE_STEP
     self.model = "models/objects/barrels/tris.md2"
     self.s.modelindex = game.gi.modelindex(self.model)
     vectors.vector_set(self.mins, -16, -16, 0)
@@ -145,7 +156,7 @@ def spawn_misc_explobox(game: "Game", self: Any) -> None:
         self.dmg = 150
     self.die = barrel_delay
     self.takedamage = DAMAGE_YES
-    self.monsterinfo.aiflags = local.AI_NOSTEP
+    self.monsterinfo.aiflags = AI_NOSTEP
     self.touch = barrel_touch
     self.think = common.drop_to_floor
     self.nextthink = game.level.time + 2 * FRAMETIME
@@ -248,7 +259,7 @@ def commander_body_use(game: "Game", self: Any, other: Any, activator: Any) -> N
 def commander_body_drop(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_TOSS
+    self.movetype = MOVETYPE_TOSS
     self.s.origin[2] += 2
 
 
@@ -262,16 +273,16 @@ def commander_body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, d
     gibs.throw_gib(game, self, "models/objects/gibs/sm_meat/tris.md2", damage, GIB_ORGANIC)
     for _ in range(4):
         gibs.throw_gib(game, self, "models/objects/gibs/sm_metal/tris.md2", damage,
-                       local.GIB_METALLIC)
+                       GIB_METALLIC)
     gibs.throw_gib(game, self, "models/objects/gibs/chest/tris.md2", damage, GIB_ORGANIC)
-    gibs.throw_head(game, self, "models/objects/gibs/gear/tris.md2", damage, local.GIB_METALLIC)
-    self.deadflag = local.DEAD_DEAD
+    gibs.throw_head(game, self, "models/objects/gibs/gear/tris.md2", damage, GIB_METALLIC)
+    self.deadflag = DEAD_DEAD
 
 
 def spawn_monster_commander_body(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_NONE
+    self.movetype = MOVETYPE_NONE
     self.solid = SOLID_BBOX
     self.model = "models/monsters/commandr/tris.md2"
     self.s.modelindex = game.gi.modelindex(self.model)
@@ -281,11 +292,11 @@ def spawn_monster_commander_body(game: "Game", self: Any) -> None:
     self.takedamage = DAMAGE_YES
     self.s.renderfx |= RF_FRAMELERP
     if game.g_commanderbody_nogod.value:
-        self.deadflag = local.DEAD_DEAD
+        self.deadflag = DEAD_DEAD
         self.svflags |= SVF_MONSTER | SVF_DEADMONSTER
         self.die = commander_body_die
     else:
-        self.flags = local.FL_GODMODE
+        self.flags = FL_GODMODE
     game.gi.linkentity(self)
     game.gi.soundindex("tank/thud.wav")
     game.gi.soundindex("tank/pain.wav")
@@ -303,7 +314,7 @@ def misc_banner_think(game: "Game", ent: Any) -> None:
 def spawn_misc_banner(game: "Game", ent: Any) -> None:
     if not ent:
         return
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.solid = SOLID_NOT
     ent.s.modelindex = game.gi.modelindex("models/objects/banner/tris.md2")
     ent.s.frame = game.random.randk() % 16
@@ -329,18 +340,18 @@ def spawn_misc_deadsoldier(game: "Game", ent: Any) -> None:
     if game.deathmatch.value:
         utils.free_edict(game, ent)
         return
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.modelindex = game.gi.modelindex("models/deadbods/dude/tris.md2")
     ent.s.frame = next((frame for flag, frame in DEADSOLDIER_FRAMES if ent.spawnflags & flag),
                        0)
     vectors.vector_set(ent.mins, -16, -16, 0)
     vectors.vector_set(ent.maxs, 16, 16, 16)
-    ent.deadflag = local.DEAD_DEAD
+    ent.deadflag = DEAD_DEAD
     ent.takedamage = DAMAGE_YES
     ent.svflags |= SVF_MONSTER | SVF_DEADMONSTER
     ent.die = misc_deadsoldier_die
-    ent.monsterinfo.aiflags |= local.AI_GOOD_GUY
+    ent.monsterinfo.aiflags |= AI_GOOD_GUY
     game.gi.linkentity(ent)
 
 
@@ -364,7 +375,7 @@ def misc_viper_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
 def _flyby(game: "Game", ent: Any, model: str, use: Any) -> None:
     if not ent.speed:
         ent.speed = 300
-    ent.movetype = local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_PUSH
     ent.solid = SOLID_NOT
     ent.s.modelindex = game.gi.modelindex(model)
     vectors.vector_set(ent.mins, -16, -16, 0)
@@ -398,7 +409,7 @@ def misc_viper_bomb_touch(game: "Game", self: Any, other: Any, plane: Any, surf:
         return
     utils.use_targets(game, self, self.activator)
     self.s.origin[2] = self.absmin[2] + 1
-    combat.deal_radius_damage(game, self, self, self.dmg, None, self.dmg + 40, local.MOD_BOMB)
+    combat.deal_radius_damage(game, self, self, self.dmg, None, self.dmg + 40, MOD_BOMB)
     gibs.become_explosion2(game, self)
 
 
@@ -425,7 +436,7 @@ def misc_viper_bomb_use(game: "Game", self: Any, other: Any, activator: Any) -> 
     self.svflags &= ~SVF_NOCLIENT
     self.s.effects |= EF_ROCKET
     self.use = None
-    self.movetype = local.MOVETYPE_TOSS
+    self.movetype = MOVETYPE_TOSS
     self.prethink = misc_viper_bomb_prethink
     self.touch = misc_viper_bomb_touch
     self.activator = activator
@@ -439,7 +450,7 @@ def misc_viper_bomb_use(game: "Game", self: Any, other: Any, activator: Any) -> 
 def spawn_misc_viper_bomb(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_NONE
+    self.movetype = MOVETYPE_NONE
     self.solid = SOLID_NOT
     vectors.vector_set(self.mins, -8, -8, -8)
     vectors.vector_set(self.maxs, 8, 8, 8)
@@ -491,7 +502,7 @@ def spawn_misc_satellite_dish(game: "Game", ent: Any) -> None:
 
 
 def _mine_light(game: "Game", ent: Any, model: str) -> None:
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.modelindex = game.gi.modelindex(model)
     game.gi.linkentity(ent)
@@ -513,9 +524,9 @@ def _misc_gib(game: "Game", ent: Any, model: str) -> None:
     ent.s.effects |= EF_GIB
     ent.takedamage = DAMAGE_YES
     ent.die = gibs.gib_die
-    ent.movetype = local.MOVETYPE_TOSS
+    ent.movetype = MOVETYPE_TOSS
     ent.svflags |= SVF_MONSTER
-    ent.deadflag = local.DEAD_DEAD
+    ent.deadflag = DEAD_DEAD
     gibs.random_avelocity(game, ent, 200)
     ent.think = utils.free_edict
     ent.nextthink = game.level.time + 30

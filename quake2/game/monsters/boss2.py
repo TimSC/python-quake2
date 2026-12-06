@@ -11,26 +11,16 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    AS_MELEE,
-    AS_MISSILE,
-    AS_SLIDING,
-    AS_STRAIGHT,
+from quake2.game.damage import DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD
+from quake2.game.edict import (
     DAMAGE_NO,
     DEAD_DEAD,
-    DEFAULT_BULLET_HSPREAD,
-    DEFAULT_BULLET_VSPREAD,
     FL_FLY,
     FL_IMMUNE_LASER,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    RANGE_FAR,
-    RANGE_MELEE,
-    RANGE_MID,
-    RANGE_NEAR,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
 from quake2.game.monsters import boss2_frames
 from quake2.game.monsters import supertank as m_supertank
@@ -45,7 +35,19 @@ from quake2.game.monsters.ai import (
 )
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, monster_fire_bullet, monster_fire_rocket
+from quake2.game.monsters.info import (
+    AI_STAND_GROUND,
+    AS_MELEE,
+    AS_MISSILE,
+    AS_SLIDING,
+    AS_STRAIGHT,
+    RANGE_FAR,
+    RANGE_MELEE,
+    RANGE_MID,
+    RANGE_NEAR,
+)
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
 from quake2.game.utils import free_edict, project_source, vector_to_yaw
 from quake2.shared import vectors
 from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_SLIME, CONTENTS_SOLID
@@ -71,7 +73,7 @@ sounds = Sounds(pain1="bosshovr/bhvpain1.wav", pain2="bosshovr/bhvpain2.wav",
 def boss2_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
 
 
@@ -163,7 +165,7 @@ def boss2_attack(game: "Game", self: Any) -> None:
     if range_ <= 125:
         self.monsterinfo.currentmove = boss2_move_attack_pre_mg
     else:
-        if local.random(game) <= 0.6:
+        if random(game) <= 0.6:
             self.monsterinfo.currentmove = boss2_move_attack_pre_mg
         else:
             self.monsterinfo.currentmove = boss2_move_attack_rocket
@@ -179,7 +181,7 @@ def boss2_reattack_mg(game: "Game", self: Any) -> None:
     if not self:
         return
     if infront(self, self.enemy):
-        if local.random(game) <= 0.7:
+        if random(game) <= 0.7:
             self.monsterinfo.currentmove = boss2_move_attack_mg
         else:
             self.monsterinfo.currentmove = boss2_move_attack_post_mg
@@ -272,12 +274,12 @@ def boss2_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.8
     else:
         return False
-    if local.random(game) < chance:
+    if random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
+        self.monsterinfo.attack_finished = game.level.time + 2 * random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random(game) < 0.3:
+        if random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT

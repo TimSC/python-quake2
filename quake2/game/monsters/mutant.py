@@ -11,32 +11,35 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
 from quake2.game.combat import deal_damage
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_DUCKED,
-    AI_STAND_GROUND,
-    AS_MELEE,
-    AS_MISSILE,
+from quake2.game.damage import GIB_ORGANIC, MOD_UNKNOWN
+from quake2.game.edict import (
     DAMAGE_YES,
     DEAD_DEAD,
-    GIB_ORGANIC,
-    MELEE_DISTANCE,
-    MOD_UNKNOWN,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    RANGE_MELEE,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, mutant_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import fly_check, walkmonster_start
+from quake2.game.monsters.info import (
+    AI_DUCKED,
+    AI_STAND_GROUND,
+    AS_MELEE,
+    AS_MISSILE,
+    MELEE_DISTANCE,
+    RANGE_MELEE,
+)
 from quake2.game.monsters.movement import check_bottom
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.shots import fire_hit
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict
-from quake2.game.weapon import fire_hit
 from quake2.shared import vectors
 from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
@@ -88,7 +91,7 @@ def mutant_stand(game: "Game", self: Any) -> None:
 def mutant_idle_loop(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) < 0.75:
+    if random(game) < 0.75:
         self.monsterinfo.nextframe = mutant_frames.FRAME_stand155
 
 
@@ -147,7 +150,7 @@ def mutant_check_refire(game: "Game", self: Any) -> None:
         return
     if not self.enemy or not self.enemy.inuse or (self.enemy.health <= 0):
         return
-    if (game.skill.value == local.SKILL_HARDPLUS and local.random(game) < 0.5) or (
+    if (game.skill.value == SKILL_HARDPLUS and random(game) < 0.5) or (
             ai.ai_range(self, self.enemy) == RANGE_MELEE):
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack09
 
@@ -171,7 +174,7 @@ def mutant_jump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
             normal[:] = self.velocity
             vectors.vector_normalize(normal)
             vectors.vector_ma(self.s.origin, self.maxs[0], normal, point)
-            damage = 40 + 10 * local.random(game)
+            damage = 40 + 10 * random(game)
             deal_damage(game, other, self, self, self.velocity, point, normal, damage, damage, 0,
                      MOD_UNKNOWN)
     if not check_bottom(game, self):
@@ -240,7 +243,7 @@ def mutant_check_jump(game: "Game", self: Any) -> bool:
     if distance < 100:
         return False
     if distance > 100:
-        if local.random(game) < 0.9:
+        if random(game) < 0.9:
             return False
     return True
 
@@ -266,10 +269,10 @@ def mutant_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    r = local.random(game)
+    r = random(game)
     if r < 0.33:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = mutant_move_pain1
@@ -312,7 +315,7 @@ def mutant_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
     self.s.skinnum = 1
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         self.monsterinfo.currentmove = mutant_move_death1
     else:
         self.monsterinfo.currentmove = mutant_move_death2

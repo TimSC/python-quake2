@@ -19,9 +19,9 @@ from quake2.engine.messages import SizeBuffer
 from quake2.platform import network
 from quake2.server import main, save, send, state
 from quake2.shared import infostring
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import PRINT_CHAT, PRINT_HIGH, STAT_FRAGS
 from quake2.shared.limits import CS_NAME, MAX_CONFIGSTRINGS, MAX_QPATH, MAX_TOKEN_CHARS
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -41,7 +41,7 @@ def find_client(who: str, clients: list) -> state.Client | str:
     (so "1abc" is slot 1).
     """
     if who[:1].isdigit():
-        slot = stringlib.parse_int(who)
+        slot = parse_int(who)
         if slot >= len(clients):
             return f"Bad client slot: {slot}\n"
         if clients[slot].state == CS.FREE:
@@ -195,7 +195,7 @@ class OperatorCommands:
 
         if who[:1].isdigit():
             # the C makes a slot current even when it isn't active
-            slot = stringlib.parse_int(who)
+            slot = parse_int(who)
             if slot < len(clients):
                 self.server.set_client(clients[slot])
         if isinstance(found, str):

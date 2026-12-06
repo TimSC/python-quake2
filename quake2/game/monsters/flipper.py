@@ -11,24 +11,25 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
+from quake2.game.damage import GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_YES,
     DEAD_DEAD,
-    GIB_ORGANIC,
-    MELEE_DISTANCE,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import flipper_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import swimmonster_start
+from quake2.game.monsters.info import MELEE_DISTANCE
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.shots import fire_hit
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict
-from quake2.game.weapon import fire_hit
 from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
@@ -112,7 +113,7 @@ def flipper_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = (game.random.randk() + 1) % 2

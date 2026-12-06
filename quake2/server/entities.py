@@ -23,7 +23,7 @@ from quake2.engine import entity_delta, player_delta, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
 from quake2.game import edict
-from quake2.server import state as server_h
+from quake2.server.state import Client, ClientFrame
 from quake2.shared.effects import RF_BEAM
 from quake2.shared.game_api import EntityState
 
@@ -163,7 +163,7 @@ class ClientFrames:
     def __init__(self, server: "Server") -> None:
         self.server = server
 
-    def frame_entities(self, frame: server_h.ClientFrame | None) -> list[EntityState]:
+    def frame_entities(self, frame: ClientFrame | None) -> list[EntityState]:
         """A client frame's entity states, in entity number order."""
         if frame is None:
             return []
@@ -171,7 +171,7 @@ class ClientFrames:
         size = self.server.persistent.num_client_entities
         return [ring[(frame.first_entity + i) % size] for i in range(frame.num_entities)]
 
-    def write_frame_to_client(self, client: server_h.Client, msg: SizeBuffer) -> None:
+    def write_frame_to_client(self, client: Client, msg: SizeBuffer) -> None:
         """Writes the client's frame for this server frame."""
         sv = self.server.level
         frame = client.frames[sv.framenum & protocol.UPDATE_MASK]
@@ -201,7 +201,7 @@ class ClientFrames:
         write_packet_entities(self.frame_entities(oldframe), self.frame_entities(frame), msg,
                               baselines, self.server.maxclients)
 
-    def build_client_frame(self, client: server_h.Client) -> None:
+    def build_client_frame(self, client: Client) -> None:
         """Builds the client's frame: its player state, areas and visible entities."""
         clent = self.server.client_edict(client)
         if not clent.client:

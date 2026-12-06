@@ -6,9 +6,9 @@ info-string helpers, and the structs' copies."""
 import numpy as np
 import pytest
 
-from quake2.shared import infostring, vectors, text as stringlib
+from quake2.shared import infostring, text, vectors
 from quake2.shared.collision import Plane, Trace
-from quake2.shared.game_api import EntityState, MAX_STATS, PlayerState
+from quake2.shared.game_api import MAX_STATS, EntityState, PlayerState
 from quake2.shared.limits import MAX_TOKEN_CHARS
 from quake2.shared.movement import PmType, UserCmd
 
@@ -150,56 +150,56 @@ def test_box_on_plane_side() -> None:
 
 
 def test_parse() -> None:
-    text = '  hello "a b" // a comment\n x "unclosed'
+    source = '  hello "a b" // a comment\n x "unclosed'
     tokens = []
     cursor: int | None = 0
     while True:
-        token, cursor = stringlib.parse_token(text, cursor)
+        token, cursor = text.parse_token(source, cursor)
         if cursor is None:
             break
         tokens.append(token)
     assert tokens == ["hello", "a b", "x", "unclosed"]
-    assert stringlib.parse_token(None, 0) == ("", None)
+    assert text.parse_token(None, 0) == ("", None)
     # a token as long as the buffer is dropped
-    assert stringlib.parse_token("x" * MAX_TOKEN_CHARS, 0)[0] == ""
-    assert stringlib.parse_token("x" * 1023, 0)[0] == "x" * 1023
+    assert text.parse_token("x" * MAX_TOKEN_CHARS, 0)[0] == ""
+    assert text.parse_token("x" * 1023, 0)[0] == "x" * 1023
 
 
 def test_c_number_parsing() -> None:
-    assert [stringlib.parse_int(s) for s in (" 12abc", "-3", "+4", "x", "")] == [12, -3, 4, 0, 0]
-    assert [stringlib.parse_float(s) for s in ("1e3x", ".5", "  -2.5.1", "e5", "7")] == [
+    assert [text.parse_int(s) for s in (" 12abc", "-3", "+4", "x", "")] == [12, -3, 4, 0, 0]
+    assert [text.parse_float(s) for s in ("1e3x", ".5", "  -2.5.1", "e5", "7")] == [
         1000.0, 0.5, -2.5, 0.0, 7.0]
 
 
 def test_strings() -> None:
-    assert stringlib.caseless_equal("Base1", "bASE1")
-    assert not stringlib.caseless_equal("base1", "base2")
-    assert not stringlib.caseless_equal(None, "x")
-    assert stringlib.caseless_equal("A", "a")
-    assert stringlib.find_caseless("Hello World", "WORLD") == "World"
-    assert stringlib.find_caseless("Hello", "x") is None
-    assert stringlib.delete("abcdef", 1, 2) == "adef"
-    assert stringlib.delete("abc", 2, 5) == "abc"
+    assert text.caseless_equal("Base1", "bASE1")
+    assert not text.caseless_equal("base1", "base2")
+    assert not text.caseless_equal(None, "x")
+    assert text.caseless_equal("A", "a")
+    assert text.find_caseless("Hello World", "WORLD") == "World"
+    assert text.find_caseless("Hello", "x") is None
+    assert text.delete("abcdef", 1, 2) == "adef"
+    assert text.delete("abc", 2, 5) == "abc"
     # inserted only if it fits the buffer's size, with its terminator
-    assert stringlib.insert("abc", "XY", 1, 10) == ("aXYbc", 2)
-    assert stringlib.insert("abc", "XY", 1, 5) == ("abc", 0)
-    assert stringlib.is_digits("0123") and not stringlib.is_digits("1a")
-    assert stringlib.is_digits("")
-    assert stringlib.find_first_of("players/male\\a", "/\\") == 7
-    assert stringlib.find_last_of("players/male\\a", "/\\") == 12
-    assert stringlib.find_first_of("abc", "/") is None
-    assert stringlib.word_count("  a bb\tc\n") == 3 and stringlib.word_count("") == 0
+    assert text.insert("abc", "XY", 1, 10) == ("aXYbc", 2)
+    assert text.insert("abc", "XY", 1, 5) == ("abc", 0)
+    assert text.is_digits("0123") and not text.is_digits("1a")
+    assert text.is_digits("")
+    assert text.find_first_of("players/male\\a", "/\\") == 7
+    assert text.find_last_of("players/male\\a", "/\\") == 12
+    assert text.find_first_of("abc", "/") is None
+    assert text.word_count("  a bb\tc\n") == 3 and text.word_count("") == 0
 
 
 def test_paths() -> None:
     # up to the first dot, as the C's
-    assert stringlib.strip_extension("a.b/c.txt") == "a"
-    assert stringlib.split_extension("maps/base1.bsp") == ("maps/base1", "bsp")
-    assert stringlib.split_extension("maps/a.b/c") == ("maps/a.b/c", None)
-    assert stringlib.split_extension("") == ("", None)
-    assert stringlib.file_extension("x.tar.gz") == "gz"
-    assert stringlib.file_extension(".cfg") == ""
-    assert stringlib.file_extension("noext") == ""
+    assert text.strip_extension("a.b/c.txt") == "a"
+    assert text.split_extension("maps/base1.bsp") == ("maps/base1", "bsp")
+    assert text.split_extension("maps/a.b/c") == ("maps/a.b/c", None)
+    assert text.split_extension("") == ("", None)
+    assert text.file_extension("x.tar.gz") == "gz"
+    assert text.file_extension(".cfg") == ""
+    assert text.file_extension("noext") == ""
 
 
 def test_powers_of_two() -> None:

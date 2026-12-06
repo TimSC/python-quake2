@@ -11,26 +11,26 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
+from quake2.game.api import SVC_TEMP_ENTITY
 from quake2.game.combat import deal_damage
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    DAMAGE_NO_KNOCKBACK,
+from quake2.game.damage import DAMAGE_NO_KNOCKBACK, GIB_ORGANIC, MOD_UNKNOWN
+from quake2.game.edict import (
     DAMAGE_YES,
     DEAD_DEAD,
-    GIB_ORGANIC,
-    MOD_UNKNOWN,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    SVC_TEMP_ENTITY,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import parasite_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import walkmonster_start
+from quake2.game.monsters.info import AI_STAND_GROUND
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source, vector_to_angles
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_SHOT
@@ -113,7 +113,7 @@ def parasite_do_fidget(game: "Game", self: Any) -> None:
 def parasite_refidget(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) <= 0.8:
+    if random(game) <= 0.8:
         self.monsterinfo.currentmove = parasite_move_fidget
     else:
         self.monsterinfo.currentmove = parasite_move_end_fidget
@@ -169,10 +169,10 @@ def parasite_pain(game: "Game", self: Any, other: Any, kick: float, damage: int)
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)

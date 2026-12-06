@@ -17,12 +17,11 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.client import console
-from quake2.client import state as client_h
+from quake2.client.state import CMD_BACKUP, ConnectionState, KeyDest
 from quake2.client.vid import vid
 from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import (
     CVAR_ARCHIVE,
     MAX_STATS,
@@ -38,6 +37,7 @@ from quake2.shared.limits import (
     MAX_CONFIGSTRINGS,
     MAX_IMAGES,
 )
+from quake2.shared.text import parse_float, parse_int, parse_token
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -120,11 +120,11 @@ class _Layout:
         self.y = 0
 
     def next(self) -> str:
-        token, self.cursor = stringlib.parse_token(self.text, self.cursor)
+        token, self.cursor = parse_token(self.text, self.cursor)
         return token
 
     def number(self) -> int:
-        return stringlib.parse_int(self.next())
+        return parse_int(self.next())
 
 
 class Screen:
@@ -204,7 +204,7 @@ class Screen:
         for _ in range(cl.suppress_count):
             self.debug_graph(30, 0xDF)
         # this packet's latency
-        acknowledged = cls.netchan.incoming_acknowledged & (client_h.CMD_BACKUP - 1)
+        acknowledged = cls.netchan.incoming_acknowledged & (CMD_BACKUP - 1)
         ping = int((cls.realtime - cl.cmd_time[acknowledged]) / 30)
         self.debug_graph(min(ping, 30), 0xD0)
 
@@ -282,7 +282,7 @@ class Screen:
         """The "net" picture when the connection is behind."""
         cls = self.client.persistent
         netchan = cls.netchan
-        if netchan.outgoing_sequence - netchan.incoming_acknowledged < client_h.CMD_BACKUP - 1:
+        if netchan.outgoing_sequence - netchan.incoming_acknowledged < CMD_BACKUP - 1:
             return
         scale = self.menu_scale()
         vid.draw_pic_scaled(self.vrect.x + 64 * scale, self.vrect.y, "net", scale)
@@ -311,7 +311,7 @@ class Screen:
         if conspeed.value < 0.1:
             engine.cvars.set("scr_conspeed", "0.1")
         # half the screen when it's open
-        self.conlines = 0.5 if self.client.persistent.key_dest == client_h.KeyDest.CONSOLE else 0
+        self.conlines = 0.5 if self.client.persistent.key_dest == KeyDest.CONSOLE else 0
         step = conspeed.value * self.client.persistent.render_frame_time
         if self.conlines < self.con_current:
             self.con_current = max(self.con_current - step, self.conlines)
@@ -321,18 +321,18 @@ class Screen:
     def _draw_console(self) -> None:
         self.client.console.check_resize()
         state = self.client.persistent.state
-        if state in (client_h.ConnectionState.DISCONNECTED, client_h.ConnectionState.CONNECTING):
+        if state in (ConnectionState.DISCONNECTED, ConnectionState.CONNECTING):
             # the console fills the screen
             self.client.console.draw_console(1.0)
             return
-        if state != client_h.ConnectionState.ACTIVE or not self.client.level.refresh_prepped:
+        if state != ConnectionState.ACTIVE or not self.client.level.refresh_prepped:
             # connected, but nothing to draw yet
             self.client.console.draw_console(0.5)
             vid.draw_fill(0, vid.display.height / 2, vid.display.width, vid.display.height / 2, 0)
             return
         if self.con_current:
             self.client.console.draw_console(self.con_current)
-        elif self.client.persistent.key_dest in (client_h.KeyDest.GAME, client_h.KeyDest.MESSAGE):
+        elif self.client.persistent.key_dest in (KeyDest.GAME, KeyDest.MESSAGE):
             # only the notify lines in the game
             self.client.console.draw_notify()
 
@@ -352,9 +352,9 @@ class Screen:
                 vid.set_palette(None)
             return
         # not at the console
-        if cls.state == client_h.ConnectionState.DISCONNECTED:
+        if cls.state == ConnectionState.DISCONNECTED:
             return
-        if cls.key_dest == client_h.KeyDest.CONSOLE:
+        if cls.key_dest == KeyDest.CONSOLE:
             return
         # over black after a cinematic
         self.draw_loading = 2 if cl.cinematic_time > 0 else 1
@@ -371,7 +371,7 @@ class Screen:
     def _timerefresh(self) -> None:
         """timerefresh [anything]: renders the view turning a full circle, and times it."""
         cl = self.client.level
-        if self.client.persistent.state != client_h.ConnectionState.ACTIVE:
+        if self.client.persistent.state != ConnectionState.ACTIVE:
             return
         start = system.milliseconds()
         if engine.commands.argc() == 2:
@@ -638,7 +638,7 @@ class Screen:
 
     def execute_layout(self, text: str) -> None:
         """Runs a layout string: the status bar, or a layout the server sent."""
-        if (self.client.persistent.state != client_h.ConnectionState.ACTIVE
+        if (self.client.persistent.state != ConnectionState.ACTIVE
             or not self.client.level.refresh_prepped):
             return
         if not text:
@@ -805,11 +805,11 @@ class Screen:
                     self.draw_loading = 0
                 self._draw_loading_plaque()
             elif cl.cinematic_time > 0:
-                if cls.key_dest == client_h.KeyDest.MENU:
+                if cls.key_dest == KeyDest.MENU:
                     self._reset_palette()
                     vid.end_world_renderpass()
                     self.client.menus.stack.draw()
-                elif cls.key_dest == client_h.KeyDest.CONSOLE:
+                elif cls.key_dest == KeyDest.CONSOLE:
                     self._reset_palette()
                     vid.end_world_renderpass()
                     self._draw_console()
@@ -971,9 +971,9 @@ def _sky() -> None:
     if argc < 2:
         printing.printf("Usage: sky <basename> <rotate> <axis x y z>\n")
         return
-    rotate = float(stringlib.parse_float(engine.commands.arg(2))) if argc > 2 else 0
+    rotate = float(parse_float(engine.commands.arg(2))) if argc > 2 else 0
     axis = np.array([0, 0, 1], dtype=np.float32)
     if argc == 6:
         for i in range(3):
-            axis[i] = float(stringlib.parse_float(engine.commands.arg(3 + i)))
+            axis[i] = float(parse_float(engine.commands.arg(3 + i)))
     vid.set_sky(engine.commands.arg(1), rotate, axis)

@@ -12,8 +12,10 @@ from quake2.shared.effects import TempEvent
 from quake2.shared.game_api import CHAN_AUTO, CHAN_RELIABLE, CHAN_VOICE
 from quake2.shared.limits import MAX_ITEMS
 from quake2.game import main
-from quake2.game import items, target as g_target, trigger as g_trigger
-from quake2.game import local
+from quake2.game import items
+from quake2.game.entities import target as g_target
+from quake2.game.entities import trigger as g_trigger
+from quake2.game.damage import DAMAGE_NO_PROTECTION, MOD_TRIGGER_HURT
 from quake2.game.edict import SOLID_NOT, SOLID_TRIGGER, SVF_MONSTER, SVF_NOCLIENT
 
 
@@ -96,7 +98,7 @@ def player_with(inventory=None, cubes=0):
 
 def test_a_key_is_needed_and_taken(game, monkeypatch):
     key = SimpleNamespace(classname="key_blue_key", pickup_name="Blue Key")
-    monkeypatch.setattr(local, "item_index", lambda game, item: 7)
+    monkeypatch.setattr(main.game, "items", SimpleNamespace(index=lambda item: 7))
     trigger = entity(item=key, use=g_trigger.trigger_key_use, touch_debounce_time=0.0)
     player = player_with()
     g_trigger.trigger_key_use(main.game, trigger, None, player)
@@ -110,7 +112,7 @@ def test_a_key_is_needed_and_taken(game, monkeypatch):
 def test_coop_takes_the_power_cube_from_everyone(game, monkeypatch):
     game.main.game.coop.value = 1
     cube = SimpleNamespace(classname="key_power_cube", pickup_name="Power Cube")
-    monkeypatch.setattr(local, "item_index", lambda game, item: 3)
+    monkeypatch.setattr(main.game, "items", SimpleNamespace(index=lambda item: 3))
     players = [player_with({3: 2}, cubes=0b110), player_with({3: 1}, cubes=0b010),
                player_with({3: 1}, cubes=0b100)]
     monkeypatch.setattr(game.main.game, "edicts", [None, *players], raising=False)
@@ -140,7 +142,7 @@ def test_slow_hurt_once_a_second(game):
     hurt.touch(main.game, hurt, victim, None, None)
     assert len(game.damaged) == 1
     args = game.damaged[0][1]
-    assert args[3:] == (5, 5, local.DAMAGE_NO_PROTECTION, local.MOD_TRIGGER_HURT)
+    assert args[3:] == (5, 5, DAMAGE_NO_PROTECTION, MOD_TRIGGER_HURT)
     assert ("sound", CHAN_AUTO, "world/electro.wav") in game.log  # frame 100
     game.level.time = 11.0
     hurt.touch(main.game, hurt, victim, None, None)

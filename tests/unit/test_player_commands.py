@@ -11,7 +11,8 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.game_api import DF_MODELTEAMS, DF_SKINTEAMS
 from quake2.game import main
 from quake2.game import commands, items
-from quake2.game import local
+from quake2.game.damage import MOD_SUICIDE
+from quake2.game.edict import ANIM_WAVE, FL_GODMODE, MOVETYPE_NOCLIP, MOVETYPE_WALK
 
 
 class Edict(SimpleNamespace):
@@ -32,7 +33,7 @@ def player(name="Player", skin="male/grunt"):
                                                 pmove=SimpleNamespace(pm_flags=0)),
                              anim_priority=0, anim_end=0, ping=5, pickup_msg_time=0.0)
     return Edict(client=client, flags=0, health=50, max_health=100, inuse=True,
-                 movetype=local.MOVETYPE_WALK, s=SimpleNamespace(frame=0, origin=np.zeros(3)),
+                 movetype=MOVETYPE_WALK, s=SimpleNamespace(frame=0, origin=np.zeros(3)),
                  enemy=None)
 
 
@@ -75,11 +76,11 @@ def game(monkeypatch):
 
 
 def test_cheats_in_single_player_only(game):
-    assert game.run("god") == ["godmode ON\n"] and game.you.flags & local.FL_GODMODE
+    assert game.run("god") == ["godmode ON\n"] and game.you.flags & FL_GODMODE
     assert game.run("GOD") == ["godmode OFF\n"]  # any case
     assert game.run("notarget") == ["notarget ON\n"]
     assert game.run("noclip") == ["noclip ON\n"]
-    assert game.you.movetype == local.MOVETYPE_NOCLIP
+    assert game.you.movetype == MOVETYPE_NOCLIP
     game.main.game.coop.value = 1
     assert game.run("god") == [commands.CHEATS_OFF]
 
@@ -190,7 +191,7 @@ def test_teams(game, dmflags, same):
 def test_waves(game):
     game.run("wave", "2")
     assert game.printed[-1][2] == "taunt\n"
-    assert game.you.client.anim_priority == local.ANIM_WAVE
+    assert game.you.client.anim_priority == ANIM_WAVE
     game.you.client.anim_priority = 0
     game.run("wave", "9")
     assert game.printed[-1][2] == "point\n"
@@ -205,4 +206,4 @@ def test_players_and_kill(game, monkeypatch):
     assert died == []
     game.you.client.respawn_time = 4.0
     game.run("kill")
-    assert died == [100000] and game.main.game.means_of_death == local.MOD_SUICIDE
+    assert died == [100000] and game.main.game.means_of_death == MOD_SUICIDE

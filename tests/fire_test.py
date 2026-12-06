@@ -6,7 +6,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from quake2.platform import system
 from quake2.client import main
 pass
-from quake2.game import main as g_main, weapon, utils
+from quake2.game import main as g_main, utils
+from quake2.game import shots
 from quake2.game.player import client as p_client
 from quake2.client import main
 from quake2.client import state
@@ -29,7 +30,7 @@ def wrap_trace():
 			print("fire: %.2f bolt trace hit fraction %.3f startsolid %s ent %s (edict %s inuse %s) plane %s" % (T(), r.fraction, r.startsolid, r.ent.classname if r.ent else None, g_main.game.edicts.index(r.ent) if r.ent in g_main.game.edicts else "?", r.ent.inuse if r.ent else None, r.plane.normal))
 		return r
 	g_main.game.gi.trace = tr
-o_fb = weapon.fire_blaster
+o_fb = shots.fire_blaster
 def fire_blaster(game, self, start, dir, damage, speed, effect, hyper):
 	n_before = g_main.game.exports.num_edicts
 	o_fb(game, self, start, dir, damage, speed, effect, hyper)
@@ -46,7 +47,7 @@ def fire_blaster(game, self, start, dir, damage, speed, effect, hyper):
 			break
 	else:
 		print("fire: %.2f fire_blaster called but no live bolt found (freed immediately?)" % T())
-weapon.fire_blaster = fire_blaster
+shots.fire_blaster = fire_blaster
 
 o_free = utils.free_edict
 def free_edict(game, ed):

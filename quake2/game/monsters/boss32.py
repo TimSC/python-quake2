@@ -11,28 +11,18 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import edict, local, utils
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    AS_MELEE,
-    AS_MISSILE,
-    AS_SLIDING,
-    AS_STRAIGHT,
+from quake2.game import edict, utils
+from quake2.game.damage import GIB_METALLIC, GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_YES,
     DEAD_DEAD,
     FL_FLY,
-    FRAMETIME,
-    GIB_METALLIC,
-    GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    RANGE_FAR,
-    RANGE_MELEE,
-    RANGE_MID,
-    RANGE_NEAR,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, boss32_frames
 from quake2.game.monsters.ai import (
     ai_charge,
@@ -50,7 +40,20 @@ from quake2.game.monsters.common import (
     monster_fire_railgun,
     walkmonster_start,
 )
+from quake2.game.monsters.info import (
+    AI_STAND_GROUND,
+    AS_MELEE,
+    AS_MISSILE,
+    AS_SLIDING,
+    AS_STRAIGHT,
+    RANGE_FAR,
+    RANGE_MELEE,
+    RANGE_MID,
+    RANGE_NEAR,
+)
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import FRAMETIME, SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source, vector_to_angles, vector_to_yaw
 from quake2.shared import vectors
 from quake2.shared.contents import (
@@ -92,7 +95,7 @@ sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makro
 def makron_taunt(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random(game)
+    r = random(game)
     if r <= 0.3:
         game.gi.sound(self, CHAN_AUTO, sounds.taunt1, 1, ATTN_NONE, 0)
     elif r <= 0.6:
@@ -237,10 +240,10 @@ def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
-        if local.random(game) < 0.2:
+        if random(game) < 0.2:
             return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 40:
@@ -251,11 +254,11 @@ def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         self.monsterinfo.currentmove = makron_move_pain5
     else:
         if damage <= 150:
-            if local.random(game) <= 0.45:
+            if random(game) <= 0.45:
                 game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
         else:
-            if local.random(game) <= 0.35:
+            if random(game) <= 0.35:
                 game.gi.sound(self, CHAN_VOICE, sounds.pain6, 1, ATTN_NONE, 0)
                 self.monsterinfo.currentmove = makron_move_pain6
 
@@ -267,7 +270,7 @@ def makron_sight(self: Any, other: Any) -> None:
 def makron_attack(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random(game)
+    r = random(game)
     if r <= 0.3:
         self.monsterinfo.currentmove = makron_move_attack3
     elif r <= 0.6:
@@ -421,12 +424,12 @@ def makron_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.2
     else:
         return False
-    if local.random(game) < chance:
+    if random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
+        self.monsterinfo.attack_finished = game.level.time + 2 * random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random(game) < 0.3:
+        if random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT

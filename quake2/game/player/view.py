@@ -11,7 +11,23 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, items, local
+from quake2.game import combat, items
+from quake2.game.damage import DAMAGE_NO_ARMOR, MOD_FALLING, MOD_LAVA, MOD_SLIME, MOD_WATER
+from quake2.game.edict import (
+    ANIM_BASIC,
+    ANIM_DEATH,
+    ANIM_JUMP,
+    ANIM_PAIN,
+    ANIM_REVERSE,
+    ANIM_WAVE,
+    DAMAGE_TIME,
+    FALL_TIME,
+    FL_GODMODE,
+    FL_INWATER,
+    MOVETYPE_NOCLIP,
+)
+from quake2.game.item_flags import POWER_ARMOR_SCREEN, POWER_ARMOR_SHIELD
+from quake2.game.monsters.info import PNOISE_SELF
 from quake2.game.player import frames
 from quake2.game.player import hud as p_hud
 from quake2.game.player import weapon as p_weapon
@@ -135,7 +151,7 @@ class PlayerView:
 
     def _start_pain_animation(self, player: Any) -> None:
         client = player.client
-        client.anim_priority = local.ANIM_PAIN
+        client.anim_priority = ANIM_PAIN
         if client.ps.pmove.pm_flags & PMF_DUCKED:
             player.s.frame = frames.FRAME_crpain1 - 1
             client.anim_end = frames.FRAME_crpain4
@@ -156,7 +172,7 @@ class PlayerView:
             gi.sound(player, CHAN_VOICE, player.sounds, 1, ATTN_NORM, 0)
             player.sounds = 0
         client = player.client
-        vulnerable = (not (player.flags & local.FL_GODMODE)
+        vulnerable = (not (player.flags & FL_GODMODE)
                       and client.invincible_framenum <= level.framenum)
 
         # the backgrounds behind the status numbers flash
@@ -169,7 +185,7 @@ class PlayerView:
         count = client.damage_blood + client.damage_armor + client.damage_parmor
         if count == 0:
             return
-        if client.anim_priority < local.ANIM_PAIN and player.s.modelindex == PLAYER_MODEL:
+        if client.anim_priority < ANIM_PAIN and player.s.modelindex == PLAYER_MODEL:
             self._start_pain_animation(player)
 
         real_count = count
@@ -211,13 +227,13 @@ class PlayerView:
             vector_normalize(away)
             client.v_dmg_roll = kick * dot_product(away, self.right) * 0.3
             client.v_dmg_pitch = kick * -dot_product(away, self.forward) * 0.3
-            client.v_dmg_time = level.time + local.DAMAGE_TIME
+            client.v_dmg_time = level.time + DAMAGE_TIME
 
         client.damage_blood = client.damage_armor = client.damage_parmor = 0
         client.damage_knockback = 0
 
     def _fall_ratio(self, game: "Game", client: Any) -> float:
-        return max((client.fall_time - game.level.time) / local.FALL_TIME, 0)
+        return max((client.fall_time - game.level.time) / FALL_TIME, 0)
 
     def calc_view_offset(self, game: "Game", ent: Any) -> None:
         """The view's angles (kicks, bob, roll) and its offset from the origin."""
@@ -232,7 +248,7 @@ class PlayerView:
         else:
             angles[:] = client.kick_angles  # the weapon's kick
             # the damage's kick, fading
-            ratio = (client.v_dmg_time - level.time) / local.DAMAGE_TIME
+            ratio = (client.v_dmg_time - level.time) / DAMAGE_TIME
             if ratio < 0:
                 ratio = 0
                 client.v_dmg_pitch = 0
@@ -348,7 +364,7 @@ class PlayerView:
         """Landing: a footstep, a short fall, or a hard one that hurts."""
         if ent is None or ent.s.modelindex != PLAYER_MODEL:
             return
-        if ent.movetype == local.MOVETYPE_NOCLIP:
+        if ent.movetype == MOVETYPE_NOCLIP:
             return
         client = ent.client
         if (client.oldvelocity[2] < 0 and ent.velocity[2] > client.oldvelocity[2]
@@ -376,7 +392,7 @@ class PlayerView:
         client.fall_value = delta * 0.5
         if client.fall_value > 40:
             client.fall_value = 40
-        client.fall_time = game.level.time + local.FALL_TIME
+        client.fall_time = game.level.time + FALL_TIME
         if delta <= 30:
             ent.s.event = EntityEvent.FALLSHORT
             return
@@ -392,14 +408,14 @@ class PlayerView:
                 int(game.dmflags.value) & DF_NO_FALLING):
             world = game.edicts[0]
             combat.deal_damage(game, ent, world, world, up, ent.s.origin, ORIGIN, damage, 0, 0,
-                               local.MOD_FALLING)
+                               MOD_FALLING)
 
     def _sound(self, game: "Game", channel: int, name: str) -> None:
         gi = game.gi
         gi.sound(self.player, channel, gi.soundindex(name), 1, ATTN_NORM, 0)
 
     def _noise(self, game: "Game") -> None:
-        p_weapon.player_noise(game, self.player, self.player.s.origin, local.PNOISE_SELF)
+        p_weapon.player_noise(game, self.player, self.player.s.origin, PNOISE_SELF)
 
     def _hurt(self, game: "Game", damage: int, flags: int, means: int) -> None:
         # from the world (the port had the first player: in coop, a teammate)
@@ -410,7 +426,7 @@ class PlayerView:
     def world_effects(self, game: "Game") -> None:
         """Water: the splashes, gasps and drowning; lava and slime burn."""
         player, client, level = self.player, self.client, game.level
-        if player.movetype == local.MOVETYPE_NOCLIP:
+        if player.movetype == MOVETYPE_NOCLIP:
             player.air_finished = level.time + 12  # no air needed
             return
         waterlevel = player.waterlevel
@@ -426,14 +442,14 @@ class PlayerView:
                 self._sound(game, CHAN_BODY, "player/lava_in.wav")
             elif player.watertype & (CONTENTS_SLIME | CONTENTS_WATER):
                 self._sound(game, CHAN_BODY, "player/watr_in.wav")
-            player.flags |= local.FL_INWATER
+            player.flags |= FL_INWATER
             # so the pain sound plays at once
             player.damage_debounce_time = level.time - 1
         if old_waterlevel and not waterlevel:
             # all the way out
             self._noise(game)
             self._sound(game, CHAN_BODY, "player/watr_out.wav")
-            player.flags &= ~local.FL_INWATER
+            player.flags &= ~FL_INWATER
         if old_waterlevel != 3 and waterlevel == 3:
             self._sound(game, CHAN_BODY, "player/watr_un.wav")  # the head under
         if old_waterlevel == 3 and waterlevel != 3:
@@ -469,7 +485,7 @@ class PlayerView:
                 else:
                     self._sound(game, CHAN_VOICE, "*gurp2.wav")
                 player.pain_debounce_time = level.time
-                self._hurt(game, player.dmg, local.DAMAGE_NO_ARMOR, local.MOD_WATER)
+                self._hurt(game, player.dmg, DAMAGE_NO_ARMOR, MOD_WATER)
         else:
             player.air_finished = level.time + 12
             player.dmg = 2
@@ -479,14 +495,14 @@ class PlayerView:
         if player.watertype & CONTENTS_LAVA:
             if (player.health > 0 and player.pain_debounce_time <= level.time
                     and client.invincible_framenum < level.framenum
-                    and not (player.flags & local.FL_GODMODE)):
+                    and not (player.flags & FL_GODMODE)):
                 self._sound(game, CHAN_VOICE,
                             "player/burn1.wav" if game.random.randk() & 1 else "player/burn2.wav")
                 player.pain_debounce_time = level.time + 1
             # a third with the envirosuit
-            self._hurt(game, (1 if envirosuit else 3) * waterlevel, 0, local.MOD_LAVA)
+            self._hurt(game, (1 if envirosuit else 3) * waterlevel, 0, MOD_LAVA)
         if player.watertype & CONTENTS_SLIME and not envirosuit:
-            self._hurt(game, 1 * waterlevel, 0, local.MOD_SLIME)  # none with the envirosuit
+            self._hurt(game, 1 * waterlevel, 0, MOD_SLIME)  # none with the envirosuit
 
     def set_client_effects(self, game: "Game", ent: Any) -> None:
         """The shells and glows: power armor, quad, invulnerability, god mode."""
@@ -499,9 +515,9 @@ class PlayerView:
             return
         if ent.powerarmor_time > level.time:
             armor = items.power_armor_type(game, ent)
-            if armor == local.POWER_ARMOR_SCREEN:
+            if armor == POWER_ARMOR_SCREEN:
                 ent.s.effects |= EF_POWERSCREEN
-            elif armor == local.POWER_ARMOR_SHIELD:
+            elif armor == POWER_ARMOR_SHIELD:
                 ent.s.effects |= EF_COLOR_SHELL
                 ent.s.renderfx |= RF_SHELL_GREEN
         for field, effect in (("quad_framenum", EF_QUAD),
@@ -511,7 +527,7 @@ class PlayerView:
             remaining = int(getattr(ent.client, field) - level.framenum)
             if remaining > 0 and (remaining > FADE_FRAMES or (remaining & 4)):
                 ent.s.effects |= effect
-        if ent.flags & local.FL_GODMODE:
+        if ent.flags & FL_GODMODE:
             # cheaters show
             ent.s.effects |= EF_COLOR_SHELL
             ent.s.renderfx |= RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE
@@ -570,33 +586,33 @@ class PlayerView:
 
         # standing to crouching, stopping to running or leaving the ground
         # start a new animation at once
-        transition = ((duck != client.anim_duck and client.anim_priority < local.ANIM_DEATH)
-                      or (run != client.anim_run and client.anim_priority == local.ANIM_BASIC)
-                      or (not ent.groundentity and client.anim_priority <= local.ANIM_WAVE))
+        transition = ((duck != client.anim_duck and client.anim_priority < ANIM_DEATH)
+                      or (run != client.anim_run and client.anim_priority == ANIM_BASIC)
+                      or (not ent.groundentity and client.anim_priority <= ANIM_WAVE))
         if not transition:
-            if client.anim_priority == local.ANIM_REVERSE:
+            if client.anim_priority == ANIM_REVERSE:
                 if ent.s.frame > client.anim_end:
                     ent.s.frame -= 1
                     return
             elif ent.s.frame < client.anim_end:
                 ent.s.frame += 1  # on with the animation
                 return
-            if client.anim_priority == local.ANIM_DEATH:
+            if client.anim_priority == ANIM_DEATH:
                 return  # it stays there
-            if client.anim_priority == local.ANIM_JUMP:
+            if client.anim_priority == ANIM_JUMP:
                 if not ent.groundentity:
                     return  # still in the air
-                client.anim_priority = local.ANIM_WAVE  # landing
+                client.anim_priority = ANIM_WAVE  # landing
                 ent.s.frame = frames.FRAME_jump3
                 client.anim_end = frames.FRAME_jump6
                 return
             # the animation is over: back to standing or running
 
-        client.anim_priority = local.ANIM_BASIC
+        client.anim_priority = ANIM_BASIC
         client.anim_duck = duck
         client.anim_run = run
         if not ent.groundentity:
-            client.anim_priority = local.ANIM_JUMP
+            client.anim_priority = ANIM_JUMP
             if ent.s.frame != frames.FRAME_jump2:
                 ent.s.frame = frames.FRAME_jump1
             client.anim_end = frames.FRAME_jump2

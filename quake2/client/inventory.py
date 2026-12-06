@@ -13,9 +13,9 @@ from quake2.client import key_numbers
 from quake2.client import keyboard as cl_keyboard
 from quake2.client.vid import vid
 from quake2.engine.engine import engine
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import STAT_SELECTED_ITEM
 from quake2.shared.limits import CS_ITEMS, MAX_ITEMS
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -65,7 +65,7 @@ class Inventory:
         """The name of the first key bound to ``command``, or ""."""
         for key in range(key_numbers.K_LAST):
             bound = self.client.keys.bindings[key]
-            if bound and stringlib.caseless_equal(bound, command):
+            if bound and caseless_equal(bound, command):
                 return cl_keyboard.key_name(key)
         return ""
 

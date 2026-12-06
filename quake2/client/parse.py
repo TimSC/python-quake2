@@ -16,15 +16,33 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from quake2.client import state as client_h
 from quake2.client.input import sdl2
+from quake2.client.state import (
+    MAX_CL_ENTNUM,
+    MAX_CLIENTWEAPONMODELS,
+    MAX_PARSE_ENTITIES,
+    ClientEntity,
+    ConnectionState,
+)
 from quake2.client.vid import vid
 from quake2.engine import entity_delta, player_delta, printing
-from quake2.engine import protocol as common_h
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
-from quake2.engine.protocol import ERR_DISCONNECT, ERR_DROP
-from quake2.shared import text as stringlib
+from quake2.engine.protocol import (
+    DEFAULT_SOUND_PACKET_ATTENUATION,
+    DEFAULT_SOUND_PACKET_VOLUME,
+    ERR_DISCONNECT,
+    ERR_DROP,
+    PROTOCOL_VERSION,
+    SND_ATTENUATION,
+    SND_ENT,
+    SND_OFFSET,
+    SND_POS,
+    SND_VOLUME,
+    U_REMOVE,
+    UPDATE_MASK,
+    SvcOp,
+)
 from quake2.shared import vectors
 from quake2.shared.effects import EF_TELEPORTER, EntityEvent
 from quake2.shared.game_api import PRINT_CHAT, EntityState
@@ -46,14 +64,15 @@ from quake2.shared.limits import (
     statusbar_space,
 )
 from quake2.shared.movement import PMF_NO_PREDICTION, PmType
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
 
-SVC = common_h.SvcOp
-CA = client_h.ConnectionState
+SVC = SvcOp
+CA = ConnectionState
 NO_ENTITY = 99999  # past the last entity number
-PARSE_MASK = client_h.MAX_PARSE_ENTITIES - 1
+PARSE_MASK = MAX_PARSE_ENTITIES - 1
 LAYOUT_SIZE = 1024
 
 # the command names cl_shownet prints
@@ -102,7 +121,7 @@ class _OldEntities:
 
 def _register_default_clientinfo(ci) -> None:
     ci.model = vid.register_model("players/male/tris.md2")
-    ci.weapon_models[:] = [None] * client_h.MAX_CLIENTWEAPONMODELS
+    ci.weapon_models[:] = [None] * MAX_CLIENTWEAPONMODELS
     ci.weapon_models[0] = vid.register_model("players/male/weapon.md2")
     ci.skin = vid.register_skin("players/male/grunt.pcx")
     ci.icon_name = "/players/male/grunt_i.pcx"
@@ -192,7 +211,7 @@ class ServerMessageParser:
     def delta_entity(self, frame, newnum: int, old, bits: int) -> None:
         """Reads an entity's delta from old and adds the result to frame."""
         cl = self.client.level
-        ent = self.client.alloc_entity(newnum) or client_h.ClientEntity()
+        ent = self.client.alloc_entity(newnum) or ClientEntity()
 
         state = self.client.parse_entities[cl.parse_entities & PARSE_MASK]
         cl.parse_entities += 1
@@ -235,9 +254,9 @@ class ServerMessageParser:
 
         while True:
             newnum, bits = entity_delta.read_bits(_msg())
-            if newnum > client_h.MAX_CL_ENTNUM:
+            if newnum > MAX_CL_ENTNUM:
                 printing.error(ERR_DROP, "%s: bad entity %d > %d\n",
-                                       "CL_ParsePacketEntities", newnum, client_h.MAX_CL_ENTNUM)
+                                       "CL_ParsePacketEntities", newnum, MAX_CL_ENTNUM)
                 return
             if _msg().readcount > _msg().cursize:
                 printing.error(ERR_DROP, "%s: end of message",
@@ -251,7 +270,7 @@ class ServerMessageParser:
                 self.delta_entity(newframe, old.number, old.state, 0)
                 old.next()
 
-            if bits & common_h.U_REMOVE:
+            if bits & U_REMOVE:
                 # in the old frame, gone from this one
                 self._shownet3(f"   remove: {newnum}\n")
                 if old.number != newnum:
@@ -304,14 +323,14 @@ class ServerMessageParser:
             self.client.persistent.demo_waiting = False  # a demo can start recording now
             return None
 
-        old = cl.frames[frame.delta_frame & common_h.UPDATE_MASK]
+        old = cl.frames[frame.delta_frame & UPDATE_MASK]
         if not old.valid:
             printing.printf("Delta from invalid frame (not supposed to happen!).\n")
         # a delta from a frame we no longer have is read but not used; the
         # client then asks for a full frame
         if old.server_frame != frame.delta_frame:
             printing.printf("Delta frame too old.\n")
-        elif cl.parse_entities - old.parse_entities > client_h.MAX_PARSE_ENTITIES - 128:
+        elif cl.parse_entities - old.parse_entities > MAX_PARSE_ENTITIES - 128:
             printing.printf("Delta parse_entities too old.\n")
         else:
             frame.valid = True
@@ -373,7 +392,7 @@ class ServerMessageParser:
         self.parse_packet_entities(old, frame)
 
         # kept for later deltas
-        cl.frames[frame.server_frame & common_h.UPDATE_MASK] = copy.copy(frame)
+        cl.frames[frame.server_frame & UPDATE_MASK] = copy.copy(frame)
 
         if not frame.valid:
             return
@@ -399,9 +418,9 @@ class ServerMessageParser:
         protocol = msg.read_long()
         cls.server_protocol = protocol
         # a local server (playing a demo) may give an older protocol
-        if not printing.server_state() and protocol != common_h.PROTOCOL_VERSION:
+        if not printing.server_state() and protocol != PROTOCOL_VERSION:
             printing.error(ERR_DROP, "Server returned version %i, not %i",
-                                   protocol, common_h.PROTOCOL_VERSION)
+                                   protocol, PROTOCOL_VERSION)
             return
 
         cl.server_count = msg.read_long()
@@ -457,7 +476,7 @@ class ServerMessageParser:
                 ci.model = vid.register_model("players/male/tris.md2")
 
             ci.skin = vid.register_skin(f"players/{model_name}/{skin_name}.pcx")
-            if not ci.skin and not stringlib.caseless_equal(model_name, "male"):
+            if not ci.skin and not caseless_equal(model_name, "male"):
                 # the male model may have the skin (CTF's skins)
                 model_name = "male"
                 ci.model = vid.register_model("players/male/tris.md2")
@@ -538,17 +557,17 @@ class ServerMessageParser:
         flags = msg.read_byte()
         sound_num = msg.read_byte()
         if sound_num < 0:
-            printing.error(common_h.ERR_DROP, "%s: unexpected message end",
+            printing.error(ERR_DROP, "%s: unexpected message end",
                                    "CL_ParseStartSoundPacket")
 
-        volume = (msg.read_byte() / 255.0 if flags & common_h.SND_VOLUME
-                  else common_h.DEFAULT_SOUND_PACKET_VOLUME)
-        attenuation = (msg.read_byte() / 64.0 if flags & common_h.SND_ATTENUATION
-                       else common_h.DEFAULT_SOUND_PACKET_ATTENUATION)
-        offset = msg.read_byte() / 1000.0 if flags & common_h.SND_OFFSET else 0
+        volume = (msg.read_byte() / 255.0 if flags & SND_VOLUME
+                  else DEFAULT_SOUND_PACKET_VOLUME)
+        attenuation = (msg.read_byte() / 64.0 if flags & SND_ATTENUATION
+                       else DEFAULT_SOUND_PACKET_ATTENUATION)
+        offset = msg.read_byte() / 1000.0 if flags & SND_OFFSET else 0
 
         entnum = channel = 0
-        if flags & common_h.SND_ENT:
+        if flags & SND_ENT:
             # the entity and its channel
             channel = msg.read_short()
             entnum = channel >> 3
@@ -559,7 +578,7 @@ class ServerMessageParser:
             channel &= 7
 
         pos = None  # at the entity
-        if flags & common_h.SND_POS:
+        if flags & SND_POS:
             pos = np.zeros((3,), dtype=np.float32)
             msg.read_pos(pos)
 

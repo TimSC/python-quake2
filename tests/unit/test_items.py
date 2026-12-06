@@ -7,7 +7,9 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.game import item_table, items, local, main
+from quake2.game import item_table, items, main
+from quake2.game.edict import ClientPersistent
+from quake2.game.item_flags import DROPPED_ITEM, DROPPED_PLAYER_ITEM
 from quake2.shared.game_api import DF_INFINITE_AMMO
 
 # the table's order is the inventories', the configstrings' and the save games'
@@ -48,11 +50,11 @@ def game(monkeypatch):
 
 
 def index(name):
-    return local.item_index(main.game, items.find_item(main.game, name))
+    return main.game.items.index(items.find_item(main.game, name))
 
 
 def player(**inventory):
-    pers = local.ClientPersistent()
+    pers = ClientPersistent()
     pers.max_bullets, pers.max_shells, pers.max_cells = 200, 100, 200
     pers.max_rockets = pers.max_grenades = pers.max_slugs = 50
     for name, count in inventory.items():
@@ -148,7 +150,7 @@ def test_a_dropped_quad_keeps_its_time(game):
     game.main.game.deathmatch.value = 1
     ent = player()
     # a dead player's (dropped, and the player's)
-    quad = item_entity("Quad Damage", spawnflags=local.DROPPED_ITEM | local.DROPPED_PLAYER_ITEM,
+    quad = item_entity("Quad Damage", spawnflags=DROPPED_ITEM | DROPPED_PLAYER_ITEM,
                        nextthink=22.0)
     items.touch_item(main.game, quad, ent, None, None)
     # used at once, with the 12 seconds it had left

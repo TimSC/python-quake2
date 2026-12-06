@@ -21,7 +21,7 @@ class Plane:
     type: int = 0  # 0 to 2: along that axis, for the quick side tests
     signbits: int | None = None  # the normal's negative axes: x 1, y 2, z 4
     pad: list[Any] = field(default_factory=lambda: [None, None])
-    # The normal as a list of Python floats for mathlib.box_on_plane_side(),
+    # The normal as a list of Python floats for vectors.box_on_plane_side(),
     # set only for the renderer's frustum (None: use the normal).
     normal_l: list[float] | None = None
 

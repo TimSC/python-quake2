@@ -7,6 +7,17 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 import functools
 from typing import TYPE_CHECKING
 
+from quake2.client.menu import (
+    controls,
+    game_menu,
+    main_menu,
+    menu,
+    multiplayer,
+    player_config,
+    qmenu,
+    videomenu,
+)
+
 if TYPE_CHECKING:
     from quake2.client.main import Client
     from quake2.client.menu import (
@@ -19,16 +30,6 @@ if TYPE_CHECKING:
         qmenu,
         videomenu,
     )
-from quake2.client.menu import (
-    controls,
-    game_menu,
-    main_menu,
-    menu,
-    multiplayer,
-    player_config,
-    qmenu,
-    videomenu,
-)
 
 
 class Menus:

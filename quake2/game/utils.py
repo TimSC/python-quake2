@@ -14,8 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, local
+from quake2.game import combat
+from quake2.game.damage import DAMAGE_NO_PROTECTION, MOD_TELEFRAG
 from quake2.game.edict import SOLID_NOT, SVF_MONSTER
+from quake2.game.state import BODY_QUEUE_SIZE
 from quake2.shared import text, vectors
 from quake2.shared.contents import MASK_PLAYERSOLID
 from quake2.shared.game_api import AREA_TRIGGERS, ATTN_NORM, CHAN_AUTO
@@ -25,9 +27,10 @@ from quake2.shared.vectors import PITCH, YAW
 if TYPE_CHECKING:
     from quake2.game.main import Game
 
+VEC_UP = np.array([0, -1, 0], dtype=np.float32)  # the editors' angles for straight up
 MOVEDIR_UP = np.array([0, 0, 1], dtype=np.float32)
 MOVEDIR_DOWN = np.array([0, 0, -1], dtype=np.float32)
-# the editors' angles for straight down; straight up is local.VEC_UP
+# the editors' angles for straight down; straight up is VEC_UP
 ANGLES_DOWN = np.array([0, -2, 0], dtype=np.float32)
 
 MAX_CHOICES = 8  # pick_target picks among the first eight
@@ -194,7 +197,7 @@ def set_movedir(ent: Any) -> None:
     """A mover's or trigger's direction from its angles, which are cleared:
     the editors give straight up and down as special angles."""
     angles = ent.s.angles
-    if vectors.vectors_equal(angles, local.VEC_UP):
+    if vectors.vectors_equal(angles, VEC_UP):
         ent.movedir[:] = MOVEDIR_UP
     elif vectors.vectors_equal(angles, ANGLES_DOWN):
         ent.movedir[:] = MOVEDIR_DOWN
@@ -285,7 +288,7 @@ def free_edict(game: "Game", ent: Any) -> None:
     game.gi.unlinkentity(ent)
     kept = game.maxclients.value
     if game.deathmatch.value or game.coop.value:
-        kept += local.BODY_QUEUE_SIZE
+        kept += BODY_QUEUE_SIZE
     if game.edicts.index(ent) <= kept:
         return
     ent.clear()
@@ -320,7 +323,7 @@ def kill_box(game: "Game", ent: Any) -> bool:
         if not trace.ent:
             return True
         combat.deal_damage(game, trace.ent, ent, ent, vectors.ORIGIN, ent.s.origin,
-                          vectors.ORIGIN, TELEFRAG_DAMAGE, 0, local.DAMAGE_NO_PROTECTION,
-                          local.MOD_TELEFRAG)
+                          vectors.ORIGIN, TELEFRAG_DAMAGE, 0, DAMAGE_NO_PROTECTION,
+                          MOD_TELEFRAG)
         if trace.ent.solid:
             return False

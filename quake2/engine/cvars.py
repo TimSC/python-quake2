@@ -13,7 +13,6 @@ import bisect
 from collections.abc import Callable
 
 from quake2.shared import infostring
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import (
     CVAR_ARCHIVE,
     CVAR_LATCH,
@@ -23,6 +22,7 @@ from quake2.shared.game_api import (
     Cvar,
 )
 from quake2.shared.limits import MAX_QPATH
+from quake2.shared.text import caseless_equal, parse_float
 
 BASE_GAME = "baseq2"
 
@@ -101,7 +101,7 @@ def is_float(text: str) -> bool:
 
 def to_number(text: str) -> float:
     """C's strtod(text, NULL): the number at the start of text, else 0."""
-    return stringlib.parse_float(text)
+    return parse_float(text)
 
 
 def format_value(value: float) -> str:
@@ -371,7 +371,7 @@ class CvarRegistry:
         if not is_float(var.string):
             self.print(f'"{var.name}" is "{var.string}", can\'t {args[0]}\n')
             return
-        step = stringlib.parse_float(args[2]) if len(args) > 2 else 1
+        step = parse_float(args[2]) if len(args) > 2 else 1
         if args[0] == "dec":
             step = -step
         self.set_var(var, f"{var.value + step:f}", False)
@@ -402,7 +402,7 @@ class CvarRegistry:
                 self.print(f'"{var.name}" is "{var.string}", can\'t toggle\n')
             return
         for i, value in enumerate(values):
-            if stringlib.caseless_equal(var.string, value):
+            if caseless_equal(var.string, value):
                 self.set_var(var, values[(i + 1) % len(values)], False)
                 return
         self.print(f'"{var.name}" is "{var.string}", can\'t cycle\n')

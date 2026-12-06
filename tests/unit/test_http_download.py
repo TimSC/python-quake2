@@ -14,6 +14,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client.curl import download
+from quake2.client.state import ConnectionState
 from quake2.engine.engine import engine
 
 
@@ -39,7 +40,7 @@ def game(tmp_path, monkeypatch):
         precacher=SimpleNamespace(reset=lambda: log.append("reset"),
                                   check_or_download=lambda path: log.append(f"check {path}"),
                                   request_next_download=lambda: log.append("next")),
-        persistent=SimpleNamespace(state=download.client_h.ConnectionState.CONNECTED))
+        persistent=SimpleNamespace(state=ConnectionState.CONNECTED))
     printed = []
     monkeypatch.setattr(download.printing, "printf",
                         lambda fmt, *args: printed.append(fmt % args if args else fmt))

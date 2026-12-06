@@ -20,9 +20,9 @@ from quake2.engine import errors, printing, protocol
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import network, system
-from quake2.shared import text as stringlib
 from quake2.shared import vectors
 from quake2.shared.game_api import CVAR_NOSET
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -413,7 +413,7 @@ class Connection:
         cls.state = CA.CONNECTED
 
     def _challenge(self) -> None:
-        self.client.persistent.challenge = stringlib.parse_int(engine.commands.arg(1))
+        self.client.persistent.challenge = parse_int(engine.commands.arg(1))
         self._send_connect_packet()
 
     def _read_packet(self) -> None:

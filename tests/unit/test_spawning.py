@@ -11,7 +11,9 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.limits import CS_CDTRACK, CS_LIGHTS, CS_SKY, CS_STATUSBAR
 from quake2.game import main
 from quake2.game import spawn
-from quake2.game import local
+from quake2.game.edict import FL_TEAMSLAVE
+from quake2.game.spawn import SPAWNFLAG_NOT_DEATHMATCH, SPAWNFLAG_NOT_EASY, SPAWNFLAG_NOT_HARD, SPAWNFLAG_NOT_MEDIUM
+from quake2.game.state import SpawnTemp
 from quake2.game.edict import Edict
 from q2data import entities as q2entities
 
@@ -28,7 +30,7 @@ def game(monkeypatch):
     log = []
     gi = SimpleNamespace(dprintf=lambda fmt, *a: log.append(fmt % a if a else fmt))
     monkeypatch.setattr(main.game, "gi", gi, raising=False)
-    monkeypatch.setattr(main.game, "spawn_temp", local.SpawnTemp(), raising=False)
+    monkeypatch.setattr(main.game, "spawn_temp", SpawnTemp(), raising=False)
     return SimpleNamespace(log=log, monkeypatch=monkeypatch)
 
 
@@ -74,12 +76,12 @@ def test_entity_string_errors(game, data, message):
 
 
 @pytest.mark.parametrize(("deathmatch", "skill", "flags", "left_out"), [
-    (1, 1, local.SPAWNFLAG_NOT_DEATHMATCH, True),
-    (1, 0, local.SPAWNFLAG_NOT_EASY, False),  # deathmatch ignores the skill
-    (0, 0, local.SPAWNFLAG_NOT_EASY, True),
-    (0, 1, local.SPAWNFLAG_NOT_EASY, False),
-    (0, 3, local.SPAWNFLAG_NOT_HARD, True),  # nightmare is hard
-    (0, 2, local.SPAWNFLAG_NOT_MEDIUM, False),
+    (1, 1, SPAWNFLAG_NOT_DEATHMATCH, True),
+    (1, 0, SPAWNFLAG_NOT_EASY, False),  # deathmatch ignores the skill
+    (0, 0, SPAWNFLAG_NOT_EASY, True),
+    (0, 1, SPAWNFLAG_NOT_EASY, False),
+    (0, 3, SPAWNFLAG_NOT_HARD, True),  # nightmare is hard
+    (0, 2, SPAWNFLAG_NOT_MEDIUM, False),
 ])
 def test_left_out_by_skill_and_deathmatch(game, deathmatch, skill, flags, left_out):
     game.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=deathmatch),
@@ -101,7 +103,7 @@ def test_teams_chain_to_their_master(game):
     spawn.find_teams(main.game)
     master = edicts[1]
     assert master.teammaster is master and master.teamchain is edicts[3]
-    assert edicts[3].teammaster is master and edicts[3].flags & local.FL_TEAMSLAVE
+    assert edicts[3].teammaster is master and edicts[3].flags & FL_TEAMSLAVE
     assert edicts[2].teammaster is edicts[2] and edicts[2].teamchain is None
     assert game.log == ["2 teams with 3 entities.\n"]
 

@@ -8,7 +8,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.shared.movement import BUTTON_ATTACK
 from quake2.game import main
-from quake2.game import local
+from quake2.game.edict import ANIM_ATTACK
 from quake2.game.player import weapon as p_weapon
 
 ITEMS = {name: SimpleNamespace(name=name) for name in (
@@ -29,7 +29,7 @@ def game(monkeypatch):
         soundindex=lambda name: name, modelindex=lambda name: name,
         cprintf=lambda ent, level, text: sounds.append(text)), raising=False)
     monkeypatch.setattr(p_weapon.items, "find_item", lambda game, name: ITEMS[name])
-    monkeypatch.setattr(p_weapon.local, "item_index", lambda game, item: INDEX[item.name])
+    monkeypatch.setattr(main.game, "items", SimpleNamespace(index=lambda item: INDEX[item.name]))
     return SimpleNamespace(sounds=sounds)
 
 
@@ -76,7 +76,7 @@ def test_firing_on_the_attack(game):
     # to the first fire frame (activate_last + 1, 5), and fired in the same frame
     assert run(ent) == [5]
     assert (ent.client.ps.gunframe, ent.client.weaponstate) == (6, p_weapon.FIRING)
-    assert ent.client.anim_priority == local.ANIM_ATTACK
+    assert ent.client.anim_priority == ANIM_ATTACK
     ent.client.ps.gunframe = 5
     assert run(ent) == [5]
     ent.client.ps.gunframe = 9

@@ -28,8 +28,17 @@ from quake2.engine import errors, filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network, system
 from quake2.server import (
+    commands,
+    connectionless,
     context,
+    entities,
+    game_imports,
+    init,
+    save,
+    send,
     state,
+    user,
+    world,
 )
 from quake2.shared import infostring, rand, text
 from quake2.shared.game_api import (
@@ -55,17 +64,6 @@ if TYPE_CHECKING:
         user,
         world,
     )
-from quake2.server import (
-    commands,
-    connectionless,
-    entities,
-    game_imports,
-    init,
-    save,
-    send,
-    user,
-    world,
-)
 
 CS = state.ClientState
 SVC = protocol.SvcOp

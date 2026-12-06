@@ -16,17 +16,19 @@ from quake2.game import (
     edict,
     item_table,
     items,
-    local,
     physics,
     server_commands,
     spawn,
     utils,
 )
+from quake2.game.edict import FL_FLY, FL_SWIM
 from quake2.game.monsters import ai, common
+from quake2.game.monsters.info import EnemyCheck
 from quake2.game.player import client as p_client
 from quake2.game.player import hud as p_hud
 from quake2.game.player import view as p_view
 from quake2.game.savegame import savegame
+from quake2.game.state import FRAMETIME, TAG_GAME, TAG_LEVEL, GameLocals, LevelLocals, SpawnTemp
 from quake2.shared import rand, vectors
 from quake2.shared.game_api import DF_SAME_LEVEL, PRINT_HIGH
 from quake2.shared.text import caseless_equal
@@ -42,13 +44,13 @@ class Game:
         self.exports = api.GameExports()
         self.edicts: Any = None
         # kept across levels, and in the save games' game file
-        self.persistent = local.GameLocals()
-        self.level = local.LevelLocals()
-        self.spawn_temp = local.SpawnTemp()
+        self.persistent = GameLocals()
+        self.level = LevelLocals()
+        self.spawn_temp = SpawnTemp()
         self.sm_meat_index = 0
         self.snd_fry = 0
         self.means_of_death = 0  # the last damage's means, for the obituary
-        self.last_check = local.EnemyCheck()
+        self.last_check = EnemyCheck()
         # Yamagi's limits on the gibs and debris thrown in one frame
         self.gibs_this_frame = 0
         self.debris_this_frame = 0
@@ -128,8 +130,8 @@ NEEDPASS_SPECTATOR = 2
 def shutdown_game(game: "Game") -> None:
     gi = game.gi
     gi.dprintf("==== ShutdownGame ====\n")
-    gi.free_tags(local.TAG_LEVEL)
-    gi.free_tags(local.TAG_GAME)
+    gi.free_tags(TAG_LEVEL)
+    gi.free_tags(TAG_GAME)
 
 
 def get_game_api(imports: Any) -> Any:
@@ -276,7 +278,7 @@ def run_frame(game: "Game") -> None:
     views."""
     level = game.level
     level.framenum += 1
-    level.time = level.framenum * local.FRAMETIME
+    level.time = level.framenum * FRAMETIME
     game.gibs_this_frame = 0
     game.debris_this_frame = 0
     # the player the monsters look for this frame
@@ -297,7 +299,7 @@ def run_frame(game: "Game") -> None:
         ground = ent.groundentity
         if ground and ground.linkcount != ent.groundentity_linkcount:
             ent.groundentity = None
-            if (not ent.flags & (local.FL_SWIM | local.FL_FLY)
+            if (not ent.flags & (FL_SWIM | FL_FLY)
                     and ent.svflags & edict.SVF_MONSTER):
                 common.check_ground(game, ent)
         if 0 < i <= players:

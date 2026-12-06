@@ -5,7 +5,7 @@ import pytest
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.client import download, main
-from quake2.client import state as client_h
+from quake2.client.state import ClientState
 from quake2.shared.limits import CS_MODELS, CS_PLAYERSKINS
 from q2data import md2
 
@@ -33,7 +33,7 @@ def requests(monkeypatch):
         return name not in state["missing"]
     monkeypatch.setattr(download.Precacher, "check_or_download", lambda self, name: check(name))
     monkeypatch.setattr(main.client, "precacher", download.Precacher(main.client))
-    level = client_h.ClientState()
+    level = ClientState()
     monkeypatch.setattr(main.client, "level", level)
     return asked, state
 

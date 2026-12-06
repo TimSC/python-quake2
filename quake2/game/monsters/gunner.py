@@ -10,23 +10,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_DUCKED,
-    AI_HOLD_FRAME,
-    AI_STAND_GROUND,
+from quake2.game.damage import DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD, GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_AIM,
     DAMAGE_YES,
     DEAD_DEAD,
-    DEFAULT_BULLET_HSPREAD,
-    DEFAULT_BULLET_VSPREAD,
-    GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    RANGE_MELEE,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, gunner_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
@@ -35,7 +29,10 @@ from quake2.game.monsters.common import (
     monster_fire_grenade,
     walkmonster_start,
 )
+from quake2.game.monsters.info import AI_DUCKED, AI_HOLD_FRAME, AI_STAND_GROUND, RANGE_MELEE
 from quake2.game.monsters.sounds import Footsteps, Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARD, SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source
 from quake2.shared import vectors
 from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE
@@ -86,7 +83,7 @@ def gunner_fidget(game: "Game", self: Any) -> None:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
         return
-    if local.random(game) <= 0.05:
+    if random(game) <= 0.05:
         self.monsterinfo.currentmove = gunner_move_fidget
 
 
@@ -129,7 +126,7 @@ def gunner_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         game.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 10:
@@ -182,8 +179,8 @@ def gunner_duck_down(game: "Game", self: Any) -> None:
     if self.monsterinfo.aiflags & AI_DUCKED:
         return
     self.monsterinfo.aiflags |= AI_DUCKED
-    if game.skill.value >= local.SKILL_HARD:
-        if local.random(game) > 0.5:
+    if game.skill.value >= SKILL_HARD:
+        if random(game) > 0.5:
             gunner_grenade(game, self)
     self.maxs[2] -= 32
     self.takedamage = DAMAGE_YES
@@ -212,7 +209,7 @@ def gunner_duck_up(game: "Game", self: Any) -> None:
 def gunner_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random(game) > 0.25:
+    if random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -274,7 +271,7 @@ def gunner_attack(game: "Game", self: Any) -> None:
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
         self.monsterinfo.currentmove = gunner_move_attack_chain
     else:
-        if local.random(game) <= 0.5:
+        if random(game) <= 0.5:
             self.monsterinfo.currentmove = gunner_move_attack_grenade
         else:
             self.monsterinfo.currentmove = gunner_move_attack_chain
@@ -291,7 +288,7 @@ def gunner_refire_chain(game: "Game", self: Any) -> None:
         return
     if self.enemy.health > 0:
         if ai.visible(game, self, self.enemy):
-            if local.random(game) <= 0.5:
+            if random(game) <= 0.5:
                 self.monsterinfo.currentmove = gunner_move_fire_chain
                 return
     self.monsterinfo.currentmove = gunner_move_endfire_chain

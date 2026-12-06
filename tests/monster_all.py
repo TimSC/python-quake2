@@ -8,7 +8,6 @@ from quake2.platform import system
 from quake2.client import main
 from quake2.game import main as g_main, utils, spawn
 from quake2.game.monsters import ai
-from quake2.game import local
 from quake2.game.monsters import animation
 from quake2.game.monsters import brain as m_brain
 from quake2.game.monsters import chick as m_chick

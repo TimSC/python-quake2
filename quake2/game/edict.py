@@ -1,5 +1,7 @@
-"""What the server and the game share (Yamagi's game/header/game.h): the
-entity, the client, the server flags and the solid types.
+"""The entity and the client (Yamagi's game/header/game.h and h): what
+the server and the game share of them (the server flags, the solid types),
+the game's flags and move types, a mover's state and a client's persistent
+and respawn data.
 
 The server reads the fields of an entity up to ``owner`` and of a client up
 to ``ping``; the rest are the game's. An entity and a client are reused (a
@@ -9,15 +11,22 @@ fresh one in place, as the C's memset.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
+import dataclasses
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
+from quake2.game.item_flags import WeaponState
+from quake2.game.monsters.info import MonsterInfo
 from quake2.shared.game_api import EntityState, PlayerState
+from quake2.shared.limits import MAX_ITEMS
 from quake2.shared.movement import PmoveState
+
+if TYPE_CHECKING:
+    from quake2.game.main import Game
 
 # edict.svflags
 SVF_NOCLIENT = 0x00000001  # not sent to clients, even with effects
@@ -46,6 +55,161 @@ def _vec3() -> np.ndarray:
     return np.zeros(3, dtype=np.float32)
 
 
+# view pitching times
+DAMAGE_TIME = 0.5
+FALL_TIME = 0.3
+
+# edict.flags
+FL_FLY = 0x00000001
+FL_SWIM = 0x00000002
+FL_IMMUNE_LASER = 0x00000004
+FL_INWATER = 0x00000008
+FL_GODMODE = 0x00000010
+FL_NOTARGET = 0x00000020
+FL_IMMUNE_SLIME = 0x00000040
+FL_IMMUNE_LAVA = 0x00000080
+FL_PARTIALGROUND = 0x00000100
+FL_WATERJUMP = 0x00000200
+FL_TEAMSLAVE = 0x00000400
+FL_NO_KNOCKBACK = 0x00000800
+FL_POWER_ARMOR = 0x00001000
+FL_COOP_TAKEN = 0x00002000  # another client has taken it already
+FL_RESPAWN = 0x80000000
+
+
+class TakeDamage(IntEnum):
+    """edict.takedamage."""
+
+    NO = 0
+    YES = 1
+    AIM = 2  # auto targeting recognizes it
+
+
+DAMAGE_NO = TakeDamage.NO.value
+DAMAGE_YES = TakeDamage.YES.value
+DAMAGE_AIM = TakeDamage.AIM.value
+
+# edict.deadflag
+DEAD_NO = 0
+DEAD_DYING = 1
+DEAD_DEAD = 2
+DEAD_RESPAWNABLE = 3
+
+# handedness
+RIGHT_HANDED = 0
+LEFT_HANDED = 1
+CENTER_HANDED = 2
+
+
+class MoveType(IntEnum):
+    """edict.movetype."""
+
+    NONE = 0  # never moves
+    NOCLIP = 1  # origin and angles change with no interaction
+    PUSH = 2  # no clip to the world, pushes on box contact
+    STOP = 3  # no clip to the world, stops on box contact
+    WALK = 4  # gravity
+    STEP = 5  # gravity, special edge handling
+    FLY = 6
+    TOSS = 7  # gravity
+    FLYMISSILE = 8  # extra size to monsters
+    BOUNCE = 9
+
+
+MOVETYPE_NONE = MoveType.NONE.value
+MOVETYPE_NOCLIP = MoveType.NOCLIP.value
+MOVETYPE_PUSH = MoveType.PUSH.value
+MOVETYPE_STOP = MoveType.STOP.value
+MOVETYPE_WALK = MoveType.WALK.value
+MOVETYPE_STEP = MoveType.STEP.value
+MOVETYPE_FLY = MoveType.FLY.value
+MOVETYPE_TOSS = MoveType.TOSS.value
+MOVETYPE_FLYMISSILE = MoveType.FLYMISSILE.value
+MOVETYPE_BOUNCE = MoveType.BOUNCE.value
+
+# client.anim_priority
+ANIM_BASIC = 0  # stand, run
+ANIM_WAVE = 1
+ANIM_JUMP = 2
+ANIM_PAIN = 3
+ANIM_ATTACK = 4
+ANIM_DEATH = 5
+ANIM_REVERSE = 6
+
+
+@dataclass(slots=True, eq=False)
+class MoveInfo:
+    """A mover's move (g_func)."""
+
+    # fixed data
+    start_origin: np.ndarray = field(default_factory=_vec3)
+    start_angles: np.ndarray = field(default_factory=_vec3)
+    end_origin: np.ndarray = field(default_factory=_vec3)
+    end_angles: np.ndarray = field(default_factory=_vec3)
+    sound_start: Any = 0
+    sound_middle: Any = 0
+    sound_end: Any = 0
+    accel: float = 0.0
+    speed: float = 0.0
+    decel: float = 0.0
+    distance: float = 0.0
+    wait: float = 0.0
+    # state data
+    state: int = 0
+    dir: np.ndarray = field(default_factory=_vec3)
+    current_speed: float = 0.0
+    move_speed: float = 0.0
+    next_speed: float = 0.0
+    remaining_distance: float = 0.0
+    decel_distance: float = 0.0
+    endfunc: Callable[["Game", Any], None] | None = None
+
+
+@dataclass(slots=True, eq=False)
+class ClientPersistent:
+    """A client's data that stays across level loads."""
+
+    userinfo: str = ""
+    netname: str = ""
+    hand: int = 0
+    connected: bool = False
+    # saved and restored from the entity on a level change
+    health: int = 0
+    max_health: int = 0
+    savedFlags: int = 0  # noqa: N815 (a save game field)
+    selected_item: int = 0
+    inventory: list[int] = field(default_factory=lambda: [0] * MAX_ITEMS)
+    # ammo capacities
+    max_bullets: int = 0
+    max_shells: int = 0
+    max_rockets: int = 0
+    max_grenades: int = 0
+    max_cells: int = 0
+    max_slugs: int = 0
+    weapon: Any = None
+    lastweapon: Any = None
+    power_cubes: int = 0  # for the cubes in coop
+    score: int = 0  # for the unit's total in coop
+    game_helpchanged: int = 0
+    helpchanged: int = 0
+    spectator: bool = False
+
+    def copy(self) -> "ClientPersistent":
+        """The C's struct assignment: the inventory copied, the items shared."""
+        return dataclasses.replace(self, inventory=list(self.inventory))
+
+
+@dataclass(slots=True, eq=False)
+class ClientRespawn:
+    """A client's data that stays across deathmatch respawns."""
+
+    coop_respawn: ClientPersistent = field(default_factory=ClientPersistent)  # pers on a respawn
+    enterframe: int = 0  # level.framenum the client entered the game
+    score: int = 0  # frags
+    cmd_angles: np.ndarray = field(default_factory=_vec3)  # the last command's angles
+    spectator: bool = False
+
+
 class Link:
     """An entity's link in the server's area lists."""
 
@@ -66,8 +230,8 @@ class GameClient:
         self.ping: int = 0
 
         # the game's
-        self.pers = local.ClientPersistent()
-        self.resp = local.ClientRespawn()
+        self.pers = ClientPersistent()
+        self.resp = ClientRespawn()
         self.old_pmove = PmoveState()  # for changes outside the pmove
 
         self.showscores = False
@@ -95,7 +259,7 @@ class GameClient:
 
         self.killer_yaw: float = 0.0  # dead, looking at the killer
 
-        self.weaponstate = local.WeaponState.READY
+        self.weaponstate = WeaponState.READY
         self.kick_angles = _vec3()  # weapon kicks
         self.kick_origin = _vec3()
         self.v_dmg_roll: float = 0.0
@@ -236,7 +400,7 @@ class Edict:
         self.health: int = 0
         self.max_health: int = 0
         self.gib_health: int = 0
-        self.deadflag: int = local.DEAD_NO
+        self.deadflag: int = DEAD_NO
         self.show_hostile = False
 
         self.powerarmor_time: float = 0.0
@@ -287,5 +451,5 @@ class Edict:
 
         self.item: Any = None  # for bonus items
 
-        self.moveinfo = local.MoveInfo()
-        self.monsterinfo = local.MonsterInfo()
+        self.moveinfo = MoveInfo()
+        self.monsterinfo = MonsterInfo()

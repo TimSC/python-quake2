@@ -11,7 +11,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.game import main
 from quake2.game import physics
-from quake2.game import local
+from quake2.game.edict import MOVETYPE_BOUNCE, MOVETYPE_NONE, MOVETYPE_PUSH, MOVETYPE_STEP, MOVETYPE_TOSS
 from quake2.game.edict import SOLID_BSP, SOLID_NOT
 
 
@@ -29,7 +29,7 @@ def entity(**fields):
                 velocity=vec(), avelocity=vec(), mins=vec(), maxs=vec(), absmin=vec(),
                 absmax=vec(), inuse=True, solid=SOLID_NOT, touch=None, think=None,
                 nextthink=0.0, groundentity=None, flags=0, svflags=0, clipmask=0,
-                classname="thing", health=0, teamchain=None, movetype=local.MOVETYPE_TOSS,
+                classname="thing", health=0, teamchain=None, movetype=MOVETYPE_TOSS,
                 gravity=1.0, watertype=0, waterlevel=0, prethink=None, blocked=None,
                 linkcount=0, area=SimpleNamespace(prev=True), client=None)
     for name, value in fields.items():
@@ -111,8 +111,8 @@ def test_a_turned_brush_models_real_bounds():
 
 
 def test_a_push_snaps_to_eighths_and_carries_riders(world):
-    lift = entity(movetype=local.MOVETYPE_PUSH, mins=vec(-64, -64, 0), maxs=vec(64, 64, 8))
-    rider = entity(movetype=local.MOVETYPE_STEP, groundentity=lift)
+    lift = entity(movetype=MOVETYPE_PUSH, mins=vec(-64, -64, 0), maxs=vec(64, 64, 8))
+    rider = entity(movetype=MOVETYPE_STEP, groundentity=lift)
     rider.s.origin[:] = (0, 0, 32)
     world.main.game.edicts[:] = [world.main.game.edicts[0], lift, rider]
     world.main.game.exports.num_edicts = 3
@@ -124,10 +124,10 @@ def test_a_push_snaps_to_eighths_and_carries_riders(world):
 
 
 def test_a_blocked_push_puts_everything_back(world):
-    door = entity(movetype=local.MOVETYPE_PUSH, maxs=vec(64, 64, 64),
+    door = entity(movetype=MOVETYPE_PUSH, maxs=vec(64, 64, 64),
                   blocked=lambda game, part, other: blocked.append(other), nextthink=11.0)
     blocked = []
-    crate = entity(movetype=local.MOVETYPE_TOSS, absmin=vec(10, 10, 10), absmax=vec(20, 20, 20))
+    crate = entity(movetype=MOVETYPE_TOSS, absmin=vec(10, 10, 10), absmax=vec(20, 20, 20))
     world.main.game.edicts[:] = [world.main.game.edicts[0], door, crate]
     world.main.game.exports.num_edicts = 3
     door.velocity[:] = (100, 0, 0)
@@ -149,7 +149,7 @@ def test_a_toss_falls_and_rests(world):
 
 
 def test_a_bounce_keeps_going_while_fast(world):
-    grenade = entity(movetype=local.MOVETYPE_BOUNCE, velocity=vec(0, 0, -400))
+    grenade = entity(movetype=MOVETYPE_BOUNCE, velocity=vec(0, 0, -400))
     world.traces[:] = [trace(0.5, (0, 0, -20), ent=entity())]
     physics.physics_toss(main.game, grenade)
     # gravity first (-80), then bounced at 1.5: up at 240
@@ -170,7 +170,7 @@ def test_splashes_but_not_at_the_start(world):
 
 def test_monsters_slow_on_the_ground(world, monkeypatch):
     monkeypatch.setattr(physics.common, "check_ground", lambda game, ent: None)
-    monster = entity(movetype=local.MOVETYPE_STEP, groundentity=entity(), health=100,
+    monster = entity(movetype=MOVETYPE_STEP, groundentity=entity(), health=100,
                      velocity=vec(300, 0, 0))
     physics.physics_step(main.game, monster)
     # 300 less 0.1 * 300 * 6
@@ -181,4 +181,4 @@ def test_a_bad_movetype_becomes_none(world):
     thought = []
     ent = entity(movetype=99, think=lambda game, x: thought.append(x), nextthink=1.0)
     physics.run_entity(main.game, ent)
-    assert ent.movetype == local.MOVETYPE_NONE and thought == [ent]
+    assert ent.movetype == MOVETYPE_NONE and thought == [ent]

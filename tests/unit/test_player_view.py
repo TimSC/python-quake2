@@ -10,7 +10,7 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.effects import EF_QUAD
 from quake2.shared.movement import PMF_DUCKED
 from quake2.game import main
-from quake2.game import local
+from quake2.game.edict import ANIM_ATTACK, ANIM_BASIC, ANIM_DEATH, ANIM_JUMP, ANIM_REVERSE, ANIM_WAVE
 from quake2.game.player import frames
 from quake2.game.player import view as p_view
 
@@ -46,37 +46,37 @@ def animate(ent, speed=0.0):
 
 
 def test_an_animation_plays_on():
-    ent = player(frames.FRAME_attack1, local.ANIM_ATTACK, frames.FRAME_attack8)
-    assert animate(ent) == (frames.FRAME_attack1 + 1, local.ANIM_ATTACK, frames.FRAME_attack8)
+    ent = player(frames.FRAME_attack1, ANIM_ATTACK, frames.FRAME_attack8)
+    assert animate(ent) == (frames.FRAME_attack1 + 1, ANIM_ATTACK, frames.FRAME_attack8)
 
 
 def test_a_finished_animation_goes_back_to_standing():
     # the port stayed on the attack's last frame
-    ent = player(frames.FRAME_attack8, local.ANIM_ATTACK, frames.FRAME_attack8)
-    assert animate(ent) == (frames.FRAME_stand01, local.ANIM_BASIC, frames.FRAME_stand40)
+    ent = player(frames.FRAME_attack8, ANIM_ATTACK, frames.FRAME_attack8)
+    assert animate(ent) == (frames.FRAME_stand01, ANIM_BASIC, frames.FRAME_stand40)
 
 
 def test_crouching_starts_its_animation_at_once():
     # the port finished the attack first
-    ent = player(frames.FRAME_attack2, local.ANIM_ATTACK, frames.FRAME_attack8, ducked=True)
-    assert animate(ent, speed=100) == (frames.FRAME_crwalk1, local.ANIM_BASIC,
+    ent = player(frames.FRAME_attack2, ANIM_ATTACK, frames.FRAME_attack8, ducked=True)
+    assert animate(ent, speed=100) == (frames.FRAME_crwalk1, ANIM_BASIC,
                                        frames.FRAME_crwalk6)
 
 
 def test_landing_and_dying():
-    ent = player(frames.FRAME_jump2, local.ANIM_JUMP, frames.FRAME_jump2)
-    assert animate(ent) == (frames.FRAME_jump3, local.ANIM_WAVE, frames.FRAME_jump6)
-    ent = player(frames.FRAME_jump2, local.ANIM_JUMP, frames.FRAME_jump2, ground=False)
-    assert animate(ent) == (frames.FRAME_jump2, local.ANIM_JUMP, frames.FRAME_jump2)
-    ent = player(frames.FRAME_death106, local.ANIM_DEATH, frames.FRAME_death106)
-    assert animate(ent) == (frames.FRAME_death106, local.ANIM_DEATH, frames.FRAME_death106)
+    ent = player(frames.FRAME_jump2, ANIM_JUMP, frames.FRAME_jump2)
+    assert animate(ent) == (frames.FRAME_jump3, ANIM_WAVE, frames.FRAME_jump6)
+    ent = player(frames.FRAME_jump2, ANIM_JUMP, frames.FRAME_jump2, ground=False)
+    assert animate(ent) == (frames.FRAME_jump2, ANIM_JUMP, frames.FRAME_jump2)
+    ent = player(frames.FRAME_death106, ANIM_DEATH, frames.FRAME_death106)
+    assert animate(ent) == (frames.FRAME_death106, ANIM_DEATH, frames.FRAME_death106)
 
 
 def test_reversing_then_standing():
-    ent = player(frames.FRAME_pain104, local.ANIM_REVERSE, frames.FRAME_pain101)
+    ent = player(frames.FRAME_pain104, ANIM_REVERSE, frames.FRAME_pain101)
     assert animate(ent)[0] == frames.FRAME_pain103
-    ent = player(frames.FRAME_pain101, local.ANIM_REVERSE, frames.FRAME_pain101)
-    assert animate(ent) == (frames.FRAME_stand01, local.ANIM_BASIC, frames.FRAME_stand40)
+    ent = player(frames.FRAME_pain101, ANIM_REVERSE, frames.FRAME_pain101)
+    assert animate(ent) == (frames.FRAME_stand01, ANIM_BASIC, frames.FRAME_stand40)
 
 
 @pytest.mark.parametrize(("remaining", "shows"), [

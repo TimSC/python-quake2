@@ -11,7 +11,7 @@ from q2data import bsp as q2bsp
 from quake2.client.renderer import shared
 from quake2.shared import vectors
 
-# what mathlib.box_on_plane_side returns: a bit for each side the box is on
+# what vectors.box_on_plane_side returns: a bit for each side the box is on
 BOX_FRONT = 1
 BOX_BACK = 2
 
@@ -57,7 +57,7 @@ def cull_box(mins: Sequence[float], maxs: Sequence[float], frustum: Sequence[Any
     """Whether the box is wholly outside the view's frustum.
 
     The frustum's planes are never axial (set_frustum), so the C's
-    BOX_ON_PLANE_SIDE always goes to mathlib.box_on_plane_side.
+    BOX_ON_PLANE_SIDE always goes to vectors.box_on_plane_side.
     """
     for plane in frustum[:4]:
         if vectors.box_on_plane_side(mins, maxs, plane) == BOX_BACK:

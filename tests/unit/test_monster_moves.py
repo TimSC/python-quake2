@@ -14,7 +14,7 @@ from quake2.shared.game_api import CHAN_BODY
 from quake2.shared.vectors import YAW
 from quake2.game import main
 from quake2.game.monsters import common
-from quake2.game import local
+from quake2.game.monsters.info import AI_HOLD_FRAME
 from quake2.game.monsters import animation as monster_frames
 from quake2.game.monsters import sounds as monster_sounds
 from quake2.game.monsters import boss32
@@ -64,12 +64,12 @@ def test_the_frame_loop(level):
 def test_a_held_frame_moves_nowhere(level):
     calls = []
     walk = Move(0, 2, frames(lambda game, ent, dist: calls.append(dist), 5, 5, 5))
-    ent = monster(walk, 1, aiflags=local.AI_HOLD_FRAME)
+    ent = monster(walk, 1, aiflags=AI_HOLD_FRAME)
     common.move_frame(main.game, ent)
     assert ent.s.frame == 1 and calls == [0]
     ent.monsterinfo.nextframe = 2  # a set next frame clears the hold
     common.move_frame(main.game, ent)
-    assert ent.s.frame == 2 and not ent.monsterinfo.aiflags & local.AI_HOLD_FRAME
+    assert ent.s.frame == 2 and not ent.monsterinfo.aiflags & AI_HOLD_FRAME
 
 
 @pytest.fixture

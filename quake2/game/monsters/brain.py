@@ -11,30 +11,28 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_DUCKED,
-    AI_HOLD_FRAME,
-    AI_STAND_GROUND,
+from quake2.game.damage import GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_AIM,
     DAMAGE_YES,
     DEAD_DEAD,
-    GIB_ORGANIC,
-    MELEE_DISTANCE,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    POWER_ARMOR_NONE,
-    POWER_ARMOR_SCREEN,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
+from quake2.game.item_flags import POWER_ARMOR_NONE, POWER_ARMOR_SCREEN
 from quake2.game.monsters import ai, brain_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import walkmonster_start
+from quake2.game.monsters.info import AI_DUCKED, AI_HOLD_FRAME, AI_STAND_GROUND, MELEE_DISTANCE
 from quake2.game.monsters.sounds import Footsteps, Sounds
+from quake2.game.random_numbers import random
+from quake2.game.shots import fire_hit
+from quake2.game.state import SKILL_EASY, SKILL_HARDPLUS
 from quake2.game.utils import free_edict
-from quake2.game.weapon import fire_hit
 from quake2.shared.game_api import (
     ATTN_IDLE,
     ATTN_NORM,
@@ -128,7 +126,7 @@ def brain_duck_up(game: "Game", self: Any) -> None:
 def brain_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random(game) > 0.25:
+    if random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -181,7 +179,7 @@ def brain_tentacle_attack(game: "Game", self: Any) -> None:
         return
     aim[:] = (MELEE_DISTANCE, 0, 8)
     if fire_hit(game, self, aim, 10 + game.random.randk() % 5,
-                -600) and game.skill.value > local.SKILL_EASY:
+                -600) and game.skill.value > SKILL_EASY:
         self.spawnflags |= 65536
     game.gi.sound(self, CHAN_WEAPON, sounds.tentacles_retract, 1, ATTN_NORM, 0)
 
@@ -198,7 +196,7 @@ def brain_chest_closed(game: "Game", self: Any) -> None:
 def brain_melee(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) <= 0.5:
+    if random(game) <= 0.5:
         self.monsterinfo.currentmove = brain_move_attack1
     else:
         self.monsterinfo.currentmove = brain_move_attack2
@@ -222,10 +220,10 @@ def brain_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    r = local.random(game)
+    r = random(game)
     if r < 0.33:
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = brain_move_pain1
@@ -271,7 +269,7 @@ def brain_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     game.gi.sound(self, CHAN_VOICE, sounds.death, 1, ATTN_NORM, 0)
     self.deadflag = DEAD_DEAD
     self.takedamage = DAMAGE_YES
-    if local.random(game) <= 0.5:
+    if random(game) <= 0.5:
         self.monsterinfo.currentmove = brain_move_death1
     else:
         self.monsterinfo.currentmove = brain_move_death2

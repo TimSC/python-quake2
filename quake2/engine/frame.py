@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, TextIO
 from quake2.engine import errors, frame_timing, printing, protocol
 from quake2.platform import system
 from quake2.shared import build, rand
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_LATCH, CVAR_NOSET, CVAR_SERVERINFO
 from quake2.shared.limits import MAX_QPATH
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -103,7 +103,7 @@ def build_string() -> None:
 
 def check_for_help(argv: list[str]) -> bool:
     """--help (or -h, -?, ...): the help printed, True to exit."""
-    if not any(stringlib.caseless_equal(arg, h) for arg in argv[1:] for h in HELP_ARGS):
+    if not any(caseless_equal(arg, h) for arg in argv[1:] for h in HELP_ARGS):
         return False
     sys.stdout.write(f"{protocol.APPNAME} v{protocol.YQ2VERSION}\n{HELP_TEXT}")
     return True

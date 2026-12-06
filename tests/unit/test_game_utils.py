@@ -11,7 +11,8 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.limits import CS_CDTRACK
 from quake2.game import main
 from quake2.game import utils
-from quake2.game import local
+from quake2.game.damage import MOD_TELEFRAG
+from quake2.game.state import BODY_QUEUE_SIZE
 from quake2.game.edict import SVF_MONSTER, Edict
 
 
@@ -179,7 +180,7 @@ def test_players_and_bodies_are_never_freed(world):
     world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=1), raising=False)
     utils.free_edict(main.game, body)  # in the body queue
     assert body.inuse
-    last_body = 1 + local.BODY_QUEUE_SIZE
+    last_body = 1 + BODY_QUEUE_SIZE
     other = placed(world, last_body + 1)
     utils.free_edict(main.game, other)
     assert not other.inuse
@@ -216,6 +217,6 @@ def test_kill_box(world, monkeypatch):
     ent = placed(world, 1, mins=vec(), maxs=vec())
     # the first dies (no longer solid), the second survives: no room
     assert not utils.kill_box(main.game, ent)
-    assert hit == [(victims[0], 100000, local.MOD_TELEFRAG), (victims[1], 100000,
-                                                              local.MOD_TELEFRAG)]
+    assert hit == [(victims[0], 100000, MOD_TELEFRAG), (victims[1], 100000,
+                                                              MOD_TELEFRAG)]
     assert utils.kill_box(main.game, ent)

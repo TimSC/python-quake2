@@ -17,17 +17,30 @@ from quake2.game import (
     chase,
     edict,
     items,
-    local,
     utils,
 )
-from quake2.game.edict import SOLID_BBOX, SOLID_NOT
+from quake2.game.api import SVC_MUZZLEFLASH, SVC_STUFFTEXT
+from quake2.game.edict import (
+    DAMAGE_AIM,
+    DEAD_NO,
+    FL_GODMODE,
+    FL_NO_KNOCKBACK,
+    FL_NOTARGET,
+    FL_POWER_ARMOR,
+    MOVETYPE_NOCLIP,
+    MOVETYPE_WALK,
+    SOLID_BBOX,
+    SOLID_NOT,
+    ClientPersistent,
+    ClientRespawn,
+)
 from quake2.game.monsters import ai
+from quake2.game.monsters.info import PNOISE_SELF
 from quake2.game.player import death, spawn_points
 from quake2.game.player import hud as p_hud
 from quake2.game.player import trail as p_trail
 from quake2.game.player import view as p_view
 from quake2.game.player import weapon as p_weapon
-from quake2.shared import text as stringlib
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_DEADSOLID, MASK_PLAYERSOLID
 from quake2.shared.effects import MZ_LOGIN, MZ_LOGOUT, EntityEvent
@@ -52,7 +65,7 @@ from quake2.shared.movement import (
     PmoveState,
     PmType,
 )
-from quake2.shared.text import caseless_equal
+from quake2.shared.text import caseless_equal, parse_int
 from quake2.shared.vectors import PITCH, ROLL, YAW, angle_to_short, short_to_angle, to_short
 
 if TYPE_CHECKING:
@@ -74,7 +87,7 @@ def number(game: "Game", ent: Any) -> int:
 
 def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
     gi = game.gi
-    gi.write_byte(local.SVC_MUZZLEFLASH)
+    gi.write_byte(SVC_MUZZLEFLASH)
     gi.write_short(number(game, ent))
     gi.write_byte(flash)
     gi.multicast(ent.s.origin, Multicast.PVS)
@@ -82,7 +95,7 @@ def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
 
 def _stuff(game: "Game", ent: Any, text: str) -> None:
     gi = game.gi
-    gi.write_byte(local.SVC_STUFFTEXT)
+    gi.write_byte(SVC_STUFFTEXT)
     gi.write_string(text)
     gi.unicast(ent, True)
 
@@ -107,9 +120,9 @@ def init_client_persistant(game: "Game", client: Any) -> None:
     """A new player's state: the blaster and full health."""
     if client is None:
         return
-    pers = client.pers = local.ClientPersistent()
+    pers = client.pers = ClientPersistent()
     item = items.find_item(game, "Blaster")
-    pers.selected_item = local.item_index(game, item)
+    pers.selected_item = game.items.index(item)
     pers.inventory[pers.selected_item] = 1
     pers.weapon = item
     pers.health = pers.max_health = 100
@@ -125,7 +138,7 @@ def init_client_persistant(game: "Game", client: Any) -> None:
 def init_client_resp(game: "Game", client: Any) -> None:
     if client is None:
         return
-    client.resp = local.ClientRespawn()
+    client.resp = ClientRespawn()
     client.resp.enterframe = game.level.framenum
     # a copy, as the C's struct assignment: the port shared one, so the
     # keys kept at death were cleared with the inventory
@@ -142,8 +155,8 @@ def save_client_data(game: "Game") -> None:
         pers = persistent.clients[index].pers
         pers.health = ent.health
         pers.max_health = ent.max_health
-        pers.savedFlags = ent.flags & (local.FL_GODMODE | local.FL_NOTARGET
-                                       | local.FL_POWER_ARMOR)
+        pers.savedFlags = ent.flags & (FL_GODMODE | FL_NOTARGET
+                                       | FL_POWER_ARMOR)
         if int(game.coop.value):
             pers.score = ent.client.resp.score
 
@@ -165,7 +178,7 @@ def respawn(game: "Game", self: Any) -> None:
     if not (int(game.deathmatch.value) or int(game.coop.value)):
         game.gi.add_command_string("menu_loadgame\n")  # the whole server starts again
         return
-    if self.movetype != local.MOVETYPE_NOCLIP:
+    if self.movetype != MOVETYPE_NOCLIP:
         death.copy_to_body_queue(game, self)  # spectators leave no body
     self.svflags &= ~edict.SVF_NOCLIENT
     put_client_in_server(game, self)
@@ -216,7 +229,7 @@ def spectator_respawn(game: "Game", ent: Any) -> None:
 def _clamped_fov(game: "Game", userinfo: str) -> int:
     if int(game.deathmatch.value) and int(game.dmflags.value) & DF_FIXED_FOV:
         return 90
-    fov = stringlib.parse_int(value_for_key(userinfo, "fov"))
+    fov = parse_int(value_for_key(userinfo, "fov"))
     if fov < 1:
         return 90
     return min(fov, 160)
@@ -251,7 +264,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
         if resp.score > client.pers.score:
             client.pers.score = resp.score
     else:
-        resp = local.ClientRespawn()
+        resp = ClientRespawn()
         client_userinfo_changed(game, ent, None)
 
     # all but the persistent state goes
@@ -265,14 +278,14 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
 
     ent.groundentity = None
     ent.client = game.persistent.clients[index]
-    ent.takedamage = local.DAMAGE_AIM
-    ent.movetype = local.MOVETYPE_WALK
+    ent.takedamage = DAMAGE_AIM
+    ent.movetype = MOVETYPE_WALK
     ent.viewheight = 22
     ent.inuse = True
     ent.classname = "player"
     ent.mass = 200
     ent.solid = SOLID_BBOX
-    ent.deadflag = local.DEAD_NO
+    ent.deadflag = DEAD_NO
     ent.air_finished = game.level.time + 12
     ent.clipmask = MASK_PLAYERSOLID
     ent.model = "players/male/tris.md2"
@@ -280,7 +293,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
     ent.die = death.player_die
     ent.waterlevel = 0
     ent.watertype = 0
-    ent.flags &= ~local.FL_NO_KNOCKBACK
+    ent.flags &= ~FL_NO_KNOCKBACK
     ent.svflags = 0
     ent.mins[:] = SPAWN_MINS
     ent.maxs[:] = SPAWN_MAXS
@@ -315,7 +328,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
     if client.pers.spectator:
         client.chase_target = None
         client.resp.spectator = True
-        ent.movetype = local.MOVETYPE_NOCLIP
+        ent.movetype = MOVETYPE_NOCLIP
         ent.solid = SOLID_NOT
         ent.svflags |= edict.SVF_NOCLIENT
         ent.client.ps.gunindex = 0
@@ -389,7 +402,7 @@ def client_userinfo_changed(game: "Game", ent: Any, userinfo: str | None) -> Non
     ent.client.ps.fov = _clamped_fov(game, userinfo)
     hand = value_for_key(userinfo, "hand")
     if hand:
-        pers.hand = stringlib.parse_int(hand)
+        pers.hand = parse_int(hand)
     if userinfo != pers.userinfo:
         pers.userinfo = userinfo[:MAX_INFO_STRING - 1]
 
@@ -479,7 +492,7 @@ def _move(game: "Game", ent: Any, ucmd: Any) -> None:
     """Runs the player's movement, then touches what it moved into."""
     client = ent.client
     pm = Pmove()
-    if ent.movetype == local.MOVETYPE_NOCLIP:
+    if ent.movetype == MOVETYPE_NOCLIP:
         client.ps.pmove.pm_type = PmType.SPECTATOR
     elif ent.s.modelindex != PLAYER_MODEL:
         client.ps.pmove.pm_type = PmType.GIB
@@ -511,7 +524,7 @@ def _move(game: "Game", ent: Any, ucmd: Any) -> None:
     if ent.groundentity and not pm.groundentity and pm.cmd.upmove >= 10 and pm.waterlevel == 0:
         game.gi.sound(ent, CHAN_VOICE, game.gi.soundindex("*jump1.wav"), 1,
                       ATTN_NORM, 0)
-        p_weapon.player_noise(game, ent, ent.s.origin, local.PNOISE_SELF)
+        p_weapon.player_noise(game, ent, ent.s.origin, PNOISE_SELF)
     ent.viewheight = pm.viewheight
     ent.waterlevel = pm.waterlevel
     ent.watertype = pm.watertype
@@ -526,7 +539,7 @@ def _move(game: "Game", ent: Any, ucmd: Any) -> None:
         vectors.vector_copy(pm.viewangles, client.v_angle)
         vectors.vector_copy(pm.viewangles, client.ps.viewangles)
     game.gi.linkentity(ent)
-    if ent.movetype != local.MOVETYPE_NOCLIP:
+    if ent.movetype != MOVETYPE_NOCLIP:
         utils.touch_triggers(game, ent)
 
     touched = pm.touchents[:pm.numtouch]

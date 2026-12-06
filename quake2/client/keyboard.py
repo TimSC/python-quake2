@@ -20,8 +20,10 @@ from quake2.client.input import sdl2
 from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.platform import system
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_ARCHIVE, STAT_LAYOUTS
+from quake2.shared.text import caseless_equal
+from quake2.shared.text import delete as delete_chars
+from quake2.shared.text import insert as insert_chars
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -548,7 +550,7 @@ class CommandLine:
 
     def insert(self, text: str) -> None:
         """Inserts at the cursor, if it all fits."""
-        self.lines[self.edit], added = stringlib.insert(self.text, text, self.cursor,
+        self.lines[self.edit], added = insert_chars(self.text, text, self.cursor,
                                                          kb.MAXCMDLINE)
         self.cursor += added
 
@@ -560,11 +562,11 @@ class CommandLine:
 
     def backspace(self) -> None:
         if self.cursor > 0:
-            self.lines[self.edit] = stringlib.delete(self.text, self.cursor - 1, 1)
+            self.lines[self.edit] = delete_chars(self.text, self.cursor - 1, 1)
             self.cursor -= 1
 
     def delete(self) -> None:
-        self.lines[self.edit] = stringlib.delete(self.text, self.cursor, 1)
+        self.lines[self.edit] = delete_chars(self.text, self.cursor, 1)
 
     def set(self, text: str) -> None:
         """Replaces the line, with the cursor at its end."""
@@ -648,7 +650,7 @@ def _complete_map(partial: str) -> str:
     matches = []
     for path in names:
         name = path.rsplit("/", 1)[-1].split(".")[0]
-        if stringlib.caseless_equal(partial, name):
+        if caseless_equal(partial, name):
             result = partial[:255]
         elif partial.lower() == name[:len(partial)].lower():
             matches.append(name)

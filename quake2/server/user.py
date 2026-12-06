@@ -27,7 +27,6 @@ from quake2.engine.messages import SizeBuffer
 from quake2.engine.protocol import ERR_DROP
 from quake2.server import main, state
 from quake2.shared import infostring
-from quake2.shared import text as stringlib
 from quake2.shared.infostring import MAX_INFO_STRING
 from quake2.shared.limits import (
     CS_NAME,
@@ -37,6 +36,7 @@ from quake2.shared.limits import (
     MAX_QPATH,
 )
 from quake2.shared.movement import UserCmd
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -60,7 +60,7 @@ def _stufftext(msg: SizeBuffer, text: str) -> None:
 
 
 def _arg_int(i: int) -> int:
-    return stringlib.parse_int(engine.commands.arg(i))
+    return parse_int(engine.commands.arg(i))
 
 
 def _start_arg() -> int:

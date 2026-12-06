@@ -17,7 +17,7 @@ from q2data import md2 as q2md2
 from quake2.client.renderer import mesh
 from quake2.client.renderer.gl3 import hmm
 from quake2.client.renderer.gl3 import state as local
-from quake2.client.renderer.gl3 import vertices as model_h
+from quake2.client.renderer.gl3.vertices import ALIAS_VERTEX
 from quake2.shared import vectors
 from quake2.shared.effects import RF_DEPTHHACK, RF_NOSHADOW, RF_TRANSLUCENT, RF_WEAPONMODEL
 from quake2.shared.vectors import PITCH
@@ -104,7 +104,7 @@ class MeshDrawing:
         if header.glcmds_tris is None:
             header.glcmds_tris = fan_strip_triangles(header.glcmds_counts)
         xyz = header.glcmds_xyz  # each vertex's index_xyz
-        vertices = np.zeros(len(xyz), dtype=model_h.ALIAS_VERTEX)
+        vertices = np.zeros(len(xyz), dtype=ALIAS_VERTEX)
         vertices["pos"] = _lerped[xyz, 0:3]
         if color_only:
             vertices["color"][:, 0:3] = light
@@ -138,7 +138,7 @@ class MeshDrawing:
             o += 1
             is_fan = count < 0
             count = abs(count)
-            piece = np.zeros(count, dtype=model_h.ALIAS_VERTEX)
+            piece = np.zeros(count, dtype=ALIAS_VERTEX)
             for i in range(count):
                 vectors.vector_copy(_lerped[order[o + 2]][0:3], point)
                 point[0] -= vector[0] * (point[2] + lheight)

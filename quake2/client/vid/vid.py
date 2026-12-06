@@ -13,17 +13,16 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image
 
 from quake2.client import scene
-from quake2.client.renderer import interface
+from quake2.client.renderer import dispatch, interface
 from quake2.client.vid import window
 from quake2.engine import filesystem, printing
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_FATAL, PRINT_ALL
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
-from quake2.client.renderer import dispatch
 
 # ------------------------------------------------------------ screenshots
 
@@ -52,7 +51,7 @@ def write_screenshot(width: int, height: int, comp: int, data: Any) -> None:
                                     "quality, a number between 1 and 100\n")
                 printing.printf("  or png compression level, between 0 and 9!\n")
                 return
-            quality = stringlib.parse_int(text)
+            quality = parse_int(text)
             if image_format == 2:
                 quality = min(max(quality, 0), 9)
             elif image_format == 3:

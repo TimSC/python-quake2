@@ -14,8 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from quake2.engine import protocol
-from quake2.shared import text as stringlib
 from quake2.shared.limits import MAX_STRING_CHARS, MAX_STRING_TOKENS
+from quake2.shared.text import parse_token
 
 BUFFER_SIZE = 32768        # the command buffer (and the deferred copy)
 MAX_LINE = 1024            # one command line, as Cbuf_Execute cuts it
@@ -48,7 +48,7 @@ def tokenize_line(text: str) -> tuple[list[str], str]:
             return argv, args
         if len(argv) == 1:
             args = text[cursor:].rstrip("".join(chr(c) for c in range(33)))
-        token, cursor = stringlib.parse_token(text, cursor)
+        token, cursor = parse_token(text, cursor)
         if cursor is None:
             return argv, args
         if len(argv) < MAX_STRING_TOKENS:
@@ -171,7 +171,7 @@ class CommandSystem:
             if in_quote or c != "$":
                 i += 1
                 continue
-            token, end = stringlib.parse_token(text, i + 1)
+            token, end = parse_token(text, i + 1)
             if end is None:
                 i += 1
                 continue

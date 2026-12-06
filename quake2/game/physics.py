@@ -24,10 +24,26 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import edict, local, utils
-from quake2.game.edict import SOLID_BSP, SOLID_NOT
+from quake2.game import edict, utils
+from quake2.game.edict import (
+    FL_FLY,
+    FL_SWIM,
+    FL_TEAMSLAVE,
+    MOVETYPE_BOUNCE,
+    MOVETYPE_FLY,
+    MOVETYPE_FLYMISSILE,
+    MOVETYPE_NOCLIP,
+    MOVETYPE_NONE,
+    MOVETYPE_PUSH,
+    MOVETYPE_STEP,
+    MOVETYPE_STOP,
+    MOVETYPE_TOSS,
+    SOLID_BSP,
+    SOLID_NOT,
+)
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_MONSTERSOLID, MASK_SOLID, MASK_WATER
 from quake2.shared.effects import EF_GIB
@@ -54,12 +70,12 @@ BLOCKED_WALL = 2  # a wall or a step
 BLOCKED_STOP = 4  # stopped dead in a crease
 TRAPPED = BLOCKED_FLOOR | BLOCKED_WALL
 
-PUSHERS = (local.MOVETYPE_PUSH, local.MOVETYPE_STOP)
-NOT_PUSHED = (local.MOVETYPE_PUSH, local.MOVETYPE_STOP, local.MOVETYPE_NONE,
-              local.MOVETYPE_NOCLIP)
-TOSSED = (local.MOVETYPE_TOSS, local.MOVETYPE_BOUNCE, local.MOVETYPE_FLY,
-          local.MOVETYPE_FLYMISSILE)
-FLYING = (local.MOVETYPE_FLY, local.MOVETYPE_FLYMISSILE)
+PUSHERS = (MOVETYPE_PUSH, MOVETYPE_STOP)
+NOT_PUSHED = (MOVETYPE_PUSH, MOVETYPE_STOP, MOVETYPE_NONE,
+              MOVETYPE_NOCLIP)
+TOSSED = (MOVETYPE_TOSS, MOVETYPE_BOUNCE, MOVETYPE_FLY,
+          MOVETYPE_FLYMISSILE)
+FLYING = (MOVETYPE_FLY, MOVETYPE_FLYMISSILE)
 PLANE_Z = 2  # a plane's type when it's level (its normal is along z)
 
 
@@ -203,7 +219,7 @@ def fly_move(game: "Game", ent: Any, time: float, mask: int) -> int:
 def add_gravity(game: "Game", ent: Any) -> None:
     if not ent:
         return
-    ent.velocity[2] -= ent.gravity * game.sv_gravity.value * local.FRAMETIME
+    ent.velocity[2] -= ent.gravity * game.sv_gravity.value * FRAMETIME
 
 
 def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
@@ -355,7 +371,7 @@ def push(game: "Game", pusher: Any, move: Any, amove: Any) -> Any:
         riding = check.groundentity is pusher
         if not riding and (_outside(check, mins, maxs) or not test_entity_position(game, check)):
             continue
-        if pusher.movetype == local.MOVETYPE_PUSH or riding:
+        if pusher.movetype == MOVETYPE_PUSH or riding:
             if not pushed.append(check):
                 continue
             vectors.vector_add(check.s.origin, move, check.s.origin)
@@ -389,7 +405,7 @@ def push(game: "Game", pusher: Any, move: Any, amove: Any) -> Any:
 def physics_pusher(game: "Game", ent: Any) -> None:
     """A team captain moves its whole team, or none of it if one part is
     blocked (and then nothing thinks, and the part's blocked runs)."""
-    if not ent or ent.flags & local.FL_TEAMSLAVE:
+    if not ent or ent.flags & FL_TEAMSLAVE:
         return
     pushed.clear()
     move = np.zeros(3, dtype=np.float32)
@@ -399,8 +415,8 @@ def physics_pusher(game: "Game", ent: Any) -> None:
     while part:
         if not (vectors.vectors_equal(part.velocity, ORIGIN)
                 and vectors.vectors_equal(part.avelocity, ORIGIN)):
-            vectors.vector_scale(part.velocity, local.FRAMETIME, move)
-            vectors.vector_scale(part.avelocity, local.FRAMETIME, amove)
+            vectors.vector_scale(part.velocity, FRAMETIME, move)
+            vectors.vector_scale(part.avelocity, FRAMETIME, amove)
             obstacle = push(game, part, move, amove)
             if obstacle:
                 break
@@ -410,7 +426,7 @@ def physics_pusher(game: "Game", ent: Any) -> None:
         member = ent
         while member:
             if member.nextthink > 0:
-                member.nextthink += local.FRAMETIME
+                member.nextthink += FRAMETIME
             member = member.teamchain
         if part.blocked:
             part.blocked(game, part, obstacle)
@@ -429,8 +445,8 @@ def physics_none(game: "Game", ent: Any) -> None:
 def physics_noclip(game: "Game", ent: Any) -> None:
     if not ent or not run_think(game, ent):
         return
-    vectors.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
-    vectors.vector_ma(ent.s.origin, local.FRAMETIME, ent.velocity, ent.s.origin)
+    vectors.vector_ma(ent.s.angles, FRAMETIME, ent.avelocity, ent.s.angles)
+    vectors.vector_ma(ent.s.origin, FRAMETIME, ent.velocity, ent.s.origin)
     game.gi.linkentity(ent)
 
 
@@ -446,7 +462,7 @@ def physics_toss(game: "Game", ent: Any) -> None:
         return
     run_think(game, ent)
     # entities are often freed by their thinks
-    if not ent.inuse or ent.flags & local.FL_TEAMSLAVE:
+    if not ent.inuse or ent.flags & FL_TEAMSLAVE:
         return
     if ent.velocity[2] > 0:
         ent.groundentity = None
@@ -459,19 +475,19 @@ def physics_toss(game: "Game", ent: Any) -> None:
     check_velocity(game, ent)
     if ent.movetype not in FLYING:
         add_gravity(game, ent)
-    vectors.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
+    vectors.vector_ma(ent.s.angles, FRAMETIME, ent.avelocity, ent.s.angles)
     move = np.zeros(3, dtype=np.float32)
-    vectors.vector_scale(ent.velocity, local.FRAMETIME, move)
+    vectors.vector_scale(ent.velocity, FRAMETIME, move)
     trace = push_entity(game, ent, move)
     if not ent.inuse:
         return
 
     if trace.fraction < 1:
-        backoff = BOUNCE if ent.movetype == local.MOVETYPE_BOUNCE else 1
+        backoff = BOUNCE if ent.movetype == MOVETYPE_BOUNCE else 1
         ent.velocity[:] = clip_velocity(ent.velocity, trace.plane.normal, backoff)
         # at rest on the ground (a bounce only once it's slow)
         if trace.plane.normal[2] > FLOOR_NORMAL:
-            if ent.velocity[2] < BOUNCE_STOP_SPEED or ent.movetype != local.MOVETYPE_BOUNCE:
+            if ent.velocity[2] < BOUNCE_STOP_SPEED or ent.movetype != MOVETYPE_BOUNCE:
                 ent.groundentity = trace.ent
                 ent.groundentity_linkcount = trace.ent.linkcount
                 ent.velocity[:] = ORIGIN
@@ -498,8 +514,8 @@ def physics_toss(game: "Game", ent: Any) -> None:
 def add_rotational_friction(ent: Any) -> None:
     if not ent:
         return
-    vectors.vector_ma(ent.s.angles, local.FRAMETIME, ent.avelocity, ent.s.angles)
-    adjustment = local.FRAMETIME * STOPSPEED * FRICTION
+    vectors.vector_ma(ent.s.angles, FRAMETIME, ent.avelocity, ent.s.angles)
+    adjustment = FRAMETIME * STOPSPEED * FRICTION
     for n in range(3):
         if ent.avelocity[n] > 0:
             ent.avelocity[n] -= adjustment
@@ -514,7 +530,7 @@ def add_rotational_friction(ent: Any) -> None:
 def _vertical_friction(ent: Any, friction: float) -> None:
     speed = abs(ent.velocity[2])
     control = STOPSPEED if speed < STOPSPEED else speed
-    newspeed = speed - (local.FRAMETIME * control * friction)
+    newspeed = speed - (FRAMETIME * control * friction)
     if newspeed < 0:
         newspeed = 0
     newspeed /= speed
@@ -526,7 +542,7 @@ def _ground_friction(ent: Any) -> None:
     speed = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1])
     if speed:
         control = STOPSPEED if speed < STOPSPEED else speed
-        newspeed = speed - local.FRAMETIME * control * FRICTION
+        newspeed = speed - FRAMETIME * control * FRICTION
         if newspeed < 0:
             newspeed = 0
         newspeed /= speed
@@ -549,21 +565,21 @@ def physics_step(game: "Game", ent: Any) -> None:
         add_rotational_friction(ent)
 
     hitsound = False
-    if (not was_on_ground and not ent.flags & local.FL_FLY
-            and not (ent.flags & local.FL_SWIM and ent.waterlevel > 2)):
+    if (not was_on_ground and not ent.flags & FL_FLY
+            and not (ent.flags & FL_SWIM and ent.waterlevel > 2)):
         if ent.velocity[2] < game.sv_gravity.value * -0.1:
             hitsound = True
         if ent.waterlevel == 0:
             add_gravity(game, ent)
     # fliers and swimmers given a vertical speed are slowed
-    if ent.flags & local.FL_FLY and ent.velocity[2] != 0:
+    if ent.flags & FL_FLY and ent.velocity[2] != 0:
         _vertical_friction(ent, FRICTION / 3)
-    if ent.flags & local.FL_SWIM and ent.velocity[2] != 0:
+    if ent.flags & FL_SWIM and ent.velocity[2] != 0:
         _vertical_friction(ent, WATERFRICTION * ent.waterlevel)
 
     if ent.velocity[2] or ent.velocity[1] or ent.velocity[0]:
         # friction on the ground (a dead monster not wholly on it slides)
-        if was_on_ground or ent.flags & (local.FL_SWIM | local.FL_FLY):
+        if was_on_ground or ent.flags & (FL_SWIM | FL_FLY):
             if not (ent.health <= 0.0 and not m_move.check_bottom(game, ent)):
                 _ground_friction(ent)
         if ent.svflags & edict.SVF_MONSTER:
@@ -571,7 +587,7 @@ def physics_step(game: "Game", ent: Any) -> None:
         else:
             mask = MASK_SOLID
         old_origin = np.array(ent.s.origin, dtype=np.float32)
-        fly_move(game, ent, local.FRAMETIME, mask)
+        fly_move(game, ent, FRAMETIME, mask)
         # Yamagi's: a move that ends in the world (dead parasites fell
         # through it into the void) is undone
         if not vectors.vectors_equal(ent.s.origin, old_origin):
@@ -596,11 +612,11 @@ def run_entity(game: "Game", ent: Any) -> None:
     movetype = int(ent.movetype)
     if movetype in PUSHERS:
         physics_pusher(game, ent)
-    elif movetype == local.MOVETYPE_NONE:
+    elif movetype == MOVETYPE_NONE:
         physics_none(game, ent)
-    elif movetype == local.MOVETYPE_NOCLIP:
+    elif movetype == MOVETYPE_NOCLIP:
         physics_noclip(game, ent)
-    elif movetype == local.MOVETYPE_STEP:
+    elif movetype == MOVETYPE_STEP:
         physics_step(game, ent)
     elif movetype in TOSSED:
         physics_toss(game, ent)
@@ -608,5 +624,5 @@ def run_entity(game: "Game", ent: Any) -> None:
         # Yamagi's: a bad movetype is reported and made none
         game.gi.dprintf("%s:%d has bad movetype: %d\n", ent.classname, ent.s.number,
                         ent.movetype)
-        ent.movetype = local.MOVETYPE_NONE
+        ent.movetype = MOVETYPE_NONE
         physics_none(game, ent)

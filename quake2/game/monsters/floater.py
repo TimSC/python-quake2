@@ -11,26 +11,21 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
+from quake2.game.api import SVC_TEMP_ENTITY
 from quake2.game.combat import deal_damage
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
+from quake2.game.damage import DAMAGE_ENERGY, MOD_UNKNOWN
+from quake2.game.edict import MOVETYPE_STEP, MOVETYPE_TOSS, SOLID_BBOX, SVF_DEADMONSTER
 from quake2.game.gibs import become_explosion1
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    DAMAGE_ENERGY,
-    MELEE_DISTANCE,
-    MOD_UNKNOWN,
-    MOVETYPE_STEP,
-    MOVETYPE_TOSS,
-    SVC_TEMP_ENTITY,
-)
 from quake2.game.monsters import ai, floater_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
+from quake2.game.monsters.info import AI_STAND_GROUND, MELEE_DISTANCE, RANGE_MELEE
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.shots import fire_hit
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source
-from quake2.game.weapon import fire_hit
 from quake2.shared import vectors
 from quake2.shared.effects import EF_HYPERBLASTER, TempEvent
 from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON, Multicast
@@ -81,7 +76,7 @@ def floater_fire_blaster(game: "Game", self: Any) -> None:
 def floater_stand(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) <= 0.5:
+    if random(game) <= 0.5:
         self.monsterinfo.currentmove = floater_move_stand1
     else:
         self.monsterinfo.currentmove = floater_move_stand2
@@ -128,7 +123,7 @@ def floater_zap(game: "Game", self: Any) -> None:
     game.gi.write_byte(1)
     # sparks
     game.gi.multicast(origin, Multicast.PVS)
-    if (ai.ai_range(self, self.enemy) == local.RANGE_MELEE and ai.infront(self, self.enemy)
+    if (ai.ai_range(self, self.enemy) == RANGE_MELEE and ai.infront(self, self.enemy)
         and ai.visible(game, self, self.enemy)):
         deal_damage(game, self.enemy, self, self, dir, self.enemy.s.origin, ORIGIN,
                     5 + game.random.randk() % 6, -10, DAMAGE_ENERGY, MOD_UNKNOWN)
@@ -143,7 +138,7 @@ def floater_attack(game: "Game", self: Any) -> None:
 def floater_melee(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         self.monsterinfo.currentmove = floater_move_attack3
     else:
         self.monsterinfo.currentmove = floater_move_attack2
@@ -157,7 +152,7 @@ def floater_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     n = (game.random.randk() + 1) % 3
@@ -215,7 +210,7 @@ def spawn_monster_floater(game: "Game", self: Any) -> None:
     self.monsterinfo.sight = floater_sight
     self.monsterinfo.idle = floater_idle
     game.gi.linkentity(self)
-    if local.random(game) <= 0.5:
+    if random(game) <= 0.5:
         self.monsterinfo.currentmove = floater_move_stand1
     else:
         self.monsterinfo.currentmove = floater_move_stand2

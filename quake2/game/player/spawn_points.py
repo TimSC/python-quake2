@@ -9,12 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import (
-    local,
-    misc,
-    utils,
-)
+from quake2.game import utils
+from quake2.game.entities import misc
 from quake2.game.player import client
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.game_api import DF_SPAWN_FARTHEST
 from quake2.shared.text import caseless_equal
@@ -90,10 +88,10 @@ def spawn_info_player_start(game: "Game", self: Any) -> None:
     if self is None:
         return
     self.think = create_unnamed_spawn
-    self.nextthink = game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
     if game.coop.value and client.mapname_is(game, "security"):
         self.think = create_coop_spots  # one of the gross, ugly, disgusting hacks
-        self.nextthink = game.level.time + local.FRAMETIME
+        self.nextthink = game.level.time + FRAMETIME
 
 
 def spawn_info_player_deathmatch(game: "Game", self: Any) -> None:
@@ -115,7 +113,7 @@ def spawn_info_player_coop(game: "Game", self: Any) -> None:
         return
     if any(client.mapname_is(game, name) for name in COOP_SPOT_FIX_MAPS):
         self.think = fix_coop_spots
-        self.nextthink = game.level.time + local.FRAMETIME
+        self.nextthink = game.level.time + FRAMETIME
 
 
 def spawn_info_player_intermission(game: "Game", self: Any) -> None:

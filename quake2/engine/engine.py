@@ -13,9 +13,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from quake2.engine import protocol
 from quake2.engine.commands import CommandSystem
 from quake2.engine.cvars import CvarRegistry
 from quake2.engine.frame_timing import FrameClock
+from quake2.engine.messages import SizeBuffer
+from quake2.engine.player_movement import PlayerMovement
+from quake2.engine.protocol import ERR_FATAL
+from quake2.shared import rand
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -32,11 +37,6 @@ if TYPE_CHECKING:
     from quake2.platform.system import Platform
     from quake2.server.main import Server
     from quake2.shared.rand import Kiss
-from quake2.engine import protocol
-from quake2.engine.messages import SizeBuffer
-from quake2.engine.player_movement import PlayerMovement
-from quake2.engine.protocol import ERR_FATAL
-from quake2.shared import rand
 
 
 @dataclass(slots=True)

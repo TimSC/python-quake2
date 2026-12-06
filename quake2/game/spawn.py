@@ -15,9 +15,14 @@ from typing import TYPE_CHECKING, Any
 from q2data import FormatError
 from q2data import entities as q2entities
 from q2data.entities import Entity
-from quake2.game import edict, local, utils
+from quake2.game import edict, items, utils
+from quake2.game.edict import FL_TEAMSLAVE, MOVETYPE_PUSH
+from quake2.game.player import client as p_client
+from quake2.game.player import death
+from quake2.game.player import trail as p_trail
 from quake2.game.savegame import savegame
-from quake2.shared import text as stringlib
+from quake2.game.savegame.tables.fields import FieldType
+from quake2.game.state import SKILL_EASY, SKILL_HARD, SKILL_HARDPLUS, SKILL_MEDIUM, reset
 from quake2.shared.limits import (
     CS_CDTRACK,
     CS_LIGHTS,
@@ -28,13 +33,17 @@ from quake2.shared.limits import (
     CS_SKYROTATE,
     CS_STATUSBAR,
 )
+from quake2.shared.text import caseless_equal, parse_float, parse_int
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
-from quake2.game import items
-from quake2.game.player import client as p_client
-from quake2.game.player import death
-from quake2.game.player import trail as p_trail
+
+# edict.spawnflags: where the entity is left out
+SPAWNFLAG_NOT_EASY = 0x00000100
+SPAWNFLAG_NOT_MEDIUM = 0x00000200
+SPAWNFLAG_NOT_HARD = 0x00000400
+SPAWNFLAG_NOT_DEATHMATCH = 0x00000800
+SPAWNFLAG_NOT_COOP = 0x00001000
 
 # each class name's spawn function, by the module that has it (looked up at
 # the first spawn, when every module is loaded; modules in quake2.game);
@@ -48,78 +57,78 @@ SPAWNS: dict[str, tuple[str, str]] = {
     "info_player_deathmatch": ("player.spawn_points", "spawn_info_player_deathmatch"),
     "info_player_coop": ("player.spawn_points", "spawn_info_player_coop"),
     "info_player_intermission": ("player.spawn_points", "spawn_info_player_intermission"),
-    "func_plat": ("func", "spawn_func_plat"),
-    "func_button": ("func", "spawn_func_button"),
-    "func_door": ("doors", "spawn_func_door"),
-    "func_door_secret": ("doors", "spawn_func_door_secret"),
-    "func_door_rotating": ("doors", "spawn_func_door_rotating"),
-    "func_rotating": ("func", "spawn_func_rotating"),
-    "func_train": ("trains", "spawn_func_train"),
-    "func_water": ("doors", "spawn_func_water"),
-    "func_conveyor": ("func", "spawn_func_conveyor"),
-    "func_areaportal": ("misc", "spawn_func_areaportal"),
-    "func_clock": ("clock", "spawn_func_clock"),
-    "func_wall": ("misc", "spawn_func_wall"),
-    "func_object": ("misc", "spawn_func_object"),
-    "func_timer": ("func", "spawn_func_timer"),
-    "func_explosive": ("misc", "spawn_func_explosive"),
-    "func_killbox": ("func", "spawn_func_killbox"),
-    "trigger_always": ("trigger", "spawn_trigger_always"),
-    "trigger_once": ("trigger", "spawn_trigger_once"),
-    "trigger_multiple": ("trigger", "spawn_trigger_multiple"),
-    "trigger_relay": ("trigger", "spawn_trigger_relay"),
-    "trigger_push": ("trigger", "spawn_trigger_push"),
-    "trigger_hurt": ("trigger", "spawn_trigger_hurt"),
-    "trigger_key": ("trigger", "spawn_trigger_key"),
-    "trigger_counter": ("trigger", "spawn_trigger_counter"),
-    "trigger_elevator": ("trains", "spawn_trigger_elevator"),
-    "trigger_gravity": ("trigger", "spawn_trigger_gravity"),
-    "trigger_monsterjump": ("trigger", "spawn_trigger_monsterjump"),
-    "target_temp_entity": ("target", "spawn_target_temp_entity"),
-    "target_speaker": ("target", "spawn_target_speaker"),
-    "target_explosion": ("target", "spawn_target_explosion"),
-    "target_changelevel": ("target", "spawn_target_changelevel"),
-    "target_secret": ("target", "spawn_target_secret"),
-    "target_goal": ("target", "spawn_target_goal"),
-    "target_splash": ("target", "spawn_target_splash"),
-    "target_spawner": ("target", "spawn_target_spawner"),
-    "target_blaster": ("target", "spawn_target_blaster"),
-    "target_crosslevel_trigger": ("target", "spawn_target_crosslevel_trigger"),
-    "target_crosslevel_target": ("target", "spawn_target_crosslevel_target"),
-    "target_laser": ("target", "spawn_target_laser"),
-    "target_help": ("target", "spawn_target_help"),
-    "target_lightramp": ("target", "spawn_target_lightramp"),
-    "target_earthquake": ("target", "spawn_target_earthquake"),
-    "target_character": ("clock", "spawn_target_character"),
-    "target_string": ("clock", "spawn_target_string"),
+    "func_plat": ("entities.func", "spawn_func_plat"),
+    "func_button": ("entities.func", "spawn_func_button"),
+    "func_door": ("entities.doors", "spawn_func_door"),
+    "func_door_secret": ("entities.doors", "spawn_func_door_secret"),
+    "func_door_rotating": ("entities.doors", "spawn_func_door_rotating"),
+    "func_rotating": ("entities.func", "spawn_func_rotating"),
+    "func_train": ("entities.trains", "spawn_func_train"),
+    "func_water": ("entities.doors", "spawn_func_water"),
+    "func_conveyor": ("entities.func", "spawn_func_conveyor"),
+    "func_areaportal": ("entities.misc", "spawn_func_areaportal"),
+    "func_clock": ("entities.clock", "spawn_func_clock"),
+    "func_wall": ("entities.misc", "spawn_func_wall"),
+    "func_object": ("entities.misc", "spawn_func_object"),
+    "func_timer": ("entities.func", "spawn_func_timer"),
+    "func_explosive": ("entities.misc", "spawn_func_explosive"),
+    "func_killbox": ("entities.func", "spawn_func_killbox"),
+    "trigger_always": ("entities.trigger", "spawn_trigger_always"),
+    "trigger_once": ("entities.trigger", "spawn_trigger_once"),
+    "trigger_multiple": ("entities.trigger", "spawn_trigger_multiple"),
+    "trigger_relay": ("entities.trigger", "spawn_trigger_relay"),
+    "trigger_push": ("entities.trigger", "spawn_trigger_push"),
+    "trigger_hurt": ("entities.trigger", "spawn_trigger_hurt"),
+    "trigger_key": ("entities.trigger", "spawn_trigger_key"),
+    "trigger_counter": ("entities.trigger", "spawn_trigger_counter"),
+    "trigger_elevator": ("entities.trains", "spawn_trigger_elevator"),
+    "trigger_gravity": ("entities.trigger", "spawn_trigger_gravity"),
+    "trigger_monsterjump": ("entities.trigger", "spawn_trigger_monsterjump"),
+    "target_temp_entity": ("entities.target", "spawn_target_temp_entity"),
+    "target_speaker": ("entities.target", "spawn_target_speaker"),
+    "target_explosion": ("entities.target", "spawn_target_explosion"),
+    "target_changelevel": ("entities.target", "spawn_target_changelevel"),
+    "target_secret": ("entities.target", "spawn_target_secret"),
+    "target_goal": ("entities.target", "spawn_target_goal"),
+    "target_splash": ("entities.target", "spawn_target_splash"),
+    "target_spawner": ("entities.target", "spawn_target_spawner"),
+    "target_blaster": ("entities.target", "spawn_target_blaster"),
+    "target_crosslevel_trigger": ("entities.target", "spawn_target_crosslevel_trigger"),
+    "target_crosslevel_target": ("entities.target", "spawn_target_crosslevel_target"),
+    "target_laser": ("entities.target", "spawn_target_laser"),
+    "target_help": ("entities.target", "spawn_target_help"),
+    "target_lightramp": ("entities.target", "spawn_target_lightramp"),
+    "target_earthquake": ("entities.target", "spawn_target_earthquake"),
+    "target_character": ("entities.clock", "spawn_target_character"),
+    "target_string": ("entities.clock", "spawn_target_string"),
     "worldspawn": ("spawn", "spawn_worldspawn"),
-    "viewthing": ("misc", "spawn_viewthing"),
-    "light": ("misc", "spawn_light"),
-    "light_mine1": ("props", "spawn_light_mine1"),
-    "light_mine2": ("props", "spawn_light_mine2"),
-    "info_null": ("misc", "spawn_info_null"),
-    "func_group": ("misc", "spawn_info_null"),
-    "info_notnull": ("misc", "spawn_info_notnull"),
-    "path_corner": ("misc", "spawn_path_corner"),
-    "point_combat": ("misc", "spawn_point_combat"),
-    "misc_explobox": ("props", "spawn_misc_explobox"),
-    "misc_banner": ("props", "spawn_misc_banner"),
-    "misc_satellite_dish": ("props", "spawn_misc_satellite_dish"),
-    "misc_gib_arm": ("props", "spawn_misc_gib_arm"),
-    "misc_gib_leg": ("props", "spawn_misc_gib_leg"),
-    "misc_gib_head": ("props", "spawn_misc_gib_head"),
+    "viewthing": ("entities.misc", "spawn_viewthing"),
+    "light": ("entities.misc", "spawn_light"),
+    "light_mine1": ("entities.props", "spawn_light_mine1"),
+    "light_mine2": ("entities.props", "spawn_light_mine2"),
+    "info_null": ("entities.misc", "spawn_info_null"),
+    "func_group": ("entities.misc", "spawn_info_null"),
+    "info_notnull": ("entities.misc", "spawn_info_notnull"),
+    "path_corner": ("entities.misc", "spawn_path_corner"),
+    "point_combat": ("entities.misc", "spawn_point_combat"),
+    "misc_explobox": ("entities.props", "spawn_misc_explobox"),
+    "misc_banner": ("entities.props", "spawn_misc_banner"),
+    "misc_satellite_dish": ("entities.props", "spawn_misc_satellite_dish"),
+    "misc_gib_arm": ("entities.props", "spawn_misc_gib_arm"),
+    "misc_gib_leg": ("entities.props", "spawn_misc_gib_leg"),
+    "misc_gib_head": ("entities.props", "spawn_misc_gib_head"),
     "misc_insane": ("monsters.insane", "spawn_misc_insane"),
-    "misc_deadsoldier": ("props", "spawn_misc_deadsoldier"),
-    "misc_viper": ("props", "spawn_misc_viper"),
-    "misc_viper_bomb": ("props", "spawn_misc_viper_bomb"),
-    "misc_bigviper": ("props", "spawn_misc_bigviper"),
-    "misc_strogg_ship": ("props", "spawn_misc_strogg_ship"),
-    "misc_teleporter": ("misc", "spawn_misc_teleporter"),
-    "misc_teleporter_dest": ("misc", "spawn_misc_teleporter_dest"),
-    "misc_blackhole": ("props", "spawn_misc_blackhole"),
-    "misc_eastertank": ("props", "spawn_misc_eastertank"),
-    "misc_easterchick": ("props", "spawn_misc_easterchick"),
-    "misc_easterchick2": ("props", "spawn_misc_easterchick2"),
+    "misc_deadsoldier": ("entities.props", "spawn_misc_deadsoldier"),
+    "misc_viper": ("entities.props", "spawn_misc_viper"),
+    "misc_viper_bomb": ("entities.props", "spawn_misc_viper_bomb"),
+    "misc_bigviper": ("entities.props", "spawn_misc_bigviper"),
+    "misc_strogg_ship": ("entities.props", "spawn_misc_strogg_ship"),
+    "misc_teleporter": ("entities.misc", "spawn_misc_teleporter"),
+    "misc_teleporter_dest": ("entities.misc", "spawn_misc_teleporter_dest"),
+    "misc_blackhole": ("entities.props", "spawn_misc_blackhole"),
+    "misc_eastertank": ("entities.props", "spawn_misc_eastertank"),
+    "misc_easterchick": ("entities.props", "spawn_misc_easterchick"),
+    "misc_easterchick2": ("entities.props", "spawn_misc_easterchick2"),
     "monster_berserk": ("monsters.berserker", "spawn_monster_berserk"),
     "monster_gladiator": ("monsters.gladiator", "spawn_monster_gladiator"),
     "monster_gunner": ("monsters.gunner", "spawn_monster_gunner"),
@@ -142,20 +151,20 @@ SPAWNS: dict[str, tuple[str, str]] = {
     "monster_boss2": ("monsters.boss2", "spawn_monster_boss2"),
     "monster_boss3_stand": ("monsters.boss3", "spawn_monster_boss3_stand"),
     "monster_jorg": ("monsters.boss31", "spawn_monster_jorg"),
-    "monster_commander_body": ("props", "spawn_monster_commander_body"),
-    "turret_breach": ("turret", "spawn_turret_breach"),
-    "turret_base": ("turret", "spawn_turret_base"),
-    "turret_driver": ("turret", "spawn_turret_driver"),
+    "monster_commander_body": ("entities.props", "spawn_monster_commander_body"),
+    "turret_breach": ("entities.turret", "spawn_turret_breach"),
+    "turret_base": ("entities.turret", "spawn_turret_base"),
+    "turret_driver": ("entities.turret", "spawn_turret_driver"),
 }
 _spawn_functions: dict[str, Callable[["Game", Any], None]] = {}
 
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
-SKILL_FLAGS = ((local.SKILL_EASY, local.SPAWNFLAG_NOT_EASY),
-               (local.SKILL_MEDIUM, local.SPAWNFLAG_NOT_MEDIUM),
-               (local.SKILL_HARD, local.SPAWNFLAG_NOT_HARD),
-               (local.SKILL_HARDPLUS, local.SPAWNFLAG_NOT_HARD))
-NOT_FLAGS = (local.SPAWNFLAG_NOT_EASY | local.SPAWNFLAG_NOT_MEDIUM | local.SPAWNFLAG_NOT_HARD
-             | local.SPAWNFLAG_NOT_COOP | local.SPAWNFLAG_NOT_DEATHMATCH)
+SKILL_FLAGS = ((SKILL_EASY, SPAWNFLAG_NOT_EASY),
+               (SKILL_MEDIUM, SPAWNFLAG_NOT_MEDIUM),
+               (SKILL_HARD, SPAWNFLAG_NOT_HARD),
+               (SKILL_HARDPLUS, SPAWNFLAG_NOT_HARD))
+NOT_FLAGS = (SPAWNFLAG_NOT_EASY | SPAWNFLAG_NOT_MEDIUM | SPAWNFLAG_NOT_HARD
+             | SPAWNFLAG_NOT_COOP | SPAWNFLAG_NOT_DEATHMATCH)
 
 
 def _spawn_function(classname: str) -> Callable[["Game", Any], None] | None:
@@ -222,7 +231,7 @@ def parse_field(game: "Game", key: str, value: str, ent: Any) -> None:
     for part in path[:-1]:
         target = getattr(target, part)
     name = path[-1] if path else None
-    kind = local.FieldType
+    kind = FieldType
     if field.type == kind.LSTRING:
         setattr(target, name, new_string(value))
     elif field.type == kind.VECTOR:
@@ -236,21 +245,21 @@ def parse_field(game: "Game", key: str, value: str, ent: Any) -> None:
             game.gi.dprintf("%s: entity %d: incomplete '%s' field\n", "ED_ParseField",
                             ent.s.number, field.name)
     elif field.type == kind.INT:
-        setattr(target, name, stringlib.parse_int(value))
+        setattr(target, name, parse_int(value))
     elif field.type == kind.FLOAT:
-        setattr(target, name, float(stringlib.parse_float(value)))
+        setattr(target, name, float(parse_float(value)))
     elif field.type == kind.ANGLEHACK:
         # "angle": a yaw
         vector = getattr(target, name)
         vector[0] = 0
-        vector[1] = stringlib.parse_float(value)
+        vector[1] = parse_float(value)
         vector[2] = 0
 
 
 def load_fields(game: "Game", entity: Entity, ent: Any) -> None:
     """Sets an edict's fields (and the spawn temporaries) from an entity's
     keys. An empty entity is cleared."""
-    local.reset(game.spawn_temp)
+    reset(game.spawn_temp)
     for key, value in entity.pairs:
         # keys starting with an underscore are the editors' comments
         if not key.startswith("_"):
@@ -260,7 +269,7 @@ def load_fields(game: "Game", entity: Entity, ent: Any) -> None:
 
 
 def _team_members(ent: Any) -> bool:
-    return bool(ent.inuse and ent.team and not ent.flags & local.FL_TEAMSLAVE)
+    return bool(ent.inuse and ent.team and not ent.flags & FL_TEAMSLAVE)
 
 
 def find_teams(game: "Game") -> None:
@@ -285,14 +294,14 @@ def find_teams(game: "Game") -> None:
                 chain.teamchain = other
                 other.teammaster = master
                 chain = other
-                other.flags |= local.FL_TEAMSLAVE
+                other.flags |= FL_TEAMSLAVE
     game.gi.dprintf("%i teams with %i entities.\n", teams, members)
 
 
 def _inhibited(game: "Game", ent: Any) -> bool:
     # left out of deathmatch, or of this skill
     if game.deathmatch.value:
-        return bool(ent.spawnflags & local.SPAWNFLAG_NOT_DEATHMATCH)
+        return bool(ent.spawnflags & SPAWNFLAG_NOT_DEATHMATCH)
     skill = game.skill.value
     return any(skill == level and ent.spawnflags & flag for level, flag in SKILL_FLAGS)
 
@@ -320,7 +329,7 @@ def spawn_entities(game: "Game", mapname: str, entities: str, spawnpoint: str) -
         gi.cvar_forceset("skill", f"{skill_level:f}")
     p_client.save_client_data(game)
 
-    local.reset(level)
+    reset(level)
     for i in range(game.persistent.maxentities):
         game.edicts[i].clear()
     level.mapname = mapname
@@ -335,10 +344,10 @@ def spawn_entities(game: "Game", mapname: str, entities: str, spawnpoint: str) -
         ent = utils.spawn(game) if ent else game.edicts[0]
         load_fields(game, entity, ent)
         # Yamagi's map fix: command's trigger_once *27 isn't left out on hard
-        if (stringlib.caseless_equal(level.mapname, "command")
-                and stringlib.caseless_equal(ent.classname, "trigger_once")
-                and stringlib.caseless_equal(ent.model, "*27")):
-            ent.spawnflags &= ~local.SPAWNFLAG_NOT_HARD
+        if (caseless_equal(level.mapname, "command")
+                and caseless_equal(ent.classname, "trigger_once")
+                and caseless_equal(ent.model, "*27")):
+            ent.spawnflags &= ~SPAWNFLAG_NOT_HARD
         if ent is not game.edicts[0]:
             if _inhibited(game, ent):
                 utils.free_edict(game, ent)
@@ -482,7 +491,7 @@ def spawn_worldspawn(game: "Game", self: Any) -> None:
     gi = game.gi
     st = game.spawn_temp
     level = game.level
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     self.solid = edict.SOLID_BSP
     self.inuse = True  # the world isn't spawned
     self.s.modelindex = 1  # the world's model is always the first

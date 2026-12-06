@@ -11,12 +11,24 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import chase, items, local, spawn, utils
-from quake2.game.local import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
+from quake2.game import chase, items, spawn, utils
+from quake2.game.damage import MOD_SUICIDE
+from quake2.game.edict import ANIM_WAVE, FL_GODMODE, FL_NOTARGET, MOVETYPE_NOCLIP, MOVETYPE_WALK
+from quake2.game.item_flags import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
 from quake2.game.player import death
-from quake2.game.player import frames as player_h
 from quake2.game.player import hud as p_hud
-from quake2.shared import text as stringlib
+from quake2.game.player.frames import (
+    FRAME_flip01,
+    FRAME_flip12,
+    FRAME_point01,
+    FRAME_point12,
+    FRAME_salute01,
+    FRAME_salute11,
+    FRAME_taunt01,
+    FRAME_taunt17,
+    FRAME_wave01,
+    FRAME_wave11,
+)
 from quake2.shared import vectors
 from quake2.shared.game_api import (
     DF_MODELTEAMS,
@@ -30,7 +42,7 @@ from quake2.shared.game_api import (
 from quake2.shared.infostring import value_for_key
 from quake2.shared.limits import CS_ITEMS
 from quake2.shared.movement import PMF_DUCKED, PMF_TIME_TELEPORT
-from quake2.shared.text import caseless_equal
+from quake2.shared.text import caseless_equal, parse_float, parse_int
 from quake2.shared.vectors import ORIGIN
 
 if TYPE_CHECKING:
@@ -44,11 +56,11 @@ PLAYERLIST_MAX = 1400 - 50
 FLOOD_MAX = "10"
 # the waves: the frame before the first, the last frame, and what's printed
 WAVES = (
-    ("flipoff", player_h.FRAME_flip01, player_h.FRAME_flip12),
-    ("salute", player_h.FRAME_salute01, player_h.FRAME_salute11),
-    ("taunt", player_h.FRAME_taunt01, player_h.FRAME_taunt17),
-    ("wave", player_h.FRAME_wave01, player_h.FRAME_wave11),
-    ("point", player_h.FRAME_point01, player_h.FRAME_point12),
+    ("flipoff", FRAME_flip01, FRAME_flip12),
+    ("salute", FRAME_salute01, FRAME_salute11),
+    ("taunt", FRAME_taunt01, FRAME_taunt17),
+    ("wave", FRAME_wave01, FRAME_wave11),
+    ("point", FRAME_point01, FRAME_point12),
 )
 LIST_PREFIXES = {"ammo": "ammo_", "items": "item_", "keys": "key_", "monsters": "monster_",
                  "weapons": "weapon_"}
@@ -178,7 +190,7 @@ def cmd_give(game: "Game", ent: Any) -> None:
 
     if give_all or caseless_equal(gi.argv(1), "health"):
         if gi.argc() == 3:
-            ent.health = max(stringlib.parse_int(gi.argv(2)), 1)
+            ent.health = max(parse_int(gi.argv(2)), 1)
         else:
             ent.health = ent.max_health
         if not give_all:
@@ -220,7 +232,7 @@ def cmd_give(game: "Game", ent: Any) -> None:
     index = game.items.index(item)
     if item.flags & IT_AMMO:
         if gi.argc() == 3:
-            inventory[index] = stringlib.parse_int(gi.argv(2))
+            inventory[index] = parse_int(gi.argv(2))
         else:
             inventory[index] += item.quantity
     else:
@@ -237,11 +249,11 @@ def _toggle_flag(game: "Game", ent: Any, flag: int, name: str) -> None:
 def cmd_noclip(game: "Game", ent: Any) -> None:
     if not ent or _cheats_refused(game, ent):
         return
-    if ent.movetype == local.MOVETYPE_NOCLIP:
-        ent.movetype = local.MOVETYPE_WALK
+    if ent.movetype == MOVETYPE_NOCLIP:
+        ent.movetype = MOVETYPE_WALK
         _print(game, ent, "noclip OFF\n")
     else:
-        ent.movetype = local.MOVETYPE_NOCLIP
+        ent.movetype = MOVETYPE_NOCLIP
         _print(game, ent, "noclip ON\n")
 
 
@@ -384,9 +396,9 @@ def cmd_kill(game: "Game", ent: Any) -> None:
         return
     if game.level.time - ent.client.respawn_time < 5 or ent.client.resp.spectator:
         return
-    ent.flags &= ~local.FL_GODMODE
+    ent.flags &= ~FL_GODMODE
     ent.health = 0
-    game.means_of_death = local.MOD_SUICIDE
+    game.means_of_death = MOD_SUICIDE
     death.player_die(game, ent, ent, ent, 100000, ORIGIN)
 
 
@@ -420,13 +432,13 @@ def cmd_wave(game: "Game", ent: Any) -> None:
     more important."""
     if not ent:
         return
-    gesture = stringlib.parse_int(game.gi.argv(1))
+    gesture = parse_int(game.gi.argv(1))
     client = ent.client
     if client.ps.pmove.pm_flags & PMF_DUCKED:
         return
-    if client.anim_priority > local.ANIM_WAVE:
+    if client.anim_priority > ANIM_WAVE:
         return
-    client.anim_priority = local.ANIM_WAVE
+    client.anim_priority = ANIM_WAVE
     name, first, last = WAVES[gesture] if 0 <= gesture < len(WAVES) else WAVES[-1]
     _print(game, ent, f"{name}\n")
     ent.s.frame = first - 1
@@ -534,9 +546,9 @@ def cmd_teleport(game: "Game", ent: Any) -> None:
     # unlinked, so it doesn't touch anything on the way (linkentity puts it
     # back in the first free slot)
     gi.unlinkentity(ent)
-    ent.s.origin[0] = stringlib.parse_float(gi.argv(1))
-    ent.s.origin[1] = stringlib.parse_float(gi.argv(2))
-    ent.s.origin[2] = stringlib.parse_float(gi.argv(3)) + 10.0
+    ent.s.origin[0] = parse_float(gi.argv(1))
+    ent.s.origin[1] = parse_float(gi.argv(2))
+    ent.s.origin[2] = parse_float(gi.argv(3)) + 10.0
     # still, a moment, for the server and the clients to catch up
     vectors.vector_clear(ent.velocity)
     ent.client.ps.pmove.pm_time = 20
@@ -560,12 +572,12 @@ def cmd_spawnentity(game: "Game", ent: Any) -> None:
         return
     spawned = utils.spawn(game)
     for i in range(3):
-        spawned.s.origin[i] = stringlib.parse_float(gi.argv(2 + i))
+        spawned.s.origin[i] = parse_float(gi.argv(2 + i))
     if argc >= 8:
         for i in range(3):
-            spawned.s.angles[i] = stringlib.parse_float(gi.argv(5 + i))
+            spawned.s.angles[i] = parse_float(gi.argv(5 + i))
     if argc >= 9:
-        spawned.spawnflags = stringlib.parse_int(gi.argv(8))
+        spawned.spawnflags = parse_int(gi.argv(8))
     spawned.classname = gi.argv(1)
     spawn.call_spawn(game, spawned)
 
@@ -752,8 +764,8 @@ IN_GAME: dict[str, Callable[["Game", Any], None]] = {
     "use": lambda game, ent: _inventory_item(game, ent, "use", "Item is not usable.\n"),
     "drop": lambda game, ent: _inventory_item(game, ent, "drop", "Item is not dropable.\n"),
     "give": cmd_give,
-    "god": lambda game, ent: _toggle_flag(game, ent, local.FL_GODMODE, "godmode"),
-    "notarget": lambda game, ent: _toggle_flag(game, ent, local.FL_NOTARGET, "notarget"),
+    "god": lambda game, ent: _toggle_flag(game, ent, FL_GODMODE, "godmode"),
+    "notarget": lambda game, ent: _toggle_flag(game, ent, FL_NOTARGET, "notarget"),
     "noclip": cmd_noclip,
     "inven": cmd_inven,
     "invnext": lambda game, ent: _select_next(game, ent, -1),

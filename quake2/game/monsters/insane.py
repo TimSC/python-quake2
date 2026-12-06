@@ -9,25 +9,26 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_GOOD_GUY,
-    AI_STAND_GROUND,
+from quake2.game.damage import GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_YES,
     DEAD_DEAD,
     FL_FLY,
     FL_NO_KNOCKBACK,
-    GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import insane_frames
 from quake2.game.monsters.ai import ai_move, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, walkmonster_start
+from quake2.game.monsters.info import AI_GOOD_GUY, AI_STAND_GROUND
 from quake2.game.monsters.sounds import Footsteps, Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict
 from quake2.shared.game_api import ATTN_IDLE, CHAN_VOICE
 
@@ -79,7 +80,7 @@ def insane_scream(game: "Game", self: Any) -> None:
 def insane_cross(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) < 0.8:
+    if random(game) < 0.8:
         self.monsterinfo.currentmove = insane_move_cross
     else:
         self.monsterinfo.currentmove = insane_move_struggle_cross
@@ -95,7 +96,7 @@ def insane_walk(game: "Game", self: Any) -> None:
             return
     if self.spawnflags & 4:
         self.monsterinfo.currentmove = insane_move_crawl
-    elif local.random(game) <= 0.5:
+    elif random(game) <= 0.5:
         self.monsterinfo.currentmove = insane_move_walk_normal
     else:
         self.monsterinfo.currentmove = insane_move_walk_insane
@@ -136,7 +137,7 @@ def insane_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
                   1, ATTN_IDLE, 0)
     # suppress screaming and moaning for 1 second so pain sound plays
     self.fly_sound_debounce_time = game.level.time + 1
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     # Don't go into pain frames if crucified.
@@ -161,8 +162,8 @@ def insane_checkdown(game: "Game", self: Any) -> None:
     if self.spawnflags & 32:
         # Always stand
         return
-    if local.random(game) < 0.3:
-        if local.random(game) < 0.5:
+    if random(game) < 0.3:
+        if random(game) < 0.5:
             self.monsterinfo.currentmove = insane_move_uptodown
         else:
             self.monsterinfo.currentmove = insane_move_jumpdown
@@ -174,7 +175,7 @@ def insane_checkup(game: "Game", self: Any) -> None:
         return
     if (self.spawnflags & 4) and (self.spawnflags & 16):
         return
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         self.monsterinfo.currentmove = insane_move_downtoup
 
 
@@ -187,7 +188,7 @@ def insane_stand(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_STAND_GROUND
     elif (self.spawnflags & 4) and (self.spawnflags & 16):
         self.monsterinfo.currentmove = insane_move_down
-    elif local.random(game) < 0.5:
+    elif random(game) < 0.5:
         self.monsterinfo.currentmove = insane_move_stand_normal
     else:
         self.monsterinfo.currentmove = insane_move_stand_insane

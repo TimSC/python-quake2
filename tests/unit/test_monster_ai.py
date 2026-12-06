@@ -12,7 +12,8 @@ from quake2.shared.contents import CONTENTS_WATER
 from quake2.shared.vectors import YAW
 from quake2.game import main
 from quake2.game.monsters import ai, common
-from quake2.game import local
+from quake2.game.edict import FL_INWATER, FL_NOTARGET, FL_SWIM
+from quake2.game.monsters.info import AI_BRUTAL, AI_GOOD_GUY, AI_SOUND_TARGET, AS_MISSILE, EnemyCheck, RANGE_NEAR
 from quake2.game.monsters.animation import Move, frames
 
 
@@ -74,7 +75,7 @@ def test_an_ambush_monster_waits_to_see_a_player(world):
     assert not ai.find_target(main.game, ambusher)
     world.gi.trace = lambda *a: world.clear
     assert ai.find_target(main.game, ambusher)
-    assert ambusher.enemy is noise and ambusher.monsterinfo.aiflags & local.AI_SOUND_TARGET
+    assert ambusher.enemy is noise and ambusher.monsterinfo.aiflags & AI_SOUND_TARGET
     assert seen == []  # no sight sound for a sound
 
 
@@ -96,12 +97,12 @@ def test_a_monster_sees_a_player_in_front(world):
 
 
 def test_good_guys_and_notarget(world):
-    player = entity(client=object(), flags=local.FL_NOTARGET)
+    player = entity(client=object(), flags=FL_NOTARGET)
     world.level.sight_client = player
     assert not ai.find_target(main.game, entity())
     player.flags = 0
     good = entity()
-    good.monsterinfo.aiflags = local.AI_GOOD_GUY
+    good.monsterinfo.aiflags = AI_GOOD_GUY
     assert not ai.find_target(main.game, good)
 
 
@@ -112,14 +113,14 @@ def test_the_default_checkattack(world, monkeypatch, skill, attack):
     monster = entity(enemy=enemy)
     monster.monsterinfo.attack = lambda game, e: None
     world.gi.trace = lambda *a: SimpleNamespace(fraction=1.0, ent=enemy)
-    monkeypatch.setattr(main.game, "last_check", local.EnemyCheck(range=local.RANGE_NEAR))
+    monkeypatch.setattr(main.game, "last_check", EnemyCheck(range=RANGE_NEAR))
     # near: a 0.1 chance, halved in easy and doubled on hard
-    monkeypatch.setattr(ai.local, "random", lambda game: 0.15)
+    monkeypatch.setattr(ai, "random", lambda game: 0.15)
     assert ai.check_attack(main.game, monster) == (skill >= 2)
-    monkeypatch.setattr(ai.local, "random", lambda game: 0.07)
+    monkeypatch.setattr(ai, "random", lambda game: 0.07)
     monster.monsterinfo.attack_finished = 0.0
     assert ai.check_attack(main.game, monster) == attack
-    assert (monster.monsterinfo.attack_state == local.AS_MISSILE) == attack
+    assert (monster.monsterinfo.attack_state == AS_MISSILE) == attack
 
 
 def test_a_dead_enemy_is_forgotten(world):
@@ -130,7 +131,7 @@ def test_a_dead_enemy_is_forgotten(world):
     assert monster.enemy is None and stood == [monster]
     assert monster.monsterinfo.pausetime > 1e7  # stands until it sees something
     brutal = entity(enemy=entity(health=-50))
-    brutal.monsterinfo.aiflags = local.AI_BRUTAL
+    brutal.monsterinfo.aiflags = AI_BRUTAL
     assert not ai.enemy_is_dead(main.game,
                                 brutal)  # a brutal monster keeps at a corpse till it's gibs
 
@@ -151,13 +152,13 @@ def test_drowning_by_the_second(world, monkeypatch):
                         lambda game, target, inflictor, attacker, *a: hurt.append((inflictor,
                                                                                    a[3])))
     monkeypatch.setattr(main.game, "edicts", ["world"], raising=False)
-    ent = entity(waterlevel=3, air_finished=4.5, flags=local.FL_INWATER,
+    ent = entity(waterlevel=3, air_finished=4.5, flags=FL_INWATER,
                  watertype=CONTENTS_WATER)
     common.world_effects(main.game, ent)
     assert hurt == [("world", 12)] and ent.pain_debounce_time == 11.0
     common.world_effects(main.game, ent)
     assert len(hurt) == 1  # a second between
-    fish = entity(flags=local.FL_SWIM | local.FL_INWATER, waterlevel=0, air_finished=0.0)
+    fish = entity(flags=FL_SWIM | FL_INWATER, waterlevel=0, air_finished=0.0)
     common.world_effects(main.game, fish)
     assert hurt[-1] == ("world", 15)  # out of water, at most 15
 

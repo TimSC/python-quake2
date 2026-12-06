@@ -11,21 +11,21 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_BRUTAL,
-    AI_STAND_GROUND,
-    DAMAGE_YES,
-    DEAD_DEAD,
+from quake2.game.damage import (
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
     GIB_METALLIC,
     GIB_ORGANIC,
+)
+from quake2.game.edict import (
+    DAMAGE_YES,
+    DEAD_DEAD,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, tank_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
@@ -35,7 +35,10 @@ from quake2.game.monsters.common import (
     monster_fire_rocket,
     walkmonster_start,
 )
+from quake2.game.monsters.info import AI_BRUTAL, AI_STAND_GROUND
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARD, SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source, vector_to_angles
 from quake2.shared import vectors
 from quake2.shared.effects import EF_BLASTER
@@ -128,17 +131,17 @@ def tank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
     if game.level.time < self.pain_debounce_time:
         return
     if damage <= 30:
-        if local.random(game) > 0.2:
+        if random(game) > 0.2:
             return
     # If hard or nightmare, don't go into pain while attacking
-    if game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= SKILL_HARD:
         if tank_frames.FRAME_attak301 <= self.s.frame <= tank_frames.FRAME_attak330:
             return
         if tank_frames.FRAME_attak101 <= self.s.frame <= tank_frames.FRAME_attak116:
             return
     self.pain_debounce_time = game.level.time + 3
     game.gi.sound(self, CHAN_VOICE, sounds.pain, 1, ATTN_NORM, 0)
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 30:
@@ -229,10 +232,10 @@ def tank_machine_gun(game: "Game", self: Any) -> None:
 def tank_reattack_blaster(game: "Game", self: Any) -> None:
     if not self:
         return
-    if game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= SKILL_HARD:
         if ai.visible(game, self, self.enemy):
             if self.enemy.health > 0:
-                if local.random(game) <= 0.6:
+                if random(game) <= 0.6:
                     self.monsterinfo.currentmove = tank_move_reattack_blast
                     return
     self.monsterinfo.currentmove = tank_move_attack_post_blast
@@ -249,10 +252,10 @@ def tank_refire_rocket(game: "Game", self: Any) -> None:
     if not self:
         return
     # Only on hard or nightmare
-    if game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= SKILL_HARD:
         if self.enemy.health > 0:
             if ai.visible(game, self, self.enemy):
-                if local.random(game) <= 0.4:
+                if random(game) <= 0.4:
                     self.monsterinfo.currentmove = tank_move_attack_fire_rocket
                     return
     self.monsterinfo.currentmove = tank_move_attack_post_rocket
@@ -274,7 +277,7 @@ def tank_attack(game: "Game", self: Any) -> None:
         return
     vectors.vector_subtract(self.enemy.s.origin, self.s.origin, vec)
     range = vectors.vector_length(vec)
-    r = local.random(game)
+    r = random(game)
     if range <= 125:
         if r < 0.4:
             self.monsterinfo.currentmove = tank_move_attack_chain

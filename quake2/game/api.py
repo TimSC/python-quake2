@@ -11,6 +11,14 @@ from typing import Any
 
 GAME_API_VERSION = 3
 
+# the protocol's bytes the game writes into messages
+SVC_MUZZLEFLASH = 1
+SVC_MUZZLEFLASH2 = 2
+SVC_TEMP_ENTITY = 3
+SVC_LAYOUT = 4
+SVC_INVENTORY = 5
+SVC_STUFFTEXT = 11
+
 
 @dataclass(slots=True)
 class GameImports:

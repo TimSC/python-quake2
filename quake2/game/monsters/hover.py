@@ -11,23 +11,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX
+from quake2.game.damage import GIB_ORGANIC
+from quake2.game.edict import DAMAGE_YES, DEAD_DEAD, MOVETYPE_STEP, MOVETYPE_TOSS, SOLID_BBOX
 from quake2.game.gibs import become_explosion1, throw_gib, throw_head
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    DAMAGE_YES,
-    DEAD_DEAD,
-    FRAMETIME,
-    GIB_ORGANIC,
-    MOVETYPE_STEP,
-    MOVETYPE_TOSS,
-)
 from quake2.game.monsters import ai, hover_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import flymonster_start, monster_fire_blaster
+from quake2.game.monsters.info import AI_STAND_GROUND
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import FRAMETIME, SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source
 from quake2.shared import vectors
 from quake2.shared.effects import EF_HYPERBLASTER
@@ -50,7 +44,7 @@ def hover_sight(game: "Game", self: Any, other: Any) -> None:
 
 
 def hover_search(game: "Game", self: Any) -> None:
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
@@ -61,7 +55,7 @@ def hover_reattack(game: "Game", self: Any) -> None:
         return
     if self.enemy.health > 0:
         if ai.visible(game, self, self.enemy):
-            if local.random(game) <= 0.6:
+            if random(game) <= 0.6:
                 self.monsterinfo.currentmove = hover_move_attack1
                 return
     self.monsterinfo.currentmove = hover_move_end_attack
@@ -128,11 +122,11 @@ def hover_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 25:
-        if local.random(game) < 0.5:
+        if random(game) < 0.5:
             game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = hover_move_pain3
         else:
@@ -182,7 +176,7 @@ def hover_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     if self.deadflag == DEAD_DEAD:
         return
     # regular death
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.death1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)

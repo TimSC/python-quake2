@@ -7,10 +7,11 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.game import func, items, main
-from quake2.game import doors
-from quake2.game import movers
-from quake2.game import local
+from quake2.game import items, main
+from quake2.game.entities import func
+from quake2.game.entities import doors
+from quake2.game.entities import movers
+from quake2.game.state import GameLocals, LevelLocals, TAG_GAME, TAG_LEVEL, reset
 from quake2.game.edict import Edict, GameClient
 from quake2.game.monsters import soldier
 from quake2.game.savegame import savegame
@@ -31,9 +32,9 @@ def game(monkeypatch, tmp_path):
                          linkentity=lambda ent: None, error=error, dprintf=lambda *a: None,
                          cvar_forceset=lambda name, value: None)
     edicts = [Edict() for _ in range(8)]
-    state = local.GameLocals(maxclients=1, maxentities=8, clients=[GameClient()])
+    state = GameLocals(maxclients=1, maxentities=8, clients=[GameClient()])
     for name, value in (("gi", gi), ("edicts", edicts), ("persistent", state),
-                        ("level", local.LevelLocals()),
+                        ("level", LevelLocals()),
                         ("exports", SimpleNamespace(num_edicts=4, edicts=edicts, max_edicts=8)),
                         ("maxclients", SimpleNamespace(value=1)),
                         ("maxentities", SimpleNamespace(value=8))):
@@ -66,11 +67,11 @@ def test_a_level_read_back(game):
     savegame.write_level(main.game, path)
     for ent in main.game.edicts:
         ent.clear()
-    local.reset(main.game.level)
+    reset(main.game.level)
     savegame.read_level(main.game, path)
 
     door, target = main.game.edicts[2], main.game.edicts[3]
-    assert game.freed == [local.TAG_LEVEL]
+    assert game.freed == [TAG_LEVEL]
     assert door.inuse and door.classname == "func_door" and door.target == "gate"
     assert list(door.s.origin) == [1.5, -2, 300] and door.speed == 200.0
     assert door.think is movers.move_done and door.moveinfo.endfunc is doors.door_hit_top
@@ -87,7 +88,7 @@ def test_a_game_read_back(game):
     client = main.game.persistent.clients[0]
     client.pers.netname = "Player"
     client.pers.weapon = items.find_item(main.game, "Shotgun")
-    client.pers.inventory[local.item_index(main.game, items.find_item(main.game, "Shells"))] = 25
+    client.pers.inventory[main.game.items.index(items.find_item(main.game, "Shells"))] = 25
     client.resp.coop_respawn.weapon = items.find_item(main.game, "Blaster")
     main.game.persistent.helpmessage1 = "Find the exit"
 
@@ -98,13 +99,13 @@ def test_a_game_read_back(game):
     savegame.read_game(main.game, path)
 
     client = main.game.persistent.clients[0]
-    assert game.freed == [local.TAG_GAME]
+    assert game.freed == [TAG_GAME]
     assert main.game.persistent.helpmessage1 == "Find the exit" and main.game.persistent.autosaved
     assert client.pers.netname == "Player" and client.pers.weapon is items.find_item(main.game, "Shotgun")
-    assert client.pers.inventory[local.item_index(main.game, items.find_item(main.game, "Shells"))] == 25
+    assert client.pers.inventory[main.game.items.index(items.find_item(main.game, "Shells"))] == 25
     # the coop respawn's weapon, since the third version of the save games
     assert client.resp.coop_respawn.weapon is items.find_item(main.game, "Blaster")
-    assert client.ammo_index == local.item_index(main.game, items.find_item(main.game, "Shells"))
+    assert client.ammo_index == main.game.items.index(items.find_item(main.game, "Shells"))
 
 
 def test_an_incompatible_save_is_refused(game):

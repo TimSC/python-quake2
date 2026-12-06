@@ -11,26 +11,30 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    DAMAGE_NO,
-    DEAD_DEAD,
+from quake2.game.api import SVC_TEMP_ENTITY
+from quake2.game.damage import (
     DEFAULT_BULLET_HSPREAD,
     DEFAULT_BULLET_VSPREAD,
     GIB_METALLIC,
     GIB_ORGANIC,
+)
+from quake2.game.edict import (
+    DAMAGE_NO,
+    DEAD_DEAD,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    SVC_TEMP_ENTITY,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, supertank_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import monster_fire_bullet, monster_fire_rocket, walkmonster_start
+from quake2.game.monsters.info import AI_STAND_GROUND
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARD, SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source
 from quake2.shared import vectors
 from quake2.shared.effects import TempEvent
@@ -61,7 +65,7 @@ def tread_sound(game: "Game", self: Any) -> None:
 def supertank_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
@@ -98,7 +102,7 @@ def supertank_reattack1(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
-        if local.random(game) < 0.9:
+        if random(game) < 0.9:
             self.monsterinfo.currentmove = supertank_move_attack1
         else:
             self.monsterinfo.currentmove = supertank_move_end_attack1
@@ -115,14 +119,14 @@ def supertank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int
         return
     # Lessen the chance of him going into his pain frames
     if damage <= 25:
-        if local.random(game) < 0.2:
+        if random(game) < 0.2:
             return
     # Don't go into pain if he's firing his rockets
-    if game.skill.value >= local.SKILL_HARD:
+    if game.skill.value >= SKILL_HARD:
         if supertank_frames.FRAME_attak2_1 <= self.s.frame <= supertank_frames.FRAME_attak2_14:
             return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 10:
@@ -196,7 +200,7 @@ def supertank_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_attack1
     else:
         # fire rockets more often at distance
-        if local.random(game) < 0.3:
+        if random(game) < 0.3:
             self.monsterinfo.currentmove = supertank_move_attack1
         else:
             self.monsterinfo.currentmove = supertank_move_attack2

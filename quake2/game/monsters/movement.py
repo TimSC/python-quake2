@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local, utils
+from quake2.game import utils
+from quake2.game.edict import FL_FLY, FL_PARTIALGROUND, FL_SWIM
+from quake2.game.monsters.info import AI_NOSTEP
 from quake2.shared import vectors
 from quake2.shared.contents import CONTENTS_SOLID, MASK_MONSTERSOLID, MASK_WATER
 from quake2.shared.vectors import ORIGIN, YAW, angle_mod
@@ -93,7 +95,7 @@ def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> 
             if ent.goalentity.client:
                 if dz > 40:
                     neworg[2] -= 8
-                if not (ent.flags & local.FL_SWIM and ent.waterlevel < 2) and dz < 30:
+                if not (ent.flags & FL_SWIM and ent.waterlevel < 2) and dz < 30:
                     neworg[2] += 8
             elif dz > 8:
                 neworg[2] -= 8
@@ -105,10 +107,10 @@ def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> 
                 neworg[2] += dz
         trace = gi.trace(ent.s.origin, ent.mins, ent.maxs, neworg, ent, MASK_MONSTERSOLID)
         # flyers don't go into water, swimmers don't leave it
-        if ent.flags & local.FL_FLY and not ent.waterlevel:
+        if ent.flags & FL_FLY and not ent.waterlevel:
             if _contents_below(game, ent, trace) & MASK_WATER:
                 return False
-        if ent.flags & local.FL_SWIM and ent.waterlevel < 2:
+        if ent.flags & FL_SWIM and ent.waterlevel < 2:
             if not (_contents_below(game, ent, trace) & MASK_WATER):
                 return False
         if trace.fraction == 1:
@@ -131,10 +133,10 @@ def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
     end = [0.0, 0.0, 0.0]
     vectors.vector_copy(ent.s.origin, oldorg)
     vectors.vector_add(ent.s.origin, move, neworg)
-    if ent.flags & (local.FL_SWIM | local.FL_FLY):
+    if ent.flags & (FL_SWIM | FL_FLY):
         return _fly_step(game, ent, move, neworg, relink)
     # down from a step above where it wants to be
-    stepsize = STEPSIZE if not (ent.monsterinfo.aiflags & local.AI_NOSTEP) else 1
+    stepsize = STEPSIZE if not (ent.monsterinfo.aiflags & AI_NOSTEP) else 1
     neworg[2] += stepsize
     vectors.vector_copy(neworg, end)
     end[2] -= stepsize * 2
@@ -149,7 +151,7 @@ def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
     if ent.waterlevel == 0 and _contents_below(game, ent, trace) & MASK_WATER:
         return False  # not into water
     if trace.fraction == 1:
-        if ent.flags & local.FL_PARTIALGROUND:
+        if ent.flags & FL_PARTIALGROUND:
             # the ground went from under it: it falls
             vectors.vector_add(ent.s.origin, move, ent.s.origin)
             _relink(game, ent, relink)
@@ -158,13 +160,13 @@ def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
         return False  # off an edge
     vectors.vector_copy(trace.endpos, ent.s.origin)
     if not check_bottom(game, ent):
-        if ent.flags & local.FL_PARTIALGROUND:
+        if ent.flags & FL_PARTIALGROUND:
             # most of the floor went from under it, and it's getting off
             _relink(game, ent, relink)
             return True
         vectors.vector_copy(oldorg, ent.s.origin)
         return False
-    ent.flags &= ~local.FL_PARTIALGROUND
+    ent.flags &= ~FL_PARTIALGROUND
     ent.groundentity = trace.ent
     ent.groundentity_linkcount = trace.ent.linkcount
     _relink(game, ent, relink)
@@ -256,7 +258,7 @@ def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
     actor.ideal_yaw = olddir
     # a bridge pulled out from under it can leave it nowhere to stand
     if not check_bottom(game, actor):
-        actor.flags |= local.FL_PARTIALGROUND
+        actor.flags |= FL_PARTIALGROUND
 
 
 def close_enough(ent: Any, goal: Any, dist: float) -> bool:
@@ -272,7 +274,7 @@ def move_to_goal(game: "Game", ent: Any, dist: float) -> None:
     if not ent:
         return
     goal = ent.goalentity
-    if not ent.groundentity and not (ent.flags & (local.FL_FLY | local.FL_SWIM)):
+    if not ent.groundentity and not (ent.flags & (FL_FLY | FL_SWIM)):
         return
     if ent.enemy and close_enough(ent, ent.enemy, dist):
         return  # the next step would hit the enemy
@@ -286,6 +288,6 @@ def walk_move(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
     """A step along yaw; False if something's in the way."""
     if not ent:
         return False
-    if not ent.groundentity and not (ent.flags & (local.FL_FLY | local.FL_SWIM)):
+    if not ent.groundentity and not (ent.flags & (FL_FLY | FL_SWIM)):
         return False
     return move_step(game, ent, _step_vector(yaw, dist), True)

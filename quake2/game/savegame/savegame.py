@@ -22,13 +22,13 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 import numpy as np
 
-from quake2.game import commands, edict, items, local
-from quake2.game.local import FieldType
+from quake2.game import commands, edict, items
 from quake2.game.player import client as p_client
 from quake2.game.savegame import layout
 from quake2.game.savegame.tables import fields, functions, names
+from quake2.game.savegame.tables.fields import FFL_NOSPAWN, FieldType
+from quake2.game.state import BODY_QUEUE_SIZE, GAMEVERSION, TAG_GAME, TAG_LEVEL
 from quake2.shared import build
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import (
     CVAR_ARCHIVE,
     CVAR_LATCH,
@@ -38,6 +38,7 @@ from quake2.shared.game_api import (
 )
 from quake2.shared.infostring import MAX_INFO_STRING
 from quake2.shared.limits import MAX_ITEMS, MAX_QPATH
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -92,7 +93,7 @@ CVARS = (
     ("sv_gravity", "sv_gravity", "800", 0),
     ("dedicated", "dedicated", "0", CVAR_NOSET),
     ("sv_cheats", "cheats", "0", LATCHED_INFO),
-    (None, "gamename", local.GAMEVERSION, LATCHED_INFO),
+    (None, "gamename", GAMEVERSION, LATCHED_INFO),
     (None, "gamedate", build.BUILD_DATE, LATCHED_INFO),
     ("maxclients", "maxclients", "4", LATCHED_INFO),
     ("maxspectators", "maxspectators", "4", CVAR_SERVERINFO),
@@ -166,13 +167,13 @@ def _open(game: "Game", filename: str, mode: str, caller: str) -> BinaryIO | Non
 
 def find_spawntemp_field(key: str) -> Any:
     """A map key that's a spawn temporary (game.spawn_temp), or None."""
-    return next((f for f in fields.SPAWN_TEMP if stringlib.caseless_equal(f.name, key)), None)
+    return next((f for f in fields.SPAWN_TEMP if caseless_equal(f.name, key)), None)
 
 
 def find_spawn_field(key: str) -> Any:
     """A map key that's an entity's field, or None."""
     return next((f for f in fields.ENTITY
-                 if not f.flags & local.FFL_NOSPAWN and stringlib.caseless_equal(f.name, key)),
+                 if not f.flags & FFL_NOSPAWN and caseless_equal(f.name, key)),
                 None)
 
 
@@ -202,7 +203,7 @@ def init_game(game: "Game") -> None:
     state."""
     gi = game.gi
     gi.dprintf("Game is starting up.\n")
-    gi.dprintf("Game is %s built on %s.\n", local.GAMEVERSION, build.BUILD_DATE)
+    gi.dprintf("Game is %s built on %s.\n", GAMEVERSION, build.BUILD_DATE)
     for attribute, name, default, flags in CVARS:
         cvar = gi.cvar(name, default, flags)
         if attribute:
@@ -524,7 +525,7 @@ def _read_struct(game: "Game", f: BinaryIO, obj: Any, sd: StructDef, save_ver: i
 
 def _write_header(game: "Game", f: BinaryIO) -> None:
     header = bytearray(layout.LAYOUT[HEADER]["size"])
-    values = (SAVEGAMEVER, local.GAMEVERSION, build.YQ2OSTYPE, build.YQ2ARCH)
+    values = (SAVEGAMEVER, GAMEVERSION, build.YQ2OSTYPE, build.YQ2ARCH)
     for name, value in zip(HEADER_FIELDS, values, strict=True):
         offset = _field_offset(HEADER, name)
         # as the C's Q_strlcpy(..., sizeof - 1)
@@ -550,7 +551,7 @@ def _incompatibility(header: dict[str, str], save_ver: int) -> str | None:
     # case isn't ported)
     os_type, arch = (OSTYPE_1, ARCH_1) if save_ver == 1 else (build.YQ2OSTYPE,
                                                               build.YQ2ARCH)
-    if header["game"] != local.GAMEVERSION:
+    if header["game"] != GAMEVERSION:
         return "Savegame from another game.so."
     if header["os"] != os_type:
         return "Savegame from another os."
@@ -612,7 +613,7 @@ def _sanitize_game(game: "Game") -> None:
 
 
 def read_game(game: "Game", filename: str) -> None:
-    game.gi.free_tags(local.TAG_GAME)
+    game.gi.free_tags(TAG_GAME)
     f = _open(game, filename, "rb", "ReadGame")
     if f is None:
         return
@@ -654,7 +655,7 @@ def _sanitize_level(game: "Game") -> None:
     level.mapname = level.mapname[:MAX_QPATH - 1]
     level.nextmap = level.nextmap[:MAX_QPATH - 1]
     level.pic_health = game.gi.imageindex("i_health")
-    level.body_que %= local.BODY_QUEUE_SIZE
+    level.body_que %= BODY_QUEUE_SIZE
 
 
 def read_level(game: "Game", filename: str) -> None:
@@ -665,7 +666,7 @@ def read_level(game: "Game", filename: str) -> None:
         return
     gi = game.gi
     with f:
-        gi.free_tags(local.TAG_LEVEL)
+        gi.free_tags(TAG_LEVEL)
         for ent in game.edicts:
             ent.clear()
         game.exports.num_edicts = int(game.maxclients.value) + 1

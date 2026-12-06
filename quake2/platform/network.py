@@ -28,8 +28,8 @@ from quake2.engine.protocol import (
     NetAddressType,
     NetSource,
 )
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_NOSET
+from quake2.shared.text import caseless_equal
 
 if TYPE_CHECKING:
     from quake2.engine.engine import Engine
@@ -332,7 +332,7 @@ class Network:
     def _socket(self, interface: str, port: int, source: NetSource,
                 family: int) -> socket.socket | None:
         """A non-blocking UDP socket bound to the interface and port."""
-        if not interface or stringlib.caseless_equal(interface, "localhost"):
+        if not interface or caseless_equal(interface, "localhost"):
             host = "::" if family == socket.AF_INET6 else "0.0.0.0"
         else:
             host = interface

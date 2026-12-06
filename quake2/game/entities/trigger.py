@@ -10,8 +10,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import combat, items, local, utils
-from quake2.game.edict import SOLID_NOT, SOLID_TRIGGER, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
+from quake2.game import combat, items, utils
+from quake2.game.damage import DAMAGE_NO_PROTECTION, MOD_TRIGGER_HURT
+from quake2.game.edict import (
+    FL_FLY,
+    FL_SWIM,
+    MOVETYPE_NONE,
+    SOLID_NOT,
+    SOLID_TRIGGER,
+    SVF_DEADMONSTER,
+    SVF_MONSTER,
+    SVF_NOCLIENT,
+)
+from quake2.game.state import FRAMETIME
 from quake2.shared import text, vectors
 from quake2.shared.game_api import AREA_SOLID, ATTN_NORM, CHAN_AUTO
 from quake2.shared.limits import MAX_EDICTS
@@ -48,7 +59,7 @@ def init_trigger(game: "Game", self: Any) -> None:
     if _has_angles(self):
         utils.set_movedir(self)
     self.solid = SOLID_TRIGGER
-    self.movetype = local.MOVETYPE_NONE
+    self.movetype = MOVETYPE_NONE
     game.gi.setmodel(self, self.model)
     self.svflags = SVF_NOCLIENT
 
@@ -71,7 +82,7 @@ def multi_trigger(game: "Game", ent: Any) -> None:
         # freed a frame later: this is a touch, called while the area links are
         # walked
         ent.touch = None
-        ent.nextthink = game.level.time + local.FRAMETIME
+        ent.nextthink = game.level.time + FRAMETIME
         ent.think = utils.free_edict
 
 
@@ -120,7 +131,7 @@ def spawn_trigger_multiple(game: "Game", ent: Any) -> None:
     if not ent.wait:
         ent.wait = 0.2
     ent.touch = touch_multi
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.svflags |= SVF_NOCLIENT
     if ent.spawnflags & MULTI_TRIGGERED:
         ent.solid = SOLID_NOT
@@ -172,7 +183,7 @@ def trigger_key_use(game: "Game", self: Any, other: Any, activator: Any) -> None
     if not self or not activator or not self.item or not activator.client:
         return
     gi, level = game.gi, game.level
-    index = local.item_index(game, self.item)
+    index = game.items.index(self.item)
     if not activator.client.pers.inventory[index]:
         if level.time < self.touch_debounce_time:
             return
@@ -297,12 +308,12 @@ def hurt_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> No
     level = game.level
     if self.timestamp > level.time:
         return
-    self.timestamp = level.time + (1 if self.spawnflags & HURT_SLOW else local.FRAMETIME)
+    self.timestamp = level.time + (1 if self.spawnflags & HURT_SLOW else FRAMETIME)
     if not (self.spawnflags & HURT_SILENT) and level.framenum % 10 == 0:
         game.gi.sound(other, CHAN_AUTO, self.noise_index, 1, ATTN_NORM, 0)
-    dflags = local.DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
+    dflags = DAMAGE_NO_PROTECTION if self.spawnflags & HURT_NO_PROTECTION else 0
     combat.deal_damage(game, other, self, self, vectors.ORIGIN, other.s.origin,
-                       vectors.ORIGIN, self.dmg, self.dmg, dflags, local.MOD_TRIGGER_HURT)
+                       vectors.ORIGIN, self.dmg, self.dmg, dflags, MOD_TRIGGER_HURT)
 
 
 def hurt_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -361,7 +372,7 @@ def spawn_trigger_gravity(game: "Game", self: Any) -> None:
 def trigger_monsterjump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
     if not self or not other:
         return
-    if other.flags & (local.FL_FLY | local.FL_SWIM) or other.svflags & SVF_DEADMONSTER:
+    if other.flags & (FL_FLY | FL_SWIM) or other.svflags & SVF_DEADMONSTER:
         return
     if not (other.svflags & SVF_MONSTER):
         return

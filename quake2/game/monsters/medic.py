@@ -11,24 +11,20 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local, spawn
-from quake2.game.edict import SOLID_BBOX, SVF_DEADMONSTER, SVF_MONSTER
-from quake2.game.gibs import throw_gib, throw_head
-from quake2.game.local import (
-    AI_DUCKED,
-    AI_GOOD_GUY,
-    AI_HOLD_FRAME,
-    AI_MEDIC,
-    AI_RESURRECTING,
-    AI_STAND_GROUND,
+from quake2.game import spawn
+from quake2.game.api import SVC_TEMP_ENTITY
+from quake2.game.damage import GIB_ORGANIC
+from quake2.game.edict import (
     DAMAGE_AIM,
     DAMAGE_YES,
     DEAD_DEAD,
-    GIB_ORGANIC,
     MOVETYPE_STEP,
     MOVETYPE_TOSS,
-    SVC_TEMP_ENTITY,
+    SOLID_BBOX,
+    SVF_DEADMONSTER,
+    SVF_MONSTER,
 )
+from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, medic_frames
 from quake2.game.monsters.ai import (
     ai_charge,
@@ -41,7 +37,17 @@ from quake2.game.monsters.ai import (
 )
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import monster_fire_blaster, walkmonster_start
+from quake2.game.monsters.info import (
+    AI_DUCKED,
+    AI_GOOD_GUY,
+    AI_HOLD_FRAME,
+    AI_MEDIC,
+    AI_RESURRECTING,
+    AI_STAND_GROUND,
+)
 from quake2.game.monsters.sounds import Footsteps, Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import find_radius, free_edict, project_source, vector_to_angles
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_SHOT
@@ -185,10 +191,10 @@ def medic_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
     if game.level.time < self.pain_debounce_time:
         return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
-    if local.random(game) < 0.5:
+    if random(game) < 0.5:
         self.monsterinfo.currentmove = medic_move_pain1
         game.gi.sound(self, CHAN_VOICE, sounds.pain1, 1, ATTN_NORM, 0)
     else:
@@ -290,7 +296,7 @@ def medic_duck_up(game: "Game", self: Any) -> None:
 def medic_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     if not self or not attacker:
         return
-    if local.random(game) > 0.25:
+    if random(game) > 0.25:
         return
     if not self.enemy:
         self.enemy = attacker
@@ -302,7 +308,7 @@ def medic_continue(game: "Game", self: Any) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
-        if local.random(game) <= 0.95:
+        if random(game) <= 0.95:
             self.monsterinfo.currentmove = medic_move_attack_hyper_blaster
 
 

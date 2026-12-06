@@ -8,10 +8,19 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import local, utils
-from quake2.game.edict import SOLID_BSP, SOLID_TRIGGER, SVF_NOCLIENT
-from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FL_TEAMSLAVE, FRAMETIME
-from quake2.game.movers import (
+from quake2.game import utils
+from quake2.game.edict import (
+    DAMAGE_NO,
+    DAMAGE_YES,
+    FL_TEAMSLAVE,
+    MOVETYPE_NONE,
+    MOVETYPE_PUSH,
+    MOVETYPE_STOP,
+    SOLID_BSP,
+    SOLID_TRIGGER,
+    SVF_NOCLIENT,
+)
+from quake2.game.entities.movers import (
     CONVEYOR_START_ON,
     CONVEYOR_TOGGLE,
     MOVER_CHANNEL,
@@ -39,6 +48,8 @@ from quake2.game.movers import (
     set_moveinfo,
     start_sound,
 )
+from quake2.game.random_numbers import crandom
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.effects import EF_ANIM01, EF_ANIM23, EF_ANIM_ALL, EF_ANIM_ALLFAST
 from quake2.shared.game_api import ATTN_STATIC
@@ -122,7 +133,7 @@ def _plat_spawn_inside_trigger(game: "Game", ent: Any) -> None:
     """The trigger on the plat that starts it moving."""
     trigger = utils.spawn(game)
     trigger.touch = plat_center_touch
-    trigger.movetype = local.MOVETYPE_NONE
+    trigger.movetype = MOVETYPE_NONE
     trigger.solid = SOLID_TRIGGER
     trigger.enemy = ent
 
@@ -156,7 +167,7 @@ def spawn_func_plat(game: "Game", ent: Any) -> None:
     the top until triggered when something targets it."""
     ent.s.angles[:] = 0
     ent.solid = SOLID_BSP
-    ent.movetype = local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_PUSH
     game.gi.setmodel(ent, ent.model)
     ent.blocked = plat_blocked
 
@@ -216,8 +227,8 @@ def rotating_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
 
 def spawn_func_rotating(game: "Game", ent: Any) -> None:
     ent.solid = SOLID_BSP
-    ent.movetype = local.MOVETYPE_STOP if ent.spawnflags & ROTATING_STOP else \
-        local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_STOP if ent.spawnflags & ROTATING_STOP else \
+        MOVETYPE_PUSH
     rotation_axis(ent, ROTATING_X_AXIS, ROTATING_Y_AXIS, ROTATING_REVERSE)
     if not ent.speed:
         ent.speed = 100
@@ -296,7 +307,7 @@ def button_killed(game: "Game", self: Any, inflictor: Any, attacker: Any, damage
 
 def spawn_func_button(game: "Game", ent: Any) -> None:
     utils.set_movedir(ent)
-    ent.movetype = local.MOVETYPE_STOP
+    ent.movetype = MOVETYPE_STOP
     ent.solid = SOLID_BSP
     game.gi.setmodel(ent, ent.model)
     if ent.sounds != 1:
@@ -328,7 +339,7 @@ def spawn_func_button(game: "Game", ent: Any) -> None:
 
 def func_timer_think(game: "Game", self: Any) -> None:
     utils.use_targets(game, self, self.activator)
-    self.nextthink = game.level.time + self.wait + local.crandom(game) * self.random
+    self.nextthink = game.level.time + self.wait + crandom(game) * self.random
 
 
 def func_timer_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -355,7 +366,7 @@ def spawn_func_timer(game: "Game", self: Any) -> None:
     if self.spawnflags & TIMER_START_ON:
         # "pausetime" only delays the first firing
         self.nextthink = (game.level.time + 1.0 + game.spawn_temp.pausetime
-                          + self.delay + self.wait + local.crandom(game) * self.random)
+                          + self.delay + self.wait + crandom(game) * self.random)
         self.activator = self
     self.svflags = SVF_NOCLIENT
 

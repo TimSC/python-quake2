@@ -17,8 +17,8 @@ from quake2.engine.engine import engine
 from quake2.platform import network
 from quake2.server import main, state
 from quake2.shared import infostring, rand
-from quake2.shared import text as stringlib
 from quake2.shared.infostring import MAX_INFO_STRING
+from quake2.shared.text import parse_int
 
 if TYPE_CHECKING:
     from quake2.server.main import Server
@@ -42,7 +42,7 @@ class Request:
 
     def int_arg(self, i: int) -> int:
         """An argument as a number, as the C's strtol(): 0 if it isn't one."""
-        return stringlib.parse_int(self.arg(i))
+        return parse_int(self.arg(i))
 
     def reply(self, text: str) -> None:
         engine.netchan.out_of_band_print(protocol.NetSource.SERVER, self.adr, text)

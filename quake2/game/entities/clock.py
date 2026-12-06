@@ -9,8 +9,9 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import local, utils
+from quake2.game import utils
 from quake2.game.edict import (
+    MOVETYPE_PUSH,
     SOLID_BSP,
 )
 
@@ -57,7 +58,7 @@ def _character_frame(c: str) -> int:
 def spawn_target_character(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     game.gi.setmodel(self, self.model)
     self.solid = SOLID_BSP
     self.s.frame = TARGET_CHAR_BLANK

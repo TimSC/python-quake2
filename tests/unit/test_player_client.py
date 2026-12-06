@@ -7,7 +7,9 @@ import pytest
 
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.game import local, main, utils
+from quake2.game import main, utils
+from quake2.game.damage import MOD_BLASTER, MOD_FALLING, MOD_HG_SPLASH, MOD_ROCKET, MOD_R_SPLASH
+from quake2.game.edict import ANIM_DEATH, ClientPersistent, DAMAGE_NO
 from quake2.game.player import client as p_client
 from quake2.game.player import death, spawn_points
 from quake2.shared import infostring, rand
@@ -56,7 +58,7 @@ def test_farthest_deathmatch_spot(world):
 def test_the_coop_respawn_state_is_a_copy(monkeypatch):
     # the port shared one: the keys kept at death were cleared with the inventory
     weapon = object()
-    client = SimpleNamespace(pers=local.ClientPersistent())
+    client = SimpleNamespace(pers=ClientPersistent())
     client.pers.weapon = weapon
     client.pers.inventory[5] = 1
     monkeypatch.setattr(main.game, "level", SimpleNamespace(framenum=7), raising=False)
@@ -112,10 +114,10 @@ def victim(name="Player", gender="male"):
 
 
 @pytest.mark.parametrize(("mod", "gender", "message"), [
-    (local.MOD_FALLING, "male", "Player cratered.\n"),
-    (local.MOD_R_SPLASH, "female", "Player blew herself up.\n"),
-    (local.MOD_HG_SPLASH, "cyborg", "Player tripped on its own grenade.\n"),
-    (local.MOD_BLASTER, "male", "Player killed himself.\n"),
+    (MOD_FALLING, "male", "Player cratered.\n"),
+    (MOD_R_SPLASH, "female", "Player blew herself up.\n"),
+    (MOD_HG_SPLASH, "cyborg", "Player tripped on its own grenade.\n"),
+    (MOD_BLASTER, "male", "Player killed himself.\n"),
 ])
 def test_obituaries_for_oneself(world, mod, gender, message):
     world.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=1),
@@ -123,7 +125,7 @@ def test_obituaries_for_oneself(world, mod, gender, message):
     world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
     world.monkeypatch.setattr(main.game, "means_of_death", mod, raising=False)
     player = victim(gender=gender)
-    world_entity = None if mod == local.MOD_FALLING else player
+    world_entity = None if mod == MOD_FALLING else player
     death.client_obituary(main.game, player, world_entity, world_entity)
     assert world.printed == [message] and player.client.resp.score == -1
 
@@ -132,7 +134,7 @@ def test_obituary_for_a_kill(world):
     world.monkeypatch.setattr(main.game, "deathmatch", SimpleNamespace(value=1),
                               raising=False)
     world.monkeypatch.setattr(main.game, "coop", SimpleNamespace(value=0), raising=False)
-    world.monkeypatch.setattr(main.game, "means_of_death", local.MOD_ROCKET, raising=False)
+    world.monkeypatch.setattr(main.game, "means_of_death", MOD_ROCKET, raising=False)
     player, killer = victim(), victim("Killer")
     death.client_obituary(main.game, player, killer, killer)
     assert world.printed == ["Player ate Killer's rocket\n"]
@@ -177,7 +179,7 @@ def test_a_player_below_gib_health_gibs(dying):
     player = dying_player(death.GIB_HEALTH - 1)
     death.player_die(main.game, player, player, player, 50, None)
     assert dying == [death.GIB_MODEL] * 4 + ["head"]
-    assert player.sounds == "misc/udeath.wav" and player.takedamage == local.DAMAGE_NO
+    assert player.sounds == "misc/udeath.wav" and player.takedamage == DAMAGE_NO
 
 
 def test_the_death_animations_go_round(dying):
@@ -187,6 +189,6 @@ def test_the_death_animations_go_round(dying):
         player.sounds = "set"
         death.player_die(main.game, player, player, player, 10, None)
         first_frames.append(player.s.frame + 1)
-        assert player.client.anim_priority == local.ANIM_DEATH and not dying
+        assert player.client.anim_priority == ANIM_DEATH and not dying
     starts = [first for first, last in death.DEATH_ANIMATIONS]
     assert first_frames == [starts[1], starts[2], starts[0], starts[1]]

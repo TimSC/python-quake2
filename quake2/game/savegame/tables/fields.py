@@ -5,7 +5,41 @@ Copyright (C) 1997-2001 Id Software, Inc.; Copyright (C) 2011 Yamagi
 Burmeister; GPL version 2 or later.
 """
 
-from quake2.game.local import FFL_NOSPAWN, Field, FieldType
+from dataclasses import dataclass
+from enum import IntEnum
+
+FFL_NOSPAWN = 1  # saved, but not set from the map
+
+
+class FieldType(IntEnum):
+    INT = 0
+    FLOAT = 1
+    LSTRING = 2  # a string on disk, in memory
+    VECTOR = 3
+    ANGLEHACK = 4  # a map's "angle": the yaw
+    EDICT = 5  # an index on disk, the entity in memory
+    ITEM = 6  # an index on disk, the item in memory
+    FUNCTION = 7
+    MMOVE = 8
+    IGNORE = 9
+
+
+@dataclass(slots=True, eq=False)
+class Field:
+    """A spawn or save field: the key or saved name, and its path in the
+    object ("monsterinfo.currentmove"); no path for one that's ignored. A
+    save game older than save_ver doesn't have it (Yamagi's)."""
+
+    name: str
+    type: FieldType
+    path: str | None = ""
+    flags: int = 0
+    save_ver: int = 0
+
+    def __post_init__(self) -> None:
+        if self.path == "":
+            self.path = self.name
+
 
 # an entity's: the map's keys, and its pointers saved by name or index
 ENTITY = (

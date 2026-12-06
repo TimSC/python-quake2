@@ -54,7 +54,6 @@ from quake2.platform import system
 from quake2.client import main
 from quake2.client.renderer.gl1 import sdl  # the gl1 frame swap (gl1_sdl.end_frame)
 from quake2.client.sound import music
-from quake2.client.sound import sound as sound_c
 from quake2.client.sound.music import MusicStatus
 from quake2.client.sound.sfx import Sfx
 from quake2.engine.engine import engine

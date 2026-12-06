@@ -13,8 +13,8 @@ from quake2.engine import filesystem, printing, protocol
 from quake2.engine.engine import engine
 from quake2.platform import network
 from quake2.shared import game_api
-from quake2.shared import text as stringlib
 from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.text import parse_float, parse_token
 
 if TYPE_CHECKING:
     from quake2.client.main import Client
@@ -170,13 +170,13 @@ def maps_in_list() -> list[str]:
     text = bytes(data[:length]).decode("latin-1")
     position: int | None = 0
     while position is not None:
-        token, position = stringlib.parse_token(text, position)
+        token, position = parse_token(text, position)
         if not token:
             break
         if len(token) >= 64:
             continue
         short = token.upper()
-        token, position = stringlib.parse_token(text, position)
+        token, position = parse_token(text, position)
         if not token:
             break
         entry = f"{token[:63]}\n{short}"
@@ -244,11 +244,11 @@ class StartServerMenu:
         start_map = _short_name(self.maps[self.map_list.curvalue])
         if start_map is None:
             return
-        max_players = stringlib.parse_float(self.max_players.buffer)
-        time_limit = stringlib.parse_float(self.time_limit.buffer)
-        frag_limit = stringlib.parse_float(self.frag_limit.buffer)
+        max_players = parse_float(self.max_players.buffer)
+        time_limit = parse_float(self.time_limit.buffer)
+        frag_limit = parse_float(self.frag_limit.buffer)
         if menu.is_game("ctf"):
-            capture_limit = stringlib.parse_float(self.capture_limit.buffer)
+            capture_limit = parse_float(self.capture_limit.buffer)
             engine.cvars.set_value("capturelimit",
                                    qmenu.clamp_cvar(0, capture_limit, capture_limit))
         for name, value in (("maxclients", max_players), ("timelimit", time_limit),

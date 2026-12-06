@@ -13,10 +13,55 @@ from quake2.game import (
     edict,
     gibs,
     items,
-    local,
     utils,
 )
+from quake2.game.damage import (
+    GIB_ORGANIC,
+    MOD_BARREL,
+    MOD_BFG_BLAST,
+    MOD_BFG_EFFECT,
+    MOD_BFG_LASER,
+    MOD_BLASTER,
+    MOD_BOMB,
+    MOD_CHAINGUN,
+    MOD_CRUSH,
+    MOD_EXIT,
+    MOD_EXPLOSIVE,
+    MOD_FALLING,
+    MOD_FRIENDLY_FIRE,
+    MOD_G_SPLASH,
+    MOD_GRENADE,
+    MOD_HANDGRENADE,
+    MOD_HELD_GRENADE,
+    MOD_HG_SPLASH,
+    MOD_HYPERBLASTER,
+    MOD_LAVA,
+    MOD_MACHINEGUN,
+    MOD_R_SPLASH,
+    MOD_RAILGUN,
+    MOD_ROCKET,
+    MOD_SHOTGUN,
+    MOD_SLIME,
+    MOD_SPLASH,
+    MOD_SSHOTGUN,
+    MOD_SUICIDE,
+    MOD_TARGET_BLASTER,
+    MOD_TARGET_LASER,
+    MOD_TELEFRAG,
+    MOD_TRIGGER_HURT,
+    MOD_WATER,
+)
+from quake2.game.edict import (
+    ANIM_DEATH,
+    DAMAGE_NO,
+    DAMAGE_YES,
+    DEAD_DEAD,
+    FL_POWER_ARMOR,
+    MOVETYPE_TOSS,
+)
+from quake2.game.item_flags import DROPPED_PLAYER_ITEM, IT_KEY
 from quake2.game.player import client, frames
+from quake2.game.state import BODY_QUEUE_SIZE, FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.game_api import ATTN_NORM, CHAN_BODY, DF_QUAD_DROP, PRINT_MEDIUM
 from quake2.shared.infostring import value_for_key
@@ -41,40 +86,40 @@ class DeathAnimations:
 death_animations = DeathAnimations()
 # the obituaries for deaths no player caused
 WORLD_DEATHS = {
-    local.MOD_SUICIDE: "suicides", local.MOD_FALLING: "cratered",
-    local.MOD_CRUSH: "was squished", local.MOD_WATER: "sank like a rock",
-    local.MOD_SLIME: "melted", local.MOD_LAVA: "does a back flip into the lava",
-    local.MOD_EXPLOSIVE: "blew up", local.MOD_BARREL: "blew up",
-    local.MOD_EXIT: "found a way out", local.MOD_TARGET_LASER: "saw the light",
-    local.MOD_TARGET_BLASTER: "got blasted", local.MOD_BOMB: "was in the wrong place",
-    local.MOD_SPLASH: "was in the wrong place", local.MOD_TRIGGER_HURT: "was in the wrong place",
+    MOD_SUICIDE: "suicides", MOD_FALLING: "cratered",
+    MOD_CRUSH: "was squished", MOD_WATER: "sank like a rock",
+    MOD_SLIME: "melted", MOD_LAVA: "does a back flip into the lava",
+    MOD_EXPLOSIVE: "blew up", MOD_BARREL: "blew up",
+    MOD_EXIT: "found a way out", MOD_TARGET_LASER: "saw the light",
+    MOD_TARGET_BLASTER: "got blasted", MOD_BOMB: "was in the wrong place",
+    MOD_SPLASH: "was in the wrong place", MOD_TRIGGER_HURT: "was in the wrong place",
 }
 # killing oneself: the message, with the pronoun's three forms
 SUICIDES = {
-    local.MOD_HG_SPLASH: "tripped on {} own grenade",
-    local.MOD_G_SPLASH: "tripped on {} own grenade",
-    local.MOD_R_SPLASH: "blew {}self up",
+    MOD_HG_SPLASH: "tripped on {} own grenade",
+    MOD_G_SPLASH: "tripped on {} own grenade",
+    MOD_R_SPLASH: "blew {}self up",
 }
 PRONOUNS = {"tripped on {} own grenade": ("its", "her", "his"),
             "blew {}self up": ("it", "her", "him"), "killed {}self": ("it", "her", "him")}
 # killed by a player: (message, what follows the killer's name)
 KILLS = {
-    local.MOD_BLASTER: ("was blasted by", ""), local.MOD_SHOTGUN: ("was gunned down by", ""),
-    local.MOD_SSHOTGUN: ("was blown away by", "'s super shotgun"),
-    local.MOD_MACHINEGUN: ("was machinegunned by", ""),
-    local.MOD_CHAINGUN: ("was cut in half by", "'s chaingun"),
-    local.MOD_GRENADE: ("was popped by", "'s grenade"),
-    local.MOD_G_SPLASH: ("was shredded by", "'s shrapnel"),
-    local.MOD_ROCKET: ("ate", "'s rocket"), local.MOD_R_SPLASH: ("almost dodged", "'s rocket"),
-    local.MOD_HYPERBLASTER: ("was melted by", "'s hyperblaster"),
-    local.MOD_RAILGUN: ("was railed by", ""),
-    local.MOD_BFG_LASER: ("saw the pretty lights from", "'s BFG"),
-    local.MOD_BFG_BLAST: ("was disintegrated by", "'s BFG blast"),
-    local.MOD_BFG_EFFECT: ("couldn't hide from", "'s BFG"),
-    local.MOD_HANDGRENADE: ("caught", "'s handgrenade"),
-    local.MOD_HG_SPLASH: ("didn't see", "'s handgrenade"),
-    local.MOD_HELD_GRENADE: ("feels", "'s pain"),
-    local.MOD_TELEFRAG: ("tried to invade", "'s personal space"),
+    MOD_BLASTER: ("was blasted by", ""), MOD_SHOTGUN: ("was gunned down by", ""),
+    MOD_SSHOTGUN: ("was blown away by", "'s super shotgun"),
+    MOD_MACHINEGUN: ("was machinegunned by", ""),
+    MOD_CHAINGUN: ("was cut in half by", "'s chaingun"),
+    MOD_GRENADE: ("was popped by", "'s grenade"),
+    MOD_G_SPLASH: ("was shredded by", "'s shrapnel"),
+    MOD_ROCKET: ("ate", "'s rocket"), MOD_R_SPLASH: ("almost dodged", "'s rocket"),
+    MOD_HYPERBLASTER: ("was melted by", "'s hyperblaster"),
+    MOD_RAILGUN: ("was railed by", ""),
+    MOD_BFG_LASER: ("saw the pretty lights from", "'s BFG"),
+    MOD_BFG_BLAST: ("was disintegrated by", "'s BFG blast"),
+    MOD_BFG_EFFECT: ("couldn't hide from", "'s BFG"),
+    MOD_HANDGRENADE: ("caught", "'s handgrenade"),
+    MOD_HG_SPLASH: ("didn't see", "'s handgrenade"),
+    MOD_HELD_GRENADE: ("feels", "'s pain"),
+    MOD_TELEFRAG: ("tried to invade", "'s personal space"),
 }
 # the standing death animations, taken in turn
 DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
@@ -114,16 +159,16 @@ def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> N
     gi = game.gi
     deathmatch = int(game.deathmatch.value)
     if int(game.coop.value) and attacker and attacker.client:
-        game.means_of_death |= local.MOD_FRIENDLY_FIRE
+        game.means_of_death |= MOD_FRIENDLY_FIRE
 
     if deathmatch or int(game.coop.value):
-        friendly_fire = bool(game.means_of_death & local.MOD_FRIENDLY_FIRE)
-        mod = game.means_of_death & ~local.MOD_FRIENDLY_FIRE
+        friendly_fire = bool(game.means_of_death & MOD_FRIENDLY_FIRE)
+        mod = game.means_of_death & ~MOD_FRIENDLY_FIRE
         message = WORLD_DEATHS.get(mod)
         if attacker == self:
-            if mod == local.MOD_HELD_GRENADE:
+            if mod == MOD_HELD_GRENADE:
                 message = "tried to put the pin back in"
-            elif mod == local.MOD_BFG_BLAST:
+            elif mod == MOD_BFG_BLAST:
                 message = "should have used a smaller gun"
             else:
                 message = _pronoun(self, SUICIDES.get(mod, "killed {}self"))
@@ -165,14 +210,14 @@ def toss_client_weapon(game: "Game", self: Any) -> None:
         client.v_angle[YAW] -= spread
         drop = items.drop_item(game, self, item)
         client.v_angle[YAW] += spread
-        drop.spawnflags = local.DROPPED_PLAYER_ITEM
+        drop.spawnflags = DROPPED_PLAYER_ITEM
     if quad:
         client.v_angle[YAW] += spread
         drop = items.drop_item(game, self, items.find_item_by_classname(game, "item_quad"))
         client.v_angle[YAW] -= spread
-        drop.spawnflags |= local.DROPPED_PLAYER_ITEM
+        drop.spawnflags |= DROPPED_PLAYER_ITEM
         drop.touch = items.touch_item
-        drop.nextthink = level.time + (client.quad_framenum - level.framenum) * local.FRAMETIME
+        drop.nextthink = level.time + (client.quad_framenum - level.framenum) * FRAMETIME
         drop.think = utils.free_edict
 
 
@@ -206,8 +251,8 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
         return
     client, gi = self.client, game.gi
     vectors.vector_clear(self.avelocity)
-    self.takedamage = local.DAMAGE_YES
-    self.movetype = local.MOVETYPE_TOSS
+    self.takedamage = DAMAGE_YES
+    self.movetype = MOVETYPE_TOSS
     self.s.modelindex2 = 0  # the weapon model goes
     self.s.angles[0] = 0
     self.s.angles[2] = 0
@@ -226,25 +271,25 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
             commands.cmd_help(game, self)  # the scores
         # the inventory goes; in coop the keys are kept for the respawn
         for index in range(len(game.items)):
-            if int(game.coop.value) and game.items[index].flags & local.IT_KEY:
+            if int(game.coop.value) and game.items[index].flags & IT_KEY:
                 client.resp.coop_respawn.inventory[index] = client.pers.inventory[index]
             client.pers.inventory[index] = 0
 
     # and the powerups
     client.quad_framenum = client.invincible_framenum = 0
     client.breather_framenum = client.enviro_framenum = 0
-    self.flags &= ~local.FL_POWER_ARMOR
+    self.flags &= ~FL_POWER_ARMOR
 
     if self.health < GIB_HEALTH:
         # the sound is played at the frame's end
         self.sounds = gi.soundindex("misc/udeath.wav")
         for _ in range(4):
-            gibs.throw_gib(game, self, GIB_MODEL, damage, local.GIB_ORGANIC)
+            gibs.throw_gib(game, self, GIB_MODEL, damage, GIB_ORGANIC)
         gibs.throw_client_head(game, self, damage)
-        self.takedamage = local.DAMAGE_NO
+        self.takedamage = DAMAGE_NO
     elif not self.deadflag:
         death_animations.next = (death_animations.next + 1) % 3
-        client.anim_priority = local.ANIM_DEATH
+        client.anim_priority = ANIM_DEATH
         if client.ps.pmove.pm_flags & PMF_DUCKED:
             self.s.frame = frames.FRAME_crdeath1 - 1
             client.anim_end = frames.FRAME_crdeath5
@@ -255,14 +300,14 @@ def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
         if not self.sounds:
             self.sounds = gi.soundindex(f"*death{game.random.randk() % 4 + 1}.wav")
 
-    self.deadflag = local.DEAD_DEAD
+    self.deadflag = DEAD_DEAD
     gi.linkentity(self)
 
 
 def init_body_queue(game: "Game") -> None:
     if game.deathmatch.value or game.coop.value:
         game.level.body_que = 0
-        for _ in range(local.BODY_QUEUE_SIZE):
+        for _ in range(BODY_QUEUE_SIZE):
             utils.spawn(game).classname = "bodyque"
 
 
@@ -273,17 +318,17 @@ def body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int
     gi = game.gi
     gi.sound(self, CHAN_BODY, gi.soundindex("misc/udeath.wav"), 1, ATTN_NORM, 0)
     for _ in range(4):
-        gibs.throw_gib(game, self, GIB_MODEL, damage, local.GIB_ORGANIC)
+        gibs.throw_gib(game, self, GIB_MODEL, damage, GIB_ORGANIC)
     self.s.origin[2] -= 48
     gibs.throw_client_head(game, self, damage)
-    self.takedamage = local.DAMAGE_NO
+    self.takedamage = DAMAGE_NO
 
 
 def copy_to_body_queue(game: "Game", ent: Any) -> None:
     """Leaves the player's body behind, in the next of the queue's bodies."""
     level = game.level
     body = game.edicts[int(game.maxclients.value) + level.body_que + 1]
-    level.body_que = (level.body_que + 1) % local.BODY_QUEUE_SIZE
+    level.body_que = (level.body_que + 1) % BODY_QUEUE_SIZE
     game.gi.unlinkentity(ent)
     game.gi.unlinkentity(body)
     # a copy, as the C's struct assignment: the port shared the player's,
@@ -298,5 +343,5 @@ def copy_to_body_queue(game: "Game", ent: Any) -> None:
     body.owner = ent.owner
     body.movetype = ent.movetype
     body.die = body_die
-    body.takedamage = local.DAMAGE_YES
+    body.takedamage = DAMAGE_YES
     game.gi.linkentity(body)

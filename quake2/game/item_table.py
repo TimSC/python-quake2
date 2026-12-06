@@ -11,7 +11,31 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import local
+from quake2.game.item_flags import (
+    ARMOR_BODY,
+    ARMOR_COMBAT,
+    ARMOR_JACKET,
+    ARMOR_SHARD,
+    IT_AMMO,
+    IT_ARMOR,
+    IT_INSTANT_USE,
+    IT_KEY,
+    IT_POWERUP,
+    IT_STAY_COOP,
+    IT_WEAPON,
+    WEAP_BFG,
+    WEAP_BLASTER,
+    WEAP_CHAINGUN,
+    WEAP_GRENADELAUNCHER,
+    WEAP_GRENADES,
+    WEAP_HYPERBLASTER,
+    WEAP_MACHINEGUN,
+    WEAP_RAILGUN,
+    WEAP_ROCKETLAUNCHER,
+    WEAP_SHOTGUN,
+    WEAP_SUPERSHOTGUN,
+    Ammo,
+)
 from quake2.game.items import (
     BODY_ARMOR,
     COMBAT_ARMOR,
@@ -53,7 +77,7 @@ def _armor(classname: str, sound: str, model: str, icon: str, name: str,
     return Item(classname, pickup_armor, pickup_sound=sound,
                 world_model=f"models/items/armor/{model}/tris.md2",
                 world_model_flags=EF_ROTATE, icon=icon, pickup_name=name, count_width=3,
-                flags=local.IT_ARMOR, info=info, tag=tag)
+                flags=IT_ARMOR, info=info, tag=tag)
 
 
 def _power_armor(classname: str, model: str, icon: str, name: str, precaches: str) -> Item:
@@ -61,7 +85,7 @@ def _power_armor(classname: str, model: str, icon: str, name: str, precaches: st
                 pickup_sound="misc/ar3_pkup.wav",
                 world_model=f"models/items/armor/{model}/tris.md2",
                 world_model_flags=EF_ROTATE, icon=icon, pickup_name=name, quantity=60,
-                flags=local.IT_ARMOR, precaches=precaches)
+                flags=IT_ARMOR, precaches=precaches)
 
 
 def _weapon(classname: str, think: Callable[["Game", Any], None], model: str, view: str, icon: str,
@@ -69,14 +93,14 @@ def _weapon(classname: str, think: Callable[["Game", Any], None], model: str, vi
     return Item(classname, p_weapon.pickup_weapon, p_weapon.use_weapon, p_weapon.drop_weapon,
                 think, "misc/w_pkup.wav", f"models/weapons/{model}/tris.md2", EF_ROTATE,
                 f"models/weapons/{view}/tris.md2", icon, name, quantity=quantity, ammo=ammo,
-                flags=local.IT_WEAPON | local.IT_STAY_COOP, weapmodel=weapmodel,
+                flags=IT_WEAPON | IT_STAY_COOP, weapmodel=weapmodel,
                 precaches=precaches)
 
 
 def _ammo(classname: str, model: str, icon: str, name: str, quantity: int, tag: int) -> Item:
     return Item(classname, pickup_ammo, drop=drop_ammo, pickup_sound="misc/am_pkup.wav",
                 world_model=f"models/items/ammo/{model}/medium/tris.md2", icon=icon,
-                pickup_name=name, count_width=3, quantity=quantity, flags=local.IT_AMMO, tag=tag)
+                pickup_name=name, count_width=3, quantity=quantity, flags=IT_AMMO, tag=tag)
 
 
 def _powerup(classname: str, pickup: Pickup, use: Use | None, model: str, icon: str, name: str,
@@ -91,69 +115,69 @@ def _key(classname: str, model: str, icon: str, name: str,
          effects: int = EF_ROTATE) -> Item:
     return Item(classname, pickup_key, drop=drop_general, pickup_sound="items/pkup.wav",
                 world_model=model, world_model_flags=effects, icon=icon, pickup_name=name,
-                count_width=2, flags=local.IT_STAY_COOP | local.IT_KEY)
+                count_width=2, flags=IT_STAY_COOP | IT_KEY)
 
 
-_INSTANT_POWERUP = local.IT_POWERUP | local.IT_INSTANT_USE
-_AMMO = local.Ammo
+_INSTANT_POWERUP = IT_POWERUP | IT_INSTANT_USE
+_AMMO = Ammo
 
 ITEMS: tuple[Item, ...] = (
     Item(),  # index 0 is no item
     _armor("item_armor_body", "misc/ar1_pkup.wav", "body", "i_bodyarmor", "Body Armor",
-           BODY_ARMOR, local.ARMOR_BODY),
+           BODY_ARMOR, ARMOR_BODY),
     _armor("item_armor_combat", "misc/ar1_pkup.wav", "combat", "i_combatarmor", "Combat Armor",
-           COMBAT_ARMOR, local.ARMOR_COMBAT),
+           COMBAT_ARMOR, ARMOR_COMBAT),
     _armor("item_armor_jacket", "misc/ar1_pkup.wav", "jacket", "i_jacketarmor", "Jacket Armor",
-           JACKET_ARMOR, local.ARMOR_JACKET),
+           JACKET_ARMOR, ARMOR_JACKET),
     _armor("item_armor_shard", "misc/ar2_pkup.wav", "shard", "i_jacketarmor", "Armor Shard",
-           None, local.ARMOR_SHARD),
+           None, ARMOR_SHARD),
     _power_armor("item_power_screen", "screen", "i_powerscreen", "Power Screen", ""),
     _power_armor("item_power_shield", "shield", "i_powershield", "Power Shield",
                  "misc/power2.wav misc/power1.wav"),
     # the blaster can't be picked up or dropped
     Item("weapon_blaster", None, p_weapon.use_weapon, None, p_weapon.weapon_blaster,
          "misc/w_pkup.wav", None, 0, "models/weapons/v_blast/tris.md2", "w_blaster", "Blaster",
-         flags=local.IT_WEAPON | local.IT_STAY_COOP, weapmodel=local.WEAP_BLASTER,
+         flags=IT_WEAPON | IT_STAY_COOP, weapmodel=WEAP_BLASTER,
          precaches="weapons/blastf1a.wav misc/lasfly.wav"),
     _weapon("weapon_shotgun", p_weapon.weapon_shotgun, "g_shotg", "v_shotg", "w_shotgun",
-            "Shotgun", 1, "Shells", local.WEAP_SHOTGUN,
+            "Shotgun", 1, "Shells", WEAP_SHOTGUN,
             "weapons/shotgf1b.wav weapons/shotgr1b.wav"),
     _weapon("weapon_supershotgun", p_weapon.weapon_supershotgun, "g_shotg2", "v_shotg2",
-            "w_sshotgun", "Super Shotgun", 2, "Shells", local.WEAP_SUPERSHOTGUN,
+            "w_sshotgun", "Super Shotgun", 2, "Shells", WEAP_SUPERSHOTGUN,
             "weapons/sshotf1b.wav"),
     _weapon("weapon_machinegun", p_weapon.weapon_machinegun, "g_machn", "v_machn",
-            "w_machinegun", "Machinegun", 1, "Bullets", local.WEAP_MACHINEGUN,
+            "w_machinegun", "Machinegun", 1, "Bullets", WEAP_MACHINEGUN,
             "weapons/machgf1b.wav weapons/machgf2b.wav weapons/machgf3b.wav "
             "weapons/machgf4b.wav weapons/machgf5b.wav"),
     # the stray ` is the C's: that sound isn't precached
     _weapon("weapon_chaingun", p_weapon.weapon_chaingun, "g_chain", "v_chain", "w_chaingun",
-            "Chaingun", 1, "Bullets", local.WEAP_CHAINGUN,
+            "Chaingun", 1, "Bullets", WEAP_CHAINGUN,
             "weapons/chngnu1a.wav weapons/chngnl1a.wav weapons/machgf3b.wav` "
             "weapons/chngnd1a.wav"),
     # the hand grenades are ammo and a weapon
     Item("ammo_grenades", pickup_ammo, p_weapon.use_weapon, drop_ammo, p_weapon.weapon_grenade,
          "misc/am_pkup.wav", "models/items/ammo/grenades/medium/tris.md2", 0,
          "models/weapons/v_handgr/tris.md2", "a_grenades", "Grenades", 3, 5, "grenades",
-         local.IT_AMMO | local.IT_WEAPON, local.WEAP_GRENADES, None,
+         IT_AMMO | IT_WEAPON, WEAP_GRENADES, None,
          _AMMO.GRENADES,
          "weapons/hgrent1a.wav weapons/hgrena1b.wav weapons/hgrenc1b.wav "
          "weapons/hgrenb1a.wav weapons/hgrenb2a.wav "),
     _weapon("weapon_grenadelauncher", p_weapon.weapon_grenadelauncher, "g_launch", "v_launch",
-            "w_glauncher", "Grenade Launcher", 1, "Grenades", local.WEAP_GRENADELAUNCHER,
+            "w_glauncher", "Grenade Launcher", 1, "Grenades", WEAP_GRENADELAUNCHER,
             "models/objects/grenade/tris.md2 weapons/grenlf1a.wav weapons/grenlr1b.wav "
             "weapons/grenlb1b.wav"),
     _weapon("weapon_rocketlauncher", p_weapon.weapon_rocketlauncher, "g_rocket", "v_rocket",
-            "w_rlauncher", "Rocket Launcher", 1, "Rockets", local.WEAP_ROCKETLAUNCHER,
+            "w_rlauncher", "Rocket Launcher", 1, "Rockets", WEAP_ROCKETLAUNCHER,
             "models/objects/rocket/tris.md2 weapons/rockfly.wav weapons/rocklf1a.wav "
             "weapons/rocklr1b.wav models/objects/debris2/tris.md2"),
     _weapon("weapon_hyperblaster", p_weapon.weapon_hyperblaster, "g_hyperb", "v_hyperb",
-            "w_hyperblaster", "HyperBlaster", 1, "Cells", local.WEAP_HYPERBLASTER,
+            "w_hyperblaster", "HyperBlaster", 1, "Cells", WEAP_HYPERBLASTER,
             "weapons/hyprbu1a.wav weapons/hyprbl1a.wav weapons/hyprbf1a.wav "
             "weapons/hyprbd1a.wav misc/lasfly.wav"),
     _weapon("weapon_railgun", p_weapon.weapon_railgun, "g_rail", "v_rail", "w_railgun",
-            "Railgun", 1, "Slugs", local.WEAP_RAILGUN, "weapons/rg_hum.wav"),
+            "Railgun", 1, "Slugs", WEAP_RAILGUN, "weapons/rg_hum.wav"),
     _weapon("weapon_bfg", p_weapon.weapon_bfg, "g_bfg", "v_bfg", "w_bfg", "BFG10K", 50, "Cells",
-            local.WEAP_BFG,
+            WEAP_BFG,
             "sprites/s_bfg1.sp2 sprites/s_bfg2.sp2 sprites/s_bfg3.sp2 weapons/bfg__f1y.wav "
             "weapons/bfg__l1a.wav weapons/bfg__x1b.wav weapons/bfg_hum.wav"),
     _ammo("ammo_shells", "shells", "a_shells", "Shells", 10, _AMMO.SHELLS),
@@ -169,9 +193,9 @@ ITEMS: tuple[Item, ...] = (
     _powerup("item_silencer", pickup_powerup, use_silencer, "silencer", "p_silencer",
              "Silencer", 60, _INSTANT_POWERUP),
     _powerup("item_breather", pickup_powerup, use_breather, "breather", "p_rebreather",
-             "Rebreather", 60, local.IT_STAY_COOP | _INSTANT_POWERUP, "items/airout.wav"),
+             "Rebreather", 60, IT_STAY_COOP | _INSTANT_POWERUP, "items/airout.wav"),
     _powerup("item_enviro", pickup_powerup, use_envirosuit, "enviro", "p_envirosuit",
-             "Environment Suit", 60, local.IT_STAY_COOP | _INSTANT_POWERUP, "items/airout.wav"),
+             "Environment Suit", 60, IT_STAY_COOP | _INSTANT_POWERUP, "items/airout.wav"),
     _powerup("item_ancient_head", pickup_ancient_head, None, "c_head", "i_fixme",
              "Ancient Head", 60, 0),
     _powerup("item_adrenaline", pickup_adrenaline, None, "adrenal", "p_adrenaline",

@@ -7,9 +7,12 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import items, local, utils
-from quake2.game.edict import SOLID_NOT
+from quake2.game import items, utils
+from quake2.game.api import SVC_INVENTORY, SVC_LAYOUT
+from quake2.game.edict import CENTER_HANDED, FL_POWER_ARMOR, SOLID_NOT
+from quake2.game.item_flags import IT_KEY
 from quake2.game.player import client as p_client
+from quake2.game.state import SKILL_EASY, SKILL_HARD, SKILL_MEDIUM
 from quake2.shared import text
 from quake2.shared.effects import RDF_UNDERWATER
 from quake2.shared.game_api import (
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
 
 LAYOUT_SIZE = 1024  # the C's string buffers, the layouts cut to fit
 SCOREBOARD_ROWS = 12  # in two columns of six
-SKILL_NAMES = {local.SKILL_EASY: "easy", local.SKILL_MEDIUM: "medium", local.SKILL_HARD: "hard"}
+SKILL_NAMES = {SKILL_EASY: "easy", SKILL_MEDIUM: "medium", SKILL_HARD: "hard"}
 # the timed powerups, the first one running shown: its client field and icon
 POWERUP_TIMERS = (("quad_framenum", "p_quad"), ("invincible_framenum", "p_invulnerability"),
                   ("enviro_framenum", "p_envirosuit"), ("breather_framenum", "p_rebreather"))
@@ -130,7 +133,7 @@ def begin_intermission(game: "Game", changelevel: Any) -> None:
             for player in _players(game):
                 inventory = player.client.pers.inventory
                 for index in range(len(game.items)):
-                    if game.items[index].flags & local.IT_KEY:
+                    if game.items[index].flags & IT_KEY:
                         inventory[index] = 0
                 player.client.pers.power_cubes = 0
     elif not int(game.deathmatch.value):
@@ -181,7 +184,7 @@ def deathmatch_scoreboard_message(game: "Game", ent: Any, killer: Any) -> None:
             break
         layout = added
 
-    game.gi.write_byte(local.SVC_LAYOUT)
+    game.gi.write_byte(SVC_LAYOUT)
     game.gi.write_string(layout)
 
 
@@ -204,14 +207,14 @@ def help_computer_message(game: "Game", ent: Any) -> None:
         'xv 50 yv 164 string2 " kills     goals    secrets" '
         f'xv 50 yv 172 string2 "{kills:3d}/{monsters:3d}     {goals}       {secrets}" '
     )[:LAYOUT_SIZE - 1]
-    game.gi.write_byte(local.SVC_LAYOUT)
+    game.gi.write_byte(SVC_LAYOUT)
     game.gi.write_string(layout)
 
 
 def inventory_message(game: "Game", ent: Any) -> None:
     if ent is None:
         return
-    game.gi.write_byte(local.SVC_INVENTORY)
+    game.gi.write_byte(SVC_INVENTORY)
     for count in ent.client.pers.inventory[:MAX_ITEMS]:
         game.gi.write_short(count)
 
@@ -239,10 +242,10 @@ def _set_armor_stats(game: "Game", ent: Any) -> None:
     cells = 0
     power_armor = items.power_armor_type(game, ent)
     if power_armor:
-        cells = ent.client.pers.inventory[local.item_index(game, items.find_item(game, "cells"))]
+        cells = ent.client.pers.inventory[game.items.index(items.find_item(game, "cells"))]
         if cells == 0:
             # out of cells for the power armor
-            ent.flags &= ~local.FL_POWER_ARMOR
+            ent.flags &= ~FL_POWER_ARMOR
             gi.sound(ent, CHAN_ITEM, gi.soundindex("misc/power2.wav"), 1,
                      ATTN_NORM, 0)
             power_armor = 0
@@ -264,7 +267,7 @@ def _help_icon(game: "Game", client: Any) -> int:
     gi, level = game.gi, game.level
     if client.pers.helpchanged and (level.framenum & 8):
         return gi.imageindex("i_help")
-    if (client.pers.hand == local.CENTER_HANDED or client.ps.fov > 91) and client.pers.weapon:
+    if (client.pers.hand == CENTER_HANDED or client.ps.fov > 91) and client.pers.weapon:
         if gi.cvar("cl_gun", "2", 0).value != 2:
             return gi.imageindex(client.pers.weapon.icon)
     return 0

@@ -13,10 +13,32 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, items, local, utils, weapon
-from quake2.game.edict import SOLID_BBOX, SOLID_NOT, SVF_DEADMONSTER, SVF_MONSTER, SVF_NOCLIENT
+from quake2.game import combat, items, shots, utils
+from quake2.game.api import SVC_MUZZLEFLASH2
+from quake2.game.damage import DAMAGE_NO_ARMOR, MOD_LAVA, MOD_SLIME, MOD_UNKNOWN, MOD_WATER
+from quake2.game.edict import (
+    DAMAGE_AIM,
+    DEAD_NO,
+    FL_FLY,
+    FL_IMMUNE_LAVA,
+    FL_IMMUNE_SLIME,
+    FL_INWATER,
+    FL_NOTARGET,
+    FL_SWIM,
+    MOVETYPE_NONE,
+    MOVETYPE_STEP,
+    SOLID_BBOX,
+    SOLID_NOT,
+    SVF_DEADMONSTER,
+    SVF_MONSTER,
+    SVF_NOCLIENT,
+)
+from quake2.game.item_flags import POWER_ARMOR_SCREEN, POWER_ARMOR_SHIELD
 from quake2.game.monsters import ai
 from quake2.game.monsters import movement as m_move
+from quake2.game.monsters.info import AI_GOOD_GUY, AI_HOLD_FRAME, AI_RESURRECTING
+from quake2.game.random_numbers import random
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.contents import (
     CONTENTS_LAVA,
@@ -51,7 +73,7 @@ NO_PAUSE = 100000000  # stands until it sees something
 
 def _muzzle_flash(game: "Game", self: Any, start: Any, flashtype: int) -> None:
     gi = game.gi
-    gi.write_byte(local.SVC_MUZZLEFLASH2)
+    gi.write_byte(SVC_MUZZLEFLASH2)
     gi.write_short(game.edicts.index(self))
     gi.write_byte(flashtype)
     gi.multicast(start, Multicast.PVS)
@@ -62,7 +84,7 @@ def monster_fire_bullet(game: "Game", self: Any, start: Any, dir: Any, damage: i
                         vspread: int, flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_bullet(game, self, start, dir, damage, kick, hspread, vspread, local.MOD_UNKNOWN)
+    shots.fire_bullet(game, self, start, dir, damage, kick, hspread, vspread, MOD_UNKNOWN)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -70,8 +92,8 @@ def monster_fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damag
                          hspread: int, vspread: int, count: int, flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_shotgun(game, self, start, aimdir, damage, kick, hspread, vspread, count,
-                          local.MOD_UNKNOWN)
+    shots.fire_shotgun(game, self, start, aimdir, damage, kick, hspread, vspread, count,
+                       MOD_UNKNOWN)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -79,7 +101,7 @@ def monster_fire_blaster(game: "Game", self: Any, start: Any, dir: Any, damage: 
                          flashtype: int, effect: int) -> None:
     if not self:
         return
-    weapon.fire_blaster(game, self, start, dir, damage, speed, effect, False)
+    shots.fire_blaster(game, self, start, dir, damage, speed, effect, False)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -87,7 +109,7 @@ def monster_fire_grenade(game: "Game", self: Any, start: Any, aimdir: Any, damag
                          flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_grenade(game, self, start, aimdir, damage, speed, 2.5, damage + 40)
+    shots.fire_grenade(game, self, start, aimdir, damage, speed, 2.5, damage + 40)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -95,7 +117,7 @@ def monster_fire_rocket(game: "Game", self: Any, start: Any, dir: Any, damage: i
                         flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_rocket(game, self, start, dir, damage, speed, damage + 20, damage)
+    shots.fire_rocket(game, self, start, dir, damage, speed, damage + 20, damage)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -103,7 +125,7 @@ def monster_fire_railgun(game: "Game", self: Any, start: Any, aimdir: Any, damag
                          flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_rail(game, self, start, aimdir, damage, kick)
+    shots.fire_rail(game, self, start, aimdir, damage, kick)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -112,7 +134,7 @@ def monster_fire_bfg(game: "Game", self: Any, start: Any, aimdir: Any, damage: i
                      damage_radius: float, flashtype: int) -> None:
     if not self:
         return
-    weapon.fire_bfg(game, self, start, aimdir, damage, speed, damage_radius)
+    shots.fire_bfg(game, self, start, aimdir, damage, speed, damage_radius)
     _muzzle_flash(game, self, start, flashtype)
 
 
@@ -139,10 +161,10 @@ def fly_check(game: "Game", self: Any) -> None:
     """Flies on half the corpses out of water, after 5 to 15 seconds."""
     if not self or self.waterlevel:
         return
-    if local.random(game) > 0.5:
+    if random(game) > 0.5:
         return
     self.think = flies_on
-    self.nextthink = game.level.time + 5 + 10 * local.random(game)
+    self.nextthink = game.level.time + 5 + 10 * random(game)
 
 
 def attack_finished(game: "Game", self: Any, time: float) -> None:
@@ -154,7 +176,7 @@ def attack_finished(game: "Game", self: Any, time: float) -> None:
 
 def check_ground(game: "Game", ent: Any) -> None:
     """Whether the monster stands on something (not too steep)."""
-    if not ent or ent.flags & (local.FL_SWIM | local.FL_FLY):
+    if not ent or ent.flags & (FL_SWIM | FL_FLY):
         return
     if ent.velocity[2] > 100:
         ent.groundentity = None
@@ -208,40 +230,40 @@ def world_effects(game: "Game", ent: Any) -> None:
         return
     gi, time = game.gi, game.level.time
     if ent.health > 0:
-        swimmer = ent.flags & local.FL_SWIM
+        swimmer = ent.flags & FL_SWIM
         breathing = ent.waterlevel > 0 if swimmer else ent.waterlevel < 3
         if breathing:
             ent.air_finished = time + (9 if swimmer else 12)
         elif ent.air_finished < time and ent.pain_debounce_time < time:
             damage = min(2 + 2 * math.floor(time - ent.air_finished), 15)
-            _hurt_by_world(game, ent, damage, local.DAMAGE_NO_ARMOR, local.MOD_WATER)
+            _hurt_by_world(game, ent, damage, DAMAGE_NO_ARMOR, MOD_WATER)
             ent.pain_debounce_time = time + 1
     if ent.waterlevel == 0:
-        if ent.flags & local.FL_INWATER:
+        if ent.flags & FL_INWATER:
             gi.sound(ent, CHAN_BODY, gi.soundindex("player/watr_out.wav"), 1,
                      ATTN_NORM, 0)
-            ent.flags &= ~local.FL_INWATER
+            ent.flags &= ~FL_INWATER
         return
-    if ent.watertype & CONTENTS_LAVA and not (ent.flags & local.FL_IMMUNE_LAVA):
+    if ent.watertype & CONTENTS_LAVA and not (ent.flags & FL_IMMUNE_LAVA):
         if ent.damage_debounce_time < time:
             ent.damage_debounce_time = time + 0.2
-            _hurt_by_world(game, ent, 10 * ent.waterlevel, 0, local.MOD_LAVA)
-    if (ent.watertype & CONTENTS_SLIME and not (ent.flags & local.FL_IMMUNE_SLIME)
+            _hurt_by_world(game, ent, 10 * ent.waterlevel, 0, MOD_LAVA)
+    if (ent.watertype & CONTENTS_SLIME and not (ent.flags & FL_IMMUNE_SLIME)
             and not (ent.svflags & SVF_DEADMONSTER)):
         if ent.damage_debounce_time < time:
             ent.damage_debounce_time = time + 1
-            _hurt_by_world(game, ent, 4 * ent.waterlevel, 0, local.MOD_SLIME)
-    if not (ent.flags & local.FL_INWATER):
+            _hurt_by_world(game, ent, 4 * ent.waterlevel, 0, MOD_SLIME)
+    if not (ent.flags & FL_INWATER):
         if not (ent.svflags & SVF_DEADMONSTER):
             if ent.watertype & CONTENTS_LAVA:
-                sound = "player/lava1.wav" if local.random(game) <= 0.5 else "player/lava2.wav"
+                sound = "player/lava1.wav" if random(game) <= 0.5 else "player/lava2.wav"
             elif ent.watertype & (CONTENTS_SLIME | CONTENTS_WATER):
                 sound = "player/watr_in.wav"
             else:
                 sound = None
             if sound:
                 gi.sound(ent, CHAN_BODY, gi.soundindex(sound), 1, ATTN_NORM, 0)
-        ent.flags |= local.FL_INWATER
+        ent.flags |= FL_INWATER
         ent.damage_debounce_time = 0
 
 
@@ -268,15 +290,15 @@ def set_effects(game: "Game", ent: Any) -> None:
         return
     ent.s.effects &= ~(EF_COLOR_SHELL | EF_POWERSCREEN)
     ent.s.renderfx &= ~(RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE)
-    if ent.monsterinfo.aiflags & local.AI_RESURRECTING:
+    if ent.monsterinfo.aiflags & AI_RESURRECTING:
         ent.s.effects |= EF_COLOR_SHELL
         ent.s.renderfx |= RF_SHELL_RED
     if ent.health <= 0:
         return
     if ent.powerarmor_time > game.level.time:
-        if ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SCREEN:
+        if ent.monsterinfo.power_armor_type == POWER_ARMOR_SCREEN:
             ent.s.effects |= EF_POWERSCREEN
-        elif ent.monsterinfo.power_armor_type == local.POWER_ARMOR_SHIELD:
+        elif ent.monsterinfo.power_armor_type == POWER_ARMOR_SHIELD:
             ent.s.effects |= EF_COLOR_SHELL
             ent.s.renderfx |= RF_SHELL_GREEN
 
@@ -289,13 +311,13 @@ def move_frame(game: "Game", self: Any) -> None:
         return
     info = self.monsterinfo
     move = info.currentmove
-    self.nextthink = game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
     if not move:
         return
     if info.nextframe and move.first_frame <= info.nextframe <= move.last_frame:
         if self.s.frame != info.nextframe:
             self.s.frame = info.nextframe
-            info.aiflags &= ~local.AI_HOLD_FRAME
+            info.aiflags &= ~AI_HOLD_FRAME
         info.nextframe = 0
     else:
         info.nextframe = 0  # not into a later move
@@ -305,15 +327,15 @@ def move_frame(game: "Game", self: Any) -> None:
             if self.svflags & SVF_DEADMONSTER:
                 return
         if self.s.frame < move.first_frame or self.s.frame > move.last_frame:
-            info.aiflags &= ~local.AI_HOLD_FRAME
+            info.aiflags &= ~AI_HOLD_FRAME
             self.s.frame = move.first_frame
-        elif not (info.aiflags & local.AI_HOLD_FRAME):
+        elif not (info.aiflags & AI_HOLD_FRAME):
             self.s.frame += 1
             if self.s.frame > move.last_frame:
                 self.s.frame = move.first_frame
     frame = move.frames[self.s.frame - move.first_frame]
     if frame.ai:
-        if not (info.aiflags & local.AI_HOLD_FRAME):
+        if not (info.aiflags & AI_HOLD_FRAME):
             frame.ai(game, self, frame.dist * info.scale)
         else:
             frame.ai(game, self, 0)
@@ -337,9 +359,9 @@ def monster_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     """Used: angry at the activator (a player, or a good guy)."""
     if not self or not activator or self.enemy or self.health <= 0:
         return
-    if activator.flags & local.FL_NOTARGET:
+    if activator.flags & FL_NOTARGET:
         return
-    if not activator.client and not (activator.monsterinfo.aiflags & local.AI_GOOD_GUY):
+    if not activator.client and not (activator.monsterinfo.aiflags & AI_GOOD_GUY):
         return
     # the reaction waits, so a teleported monster's sound is heard
     self.enemy = activator
@@ -352,13 +374,13 @@ def monster_triggered_spawn(game: "Game", self: Any) -> None:
     self.s.origin[2] += 1
     utils.kill_box(game, self)
     self.solid = SOLID_BBOX
-    self.movetype = local.MOVETYPE_STEP
+    self.movetype = MOVETYPE_STEP
     self.svflags &= ~SVF_NOCLIENT
     self.air_finished = game.level.time + 12
     game.gi.linkentity(self)
     monster_start_go(game, self)
     if (self.enemy and not (self.spawnflags & SPAWN_AMBUSH)
-            and not (self.enemy.flags & local.FL_NOTARGET)):
+            and not (self.enemy.flags & FL_NOTARGET)):
         ai.found_target(game, self)
     else:
         self.enemy = None
@@ -370,7 +392,7 @@ def monster_triggered_spawn_use(game: "Game", self: Any, other: Any, activator: 
     if not self or not activator:
         return
     self.think = monster_triggered_spawn
-    self.nextthink = game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
     if activator.client:
         self.enemy = activator
     self.use = monster_use
@@ -380,7 +402,7 @@ def monster_triggered_start(self: Any) -> None:
     if not self:
         return
     self.solid = SOLID_NOT
-    self.movetype = local.MOVETYPE_NONE
+    self.movetype = MOVETYPE_NONE
     self.svflags |= SVF_NOCLIENT
     self.nextthink = 0
     self.use = monster_triggered_spawn_use
@@ -391,8 +413,8 @@ def monster_death_use(game: "Game", self: Any) -> None:
     activator."""
     if not self:
         return
-    self.flags &= ~(local.FL_FLY | local.FL_SWIM)
-    self.monsterinfo.aiflags &= local.AI_GOOD_GUY
+    self.flags &= ~(FL_FLY | FL_SWIM)
+    self.monsterinfo.aiflags &= AI_GOOD_GUY
     if self.item:
         items.drop_item(game, self, self.item)
         self.item = None
@@ -411,26 +433,26 @@ def monster_start(game: "Game", self: Any) -> bool:
         utils.free_edict(game, self)
         return False
     info, level = self.monsterinfo, game.level
-    if self.spawnflags & SPAWN_SIGHT and not (info.aiflags & local.AI_GOOD_GUY):
+    if self.spawnflags & SPAWN_SIGHT and not (info.aiflags & AI_GOOD_GUY):
         self.spawnflags = (self.spawnflags & ~SPAWN_SIGHT) | SPAWN_AMBUSH
     if self.spawnflags & SPAWN_TRIGGERED and not self.targetname:
         if game.g_fix_triggered.value:
             self.spawnflags &= ~SPAWN_TRIGGERED
         game.gi.dprintf("triggered %s at %s has no targetname\n", self.classname,
                         utils.vtos(self.s.origin))
-    if not (info.aiflags & local.AI_GOOD_GUY):
+    if not (info.aiflags & AI_GOOD_GUY):
         level.total_monsters += 1
-    self.nextthink = level.time + local.FRAMETIME
+    self.nextthink = level.time + FRAMETIME
     self.svflags |= SVF_MONSTER
     self.s.renderfx |= RF_FRAMELERP
-    self.takedamage = local.DAMAGE_AIM
+    self.takedamage = DAMAGE_AIM
     self.air_finished = level.time + 12
     self.use = monster_use
     if not self.max_health:
         self.max_health = self.health
     self.clipmask = MASK_MONSTERSOLID
     self.s.skinnum = 0
-    self.deadflag = local.DEAD_NO
+    self.deadflag = DEAD_NO
     self.svflags &= ~SVF_DEADMONSTER
     if not info.checkattack:
         info.checkattack = ai.check_attack
@@ -503,7 +525,7 @@ def monster_start_go(game: "Game", self: Any) -> None:
         info.pausetime = NO_PAUSE
         info.stand(game, self)
     self.think = monster_think
-    self.nextthink = game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
 
 
 def _start_go(game: "Game", self: Any, yaw_speed: float, viewheight: int) -> None:
@@ -546,7 +568,7 @@ def flymonster_start_go(game: "Game", self: Any) -> None:
 def flymonster_start(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.flags |= local.FL_FLY
+    self.flags |= FL_FLY
     self.think = flymonster_start_go
     monster_start(game, self)
 
@@ -560,6 +582,6 @@ def swimmonster_start_go(game: "Game", self: Any) -> None:
 def swimmonster_start(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.flags |= local.FL_SWIM
+    self.flags |= FL_SWIM
     self.think = swimmonster_start_go
     monster_start(game, self)

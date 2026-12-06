@@ -11,10 +11,18 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local, utils
-from quake2.game.edict import SOLID_BSP, SOLID_TRIGGER, SVF_MONSTER
-from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FL_TEAMSLAVE, FRAMETIME
-from quake2.game.movers import (
+from quake2.game import utils
+from quake2.game.edict import (
+    DAMAGE_NO,
+    DAMAGE_YES,
+    FL_TEAMSLAVE,
+    MOVETYPE_NONE,
+    MOVETYPE_PUSH,
+    SOLID_BSP,
+    SOLID_TRIGGER,
+    SVF_MONSTER,
+)
+from quake2.game.entities.movers import (
     DOOR_ANIMATED,
     DOOR_ANIMATED_FAST,
     DOOR_CRUSHER,
@@ -45,6 +53,7 @@ from quake2.game.movers import (
     swap_positions,
     team_members,
 )
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.effects import EF_ANIM_ALL, EF_ANIM_ALLFAST
 from quake2.shared.game_api import ATTN_NORM, CHAN_AUTO
@@ -200,7 +209,7 @@ def spawn_door_trigger(game: "Game", ent: Any) -> None:
     trigger.maxs[:] = maxs
     trigger.owner = ent
     trigger.solid = SOLID_TRIGGER
-    trigger.movetype = local.MOVETYPE_NONE
+    trigger.movetype = MOVETYPE_NONE
     trigger.touch = door_trigger_touch
     game.gi.linkentity(trigger)
 
@@ -250,7 +259,7 @@ def spawn_func_door(game: "Game", ent: Any) -> None:
     if ent.sounds != 1:
         _door_sounds(game, ent)
     utils.set_movedir(ent)
-    ent.movetype = local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_PUSH
     ent.solid = SOLID_BSP
     game.gi.setmodel(ent, ent.model)
     ent.blocked = door_blocked
@@ -302,7 +311,7 @@ def spawn_func_door_rotating(game: "Game", ent: Any) -> None:
     vectors.vector_ma(ent.s.angles, st.distance, ent.movedir, ent.pos2)
     ent.moveinfo.distance = st.distance
 
-    ent.movetype = local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_PUSH
     ent.solid = SOLID_BSP
     game.gi.setmodel(ent, ent.model)
     ent.blocked = door_blocked
@@ -335,7 +344,7 @@ def spawn_func_door_rotating(game: "Game", ent: Any) -> None:
 def spawn_func_water(game: "Game", self: Any) -> None:
     """A door that moves water; it toggles unless it has a wait."""
     utils.set_movedir(self)
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     self.solid = SOLID_BSP
     game.gi.setmodel(self, self.model)
     if self.sounds in (1, 2):  # water, lava
@@ -431,7 +440,7 @@ def door_secret_die(game: "Game", self: Any, inflictor: Any, attacker: Any, dama
 
 def spawn_func_door_secret(game: "Game", ent: Any) -> None:
     _door_sounds(game, ent)
-    ent.movetype = local.MOVETYPE_PUSH
+    ent.movetype = MOVETYPE_PUSH
     ent.solid = SOLID_BSP
     game.gi.setmodel(ent, ent.model)
     ent.blocked = door_secret_blocked

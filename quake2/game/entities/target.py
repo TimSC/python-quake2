@@ -13,9 +13,20 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, local, spawn, utils, weapon
-from quake2.game.edict import SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
+from quake2.game import combat, shots, spawn, utils
+from quake2.game.api import SVC_TEMP_ENTITY
+from quake2.game.damage import (
+    DAMAGE_ENERGY,
+    MOD_EXIT,
+    MOD_EXPLOSIVE,
+    MOD_SPLASH,
+    MOD_TARGET_BLASTER,
+    MOD_TARGET_LASER,
+)
+from quake2.game.edict import FL_IMMUNE_LASER, MOVETYPE_NONE, SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
 from quake2.game.player import hud as p_hud
+from quake2.game.random_numbers import crandom
+from quake2.game.state import FRAMETIME, SFL_CROSS_TRIGGER_MASK
 from quake2.shared import text, vectors
 from quake2.shared.contents import CONTENTS_DEADMONSTER, CONTENTS_MONSTER, CONTENTS_SOLID
 from quake2.shared.effects import EF_BLASTER, RF_BEAM, RF_TRANSLUCENT, TempEvent
@@ -69,7 +80,7 @@ def _temp_entity(game: "Game", event: int, origin: Any, multicast: int,
                  *fields: tuple[str, Any]) -> None:
     """A temporary entity at origin: the event, then the fields, then the position."""
     gi = game.gi
-    gi.write_byte(local.SVC_TEMP_ENTITY)
+    gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(event)
     for kind, value in fields:
         getattr(gi, kind)(value)
@@ -232,7 +243,7 @@ def target_explosion_explode(game: "Game", self: Any) -> None:
     _temp_entity(game, TempEvent.EXPLOSION1, self.s.origin, Multicast.PHS,
                  ("write_position", self.s.origin))
     combat.deal_radius_damage(game, self, self.activator, self.dmg, None, self.dmg + 40,
-                            local.MOD_EXPLOSIVE)
+                            MOD_EXPLOSIVE)
     # the targets now: the delay was the explosion's
     delay, self.delay = self.delay, 0
     utils.use_targets(game, self, self.activator)
@@ -271,13 +282,13 @@ def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) 
         # no exiting deathmatch: whoever tries dies. The port spared the first
         # player instead of the world
         combat.deal_damage(game, other, self, self, vectors.ORIGIN, other.s.origin,
-                          vectors.ORIGIN, 10 * other.max_health, 1000, 0, local.MOD_EXIT)
+                          vectors.ORIGIN, 10 * other.max_health, 1000, 0, MOD_EXIT)
         return
     if game.deathmatch.value and activator and activator.client:
         game.gi.bprintf(PRINT_HIGH, "%s exited the level.\n",
                         activator.client.pers.netname)
     if "*" in self.map:  # a new unit: the cross-level triggers are cleared
-        game.persistent.serverflags &= ~local.SFL_CROSS_TRIGGER_MASK
+        game.persistent.serverflags &= ~SFL_CROSS_TRIGGER_MASK
     p_hud.begin_intermission(game, self)
 
 
@@ -307,7 +318,7 @@ def use_target_splash(game: "Game", self: Any, other: Any, activator: Any) -> No
                  ("write_byte", self.sounds))
     if self.dmg:
         combat.deal_radius_damage(game, self, activator, self.dmg, None, self.dmg + 40,
-                                local.MOD_SPLASH)
+                                MOD_SPLASH)
 
 
 def spawn_target_splash(game: "Game", self: Any) -> None:
@@ -361,8 +372,8 @@ def spawn_target_spawner(game: "Game", self: Any) -> None:
 def use_target_blaster(game: "Game", self: Any, other: Any, activator: Any) -> None:
     if not self:
         return
-    weapon.fire_blaster(game, self, self.s.origin, self.movedir, self.dmg, self.speed,
-                          EF_BLASTER, local.MOD_TARGET_BLASTER)
+    shots.fire_blaster(game, self, self.s.origin, self.movedir, self.dmg, self.speed,
+                       EF_BLASTER, MOD_TARGET_BLASTER)
     game.gi.sound(self, CHAN_VOICE, self.noise_index, 1, ATTN_NORM, 0)
 
 
@@ -401,7 +412,7 @@ def target_crosslevel_target_think(game: "Game", self: Any) -> None:
     """Fires once the level starts if all its flags are set."""
     if not self:
         return
-    if self.spawnflags == (game.persistent.serverflags & local.SFL_CROSS_TRIGGER_MASK
+    if self.spawnflags == (game.persistent.serverflags & SFL_CROSS_TRIGGER_MASK
                            & self.spawnflags):
         utils.use_targets(game, self, self)
         utils.free_edict(game, self)
@@ -443,10 +454,10 @@ def target_laser_think(game: "Game", self: Any) -> None:
         hit = trace.ent
         if not hit:
             break
-        if hit.takedamage and not (hit.flags & local.FL_IMMUNE_LASER):
+        if hit.takedamage and not (hit.flags & FL_IMMUNE_LASER):
             combat.deal_damage(game, hit, self, self.activator, self.movedir, trace.endpos,
-                              vectors.ORIGIN, self.dmg, 1, local.DAMAGE_ENERGY,
-                              local.MOD_TARGET_LASER)
+                              vectors.ORIGIN, self.dmg, 1, DAMAGE_ENERGY,
+                              MOD_TARGET_LASER)
         # through monsters and players, to the first other thing
         if not (hit.svflags & SVF_MONSTER) and not hit.client:
             if self.spawnflags & LASER_SPARKS:
@@ -458,7 +469,7 @@ def target_laser_think(game: "Game", self: Any) -> None:
         ignore = hit
         start[:] = trace.endpos
     self.s.old_origin[:] = trace.endpos  # the beam's end
-    self.nextthink = game.level.time + local.FRAMETIME
+    self.nextthink = game.level.time + FRAMETIME
 
 
 def target_laser_on(game: "Game", self: Any) -> None:
@@ -492,7 +503,7 @@ def target_laser_use(game: "Game", self: Any, other: Any, activator: Any) -> Non
 def target_laser_start(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_NONE
+    self.movetype = MOVETYPE_NONE
     self.solid = SOLID_NOT
     self.s.renderfx |= RF_BEAM | RF_TRANSLUCENT
     self.s.modelindex = 1  # must be non-zero to be sent
@@ -540,10 +551,10 @@ def target_lightramp_think(game: "Game", self: Any) -> None:
         return
     level = game.level
     elapsed = level.time - self.timestamp
-    style = chr(ord("a") + int(self.movedir[0] + elapsed / local.FRAMETIME * self.movedir[2]))
+    style = chr(ord("a") + int(self.movedir[0] + elapsed / FRAMETIME * self.movedir[2]))
     game.gi.configstring(CS_LIGHTS + self.enemy.style, style)
     if elapsed < self.speed:
-        self.nextthink = level.time + local.FRAMETIME
+        self.nextthink = level.time + FRAMETIME
     elif self.spawnflags & LIGHTRAMP_TOGGLE:
         # the next use ramps back
         self.movedir[0], self.movedir[1] = self.movedir[1], self.movedir[0]
@@ -598,7 +609,7 @@ def spawn_target_lightramp(game: "Game", self: Any) -> None:
     self.think = target_lightramp_think
     self.movedir[0] = ord(self.message[0]) - ord("a")
     self.movedir[1] = ord(self.message[1]) - ord("a")
-    self.movedir[2] = (self.movedir[1] - self.movedir[0]) / (self.speed / local.FRAMETIME)
+    self.movedir[2] = (self.movedir[1] - self.movedir[0]) / (self.speed / FRAMETIME)
 
 
 # target_earthquake: shakes the players on the ground for "count" seconds
@@ -618,11 +629,11 @@ def target_earthquake_think(game: "Game", self: Any) -> None:
         if not ent.inuse or not ent.client or not ent.groundentity:
             continue
         ent.groundentity = None
-        ent.velocity[0] += local.crandom(game) * 150
-        ent.velocity[1] += local.crandom(game) * 150
+        ent.velocity[0] += crandom(game) * 150
+        ent.velocity[1] += crandom(game) * 150
         ent.velocity[2] = self.speed * (100.0 / ent.mass)
     if level.time < self.timestamp:
-        self.nextthink = level.time + local.FRAMETIME
+        self.nextthink = level.time + FRAMETIME
 
 
 def target_earthquake_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
@@ -630,7 +641,7 @@ def target_earthquake_use(game: "Game", self: Any, other: Any, activator: Any) -
         return
     level = game.level
     self.timestamp = level.time + self.count
-    self.nextthink = level.time + local.FRAMETIME
+    self.nextthink = level.time + FRAMETIME
     self.activator = activator
     self.last_move_time = 0
 

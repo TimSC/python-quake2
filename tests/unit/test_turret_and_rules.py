@@ -9,8 +9,9 @@ import pytest
 # imported the way the game imports the server (through the platform layer)
 import quake2.platform.system  # noqa: F401
 from quake2.shared.game_api import DF_SAME_LEVEL
-from quake2.game import main, turret
-from quake2.game.local import FRAMETIME
+from quake2.game import main
+from quake2.game.entities import turret
+from quake2.game.state import FRAMETIME
 
 
 def vec(*v):
@@ -61,10 +62,10 @@ def test_the_yaw_goes_to_the_nearer_limit(level):
 
 def test_the_rockets_damage_is_whole(monkeypatch):
     fired = []
-    monkeypatch.setattr(turret.weapon, "fire_rocket",
+    monkeypatch.setattr(turret.shots, "fire_rocket",
                         lambda game, owner, start, d, damage, speed, radius, radius_damage:
                         fired.append((damage, speed, radius_damage)))
-    monkeypatch.setattr(turret.local, "random", lambda game: 0.37)
+    monkeypatch.setattr(turret, "random", lambda game: 0.37)
     monkeypatch.setattr(main.game, "skill", SimpleNamespace(value=1.0), raising=False)
     monkeypatch.setattr(main.game, "gi", SimpleNamespace(positioned_sound=lambda *a: None,
                                                          soundindex=lambda name: 0),

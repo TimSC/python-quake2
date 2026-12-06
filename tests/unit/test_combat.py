@@ -11,7 +11,9 @@ import quake2.platform.system  # noqa: F401
 from quake2.shared.game_api import DF_NO_FRIENDLY_FIRE
 from quake2.game import main
 from quake2.game import combat, items
-from quake2.game import local
+from quake2.game.damage import DAMAGE_NO_PROTECTION, MOD_BLASTER, MOD_FRIENDLY_FIRE, MOD_R_SPLASH
+from quake2.game.edict import FL_GODMODE, FL_NO_KNOCKBACK, MOVETYPE_PUSH, MOVETYPE_STEP
+from quake2.game.item_flags import POWER_ARMOR_NONE, POWER_ARMOR_SCREEN
 from quake2.game.edict import SVF_MONSTER
 
 
@@ -25,10 +27,10 @@ class Edict(SimpleNamespace):
 
 
 def entity(**fields):
-    info = SimpleNamespace(aiflags=0, power_armor_type=local.POWER_ARMOR_NONE,
+    info = SimpleNamespace(aiflags=0, power_armor_type=POWER_ARMOR_NONE,
                            power_armor_power=0)
     ent = Edict(s=SimpleNamespace(origin=vec(), angles=vec()), monsterinfo=info, client=None,
-                takedamage=1, health=100, flags=0, svflags=0, movetype=local.MOVETYPE_STEP,
+                takedamage=1, health=100, flags=0, svflags=0, movetype=MOVETYPE_STEP,
                 mass=200, velocity=vec(), enemy=None, oldenemy=None, classname="thing",
                 deadflag=0, pain=None, die=None, pain_debounce_time=0.0, mins=vec(),
                 maxs=vec(), absmin=vec(), absmax=vec(), owner=None, touch=None)
@@ -72,7 +74,7 @@ def hurt(target, damage, attacker=None, dflags=0, knockback=0, direction=None):
     attacker = attacker or entity()
     combat.deal_damage(main.game, target, attacker, attacker, direction if direction is not None
                          else vec(1, 0, 0), vec(), vec(0, 0, 1), damage, knockback, dflags,
-                         local.MOD_BLASTER)
+                         MOD_BLASTER)
 
 
 def test_armor_takes_its_share(world):
@@ -89,7 +91,7 @@ def test_armor_takes_its_share(world):
 
 def test_power_screen_only_from_the_front(world):
     monster = entity(svflags=SVF_MONSTER, pain=lambda game, *a: None)
-    monster.monsterinfo.power_armor_type = local.POWER_ARMOR_SCREEN
+    monster.monsterinfo.power_armor_type = POWER_ARMOR_SCREEN
     monster.monsterinfo.power_armor_power = 100
     front = vec(10, 0, 0)
     combat.deal_damage(main.game, monster, monster, entity(), vec(), front, vec(), 30, 0, 0, 0)
@@ -102,10 +104,10 @@ def test_power_screen_only_from_the_front(world):
 
 
 def test_god_mode_and_no_protection(world):
-    target = player(flags=local.FL_GODMODE)
+    target = player(flags=FL_GODMODE)
     hurt(target, 50)
     assert target.health == 100 and target.client.damage_armor == 50
-    hurt(target, 50, dflags=local.DAMAGE_NO_PROTECTION)
+    hurt(target, 50, dflags=DAMAGE_NO_PROTECTION)
     assert target.health == 50
 
 
@@ -125,7 +127,7 @@ def test_knockback_by_mass_and_rocket_jumps(world):
     jumper = player(mass=200)
     hurt(jumper, 0, attacker=jumper, knockback=100)
     assert jumper.velocity == pytest.approx([800, 0, 0])
-    fixed = entity(movetype=local.MOVETYPE_PUSH)
+    fixed = entity(movetype=MOVETYPE_PUSH)
     hurt(fixed, 0, knockback=100)
     assert not fixed.velocity.any()
 
@@ -150,7 +152,7 @@ def test_killing_a_monster(world, monkeypatch):
     hurt(victim, 20, attacker=medic)
     assert deaths == [20] and used == [victim] and victim.touch is None
     assert victim.enemy is medic and victim.owner is medic  # it won't heal its own kill
-    assert world.level.killed_monsters == 1 and victim.flags & local.FL_NO_KNOCKBACK
+    assert world.level.killed_monsters == 1 and victim.flags & FL_NO_KNOCKBACK
 
 
 def test_friendly_fire(world, monkeypatch):
@@ -159,7 +161,7 @@ def test_friendly_fire(world, monkeypatch):
     friend = player()
     hurt(friend, 10, attacker=player())
     assert friend.health == 90 and main.game.means_of_death == (
-        local.MOD_BLASTER | local.MOD_FRIENDLY_FIRE)
+        MOD_BLASTER | MOD_FRIENDLY_FIRE)
     monkeypatch.setattr(main.game, "dmflags",
                         SimpleNamespace(value=DF_NO_FRIENDLY_FIRE), raising=False)
     hurt(friend, 10, attacker=player())
@@ -199,7 +201,7 @@ def test_radius_damage_falls_off(world, monkeypatch):
     bomb = entity()
     found = iter([near, far, bomb, None])
     monkeypatch.setattr(combat.utils, "find_radius", lambda game, start, origin, r: next(found))
-    combat.deal_radius_damage(main.game, bomb, bomb, 120, None, 200, local.MOD_R_SPLASH)
+    combat.deal_radius_damage(main.game, bomb, bomb, 120, None, 200, MOD_R_SPLASH)
     # 120 less half the distance; the attacker (the bomb itself) half again
     assert got == [(near, 100), (bomb, 60)]
 

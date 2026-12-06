@@ -21,7 +21,6 @@ from quake2.engine import printing
 from quake2.engine.engine import engine
 from quake2.engine.protocol import ERR_DROP
 from quake2.platform import system
-from quake2.shared import text as stringlib
 from quake2.shared import vectors
 from quake2.shared.effects import RF_DEPTHHACK, RF_FULLBRIGHT, RF_NOSHADOW
 from quake2.shared.game_api import CVAR_ARCHIVE
@@ -38,6 +37,7 @@ from quake2.shared.limits import (
     MAX_MODELS,
     MAX_QPATH,
 )
+from quake2.shared.text import parse_float
 from quake2.shared.vectors import PITCH, ROLL, YAW
 
 if TYPE_CHECKING:
@@ -238,7 +238,7 @@ class View:
         self.client.parser.load_clientinfo(cl.base_client_info, "unnamed\\male/grunt")
 
         self._loading("sky")
-        rotate = stringlib.parse_float(configstrings[CS_SKYROTATE])
+        rotate = parse_float(configstrings[CS_SKYROTATE])
         vid.set_sky(configstrings[CS_SKY], rotate,
                     sky_axis(configstrings[CS_SKYAXIS]))
         printing.printf("                                     \r")

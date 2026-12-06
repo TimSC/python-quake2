@@ -6,10 +6,9 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 from typing import TYPE_CHECKING, Any
 
-from quake2.game import local, utils
-from quake2.game.edict import SOLID_BSP, SVF_NOCLIENT
-from quake2.game.local import FRAMETIME
-from quake2.game.movers import (
+from quake2.game import utils
+from quake2.game.edict import MOVETYPE_PUSH, SOLID_BSP, SVF_NOCLIENT
+from quake2.game.entities.movers import (
     PATH_TELEPORT,
     STATE_TOP,
     TRAIN_BLOCK_STOPS,
@@ -21,6 +20,7 @@ from quake2.game.movers import (
     move_calc,
     start_sound,
 )
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.effects import EntityEvent
 from quake2.shared.vectors import ORIGIN
@@ -146,7 +146,7 @@ def train_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
 
 
 def spawn_func_train(game: "Game", self: Any) -> None:
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     self.s.angles[:] = 0
     self.blocked = train_blocked
     if self.spawnflags & TRAIN_BLOCK_STOPS:

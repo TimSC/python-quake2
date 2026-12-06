@@ -11,12 +11,15 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.shared.effects import EF_ANIM01, EntityEvent
 from quake2.game import main
-from quake2.game import combat, func, gibs, misc, utils
-from quake2.game import doors
-from quake2.game import movers
-from quake2.game import trains
+from quake2.game import combat, gibs, utils
+from quake2.game.entities import func
+from quake2.game.entities import misc
+from quake2.game.entities import doors
+from quake2.game.entities import movers
+from quake2.game.entities import trains
 from quake2.game.edict import SOLID_TRIGGER, SVF_MONSTER, SVF_NOCLIENT, Edict
-from quake2.game.local import FL_TEAMSLAVE, FRAMETIME
+from quake2.game.edict import FL_TEAMSLAVE
+from quake2.game.state import FRAMETIME
 from quake2.game.savegame.tables import names
 
 
@@ -388,7 +391,7 @@ def test_an_elevator_sends_a_standing_train(world):
 
 
 def test_a_timer(world, monkeypatch):
-    monkeypatch.setattr(func.local, "crandom", lambda game: 0.5)
+    monkeypatch.setattr(func, "crandom", lambda game: 0.5)
     timer = entity(wait=1.0, random=2.0, target="spark", classname="func_timer")
     func.spawn_func_timer(main.game, timer)
     assert timer.random == pytest.approx(0.9)

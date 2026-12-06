@@ -11,25 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import local
-from quake2.game.edict import SOLID_BBOX
-from quake2.game.local import (
-    AI_STAND_GROUND,
-    AS_MELEE,
-    AS_MISSILE,
-    AS_SLIDING,
-    AS_STRAIGHT,
-    DAMAGE_NO,
-    DEAD_DEAD,
-    DEFAULT_BULLET_HSPREAD,
-    DEFAULT_BULLET_VSPREAD,
-    FL_FLY,
-    MOVETYPE_STEP,
-    RANGE_FAR,
-    RANGE_MELEE,
-    RANGE_MID,
-    RANGE_NEAR,
-)
+from quake2.game.damage import DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD
+from quake2.game.edict import DAMAGE_NO, DEAD_DEAD, FL_FLY, MOVETYPE_STEP, SOLID_BBOX
 from quake2.game.monsters import boss31_frames
 from quake2.game.monsters import boss32 as m_boss32
 from quake2.game.monsters import supertank as m_supertank
@@ -44,7 +27,20 @@ from quake2.game.monsters.ai import (
 )
 from quake2.game.monsters.animation import Move, frames
 from quake2.game.monsters.common import monster_fire_bfg, monster_fire_bullet, walkmonster_start
+from quake2.game.monsters.info import (
+    AI_STAND_GROUND,
+    AS_MELEE,
+    AS_MISSILE,
+    AS_SLIDING,
+    AS_STRAIGHT,
+    RANGE_FAR,
+    RANGE_MELEE,
+    RANGE_MID,
+    RANGE_NEAR,
+)
 from quake2.game.monsters.sounds import Sounds
+from quake2.game.random_numbers import random
+from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict, project_source, vector_to_yaw
 from quake2.shared import vectors
 from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_MONSTER, CONTENTS_SLIME, CONTENTS_SOLID
@@ -71,7 +67,7 @@ sounds = Sounds(pain1="boss3/bs3pain1.wav", pain2="boss3/bs3pain2.wav", pain3="b
 def jorg_search(game: "Game", self: Any) -> None:
     if not self:
         return
-    r = local.random(game)
+    r = random(game)
     if r <= 0.3:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     elif r <= 0.6:
@@ -129,7 +125,7 @@ def jorg_reattack1(game: "Game", self: Any) -> None:
     if not self:
         return
     if visible(game, self, self.enemy):
-        if local.random(game) < 0.9:
+        if random(game) < 0.9:
             self.monsterinfo.currentmove = jorg_move_attack1
         else:
             self.s.sound = 0
@@ -156,21 +152,21 @@ def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
     # Lessen the chance of him going into his
     # pain frames if he takes little damage
     if damage <= 40:
-        if local.random(game) <= 0.6:
+        if random(game) <= 0.6:
             return
     # If he's entering his attack1 or using attack1,
     # lessen the chance of him going into pain
     if boss31_frames.FRAME_attak101 <= self.s.frame <= boss31_frames.FRAME_attak108:
-        if local.random(game) <= 0.005:
+        if random(game) <= 0.005:
             return
     if boss31_frames.FRAME_attak109 <= self.s.frame <= boss31_frames.FRAME_attak114:
-        if local.random(game) <= 0.00005:
+        if random(game) <= 0.00005:
             return
     if boss31_frames.FRAME_attak201 <= self.s.frame <= boss31_frames.FRAME_attak208:
-        if local.random(game) <= 0.005:
+        if random(game) <= 0.005:
             return
     self.pain_debounce_time = game.level.time + 3
-    if game.skill.value == local.SKILL_HARDPLUS:
+    if game.skill.value == SKILL_HARDPLUS:
         return
         # no pain anims in nightmare
     if damage <= 50:
@@ -180,7 +176,7 @@ def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
         self.monsterinfo.currentmove = jorg_move_pain2
     else:
-        if local.random(game) <= 0.3:
+        if random(game) <= 0.3:
             game.gi.sound(self, CHAN_VOICE, sounds.pain3, 1, ATTN_NORM, 0)
             self.monsterinfo.currentmove = jorg_move_pain3
 
@@ -252,7 +248,7 @@ def jorg_firebullet(game: "Game", self: Any) -> None:
 def jorg_attack(game: "Game", self: Any) -> None:
     if not self:
         return
-    if local.random(game) <= 0.75:
+    if random(game) <= 0.75:
         game.gi.sound(self, CHAN_VOICE, sounds.attack1, 1, ATTN_NORM, 0)
         self.s.sound = game.gi.soundindex("boss3/w_loop.wav")
         self.monsterinfo.currentmove = jorg_move_start_attack1
@@ -321,12 +317,12 @@ def jorg_checkattack(game: "Game", self: Any) -> bool:
         chance = 0.2
     else:
         return False
-    if local.random(game) < chance:
+    if random(game) < chance:
         self.monsterinfo.attack_state = AS_MISSILE
-        self.monsterinfo.attack_finished = game.level.time + 2 * local.random(game)
+        self.monsterinfo.attack_finished = game.level.time + 2 * random(game)
         return True
     if self.flags & FL_FLY:
-        if local.random(game) < 0.3:
+        if random(game) < 0.3:
             self.monsterinfo.attack_state = AS_SLIDING
         else:
             self.monsterinfo.attack_state = AS_STRAIGHT

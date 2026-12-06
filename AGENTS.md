@@ -210,10 +210,11 @@ Two traces of it remain:
 - **C files:** each module's docstring names its Yamagi C file (the modules
   moved to the `quake2` package and lost their C prefixes in step 5 of
   `devdocs/pythonic_plan2.md`).
-- **Import aliases:** where a module's new name is already a local name in
-  the importing file, the old one is kept as an alias (`text as stringlib`,
-  `state as client_h`, `sound as sound_c`, ...). Rename the clashing local
-  name and drop the alias when you rework that file.
+- **Import aliases:** where a module's name is already a local name in the
+  importing file, it's imported under a short prefix (`client as p_client`,
+  `movement as m_move`). The C header aliases (`client_h`, `stringlib`, ...)
+  are gone: those files import the names they use. Do the same, or rename the
+  clashing local name, when you rework a file.
 
 `scripts/yq_*.py` and `devdocs/yquake2_plan.md` document that work. Don't add new
 code in that style.

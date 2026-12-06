@@ -1095,6 +1095,50 @@ by accident.
       the game and console logs, a demo byte for byte, gl1 and gl3 frames
       (41 of 41) and a save, all identical; the timedemo 71.6 to 74.8 fps,
       the same as the tree before when run alternately with it.
+  - **Done, the C header aliases:** `state as client_h`, `state as
+    server_h`, `protocol as common_h`, `frames as player_h`, `vertices as
+    model_h`, `text as stringlib` and `vectors as mathlib` are gone. Each
+    clashed with a local name (`state`, `text`, ...), so the files import the
+    names they use (`from quake2.client.state import ConnectionState`); the
+    keyboard's line editor imports `insert` and `delete` as `insert_chars`
+    and `delete_chars`, beside its own `insert` and `delete` methods.
+  - **Done, `game/local.py` split by topic** (it was Yamagi's local.h, all
+    of the game's constants and state structures):
+    - `edict.py`: the entity's and the client's flags (`FL_*`), move types,
+      `takedamage` and `deadflag` values, handedness, animation priorities,
+      view kick times, `MoveInfo`, `ClientPersistent` and `ClientRespawn`;
+    - `monsters/info.py`: `MonsterInfo`, its AI flags and attack states, the
+      ranges, `EnemyCheck` and the player noises the monsters hear;
+    - `damage.py`: `deal_damage`'s flags, the means of death, the gib types
+      and limits, the bullets' and pellets' spreads;
+    - `item_flags.py`: the item flags and spawnflags, ammo, armor and power
+      armor types, weapon models and the weapon state;
+    - `state.py`: `GameLocals`, `LevelLocals`, `SpawnTemp`, `reset`, and the
+      game-wide constants (frame time, skill levels, memory tags, the
+      cross-level triggers);
+    - `random_numbers.py`: `random(game)` and `crandom(game)`;
+    - and into the modules that use them: the protocol bytes to `api.py`,
+      the field types to `savegame/tables/fields.py`, the spawnflags to
+      `spawn.py`, `VEC_UP` to `utils.py`. `item_index(game, item)` is
+      `game.items.index(item)`.
+    - The users import the names (`from quake2.game.edict import FL_FLY`).
+      `test_game_state.py` checks that every `module.name` the game uses
+      exists, for every game module imported as a module.
+  - **Done, the map entities in `game/entities/`:** `clock`, `doors`, `func`,
+    `misc`, `movers`, `props`, `target`, `trains`, `trigger` and `turret`.
+    `game/weapon.py`, the shots of players and monsters alike, is
+    `game/shots.py` (`game/player/weapon.py` is the player's weapon). The
+    spawn table and the save games' function table name the modules as
+    `entities.doors` and `shots`; the save files store only the C function
+    names, so they are unchanged.
+  - **Fixed on the way:** the import mover had put some imports after an
+    `if TYPE_CHECKING:` block (seven files); they are back with the others.
+  - **Checked (the aliases, `local.py` and the moves):** the unit tests
+    (1002), ruff, mypy; every module imported first; the engine suite (only
+    `static`'s 14), the harnesses; against the tree before: the game and
+    console logs, the demo byte for byte, gl1 and gl3 frames (41 of 41), a
+    save made and loaded, and a save from the old tree loaded: identical;
+    the timedemo 72.3 to 74.9 fps, as the tree before.
   - **Left:**
     - The modules reach the engine through the `engine` instance
       (`from quake2.engine.engine import engine`, in about 45 modules); giving

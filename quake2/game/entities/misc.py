@@ -12,15 +12,25 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, gibs, local, utils
+from quake2.game import combat, gibs, utils
+from quake2.game.damage import MOD_CRUSH, MOD_EXPLOSIVE
 from quake2.game.edict import (
+    DAMAGE_NO,
+    DAMAGE_YES,
+    FL_FLY,
+    FL_SWIM,
+    MOVETYPE_NONE,
+    MOVETYPE_PUSH,
+    MOVETYPE_TOSS,
     SOLID_BBOX,
     SOLID_BSP,
     SOLID_NOT,
     SOLID_TRIGGER,
     SVF_NOCLIENT,
 )
-from quake2.game.local import DAMAGE_NO, DAMAGE_YES, FRAMETIME
+from quake2.game.monsters.info import AI_COMBAT_POINT, AI_STAND_GROUND
+from quake2.game.random_numbers import crandom
+from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_MONSTERSOLID
 from quake2.shared.effects import (
@@ -138,15 +148,15 @@ def point_combat_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
                             utils.vtos(self.s.origin), self.target)
             other.movetarget = self
         self.target = None
-    elif self.spawnflags & COMBAT_HOLD and not other.flags & (local.FL_SWIM | local.FL_FLY):
+    elif self.spawnflags & COMBAT_HOLD and not other.flags & (FL_SWIM | FL_FLY):
         info.pausetime = game.level.time + NEVER
-        info.aiflags |= local.AI_STAND_GROUND
+        info.aiflags |= AI_STAND_GROUND
         info.stand(game, other)
     if other.movetarget is self:
         other.target = None
         other.movetarget = None
         other.goalentity = other.enemy
-        info.aiflags &= ~local.AI_COMBAT_POINT
+        info.aiflags &= ~AI_COMBAT_POINT
     if self.pathtarget:
         target = self.target
         self.target = self.pathtarget
@@ -179,7 +189,7 @@ def spawn_viewthing(game: "Game", ent: Any) -> None:
     if not ent:
         return
     game.gi.dprintf("viewthing spawned\n")
-    ent.movetype = local.MOVETYPE_NONE
+    ent.movetype = MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.renderfx = RF_FRAMELERP
     vectors.vector_set(ent.mins, -16, -16, -24)
@@ -256,7 +266,7 @@ def _animated(self: Any, slow: int, fast: int) -> None:
 def spawn_func_wall(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     game.gi.setmodel(self, self.model)
     _animated(self, WALL_ANIMATED, WALL_ANIMATED_FAST)
     if not self.spawnflags & (WALL_TRIGGER_SPAWN | WALL_TOGGLE | WALL_START_ON):
@@ -283,13 +293,13 @@ def func_object_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
     if not plane or plane.normal[2] < 1.0 or other.takedamage == DAMAGE_NO:
         return
     combat.deal_damage(game, other, self, self, ORIGIN, self.s.origin, ORIGIN, self.dmg, 1,
-                         0, local.MOD_CRUSH)
+                         0, MOD_CRUSH)
 
 
 def func_object_release(game: "Game", self: Any) -> None:
     if not self:
         return
-    self.movetype = local.MOVETYPE_TOSS
+    self.movetype = MOVETYPE_TOSS
     self.touch = func_object_touch
 
 
@@ -312,7 +322,7 @@ def spawn_func_object(game: "Game", self: Any) -> None:
         self.maxs[i] -= 1
     if not self.dmg:
         self.dmg = 100
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     if self.spawnflags == 0:
         self.solid = SOLID_BSP
         self.think = func_object_release
@@ -331,7 +341,7 @@ def _chunks(game: "Game", self: Any, origin: Any, size: Any, count: int, model: 
     chunk_origin = [0, 0, 0]
     for _ in range(count):
         for i in range(3):
-            chunk_origin[i] = origin[i] + local.crandom(game) * size[i]
+            chunk_origin[i] = origin[i] + crandom(game) * size[i]
         gibs.throw_debris(game, self, model, speed, chunk_origin)
 
 
@@ -348,7 +358,7 @@ def func_explosive_explode(game: "Game", self: Any, inflictor: Any, attacker: An
     self.takedamage = DAMAGE_NO
     if self.dmg:
         combat.deal_radius_damage(game, self, attacker, self.dmg, None, self.dmg + 40,
-                                    local.MOD_EXPLOSIVE)
+                                    MOD_EXPLOSIVE)
     vectors.vector_subtract(self.s.origin, inflictor.s.origin, self.velocity)
     vectors.vector_normalize(self.velocity)
     vectors.vector_scale(self.velocity, 150, self.velocity)
@@ -384,7 +394,7 @@ def spawn_func_explosive(game: "Game", self: Any) -> None:
     if game.deathmatch.value:
         utils.free_edict(game, self)
         return
-    self.movetype = local.MOVETYPE_PUSH
+    self.movetype = MOVETYPE_PUSH
     game.gi.modelindex("models/objects/debris1/tris.md2")
     game.gi.modelindex("models/objects/debris2/tris.md2")
     game.gi.setmodel(self, self.model)

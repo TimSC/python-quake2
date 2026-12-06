@@ -14,8 +14,8 @@ import copy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from quake2.client import state as client_h
 from quake2.client.input import sdl2
+from quake2.client.state import CMD_BACKUP, ConnectionState, KeyDest
 from quake2.engine import crc, printing, protocol, usercmd_delta
 from quake2.engine.engine import engine
 from quake2.engine.messages import SizeBuffer
@@ -188,7 +188,7 @@ class Controls:
 
     def _current_cmd(self) -> UserCmd:
         sequence = self.client.persistent.netchan.outgoing_sequence
-        return self.client.level.cmds[sequence & (client_h.CMD_BACKUP - 1)]
+        return self.client.level.cmds[sequence & (CMD_BACKUP - 1)]
 
     def _start_frame(self) -> bool:
         """Sets the time the command covers; False when less than 1 ms has passed."""
@@ -238,7 +238,7 @@ class Controls:
             if button.state & (DOWN | IMPULSE_DOWN):
                 cmd.buttons |= bit
             button.state &= ~IMPULSE_DOWN
-        if self.client.keys.any_down and self.client.persistent.key_dest == client_h.KeyDest.GAME:
+        if self.client.keys.any_down and self.client.persistent.key_dest == KeyDest.GAME:
             cmd.buttons |= BUTTON_ANY
         cmd.impulse = self.impulse
         self.impulse = 0
@@ -249,17 +249,17 @@ class Controls:
         """Sends the command (and the two before it) to the server."""
         cl = self.client.level
         cls = self.client.persistent
-        index = cls.netchan.outgoing_sequence & (client_h.CMD_BACKUP - 1)
+        index = cls.netchan.outgoing_sequence & (CMD_BACKUP - 1)
         cmd = cl.cmds[index]
         cl.cmd_time[index] = cls.realtime  # for the netgraph's ping
         self._finalize_cmd()
         cl.cmd = copy.copy(cmd)
         cl.cmd.angles = list(cmd.angles)
 
-        if cls.state in (client_h.ConnectionState.DISCONNECTED,
-                         client_h.ConnectionState.CONNECTING):
+        if cls.state in (ConnectionState.DISCONNECTED,
+                         ConnectionState.CONNECTING):
             return
-        if cls.state == client_h.ConnectionState.CONNECTED:
+        if cls.state == ConnectionState.CONNECTED:
             since_sent = engine.frame_state.curtime - cls.netchan.last_sent
             if cls.netchan.message.cursize or since_sent > 1000:
                 engine.netchan.transmit(cls.netchan, b"")
@@ -274,7 +274,7 @@ class Controls:
 
         if (cls.realtime > self.client.cinematic.abort_time and cl.cinematic_time > 0
                 and not cl.attract_loop and cls.realtime - cl.cinematic_time > 1000
-                and cls.key_dest == client_h.KeyDest.GAME):
+                and cls.key_dest == KeyDest.GAME):
             # skip the rest of the cinematic
             self.client.cinematic.finish()
 
@@ -292,7 +292,7 @@ class Controls:
         # this command and the two before it, each a delta from the last
         previous = UserCmd()
         for back in (2, 1, 0):
-            cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (client_h.CMD_BACKUP - 1)]
+            cmd = cl.cmds[(cls.netchan.outgoing_sequence - back) & (CMD_BACKUP - 1)]
             usercmd_delta.write_delta(buf, previous, cmd)
             previous = cmd
         buf.data[checksum_index] = crc.sequence_crc_byte(
