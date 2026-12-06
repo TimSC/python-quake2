@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game import utils
-from quake2.game.edict import FL_FLY, FL_PARTIALGROUND, FL_SWIM
+from quake2.game.edict import FL_FLY, FL_PARTIALGROUND, FL_SWIM, Edict
 from quake2.game.monsters.info import AI_NOSTEP
 from quake2.shared import vectors
 from quake2.shared.contents import CONTENTS_SOLID, MASK_MONSTERSOLID, MASK_WATER
@@ -30,7 +30,7 @@ def _corner(x: int, y: int, mins: list, maxs: list) -> tuple:
     return (maxs[0] if x else mins[0]), (maxs[1] if y else mins[1])
 
 
-def check_bottom(game: "Game", ent: Any) -> bool:
+def check_bottom(game: "Game", ent: Edict) -> bool:
     """False if part of the monster's bottom is over an edge that isn't a stair."""
     if not ent:
         return False
@@ -70,19 +70,19 @@ def check_bottom(game: "Game", ent: Any) -> bool:
     return True
 
 
-def _relink(game: "Game", ent: Any, relink: bool) -> None:
+def _relink(game: "Game", ent: Edict, relink: bool) -> None:
     if relink:
         game.gi.linkentity(ent)
         utils.touch_triggers(game, ent)
 
 
-def _contents_below(game: "Game", ent: Any, trace: Any) -> int:
+def _contents_below(game: "Game", ent: Edict, trace: Any) -> int:
     """What's at the monster's feet at the end of the trace."""
     test = [trace.endpos[0], trace.endpos[1], trace.endpos[2] + ent.mins[2] + 1]
     return game.gi.pointcontents(test)
 
 
-def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> bool:
+def _fly_step(game: "Game", ent: Edict, move: Any, neworg: list, relink: bool) -> bool:
     """A flying or swimming monster's step: with a move up or down to its goal
     first (if it has an enemy), then level."""
     gi = game.gi
@@ -122,7 +122,7 @@ def _fly_step(game: "Game", ent: Any, move: Any, neworg: list, relink: bool) -> 
     return False
 
 
-def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
+def move_step(game: "Game", ent: Edict, move: Any, relink: bool) -> bool:
     """Moves the monster a step, up stairs and down slopes; False (and not
     moved) if it can't."""
     if not ent:
@@ -173,7 +173,7 @@ def move_step(game: "Game", ent: Any, move: Any, relink: bool) -> bool:
     return True
 
 
-def change_yaw(ent: Any) -> None:
+def change_yaw(ent: Edict) -> None:
     """Turns towards the ideal yaw, by the yaw speed at most."""
     if not ent:
         return
@@ -200,7 +200,7 @@ def _step_vector(yaw: float, dist: float) -> list:
     return [math.cos(yaw) * dist, math.sin(yaw) * dist, 0]
 
 
-def step_direction(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
+def step_direction(game: "Game", ent: Edict, yaw: float, dist: float) -> bool:
     """Turns to the direction, and steps if facing near enough it."""
     if not ent:
         return False
@@ -219,7 +219,7 @@ def step_direction(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
     return moved
 
 
-def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
+def new_chase_dir(game: "Game", actor: Edict, enemy: Edict, dist: float) -> None:
     """A new direction towards the enemy: straight at it, along either axis,
     the old way, any way but back, and back."""
     if not actor or not enemy:
@@ -261,7 +261,7 @@ def new_chase_dir(game: "Game", actor: Any, enemy: Any, dist: float) -> None:
         actor.flags |= FL_PARTIALGROUND
 
 
-def close_enough(ent: Any, goal: Any, dist: float) -> bool:
+def close_enough(ent: Edict, goal: Edict, dist: float) -> bool:
     """Whether the goal is within dist of the monster's box on every axis."""
     if not ent or not goal:
         return False
@@ -269,7 +269,7 @@ def close_enough(ent: Any, goal: Any, dist: float) -> bool:
                for i in range(3))
 
 
-def move_to_goal(game: "Game", ent: Any, dist: float) -> None:
+def move_to_goal(game: "Game", ent: Edict, dist: float) -> None:
     """A step towards the goal, finding a way around what's in the way."""
     if not ent:
         return
@@ -284,7 +284,7 @@ def move_to_goal(game: "Game", ent: Any, dist: float) -> None:
             new_chase_dir(game, ent, goal, dist)
 
 
-def walk_move(game: "Game", ent: Any, yaw: float, dist: float) -> bool:
+def walk_move(game: "Game", ent: Edict, yaw: float, dist: float) -> bool:
     """A step along yaw; False if something's in the way."""
     if not ent:
         return False

@@ -19,6 +19,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import insane_frames
@@ -43,23 +44,23 @@ SPAWNFLAG_CRUSIFIED = 8
 sound_scream = [0] * 8
 
 
-def insane_footstep(game: "Game", self: Any) -> None:
+def insane_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def insane_fist(game: "Game", self: Any) -> None:
+def insane_fist(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.fist, 1, ATTN_IDLE, 0)
 
 
-def insane_shake(game: "Game", self: Any) -> None:
+def insane_shake(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.shake, 1, ATTN_IDLE, 0)
 
 
-def insane_moan(game: "Game", self: Any) -> None:
+def insane_moan(game: "Game", self: Edict) -> None:
     if not self:
         return
     # suppress screaming so pain sound can play
@@ -68,7 +69,7 @@ def insane_moan(game: "Game", self: Any) -> None:
     game.gi.sound(self, CHAN_VOICE, sounds.moan, 1, ATTN_IDLE, 0)
 
 
-def insane_scream(game: "Game", self: Any) -> None:
+def insane_scream(game: "Game", self: Edict) -> None:
     if not self:
         return
     # suppress screaming so pain sound can play
@@ -77,7 +78,7 @@ def insane_scream(game: "Game", self: Any) -> None:
     game.gi.sound(self, CHAN_VOICE, sound_scream[game.random.randk() % 8], 1, ATTN_IDLE, 0)
 
 
-def insane_cross(game: "Game", self: Any) -> None:
+def insane_cross(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.8:
@@ -86,7 +87,7 @@ def insane_cross(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_struggle_cross
 
 
-def insane_walk(game: "Game", self: Any) -> None:
+def insane_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.spawnflags & 16:
@@ -102,7 +103,7 @@ def insane_walk(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_walk_insane
 
 
-def insane_run(game: "Game", self: Any) -> None:
+def insane_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.spawnflags & 16:
@@ -118,13 +119,13 @@ def insane_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_run_insane
 
 
-def _crawling_or_on_the_ground(self: Any) -> bool:
+def _crawling_or_on_the_ground(self: Edict) -> bool:
     frame = self.s.frame
     return (insane_frames.FRAME_crawl1 <= frame <= insane_frames.FRAME_crawl9
             or insane_frames.FRAME_stand99 <= frame <= insane_frames.FRAME_stand160)
 
 
-def insane_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def insane_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if game.level.time < self.pain_debounce_time:
@@ -150,13 +151,13 @@ def insane_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         self.monsterinfo.currentmove = insane_move_stand_pain
 
 
-def insane_onground(game: "Game", self: Any) -> None:
+def insane_onground(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = insane_move_down
 
 
-def insane_checkdown(game: "Game", self: Any) -> None:
+def insane_checkdown(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.spawnflags & 32:
@@ -169,7 +170,7 @@ def insane_checkdown(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = insane_move_jumpdown
 
 
-def insane_checkup(game: "Game", self: Any) -> None:
+def insane_checkup(game: "Game", self: Edict) -> None:
     # If Hold_Ground and Crawl are set
     if not self:
         return
@@ -179,7 +180,7 @@ def insane_checkup(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_downtoup
 
 
-def insane_stand(game: "Game", self: Any) -> None:
+def insane_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.spawnflags & SPAWNFLAG_CRUSIFIED:
@@ -194,7 +195,7 @@ def insane_stand(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = insane_move_stand_insane
 
 
-def insane_dead(game: "Game", self: Any) -> None:
+def insane_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.spawnflags & SPAWNFLAG_CRUSIFIED:
@@ -208,7 +209,7 @@ def insane_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def insane_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def insane_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if not self:
         return
@@ -238,7 +239,7 @@ def insane_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
             self.monsterinfo.currentmove = insane_move_stand_death
 
 
-def spawn_misc_insane(game: "Game", self: Any) -> None:
+def spawn_misc_insane(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

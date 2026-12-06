@@ -42,6 +42,7 @@ from quake2.game.edict import (
     FL_RESPAWN,
     LEFT_HANDED,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.item_flags import DROPPED_ITEM, DROPPED_PLAYER_ITEM, IT_AMMO, WeaponState
 from quake2.game.monsters.info import PNOISE_SELF, PNOISE_WEAPON
@@ -127,16 +128,16 @@ def _infinite_ammo(game: "Game") -> bool:
     return bool(int(game.dmflags.value) & DF_INFINITE_AMMO)
 
 
-def _use_ammo(game: "Game", ent: Any, count: int) -> None:
+def _use_ammo(game: "Game", ent: Edict, count: int) -> None:
     if not _infinite_ammo(game):
         ent.client.pers.inventory[ent.client.ammo_index] -= count
 
 
-def _ducked(ent: Any) -> bool:
+def _ducked(ent: Edict) -> bool:
     return bool(ent.client.ps.pmove.pm_flags & PMF_DUCKED)
 
 
-def _attack_animation(ent: Any, back: int = 1) -> None:
+def _attack_animation(ent: Edict, back: int = 1) -> None:
     """The player model's attack, from back frames before its first."""
     client = ent.client
     client.anim_priority = ANIM_ATTACK
@@ -148,7 +149,7 @@ def _attack_animation(ent: Any, back: int = 1) -> None:
         client.anim_end = frames.FRAME_attack8
 
 
-def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
+def _muzzle_flash(game: "Game", ent: Edict, flash: int) -> None:
     gi = game.gi
     gi.write_byte(SVC_MUZZLEFLASH)
     gi.write_short(game.edicts.index(ent))
@@ -156,7 +157,7 @@ def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
     gi.multicast(ent.s.origin, Multicast.PVS)
 
 
-def _no_ammo(game: "Game", ent: Any) -> None:
+def _no_ammo(game: "Game", ent: Edict) -> None:
     """The click, at most once a second, and a change to a weapon with ammo."""
     level = game.level
     if level.time >= ent.pain_debounce_time:
@@ -167,12 +168,12 @@ def _no_ammo(game: "Game", ent: Any) -> None:
     no_ammo_weapon_change(game, ent)
 
 
-def _kick_back(ent: Any, forward: np.ndarray, amount: float) -> None:
+def _kick_back(ent: Edict, forward: np.ndarray, amount: float) -> None:
     vectors.vector_scale(forward, -amount, ent.client.kick_origin)
     ent.client.kick_angles[0] = -amount
 
 
-def project_source(game: "Game", ent: Any, distance: np.ndarray, forward: np.ndarray,
+def project_source(game: "Game", ent: Edict, distance: np.ndarray, forward: np.ndarray,
                    right: np.ndarray,
                    result: np.ndarray) -> None:
     """Where a shot starts: distance from the player, mirrored for the left
@@ -199,7 +200,7 @@ def project_source(game: "Game", ent: Any, distance: np.ndarray, forward: np.nda
             vectors.vector_normalize(forward)
 
 
-def _aim(game: "Game", ent: Any, x: float, y: float, z: float,
+def _aim(game: "Game", ent: Edict, x: float, y: float, z: float,
          angles: Any = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The shot's forward, right and start, from the view angles (or angles)
     and the offset x, y and z below the eyes."""
@@ -211,7 +212,7 @@ def _aim(game: "Game", ent: Any, x: float, y: float, z: float,
 
 # The noises monsters move to when they can't see the player
 
-def _spawn_noise(game: "Game", who: Any, kind: int) -> Any:
+def _spawn_noise(game: "Game", who: Edict, kind: int) -> Edict | None:
     if who is None:
         return None
     noise = utils.spawn_optional(game)
@@ -226,7 +227,7 @@ def _spawn_noise(game: "Game", who: Any, kind: int) -> Any:
     return noise
 
 
-def _verify_noises(game: "Game", who: Any) -> None:
+def _verify_noises(game: "Game", who: Edict) -> None:
     """The player's two noise entities, found again (after a load) or made."""
     if who is None:
         return
@@ -254,7 +255,7 @@ def _verify_noises(game: "Game", who: Any) -> None:
     who.mynoise2 = impact_noise or _spawn_noise(game, who, PLAYER_NOISE_IMPACT)
 
 
-def player_noise(game: "Game", who: Any, where: Any, kind: int) -> None:
+def player_noise(game: "Game", who: Edict, where: Any, kind: int) -> None:
     """A noise at where (PNOISE_SELF, PNOISE_WEAPON or PNOISE_IMPACT) for the
     monsters to hear; not in deathmatch."""
     if who is None or not who.client:
@@ -285,7 +286,7 @@ def player_noise(game: "Game", who: Any, where: Any, kind: int) -> None:
 
 # Picking up, using, dropping and changing weapons
 
-def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_weapon(game: "Game", ent: Edict, other: Edict) -> bool:
     """A weapon item touched: the weapon and its ammo; whether it was taken."""
     if ent is None or other is None:
         return False
@@ -317,7 +318,7 @@ def pickup_weapon(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def _pain_animation(ent: Any, reverse: bool) -> None:
+def _pain_animation(ent: Edict, reverse: bool) -> None:
     """The player model's pain animation, played backwards when changing weapon."""
     client = ent.client
     first, last = ((frames.FRAME_crpain1, frames.FRAME_crpain4) if _ducked(ent)
@@ -330,7 +331,7 @@ def _pain_animation(ent: Any, reverse: bool) -> None:
         ent.s.frame, client.anim_end = first, last
 
 
-def change_weapon(game: "Game", ent: Any) -> None:
+def change_weapon(game: "Game", ent: Edict) -> None:
     """Takes up the new weapon (newweapon; none when dead)."""
     if ent is None:
         return
@@ -362,7 +363,7 @@ def change_weapon(game: "Game", ent: Any) -> None:
     _pain_animation(ent, reverse=False)
 
 
-def no_ammo_weapon_change(game: "Game", ent: Any) -> None:
+def no_ammo_weapon_change(game: "Game", ent: Edict) -> None:
     inventory = ent.client.pers.inventory
     for ammo, weapon, needed in NO_AMMO_CHANGES:
         count = inventory[game.items.index(items.find_item(game, ammo))]
@@ -373,7 +374,7 @@ def no_ammo_weapon_change(game: "Game", ent: Any) -> None:
     ent.client.newweapon = items.find_item(game, "blaster")
 
 
-def think_weapon(game: "Game", ent: Any) -> None:
+def think_weapon(game: "Game", ent: Edict) -> None:
     """Runs the player's weapon for the frame; a dead player's is put away."""
     if ent is None:
         return
@@ -388,7 +389,7 @@ def think_weapon(game: "Game", ent: Any) -> None:
         weapon.weaponthink(game, ent)
 
 
-def use_weapon(game: "Game", ent: Any, item: Any) -> None:
+def use_weapon(game: "Game", ent: Edict, item: Any) -> None:
     """Changes to the weapon, if there's the ammo for it."""
     if ent is None or item is None or item == ent.client.pers.weapon:
         return
@@ -406,7 +407,7 @@ def use_weapon(game: "Game", ent: Any, item: Any) -> None:
     ent.client.newweapon = item  # changed to when the current one is down
 
 
-def drop_weapon(game: "Game", ent: Any, item: Any) -> None:
+def drop_weapon(game: "Game", ent: Edict, item: Any) -> None:
     if ent is None or item is None or int(game.dmflags.value) & DF_WEAPONS_STAY:
         return
     index = game.items.index(item)
@@ -440,8 +441,8 @@ def _change_speed(game: "Game") -> int:
     return (int(speed) if speed < USHRT_MAX else 1) if speed > 1 else 1
 
 
-def weapon_generic(game: "Game", ent: Any, weapon: WeaponFrames,
-                   fire: Callable[["Game", Any], None]) -> None:
+def weapon_generic(game: "Game", ent: Edict, weapon: WeaponFrames,
+                   fire: Callable[["Game", Edict], None]) -> None:
     if ent is None or not weapon.fire_frames or not fire:
         return
     fire_first = weapon.activate_last + 1
@@ -516,7 +517,7 @@ def weapon_generic(game: "Game", ent: Any, weapon: WeaponFrames,
 
 # The hand grenade
 
-def weapon_grenade_fire(game: "Game", ent: Any, held: bool) -> None:
+def weapon_grenade_fire(game: "Game", ent: Edict, held: bool) -> None:
     """Throws the grenade; held: it goes off in the hand."""
     if ent is None:
         return
@@ -550,7 +551,7 @@ def weapon_grenade_fire(game: "Game", ent: Any, held: bool) -> None:
 GRENADE_PAUSE_FRAMES = (29, 34, 39, 48)
 
 
-def weapon_grenade(game: "Game", ent: Any) -> None:
+def weapon_grenade(game: "Game", ent: Edict) -> None:
     """The hand grenade: held while the attack is, and thrown on its release."""
     if ent is None:
         return
@@ -616,7 +617,7 @@ def weapon_grenade(game: "Game", ent: Any) -> None:
 
 # The weapons' firing
 
-def grenade_launcher_fire(game: "Game", ent: Any) -> None:
+def grenade_launcher_fire(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     damage = 120
@@ -633,7 +634,7 @@ def grenade_launcher_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, 1)
 
 
-def rocket_launcher_fire(game: "Game", ent: Any) -> None:
+def rocket_launcher_fire(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     damage = 100 + int(random(game) * 20.0)
@@ -655,7 +656,7 @@ def rocket_launcher_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, 1)
 
 
-def blaster_fire(game: "Game", ent: Any, offset: Any, damage: int, hyper: bool,
+def blaster_fire(game: "Game", ent: Edict, offset: Any, damage: int, hyper: bool,
                  effect: int) -> None:
     """A blaster bolt, from the gun's muzzle moved by offset (the hyperblaster's turns)."""
     if ent is None:
@@ -674,7 +675,7 @@ def blaster_fire(game: "Game", ent: Any, offset: Any, damage: int, hyper: bool,
     player_noise(game, ent, start, PNOISE_WEAPON)
 
 
-def _blaster_fire(game: "Game", ent: Any) -> None:
+def _blaster_fire(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     blaster_fire(game, ent, vectors.ORIGIN, 15 if game.deathmatch.value else 10, False,
@@ -682,7 +683,7 @@ def _blaster_fire(game: "Game", ent: Any) -> None:
     ent.client.ps.gunframe += 1
 
 
-def hyperblaster_fire(game: "Game", ent: Any) -> None:
+def hyperblaster_fire(game: "Game", ent: Edict) -> None:
     """A bolt each frame while the attack is held, from the turning barrels."""
     if ent is None:
         return
@@ -713,7 +714,7 @@ def hyperblaster_fire(game: "Game", ent: Any) -> None:
         client.weapon_sound = 0
 
 
-def machinegun_fire(game: "Game", ent: Any) -> None:
+def machinegun_fire(game: "Game", ent: Edict) -> None:
     """A bullet a frame while the attack is held, climbing in single player."""
     if ent is None:
         return
@@ -753,7 +754,7 @@ def machinegun_fire(game: "Game", ent: Any) -> None:
     _attack_animation(ent, int(random(game) + 0.25))
 
 
-def chaingun_fire(game: "Game", ent: Any) -> None:
+def chaingun_fire(game: "Game", ent: Edict) -> None:
     """Spins up, then one, two or three bullets a frame; spins down on release."""
     if ent is None:
         return
@@ -812,7 +813,7 @@ def chaingun_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, count)
 
 
-def shotgun_fire(game: "Game", ent: Any) -> None:
+def shotgun_fire(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     if ent.client.ps.gunframe == 9:
@@ -838,7 +839,7 @@ def shotgun_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, 1)
 
 
-def supershotgun_fire(game: "Game", ent: Any) -> None:
+def supershotgun_fire(game: "Game", ent: Edict) -> None:
     """Both barrels, five degrees either side."""
     if ent is None:
         return
@@ -875,7 +876,7 @@ def supershotgun_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, 2)
 
 
-def railgun_fire(game: "Game", ent: Any) -> None:
+def railgun_fire(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     damage, kick = (100, 200) if game.deathmatch.value else (150, 250)
@@ -894,7 +895,7 @@ def railgun_fire(game: "Game", ent: Any) -> None:
     _use_ammo(game, ent, 1)
 
 
-def bfg_fire(game: "Game", ent: Any) -> None:
+def bfg_fire(game: "Game", ent: Edict) -> None:
     """The flash on frame 9, the blast on 17 (if there are still 50 cells)."""
     if ent is None:
         return
@@ -941,9 +942,9 @@ RAILGUN = WeaponFrames(3, 18, 56, 61, (56,), (4,))
 BFG = WeaponFrames(8, 32, 55, 58, (39, 45, 50, 55), (9, 17))
 
 
-def _weapon(frames_: WeaponFrames, fire: Callable[["Game", Any], None],
-            name: str) -> Callable[["Game", Any], None]:
-    def think(game: "Game", ent: Any) -> None:
+def _weapon(frames_: WeaponFrames, fire: Callable[["Game", Edict], None],
+            name: str) -> Callable[["Game", Edict], None]:
+    def think(game: "Game", ent: Edict) -> None:
         if ent is not None:
             weapon_generic(game, ent, frames_, fire)
     think.__name__ = think.__qualname__ = name

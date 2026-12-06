@@ -21,6 +21,8 @@ from quake2.game.edict import (
     SOLID_NOT,
     SOLID_TRIGGER,
     SVF_NOCLIENT,
+    Edict,
+    GameClient,
 )
 from quake2.game.item_flags import (
     ARMOR_BODY,
@@ -43,6 +45,7 @@ from quake2.game.item_flags import (
 )
 from quake2.game.state import FRAMETIME, SKILL_HARD, SKILL_MEDIUM
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.contents import CONTENTS_SOLID, MASK_SOLID
 from quake2.shared.effects import EF_ROTATE, RF_GLOW, EntityEvent
 from quake2.shared.game_api import (
@@ -99,7 +102,7 @@ class Item:
     pickup: Pickup | None = None
     use: Use | None = None
     drop: Use | None = None
-    weaponthink: Callable[["Game", Any], None] | None = None
+    weaponthink: Callable[["Game", Edict], None] | None = None
     pickup_sound: str | None = None
     world_model: str | None = None
     world_model_flags: int = 0
@@ -192,11 +195,11 @@ def _deathmatch(game: "Game") -> bool:
     return bool(game.deathmatch.value)
 
 
-def _inventory(ent: Any) -> list[int]:
+def _inventory(ent: Edict) -> list[int]:
     return ent.client.pers.inventory
 
 
-def do_respawn(game: "Game", ent: Any) -> None:
+def do_respawn(game: "Game", ent: Edict) -> None:
     """Brings a taken item back; of a team of items, one at random."""
     if not ent:
         return
@@ -213,7 +216,7 @@ def do_respawn(game: "Game", ent: Any) -> None:
     ent.s.event = EntityEvent.ITEM_RESPAWN  # the respawn effect
 
 
-def set_respawn(game: "Game", ent: Any, delay: float) -> None:
+def set_respawn(game: "Game", ent: Edict, delay: float) -> None:
     """Hides a taken item until it respawns, in deathmatch."""
     if not ent:
         return
@@ -225,7 +228,7 @@ def set_respawn(game: "Game", ent: Any, delay: float) -> None:
     game.gi.linkentity(ent)
 
 
-def _respawn_unless_dropped(game: "Game", ent: Any, delay: float) -> None:
+def _respawn_unless_dropped(game: "Game", ent: Edict, delay: float) -> None:
     if not (ent.spawnflags & DROPPED_ITEM) and _deathmatch(game):
         set_respawn(game, ent, delay)
 
@@ -233,7 +236,7 @@ def _respawn_unless_dropped(game: "Game", ent: Any, delay: float) -> None:
 # the pickups
 
 
-def pickup_powerup(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_powerup(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     index = game.items.index(ent.item)
@@ -250,7 +253,7 @@ def pickup_powerup(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def pickup_adrenaline(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_adrenaline(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     if not _deathmatch(game):
@@ -261,7 +264,7 @@ def pickup_adrenaline(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def pickup_ancient_head(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_ancient_head(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     other.max_health += 2
@@ -290,7 +293,7 @@ AMMO_MAXIMUMS = {
 MAXIMUM_FIELDS = {name: field for name, field, _ in PACK}
 
 
-def _raise_ammo_limits(game: "Game", ent: Any, other: Any, limits: tuple,
+def _raise_ammo_limits(game: "Game", ent: Edict, other: Edict, limits: tuple,
                        ammo: tuple[str, ...]) -> bool:
     pers = other.client.pers
     for _, field, limit in limits:
@@ -306,19 +309,19 @@ def _raise_ammo_limits(game: "Game", ent: Any, other: Any, limits: tuple,
     return True
 
 
-def pickup_bandolier(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_bandolier(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     return _raise_ammo_limits(game, ent, other, BANDOLIER, BANDOLIER_AMMO)
 
 
-def pickup_pack(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_pack(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     return _raise_ammo_limits(game, ent, other, PACK, PACK_AMMO)
 
 
-def pickup_key(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_key(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     inventory, index = _inventory(other), game.items.index(ent.item)
@@ -339,7 +342,7 @@ def pickup_key(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def add_ammo(game: "Game", ent: Any, item: Item | None, count: int) -> bool:
+def add_ammo(game: "Game", ent: Edict, item: Item | None, count: int) -> bool:
     """Adds ammo up to the player's maximum; False if they were full."""
     if not ent or not item or not ent.client:
         return False
@@ -354,7 +357,7 @@ def add_ammo(game: "Game", ent: Any, item: Item | None, count: int) -> bool:
     return True
 
 
-def pickup_ammo(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_ammo(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     weapon = ent.item.flags & IT_WEAPON  # the hand grenades
@@ -378,7 +381,7 @@ def pickup_ammo(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def pickup_health(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_health(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     capped = not ent.style & HEALTH_IGNORE_MAX
@@ -400,7 +403,7 @@ def pickup_health(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def mega_health_think(game: "Game", self: Any) -> None:
+def mega_health_think(game: "Game", self: Edict) -> None:
     """Takes a point of the megahealth's extra health a second, then respawns
     the item (in deathmatch)."""
     if not self:
@@ -415,7 +418,7 @@ def mega_health_think(game: "Game", self: Any) -> None:
         utils.free_edict(game, self)
 
 
-def armor_index(game: "Game", ent: Any) -> int:
+def armor_index(game: "Game", ent: Edict) -> int:
     """The inventory index of the armor the player wears, 0 for none."""
     if not ent or not ent.client:
         return 0
@@ -434,7 +437,7 @@ def _armor_info(game: "Game", index: int) -> ArmorInfo:
     return BODY_ARMOR
 
 
-def pickup_armor(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_armor(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     inventory = _inventory(other)
@@ -468,7 +471,7 @@ def pickup_armor(game: "Game", ent: Any, other: Any) -> bool:
     return True
 
 
-def power_armor_type(game: "Game", ent: Any) -> int:
+def power_armor_type(game: "Game", ent: Edict) -> int:
     """The power armor switched on: the shield before the screen."""
     if not ent or not ent.client or not (ent.flags & FL_POWER_ARMOR):
         return POWER_ARMOR_NONE
@@ -479,7 +482,7 @@ def power_armor_type(game: "Game", ent: Any) -> int:
     return POWER_ARMOR_NONE
 
 
-def pickup_power_armor(game: "Game", ent: Any, other: Any) -> bool:
+def pickup_power_armor(game: "Game", ent: Edict, other: Edict) -> bool:
     if not ent or not other:
         return False
     index = game.items.index(ent.item)
@@ -496,19 +499,19 @@ def pickup_power_armor(game: "Game", ent: Any, other: Any) -> bool:
 # the uses
 
 
-def _use_up(game: "Game", ent: Any, item: Item) -> None:
+def _use_up(game: "Game", ent: Edict, item: Item) -> None:
     _inventory(ent)[game.items.index(item)] -= 1
     commands.validate_selected_item(game, ent.client)
 
 
-def _extend(game: "Game", client: Any, timer: str, frames: int) -> None:
+def _extend(game: "Game", client: GameClient, timer: str, frames: int) -> None:
     """Adds to a powerup's time left, or starts it."""
     framenum = game.level.framenum
     current = getattr(client, timer)
     setattr(client, timer, current + frames if current > framenum else framenum + frames)
 
 
-def use_quad(game: "Game", ent: Any, item: Item) -> None:
+def use_quad(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item or not ent.client:
         return
     _use_up(game, ent, item)
@@ -519,21 +522,21 @@ def use_quad(game: "Game", ent: Any, item: Item) -> None:
                   ATTN_NORM, 0)
 
 
-def use_breather(game: "Game", ent: Any, item: Item) -> None:
+def use_breather(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item or not ent.client:
         return
     _use_up(game, ent, item)
     _extend(game, ent.client, "breather_framenum", POWERUP_FRAMES)
 
 
-def use_envirosuit(game: "Game", ent: Any, item: Item) -> None:
+def use_envirosuit(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item or not ent.client:
         return
     _use_up(game, ent, item)
     _extend(game, ent.client, "enviro_framenum", POWERUP_FRAMES)
 
 
-def use_invulnerability(game: "Game", ent: Any, item: Item) -> None:
+def use_invulnerability(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item:
         return
     _use_up(game, ent, item)
@@ -542,14 +545,14 @@ def use_invulnerability(game: "Game", ent: Any, item: Item) -> None:
                   ATTN_NORM, 0)
 
 
-def use_silencer(game: "Game", ent: Any, item: Item) -> None:
+def use_silencer(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item:
         return
     _use_up(game, ent, item)
     ent.client.silencer_shots += 30
 
 
-def use_power_armor(game: "Game", ent: Any, item: Item) -> None:
+def use_power_armor(game: "Game", ent: Edict, item: Item) -> None:
     """Switches the power armor on or off."""
     if not ent or not item:
         return
@@ -568,14 +571,14 @@ def use_power_armor(game: "Game", ent: Any, item: Item) -> None:
 # the drops
 
 
-def drop_general(game: "Game", ent: Any, item: Item) -> None:
+def drop_general(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item:
         return
     drop_item(game, ent, item)
     _use_up(game, ent, item)
 
 
-def drop_ammo(game: "Game", ent: Any, item: Item) -> None:
+def drop_ammo(game: "Game", ent: Edict, item: Item) -> None:
     """Drops a box of the ammo, or what's left if less."""
     if not ent or not item:
         return
@@ -593,7 +596,7 @@ def drop_ammo(game: "Game", ent: Any, item: Item) -> None:
     commands.validate_selected_item(game, ent.client)
 
 
-def drop_power_armor(game: "Game", ent: Any, item: Item) -> None:
+def drop_power_armor(game: "Game", ent: Edict, item: Item) -> None:
     if not ent or not item:
         return
     if ent.flags & FL_POWER_ARMOR and _inventory(ent)[game.items.index(item)] == 1:
@@ -607,13 +610,14 @@ HEALTH_SOUNDS = {2: "items/s_health.wav", 10: "items/n_health.wav", 25: "items/l
 MEGA_HEALTH_SOUND = "items/m_health.wav"
 
 
-def _pickup_sound(ent: Any) -> str | None:
+def _pickup_sound(ent: Edict) -> str | None:
     if ent.item.pickup == pickup_health:
         return HEALTH_SOUNDS.get(ent.count, MEGA_HEALTH_SOUND)
     return ent.item.pickup_sound
 
 
-def touch_item(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def touch_item(game: "Game", ent: Edict, other: Edict, plane: Plane | None,
+               surf: CollisionSurface | None) -> None:
     if not ent or not other or not other.client:
         return
     if other.health < 1 or not ent.item.pickup:
@@ -658,14 +662,15 @@ def touch_item(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> Non
             utils.free_edict(game, ent)
 
 
-def drop_temp_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def drop_temp_touch(game: "Game", ent: Edict, other: Edict, plane: Plane | None,
+                    surf: CollisionSurface | None) -> None:
     """A dropped item's touch for its first second: not by who dropped it."""
     if not ent or not other or other == ent.owner:
         return
     touch_item(game, ent, other, plane, surf)
 
 
-def drop_make_touchable(game: "Game", ent: Any) -> None:
+def drop_make_touchable(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.touch = touch_item
@@ -674,7 +679,7 @@ def drop_make_touchable(game: "Game", ent: Any) -> None:
         ent.think = utils.free_edict
 
 
-def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
+def drop_item(game: "Game", ent: Edict, item: Item | None) -> Edict | None:
     """Tosses an item out in front of the player (or the monster)."""
     if not ent or not item:
         return None
@@ -716,7 +721,7 @@ def drop_item(game: "Game", ent: Any, item: Item | None) -> Any:
     return dropped
 
 
-def use_item(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_item(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     """Shows an item spawned by a trigger (ITEM_TRIGGER_SPAWN)."""
     if not ent:
         return
@@ -731,7 +736,7 @@ def use_item(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def droptofloor(game: "Game", ent: Any) -> None:
+def droptofloor(game: "Game", ent: Edict) -> None:
     """An item's first think: it drops onto the floor."""
     if not ent:
         return
@@ -811,7 +816,7 @@ def precache_item(game: "Game", item: Item | None) -> None:
             gi.imageindex(name)
 
 
-def spawn_item(game: "Game", ent: Any, item: Item | None) -> None:
+def spawn_item(game: "Game", ent: Edict, item: Item | None) -> None:
     """Sets up an item from the map; it drops to the floor two frames later."""
     if not ent or not item:
         return
@@ -872,7 +877,7 @@ HEALTH_ITEMS = {
 }
 
 
-def _spawn_health(game: "Game", self: Any, classname: str) -> None:
+def _spawn_health(game: "Game", self: Edict, classname: str) -> None:
     if not self:
         return
     if _deathmatch(game) and int(game.dmflags.value) & DF_NO_HEALTH:
@@ -890,17 +895,17 @@ def _spawn_health(game: "Game", self: Any, classname: str) -> None:
 # the spawn functions keep their C names: the spawn table finds them by name
 
 
-def spawn_item_health(game: "Game", self: Any) -> None:
+def spawn_item_health(game: "Game", self: Edict) -> None:
     _spawn_health(game, self, "item_health")
 
 
-def spawn_item_health_small(game: "Game", self: Any) -> None:
+def spawn_item_health_small(game: "Game", self: Edict) -> None:
     _spawn_health(game, self, "item_health_small")
 
 
-def spawn_item_health_large(game: "Game", self: Any) -> None:
+def spawn_item_health_large(game: "Game", self: Edict) -> None:
     _spawn_health(game, self, "item_health_large")
 
 
-def spawn_item_health_mega(game: "Game", self: Any) -> None:
+def spawn_item_health_mega(game: "Game", self: Edict) -> None:
     _spawn_health(game, self, "item_health_mega")

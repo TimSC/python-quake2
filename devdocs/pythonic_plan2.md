@@ -1172,3 +1172,36 @@ by accident.
       demo byte for byte, gl1 and gl3 frames (41 of 41), a save made and
       loaded, and a save from the old tree loaded: identical; the timedemo
       70.7 to 73.4 fps, as the tree before.
+  - **Done, the game's entities typed:** 1,354 parameters typed `Any` are
+    `Edict` (1,249) or `Edict | None` (105); `plane` and `surf` are `Plane`
+    and `CollisionSurface`, `client` is `GameClient`. The functions that
+    return entities say so (`spawn() -> Edict`, `find() -> Edict | None`),
+    as do the level's sight and sound entities, the trail's markers,
+    `Game.edicts` and the game's `Callable[["Game", Edict], None]` tables.
+    The `Any` annotations in the game went from 1,178 to 200 (the vectors,
+    mostly: numpy arrays where the vector helpers say `Sequence`).
+    - **`| None` where a caller can pass None:** a literal None (`touch`
+      with no plane, `use` with no activator, radius damage with nothing to
+      ignore), or a parameter that may be None passed on, or a function that
+      tests the value as part of its work. Yamagi's defensive `if (!self)
+      return;` checks (kept) don't count: no caller passes None there.
+    - A parameter used unchecked (`attacker.client` in `deal_damage`) takes
+      an `Edict`, as the C needs. A caller passing one that may be None is
+      then a mypy error at that call. Such an error can be a guard mypy
+      doesn't follow: `target_splash` gives radius damage its activator,
+      typed `Edict | None`, but returns first when there is none.
+    - The entity callbacks on `Edict` stay `Callable[..., Any]`: one `use`
+      takes None for `other` (`func_rotating` starting itself) and the rest
+      don't, so a precise type needs the callbacks' signatures settled first.
+    - mypy on the game (not part of the checks yet) finds no attribute an
+      entity lacks; the new errors are `Edict | None` fields used without a
+      test (`self.enemy.health`), as the C does.
+    - Without the annotations and imports, the game's code is unchanged
+      (compared module by module), but for `Game.edicts` starting as `[]`.
+    - **Checked:** the unit tests (1002), ruff, mypy; every module imported
+      first; the engine suite (only `static`'s 14), the harnesses; against
+      the tree before: the game and console logs, the demo byte for byte,
+      gl1 frames (41 of 41), gl3 frames each equal to that frame in an
+      earlier run (gl3 varies run to run on this machine, either tree), a
+      save made and loaded, and a save from the old tree loaded: identical;
+      the timedemo 77.5 to 78.0 fps.

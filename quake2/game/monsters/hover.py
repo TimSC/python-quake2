@@ -12,7 +12,14 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game.damage import GIB_ORGANIC
-from quake2.game.edict import DAMAGE_YES, DEAD_DEAD, MOVETYPE_STEP, MOVETYPE_TOSS, SOLID_BBOX
+from quake2.game.edict import (
+    DAMAGE_YES,
+    DEAD_DEAD,
+    MOVETYPE_STEP,
+    MOVETYPE_TOSS,
+    SOLID_BBOX,
+    Edict,
+)
 from quake2.game.gibs import become_explosion1, throw_gib, throw_head
 from quake2.game.monsters import ai, hover_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
@@ -37,20 +44,20 @@ sounds = Sounds(pain1="hover/hovpain1.wav", pain2="hover/hovpain2.wav",
                 search2="hover/hovsrch2.wav")
 
 
-def hover_sight(game: "Game", self: Any, other: Any) -> None:
+def hover_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def hover_search(game: "Game", self: Any) -> None:
+def hover_search(game: "Game", self: Edict) -> None:
     if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NORM, 0)
     else:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
 
 
-def hover_reattack(game: "Game", self: Any) -> None:
+def hover_reattack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy.health > 0:
@@ -61,7 +68,7 @@ def hover_reattack(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = hover_move_end_attack
 
 
-def hover_fire_blaster(game: "Game", self: Any) -> None:
+def hover_fire_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -81,13 +88,13 @@ def hover_fire_blaster(game: "Game", self: Any) -> None:
     monster_fire_blaster(game, self, start, dir, 1, 1000, MZ2_HOVER_BLASTER_1, effect)
 
 
-def hover_stand(game: "Game", self: Any) -> None:
+def hover_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_stand
 
 
-def hover_run(game: "Game", self: Any) -> None:
+def hover_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -96,25 +103,25 @@ def hover_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = hover_move_run
 
 
-def hover_walk(game: "Game", self: Any) -> None:
+def hover_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_walk
 
 
-def hover_start_attack(game: "Game", self: Any) -> None:
+def hover_start_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_start_attack
 
 
-def hover_attack(game: "Game", self: Any) -> None:
+def hover_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = hover_move_attack1
 
 
-def hover_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def hover_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -137,7 +144,7 @@ def hover_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         self.monsterinfo.currentmove = hover_move_pain1
 
 
-def hover_deadthink(game: "Game", self: Any) -> None:
+def hover_deadthink(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.groundentity and game.level.time < self.timestamp:
@@ -146,7 +153,7 @@ def hover_deadthink(game: "Game", self: Any) -> None:
     become_explosion1(game, self)
 
 
-def hover_dead(game: "Game", self: Any) -> None:
+def hover_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -158,7 +165,7 @@ def hover_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def hover_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def hover_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
               point: Any) -> None:
     # check for gib
     if not self:
@@ -185,7 +192,7 @@ def hover_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     self.monsterinfo.currentmove = hover_move_death1
 
 
-def spawn_monster_hover(game: "Game", self: Any) -> None:
+def spawn_monster_hover(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

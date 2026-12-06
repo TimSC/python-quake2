@@ -25,6 +25,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, supertank_frames
@@ -56,13 +57,13 @@ sounds = Sounds(pain1="bosstank/btkpain1.wav", pain2="bosstank/btkpain2.wav",
                 tread="bosstank/btkengn1.wav")
 
 
-def tread_sound(game: "Game", self: Any) -> None:
+def tread_sound(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.tread, 1, ATTN_NORM, 0)
 
 
-def supertank_search(game: "Game", self: Any) -> None:
+def supertank_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
@@ -71,25 +72,25 @@ def supertank_search(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_VOICE, sounds.search2, 1, ATTN_NORM, 0)
 
 
-def supertank_stand(game: "Game", self: Any) -> None:
+def supertank_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = supertank_move_stand
 
 
-def supertank_forward(self: Any) -> None:
+def supertank_forward(self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = supertank_move_forward
 
 
-def supertank_walk(game: "Game", self: Any) -> None:
+def supertank_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = supertank_move_forward
 
 
-def supertank_run(game: "Game", self: Any) -> None:
+def supertank_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -98,7 +99,7 @@ def supertank_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_run
 
 
-def supertank_reattack1(game: "Game", self: Any) -> None:
+def supertank_reattack1(game: "Game", self: Edict) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
@@ -110,7 +111,7 @@ def supertank_reattack1(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = supertank_move_end_attack1
 
 
-def supertank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def supertank_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -140,7 +141,7 @@ def supertank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int
         self.monsterinfo.currentmove = supertank_move_pain3
 
 
-def supertank_rocket(game: "Game", self: Any) -> None:
+def supertank_rocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -163,7 +164,7 @@ def supertank_rocket(game: "Game", self: Any) -> None:
     monster_fire_rocket(game, self, start, dir, 50, 500, flash_number)
 
 
-def supertank_machine_gun(game: "Game", self: Any) -> None:
+def supertank_machine_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -188,7 +189,7 @@ def supertank_machine_gun(game: "Game", self: Any) -> None:
                         flash_number)
 
 
-def supertank_attack(game: "Game", self: Any) -> None:
+def supertank_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
@@ -206,7 +207,7 @@ def supertank_attack(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = supertank_move_attack2
 
 
-def supertank_dead(game: "Game", self: Any) -> None:
+def supertank_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-60, -60, 0)
@@ -217,7 +218,7 @@ def supertank_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def boss_explode(game: "Game", self: Any) -> None:
+def boss_explode(game: "Game", self: Edict) -> None:
     org = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -267,7 +268,7 @@ def boss_explode(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + 0.1
 
 
-def supertank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def supertank_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                   point: Any) -> None:
     if not self:
         return
@@ -278,7 +279,7 @@ def supertank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage
     self.monsterinfo.currentmove = supertank_move_death
 
 
-def spawn_monster_supertank(game: "Game", self: Any) -> None:
+def spawn_monster_supertank(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

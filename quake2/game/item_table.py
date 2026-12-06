@@ -9,8 +9,9 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from quake2.game.edict import Edict
 from quake2.game.item_flags import (
     ARMOR_BODY,
     ARMOR_COMBAT,
@@ -88,8 +89,9 @@ def _power_armor(classname: str, model: str, icon: str, name: str, precaches: st
                 flags=IT_ARMOR, precaches=precaches)
 
 
-def _weapon(classname: str, think: Callable[["Game", Any], None], model: str, view: str, icon: str,
-            name: str, quantity: int, ammo: str, weapmodel: int, precaches: str) -> Item:
+def _weapon(classname: str, think: Callable[["Game", Edict], None], model: str, view: str,
+            icon: str, name: str, quantity: int, ammo: str, weapmodel: int,
+            precaches: str) -> Item:
     return Item(classname, p_weapon.pickup_weapon, p_weapon.use_weapon, p_weapon.drop_weapon,
                 think, "misc/w_pkup.wav", f"models/weapons/{model}/tris.md2", EF_ROTATE,
                 f"models/weapons/{view}/tris.md2", icon, name, quantity=quantity, ammo=ammo,

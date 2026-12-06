@@ -19,6 +19,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import gladiator_frames
@@ -46,47 +47,47 @@ sounds = Sounds(pain1="gladiator/pain.wav", pain2="gladiator/gldpain2.wav",
 footsteps = Footsteps("gladiator/step1.wav", "gladiator/step2.wav")
 
 
-def gladiator_footstep(game: "Game", self: Any) -> None:
+def gladiator_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def gladiator_idle(game: "Game", self: Any) -> None:
+def gladiator_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def gladiator_sight(game: "Game", self: Any, other: Any) -> None:
+def gladiator_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def gladiator_search(game: "Game", self: Any) -> None:
+def gladiator_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def gladiator_cleaver_swing(game: "Game", self: Any) -> None:
+def gladiator_cleaver_swing(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.cleaver_swing, 1, ATTN_NORM, 0)
 
 
-def gladiator_stand(game: "Game", self: Any) -> None:
+def gladiator_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gladiator_move_stand
 
 
-def gladiator_walk(game: "Game", self: Any) -> None:
+def gladiator_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gladiator_move_walk
 
 
-def gladiator_run(game: "Game", self: Any) -> None:
+def gladiator_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -95,7 +96,7 @@ def gladiator_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = gladiator_move_run
 
 
-def gladiator_melee_hit(game: "Game", self: Any) -> None:
+def gladiator_melee_hit(game: "Game", self: Edict) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -106,13 +107,13 @@ def gladiator_melee_hit(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_AUTO, sounds.cleaver_miss, 1, ATTN_NORM, 0)
 
 
-def gladiator_melee(game: "Game", self: Any) -> None:
+def gladiator_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gladiator_move_attack_melee
 
 
-def gladiator_gun(game: "Game", self: Any) -> None:
+def gladiator_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -127,7 +128,7 @@ def gladiator_gun(game: "Game", self: Any) -> None:
     monster_fire_railgun(game, self, start, dir, 50, 100, MZ2_GLADIATOR_RAILGUN_1)
 
 
-def gladiator_attack(game: "Game", self: Any) -> None:
+def gladiator_attack(game: "Game", self: Edict) -> None:
     v = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -147,7 +148,7 @@ def gladiator_attack(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = gladiator_move_attack_gun
 
 
-def gladiator_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def gladiator_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -170,7 +171,7 @@ def gladiator_pain(game: "Game", self: Any, other: Any, kick: float, damage: int
         self.monsterinfo.currentmove = gladiator_move_pain
 
 
-def gladiator_dead(game: "Game", self: Any) -> None:
+def gladiator_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -181,7 +182,7 @@ def gladiator_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def gladiator_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def gladiator_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                   point: Any) -> None:
     # check for gib
     if not self:
@@ -205,7 +206,7 @@ def gladiator_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage
     self.monsterinfo.currentmove = gladiator_move_death
 
 
-def spawn_monster_gladiator(game: "Game", self: Any) -> None:
+def spawn_monster_gladiator(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

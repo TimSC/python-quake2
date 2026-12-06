@@ -40,6 +40,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BSP,
     SOLID_NOT,
+    Edict,
 )
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
@@ -79,7 +80,7 @@ FLYING = (MOVETYPE_FLY, MOVETYPE_FLYMISSILE)
 PLANE_Z = 2  # a plane's type when it's level (its normal is along z)
 
 
-def test_entity_position(game: "Game", ent: Any) -> Any:
+def test_entity_position(game: "Game", ent: Edict) -> Edict | None:
     """The world if the entity is stuck in something, else None. Corpses
     only test against the world, so they never block a pusher."""
     if not ent:
@@ -92,7 +93,7 @@ def test_entity_position(game: "Game", ent: Any) -> Any:
     return game.edicts[0] if trace.startsolid else None
 
 
-def check_velocity(game: "Game", ent: Any) -> None:
+def check_velocity(game: "Game", ent: Edict) -> None:
     """No faster than sv_maxvelocity."""
     if not ent:
         return
@@ -101,7 +102,7 @@ def check_velocity(game: "Game", ent: Any) -> None:
         vectors.vector_scale(ent.velocity, game.sv_maxvelocity.value, ent.velocity)
 
 
-def run_think(game: "Game", ent: Any) -> bool:
+def run_think(game: "Game", ent: Edict) -> bool:
     """Think if it's time; True if it didn't (the entity can move on)."""
     if not ent:
         return False
@@ -114,7 +115,7 @@ def run_think(game: "Game", ent: Any) -> bool:
     return False
 
 
-def impact(game: "Game", ent: Any, trace: Any) -> None:
+def impact(game: "Game", ent: Edict, trace: Any) -> None:
     """Two entities touched: both their touches run."""
     if not ent or not trace:
         return
@@ -149,7 +150,7 @@ def _slide_velocity(velocity: Any, planes: list[np.ndarray]) -> np.ndarray | Non
     return None
 
 
-def fly_move(game: "Game", ent: Any, time: float, mask: int) -> int:
+def fly_move(game: "Game", ent: Edict, time: float, mask: int) -> int:
     """Move by the velocity for a time, sliding along up to five planes;
     the blocked flags (BLOCKED_*) if something solid was hit."""
     if not ent:
@@ -216,13 +217,13 @@ def fly_move(game: "Game", ent: Any, time: float, mask: int) -> int:
     return blocked
 
 
-def add_gravity(game: "Game", ent: Any) -> None:
+def add_gravity(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.velocity[2] -= ent.gravity * game.sv_gravity.value * FRAMETIME
 
 
-def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
+def real_bounding_box(ent: Edict) -> tuple[np.ndarray, np.ndarray]:
     """A brush model's bounds as it's turned now. Quake II's absmin and
     absmax hold it at any angle, which makes false blocks for the pushers
     near another brush model."""
@@ -243,11 +244,11 @@ def real_bounding_box(ent: Any) -> tuple[np.ndarray, np.ndarray]:
     return corners.min(axis=0), corners.max(axis=0)
 
 
-def _clip_mask(ent: Any) -> int:
+def _clip_mask(ent: Edict) -> int:
     return ent.clipmask or MASK_SOLID
 
 
-def push_entity(game: "Game", ent: Any, push: Any) -> Any:
+def push_entity(game: "Game", ent: Edict, push: Any) -> Any:
     """Move an entity (not its velocity) as far as it goes, touching what it
     hits; again if what it hit went away."""
     start = np.array(ent.s.origin, dtype=np.float32)
@@ -294,7 +295,7 @@ class PushedStack:
     def clear(self) -> None:
         self.moved.clear()
 
-    def append(self, ent: Any) -> bool:
+    def append(self, ent: Edict) -> bool:
         if len(self.moved) >= MAX_EDICTS:
             return False
         self.moved.append((ent, np.array(ent.s.origin, dtype=np.float32),
@@ -332,13 +333,13 @@ def _snap_to_eighths(move: Any) -> None:
         move[i] = 0.125 * int(temp)
 
 
-def _outside(check: Any, mins: Any, maxs: Any) -> bool:
+def _outside(check: Edict, mins: Any, maxs: Any) -> bool:
     return bool(check.absmin[0] >= maxs[0] or check.absmin[1] >= maxs[1]
                 or check.absmin[2] >= maxs[2] or check.absmax[0] <= mins[0]
                 or check.absmax[1] <= mins[1] or check.absmax[2] <= mins[2])
 
 
-def push(game: "Game", pusher: Any, move: Any, amove: Any) -> Any:
+def push(game: "Game", pusher: Edict, move: Any, amove: Any) -> Edict | None:
     """Move and turn a pusher (its move snapped to eighths), carrying what
     rides it and pushing what's in the way. The entity that blocks it, after
     everything is put back, or None."""
@@ -402,7 +403,7 @@ def push(game: "Game", pusher: Any, move: Any, amove: Any) -> Any:
     return None
 
 
-def physics_pusher(game: "Game", ent: Any) -> None:
+def physics_pusher(game: "Game", ent: Edict) -> None:
     """A team captain moves its whole team, or none of it if one part is
     blocked (and then nothing thinks, and the part's blocked runs)."""
     if not ent or ent.flags & FL_TEAMSLAVE:
@@ -437,12 +438,12 @@ def physics_pusher(game: "Game", ent: Any) -> None:
             part = part.teamchain
 
 
-def physics_none(game: "Game", ent: Any) -> None:
+def physics_none(game: "Game", ent: Edict) -> None:
     if ent:
         run_think(game, ent)
 
 
-def physics_noclip(game: "Game", ent: Any) -> None:
+def physics_noclip(game: "Game", ent: Edict) -> None:
     if not ent or not run_think(game, ent):
         return
     vectors.vector_ma(ent.s.angles, FRAMETIME, ent.avelocity, ent.s.angles)
@@ -456,7 +457,7 @@ def _splash(game: "Game", origin: Any) -> None:
                         gi.soundindex("misc/h2ohit1.wav"), 1, 1, 0)
 
 
-def physics_toss(game: "Game", ent: Any) -> None:
+def physics_toss(game: "Game", ent: Edict) -> None:
     """Toss, bounce and fly: nothing while it rests on the ground."""
     if not ent:
         return
@@ -511,7 +512,7 @@ def physics_toss(game: "Game", ent: Any) -> None:
         slave = slave.teamchain
 
 
-def add_rotational_friction(ent: Any) -> None:
+def add_rotational_friction(ent: Edict) -> None:
     if not ent:
         return
     vectors.vector_ma(ent.s.angles, FRAMETIME, ent.avelocity, ent.s.angles)
@@ -527,7 +528,7 @@ def add_rotational_friction(ent: Any) -> None:
                 ent.avelocity[n] = 0
 
 
-def _vertical_friction(ent: Any, friction: float) -> None:
+def _vertical_friction(ent: Edict, friction: float) -> None:
     speed = abs(ent.velocity[2])
     control = STOPSPEED if speed < STOPSPEED else speed
     newspeed = speed - (FRAMETIME * control * friction)
@@ -537,7 +538,7 @@ def _vertical_friction(ent: Any, friction: float) -> None:
     ent.velocity[2] *= newspeed
 
 
-def _ground_friction(ent: Any) -> None:
+def _ground_friction(ent: Edict) -> None:
     vel = ent.velocity
     speed = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1])
     if speed:
@@ -550,7 +551,7 @@ def _ground_friction(ent: Any) -> None:
         vel[1] *= newspeed
 
 
-def physics_step(game: "Game", ent: Any) -> None:
+def physics_step(game: "Game", ent: Edict) -> None:
     """The monsters: they fall off the ground (the fliers, and the swimmers
     in deep water, don't), slow with friction, and slide along what they
     hit; then they think."""
@@ -603,7 +604,7 @@ def physics_step(game: "Game", ent: Any) -> None:
     run_think(game, ent)
 
 
-def run_entity(game: "Game", ent: Any) -> None:
+def run_entity(game: "Game", ent: Edict) -> None:
     """An entity's frame: its prethink, then its physics."""
     if not ent:
         return

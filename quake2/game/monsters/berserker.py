@@ -20,6 +20,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.monsters import berserker_frames, common
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
@@ -39,34 +40,34 @@ sounds = Sounds(pain="berserk/berpain2.wav", die="berserk/berdeth2.wav",
 footsteps = Footsteps("berserk/step1.wav", "berserk/step2.wav")
 
 
-def _sound(game: "Game", self: Any, channel: int, sound: int,
+def _sound(game: "Game", self: Edict, channel: int, sound: int,
            attenuation: float = ATTN_NORM) -> None:
     game.gi.sound(self, channel, sound, 1, attenuation, 0)
 
 
-def berserk_footstep(game: "Game", self: Any) -> None:
+def berserk_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def berserk_sight(game: "Game", self: Any, other: Any) -> None:
+def berserk_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     _sound(game, self, CHAN_VOICE, sounds.sight)
 
 
-def berserk_search(game: "Game", self: Any) -> None:
+def berserk_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     _sound(game, self, CHAN_VOICE, sounds.search)
 
 
-def berserk_stand(game: "Game", self: Any) -> None:
+def berserk_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = berserk_move_stand
 
 
-def berserk_fidget(game: "Game", self: Any) -> None:
+def berserk_fidget(game: "Game", self: Edict) -> None:
     if not self or self.enemy or self.monsterinfo.aiflags & AI_STAND_GROUND:
         return
     if random(game) > 0.15:
@@ -75,13 +76,13 @@ def berserk_fidget(game: "Game", self: Any) -> None:
     _sound(game, self, CHAN_WEAPON, sounds.idle, ATTN_IDLE)
 
 
-def berserk_walk(game: "Game", self: Any) -> None:
+def berserk_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = berserk_move_walk
 
 
-def berserk_run(game: "Game", self: Any) -> None:
+def berserk_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -90,7 +91,7 @@ def berserk_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = berserk_move_run1
 
 
-def berserk_attack_spike(game: "Game", self: Any) -> None:
+def berserk_attack_spike(game: "Game", self: Edict) -> None:
     """The faster attack, upwards and backwards."""
     if not self:
         return
@@ -98,13 +99,13 @@ def berserk_attack_spike(game: "Game", self: Any) -> None:
     shots.fire_hit(game, self, aim, 15 + game.random.randk() % 6, 400)
 
 
-def berserk_swing(game: "Game", self: Any) -> None:
+def berserk_swing(game: "Game", self: Edict) -> None:
     if not self:
         return
     _sound(game, self, CHAN_WEAPON, sounds.punch)
 
 
-def berserk_attack_club(game: "Game", self: Any) -> None:
+def berserk_attack_club(game: "Game", self: Edict) -> None:
     """The slower attack."""
     if not self:
         return
@@ -112,11 +113,11 @@ def berserk_attack_club(game: "Game", self: Any) -> None:
     shots.fire_hit(game, self, aim, 5 + game.random.randk() % 6, 400)
 
 
-def berserk_strike(game: "Game", self: Any) -> None:
+def berserk_strike(game: "Game", self: Edict) -> None:
     pass  # the C's FIXME: an impact sound
 
 
-def berserk_melee(game: "Game", self: Any) -> None:
+def berserk_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.random.randk() % 2 == 0:
@@ -125,7 +126,7 @@ def berserk_melee(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = berserk_move_attack_club
 
 
-def berserk_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def berserk_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < self.max_health / 2:
@@ -142,7 +143,7 @@ def berserk_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
         self.monsterinfo.currentmove = berserk_move_pain2
 
 
-def berserk_dead(game: "Game", self: Any) -> None:
+def berserk_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -153,7 +154,7 @@ def berserk_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def berserk_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def berserk_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                 point: Any) -> None:
     if not self:
         return
@@ -180,7 +181,7 @@ def berserk_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
         self.monsterinfo.currentmove = berserk_move_death2
 
 
-def spawn_monster_berserk(game: "Game", self: Any) -> None:
+def spawn_monster_berserk(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

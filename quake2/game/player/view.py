@@ -25,6 +25,8 @@ from quake2.game.edict import (
     FL_GODMODE,
     FL_INWATER,
     MOVETYPE_NOCLIP,
+    Edict,
+    GameClient,
 )
 from quake2.game.item_flags import POWER_ARMOR_SCREEN, POWER_ARMOR_SHIELD
 from quake2.game.monsters.info import PNOISE_SELF
@@ -149,7 +151,7 @@ class PlayerView:
         side = side * value / speed if side < speed else value
         return side * sign
 
-    def _start_pain_animation(self, player: Any) -> None:
+    def _start_pain_animation(self, player: Edict) -> None:
         client = player.client
         client.anim_priority = ANIM_PAIN
         if client.ps.pmove.pm_flags & PMF_DUCKED:
@@ -161,7 +163,7 @@ class PlayerView:
         player.s.frame = first - 1
         client.anim_end = last
 
-    def damage_feedback(self, game: "Game", player: Any) -> None:
+    def damage_feedback(self, game: "Game", player: Edict) -> None:
         """The frame's damage: the status bar's flashes, the pain animation and
         sound, the red (or armor's) blend and the view's kick."""
         if player is None:
@@ -232,10 +234,10 @@ class PlayerView:
         client.damage_blood = client.damage_armor = client.damage_parmor = 0
         client.damage_knockback = 0
 
-    def _fall_ratio(self, game: "Game", client: Any) -> float:
+    def _fall_ratio(self, game: "Game", client: GameClient) -> float:
         return max((client.fall_time - game.level.time) / FALL_TIME, 0)
 
-    def calc_view_offset(self, game: "Game", ent: Any) -> None:
+    def calc_view_offset(self, game: "Game", ent: Edict) -> None:
         """The view's angles (kicks, bob, roll) and its offset from the origin."""
         client, level = ent.client, game.level
         angles = client.ps.kick_angles
@@ -282,7 +284,7 @@ class PlayerView:
         np.clip(offset, VIEW_OFFSET_MIN, VIEW_OFFSET_MAX, out=offset)
         client.ps.viewoffset[:] = offset
 
-    def calc_gun_offset(self, game: "Game", ent: Any) -> None:
+    def calc_gun_offset(self, game: "Game", ent: Edict) -> None:
         """The gun's sway: the bob, and lagging behind turns."""
         if ent is None:
             return
@@ -317,7 +319,7 @@ class PlayerView:
             offset[axis] += self.right[axis] * float(game.gun_x.value)
             offset[axis] += self.up[axis] * (-float(game.gun_z.value))
 
-    def calc_blend(self, game: "Game", ent: Any) -> None:
+    def calc_blend(self, game: "Game", ent: Edict) -> None:
         """The screen's colour: liquids, powerups, damage and pickups."""
         if ent is None:
             return
@@ -360,7 +362,7 @@ class PlayerView:
         if client.bonus_alpha < 0:
             client.bonus_alpha = 0
 
-    def falling_damage(self, game: "Game", ent: Any) -> None:
+    def falling_damage(self, game: "Game", ent: Edict) -> None:
         """Landing: a footstep, a short fall, or a hard one that hurts."""
         if ent is None or ent.s.modelindex != PLAYER_MODEL:
             return
@@ -504,7 +506,7 @@ class PlayerView:
         if player.watertype & CONTENTS_SLIME and not envirosuit:
             self._hurt(game, 1 * waterlevel, 0, MOD_SLIME)  # none with the envirosuit
 
-    def set_client_effects(self, game: "Game", ent: Any) -> None:
+    def set_client_effects(self, game: "Game", ent: Edict) -> None:
         """The shells and glows: power armor, quad, invulnerability, god mode."""
         if ent is None:
             return
@@ -532,7 +534,7 @@ class PlayerView:
             ent.s.effects |= EF_COLOR_SHELL
             ent.s.renderfx |= RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE
 
-    def set_client_event(self, game: "Game", ent: Any) -> None:
+    def set_client_event(self, game: "Game", ent: Edict) -> None:
         """A footstep each bob cycle (g_footsteps: 1 running on the ground, 2 on
         the ground, 3 always)."""
         if ent is None or ent.s.event or ent.health <= 0:
@@ -547,7 +549,7 @@ class PlayerView:
         if stepping and int(self.client.bobtime + self.bob_move) != self.bob_cycle:
             ent.s.event = EntityEvent.FOOTSTEP
 
-    def set_client_sound(self, game: "Game", ent: Any) -> None:
+    def set_client_sound(self, game: "Game", ent: Edict) -> None:
         """The help beep, and the player's own sound: frying, a weapon's hum."""
         if ent is None:
             return
@@ -573,7 +575,7 @@ class PlayerView:
         else:
             ent.s.sound = 0
 
-    def set_client_frame(self, ent: Any) -> None:
+    def set_client_frame(self, ent: Edict) -> None:
         """The model's animation: on with the one playing, or a new one for
         standing, running, crouching or jumping (as the C: the port finished
         an animation before a transition, and then stayed on its last
@@ -625,7 +627,7 @@ class PlayerView:
                 (frames.FRAME_crstnd01, frames.FRAME_crstnd19) if duck
                 else (frames.FRAME_stand01, frames.FRAME_stand40))
 
-    def _bob(self, ent: Any) -> None:
+    def _bob(self, ent: Edict) -> None:
         """The speed and the bob's cycle, for everything that bobs."""
         client = self.client
         self.xyspeed = math.sqrt(ent.velocity[0] * ent.velocity[0]
@@ -648,7 +650,7 @@ class PlayerView:
         self.bob_cycle = int(bobtime)
         self.bob_fracsin = abs(math.sin(bobtime * math.pi))
 
-    def _update_layouts(self, game: "Game", ent: Any) -> None:
+    def _update_layouts(self, game: "Game", ent: Edict) -> None:
         """The scoreboard and help computer every 32 frames, the inventory each frame."""
         gi, client = game.gi, ent.client
         if not (game.level.framenum & 31):
@@ -663,7 +665,7 @@ class PlayerView:
             p_hud.inventory_message(game, ent)
             gi.unicast(ent, False)
 
-    def end_server_frame(self, game: "Game", ent: Any) -> None:
+    def end_server_frame(self, game: "Game", ent: Edict) -> None:
         """Sets the player's view and state to send, after every entity has run."""
         if ent is None:
             return

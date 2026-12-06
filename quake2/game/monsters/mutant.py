@@ -20,6 +20,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, mutant_frames
@@ -41,6 +42,7 @@ from quake2.game.shots import fire_hit
 from quake2.game.state import SKILL_HARDPLUS
 from quake2.game.utils import free_edict
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.game_api import ATTN_IDLE, ATTN_NORM, CHAN_VOICE, CHAN_WEAPON
 
 if TYPE_CHECKING:
@@ -54,7 +56,7 @@ sounds = Sounds(swing="mutant/mutatck1.wav", hit="mutant/mutatck2.wav", hit2="mu
                 thud="mutant/thud1.wav")
 
 
-def mutant_step(game: "Game", self: Any) -> None:
+def mutant_step(game: "Game", self: Edict) -> None:
     if not self:
         return
     n = (game.random.randk() + 1) % 3
@@ -66,55 +68,55 @@ def mutant_step(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_VOICE, sounds.step3, 1, ATTN_NORM, 0)
 
 
-def mutant_sight(game: "Game", self: Any, other: Any) -> None:
+def mutant_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def mutant_search(game: "Game", self: Any) -> None:
+def mutant_search(game: "Game", self: Edict) -> None:
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def mutant_swing(game: "Game", self: Any) -> None:
+def mutant_swing(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_stand(game: "Game", self: Any) -> None:
+def mutant_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_stand
 
 
-def mutant_idle_loop(game: "Game", self: Any) -> None:
+def mutant_idle_loop(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.75:
         self.monsterinfo.nextframe = mutant_frames.FRAME_stand155
 
 
-def mutant_idle(game: "Game", self: Any) -> None:
+def mutant_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_idle
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def mutant_walk_loop(game: "Game", self: Any) -> None:
+def mutant_walk_loop(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_walk
 
 
-def mutant_walk(game: "Game", self: Any) -> None:
+def mutant_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_start_walk
 
 
-def mutant_run(game: "Game", self: Any) -> None:
+def mutant_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -123,7 +125,7 @@ def mutant_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = mutant_move_run
 
 
-def mutant_hit_left(game: "Game", self: Any) -> None:
+def mutant_hit_left(game: "Game", self: Edict) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -134,7 +136,7 @@ def mutant_hit_left(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_hit_right(game: "Game", self: Any) -> None:
+def mutant_hit_right(game: "Game", self: Edict) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -145,7 +147,7 @@ def mutant_hit_right(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_WEAPON, sounds.swing, 1, ATTN_NORM, 0)
 
 
-def mutant_check_refire(game: "Game", self: Any) -> None:
+def mutant_check_refire(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.enemy or not self.enemy.inuse or (self.enemy.health <= 0):
@@ -155,13 +157,14 @@ def mutant_check_refire(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack09
 
 
-def mutant_melee(game: "Game", self: Any) -> None:
+def mutant_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_attack
 
 
-def mutant_jump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def mutant_jump_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                      surf: CollisionSurface | None) -> None:
     if not self:
         return
     if self.health <= 0:
@@ -185,7 +188,7 @@ def mutant_jump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
     self.touch = None
 
 
-def mutant_jump_takeoff(game: "Game", self: Any) -> None:
+def mutant_jump_takeoff(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -200,7 +203,7 @@ def mutant_jump_takeoff(game: "Game", self: Any) -> None:
     self.touch = mutant_jump_touch
 
 
-def mutant_check_landing(game: "Game", self: Any) -> None:
+def mutant_check_landing(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.groundentity:
@@ -214,13 +217,13 @@ def mutant_check_landing(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = mutant_frames.FRAME_attack05
 
 
-def mutant_jump(game: "Game", self: Any) -> None:
+def mutant_jump(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = mutant_move_jump
 
 
-def mutant_check_melee(self: Any) -> bool:
+def mutant_check_melee(self: Edict) -> bool:
     if not self:
         return False
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -228,7 +231,7 @@ def mutant_check_melee(self: Any) -> bool:
     return False
 
 
-def mutant_check_jump(game: "Game", self: Any) -> bool:
+def mutant_check_jump(game: "Game", self: Edict) -> bool:
     if not self:
         return False
     v = np.zeros((3,), dtype=np.float32)
@@ -248,7 +251,7 @@ def mutant_check_jump(game: "Game", self: Any) -> bool:
     return True
 
 
-def mutant_checkattack(game: "Game", self: Any) -> bool:
+def mutant_checkattack(game: "Game", self: Edict) -> bool:
     if not self:
         return False
     if not self.enemy or self.enemy.health <= 0:
@@ -263,7 +266,7 @@ def mutant_checkattack(game: "Game", self: Any) -> bool:
     return False
 
 
-def mutant_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def mutant_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if self.health < (self.max_health / 2):
         self.s.skinnum = 1
     if game.level.time < self.pain_debounce_time:
@@ -284,7 +287,7 @@ def mutant_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         self.monsterinfo.currentmove = mutant_move_pain3
 
 
-def mutant_dead(game: "Game", self: Any) -> None:
+def mutant_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -295,7 +298,7 @@ def mutant_dead(game: "Game", self: Any) -> None:
     fly_check(game, self)
 
 
-def mutant_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def mutant_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if not self:
         return
@@ -321,7 +324,7 @@ def mutant_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
         self.monsterinfo.currentmove = mutant_move_death2
 
 
-def spawn_monster_mutant(game: "Game", self: Any) -> None:
+def spawn_monster_mutant(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

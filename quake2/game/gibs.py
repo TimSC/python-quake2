@@ -26,10 +26,12 @@ from quake2.game.edict import (
     SOLID_NOT,
     SVF_DEADMONSTER,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.random_numbers import crandom, random
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.contents import MASK_SHOT
 from quake2.shared.effects import EF_FLIES, EF_GIB, TempEvent
 from quake2.shared.game_api import ATTN_NORM, CHAN_VOICE, Multicast
@@ -39,13 +41,13 @@ if TYPE_CHECKING:
     from quake2.game.main import Game
 
 
-def random_avelocity(game: "Game", ent: Any, scale: float) -> None:
+def random_avelocity(game: "Game", ent: Edict, scale: float) -> None:
     ent.avelocity[0] = random(game) * scale
     ent.avelocity[1] = random(game) * scale
     ent.avelocity[2] = random(game) * scale
 
 
-def _temp_explosion(game: "Game", ent: Any, event: int) -> None:
+def _temp_explosion(game: "Game", ent: Edict, event: int) -> None:
     gi = game.gi
     gi.write_byte(SVC_TEMP_ENTITY)
     gi.write_byte(event)
@@ -61,7 +63,7 @@ def velocity_for_damage(game: "Game", damage: int, v: Any) -> None:
     vectors.vector_scale(v, 0.7 if damage < 50 else 1.2, v)
 
 
-def clip_gib_velocity(ent: Any) -> None:
+def clip_gib_velocity(ent: Edict) -> None:
     """No more than 300 across; between 200 and 500 up."""
     if not ent:
         return
@@ -77,7 +79,7 @@ def clip_gib_velocity(ent: Any) -> None:
         velocity[2] = 500
 
 
-def gib_think(game: "Game", self: Any) -> None:
+def gib_think(game: "Game", self: Edict) -> None:
     """A bit of meat squashes on the floor, then goes."""
     if not self:
         return
@@ -88,7 +90,8 @@ def gib_think(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + 8 + random(game) * 10
 
 
-def gib_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def gib_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+              surf: CollisionSurface | None) -> None:
     """A gib lands (once on the ground): it lies along the floor."""
     if not self or not self.groundentity:
         return
@@ -106,13 +109,13 @@ def gib_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> Non
             self.nextthink = game.level.time + FRAMETIME
 
 
-def gib_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def gib_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
             point: Any) -> None:
     if self:
         utils.free_edict(game, self)
 
 
-def _gib_motion(ent: Any, gib_type: int) -> float:
+def _gib_motion(ent: Edict, gib_type: int) -> float:
     # organic gibs fall and land; the rest bounce: the velocity's scale
     if gib_type == GIB_ORGANIC:
         ent.movetype = MOVETYPE_TOSS
@@ -122,7 +125,7 @@ def _gib_motion(ent: Any, gib_type: int) -> float:
     return 1.0
 
 
-def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
+def throw_gib(game: "Game", self: Edict, gibname: str | None, damage: int, gib_type: int) -> None:
     """A gib from somewhere in an entity's box (at most MAX_GIBS a frame)."""
     if not self or gibname is None:
         return
@@ -157,7 +160,7 @@ def throw_gib(game: "Game", self: Any, gibname: str | None, damage: int, gib_typ
     game.gi.linkentity(gib)
 
 
-def throw_head(game: "Game", self: Any, gibname: str | None, damage: int, gib_type: int) -> None:
+def throw_head(game: "Game", self: Edict, gibname: str | None, damage: int, gib_type: int) -> None:
     """The entity itself becomes its head, thrown."""
     if not self or gibname is None:
         return
@@ -188,7 +191,7 @@ def throw_head(game: "Game", self: Any, gibname: str | None, damage: int, gib_ty
     game.gi.linkentity(self)
 
 
-def throw_client_head(game: "Game", self: Any, damage: int) -> None:
+def throw_client_head(game: "Game", self: Edict, damage: int) -> None:
     """A gibbed player (or a body in the queue) becomes a head or skull."""
     if not self:
         return
@@ -222,13 +225,13 @@ def throw_client_head(game: "Game", self: Any, damage: int) -> None:
     game.gi.linkentity(self)
 
 
-def debris_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def debris_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if self:
         utils.free_edict(game, self)
 
 
-def throw_debris(game: "Game", self: Any, modelname: str | None, speed: float,
+def throw_debris(game: "Game", self: Edict, modelname: str | None, speed: float,
                  origin: Any) -> None:
     """A chunk thrown from a point (at most MAX_DEBRIS a frame)."""
     if not self or modelname is None:
@@ -260,14 +263,14 @@ def throw_debris(game: "Game", self: Any, modelname: str | None, speed: float,
     game.gi.linkentity(chunk)
 
 
-def become_explosion1(game: "Game", self: Any) -> None:
+def become_explosion1(game: "Game", self: Edict) -> None:
     if not self:
         return
     _temp_explosion(game, self, TempEvent.EXPLOSION1)
     utils.free_edict(game, self)
 
 
-def become_explosion2(game: "Game", self: Any) -> None:
+def become_explosion2(game: "Game", self: Edict) -> None:
     if not self:
         return
     _temp_explosion(game, self, TempEvent.EXPLOSION2)

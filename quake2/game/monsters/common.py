@@ -32,6 +32,7 @@ from quake2.game.edict import (
     SVF_DEADMONSTER,
     SVF_MONSTER,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.item_flags import POWER_ARMOR_SCREEN, POWER_ARMOR_SHIELD
 from quake2.game.monsters import ai
@@ -71,7 +72,7 @@ NO_PAUSE = 100000000  # stands until it sees something
 # the monsters' weapons: the shot, then the muzzle flash
 
 
-def _muzzle_flash(game: "Game", self: Any, start: Any, flashtype: int) -> None:
+def _muzzle_flash(game: "Game", self: Edict, start: Any, flashtype: int) -> None:
     gi = game.gi
     gi.write_byte(SVC_MUZZLEFLASH2)
     gi.write_short(game.edicts.index(self))
@@ -79,7 +80,7 @@ def _muzzle_flash(game: "Game", self: Any, start: Any, flashtype: int) -> None:
     gi.multicast(start, Multicast.PVS)
 
 
-def monster_fire_bullet(game: "Game", self: Any, start: Any, dir: Any, damage: int, kick: int,
+def monster_fire_bullet(game: "Game", self: Edict, start: Any, dir: Any, damage: int, kick: int,
                         hspread: int,
                         vspread: int, flashtype: int) -> None:
     if not self:
@@ -88,8 +89,9 @@ def monster_fire_bullet(game: "Game", self: Any, start: Any, dir: Any, damage: i
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
-                         hspread: int, vspread: int, count: int, flashtype: int) -> None:
+def monster_fire_shotgun(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int,
+                         kick: int, hspread: int, vspread: int, count: int,
+                         flashtype: int) -> None:
     if not self:
         return
     shots.fire_shotgun(game, self, start, aimdir, damage, kick, hspread, vspread, count,
@@ -97,7 +99,7 @@ def monster_fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damag
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_blaster(game: "Game", self: Any, start: Any, dir: Any, damage: int, speed: int,
+def monster_fire_blaster(game: "Game", self: Edict, start: Any, dir: Any, damage: int, speed: int,
                          flashtype: int, effect: int) -> None:
     if not self:
         return
@@ -105,15 +107,15 @@ def monster_fire_blaster(game: "Game", self: Any, start: Any, dir: Any, damage: 
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: int,
-                         flashtype: int) -> None:
+def monster_fire_grenade(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int,
+                         speed: int, flashtype: int) -> None:
     if not self:
         return
     shots.fire_grenade(game, self, start, aimdir, damage, speed, 2.5, damage + 40)
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_rocket(game: "Game", self: Any, start: Any, dir: Any, damage: int, speed: int,
+def monster_fire_rocket(game: "Game", self: Edict, start: Any, dir: Any, damage: int, speed: int,
                         flashtype: int) -> None:
     if not self:
         return
@@ -121,15 +123,15 @@ def monster_fire_rocket(game: "Game", self: Any, start: Any, dir: Any, damage: i
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_railgun(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
-                         flashtype: int) -> None:
+def monster_fire_railgun(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int,
+                         kick: int, flashtype: int) -> None:
     if not self:
         return
     shots.fire_rail(game, self, start, aimdir, damage, kick)
     _muzzle_flash(game, self, start, flashtype)
 
 
-def monster_fire_bfg(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: int,
+def monster_fire_bfg(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, speed: int,
                      kick: int,
                      damage_radius: float, flashtype: int) -> None:
     if not self:
@@ -141,14 +143,14 @@ def monster_fire_bfg(game: "Game", self: Any, start: Any, aimdir: Any, damage: i
 # a dead monster's flies
 
 
-def flies_off(game: "Game", self: Any) -> None:
+def flies_off(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.s.effects &= ~EF_FLIES
     self.s.sound = 0
 
 
-def flies_on(game: "Game", self: Any) -> None:
+def flies_on(game: "Game", self: Edict) -> None:
     if not self or self.waterlevel:
         return
     self.s.effects |= EF_FLIES
@@ -157,7 +159,7 @@ def flies_on(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + 60
 
 
-def fly_check(game: "Game", self: Any) -> None:
+def fly_check(game: "Game", self: Edict) -> None:
     """Flies on half the corpses out of water, after 5 to 15 seconds."""
     if not self or self.waterlevel:
         return
@@ -167,14 +169,14 @@ def fly_check(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + 5 + 10 * random(game)
 
 
-def attack_finished(game: "Game", self: Any, time: float) -> None:
+def attack_finished(game: "Game", self: Edict, time: float) -> None:
     """No attack for time seconds."""
     if not self:
         return
     self.monsterinfo.attack_finished = game.level.time + time
 
 
-def check_ground(game: "Game", ent: Any) -> None:
+def check_ground(game: "Game", ent: Edict) -> None:
     """Whether the monster stands on something (not too steep)."""
     if not ent or ent.flags & (FL_SWIM | FL_FLY):
         return
@@ -195,7 +197,7 @@ def check_ground(game: "Game", ent: Any) -> None:
         ent.velocity[2] = 0
 
 
-def categorize_position(game: "Game", ent: Any) -> None:
+def categorize_position(game: "Game", ent: Edict) -> None:
     """The monster's water level and type: 1 at the feet, 2 at the waist, 3 under."""
     if not ent:
         return
@@ -217,13 +219,13 @@ def categorize_position(game: "Game", ent: Any) -> None:
         ent.waterlevel = level
 
 
-def _hurt_by_world(game: "Game", ent: Any, damage: int, dflags: int, mod: int) -> None:
+def _hurt_by_world(game: "Game", ent: Edict, damage: int, dflags: int, mod: int) -> None:
     world = game.edicts[0]
     combat.deal_damage(game, ent, world, world, vectors.ORIGIN, ent.s.origin,
                        vectors.ORIGIN, damage, 0, dflags, mod)
 
 
-def world_effects(game: "Game", ent: Any) -> None:
+def world_effects(game: "Game", ent: Edict) -> None:
     """Drowning (or a swimmer's suffocating), lava and slime, and the water's
     sounds."""
     if not ent:
@@ -267,7 +269,7 @@ def world_effects(game: "Game", ent: Any) -> None:
         ent.damage_debounce_time = 0
 
 
-def drop_to_floor(game: "Game", ent: Any) -> None:
+def drop_to_floor(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     end = [0, 0, 0]
@@ -284,7 +286,7 @@ def drop_to_floor(game: "Game", ent: Any) -> None:
     categorize_position(game, ent)
 
 
-def set_effects(game: "Game", ent: Any) -> None:
+def set_effects(game: "Game", ent: Edict) -> None:
     """The shells: red while a medic brings it back, the power armor's."""
     if not ent:
         return
@@ -303,7 +305,7 @@ def set_effects(game: "Game", ent: Any) -> None:
             ent.s.renderfx |= RF_SHELL_GREEN
 
 
-def move_frame(game: "Game", self: Any) -> None:
+def move_frame(game: "Game", self: Edict) -> None:
     """The next frame of the monster's move: its AI function (with the frame's
     distance, unless holding the frame) and its think; the move's end after its
     last frame."""
@@ -343,7 +345,7 @@ def move_frame(game: "Game", self: Any) -> None:
         frame.think(game, self)
 
 
-def monster_think(game: "Game", self: Any) -> None:
+def monster_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     move_frame(game, self)
@@ -355,7 +357,7 @@ def monster_think(game: "Game", self: Any) -> None:
     set_effects(game, self)
 
 
-def monster_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def monster_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     """Used: angry at the activator (a player, or a good guy)."""
     if not self or not activator or self.enemy or self.health <= 0:
         return
@@ -368,7 +370,7 @@ def monster_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     ai.found_target(game, self)
 
 
-def monster_triggered_spawn(game: "Game", self: Any) -> None:
+def monster_triggered_spawn(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.s.origin[2] += 1
@@ -386,7 +388,7 @@ def monster_triggered_spawn(game: "Game", self: Any) -> None:
         self.enemy = None
 
 
-def monster_triggered_spawn_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def monster_triggered_spawn_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     """A triggered monster appears a frame later, so it doesn't telefrag
     whoever used it."""
     if not self or not activator:
@@ -398,7 +400,7 @@ def monster_triggered_spawn_use(game: "Game", self: Any, other: Any, activator: 
     self.use = monster_use
 
 
-def monster_triggered_start(self: Any) -> None:
+def monster_triggered_start(self: Edict) -> None:
     if not self:
         return
     self.solid = SOLID_NOT
@@ -408,7 +410,7 @@ def monster_triggered_start(self: Any) -> None:
     self.use = monster_triggered_spawn_use
 
 
-def monster_death_use(game: "Game", self: Any) -> None:
+def monster_death_use(game: "Game", self: Edict) -> None:
     """A dead monster drops its item and fires its targets, the enemy the
     activator."""
     if not self:
@@ -425,7 +427,7 @@ def monster_death_use(game: "Game", self: Any) -> None:
     utils.use_targets(game, self, self.enemy)
 
 
-def monster_start(game: "Game", self: Any) -> bool:
+def monster_start(game: "Game", self: Edict) -> bool:
     """The setup every monster's spawn shares; False if it went (deathmatch)."""
     if not self:
         return False
@@ -469,7 +471,7 @@ def monster_start(game: "Game", self: Any) -> bool:
     return True
 
 
-def _check_targets(game: "Game", self: Any) -> None:
+def _check_targets(game: "Game", self: Edict) -> None:
     """Targets that are all combat points are the combat target."""
     gi = game.gi
     if self.target:
@@ -497,7 +499,7 @@ def _check_targets(game: "Game", self: Any) -> None:
                            int(other[2]))
 
 
-def monster_start_go(game: "Game", self: Any) -> None:
+def monster_start_go(game: "Game", self: Edict) -> None:
     """Off on its path, or standing."""
     if not self or self.health <= 0:
         return
@@ -528,7 +530,7 @@ def monster_start_go(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + FRAMETIME
 
 
-def _start_go(game: "Game", self: Any, yaw_speed: float, viewheight: int) -> None:
+def _start_go(game: "Game", self: Edict, yaw_speed: float, viewheight: int) -> None:
     if not self.yaw_speed:
         self.yaw_speed = yaw_speed
     if not self.viewheight:
@@ -539,7 +541,7 @@ def _start_go(game: "Game", self: Any, yaw_speed: float, viewheight: int) -> Non
         monster_start_go(game, self)
 
 
-def walkmonster_start_go(game: "Game", self: Any) -> None:
+def walkmonster_start_go(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not (self.spawnflags & SPAWN_TRIGGERED) and game.level.time < 1:
@@ -550,14 +552,14 @@ def walkmonster_start_go(game: "Game", self: Any) -> None:
     _start_go(game, self, 20, 25)
 
 
-def walkmonster_start(game: "Game", self: Any) -> None:
+def walkmonster_start(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.think = walkmonster_start_go
     monster_start(game, self)
 
 
-def flymonster_start_go(game: "Game", self: Any) -> None:
+def flymonster_start_go(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not m_move.walk_move(game, self, 0, 0):
@@ -565,7 +567,7 @@ def flymonster_start_go(game: "Game", self: Any) -> None:
     _start_go(game, self, 10, 25)
 
 
-def flymonster_start(game: "Game", self: Any) -> None:
+def flymonster_start(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.flags |= FL_FLY
@@ -573,13 +575,13 @@ def flymonster_start(game: "Game", self: Any) -> None:
     monster_start(game, self)
 
 
-def swimmonster_start_go(game: "Game", self: Any) -> None:
+def swimmonster_start_go(game: "Game", self: Edict) -> None:
     if not self:
         return
     _start_go(game, self, 10, 10)
 
 
-def swimmonster_start(game: "Game", self: Any) -> None:
+def swimmonster_start(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.flags |= FL_SWIM

@@ -20,7 +20,7 @@ import numpy as np
 
 from quake2.game import combat, gibs
 from quake2.game.damage import MOD_CRUSH
-from quake2.game.edict import FL_TEAMSLAVE, SVF_MONSTER
+from quake2.game.edict import FL_TEAMSLAVE, SVF_MONSTER, Edict
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
 from quake2.shared.game_api import ATTN_STATIC, CHAN_NO_PHS_ADD, CHAN_VOICE
@@ -100,24 +100,24 @@ SECRET_1ST_DOWN = 4
 DOOR_SOUNDS = ("doors/dr1_strt.wav", "doors/dr1_mid.wav", "doors/dr1_end.wav")
 
 
-def _master(ent: Any) -> Any:
+def _master(ent: Edict) -> Edict:
     return ent.teammaster if ent.flags & FL_TEAMSLAVE else ent
 
 
-def team_members(ent: Any) -> Iterator[Any]:
+def team_members(ent: Edict | None) -> Iterator[Edict]:
     """ent, then the rest of its team chain."""
     while ent:
         yield ent
         ent = ent.teamchain
 
 
-def move_done(game: "Game", ent: Any) -> None:
+def move_done(game: "Game", ent: Edict) -> None:
     ent.velocity[:] = 0
     if ent.moveinfo.endfunc:
         ent.moveinfo.endfunc(game, ent)
 
 
-def move_final(game: "Game", ent: Any) -> None:
+def move_final(game: "Game", ent: Edict) -> None:
     if ent.moveinfo.remaining_distance == 0:
         move_done(game, ent)
         return
@@ -127,7 +127,7 @@ def move_final(game: "Game", ent: Any) -> None:
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def move_begin(game: "Game", ent: Any) -> None:
+def move_begin(game: "Game", ent: Edict) -> None:
     moveinfo = ent.moveinfo
     if moveinfo.speed * FRAMETIME >= moveinfo.remaining_distance:
         move_final(game, ent)
@@ -139,7 +139,7 @@ def move_begin(game: "Game", ent: Any) -> None:
     ent.think = move_final
 
 
-def move_calc(game: "Game", ent: Any, dest: Any, func: Callable[["Game", Any], None]) -> None:
+def move_calc(game: "Game", ent: Edict, dest: Any, func: Callable[["Game", Edict], None]) -> None:
     """Start ent moving to dest, then call func."""
     moveinfo = ent.moveinfo
     ent.velocity[:] = 0
@@ -160,7 +160,7 @@ def move_calc(game: "Game", ent: Any, dest: Any, func: Callable[["Game", Any], N
         ent.nextthink = game.level.time + FRAMETIME
 
 
-def _angles_to_go(ent: Any) -> Any:
+def _angles_to_go(ent: Edict) -> Any:
     target = ent.moveinfo.end_angles if ent.moveinfo.state == STATE_UP else \
         ent.moveinfo.start_angles
     delta = ORIGIN.copy()
@@ -168,13 +168,13 @@ def _angles_to_go(ent: Any) -> Any:
     return delta
 
 
-def angle_move_done(game: "Game", ent: Any) -> None:
+def angle_move_done(game: "Game", ent: Edict) -> None:
     ent.avelocity[:] = 0
     if ent.moveinfo.endfunc:
         ent.moveinfo.endfunc(game, ent)
 
 
-def angle_move_final(game: "Game", ent: Any) -> None:
+def angle_move_final(game: "Game", ent: Edict) -> None:
     move = _angles_to_go(ent)
     if not move.any():
         angle_move_done(game, ent)
@@ -184,7 +184,7 @@ def angle_move_final(game: "Game", ent: Any) -> None:
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def angle_move_begin(game: "Game", ent: Any) -> None:
+def angle_move_begin(game: "Game", ent: Edict) -> None:
     destdelta = _angles_to_go(ent)
     traveltime = vectors.vector_length(destdelta) / ent.moveinfo.speed
     if traveltime < FRAMETIME:
@@ -197,7 +197,7 @@ def angle_move_begin(game: "Game", ent: Any) -> None:
     ent.think = angle_move_final
 
 
-def angle_move_calc(game: "Game", ent: Any, func: Callable[["Game", Any], None]) -> None:
+def angle_move_calc(game: "Game", ent: Edict, func: Callable[["Game", Edict], None]) -> None:
     ent.avelocity[:] = 0
     ent.moveinfo.endfunc = func
     if game.level.current_entity is _master(ent):
@@ -272,7 +272,7 @@ def _accelerate(moveinfo: Any) -> None:
         moveinfo.next_speed = moveinfo.move_speed - moveinfo.decel * (p2_distance / distance)
 
 
-def accel_move_think(game: "Game", ent: Any) -> None:
+def accel_move_think(game: "Game", ent: Edict) -> None:
     """A frame of the team's move done: the speed for the next."""
     moveinfo = ent.moveinfo
     moveinfo.remaining_distance -= moveinfo.current_speed
@@ -288,7 +288,7 @@ def accel_move_think(game: "Game", ent: Any) -> None:
     ent.think = accel_move_think
 
 
-def start_sound(game: "Game", ent: Any) -> None:
+def start_sound(game: "Game", ent: Edict) -> None:
     """The start sound, then the moving loop; only the team's master's."""
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_start:
@@ -297,7 +297,7 @@ def start_sound(game: "Game", ent: Any) -> None:
         ent.s.sound = ent.moveinfo.sound_middle
 
 
-def end_sound(game: "Game", ent: Any) -> None:
+def end_sound(game: "Game", ent: Edict) -> None:
     if not ent.flags & FL_TEAMSLAVE:
         if ent.moveinfo.sound_end:
             game.gi.sound(ent, MOVER_CHANNEL, ent.moveinfo.sound_end, 1, ATTN_STATIC,
@@ -305,12 +305,12 @@ def end_sound(game: "Game", ent: Any) -> None:
         ent.s.sound = 0
 
 
-def crush(game: "Game", self: Any, other: Any, damage: int) -> None:
+def crush(game: "Game", self: Edict, other: Edict, damage: int) -> None:
     combat.deal_damage(game, other, self, self, ORIGIN, other.s.origin, ORIGIN, damage, 1, 0,
                          MOD_CRUSH)
 
 
-def crush_debris(game: "Game", self: Any, other: Any) -> bool:
+def crush_debris(game: "Game", self: Edict, other: Edict) -> bool:
     """Anything in the way that isn't a monster or a player (gibs, items)
     is destroyed, and if it's still there, blown up: True if it was."""
     if other.svflags & SVF_MONSTER or other.client:
@@ -324,7 +324,7 @@ def crush_debris(game: "Game", self: Any, other: Any) -> bool:
     return True
 
 
-def set_moveinfo(ent: Any, start_origin: Any, start_angles: Any, end_origin: Any,
+def set_moveinfo(ent: Edict, start_origin: Any, start_angles: Any, end_origin: Any,
                   end_angles: Any) -> None:
     moveinfo = ent.moveinfo
     moveinfo.speed = ent.speed
@@ -337,7 +337,7 @@ def set_moveinfo(ent: Any, start_origin: Any, start_angles: Any, end_origin: Any
     moveinfo.end_angles[:] = end_angles
 
 
-def default_speeds(ent: Any, speed: float) -> None:
+def default_speeds(ent: Edict, speed: float) -> None:
     if not ent.speed:
         ent.speed = speed
     if not ent.accel:
@@ -346,14 +346,14 @@ def default_speeds(ent: Any, speed: float) -> None:
         ent.decel = ent.speed
 
 
-def move_distance(ent: Any, lip: float) -> Any:
+def move_distance(ent: Edict, lip: float) -> Any:
     """How far ent moves along movedir: its size that way, less the lip."""
     abs_movedir = np.abs(ent.movedir)
     return (abs_movedir[0] * ent.size[0] + abs_movedir[1] * ent.size[1]
             + abs_movedir[2] * ent.size[2] - lip)
 
 
-def swap_positions(ent: Any, field: str) -> None:
+def swap_positions(ent: Edict, field: str) -> None:
     """A mover that starts open: at pos2 (its origin or its angles), and
     moving back to pos1."""
     current = getattr(ent.s, field)
@@ -362,7 +362,7 @@ def swap_positions(ent: Any, field: str) -> None:
     ent.pos1[:] = current
 
 
-def rotation_axis(ent: Any, x_axis: int, y_axis: int, reverse: int) -> None:
+def rotation_axis(ent: Edict, x_axis: int, y_axis: int, reverse: int) -> None:
     """movedir is the axis, as angles: around Z unless X_AXIS or Y_AXIS."""
     ent.movedir[:] = 0
     if ent.spawnflags & x_axis:

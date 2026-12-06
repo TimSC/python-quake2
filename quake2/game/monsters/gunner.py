@@ -19,6 +19,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, gunner_frames
@@ -54,29 +55,29 @@ sounds = Sounds(death="gunner/death1.wav", pain="gunner/gunpain2.wav", pain2="gu
 footsteps = Footsteps("gunner/step1.wav", "gunner/step2.wav")
 
 
-def gunner_footstep(game: "Game", self: Any) -> None:
+def gunner_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def gunner_idlesound(game: "Game", self: Any) -> None:
+def gunner_idlesound(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def gunner_sight(game: "Game", self: Any, other: Any) -> None:
+def gunner_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def gunner_search(game: "Game", self: Any) -> None:
+def gunner_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def gunner_fidget(game: "Game", self: Any) -> None:
+def gunner_fidget(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy:
@@ -87,19 +88,19 @@ def gunner_fidget(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = gunner_move_fidget
 
 
-def gunner_stand(game: "Game", self: Any) -> None:
+def gunner_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gunner_move_stand
 
 
-def gunner_walk(game: "Game", self: Any) -> None:
+def gunner_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gunner_move_walk
 
 
-def gunner_run(game: "Game", self: Any) -> None:
+def gunner_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -108,13 +109,13 @@ def gunner_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = gunner_move_run
 
 
-def gunner_runandshoot(self: Any) -> None:
+def gunner_runandshoot(self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gunner_move_runandshoot
 
 
-def gunner_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def gunner_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -137,7 +138,7 @@ def gunner_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
         self.monsterinfo.currentmove = gunner_move_pain1
 
 
-def gunner_dead(game: "Game", self: Any) -> None:
+def gunner_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -148,7 +149,7 @@ def gunner_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def gunner_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def gunner_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if not self:
         return
@@ -173,7 +174,7 @@ def gunner_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     self.monsterinfo.currentmove = gunner_move_death
 
 
-def gunner_duck_down(game: "Game", self: Any) -> None:
+def gunner_duck_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -188,7 +189,7 @@ def gunner_duck_down(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def gunner_duck_hold(game: "Game", self: Any) -> None:
+def gunner_duck_hold(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.level.time >= self.monsterinfo.pausetime:
@@ -197,7 +198,7 @@ def gunner_duck_hold(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def gunner_duck_up(game: "Game", self: Any) -> None:
+def gunner_duck_up(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
@@ -206,7 +207,7 @@ def gunner_duck_up(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def gunner_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
+def gunner_dodge(game: "Game", self: Edict, attacker: Edict, eta: float) -> None:
     if not self or not attacker:
         return
     if random(game) > 0.25:
@@ -217,13 +218,13 @@ def gunner_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = gunner_move_duck
 
 
-def gunner_opengun(game: "Game", self: Any) -> None:
+def gunner_opengun(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.open, 1, ATTN_IDLE, 0)
 
 
-def gunner_fire(game: "Game", self: Any) -> None:
+def gunner_fire(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -244,7 +245,7 @@ def gunner_fire(game: "Game", self: Any) -> None:
                         flash_number)
 
 
-def gunner_grenade(game: "Game", self: Any) -> None:
+def gunner_grenade(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -265,7 +266,7 @@ def gunner_grenade(game: "Game", self: Any) -> None:
     monster_fire_grenade(game, self, start, aim, 50, 600, flash_number)
 
 
-def gunner_attack(game: "Game", self: Any) -> None:
+def gunner_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -277,13 +278,13 @@ def gunner_attack(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = gunner_move_attack_chain
 
 
-def gunner_fire_chain(game: "Game", self: Any) -> None:
+def gunner_fire_chain(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = gunner_move_fire_chain
 
 
-def gunner_refire_chain(game: "Game", self: Any) -> None:
+def gunner_refire_chain(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy.health > 0:
@@ -294,7 +295,7 @@ def gunner_refire_chain(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = gunner_move_endfire_chain
 
 
-def spawn_monster_gunner(game: "Game", self: Any) -> None:
+def spawn_monster_gunner(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

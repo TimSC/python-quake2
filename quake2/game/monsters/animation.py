@@ -12,11 +12,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from quake2.game.edict import Edict
+
 if TYPE_CHECKING:
     from quake2.game.main import Game
 
 AiFunction = Callable[["Game", Any, float], None]
-Think = Callable[["Game", Any], None]
+Think = Callable[["Game", Edict], None]
 
 
 @dataclass(slots=True, frozen=True)

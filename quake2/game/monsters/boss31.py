@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game.damage import DEFAULT_BULLET_HSPREAD, DEFAULT_BULLET_VSPREAD
-from quake2.game.edict import DAMAGE_NO, DEAD_DEAD, FL_FLY, MOVETYPE_STEP, SOLID_BBOX
+from quake2.game.edict import DAMAGE_NO, DEAD_DEAD, FL_FLY, MOVETYPE_STEP, SOLID_BBOX, Edict
 from quake2.game.monsters import boss31_frames
 from quake2.game.monsters import boss32 as m_boss32
 from quake2.game.monsters import supertank as m_supertank
@@ -64,7 +64,7 @@ sounds = Sounds(pain1="boss3/bs3pain1.wav", pain2="boss3/bs3pain2.wav", pain3="b
                 death_hit="boss3/d_hit.wav")
 
 
-def jorg_search(game: "Game", self: Any) -> None:
+def jorg_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     r = random(game)
@@ -76,43 +76,43 @@ def jorg_search(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_VOICE, sounds.search3, 1, ATTN_NORM, 0)
 
 
-def jorg_idle(game: "Game", self: Any) -> None:
+def jorg_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_NORM, 0)
 
 
-def jorg_death_hit(game: "Game", self: Any) -> None:
+def jorg_death_hit(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.death_hit, 1, ATTN_NORM, 0)
 
 
-def jorg_step_left(game: "Game", self: Any) -> None:
+def jorg_step_left(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
 
 
-def jorg_step_right(game: "Game", self: Any) -> None:
+def jorg_step_right(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
 
 
-def jorg_stand(game: "Game", self: Any) -> None:
+def jorg_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = jorg_move_stand
 
 
-def jorg_walk(game: "Game", self: Any) -> None:
+def jorg_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = jorg_move_walk
 
 
-def jorg_run(game: "Game", self: Any) -> None:
+def jorg_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -121,7 +121,7 @@ def jorg_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = jorg_move_run
 
 
-def jorg_reattack1(game: "Game", self: Any) -> None:
+def jorg_reattack1(game: "Game", self: Edict) -> None:
     if not self:
         return
     if visible(game, self, self.enemy):
@@ -135,13 +135,13 @@ def jorg_reattack1(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = jorg_move_end_attack1
 
 
-def jorg_attack1(game: "Game", self: Any) -> None:
+def jorg_attack1(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = jorg_move_attack1
 
 
-def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def jorg_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -181,7 +181,7 @@ def jorg_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
             self.monsterinfo.currentmove = jorg_move_pain3
 
 
-def jorg_bfg(game: "Game", self: Any) -> None:
+def jorg_bfg(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -200,7 +200,7 @@ def jorg_bfg(game: "Game", self: Any) -> None:
     monster_fire_bfg(game, self, start, dir, 50, 300, 100, 200, MZ2_JORG_BFG_1)
 
 
-def jorg_firebullet_right(game: "Game", self: Any) -> None:
+def jorg_firebullet_right(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -219,7 +219,7 @@ def jorg_firebullet_right(game: "Game", self: Any) -> None:
                         MZ2_JORG_MACHINEGUN_R1)
 
 
-def jorg_firebullet_left(game: "Game", self: Any) -> None:
+def jorg_firebullet_left(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -238,14 +238,14 @@ def jorg_firebullet_left(game: "Game", self: Any) -> None:
                         MZ2_JORG_MACHINEGUN_L1)
 
 
-def jorg_firebullet(game: "Game", self: Any) -> None:
+def jorg_firebullet(game: "Game", self: Edict) -> None:
     if not self:
         return
     jorg_firebullet_left(game, self)
     jorg_firebullet_right(game, self)
 
 
-def jorg_attack(game: "Game", self: Any) -> None:
+def jorg_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) <= 0.75:
@@ -257,12 +257,12 @@ def jorg_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = jorg_move_attack2
 
 
-def jorg_dead(game: "Game", self: Any) -> None:
+def jorg_dead(game: "Game", self: Edict) -> None:
     # unused, but removal is PITA
     pass
 
 
-def jorg_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def jorg_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
              point: Any) -> None:
     if not self:
         return
@@ -274,7 +274,7 @@ def jorg_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int
     self.monsterinfo.currentmove = jorg_move_death
 
 
-def jorg_checkattack(game: "Game", self: Any) -> bool:
+def jorg_checkattack(game: "Game", self: Edict) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -329,7 +329,7 @@ def jorg_checkattack(game: "Game", self: Any) -> bool:
     return False
 
 
-def spawn_monster_jorg(game: "Game", self: Any) -> None:
+def spawn_monster_jorg(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

@@ -13,7 +13,15 @@ from typing import TYPE_CHECKING, Any
 
 from quake2.game import chase, items, spawn, utils
 from quake2.game.damage import MOD_SUICIDE
-from quake2.game.edict import ANIM_WAVE, FL_GODMODE, FL_NOTARGET, MOVETYPE_NOCLIP, MOVETYPE_WALK
+from quake2.game.edict import (
+    ANIM_WAVE,
+    FL_GODMODE,
+    FL_NOTARGET,
+    MOVETYPE_NOCLIP,
+    MOVETYPE_WALK,
+    Edict,
+    GameClient,
+)
 from quake2.game.item_flags import IT_AMMO, IT_ARMOR, IT_POWERUP, IT_WEAPON
 from quake2.game.player import death
 from quake2.game.player import hud as p_hud
@@ -67,11 +75,11 @@ LIST_PREFIXES = {"ammo": "ammo_", "items": "item_", "keys": "key_", "monsters": 
 LISTENTITIES_USAGE = "Usage: listentities <all|ammo|items|keys|monsters|weapons>\n"
 
 
-def _print(game: "Game", ent: Any, text: str, *args: Any) -> None:
+def _print(game: "Game", ent: Edict, text: str, *args: Any) -> None:
     game.gi.cprintf(ent, PRINT_HIGH, text, *args)
 
 
-def _cheats_refused(game: "Game", ent: Any) -> bool:
+def _cheats_refused(game: "Game", ent: Edict) -> bool:
     # in multiplayer, the cheats need the cheats cvar
     if (game.deathmatch.value or game.coop.value) and not game.sv_cheats.value:
         _print(game, ent, CHEATS_OFF)
@@ -79,7 +87,7 @@ def _cheats_refused(game: "Game", ent: Any) -> bool:
     return False
 
 
-def client_team(game: "Game", ent: Any) -> str:
+def client_team(game: "Game", ent: Edict) -> str:
     """A player's team: the model of its skin with DF_MODELTEAMS, else the
     skin (the whole skin when it has no model)."""
     if not ent or not ent.client:
@@ -95,7 +103,7 @@ def client_team(game: "Game", ent: Any) -> str:
     return value
 
 
-def on_same_team(game: "Game", ent1: Any, ent2: Any) -> bool:
+def on_same_team(game: "Game", ent1: Edict, ent2: Edict) -> bool:
     if not ent1 or not ent2:
         return False
     if not int(game.dmflags.value) & (DF_MODELTEAMS | DF_SKINTEAMS):
@@ -104,7 +112,7 @@ def on_same_team(game: "Game", ent1: Any, ent2: Any) -> bool:
     return team != "" and team == client_team(game, ent2)
 
 
-def _select_item(game: "Game", client: Any, itflags: int, step: int) -> int:
+def _select_item(game: "Game", client: GameClient, itflags: int, step: int) -> int:
     # the next (or previous) item in the inventory, from the selected one,
     # that can be used and has the flags; -1 if none
     count = len(game.items)
@@ -119,11 +127,11 @@ def _select_item(game: "Game", client: Any, itflags: int, step: int) -> int:
     return -1
 
 
-def select_next_item(game: "Game", client: Any, itflags: int) -> int:
+def select_next_item(game: "Game", client: GameClient, itflags: int) -> int:
     return _select_item(game, client, itflags, 1)
 
 
-def _select_next(game: "Game", ent: Any, itflags: int) -> None:
+def _select_next(game: "Game", ent: Edict, itflags: int) -> None:
     if not ent or not ent.client:
         return
     if ent.client.chase_target:
@@ -132,7 +140,7 @@ def _select_next(game: "Game", ent: Any, itflags: int) -> None:
     ent.client.pers.selected_item = select_next_item(game, ent.client, itflags)
 
 
-def _select_prev(game: "Game", ent: Any, itflags: int) -> None:
+def _select_prev(game: "Game", ent: Edict, itflags: int) -> None:
     if not ent or not ent.client:
         return
     if ent.client.chase_target:
@@ -142,7 +150,7 @@ def _select_prev(game: "Game", ent: Any, itflags: int) -> None:
     ent.client.pers.selected_item = _select_item(game, ent.client, -1, -1)
 
 
-def validate_selected_item(game: "Game", client: Any) -> None:
+def validate_selected_item(game: "Game", client: GameClient) -> None:
     """The selected item, or the next one if it can't be used or has run out."""
     if not client:
         return
@@ -152,7 +160,7 @@ def validate_selected_item(game: "Game", client: Any) -> None:
         client.pers.selected_item = select_next_item(game, client, -1)
 
 
-def _give_item(game: "Game", ent: Any, item: Any) -> None:
+def _give_item(game: "Game", ent: Edict, item: Any) -> None:
     # as a pickup
     it_ent = utils.spawn(game)
     it_ent.classname = item.classname
@@ -167,7 +175,7 @@ def _pickups(game: "Game", flags: int) -> list[tuple[int, Any]]:
             if item.pickup and item.flags & flags]
 
 
-def _give_armor(game: "Game", ent: Any) -> None:
+def _give_armor(game: "Game", ent: Edict) -> None:
     inventory = ent.client.pers.inventory
     for name in ("Jacket Armor", "Combat Armor"):
         item = items.find_item(game, name)
@@ -178,7 +186,7 @@ def _give_armor(game: "Game", ent: Any) -> None:
         inventory[game.items.index(item)] = item.info.max_count
 
 
-def cmd_give(game: "Game", ent: Any) -> None:
+def cmd_give(game: "Game", ent: Edict) -> None:
     """give all, health [n], weapons, ammo, armor, Power Shield, or an item
     (ammo with a count)."""
     if not ent or _cheats_refused(game, ent):
@@ -239,14 +247,14 @@ def cmd_give(game: "Game", ent: Any) -> None:
         _give_item(game, ent, item)
 
 
-def _toggle_flag(game: "Game", ent: Any, flag: int, name: str) -> None:
+def _toggle_flag(game: "Game", ent: Edict, flag: int, name: str) -> None:
     if not ent or _cheats_refused(game, ent):
         return
     ent.flags ^= flag
     _print(game, ent, f"{name} {'ON' if ent.flags & flag else 'OFF'}\n")
 
 
-def cmd_noclip(game: "Game", ent: Any) -> None:
+def cmd_noclip(game: "Game", ent: Edict) -> None:
     if not ent or _cheats_refused(game, ent):
         return
     if ent.movetype == MOVETYPE_NOCLIP:
@@ -257,7 +265,7 @@ def cmd_noclip(game: "Game", ent: Any) -> None:
         _print(game, ent, "noclip ON\n")
 
 
-def _inventory_item(game: "Game", ent: Any, action: str, refusal: str) -> None:
+def _inventory_item(game: "Game", ent: Edict, action: str, refusal: str) -> None:
     # use or drop an item by its name
     if not ent:
         return
@@ -275,7 +283,7 @@ def _inventory_item(game: "Game", ent: Any, action: str, refusal: str) -> None:
     getattr(item, action)(game, ent, item)
 
 
-def cmd_score(game: "Game", ent: Any) -> None:
+def cmd_score(game: "Game", ent: Edict) -> None:
     """The scoreboard (in multiplayer), on and off."""
     if not ent:
         return
@@ -292,7 +300,7 @@ def cmd_score(game: "Game", ent: Any) -> None:
     game.gi.unicast(ent, True)
 
 
-def cmd_help(game: "Game", ent: Any) -> None:
+def cmd_help(game: "Game", ent: Edict) -> None:
     """The help computer, on and off; the scoreboard in deathmatch."""
     if not ent:
         return
@@ -311,7 +319,7 @@ def cmd_help(game: "Game", ent: Any) -> None:
     game.gi.unicast(ent, True)
 
 
-def cmd_inven(game: "Game", ent: Any) -> None:
+def cmd_inven(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     client = ent.client
@@ -325,7 +333,7 @@ def cmd_inven(game: "Game", ent: Any) -> None:
     game.gi.unicast(ent, True)
 
 
-def _selected_item(game: "Game", ent: Any, action: str, none: str, refusal: str) -> None:
+def _selected_item(game: "Game", ent: Edict, action: str, none: str, refusal: str) -> None:
     # use or drop the selected item
     if not ent:
         return
@@ -340,7 +348,7 @@ def _selected_item(game: "Game", ent: Any, action: str, none: str, refusal: str)
     getattr(item, action)(game, ent, item)
 
 
-def _show_new_weapon(game: "Game", client: Any, time: float) -> None:
+def _show_new_weapon(game: "Game", client: GameClient, time: float) -> None:
     # the weapon switched to, as a pickup's icon and name
     weapon = client.newweapon
     client.ps.stats[STAT_PICKUP_ICON] = game.gi.imageindex(weapon.icon)
@@ -348,7 +356,7 @@ def _show_new_weapon(game: "Game", client: Any, time: float) -> None:
     client.pickup_msg_time = game.level.time + time
 
 
-def _cycle_weapon(game: "Game", ent: Any, step: int) -> None:
+def _cycle_weapon(game: "Game", ent: Edict, step: int) -> None:
     # weapnext and weapprev: from the weapon being switched to with
     # g_quick_weap, else the current one
     if not ent:
@@ -376,7 +384,7 @@ def _cycle_weapon(game: "Game", ent: Any, step: int) -> None:
             return
 
 
-def cmd_weaplast(game: "Game", ent: Any) -> None:
+def cmd_weaplast(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     client = ent.client
@@ -390,7 +398,7 @@ def cmd_weaplast(game: "Game", ent: Any) -> None:
         item.use(game, ent, item)
 
 
-def cmd_kill(game: "Game", ent: Any) -> None:
+def cmd_kill(game: "Game", ent: Edict) -> None:
     """Suicide, not within five seconds of a respawn, nor as a spectator."""
     if not ent:
         return
@@ -402,7 +410,7 @@ def cmd_kill(game: "Game", ent: Any) -> None:
     death.player_die(game, ent, ent, ent, 100000, ORIGIN)
 
 
-def cmd_putaway(game: "Game", ent: Any) -> None:
+def cmd_putaway(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.client.showscores = False
@@ -410,7 +418,7 @@ def cmd_putaway(game: "Game", ent: Any) -> None:
     ent.client.showinventory = False
 
 
-def cmd_players(game: "Game", ent: Any) -> None:
+def cmd_players(game: "Game", ent: Edict) -> None:
     """The connected players, fewest frags first."""
     if not ent:
         return
@@ -427,7 +435,7 @@ def cmd_players(game: "Game", ent: Any) -> None:
     _print(game, ent, "%s\n%i players\n", text, len(connected))
 
 
-def cmd_wave(game: "Game", ent: Any) -> None:
+def cmd_wave(game: "Game", ent: Edict) -> None:
     """A gesture (0 to 4, else a point), not while ducked or doing something
     more important."""
     if not ent:
@@ -445,7 +453,7 @@ def cmd_wave(game: "Game", ent: Any) -> None:
     client.anim_end = last
 
 
-def flooded(game: "Game", ent: Any) -> bool:
+def flooded(game: "Game", ent: Edict) -> bool:
     """In multiplayer, whether a player talks too much: more than
     flood_msgs lines in flood_persecond seconds silences them for
     flood_waitdelay."""
@@ -481,7 +489,7 @@ def flooded(game: "Game", ent: Any) -> bool:
     return False
 
 
-def cmd_say(game: "Game", ent: Any, team: bool, arg0: bool) -> None:
+def cmd_say(game: "Game", ent: Edict, team: bool, arg0: bool) -> None:
     """Chat to everyone, or to the team (with teams): arg0 when the command
     itself is the start of the line."""
     if not ent:
@@ -513,7 +521,7 @@ def cmd_say(game: "Game", ent: Any, team: bool, arg0: bool) -> None:
         gi.cprintf(other, PRINT_CHAT, "%s", text)
 
 
-def cmd_playerlist(game: "Game", ent: Any) -> None:
+def cmd_playerlist(game: "Game", ent: Edict) -> None:
     """The players: time in the game, ping, score and name."""
     if not ent:
         return
@@ -535,7 +543,7 @@ def cmd_playerlist(game: "Game", ent: Any) -> None:
     _print(game, ent, "%s", text)
 
 
-def cmd_teleport(game: "Game", ent: Any) -> None:
+def cmd_teleport(game: "Game", ent: Edict) -> None:
     """teleport x y z: there, telefragging what's there."""
     if not ent or _cheats_refused(game, ent):
         return
@@ -561,7 +569,7 @@ def cmd_teleport(game: "Game", ent: Any) -> None:
     gi.linkentity(ent)
 
 
-def cmd_spawnentity(game: "Game", ent: Any) -> None:
+def cmd_spawnentity(game: "Game", ent: Edict) -> None:
     """spawnentity classname x y z [pitch yaw roll [flags]]."""
     if not ent or _cheats_refused(game, ent):
         return
@@ -592,7 +600,7 @@ def _spawn_at(game: "Game", classname: str, origin: Any) -> None:
     game.gi.dprintf("Spawned entity at %f %f %f\n", origin[0], origin[1], origin[2])
 
 
-def cmd_spawnonstart(game: "Game", ent: Any) -> None:
+def cmd_spawnonstart(game: "Game", ent: Edict) -> None:
     """spawnonstart classname: one at every player start."""
     if not ent or _cheats_refused(game, ent):
         return
@@ -605,7 +613,7 @@ def cmd_spawnonstart(game: "Game", ent: Any) -> None:
             _spawn_at(game, gi.argv(1), spot.s.origin)
 
 
-def cmd_listentities(game: "Game", ent: Any) -> None:
+def cmd_listentities(game: "Game", ent: Edict) -> None:
     """listentities all|ammo|items|keys|monsters|weapons: their class names
     and origins, to the server's console (the clients' could flood)."""
     gi = game.gi
@@ -639,7 +647,7 @@ def _ammo_usage(weapon: Any) -> int:
     return 1 if weapon.flags & IT_AMMO else weapon.quantity
 
 
-def _usable_weapon(game: "Game", client: Any, classname: str, fallbacks: list[Any]) -> Any:
+def _usable_weapon(game: "Game", client: GameClient, classname: str, fallbacks: list[Any]) -> Any:
     # the weapon by its class name if it can be switched to; else None,
     # remembering the first without ammo (fallbacks[0]) and the first not
     # had (fallbacks[1])
@@ -662,7 +670,7 @@ def _usable_weapon(game: "Game", client: Any, classname: str, fallbacks: list[An
     return None
 
 
-def cycle_weapon(game: "Game", ent: Any) -> Any:
+def cycle_weapon(game: "Game", ent: Edict) -> Any:
     """For cycleweap: the weapon after the current one in the command's
     list that can be switched to; else one without ammo, else one not had
     (for the message)."""
@@ -701,7 +709,7 @@ def cycle_weapon(game: "Game", ent: Any) -> Any:
     return fallbacks[0] or fallbacks[1]
 
 
-def _switch_to(game: "Game", ent: Any, weapon: Any) -> bool:
+def _switch_to(game: "Game", ent: Edict, weapon: Any) -> bool:
     if ent.client.pers.inventory[game.items.index(weapon)] <= 0:
         _print(game, ent, "Out of item: %s\n", weapon.pickup_name)
         return False
@@ -709,7 +717,7 @@ def _switch_to(game: "Game", ent: Any, weapon: Any) -> bool:
     return True
 
 
-def cmd_cycleweap(game: "Game", ent: Any) -> None:
+def cmd_cycleweap(game: "Game", ent: Edict) -> None:
     """cycleweap classname1 classname2 ...: the next of them that can be
     used."""
     if not ent:
@@ -725,7 +733,7 @@ def cmd_cycleweap(game: "Game", ent: Any) -> None:
         _show_new_weapon(game, ent.client, 0.7)
 
 
-def preferred_weapon(game: "Game", ent: Any) -> Any:
+def preferred_weapon(game: "Game", ent: Edict) -> Any:
     """For prefweap: the first weapon in the command's list that can be
     switched to; else one without ammo, else one not had."""
     if not ent or not ent.client:
@@ -739,7 +747,7 @@ def preferred_weapon(game: "Game", ent: Any) -> Any:
     return fallbacks[0] or fallbacks[1]
 
 
-def cmd_prefweap(game: "Game", ent: Any) -> None:
+def cmd_prefweap(game: "Game", ent: Edict) -> None:
     """prefweap classname1 classname2 ...: the first of them that can be
     used."""
     if not ent:
@@ -753,14 +761,14 @@ def cmd_prefweap(game: "Game", ent: Any) -> None:
 
 
 # the commands still allowed in the intermission
-ANYTIME: dict[str, Callable[["Game", Any], None]] = {
+ANYTIME: dict[str, Callable[["Game", Edict], None]] = {
     "players": cmd_players,
     "say": lambda game, ent: cmd_say(game, ent, False, False),
     "say_team": lambda game, ent: cmd_say(game, ent, True, False),
     "score": cmd_score,
     "help": cmd_help,
 }
-IN_GAME: dict[str, Callable[["Game", Any], None]] = {
+IN_GAME: dict[str, Callable[["Game", Edict], None]] = {
     "use": lambda game, ent: _inventory_item(game, ent, "use", "Item is not usable.\n"),
     "drop": lambda game, ent: _inventory_item(game, ent, "drop", "Item is not dropable.\n"),
     "give": cmd_give,
@@ -794,11 +802,11 @@ IN_GAME: dict[str, Callable[["Game", Any], None]] = {
 }
 
 
-def _command(table: dict[str, Callable[["Game", Any], None]], name: str) -> Any:
+def _command(table: dict[str, Callable[["Game", Edict], None]], name: str) -> Any:
     return next((run for key, run in table.items() if caseless_equal(name, key)), None)
 
 
-def client_command(game: "Game", ent: Any) -> None:
+def client_command(game: "Game", ent: Edict) -> None:
     """A player's command (not before it's in the game)."""
     if not ent or not ent.client:
         return

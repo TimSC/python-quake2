@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game.edict import MOVETYPE_STEP, SOLID_BBOX
+from quake2.game.edict import MOVETYPE_STEP, SOLID_BBOX, Edict
 from quake2.game.gibs import become_explosion1
 from quake2.game.monsters import ai, flyer_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
@@ -56,25 +56,25 @@ class Flyers:
 flyers = Flyers()
 
 
-def flyer_sight(game: "Game", self: Any, other: Any) -> None:
+def flyer_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def flyer_idle(game: "Game", self: Any) -> None:
+def flyer_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def flyer_pop_blades(game: "Game", self: Any) -> None:
+def flyer_pop_blades(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sproing, 1, ATTN_NORM, 0)
 
 
-def flyer_run(game: "Game", self: Any) -> None:
+def flyer_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -83,31 +83,31 @@ def flyer_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_run
 
 
-def flyer_walk(game: "Game", self: Any) -> None:
+def flyer_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_walk
 
 
-def flyer_stand(game: "Game", self: Any) -> None:
+def flyer_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_stand
 
 
-def flyer_stop(self: Any) -> None:
+def flyer_stop(self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_stop
 
 
-def flyer_start(self: Any) -> None:
+def flyer_start(self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_start
 
 
-def flyer_fire(game: "Game", self: Any, flash_number: Any) -> None:
+def flyer_fire(game: "Game", self: Edict, flash_number: Any) -> None:
     if not self or not self.enemy:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -127,19 +127,19 @@ def flyer_fire(game: "Game", self: Any, flash_number: Any) -> None:
     monster_fire_blaster(game, self, start, dir, 1, 1000, flash_number, effect)
 
 
-def flyer_fireleft(game: "Game", self: Any) -> None:
+def flyer_fireleft(game: "Game", self: Edict) -> None:
     if not self:
         return
     flyer_fire(game, self, MZ2_FLYER_BLASTER_1)
 
 
-def flyer_fireright(game: "Game", self: Any) -> None:
+def flyer_fireright(game: "Game", self: Edict) -> None:
     if not self:
         return
     flyer_fire(game, self, MZ2_FLYER_BLASTER_2)
 
 
-def flyer_slash_left(game: "Game", self: Any) -> None:
+def flyer_slash_left(game: "Game", self: Edict) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
@@ -148,7 +148,7 @@ def flyer_slash_left(game: "Game", self: Any) -> None:
     game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
-def flyer_slash_right(game: "Game", self: Any) -> None:
+def flyer_slash_right(game: "Game", self: Edict) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
@@ -157,26 +157,26 @@ def flyer_slash_right(game: "Game", self: Any) -> None:
     game.gi.sound(self, CHAN_WEAPON, sounds.slash, 1, ATTN_NORM, 0)
 
 
-def flyer_loop_melee(game: "Game", self: Any) -> None:
+def flyer_loop_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_loop_melee
 
 
-def flyer_attack(game: "Game", self: Any) -> None:
+def flyer_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_attack2
 
 
-def flyer_setstart(self: Any) -> None:
+def flyer_setstart(self: Edict) -> None:
     if not self:
         return
     flyers.next_move = ACTION_RUN
     self.monsterinfo.currentmove = flyer_move_start
 
 
-def flyer_nextmove(game: "Game", self: Any) -> None:
+def flyer_nextmove(game: "Game", self: Edict) -> None:
     if not self:
         return
     if flyers.next_move == ACTION_ATTACK1:
@@ -187,13 +187,13 @@ def flyer_nextmove(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_run
 
 
-def flyer_melee(game: "Game", self: Any) -> None:
+def flyer_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flyer_move_start_melee
 
 
-def flyer_check_melee(game: "Game", self: Any) -> None:
+def flyer_check_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -205,7 +205,7 @@ def flyer_check_melee(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = flyer_move_end_melee
 
 
-def flyer_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def flyer_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -228,7 +228,7 @@ def flyer_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         self.monsterinfo.currentmove = flyer_move_pain3
 
 
-def flyer_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def flyer_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
               point: Any) -> None:
     if not self:
         return
@@ -236,7 +236,7 @@ def flyer_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     become_explosion1(game, self)
 
 
-def spawn_monster_flyer(game: "Game", self: Any) -> None:
+def spawn_monster_flyer(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

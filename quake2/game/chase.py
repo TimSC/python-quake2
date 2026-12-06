@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from quake2.game.edict import Edict
 from quake2.shared import vectors
 from quake2.shared.contents import MASK_SOLID
 from quake2.shared.movement import PMF_NO_PREDICTION, PmType
@@ -26,11 +27,11 @@ FLOOR_PAD = 6
 DEAD_VIEW = (-15, 40)  # pitch and roll, looking at a dead target's killer
 
 
-def _trace(game: "Game", start: Any, end: Any, target: Any) -> Any:
+def _trace(game: "Game", start: Any, end: Any, target: Edict) -> Any:
     return game.gi.trace(start, ORIGIN, ORIGIN, end, target, MASK_SOLID)
 
 
-def update_chase_cam(game: "Game", ent: Any) -> None:
+def update_chase_cam(game: "Game", ent: Edict) -> None:
     """Put a spectator's view behind its chase target, or stop chasing when
     there's no one left."""
     if not ent:
@@ -91,7 +92,7 @@ def update_chase_cam(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def _chase_step(game: "Game", ent: Any, step: int) -> None:
+def _chase_step(game: "Game", ent: Edict, step: int) -> None:
     """Chase the next player who isn't a spectator, one way round; the same
     one if there's no other."""
     if not ent or not ent.client.chase_target:
@@ -108,15 +109,15 @@ def _chase_step(game: "Game", ent: Any, step: int) -> None:
     ent.client.update_chase = True
 
 
-def chase_next(game: "Game", ent: Any) -> None:
+def chase_next(game: "Game", ent: Edict) -> None:
     _chase_step(game, ent, 1)
 
 
-def chase_prev(game: "Game", ent: Any) -> None:
+def chase_prev(game: "Game", ent: Edict) -> None:
     _chase_step(game, ent, -1)
 
 
-def get_chase_target(game: "Game", ent: Any) -> None:
+def get_chase_target(game: "Game", ent: Edict) -> None:
     """Start chasing the first player who isn't a spectator."""
     if not ent:
         return

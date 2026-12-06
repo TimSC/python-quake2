@@ -14,7 +14,7 @@ import numpy as np
 from quake2.game.api import SVC_TEMP_ENTITY
 from quake2.game.combat import deal_damage
 from quake2.game.damage import DAMAGE_ENERGY, MOD_UNKNOWN
-from quake2.game.edict import MOVETYPE_STEP, MOVETYPE_TOSS, SOLID_BBOX, SVF_DEADMONSTER
+from quake2.game.edict import MOVETYPE_STEP, MOVETYPE_TOSS, SOLID_BBOX, SVF_DEADMONSTER, Edict
 from quake2.game.gibs import become_explosion1
 from quake2.game.monsters import ai, floater_frames
 from quake2.game.monsters.ai import ai_charge, ai_move, ai_run, ai_stand, ai_walk
@@ -41,19 +41,19 @@ sounds = Sounds(attack2="floater/fltatck2.wav", attack3="floater/fltatck3.wav",
                 sight="floater/fltsght1.wav")
 
 
-def floater_sight(game: "Game", self: Any, other: Any) -> None:
+def floater_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def floater_idle(game: "Game", self: Any) -> None:
+def floater_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def floater_fire_blaster(game: "Game", self: Any) -> None:
+def floater_fire_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -73,7 +73,7 @@ def floater_fire_blaster(game: "Game", self: Any) -> None:
     monster_fire_blaster(game, self, start, dir, 1, 1000, MZ2_FLOAT_BLASTER_1, effect)
 
 
-def floater_stand(game: "Game", self: Any) -> None:
+def floater_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) <= 0.5:
@@ -82,7 +82,7 @@ def floater_stand(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_stand2
 
 
-def floater_run(game: "Game", self: Any) -> None:
+def floater_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -91,19 +91,19 @@ def floater_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_run
 
 
-def floater_walk(game: "Game", self: Any) -> None:
+def floater_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = floater_move_walk
 
 
-def floater_wham(game: "Game", self: Any) -> None:
+def floater_wham(game: "Game", self: Edict) -> None:
     aim = np.array([MELEE_DISTANCE, 0, 0], dtype=np.float32)
     game.gi.sound(self, CHAN_WEAPON, sounds.attack3, 1, ATTN_NORM, 0)
     fire_hit(game, self, aim, 5 + game.random.randk() % 6, -50)
 
 
-def floater_zap(game: "Game", self: Any) -> None:
+def floater_zap(game: "Game", self: Edict) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     dir = np.zeros((3,), dtype=np.float32)
@@ -129,13 +129,13 @@ def floater_zap(game: "Game", self: Any) -> None:
                     5 + game.random.randk() % 6, -10, DAMAGE_ENERGY, MOD_UNKNOWN)
 
 
-def floater_attack(game: "Game", self: Any) -> None:
+def floater_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = floater_move_attack1
 
 
-def floater_melee(game: "Game", self: Any) -> None:
+def floater_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
@@ -144,7 +144,7 @@ def floater_melee(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = floater_move_attack2
 
 
-def floater_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def floater_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -164,7 +164,7 @@ def floater_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
         self.monsterinfo.currentmove = floater_move_pain2
 
 
-def floater_dead(game: "Game", self: Any) -> None:
+def floater_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -175,7 +175,7 @@ def floater_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def floater_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def floater_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                 point: Any) -> None:
     if not self:
         return
@@ -183,7 +183,7 @@ def floater_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
     become_explosion1(game, self)
 
 
-def spawn_monster_floater(game: "Game", self: Any) -> None:
+def spawn_monster_floater(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

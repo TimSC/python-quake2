@@ -4,8 +4,9 @@ Yamagi's footsteps.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from quake2.game.edict import Edict
 from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
 if TYPE_CHECKING:
@@ -48,7 +49,7 @@ class Footsteps:
     def load(self, game: "Game") -> None:
         self.indexes = [game.gi.soundindex(path) for path in self.paths]
 
-    def play(self, game: "Game", ent: Any) -> None:
+    def play(self, game: "Game", ent: Edict) -> None:
         if not game.g_monsterfootsteps.value:
             return
         if 0 in self.indexes:

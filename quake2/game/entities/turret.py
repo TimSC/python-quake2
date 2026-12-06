@@ -23,6 +23,7 @@ from quake2.game.edict import (
     SOLID_BBOX,
     SOLID_BSP,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.monsters import ai, common, infantry
 from quake2.game.monsters.info import AI_DUCKED, AI_LOST_SIGHT, AI_STAND_GROUND
@@ -71,7 +72,7 @@ def _wrap(angle: Any) -> Any:
     return angle
 
 
-def turret_blocked(game: "Game", self: Any, other: Any) -> None:
+def turret_blocked(game: "Game", self: Edict, other: Edict) -> None:
     """Whatever blocks a turret is crushed, on behalf of its driver."""
     if not self or not other or not other.takedamage:
         return
@@ -80,7 +81,7 @@ def turret_blocked(game: "Game", self: Any, other: Any) -> None:
                          self.teammaster.dmg, CRUSH_KNOCKBACK, 0, MOD_CRUSH)
 
 
-def _fire(game: "Game", self: Any) -> None:
+def _fire(game: "Game", self: Edict) -> None:
     forward = np.zeros(3, dtype=np.float32)
     right = np.zeros(3, dtype=np.float32)
     up = np.zeros(3, dtype=np.float32)
@@ -99,7 +100,7 @@ def _fire(game: "Game", self: Any) -> None:
                              ATTN_NORM, 0)
 
 
-def _clamp_aim(self: Any) -> None:
+def _clamp_aim(self: Edict) -> None:
     # the aim held within the gun's pitch and yaw limits (pos1 and pos2)
     aim = self.move_angles
     _normalize_angles(aim)
@@ -115,7 +116,7 @@ def _clamp_aim(self: Any) -> None:
         aim[YAW] = self.pos1[YAW] if abs(to_min) < abs(to_max) else self.pos2[YAW]
 
 
-def _carry_driver(self: Any, driver: Any) -> None:
+def _carry_driver(self: Edict, driver: Edict) -> None:
     # the driver turns with the gun, and moves to stay behind it
     driver.avelocity[0] = self.avelocity[0]
     driver.avelocity[1] = self.avelocity[1]
@@ -134,7 +135,7 @@ def _carry_driver(self: Any, driver: Any) -> None:
     driver.velocity[2] = (height - driver.s.origin[2]) * 1.0 / FRAMETIME
 
 
-def turret_breach_think(game: "Game", self: Any) -> None:
+def turret_breach_think(game: "Game", self: Edict) -> None:
     """Turn the gun toward its aim, at its speed, with its base; carry the
     driver round; fire when the driver says."""
     if not self:
@@ -169,7 +170,7 @@ def turret_breach_think(game: "Game", self: Any) -> None:
             self.spawnflags &= ~FIRE
 
 
-def turret_breach_finish_init(game: "Game", self: Any) -> None:
+def turret_breach_finish_init(game: "Game", self: Edict) -> None:
     """The muzzle's offset, from the gun's target (then freed)."""
     if not self:
         return
@@ -184,7 +185,7 @@ def turret_breach_finish_init(game: "Game", self: Any) -> None:
     self.think(game, self)
 
 
-def spawn_turret_breach(game: "Game", self: Any) -> None:
+def spawn_turret_breach(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
@@ -214,7 +215,7 @@ def spawn_turret_breach(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def spawn_turret_base(game: "Game", self: Any) -> None:
+def spawn_turret_base(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
@@ -224,7 +225,7 @@ def spawn_turret_base(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def turret_driver_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def turret_driver_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                       point: Any) -> None:
     """The gun levels and stops; the driver leaves its team and dies as an
     infantry."""
@@ -243,7 +244,7 @@ def turret_driver_die(game: "Game", self: Any, inflictor: Any, attacker: Any, da
     infantry.infantry_die(game, self, inflictor, attacker, damage, point)
 
 
-def turret_driver_think(game: "Game", self: Any) -> None:
+def turret_driver_think(game: "Game", self: Edict) -> None:
     """Aim the gun at the enemy; fire once the driver has seen it for its
     reaction time (by skill)."""
     if not self:
@@ -282,7 +283,7 @@ def turret_driver_think(game: "Game", self: Any) -> None:
     self.target_ent.spawnflags |= FIRE
 
 
-def turret_driver_link(game: "Game", self: Any) -> None:
+def turret_driver_link(game: "Game", self: Edict) -> None:
     """Join the gun's team, last, at its distance and angle from the gun."""
     if not self:
         return
@@ -312,7 +313,7 @@ def turret_driver_link(game: "Game", self: Any) -> None:
     self.flags |= FL_TEAMSLAVE
 
 
-def spawn_turret_driver(game: "Game", self: Any) -> None:
+def spawn_turret_driver(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

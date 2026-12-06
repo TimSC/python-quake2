@@ -46,6 +46,7 @@ from quake2.game.edict import (
     SOLID_NOT,
     SVF_DEADMONSTER,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.monsters import ai
 from quake2.game.monsters.info import PNOISE_IMPACT
@@ -53,6 +54,7 @@ from quake2.game.player import weapon as p_weapon
 from quake2.game.random_numbers import crandom, random
 from quake2.game.state import FRAMETIME, SKILL_EASY
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.contents import (
     CONTENTS_DEADMONSTER,
     CONTENTS_LAVA,
@@ -106,13 +108,13 @@ def _write_temp_entity(game: "Game", event: int, *writes: tuple[str, Any]) -> No
         getattr(gi, kind)(value)
 
 
-def _impact_noise(game: "Game", owner: Any, origin: Any) -> None:
+def _impact_noise(game: "Game", owner: Edict, origin: Any) -> None:
     # the monsters hear where a player's shot lands
     if owner and owner.client:
         p_weapon.player_noise(game, owner, origin, PNOISE_IMPACT)
 
 
-def check_dodge(game: "Game", self: Any, start: Any, direction: Any, speed: float) -> None:
+def check_dodge(game: "Game", self: Edict, start: Any, direction: Any, speed: float) -> None:
     """A monster the player shoots at may dodge (in easy, a quarter of the
     time): it's told how long the shot will take."""
     if not self:
@@ -131,7 +133,7 @@ def check_dodge(game: "Game", self: Any, start: Any, direction: Any, speed: floa
         target.monsterinfo.dodge(game, target, self, eta)
 
 
-def fire_hit(game: "Game", self: Any, aim: Any, damage: int, kick: int) -> bool:
+def fire_hit(game: "Game", self: Edict, aim: Any, damage: int, kick: int) -> bool:
     """A melee hit (a punch, a slash) at the enemy, if it's in reach: aim is
     the reach, how far right and how far up."""
     if not self:
@@ -219,7 +221,7 @@ def _bubble_trail(game: "Game", tr: Any, water_start: Any, direction: Any) -> No
     game.gi.multicast(pos, Multicast.PVS)
 
 
-def fire_lead(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+def fire_lead(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, kick: int,
               te_impact: int,
               hspread: float, vspread: float, mod: int) -> None:
     """A bullet or pellet: spread about the aim; into water it splashes,
@@ -281,7 +283,7 @@ def fire_lead(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kic
         _bubble_trail(game, tr, water_start, direction)
 
 
-def fire_bullet(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+def fire_bullet(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, kick: int,
                 hspread: float,
                 vspread: float, mod: int) -> None:
     """A round of the machinegun or chaingun."""
@@ -290,7 +292,7 @@ def fire_bullet(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, k
                   mod)
 
 
-def fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int,
+def fire_shotgun(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, kick: int,
                  hspread: float,
                  vspread: float, count: int, mod: int) -> None:
     """The pellets of the shotgun or super shotgun."""
@@ -301,7 +303,7 @@ def fire_shotgun(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, 
                   mod)
 
 
-def _missile_lost(game: "Game", self: Any, other: Any, surf: Any) -> bool:
+def _missile_lost(game: "Game", self: Edict, other: Edict, surf: CollisionSurface | None) -> bool:
     # gone without a hit: nothing touched, or into the sky; or it touched its
     # owner (and goes on)
     if not self or not other:
@@ -315,7 +317,8 @@ def _missile_lost(game: "Game", self: Any, other: Any, surf: Any) -> bool:
     return False
 
 
-def blaster_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def blaster_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                  surf: CollisionSurface | None) -> None:
     if _missile_lost(game, self, other, surf):
         return
     _impact_noise(game, self.owner, self.s.origin)
@@ -333,8 +336,8 @@ def blaster_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) ->
     utils.free_edict(game, self)
 
 
-def _missile(game: "Game", start: Any, direction: Any, speed: float, owner: Any,
-             model: str) -> Any:
+def _missile(game: "Game", start: Any, direction: Any, speed: float, owner: Edict,
+             model: str) -> Edict:
     missile = utils.spawn(game)
     vectors.vector_copy(start, missile.s.origin)
     missile.s.angles[:] = utils.vector_to_angles(direction)
@@ -349,7 +352,7 @@ def _missile(game: "Game", start: Any, direction: Any, speed: float, owner: Any,
     return missile
 
 
-def fire_blaster(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
+def fire_blaster(game: "Game", self: Edict, start: Any, direction: Any, damage: int, speed: float,
                  effect: int,
                  hyper: bool) -> None:
     """A bolt of the blaster or hyperblaster (and the monsters' blasters)."""
@@ -389,7 +392,7 @@ def fire_blaster(game: "Game", self: Any, start: Any, direction: Any, damage: in
         bolt.touch(game, bolt, tr.ent, None, None)
 
 
-def grenade_explode(game: "Game", ent: Any) -> None:
+def grenade_explode(game: "Game", ent: Edict) -> None:
     """What it hit takes the full blast, less with its distance from the
     centre; everything round about takes the radius damage."""
     if not ent:
@@ -426,7 +429,8 @@ def grenade_explode(game: "Game", ent: Any) -> None:
     utils.free_edict(game, ent)
 
 
-def grenade_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def grenade_touch(game: "Game", ent: Edict, other: Edict, plane: Plane | None,
+                  surf: CollisionSurface | None) -> None:
     """A grenade bounces off what can't be hurt, and explodes on what can."""
     if _missile_lost(game, ent, other, surf):
         return
@@ -442,9 +446,9 @@ def grenade_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> 
     grenade_explode(game, ent)
 
 
-def _grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+def _grenade(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, speed: float,
              timer: float,
-             damage_radius: float, model: str, classname: str) -> Any:
+             damage_radius: float, model: str, classname: str) -> Edict:
     forward = [0, 0, 0]
     right = [0, 0, 0]
     up = [0, 0, 0]
@@ -474,7 +478,7 @@ def _grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, spee
     return grenade
 
 
-def fire_grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+def fire_grenade(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, speed: float,
                  timer: float,
                  damage_radius: float) -> None:
     """A grenade launcher's grenade."""
@@ -485,7 +489,7 @@ def fire_grenade(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, 
     game.gi.linkentity(grenade)
 
 
-def fire_grenade2(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, speed: float,
+def fire_grenade2(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, speed: float,
                   timer: float,
                   damage_radius: float, held: bool) -> None:
     """A hand grenade: one held too long explodes in the hand."""
@@ -504,7 +508,8 @@ def fire_grenade2(game: "Game", self: Any, start: Any, aimdir: Any, damage: int,
         game.gi.linkentity(grenade)
 
 
-def rocket_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def rocket_touch(game: "Game", ent: Edict, other: Edict, plane: Plane | None,
+                 surf: CollisionSurface | None) -> None:
     """A rocket hits: its damage to what it hit, debris off the walls (not in
     multiplayer), and its radius damage."""
     origin = np.zeros(3, dtype=np.float32)
@@ -530,7 +535,7 @@ def rocket_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> N
     utils.free_edict(game, ent)
 
 
-def fire_rocket(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
+def fire_rocket(game: "Game", self: Edict, start: Any, direction: Any, damage: int, speed: float,
                 damage_radius: float, radius_damage: int) -> None:
     if not self:
         return
@@ -550,7 +555,7 @@ def fire_rocket(game: "Game", self: Any, start: Any, direction: Any, damage: int
     game.gi.linkentity(rocket)
 
 
-def fire_rail(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kick: int) -> None:
+def fire_rail(game: "Game", self: Edict, start: Any, aimdir: Any, damage: int, kick: int) -> None:
     """A rail: through every player, monster and gib in its way (Zoid's), and
     through slime and lava (shown twice)."""
     if not self:
@@ -593,7 +598,7 @@ def fire_rail(game: "Game", self: Any, start: Any, aimdir: Any, damage: int, kic
         p_weapon.player_noise(game, self, tr.endpos, PNOISE_IMPACT)
 
 
-def bfg_explode(game: "Game", self: Any) -> None:
+def bfg_explode(game: "Game", self: Edict) -> None:
     """The BFG's explosion: on its first frame, everything in its radius
     that it and its owner can both reach is hurt (more the nearer); five
     frames, then it's gone."""
@@ -624,7 +629,8 @@ def bfg_explode(game: "Game", self: Any) -> None:
         self.think = utils.free_edict
 
 
-def bfg_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def bfg_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+              surf: CollisionSurface | None) -> None:
     """The BFG's ball hits: its core damage, then it stops and explodes."""
     if _missile_lost(game, self, other, surf):
         return
@@ -658,7 +664,7 @@ def bfg_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> Non
     gi.multicast(self.s.origin, Multicast.PVS)
 
 
-def _bfg_laser(game: "Game", self: Any, target: Any, damage: int) -> None:
+def _bfg_laser(game: "Game", self: Edict, target: Edict, damage: int) -> None:
     # a laser at a player, monster or barrel: through those, hurting each
     # (not its owner, nor what's immune), to the first other thing
     gi = game.gi
@@ -694,7 +700,7 @@ def _bfg_laser(game: "Game", self: Any, target: Any, damage: int) -> None:
     gi.multicast(self.s.origin, Multicast.PHS)
 
 
-def bfg_think(game: "Game", self: Any) -> None:
+def bfg_think(game: "Game", self: Edict) -> None:
     """The flying ball's lasers, each frame, at what's near."""
     if not self:
         return
@@ -709,7 +715,7 @@ def bfg_think(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + FRAMETIME
 
 
-def fire_bfg(game: "Game", self: Any, start: Any, direction: Any, damage: int, speed: float,
+def fire_bfg(game: "Game", self: Edict, start: Any, direction: Any, damage: int, speed: float,
              damage_radius: float) -> None:
     if not self:
         return

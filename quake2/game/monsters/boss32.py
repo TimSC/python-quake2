@@ -21,6 +21,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, boss32_frames
@@ -92,7 +93,7 @@ sounds = Sounds(pain4="makron/pain3.wav", pain5="makron/pain2.wav", pain6="makro
                 taunt3="makron/voice.wav", hit="makron/bhit.wav")
 
 
-def makron_taunt(game: "Game", self: Any) -> None:
+def makron_taunt(game: "Game", self: Edict) -> None:
     if not self:
         return
     r = random(game)
@@ -104,55 +105,55 @@ def makron_taunt(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_AUTO, sounds.taunt3, 1, ATTN_NONE, 0)
 
 
-def makron_stand(game: "Game", self: Any) -> None:
+def makron_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = makron_move_stand
 
 
-def makron_hit(game: "Game", self: Any) -> None:
+def makron_hit(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_AUTO, sounds.hit, 1, ATTN_NONE, 0)
 
 
-def makron_popup(game: "Game", self: Any) -> None:
+def makron_popup(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.popup, 1, ATTN_NONE, 0)
 
 
-def makron_step_left(game: "Game", self: Any) -> None:
+def makron_step_left(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.step_left, 1, ATTN_NORM, 0)
 
 
-def makron_step_right(game: "Game", self: Any) -> None:
+def makron_step_right(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.step_right, 1, ATTN_NORM, 0)
 
 
-def makron_brainsplorch(game: "Game", self: Any) -> None:
+def makron_brainsplorch(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.brainsplorch, 1, ATTN_NORM, 0)
 
 
-def makron_prerailgun(game: "Game", self: Any) -> None:
+def makron_prerailgun(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.prerailgun, 1, ATTN_NORM, 0)
 
 
-def makron_walk(game: "Game", self: Any) -> None:
+def makron_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = makron_move_walk
 
 
-def makron_run(game: "Game", self: Any) -> None:
+def makron_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -161,7 +162,7 @@ def makron_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = makron_move_run
 
 
-def makron_bfg(game: "Game", self: Any) -> None:
+def makron_bfg(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -180,14 +181,14 @@ def makron_bfg(game: "Game", self: Any) -> None:
     monster_fire_bfg(game, self, start, dir, 50, 300, 100, 300, MZ2_MAKRON_BFG)
 
 
-def makron_saveloc(game: "Game", self: Any) -> None:
+def makron_saveloc(game: "Game", self: Edict) -> None:
     if not self:
         return
     vectors.vector_copy(self.enemy.s.origin, self.pos1)  # save for aiming the shot
     self.pos1[2] += self.enemy.viewheight
 
 
-def makron_railgun(game: "Game", self: Any) -> None:
+def makron_railgun(game: "Game", self: Edict) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -203,7 +204,7 @@ def makron_railgun(game: "Game", self: Any) -> None:
     monster_fire_railgun(game, self, start, dir, 50, 100, MZ2_MAKRON_RAILGUN_1)
 
 
-def makron_hyperblaster(game: "Game", self: Any) -> None:
+def makron_hyperblaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -231,7 +232,7 @@ def makron_hyperblaster(game: "Game", self: Any) -> None:
     monster_fire_blaster(game, self, start, forward, 15, 1000, MZ2_MAKRON_BLASTER_1, EF_BLASTER)
 
 
-def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def makron_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -263,11 +264,11 @@ def makron_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -
                 self.monsterinfo.currentmove = makron_move_pain6
 
 
-def makron_sight(self: Any, other: Any) -> None:
+def makron_sight(self: Edict, other: Edict) -> None:
     pass
 
 
-def makron_attack(game: "Game", self: Any) -> None:
+def makron_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     r = random(game)
@@ -279,7 +280,7 @@ def makron_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = makron_move_attack5
 
 
-def makron_torso_think(game: "Game", self: Any) -> None:
+def makron_torso_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     # detach from the makron if the legs are gone completely
@@ -295,7 +296,7 @@ def makron_torso_think(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + FRAMETIME
 
 
-def makron_torso_origin(game: "Game", self: Any, torso: Any) -> None:
+def makron_torso_origin(game: "Game", self: Edict, torso: Any) -> None:
     v = np.zeros((3,), dtype=np.float32)
     vectors.angle_vectors(self.s.angles, v, None, None)
     vectors.vector_ma(self.s.origin, -84.0, v, v)
@@ -303,7 +304,7 @@ def makron_torso_origin(game: "Game", self: Any, torso: Any) -> None:
     torso.s.origin[:] = tr.endpos
 
 
-def makron_torso_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def makron_torso_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                      point: Any) -> None:
     if self.health > self.gib_health:
         return
@@ -315,7 +316,7 @@ def makron_torso_die(game: "Game", self: Any, inflictor: Any, attacker: Any, dam
     free_edict(game, self)
 
 
-def makron_torso(game: "Game", self: Any) -> None:
+def makron_torso(game: "Game", self: Edict) -> None:
     if not self:
         return
     torso = utils.spawn_optional(game)
@@ -342,7 +343,7 @@ def makron_torso(game: "Game", self: Any) -> None:
     game.gi.linkentity(torso)
 
 
-def makron_dead(game: "Game", self: Any) -> None:
+def makron_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-48, -48, 0)
@@ -353,7 +354,7 @@ def makron_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def makron_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def makron_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if not self:
         return
@@ -381,7 +382,7 @@ def makron_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: i
     self.monsterinfo.currentmove = makron_move_death2
 
 
-def makron_checkattack(game: "Game", self: Any) -> bool:
+def makron_checkattack(game: "Game", self: Edict) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -441,7 +442,7 @@ def makron_precache(game: "Game") -> None:
     game.gi.modelindex("models/monsters/boss3/rider/tris.md2")
 
 
-def spawn_monster_makron(game: "Game", self: Any) -> None:
+def spawn_monster_makron(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -472,7 +473,7 @@ def spawn_monster_makron(game: "Game", self: Any) -> None:
     walkmonster_start(game, self)
 
 
-def makron_spawn(game: "Game", self: Any) -> None:
+def makron_spawn(game: "Game", self: Edict) -> None:
     vec = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -512,7 +513,7 @@ def makron_spawn(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = makron_move_sight
 
 
-def makron_toss(game: "Game", self: Any) -> None:
+def makron_toss(game: "Game", self: Edict) -> None:
     if not self:
         return
     ent = utils.spawn(game)

@@ -23,7 +23,14 @@ from quake2.game.damage import (
     MOD_TARGET_BLASTER,
     MOD_TARGET_LASER,
 )
-from quake2.game.edict import FL_IMMUNE_LASER, MOVETYPE_NONE, SOLID_NOT, SVF_MONSTER, SVF_NOCLIENT
+from quake2.game.edict import (
+    FL_IMMUNE_LASER,
+    MOVETYPE_NONE,
+    SOLID_NOT,
+    SVF_MONSTER,
+    SVF_NOCLIENT,
+    Edict,
+)
 from quake2.game.player import hud as p_hud
 from quake2.game.random_numbers import crandom
 from quake2.game.state import FRAMETIME, SFL_CROSS_TRIGGER_MASK
@@ -65,11 +72,11 @@ LASER_RANGE = 2048
 LASER_CONTENTS = CONTENTS_SOLID | CONTENTS_MONSTER | CONTENTS_DEADMONSTER
 
 
-def _origin(ent: Any) -> str:
+def _origin(ent: Edict) -> str:
     return utils.vtos(ent.s.origin)
 
 
-def _remove_in_deathmatch(game: "Game", ent: Any) -> bool:
+def _remove_in_deathmatch(game: "Game", ent: Edict) -> bool:
     if game.deathmatch.value:
         utils.free_edict(game, ent)
         return True
@@ -90,13 +97,13 @@ def _temp_entity(game: "Game", event: int, origin: Any, multicast: int,
 # target_temp_entity: fires a temporary entity, "style" its event
 
 
-def use_target_tent(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_target_tent(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     _temp_entity(game, ent.style, ent.s.origin, Multicast.PVS, ("write_position", ent.s.origin))
 
 
-def spawn_target_temp_entity(game: "Game", ent: Any) -> None:
+def spawn_target_temp_entity(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.use = use_target_tent
@@ -105,7 +112,7 @@ def spawn_target_temp_entity(game: "Game", ent: Any) -> None:
 # target_speaker: plays a sound, or switches a looped one
 
 
-def use_target_speaker(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_target_speaker(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     if ent.spawnflags & (SPEAKER_LOOPED_ON | SPEAKER_LOOPED_OFF):
@@ -119,7 +126,7 @@ def use_target_speaker(game: "Game", ent: Any, other: Any, activator: Any) -> No
                              ent.attenuation, 0)
 
 
-def spawn_target_speaker(game: "Game", ent: Any) -> None:
+def spawn_target_speaker(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     noise = game.spawn_temp.noise
@@ -154,14 +161,14 @@ def apply_help_message(game: "Game", message: str | None, primary: int) -> None:
     persistent.helpchanged += 1
 
 
-def target_help_think(game: "Game", ent: Any) -> None:
+def target_help_think(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     apply_help_message(game, ent.message, ent.spawnflags & HELP_PRIMARY)
     ent.think = None
 
 
-def use_target_help(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_target_help(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     if game.level.time > HELP_THINK_DELAY:
@@ -173,7 +180,7 @@ def use_target_help(game: "Game", ent: Any, other: Any, activator: Any) -> None:
         ent.nextthink = HELP_THINK_DELAY
 
 
-def spawn_target_help(game: "Game", ent: Any) -> None:
+def spawn_target_help(game: "Game", ent: Edict) -> None:
     if not ent or _remove_in_deathmatch(game, ent):
         return
     if not ent.message:
@@ -186,7 +193,7 @@ def spawn_target_help(game: "Game", ent: Any) -> None:
 # target_secret and target_goal: counted for the help computer
 
 
-def use_target_secret(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_target_secret(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     game.gi.sound(ent, CHAN_VOICE, ent.noise_index, 1, ATTN_NORM, 0)
@@ -195,14 +202,14 @@ def use_target_secret(game: "Game", ent: Any, other: Any, activator: Any) -> Non
     utils.free_edict(game, ent)
 
 
-def _counted(game: "Game", ent: Any) -> None:
+def _counted(game: "Game", ent: Edict) -> None:
     if not game.spawn_temp.noise:
         game.spawn_temp.noise = SECRET_SOUND
     ent.noise_index = game.gi.soundindex(game.spawn_temp.noise)
     ent.svflags = SVF_NOCLIENT
 
 
-def spawn_target_secret(game: "Game", ent: Any) -> None:
+def spawn_target_secret(game: "Game", ent: Edict) -> None:
     if not ent or _remove_in_deathmatch(game, ent):
         return
     ent.use = use_target_secret
@@ -214,7 +221,7 @@ def spawn_target_secret(game: "Game", ent: Any) -> None:
         ent.message = "You have found a secret area."
 
 
-def use_target_goal(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_target_goal(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     level = game.level
@@ -226,7 +233,7 @@ def use_target_goal(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     utils.free_edict(game, ent)
 
 
-def spawn_target_goal(game: "Game", ent: Any) -> None:
+def spawn_target_goal(game: "Game", ent: Edict) -> None:
     if not ent or _remove_in_deathmatch(game, ent):
         return
     ent.use = use_target_goal
@@ -237,7 +244,7 @@ def spawn_target_goal(game: "Game", ent: Any) -> None:
 # target_explosion: an explosion with radius damage, after "delay"
 
 
-def target_explosion_explode(game: "Game", self: Any) -> None:
+def target_explosion_explode(game: "Game", self: Edict) -> None:
     if not self:
         return
     _temp_entity(game, TempEvent.EXPLOSION1, self.s.origin, Multicast.PHS,
@@ -250,7 +257,7 @@ def target_explosion_explode(game: "Game", self: Any) -> None:
     self.delay = delay
 
 
-def use_target_explosion(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_target_explosion(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     self.activator = activator
     if not self.delay:
         target_explosion_explode(game, self)
@@ -259,7 +266,7 @@ def use_target_explosion(game: "Game", self: Any, other: Any, activator: Any) ->
     self.nextthink = game.level.time + self.delay
 
 
-def spawn_target_explosion(game: "Game", ent: Any) -> None:
+def spawn_target_explosion(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.use = use_target_explosion
@@ -269,7 +276,8 @@ def spawn_target_explosion(game: "Game", ent: Any) -> None:
 # target_changelevel: the level's exit
 
 
-def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_target_changelevel(game: "Game", self: Edict, other: Edict,
+                           activator: Edict | None) -> None:
     if not self or not other:
         return
     level, edicts = game.level, game.edicts
@@ -292,7 +300,7 @@ def use_target_changelevel(game: "Game", self: Any, other: Any, activator: Any) 
     p_hud.begin_intermission(game, self)
 
 
-def spawn_target_changelevel(game: "Game", ent: Any) -> None:
+def spawn_target_changelevel(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if not ent.map:
@@ -310,7 +318,7 @@ def spawn_target_changelevel(game: "Game", ent: Any) -> None:
 # target_splash: a splash of particles, "sounds" its kind
 
 
-def use_target_splash(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_target_splash(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self or not activator:
         return
     _temp_entity(game, TempEvent.SPLASH, self.s.origin, Multicast.PVS, ("write_byte", self.count),
@@ -321,7 +329,7 @@ def use_target_splash(game: "Game", self: Any, other: Any, activator: Any) -> No
                                 MOD_SPLASH)
 
 
-def spawn_target_splash(game: "Game", self: Any) -> None:
+def spawn_target_splash(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.use = use_target_splash
@@ -336,7 +344,7 @@ def spawn_target_splash(game: "Game", self: Any) -> None:
 FACT2_BAD_SPAWNER = (-1504, 512, 72)
 
 
-def use_target_spawner(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_target_spawner(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     ent = utils.spawn(game)
@@ -351,7 +359,7 @@ def use_target_spawner(game: "Game", self: Any, other: Any, activator: Any) -> N
         ent.velocity[:] = self.movedir
 
 
-def spawn_target_spawner(game: "Game", self: Any) -> None:
+def spawn_target_spawner(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.use = use_target_spawner
@@ -369,7 +377,7 @@ def spawn_target_spawner(game: "Game", self: Any) -> None:
 # target_blaster: fires a blaster bolt
 
 
-def use_target_blaster(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_target_blaster(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     shots.fire_blaster(game, self, self.s.origin, self.movedir, self.dmg, self.speed,
@@ -377,7 +385,7 @@ def use_target_blaster(game: "Game", self: Any, other: Any, activator: Any) -> N
     game.gi.sound(self, CHAN_VOICE, self.noise_index, 1, ATTN_NORM, 0)
 
 
-def spawn_target_blaster(game: "Game", self: Any) -> None:
+def spawn_target_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.use = use_target_blaster
@@ -393,7 +401,8 @@ def spawn_target_blaster(game: "Game", self: Any) -> None:
 # the cross-level triggers: a unit's levels pass flags in the server flags
 
 
-def trigger_crosslevel_trigger_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_crosslevel_trigger_use(game: "Game", self: Edict, other: Edict,
+                                   activator: Edict | None) -> None:
     if not self or not activator:
         return
     game.persistent.serverflags |= self.spawnflags
@@ -401,14 +410,14 @@ def trigger_crosslevel_trigger_use(game: "Game", self: Any, other: Any, activato
     utils.free_edict(game, self)
 
 
-def spawn_target_crosslevel_trigger(game: "Game", self: Any) -> None:
+def spawn_target_crosslevel_trigger(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.svflags = SVF_NOCLIENT
     self.use = trigger_crosslevel_trigger_use
 
 
-def target_crosslevel_target_think(game: "Game", self: Any) -> None:
+def target_crosslevel_target_think(game: "Game", self: Edict) -> None:
     """Fires once the level starts if all its flags are set."""
     if not self:
         return
@@ -418,7 +427,7 @@ def target_crosslevel_target_think(game: "Game", self: Any) -> None:
         utils.free_edict(game, self)
 
 
-def spawn_target_crosslevel_target(game: "Game", self: Any) -> None:
+def spawn_target_crosslevel_target(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.delay:
@@ -431,7 +440,7 @@ def spawn_target_crosslevel_target(game: "Game", self: Any) -> None:
 # target_laser: a beam that hurts what it passes through, aimed at its target
 
 
-def target_laser_think(game: "Game", self: Any) -> None:
+def target_laser_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     gi = game.gi
@@ -472,7 +481,7 @@ def target_laser_think(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + FRAMETIME
 
 
-def target_laser_on(game: "Game", self: Any) -> None:
+def target_laser_on(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.activator:
@@ -482,7 +491,7 @@ def target_laser_on(game: "Game", self: Any) -> None:
     target_laser_think(game, self)
 
 
-def target_laser_off(self: Any) -> None:
+def target_laser_off(self: Edict) -> None:
     if not self:
         return
     self.spawnflags &= ~LASER_ON
@@ -490,7 +499,7 @@ def target_laser_off(self: Any) -> None:
     self.nextthink = 0
 
 
-def target_laser_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def target_laser_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self or not activator:
         return
     self.activator = activator
@@ -500,7 +509,7 @@ def target_laser_use(game: "Game", self: Any, other: Any, activator: Any) -> Non
         target_laser_on(game, self)
 
 
-def target_laser_start(game: "Game", self: Any) -> None:
+def target_laser_start(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_NONE
@@ -534,7 +543,7 @@ def target_laser_start(game: "Game", self: Any) -> None:
         target_laser_off(self)
 
 
-def spawn_target_laser(game: "Game", self: Any) -> None:
+def spawn_target_laser(game: "Game", self: Edict) -> None:
     if not self:
         return
     # it starts a second in, once everything else has spawned
@@ -546,7 +555,7 @@ def spawn_target_laser(game: "Game", self: Any) -> None:
 # seconds; movedir holds the ramp: the start, the end and the step a frame
 
 
-def target_lightramp_think(game: "Game", self: Any) -> None:
+def target_lightramp_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     level = game.level
@@ -561,7 +570,7 @@ def target_lightramp_think(game: "Game", self: Any) -> None:
         self.movedir[2] *= -1
 
 
-def target_lightramp_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def target_lightramp_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     gi = game.gi
@@ -590,7 +599,7 @@ def _valid_ramp(message: str | None) -> bool:
             and message[0] != message[1])
 
 
-def spawn_target_lightramp(game: "Game", self: Any) -> None:
+def spawn_target_lightramp(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not _valid_ramp(self.message):
@@ -615,7 +624,7 @@ def spawn_target_lightramp(game: "Game", self: Any) -> None:
 # target_earthquake: shakes the players on the ground for "count" seconds
 
 
-def target_earthquake_think(game: "Game", self: Any) -> None:
+def target_earthquake_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     level = game.level
@@ -636,7 +645,8 @@ def target_earthquake_think(game: "Game", self: Any) -> None:
         self.nextthink = level.time + FRAMETIME
 
 
-def target_earthquake_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def target_earthquake_use(game: "Game", self: Edict, other: Edict,
+                          activator: Edict | None) -> None:
     if not self or not activator:
         return
     level = game.level
@@ -646,7 +656,7 @@ def target_earthquake_use(game: "Game", self: Any, other: Any, activator: Any) -
     self.last_move_time = 0
 
 
-def spawn_target_earthquake(game: "Game", self: Any) -> None:
+def spawn_target_earthquake(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.targetname:

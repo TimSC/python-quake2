@@ -23,6 +23,7 @@ from quake2.game.edict import (
     SOLID_BBOX,
     SVF_DEADMONSTER,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, medic_frames
@@ -85,11 +86,11 @@ medic_cable_offsets = [
 ]
 
 
-def medic_footstep(game: "Game", self: Any) -> None:
+def medic_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def medic_find_dead_monster(game: "Game", self: Any) -> bool:
+def medic_find_dead_monster(game: "Game", self: Edict) -> bool:
     if not self:
         return None
     ent = None
@@ -121,7 +122,7 @@ def medic_find_dead_monster(game: "Game", self: Any) -> bool:
     return best
 
 
-def medic_idle(game: "Game", self: Any) -> None:
+def medic_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle1, 1, ATTN_IDLE, 0)
@@ -133,7 +134,7 @@ def medic_idle(game: "Game", self: Any) -> None:
         found_target(game, self)
 
 
-def medic_search(game: "Game", self: Any) -> None:
+def medic_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_IDLE, 0)
@@ -147,25 +148,25 @@ def medic_search(game: "Game", self: Any) -> None:
             found_target(game, self)
 
 
-def medic_sight(game: "Game", self: Any, other: Any) -> None:
+def medic_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def medic_stand(game: "Game", self: Any) -> None:
+def medic_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = medic_move_stand
 
 
-def medic_walk(game: "Game", self: Any) -> None:
+def medic_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = medic_move_walk
 
 
-def medic_run(game: "Game", self: Any) -> None:
+def medic_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not (self.monsterinfo.aiflags & AI_MEDIC):
@@ -183,7 +184,7 @@ def medic_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = medic_move_run
 
 
-def medic_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def medic_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -202,7 +203,7 @@ def medic_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
 
 
-def medic_fire_blaster(game: "Game", self: Any) -> None:
+def medic_fire_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -225,7 +226,7 @@ def medic_fire_blaster(game: "Game", self: Any) -> None:
     monster_fire_blaster(game, self, start, dir, 2, 1000, MZ2_MEDIC_BLASTER_1, effect)
 
 
-def medic_dead(game: "Game", self: Any) -> None:
+def medic_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -236,7 +237,7 @@ def medic_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def medic_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def medic_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
               point: Any) -> None:
     # if we had a pending patient, free him up for another medic
     if not self:
@@ -263,7 +264,7 @@ def medic_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     self.monsterinfo.currentmove = medic_move_death
 
 
-def medic_duck_down(game: "Game", self: Any) -> None:
+def medic_duck_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -275,7 +276,7 @@ def medic_duck_down(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def medic_duck_hold(game: "Game", self: Any) -> None:
+def medic_duck_hold(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.level.time >= self.monsterinfo.pausetime:
@@ -284,7 +285,7 @@ def medic_duck_hold(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def medic_duck_up(game: "Game", self: Any) -> None:
+def medic_duck_up(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
@@ -293,7 +294,7 @@ def medic_duck_up(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def medic_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
+def medic_dodge(game: "Game", self: Edict, attacker: Edict, eta: float) -> None:
     if not self or not attacker:
         return
     if random(game) > 0.25:
@@ -304,7 +305,7 @@ def medic_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = medic_move_duck
 
 
-def medic_continue(game: "Game", self: Any) -> None:
+def medic_continue(game: "Game", self: Edict) -> None:
     if not self:
         return
     if ai.visible(game, self, self.enemy):
@@ -312,13 +313,13 @@ def medic_continue(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = medic_move_attack_hyper_blaster
 
 
-def medic_hook_launch(game: "Game", self: Any) -> None:
+def medic_hook_launch(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.hook_launch, 1, ATTN_NORM, 0)
 
 
-def medic_cable_attack(game: "Game", self: Any) -> None:
+def medic_cable_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.enemy.inuse:
@@ -381,14 +382,14 @@ def medic_cable_attack(game: "Game", self: Any) -> None:
     game.gi.multicast(self.s.origin, Multicast.PVS)
 
 
-def medic_hook_retract(game: "Game", self: Any) -> None:
+def medic_hook_retract(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.hook_retract, 1, ATTN_NORM, 0)
     self.enemy.monsterinfo.aiflags &= ~AI_RESURRECTING
 
 
-def medic_attack(game: "Game", self: Any) -> None:
+def medic_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_MEDIC:
@@ -397,7 +398,7 @@ def medic_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = medic_move_attack_blaster
 
 
-def medic_checkattack(game: "Game", self: Any) -> bool:
+def medic_checkattack(game: "Game", self: Edict) -> bool:
     if not self:
         return False
     if self.monsterinfo.aiflags & AI_MEDIC:
@@ -406,7 +407,7 @@ def medic_checkattack(game: "Game", self: Any) -> bool:
     return check_attack(game, self)
 
 
-def spawn_monster_medic(game: "Game", self: Any) -> None:
+def spawn_monster_medic(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

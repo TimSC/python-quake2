@@ -16,7 +16,7 @@ import numpy as np
 
 from quake2.game import combat
 from quake2.game.damage import DAMAGE_NO_PROTECTION, MOD_TELEFRAG
-from quake2.game.edict import SOLID_NOT, SVF_MONSTER
+from quake2.game.edict import SOLID_NOT, SVF_MONSTER, Edict
 from quake2.game.state import BODY_QUEUE_SIZE
 from quake2.shared import text, vectors
 from quake2.shared.contents import MASK_PLAYERSOLID
@@ -51,7 +51,7 @@ def project_source(point: Any, distance: Any, forward: Any, right: Any) -> np.nd
         dtype=np.float32)
 
 
-def find(game: "Game", start: Any, field: str, match: str | None) -> Any:
+def find(game: "Game", start: Any, field: str, match: str | None) -> Edict | None:
     """The next entity in use after start (or the first) whose field matches,
     ignoring case; None at the end."""
     if match is None:
@@ -68,7 +68,7 @@ def find(game: "Game", start: Any, field: str, match: str | None) -> Any:
     return None
 
 
-def find_all(game: "Game", field: str, match: str | None) -> Iterator[Any]:
+def find_all(game: "Game", field: str, match: str | None) -> Iterator[Edict]:
     """Every entity in use whose field matches, ignoring case. As the C's
     loop over find, one freed on the way is passed over, one spawned beyond
     is found."""
@@ -77,7 +77,7 @@ def find_all(game: "Game", field: str, match: str | None) -> Iterator[Any]:
         yield ent
 
 
-def find_radius(game: "Game", start: Any, origin: Any, radius: float) -> Any:
+def find_radius(game: "Game", start: Any, origin: Any, radius: float) -> Edict | None:
     """The next solid entity in use after start (or the first) whose centre is
     within radius of origin; None at the end."""
     edicts = game.edicts
@@ -94,7 +94,7 @@ def find_radius(game: "Game", start: Any, origin: Any, radius: float) -> Any:
     return None
 
 
-def pick_target(game: "Game", targetname: str | None) -> Any:
+def pick_target(game: "Game", targetname: str | None) -> Edict | None:
     """One of the entities with a targetname, at random (among the first
     eight)."""
     if targetname is None:
@@ -111,7 +111,7 @@ def pick_target(game: "Game", targetname: str | None) -> Any:
     return choices[game.random.randk() % len(choices)]
 
 
-def think_delay(game: "Game", ent: Any) -> None:
+def think_delay(game: "Game", ent: Edict) -> None:
     """A delayed use: fire the targets now."""
     if not ent:
         return
@@ -119,7 +119,7 @@ def think_delay(game: "Game", ent: Any) -> None:
     free_edict(game, ent)
 
 
-def _delay(game: "Game", ent: Any, activator: Any) -> None:
+def _delay(game: "Game", ent: Edict, activator: Edict | None) -> None:
     # a temporary entity fires the targets later, with the message
     delayed = spawn(game)
     delayed.classname = "DelayedUse"
@@ -133,7 +133,7 @@ def _delay(game: "Game", ent: Any, activator: Any) -> None:
     delayed.killtarget = ent.killtarget
 
 
-def _remove_target(game: "Game", ent: Any) -> None:
+def _remove_target(game: "Game", ent: Edict) -> None:
     # a removed secret or goal isn't counted; with the last goal found the
     # music stops
     level = game.level
@@ -146,12 +146,12 @@ def _remove_target(game: "Game", ent: Any) -> None:
     free_edict(game, ent)
 
 
-def _is_door(ent: Any) -> bool:
+def _is_door(ent: Edict) -> bool:
     return text.caseless_equal(ent.classname, "func_door") or text.caseless_equal(
         ent.classname, "func_door_rotating")
 
 
-def use_targets(game: "Game", ent: Any, activator: Any) -> None:
+def use_targets(game: "Game", ent: Edict, activator: Edict | None) -> None:
     """Fire an entity's targets, after its delay if it has one: show its
     message to the activator (unless a monster), remove its killtargets, and
     use every entity named by its target."""
@@ -193,7 +193,7 @@ def vtos(v: Any) -> str:
     return f"({int(v[0])} {int(v[1])} {int(v[2])})"
 
 
-def set_movedir(ent: Any) -> None:
+def set_movedir(ent: Edict) -> None:
     """A mover's or trigger's direction from its angles, which are cleared:
     the editors give straight up and down as special angles."""
     angles = ent.s.angles
@@ -238,14 +238,14 @@ def vector_to_angles(vec: Any) -> np.ndarray:
     return np.array([-pitch, yaw, 0], dtype=np.float32)
 
 
-def init_edict(game: "Game", ent: Any) -> None:
+def init_edict(game: "Game", ent: Edict) -> None:
     ent.inuse = True
     ent.classname = "noclass"
     ent.gravity = 1.0
     ent.s.number = game.edicts.index(ent)
 
 
-def _find_free_edict(game: "Game", desperate: bool) -> Any:
+def _find_free_edict(game: "Game", desperate: bool) -> Edict | None:
     level_time = game.level.time
     edicts = game.edicts
     for i in range(game.persistent.maxclients + 1, game.exports.num_edicts):
@@ -257,7 +257,7 @@ def _find_free_edict(game: "Game", desperate: bool) -> Any:
     return None
 
 
-def spawn_optional(game: "Game") -> Any:
+def spawn_optional(game: "Game") -> Edict | None:
     """A free entity, or None if there are none left (for the things a level
     can do without: gibs, debris, noises)."""
     ent = _find_free_edict(game, desperate=False)
@@ -271,7 +271,7 @@ def spawn_optional(game: "Game") -> Any:
     return ent
 
 
-def spawn(game: "Game") -> Any:
+def spawn(game: "Game") -> Edict:
     """A free entity: one not freed lately, else a new one; an error when
     there are none left."""
     ent = spawn_optional(game)
@@ -280,7 +280,7 @@ def spawn(game: "Game") -> Any:
     return ent
 
 
-def free_edict(game: "Game", ent: Any) -> None:
+def free_edict(game: "Game", ent: Edict) -> None:
     """Unlink an entity and clear it. The players' entities (and in
     multiplayer the body queue's) are never freed."""
     if not ent:
@@ -297,7 +297,7 @@ def free_edict(game: "Game", ent: Any) -> None:
     ent.inuse = False
 
 
-def touch_triggers(game: "Game", ent: Any) -> None:
+def touch_triggers(game: "Game", ent: Edict) -> None:
     """Touch the triggers a player or monster is in (dead ones don't)."""
     if not ent:
         return
@@ -312,7 +312,7 @@ def touch_triggers(game: "Game", ent: Any) -> None:
             hit.touch(game, hit, ent, None, None)
 
 
-def kill_box(game: "Game", ent: Any) -> bool:
+def kill_box(game: "Game", ent: Edict) -> bool:
     """Telefrag everything where an entity (unlinked) is to go; False if
     something there survives."""
     if not ent:

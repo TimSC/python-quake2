@@ -5,11 +5,12 @@ trail in deathmatch.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from quake2.game import utils
+from quake2.game.edict import Edict
 from quake2.game.monsters import ai
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ class PlayerTrail:
     """A ring of marker entities, the oldest at ``head``."""
 
     def __init__(self) -> None:
-        self.markers: list[Any] = [None] * TRAIL_LENGTH
+        self.markers: list[Edict | None] = [None] * TRAIL_LENGTH
         self.head = 0
         self.active = False
 
@@ -55,7 +56,7 @@ class PlayerTrail:
         marker.s.angles[1] = utils.vector_to_yaw(spot - previous.s.origin)
         self.head = _next(self.head)
 
-    def _first_newer(self, monster: Any) -> int:
+    def _first_newer(self, monster: Edict) -> int:
         """The oldest marker dropped after the monster last reached one."""
         index = self.head
         for _ in range(TRAIL_LENGTH):
@@ -64,7 +65,7 @@ class PlayerTrail:
             index = _next(index)
         return index
 
-    def pick_first(self, game: "Game", monster: Any) -> Any:
+    def pick_first(self, game: "Game", monster: Edict) -> Edict | None:
         """The marker to head for: that one or the one before, if the monster
         can see it."""
         if monster is None or not self.active:
@@ -76,12 +77,12 @@ class PlayerTrail:
             return self.markers[_previous(index)]
         return self.markers[index]
 
-    def pick_next(self, monster: Any) -> Any:
+    def pick_next(self, monster: Edict) -> Edict | None:
         if monster is None or not self.active:
             return None
         return self.markers[self._first_newer(monster)]
 
-    def last_spot(self) -> Any:
+    def last_spot(self) -> Edict:
         return self.markers[_previous(self.head)]
 
 

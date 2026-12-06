@@ -20,6 +20,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, common, infantry_frames
@@ -73,43 +74,43 @@ aimangles = [
 ]
 
 
-def infantry_footstep(game: "Game", self: Any) -> None:
+def infantry_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def infantry_stand(game: "Game", self: Any) -> None:
+def infantry_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_stand
 
 
-def infantry_fidget(game: "Game", self: Any) -> None:
+def infantry_fidget(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_fidget
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def infantry_search(game: "Game", self: Any) -> None:
+def infantry_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def infantry_walk(game: "Game", self: Any) -> None:
+def infantry_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = infantry_move_walk
 
 
-def infantry_run(game: "Game", self: Any) -> None:
+def infantry_run(game: "Game", self: Edict) -> None:
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
         self.monsterinfo.currentmove = infantry_move_stand
     else:
         self.monsterinfo.currentmove = infantry_move_run
 
 
-def infantry_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def infantry_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -128,7 +129,7 @@ def infantry_pain(game: "Game", self: Any, other: Any, kick: float, damage: int)
         game.gi.sound(self, CHAN_VOICE, sounds.pain2, 1, ATTN_NORM, 0)
 
 
-def infantry_machine_gun(game: "Game", self: Any) -> None:
+def infantry_machine_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     target = [0.0, 0.0, 0.0]
@@ -161,13 +162,13 @@ def infantry_machine_gun(game: "Game", self: Any) -> None:
                         flash_number)
 
 
-def infantry_sight(game: "Game", self: Any, other: Any) -> None:
+def infantry_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def infantry_dead(game: "Game", self: Any) -> None:
+def infantry_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -178,7 +179,7 @@ def infantry_dead(game: "Game", self: Any) -> None:
     common.fly_check(game, self)
 
 
-def infantry_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def infantry_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                  point: Any) -> None:
     if not self:
         return
@@ -212,7 +213,7 @@ def infantry_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage:
         game.gi.sound(self, CHAN_VOICE, sounds.die2, 1, ATTN_NORM, 0)
 
 
-def infantry_duck_down(game: "Game", self: Any) -> None:
+def infantry_duck_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -224,7 +225,7 @@ def infantry_duck_down(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def infantry_duck_hold(game: "Game", self: Any) -> None:
+def infantry_duck_hold(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.level.time >= self.monsterinfo.pausetime:
@@ -233,7 +234,7 @@ def infantry_duck_hold(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def infantry_duck_up(game: "Game", self: Any) -> None:
+def infantry_duck_up(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
@@ -242,7 +243,7 @@ def infantry_duck_up(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def infantry_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
+def infantry_dodge(game: "Game", self: Edict, attacker: Edict, eta: float) -> None:
     if not self or not attacker:
         return
     if random(game) > 0.25:
@@ -253,7 +254,7 @@ def infantry_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = infantry_move_duck
 
 
-def infantry_cock_gun(game: "Game", self: Any) -> None:
+def infantry_cock_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.weapon_cock, 1, ATTN_NORM, 0)
@@ -261,7 +262,7 @@ def infantry_cock_gun(game: "Game", self: Any) -> None:
     self.monsterinfo.pausetime = game.level.time + n * FRAMETIME
 
 
-def infantry_fire(game: "Game", self: Any) -> None:
+def infantry_fire(game: "Game", self: Edict) -> None:
     if not self:
         return
     infantry_machine_gun(game, self)
@@ -271,13 +272,13 @@ def infantry_fire(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def infantry_swing(game: "Game", self: Any) -> None:
+def infantry_swing(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.punch_swing, 1, ATTN_NORM, 0)
 
 
-def infantry_smack(game: "Game", self: Any) -> None:
+def infantry_smack(game: "Game", self: Edict) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -286,7 +287,7 @@ def infantry_smack(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_WEAPON, sounds.punch_hit, 1, ATTN_NORM, 0)
 
 
-def infantry_attack(game: "Game", self: Any) -> None:
+def infantry_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if ai.ai_range(self, self.enemy) == RANGE_MELEE:
@@ -295,7 +296,7 @@ def infantry_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = infantry_move_attack1
 
 
-def spawn_monster_infantry(game: "Game", self: Any) -> None:
+def spawn_monster_infantry(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

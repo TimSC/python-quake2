@@ -21,9 +21,11 @@ from quake2.game.edict import (
     SVF_DEADMONSTER,
     SVF_MONSTER,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.state import FRAMETIME
 from quake2.shared import text, vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.game_api import AREA_SOLID, ATTN_NORM, CHAN_AUTO
 from quake2.shared.limits import MAX_EDICTS
 from quake2.shared.vectors import YAW
@@ -48,11 +50,11 @@ MULTI_SOUNDS = {1: "misc/secret.wav", 2: "misc/talk.wav", 3: "misc/trigger1.wav"
 POWER_CUBE_BITS = 8
 
 
-def _has_angles(ent: Any) -> bool:
+def _has_angles(ent: Edict) -> bool:
     return not vectors.vectors_equal(ent.s.angles, vectors.ORIGIN)
 
 
-def init_trigger(game: "Game", self: Any) -> None:
+def init_trigger(game: "Game", self: Edict) -> None:
     """An invisible brush, touched from inside, its angles its direction."""
     if not self:
         return
@@ -64,13 +66,13 @@ def init_trigger(game: "Game", self: Any) -> None:
     self.svflags = SVF_NOCLIENT
 
 
-def multi_wait(game: "Game", ent: Any) -> None:  # the wait is over: the trigger can fire again
+def multi_wait(game: "Game", ent: Edict) -> None:  # the wait is over: the trigger can fire again
     if not ent:
         return
     ent.nextthink = 0
 
 
-def multi_trigger(game: "Game", ent: Any) -> None:
+def multi_trigger(game: "Game", ent: Edict) -> None:
     """Fires the targets (the activator set), then waits or goes."""
     if not ent or ent.nextthink:
         return  # already fired
@@ -86,14 +88,15 @@ def multi_trigger(game: "Game", ent: Any) -> None:
         ent.think = utils.free_edict
 
 
-def use_multi(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_multi(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent or not activator:
         return
     ent.activator = activator
     multi_trigger(game, ent)
 
 
-def touch_multi(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def touch_multi(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     if other.client:
@@ -114,7 +117,7 @@ def touch_multi(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> N
     multi_trigger(game, self)
 
 
-def trigger_enable(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_enable(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     """A TRIGGERED trigger_multiple's use: it's switched on."""
     if not self:
         return
@@ -123,7 +126,7 @@ def trigger_enable(game: "Game", self: Any, other: Any, activator: Any) -> None:
     game.gi.linkentity(self)
 
 
-def spawn_trigger_multiple(game: "Game", ent: Any) -> None:
+def spawn_trigger_multiple(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if ent.sounds in MULTI_SOUNDS:
@@ -145,7 +148,7 @@ def spawn_trigger_multiple(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def spawn_trigger_once(game: "Game", ent: Any) -> None:
+def spawn_trigger_once(game: "Game", ent: Edict) -> None:
     """A trigger_multiple that fires once."""
     if not ent:
         return
@@ -160,25 +163,25 @@ def spawn_trigger_once(game: "Game", ent: Any) -> None:
     spawn_trigger_multiple(game, ent)
 
 
-def trigger_relay_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_relay_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self or not activator:
         return
     utils.use_targets(game, self, activator)
 
 
-def spawn_trigger_relay(game: "Game", self: Any) -> None:
+def spawn_trigger_relay(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.use = trigger_relay_use
 
 
-def _players(game: "Game") -> list[Any]:
+def _players(game: "Game") -> list[Edict]:
     edicts = game.edicts
     return [ent for ent in (edicts[i] for i in range(1, int(game.persistent.maxclients) + 1))
             if ent.inuse and ent.client]
 
 
-def trigger_key_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_key_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     """Fires once the activator has the key, which it takes."""
     if not self or not activator or not self.item or not activator.client:
         return
@@ -214,7 +217,7 @@ def trigger_key_use(game: "Game", self: Any, other: Any, activator: Any) -> None
     self.use = None
 
 
-def spawn_trigger_key(game: "Game", self: Any) -> None:
+def spawn_trigger_key(game: "Game", self: Edict) -> None:
     if not self:
         return
     gi, st = game.gi, game.spawn_temp
@@ -234,7 +237,7 @@ def spawn_trigger_key(game: "Game", self: Any) -> None:
     self.use = trigger_key_use
 
 
-def trigger_counter_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_counter_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     """Fires on the count'th use, counting down out loud."""
     if not self or not activator or self.count == 0:
         return
@@ -255,7 +258,7 @@ def trigger_counter_use(game: "Game", self: Any, other: Any, activator: Any) -> 
     multi_trigger(game, self)
 
 
-def spawn_trigger_counter(game: "Game", self: Any) -> None:
+def spawn_trigger_counter(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.wait = -1
@@ -264,7 +267,7 @@ def spawn_trigger_counter(game: "Game", self: Any) -> None:
     self.use = trigger_counter_use
 
 
-def spawn_trigger_always(game: "Game", ent: Any) -> None:
+def spawn_trigger_always(game: "Game", ent: Edict) -> None:
     """Fires at the level's start, after a delay so that its targets exist."""
     if not ent:
         return
@@ -273,7 +276,8 @@ def spawn_trigger_always(game: "Game", ent: Any) -> None:
     utils.use_targets(game, ent, ent)
 
 
-def trigger_push_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def trigger_push_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                       surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     if other.classname == "grenade":
@@ -290,7 +294,7 @@ def trigger_push_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
         utils.free_edict(game, self)
 
 
-def spawn_trigger_push(game: "Game", self: Any) -> None:
+def spawn_trigger_push(game: "Game", self: Edict) -> None:
     if not self:
         return
     init_trigger(game, self)
@@ -301,7 +305,8 @@ def spawn_trigger_push(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def hurt_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def hurt_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+               surf: CollisionSurface | None) -> None:
     """Hurts what's in it: every frame, or every second if SLOW."""
     if not self or not other or not other.takedamage:
         return
@@ -316,7 +321,7 @@ def hurt_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> No
                        vectors.ORIGIN, self.dmg, self.dmg, dflags, MOD_TRIGGER_HURT)
 
 
-def hurt_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def hurt_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     """Switches a trigger_hurt on or off (once, unless TOGGLE)."""
     if not self:
         return
@@ -335,7 +340,7 @@ def hurt_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
         self.use = None
 
 
-def spawn_trigger_hurt(game: "Game", self: Any) -> None:
+def spawn_trigger_hurt(game: "Game", self: Edict) -> None:
     if not self:
         return
     init_trigger(game, self)
@@ -349,13 +354,14 @@ def spawn_trigger_hurt(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def trigger_gravity_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def trigger_gravity_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                          surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     other.gravity = self.gravity
 
 
-def spawn_trigger_gravity(game: "Game", self: Any) -> None:
+def spawn_trigger_gravity(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.spawn_temp.gravity is None:
@@ -369,7 +375,8 @@ def spawn_trigger_gravity(game: "Game", self: Any) -> None:
     self.touch = trigger_gravity_touch
 
 
-def trigger_monsterjump_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def trigger_monsterjump_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                              surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     if other.flags & (FL_FLY | FL_SWIM) or other.svflags & SVF_DEADMONSTER:
@@ -385,7 +392,7 @@ def trigger_monsterjump_touch(game: "Game", self: Any, other: Any, plane: Any, s
     other.velocity[2] = self.movedir[2]  # the height
 
 
-def spawn_trigger_monsterjump(game: "Game", self: Any) -> None:
+def spawn_trigger_monsterjump(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.speed:

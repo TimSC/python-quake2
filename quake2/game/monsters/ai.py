@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game import utils
-from quake2.game.edict import FL_FLY, FL_NOTARGET, SVF_MONSTER
+from quake2.game.edict import FL_FLY, FL_NOTARGET, SVF_MONSTER, Edict
 from quake2.game.monsters import common
 from quake2.game.monsters import movement as m_move
 from quake2.game.monsters.info import (
@@ -81,14 +81,14 @@ def set_sight_client(game: "Game") -> None:
             return
 
 
-def ai_move(game: "Game", self: Any, dist: float) -> None:
+def ai_move(game: "Game", self: Edict, dist: float) -> None:
     """Moves dist along the facing."""
     if not self:
         return
     m_move.walk_move(game, self, self.s.angles[YAW], dist)
 
 
-def ai_stand(game: "Game", self: Any, dist: float) -> None:
+def ai_stand(game: "Game", self: Edict, dist: float) -> None:
     """Stands around looking for players."""
     if not self:
         return
@@ -121,7 +121,7 @@ def ai_stand(game: "Game", self: Any, dist: float) -> None:
             info.idle_time = level.time + random(game) * 15
 
 
-def ai_walk(game: "Game", self: Any, dist: float) -> None:
+def ai_walk(game: "Game", self: Edict, dist: float) -> None:
     """Walks the monster's beat, looking for players."""
     if not self:
         return
@@ -137,7 +137,7 @@ def ai_walk(game: "Game", self: Any, dist: float) -> None:
             info.idle_time = level.time + random(game) * 15
 
 
-def ai_charge(game: "Game", self: Any, dist: float) -> None:
+def ai_charge(game: "Game", self: Edict, dist: float) -> None:
     """Turns towards the enemy and moves on."""
     if not self:
         return
@@ -150,7 +150,7 @@ def ai_charge(game: "Game", self: Any, dist: float) -> None:
         m_move.walk_move(game, self, self.s.angles[YAW], dist)
 
 
-def ai_turn(game: "Game", self: Any, dist: float) -> None:
+def ai_turn(game: "Game", self: Edict, dist: float) -> None:
     """Turns towards the ideal yaw without moving (but for dist)."""
     if not self:
         return
@@ -161,7 +161,7 @@ def ai_turn(game: "Game", self: Any, dist: float) -> None:
     m_move.change_yaw(self)
 
 
-def ai_range(self: Any, other: Any) -> int:
+def ai_range(self: Edict, other: Edict) -> int:
     """How far other is: RANGE_MELEE, RANGE_NEAR, RANGE_MID or RANGE_FAR."""
     if not self or not other:
         return 0
@@ -177,7 +177,7 @@ def ai_range(self: Any, other: Any) -> int:
     return RANGE_FAR
 
 
-def visible(game: "Game", self: Any, other: Any) -> bool:
+def visible(game: "Game", self: Edict, other: Edict) -> bool:
     """Whether self's eyes see other's, in front or not."""
     if not self or not other:
         return False
@@ -191,7 +191,7 @@ def visible(game: "Game", self: Any, other: Any) -> bool:
     return trace.fraction == 1.0
 
 
-def infront(self: Any, other: Any) -> bool:
+def infront(self: Edict, other: Edict) -> bool:
     """Whether other is in self's field of view."""
     if not self or not other:
         return False
@@ -203,7 +203,7 @@ def infront(self: Any, other: Any) -> bool:
     return vectors.dot_product(vec, forward) > 0.3
 
 
-def hunt_target(game: "Game", self: Any) -> None:
+def hunt_target(game: "Game", self: Edict) -> None:
     """Goes after the enemy."""
     if not self:
         return
@@ -222,7 +222,7 @@ def hunt_target(game: "Game", self: Any) -> None:
         common.attack_finished(game, self, 1)  # a while before the first attack
 
 
-def found_target(game: "Game", self: Any) -> None:
+def found_target(game: "Game", self: Edict) -> None:
     """The monster has a new enemy: to a combat point if it has one, else
     after the enemy."""
     if not self or not self.enemy or not self.enemy.inuse:
@@ -257,7 +257,7 @@ def found_target(game: "Game", self: Any) -> None:
     self.monsterinfo.run(game, self)
 
 
-def _noticed(self: Any, level: Any) -> tuple[Any, bool, bool]:
+def _noticed(self: Edict, level: Any) -> tuple[Edict | None, bool, bool]:
     """Who the monster might notice this frame: a monster that saw a player, a
     player's noise, or the player to check; whether it's heard, and whether it's
     a monster. An ambush monster (the first spawnflag) wakes on seeing a player
@@ -273,7 +273,7 @@ def _noticed(self: Any, level: Any) -> tuple[Any, bool, bool]:
     return level.sight_client, False, False
 
 
-def find_target(game: "Game", self: Any) -> bool:
+def find_target(game: "Game", self: Edict) -> bool:
     """Looks for an enemy, by sight or by sound; True if it found one."""
     if not self:
         return False
@@ -346,14 +346,14 @@ def find_target(game: "Game", self: Any) -> bool:
     return True
 
 
-def facing_ideal(self: Any) -> bool:
+def facing_ideal(self: Edict) -> bool:
     if not self:
         return False
     delta = vectors.angle_mod(self.s.angles[YAW] - self.ideal_yaw)
     return not 45 < delta < 315
 
 
-def check_attack(game: "Game", self: Any) -> bool:
+def check_attack(game: "Game", self: Edict) -> bool:
     """The default checkattack: a melee attack in range, else a missile
     attack by chance (more likely nearer and on harder skills)."""
     last_check = game.last_check
@@ -401,7 +401,7 @@ def check_attack(game: "Game", self: Any) -> bool:
     return False
 
 
-def ai_run_melee(game: "Game", self: Any) -> None:
+def ai_run_melee(game: "Game", self: Edict) -> None:
     last_check = game.last_check
     if not self:
         return
@@ -412,7 +412,7 @@ def ai_run_melee(game: "Game", self: Any) -> None:
         self.monsterinfo.attack_state = AS_STRAIGHT
 
 
-def ai_run_missile(game: "Game", self: Any) -> None:
+def ai_run_missile(game: "Game", self: Edict) -> None:
     last_check = game.last_check
     if not self:
         return
@@ -423,7 +423,7 @@ def ai_run_missile(game: "Game", self: Any) -> None:
         self.monsterinfo.attack_state = AS_STRAIGHT
 
 
-def ai_run_slide(game: "Game", self: Any, distance: float) -> None:
+def ai_run_slide(game: "Game", self: Edict, distance: float) -> None:
     """Strafes, at about the same range; the other way when blocked."""
     last_check = game.last_check
     if not self:
@@ -437,7 +437,7 @@ def ai_run_slide(game: "Game", self: Any, distance: float) -> None:
     m_move.walk_move(game, self, self.ideal_yaw - offset, distance)
 
 
-def enemy_is_dead(game: "Game", self: Any) -> bool:
+def enemy_is_dead(game: "Game", self: Edict) -> bool:
     """Whether the enemy is gone: dead (a medic's alive, a brutal monster's
     gibbed), freed, or a player at the intermission."""
     enemy = self.enemy
@@ -452,7 +452,7 @@ def enemy_is_dead(game: "Game", self: Any) -> bool:
     return enemy.health <= 0
 
 
-def ai_checkattack(game: "Game", self: Any) -> bool:
+def ai_checkattack(game: "Game", self: Edict) -> bool:
     """Decides whether to attack, or to do something else (for ai_run and
     ai_stand); True if it did."""
     last_check = game.last_check
@@ -516,7 +516,7 @@ def ai_checkattack(game: "Game", self: Any) -> bool:
     return info.checkattack(game, self)
 
 
-def _pursue(game: "Game", self: Any, dist: float) -> float:
+def _pursue(game: "Game", self: Edict, dist: float) -> float:
     """Lost sight of the enemy: where to go, the spot last seen, or along the
     player's trail; the distance, shortened to reach the spot."""
     info, level = self.monsterinfo, game.level
@@ -556,7 +556,7 @@ def _pursue(game: "Game", self: Any, dist: float) -> float:
     return dist
 
 
-def _around_obstacle(game: "Game", self: Any) -> None:
+def _around_obstacle(game: "Game", self: Edict) -> None:
     """Something in the way of the spot: a detour to whichever side is
     clearer."""
     info = self.monsterinfo
@@ -600,7 +600,7 @@ def _around_obstacle(game: "Game", self: Any) -> None:
             break
 
 
-def ai_run(game: "Game", self: Any, dist: float) -> None:
+def ai_run(game: "Game", self: Edict, dist: float) -> None:
     """Goes after the enemy: attacks, chases it, or hunts it down where it
     was last seen."""
     last_check = game.last_check

@@ -21,6 +21,7 @@ from quake2.game.edict import (
     SOLID_BSP,
     SOLID_TRIGGER,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.entities.movers import (
     DOOR_ANIMATED,
@@ -55,6 +56,7 @@ from quake2.game.entities.movers import (
 )
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.effects import EF_ANIM_ALL, EF_ANIM_ALLFAST
 from quake2.shared.game_api import ATTN_NORM, CHAN_AUTO
 from quake2.shared.vectors import ORIGIN
@@ -63,24 +65,24 @@ if TYPE_CHECKING:
     from quake2.game.main import Game
 
 
-def _door_sounds(game: "Game", ent: Any) -> None:
+def _door_sounds(game: "Game", ent: Edict) -> None:
     ent.moveinfo.sound_start, ent.moveinfo.sound_middle, ent.moveinfo.sound_end = (
         game.gi.soundindex(name) for name in DOOR_SOUNDS)
 
 
-def _door_message(game: "Game", ent: Any) -> None:
+def _door_message(game: "Game", ent: Edict) -> None:
     """A door opened from elsewhere shows its message to who touches it."""
     game.gi.soundindex("misc/talk.wav")
     ent.touch = door_touch
 
 
-def _door_shootable(ent: Any) -> None:
+def _door_shootable(ent: Edict) -> None:
     ent.takedamage = DAMAGE_YES
     ent.die = door_killed
     ent.max_health = ent.health
 
 
-def _door_start(game: "Game", ent: Any) -> None:
+def _door_start(game: "Game", ent: Edict) -> None:
     """A door's team is a team of one where it has none; the next frame,
     the master evens the team's speeds, and spawns the trigger where nothing
     else opens the door."""
@@ -91,7 +93,7 @@ def _door_start(game: "Game", ent: Any) -> None:
     ent.think = calc_move_speed if ent.health or ent.targetname else spawn_door_trigger
 
 
-def _door_use_areaportals(game: "Game", self: Any, open_: bool) -> None:
+def _door_use_areaportals(game: "Game", self: Edict, open_: bool) -> None:
     if not self.target:
         return
     for portal in utils.find_all(game, "targetname", self.target):
@@ -99,7 +101,7 @@ def _door_use_areaportals(game: "Game", self: Any, open_: bool) -> None:
             game.gi.set_area_portal_state(portal.style, open_)
 
 
-def door_hit_top(game: "Game", self: Any) -> None:
+def door_hit_top(game: "Game", self: Edict) -> None:
     end_sound(game, self)
     self.moveinfo.state = STATE_TOP
     if self.spawnflags & DOOR_TOGGLE:
@@ -109,13 +111,14 @@ def door_hit_top(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + self.moveinfo.wait
 
 
-def door_hit_bottom(game: "Game", self: Any) -> None:
+def door_hit_bottom(game: "Game", self: Edict) -> None:
     end_sound(game, self)
     self.moveinfo.state = STATE_BOTTOM
     _door_use_areaportals(game, self, False)
 
 
-def _door_move(game: "Game", self: Any, dest: Any, endfunc: Callable[["Game", Any], None]) -> None:
+def _door_move(game: "Game", self: Edict, dest: Any,
+               endfunc: Callable[["Game", Edict], None]) -> None:
     # func_water and the secret doors are func_doors by now
     if self.classname == "func_door":
         move_calc(game, self, dest, endfunc)
@@ -123,7 +126,7 @@ def _door_move(game: "Game", self: Any, dest: Any, endfunc: Callable[["Game", An
         angle_move_calc(game, self, endfunc)
 
 
-def door_go_down(game: "Game", self: Any) -> None:
+def door_go_down(game: "Game", self: Edict) -> None:
     start_sound(game, self)
     if self.max_health:
         self.takedamage = DAMAGE_YES
@@ -132,7 +135,7 @@ def door_go_down(game: "Game", self: Any) -> None:
     _door_move(game, self, self.moveinfo.start_origin, door_hit_bottom)
 
 
-def _door_go_up(game: "Game", self: Any, activator: Any) -> None:
+def _door_go_up(game: "Game", self: Edict, activator: Edict | None) -> None:
     if self.moveinfo.state == STATE_UP:
         return
     if self.moveinfo.state == STATE_TOP:
@@ -147,7 +150,7 @@ def _door_go_up(game: "Game", self: Any, activator: Any) -> None:
     _door_use_areaportals(game, self, True)
 
 
-def door_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def door_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if self.flags & FL_TEAMSLAVE:
         return
     closing = self.spawnflags & DOOR_TOGGLE and self.moveinfo.state in (STATE_UP, STATE_TOP)
@@ -160,7 +163,8 @@ def door_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
             _door_go_up(game, ent, activator)
 
 
-def door_trigger_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def door_trigger_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                       surf: CollisionSurface | None) -> None:
     if not self.owner or other.health <= 0:
         return
     if not other.svflags & SVF_MONSTER and not other.client:
@@ -173,7 +177,7 @@ def door_trigger_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
     door_use(game, self.owner, other, other)
 
 
-def calc_move_speed(game: "Game", self: Any) -> None:
+def calc_move_speed(game: "Game", self: Edict) -> None:
     """The team's speeds scaled so that they all arrive together."""
     if self.flags & FL_TEAMSLAVE:
         return  # only the master
@@ -194,7 +198,7 @@ def calc_move_speed(game: "Game", self: Any) -> None:
         moveinfo.speed = newspeed
 
 
-def spawn_door_trigger(game: "Game", ent: Any) -> None:
+def spawn_door_trigger(game: "Game", ent: Edict) -> None:
     """The trigger around the whole team, 60 units wider each way."""
     if ent.flags & FL_TEAMSLAVE:
         return  # only the master
@@ -218,7 +222,7 @@ def spawn_door_trigger(game: "Game", ent: Any) -> None:
     calc_move_speed(game, ent)
 
 
-def door_blocked(game: "Game", self: Any, other: Any) -> None:
+def door_blocked(game: "Game", self: Edict, other: Edict) -> None:
     if crush_debris(game, self, other):
         return
     crush(game, self, other, self.dmg)
@@ -234,7 +238,7 @@ def door_blocked(game: "Game", self: Any, other: Any) -> None:
                 door_go_down(game, ent)
 
 
-def door_killed(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def door_killed(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                 point: Any) -> None:
     if not attacker:
         return
@@ -244,7 +248,8 @@ def door_killed(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
     door_use(game, self.teammaster, attacker, attacker)
 
 
-def door_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def door_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+               surf: CollisionSurface | None) -> None:
     if not other.client:
         return
     if game.level.time < self.touch_debounce_time:
@@ -255,7 +260,7 @@ def door_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> No
                   ATTN_NORM, 0)
 
 
-def spawn_func_door(game: "Game", ent: Any) -> None:
+def spawn_func_door(game: "Game", ent: Edict) -> None:
     if ent.sounds != 1:
         _door_sounds(game, ent)
     utils.set_movedir(ent)
@@ -297,7 +302,7 @@ def spawn_func_door(game: "Game", ent: Any) -> None:
     _door_start(game, ent)
 
 
-def spawn_func_door_rotating(game: "Game", ent: Any) -> None:
+def spawn_func_door_rotating(game: "Game", ent: Edict) -> None:
     """pos1 and pos2 are angles: "distance" degrees around the axis."""
     ent.s.angles[:] = 0
     rotation_axis(ent, DOOR_X_AXIS, DOOR_Y_AXIS, DOOR_REVERSE)
@@ -341,7 +346,7 @@ def spawn_func_door_rotating(game: "Game", ent: Any) -> None:
     _door_start(game, ent)
 
 
-def spawn_func_water(game: "Game", self: Any) -> None:
+def spawn_func_water(game: "Game", self: Edict) -> None:
     """A door that moves water; it toggles unless it has a wait."""
     utils.set_movedir(self)
     self.movetype = MOVETYPE_PUSH
@@ -378,50 +383,50 @@ def spawn_func_water(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def door_secret_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def door_secret_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if self.s.origin.any():
         return  # moving already
     move_calc(game, self, self.pos1, door_secret_move1)
     _door_use_areaportals(game, self, True)
 
 
-def door_secret_move1(game: "Game", self: Any) -> None:
+def door_secret_move1(game: "Game", self: Edict) -> None:
     self.nextthink = game.level.time + 1.0
     self.think = door_secret_move2
 
 
-def door_secret_move2(game: "Game", self: Any) -> None:
+def door_secret_move2(game: "Game", self: Edict) -> None:
     move_calc(game, self, self.pos2, door_secret_move3)
 
 
-def door_secret_move3(game: "Game", self: Any) -> None:
+def door_secret_move3(game: "Game", self: Edict) -> None:
     if self.wait == -1:
         return  # stays open
     self.nextthink = game.level.time + self.wait
     self.think = door_secret_move4
 
 
-def door_secret_move4(game: "Game", self: Any) -> None:
+def door_secret_move4(game: "Game", self: Edict) -> None:
     move_calc(game, self, self.pos1, door_secret_move5)
 
 
-def door_secret_move5(game: "Game", self: Any) -> None:
+def door_secret_move5(game: "Game", self: Edict) -> None:
     self.nextthink = game.level.time + 1.0
     self.think = door_secret_move6
 
 
-def door_secret_move6(game: "Game", self: Any) -> None:
+def door_secret_move6(game: "Game", self: Edict) -> None:
     move_calc(game, self, ORIGIN, door_secret_done)
 
 
-def door_secret_done(game: "Game", self: Any) -> None:
+def door_secret_done(game: "Game", self: Edict) -> None:
     if not self.targetname or self.spawnflags & SECRET_ALWAYS_SHOOT:
         self.health = 0
         self.takedamage = DAMAGE_YES
     _door_use_areaportals(game, self, False)
 
 
-def door_secret_blocked(game: "Game", self: Any, other: Any) -> None:
+def door_secret_blocked(game: "Game", self: Edict, other: Edict) -> None:
     if crush_debris(game, self, other):
         return
     if game.level.time < self.touch_debounce_time:
@@ -430,7 +435,7 @@ def door_secret_blocked(game: "Game", self: Any, other: Any) -> None:
     crush(game, self, other, self.dmg)
 
 
-def door_secret_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def door_secret_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                     point: Any) -> None:
     if not attacker:
         return
@@ -438,7 +443,7 @@ def door_secret_die(game: "Game", self: Any, inflictor: Any, attacker: Any, dama
     door_secret_use(game, self, attacker, attacker)
 
 
-def spawn_func_door_secret(game: "Game", ent: Any) -> None:
+def spawn_func_door_secret(game: "Game", ent: Edict) -> None:
     _door_sounds(game, ent)
     ent.movetype = MOVETYPE_PUSH
     ent.solid = SOLID_BSP

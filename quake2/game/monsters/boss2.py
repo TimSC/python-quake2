@@ -21,6 +21,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.monsters import boss2_frames
 from quake2.game.monsters import supertank as m_supertank
@@ -70,14 +71,14 @@ sounds = Sounds(pain1="bosshovr/bhvpain1.wav", pain2="bosshovr/bhvpain2.wav",
                 search1="bosshovr/bhvunqv1.wav")
 
 
-def boss2_search(game: "Game", self: Any) -> None:
+def boss2_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
         game.gi.sound(self, CHAN_VOICE, sounds.search1, 1, ATTN_NONE, 0)
 
 
-def boss2_rocket(game: "Game", self: Any) -> None:
+def boss2_rocket(game: "Game", self: Edict) -> None:
     """A rocket from each of the four launchers at the enemy's eyes."""
     if not self:
         return
@@ -98,7 +99,7 @@ def boss2_rocket(game: "Game", self: Any) -> None:
         monster_fire_rocket(game, self, start, dir, 50, 500, flash_number)
 
 
-def _fire_bullet(game: "Game", self: Any, flash_number: int) -> None:
+def _fire_bullet(game: "Game", self: Edict, flash_number: int) -> None:
     """A machinegun's bullet, aimed where the enemy was a fifth of a second ago
     (back along its velocity, as the C)."""
     forward = np.zeros((3,), dtype=np.float32)
@@ -116,32 +117,32 @@ def _fire_bullet(game: "Game", self: Any, flash_number: int) -> None:
                         flash_number)
 
 
-def boss2_firebullet_right(game: "Game", self: Any) -> None:
+def boss2_firebullet_right(game: "Game", self: Edict) -> None:
     if not self:
         return
     _fire_bullet(game, self, MZ2_BOSS2_MACHINEGUN_R1)
 
 
-def boss2_firebullet_left(game: "Game", self: Any) -> None:
+def boss2_firebullet_left(game: "Game", self: Edict) -> None:
     if not self:
         return
     _fire_bullet(game, self, MZ2_BOSS2_MACHINEGUN_L1)
 
 
-def boss2_machine_gun(game: "Game", self: Any) -> None:
+def boss2_machine_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     boss2_firebullet_left(game, self)
     boss2_firebullet_right(game, self)
 
 
-def boss2_stand(game: "Game", self: Any) -> None:
+def boss2_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = boss2_move_stand
 
 
-def boss2_run(game: "Game", self: Any) -> None:
+def boss2_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -150,13 +151,13 @@ def boss2_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = boss2_move_run
 
 
-def boss2_walk(game: "Game", self: Any) -> None:
+def boss2_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = boss2_move_walk
 
 
-def boss2_attack(game: "Game", self: Any) -> None:
+def boss2_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
@@ -171,13 +172,13 @@ def boss2_attack(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = boss2_move_attack_rocket
 
 
-def boss2_attack_mg(game: "Game", self: Any) -> None:
+def boss2_attack_mg(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = boss2_move_attack_mg
 
 
-def boss2_reattack_mg(game: "Game", self: Any) -> None:
+def boss2_reattack_mg(game: "Game", self: Edict) -> None:
     if not self:
         return
     if infront(self, self.enemy):
@@ -189,7 +190,7 @@ def boss2_reattack_mg(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = boss2_move_attack_post_mg
 
 
-def boss2_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def boss2_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health // 2):
@@ -209,7 +210,7 @@ def boss2_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         self.monsterinfo.currentmove = boss2_move_pain_heavy
 
 
-def boss2_dead(game: "Game", self: Any) -> None:
+def boss2_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-56, -56, 0)
@@ -220,7 +221,7 @@ def boss2_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def boss2_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def boss2_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
               point: Any) -> None:
     if not self:
         return
@@ -231,7 +232,7 @@ def boss2_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
     self.monsterinfo.currentmove = boss2_move_death
 
 
-def boss2_checkattack(game: "Game", self: Any) -> bool:
+def boss2_checkattack(game: "Game", self: Edict) -> bool:
     spot1 = np.zeros((3,), dtype=np.float32)
     spot2 = np.zeros((3,), dtype=np.float32)
     temp = np.zeros((3,), dtype=np.float32)
@@ -286,7 +287,7 @@ def boss2_checkattack(game: "Game", self: Any) -> bool:
     return False
 
 
-def spawn_monster_boss2(game: "Game", self: Any) -> None:
+def spawn_monster_boss2(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

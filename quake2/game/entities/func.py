@@ -19,6 +19,7 @@ from quake2.game.edict import (
     SOLID_BSP,
     SOLID_TRIGGER,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.entities.movers import (
     CONVEYOR_START_ON,
@@ -51,6 +52,7 @@ from quake2.game.entities.movers import (
 from quake2.game.random_numbers import crandom
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.effects import EF_ANIM01, EF_ANIM23, EF_ANIM_ALL, EF_ANIM_ALLFAST
 from quake2.shared.game_api import ATTN_STATIC
 from quake2.shared.vectors import ORIGIN
@@ -59,31 +61,31 @@ if TYPE_CHECKING:
     from quake2.game.main import Game
 
 
-def plat_hit_top(game: "Game", ent: Any) -> None:
+def plat_hit_top(game: "Game", ent: Edict) -> None:
     end_sound(game, ent)
     ent.moveinfo.state = STATE_TOP
     ent.think = plat_go_down
     ent.nextthink = game.level.time + 3
 
 
-def plat_hit_bottom(game: "Game", ent: Any) -> None:
+def plat_hit_bottom(game: "Game", ent: Edict) -> None:
     end_sound(game, ent)
     ent.moveinfo.state = STATE_BOTTOM
 
 
-def plat_go_down(game: "Game", ent: Any) -> None:
+def plat_go_down(game: "Game", ent: Edict) -> None:
     start_sound(game, ent)
     ent.moveinfo.state = STATE_DOWN
     move_calc(game, ent, ent.moveinfo.end_origin, plat_hit_bottom)
 
 
-def plat_go_up(game: "Game", ent: Any) -> None:
+def plat_go_up(game: "Game", ent: Edict) -> None:
     start_sound(game, ent)
     ent.moveinfo.state = STATE_UP
     move_calc(game, ent, ent.moveinfo.start_origin, plat_hit_top)
 
 
-def plat_blocked(game: "Game", self: Any, other: Any) -> None:
+def plat_blocked(game: "Game", self: Edict, other: Edict) -> None:
     if crush_debris(game, self, other):
         return
     crush(game, self, other, self.dmg)
@@ -93,20 +95,21 @@ def plat_blocked(game: "Game", self: Any, other: Any) -> None:
         plat_go_up(game, self)
 
 
-def plat_use(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def plat_use(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if ent.think:
         return  # already down
     plat_go_down(game, ent)
 
 
-def wait_and_change_think(game: "Game", ent: Any) -> None:
+def wait_and_change_think(game: "Game", ent: Edict) -> None:
     afterwaitfunc = ent.moveinfo.endfunc
     ent.moveinfo.endfunc = None
     if afterwaitfunc:
         afterwaitfunc(game, ent)
 
 
-def _wait_and_change(game: "Game", ent: Any, afterwaitfunc: Callable[["Game", Any], None]) -> None:
+def _wait_and_change(game: "Game", ent: Edict,
+                     afterwaitfunc: Callable[["Game", Edict], None]) -> None:
     """In coop, wait coop_elevator_delay seconds before afterwaitfunc, for
     the other players to get on (Yamagi's)."""
     waittime = game.coop_elevator_delay.value
@@ -119,7 +122,8 @@ def _wait_and_change(game: "Game", ent: Any, afterwaitfunc: Callable[["Game", An
         afterwaitfunc(game, ent)
 
 
-def plat_center_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any) -> None:
+def plat_center_touch(game: "Game", ent: Edict, other: Edict, plane: Plane | None,
+                      surf: CollisionSurface | None) -> None:
     if not other.client or other.health <= 0:
         return
     plat = ent.enemy
@@ -129,7 +133,7 @@ def plat_center_touch(game: "Game", ent: Any, other: Any, plane: Any, surf: Any)
         plat.nextthink = game.level.time + 1  # the player is still on it: wait
 
 
-def _plat_spawn_inside_trigger(game: "Game", ent: Any) -> None:
+def _plat_spawn_inside_trigger(game: "Game", ent: Edict) -> None:
     """The trigger on the plat that starts it moving."""
     trigger = utils.spawn(game)
     trigger.touch = plat_center_touch
@@ -162,7 +166,7 @@ def _tenth_or(value: float, default: float) -> float:
     return value * 0.1 if value else default
 
 
-def spawn_func_plat(game: "Game", ent: Any) -> None:
+def spawn_func_plat(game: "Game", ent: Edict) -> None:
     """Drawn at the top, so it lights right; it starts at the bottom, or at
     the top until triggered when something targets it."""
     ent.s.angles[:] = 0
@@ -204,16 +208,17 @@ def spawn_func_plat(game: "Game", ent: Any) -> None:
     ent.moveinfo.sound_end = game.gi.soundindex("plats/pt1_end.wav")
 
 
-def rotating_blocked(game: "Game", self: Any, other: Any) -> None:
+def rotating_blocked(game: "Game", self: Edict, other: Edict) -> None:
     crush(game, self, other, self.dmg)
 
 
-def rotating_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def rotating_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                   surf: CollisionSurface | None) -> None:
     if self.avelocity.any():
         crush(game, self, other, self.dmg)
 
 
-def rotating_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def rotating_use(game: "Game", self: Edict, other: Edict | None, activator: Edict | None) -> None:
     if self.avelocity.any():
         self.s.sound = 0
         self.avelocity[:] = 0
@@ -225,7 +230,7 @@ def rotating_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
             self.touch = rotating_touch
 
 
-def spawn_func_rotating(game: "Game", ent: Any) -> None:
+def spawn_func_rotating(game: "Game", ent: Edict) -> None:
     ent.solid = SOLID_BSP
     ent.movetype = MOVETYPE_STOP if ent.spawnflags & ROTATING_STOP else \
         MOVETYPE_PUSH
@@ -248,13 +253,13 @@ def spawn_func_rotating(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def button_done(game: "Game", self: Any) -> None:
+def button_done(game: "Game", self: Edict) -> None:
     self.moveinfo.state = STATE_BOTTOM
     self.s.effects &= ~EF_ANIM23
     self.s.effects |= EF_ANIM01
 
 
-def button_return(game: "Game", self: Any) -> None:
+def button_return(game: "Game", self: Edict) -> None:
     self.moveinfo.state = STATE_DOWN
     move_calc(game, self, self.moveinfo.start_origin, button_done)
     self.s.frame = 0
@@ -262,7 +267,7 @@ def button_return(game: "Game", self: Any) -> None:
         self.takedamage = DAMAGE_YES
 
 
-def button_wait(game: "Game", self: Any) -> None:
+def button_wait(game: "Game", self: Edict) -> None:
     self.moveinfo.state = STATE_TOP
     self.s.effects &= ~EF_ANIM01
     self.s.effects |= EF_ANIM23
@@ -273,7 +278,7 @@ def button_wait(game: "Game", self: Any) -> None:
         self.think = button_return
 
 
-def _button_fire(game: "Game", self: Any) -> None:
+def _button_fire(game: "Game", self: Edict) -> None:
     if self.moveinfo.state in (STATE_UP, STATE_TOP):
         return
     self.moveinfo.state = STATE_UP
@@ -283,21 +288,22 @@ def _button_fire(game: "Game", self: Any) -> None:
     move_calc(game, self, self.moveinfo.end_origin, button_wait)
 
 
-def button_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def button_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not activator:
         return
     self.activator = activator
     _button_fire(game, self)
 
 
-def button_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def button_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                 surf: CollisionSurface | None) -> None:
     if not other.client or other.health <= 0:
         return
     self.activator = other
     _button_fire(game, self)
 
 
-def button_killed(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def button_killed(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                   point: Any) -> None:
     self.activator = attacker
     self.health = self.max_health
@@ -305,7 +311,7 @@ def button_killed(game: "Game", self: Any, inflictor: Any, attacker: Any, damage
     _button_fire(game, self)
 
 
-def spawn_func_button(game: "Game", ent: Any) -> None:
+def spawn_func_button(game: "Game", ent: Edict) -> None:
     utils.set_movedir(ent)
     ent.movetype = MOVETYPE_STOP
     ent.solid = SOLID_BSP
@@ -337,12 +343,12 @@ def spawn_func_button(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def func_timer_think(game: "Game", self: Any) -> None:
+def func_timer_think(game: "Game", self: Edict) -> None:
     utils.use_targets(game, self, self.activator)
     self.nextthink = game.level.time + self.wait + crandom(game) * self.random
 
 
-def func_timer_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_timer_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not activator:
         return
     self.activator = activator
@@ -354,7 +360,7 @@ def func_timer_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
         func_timer_think(game, self)
 
 
-def spawn_func_timer(game: "Game", self: Any) -> None:
+def spawn_func_timer(game: "Game", self: Edict) -> None:
     if not self.wait:
         self.wait = 1.0
     self.use = func_timer_use
@@ -371,7 +377,7 @@ def spawn_func_timer(game: "Game", self: Any) -> None:
     self.svflags = SVF_NOCLIENT
 
 
-def func_conveyor_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_conveyor_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if self.spawnflags & CONVEYOR_START_ON:
         self.speed = 0
         self.spawnflags &= ~CONVEYOR_START_ON
@@ -382,7 +388,7 @@ def func_conveyor_use(game: "Game", self: Any, other: Any, activator: Any) -> No
         self.count = 0
 
 
-def spawn_func_conveyor(game: "Game", self: Any) -> None:
+def spawn_func_conveyor(game: "Game", self: Edict) -> None:
     if not self.speed:
         self.speed = 100
     if not self.spawnflags & CONVEYOR_START_ON:
@@ -394,7 +400,7 @@ def spawn_func_conveyor(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def use_killbox(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def use_killbox(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     utils.kill_box(game, self)
     # fired count times, to be sure everything is killed (Yamagi's)
     self.count -= 1
@@ -403,7 +409,7 @@ def use_killbox(game: "Game", self: Any, other: Any, activator: Any) -> None:
         self.nextthink = game.level.time + 1
 
 
-def spawn_func_killbox(game: "Game", ent: Any) -> None:
+def spawn_func_killbox(game: "Game", ent: Edict) -> None:
     game.gi.setmodel(ent, ent.model)
     ent.use = use_killbox
     ent.svflags = SVF_NOCLIENT

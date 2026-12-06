@@ -19,6 +19,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, chick_frames
@@ -54,11 +55,11 @@ sounds = Sounds(missile_prelaunch="chick/chkatck1.wav", missile_launch="chick/ch
 footsteps = Footsteps("bitch/step1.wav", "bitch/step2.wav")
 
 
-def chick_footstep(game: "Game", self: Any) -> None:
+def chick_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def chick_moan(game: "Game", self: Any) -> None:
+def chick_moan(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
@@ -67,7 +68,7 @@ def chick_moan(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_VOICE, sounds.idle2, 1, ATTN_IDLE, 0)
 
 
-def chick_fidget(game: "Game", self: Any) -> None:
+def chick_fidget(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -76,25 +77,25 @@ def chick_fidget(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = chick_move_fidget
 
 
-def chick_stand(game: "Game", self: Any) -> None:
+def chick_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_stand
 
 
-def chick_search(game: "Game", self: Any) -> None:
+def chick_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def chick_walk(game: "Game", self: Any) -> None:
+def chick_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_walk
 
 
-def chick_run(game: "Game", self: Any) -> None:
+def chick_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -106,7 +107,7 @@ def chick_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = chick_move_start_run
 
 
-def chick_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def chick_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -132,7 +133,7 @@ def chick_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) ->
         self.monsterinfo.currentmove = chick_move_pain3
 
 
-def chick_dead(game: "Game", self: Any) -> None:
+def chick_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, 0)
@@ -143,14 +144,14 @@ def chick_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def chick_fall_down(game: "Game", self: Any) -> None:
+def chick_fall_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     # CHAN_VOICE so gibbing the body cancels this sound
     game.gi.sound(self, CHAN_VOICE, sounds.fall_down, 1, ATTN_NORM, 0)
 
 
-def chick_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def chick_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
               point: Any) -> None:
     if not self:
         return
@@ -178,7 +179,7 @@ def chick_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: in
         game.gi.sound(self, CHAN_VOICE, sounds.death2, 1, ATTN_NORM, 0)
 
 
-def chick_duck_down(game: "Game", self: Any) -> None:
+def chick_duck_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -190,7 +191,7 @@ def chick_duck_down(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def chick_duck_hold(game: "Game", self: Any) -> None:
+def chick_duck_hold(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.level.time >= self.monsterinfo.pausetime:
@@ -199,7 +200,7 @@ def chick_duck_hold(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def chick_duck_up(game: "Game", self: Any) -> None:
+def chick_duck_up(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
@@ -208,7 +209,7 @@ def chick_duck_up(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def chick_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
+def chick_dodge(game: "Game", self: Edict, attacker: Edict, eta: float) -> None:
     if not self or not attacker:
         return
     if random(game) > 0.25:
@@ -219,7 +220,7 @@ def chick_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = chick_move_duck
 
 
-def chick_slash_hit(game: "Game", self: Any) -> None:
+def chick_slash_hit(game: "Game", self: Edict) -> None:
     aim = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -228,7 +229,7 @@ def chick_slash_hit(game: "Game", self: Any) -> None:
     fire_hit(game, self, aim, (10 + (game.random.randk() % 6)), 100)
 
 
-def chick_rocket(game: "Game", self: Any) -> None:
+def chick_rocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -245,19 +246,19 @@ def chick_rocket(game: "Game", self: Any) -> None:
     monster_fire_rocket(game, self, start, dir, 50, 500, MZ2_CHICK_ROCKET_1)
 
 
-def chick_pre_attack1(game: "Game", self: Any) -> None:
+def chick_pre_attack1(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.missile_prelaunch, 1, ATTN_NORM, 0)
 
 
-def chick_reload(game: "Game", self: Any) -> None:
+def chick_reload(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.missile_reload, 1, ATTN_NORM, 0)
 
 
-def chick_rerocket(game: "Game", self: Any) -> None:
+def chick_rerocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy.health > 0:
@@ -269,13 +270,13 @@ def chick_rerocket(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = chick_move_end_attack1
 
 
-def chick_attack1(game: "Game", self: Any) -> None:
+def chick_attack1(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_attack1
 
 
-def chick_reslash(game: "Game", self: Any) -> None:
+def chick_reslash(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy.health > 0:
@@ -289,31 +290,31 @@ def chick_reslash(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = chick_move_end_slash
 
 
-def chick_slash(game: "Game", self: Any) -> None:
+def chick_slash(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_slash
 
 
-def chick_melee(game: "Game", self: Any) -> None:
+def chick_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_start_slash
 
 
-def chick_attack(game: "Game", self: Any) -> None:
+def chick_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = chick_move_start_attack1
 
 
-def chick_sight(game: "Game", self: Any, other: Any) -> None:
+def chick_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def spawn_monster_chick(game: "Game", self: Any) -> None:
+def spawn_monster_chick(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

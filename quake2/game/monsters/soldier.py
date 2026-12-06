@@ -27,6 +27,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, soldier_frames
@@ -76,18 +77,18 @@ shotgun_flash = _flashes("SHOTGUN")
 machinegun_flash = _flashes("MACHINEGUN")
 
 
-def soldier_footstep(game: "Game", self: Any) -> None:
+def soldier_footstep(game: "Game", self: Edict) -> None:
     footsteps.play(game, self)
 
 
-def soldier_idle(game: "Game", self: Any) -> None:
+def soldier_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) > 0.8:
         game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def soldier_cock(game: "Game", self: Any) -> None:
+def soldier_cock(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.frame == soldier_frames.FRAME_stand322:
@@ -96,7 +97,7 @@ def soldier_cock(game: "Game", self: Any) -> None:
         game.gi.sound(self, CHAN_WEAPON, sounds.cock, 1, ATTN_NORM, 0)
 
 
-def soldier_stand(game: "Game", self: Any) -> None:
+def soldier_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     if (self.monsterinfo.currentmove == soldier_move_stand3) or (random(game) < 0.8):
@@ -105,14 +106,14 @@ def soldier_stand(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = soldier_move_stand3
 
 
-def soldier_walk1_random(game: "Game", self: Any) -> None:
+def soldier_walk1_random(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) > 0.1:
         self.monsterinfo.nextframe = soldier_frames.FRAME_walk101
 
 
-def soldier_walk(game: "Game", self: Any) -> None:
+def soldier_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
@@ -121,7 +122,7 @@ def soldier_walk(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = soldier_move_walk2
 
 
-def soldier_run(game: "Game", self: Any) -> None:
+def soldier_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_STAND_GROUND:
@@ -135,7 +136,7 @@ def soldier_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = soldier_move_start_run
 
 
-def soldier_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def soldier_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -168,7 +169,7 @@ def soldier_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
         self.monsterinfo.currentmove = soldier_move_pain3
 
 
-def soldier_fire(game: "Game", self: Any, flash_number: Any) -> None:
+def soldier_fire(game: "Game", self: Edict, flash_number: Any) -> None:
     forward = np.zeros((3,), dtype=np.float32)
     right = np.zeros((3,), dtype=np.float32)
     up = np.zeros((3,), dtype=np.float32)
@@ -218,13 +219,13 @@ def soldier_fire(game: "Game", self: Any, flash_number: Any) -> None:
             self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def soldier_fire1(game: "Game", self: Any) -> None:
+def soldier_fire1(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 0)
 
 
-def soldier_attack1_refire1(game: "Game", self: Any) -> None:
+def soldier_attack1_refire1(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.skinnum > 1:
@@ -238,7 +239,7 @@ def soldier_attack1_refire1(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak110
 
 
-def soldier_attack1_refire2(game: "Game", self: Any) -> None:
+def soldier_attack1_refire2(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.skinnum < 2:
@@ -250,13 +251,13 @@ def soldier_attack1_refire2(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak102
 
 
-def soldier_fire2(game: "Game", self: Any) -> None:
+def soldier_fire2(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 1)
 
 
-def soldier_attack2_refire1(game: "Game", self: Any) -> None:
+def soldier_attack2_refire1(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.skinnum > 1:
@@ -270,7 +271,7 @@ def soldier_attack2_refire1(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak216
 
 
-def soldier_attack2_refire2(game: "Game", self: Any) -> None:
+def soldier_attack2_refire2(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.skinnum < 2:
@@ -282,7 +283,7 @@ def soldier_attack2_refire2(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak204
 
 
-def soldier_duck_down(game: "Game", self: Any) -> None:
+def soldier_duck_down(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.monsterinfo.aiflags & AI_DUCKED:
@@ -294,7 +295,7 @@ def soldier_duck_down(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def soldier_duck_up(game: "Game", self: Any) -> None:
+def soldier_duck_up(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.aiflags &= ~AI_DUCKED
@@ -303,33 +304,33 @@ def soldier_duck_up(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def soldier_fire3(game: "Game", self: Any) -> None:
+def soldier_fire3(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_duck_down(game, self)
     soldier_fire(game, self, 2)
 
 
-def soldier_attack3_refire(game: "Game", self: Any) -> None:
+def soldier_attack3_refire(game: "Game", self: Edict) -> None:
     if not self:
         return
     if (game.level.time + 0.4) < self.monsterinfo.pausetime:
         self.monsterinfo.nextframe = soldier_frames.FRAME_attak303
 
 
-def soldier_fire4(game: "Game", self: Any) -> None:
+def soldier_fire4(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 3)
 
 
-def soldier_fire8(game: "Game", self: Any) -> None:
+def soldier_fire8(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 7)
 
 
-def soldier_attack6_refire(game: "Game", self: Any) -> None:
+def soldier_attack6_refire(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy.health <= 0:
@@ -340,7 +341,7 @@ def soldier_attack6_refire(game: "Game", self: Any) -> None:
         self.monsterinfo.nextframe = soldier_frames.FRAME_runs03
 
 
-def soldier_attack(game: "Game", self: Any) -> None:
+def soldier_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.skinnum < 4:
@@ -352,7 +353,7 @@ def soldier_attack(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = soldier_move_attack4
 
 
-def soldier_sight(game: "Game", self: Any, other: Any) -> None:
+def soldier_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     if random(game) < 0.5:
@@ -364,7 +365,7 @@ def soldier_sight(game: "Game", self: Any, other: Any) -> None:
             self.monsterinfo.currentmove = soldier_move_attack6
 
 
-def soldier_duck_hold(game: "Game", self: Any) -> None:
+def soldier_duck_hold(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.level.time >= self.monsterinfo.pausetime:
@@ -373,7 +374,7 @@ def soldier_duck_hold(game: "Game", self: Any) -> None:
         self.monsterinfo.aiflags |= AI_HOLD_FRAME
 
 
-def soldier_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
+def soldier_dodge(game: "Game", self: Edict, attacker: Edict, eta: float) -> None:
     if not self or not attacker:
         return
     r = random(game)
@@ -402,19 +403,19 @@ def soldier_dodge(game: "Game", self: Any, attacker: Any, eta: float) -> None:
     self.monsterinfo.currentmove = soldier_move_attack3
 
 
-def soldier_fire6(game: "Game", self: Any) -> None:
+def soldier_fire6(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 5)
 
 
-def soldier_fire7(game: "Game", self: Any) -> None:
+def soldier_fire7(game: "Game", self: Edict) -> None:
     if not self:
         return
     soldier_fire(game, self, 6)
 
 
-def soldier_dead(game: "Game", self: Any) -> None:
+def soldier_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -24)
@@ -425,7 +426,7 @@ def soldier_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def soldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def soldier_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                 point: Any) -> None:
     # check for gib
     if self.health <= self.gib_health:
@@ -466,7 +467,7 @@ def soldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
         self.monsterinfo.currentmove = soldier_move_death6
 
 
-def spawn_monster_soldier_x(game: "Game", self: Any) -> None:
+def spawn_monster_soldier_x(game: "Game", self: Edict) -> None:
     if not self:
         return
     # Force recaching at next footstep to ensure
@@ -494,7 +495,7 @@ def spawn_monster_soldier_x(game: "Game", self: Any) -> None:
     walkmonster_start(game, self)
 
 
-def spawn_monster_soldier_light(game: "Game", self: Any) -> None:
+def spawn_monster_soldier_light(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -511,7 +512,7 @@ def spawn_monster_soldier_light(game: "Game", self: Any) -> None:
     self.s.skinnum = 0
 
 
-def spawn_monster_soldier(game: "Game", self: Any) -> None:
+def spawn_monster_soldier(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -526,7 +527,7 @@ def spawn_monster_soldier(game: "Game", self: Any) -> None:
     self.s.skinnum = 2
 
 
-def spawn_monster_soldier_ss(game: "Game", self: Any) -> None:
+def spawn_monster_soldier_ss(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

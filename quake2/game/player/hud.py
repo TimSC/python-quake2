@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from quake2.game import items, utils
 from quake2.game.api import SVC_INVENTORY, SVC_LAYOUT
-from quake2.game.edict import CENTER_HANDED, FL_POWER_ARMOR, SOLID_NOT
+from quake2.game.edict import CENTER_HANDED, FL_POWER_ARMOR, SOLID_NOT, Edict, GameClient
 from quake2.game.item_flags import IT_KEY
 from quake2.game.player import client as p_client
 from quake2.game.state import SKILL_EASY, SKILL_HARD, SKILL_MEDIUM
@@ -54,13 +54,13 @@ def _deathmatch_or_coop(game: "Game") -> bool:
     return bool(int(game.deathmatch.value) or int(game.coop.value))
 
 
-def _players(game: "Game") -> list[Any]:
+def _players(game: "Game") -> list[Edict]:
     """The players' edicts in use."""
     edicts = game.edicts
     return [edicts[1 + i] for i in range(int(game.maxclients.value)) if edicts[1 + i].inuse]
 
 
-def move_client_to_intermission(game: "Game", ent: Any) -> None:
+def move_client_to_intermission(game: "Game", ent: Edict) -> None:
     """Freezes the player at the intermission spot, with the scores up."""
     if ent is None:
         return
@@ -94,8 +94,8 @@ def move_client_to_intermission(game: "Game", ent: Any) -> None:
         game.gi.unicast(ent, True)
 
 
-def _intermission_spot(game: "Game") -> Any:
-    def find(start: Any, field: str, match: str) -> Any:
+def _intermission_spot(game: "Game") -> Edict | None:
+    def find(start: Edict | None, field: str, match: str) -> Edict | None:
         return utils.find(game, start, field, match)
 
     spot = find(None, "classname", "info_player_intermission")
@@ -157,7 +157,7 @@ def _add_to_layout(layout: str, entry: str) -> str | None:
     return layout + entry if len(layout) + len(entry) <= LAYOUT_SIZE else None
 
 
-def deathmatch_scoreboard_message(game: "Game", ent: Any, killer: Any) -> None:
+def deathmatch_scoreboard_message(game: "Game", ent: Edict, killer: Edict | None) -> None:
     """Writes the scoreboard: the best twelve, with tags for ent and its killer."""
     persistent, edicts = game.persistent, game.edicts
     playing = [i for i in range(persistent.maxclients)
@@ -188,7 +188,7 @@ def deathmatch_scoreboard_message(game: "Game", ent: Any, killer: Any) -> None:
     game.gi.write_string(layout)
 
 
-def help_computer_message(game: "Game", ent: Any) -> None:
+def help_computer_message(game: "Game", ent: Edict) -> None:
     """Writes the help computer: the skill, the goals and the level's counts."""
     if ent is None:
         return
@@ -211,7 +211,7 @@ def help_computer_message(game: "Game", ent: Any) -> None:
     game.gi.write_string(layout)
 
 
-def inventory_message(game: "Game", ent: Any) -> None:
+def inventory_message(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     game.gi.write_byte(SVC_INVENTORY)
@@ -219,7 +219,7 @@ def inventory_message(game: "Game", ent: Any) -> None:
         game.gi.write_short(count)
 
 
-def _set_selected_item_stats(game: "Game", client: Any) -> None:
+def _set_selected_item_stats(game: "Game", client: GameClient) -> None:
     selected = client.pers.selected_item
     item = items.get_item_by_index(game, selected)
     if selected <= 0 or selected >= len(game.items):
@@ -229,7 +229,7 @@ def _set_selected_item_stats(game: "Game", client: Any) -> None:
         game.gi.imageindex(item.icon) if item and item.icon else 0)
 
 
-def _layouts(client: Any, scores: bool) -> int:
+def _layouts(client: GameClient, scores: bool) -> int:
     """The layout bits: 1 the scores (or help), 2 the inventory."""
     bits = 1 if scores else 0
     if client.showinventory and client.pers.health > 0:
@@ -237,7 +237,7 @@ def _layouts(client: Any, scores: bool) -> int:
     return bits
 
 
-def _set_armor_stats(game: "Game", ent: Any) -> None:
+def _set_armor_stats(game: "Game", ent: Edict) -> None:
     gi, stats = game.gi, ent.client.ps.stats
     cells = 0
     power_armor = items.power_armor_type(game, ent)
@@ -262,7 +262,7 @@ def _set_armor_stats(game: "Game", ent: Any) -> None:
         stats[STAT_ARMOR] = 0
 
 
-def _help_icon(game: "Game", client: Any) -> int:
+def _help_icon(game: "Game", client: GameClient) -> int:
     """The help icon flashing for new help, else the weapon's when the gun isn't shown."""
     gi, level = game.gi, game.level
     if client.pers.helpchanged and (level.framenum & 8):
@@ -273,7 +273,7 @@ def _help_icon(game: "Game", client: Any) -> int:
     return 0
 
 
-def set_stats(game: "Game", ent: Any) -> None:
+def set_stats(game: "Game", ent: Edict) -> None:
     """The status bar's numbers and icons for this frame."""
     if ent is None:
         return
@@ -317,7 +317,7 @@ def set_stats(game: "Game", ent: Any) -> None:
     stats[STAT_SPECTATOR] = 0
 
 
-def check_chase_stats(game: "Game", ent: Any) -> None:
+def check_chase_stats(game: "Game", ent: Edict) -> None:
     """The spectators chasing ent see its status bar."""
     if ent is None:
         return
@@ -329,7 +329,7 @@ def check_chase_stats(game: "Game", ent: Any) -> None:
         set_spectator_stats(game, player)
 
 
-def set_spectator_stats(game: "Game", ent: Any) -> None:
+def set_spectator_stats(game: "Game", ent: Edict) -> None:
     if ent is None:
         return
     client = ent.client

@@ -162,7 +162,7 @@ class MoveInfo:
     next_speed: float = 0.0
     remaining_distance: float = 0.0
     decel_distance: float = 0.0
-    endfunc: Callable[["Game", Any], None] | None = None
+    endfunc: Callable[["Game", "Edict"], None] | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -216,7 +216,7 @@ class Link:
     def __init__(self) -> None:
         self.prev: Link | None = None
         self.next: Link | None = None
-        self.owner: Any = None  # the entity this link is in (the C's STRUCT_FROM_LINK)
+        self.owner: Edict | None = None  # the entity this link is in (the C's STRUCT_FROM_LINK)
 
 
 class GameClient:
@@ -310,7 +310,7 @@ class GameClient:
 
         self.respawn_time: float = 0.0  # can respawn after it
 
-        self.chase_target: Any = None  # the player chased
+        self.chase_target: Edict | None = None  # the player chased
         self.update_chase = False  # the chase needs an update
 
 

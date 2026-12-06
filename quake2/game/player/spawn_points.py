@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from quake2.game import utils
+from quake2.game.edict import Edict
 from quake2.game.entities import misc
 from quake2.game.player import client
 from quake2.game.state import FRAMETIME
@@ -30,7 +31,7 @@ UNNAMED_SPAWNS = (("mine1", "mintro"), ("mine2", "mine1"), ("mine3", "mine2a"),
                   ("waste2", "waste1"), ("city2", "city2NL"))
 
 
-def fix_coop_spots(game: "Game", self: Any) -> None:
+def fix_coop_spots(game: "Game", self: Edict) -> None:
     """Gives a coop spot the name of the start it's by (an ugly fix of some maps)."""
     if self is None:
         return
@@ -47,7 +48,7 @@ def fix_coop_spots(game: "Game", self: Any) -> None:
             return
 
 
-def create_coop_spots(game: "Game", self: Any) -> None:
+def create_coop_spots(game: "Game", self: Edict) -> None:
     """Security has no coop spots: three by the jail."""
     if self is None or not client.mapname_is(game, "security"):
         return
@@ -61,7 +62,7 @@ def create_coop_spots(game: "Game", self: Any) -> None:
         spot.s.angles[1] = 90
 
 
-def _create_unnamed_spawnpoint(game: "Game", self: Any, mapname: str, spotname: str) -> None:
+def _create_unnamed_spawnpoint(game: "Game", self: Edict, mapname: str, spotname: str) -> None:
     if not client.mapname_is(game, mapname):
         return
     if not self.targetname or not caseless_equal(self.targetname, spotname):
@@ -74,7 +75,7 @@ def _create_unnamed_spawnpoint(game: "Game", self: Any, mapname: str, spotname: 
     spot.s.angles[1] = self.s.angles[1]
 
 
-def create_unnamed_spawn(game: "Game", self: Any) -> None:
+def create_unnamed_spawn(game: "Game", self: Edict) -> None:
     """Some maps have no unnamed start, where a map loaded from the console
     starts the player: one where the previous map's would put them."""
     if self is None:
@@ -83,7 +84,7 @@ def create_unnamed_spawn(game: "Game", self: Any) -> None:
         _create_unnamed_spawnpoint(game, self, mapname, spotname)
 
 
-def spawn_info_player_start(game: "Game", self: Any) -> None:
+def spawn_info_player_start(game: "Game", self: Edict) -> None:
     """QUAKED info_player_start (1 0 0) (-16 -16 -24) (16 16 32): a level's start."""
     if self is None:
         return
@@ -94,7 +95,7 @@ def spawn_info_player_start(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_info_player_deathmatch(game: "Game", self: Any) -> None:
+def spawn_info_player_deathmatch(game: "Game", self: Edict) -> None:
     """QUAKED info_player_deathmatch (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
@@ -104,7 +105,7 @@ def spawn_info_player_deathmatch(game: "Game", self: Any) -> None:
     misc.spawn_misc_teleporter_dest(game, self)
 
 
-def spawn_info_player_coop(game: "Game", self: Any) -> None:
+def spawn_info_player_coop(game: "Game", self: Edict) -> None:
     """QUAKED info_player_coop (1 0 1) (-16 -16 -24) (16 16 32)."""
     if self is None:
         return
@@ -116,11 +117,11 @@ def spawn_info_player_coop(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_info_player_intermission(game: "Game", self: Any) -> None:
+def spawn_info_player_intermission(game: "Game", self: Edict) -> None:
     """QUAKED info_player_intermission (1 0 1) (-16 -16 -24) (16 16 32)."""
 
 
-def players_range_from_spot(game: "Game", spot: Any) -> float:
+def players_range_from_spot(game: "Game", spot: Edict) -> float:
     """The distance to the nearest living player."""
     if spot is None:
         return 0.0
@@ -134,11 +135,11 @@ def players_range_from_spot(game: "Game", spot: Any) -> float:
     return best
 
 
-def _deathmatch_spots(game: "Game", spot: Any = None) -> Any:
+def _deathmatch_spots(game: "Game", spot: Edict | None = None) -> Edict | None:
     return utils.find(game, spot, "classname", "info_player_deathmatch")
 
 
-def select_random_deathmatch_spawn_point(game: "Game") -> Any:
+def select_random_deathmatch_spawn_point(game: "Game") -> Edict | None:
     """A random spot, but not the two nearest a player (with more than two)."""
     spot = spot1 = spot2 = None
     range1 = range2 = 99999
@@ -170,7 +171,7 @@ def select_random_deathmatch_spawn_point(game: "Game") -> Any:
         selection -= 1
 
 
-def select_farthest_deathmatch_spawn_point(game: "Game") -> Any:
+def select_farthest_deathmatch_spawn_point(game: "Game") -> Edict | None:
     best_spot = None
     best_distance = 0
     spot = None
@@ -182,13 +183,13 @@ def select_farthest_deathmatch_spawn_point(game: "Game") -> Any:
     return best_spot or _deathmatch_spots(game)
 
 
-def select_deathmatch_spawn_point(game: "Game") -> Any:
+def select_deathmatch_spawn_point(game: "Game") -> Edict | None:
     if int(game.dmflags.value) & DF_SPAWN_FARTHEST:
         return select_farthest_deathmatch_spawn_point(game)
     return select_random_deathmatch_spawn_point(game)
 
 
-def select_coop_spawn_point(game: "Game", ent: Any) -> Any:
+def select_coop_spawn_point(game: "Game", ent: Edict) -> Edict | None:
     """The nth coop spot named for the spawn point, for the nth player; the
     first player takes the normal start."""
     if ent is None:
@@ -207,7 +208,7 @@ def select_coop_spawn_point(game: "Game", ent: Any) -> Any:
                 return spot
 
 
-def _single_player_start(game: "Game") -> Any:
+def _single_player_start(game: "Game") -> Edict | None:
     """The start named for the spawn point (an unnamed one without a spawn point)."""
     spawnpoint = game.persistent.spawnpoint
     spot = None
@@ -224,7 +225,7 @@ def _single_player_start(game: "Game") -> Any:
     return spot
 
 
-def select_spawn_point(game: "Game", ent: Any, origin: Any, angles: Any) -> None:
+def select_spawn_point(game: "Game", ent: Edict, origin: Any, angles: Any) -> None:
     vectors.vector_clear(origin)
     vectors.vector_clear(angles)
     if ent is None:

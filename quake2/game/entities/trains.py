@@ -4,10 +4,10 @@ the elevators that send them to a corner.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from quake2.game import utils
-from quake2.game.edict import MOVETYPE_PUSH, SOLID_BSP, SVF_NOCLIENT
+from quake2.game.edict import MOVETYPE_PUSH, SOLID_BSP, SVF_NOCLIENT, Edict
 from quake2.game.entities.movers import (
     PATH_TELEPORT,
     STATE_TOP,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from quake2.game.main import Game
 
 
-def train_blocked(game: "Game", self: Any, other: Any) -> None:
+def train_blocked(game: "Game", self: Edict, other: Edict) -> None:
     if crush_debris(game, self, other):
         return
     if game.level.time < self.touch_debounce_time or not self.dmg:
@@ -38,7 +38,7 @@ def train_blocked(game: "Game", self: Any, other: Any) -> None:
     crush(game, self, other, self.dmg)
 
 
-def train_wait(game: "Game", self: Any) -> None:
+def train_wait(game: "Game", self: Edict) -> None:
     """At a path corner: fire its pathtarget, then wait or go on."""
     corner = self.target_ent
     if corner.pathtarget:
@@ -63,7 +63,7 @@ def train_wait(game: "Game", self: Any) -> None:
         train_next(game, self)
 
 
-def _train_move_to(game: "Game", self: Any, corner: Any) -> None:
+def _train_move_to(game: "Game", self: Edict, corner: Edict) -> None:
     # the train's corner (its mins) goes to the path corner
     dest = ORIGIN.copy()
     vectors.vector_subtract(corner.s.origin, self.mins, dest)
@@ -74,7 +74,7 @@ def _train_move_to(game: "Game", self: Any, corner: Any) -> None:
     self.spawnflags |= TRAIN_START_ON
 
 
-def train_next(game: "Game", self: Any) -> None:
+def train_next(game: "Game", self: Edict) -> None:
     first = True
     while True:
         if not self.target:
@@ -103,11 +103,11 @@ def train_next(game: "Game", self: Any) -> None:
     _train_move_to(game, self, corner)
 
 
-def _train_resume(game: "Game", self: Any) -> None:
+def _train_resume(game: "Game", self: Edict) -> None:
     _train_move_to(game, self, self.target_ent)
 
 
-def func_train_find(game: "Game", self: Any) -> None:
+def func_train_find(game: "Game", self: Edict) -> None:
     """The train at its first corner; it starts unless something triggers
     it."""
     if not self.target:
@@ -129,7 +129,7 @@ def func_train_find(game: "Game", self: Any) -> None:
         self.activator = self
 
 
-def train_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def train_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not activator:
         return
     self.activator = activator
@@ -145,7 +145,7 @@ def train_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
         train_next(game, self)
 
 
-def spawn_func_train(game: "Game", self: Any) -> None:
+def spawn_func_train(game: "Game", self: Edict) -> None:
     self.movetype = MOVETYPE_PUSH
     self.s.angles[:] = 0
     self.blocked = train_blocked
@@ -174,7 +174,7 @@ def spawn_func_train(game: "Game", self: Any) -> None:
         game.gi.dprintf("func_train without a target at %s\n", utils.vtos(self.absmin))
 
 
-def trigger_elevator_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def trigger_elevator_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     """Send the train to the user's pathtarget, if it's standing."""
     if not other:
         return
@@ -194,7 +194,7 @@ def trigger_elevator_use(game: "Game", self: Any, other: Any, activator: Any) ->
     _train_resume(game, train)
 
 
-def trigger_elevator_init(game: "Game", self: Any) -> None:
+def trigger_elevator_init(game: "Game", self: Edict) -> None:
     if not self.target:
         game.gi.dprintf("trigger_elevator has no target\n")
         return
@@ -209,6 +209,6 @@ def trigger_elevator_init(game: "Game", self: Any) -> None:
     self.svflags = SVF_NOCLIENT
 
 
-def spawn_trigger_elevator(game: "Game", self: Any) -> None:
+def spawn_trigger_elevator(game: "Game", self: Edict) -> None:
     self.think = trigger_elevator_init
     self.nextthink = game.level.time + FRAMETIME

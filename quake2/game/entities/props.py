@@ -25,6 +25,7 @@ from quake2.game.edict import (
     SVF_DEADMONSTER,
     SVF_MONSTER,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.entities import trains
 from quake2.game.monsters import common
@@ -33,6 +34,7 @@ from quake2.game.monsters.info import AI_GOOD_GUY, AI_NOSTEP
 from quake2.game.random_numbers import crandom
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.effects import EF_GIB, EF_ROCKET, RF_FRAMELERP, RF_NOSHADOW, RF_TRANSLUCENT
 from quake2.shared.game_api import ATTN_NORM, CHAN_BODY
 
@@ -53,7 +55,7 @@ EASTERCHICK2_FRAMES = (287, 248)
 BLACKHOLE_FRAMES = (19, 0)
 
 
-def _loop_frames(game: "Game", self: Any, frames: tuple[int, int]) -> None:
+def _loop_frames(game: "Game", self: Edict, frames: tuple[int, int]) -> None:
     # on to the last frame, then back
     last, restart = frames
     if self.s.frame + 1 < last:
@@ -63,7 +65,7 @@ def _loop_frames(game: "Game", self: Any, frames: tuple[int, int]) -> None:
     self.nextthink = game.level.time + FRAMETIME
 
 
-def _prop(game: "Game", ent: Any, mins: tuple[int, int, int], maxs: tuple[int, int, int],
+def _prop(game: "Game", ent: Edict, mins: tuple[int, int, int], maxs: tuple[int, int, int],
           model: str,
           solid: int = SOLID_BBOX) -> None:
     # a still model
@@ -74,7 +76,8 @@ def _prop(game: "Game", ent: Any, mins: tuple[int, int, int], maxs: tuple[int, i
     ent.s.modelindex = game.gi.modelindex(model)
 
 
-def barrel_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def barrel_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                 surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     if not other.groundentity or other.groundentity is self:
@@ -85,13 +88,13 @@ def barrel_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> 
     m_move.walk_move(game, self, utils.vector_to_yaw(v), 20 * ratio * FRAMETIME)
 
 
-def _barrel_chunk(game: "Game", self: Any, model: str, speed: float, org: Any) -> None:
+def _barrel_chunk(game: "Game", self: Edict, model: str, speed: float, org: Any) -> None:
     for i in range(3):
         org[i] = self.s.origin[i] + crandom(game) * self.size[i]
     gibs.throw_debris(game, self, model, speed, org)
 
 
-def barrel_explode(game: "Game", self: Any) -> None:
+def barrel_explode(game: "Game", self: Edict) -> None:
     if not self:
         return
     org = [0, 0, 0]
@@ -124,7 +127,7 @@ def barrel_explode(game: "Game", self: Any) -> None:
         gibs.become_explosion1(game, self)
 
 
-def barrel_delay(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def barrel_delay(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                  point: Any) -> None:
     if not self or not attacker:
         return
@@ -134,7 +137,7 @@ def barrel_delay(game: "Game", self: Any, inflictor: Any, attacker: Any, damage:
     self.activator = attacker
 
 
-def spawn_misc_explobox(game: "Game", self: Any) -> None:
+def spawn_misc_explobox(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -163,23 +166,23 @@ def spawn_misc_explobox(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def misc_blackhole_use(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def misc_blackhole_use(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if ent:
         utils.free_edict(game, ent)
 
 
-def misc_blackhole_think(game: "Game", self: Any) -> None:
+def misc_blackhole_think(game: "Game", self: Edict) -> None:
     if self:
         _loop_frames(game, self, BLACKHOLE_FRAMES)
 
 
-def misc_blackhole_transparent(game: "Game", ent: Any) -> None:
+def misc_blackhole_transparent(game: "Game", ent: Edict) -> None:
     ent.s.renderfx = RF_TRANSLUCENT | RF_NOSHADOW
     ent.prethink = None
     game.gi.linkentity(ent)
 
 
-def spawn_misc_blackhole(game: "Game", ent: Any) -> None:
+def spawn_misc_blackhole(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     _prop(game, ent, (-64, -64, 0), (64, 64, 8), "models/objects/black/tris.md2", SOLID_NOT)
@@ -191,12 +194,12 @@ def spawn_misc_blackhole(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def misc_eastertank_think(game: "Game", self: Any) -> None:
+def misc_eastertank_think(game: "Game", self: Edict) -> None:
     if self:
         _loop_frames(game, self, EASTERTANK_FRAMES)
 
 
-def _easter(game: "Game", ent: Any, mins: tuple[int, int, int], model: str, frames: tuple[int,
+def _easter(game: "Game", ent: Edict, mins: tuple[int, int, int], model: str, frames: tuple[int,
                                                                                           int],
             think: Any) -> None:
     _prop(game, ent, mins, (32, 32, 32), model)
@@ -206,35 +209,35 @@ def _easter(game: "Game", ent: Any, mins: tuple[int, int, int], model: str, fram
     game.gi.linkentity(ent)
 
 
-def spawn_misc_eastertank(game: "Game", ent: Any) -> None:
+def spawn_misc_eastertank(game: "Game", ent: Edict) -> None:
     if ent:
         _easter(game, ent, (-32, -32, -16), "models/monsters/tank/tris.md2", EASTERTANK_FRAMES,
                 misc_eastertank_think)
 
 
-def misc_easterchick_think(game: "Game", self: Any) -> None:
+def misc_easterchick_think(game: "Game", self: Edict) -> None:
     if self:
         _loop_frames(game, self, EASTERCHICK_FRAMES)
 
 
-def spawn_misc_easterchick(game: "Game", ent: Any) -> None:
+def spawn_misc_easterchick(game: "Game", ent: Edict) -> None:
     if ent:
         _easter(game, ent, (-32, -32, 0), "models/monsters/bitch/tris.md2", EASTERCHICK_FRAMES,
                 misc_easterchick_think)
 
 
-def misc_easterchick2_think(game: "Game", self: Any) -> None:
+def misc_easterchick2_think(game: "Game", self: Edict) -> None:
     if self:
         _loop_frames(game, self, EASTERCHICK2_FRAMES)
 
 
-def spawn_misc_easterchick2(game: "Game", ent: Any) -> None:
+def spawn_misc_easterchick2(game: "Game", ent: Edict) -> None:
     if ent:
         _easter(game, ent, (-32, -32, 0), "models/monsters/bitch/tris.md2", EASTERCHICK2_FRAMES,
                 misc_easterchick2_think)
 
 
-def commander_body_think(game: "Game", self: Any) -> None:
+def commander_body_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.s.frame + 1 < 24:
@@ -247,7 +250,7 @@ def commander_body_think(game: "Game", self: Any) -> None:
                       ATTN_NORM, 0)
 
 
-def commander_body_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def commander_body_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     self.think = commander_body_think
@@ -256,14 +259,14 @@ def commander_body_use(game: "Game", self: Any, other: Any, activator: Any) -> N
                   ATTN_NORM, 0)
 
 
-def commander_body_drop(game: "Game", self: Any) -> None:
+def commander_body_drop(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_TOSS
     self.s.origin[2] += 2
 
 
-def commander_body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def commander_body_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                        point: Any) -> None:
     """With g_commanderbody_nogod, Yamagi's: it can be gibbed."""
     if not self or self.health > self.gib_health:
@@ -279,7 +282,7 @@ def commander_body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, d
     self.deadflag = DEAD_DEAD
 
 
-def spawn_monster_commander_body(game: "Game", self: Any) -> None:
+def spawn_monster_commander_body(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_NONE
@@ -304,14 +307,14 @@ def spawn_monster_commander_body(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + 5 * FRAMETIME
 
 
-def misc_banner_think(game: "Game", ent: Any) -> None:
+def misc_banner_think(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.s.frame = (ent.s.frame + 1) % 16
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_misc_banner(game: "Game", ent: Any) -> None:
+def spawn_misc_banner(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.movetype = MOVETYPE_NONE
@@ -323,7 +326,7 @@ def spawn_misc_banner(game: "Game", ent: Any) -> None:
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def misc_deadsoldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def misc_deadsoldier_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                          point: Any) -> None:
     if not self or self.health > -80:
         return
@@ -334,7 +337,7 @@ def misc_deadsoldier_die(game: "Game", self: Any, inflictor: Any, attacker: Any,
     gibs.throw_head(game, self, "models/objects/gibs/head2/tris.md2", damage, GIB_ORGANIC)
 
 
-def spawn_misc_deadsoldier(game: "Game", ent: Any) -> None:
+def spawn_misc_deadsoldier(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if game.deathmatch.value:
@@ -360,19 +363,19 @@ def _trains() -> Any:
     return trains
 
 
-def _flyby_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def _flyby_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     trains = _trains()
     self.svflags &= ~SVF_NOCLIENT
     self.use = trains.train_use
     trains.train_use(game, self, other, activator)
 
 
-def misc_viper_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def misc_viper_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     if self and other and activator:
         _flyby_use(game, self, other, activator)
 
 
-def _flyby(game: "Game", ent: Any, model: str, use: Any) -> None:
+def _flyby(game: "Game", ent: Edict, model: str, use: Any) -> None:
     if not ent.speed:
         ent.speed = 300
     ent.movetype = MOVETYPE_PUSH
@@ -388,7 +391,7 @@ def _flyby(game: "Game", ent: Any, model: str, use: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def spawn_misc_viper(game: "Game", ent: Any) -> None:
+def spawn_misc_viper(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if not ent.target:
@@ -398,13 +401,14 @@ def spawn_misc_viper(game: "Game", ent: Any) -> None:
     _flyby(game, ent, "models/ships/viper/tris.md2", misc_viper_use)
 
 
-def spawn_misc_bigviper(game: "Game", ent: Any) -> None:
+def spawn_misc_bigviper(game: "Game", ent: Edict) -> None:
     """The big viper of Paul's intro, standing still."""
     _prop(game, ent, (-176, -120, -24), (176, 120, 72), "models/ships/bigviper/tris.md2")
     game.gi.linkentity(ent)
 
 
-def misc_viper_bomb_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def misc_viper_bomb_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                          surf: CollisionSurface | None) -> None:
     if not self:
         return
     utils.use_targets(game, self, self.activator)
@@ -413,7 +417,7 @@ def misc_viper_bomb_touch(game: "Game", self: Any, other: Any, plane: Any, surf:
     gibs.become_explosion2(game, self)
 
 
-def misc_viper_bomb_prethink(game: "Game", self: Any) -> None:
+def misc_viper_bomb_prethink(game: "Game", self: Edict) -> None:
     """A falling bomb noses down and spins."""
     if not self:
         return
@@ -429,7 +433,7 @@ def misc_viper_bomb_prethink(game: "Game", self: Any) -> None:
     self.s.angles[2] = roll + 10
 
 
-def misc_viper_bomb_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def misc_viper_bomb_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self or not activator:
         return
     self.solid = SOLID_BBOX
@@ -447,7 +451,7 @@ def misc_viper_bomb_use(game: "Game", self: Any, other: Any, activator: Any) -> 
     vectors.vector_copy(viper.moveinfo.dir, self.moveinfo.dir)
 
 
-def spawn_misc_viper_bomb(game: "Game", self: Any) -> None:
+def spawn_misc_viper_bomb(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_NONE
@@ -462,12 +466,12 @@ def spawn_misc_viper_bomb(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def misc_strogg_ship_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def misc_strogg_ship_use(game: "Game", self: Edict, other: Edict, activator: Edict) -> None:
     if self and activator:
         _flyby_use(game, self, other, activator)
 
 
-def spawn_misc_strogg_ship(game: "Game", ent: Any) -> None:
+def spawn_misc_strogg_ship(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if not ent.target:
@@ -477,7 +481,7 @@ def spawn_misc_strogg_ship(game: "Game", ent: Any) -> None:
     _flyby(game, ent, "models/ships/strogg1/tris.md2", misc_strogg_ship_use)
 
 
-def misc_satellite_dish_think(game: "Game", self: Any) -> None:
+def misc_satellite_dish_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.s.frame += 1
@@ -485,7 +489,8 @@ def misc_satellite_dish_think(game: "Game", self: Any) -> None:
         self.nextthink = game.level.time + FRAMETIME
 
 
-def misc_satellite_dish_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def misc_satellite_dish_use(game: "Game", self: Edict, other: Edict,
+                            activator: Edict | None) -> None:
     if not self:
         return
     self.s.frame = 0
@@ -493,7 +498,7 @@ def misc_satellite_dish_use(game: "Game", self: Any, other: Any, activator: Any)
     self.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_misc_satellite_dish(game: "Game", ent: Any) -> None:
+def spawn_misc_satellite_dish(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     _prop(game, ent, (-64, -64, 0), (64, 64, 128), "models/objects/satellite/tris.md2")
@@ -501,24 +506,24 @@ def spawn_misc_satellite_dish(game: "Game", ent: Any) -> None:
     game.gi.linkentity(ent)
 
 
-def _mine_light(game: "Game", ent: Any, model: str) -> None:
+def _mine_light(game: "Game", ent: Edict, model: str) -> None:
     ent.movetype = MOVETYPE_NONE
     ent.solid = SOLID_BBOX
     ent.s.modelindex = game.gi.modelindex(model)
     game.gi.linkentity(ent)
 
 
-def spawn_light_mine1(game: "Game", ent: Any) -> None:
+def spawn_light_mine1(game: "Game", ent: Edict) -> None:
     if ent:
         _mine_light(game, ent, "models/objects/minelite/light1/tris.md2")
 
 
-def spawn_light_mine2(game: "Game", ent: Any) -> None:
+def spawn_light_mine2(game: "Game", ent: Edict) -> None:
     if ent:
         _mine_light(game, ent, "models/objects/minelite/light2/tris.md2")
 
 
-def _misc_gib(game: "Game", ent: Any, model: str) -> None:
+def _misc_gib(game: "Game", ent: Edict, model: str) -> None:
     game.gi.setmodel(ent, model)
     ent.solid = SOLID_BBOX
     ent.s.effects |= EF_GIB
@@ -533,16 +538,16 @@ def _misc_gib(game: "Game", ent: Any, model: str) -> None:
     game.gi.linkentity(ent)
 
 
-def spawn_misc_gib_arm(game: "Game", ent: Any) -> None:
+def spawn_misc_gib_arm(game: "Game", ent: Edict) -> None:
     if ent:
         _misc_gib(game, ent, "models/objects/gibs/arm/tris.md2")
 
 
-def spawn_misc_gib_leg(game: "Game", ent: Any) -> None:
+def spawn_misc_gib_leg(game: "Game", ent: Edict) -> None:
     if ent:
         _misc_gib(game, ent, "models/objects/gibs/leg/tris.md2")
 
 
-def spawn_misc_gib_head(game: "Game", ent: Any) -> None:
+def spawn_misc_gib_head(game: "Game", ent: Edict) -> None:
     if ent:
         _misc_gib(game, ent, "models/objects/gibs/head/tris.md2")

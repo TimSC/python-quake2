@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 import numpy as np
 
 from quake2.game import commands, edict, items
+from quake2.game.edict import GameClient
 from quake2.game.player import client as p_client
 from quake2.game.savegame import layout
 from quake2.game.savegame.tables import fields, functions, names
@@ -560,11 +561,11 @@ def _incompatibility(header: dict[str, str], save_ver: int) -> str | None:
     return None
 
 
-def _write_client(game: "Game", f: BinaryIO, client: Any) -> None:
+def _write_client(game: "Game", f: BinaryIO, client: GameClient) -> None:
     _write_struct(game, f, client, _copy(game, client, CLIENT.layout), CLIENT)
 
 
-def _sanitize_client(game: "Game", client: Any) -> None:
+def _sanitize_client(game: "Game", client: GameClient) -> None:
     for pers in (client.pers, client.resp.coop_respawn):
         pers.userinfo = pers.userinfo[:MAX_INFO_STRING - 1]
         pers.netname = pers.netname[:NETNAME_SIZE - 1]
@@ -573,7 +574,7 @@ def _sanitize_client(game: "Game", client: Any) -> None:
     client.flood_whenhead = 0
 
 
-def _read_client(game: "Game", f: BinaryIO, client: Any, save_ver: int) -> None:
+def _read_client(game: "Game", f: BinaryIO, client: GameClient, save_ver: int) -> None:
     _read_struct(game, f, client, CLIENT, save_ver)
     _sanitize_client(game, client)
     if save_ver < 3:

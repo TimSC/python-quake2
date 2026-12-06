@@ -19,6 +19,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import flipper_frames
@@ -43,49 +44,49 @@ sounds = Sounds(pain1="flipper/flppain1.wav", pain2="flipper/flppain2.wav",
 FLIPPER_RUN_SPEED = 24
 
 
-def flipper_idle(game: "Game", self: Any) -> None:
+def flipper_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def flipper_stand(game: "Game", self: Any) -> None:
+def flipper_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_stand
 
 
-def flipper_run_loop(game: "Game", self: Any) -> None:
+def flipper_run_loop(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_run_loop
 
 
-def flipper_run(game: "Game", self: Any) -> None:
+def flipper_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_run_start
 
 
-def flipper_search(game: "Game", self: Any) -> None:
+def flipper_search(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.search, 1, ATTN_NORM, 0)
 
 
-def flipper_walk(game: "Game", self: Any) -> None:
+def flipper_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_walk
 
 
-def flipper_start_run(game: "Game", self: Any) -> None:
+def flipper_start_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_start_run
 
 
-def flipper_bite(game: "Game", self: Any) -> None:
+def flipper_bite(game: "Game", self: Edict) -> None:
     if not self:
         return
     aim = np.zeros((3,), dtype=np.float32)
@@ -93,19 +94,19 @@ def flipper_bite(game: "Game", self: Any) -> None:
     fire_hit(game, self, aim, 5, 0)
 
 
-def flipper_preattack(game: "Game", self: Any) -> None:
+def flipper_preattack(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.chomp, 1, ATTN_NORM, 0)
 
 
-def flipper_melee(game: "Game", self: Any) -> None:
+def flipper_melee(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = flipper_move_attack
 
 
-def flipper_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def flipper_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -125,7 +126,7 @@ def flipper_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) 
         self.monsterinfo.currentmove = flipper_move_pain2
 
 
-def flipper_dead(game: "Game", self: Any) -> None:
+def flipper_dead(game: "Game", self: Edict) -> None:
     p = np.zeros((3,), dtype=np.float32)
     if not self:
         return
@@ -141,13 +142,13 @@ def flipper_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def flipper_sight(game: "Game", self: Any, other: Any) -> None:
+def flipper_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def flipper_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def flipper_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                 point: Any) -> None:
     # check for gib
     if not self:
@@ -171,7 +172,7 @@ def flipper_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: 
     self.monsterinfo.currentmove = flipper_move_death
 
 
-def spawn_monster_flipper(game: "Game", self: Any) -> None:
+def spawn_monster_flipper(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

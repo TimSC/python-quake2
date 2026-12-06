@@ -27,11 +27,13 @@ from quake2.game.edict import (
     SOLID_NOT,
     SOLID_TRIGGER,
     SVF_NOCLIENT,
+    Edict,
 )
 from quake2.game.monsters.info import AI_COMBAT_POINT, AI_STAND_GROUND
 from quake2.game.random_numbers import crandom
 from quake2.game.state import FRAMETIME
 from quake2.shared import vectors
+from quake2.shared.collision import CollisionSurface, Plane
 from quake2.shared.contents import MASK_MONSTERSOLID
 from quake2.shared.effects import (
     EF_ANIM_ALL,
@@ -63,21 +65,22 @@ ANIMATED = 2  # an object's or explosive's
 ANIMATED_FAST = 4
 
 
-def use_areaportal(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def use_areaportal(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     ent.count ^= 1  # open, or close
     game.gi.set_area_portal_state(ent.style, ent.count)
 
 
-def spawn_func_areaportal(game: "Game", ent: Any) -> None:
+def spawn_func_areaportal(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.use = use_areaportal
     ent.count = 0  # always closed at the start
 
 
-def path_corner_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def path_corner_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                      surf: CollisionSurface | None) -> None:
     if not self or not other:
         return
     if other.movetarget is not self or other.enemy:
@@ -109,7 +112,7 @@ def path_corner_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
         other.ideal_yaw = utils.vector_to_yaw(v)
 
 
-def spawn_path_corner(game: "Game", self: Any) -> None:
+def spawn_path_corner(game: "Game", self: Edict) -> None:
     if not self:
         return
     if not self.targetname:
@@ -124,7 +127,7 @@ def spawn_path_corner(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def _combat_activator(other: Any) -> Any:
+def _combat_activator(other: Edict) -> Edict:
     # the player the monster is after, or else the monster
     for candidate in (other.enemy, other.oldenemy, other.activator):
         if candidate and candidate.client:
@@ -132,7 +135,8 @@ def _combat_activator(other: Any) -> Any:
     return other
 
 
-def point_combat_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def point_combat_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                       surf: CollisionSurface | None) -> None:
     if not self or not other or other.movetarget is not self:
         return
     info = other.monsterinfo
@@ -164,7 +168,7 @@ def point_combat_touch(game: "Game", self: Any, other: Any, plane: Any, surf: An
         self.target = target
 
 
-def spawn_point_combat(game: "Game", self: Any) -> None:
+def spawn_point_combat(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -178,14 +182,14 @@ def spawn_point_combat(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def viewthing_think(game: "Game", ent: Any) -> None:
+def viewthing_think(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     ent.s.frame = (ent.s.frame + 1) % 7
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_viewthing(game: "Game", ent: Any) -> None:
+def spawn_viewthing(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     game.gi.dprintf("viewthing spawned\n")
@@ -200,13 +204,13 @@ def spawn_viewthing(game: "Game", ent: Any) -> None:
     ent.think = viewthing_think
 
 
-def spawn_info_null(game: "Game", self: Any) -> None:
+def spawn_info_null(game: "Game", self: Edict) -> None:
     """A point for the spotlights to aim at."""
     if self:
         utils.free_edict(game, self)
 
 
-def spawn_info_notnull(game: "Game", self: Any) -> None:
+def spawn_info_notnull(game: "Game", self: Edict) -> None:
     """A point for the lightning to aim at."""
     if not self:
         return
@@ -214,11 +218,11 @@ def spawn_info_notnull(game: "Game", self: Any) -> None:
     vectors.vector_copy(self.s.origin, self.absmax)
 
 
-def _light_style(game: "Game", self: Any, on: bool) -> None:
+def _light_style(game: "Game", self: Edict, on: bool) -> None:
     game.gi.configstring(CS_LIGHTS + self.style, "m" if on else "a")
 
 
-def light_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def light_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     if self.spawnflags & START_OFF:
@@ -229,7 +233,7 @@ def light_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
         self.spawnflags |= START_OFF
 
 
-def spawn_light(game: "Game", self: Any) -> None:
+def spawn_light(game: "Game", self: Edict) -> None:
     if not self:
         return
     # none in deathmatch: they'd send messages to everyone
@@ -241,7 +245,7 @@ def spawn_light(game: "Game", self: Any) -> None:
         _light_style(game, self, not self.spawnflags & START_OFF)
 
 
-def func_wall_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_wall_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     if self.solid == SOLID_NOT:
@@ -256,14 +260,14 @@ def func_wall_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
         self.use = None
 
 
-def _animated(self: Any, slow: int, fast: int) -> None:
+def _animated(self: Edict, slow: int, fast: int) -> None:
     if self.spawnflags & slow:
         self.s.effects |= EF_ANIM_ALL
     if self.spawnflags & fast:
         self.s.effects |= EF_ANIM_ALLFAST
 
 
-def spawn_func_wall(game: "Game", self: Any) -> None:
+def spawn_func_wall(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_PUSH
@@ -288,7 +292,8 @@ def spawn_func_wall(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def func_object_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def func_object_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                      surf: CollisionSurface | None) -> None:
     # it squashes only what it falls on
     if not plane or plane.normal[2] < 1.0 or other.takedamage == DAMAGE_NO:
         return
@@ -296,14 +301,14 @@ def func_object_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any
                          0, MOD_CRUSH)
 
 
-def func_object_release(game: "Game", self: Any) -> None:
+def func_object_release(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_TOSS
     self.touch = func_object_touch
 
 
-def func_object_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_object_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self:
         return
     self.solid = SOLID_BSP
@@ -313,7 +318,7 @@ def func_object_use(game: "Game", self: Any, other: Any, activator: Any) -> None
     func_object_release(game, self)
 
 
-def spawn_func_object(game: "Game", self: Any) -> None:
+def spawn_func_object(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.setmodel(self, self.model)
@@ -336,7 +341,7 @@ def spawn_func_object(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def _chunks(game: "Game", self: Any, origin: Any, size: Any, count: int, model: str,
+def _chunks(game: "Game", self: Edict, origin: Any, size: Any, count: int, model: str,
             speed: float) -> None:
     chunk_origin = [0, 0, 0]
     for _ in range(count):
@@ -345,8 +350,8 @@ def _chunks(game: "Game", self: Any, origin: Any, size: Any, count: int, model: 
         gibs.throw_debris(game, self, model, speed, chunk_origin)
 
 
-def func_explosive_explode(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
-                           point: Any) -> None:
+def func_explosive_explode(game: "Game", self: Edict, inflictor: Edict, attacker: Edict,
+                           damage: int, point: Any) -> None:
     if not self or not inflictor or not attacker:
         return
     origin = [0, 0, 0]
@@ -376,11 +381,11 @@ def func_explosive_explode(game: "Game", self: Any, inflictor: Any, attacker: An
         utils.free_edict(game, self)
 
 
-def func_explosive_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_explosive_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     func_explosive_explode(game, self, self, other, self.health, ORIGIN)
 
 
-def func_explosive_spawn(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_explosive_spawn(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     self.solid = SOLID_BSP
     self.svflags &= ~SVF_NOCLIENT
     self.use = None
@@ -388,7 +393,7 @@ def func_explosive_spawn(game: "Game", self: Any, other: Any, activator: Any) ->
     game.gi.linkentity(self)
 
 
-def spawn_func_explosive(game: "Game", self: Any) -> None:
+def spawn_func_explosive(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
@@ -415,7 +420,8 @@ def spawn_func_explosive(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def teleporter_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any) -> None:
+def teleporter_touch(game: "Game", self: Edict, other: Edict, plane: Plane | None,
+                     surf: CollisionSurface | None) -> None:
     if not self or not other or not other.client:
         return
     dest = utils.find(game, None, "targetname", self.target)
@@ -446,7 +452,7 @@ def teleporter_touch(game: "Game", self: Any, other: Any, plane: Any, surf: Any)
     gi.linkentity(other)
 
 
-def spawn_misc_teleporter(game: "Game", ent: Any) -> None:
+def spawn_misc_teleporter(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if not ent.target:
@@ -473,7 +479,7 @@ def spawn_misc_teleporter(game: "Game", ent: Any) -> None:
     gi.linkentity(trigger)
 
 
-def spawn_misc_teleporter_dest(game: "Game", ent: Any) -> None:
+def spawn_misc_teleporter_dest(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     game.gi.setmodel(ent, "models/objects/dmspot/tris.md2")

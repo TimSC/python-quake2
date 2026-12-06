@@ -7,11 +7,11 @@ spawn table the spawn function.
 Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from quake2.game import utils
 from quake2.game.api import SVC_TEMP_ENTITY
-from quake2.game.edict import MOVETYPE_STEP, SOLID_BBOX
+from quake2.game.edict import MOVETYPE_STEP, SOLID_BBOX, Edict
 from quake2.game.monsters import boss32_frames
 from quake2.game.state import FRAMETIME
 from quake2.shared.effects import TempEvent
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from quake2.game.main import Game
 
 
-def boss3_use(game: "Game", ent: Any, other: Any, activator: Any) -> None:
+def boss3_use(game: "Game", ent: Edict, other: Edict, activator: Edict | None) -> None:
     if not ent:
         return
     gi = game.gi
@@ -32,7 +32,7 @@ def boss3_use(game: "Game", ent: Any, other: Any, activator: Any) -> None:
     utils.free_edict(game, ent)
 
 
-def boss3_stand_think(game: "Game", ent: Any) -> None:
+def boss3_stand_think(game: "Game", ent: Edict) -> None:
     if not ent:
         return
     if ent.s.frame == boss32_frames.FRAME_stand260:
@@ -42,7 +42,7 @@ def boss3_stand_think(game: "Game", ent: Any) -> None:
     ent.nextthink = game.level.time + FRAMETIME
 
 
-def spawn_monster_boss3_stand(game: "Game", self: Any) -> None:
+def spawn_monster_boss3_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:

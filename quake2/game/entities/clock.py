@@ -7,12 +7,13 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import math
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from quake2.game import utils
 from quake2.game.edict import (
     MOVETYPE_PUSH,
     SOLID_BSP,
+    Edict,
 )
 
 if TYPE_CHECKING:
@@ -55,7 +56,7 @@ def _character_frame(c: str) -> int:
     return TARGET_CHAR_BLANK
 
 
-def spawn_target_character(game: "Game", self: Any) -> None:
+def spawn_target_character(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.movetype = MOVETYPE_PUSH
@@ -65,7 +66,7 @@ def spawn_target_character(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def _show_string(master: Any, text: str | None) -> None:
+def _show_string(master: Edict, text: str | None) -> None:
     # each character of the team shows its place in the string
     length = len(text) if text else 0
     ent = master
@@ -76,15 +77,15 @@ def _show_string(master: Any, text: str | None) -> None:
         ent = ent.teamchain
 
 
-def target_string_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def target_string_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     _show_string(self.teammaster, self.message)
 
 
-def spawn_target_string(game: "Game", self: Any) -> None:
+def spawn_target_string(game: "Game", self: Edict) -> None:
     self.use = target_string_use
 
 
-def _clock_reset(self: Any) -> None:
+def _clock_reset(self: Edict) -> None:
     if not self:
         return
     self.activator = None
@@ -116,11 +117,11 @@ def _clock_time_of_day(size: int) -> str:
     return f"{now.tm_hour:2d}:{now.tm_min:02d}:{now.tm_sec:02d}"[:size - 1]
 
 
-def ent_is_target_string(ent: Any) -> bool:
+def ent_is_target_string(ent: Edict | None) -> bool:
     return bool(ent and ent.inuse and ent.classname and ent.classname == "target_string")
 
 
-def _clock_string(game: "Game", self: Any) -> bool:
+def _clock_string(game: "Game", self: Edict) -> bool:
     # the clock's target_string, found again if it went
     if ent_is_target_string(self.enemy):
         return True
@@ -131,7 +132,7 @@ def _clock_string(game: "Game", self: Any) -> bool:
     return True
 
 
-def func_clock_think(game: "Game", self: Any) -> None:
+def func_clock_think(game: "Game", self: Edict) -> None:
     if not self:
         return
     flags = self.spawnflags
@@ -164,7 +165,7 @@ def func_clock_think(game: "Game", self: Any) -> None:
     self.nextthink = game.level.time + 1
 
 
-def func_clock_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
+def func_clock_use(game: "Game", self: Edict, other: Edict, activator: Edict | None) -> None:
     if not self or not self.think:
         return
     if not self.spawnflags & FUNC_CLOCK_SF_MULUSE:
@@ -175,7 +176,7 @@ def func_clock_use(game: "Game", self: Any, other: Any, activator: Any) -> None:
     self.think(game, self)
 
 
-def spawn_func_clock(game: "Game", self: Any) -> None:
+def spawn_func_clock(game: "Game", self: Edict) -> None:
     if not self:
         return
     origin = utils.vtos(self.s.origin)

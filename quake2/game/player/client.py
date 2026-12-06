@@ -33,6 +33,8 @@ from quake2.game.edict import (
     SOLID_NOT,
     ClientPersistent,
     ClientRespawn,
+    Edict,
+    GameClient,
 )
 from quake2.game.monsters import ai
 from quake2.game.monsters.info import PNOISE_SELF
@@ -81,11 +83,11 @@ def mapname_is(game: "Game", name: str) -> bool:
     return caseless_equal(game.level.mapname, name)
 
 
-def number(game: "Game", ent: Any) -> int:
+def number(game: "Game", ent: Edict) -> int:
     return game.edicts.index(ent)
 
 
-def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
+def _muzzle_flash(game: "Game", ent: Edict, flash: int) -> None:
     gi = game.gi
     gi.write_byte(SVC_MUZZLEFLASH)
     gi.write_short(number(game, ent))
@@ -93,7 +95,7 @@ def _muzzle_flash(game: "Game", ent: Any, flash: int) -> None:
     gi.multicast(ent.s.origin, Multicast.PVS)
 
 
-def _stuff(game: "Game", ent: Any, text: str) -> None:
+def _stuff(game: "Game", ent: Edict, text: str) -> None:
     gi = game.gi
     gi.write_byte(SVC_STUFFTEXT)
     gi.write_string(text)
@@ -112,11 +114,11 @@ def _count_spectators(game: "Game") -> int:
                if edicts[i].inuse and edicts[i].client.pers.spectator)
 
 
-def player_edicts(game: "Game") -> list[Any]:
+def player_edicts(game: "Game") -> list[Edict]:
     return [game.edicts[i] for i in range(1, int(game.maxclients.value) + 1)]
 
 
-def init_client_persistant(game: "Game", client: Any) -> None:
+def init_client_persistant(game: "Game", client: GameClient) -> None:
     """A new player's state: the blaster and full health."""
     if client is None:
         return
@@ -135,7 +137,7 @@ def init_client_persistant(game: "Game", client: Any) -> None:
     pers.connected = True
 
 
-def init_client_resp(game: "Game", client: Any) -> None:
+def init_client_resp(game: "Game", client: GameClient) -> None:
     if client is None:
         return
     client.resp = ClientRespawn()
@@ -161,7 +163,7 @@ def save_client_data(game: "Game") -> None:
             pers.score = ent.client.resp.score
 
 
-def _fetch_client_ent_data(game: "Game", ent: Any) -> None:
+def _fetch_client_ent_data(game: "Game", ent: Edict) -> None:
     pers = ent.client.pers
     ent.health = pers.health
     ent.max_health = pers.max_health
@@ -170,7 +172,7 @@ def _fetch_client_ent_data(game: "Game", ent: Any) -> None:
         ent.client.resp.score = pers.score
 
 
-def respawn(game: "Game", self: Any) -> None:
+def respawn(game: "Game", self: Edict) -> None:
     """In coop and deathmatch a new player at a spawn point; in single player
     the load game menu."""
     if self is None:
@@ -189,13 +191,13 @@ def respawn(game: "Game", self: Any) -> None:
     self.client.respawn_time = game.level.time
 
 
-def _refuse_spectator_change(game: "Game", ent: Any, message: str, spectator: bool) -> None:
+def _refuse_spectator_change(game: "Game", ent: Edict, message: str, spectator: bool) -> None:
     game.gi.cprintf(ent, PRINT_HIGH, message)
     ent.client.pers.spectator = spectator
     _stuff(game, ent, f"spectator {int(spectator)}\n")
 
 
-def spectator_respawn(game: "Game", ent: Any) -> None:
+def spectator_respawn(game: "Game", ent: Edict) -> None:
     """Joins the spectators or the game (the spectator userinfo changed), if the
     password and the spectator limit allow."""
     if ent is None:
@@ -235,7 +237,7 @@ def _clamped_fov(game: "Game", userinfo: str) -> int:
     return min(fov, 160)
 
 
-def put_client_in_server(game: "Game", ent: Any) -> None:
+def put_client_in_server(game: "Game", ent: Edict) -> None:
     """Puts the player at a spawn point, its state new but what it keeps."""
     if ent is None:
         return
@@ -343,7 +345,7 @@ def put_client_in_server(game: "Game", ent: Any) -> None:
     p_weapon.change_weapon(game, ent)
 
 
-def _client_begin_deathmatch(game: "Game", ent: Any) -> None:
+def _client_begin_deathmatch(game: "Game", ent: Edict) -> None:
     utils.init_edict(game, ent)
     init_client_resp(game, ent.client)
     put_client_in_server(game, ent)
@@ -355,7 +357,7 @@ def _client_begin_deathmatch(game: "Game", ent: Any) -> None:
     p_view.view.end_server_frame(game, ent)  # the view's state valid
 
 
-def client_begin(game: "Game", ent: Any) -> None:
+def client_begin(game: "Game", ent: Edict) -> None:
     """The client is in: the player spawns (or takes its body from a save)."""
     if ent is None:
         return
@@ -383,7 +385,7 @@ def client_begin(game: "Game", ent: Any) -> None:
     p_view.view.end_server_frame(game, ent)
 
 
-def client_userinfo_changed(game: "Game", ent: Any, userinfo: str | None) -> None:
+def client_userinfo_changed(game: "Game", ent: Edict, userinfo: str | None) -> None:
     """The name, spectator, skin, fov and hand from the userinfo (None: the kept one)."""
     if ent is None:
         return
@@ -413,7 +415,7 @@ def _refused(userinfo: str, reason: str) -> tuple[bool, str]:
     return False, set_value_for_key(userinfo, "rejmsg", reason)
 
 
-def client_connect(game: "Game", ent: Any, userinfo: str) -> tuple[bool, str]:
+def client_connect(game: "Game", ent: Edict, userinfo: str) -> tuple[bool, str]:
     """Whether the client may join, and its userinfo (with the reason, rejmsg,
     when it may not)."""
     if ent is None or userinfo is None:
@@ -443,7 +445,7 @@ def client_connect(game: "Game", ent: Any, userinfo: str) -> tuple[bool, str]:
     return True, userinfo
 
 
-def client_disconnect(game: "Game", ent: Any) -> None:
+def client_disconnect(game: "Game", ent: Edict) -> None:
     if ent is None or not ent.client:
         return
     game.gi.bprintf(PRINT_HIGH, f"{ent.client.pers.netname} disconnected\n")
@@ -457,7 +459,7 @@ def client_disconnect(game: "Game", ent: Any) -> None:
     game.gi.configstring(CS_PLAYERSKINS + number(game, ent) - 1, "")
 
 
-def _pmove_trace(game: "Game", ent: Any, start: Any, mins: Any, maxs: Any, end: Any) -> Any:
+def _pmove_trace(game: "Game", ent: Edict, start: Any, mins: Any, maxs: Any, end: Any) -> Any:
     """The movement's traces for the player ent: the dead go through other
     bodies."""
     mask = MASK_PLAYERSOLID if ent.health > 0 else MASK_DEADSOLID
@@ -483,12 +485,12 @@ def _pmove_changed(state: Any, old: Any) -> bool:
             or state.pm_type != old.pm_type or state.gravity != old.gravity)
 
 
-def _set_cmd_angles(client: Any, ucmd: Any) -> None:
+def _set_cmd_angles(client: GameClient, ucmd: Any) -> None:
     for axis in range(3):
         client.resp.cmd_angles[axis] = short_to_angle(ucmd.angles[axis])
 
 
-def _move(game: "Game", ent: Any, ucmd: Any) -> None:
+def _move(game: "Game", ent: Edict, ucmd: Any) -> None:
     """Runs the player's movement, then touches what it moved into."""
     client = ent.client
     pm = Pmove()
@@ -550,7 +552,7 @@ def _move(game: "Game", ent: Any, ucmd: Any) -> None:
             other.touch(game, other, ent, None, None)
 
 
-def client_think(game: "Game", ent: Any, ucmd: Any) -> None:
+def client_think(game: "Game", ent: Edict, ucmd: Any) -> None:
     """A command from the player: its movement, the buttons, the weapon, the
     spectators' chase cameras."""
     if ent is None or not ucmd:
@@ -604,7 +606,7 @@ def client_think(game: "Game", ent: Any, ucmd: Any) -> None:
             chase.update_chase_cam(game, other)
 
 
-def client_begin_server_frame(game: "Game", ent: Any) -> None:
+def client_begin_server_frame(game: "Game", ent: Edict) -> None:
     """Before the frame's entities run: the weapon (if no command ran it), the
     respawn after death, and the trail."""
     if ent is None or game.level.intermissiontime:

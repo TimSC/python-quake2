@@ -21,7 +21,7 @@ from quake2.game import (
     spawn,
     utils,
 )
-from quake2.game.edict import FL_FLY, FL_SWIM
+from quake2.game.edict import FL_FLY, FL_SWIM, Edict
 from quake2.game.monsters import ai, common
 from quake2.game.monsters.info import EnemyCheck
 from quake2.game.player import client as p_client
@@ -42,7 +42,7 @@ class Game:
     def __init__(self) -> None:
         self.gi = api.GameImports()
         self.exports = api.GameExports()
-        self.edicts: Any = None
+        self.edicts: list[Edict] = []
         # kept across levels, and in the save games' game file
         self.persistent = GameLocals()
         self.level = LevelLocals()
@@ -164,7 +164,7 @@ def get_game_api(imports: Any) -> Any:
     return exports
 
 
-def _players(game: "Game") -> list[Any]:
+def _players(game: "Game") -> list[Edict]:
     return game.edicts[1:int(game.maxclients.value) + 1]
 
 
@@ -175,7 +175,7 @@ def client_end_server_frames(game: "Game") -> None:
             p_view.view.end_server_frame(game, ent)
 
 
-def create_target_changelevel(game: "Game", map_name: str | None) -> Any:
+def create_target_changelevel(game: "Game", map_name: str | None) -> Edict | None:
     """A changelevel to a map, for the end of a deathmatch level."""
     if map_name is None:
         return None

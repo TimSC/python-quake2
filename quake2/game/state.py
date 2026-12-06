@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from quake2.game.edict import Edict, GameClient
 from quake2.shared.vectors import zero_vector
 
 GAMEVERSION = "baseq2"
@@ -48,7 +49,7 @@ class GameLocals:
     helpmessage1: str = ""
     helpmessage2: str = ""
     helpchanged: int = 0  # the help icon flashes while not 0; the sound for 1 to 3
-    clients: Any = None  # [maxclients]
+    clients: list[GameClient] | None = None  # [maxclients]
     # for coop respawns; not in level, which a save game's restore overwrites
     spawnpoint: str = ""
     # latched cvars
@@ -75,12 +76,12 @@ class LevelLocals:
     exitintermission: int = 0
     intermission_origin: np.ndarray = field(default_factory=zero_vector)
     intermission_angle: np.ndarray = field(default_factory=zero_vector)
-    sight_client: Any = None  # changed each frame, for coop
-    sight_entity: Any = None
+    sight_client: Edict | None = None  # changed each frame, for coop
+    sight_entity: Edict | None = None
     sight_entity_framenum: int = 0
-    sound_entity: Any = None
+    sound_entity: Edict | None = None
     sound_entity_framenum: int = 0
-    sound2_entity: Any = None
+    sound2_entity: Edict | None = None
     sound2_entity_framenum: int = 0
     pic_health: int = 0
     total_secrets: int = 0
@@ -89,7 +90,7 @@ class LevelLocals:
     found_goals: int = 0
     total_monsters: int = 0
     killed_monsters: int = 0
-    current_entity: Any = None  # the entity run_frame is running
+    current_entity: Edict | None = None  # the entity run_frame is running
     body_que: int = 0  # dead bodies
     power_cubes: int = 0  # for coop
 

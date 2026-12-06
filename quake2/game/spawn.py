@@ -10,13 +10,13 @@ import importlib
 import math
 import re
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from q2data import FormatError
 from q2data import entities as q2entities
 from q2data.entities import Entity
 from quake2.game import edict, items, utils
-from quake2.game.edict import FL_TEAMSLAVE, MOVETYPE_PUSH
+from quake2.game.edict import FL_TEAMSLAVE, MOVETYPE_PUSH, Edict
 from quake2.game.player import client as p_client
 from quake2.game.player import death
 from quake2.game.player import trail as p_trail
@@ -156,7 +156,7 @@ SPAWNS: dict[str, tuple[str, str]] = {
     "turret_base": ("entities.turret", "spawn_turret_base"),
     "turret_driver": ("entities.turret", "spawn_turret_driver"),
 }
-_spawn_functions: dict[str, Callable[["Game", Any], None]] = {}
+_spawn_functions: dict[str, Callable[["Game", Edict], None]] = {}
 
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 SKILL_FLAGS = ((SKILL_EASY, SPAWNFLAG_NOT_EASY),
@@ -167,7 +167,7 @@ NOT_FLAGS = (SPAWNFLAG_NOT_EASY | SPAWNFLAG_NOT_MEDIUM | SPAWNFLAG_NOT_HARD
              | SPAWNFLAG_NOT_COOP | SPAWNFLAG_NOT_DEATHMATCH)
 
 
-def _spawn_function(classname: str) -> Callable[["Game", Any], None] | None:
+def _spawn_function(classname: str) -> Callable[["Game", Edict], None] | None:
     if not _spawn_functions:
         for name, (module, function) in SPAWNS.items():
             module_object = importlib.import_module(f"quake2.game.{module}")
@@ -175,7 +175,7 @@ def _spawn_function(classname: str) -> Callable[["Game", Any], None] | None:
     return _spawn_functions.get(classname)
 
 
-def call_spawn(game: "Game", ent: Any) -> None:
+def call_spawn(game: "Game", ent: Edict) -> None:
     """Spawn an entity as its class: an item, or by its spawn function."""
     if not ent:
         return
@@ -212,7 +212,7 @@ def new_string(text: str | None) -> str | None:
     return "".join(out)
 
 
-def parse_field(game: "Game", key: str, value: str, ent: Any) -> None:
+def parse_field(game: "Game", key: str, value: str, ent: Edict) -> None:
     """A key of the map's entity: a spawn temporary (game.spawn_temp) or
     a field of the entity, by its type."""
     if not ent or value is None or key is None:
@@ -256,7 +256,7 @@ def parse_field(game: "Game", key: str, value: str, ent: Any) -> None:
         vector[2] = 0
 
 
-def load_fields(game: "Game", entity: Entity, ent: Any) -> None:
+def load_fields(game: "Game", entity: Entity, ent: Edict) -> None:
     """Sets an edict's fields (and the spawn temporaries) from an entity's
     keys. An empty entity is cleared."""
     reset(game.spawn_temp)
@@ -268,7 +268,7 @@ def load_fields(game: "Game", entity: Entity, ent: Any) -> None:
         ent.clear()
 
 
-def _team_members(ent: Any) -> bool:
+def _team_members(ent: Edict) -> bool:
     return bool(ent.inuse and ent.team and not ent.flags & FL_TEAMSLAVE)
 
 
@@ -298,7 +298,7 @@ def find_teams(game: "Game") -> None:
     game.gi.dprintf("%i teams with %i entities.\n", teams, members)
 
 
-def _inhibited(game: "Game", ent: Any) -> bool:
+def _inhibited(game: "Game", ent: Edict) -> bool:
     # left out of deathmatch, or of this skill
     if game.deathmatch.value:
         return bool(ent.spawnflags & SPAWNFLAG_NOT_DEATHMATCH)
@@ -478,7 +478,7 @@ LIGHT_STYLES = {
 }
 
 
-def spawn_worldspawn(game: "Game", self: Any) -> None:
+def spawn_worldspawn(game: "Game", self: Edict) -> None:
     """The world: the level's name, sky, music, gravity and status bar, and
     the precaches every level has.
 

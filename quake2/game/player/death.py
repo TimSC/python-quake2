@@ -58,6 +58,7 @@ from quake2.game.edict import (
     DEAD_DEAD,
     FL_POWER_ARMOR,
     MOVETYPE_TOSS,
+    Edict,
 )
 from quake2.game.item_flags import DROPPED_PLAYER_ITEM, IT_KEY
 from quake2.game.player import client, frames
@@ -127,34 +128,34 @@ DEATH_ANIMATIONS = ((frames.FRAME_death101, frames.FRAME_death106),
                     (frames.FRAME_death301, frames.FRAME_death308))
 
 
-def player_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def player_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     """The pain is the view's, at the frame's end (damage_feedback)."""
 
 
-def _gender(ent: Any) -> str:
+def _gender(ent: Edict) -> str:
     return value_for_key(ent.client.pers.userinfo, "gender")
 
 
-def is_female(ent: Any) -> bool:
+def is_female(ent: Edict) -> bool:
     if ent is None or not ent.client:
         return False
     gender = _gender(ent)
     return "crakhor" in gender or gender[:1] in ("f", "F")
 
 
-def is_neutral(ent: Any) -> bool:
+def is_neutral(ent: Edict) -> bool:
     if ent is None or not ent.client:
         return False
     gender = _gender(ent)
     return "crakhor" not in gender and gender[:1] not in ("f", "F", "m", "M")
 
 
-def _pronoun(ent: Any, message: str) -> str:
+def _pronoun(ent: Edict, message: str) -> str:
     neutral, female, male = PRONOUNS[message]
     return message.format(neutral if is_neutral(ent) else female if is_female(ent) else male)
 
 
-def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> None:
+def client_obituary(game: "Game", self: Edict, inflictor: Edict, attacker: Edict | None) -> None:
     """Who killed whom, to everyone, and the frags (in coop and deathmatch)."""
     gi = game.gi
     deathmatch = int(game.deathmatch.value)
@@ -193,7 +194,7 @@ def client_obituary(game: "Game", self: Any, inflictor: Any, attacker: Any) -> N
         self.client.resp.score -= 1
 
 
-def toss_client_weapon(game: "Game", self: Any) -> None:
+def toss_client_weapon(game: "Game", self: Edict) -> None:
     """In deathmatch the dead drop their weapon, and the quad (DF_QUAD_DROP)."""
     if self is None or not int(game.deathmatch.value):
         return
@@ -221,7 +222,8 @@ def toss_client_weapon(game: "Game", self: Any) -> None:
         drop.think = utils.free_edict
 
 
-def look_at_killer(game: "Game", self: Any, inflictor: Any, attacker: Any) -> None:
+def look_at_killer(game: "Game", self: Edict, inflictor: Edict | None,
+                   attacker: Edict | None) -> None:
     """Turns the dead player's view to the killer (or what killed them)."""
     if self is None:
         return
@@ -245,7 +247,7 @@ def look_at_killer(game: "Game", self: Any, inflictor: Any, attacker: Any) -> No
         self.client.killer_yaw += 360
 
 
-def player_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def player_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
                point: Any) -> None:
     if self is None or inflictor is None or attacker is None:
         return
@@ -311,7 +313,7 @@ def init_body_queue(game: "Game") -> None:
             utils.spawn(game).classname = "bodyque"
 
 
-def body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def body_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
              point: Any) -> None:
     if self is None or self.health >= GIB_HEALTH:
         return
@@ -324,7 +326,7 @@ def body_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int
     self.takedamage = DAMAGE_NO
 
 
-def copy_to_body_queue(game: "Game", ent: Any) -> None:
+def copy_to_body_queue(game: "Game", ent: Edict) -> None:
     """Leaves the player's body behind, in the next of the queue's bodies."""
     level = game.level
     body = game.edicts[int(game.maxclients.value) + level.body_que + 1]

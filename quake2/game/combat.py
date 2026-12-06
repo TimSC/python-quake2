@@ -39,6 +39,7 @@ from quake2.game.edict import (
     MOVETYPE_PUSH,
     MOVETYPE_STOP,
     SVF_MONSTER,
+    Edict,
 )
 from quake2.game.item_flags import POWER_ARMOR_NONE, POWER_ARMOR_SCREEN
 from quake2.game.monsters import ai, common
@@ -74,11 +75,11 @@ KNOCKBACK_SCALE = 500.0
 ROCKET_JUMP_SCALE = 1600.0  # a player's own knockback: rocket jumps
 
 
-def _clear_shot(game: "Game", start: Any, end: Any, inflictor: Any) -> Any:
+def _clear_shot(game: "Game", start: Any, end: Any, inflictor: Edict) -> Any:
     return game.gi.trace(start, ORIGIN, ORIGIN, end, inflictor, MASK_SOLID)
 
 
-def can_damage(game: "Game", target: Any, inflictor: Any) -> bool:
+def can_damage(game: "Game", target: Edict, inflictor: Edict) -> bool:
     """Whether the inflictor can hurt the target directly: nothing solid
     between them (explosions and melee)."""
     if not target or not inflictor:
@@ -103,7 +104,7 @@ def can_damage(game: "Game", target: Any, inflictor: Any) -> bool:
     return False
 
 
-def killed(game: "Game", target: Any, inflictor: Any, attacker: Any, damage: int,
+def killed(game: "Game", target: Edict, inflictor: Edict, attacker: Edict, damage: int,
            point: Any) -> None:
     if not target or not inflictor or not attacker:
         return
@@ -135,7 +136,7 @@ def spawn_damage(game: "Game", kind: int, origin: Any, normal: Any) -> None:
     gi.multicast(origin, Multicast.PVS)
 
 
-def _power_armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int,
+def _power_armor_saves(game: "Game", ent: Edict, point: Any, normal: Any, damage: int,
                        dflags: int) -> int:
     """How much of the damage the power armor (a player's, using cells, or a
     monster's) takes."""
@@ -189,7 +190,7 @@ def _power_armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: 
     return saved
 
 
-def _armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int, sparks: int,
+def _armor_saves(game: "Game", ent: Edict, point: Any, normal: Any, damage: int, sparks: int,
                  dflags: int) -> int:
     """How much of the damage a player's armor takes (rounded up), at most
     what's left of it."""
@@ -210,7 +211,7 @@ def _armor_saves(game: "Game", ent: Any, point: Any, normal: Any, damage: int, s
     return saved
 
 
-def _get_angry(game: "Game", target: Any, enemy: Any) -> None:
+def _get_angry(game: "Game", target: Edict, enemy: Edict) -> None:
     # the player it was after is kept for later
     if target.enemy and target.enemy.client:
         target.oldenemy = target.enemy
@@ -219,7 +220,7 @@ def _get_angry(game: "Game", target: Any, enemy: Any) -> None:
         ai.found_target(game, target)
 
 
-def react_to_damage(game: "Game", target: Any, attacker: Any) -> None:
+def react_to_damage(game: "Game", target: Edict, attacker: Edict) -> None:
     """A hurt monster turns on whoever hurt it: a player always; a monster of
     its kind of movement but another class (not those that spray); one that
     meant to hurt it; or else whoever that one is after."""
@@ -260,7 +261,7 @@ def react_to_damage(game: "Game", target: Any, attacker: Any) -> None:
         _get_angry(game, target, attacker.enemy)
 
 
-def _knockback(target: Any, direction: Any, knockback: float, scale: float) -> None:
+def _knockback(target: Edict, direction: Any, knockback: float, scale: float) -> None:
     if not knockback:
         return
     mass = float(MIN_MASS) if target.mass < MIN_MASS else float(target.mass)
@@ -270,7 +271,9 @@ def _knockback(target: Any, direction: Any, knockback: float, scale: float) -> N
     vectors.vector_add(target.velocity, push, target.velocity)
 
 
-def _friendly_fire(game: "Game", target: Any, attacker: Any, damage: int, mod: int) -> tuple[int,
+def _friendly_fire(
+        game: "Game", target: Edict, attacker: Edict, damage: int,
+        mod: int) -> tuple[int,
                                                                                              int]:
     # with teams in deathmatch, and in coop, teammates aren't hurt (with
     # no friendly fire), or the death is marked friendly fire; but one can
@@ -285,7 +288,7 @@ def _friendly_fire(game: "Game", target: Any, attacker: Any, damage: int, mod: i
     return damage, mod
 
 
-def _pain(game: "Game", target: Any, attacker: Any, knockback: int, take: int) -> None:
+def _pain(game: "Game", target: Edict, attacker: Edict, knockback: int, take: int) -> None:
     client = target.client
     if target.svflags & SVF_MONSTER:
         react_to_damage(game, target, attacker)
@@ -301,7 +304,7 @@ def _pain(game: "Game", target: Any, attacker: Any, knockback: int, take: int) -
         target.pain(game, target, attacker, knockback, take)
 
 
-def deal_damage(game: "Game", target: Any, inflictor: Any, attacker: Any, direction: Any,
+def deal_damage(game: "Game", target: Edict, inflictor: Edict, attacker: Edict, direction: Any,
                 point: Any,
                 normal: Any, damage: int, knockback: int, dflags: int, mod: int) -> None:
     """Hurt an entity: the knockback, then god mode, invulnerability, power
@@ -374,8 +377,8 @@ def deal_damage(game: "Game", target: Any, inflictor: Any, attacker: Any, direct
         vectors.vector_copy(point, client.damage_from)
 
 
-def deal_radius_damage(game: "Game", inflictor: Any, attacker: Any, damage: float, ignore: Any,
-                       radius: float, mod: int) -> None:
+def deal_radius_damage(game: "Game", inflictor: Edict, attacker: Edict | None, damage: float,
+                       ignore: Edict | None, radius: float, mod: int) -> None:
     """An explosion: everything within the radius that it can reach is hurt,
     less with distance from its centre; the attacker half as much."""
     if not inflictor or not attacker:

@@ -24,6 +24,7 @@ from quake2.game.edict import (
     MOVETYPE_TOSS,
     SOLID_BBOX,
     SVF_DEADMONSTER,
+    Edict,
 )
 from quake2.game.gibs import throw_gib, throw_head
 from quake2.game.monsters import ai, tank_frames
@@ -63,49 +64,49 @@ sounds = Sounds(pain="tank/tnkpain2.wav", thud="tank/tnkdeth2.wav", idle="tank/t
                 sight="tank/sight1.wav")
 
 
-def tank_sight(game: "Game", self: Any, other: Any) -> None:
+def tank_sight(game: "Game", self: Edict, other: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.sight, 1, ATTN_NORM, 0)
 
 
-def tank_footstep(game: "Game", self: Any) -> None:
+def tank_footstep(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.step, 1, ATTN_NORM, 0)
 
 
-def tank_thud(game: "Game", self: Any) -> None:
+def tank_thud(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_BODY, sounds.thud, 1, ATTN_NORM, 0)
 
 
-def tank_windup(game: "Game", self: Any) -> None:
+def tank_windup(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_WEAPON, sounds.windup, 1, ATTN_NORM, 0)
 
 
-def tank_idle(game: "Game", self: Any) -> None:
+def tank_idle(game: "Game", self: Edict) -> None:
     if not self:
         return
     game.gi.sound(self, CHAN_VOICE, sounds.idle, 1, ATTN_IDLE, 0)
 
 
-def tank_stand(game: "Game", self: Any) -> None:
+def tank_stand(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_stand
 
 
-def tank_walk(game: "Game", self: Any) -> None:
+def tank_walk(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_walk
 
 
-def tank_run(game: "Game", self: Any) -> None:
+def tank_run(game: "Game", self: Edict) -> None:
     if not self:
         return
     if self.enemy and self.enemy.client:
@@ -121,7 +122,7 @@ def tank_run(game: "Game", self: Any) -> None:
         self.monsterinfo.currentmove = tank_move_start_run
 
 
-def tank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> None:
+def tank_pain(game: "Game", self: Edict, other: Edict, kick: float, damage: int) -> None:
     if not self:
         return
     if self.health < (self.max_health / 2):
@@ -152,7 +153,7 @@ def tank_pain(game: "Game", self: Any, other: Any, kick: float, damage: int) -> 
         self.monsterinfo.currentmove = tank_move_pain3
 
 
-def tank_blaster(game: "Game", self: Any) -> None:
+def tank_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -174,11 +175,11 @@ def tank_blaster(game: "Game", self: Any) -> None:
     monster_fire_blaster(game, self, start, dir, 30, 800, flash_number, EF_BLASTER)
 
 
-def tank_strike(game: "Game", self: Any) -> None:
+def tank_strike(game: "Game", self: Edict) -> None:
     game.gi.sound(self, CHAN_WEAPON, sounds.strike, 1, ATTN_NORM, 0)
 
 
-def tank_rocket(game: "Game", self: Any) -> None:
+def tank_rocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     forward = np.zeros((3,), dtype=np.float32)
@@ -201,7 +202,7 @@ def tank_rocket(game: "Game", self: Any) -> None:
     monster_fire_rocket(game, self, start, dir, 50, 550, flash_number)
 
 
-def tank_machine_gun(game: "Game", self: Any) -> None:
+def tank_machine_gun(game: "Game", self: Edict) -> None:
     if not self:
         return
     dir = np.zeros((3,), dtype=np.float32)
@@ -229,7 +230,7 @@ def tank_machine_gun(game: "Game", self: Any) -> None:
                         DEFAULT_BULLET_VSPREAD, flash_number)
 
 
-def tank_reattack_blaster(game: "Game", self: Any) -> None:
+def tank_reattack_blaster(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.skill.value >= SKILL_HARD:
@@ -241,14 +242,14 @@ def tank_reattack_blaster(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = tank_move_attack_post_blast
 
 
-def tank_poststrike(game: "Game", self: Any) -> None:
+def tank_poststrike(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.enemy = None
     tank_run(game, self)
 
 
-def tank_refire_rocket(game: "Game", self: Any) -> None:
+def tank_refire_rocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     # Only on hard or nightmare
@@ -261,13 +262,13 @@ def tank_refire_rocket(game: "Game", self: Any) -> None:
     self.monsterinfo.currentmove = tank_move_attack_post_rocket
 
 
-def tank_doattack_rocket(game: "Game", self: Any) -> None:
+def tank_doattack_rocket(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.monsterinfo.currentmove = tank_move_attack_fire_rocket
 
 
-def tank_attack(game: "Game", self: Any) -> None:
+def tank_attack(game: "Game", self: Edict) -> None:
     if not self:
         return
     vec = np.zeros((3,), dtype=np.float32)
@@ -298,7 +299,7 @@ def tank_attack(game: "Game", self: Any) -> None:
             self.monsterinfo.currentmove = tank_move_attack_blast
 
 
-def tank_dead(game: "Game", self: Any) -> None:
+def tank_dead(game: "Game", self: Edict) -> None:
     if not self:
         return
     self.mins[:] = (-16, -16, -16)
@@ -309,7 +310,7 @@ def tank_dead(game: "Game", self: Any) -> None:
     game.gi.linkentity(self)
 
 
-def tank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int,
+def tank_die(game: "Game", self: Edict, inflictor: Edict, attacker: Edict, damage: int,
              point: Any) -> None:
     if not self:
         return
@@ -333,7 +334,7 @@ def tank_die(game: "Game", self: Any, inflictor: Any, attacker: Any, damage: int
     self.monsterinfo.currentmove = tank_move_death
 
 
-def spawn_monster_tank(game: "Game", self: Any) -> None:
+def spawn_monster_tank(game: "Game", self: Edict) -> None:
     if not self:
         return
     if game.deathmatch.value:
