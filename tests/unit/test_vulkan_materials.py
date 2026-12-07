@@ -119,6 +119,18 @@ def test_the_kinds_of_model_skins() -> None:
     assert materials["models/odd"].kind is MaterialKind.REGULAR
 
 
+def test_is_light_parses_as_a_bool_attribute() -> None:
+    materials = parse_materials(
+        b"textures/glow:\n\tis_light 1\n"
+        b"textures/plain:\n\tis_light 0\n"
+        b"textures/default:\n\tbase_factor 2\n",
+    )
+    assert materials["textures/glow"].is_light
+    assert not materials["textures/plain"].is_light
+    # Unset defaults to False, as Q2RTX's MATERIAL_FLAG_LIGHT starts clear.
+    assert not materials["textures/default"].is_light
+
+
 def test_packed_atlas_retains_roughness_and_metalness() -> None:
     from quake2.client.renderer.vulkan.mesh import world_mesh
     from quake2.client.renderer.vulkan.world import _world_data

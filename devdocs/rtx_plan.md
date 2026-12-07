@@ -763,6 +763,37 @@ done
     the views see. `build_light_lists` costs 0.712 s once per map load
     on base1 (1446 clusters), off the frame path; the demo timedemo was
     not rerun: the local data directory has no demo file.
+- **Model lights (CPU side).** The traced renderer can now pull the light
+    triangles out of a model, the way Q2RTX's `extract_model_lights`
+    (`models.c`) and `instance_model_lights` (`main.c`) do. A skin material
+    carrying Q2RTX's `is_light` flag (`MATERIAL_FLAG_LIGHT`) and an emissive
+    image emits from its triangles. The new
+    `quake2/client/renderer/vulkan/model_lights.py` ports the two CPU
+    stages: `extract_model_lights` counts a model's light triangles and
+    emits them as light polygons — the triangle's corners, the off-centre
+    lookup point from `cluster_points`, the emissive colour and the emissive
+    factor (the light texcoord region's area for a partially emissive map,
+    else 1) — refusing, warning and skipping the whole model on the
+    limitations its extraction cannot handle (a light material on a mesh
+    with more than one skin, more than one vertex-animation frame, or
+    skeletal animation); and `instance_model_lights` maps each light into
+    world space with the entity transform, gives it the cluster its
+    off-centre point lands in (`BSP_PointLeaf`, via `q2data`'s
+    `point_cluster`) and drops the ones in no cluster, capped at Q2RTX's
+    16384. `parse_materials` now reads `is_light`. The third stage —
+    `inject_model_lights` (`vertex_buffer.c`), which merges the instanced
+    lights into the per-cluster lists the shader samples — is not ported:
+    it needs the per-frame light-list upload this renderer builds once at
+    map load, and model lights only matter once model skins carry emissive
+    maps, so it lands with that work. On the current data no model skin is
+    flagged `is_light`, so the pipeline is a no-op.
+  - *Verification.* 1,113 unit tests pass, including 14 new model-light
+    tests (the extraction's counts, off-centre and emissive factor, the
+    three warn-and-skip limitations, and the instancing's transform,
+    cluster lookup, negative-cluster drop and cap) and one new `is_light`
+    parse test. mypy (strict over `q2data`) and Ruff are clean. It is a
+    no-op on the current data — no model skin is flagged `is_light` — so
+    there is no render diff to check.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -780,9 +811,11 @@ done
        preset, exposure). They are console commands for the `sun_*`,
        `physical_sky*` and `tm_*` cvars, so they need those cvars first.
   - *Lights.*
-    - Model lights: emissive skins (`*_light.tga`, `extract_model_lights`
-      in `models.c`), e.g. the health packs' glow and the weapons'
-      displays.
+    - Model lights are extracted and instanced (see the progress entry
+      above); what remains is `inject_model_lights`, merging them into the
+      per-cluster lists per frame. That lands with the model emissive maps
+      under Materials, since model lights only matter once model skins
+      carry them.
   - *Materials.*
     - Model skins with Q2RTX's normal, emissive and roughness/metal maps
       (`_n.tga`, `_light.tga`), as the world already has. Only the kind
@@ -793,8 +826,8 @@ done
     - Animated textures (`animate_materials.comp`: the texinfo chains
       that GL3 animates).
     - The remaining `.mat` keys, which `parse_materials` skips today:
-      `is_light`, `texture_mask` (alpha-tested
-      surfaces), `synth_emissive` and `emissive_threshold`.
+      `texture_mask` (alpha-tested surfaces), `synth_emissive` and
+      `emissive_threshold`.
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - water, glass and the translucent walls, with reflection and
       refraction (`reflect_refract.rgen`);

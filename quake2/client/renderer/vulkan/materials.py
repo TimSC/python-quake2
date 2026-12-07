@@ -44,6 +44,7 @@ class Material:
     default_radiance: float = 1.0
     bsp_radiance: bool = True
     light_styles: bool = True
+    is_light: bool = False
     roughness_override: float = -1.0
     metalness_factor: float = 1.0
     specular_factor: float = 1.0
@@ -97,7 +98,7 @@ def parse_materials(data: bytes) -> dict[str, Material]:
             current.chrome = value.upper() in {"CHROME", "CHROME_MODEL"}
             if value.upper() in MaterialKind:
                 current.kind = MaterialKind(value.upper())
-        elif key in {"bsp_radiance", "light_styles"} and value in {"0", "1"}:
+        elif key in {"bsp_radiance", "light_styles", "is_light"} and value in {"0", "1"}:
             setattr(current, key, value == "1")
     return definitions
 
