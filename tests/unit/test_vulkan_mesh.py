@@ -182,3 +182,24 @@ def test_bloom_switches_underwater_and_fades_out_when_resurfacing() -> None:
         [0.7 * wet.intensity + 0.3 * dry.intensity, 0.7 * wet.sigma + 0.3 * dry.sigma],
     )
     assert transition.sample(dry, wet, 1.3, False) == dry
+
+
+def test_tone_curve_parameters_are_postprocess_state() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        TONE_ROW,
+        HistoryMode,
+        PreviewCamera,
+        ToneCurve,
+        _frame_data,
+        _history_mode,
+    )
+
+    camera = PreviewCamera((0, 0, 0), (0, 0, 0))
+    before = _frame_data(camera, 640, 480, [])
+    after = before.copy()
+    settings = ToneCurve(display_range=64, knee=2, white_point=0, reinhard_mix=-1)
+    settings.write(after, -1.0)
+
+    np.testing.assert_allclose(after[TONE_ROW], [32, -12, 12, -1])
+    np.testing.assert_allclose(after[TONE_ROW + 1], [-1, 0.999, 1.001, 0])
+    assert _history_mode(after, before, True) == HistoryMode.STATIC

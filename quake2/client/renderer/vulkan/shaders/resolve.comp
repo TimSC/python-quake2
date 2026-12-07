@@ -21,6 +21,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 sun_color_bounce;
     vec4 display_settings;
     vec4 post_settings;
+    vec4 tone_curve;
+    vec4 tone_apply;
+    vec4 tone_adapt;
 };
 
 struct SurfaceSample {
@@ -138,7 +141,7 @@ void main() {
 
     // Only filter illumination. The center pixel keeps its original texture sample.
     vec3 radiance = center.emission.rgb + reflection + center.color.rgb * (lighting + center.color.w);
-    if (post_settings.x > 0.0) {
+    if (post_settings.x > 0.0 || tone_curve.x > 0.0) {
         // Leave space for the display pixels and optional upscaler's plane guides.
         int hdr = 2 * (size.x * size.y + index);
         vec3 linear = clamp(radiance, vec3(0.0), vec3(65504.0));

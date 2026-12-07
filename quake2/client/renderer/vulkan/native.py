@@ -53,7 +53,7 @@ from quake2.client.renderer.vulkan.swapchain import (
 )
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
-from quake2.client.renderer.vulkan.world import Bloom, BloomTransition, SunLight
+from quake2.client.renderer.vulkan.world import Bloom, BloomTransition, SunLight, ToneCurve
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
@@ -116,6 +116,17 @@ CVARS = (
     ("sun_bounce", "sun_bounce", "1.0", 0),
     ("exposure", "rtx_exposure", "0", CVAR_ARCHIVE),
     ("auto_exposure", "rtx_auto_exposure", "0", CVAR_ARCHIVE),
+    ("tone_curve", "rtx_tone_curve", "0", CVAR_ARCHIVE),
+    ("tone_range", "tm_dyn_range_stops", "7", 0),
+    ("tone_noise", "tm_noise_stops", "-12", 0),
+    ("tone_sigma", "tm_slope_blur_sigma", "12", 0),
+    ("tone_bias", "tm_exposure_bias", "-1", 0),
+    ("tone_knee", "tm_knee_start", "0.6", 0),
+    ("tone_white", "tm_white_point", "10", 0),
+    ("tone_reinhard", "tm_reinhard", "0.5", 0),
+    ("tone_up", "tm_exposure_speed_up", "2", 0),
+    ("tone_down", "tm_exposure_speed_down", "1", 0),
+    ("tone_noise_blend", "tm_noise_blend", "0.5", 0),
     ("low_percentile", "tm_low_percentile", "70", 0),
     ("high_percentile", "tm_high_percentile", "90", 0),
     ("bloom", "rtx_bloom", "0", CVAR_ARCHIVE),
@@ -165,6 +176,17 @@ class VkptCvars:
     sun_bounce: Any = None
     exposure: Any = None
     auto_exposure: Any = None
+    tone_curve: Any = None
+    tone_range: Any = None
+    tone_noise: Any = None
+    tone_sigma: Any = None
+    tone_bias: Any = None
+    tone_knee: Any = None
+    tone_white: Any = None
+    tone_reinhard: Any = None
+    tone_up: Any = None
+    tone_down: Any = None
+    tone_noise_blend: Any = None
     low_percentile: Any = None
     high_percentile: Any = None
     bloom: Any = None
@@ -864,6 +886,18 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 bloom = self.bloom_transition.sample(
                     dry, wet, refdef.time, bool(refdef.rdflags & RDF_UNDERWATER),
                 )
+            tone_curve = ToneCurve(
+                display_range=cvars.tone_range.value,
+                noise_floor=cvars.tone_noise.value,
+                slope_sigma=cvars.tone_sigma.value,
+                bias=cvars.tone_bias.value,
+                knee=cvars.tone_knee.value,
+                white_point=cvars.tone_white.value,
+                reinhard_mix=cvars.tone_reinhard.value,
+                speed_up=cvars.tone_up.value,
+                speed_down=cvars.tone_down.value,
+                noise_blend=cvars.tone_noise_blend.value,
+            ) if cvars.tone_curve.value else None
             self.trace_view(
                 refdef, 2, all_primary=True, sun=self._frame_sun(),
                 exposure=max(-8.0, min(8.0, cvars.exposure.value)),
@@ -871,6 +905,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 exposure_percentiles=(cvars.low_percentile.value, cvars.high_percentile.value),
                 lightstyles=refdef.lightstyles,
                 bloom=bloom,
+                tone_curve=tone_curve,
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")

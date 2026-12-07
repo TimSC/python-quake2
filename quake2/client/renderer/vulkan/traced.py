@@ -29,6 +29,7 @@ from quake2.client.renderer.vulkan.world import (
     BrushInstance,
     PreviewCamera,
     SunLight,
+    ToneCurve,
     WorldTracer,
     trace_size,
 )
@@ -282,6 +283,7 @@ class TracedWorld:
         exposure_percentiles: tuple[float, float] = (70.0, 90.0),
         lightstyles: Sequence[LightStyle] | None = None,
         bloom: Bloom | None = None,
+        tone_curve: ToneCurve | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size)."""
         tracer = self.tracer
@@ -289,7 +291,7 @@ class TracedWorld:
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
         display_size = (refdef.width, refdef.height) if self.upscale.value else None
         tracer.resize(width, height, output_size=display_size,
-                      bloom=bloom is not None and bloom.enabled)
+                      bloom=bloom is not None and bloom.enabled, tone_curve=tone_curve is not None)
         tracer.trace(
             refdef_camera(refdef),
             dynamic_lights(refdef),
@@ -304,4 +306,5 @@ class TracedWorld:
             exposure_percentiles=exposure_percentiles,
             lightstyles=lightstyles,
             bloom=bloom,
+            tone_curve=tone_curve,
         )

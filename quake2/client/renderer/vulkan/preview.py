@@ -14,7 +14,13 @@ from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
 from quake2.client.renderer.vulkan.materials import RtxMaterials
-from quake2.client.renderer.vulkan.world import SUBPIXEL_JITTER, Bloom, PreviewCamera, WorldTracer
+from quake2.client.renderer.vulkan.world import (
+    SUBPIXEL_JITTER,
+    Bloom,
+    PreviewCamera,
+    ToneCurve,
+    WorldTracer,
+)
 
 
 def spawn_camera(bsp: Bsp) -> PreviewCamera:
@@ -46,6 +52,7 @@ def main() -> int:
     parser.add_argument("--no-denoise", action="store_true", help="Show raw lighting")
     parser.add_argument("--bloom", type=float, default=0.0, help="HDR bloom blend strength")
     parser.add_argument("--bloom-sigma", type=float, default=0.037, help="Blur in render heights")
+    parser.add_argument("--tone-curve", action="store_true", help="Use the adaptive tone curve")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
     args = parser.parse_args()
@@ -69,8 +76,10 @@ def main() -> int:
                     device, lifetime, fs.read, bsp, *args.size, overrides=overrides
                 )
                 bloom = Bloom(args.bloom, args.bloom_sigma)
+                tone_curve = ToneCurve() if args.tone_curve else None
                 output_size = tuple(args.upscale) if args.upscale is not None else None
-                tracer.resize(*args.size, output_size=output_size, bloom=bloom.enabled)
+                tracer.resize(*args.size, output_size=output_size, bloom=bloom.enabled,
+                              tone_curve=tone_curve is not None)
                 frames = len(SUBPIXEL_JITTER) if tracer.upscale_groups is not None else 1
                 for _ in range(frames):
                     tracer.trace(
@@ -78,6 +87,7 @@ def main() -> int:
                         denoise=not args.no_denoise,
                         reflections=not args.no_reflections,
                         bloom=bloom,
+                        tone_curve=tone_curve,
                     )
                 Image.frombytes("RGBA", tracer.output_size, tracer.read_output()).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:

@@ -24,6 +24,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 sun_color_bounce;
     vec4 display_settings;
     vec4 post_settings;
+    vec4 tone_curve;
+    vec4 tone_apply;
+    vec4 tone_adapt;
     vec4 light_styles[64];
     vec4 triangles[];
 };

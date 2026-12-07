@@ -51,7 +51,9 @@ SKY_ROW = MATERIAL_ROW + 1
 SUN_ROW = SKY_ROW + 7
 DISPLAY_ROW = SUN_ROW + 2
 POST_ROW = DISPLAY_ROW + 1
-STYLE_ROW = POST_ROW + 1
+TONE_ROW = POST_ROW + 1
+STYLE_ROW = TONE_ROW + 3
+TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = (STYLE_ROW + MAX_LIGHTSTYLES // 4) * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
@@ -152,6 +154,30 @@ class BloomTransition:
         wet_amount = self.wet_fraction
         return Bloom(dry.intensity + wet_amount * (wet.intensity - dry.intensity),
                      dry.sigma + wet_amount * (wet.sigma - dry.sigma))
+
+
+@dataclass(frozen=True, slots=True)
+class ToneCurve:
+    """Q2RTX's SDR curve controls, in photographic stops where applicable."""
+
+    display_range: float = 7.0
+    noise_floor: float = -12.0
+    slope_sigma: float = 12.0
+    bias: float = -1.0
+    knee: float = 0.6
+    white_point: float = 10.0
+    reinhard_mix: float = 0.5
+    speed_up: float = 2.0
+    speed_down: float = 1.0
+    noise_blend: float = 0.5
+
+    def write(self, frame: np.ndarray, elapsed: float) -> None:
+        frame[TONE_ROW] = (max(0.01, min(32.0, self.display_range)), self.noise_floor,
+                           max(0.0, self.slope_sigma), elapsed)
+        frame[TONE_ROW + 1] = (self.bias, max(0.0, min(0.999, self.knee)),
+                               max(1.001, self.white_point), max(0.0, min(1.0, self.reinhard_mix)))
+        frame[TONE_ROW + 2, :3] = (max(0.0, self.speed_up), max(0.0, self.speed_down),
+                                   max(0.0, min(1.0, self.noise_blend)))
 
 
 def _frame_data(
@@ -346,6 +372,7 @@ class WorldTracer:
         self.output_size = (0, 0)
         self.upscale_groups: tuple[int, int, int] | None = None
         self.bloom_groups: tuple[int, int, int] | None = None
+        self.tone_enabled = False
         self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
@@ -447,6 +474,7 @@ class WorldTracer:
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
         self.bloom_shader = shaders / "bloom.spv"
+        self.tone_shader = shaders / "tone_curve.spv"
         self.exposure_shader = (shaders / "exposure.spv").read_bytes()
         self.upscale_shader = shaders / "upscale.spv"
         # Frame descriptors reference map buffers and must be released first.
@@ -484,11 +512,13 @@ class WorldTracer:
     def resize(
         self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
         bloom: bool = False,
+        tone_curve: bool = False,
     ) -> None:
         """Replace per-pixel buffers while keeping the static scene."""
         output_size = output_size or (width, height)
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
-                and bloom == (self.bloom_groups is not None)):
+                and bloom == (self.bloom_groups is not None)
+                and tone_curve == self.tone_enabled):
             return
         if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
@@ -506,8 +536,10 @@ class WorldTracer:
         quarter_pixels = quarter_width * quarter_height
         bloom_groups = (math.ceil(quarter_width / 8), math.ceil(quarter_height / 8), 1)
         low_size = size * 2 if upscaling else size
-        if bloom:
+        if bloom or tone_curve:
             low_size = size * 4 + 24 * quarter_pixels
+        if tone_curve:
+            low_size += 4 * TONE_BUFFER_WORDS
         upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
         output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
         largest_buffer = max(history_size, upscale_size, low_size)
@@ -534,7 +566,7 @@ class WorldTracer:
             ]
             low = (
                 resources.enter_context(allocate_buffer(device, low_size, usage))
-                if upscaling or bloom else output
+                if upscaling or bloom or tone_curve else output
             )
             storage = (low, self.world, self.textures, self.light_polygons)
             shaders: tuple[bytes, ...] = (
@@ -553,12 +585,13 @@ class WorldTracer:
                     (*sets[0], output, display[0], display[1]),
                     (*sets[1], output, display[1], display[0]),
                 )
-            variants = None
-            if bloom:
-                if not upscaling:
-                    sets = tuple((*storage_set, output) for storage_set in sets)
-                variants = {len(shaders) + stage: stage for stage in range(4)}
-                shaders += (self.bloom_shader.read_bytes(),) * len(variants)
+            if not upscaling and (bloom or tone_curve):
+                sets = tuple((*storage_set, output) for storage_set in sets)
+            variants: dict[int, int] = {}
+            for enabled, shader in ((bloom, self.bloom_shader), (tone_curve, self.tone_shader)):
+                if enabled:
+                    variants.update({len(shaders) + stage: stage for stage in range(4)})
+                    shaders += (shader.read_bytes(),) * 4
             # The shaders share the two descriptor sets that swap current and old history.
             passes = create_query_pipelines(
                 device,
@@ -577,6 +610,8 @@ class WorldTracer:
         self.groups = groups
         self.upscale_groups = output_groups if upscaling else None
         self.bloom_groups = bloom_groups if bloom else None
+        self.tone_enabled = tone_curve
+        self.previous_tone_time: float | None = None
         self.output_size = output_size
         self.width, self.height = width, height
         self.previous_frame = None
@@ -779,12 +814,16 @@ class WorldTracer:
         exposure_percentiles: tuple[float, float] = (70.0, 90.0),
         lightstyles: Sequence[LightStyle] | None = None,
         bloom: Bloom | None = None,
+        tone_curve: ToneCurve | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns."""
         bloom_enabled = bloom is not None and bloom.enabled
-        if bloom_enabled != (self.bloom_groups is not None):
-            self.resize(self.width, self.height, output_size=self.output_size, bloom=bloom_enabled)
+        tone_enabled = tone_curve is not None
+        if bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled:
+            self.resize(self.width, self.height, output_size=self.output_size,
+                        bloom=bloom_enabled, tone_curve=tone_enabled)
+        auto_exposure = auto_exposure and not tone_enabled
         with vulkan_errors(self.device.vk):
             scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
@@ -801,10 +840,12 @@ class WorldTracer:
         frame[DISPLAY_ROW, 2] = auto_exposure
         if bloom_enabled and bloom is not None:
             frame[POST_ROW, :2] = bloom.intensity, bloom.sigma
-        if auto_exposure:
+        if auto_exposure or tone_enabled:
             lower = max(0.0, min(99.0, exposure_percentiles[0]))
             upper = max(lower + 1.0, min(100.0, exposure_percentiles[1]))
             frame[POST_ROW, 2:] = lower, upper
+        if tone_curve is not None:
+            tone_curve.write(frame, 0.0)
         styles = frame[STYLE_ROW:].reshape(-1)
         for style in self.light_style_ids:
             white = (
@@ -839,11 +880,20 @@ class WorldTracer:
             upscale = None
             postprocess: tuple[ComputePass, ...] = ()
             if self.bloom_groups is not None:
-                downsample, horizontal, vertical, composite = display[-4:]
+                start = int(self.upscale_groups is not None)
+                downsample, horizontal, vertical, composite = display[start:start + 4]
                 postprocess = (
                     (downsample, self.bloom_groups), (horizontal, self.bloom_groups),
                     (vertical, self.bloom_groups), (composite, self.groups),
                 )
+            if tone_enabled:
+                clear, histogram, solve, apply = display[-4:]
+                postprocess += ((clear, (1, 1, 1)), (histogram, self.groups),
+                                (solve, (1, 1, 1)), (apply, self.groups))
+                elapsed = -1.0
+                if self.previous_tone_time is not None:
+                    elapsed = max(1 / 240, min(0.25, sky_time - self.previous_tone_time))
+                frame[TONE_ROW, 3] = elapsed
             if self.upscale_groups is not None:
                 jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
                 frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
@@ -866,6 +916,8 @@ class WorldTracer:
                     postprocess=postprocess, upscale=upscale,
                 )
             self.auto_exposure_active = auto_exposure
+            if tone_enabled:
+                self.previous_tone_time = sky_time
             if upscale is not None:
                 self.previous_jitter = jitter
             self.builds = None

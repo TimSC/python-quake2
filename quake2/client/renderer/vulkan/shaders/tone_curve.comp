@@ -1,0 +1,223 @@
+#version 460
+
+layout(constant_id = 1) const int PASS = 0;
+const int CLEAR = 0, HISTOGRAM = 1, SOLVE = 2;
+const int BINS = 128;
+const float MIN_EV = -24.0;
+const float BIN_WIDTH = 0.25;
+const float HISTOGRAM_SCALE = 64.0;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 1) buffer Postprocess { uint data[]; };
+layout(std430, set = 0, binding = 2) readonly buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
+    vec4 post_settings;
+    vec4 tone_curve; // display range, noise floor, slope sigma, elapsed (-1 resets)
+    vec4 tone_apply; // bias, knee, white point, Reinhard mix
+    vec4 tone_adapt; // exposure speeds and noise blend
+};
+layout(std430, set = 0, binding = 7) writeonly buffer Output { uint pixels[]; };
+
+shared uint group_histogram[BINS];
+
+vec3 load_linear(int hdr, int index) {
+    return vec3(unpackHalf2x16(data[hdr + 2 * index]),
+                unpackHalf2x16(data[hdr + 2 * index + 1]).x);
+}
+
+float adapt(float old_value, float value) {
+    float speed = value > old_value ? tone_adapt.x : tone_adapt.y;
+    return speed == 0.0 ? value : mix(value, old_value, exp(-speed * tone_curve.w));
+}
+
+void solve(int histogram) {
+    int curve = histogram + BINS;
+    int meter = curve + BINS + 1;
+    float probability[BINS];
+    float slopes[BINS];
+    float mass = 0.0;
+    for (int i = 0; i < BINS; ++i) {
+        probability[i] = 1.0 + float(data[histogram + i]) / HISTOGRAM_SCALE;
+        mass += probability[i];
+    }
+
+    float cursor = 0.0;
+    float weighted_ev = 0.0;
+    float metered_mass = 0.0;
+    vec2 limits = post_settings.zw * 0.01 * mass;
+    float active_bins = 0.0;
+    float high = 0.0;
+    int noise = clamp(int(ceil((tone_curve.y - MIN_EV) / BIN_WIDTH)), 0, BINS - 1);
+    for (int i = 0; i < BINS; ++i) {
+        float next = cursor + probability[i];
+        float f = max(0.0, min(limits.y, next) - max(limits.x, cursor));
+        weighted_ev += f * (MIN_EV + float(i) * BIN_WIDTH);
+        metered_mass += f;
+        cursor = next;
+        probability[i] = i < noise ? 0.0 : probability[i] / mass;
+        high = max(high, probability[i]);
+        active_bins += probability[i] > 0.0 ? 1.0 : 0.0;
+    }
+    float ev = clamp(weighted_ev / max(metered_mass, 1e-6), log2(0.0002), 0.0);
+    if (tone_curve.w >= 0.0) {
+        ev = adapt(uintBitsToFloat(data[meter]), ev);
+    }
+    data[meter] = floatBitsToUint(ev);
+
+    // Q2RTX minimizes weighted squared changes to contrast. The constrained
+    // solution is s_i = max(0, 1 - lambda / p_i). Find its multiplier by bisection.
+    float target = tone_curve.x / BIN_WIDTH;
+    float low = 0.0;
+    if (target >= active_bins) {
+        float reciprocal = 0.0;
+        for (int i = noise; i < BINS; ++i) {
+            reciprocal += 1.0 / probability[i];
+        }
+        low = (active_bins - target) / reciprocal;
+    } else {
+        for (int iteration = 0; iteration < 20; ++iteration) {
+            float mid = (low + high) * 0.5;
+            float sum = 0.0;
+            for (int i = noise; i < BINS; ++i) {
+                sum += max(0.0, 1.0 - mid / probability[i]);
+            }
+            if (sum > target) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+    }
+    for (int i = 0; i < BINS; ++i) {
+        slopes[i] = i < noise ? 0.0 : max(0.0, 1.0 - low / probability[i]);
+    }
+
+    // Smooth local contrast, preserving the integrated display range.
+    float smoothed[BINS];
+    float sigma = tone_curve.z;
+    float weight_sum = 1.0;
+    float weights[14];
+    if (sigma > 0.0) {
+        for (int offset = 1; offset <= 13; ++offset) {
+            float distance = float(offset) / sigma;
+            weights[offset] = exp(-0.5 * distance * distance);
+            weight_sum += 2.0 * weights[offset];
+        }
+    }
+    float area = 0.0;
+    for (int i = 0; i < BINS; ++i) {
+        float value = slopes[i];
+        if (sigma > 0.0) {
+            for (int offset = 1; offset <= 13; ++offset) {
+                value += weights[offset] * (slopes[max(0, i - offset)] + slopes[min(BINS - 1, i + offset)]);
+            }
+        }
+        smoothed[i] = value / weight_sum;
+        area += smoothed[i];
+    }
+    float gain = target * BIN_WIDTH / max(area, 1e-6);
+    float at_noise_floor = -tone_curve.x;
+    for (int i = 0; i < noise; ++i) {
+        at_noise_floor += gain * smoothed[i];
+    }
+
+    float integrated = -tone_curve.x;
+    for (int i = 0; i <= BINS; ++i) {
+        float value = integrated;
+        if (i < noise) {
+            // Extend the curve from the noise floor without introducing a valley.
+            float dark = at_noise_floor + float(i - noise) * BIN_WIDTH;
+            float blend_to_curve = mix(smoothstep(0.5 * float(noise), float(noise), float(i)),
+                                       1.0, tone_adapt.z);
+            value = mix(min(dark, integrated), integrated, blend_to_curve);
+        }
+        if (tone_curve.w >= 0.0) {
+            value = adapt(uintBitsToFloat(data[curve + i]), value);
+        }
+        data[curve + i] = floatBitsToUint(value);
+        if (i < BINS) {
+            integrated += gain * smoothed[i];
+        }
+    }
+}
+
+void main() {
+    ivec2 size = ivec2(origin_width.w, forward_height.w);
+    ivec2 quarter = (size + 3) / 4;
+    int hdr = 2 * size.x * size.y;
+    int histogram = hdr * 2 + 6 * quarter.x * quarter.y;
+    int thread = int(gl_LocalInvocationIndex);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    bool valid = all(lessThan(pixel, size));
+    int index = pixel.y * size.x + pixel.x;
+
+    if (PASS == CLEAR) {
+        data[histogram + thread] = 0u;
+        data[histogram + thread + 64] = 0u;
+    } else if (PASS == HISTOGRAM) {
+        group_histogram[thread] = group_histogram[thread + 64] = 0u;
+        barrier();
+        if (valid) {
+            float luma = dot(load_linear(hdr, index), LUMA);
+            if (luma > 0.0) {
+                float bin = clamp((log2(luma) - MIN_EV) / BIN_WIDTH, 0.0, float(BINS - 1));
+                int left = int(bin);
+                vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+                float weight = max(0.01, 1.0 - 1.5 * length(uv - 0.5)) * HISTOGRAM_SCALE;
+                atomicAdd(group_histogram[left], uint(round(weight * (1.0 - fract(bin)))));
+                if (left < BINS - 1) {
+                    atomicAdd(group_histogram[left + 1], uint(round(weight * fract(bin))));
+                }
+            }
+        }
+        barrier();
+        if (group_histogram[thread] != 0u) {
+            atomicAdd(data[histogram + thread], group_histogram[thread]);
+        }
+        if (group_histogram[thread + 64] != 0u) {
+            atomicAdd(data[histogram + thread + 64], group_histogram[thread + 64]);
+        }
+    } else if (PASS == SOLVE) {
+        if (thread == 0) {
+            solve(histogram);
+        }
+    } else if (valid) {
+        vec3 color = load_linear(hdr, index);
+        float luma = max(dot(color, LUMA), exp2(MIN_EV));
+        float bin = clamp((log2(luma) - MIN_EV) / BIN_WIDTH, 0.0, float(BINS));
+        int curve = histogram + BINS;
+        int left = int(bin);
+        int right = min(left + 1, BINS);
+        float ev = mix(uintBitsToFloat(data[curve + left]), uintBitsToFloat(data[curve + right]),
+                       fract(bin));
+        float bias = tone_apply.x + display_settings.x;
+        vec3 mapped = color * (exp2(ev + bias) / luma);
+        float knee = tone_apply.y;
+        float white = tone_apply.z;
+        float w = (knee * (knee - 2.0) + white) / (white - 1.0);
+        vec3 curved = (w * mapped - knee * knee) / max(vec3(1e-6), mapped + w - 2.0 * knee);
+        mapped = mix(mapped, curved, step(vec3(knee), mapped));
+        float scaled = luma * exp2(bias - 2.0 - uintBitsToFloat(data[curve + BINS + 1]));
+        float reinhard = scaled * (1.0 + scaled / (white * white)) / (1.0 + scaled);
+        mapped = mix(mapped, color * (reinhard / luma), tone_apply.w);
+        uint output_pixel = packUnorm4x8(vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0));
+        if (material_info.z > 0.0) {
+            data[index] = output_pixel;
+        } else {
+            pixels[index] = output_pixel;
+        }
+    }
+}
