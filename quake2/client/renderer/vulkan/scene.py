@@ -20,7 +20,7 @@ from quake2.client.renderer import mesh
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
 from quake2.client.renderer.files.models import AliasModel, Sprite
-from quake2.client.renderer.gl3.entities import rotation_zyx
+from quake2.client.renderer.gl3.entities import entity_matrix, rotation_zyx
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.shared import Model, ModelType
 from quake2.client.renderer.vulkan.buffer import Buffer
@@ -38,6 +38,7 @@ from quake2.shared.contents import SURF_FLOWING, SURF_TRANS33, SURF_TRANS66
 from quake2.shared.effects import (
     RF_BEAM,
     RF_DEPTHHACK,
+    RF_FULLBRIGHT,
     RF_TRANSLUCENT,
     RF_WEAPONMODEL,
 )
@@ -252,6 +253,22 @@ def alias_vertices(entity: Entity, header: AliasModel, light: np.ndarray,
     return triangles(lerped[xyz, :3], texcoords, colors)
 
 
+# the null model: a double pyramid, 16 units each way (GL3_DrawNullModel)
+_NULL_RING = np.array([(16 * math.cos(i * math.pi / 2), 16 * math.sin(i * math.pi / 2), 0)
+                       for i in range(5)])
+_NULL_BELOW = np.vstack([(0, 0, -16), _NULL_RING])
+_NULL_ABOVE = np.vstack([(0, 0, 16), _NULL_RING[::-1]])
+
+
+def null_vertices(light: np.ndarray, fullbright: bool) -> np.ndarray:
+    """An entity without a model, in the light at its origin. GL3 keeps the
+    colour as bytes, wrapping light over 1 (c & 255): kept, as it shows."""
+    level = np.ones(3) if fullbright else np.asarray(light[:3], dtype=np.float64)
+    color = ((level * 255.0).astype(np.int64) & 255) / 255.0
+    positions = np.vstack([fan(_NULL_BELOW), fan(_NULL_ABOVE)])
+    return triangles(positions, None, np.append(color, 1.0)[None, :].repeat(len(positions), 0))
+
+
 def sprite_vertices(entity: Entity, sprite: Sprite, up: np.ndarray, right: np.ndarray,
                     alpha: float) -> np.ndarray:
     """The sprite frame's quad, facing the view."""
@@ -343,6 +360,9 @@ class SceneContext:
     # a brush model's translucent faces (all its faces: for a translucent entity)
     translucent_surfaces: Callable[[Model, bool], SurfaceSet] = (
         lambda _model, _whole: SurfaceSet.of([]))
+    # the light at an entity's origin (R_LightPoint), for the null model
+    light_point: Callable[[Entity], np.ndarray] = (
+        lambda _entity: np.ones(3, dtype=np.float32))
 
 
 def build_view(refdef: RefDef, context: SceneContext, fill: DepthFill | None,
@@ -448,8 +468,15 @@ def _entity_draws(entity: Entity, refdef: RefDef, context: SceneContext, world: 
             return []
         return [MeshDraw(vertices, context.white, world, blended=True)]
     model = entity.model
-    if model is None or model.type is ModelType.BRUSH:
-        return []  # the null model isn't drawn; the opaque brush models are traced
+    if model is None:
+        vertices = null_vertices(context.light_point(entity),
+                                 bool(entity.flags & RF_FULLBRIGHT))
+        # GL3 rotates it as any entity, not as an alias model
+        transform = world @ entity_matrix(entity).astype(np.float64).T
+        return [MeshDraw(vertices, context.white, transform, blended=translucent,
+                         color_limit=NO_LIMIT)]
+    if model.type is ModelType.BRUSH:
+        return []  # the opaque brush models are traced
     if model.type is ModelType.SPRITE:
         sprite = model.extra_data
         entity.frame %= sprite.num_frames

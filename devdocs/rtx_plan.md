@@ -200,12 +200,17 @@ MD2s, and it reads the same `rtx_*` cvars. Every opaque model shows in the
 camera view, as if `rtx_alias_models` were 2. Over the traced view it
 rasterizes what the tracer leaves out: the view weapon (`r_gunfov`,
 `hand`), translucent and shell models, sprites, beams, particles, and the
-translucent, flowing and warped surfaces. It also draws the 2D UI (pics,
-text, the console, menus, the HUD and cinematics) in Vulkan, and takes
-screenshots. `rtx_intensity` (default 1.5) is gl3_intensity's and
-gl3_intensity_2D's counterpart for everything it draws, gamma corrected by
-`vid_gamma` as GL3 does. It is X11 only for now, and stays out of the video
-menu until it reaches parity:
+translucent, flowing and warped surfaces, and the null model. Under water
+the view is drawn off screen and warped into place with the screen blend,
+as GL3's framebuffer object does; elsewhere `gl_polyblend` turns the blend
+off. It also draws the 2D UI (pics, text, the console, menus, the HUD and
+cinematics) in Vulkan, and takes screenshots. `rtx_intensity` (default
+1.5) is gl3_intensity's and gl3_intensity_2D's counterpart for everything
+it draws, gamma corrected by `vid_gamma` as GL3 does. The video menu
+offers it as **[Vulkan Path Tracer]**, with `rtx_intensity` and
+`rtx_scale` sliders. It is X11 only for now; elsewhere, or without a
+Vulkan ray-query driver, it fails to start and the client falls back to
+GL3:
 
 ```sh
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt +map base1
@@ -237,7 +242,7 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
 glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.vert" -o "$shader_dir/draw2d.vert.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.frag.spv"
-for stage in mesh.vert mesh.frag depthfill.vert depthfill.frag; do
+for stage in mesh.vert mesh.frag depthfill.vert depthfill.frag warp.frag; do
     glslc --target-env=vulkan1.2 "$shader_dir/$stage" -o "$shader_dir/$stage.spv"
 done
 ```
@@ -423,10 +428,45 @@ done
   `rtx_scale 50` gave 134.7–135.0 fps against the preview's 75.7–81.8
   (151.7–158.1 before this pass). All 1,045 unit tests and Ruff
   passed, with the separate Q2RTX checkout excluded.
-- **Remaining.** For `vkpt`: the null model, `r_shadows`, honouring
-  `gl_polyblend`, mipmaps for the rasterized textures, the underwater
-  warp, Wayland and Windows surfaces, and the menu entry once it
-  reaches parity. Then smooth animated model normals,
+- **`vkpt`, third increment: parity with GL3, and the video menu.**
+  - *Underwater warp.* A view under water (`RDF_UNDERWATER` without
+    `RDF_NOWORLDMODEL`) is recorded into an off-screen colour and depth
+    target the size of the swapchain. Its 2D and 3D coordinates stay
+    the same. It is drawn in a render pass compatible with the
+    swapchain's, so the same pipelines draw in both. Then `warp.frag`
+    draws it into its place with GL3's post-processing formula, worked
+    out in GL3's bottom-up texture coordinates, and the screen blend
+    mixed in (`Draw2D.mark`/`warp`). As in GL3, the blend is applied
+    under water whatever `gl_polyblend` is.
+  - *`gl_polyblend`.* The cvar now turns the screen blend off elsewhere.
+  - *Null model.* An entity without a model is GL3's double pyramid. It
+    is lit by `R_LightPoint` and rotated as `GL3_RotateForEntity` does,
+    and its colour wraps as GL3's bytes do (`c & 255`).
+  - *Mipmaps.* Skins, sprites and the translucent walls are mipmapped as
+    GL3's are (all but pics). The levels are made with numpy (2x2 means)
+    and sampled with GL3's default `GL_LINEAR_MIPMAP_NEAREST`, repeated.
+  - *Menu and fallback.* The video menu offers **[Vulkan Path Tracer]**
+    with intensity and render-scale sliders. A unit test checks that
+    `vkpt` and `rtx` fall back to `gl3` when they fail to start.
+  - *Not ported, on purpose.* `r_shadows`: GL's projected blob shadows
+    have no counterpart, as the tracer casts real shadows.
+  - *Verification.*
+    - Validated runs reported nothing. In base1 the run switched
+      `vkpt` → `gl3` → `vkpt`, changed map to base2 and resized to
+      800×600. Under water it went through jail1, command and base1.
+    - In jail1's deep water, GL3 and `vkpt` warp alike. The weapon's
+      pixels match to within one level: (59, 38, 27) against
+      (59, 38, 26). The walls are brighter in `vkpt` (83 against 59 in
+      red), because the tracer lights them more than GL3's lightmaps do.
+    - In command's moving coolant (`func_water` model 93), GL draws the
+      volume's inside faces and leaves out the world walls inside it,
+      by PVS. The tracer has no PVS culling, so it shows those walls.
+    - demo1 timedemos: 134.8 and 134.9 fps, unchanged from the second
+      increment's 134.7–135.0.
+    - All 1,053 unit tests, mypy and Ruff passed, with the separate
+      Q2RTX checkout excluded.
+- **Remaining.** For `vkpt`: Wayland and Windows surfaces. Then step 6:
+  smooth animated model normals,
   full Q2RTX material and shader layouts, per-cluster light lists, the
   other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
   The C reference builds

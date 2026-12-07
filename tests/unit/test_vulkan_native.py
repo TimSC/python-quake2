@@ -2,6 +2,7 @@
 their batches, the swapchain's choices, the colours and the screenshot's
 pixels, and the renderer's images."""
 
+import struct
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,7 +10,9 @@ import numpy as np
 import pytest
 
 from quake2.client.renderer.shared import ImageType
-from quake2.client.renderer.vulkan import draw2d, native, swapchain
+from quake2.client.renderer.vulkan import draw2d, native, swapchain, textures
+from quake2.client.scene import RefDef
+from quake2.shared.effects import RDF_NOWORLDMODEL
 from scripts import compile_shaders
 
 FIFO, MAILBOX, IMMEDIATE = 2, 1, 0
@@ -122,3 +125,69 @@ def test_a_true_colour_pic_keeps_its_original_size() -> None:
     assert pic.pixels is not None and pic.pixels.shape == (4, 4, 4)
     assert np.array_equal(pic.pixels, rgba)
     assert (pic.width, pic.height) == (2, 2)  # drawn at the original's size
+
+
+def test_mipmaps_halve_down_to_one_texel_averaging_blocks() -> None:
+    assert textures.mip_levels(8, 2) == 4 and textures.mip_levels(1, 1) == 1
+    pixels = np.zeros((2, 8, 4), dtype=np.uint8)
+    pixels[0, 0] = 255
+    pixels[:, 4:] = 100
+
+    chain = textures.mip_chain(pixels, textures.mip_levels(8, 2))
+    assert [level.shape[:2] for level in chain] == [(2, 8), (1, 4), (1, 2), (1, 1)]
+    assert chain[1][0, 0].tolist() == [64] * 4  # (255 + 0 + 0 + 0) / 4, rounded
+    assert chain[1][0, 2].tolist() == [100] * 4
+    # a level one texel high halves across only: (64, 0, 100, 100), (32, 100), (66)
+    assert chain[3][0, 0].tolist() == [66] * 4
+
+
+def _drawing() -> draw2d.Draw2D:
+    drawing = object.__new__(draw2d.Draw2D)
+    drawing.begin()
+    return drawing
+
+
+def test_a_view_under_water_is_drawn_off_screen_and_warped_into_its_place() -> None:
+    drawing = _drawing()
+    hud, scene_texture, weapon = object(), object(), object()
+    drawing.quad(hud, 0, 0, 8, 8)
+    start = drawing.mark()
+    drawing.quad(scene_texture, 10, 20, 320, 200)
+    drawing.view(lambda *_: None, 0)
+    blend = (0.0, 0.1, 0.2, 0.3)
+
+    assert drawing.warp(start, (640, 400), 10, 20, 320, 200, 1.5, blend)
+    assert [getattr(item, "texture", None) for item in drawing.offscreen[:1]] == [scene_texture]
+    assert len(drawing.offscreen) == 2  # the traced view's quad, then the raster view
+    warp = drawing.batches[-1]
+    assert isinstance(warp, draw2d.Warp)
+    assert warp.coords == pytest.approx((10 / 640, 20 / 400, 330 / 640, 220 / 400))
+    assert warp.quad.vertices[0][:4] == (10, 20, 10 / 640, 20 / 400)
+    constants = struct.unpack("<16f", draw2d.warp_constants(640, 400, warp))
+    assert constants[4:13] == pytest.approx((*warp.coords, *blend, 1.5))
+
+    # one a frame: another view is drawn as it is
+    second = drawing.mark()
+    drawing.quad(weapon, 0, 0, 1, 1)
+    assert not drawing.warp(second, (640, 400), 0, 0, 1, 1, 0.0, blend)
+    assert drawing.batches[-1].texture is weapon  # type: ignore[union-attr]
+
+
+def _fills(renderer: native.VkptRenderer, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    fills: list[Any] = []
+    monkeypatch.setattr(renderer, "_fill", lambda *args: fills.append(args[4]))
+    return fills
+
+
+@pytest.mark.parametrize("polyblend", [0.0, 1.0])
+def test_the_screen_blend_follows_gl_polyblend(polyblend: float,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    renderer = _renderer()
+    renderer.cvars.gl_polyblend.value = polyblend
+    fills = _fills(renderer, monkeypatch)
+    refdef = RefDef(width=320, height=200, rdflags=RDF_NOWORLDMODEL)
+    refdef.blend[:] = (1.0, 0.0, 0.0, 0.5)
+
+    renderer.render_frame(refdef)
+    blends = [fill for fill in fills if fill == (1.0, 0.0, 0.0, 0.5)]
+    assert len(blends) == int(polyblend)

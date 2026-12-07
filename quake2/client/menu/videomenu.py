@@ -26,6 +26,7 @@ class RendererKind(Enum):
     GL3 = auto()  # gl3 and gles3
     GL4 = auto()
     VK = auto()
+    VKPT = auto()  # the native Vulkan path tracer
     SOFT = auto()
 
 
@@ -38,6 +39,7 @@ RENDERERS = [
     ("[OpenGL 4.6]", "gl4"),
     ("[Vulkan    ]", "vk"),
     ("[Vulkan RTX (Preview)]", "rtx"),
+    ("[Vulkan Path Tracer]", "vkpt"),
     ("[Software  ]", "soft"),
 ]
 
@@ -46,6 +48,7 @@ RENDERER_KINDS = {
     "gl3": RendererKind.GL3, "gles3": RendererKind.GL3,
     "gl4": RendererKind.GL4, "vk": RendererKind.VK, "soft": RendererKind.SOFT,
     "rtx": RendererKind.GL3,  # the preview uses GL3 for presentation and raster passes
+    "vkpt": RendererKind.VKPT,
 }
 
 # (r_mode, name), sorted by name; must match vid.MODES
@@ -136,6 +139,8 @@ class VideoMenu:
         self.gl3_intensity = _slider("color intensity", "gl3_intensity", 0.1, 5.0)
         self.gl3_overbrightbits = _slider("overbrights", "gl3_overbrightbits", 0.1, 5.0)
         self.gl3_colorlight = _spin("color light")
+        self.vkpt_intensity = _slider("color intensity", "rtx_intensity", 0.1, 5.0)
+        self.vkpt_scale = _slider("render scale", "rtx_scale", 25, 100, 25, whole=True)
         self.gl4_intensity = _slider("color intensity", "gl4_intensity", 0.1, 5.0)
         self.gl4_overbrightbits = _slider("overbrights", "gl4_overbrightbits", 0.1, 5.0)
         self.gl4_colorlight = _spin("color light")
@@ -186,6 +191,8 @@ class VideoMenu:
             self.vk_dynamic.itemnames = YESNO_NAMES
             self.vk_dynamic.curvalue = int(vk_dynamic.value != 0)
             return [self.vk_intensity, self.vk_overbrightbits, self.vk_dynamic]
+        if kind == RendererKind.VKPT:
+            return [self.vkpt_intensity, self.vkpt_scale]
         if kind == RendererKind.GL1:
             self.gl3_colorlight_cvar = None
             return [self.gl1_intensity, self.gl1_overbrightbits, self.gl1_minlight]

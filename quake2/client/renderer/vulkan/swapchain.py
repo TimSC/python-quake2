@@ -65,12 +65,16 @@ class Swapchain:
         self.render_pass = self._make_render_pass()
         self.lifetime = ExitStack()
         self.lifetime.callback(vk.vkDestroyRenderPass, device.handle, self.render_pass, None)
+        self.offscreen_pass = self._make_render_pass(sampled=True)
+        self.lifetime.callback(vk.vkDestroyRenderPass, device.handle, self.offscreen_pass, None)
         self.lifetime.callback(self._release)
         self.create(width, height)
 
-    def _make_render_pass(self) -> Any:
+    def _make_render_pass(self, sampled: bool = False) -> Any:
         """A colour attachment, cleared to black and presented after, and a
-        depth attachment cleared to the far plane."""
+        depth attachment cleared to the far plane. With sampled, the colour is
+        read by a later fragment shader instead (the off-screen view): the
+        two passes are compatible, so the pipelines draw in both."""
         vk = self.device.vk
         attachment = vk.VkAttachmentDescription(
             format=self.format,
@@ -80,7 +84,8 @@ class Swapchain:
             stencilLoadOp=vk.VK_ATTACHMENT_LOAD_OP_DONT_CARE,
             stencilStoreOp=vk.VK_ATTACHMENT_STORE_OP_DONT_CARE,
             initialLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
-            finalLayout=vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            finalLayout=(vk.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL if sampled
+                         else vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR),
         )
         depth = vk.VkAttachmentDescription(
             format=DEPTH_FORMAT,
@@ -104,24 +109,39 @@ class Swapchain:
             pDepthStencilAttachment=depth_reference,
         )
         # the image is written after the acquire semaphore's wait (at this
-        # stage); the depth image after the last frame's tests
+        # stage), and after the last frame's reads of it; the depth image after
+        # the last frame's tests. The off-screen view's colour is read after
+        # it's drawn. (Both passes have both: compatible passes' dependencies
+        # are the same.)
         tests = (vk.VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
                  | vk.VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT)
-        dependency = vk.VkSubpassDependency(
-            srcSubpass=vk.VK_SUBPASS_EXTERNAL,
-            dstSubpass=0,
-            srcStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | tests,
-            dstStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | tests,
-            srcAccessMask=vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            dstAccessMask=(vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-                           | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-                           | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
-        )
+        color_output = vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+        fragment = vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+        dependencies = [
+            vk.VkSubpassDependency(
+                srcSubpass=vk.VK_SUBPASS_EXTERNAL,
+                dstSubpass=0,
+                srcStageMask=color_output | tests | fragment,
+                dstStageMask=color_output | tests,
+                srcAccessMask=vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                dstAccessMask=(vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                               | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                               | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
+            ),
+            vk.VkSubpassDependency(
+                srcSubpass=0,
+                dstSubpass=vk.VK_SUBPASS_EXTERNAL,
+                srcStageMask=color_output,
+                dstStageMask=fragment,
+                srcAccessMask=vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT,
+            ),
+        ]
         return vk.vkCreateRenderPass(
             self.device.handle,
             vk.VkRenderPassCreateInfo(
                 pAttachments=[attachment, depth], pSubpasses=[subpass],
-                pDependencies=[dependency],
+                pDependencies=dependencies,
             ),
             None,
         )
@@ -254,3 +274,42 @@ class Swapchain:
         vk = self.device.vk
         vk.vkDeviceWaitIdle(self.device.handle)
         self.lifetime.close()
+
+
+class OffscreenTarget:
+    """A colour and a depth image the size of the swapchain's, drawn in its
+    off-screen pass and then sampled: the 3D view under water, which is
+    warped as it is drawn in the frame (GL3's framebuffer object)."""
+
+    def __init__(self, device: ComputeDevice, swapchain: Swapchain, sets: Any,
+                 sampler: Any) -> None:
+        vk = device.vk
+        self.render_pass = swapchain.offscreen_pass
+        self.extent = width, height = swapchain.extent
+        self.resources = ExitStack()
+        with self.resources as resources:
+            _, view = device_local_image(
+                device, resources, width, height, swapchain.format,
+                vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | vk.VK_IMAGE_USAGE_SAMPLED_BIT,
+                vk.VK_IMAGE_ASPECT_COLOR_BIT,
+            )
+            _, depth_view = device_local_image(
+                device, resources, width, height, DEPTH_FORMAT,
+                vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, vk.VK_IMAGE_ASPECT_DEPTH_BIT,
+            )
+            self.framebuffer = vk.vkCreateFramebuffer(
+                device.handle,
+                vk.VkFramebufferCreateInfo(
+                    renderPass=self.render_pass, pAttachments=[view, depth_view],
+                    width=width, height=height, layers=1,
+                ),
+                None,
+            )
+            resources.callback(vk.vkDestroyFramebuffer, device.handle, self.framebuffer, None)
+            # drawn as a texture is (draw2d.py binds its descriptor)
+            self.descriptor = sets.allocate(view, sampler)
+            resources.callback(sets.free, self.descriptor)
+            self.resources = resources.pop_all()
+
+    def close(self) -> None:
+        self.resources.close()

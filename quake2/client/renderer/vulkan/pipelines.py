@@ -53,15 +53,18 @@ def vertex_attributes(vk: Any, vertex: np.dtype | None) -> Any:
 
 
 def make_graphics_pipeline(device: ComputeDevice, layout: Any, render_pass: Any, shader: str,
-                           vertex: np.dtype | None, state: PipelineState) -> Any:
-    """A triangle-list pipeline of shaders/<shader>.vert.spv and .frag.spv."""
+                           vertex: np.dtype | None, state: PipelineState,
+                           vertex_shader: str | None = None) -> Any:
+    """A triangle-list pipeline of shaders/<shader>.vert.spv and .frag.spv
+    (or <vertex_shader>.vert.spv)."""
     vk = device.vk
     modules = []
     try:
         stages = []
-        for suffix, stage in ((".vert.spv", vk.VK_SHADER_STAGE_VERTEX_BIT),
-                              (".frag.spv", vk.VK_SHADER_STAGE_FRAGMENT_BIT)):
-            code = (SHADERS / (shader + suffix)).read_bytes()
+        for name, stage in ((f"{vertex_shader or shader}.vert.spv",
+                             vk.VK_SHADER_STAGE_VERTEX_BIT),
+                            (f"{shader}.frag.spv", vk.VK_SHADER_STAGE_FRAGMENT_BIT)):
+            code = (SHADERS / name).read_bytes()
             module = vk.vkCreateShaderModule(
                 device.handle, vk.VkShaderModuleCreateInfo(codeSize=len(code), pCode=code), None,
             )

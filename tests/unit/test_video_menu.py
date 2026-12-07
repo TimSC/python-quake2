@@ -118,3 +118,17 @@ def test_select_vulkan_rtx_preview(video, monkeypatch) -> None:
     assert video.commands == ["vid_restart\n"]
     video.menu.build()
     assert renderer.itemnames[renderer.curvalue] == "[Vulkan RTX (Preview)]"
+
+
+def test_select_the_vulkan_path_tracer_and_its_settings(video, monkeypatch) -> None:
+    monkeypatch.setattr(videomenu.vid, "has_renderer", lambda name: name in ("gl1", "vkpt"))
+    video.menu.build()
+    renderer = video.menu.renderer
+    renderer.curvalue = renderer.itemnames.index("[Vulkan Path Tracer]")
+    video.menu.apply_changes()
+
+    assert video.registry.string("vid_renderer") == "vkpt"
+    video.menu.build()
+    assert "color intensity" in names(video) and "render scale" in names(video)
+    assert [item.cvar for item in video.menu.menu.items
+            if item.name in ("color intensity", "render scale")] == ["rtx_intensity", "rtx_scale"]

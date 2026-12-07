@@ -152,3 +152,20 @@ def test_faces_outside_the_view_are_culled_by_their_bounding_spheres() -> None:
     radii = np.array([1.0, 1.0, 1.0, 1000.0])  # the last reaches into the view
 
     assert scene.visible_spheres(planes, centres, radii).tolist() == [True, False, False, True]
+
+
+def test_an_entity_without_a_model_is_gl3s_double_pyramid_in_its_light() -> None:
+    vertices = scene.null_vertices(np.array((0.5, 1.2, 0.0)), fullbright=False)
+
+    assert len(vertices) == 2 * 4 * 3  # two fans of four triangles
+    assert sorted({float(z) for z in vertices["position"][:, 2]}) == [-16, 0, 16]
+    # the colour is kept in bytes, as GL3's: light over 1 wraps (306 & 255)
+    assert vertices["color"][0].tolist() == pytest.approx([127 / 255, 50 / 255, 0, 1])
+    bright = scene.null_vertices(np.zeros(3), fullbright=True)
+    assert bright["color"][0].tolist() == pytest.approx([1, 1, 1, 1])
+
+    nothing = Entity(origin=np.array(ORIGIN, dtype=np.float32) + (100, 0, 0))
+    context = _context(light_point=lambda entity: np.full(3, 0.25, dtype=np.float32))
+    (draw,) = scene.build_view(_refdef(nothing), context, None, True).draws
+    assert draw.texture is context.white and not draw.blended
+    assert draw.vertices["color"][0, 0] == pytest.approx(63 / 255)

@@ -1,8 +1,10 @@
 """The 2D drawing: textured, tinted quads in the window's pixels, collected
 through the frame in order and drawn in the swapchain's render pass. Quads in
 a row with the same texture are drawn together. The 3D views are recorded in
-their place among them (scene.py)."""
+their place among them (scene.py). A view under water is drawn off screen
+first, then warped into its place, as GL3 does with a framebuffer object."""
 
+import itertools
 import struct
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -22,6 +24,7 @@ from quake2.client.renderer.vulkan.pipelines import (
 VERTEX = np.dtype([("position", "<f4", 2), ("texcoord", "<f4", 2), ("color", "u1", 4)])
 QUAD_CORNERS = (0, 1, 2, 2, 1, 3)  # two triangles of (x1 y1, x2 y1, x1 y2, x2 y2)
 PUSH_CONSTANT_BYTES = 16
+WARP_PUSH_BYTES = 64  # draw2d's, the view's texture coordinates, the blend, the time
 WHITE = (255, 255, 255, 255)
 
 
@@ -75,6 +78,25 @@ class Batch:
     vertices: list[tuple[float, float, float, float, tuple[int, int, int, int]]] = field(
         default_factory=list,
     )
+    first: int = 0  # its first vertex in the frame's buffer
+
+
+@dataclass(slots=True)
+class Warp:
+    """The off-screen view, warped into its place in the frame as GL3's
+    underwater post-processing shader does, with the screen blend mixed in."""
+
+    quad: Batch  # the view's rectangle (its texture is the off-screen target)
+    coords: tuple[float, float, float, float]  # its texture coordinates: s1 t1 s2 t2
+    time: float
+    blend: tuple[float, float, float, float]
+
+
+def warp_constants(width: int, height: int, warp: Warp) -> bytes:
+    """The warp shader's push constants (no gamma or intensity: the view has
+    been drawn with them)."""
+    return struct.pack("<4f4f4f4f", 2.0 / width, 2.0 / height, 1.0, 1.0, *warp.coords,
+                       *warp.blend, warp.time, 0.0, 0.0, 0.0)
 
 
 def quad_vertices(x: float, y: float, width: float, height: float, s1: float, t1: float,
@@ -86,15 +108,20 @@ def quad_vertices(x: float, y: float, width: float, height: float, s1: float, t1
 
 
 def pack_vertices(batches: list[Batch]) -> np.ndarray:
-    """The batches' vertices, one after another, as the vertex buffer holds them."""
+    """The batches' vertices, one after another, as the vertex buffer holds
+    them; each batch's first is set to where its own start."""
     count = sum(len(batch.vertices) for batch in batches)
     packed = np.zeros(count, dtype=VERTEX)
     at = 0
     for batch in batches:
+        batch.first = at
         for x, y, s, t, color in batch.vertices:
             packed[at] = ((x, y), (s, t), color)
             at += 1
     return packed
+
+
+type Item = Batch | Warp | ViewRecorder
 
 
 class Draw2D:
@@ -103,7 +130,8 @@ class Draw2D:
     def __init__(self, device: ComputeDevice, lifetime: ExitStack, render_pass: Any,
                  texture_layout: Any) -> None:
         self.device = device
-        self.batches: list[Batch | ViewRecorder] = []
+        self.batches: list[Item] = []
+        self.offscreen: list[Item] = []  # drawn before the frame, for its Warp
         self.stream = StreamBuffer(device, lifetime)
         # the 3D views' vertices (their size is known when the frame is drawn)
         self.view_bytes = 0
@@ -114,11 +142,18 @@ class Draw2D:
         self.pipeline = make_graphics_pipeline(device, self.layout, render_pass, "draw2d",
                                                VERTEX, PipelineState(blend=True))
         lifetime.callback(vk.vkDestroyPipeline, device.handle, self.pipeline, None)
+        self.warp_layout = pipeline_layout(device, [texture_layout], WARP_PUSH_BYTES, stages)
+        lifetime.callback(vk.vkDestroyPipelineLayout, device.handle, self.warp_layout, None)
+        self.warp_pipeline = make_graphics_pipeline(device, self.warp_layout, render_pass,
+                                                    "warp", VERTEX, PipelineState(),
+                                                    vertex_shader="draw2d")
+        lifetime.callback(vk.vkDestroyPipeline, device.handle, self.warp_pipeline, None)
 
     # The frame's quads
 
     def begin(self) -> None:
         self.batches = []
+        self.offscreen = []
         self.view_bytes = 0
 
     def view(self, recorder: ViewRecorder, vertex_bytes: int) -> None:
@@ -139,39 +174,110 @@ class Draw2D:
             quad_vertices(x, y, width, height, s1, t1, s2, t2, color),
         )
 
-    def record(self, command: Any, width: int, height: int, gamma: float,
-               intensity: float) -> None:
-        """Draw the frame's quads and views, inside the render pass of a width x
-        height target."""
+    def mark(self) -> int:
+        """Where what is drawn next starts (for warp): nothing after it joins
+        what came before."""
+        self.batches.append(Batch(None))
+        return len(self.batches)
+
+    def warp(self, start: int, target_size: tuple[int, int], x: int, y: int, width: int,
+             height: int, time: float, blend: tuple[float, float, float, float]) -> bool:
+        """Draw what was drawn since start off screen, at the same place in a
+        target of target_size, and warp the rectangle into the frame instead.
+        One a frame: False (and drawn as it was) for another."""
+        if self.offscreen:
+            return False
+        self.offscreen = self.batches[start:]
+        del self.batches[start:]
+        target_width, target_height = target_size
+        coords = (x / target_width, y / target_height, (x + width) / target_width,
+                  (y + height) / target_height)
+        quad = Batch(None, quad_vertices(x, y, width, height, *coords, WHITE))
+        self.batches.append(Warp(quad, coords, time, blend))
+        return True
+
+    def record_offscreen(self, command: Any, target: Any, gamma: float,
+                         intensity: float) -> None:
+        """Draw the off-screen items into the target (an OffscreenTarget), before
+        the frame's render pass: prepare first."""
+        if not self.offscreen:
+            return
         vk = self.device.vk
-        quads = [batch for batch in self.batches if isinstance(batch, Batch)]
+        width, height = target.extent
+        vk.vkCmdBeginRenderPass(
+            command,
+            vk.VkRenderPassBeginInfo(
+                renderPass=target.render_pass,
+                framebuffer=target.framebuffer,
+                renderArea=vk.VkRect2D(offset=vk.VkOffset2D(x=0, y=0),
+                                       extent=vk.VkExtent2D(width=width, height=height)),
+                pClearValues=[
+                    vk.VkClearValue(color=vk.VkClearColorValue(float32=[0.0, 0.0, 0.0, 1.0])),
+                    vk.VkClearValue(depthStencil=vk.VkClearDepthStencilValue(depth=1.0)),
+                ],
+            ),
+            vk.VK_SUBPASS_CONTENTS_INLINE,
+        )
+        self._record_items(command, self.offscreen, width, height, gamma, intensity, target)
+        vk.vkCmdEndRenderPass(command)
+
+    def prepare(self) -> None:
+        """Write the frame's quads (on screen and off) into the stream, before
+        recording."""
+        quads = [item.quad if isinstance(item, Warp) else item
+                 for item in itertools.chain(self.offscreen, self.batches)
+                 if isinstance(item, Batch | Warp)]
         vertices = pack_vertices(quads)
-        buffer = self.stream.reserve(vertices.nbytes + self.view_bytes)
+        self.stream.reserve(vertices.nbytes + self.view_bytes)
         self.stream.append(vertices)
+
+    def record(self, command: Any, width: int, height: int, gamma: float,
+               intensity: float, target: Any = None) -> None:
+        """Draw the frame's quads and views, inside the render pass of a width x
+        height target: prepare first. target is the off-screen view's."""
+        self._record_items(command, self.batches, width, height, gamma, intensity, target)
+
+    def _record_items(self, command: Any, items: list[Item], width: int, height: int,
+                      gamma: float, intensity: float, target: Any) -> None:
+        vk = self.device.vk
+        buffer = self.stream.buffer
+        assert buffer is not None
         constants = struct.pack("<4f", 2.0 / width, 2.0 / height, gamma, intensity)
-        first = 0
         bound = False  # the 2D pipeline, its constants and the quads' buffer
-        for batch in self.batches:
-            if not isinstance(batch, Batch):
-                batch(command, self.stream)
+        for item in items:
+            if isinstance(item, Warp):
+                self._record_warp(command, item, width, height, target, buffer)
                 bound = False
                 continue
-            if not batch.vertices:
+            if not isinstance(item, Batch):
+                item(command, self.stream)
+                bound = False
+                continue
+            if not item.vertices:
                 continue
             if not bound:
-                self._bind(command, width, height, constants, buffer)
+                self._bind(command, self.pipeline, self.layout, width, height, buffer)
+                self._push(command, self.layout, constants)
                 bound = True
             vk.vkCmdBindDescriptorSets(
                 command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1,
-                [batch.texture.descriptor], 0, None,
+                [item.texture.descriptor], 0, None,
             )
-            vk.vkCmdDraw(command, len(batch.vertices), 1, first, 0)
-            first += len(batch.vertices)
+            vk.vkCmdDraw(command, len(item.vertices), 1, item.first, 0)
 
-    def _bind(self, command: Any, width: int, height: int, constants: bytes,
+    def _record_warp(self, command: Any, warp: Warp, width: int, height: int, target: Any,
+                     buffer: Buffer) -> None:
+        vk = self.device.vk
+        self._bind(command, self.warp_pipeline, self.warp_layout, width, height, buffer)
+        self._push(command, self.warp_layout, warp_constants(width, height, warp))
+        vk.vkCmdBindDescriptorSets(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                   self.warp_layout, 0, 1, [target.descriptor], 0, None)
+        vk.vkCmdDraw(command, len(warp.quad.vertices), 1, warp.quad.first, 0)
+
+    def _bind(self, command: Any, pipeline: Any, layout: Any, width: int, height: int,
               buffer: Buffer) -> None:
         vk = self.device.vk
-        vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline)
+        vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
         vk.vkCmdSetViewport(command, 0, 1, [
             vk.VkViewport(x=0, y=0, width=width, height=height, minDepth=0.0, maxDepth=1.0),
         ])
@@ -179,9 +285,11 @@ class Draw2D:
             vk.VkRect2D(offset=vk.VkOffset2D(x=0, y=0),
                         extent=vk.VkExtent2D(width=width, height=height)),
         ])
-        vk.vkCmdPushConstants(
-            command, self.layout,
-            vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT,
-            0, PUSH_CONSTANT_BYTES, vk.ffi.from_buffer(constants),
-        )
         vk.vkCmdBindVertexBuffers(command, 0, 1, [buffer.handle], [0])
+
+    def _push(self, command: Any, layout: Any, constants: bytes) -> None:
+        vk = self.device.vk
+        vk.vkCmdPushConstants(
+            command, layout, vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT,
+            0, len(constants), vk.ffi.from_buffer(constants),
+        )

@@ -2,9 +2,9 @@
 world and the 2D drawing in Vulkan, presented to the game window without
 OpenGL.
 
-Work in progress (devdocs/rtx_plan.md): the opaque world, brush models and
-alias models are traced; particles, sprites, beams, translucent surfaces,
-the view weapon and the underwater warp aren't drawn yet.
+The opaque world, brush models and alias models are traced; what the tracer
+leaves out is rasterized over it (scene.py). Work in progress:
+devdocs/rtx_plan.md.
 """
 
 import itertools
@@ -43,7 +43,12 @@ from quake2.client.renderer.vulkan.scene import (
     particle_texels,
     surface_mesh,
 )
-from quake2.client.renderer.vulkan.swapchain import TIMEOUT, Swapchain, SwapchainOutOfDateError
+from quake2.client.renderer.vulkan.swapchain import (
+    TIMEOUT,
+    OffscreenTarget,
+    Swapchain,
+    SwapchainOutOfDateError,
+)
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
 from quake2.client.scene import Entity, RefDef, RefImport
@@ -51,7 +56,7 @@ from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform.windowing import Window, WindowError, WindowFlag
 from quake2.shared.contents import SURF_NODRAW, SURF_SKY
-from quake2.shared.effects import RDF_NOWORLDMODEL
+from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO
 from quake2.shared.limits import MAX_QPATH
 
@@ -95,6 +100,7 @@ CVARS = (
     ("hand", "hand", "0", CVAR_USERINFO | CVAR_ARCHIVE),
     ("r_lightlevel", "r_lightlevel", "0", 0),
     ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
+    ("gl_polyblend", "gl_polyblend", "1", CVAR_ARCHIVE),
 )
 
 
@@ -124,6 +130,7 @@ class VkptCvars:
     hand: Any = None
     r_lightlevel: Any = None
     r_modulate: Any = None
+    gl_polyblend: Any = None
 
 
 @dataclass(slots=True)
@@ -185,7 +192,9 @@ class Presentation:
     made again with the window (resized, or remade for fullscreen)."""
 
     def __init__(self, device: ComputeDevice, window: Window, vsync: bool,
-                 sets: TextureSets) -> None:
+                 sets: TextureSets, sampler: Any) -> None:
+        self.device, self.sets, self.sampler = device, sets, sampler
+        self.offscreen: OffscreenTarget | None = None  # made when first needed
         self.generation = window.generation
         self.resources = ExitStack()
         with self.resources as resources:
@@ -195,6 +204,15 @@ class Presentation:
             self.draw2d = Draw2D(device, resources, self.swapchain.render_pass, sets.layout)
             self.scene = SceneRaster(device, resources, self.swapchain.render_pass, sets.layout)
             self.resources = resources.pop_all()
+
+    def offscreen_target(self) -> OffscreenTarget:
+        """The off-screen view's target (for the view under water)."""
+        if self.offscreen is None:
+            with vulkan_errors(self.device.vk):
+                self.offscreen = OffscreenTarget(self.device, self.swapchain, self.sets,
+                                                 self.sampler)
+            self.resources.callback(self.offscreen.close)
+        return self.offscreen
 
     def close(self) -> None:
         self.resources.close()
@@ -368,8 +386,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             if window.generation != self.surface_generation:
                 device.replace_surface(xlib_surface_factory(*window.xlib_handles()))
                 self.surface_generation = window.generation
+            assert self.samplers is not None
             self.presentation = Presentation(device, window, bool(self.cvars.r_vsync.value),
-                                             sets)
+                                             sets, self.samplers.linear)
         swapchain = self.presentation.swapchain
         self.context.vsync_active = swapchain.present_mode == device.vk.VK_PRESENT_MODE_FIFO_KHR
         self.remake_presentation = False
@@ -491,11 +510,16 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             if image.pixels is None or self.device is None:
                 return None
             assert self.sets is not None and self.samplers is not None
-            sampler = (self.samplers.repeat if image.type is ImageType.WALL
-                       else self.samplers.nearest if image.nearest else self.samplers.linear)
+            # mipmapped as GL3's are: all but the pics (the sky is traced)
+            mipmapped = image.type is not ImageType.PIC
+            samplers = self.samplers
+            if mipmapped:
+                sampler = samplers.mipmapped_nearest if image.nearest else samplers.mipmapped
+            else:
+                sampler = samplers.nearest if image.nearest else samplers.linear
             with vulkan_errors(self.device.vk):
                 texture = Texture(self.device, self.sets, sampler, image.pixels.shape[1],
-                                  image.pixels.shape[0])
+                                  image.pixels.shape[0], mipmapped)
                 texture.upload(image.pixels)
             image.texture = texture
         return image.texture
@@ -565,7 +589,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if image is not None:
             tint = tuple(max(0, min(255, round(c * 255))) for c in color[:3]) + (255,)
             self._quad(image, x, y, image.width * factor, image.height * factor,
-                       tint)  # type: ignore[arg-type]
+                       tint)
 
     def draw_stretch_pic(self, x: int, y: int, w: int, h: int, name: str) -> None:
         image = self._find_or_print(name)
@@ -668,6 +692,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             return
         self.view.refdef = refdef
         x, y, width, height = refdef.x, refdef.y, refdef.width, refdef.height
+        blend = tuple(float(c) for c in refdef.blend[:4])
+        # under water the view is drawn off screen and warped into place, with
+        # the blend mixed in whatever gl_polyblend is, as GL3 does
+        presentation = self.presentation
+        underwater = refdef.rdflags & (RDF_NOWORLDMODEL | RDF_UNDERWATER) == RDF_UNDERWATER
+        start = presentation.draw2d.mark() if underwater and presentation is not None else 0
         fill = None
         if refdef.rdflags & RDF_NOWORLDMODEL or self.tracer is None:
             gamma, intensity = self.cvars.vid_gamma.value, self.cvars.intensity.value
@@ -677,8 +707,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             fill = self._trace(refdef)
         self._raster(refdef, fill)
         self.set_light_level(refdef)
-        if refdef.blend[3]:
-            self._fill(x, y, width, height, tuple(refdef.blend[:4]))  # type: ignore[arg-type]
+        if underwater and presentation is not None:
+            if presentation.draw2d.warp(start, presentation.swapchain.extent, x, y, width,
+                                        height, refdef.time, blend):  # type: ignore[arg-type]
+                return
+        if blend[3] and self.cvars.gl_polyblend.value:
+            self._fill(x, y, width, height, blend)  # type: ignore[arg-type]
 
     def _raster(self, refdef: RefDef, fill: DepthFill | None) -> None:
         """What the tracer doesn't draw, in its place among the 2D drawing."""
@@ -701,6 +735,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             world_model=self._world_faces(refdef),
             draw_world=bool(self.cvars.r_drawworld.value),
             translucent_surfaces=self.translucent_surfaces,
+            light_point=lambda entity: self.light_point(entity, entity.origin),
         )
         view = build_view(refdef, context, fill, bool(self.cvars.r_drawentities.value))
         presentation.scene.prepare(view)
@@ -830,6 +865,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             )
             self.scene_texture.record_copy(command, self.tracer.output)
         width, height = swapchain.extent
+        gamma, intensity = 1.0 / self.cvars.vid_gamma.value, self.cvars.intensity.value
+        presentation.scene.gamma = gamma
+        draw2d = presentation.draw2d
+        draw2d.prepare()
+        target = presentation.offscreen_target() if draw2d.offscreen else None
+        draw2d.record_offscreen(command, target, gamma, intensity)
         vk.vkCmdBeginRenderPass(
             command,
             vk.VkRenderPassBeginInfo(
@@ -844,9 +885,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             ),
             vk.VK_SUBPASS_CONTENTS_INLINE,
         )
-        presentation.scene.gamma = 1.0 / self.cvars.vid_gamma.value
-        presentation.draw2d.record(command, width, height, 1.0 / self.cvars.vid_gamma.value,
-                                   self.cvars.intensity.value)
+        draw2d.record(command, width, height, gamma, intensity, target)
         vk.vkCmdEndRenderPass(command)
         if capture is not None:
             record_capture(vk, command, swapchain.images[index], width, height, capture)
