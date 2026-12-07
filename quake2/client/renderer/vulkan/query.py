@@ -147,6 +147,7 @@ def dispatch_query(
     builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = None,
     resolve: tuple[Any, Any, Any] | None = None,
     *,
+    exposure: tuple[Any, Any, Any] | None = None,
     upscale: tuple[tuple[Any, Any, Any], tuple[int, int, int]] | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host readback."""
@@ -167,7 +168,7 @@ def dispatch_query(
     )
     between_passes = vk.VkMemoryBarrier(
         srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
-        dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT,
+        dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
     )
     with device.commands() as command:
         if builds is not None:
@@ -182,6 +183,8 @@ def dispatch_query(
                 command, build_stage, compute_stage, 0, 1, [build_barrier], 0, None, 0, None
             )
         passes = [(query, groups)]
+        if exposure is not None:
+            passes.append((exposure, (1, 1, 1)))
         if resolve is not None:
             passes.append((resolve, groups))
         if upscale is not None:

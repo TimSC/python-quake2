@@ -15,6 +15,11 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 history_info;
     vec4 previous_camera[4];
     vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
 };
 
 struct SurfaceSample {
@@ -132,6 +137,7 @@ void main() {
 
     // Only filter illumination. The center pixel keeps its original texture sample.
     vec3 radiance = center.emission.rgb + reflection + center.color.rgb * (lighting + center.color.w);
+    radiance *= exp2(display_settings.x + display_settings.y);
     vec3 display_color = pow(radiance / (1.0 + radiance), vec3(1.0 / 2.2));
     pixels[index] = packUnorm4x8(vec4(display_color, 1.0));
 }

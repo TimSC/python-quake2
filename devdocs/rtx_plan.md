@@ -219,6 +219,25 @@ driver, it fails to start and the client falls back to GL3:
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt +map base1
 ```
 
+For the local `DataRTX` layout, the native renderer finds the material
+tables, textures and sky faces through the mounted game data. An explicit
+`rtx_media` path is still supported. Clear it to use the mounted assets
+when switching from a configuration that saved an explicit path:
+
+```sh
+venv/bin/python main.py -datadir /home/tim/dev/quake2data/DataRTX \
+    +set vid_renderer vkpt +set rtx_media '""'
+```
+
+For a lighting comparison, add `+set rtx_sun 1 +set sun_elevation 25
++set rtx_auto_exposure 1`. The 25-degree elevation and default
+`sun_azimuth 345` give the direction of Q2RTX's morning preset.
+`sun_angle` sets the angular diameter in degrees, `sun_brightness`
+and `sun_color_r/g/b` control the linear light, and `sun_bounce` scales
+the sun on the diffuse bounce. `rtx_exposure` offsets either manual or
+automatic exposure in stops. The sun and automatic exposure each
+default to 0 and can be enabled live.
+
 To run with the Khronos validation layer from a directory that isn't
 installed, the layer's directory must also be on `LD_LIBRARY_PATH`. Its
 manifest names the library without a path, and if the loader can't find
@@ -242,6 +261,7 @@ shader_dir=quake2/client/renderer/vulkan/shaders
 glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangle.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/exposure.comp" -o "$shader_dir/exposure.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.vert" -o "$shader_dir/draw2d.vert.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.frag.spv"
@@ -512,18 +532,144 @@ done
       120.7 fps.
     - All 1,068 unit tests, mypy, Ruff and the q2data wheel
       tests passed.
-- **Remaining.** For `vkpt`: a Win32 surface. Then the rest of step 6:
-  Q2RTX's sun and sky (`env/`, `maps/sky/*.obj`), HDR with tone mapping
-  and bloom, more bounces and the full A-SVGF denoiser, model materials
-  beyond their kinds (the emissive and normal maps), refraction for
-  glass, smooth animated model normals,
-  full Q2RTX material and shader layouts, per-cluster light lists, the
-  other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
-  The C reference builds
-  ray-generation sources as compute shaders with `KHR_RAY_QUERY` defined
-  for its ray-query path.
-  The preview uses its own shader and a global emissive triangle
-  distribution as an integration step.
+- **Sky boxes and mounted RTX materials.** The native renderer traces
+  the map's six environment faces with Quake II's face orientation
+  and sky rotation. The same sky is visible to camera and reflection
+  rays and supplies indirect light where diffuse rays leave the BSP.
+  It reads TGA and PCX faces from mounted game data and uses the preview
+  gradient if the box is missing. Native material loading also uses
+  mounted material definitions and replacement textures when
+  `rtx_media` is empty. The explicit path still overrides that lookup.
+  Synthetic Vulkan tests checked all six directions, rotation and
+  fallback on the RTX 3090 and Mesa lavapipe. On `DataRTX`, the native
+  client loaded the sky and material maps without an explicit archive.
+  The fixed `base1` comparison with the pinned C build still shows
+  differences from physical sky and lighting. Validated native
+  689-frame timedemos measured 64.7–66.9 fps before and 66.4–68.0 fps
+  after on the RTX 3090.
+  GL1 measured 75.8 and 76.4 fps before and after. GL3 measured
+  110.5 and 111.1 fps. All 1,069 unit tests, mypy, Ruff, Yamagi
+  harnesses and game-data smoke cases passed. The full-tree static
+  scan still reports the local OpenGL example import errors.
+- **Directional sunlight and exposure.** The native renderer samples a
+  sun disk for soft shadows and shades the directly visible surface and
+  the diffuse bounce. Camera rays and reflections can see the disk.
+  The exposure compute pass meters a 16×16 grid of linear radiance before
+  tone mapping and adapts the exposure on the GPU. A manual bias in
+  stops uses the same resolve path. Synthetic Vulkan cases verified
+  illumination through an opening, occlusion by an opaque wall,
+  adaptation, resizing and upscaling on the RTX 3090 and Mesa lavapipe.
+  The live `DataRTX` client switched both controls without restarting.
+  In the fixed `base1` view, the mean 8-bit luminance of an interior
+  crop was 17.3 with the sky box alone, 73.1 with sun and automatic
+  exposure, and 35.8 with a minus 2.5 stop bias. The C reference
+  measured 30.6 in that crop. The bias is specific to this comparison.
+  The 1,071 unit tests, project type check, Ruff, Yamagi harnesses
+  and game-data smoke cases passed. The full-tree static scan still
+  reports the existing local OpenGL example import errors.
+  Alternating validated native 689-frame timedemos on `DataRTX`
+  measured 65.5 and 73.5 fps with both features off, and 64.2 and
+  62.4 fps with both enabled on the RTX 3090.
+- **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
+  order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
+  `shader/` directory. Each item is ported the Python way: numpy on the
+  CPU side, our own compute shaders through ray queries (no ray-tracing
+  pipeline). Each is checked against fixed views of the pinned Q2RTX
+  build on DataRTX.
+  - *Platform.* A Win32 surface (`vkCreateWin32SurfaceKHR` from pyglet's
+    window handle), so `vkpt` starts on Windows; it falls back to GL3
+    there today. Wayland needs nothing: pyglet runs on XWayland.
+  - *Physical sky and sun presets.*
+    1. Q2RTX's physical sky (`physical_sky.c`, `precomputed_sky.c`,
+       `physical_sky.comp`, `precomputed_sky.glsl`): atmospheric
+       scattering, the sun's colour and elevation, and clouds. Also the
+       sky geometry the pack adds to some maps (`maps/sky/*.obj`).
+    2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
+       preset, exposure). They are console commands for the `sun_*`,
+       `physical_sky*` and `tm_*` cvars, so they need those cvars first.
+  - *Lights.*
+    - Per-cluster light lists (`light_lists.h`, `bsp_mesh.c`'s
+      `collect_light_polys`) instead of one level-wide area distribution
+      over the emissive triangles. Big levels need this to stop the
+      lights' noise.
+    - Light styles on the emissive surfaces: flickering and switched
+      lights are static in the tracer today (only GL3's lightmaps read
+      `refdef.lightstyles`).
+    - Model lights: emissive skins (`*_light.tga`, `extract_model_lights`
+      in `models.c`), e.g. the health packs' glow and the weapons'
+      displays.
+    - Dynamic lights as spheres with soft shadows. They are point lights
+      now (all 32 of the engine's `MAX_DLIGHTS`).
+  - *Materials.*
+    - Model skins with Q2RTX's normal, emissive and roughness/metal maps
+      (`_n.tga`, `_light.tga`), as the world already has. Only the kind
+      is read for models so far.
+    - The other kinds: WATER, SLIME and LAVA (`water.glsl`'s waves), and
+      SCREEN and CAMERA (security cameras showing other views,
+      `cameras.c`, `maps/cameras/`).
+    - Animated textures (`animate_materials.comp`: the texinfo chains
+      that GL3 animates).
+    - The remaining `.mat` keys, which `parse_materials` skips today:
+      `is_light`, `light_styles`, `texture_mask` (alpha-tested
+      surfaces), `synth_emissive` and `emissive_threshold`.
+  - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
+    - water, glass and the translucent walls, with reflection and
+      refraction (`reflect_refract.rgen`);
+    - GLASS meshes, which are a 0.3-alpha stand-in now;
+    - particles, sprites, beams and explosions, as any-hit geometry
+      (`transparency.c`, `path_tracer_*.rahit`), so they are lit,
+      reflected and seen through glass.
+    The raster pass stays for the 2D UI and the view weapon's depth.
+  - *Path tracing.* One diffuse bounce and one mirror-like reflection
+    now. Q2RTX traces a configurable number of bounces (`pt_num_bounce_rays`),
+    splits direct and indirect lighting (`direct_lighting.rgen`,
+    `indirect_lighting.rgen`), and samples by its BRDF (`brdf.glsl`).
+    Also: smooth, animated normals for the models (each vertex's normal,
+    lerped, not the face's), and their tangents for normal maps
+    (`compute_missing_model_tangents`).
+  - *Denoising and upscaling.*
+    - `resolve.comp` is our own temporal and spatial filter. Q2RTX's
+      A-SVGF (`asvgf.c`, `asvgf_*.comp`) separates the lighting into its
+      low-frequency, high-frequency and specular parts, and has gradient
+      estimation, history rejection and à-trous passes.
+    - Q2RTX's TAAU (`asvgf_taau.comp`) and FSR 1.0 (`fsr.c`,
+      `fsr_*.comp`) for rendering below the window's size. `rtx_upscale`
+      is a simple stand-in.
+    - Checkerboard rendering (`checkerboard_interleave.comp`).
+  - *Image.*
+    - HDR: the tracer writes 8-bit colour now. A floating-point target,
+      Q2RTX's histogram-based exposure and tone-mapping curves
+      (`tone_mapping_*.comp`), bloom (`bloom_*.comp`), and
+      `compositing.comp`'s final mix remain.
+    - Volumetric effects: fog (`fog.c`) and god rays (`god_rays*.comp`,
+      which use the sun's shadow map, `shadow_map.c`).
+  - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
+    names, when it lands and only once it works to Q2RTX's meaning: the
+    same range, default and archive flag. That means `sun_*` and
+    `physical_sky*` with the sky, `tm_*` and `bloom_*` with HDR,
+    `pt_num_bounce_rays` with the extra bounces, `flt_*` with A-SVGF,
+    and so on.
+    - No name is registered before its feature works, so none claims a
+      behaviour `vkpt` doesn't have.
+    - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
+      `rtx_media`, `rtx_upscale`, `rtx_reflections`, `rtx_alias_*`, and
+      `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar
+      takes over one's job, the `rtx_*` cvar is retired in the same
+      change, as a flagged behaviour change.
+    - `vkpt` registers the new cvars, so GL1, GL3 and the `rtx` preview
+      are unchanged.
+    - Each map load runs `maps/default.cfg` and then `maps/<map>.cfg`,
+      as Q2RTX's `main.c` does, once the cvars they set exist (today
+      `pt_enable_nodraw`, `physical_sky_space` and `bloom_intensity`).
+      This is a flagged behaviour change of its own, and does nothing
+      without Q2RTX's data.
+  - *Not planned.* Multi-GPU (`mgpu.c`), the profiler overlay and debug
+    lines, freecam, and the IQM models (Q2RTX's pack has none for
+    Quake II).
+  - *Reference notes.* The C reference builds its ray-generation sources
+    as compute shaders with `KHR_RAY_QUERY` defined for its ray-query
+    path, so its shaders can be read as ours are structured. The preview
+    (`vid_renderer rtx`) shares the tracer and stays as a debugging aid.
 
 
 All 1,008 unit tests, the `q2data` type check, and the Yamagi harnesses passed.

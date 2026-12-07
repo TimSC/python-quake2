@@ -120,6 +120,8 @@ def test_inline_model_mesh_uses_its_own_face_range() -> None:
 
 def test_temporal_history_resets_when_reflections_are_toggled() -> None:
     from quake2.client.renderer.vulkan.world import (
+        MATERIAL_ROW,
+        SKY_ROW,
         HistoryMode,
         PreviewCamera,
         _frame_data,
@@ -129,5 +131,37 @@ def test_temporal_history_resets_when_reflections_are_toggled() -> None:
     camera = PreviewCamera((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
     previous = _frame_data(camera, 640, 400, [])
     current = previous.copy()
-    current[-1, 1] = 1
+    current[MATERIAL_ROW, 1] = 1
     assert _history_mode(current, previous, True) == HistoryMode.RESET
+
+    current = previous.copy()
+    current[SKY_ROW, 3] = 0.125
+    assert _history_mode(current, previous, True) == HistoryMode.RESET
+
+
+def test_sun_changes_reset_lighting_history_but_exposure_does_not() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        DISPLAY_ROW,
+        SUN_ROW,
+        HistoryMode,
+        PreviewCamera,
+        SunLight,
+        _frame_data,
+        _history_mode,
+    )
+
+    camera = PreviewCamera((0, 0, 0), (0, 0, 0))
+    previous = _frame_data(camera, 640, 400, [])
+    current = previous.copy()
+    current[DISPLAY_ROW, 0] = 1
+    assert _history_mode(current, previous, True) == HistoryMode.STATIC
+
+    SunLight(90, 30, 12, (2, 1, 0), 0.5).write(current)
+    np.testing.assert_allclose(current[SUN_ROW], [0, np.sqrt(0.75), 0.5, np.cos(np.pi / 36)],
+                               atol=1e-7)
+    np.testing.assert_array_equal(current[SUN_ROW + 1], [2, 1, 0, 0.5])
+    assert _history_mode(current, previous, True) == HistoryMode.RESET
+
+    current = previous.copy()
+    SunLight(90, -30, 1, (2, 1, 0)).write(current)
+    np.testing.assert_array_equal(current, previous)

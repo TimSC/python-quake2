@@ -43,6 +43,9 @@ def test_map_overrides_and_pack_lookup() -> None:
         np.testing.assert_array_equal(base, emissive)
         assert normal is None
         assert library.get("missing")[1:] == (None, None, None)
+        mounted = RtxMaterials(archive.read, "base1")
+        assert mounted.get("stone")[0] == material
+        np.testing.assert_array_equal(mounted.get("stone")[1], base)
 
 
 def test_override_uses_stock_wal_dimensions_for_texture_coordinates() -> None:

@@ -1,6 +1,7 @@
 """Read diffuse, emissive and normal texture overrides from an optional Q2RTX pack."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
@@ -103,12 +104,14 @@ def parse_materials(data: bytes) -> dict[str, Material]:
 class RtxMaterials:
     """A renderer-only asset source. Other engine files keep their search path."""
 
-    def __init__(self, archive: ZipArchive, map_name: str) -> None:
-        self.archive = archive
+    def __init__(self, source: ZipArchive | Callable[[str], bytes], map_name: str) -> None:
+        self.read = source.read if isinstance(source, ZipArchive) else source
         self.definitions: dict[str, Material] = {}
         for name in ("materials/baseq2.mat", f"maps/{map_name}.mat"):
-            if name in archive:
-                self.definitions.update(parse_materials(archive.read(name)))
+            try:
+                self.definitions.update(parse_materials(self.read(name)))
+            except FileNotFoundError:
+                continue
 
     def get(
         self,
@@ -127,9 +130,11 @@ class RtxMaterials:
         if override == "0":
             return None
         path = override.replace("*", PurePosixPath(name).name) if override else name + suffix
-        if path not in self.archive:
+        try:
+            content = self.read(path)
+        except FileNotFoundError:
             return None
-        rgba = load_picture(self.archive.read(path)).pixels
+        rgba = load_picture(content).pixels
         if max(rgba.shape[:2]) > MAX_TEXTURE_EDGE:
             # Filter material alpha independently of RGB so zero metalness
             # does not erase the normal vector.

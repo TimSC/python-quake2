@@ -33,13 +33,19 @@ from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
 from quake2.client.renderer.vulkan.query import create_query_pipelines, dispatch_query
+from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
 from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
-# std430: camera, two vec4s per light, history settings, previous camera and material flags.
+# std430: camera, lights, history, previous camera, materials, then sky rotation and faces.
 HISTORY_ROW = 4 + 2 * MAX_DLIGHTS
-FRAME_BYTES = (HISTORY_ROW + 6) * 16
+MATERIAL_ROW = HISTORY_ROW + 5
+SKY_ROW = MATERIAL_ROW + 1
+SUN_ROW = SKY_ROW + 7
+DISPLAY_ROW = SUN_ROW + 2
+FRAME_BYTES = (DISPLAY_ROW + 1) * 16
+ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
 SURFACE_VECTORS = 7
 HISTORY_BYTES_PER_PIXEL = 64
@@ -84,6 +90,29 @@ class PreviewCamera:
     fov_y: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SunLight:
+    """A distant disk, with linear RGB irradiance and angular diameter in degrees."""
+
+    azimuth: float
+    elevation: float
+    diameter: float
+    color: tuple[float, float, float]
+    bounce: float = 1.0
+
+    def write(self, frame: np.ndarray) -> None:
+        elevation = math.radians(self.elevation)
+        azimuth = math.radians(self.azimuth)
+        radius = math.radians(max(1.0, min(10.0, self.diameter))) * 0.5
+        height = math.sin(elevation)
+        if height < -math.sin(radius) or not any(self.color):
+            return
+        horizontal = math.cos(elevation)
+        frame[SUN_ROW] = (horizontal * math.cos(azimuth), horizontal * math.sin(azimuth),
+                          height, math.cos(radius))
+        frame[SUN_ROW + 1] = (*self.color, self.bounce)
+
+
 def _frame_data(
     camera: PreviewCamera,
     width: int,
@@ -91,7 +120,7 @@ def _frame_data(
     lights: Sequence[DynamicLight],
     polygon_count: int = 0,
 ) -> np.ndarray:
-    frame = np.zeros((HISTORY_ROW + 6, 4), dtype="<f4")
+    frame = np.zeros((DISPLAY_ROW + 1, 4), dtype="<f4")
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -225,7 +254,8 @@ class HistoryMode(IntEnum):
 
 
 def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> HistoryMode:
-    if frame[-1, 1] != previous[-1, 1]:
+    if (frame[MATERIAL_ROW, 1] != previous[MATERIAL_ROW, 1]
+            or not np.array_equal(frame[SKY_ROW:DISPLAY_ROW], previous[SKY_ROW:DISPLAY_ROW])):
         return HistoryMode.RESET
     if frame[2, 3] != previous[2, 3] or not np.array_equal(
         frame[4:HISTORY_ROW],
@@ -348,21 +378,54 @@ class WorldTracer:
         self.previous_instances: bytes | None = None
         self.load_skin = load_skin
         self.skin_layouts: dict[str, TextureDescriptor | None] = {}
-        self.texture_end = texels.nbytes
+        self.sky_offset = texels.nbytes
+        has_sky = np.any(bsp.texinfo["flags"] & SurfaceFlags.SKY)
+        self.sky_capacity = SKY_TEXTURE_BYTES if has_sky else 0
+        self.texture_end = texels.nbytes + self.sky_capacity
+        self.sky_data = np.zeros((7, 4), dtype="<f4")
+        self.sky_speed = 0.0
         self.alias_surface_data = b""
         self.primary_aliases: set[int] = set()
         self.world = self._upload(lifetime, world, ALIAS_SURFACE_BYTES if load_skin else 0)
         self.textures = self._upload(
-            lifetime, texels.tobytes(), ALIAS_TEXTURE_BYTES if load_skin else 0,
+            lifetime, texels.tobytes(),
+            self.sky_capacity + (ALIAS_TEXTURE_BYTES if load_skin else 0),
         )
         self.light_polygons = self._upload(lifetime, polygon_bytes)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
+        self.exposure_shader = (shaders / "exposure.spv").read_bytes()
         self.upscale_shader = shaders / "upscale.spv"
         # Frame descriptors reference map buffers and must be released first.
         lifetime.callback(self.frame_resources.close)
         self.resize(width, height)
+
+    def set_sky(self, faces: tuple[np.ndarray, ...] | None, speed: float,
+                axis: Sequence[float]) -> None:
+        """Fill the reserved atlas region and invalidate lighting from the old sky."""
+        self.previous_frame = None
+        self.sample_index = 0
+        self.sky_data.fill(0)
+        self.sky_speed = 0.0
+        if faces is None or not self.sky_capacity:
+            return
+        total = sum(face.nbytes for face in faces)
+        if total > self.sky_capacity or self.sky_offset + total > self.textures.size:
+            return
+        offset = self.sky_offset
+        descriptors = self.sky_data[1:].view("<u4")
+        with vulkan_errors(self.device.vk), self.textures.mapped() as mapped:
+            for index, face in enumerate(faces):
+                height, width = face.shape[:2]
+                end = offset + face.nbytes
+                mapped[offset:end] = face.tobytes()
+                descriptors[index, :3] = offset // 4, width, height
+                offset = end
+        norm = math.sqrt(sum(value * value for value in axis))
+        if norm > 0.0:
+            self.sky_data[0, :3] = np.asarray(axis) / norm
+            self.sky_speed = speed
 
     def resize(
         self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
@@ -410,7 +473,9 @@ class WorldTracer:
                 if upscaling else output
             )
             storage = (low, self.world, self.textures, self.light_polygons)
-            shaders: tuple[bytes, ...] = (self.trace_shader, self.resolve_shader)
+            shaders: tuple[bytes, ...] = (
+                self.trace_shader, self.resolve_shader, self.exposure_shader,
+            )
             sets: tuple[tuple[Buffer, ...], ...] = (
                 (*storage, history[0], history[1]), (*storage, history[1], history[0]),
             )
@@ -424,7 +489,7 @@ class WorldTracer:
                     (*sets[0], output, display[0], display[1]),
                     (*sets[1], output, display[1], display[0]),
                 )
-            # Both shaders share the two descriptor sets that swap current and old history.
+            # The shaders share the two descriptor sets that swap current and old history.
             passes = create_query_pipelines(
                 device,
                 resources,
@@ -447,6 +512,7 @@ class WorldTracer:
         self.history_buffer = 0
         self.sample_index = 0
         self.previous_jitter = (0.0, 0.0)
+        self.auto_exposure_active = False
 
     def _upload(self, lifetime: ExitStack, data: bytes, reserve: int = 0) -> Buffer:
         buffer = lifetime.enter_context(
@@ -634,6 +700,10 @@ class WorldTracer:
         reflections: bool = True,
         brushes: Sequence[BrushInstance] = (),
         aliases: Sequence[AliasShadow] = (),
+        sky_time: float = 0.0,
+        sun: SunLight | None = None,
+        exposure: float = 0.0,
+        auto_exposure: bool = False,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns."""
@@ -641,10 +711,16 @@ class WorldTracer:
             scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
         frame[HISTORY_ROW, 1] = denoise
-        frame[-1, 0] = self.has_normal_maps
-        frame[-1, 1] = self.has_specular and reflections
+        frame[MATERIAL_ROW, 0] = self.has_normal_maps
+        frame[MATERIAL_ROW, 1] = self.has_specular and reflections
         if self.upscale_groups is not None:
-            frame[-1, 2:4] = self.output_size
+            frame[MATERIAL_ROW, 2:4] = self.output_size
+        frame[SKY_ROW:SUN_ROW] = self.sky_data
+        frame[SKY_ROW, 3] = math.radians((self.sky_speed * sky_time) % 360.0)
+        if sun is not None:
+            sun.write(frame)
+        frame[DISPLAY_ROW, 0] = exposure
+        frame[DISPLAY_ROW, 2] = auto_exposure
         frame_data = frame.tobytes()
         stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:
@@ -668,7 +744,7 @@ class WorldTracer:
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
                 else:
                     self.sample_index = 0
-            trace, resolve, *display = self.passes[self.history_buffer]
+            trace, resolve, meter, *display = self.passes[self.history_buffer]
             upscale = None
             if self.upscale_groups is not None:
                 jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
@@ -677,10 +753,20 @@ class WorldTracer:
                 upscale = display[0], self.upscale_groups
             with vulkan_errors(self.device.vk):
                 with self.world.mapped() as mapped:
-                    mapped[:FRAME_BYTES] = frame.tobytes()
+                    if auto_exposure and self.auto_exposure_active:
+                        frame[DISPLAY_ROW, 3] = 1
+                        packed = frame.tobytes()
+                        offset = ADAPTED_EXPOSURE_OFFSET
+                        # The meter keeps its previous EV in this word between dispatches.
+                        mapped[:offset] = packed[:offset]
+                        mapped[offset + 4:FRAME_BYTES] = packed[offset + 4:]
+                    else:
+                        mapped[:FRAME_BYTES] = frame.tobytes()
                 dispatch_query(
-                    self.device, trace, self.groups, self.builds, resolve, upscale=upscale,
+                    self.device, trace, self.groups, self.builds, resolve,
+                    exposure=meter if auto_exposure else None, upscale=upscale,
                 )
+            self.auto_exposure_active = auto_exposure
             if upscale is not None:
                 self.previous_jitter = jitter
             self.builds = None

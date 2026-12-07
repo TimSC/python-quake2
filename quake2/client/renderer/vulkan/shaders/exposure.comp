@@ -1,0 +1,69 @@
+#version 460
+
+layout(constant_id = 0) const bool SPECULAR_PIPELINE = false;
+
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 2) buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
+};
+
+struct SurfaceSample {
+    vec4 lighting;
+    vec4 normal_distance;
+    vec4 color;
+    vec4 emission;
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer History {
+    SurfaceSample history[];
+};
+layout(std430, set = 0, binding = 5) readonly buffer ReflectionHistory {
+    vec4 reflection_history[];
+};
+
+shared float log_luminance[64];
+
+void main() {
+    uint thread = gl_LocalInvocationIndex;
+    uvec2 size = uvec2(origin_width.w, forward_height.w);
+    float sum = 0.0;
+    // A regular 16x16 grid meters the image without transferring it to the CPU.
+    for (uint tile = thread; tile < 256u; tile += 64u) {
+        uvec2 cell = uvec2(tile & 15u, tile >> 4u);
+        uvec2 pixel = min((2u * cell + 1u) * size / 32u, size - 1u);
+        uint index = pixel.y * size.x + pixel.x;
+        SurfaceSample value = history[index];
+        vec3 light = value.emission.rgb + value.color.rgb * (value.lighting.rgb + value.color.w);
+        if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+            light += reflection_history[4u * size.x * size.y + index].rgb;
+        }
+        float luminance = dot(light, vec3(0.2126, 0.7152, 0.0722));
+        sum += log2(clamp(luminance, 0.005, 32.0));
+    }
+    log_luminance[thread] = sum;
+    barrier();
+    for (uint step = 32u; step > 0u; step >>= 1u) {
+        if (thread < step) {
+            log_luminance[thread] += log_luminance[thread + step];
+        }
+        barrier();
+    }
+    if (thread == 0u) {
+        float target = clamp(log2(0.18) - log_luminance[0] / 256.0, -4.0, 6.0);
+        // Grab the initial value on a fresh map or resize, then adapt gradually.
+        float weight = display_settings.w == 0.0 ? 1.0 : 0.1;
+        display_settings.y = mix(display_settings.y, target, weight);
+    }
+}

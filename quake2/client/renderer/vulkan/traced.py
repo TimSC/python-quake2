@@ -26,6 +26,7 @@ from quake2.client.renderer.vulkan.materials import (
 from quake2.client.renderer.vulkan.world import (
     BrushInstance,
     PreviewCamera,
+    SunLight,
     WorldTracer,
     trace_size,
 )
@@ -151,7 +152,7 @@ class TracedWorld:
             except FileNotFoundError:
                 continue
 
-    def load_traced_world(self, map_name: str) -> None:
+    def load_traced_world(self, map_name: str, *, mounted_materials: bool = False) -> None:
         """The level's tracer (None, with a message, if it can't be made)."""
         self.close_traced_world()
         self._load_model_materials(map_name)
@@ -160,7 +161,7 @@ class TracedWorld:
         try:
             with vulkan_errors(device.vk), ExitStack() as resources:
                 bsp = load_bsp(self._read(f"maps/{map_name}.bsp"))
-                tracer = self._load_world(device, resources, bsp, map_name)
+                tracer = self._load_world(device, resources, bsp, map_name, mounted_materials)
                 self.map_resources = resources.pop_all()
                 self.tracer = tracer
         except (OSError, ValueError, VulkanDeviceError) as error:
@@ -172,6 +173,7 @@ class TracedWorld:
         resources: ExitStack,
         bsp: Bsp,
         map_name: str,
+        mounted_materials: bool,
     ) -> WorldTracer:
         size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
         if self.media_pack.string:
@@ -192,6 +194,17 @@ class TracedWorld:
                     return tracer
             except (OSError, ValueError, VulkanDeviceError) as error:
                 printing.printf(f"RTX media pack unavailable, using stock materials: {error}\n")
+        elif mounted_materials and self.model_materials:
+            try:
+                with ExitStack() as attempt:
+                    tracer = WorldTracer(
+                        device, attempt, self._read, bsp, *size,
+                        overrides=RtxMaterials(self._read, map_name), load_skin=self._load_skin,
+                    )
+                    resources.enter_context(attempt.pop_all())
+                    return tracer
+            except (OSError, ValueError, VulkanDeviceError) as error:
+                printing.printf(f"RTX mounted materials unavailable, using WALs: {error}\n")
         return WorldTracer(device, resources, self._read, bsp, *size, load_skin=self._load_skin)
 
     def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
@@ -261,7 +274,10 @@ class TracedWorld:
                     poses.append(pose)
         return poses
 
-    def trace_view(self, refdef: RefDef, color_mode: float, all_primary: bool = False) -> None:
+    def trace_view(
+        self, refdef: RefDef, color_mode: float, all_primary: bool = False, *,
+        sun: SunLight | None = None, exposure: float = 0.0, auto_exposure: bool = False,
+    ) -> None:
         """Trace the refdef's view into the tracer's output (output_size)."""
         tracer = self.tracer
         assert tracer is not None
@@ -275,4 +291,8 @@ class TracedWorld:
             reflections=bool(self.reflections.value),
             brushes=self._brush_instances(refdef, tracer),
             aliases=self._alias_shadows(refdef, color_mode, all_primary),
+            sky_time=refdef.time,
+            sun=sun,
+            exposure=exposure,
+            auto_exposure=auto_exposure,
         )

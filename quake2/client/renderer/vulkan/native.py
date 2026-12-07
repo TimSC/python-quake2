@@ -43,6 +43,7 @@ from quake2.client.renderer.vulkan.scene import (
     particle_texels,
     surface_mesh,
 )
+from quake2.client.renderer.vulkan.sky import load_sky
 from quake2.client.renderer.vulkan.swapchain import (
     TIMEOUT,
     OffscreenTarget,
@@ -51,6 +52,7 @@ from quake2.client.renderer.vulkan.swapchain import (
 )
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
+from quake2.client.renderer.vulkan.world import SunLight
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
@@ -101,6 +103,17 @@ CVARS = (
     ("r_lightlevel", "r_lightlevel", "0", 0),
     ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
     ("gl_polyblend", "gl_polyblend", "1", CVAR_ARCHIVE),
+    ("sun_enabled", "rtx_sun", "0", CVAR_ARCHIVE),
+    ("sun_elevation", "sun_elevation", "45", 0),
+    ("sun_azimuth", "sun_azimuth", "345", 0),
+    ("sun_angle", "sun_angle", "1.0", 0),
+    ("sun_brightness", "sun_brightness", "10", 0),
+    ("sun_red", "sun_color_r", "1.0", 0),
+    ("sun_green", "sun_color_g", "1.0", 0),
+    ("sun_blue", "sun_color_b", "1.0", 0),
+    ("sun_bounce", "sun_bounce", "1.0", 0),
+    ("exposure", "rtx_exposure", "0", CVAR_ARCHIVE),
+    ("auto_exposure", "rtx_auto_exposure", "0", CVAR_ARCHIVE),
 )
 
 
@@ -131,6 +144,17 @@ class VkptCvars:
     r_lightlevel: Any = None
     r_modulate: Any = None
     gl_polyblend: Any = None
+    sun_enabled: Any = None
+    sun_elevation: Any = None
+    sun_azimuth: Any = None
+    sun_angle: Any = None
+    sun_brightness: Any = None
+    sun_red: Any = None
+    sun_green: Any = None
+    sun_blue: Any = None
+    sun_bounce: Any = None
+    exposure: Any = None
+    auto_exposure: Any = None
 
 
 @dataclass(slots=True)
@@ -533,8 +557,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     # Registration
 
-    def set_sky(self, _name: str, _rotate: float, _axis: Any) -> None:
-        """The tracer draws the level's sky from its own materials."""
+    def set_sky(self, name: str, rotate: float, axis: Any) -> None:
+        if self.tracer is not None and self.tracer.sky_capacity:
+            self.tracer.set_sky(load_sky(self._read, name[:MAX_QPATH - 1]), rotate, axis[:3])
 
     def translucent_surfaces(self, model: Any, whole: bool) -> SurfaceSet:
         """A brush model's translucent faces (with whole, all that are drawn),
@@ -556,7 +581,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.surface_meshes.clear()
         self.close_traced_world()
         super().begin_registration(map_name)
-        self.load_traced_world(map_name)
+        self.load_traced_world(map_name, mounted_materials=True)
 
     # 2D drawing
 
@@ -759,7 +784,22 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         assert device is not None and sets is not None and samplers is not None
         try:
             # every opaque model is seen, even the bright ones GL3 would draw
-            self.trace_view(refdef, 2, all_primary=True)
+            cvars = self.cvars
+            sun = None
+            if cvars.sun_enabled.value:
+                strength = max(0.0, cvars.sun_brightness.value)
+                sun = SunLight(
+                    cvars.sun_azimuth.value, cvars.sun_elevation.value, cvars.sun_angle.value,
+                    (strength * max(0.0, cvars.sun_red.value),
+                     strength * max(0.0, cvars.sun_green.value),
+                     strength * max(0.0, cvars.sun_blue.value)),
+                    max(0.0, cvars.sun_bounce.value),
+                )
+            self.trace_view(
+                refdef, 2, all_primary=True, sun=sun,
+                exposure=max(-8.0, min(8.0, cvars.exposure.value)),
+                auto_exposure=bool(cvars.auto_exposure.value),
+            )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")
             self.close_traced_world()

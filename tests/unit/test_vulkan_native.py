@@ -3,6 +3,7 @@ their batches, the swapchain's choices, the colours and the screenshot's
 pixels, and the renderer's images."""
 
 import struct
+from dataclasses import fields
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +22,12 @@ VK = SimpleNamespace(
     VK_PRESENT_MODE_MAILBOX_KHR=MAILBOX,
     VK_PRESENT_MODE_IMMEDIATE_KHR=IMMEDIATE,
 )
+
+
+def test_native_renderer_registers_every_cvar_field() -> None:
+    assert {field.name for field in fields(native.VkptCvars)} == {
+        field for field, _, _, _ in native.CVARS
+    }
 
 
 def test_a_quad_is_two_triangles_over_its_corners() -> None:
