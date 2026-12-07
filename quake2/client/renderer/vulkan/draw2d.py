@@ -1,24 +1,70 @@
 """The 2D drawing: textured, tinted quads in the window's pixels, collected
 through the frame in order and drawn in the swapchain's render pass. Quads in
-a row with the same texture are drawn together."""
+a row with the same texture are drawn together. The 3D views are recorded in
+their place among them (scene.py)."""
 
 import struct
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
+from quake2.client.renderer.vulkan.pipelines import (
+    PipelineState,
+    make_graphics_pipeline,
+    pipeline_layout,
+)
 
 VERTEX = np.dtype([("position", "<f4", 2), ("texcoord", "<f4", 2), ("color", "u1", 4)])
 QUAD_CORNERS = (0, 1, 2, 2, 1, 3)  # two triangles of (x1 y1, x2 y1, x1 y2, x2 y2)
 PUSH_CONSTANT_BYTES = 16
 WHITE = (255, 255, 255, 255)
 
-SHADERS = Path(__file__).parent / "shaders"
+
+# records a 3D view in the render pass: (command buffer, vertex stream)
+type ViewRecorder = Callable[[Any, "StreamBuffer"], None]
+
+
+class StreamBuffer:
+    """A host-visible vertex buffer written again each frame, grown as needed
+    (the last frame is done with it: the renderer waits for each frame)."""
+
+    def __init__(self, device: ComputeDevice, lifetime: ExitStack) -> None:
+        self.device = device
+        self.buffer: Buffer | None = None
+        self.resources = ExitStack()
+        self.used = 0
+        lifetime.callback(lambda: self.resources.close())
+
+    def reserve(self, size: int) -> Buffer:
+        """The buffer, holding at least size bytes, with nothing used yet."""
+        if self.buffer is None or self.buffer.size < size:
+            capacity = max(size, 256 * 1024, self.buffer.size * 2 if self.buffer else 0)
+            self.resources.close()
+            self.resources = ExitStack()
+            self.buffer = self.resources.enter_context(
+                allocate_buffer(
+                    self.device, capacity, self.device.vk.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                    host_visible=True,
+                )
+            )
+        self.used = 0
+        return self.buffer
+
+    def append(self, data: np.ndarray) -> int:
+        """Put data after what's used; its offset."""
+        assert self.buffer is not None
+        offset = self.used
+        if offset + data.nbytes > self.buffer.size:
+            raise ValueError("The frame's vertices overflow their buffer")
+        with self.buffer.mapped() as mapped:
+            mapped[offset: offset + data.nbytes] = data.tobytes()
+        self.used = offset + data.nbytes + (-data.nbytes) % 16
+        return offset
 
 
 @dataclass(slots=True)
@@ -57,154 +103,74 @@ class Draw2D:
     def __init__(self, device: ComputeDevice, lifetime: ExitStack, render_pass: Any,
                  texture_layout: Any) -> None:
         self.device = device
-        self.batches: list[Batch] = []
-        self.vertex_buffer: Buffer | None = None
-        self.vertex_resources = ExitStack()
-        lifetime.callback(self.vertex_resources.close)
+        self.batches: list[Batch | ViewRecorder] = []
+        self.stream = StreamBuffer(device, lifetime)
+        # the 3D views' vertices (their size is known when the frame is drawn)
+        self.view_bytes = 0
         vk = device.vk
-        self.layout = vk.vkCreatePipelineLayout(
-            device.handle,
-            vk.VkPipelineLayoutCreateInfo(
-                pSetLayouts=[texture_layout],
-                pPushConstantRanges=[
-                    vk.VkPushConstantRange(
-                        stageFlags=vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT,
-                        size=PUSH_CONSTANT_BYTES,
-                    )
-                ],
-            ),
-            None,
-        )
+        stages = vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT
+        self.layout = pipeline_layout(device, [texture_layout], PUSH_CONSTANT_BYTES, stages)
         lifetime.callback(vk.vkDestroyPipelineLayout, device.handle, self.layout, None)
-        self.pipeline = self._make_pipeline(render_pass)
+        self.pipeline = make_graphics_pipeline(device, self.layout, render_pass, "draw2d",
+                                               VERTEX, PipelineState(blend=True))
         lifetime.callback(vk.vkDestroyPipeline, device.handle, self.pipeline, None)
-
-    def _make_pipeline(self, render_pass: Any) -> Any:
-        vk = self.device.vk
-        modules = []
-        try:
-            stages = []
-            for name, stage in (("draw2d.vert.spv", vk.VK_SHADER_STAGE_VERTEX_BIT),
-                                ("draw2d.frag.spv", vk.VK_SHADER_STAGE_FRAGMENT_BIT)):
-                code = (SHADERS / name).read_bytes()
-                module = vk.vkCreateShaderModule(
-                    self.device.handle,
-                    vk.VkShaderModuleCreateInfo(codeSize=len(code), pCode=code),
-                    None,
-                )
-                modules.append(module)
-                stages.append(vk.VkPipelineShaderStageCreateInfo(
-                    stage=stage, module=module, pName="main",
-                ))
-            vertex_input = vk.VkPipelineVertexInputStateCreateInfo(
-                pVertexBindingDescriptions=[
-                    vk.VkVertexInputBindingDescription(
-                        binding=0, stride=VERTEX.itemsize,
-                        inputRate=vk.VK_VERTEX_INPUT_RATE_VERTEX,
-                    )
-                ],
-                pVertexAttributeDescriptions=[
-                    vk.VkVertexInputAttributeDescription(
-                        location=0, binding=0, format=vk.VK_FORMAT_R32G32_SFLOAT,
-                        offset=VERTEX.fields["position"][1],
-                    ),
-                    vk.VkVertexInputAttributeDescription(
-                        location=1, binding=0, format=vk.VK_FORMAT_R32G32_SFLOAT,
-                        offset=VERTEX.fields["texcoord"][1],
-                    ),
-                    vk.VkVertexInputAttributeDescription(
-                        location=2, binding=0, format=vk.VK_FORMAT_R8G8B8A8_UNORM,
-                        offset=VERTEX.fields["color"][1],
-                    ),
-                ],
-            )
-            blend = vk.VkPipelineColorBlendAttachmentState(
-                blendEnable=True,
-                srcColorBlendFactor=vk.VK_BLEND_FACTOR_SRC_ALPHA,
-                dstColorBlendFactor=vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                colorBlendOp=vk.VK_BLEND_OP_ADD,
-                srcAlphaBlendFactor=vk.VK_BLEND_FACTOR_ONE,
-                dstAlphaBlendFactor=vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                alphaBlendOp=vk.VK_BLEND_OP_ADD,
-                colorWriteMask=0xF,
-            )
-            info = vk.VkGraphicsPipelineCreateInfo(
-                pStages=stages,
-                pVertexInputState=vertex_input,
-                pInputAssemblyState=vk.VkPipelineInputAssemblyStateCreateInfo(
-                    topology=vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                ),
-                pViewportState=vk.VkPipelineViewportStateCreateInfo(
-                    viewportCount=1, scissorCount=1,
-                ),
-                pRasterizationState=vk.VkPipelineRasterizationStateCreateInfo(
-                    polygonMode=vk.VK_POLYGON_MODE_FILL,
-                    cullMode=vk.VK_CULL_MODE_NONE,
-                    frontFace=vk.VK_FRONT_FACE_COUNTER_CLOCKWISE,
-                    lineWidth=1.0,
-                ),
-                pMultisampleState=vk.VkPipelineMultisampleStateCreateInfo(
-                    rasterizationSamples=vk.VK_SAMPLE_COUNT_1_BIT,
-                ),
-                pColorBlendState=vk.VkPipelineColorBlendStateCreateInfo(
-                    pAttachments=[blend],
-                ),
-                pDynamicState=vk.VkPipelineDynamicStateCreateInfo(
-                    pDynamicStates=[vk.VK_DYNAMIC_STATE_VIEWPORT, vk.VK_DYNAMIC_STATE_SCISSOR],
-                ),
-                layout=self.layout,
-                renderPass=render_pass,
-                subpass=0,
-            )
-            return vk.vkCreateGraphicsPipelines(
-                self.device.handle, vk.VK_NULL_HANDLE, 1, [info], None,
-            )[0]
-        finally:
-            for module in modules:
-                vk.vkDestroyShaderModule(self.device.handle, module, None)
 
     # The frame's quads
 
     def begin(self) -> None:
         self.batches = []
+        self.view_bytes = 0
+
+    def view(self, recorder: ViewRecorder, vertex_bytes: int) -> None:
+        """A 3D view, after what is already drawn; it writes vertex_bytes of
+        vertices into the stream."""
+        self.batches.append(recorder)
+        self.view_bytes += vertex_bytes + 64 * 16  # each draw's alignment too
 
     def quad(self, texture: Any, x: float, y: float, width: float, height: float,
              s1: float = 0.0, t1: float = 0.0, s2: float = 1.0, t2: float = 1.0,
              color: tuple[int, int, int, int] = WHITE) -> None:
         """A quad of the texture (a Texture), after those already drawn."""
-        if not self.batches or self.batches[-1].texture is not texture:
-            self.batches.append(Batch(texture))
-        self.batches[-1].vertices.extend(
+        last = self.batches[-1] if self.batches else None
+        if not isinstance(last, Batch) or last.texture is not texture:
+            last = Batch(texture)
+            self.batches.append(last)
+        last.vertices.extend(
             quad_vertices(x, y, width, height, s1, t1, s2, t2, color),
         )
 
-    def _vertex_buffer(self, size: int) -> Buffer:
-        """A host-visible buffer of at least size bytes (the last frame is done
-        with the old one: the renderer waits for each frame)."""
-        if self.vertex_buffer is None or self.vertex_buffer.size < size:
-            self.vertex_resources.close()
-            self.vertex_resources = ExitStack()
-            capacity = max(size, 64 * 1024, (self.vertex_buffer.size * 2) if self.vertex_buffer
-                           else 0)
-            self.vertex_buffer = self.vertex_resources.enter_context(
-                allocate_buffer(
-                    self.device, capacity, self.device.vk.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                    host_visible=True,
-                )
-            )
-        return self.vertex_buffer
-
     def record(self, command: Any, width: int, height: int, gamma: float,
                intensity: float) -> None:
-        """Draw the frame's quads, inside the render pass of a width x height target."""
+        """Draw the frame's quads and views, inside the render pass of a width x
+        height target."""
         vk = self.device.vk
-        batches = [batch for batch in self.batches if batch.vertices]
-        if not batches:
-            return
-        vertices = pack_vertices(batches)
-        buffer = self._vertex_buffer(vertices.nbytes)
-        with buffer.mapped() as mapped:
-            mapped[: vertices.nbytes] = vertices.tobytes()
+        quads = [batch for batch in self.batches if isinstance(batch, Batch)]
+        vertices = pack_vertices(quads)
+        buffer = self.stream.reserve(vertices.nbytes + self.view_bytes)
+        self.stream.append(vertices)
+        constants = struct.pack("<4f", 2.0 / width, 2.0 / height, gamma, intensity)
+        first = 0
+        bound = False  # the 2D pipeline, its constants and the quads' buffer
+        for batch in self.batches:
+            if not isinstance(batch, Batch):
+                batch(command, self.stream)
+                bound = False
+                continue
+            if not batch.vertices:
+                continue
+            if not bound:
+                self._bind(command, width, height, constants, buffer)
+                bound = True
+            vk.vkCmdBindDescriptorSets(
+                command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1,
+                [batch.texture.descriptor], 0, None,
+            )
+            vk.vkCmdDraw(command, len(batch.vertices), 1, first, 0)
+            first += len(batch.vertices)
+
+    def _bind(self, command: Any, width: int, height: int, constants: bytes,
+              buffer: Buffer) -> None:
+        vk = self.device.vk
         vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.pipeline)
         vk.vkCmdSetViewport(command, 0, 1, [
             vk.VkViewport(x=0, y=0, width=width, height=height, minDepth=0.0, maxDepth=1.0),
@@ -213,18 +179,9 @@ class Draw2D:
             vk.VkRect2D(offset=vk.VkOffset2D(x=0, y=0),
                         extent=vk.VkExtent2D(width=width, height=height)),
         ])
-        constants = struct.pack("<4f", 2.0 / width, 2.0 / height, gamma, intensity)
         vk.vkCmdPushConstants(
             command, self.layout,
             vk.VK_SHADER_STAGE_VERTEX_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT,
             0, PUSH_CONSTANT_BYTES, vk.ffi.from_buffer(constants),
         )
         vk.vkCmdBindVertexBuffers(command, 0, 1, [buffer.handle], [0])
-        first = 0
-        for batch in batches:
-            vk.vkCmdBindDescriptorSets(
-                command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1,
-                [batch.texture.descriptor], 0, None,
-            )
-            vk.vkCmdDraw(command, len(batch.vertices), 1, first, 0)
-            first += len(batch.vertices)

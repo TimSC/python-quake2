@@ -16,27 +16,32 @@ MAX_TEXTURES = 4096
 
 class Samplers:
     """Linear and nearest filtering, clamped (the 2D drawing never repeats:
-    tiles are drawn as one quad each)."""
+    tiles are drawn as one quad each), and linear, repeated, for the world's
+    surfaces."""
 
     def __init__(self, device: ComputeDevice, lifetime: ExitStack) -> None:
         vk = device.vk
-        self.linear, self.nearest = (
+        clamp, repeat = (vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                         vk.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+        self.linear, self.nearest, self.repeat = (
             vk.vkCreateSampler(
                 device.handle,
                 vk.VkSamplerCreateInfo(
                     magFilter=filtering,
                     minFilter=filtering,
                     mipmapMode=vk.VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                    addressModeU=vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                    addressModeV=vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                    addressModeW=vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                    addressModeU=address,
+                    addressModeV=address,
+                    addressModeW=address,
                     maxLod=0.0,
                 ),
                 None,
             )
-            for filtering in (vk.VK_FILTER_LINEAR, vk.VK_FILTER_NEAREST)
+            for filtering, address in ((vk.VK_FILTER_LINEAR, clamp),
+                                       (vk.VK_FILTER_NEAREST, clamp),
+                                       (vk.VK_FILTER_LINEAR, repeat))
         )
-        for sampler in (self.linear, self.nearest):
+        for sampler in (self.linear, self.nearest, self.repeat):
             lifetime.callback(vk.vkDestroySampler, device.handle, sampler, None)
 
 
@@ -114,6 +119,60 @@ class TextureSets:
         vk.vkFreeDescriptorSets(self.device.handle, self.pool, 1, [descriptor])
 
 
+def device_local_image(device: ComputeDevice, resources: ExitStack, width: int, height: int,
+                       image_format: int, usage: int, aspect: int) -> tuple[Any, Any]:
+    """A 2D image in device memory and its view, freed with resources."""
+    vk = device.vk
+    image = vk.vkCreateImage(
+        device.handle,
+        vk.VkImageCreateInfo(
+            imageType=vk.VK_IMAGE_TYPE_2D,
+            format=image_format,
+            extent=vk.VkExtent3D(width=width, height=height, depth=1),
+            mipLevels=1,
+            arrayLayers=1,
+            samples=vk.VK_SAMPLE_COUNT_1_BIT,
+            tiling=vk.VK_IMAGE_TILING_OPTIMAL,
+            usage=usage,
+            sharingMode=vk.VK_SHARING_MODE_EXCLUSIVE,
+            initialLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
+        ),
+        None,
+    )
+    resources.callback(vk.vkDestroyImage, device.handle, image, None)
+    requirements = vk.vkGetImageMemoryRequirements(device.handle, image)
+    properties = vk.vkGetPhysicalDeviceMemoryProperties(device.physical)
+    local = vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    memory_type = next(
+        index
+        for index in range(properties.memoryTypeCount)
+        if requirements.memoryTypeBits & (1 << index)
+        and properties.memoryTypes[index].propertyFlags & local
+    )
+    memory = vk.vkAllocateMemory(
+        device.handle,
+        vk.VkMemoryAllocateInfo(allocationSize=requirements.size, memoryTypeIndex=memory_type),
+        None,
+    )
+    resources.callback(vk.vkFreeMemory, device.handle, memory, None)
+    vk.vkBindImageMemory(device.handle, image, memory, 0)
+    view = vk.vkCreateImageView(
+        device.handle,
+        vk.VkImageViewCreateInfo(
+            image=image,
+            viewType=vk.VK_IMAGE_VIEW_TYPE_2D,
+            format=image_format,
+            subresourceRange=vk.VkImageSubresourceRange(
+                aspectMask=aspect, levelCount=1, layerCount=1,
+            ),
+        ),
+        None,
+    )
+    # the view goes before the image (callbacks run last first)
+    resources.callback(vk.vkDestroyImageView, device.handle, view, None)
+    return image, view
+
+
 def _barrier(vk: Any, command: Any, image: Any, old: int, new: int, source_stage: int,
              destination_stage: int, source_access: int, destination_access: int) -> None:
     vk.vkCmdPipelineBarrier(
@@ -153,55 +212,11 @@ class Texture:
         self.sets = sets
         self.width, self.height = width, height
         self.resources = ExitStack()
-        self.image = vk.vkCreateImage(
-            device.handle,
-            vk.VkImageCreateInfo(
-                imageType=vk.VK_IMAGE_TYPE_2D,
-                format=RGBA8,
-                extent=vk.VkExtent3D(width=width, height=height, depth=1),
-                mipLevels=1,
-                arrayLayers=1,
-                samples=vk.VK_SAMPLE_COUNT_1_BIT,
-                tiling=vk.VK_IMAGE_TILING_OPTIMAL,
-                usage=vk.VK_IMAGE_USAGE_SAMPLED_BIT | vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                sharingMode=vk.VK_SHARING_MODE_EXCLUSIVE,
-                initialLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
-            ),
-            None,
+        self.image, self.view = device_local_image(
+            device, self.resources, width, height, RGBA8,
+            vk.VK_IMAGE_USAGE_SAMPLED_BIT | vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            vk.VK_IMAGE_ASPECT_COLOR_BIT,
         )
-        self.resources.callback(vk.vkDestroyImage, device.handle, self.image, None)
-        requirements = vk.vkGetImageMemoryRequirements(device.handle, self.image)
-        properties = vk.vkGetPhysicalDeviceMemoryProperties(device.physical)
-        local = vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-        memory_type = next(
-            index
-            for index in range(properties.memoryTypeCount)
-            if requirements.memoryTypeBits & (1 << index)
-            and properties.memoryTypes[index].propertyFlags & local
-        )
-        self.memory = vk.vkAllocateMemory(
-            device.handle,
-            vk.VkMemoryAllocateInfo(
-                allocationSize=requirements.size, memoryTypeIndex=memory_type,
-            ),
-            None,
-        )
-        self.resources.callback(vk.vkFreeMemory, device.handle, self.memory, None)
-        vk.vkBindImageMemory(device.handle, self.image, self.memory, 0)
-        self.view = vk.vkCreateImageView(
-            device.handle,
-            vk.VkImageViewCreateInfo(
-                image=self.image,
-                viewType=vk.VK_IMAGE_VIEW_TYPE_2D,
-                format=RGBA8,
-                subresourceRange=vk.VkImageSubresourceRange(
-                    aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, levelCount=1, layerCount=1,
-                ),
-            ),
-            None,
-        )
-        # the view goes before the image (callbacks run last first)
-        self.resources.callback(vk.vkDestroyImageView, device.handle, self.view, None)
         self.descriptor = sets.allocate(self.view, sampler)
         self.resources.callback(sets.free, self.descriptor)
         self.initialized = False

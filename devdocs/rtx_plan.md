@@ -197,10 +197,13 @@ env/bin/python -m quake2.client.renderer.vulkan.preview /path/to/quake2data/Data
 renderer. It uses no OpenGL: it presents to the game window through a
 swapchain. Like the preview, it traces the world, brush models and opaque
 MD2s, and it reads the same `rtx_*` cvars. Every opaque model shows in the
-camera view, as if `rtx_alias_models` were 2. It also draws the 2D UI
-(pics, text, the console, menus, the HUD and cinematics) in Vulkan, and
-takes screenshots. `rtx_intensity_2d` (default 1.5) is gl3_intensity_2D's
-counterpart for the 2D drawing and the traced view, gamma corrected by
+camera view, as if `rtx_alias_models` were 2. Over the traced view it
+rasterizes what the tracer leaves out: the view weapon (`r_gunfov`,
+`hand`), translucent and shell models, sprites, beams, particles, and the
+translucent, flowing and warped surfaces. It also draws the 2D UI (pics,
+text, the console, menus, the HUD and cinematics) in Vulkan, and takes
+screenshots. `rtx_intensity` (default 1.5) is gl3_intensity's and
+gl3_intensity_2D's counterpart for everything it draws, gamma corrected by
 `vid_gamma` as GL3 does. It is X11 only for now, and stays out of the video
 menu until it reaches parity:
 
@@ -234,6 +237,9 @@ glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.
 glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.vert" -o "$shader_dir/draw2d.vert.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.frag.spv"
+for stage in mesh.vert mesh.frag depthfill.vert depthfill.frag; do
+    glslc --target-env=vulkan1.2 "$shader_dir/$stage" -o "$shader_dir/$stage.spv"
+done
 ```
 
 ## Progress
@@ -388,10 +394,39 @@ glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.fr
   the preview's 79.2–82.7. All 1,034 unit tests and Ruff passed, with
   the separate Q2RTX checkout excluded. Nothing in `q2data` or the GL
   renderers changed.
-- **Remaining.** For `vkpt`: particles, sprites, beams, translucent and
-  warped surfaces, the view weapon, the underwater warp, the flash's
-  `gl_polyblend`, the player menu's model, Wayland and Windows surfaces,
-  and the menu entry once it reaches parity. Then smooth animated model normals,
+- **`vkpt`, second increment: raster effects over the traced view.**
+  The swapchain's render pass has a depth attachment. Each 3D view
+  first clears its rectangle's depth, then fills it from the tracer's
+  primary surface buffer (`depthfill.vert`/`.frag`): the hit distance
+  along each ray becomes the depth of the raster projection, with the
+  sky at the far plane. The tests check that `view_projection` puts a
+  traced hit where, and as deep as, the fill does. Everything the
+  tracer leaves out is then drawn with one textured mesh pipeline
+  (`mesh.vert`/`.frag`, `scene.py`, `pipelines.py`), shaded as GL3's
+  alias and surface shaders are: untraced models lit by
+  `R_LightPoint`, the view weapon with its own FOV, mirrored for
+  `hand 1`, hidden for `hand 2`, in GL's depth hack range; translucent
+  and shell models; sprites; beams as six-sided tubes; particles as
+  round, view-facing quads; and the TRANS33/TRANS66 surfaces of the
+  world and of translucent brush models, back to front, with GL3's
+  flowing scroll and water warp. Faces are culled by bounding sphere
+  against the frustum, and neighbours with the same texture and state
+  are merged. Each view writes its vertices once, and the 3D views
+  record in drawing order between the 2D batches (`Draw2D.view`). The
+  player menu's model now draws. Behaviour change: the `vkpt`-only cvar
+  `rtx_intensity_2d` is renamed `rtx_intensity`, as it now lights the
+  rasterized models and surfaces as well. On `base1` and `demo1` the
+  weapon, monsters, gibs, blood and blaster particles, explosion
+  sprites, the damage flash and the window glass draw correctly; the
+  Khronos validation layer (loaded, see above) reported nothing. Water
+  is untested by eye. RTX 3090 demo1 timedemos at 640×400 and
+  `rtx_scale 50` gave 134.7–135.0 fps against the preview's 75.7–81.8
+  (151.7–158.1 before this pass). All 1,045 unit tests and Ruff
+  passed, with the separate Q2RTX checkout excluded.
+- **Remaining.** For `vkpt`: the null model, `r_shadows`, honouring
+  `gl_polyblend`, mipmaps for the rasterized textures, the underwater
+  warp, Wayland and Windows surfaces, and the menu entry once it
+  reaches parity. Then smooth animated model normals,
   full Q2RTX material and shader layouts, per-cluster light lists, the
   other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
   The C reference builds

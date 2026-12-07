@@ -96,18 +96,21 @@ def _renderer() -> native.VkptRenderer:
     return renderer
 
 
-def test_pics_keep_rgba_texels_for_drawing_and_other_images_do_not() -> None:
+def test_rasterized_images_keep_rgba_texels_and_the_sky_does_not() -> None:
     renderer = _renderer()
     pic = renderer.load_pic("pics/conchars.pcx", bytes([7, 255, 9, 10]), 2, 0, 2, 0, 4,
                             ImageType.PIC, 8)
-    wall = renderer.load_pic("textures/e1u1/floor.wal", bytes(4), 2, 0, 2, 0, 4,
+    wall = renderer.load_pic("textures/e1u1/window.wal", bytes([1, 2, 3, 4]), 2, 0, 2, 0, 4,
                              ImageType.WALL, 8)
+    sky = renderer.load_pic("env/unit1_rt.pcx", bytes(4), 2, 0, 2, 0, 4, ImageType.SKY, 8)
 
     assert pic.pixels is not None and pic.pixels.shape == (2, 2, 4)
     assert pic.pixels[0, 0].tolist() == [7, 7, 7, 255]
     assert pic.has_alpha and pic.nearest  # conchars is on r_nolerp_list
-    assert wall.pixels is None and not wall.nearest
-    assert pic.texnum and wall.texnum and pic.texnum != wall.texnum
+    # the walls are drawn for the translucent surfaces, which the tracer leaves out
+    assert wall.pixels is not None and not wall.nearest
+    assert sky.pixels is None  # the tracer draws the sky
+    assert len({pic.texnum, wall.texnum, sky.texnum}) == 3 and pic.texnum
     assert (wall.width, wall.height) == (2, 2)
 
 

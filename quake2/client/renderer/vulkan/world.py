@@ -429,6 +429,7 @@ class WorldTracer:
             self.frame_resources.close()
             self.frame_resources.enter_context(resources.pop_all())
         self.output = output
+        self.history = history
         self.passes = passes
         self.groups = groups
         self.upscale_groups = output_groups if upscaling else None
@@ -603,6 +604,13 @@ class WorldTracer:
         self.trace(camera, lights, denoise=denoise, reflections=reflections, brushes=brushes,
                    aliases=aliases)
         return self.read_output()
+
+    @property
+    def surface_history(self) -> Buffer:
+        """The last trace's per-pixel samples (64 bytes each, at width x
+        height): the hit's normal and distance are at bytes 16 to 32."""
+        # each trace writes one and reads the other, then swaps them
+        return self.history[1 - self.history_buffer]
 
     def read_output(self) -> bytes:
         """The last traced frame's RGBA bytes."""

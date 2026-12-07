@@ -5,10 +5,13 @@ from contextlib import ExitStack
 from typing import Any
 
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError
+from quake2.client.renderer.vulkan.textures import device_local_image
 
 # VK_FORMAT_B8G8R8A8_UNORM and R8G8B8A8_UNORM: the shaders apply the gamma,
 # as GL's renderers do, so the swapchain stores what they write
 UNORM_FORMATS = (44, 37)
+# the raster drawing's depth: the traced view's is filled in, then tested
+DEPTH_FORMAT = 126  # VK_FORMAT_D32_SFLOAT
 TIMEOUT = 2**63 - 1
 
 
@@ -66,7 +69,8 @@ class Swapchain:
         self.create(width, height)
 
     def _make_render_pass(self) -> Any:
-        """One colour attachment, cleared to black, presented after."""
+        """A colour attachment, cleared to black and presented after, and a
+        depth attachment cleared to the far plane."""
         vk = self.device.vk
         attachment = vk.VkAttachmentDescription(
             format=self.format,
@@ -78,26 +82,46 @@ class Swapchain:
             initialLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
             finalLayout=vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         )
+        depth = vk.VkAttachmentDescription(
+            format=DEPTH_FORMAT,
+            samples=vk.VK_SAMPLE_COUNT_1_BIT,
+            loadOp=vk.VK_ATTACHMENT_LOAD_OP_CLEAR,
+            storeOp=vk.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            stencilLoadOp=vk.VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            stencilStoreOp=vk.VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            initialLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
+            finalLayout=vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        )
         reference = vk.VkAttachmentReference(
             attachment=0, layout=vk.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        )
+        depth_reference = vk.VkAttachmentReference(
+            attachment=1, layout=vk.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         )
         subpass = vk.VkSubpassDescription(
             pipelineBindPoint=vk.VK_PIPELINE_BIND_POINT_GRAPHICS,
             pColorAttachments=[reference],
+            pDepthStencilAttachment=depth_reference,
         )
-        # the image is written after the acquire semaphore's wait (at this stage)
+        # the image is written after the acquire semaphore's wait (at this
+        # stage); the depth image after the last frame's tests
+        tests = (vk.VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                 | vk.VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT)
         dependency = vk.VkSubpassDependency(
             srcSubpass=vk.VK_SUBPASS_EXTERNAL,
             dstSubpass=0,
-            srcStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            dstStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            srcAccessMask=0,
-            dstAccessMask=vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            srcStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | tests,
+            dstStageMask=vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | tests,
+            srcAccessMask=vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            dstAccessMask=(vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                           | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                           | vk.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT),
         )
         return vk.vkCreateRenderPass(
             self.device.handle,
             vk.VkRenderPassCreateInfo(
-                pAttachments=[attachment], pSubpasses=[subpass], pDependencies=[dependency],
+                pAttachments=[attachment, depth], pSubpasses=[subpass],
+                pDependencies=[dependency],
             ),
             None,
         )
@@ -145,6 +169,11 @@ class Swapchain:
         self.present_mode = mode
         self.images = list(self._get_images(device.handle, handle))
         resources = self.resources
+        # one depth image for every framebuffer: one frame is drawn at a time
+        _, depth_view = device_local_image(
+            device, resources, extent[0], extent[1], DEPTH_FORMAT,
+            vk.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, vk.VK_IMAGE_ASPECT_DEPTH_BIT,
+        )
         for image in self.images:
             view = vk.vkCreateImageView(
                 device.handle,
@@ -163,7 +192,7 @@ class Swapchain:
                 device.handle,
                 vk.VkFramebufferCreateInfo(
                     renderPass=self.render_pass,
-                    pAttachments=[view],
+                    pAttachments=[view, depth_view],
                     width=extent[0],
                     height=extent[1],
                     layers=1,

@@ -8,6 +8,7 @@ the view weapon and the underwater warp aren't drawn yet.
 """
 
 import itertools
+import math
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from quake2.client import scene
-from quake2.client.renderer import image_cache, interface
+from quake2.client.renderer import image_cache, interface, mesh
 from quake2.client.renderer import light as renderer_light
 from quake2.client.renderer.common import models as common_models
 from quake2.client.renderer.common import startup as common_startup
@@ -32,21 +33,36 @@ from quake2.client.renderer.vulkan.device import (
     xlib_surface_factory,
 )
 from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
+from quake2.client.renderer.vulkan.scene import (
+    TRANSLUCENT_SURFACES,
+    DepthFill,
+    SceneContext,
+    SceneRaster,
+    SurfaceSet,
+    build_view,
+    particle_texels,
+    surface_mesh,
+)
 from quake2.client.renderer.vulkan.swapchain import TIMEOUT, Swapchain, SwapchainOutOfDateError
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
-from quake2.client.scene import RefDef, RefImport
+from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform.windowing import Window, WindowError, WindowFlag
+from quake2.shared.contents import SURF_NODRAW, SURF_SKY
 from quake2.shared.effects import RDF_NOWORLDMODEL
-from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO
 from quake2.shared.limits import MAX_QPATH
 
 REF_VERSION = "Yamagi Quake II Python Vulkan path tracer (vkpt)"
 MAX_IMAGES = 1024
 BGRA8 = 44  # VK_FORMAT_B8G8R8A8_UNORM
 FILL_TEXTURE = "***white***"
+PARTICLE_TEXTURE = "***particle***"
+# the images drawn by rasterizing (the tracer loads the world's textures and
+# the traced models' skins itself; the walls are the translucent surfaces')
+RASTER_IMAGES = (ImageType.PIC, ImageType.SKIN, ImageType.SPRITE, ImageType.WALL)
 # the player menu's model view, with nothing traced in it (GL clears to grey)
 NO_WORLD_GREY = 0.3
 
@@ -70,9 +86,13 @@ CVARS = (
     ("r_videos_unfiltered", "r_videos_unfiltered", "0", CVAR_ARCHIVE),
     ("vid_fullscreen", "vid_fullscreen", "0", CVAR_ARCHIVE),
     ("vid_gamma", "vid_gamma", "1.2", CVAR_ARCHIVE),
-    # gl3_intensity_2D's role: the 2D drawing and the traced view, which the
-    # GL3-composited preview draws as a 2D picture
-    ("intensity_2d", "rtx_intensity_2d", "1.5", CVAR_ARCHIVE),
+    # gl3_intensity and gl3_intensity_2D's role (both 1.5): the 2D drawing, the
+    # traced view (which the GL3-composited preview draws as a 2D picture) and
+    # the textured raster drawing
+    ("intensity", "rtx_intensity", "1.5", CVAR_ARCHIVE),
+    ("r_gunfov", "r_gunfov", "80", CVAR_ARCHIVE),
+    # the client's (the player menu's), registered with its flags
+    ("hand", "hand", "0", CVAR_USERINFO | CVAR_ARCHIVE),
     ("r_lightlevel", "r_lightlevel", "0", 0),
     ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
 )
@@ -99,16 +119,18 @@ class VkptCvars:
     r_videos_unfiltered: Any = None
     vid_fullscreen: Any = None
     vid_gamma: Any = None
-    intensity_2d: Any = None
+    intensity: Any = None
+    r_gunfov: Any = None
+    hand: Any = None
     r_lightlevel: Any = None
     r_modulate: Any = None
 
 
 @dataclass(slots=True)
 class Image:
-    """A registered image (what find_pic and register_skin return). Only the
-    pics keep their texels, for the texture made when one is first drawn:
-    the tracer loads the world's and the models' textures itself."""
+    """A registered image (what find_pic and register_skin return). The pics,
+    skins and sprites keep their texels, for the texture made when one is
+    first drawn: the tracer loads the world's textures itself."""
 
     name: str = ""  # its game path, with the extension
     type: ImageType | int = 0
@@ -159,7 +181,7 @@ class WindowSurface:
 
 
 class Presentation:
-    """The swapchain of the window and the 2D pipeline for its render pass,
+    """The swapchain of the window and the pipelines for its render pass,
     made again with the window (resized, or remade for fullscreen)."""
 
     def __init__(self, device: ComputeDevice, window: Window, vsync: bool,
@@ -171,6 +193,7 @@ class Presentation:
             self.swapchain = Swapchain(device, width, height, vsync)
             resources.callback(self.swapchain.close)
             self.draw2d = Draw2D(device, resources, self.swapchain.render_pass, sets.layout)
+            self.scene = SceneRaster(device, resources, self.swapchain.render_pass, sets.layout)
             self.resources = resources.pop_all()
 
     def close(self) -> None:
@@ -201,6 +224,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.texture_numbers = itertools.count(1)
         self.notexture: Image | None = None
         self.white: Image | None = None
+        self.particle: Image | None = None
         self.draw_chars: Image | None = None
         self.lighting = renderer_light.PointLighting()
         self.models = self.make_model_cache(lambda _model, _surface: None,
@@ -219,6 +243,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.raw_texture: Texture | None = None
         self.remake_presentation = False
         self.surface_generation = 0  # the window generation the surface was made for
+        # the brush models' translucent faces, by (model, all faces)
+        self.surface_meshes: dict[tuple[str, bool], SurfaceSet] = {}
 
     # The model cache's lightmaps: the tracer lights the world itself
 
@@ -258,6 +284,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                          np.dstack([checks] * 3 + [np.full_like(checks, 255)]))
         self.white = self._new_image(FILL_TEXTURE, ImageType.PIC,
                                      np.full((1, 1, 4), 255, dtype=np.uint8))
+        self.particle = self._new_image(PARTICLE_TEXTURE, ImageType.SPRITE, particle_texels())
         self.draw_chars = files_images.find_pic("conchars", self.find_image)
         if self.draw_chars is None:
             printing.error(ERR_FATAL, "vkpt: Couldn't load pics/conchars.pcx")
@@ -372,7 +399,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             height, width = pixels.shape[:2]
             image.has_alpha = bool(np.any(pixels[..., 3] != 255))
         image.width, image.height = width, height
-        image.pixels = pixels if kind is ImageType.PIC else None
+        image.pixels = pixels if kind in RASTER_IMAGES else None
         return image
 
     def load_pic(self, name: str, pic: Any, width: int, real_width: int, height: int,
@@ -380,9 +407,11 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         """An image from 8 bit (palette) or 32 bit (RGBA) texels; real_width and
         real_height are the original's size, for a high resolution replacement."""
         pixels = None
-        if kind is ImageType.PIC:
+        if kind in RASTER_IMAGES:
             if bits == 8:
                 indices = bytearray(pic[: width * height])
+                if kind is ImageType.SKIN:
+                    files_images.flood_fill_skin(indices, width, height, self.palette)
                 image_cache.whiten_crosshair(name, indices, width, height, self.palette)
                 pic = files_images.palette_to_rgba(indices, width, height, self.palette)
             count = width * height * 4
@@ -430,7 +459,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         return self.images.has_free_space(self.models.registration_sequence)
 
     def free_unused_images(self) -> None:
-        keep = [image for image in (self.notexture, self.white) if image is not None]
+        keep = [image for image in (self.notexture, self.white, self.particle)
+                if image is not None]
         self.images.free_unused(self.models.registration_sequence, keep, self._free_texture)
 
     def image_list_command(self) -> None:
@@ -461,7 +491,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             if image.pixels is None or self.device is None:
                 return None
             assert self.sets is not None and self.samplers is not None
-            sampler = self.samplers.nearest if image.nearest else self.samplers.linear
+            sampler = (self.samplers.repeat if image.type is ImageType.WALL
+                       else self.samplers.nearest if image.nearest else self.samplers.linear)
             with vulkan_errors(self.device.vk):
                 texture = Texture(self.device, self.sets, sampler, image.pixels.shape[1],
                                   image.pixels.shape[0])
@@ -480,7 +511,24 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
     def set_sky(self, _name: str, _rotate: float, _axis: Any) -> None:
         """The tracer draws the level's sky from its own materials."""
 
+    def translucent_surfaces(self, model: Any, whole: bool) -> SurfaceSet:
+        """A brush model's translucent faces (with whole, all that are drawn),
+        made once a level."""
+        key = (model.name, whole)
+        meshes = self.surface_meshes.get(key)
+        if meshes is None:
+            first = model.first_model_surface
+            meshes = SurfaceSet.of([
+                surface_mesh(model, surface)
+                for surface in model.surfaces[first: first + model.num_model_surfaces]
+                if not surface.texinfo.flags & (SURF_SKY | SURF_NODRAW)
+                and (whole or surface.texinfo.flags & TRANSLUCENT_SURFACES)
+            ])
+            self.surface_meshes[key] = meshes
+        return meshes
+
     def begin_registration(self, map_name: str) -> None:
+        self.surface_meshes.clear()
         self.close_traced_world()
         super().begin_registration(map_name)
         self.load_traced_world(map_name)
@@ -605,26 +653,71 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                           self.cvars.r_modulate.value)
         self.cvars.r_lightlevel.value = 150 * float(max(light[0], light[1], light[2]))
 
+    def light_point(self, entity: Entity, point: Any) -> np.ndarray:
+        """The light on an entity at point (full light without a world)."""
+        if self.view.world_model is None:
+            return np.ones(3, dtype=np.float32)
+        return self.lighting.light_point(self.view.world_model, entity, point, self.view.refdef,
+                                         self.cvars.r_modulate.value)
+
     def render_frame(self, refdef: RefDef) -> None:
         if self.cvars.r_norefresh.value or refdef.width <= 0 or refdef.height <= 0:
             return
         if self.view.world_model is None and not refdef.rdflags & RDF_NOWORLDMODEL:
             printing.error(ERR_DROP, "R_RenderView: NULL worldmodel")
             return
+        self.view.refdef = refdef
         x, y, width, height = refdef.x, refdef.y, refdef.width, refdef.height
-        gamma, intensity = self.cvars.vid_gamma.value, self.cvars.intensity_2d.value
+        fill = None
         if refdef.rdflags & RDF_NOWORLDMODEL or self.tracer is None:
+            gamma, intensity = self.cvars.vid_gamma.value, self.cvars.intensity.value
             grey = unshaded(NO_WORLD_GREY, 1.0 / gamma, intensity)
             self._fill(x, y, width, height, (grey, grey, grey, 1.0))
-            return
-        if self.cvars.r_drawworld.value:
-            self._trace(refdef)
+        elif self.cvars.r_drawworld.value:
+            fill = self._trace(refdef)
+        self._raster(refdef, fill)
         self.set_light_level(refdef)
         if refdef.blend[3]:
             self._fill(x, y, width, height, tuple(refdef.blend[:4]))  # type: ignore[arg-type]
 
-    def _trace(self, refdef: RefDef) -> None:
-        """Trace the view and draw it (copied from the tracer's output on the GPU)."""
+    def _raster(self, refdef: RefDef, fill: DepthFill | None) -> None:
+        """What the tracer doesn't draw, in its place among the 2D drawing."""
+        presentation = self.presentation
+        white, particle = self.white, self.particle
+        if presentation is None or white is None or particle is None:
+            return
+        white_texture, particle_texture = self._texture(white), self._texture(particle)
+        assert white_texture is not None and particle_texture is not None
+        traced = set(self.traced_brushes)
+        if self.tracer is not None and fill is not None:
+            traced |= self.tracer.primary_aliases
+        context = SceneContext(
+            texture=self._texture, white=white_texture, particle=particle_texture,
+            palette=self.palette,
+            light=lambda entity: mesh.shade_light(entity, self.light_point, refdef,
+                                                  self.cvars.r_lightlevel, 0),
+            notexture=self.notexture, intensity=self.cvars.intensity.value,
+            gun_fov=self.cvars.r_gunfov.value, hand=self.cvars.hand.value, traced=traced,
+            world_model=self._world_faces(refdef),
+            draw_world=bool(self.cvars.r_drawworld.value),
+            translucent_surfaces=self.translucent_surfaces,
+        )
+        view = build_view(refdef, context, fill, bool(self.cvars.r_drawentities.value))
+        presentation.scene.prepare(view)
+        scene = presentation.scene
+        presentation.draw2d.view(lambda command, stream: scene.record(command, stream, view),
+                                 view.vertex_bytes())
+
+    def _world_faces(self, refdef: RefDef) -> Any:
+        """The world's own faces: its first inline model, *0."""
+        world = self.view.world_model
+        if refdef.rdflags & RDF_NOWORLDMODEL or world is None or not world.submodels:
+            return None
+        return world.submodels[0]
+
+    def _trace(self, refdef: RefDef) -> DepthFill | None:
+        """Trace the view and draw it (copied from the tracer's output on the
+        GPU); the depth it gives the raster drawing."""
         device, sets, samplers = self.device, self.sets, self.samplers
         assert device is not None and sets is not None and samplers is not None
         try:
@@ -633,7 +726,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")
             self.close_traced_world()
-            return
+            return None
         tracer = self.tracer
         assert tracer is not None
         width, height = tracer.output_size
@@ -647,6 +740,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if self.presentation is not None:
             self.presentation.draw2d.quad(texture, refdef.x, refdef.y, refdef.width,
                                           refdef.height)
+        return DepthFill(tracer.surface_history, tracer.width, tracer.height,
+                         math.tan(math.radians(refdef.fov_x) * 0.5),
+                         math.tan(math.radians(refdef.fov_y) * 0.5))
 
     # Frames
 
@@ -741,13 +837,16 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 framebuffer=swapchain.framebuffers[index],
                 renderArea=vk.VkRect2D(offset=vk.VkOffset2D(x=0, y=0),
                                        extent=vk.VkExtent2D(width=width, height=height)),
-                pClearValues=[vk.VkClearValue(color=vk.VkClearColorValue(
-                    float32=[0.0, 0.0, 0.0, 1.0]))],
+                pClearValues=[
+                    vk.VkClearValue(color=vk.VkClearColorValue(float32=[0.0, 0.0, 0.0, 1.0])),
+                    vk.VkClearValue(depthStencil=vk.VkClearDepthStencilValue(depth=1.0)),
+                ],
             ),
             vk.VK_SUBPASS_CONTENTS_INLINE,
         )
+        presentation.scene.gamma = 1.0 / self.cvars.vid_gamma.value
         presentation.draw2d.record(command, width, height, 1.0 / self.cvars.vid_gamma.value,
-                                   self.cvars.intensity_2d.value)
+                                   self.cvars.intensity.value)
         vk.vkCmdEndRenderPass(command)
         if capture is not None:
             record_capture(vk, command, swapchain.images[index], width, height, capture)
