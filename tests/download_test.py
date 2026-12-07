@@ -10,6 +10,13 @@ sys.path.insert(0, ROOT)
 from q2data import bsp, wav
 from tests.q2data import builders
 
+# The runner (run_all) sets Q2_DLTEST_CFGDIR, so it owns the download test's
+# config dir; the test keeps it to itself (~/.yq2py-dltest), apart from the
+# other tests'. The dedicated server gets its own, so the two never share a
+# config.cfg.
+dltest_cfgdir = os.environ.get("Q2_DLTEST_CFGDIR", ".yq2py-dltest")
+server_cfgdir = dltest_cfgdir + "-server"
+
 args = sys.argv[1:]
 datadir = None
 for flag in ("-datadir", "basedir"):
@@ -37,11 +44,11 @@ open(os.path.join(game, "sound", "dltest", "beep.wav"), "wb").write(sound_bytes)
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
 	s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
 server = subprocess.Popen([sys.executable, "-u", os.path.join(ROOT, "main.py"), "-datadir", server_data,
-	"-cfgdir", ".yq2py-dltest-server", "+set", "dedicated", "1", "+set", "port", str(port),
+	"-cfgdir", server_cfgdir, "+set", "dedicated", "1", "+set", "port", str(port),
 	"+set", "game", "dltest", "+set", "allow_download", "1", "+set", "allow_download_maps", "1",
 	"+set", "allow_download_sounds", "1", "+map", "dlbox"],
 	stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=ROOT)
-client_home = os.path.join(os.path.expanduser("~"), ".yq2py-dltest")
+client_home = os.path.join(os.path.expanduser("~"), dltest_cfgdir)
 shutil.rmtree(os.path.join(client_home, "dltest"), ignore_errors=True)
 
 def finish(ok, message):
@@ -53,16 +60,15 @@ def finish(ok, message):
 	shutil.rmtree(work, ignore_errors=True)
 	sys.stdout.flush(); os._exit(0)
 
-sys.argv = ["main.py"] + args + ["-cfgdir", ".yq2py-dltest", "+set", "s_initsound", "0", "+set", "vid_pauseonfocuslost", "1",
-	"+set", "vid_renderer", "gl1", "+connect", "127.0.0.1:%d" % port]
+sys.argv = ["main.py"] + args + ["-cfgdir", dltest_cfgdir, "+set", "s_initsound", "0", "+set", "vid_pauseonfocuslost", "1",
+	"+connect", "127.0.0.1:%d" % port]
 from quake2.platform import system
 from quake2.client import main
-from quake2.client.renderer.gl1 import sdl
+from _framehook import on_frame
 from quake2.engine.engine import Engine
 
 engine = Engine()
 t0 = time.time()
-oe = sdl.Window.end_frame
 def EF(r):
 	gamedir = os.path.join(client_home, "dltest")
 	if engine.client.persistent.state.name == "ACTIVE" and engine.client.level.configstrings[33] == "maps/dlbox.bsp":
@@ -73,7 +79,6 @@ def EF(r):
 			"in the level; map %s, sound %s, missing skipped %s" % (got_map, got_sound, no_missing))
 	if time.time() - t0 > 60:
 		finish(False, "not in the level after 60 s, state %s" % engine.client.persistent.state.name)
-	return oe(r)
-sdl.Window.end_frame = EF
+on_frame(EF)
 time.sleep(4)  # the server's start
 system.main(engine)

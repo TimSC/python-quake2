@@ -52,7 +52,7 @@ from openal_py import SourceState
 
 from quake2.platform import system
 from quake2.client import main
-from quake2.client.renderer.gl1 import sdl  # the gl1 frame swap (gl1_sdl.end_frame)
+from _framehook import on_frame
 from quake2.client.sound import music
 from quake2.client.sound.music import MusicStatus
 from quake2.client.sound.sfx import Sfx
@@ -62,7 +62,6 @@ engine = Engine()
 
 st = {"t0": None, "step": 0}
 
-oe = sdl.Window.end_frame
 def EF(r):
 	if engine.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None:
@@ -128,6 +127,5 @@ def EF(r):
 			print("ogg: done")
 			sys.stdout.flush()
 			raise SystemExit(0) # system.main shuts down playback before exiting
-	return oe(r)
-sdl.Window.end_frame = EF
+on_frame(EF)
 system.main(engine)

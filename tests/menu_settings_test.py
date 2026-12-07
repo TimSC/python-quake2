@@ -5,11 +5,9 @@ import os, sys, time
 os.environ.setdefault("Q2PORT_NOMOUSE", "1")  # no mouse capture (tests)
 sys.argv = ["main.py"] + sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import OpenGL.GL as GL
-from PIL import Image
 from quake2.platform import system
 from quake2.client.vid import window as game_window_module
-from quake2.client.renderer.gl1 import sdl, buffer # the gl1 frame swap (gl1_sdl.end_frame)
+from _framehook import on_frame, screenshot
 from quake2.client import main
 from quake2.client import key_numbers
 from quake2.client.menu import controls, menu, qmenu, videomenu
@@ -27,13 +25,6 @@ MENUS = ["menu_main", "menu_game", "menu_loadgame", "menu_savegame", "menu_multi
 	"menu_buttons", "menu_altbuttons", "menu_credits", "menu_mods",
 	"menu_quit"]
 
-def shot(r, name):
-	vp = GL.glGetIntegerv(GL.GL_VIEWPORT); w, h = int(vp[2]), int(vp[3])
-	GL.glReadBuffer(GL.GL_BACK)
-	r.buffer.apply() # draw the batched 2D first (end_frame does it before the swap)
-	Image.frombytes("RGB", (w, h), GL.glReadPixels(0, 0, w, h, GL.GL_RGB,
-                                                GL.GL_UNSIGNED_BYTE)).transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, name))
-
 def slide(item, dir_):
 	cv = item.cvar if item.type == qmenu.ItemType.SLIDER else None
 	before = engine.cvars.value(cv) if cv else item.curvalue
@@ -41,7 +32,6 @@ def slide(item, dir_):
 	else: qmenu.slide_list(item, dir_)
 	return before, (engine.cvars.value(cv) if cv else item.curvalue)
 
-oe = sdl.Window.end_frame
 def EF(r):
 	if engine.client.persistent.state.name == "ACTIVE":
 		if st["t0"] is None: st["t0"] = time.time()
@@ -57,7 +47,7 @@ def EF(r):
 				engine.commands.functions[name]()
 				top = engine.client.menus.stack.active_menu()
 				print("ms: opened %-30s items %d" % (name, len(top.items) if top else -1))
-				if name == "menu_options": shot(r, "options.png")
+				if name == "menu_options": screenshot(r, os.path.join(OUT, "options.png"))
 			else:
 				engine.client.menus.stack.force_menu_off()
 				print("ms: all menus opened")
@@ -77,13 +67,12 @@ def EF(r):
 			engine.client.menus.video.open()
 			print("ms: video fov %s -> %s" % slide(engine.client.menus.video.fov, 1))
 			slide(engine.client.menus.video.fov, -1)
-			shot(r, "video.png")
+			screenshot(r, os.path.join(OUT, "video.png"))
 			engine.client.menus.video.apply_changes()
 			st["step"] = 3; st["t2"] = t
 		elif s == 3 and t > st["t2"] + 6:
 			print("ms: after renderer restart: r_mode %s, key_dest %s" % (engine.cvars.value("r_mode"),
                                                                  engine.client.persistent.key_dest.name))
 			sys.stdout.flush(); os._exit(0)
-	return oe(r)
-sdl.Window.end_frame = EF
+on_frame(EF)
 system.main(engine)
