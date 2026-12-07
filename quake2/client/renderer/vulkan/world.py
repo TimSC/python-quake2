@@ -26,6 +26,7 @@ from quake2.client.renderer.vulkan.alias import (
     SHADOW_ONLY_INSTANCE,
     AliasGeometry,
     AliasShadow,
+    AliasTexture,
     load_alias_geometry,
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
@@ -451,7 +452,8 @@ class WorldTracer:
         self.brush_data = self.static_instance
         self.previous_instances: bytes | None = None
         self.load_skin = load_skin
-        self.skin_layouts: dict[str, TextureDescriptor | None] = {}
+        self.overrides = overrides
+        self.skin_layouts: dict[str, AliasTexture | None] = {}
         self.sky_offset = texels.nbytes
         has_sky = np.any(bsp.texinfo["flags"] & SurfaceFlags.SKY)
         self.sky_capacity = SKY_TEXTURE_BYTES if has_sky else 0
@@ -635,20 +637,37 @@ class WorldTracer:
             mapped[: len(data)] = data
         return buffer
 
-    def _alias_texture(self, name: str) -> TextureDescriptor | None:
+    def _store_alias_texture(self, pixels: np.ndarray | None) -> TextureDescriptor | None:
+        """Pack skin pixels into the atlas tail and return their descriptor."""
+        if pixels is None:
+            return None
+        packed = atlas_texels(pixels)
+        if self.texture_end + packed.nbytes > self.textures.size:
+            return None
+        height, width = pixels.shape[:2]
+        end = self.texture_end + packed.nbytes
+        with self.textures.mapped() as mapped:
+            mapped[self.texture_end : end] = packed.tobytes()
+        descriptor = self.texture_end // 4, width, height
+        self.texture_end = end
+        return descriptor
+
+    def _alias_texture(self, name: str) -> AliasTexture | None:
         if not name or self.load_skin is None:
             return None
         if name not in self.skin_layouts:
-            pixels = self.load_skin(name)
             self.skin_layouts[name] = None
-            packed = atlas_texels(pixels) if pixels is not None else None
-            if packed is not None and self.texture_end + packed.nbytes <= self.textures.size:
-                height, width = pixels.shape[:2]  # type: ignore[union-attr]
-                end = self.texture_end + packed.nbytes
-                with self.textures.mapped() as mapped:
-                    mapped[self.texture_end : end] = packed.tobytes()
-                self.skin_layouts[name] = self.texture_end // 4, width, height
-                self.texture_end = end
+            base = self._store_alias_texture(self.load_skin(name))
+            if base is not None:
+                material = Material()
+                emissive: TextureDescriptor = (0, 0, 0)
+                normal: TextureDescriptor = (0, 0, 0)
+                if self.overrides is not None:
+                    model = name.rpartition(".")[0] or name
+                    material, emissive_pixels, normal_pixels = self.overrides.get_model(model)
+                    emissive = self._store_alias_texture(emissive_pixels) or (0, 0, 0)
+                    normal = self._store_alias_texture(normal_pixels) or (0, 0, 0)
+                self.skin_layouts[name] = AliasTexture(base, emissive, normal, material)
         return self.skin_layouts[name]
 
     def _close_alias_geometry(self) -> None:

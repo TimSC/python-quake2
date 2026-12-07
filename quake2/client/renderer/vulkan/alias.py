@@ -19,6 +19,7 @@ from quake2.client.renderer.vulkan.acceleration import (
 )
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
+from quake2.client.renderer.vulkan.materials import Material
 from quake2.client.scene import Entity
 
 # Reserved instance index in world.comp. It has no entry in the surface table.
@@ -32,6 +33,17 @@ class TracedMesh:
 
     indices: np.ndarray  # (num_tris, 3) <u4
     texcoords: np.ndarray  # (num_tris, 3, 2) float32
+
+
+@dataclass(slots=True)
+class AliasTexture:
+    """A model skin's atlas layout: the base, emissive and normal texture slots,
+    and the Q2RTX material whose factors the surface records carry."""
+
+    base: tuple[int, int, int]
+    emissive: tuple[int, int, int]
+    normal: tuple[int, int, int]
+    material: Material
 
 
 @dataclass(slots=True)
@@ -65,9 +77,10 @@ def part_mesh(part: MeshPart) -> TracedMesh:
 
 
 def alias_surfaces(
-    pose: AliasShadow, texture: tuple[int, int, int], stride: int,
+    pose: AliasShadow, texture: AliasTexture, stride: int,
 ) -> bytes:
-    """Build local-space UV gradients from each triangle's corners, including seams."""
+    """Build local-space UV gradients from each triangle's corners, including seams,
+    and carry the skin's base, emissive and normal atlas slots and material factors."""
     positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     points = positions[pose.mesh.indices]
     uv = pose.mesh.texcoords
@@ -85,8 +98,19 @@ def alias_surfaces(
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
-    surfaces[:, 3, :3].view("<u4")[:] = texture
-    surfaces[:, 3, 3] = 1.0
+    material = texture.material
+    surfaces[:, 3, :3].view("<u4")[:] = texture.base
+    surfaces[:, 3, 3] = material.base_factor
+    surfaces[:, 4, :3].view("<u4")[:] = texture.emissive
+    surfaces[:, 5, :3].view("<u4")[:] = texture.normal
+    surfaces[:, 5, 3] = material.bump_scale
+    if stride >= 7:
+        surfaces[:, 6, 0] = (
+            material.specular_factor if texture.normal[1] or material.chrome else 0.0
+        )
+        surfaces[:, 6, 1] = material.metalness_factor
+        surfaces[:, 6, 2] = material.roughness_override
+        surfaces[:, 6, 3] = float(material.chrome)
     return surfaces.tobytes()
 
 
@@ -152,7 +176,7 @@ class AliasGeometry:
     build: AccelerationBuild
     address: int
     vertices: bytes
-    surface_texture: tuple[int, int, int] | None = None
+    surface_texture: AliasTexture | None = None
     surface_records: bytes = b""
 
     def update(self, device: ComputeDevice, vertices: bytes) -> None:
@@ -165,7 +189,7 @@ class AliasGeometry:
         self.build.info.mode = device.vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
         self.build.info.srcAccelerationStructure = self.build.handle
 
-    def surfaces(self, pose: AliasShadow, texture: tuple[int, int, int], stride: int) -> bytes:
+    def surfaces(self, pose: AliasShadow, texture: AliasTexture, stride: int) -> bytes:
         """Reuse packed surfaces when the pose and skin remain stationary."""
         if self.surface_texture != texture:
             self.surface_records = alias_surfaces(pose, texture, stride)

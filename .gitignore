@@ -46,3 +46,6 @@ out/
 
 # Yamagi Quake II checkout (its own git repository), used as the C reference
 yquake2/
+
+# Q2RTX checkout, used as the Vulkan path-tracing reference
+Q2RTX/

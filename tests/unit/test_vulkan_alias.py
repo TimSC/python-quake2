@@ -12,12 +12,13 @@ from quake2.client.renderer.gl3.entities import entity_matrix
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.mesh import frame_lerp, lerp_vertices
 from quake2.client.renderer.vulkan.alias import (
+    AliasTexture,
     alias_mesh,
     alias_shadow,
     alias_surfaces,
     part_shadows,
 )
-from quake2.client.renderer.vulkan.materials import MaterialKind
+from quake2.client.renderer.vulkan.materials import Material, MaterialKind
 from quake2.client.scene import Entity
 from tests.q2data.builders import cube_model, md3_model
 
@@ -69,8 +70,10 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     triangles = np.asarray(fan_strip_triangles(model.glcmds_counts)).reshape(-1, 3)
     positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     points = positions[model.glcmds_xyz[triangles]]
+    material = Material(base_factor=2.0, bump_scale=0.5)
+    texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
     for stride in (6, 7):
-        records = np.frombuffer(alias_surfaces(pose, (87, 16, 32), stride), "<f4")
+        records = np.frombuffer(alias_surfaces(pose, texture, stride), "<f4")
         records = records.reshape(-1, stride, 4)
         uv = np.einsum("ijk,ilk->ijl", points, records[:, 1:3, :3])
         uv += records[:, None, 1:3, 3]
@@ -78,7 +81,78 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
         np.testing.assert_array_equal(
             records[:, 3, :3].view("<u4"), np.tile([87, 16, 32], (len(records), 1))
         )
+        np.testing.assert_allclose(records[:, 3, 3], 2.0)
+        np.testing.assert_array_equal(
+            records[:, 4, :3].view("<u4"), np.tile([200, 16, 8], (len(records), 1))
+        )
+        np.testing.assert_array_equal(
+            records[:, 5, :3].view("<u4"), np.tile([300, 16, 8], (len(records), 1))
+        )
+        np.testing.assert_allclose(records[:, 5, 3], 0.5)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
+        if stride == 7:
+            np.testing.assert_allclose(records[:, 6, 0], material.specular_factor)
+            np.testing.assert_allclose(records[:, 6, 1], material.metalness_factor)
+            np.testing.assert_allclose(records[:, 6, 2], material.roughness_override)
+            np.testing.assert_allclose(records[:, 6, 3], 0.0)
+
+
+def test_alias_texture_loads_model_overrides_into_atlas() -> None:
+    import io
+    from contextlib import contextmanager
+
+    from PIL import Image
+
+    from q2data.archives import ZipArchive, write_zip
+    from quake2.client.renderer.vulkan.alias import AliasTexture
+    from quake2.client.renderer.vulkan.materials import RtxMaterials
+    from quake2.client.renderer.vulkan.world import WorldTracer, atlas_texels
+
+    def stock_skin(name: str) -> np.ndarray:
+        return np.full((8, 8, 4), 200, dtype=np.uint8)
+
+    class Memory:
+        def __init__(self, size: int) -> None:
+            self.size = size
+            self.data = bytearray(size)
+
+        @contextmanager
+        def mapped(self):
+            yield memoryview(self.data)
+
+    class FakeTracer(WorldTracer):
+        """A WorldTracer carrying only the state _alias_texture touches, no GPU."""
+
+        def __init__(self) -> None:
+            self.load_skin = stock_skin
+            self.overrides = None
+            self.textures = Memory(1 << 20)
+            self.texture_end = 0
+            self.skin_layouts = {}
+
+    normal = io.BytesIO()
+    Image.new("RGBA", (4, 4), (128, 128, 255, 255)).save(normal, format="TGA")
+    with ZipArchive(
+        write_zip(
+            {
+                "materials/baseq2.mat": (
+                    "models/weapon:\ntexture_normals models/weapon_n.tga\nbase_factor 2\n"
+                ),
+                "models/weapon_n.tga": normal.getvalue(),
+            }
+        )
+    ) as archive:
+        tracer = FakeTracer()
+        tracer.overrides = RtxMaterials(archive, "base1")
+        texture = tracer._alias_texture("models/weapon.tga")
+
+    base = atlas_texels(stock_skin("models/weapon.tga"))
+    assert isinstance(texture, AliasTexture)
+    assert texture.base == (0, 8, 8)
+    assert texture.emissive == (0, 0, 0)
+    # the normal map packs straight after the base, the model material's factors apply
+    assert texture.normal == (len(base), 4, 4)
+    assert texture.material.base_factor == 2
 
 
 def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() -> None:

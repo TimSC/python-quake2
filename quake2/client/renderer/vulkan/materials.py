@@ -128,6 +128,24 @@ class RtxMaterials:
             self._image(name, material.texture_normals, "_n.tga"),
         )
 
+    def get_model(
+        self,
+        model: str,
+    ) -> tuple[Material, np.ndarray | None, np.ndarray | None]:
+        """A model skin's material and its emissive and normal overrides. Model
+        materials name their maps outright, so there is no default _light/_n
+        suffix to fall back to the way world textures have."""
+        material = self.definitions.get(model.lower())
+        if material is None:
+            return Material(), None, None
+        emissive = None
+        normal = None
+        if material.texture_emissive:
+            emissive = self._image(model, material.texture_emissive, "")
+        if material.texture_normals:
+            normal = self._image(model, material.texture_normals, "")
+        return material, emissive, normal
+
     def _image(self, name: str, override: str, suffix: str) -> np.ndarray | None:
         if override == "0":
             return None

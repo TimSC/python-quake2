@@ -825,6 +825,35 @@ done
     difference 4-6 of 255) and from each other, while the below-horizon
     Night preset (3) is identical to no sun — the sun is culled below the
     horizon, as `SunLight.write` does.
+- **Model normal and emissive maps.** Model skins now read Q2RTX's whole
+    material, not just its kind. `RtxMaterials.get_model` loads a model's
+    `texture_normals` and `texture_emissive` maps and its `base_factor`,
+    `emissive_factor`, `bump_scale`, `specular_factor`, `metalness_factor`
+    and `roughness_override`, the way the world's `get` does, but without
+    the `textures/` prefix or the `_light`/`_n` suffix fallback, since a
+    model's material names its maps outright. `alias.py` gains an
+    `AliasTexture` (the base, emissive and normal atlas descriptors plus
+    the `Material`), and `alias_surfaces` writes the emissive descriptor
+    into the surface's fourth vector and the normal descriptor and bump
+    scale into the fifth, and at the full stride the specular, metalness,
+    roughness and chrome factors into the sixth, so `world.comp` — which
+    already reads the normal and emissive slots — lights and reflects
+    models by their maps. `world.py`'s `_alias_texture` resolves a skin's
+    model key (the skin name without its extension), loads its overrides
+    and packs each map into the texture atlas beside the base skin through
+    the new `_store_alias_texture` helper. Q2RTX's `inject_model_lights`
+    and model light extraction stay a no-op on current data, which flags
+    no model `is_light`; the visible effect here is the normal and
+    emissive maps themselves.
+  - *Verification.* 1,140 tests pass (`tests/unit` and `tests/q2data`),
+    with new tests for `get_model`'s override lookup, the alias surface's
+    emissive/normal/factor rows at both strides, and `_alias_texture`'s
+    atlas packing (a GPU-free `WorldTracer` subclass packs a base skin and
+    a model normal map, then checks the descriptors and material factors).
+    mypy (strict over `q2data`) and Ruff are clean. The preview tool traces
+    only the world's brushes — it passes no model entities to `trace` — so
+    the model maps are checked by those unit tests rather than a render
+    diff; a render check needs a scene that spawns models.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -852,9 +881,6 @@ done
       under Materials, since model lights only matter once model skins
       carry them.
   - *Materials.*
-    - Model skins with Q2RTX's normal, emissive and roughness/metal maps
-      (`_n.tga`, `_light.tga`), as the world already has. Only the kind
-      is read for models so far.
     - The other kinds: WATER, SLIME and LAVA (`water.glsl`'s waves), and
       SCREEN and CAMERA (security cameras showing other views,
       `cameras.c`, `maps/cameras/`).

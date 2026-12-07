@@ -66,6 +66,7 @@ extend-exclude = [
     "py-modern-opengl",
     "quake2-original",
     "yquake2",
+    "Q2RTX",
     "env",
     "venv",
 ]

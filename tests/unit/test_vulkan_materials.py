@@ -6,7 +6,12 @@ import numpy as np
 from PIL import Image
 
 from q2data.archives import ZipArchive, write_zip
-from quake2.client.renderer.vulkan.materials import MaterialKind, RtxMaterials, parse_materials
+from quake2.client.renderer.vulkan.materials import (
+    Material,
+    MaterialKind,
+    RtxMaterials,
+    parse_materials,
+)
 
 
 def test_grouped_materials_and_comments() -> None:
@@ -46,6 +51,31 @@ def test_map_overrides_and_pack_lookup() -> None:
         mounted = RtxMaterials(archive.read, "base1")
         assert mounted.get("stone")[0] == material
         np.testing.assert_array_equal(mounted.get("stone")[1], base)
+
+
+def test_model_material_lookup_reads_explicit_overrides() -> None:
+    image = io.BytesIO()
+    Image.new("RGBA", (8, 8), (9, 90, 30, 255)).save(image, format="TGA")
+    with ZipArchive(
+        write_zip(
+            {
+                "materials/baseq2.mat": (
+                    "models/items/ammo/cell/cell:\n"
+                    "texture_base models/items/ammo/cell/cell.tga\n"
+                    "texture_normals models/items/ammo/cell/cell_n.tga\n"
+                    "base_factor 1.5\n"
+                ),
+                "models/items/ammo/cell/cell_n.tga": image.getvalue(),
+            }
+        )
+    ) as archive:
+        library = RtxMaterials(archive, "base1")
+        material, emissive, normal = library.get_model("models/items/ammo/cell/cell")
+        assert material.base_factor == 1.5
+        assert emissive is None
+        assert normal is not None and normal.shape == (8, 8, 4)
+        material, emissive, normal = library.get_model("models/unknown/model")
+        assert material == Material() and emissive is None and normal is None
 
 
 def test_override_uses_stock_wal_dimensions_for_texture_coordinates() -> None:
