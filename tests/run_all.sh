@@ -3,6 +3,8 @@
 # and checks the log for Python tracebacks and an expected line.
 # The game data is read from $Q2DATA (never copied into the repo).
 # usage: tests/run_all.sh [name ...]      (from the repo root)
+# RENDERER (default gl1) is the renderer every test runs; the frame-swap tests
+# need gl1 and particle_test needs gl3, and are skipped when it is another
 # The C collision/pmove comparison is separate: tests/harness/run.sh
 Q2DATA=${Q2DATA:-/home/tim/dev/quake2data/Data}
 PY=${PY:-env/bin/python}
@@ -18,9 +20,10 @@ NOPAUSE="+set vid_pauseonfocuslost 1"	# nor pause when it goes elsewhere
 # frame when it falls behind, as Yamagi's) then outlasts cin_play's timeout
 NOVSYNC="+set r_vsync 0"
 NOSOUND="+set s_initsound 0"	# don't open the audio device while the tests run
+RENDERER=${RENDERER:-gl1}	# the renderer every test runs (gl1, gl3 or vkpt)
 # own config dir (~/.yq2py-tests), so the runs neither read nor overwrite the
-# player's config and saves; gl1, as the tests hook its frame swap
-CFG="-cfgdir .yq2py-tests +set vid_renderer gl1 $NOPAUSE $NOVSYNC"
+# player's config and saves
+CFG="-cfgdir .yq2py-tests +set vid_renderer $RENDERER $NOPAUSE $NOVSYNC"
 AUDIO=${AUDIO:-0}		# run the ogg_music (audio) test only when AUDIO=1
 fail=0
 # the game tests need the (proprietary) game data; without it they are skipped
@@ -35,6 +38,12 @@ run() {	# name timeout expected-regex args...
 	else
 		echo "ok   $name"
 	fi
+}
+run_for() {	# required-renderer name timeout want args...  (runs only when $RENDERER matches)
+	r=$1; name=$2; shift 2
+	if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then return; fi
+	if [ "$RENDERER" != "$r" ]; then echo "skip $name  (needs RENDERER=$r)"; return; fi
+	run "$name" "$@"
 }
 ONLY="$*"
 if [ -z "$ONLY" ] || echo " $ONLY " | grep -q " static "; then
@@ -65,12 +74,13 @@ run fire_test 90 "fire: done" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 run cin_play 60 "cin: finished" +set basedir "$Q2DATA" $CFG $NOSOUND +map idlog.cin
 # ogg_music drives the audio subsystem, so it keeps sound on
 if [ "$AUDIO" = 1 ]; then
-	run ogg_music 90 "ogg: done" +set basedir "$Q2DATA" $CFG +map base1
+	run_for gl1 ogg_music 90 "ogg: done" +set basedir "$Q2DATA" $CFG +map base1
 fi
-run menu_settings_test 120 "ms: after renderer restart" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
-run vidrestart_shot 60 "vr: t=12 polys [1-9]" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
-# gl3 (the rest run gl1): fire the blaster, and the particles must be drawn
-run particle_test 90 "particle: passed" +set basedir "$Q2DATA" $CFG $NOSOUND +set vid_renderer gl3 +map base1
+# the menu and vid_restart tests drive and capture through gl1's frame swap
+run_for gl1 menu_settings_test 120 "ms: after renderer restart" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
+run_for gl1 vidrestart_shot 60 "vr: t=12 polys [1-9]" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
+# gl3's particles: fire the blaster, and the particles must be drawn
+run_for gl3 particle_test 90 "particle: passed" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 run dedicated 60 "dedicated: .* state GAME, map base1" +set basedir "$Q2DATA" $CFG $NOSOUND +set dedicated 1 +map base1
 run save_load 120 "save_load: level contents restored" +set basedir "$Q2DATA" $CFG $NOSOUND +map base1
 # a dedicated server with a map and a sound the client doesn't have: downloaded over UDP

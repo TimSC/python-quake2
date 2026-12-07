@@ -220,3 +220,30 @@ def test_sun_direction_from_the_clock_is_a_valid_direction() -> None:
     renderer.cvars.sun_preset.value = SUN_PRESET_CURRENT_TIME
     azimuth, elevation = renderer._sun_direction()
     assert -180.0 <= azimuth <= 180.0 and -90.0 <= elevation <= 90.0
+
+
+def test_the_media_pack_is_mounted_only_when_rtx_media_is_set() -> None:
+    renderer = _renderer()
+    calls: list[str] = []
+
+    def add_pack(path: str) -> Any:
+        calls.append(path)
+        return object()
+
+    renderer.ri.add_pack = add_pack
+    renderer._mount_media_pack()  # rtx_media is empty: nothing is mounted
+    assert calls == [] and renderer.media_search is None
+
+    renderer.media_pack.string = "/data/q2rtx_media.pkz"
+    renderer._mount_media_pack()
+    assert calls == ["/data/q2rtx_media.pkz"] and renderer.media_search is not None
+
+
+def test_the_media_pack_is_unmounted_again() -> None:
+    renderer = _renderer()
+    removed: list[Any] = []
+    renderer.ri.remove_pack = removed.append
+    handle = object()
+    renderer.media_search = handle
+    renderer._unmount_media_pack()
+    assert removed == [handle] and renderer.media_search is None

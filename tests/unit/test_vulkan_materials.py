@@ -78,6 +78,40 @@ def test_model_material_lookup_reads_explicit_overrides() -> None:
         assert material == Material() and emissive is None and normal is None
 
 
+def test_reparented_media_archive_survives_the_loading_scope() -> None:
+    """_load_world reparents the media archive into the map's resource stack, so
+    model materials can still read their emissive and normal maps while tracing,
+    after the scope that built the tracer has returned. An archive that closed
+    with that scope would make every traced model read fail."""
+    from contextlib import ExitStack
+
+    normal = io.BytesIO()
+    Image.new("RGBA", (4, 4), (128, 128, 255, 255)).save(normal, format="TGA")
+    pack = write_zip(
+        {
+            "materials/baseq2.mat": "models/weapon:\ntexture_normals models/weapon_n.tga\n",
+            "models/weapon_n.tga": normal.getvalue(),
+        }
+    )
+
+    map_resources = ExitStack()
+    try:
+        with ExitStack() as attempt:
+            archive = attempt.enter_context(ZipArchive(pack))
+            materials = RtxMaterials(archive, "base1")
+            # _load_world reparents the attempt stack into the map's resources.
+            map_resources.enter_context(attempt.pop_all())
+        # The loading scope above has now exited, but the archive was reparented,
+        # so it is still open and a trace-time model read succeeds.
+        material, emissive, normal_pixels = materials.get_model("models/weapon")
+        assert material.bump_scale == 1.0
+        assert emissive is None
+        assert normal_pixels is not None
+        assert normal_pixels.shape == (4, 4, 4)
+    finally:
+        map_resources.close()
+
+
 def test_override_uses_stock_wal_dimensions_for_texture_coordinates() -> None:
     from q2data.wal import Wal, write_wal
     from quake2.client.renderer.vulkan.mesh import world_mesh

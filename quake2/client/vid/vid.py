@@ -225,6 +225,8 @@ class Video:
         ri.cvar_set_value = self.client.engine.cvars.set_value
         ri.free_file = self.client.engine.filesystem.free_file
         ri.load_file = self.client.engine.filesystem.load_file
+        ri.add_pack = self.client.engine.filesystem.add_pack
+        ri.remove_pack = self.client.engine.filesystem.remove_pack
         ri.error = printing.error
         ri.mode_info = _mode_info
         ri.menu_init = self.client.menus.video.init

@@ -181,7 +181,13 @@ class TracedWorld:
         size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
         if self.media_pack.string:
             try:
-                with ZipArchive(self.media_pack.string) as archive, ExitStack() as attempt:
+                with ExitStack() as attempt:
+                    # The media archive has to outlive this scope: a model's
+                    # emissive and normal maps are read lazily while tracing,
+                    # after the tracer is built. Entering it into ``attempt``
+                    # reparents it into the map's resources below, so it closes
+                    # with the tracer instead of here.
+                    archive = attempt.enter_context(ZipArchive(self.media_pack.string))
                     overrides = RtxMaterials(archive, map_name)
                     with vulkan_errors(device.vk):
                         tracer = WorldTracer(

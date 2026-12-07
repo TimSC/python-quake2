@@ -144,6 +144,8 @@ class RefImport:
     print: Any = None
     load_file: Any = None
     free_file: Any = None
+    add_pack: Any = None
+    remove_pack: Any = None
     cvar_get: Any = None
     cvar_set: Any = None
     cvar_set_value: Any = None

@@ -57,6 +57,7 @@ from quake2.client.renderer.vulkan.traced import TracedWorld
 from quake2.client.renderer.vulkan.world import Bloom, BloomTransition, SunLight, ToneCurve
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
+from quake2.engine.filesystem import SearchPath
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform.windowing import Window, WindowError, WindowFlag
 from quake2.shared.contents import SURF_NODRAW, SURF_SKY
@@ -325,6 +326,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
         self.init_traced_world()
+        # The RTX media pack, mounted in init() and unmounted in shutdown()
+        self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
         self.sky_box: tuple[tuple[np.ndarray, ...] | None, float, tuple[float, ...]] = (
             None, 0.0, (0.0, 0.0, 0.0),
@@ -370,12 +373,31 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.ri.add_command("modellist", self.model_list_command)
         self.ri.add_command("screenshot", self.screenshot)
 
+    # The RTX media pack. Q2RTX searches q2rtx_media.pkz ahead of pak0.pak, so
+    # its models, textures and sky LUTs take precedence over baseq2's. It is
+    # mounted only for as long as this renderer lives, and unmounted again in
+    # shutdown(), so gl1 and gl3 never see it.
+
+    def _mount_media_pack(self) -> None:
+        if not self.media_pack.string:
+            return
+        self.media_search = self.ri.add_pack(self.media_pack.string)
+        if self.media_search is None:
+            printing.printf("vkpt: rtx_media '%s' could not be mounted\n",
+                            self.media_pack.string)
+
+    def _unmount_media_pack(self) -> None:
+        if self.media_search is not None:
+            self.ri.remove_pack(self.media_search)
+            self.media_search = None
+
     def init(self) -> bool:
         printing.printf(f"Refresh: {REF_VERSION}\n")
         printing.printf(f"Client: {protocol.YQ2VERSION}\n\n")
         self.palette[:] = files_pcx.load_palette(self.ri.load_file)
         self.set_palette(None)
         self.register_cvars()
+        self._mount_media_pack()
         self.state.prev_mode = 4  # safe
         if not self.set_mode():
             printing.printf(f"{self.SET_MODE_NAME} - could not set the video mode\n")
@@ -411,6 +433,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         finally:
             self.device = None
             self.device_resources.close()
+            self._unmount_media_pack()
 
     def prepare_for_window(self) -> int:
         return int(WindowFlag.VULKAN)

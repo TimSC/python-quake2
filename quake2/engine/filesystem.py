@@ -437,6 +437,33 @@ class EngineFileSystem:
                 search.pack.archive.close()
         del self.search_paths[start:end]
 
+    def add_pack(self, path: str) -> SearchPath | None:
+        """Mount an archive from an arbitrary path -- the RTX media pack --
+        ahead of everything already mounted, so its files take precedence
+        over baseq2's, as Q2RTX searches q2rtx_media.pkz before pak0.pak.
+        The search path for remove_pack, or None if the path is not a
+        readable archive."""
+        lowered = path.lower()
+        for suffix, reader in q2fs.PACK_TYPES:
+            if not lowered.endswith(suffix):
+                continue
+            pack = self._load_pack(path, reader)
+            if pack is None:
+                return None
+            pack.sort()
+            search = SearchPath(pack=pack)
+            self.search_paths.insert(0, search)
+            return search
+        return None
+
+    def remove_pack(self, search: SearchPath) -> None:
+        """Unmount and close an archive added by add_pack."""
+        try:
+            i = self.search_paths.index(search)
+        except ValueError:
+            return
+        self._free_search_paths(i, i + 1)
+
     # the paths
 
     def next_path(self, prev: str | None) -> str | None:

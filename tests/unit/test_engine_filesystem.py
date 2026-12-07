@@ -48,6 +48,30 @@ def test_the_pak_comes_before_the_directory(fs):
     assert any("Added packfile" in line for line in fs.printed)
 
 
+def test_add_pack_mounts_ahead_and_remove_pack_restores(fs, tmp_path):
+    media = tmp_path / "q2rtx_media.pkz"
+    media.write_bytes(archives.write_zip({
+        "maps/base1.bsp": b"from the media pack",
+        "env/inscatter_stroggos.dds": b"lut",
+    }))
+    search = fs.add_pack(str(media))
+    assert search is not None
+    # the media pack shadows pak0, and adds a file only it has
+    assert fs.load_file("maps/base1.bsp")[1] == b"from the media pack"
+    assert fs.load_file("env/inscatter_stroggos.dds")[1] == b"lut"
+    fs.remove_pack(search)
+    # unmounted: pak0 again, and the media pack's file is gone
+    assert fs.load_file("maps/base1.bsp")[1] == b"from the pak"
+    assert fs.load_file("env/inscatter_stroggos.dds") == (-1, None)
+
+
+def test_add_pack_rejects_what_is_not_a_readable_archive(fs, tmp_path):
+    assert fs.add_pack(str(tmp_path / "missing.pkz")) is None
+    notes = tmp_path / "notes.txt"
+    notes.write_bytes(b"hello")
+    assert fs.add_pack(str(notes)) is None
+
+
 def test_names_are_cleaned_and_matched_without_case(fs):
     assert fs.load_file("./maps//mine.bsp")[1] == b"my map"
     assert fs.load_file("/config.cfg")[1] == b"bind x y\n"

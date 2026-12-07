@@ -221,8 +221,10 @@ env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt 
 
 For the local `DataRTX` layout, the native renderer finds the material
 tables, textures and sky faces through the mounted game data. An explicit
-`rtx_media` path is still supported. Clear it to use the mounted assets
-when switching from a configuration that saved an explicit path:
+`rtx_media` path is still supported: the renderer mounts it into the
+engine filesystem at startup, so the pack's precomputed sky LUTs resolve
+from it too, and unmounts it at shutdown. Clear it to use the mounted
+assets when switching from a configuration that saved an explicit path:
 
 ```sh
 venv/bin/python main.py -datadir /home/tim/dev/quake2data/DataRTX \
@@ -854,6 +856,36 @@ done
     only the world's brushes — it passes no model entities to `trace` — so
     the model maps are checked by those unit tests rather than a render
     diff; a render check needs a scene that spawns models.
+- **Mounting the RTX media pack.** `vkpt` now mounts `rtx_media` into the
+    engine filesystem when it starts and unmounts it when it shuts down, so
+    the whole pack -- its models, its textures and Q2RTX's precomputed sky
+    LUTs -- resolves through `ri.load_file`, shadowing baseq2 the way
+    Q2RTX's `q2rtx_media.pkz` shadows `pak0.pak` (`add_game_dir` puts each
+    pack at the head of the search path, so the mount goes to the head
+    too). Only the material override tables read the pack before, straight
+    from a `ZipArchive`; its model and texture files and the atmosphere's
+    `env/inscatter_*.dds` were not in the engine filesystem, which is why
+    `rtx_media` outside the gamedir fell back to "RTX atmosphere
+    unavailable, using sky box". The new `EngineFileSystem.add_pack(path)`
+    reads an archive from any path with `q2data`'s `PACK_TYPES` reader,
+    sorts it and inserts it at the head; `remove_pack` unmounts and closes
+    it. Both reach the renderer through `RefImport`; `VkptRenderer.init()`
+    calls them when `rtx_media` is set and `shutdown()` undoes it, and only
+    `vkpt` builds the Vulkan renderer, so gl1 and gl3 never see the pack.
+    The material overrides' `ZipArchive` now outlives the loading scope
+    too -- reparented into the map's `map_resources` and closed with the
+    tracer, since a model's emissive and normal maps are read lazily while
+    tracing.
+  - *Verification.* 1,145 tests pass (`tests/unit` and `tests/q2data`),
+    with new tests that `add_pack` mounts a zip ahead of `pak0` and
+    `remove_pack` restores it, that a non-archive path is refused, that the
+    renderer mounts only when `rtx_media` is set and unmounts on shutdown,
+    and that the reparented media archive stays readable after the loading
+    scope exits. mypy (strict over `q2data`) and Ruff are clean. The real
+    `q2rtx_media.pkz`, mounted through `EngineFileSystem`, resolves every
+    `env/` LUT the atmosphere reads -- `inscatter`, `transmittance`,
+    `irradiance` and `clouds`, for Stroggos and Earth -- and resolves none
+    of them after `remove_pack`.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
