@@ -460,27 +460,80 @@ vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
     return (cosine / 3.1415927) * sun_color_bounce.rgb;
 }
 
-vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric) {
+// Q2RTX treats dynamic lights as emissive spheres: the irradiance is the
+// solid angle the sphere subtends, 2 * (1 - sqrt(max(0, 1 - (R/d)^2))),
+// and shadows are tested against points on the hemisphere facing the
+// shading point, which gives the soft shadows. The engine's dlight
+// "intensity" field carries Yamagi's dl->radius, so here it is the sphere
+// radius. Q2RTX samples one light per shading event at random; this
+// evaluates every light with a fixed quadrature over that disk instead,
+// keeping the result stable frame to frame.
+float dynamic_light_irradiance(float radius, float distance) {
+    float rdist = 1.0 / distance;
+    return 2.0 * (1.0 - sqrt(max(0.0, 1.0 - radius * radius * rdist * rdist)));
+}
+
+// The centre of the unit disk and a ring at 0.7: the set is symmetric
+// under ninety-degree turns, so the frame across the light direction is
+// free. Q2RTX draws these points from sample_disk at random.
+const vec2 LIGHT_DISK_SAMPLES[5] = vec2[5](
+    vec2(0.0, 0.0), vec2(0.7, 0.0), vec2(-0.7, 0.0),
+    vec2(0.0, 0.7), vec2(0.0, -0.7)
+);
+
+// Q2RTX caps the solid angle per bounce: a primary hit may see the whole
+// sphere (2*pi never binds, as the irradiance peaks at 2), while bounce
+// hits are capped at 0.02 to suppress fireflies near many sphere lights.
+const float SOLID_ANGLE_PRIMARY = 6.2831853;
+const float SOLID_ANGLE_BOUNCE = 0.02;
+
+vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric, float max_solid_angle) {
     vec3 light_sum = vec3(0.0);
     for (int index = 0; index < int(right.w); ++index) {
         vec4 source = lights[index * 2];
-        vec3 delta = source.xyz - point;
+        vec3 center = source.xyz;
+        float radius = source.w;
+        vec3 delta = center - point;
         float distance = length(delta);
-        // Keep the same radius falloff as GL3 and test occlusion in the BSP.
-        float power = max(0.0, source.w - distance - 52.0) / 256.0;
-        if (power <= 0.0 || distance <= 0.25) {
+        // Q2RTX samples a single light per event and never truncates; this
+        // loop evaluates every light, so it fades the contribution out
+        // between six and twelve radii -- where the sphere already
+        // subtends little more than a hundredth of its peak -- keeping the
+        // truncation a soft gradient rather than a visible step.
+        float fade = 1.0 - smoothstep(6.0 * radius, 12.0 * radius, distance);
+        if (distance <= 0.25 || fade <= 0.0) {
             continue;
         }
-        vec3 direction = delta / distance;
-        float cosine = dot(normal, direction);
-        if (cosine <= 0.0 || dot(geometric, direction) <= 0.0) {
-            continue;
-        }
-        if (!occluded(point + geometric * 0.125, direction, distance - 0.125)) {
-            light_sum += lights[index * 2 + 1].rgb * (power * cosine);
+        float irradiance = min(dynamic_light_irradiance(radius, distance),
+                               max_solid_angle) * fade;
+        vec3 toward = delta / distance;
+        vec3 axis = abs(toward.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+        vec3 tangent = normalize(cross(axis, toward));
+        vec3 bitangent = cross(toward, tangent);
+        for (int tap = 0; tap < 5; ++tap) {
+            vec2 disk = LIGHT_DISK_SAMPLES[tap];
+            float height = sqrt(max(0.0, 1.0 - dot(disk, disk)));
+            // The point on the sphere's hemisphere facing the shading
+            // point, as compute_dynlight_sphere places it.
+            vec3 position_light = center
+                + radius * (tangent * disk.x + bitangent * disk.y - toward * height);
+            vec3 offset = position_light - point;
+            float light_distance = length(offset);
+            vec3 direction = offset / light_distance;
+            float cosine = dot(normal, direction);
+            if (cosine <= 0.0 || dot(geometric, direction) <= 0.0) {
+                continue;
+            }
+            // A sample inside the shadow origin's reach counts as visible.
+            if (light_distance > 0.25
+                && occluded(point + geometric * 0.125, direction, light_distance - 0.125)) {
+                continue;
+            }
+            // The Lambert BRDF divides by pi, as Q2RTX's direct lighting does.
+            light_sum += lights[index * 2 + 1].rgb * (irradiance * cosine / 3.1415927);
         }
     }
-    return light_sum;
+    return light_sum / 5.0;
 }
 
 // Q2RTX extracts emissive polygons from BSP surfaces. This preview samples
@@ -543,14 +596,20 @@ vec3 specular_dynamic_lighting(
     float no_v, float roughness
 ) {
     vec3 radiance = vec3(0.0);
-    // Give point lights a finite highlight width below the subpixel scale.
+    // Give the lights a finite highlight width below the subpixel scale.
     float alpha_squared = pow(max(0.15, roughness), 4.0);
     for (int index = 0; index < int(right.w); ++index) {
         vec4 source = lights[index * 2];
         vec3 delta = source.xyz - point;
         float distance = length(delta);
-        float power = max(0.0, source.w - distance - 52.0) / 256.0;
-        if (power <= 0.0 || distance <= 0.25) {
+        float radius = source.w;
+        // The sphere's solid angle, as the diffuse path uses it, with the
+        // same fade-out; the highlight aims at the centre, the sphere's
+        // width already setting a floor on the highlight below.
+        float fade = 1.0 - smoothstep(6.0 * radius, 12.0 * radius, distance);
+        float power = distance > 0.25 && fade > 0.0
+                      ? dynamic_light_irradiance(radius, distance) * fade : 0.0;
+        if (power <= 0.0) {
             continue;
         }
         vec3 direction = delta / distance;
@@ -588,7 +647,7 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, inout uint s
     vec3 base = albedo(hit, local_point);
     return emitted_color(hit, local_point, base) + base * max(
         vec3(0.0), polygon_lighting(hit_point, normal, hit_geometric, seed)
-                  + dynamic_lighting(hit_point, normal, hit_geometric)
+                  + dynamic_lighting(hit_point, normal, hit_geometric, SOLID_ANGLE_BOUNCE)
                   + sun_lighting(hit_point, normal, hit_geometric, seed)
     );
 }
@@ -723,7 +782,8 @@ void main() {
             }
         }
         lighting = max(vec3(0.0), (direct + indirect) / float(sample_count)
-                                               + dynamic_lighting(point, normal, geometric));
+                                               + dynamic_lighting(point, normal, geometric,
+                                                                  SOLID_ANGLE_PRIMARY));
         if (SPECULAR_PIPELINE && material_info.y != 0.0) {
             footprint_x = primary_x;
             footprint_y = primary_y;

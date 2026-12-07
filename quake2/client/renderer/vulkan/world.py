@@ -180,6 +180,15 @@ class ToneCurve:
                                    max(0.0, min(1.0, self.noise_blend)))
 
 
+# Q2RTX shades every dlight as a sphere of radius 10: its V_AddLight is
+# V_AddSphereLight(org, intensity, r, g, b, 10.f), and both the entity trail
+# lights and the pooled flashes (CL_AddDLights) go through it. The engine's
+# dlight intensity field is Yamagi's dl->radius, which Q2RTX's add_dlights
+# turns into a colour scale: VectorScale(color, intensity / 25, color).
+DLIGHT_RADIUS = 10.0
+DLIGHT_COLOR_SCALE = 1.0 / 25.0
+
+
 def _frame_data(
     camera: PreviewCamera,
     width: int,
@@ -205,8 +214,8 @@ def _frame_data(
     frame[3, 3] = polygon_count
     for i, light in enumerate(lights[:MAX_DLIGHTS]):
         frame[4 + 2 * i, :3] = light.origin
-        frame[4 + 2 * i, 3] = light.intensity
-        frame[5 + 2 * i, :3] = light.color
+        frame[4 + 2 * i, 3] = DLIGHT_RADIUS
+        frame[5 + 2 * i, :3] = light.color * (light.intensity * DLIGHT_COLOR_SCALE)
     return frame
 
 

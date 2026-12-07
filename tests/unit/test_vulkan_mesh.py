@@ -50,8 +50,9 @@ def test_trace_frame_matches_shader_layout() -> None:
             [1, 0, 0, 240],
             [0, -1, 0, 1],
             [0, 0, 0.75, 0],
-            [4, 5, 6, 200],
-            [1, 0.5, 0, 0],
+            # Q2RTX sphere light: radius 10, colour scaled by intensity / 25.
+            [4, 5, 6, 10],
+            [8, 4, 0, 0],
         ],
     )
     assert not frame[6:].any()

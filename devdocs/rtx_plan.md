@@ -253,6 +253,16 @@ The underwater settings are `bloom_intensity_water` and
 `tm_low_percentile` and `tm_high_percentile` select which part of the
 luminance histogram sets the exposure, defaulting to 70 and 90.
 
+`set rtx_tone_curve 1` replaces the fixed tone mapping with Q2RTX's
+adaptive SDR curve, which meters a dense log-luminance histogram and
+solves an exposure and a contrast-preserving slope each frame. Its
+controls are Q2RTX's `tm_*` cvars (`tm_dyn_range_stops`, `tm_noise_stops`,
+`tm_slope_blur_sigma`, `tm_exposure_bias`, `tm_knee_start`,
+`tm_white_point`, `tm_reinhard`, `tm_exposure_speed_up`,
+`tm_exposure_speed_down` and `tm_noise_blend`), with Q2RTX's defaults.
+`rtx_auto_exposure` is bypassed while the curve runs. The headless
+preview takes `--tone-curve` for a matching capture.
+
 To run with the Khronos validation layer from a directory that isn't
 installed, the layer's directory must also be on `LD_LIBRARY_PATH`. Its
 manifest names the library without a path, and if the loader can't find
@@ -308,7 +318,11 @@ done
   RTX → GL3 → RTX on an NVIDIA GeForce RTX 3090 with driver 620.73.04.
   `demo1.dm2` completed all 689 frames at 83.3 fps with Vulkan synchronization
   validation enabled in a 640×400 window. Verified that startup selects
-  GL3 if the optional Vulkan binding is unavailable.
+  GL3 if the optional Vulkan binding is unavailable. All 1,008 unit tests
+  at the time, the `q2data` type check, the Yamagi harnesses and the
+  game-data smoke cases passed. Alternating GL timedemos against the
+  branch before the preview gave 75.8–76.7 fps before and 75.9–77.6 fps
+  after on GL1; GL3 gave 110.6 fps before and 111.8 fps after.
 - **Resolution and noise.** A view-relative scale replaces the fixed
   320×240 image. Changing sizes preserves the BSP acceleration structures
   and resets pixel history. The new resolve pass filters lighting using
@@ -322,7 +336,9 @@ done
   build finished both validated 689-frame timedemos at 81.5–84.4 fps,
   versus 79.9–80.4 fps for the earlier preview in the comparison runs.
   Live changes from 50% to 100% scale and disabling denoising were
-  verified without restarting the renderer.
+  verified without restarting the renderer. All 1,011 unit tests, the
+  Yamagi harnesses and the game-data smoke cases passed; the engine-only
+  static scan reported zero problems.
 - **Moving BSP brushes.** Inline BSP models get their own reusable
   bottom-level acceleration structures. When a visible brush moves, the
   renderer updates its transform and rebuilds the top-level structure
@@ -335,7 +351,9 @@ done
   with Vulkan validation on the RTX 3090 gave 79.9–83.3 fps before and
   82.6–83.3 fps after. The instrumented
   demo populated the brush scene for all 689 frames, with 311 instance
-  updates and up to seven simultaneous brushes.
+  updates and up to seven simultaneous brushes. All 1,013 unit tests, the
+  Yamagi harnesses and all game-data smoke cases passed; the engine-only
+  static scan passed.
 - **Animated MD2 shadows.** The optional shadow pass uses the same
   interpolation, topology and orientation as GL3. Identical local poses
   share geometry and changed poses refit their acceleration structures
@@ -359,6 +377,8 @@ done
   materials without switching away from Vulkan. On the RTX 3090, the
   validated 689-frame demo ran at 81.1 fps before the change, 81.2–82.5
   fps with stock textures after it, and 72.0 fps with the pack enabled.
+  All 1,020 unit tests, strict type checks, the Yamagi harnesses and the
+  game-data smoke cases passed.
 - **Specular materials.** Q2RTX diffuse alpha supplies roughness and normal
   alpha supplies metalness. The preview reads the corresponding overrides
   and dielectric specular factor from material definitions. It traces
@@ -372,7 +392,8 @@ done
   frame histories share the trace and resolve pipelines. On the RTX
   3090, the validated 689-frame demo ran at 81.2 fps before this change,
   82.0–83.5 fps with stock textures after it, and 70.4 fps with the
-  media pack and reflections enabled.
+  media pack and reflections enabled. All 1,023 unit tests, the type
+  checks, the Yamagi harnesses and the game-data smoke cases passed.
 - **Animated MD2 color.** The ray scene uses GL3's interpolated pose,
   selected skin and command-vertex UVs, including seams. Color is opt-in
   for secondary rays and the camera view. GL3 still writes model depth
@@ -385,7 +406,10 @@ done
   switched through both color modes and back on `base1`. In the last
   validated 689-frame RTX 3090 run, mode 0 measured 78.4–81.2 fps,
   mode 1 measured 66.5 fps and mode 2 measured 63.8 fps. The first
-  three measurements overlapped the trailing game smoke check.
+  three measurements overlapped the trailing game smoke check. All 1,025
+  unit tests, Ruff, the type checks, the engine-only static scan, the
+  Yamagi harnesses and the game-data smoke cases passed; the unscoped
+  static check reported the existing local OpenGL example import errors.
 - **Variance-guided diffuse reconstruction.** Moving frames reproject
   a bilinear history footprint and discard taps with incompatible
   normals, material colors or surface planes. The spatial filter
@@ -401,7 +425,9 @@ done
   confirmed that a newly exposed wall starts fresh histories while
   visible neighbors reuse theirs on the RTX 3090 and Mesa lavapipe.
   Validated RTX 3090 timedemos ran at 82.5–85.5 fps before and
-  83.3–85.6 fps after.
+  83.3–85.6 fps after. All 1,025 unit tests, the type checks, Ruff, the
+  Yamagi harnesses and the game-data smoke cases passed; the engine-only
+  static scan passed.
 - **Temporal upscaling.** An optional viewport-sized Vulkan pass combines
   jittered low-resolution samples and reprojects display history through
   the previous camera. Surface depth and normals guide spatial filtering
@@ -637,6 +663,70 @@ done
   The final validated native `DataRTX` timedemo pair measured
   61.2 fps with bloom off and 60.2 fps with bloom on, using the
   default blur and blend strength on the RTX 3090.
+- **Adaptive tone curve.** `rtx_tone_curve 1` replaces the fixed
+  Reinhard-and-gamma output with Q2RTX's SDR tone curve
+  (`tone_curve.comp`, from Q2RTX's `tone_mapping_*` passes). The resolve
+  pass and the bloom composite write linear half-float HDR when it is on.
+  A view-weighted 128-bin log-luminance histogram meters the frame, and
+  the exposure is solved from it each frame with a noise floor and a
+  constrained, Gaussian-smoothed contrast slope that preserves the
+  integrated display range. Exposure and curve adapt over time with
+  `tm_exposure_speed_up` and `tm_exposure_speed_down`. The mapped color
+  goes through the `tm_knee_start`/`tm_white_point` knee, optionally
+  mixed with Reinhard (`tm_reinhard`), and is gamma-encoded for the SDR
+  swapchain. `rtx_auto_exposure` is bypassed while the curve runs, as the
+  curve adapts on its own. The controls take Q2RTX's names and defaults,
+  as the cvars rule below asks: `tm_dyn_range_stops`, `tm_noise_stops`,
+  `tm_slope_blur_sigma`, `tm_exposure_bias`, `tm_knee_start`,
+  `tm_white_point`, `tm_reinhard`, `tm_exposure_speed_up`,
+  `tm_exposure_speed_down` and `tm_noise_blend`. The headless preview
+  takes `--tone-curve` for a matching capture.
+  - *Verification.* A unit test checks the curve's clamped parameters
+    travel in the postprocess state and that writing them does not reset
+    the lighting history. A fixed `base1` capture on DataRTX rendered
+    with the curve on the RTX 3090; the view's mean 8-bit luminance rose
+    from 14.0 on the previous fixed path to 62.1, the curve mapping the
+    scene's HDR into the display range. All 1,077 unit tests, the strict
+    `q2data` type check and Ruff passed, with the separate Q2RTX checkout
+    excluded. The demo timedemo was not rerun for this entry: the local
+    data directory has no demo file.
+- **Dynamic lights as spheres.** The traced renderer now shades the
+    engine's dynamic lights the way Q2RTX does: emissive spheres with
+    solid-angle irradiance and soft shadows, where they were point lights
+    with a linear `(intensity - distance - 52) / 256` falloff and a hard
+    `8R` cutoff. `world.comp`'s `dynamic_lighting()` ports Q2RTX's
+    `compute_dynlight_sphere`: the irradiance
+    `2 * (1 - sqrt(max(0, 1 - (R/d)^2)))`, clamped by Q2RTX's solid-angle
+    caps (`2π` for primary rays, `0.02` for bounces, as its
+    `max_solid_angle` does), a Frisvad ONB around the light direction, and
+    the sphere's disk sampled with a deterministic five-tap quadrature
+    (centre plus a ring at 0.7) in place of Q2RTX's random single sample;
+    each tap applies the Lambert `NdotL/π` term and a shadow ray from the
+    shaded point. `specular_dynamic_lighting()` reads the same irradiance.
+    `world.py` packs each light the way Q2RTX's `add_dlights` does: a
+    sphere radius of 10 (Q2RTX's `V_AddLight` default, which both its
+    entity-trail lights and its pooled `CL_AddDLights` flashes go through)
+    and the colour scaled by `intensity / 25` (its
+    `VectorScale(color, intensity / 25, color)`). That keeps the engine's
+    Yamagi-style intensity field (100–400) as the brightness scalar, with
+    no engine-side change and GL3 untouched. Q2RTX has no distance cutoff,
+    so the hard cutoff becomes a smooth `1 - smoothstep(6R, 12R, d)` fade
+    instead, to keep the 32-light loop bounded. Q2RTX's spot variant
+    (`compute_dynlight_spot`, feeding its own `V_Flashlight`) has no
+    source of spot dlights in this engine, so only the sphere path is
+    ported.
+  - *Verification.* GPU checks on the synthetic `box_room` (no game data)
+    compared three scenes against a Python mirror of `dynamic_lighting()`
+    run on the RTX 3090: a quad occluder between the light and the far
+    wall reproduces the penumbra profile (max deviation 0.009 over 51
+    samples, a gradient rather than a hard edge), the floor's radial
+    profile matches the solid-angle curve (max deviation 0.010 over 41
+    samples, decaying with distance), and beyond twelve radii the lit and
+    unlit renders differ by exactly zero (138 pixels) while inside the
+    fade the light is clearly visible. The `_frame_data` packing test
+    covers the new layout. All 1,077 unit tests and Ruff passed. The demo
+    timedemo was not rerun for this entry: the local data directory has no
+    demo file.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -661,8 +751,6 @@ done
     - Model lights: emissive skins (`*_light.tga`, `extract_model_lights`
       in `models.c`), e.g. the health packs' glow and the weapons'
       displays.
-    - Dynamic lights as spheres with soft shadows. They are point lights
-      now (all 32 of the engine's `MAX_DLIGHTS`).
   - *Materials.*
     - Model skins with Q2RTX's normal, emissive and roughness/metal maps
       (`_n.tga`, `_light.tga`), as the world already has. Only the kind
@@ -700,11 +788,11 @@ done
       is a simple stand-in.
     - Checkerboard rendering (`checkerboard_interleave.comp`).
   - *Image.*
-    - The dense HDR histogram and contrast-preserving tone curves
-      (`tone_mapping_*.comp`), menu bloom, HDR display output, and
-      `compositing.comp`'s final mix. The native
-      bloom pass currently runs before temporal upscaling and raster
-      overlays.
+    - Menu bloom, HDR display output and `compositing.comp`'s final mix.
+      The dense histogram and contrast-preserving curve of
+      `tone_mapping_*.comp` are ported (see "Adaptive tone curve" above).
+      The native bloom pass currently runs before temporal upscaling and
+      raster overlays.
     - Volumetric effects: fog (`fog.c`) and god rays (`god_rays*.comp`,
       which use the sun's shadow map, `shadow_map.c`).
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
@@ -716,7 +804,8 @@ done
     - No name is registered before its feature works, so none claims a
       behaviour `vkpt` doesn't have.
     - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
-      `rtx_media`, `rtx_upscale`, `rtx_reflections`, `rtx_alias_*`, and
+      `rtx_media`, `rtx_upscale`, `rtx_reflections`, `rtx_alias_*`,
+      `rtx_tone_curve` as the tone curve's opt-in switch, and
       `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar
       takes over one's job, the `rtx_*` cvar is retired in the same
       change, as a flagged behaviour change.
@@ -734,41 +823,3 @@ done
     as compute shaders with `KHR_RAY_QUERY` defined for its ray-query
     path, so its shaders can be read as ours are structured. The preview
     (`vid_renderer rtx`) shares the tracer and stays as a debugging aid.
-
-
-All 1,008 unit tests, the `q2data` type check, and the Yamagi harnesses passed.
-The game-data smoke checks passed. The smoke runner's static check reported
-import errors in the pre-existing local `py-modern-opengl` examples. Ruff
-passed for the Python project, with the separate Q2RTX checkout excluded.
-
-Alternating GL timedemos against the branch before the preview gave
-75.8–76.7 fps before and 75.9–77.6 fps after on GL1. The GL3 pair gave
-110.6 fps before and 111.8 fps after.
-
-The resolution and denoising change passed all 1,011 unit tests, the
-Yamagi harnesses and the game-data smoke cases. The engine-only static
-scan reported zero problems.
-
-The moving-brush change passed 1,013 unit tests, the Yamagi harnesses and
-all game-data smoke cases. The engine-only static scan passed. The
-unscoped scan still reports the local `py-modern-opengl` import failures.
-
-The texture override change passed all 1,020 unit tests, strict type
-checks, the Yamagi harnesses and the game-data smoke cases. The
-engine-only static scan passed. The unscoped scan still reports
-pre-existing import errors in the local OpenGL examples.
-
-The specular material change passed all 1,023 unit tests, the type
-checks, the Yamagi harnesses and the game-data smoke cases. Synthetic
-Vulkan tests passed on the RTX 3090 and Mesa lavapipe.
-
-The animated model color change passed all 1,025 unit tests, Ruff, the
-type checks, the engine-only static scan, the Yamagi harnesses and the
-game-data smoke cases. The unscoped static check reported the existing
-local OpenGL example import errors. Vulkan validation covered the
-synthetic scene on the RTX 3090 and Mesa lavapipe.
-
-The diffuse reconstruction change passed all 1,025 unit tests,
-the type checks, Ruff, the Yamagi harnesses, and the game-data smoke
-cases. The engine-only static scan passed. The full-tree scan still
-reports import errors in the existing local OpenGL examples.
