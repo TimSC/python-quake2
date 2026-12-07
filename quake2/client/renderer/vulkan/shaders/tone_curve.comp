@@ -29,7 +29,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply; // bias, knee, white point, Reinhard mix
     vec4 tone_adapt; // exposure speeds and noise blend
 };
-layout(std430, set = 0, binding = 7) writeonly buffer Output { uint pixels[]; };
+layout(std430, set = 0, binding = 9) writeonly buffer Output { uint pixels[]; };
 
 shared uint group_histogram[BINS];
 

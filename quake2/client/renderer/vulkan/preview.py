@@ -9,7 +9,7 @@ from PIL import Image
 
 from q2data.archives import ZipArchive
 from q2data.bsp import Bsp, load_bsp
-from q2data.entities import iter_entities
+from q2data.entities import Entity, iter_entities
 from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
@@ -21,18 +21,41 @@ from quake2.client.renderer.vulkan.world import (
     ToneCurve,
     WorldTracer,
 )
+from quake2.shared.text import caseless_equal
 
 
-def spawn_camera(bsp: Bsp) -> PreviewCamera:
-    """Use the first single-player start as a camera for the preview."""
-    for entity in iter_entities(bsp.entities):
-        if entity.classname == "info_player_start":
-            origin = entity.get("origin", "0 0 0")
-            assert origin is not None
-            x, y, z = map(float, origin.split())
-            # Quake II raises the view above the entity's spawn origin.
-            return PreviewCamera((x, y, z + 22), (0, float(entity.get("angle") or 0), 0))
-    raise FormatError("BSP has no single-player spawn; provide a camera position")
+def spawn_camera(bsp: Bsp, spawnpoint: str = "") -> PreviewCamera:
+    """The camera where the game would start a single player.
+
+    Mirrors the game's ``_single_player_start``: a non-empty ``spawnpoint``
+    picks the start whose ``targetname`` matches it (case-insensitively); with
+    none, the game uses the first *unnamed* start, because a named start (base1's
+    ``"base2"``, for example) is a level transition rather than a single-player
+    spawn. When no start is unnamed, it falls back to the first start.
+    """
+    starts = [
+        entity for entity in iter_entities(bsp.entities)
+        if entity.classname == "info_player_start"
+    ]
+    spot: Entity | None = None
+    if spawnpoint:
+        spot = next(
+            (entity for entity in starts if caseless_equal(spawnpoint, entity.get("targetname"))),
+            None,
+        )
+        if spot is None:
+            raise FormatError(f"Couldn't find spawn point {spawnpoint!r}")
+    else:
+        spot = next((entity for entity in starts if not entity.get("targetname")), None)
+        if spot is None and starts:
+            spot = starts[0]  # no unnamed one: any
+    if spot is None:
+        raise FormatError("BSP has no single-player spawn; provide a camera position")
+    origin = spot.get("origin", "0 0 0")
+    assert origin is not None
+    x, y, z = map(float, origin.split())
+    # Quake II raises the view above the entity's spawn origin.
+    return PreviewCamera((x, y, z + 22), (0, float(spot.get("angle") or 0), 0))
 
 
 def main() -> int:
@@ -55,6 +78,11 @@ def main() -> int:
     parser.add_argument("--tone-curve", action="store_true", help="Use the adaptive tone curve")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
+    parser.add_argument(
+        "--spawnpoint", default="",
+        help="Camera at the start whose targetname matches; the default is the "
+        "first unnamed start, where single-player begins",
+    )
     args = parser.parse_args()
     try:
         with FileSystem() as fs:
@@ -62,7 +90,7 @@ def main() -> int:
                 sys.stderr.write(f"{name}: {error}\n")
             bsp = fs.load(f"maps/{args.map}.bsp", load_bsp)
             if args.origin is None:
-                camera = spawn_camera(bsp)
+                camera = spawn_camera(bsp, args.spawnpoint)
             else:
                 camera = PreviewCamera(tuple(args.origin), (0, 0, 0))
             if args.angles is not None:

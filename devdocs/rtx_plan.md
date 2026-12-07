@@ -727,6 +727,42 @@ done
     covers the new layout. All 1,077 unit tests and Ruff passed. The demo
     timedemo was not rerun for this entry: the local data directory has no
     demo file.
+- **Per-cluster light lists.** The traced renderer now samples the
+    emissive polygons from the visibility cluster of the surface it hit,
+    the way Q2RTX's `collect_light_polys` does, instead of one level-wide
+    area distribution over every emissive triangle. `q2data/bsp.py` gains
+    `point_leaf` and `point_cluster`, the `BSP_PointLeaf` node-tree walk
+    that places a point in a cluster. The new
+    `quake2/client/renderer/vulkan/light_lists.py` ports the collection:
+    `cluster_points` is `get_triangle_off_center` (the centroid pushed one
+    unit along the normal so the lookup lands inside a leaf),
+    `cluster_bounds` the per-cluster boxes, `light_affects_cluster` the
+    plane-vs-box cull, and `collect_cluster_lights` the PVS-gated per
+    cluster lists, capped at Q2RTX's 1024 lights. A light joins a cluster
+    when the light's own cluster sees it in the PVS and its plane does not
+    lie wholly behind the cluster's box. `world.comp`'s `polygon_lighting`
+    binary-searches the hit surface's cluster run in the same
+    area-weighted packing; instances (aliases, moving brushes) share
+    their surface-block custom index, and the ray query exposes no
+    per-instance id, so they keep the level-wide run the lists end with
+    (Q2RTX lights them from model lights instead, which are not ported
+    yet). `world.py` uploads the runs, the cluster offsets and the per
+    triangle clusters as three storage buffers; the descriptor bindings
+    after them shift by two, which moves the history buffers to 7/8 in
+    `world.comp`, `exposure.comp`, `resolve.comp`, `upscale.comp`,
+    `bloom.comp` and `tone_curve.comp`.
+  - *Verification.* 1,098 unit tests pass, including 16 new light-list
+    tests (the node walk against the `box_room` leaves, the push-off
+    point, the bounds, the cull, the PVS-gated collection and the
+    fallback run) and mypy (strict over `q2data`), Ruff and the `q2data`
+    wheel tests are clean. A/B renders of base1 and q2dm1 on DataRTX
+    against the stashed global-distribution build differ by sampling
+    noise only: base1 mean absolute difference 0.43/255 (max 10, five
+    pixels above 8 of 307,200), q2dm1 mean 2.1 (max 34, four pixels
+    above 32) — the per-cluster lists are near-complete for the clusters
+    the views see. `build_light_lists` costs 0.712 s once per map load
+    on base1 (1446 clusters), off the frame path; the demo timedemo was
+    not rerun: the local data directory has no demo file.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -744,10 +780,6 @@ done
        preset, exposure). They are console commands for the `sun_*`,
        `physical_sky*` and `tm_*` cvars, so they need those cvars first.
   - *Lights.*
-    - Per-cluster light lists (`light_lists.h`, `bsp_mesh.c`'s
-      `collect_light_polys`) instead of one level-wide area distribution
-      over the emissive triangles. Big levels need this to stop the
-      lights' noise.
     - Model lights: emissive skins (`*_light.tga`, `extract_model_lights`
       in `models.c`), e.g. the health packs' glow and the weapons'
       displays.

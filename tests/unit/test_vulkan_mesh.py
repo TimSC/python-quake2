@@ -59,15 +59,21 @@ def test_trace_frame_matches_shader_layout() -> None:
 
 
 def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
-    from quake2.client.renderer.vulkan.world import _polygon_lights
+    # The per-cluster lists end with the level-wide fallback run instances
+    # sample; its distribution is area x emission weighted, as before.
+    from quake2.client.renderer.vulkan import light_lists
 
     mesh = world_mesh(box_room())
-    surfaces = np.zeros((len(mesh.indices), 7, 4), dtype=np.float32)
-    surfaces[0, 0, 3] = 1.0
-    surfaces[2, 0, 3] = 3.0
+    radiance = np.zeros(len(mesh.indices), np.float32)
+    radiance[0] = 1.0
+    radiance[2] = 3.0
 
-    lights = _polygon_lights(mesh, surfaces)
+    lists = light_lists.build_light_lists(
+        box_room(), mesh.positions, mesh.indices, radiance, 7
+    )
 
+    start, end = int(lists.offsets[-2]), int(lists.offsets[-1])
+    lights = lists.polygons[start:end]
     np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
     np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
     np.testing.assert_array_equal(lights[:, 2, 3], [0, 14])

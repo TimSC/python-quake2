@@ -37,6 +37,15 @@ layout(std430, set = 0, binding = 3) readonly buffer Textures {
 layout(std430, set = 0, binding = 4) readonly buffer EmissivePolygons {
     vec4 light_polygons[];
 };
+// The per-cluster light lists: where each cluster's run begins and ends (the
+// last two entries bracket the level-wide run instances sample), and the
+// visibility cluster of every world triangle.
+layout(std430, set = 0, binding = 5) readonly buffer ClusterOffsets {
+    int cluster_offsets[];
+};
+layout(std430, set = 0, binding = 6) readonly buffer SurfaceClusters {
+    int surface_clusters[];
+};
 
 struct SurfaceSample {
     vec4 lighting;
@@ -45,21 +54,21 @@ struct SurfaceSample {
     vec4 emission;  // Emissive RGB and the diffuse luminance second moment.
 };
 
-layout(std430, set = 0, binding = 5) writeonly buffer History {
+layout(std430, set = 0, binding = 7) writeonly buffer History {
     SurfaceSample history[];
 };
 
-layout(std430, set = 0, binding = 6) readonly buffer PreviousHistory {
+layout(std430, set = 0, binding = 8) readonly buffer PreviousHistory {
     SurfaceSample previous_history[];
 };
 
 // The optional reflection tail shares these buffers. The two views access
 // disjoint regions, with the typed diffuse history first.
-layout(std430, set = 0, binding = 5) writeonly buffer ReflectionHistory {
+layout(std430, set = 0, binding = 7) writeonly buffer ReflectionHistory {
     vec4 reflection_history[];
 };
 
-layout(std430, set = 0, binding = 6) readonly buffer PreviousReflectionHistory {
+layout(std430, set = 0, binding = 8) readonly buffer PreviousReflectionHistory {
     vec4 previous_reflection_history[];
 };
 
@@ -536,15 +545,28 @@ vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric, float max_solid_a
     return light_sum / 5.0;
 }
 
-// Q2RTX extracts emissive polygons from BSP surfaces. This preview samples
-// one global area distribution before introducing its per-cluster light lists.
-vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
-    int end = int(up.w);
-    if (end == 0) {
+// Q2RTX extracts emissive polygons from BSP surfaces and samples the list of
+// the cluster the hit surface belongs to. Instances (aliases, moving brushes)
+// share their surface-block custom index and cannot look up a cluster, so they
+// sample the level-wide run the lists end with.
+vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int surface,
+                      inout uint seed) {
+    int first;
+    int end;
+    int triangle = surface / SURFACE_VECTORS;
+    if (triangle < int(surface_clusters.length())) {
+        int cluster = surface_clusters[triangle];
+        first = cluster_offsets[cluster];
+        end = cluster_offsets[cluster + 1];
+    } else {
+        int num_clusters = int(cluster_offsets.length()) - 2;
+        first = cluster_offsets[num_clusters];
+        end = cluster_offsets[num_clusters + 1];
+    }
+    if (end <= first) {
         return vec3(0.0);
     }
     float selection = sample_random(seed);
-    int first = 0;
     while (first < end - 1) {
         int middle = (first + end) / 2;
         if (selection < light_polygons[3 * (middle - 1)].w) {
@@ -646,7 +668,7 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, inout uint s
     vec3 hit_point = origin + direction * distance;
     vec3 base = albedo(hit, local_point);
     return emitted_color(hit, local_point, base) + base * max(
-        vec3(0.0), polygon_lighting(hit_point, normal, hit_geometric, seed)
+        vec3(0.0), polygon_lighting(hit_point, normal, hit_geometric, hit, seed)
                   + dynamic_lighting(hit_point, normal, hit_geometric, SOLID_ANGLE_BOUNCE)
                   + sun_lighting(hit_point, normal, hit_geometric, seed)
     );
@@ -755,7 +777,7 @@ void main() {
         cone_width = distance * pixel_angle;
         cone_spread = 0.1;
         for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
-            direct += polygon_lighting(point, normal, geometric, seed);
+            direct += polygon_lighting(point, normal, geometric, surface, seed);
             if (sun_direction_radius.w > 0.0) {
                 direct += sun_lighting(point, normal, geometric, seed);
             }
@@ -773,7 +795,8 @@ void main() {
             } else if (hit >= 0) {
                 vec3 bounce_point = bounce_origin + bounce * bounce_distance;
                 vec3 bounce_color = albedo(hit, bounce_local);
-                vec3 bounce_light = polygon_lighting(bounce_point, bounce_normal, bounce_geometric, seed);
+                vec3 bounce_light = polygon_lighting(bounce_point, bounce_normal,
+                                                     bounce_geometric, hit, seed);
                 if (sun_color_bounce.w > 0.0) {
                     bounce_light += sun_color_bounce.w *
                                     sun_lighting(bounce_point, bounce_normal, bounce_geometric, seed);

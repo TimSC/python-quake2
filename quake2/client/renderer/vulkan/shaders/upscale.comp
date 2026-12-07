@@ -22,16 +22,16 @@ struct SurfaceSample {
     vec4 emission;
 };
 
-layout(std430, set = 0, binding = 5) readonly buffer History {
+layout(std430, set = 0, binding = 7) readonly buffer History {
     SurfaceSample history[];
 };
-layout(std430, set = 0, binding = 7) writeonly buffer Pixels {
+layout(std430, set = 0, binding = 9) writeonly buffer Pixels {
     uint pixels[];
 };
-layout(std430, set = 0, binding = 8) writeonly buffer DisplayHistory {
+layout(std430, set = 0, binding = 10) writeonly buffer DisplayHistory {
     uvec4 display_history[];
 };
-layout(std430, set = 0, binding = 9) readonly buffer PreviousDisplayHistory {
+layout(std430, set = 0, binding = 11) readonly buffer PreviousDisplayHistory {
     uvec4 previous_display[];
 };
 

@@ -30,6 +30,7 @@ from quake2.client.renderer.vulkan.alias import (
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
+from quake2.client.renderer.vulkan.light_lists import build_light_lists
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
 from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
@@ -304,28 +305,6 @@ def _world_data(
     return triangles, np.concatenate(texels)
 
 
-def _polygon_lights(mesh: WorldMesh, surfaces: np.ndarray) -> np.ndarray:
-    """Pack emissive triangles and their area-weighted sampling distribution."""
-    indices = np.flatnonzero(surfaces[:, 0, 3] > 0)
-    vertices = mesh.positions[mesh.indices[indices]]
-    areas = 0.5 * np.linalg.norm(
-        np.cross(vertices[:, 1] - vertices[:, 0], vertices[:, 2] - vertices[:, 0]),
-        axis=1,
-    )
-    valid = areas > 0
-    indices, vertices, areas = indices[valid], vertices[valid], areas[valid]
-    packed = np.zeros((len(indices), 3, 4), dtype="<f4")
-    if len(indices):
-        weights = areas.astype(np.float64) * surfaces[indices, 0, 3]
-        probabilities = weights / weights.sum()
-        packed[:, :, :3] = vertices
-        packed[:, 0, 3] = probabilities.cumsum()
-        packed[-1, 0, 3] = 1.0
-        packed[:, 1, 3] = areas / probabilities
-        packed[:, 2, 3] = indices * surfaces.shape[1]
-    return packed
-
-
 class HistoryMode(IntEnum):
     """Match the history mode read by the world compute shader."""
 
@@ -412,12 +391,20 @@ class WorldTracer:
         self.surface_stride = surfaces.shape[1]
         self.static_surface_count = len(surfaces)
         self.static_world_bytes = len(world)
-        polygons = _polygon_lights(mesh, surfaces[: len(mesh.indices)])
-        self.polygon_count = len(polygons)
-        polygon_bytes = polygons.tobytes() or bytes(16)
+        # Q2RTX samples the emissive polygons from the cluster the hit surface
+        # belongs to; instances keep the level-wide run the lists end with.
+        lists = build_light_lists(
+            bsp, mesh.positions, mesh.indices,
+            surfaces[: len(mesh.indices), 0, 3], self.surface_stride,
+        )
+        self.polygon_count = len(lists.polygons)
+        polygon_bytes = lists.polygons.tobytes() or bytes(16)
+        offset_bytes = lists.offsets.tobytes()
+        cluster_bytes = lists.surface_clusters.tobytes() or bytes(4)
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
         if (
-            max(len(world), texels.nbytes, len(polygon_bytes))
+            max(len(world), texels.nbytes, len(polygon_bytes), len(offset_bytes),
+                len(cluster_bytes))
             > self.properties.limits.maxStorageBufferRange
         ):
             raise ValueError("BSP exceeds Vulkan device buffer limits")
@@ -479,6 +466,8 @@ class WorldTracer:
             self.sky_capacity + (ALIAS_TEXTURE_BYTES if load_skin else 0),
         )
         self.light_polygons = self._upload(lifetime, polygon_bytes)
+        self.cluster_offsets = self._upload(lifetime, offset_bytes)
+        self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
@@ -577,7 +566,10 @@ class WorldTracer:
                 resources.enter_context(allocate_buffer(device, low_size, usage))
                 if upscaling or bloom or tone_curve else output
             )
-            storage = (low, self.world, self.textures, self.light_polygons)
+            storage = (
+                low, self.world, self.textures, self.light_polygons,
+                self.cluster_offsets, self.surface_clusters,
+            )
             shaders: tuple[bytes, ...] = (
                 self.trace_shader, self.resolve_shader, self.exposure_shader,
             )

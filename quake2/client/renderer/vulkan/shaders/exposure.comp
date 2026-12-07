@@ -27,10 +27,10 @@ struct SurfaceSample {
     vec4 emission;
 };
 
-layout(std430, set = 0, binding = 5) readonly buffer History {
+layout(std430, set = 0, binding = 7) readonly buffer History {
     SurfaceSample history[];
 };
-layout(std430, set = 0, binding = 5) readonly buffer ReflectionHistory {
+layout(std430, set = 0, binding = 7) readonly buffer ReflectionHistory {
     vec4 reflection_history[];
 };
 

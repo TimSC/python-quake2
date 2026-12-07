@@ -65,6 +65,8 @@ __all__ = [
     "build_visibility",
     "load_bsp",
     "lump_records",
+    "point_cluster",
+    "point_leaf",
     "read_header",
     "texture_names",
     "write_bsp",
@@ -461,3 +463,28 @@ def _compress_row(visible: list[int], count: int) -> bytes:
 def texture_names(texinfo: np.ndarray) -> list[str]:
     """The texture names of TEXINFO records."""
     return strings_field(texinfo, "texture")
+
+
+def point_leaf(bsp: Bsp, point: np.ndarray, model: int = 0) -> int:
+    """The index of the leaf whose volume contains ``point``.
+
+    Walks the BSP node tree the way the engine's collision model does
+    (``BSP_PointLeaf``): at each node the point is measured against the node's
+    plane and a negative distance takes the second child, otherwise the first.
+    A negative child encodes a leaf as ``-1 - leaf``, so the walk ends on a
+    negative child and the leaf index is recovered from it.
+    """
+    nodes = bsp.nodes
+    planes = bsp.planes
+    node = int(bsp.models[model]["head_node"])
+    while node >= 0:
+        record = nodes[node]
+        plane = planes[int(record["plane"])]
+        distance = float(np.dot(plane["normal"], point)) - float(plane["dist"])
+        node = int(record["children"][1 if distance < 0 else 0])
+    return -1 - node
+
+
+def point_cluster(bsp: Bsp, point: np.ndarray, model: int = 0) -> int:
+    """The visibility cluster that contains ``point``."""
+    return int(bsp.leafs["cluster"][point_leaf(bsp, point, model)])
