@@ -238,6 +238,21 @@ the sun on the diffuse bounce. `rtx_exposure` offsets either manual or
 automatic exposure in stops. The sun and automatic exposure each
 default to 0 and can be enabled live.
 
+With the Q2RTX media archive mounted through `DataRTX`, use
+`+set rtx_atmosphere 2 +set sun_elevation 25 +set sun_angle 5`
+for Stroggos at the morning sun direction. Mode 1 uses Earth and mode
+0 restores the map sky box. The atmosphere supplies its own direct
+sunlight, so it can run with `rtx_sun 0`.
+
+Use `+set rtx_bloom 1` for bloom. `bloom_sigma` is the Gaussian
+standard deviation relative to render height and defaults to 0.037.
+`bloom_intensity` sets the blend strength and defaults to 0.002.
+The underwater settings are `bloom_intensity_water` and
+`bloom_sigma_water`. The headless preview accepts `--bloom` and
+`--bloom-sigma`. With automatic exposure enabled,
+`tm_low_percentile` and `tm_high_percentile` select which part of the
+luminance histogram sets the exposure, defaulting to 70 and 90.
+
 To run with the Khronos validation layer from a directory that isn't
 installed, the layer's directory must also be on `LD_LIBRARY_PATH`. Its
 manifest names the library without a path, and if the loader can't find
@@ -262,6 +277,7 @@ glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangl
 glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/exposure.comp" -o "$shader_dir/exposure.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/bloom.comp" -o "$shader_dir/bloom.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.vert" -o "$shader_dir/draw2d.vert.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.frag.spv"
@@ -570,6 +586,57 @@ done
   Alternating validated native 689-frame timedemos on `DataRTX`
   measured 65.5 and 73.5 fps with both features off, and 64.2 and
   62.4 fps with both enabled on the RTX 3090.
+- **Precomputed atmosphere.** The native renderer reads Q2RTX's Earth
+  and Stroggos DDS scattering, transmittance and irradiance tables from
+  the mounted game data. It bakes ground-level atmospheric radiance
+  into an RGBE skybox and attenuates direct sunlight through the same
+  tables. Camera, reflection and bounce rays share the result. The
+  skybox is rebuilt when the planet or sun settings change. Missing
+  tables restore the map skybox. The default retains the map sky box.
+  Live validation switched between Stroggos, Earth and the original
+  sky box. Both table sets rendered on the RTX 3090 and Mesa
+  lavapipe. In the fixed `base1` view at the previous exposure bias,
+  the interior crop measured 35.8 with the map sky, 39.7 with Earth,
+  and 36.3 with Stroggos. The C reference measured 30.6.
+- **Emissive BSP light styles.** Traced emitters use the first
+  animated BSP style, as Q2RTX does, and respect `light_styles 0`
+  in the material definitions. A style change updates the visible
+  surface and its sampled illumination and resets lighting history.
+  Synthetic Vulkan tests switched a fixture and its illumination of a
+  nearby surface off and back on, on the RTX 3090 and Mesa lavapipe.
+  The 1,075 unit tests, project mypy check, Ruff, Yamagi harnesses
+  and the game-data smoke cases passed. The full-tree static scan
+  still reports the existing local OpenGL example import errors.
+  Validated 689-frame native timedemos on `DataRTX` measured
+  64.0–67.4 fps with the sky box and 62.1 fps in both Stroggos
+  runs on the RTX 3090.
+  The GL1 pairs varied in both directions, 76.6 to 74.0 fps and
+  71.7 to 74.3 fps before and after. GL3 measured 108.9 to 110.7 fps.
+- **HDR bloom and histogram exposure.** The opt-in bloom path keeps
+  the traced frame in linear half-float RGB through a quarter-resolution
+  reduction, separable Gaussian blur and composite. Tone mapping encodes
+  the composited frame for the SDR swapchain. Underwater bloom uses
+  Q2RTX's wet intensity and fades back on resurfacing. Automatic exposure now
+  meters a percentile-clipped 128-bin log-luminance histogram from the
+  existing 16×16 sample grid. The previous exposure comparison used
+  the older untrimmed meter and its bias is specific to that capture.
+  In the fixed `base1` comparison, the interior crop's mean display
+  luminance was 77.8 with the full histogram and 67.2 with the 70th
+  to 90th percentiles. The C reference measured 30.6. The color and
+  brightness still depend on the tone-mapping curve.
+  Synthetic Vulkan checks verified halos, histogram metering,
+  non-aligned dimensions, upscaling and byte-identical output after
+  disabling bloom on the RTX 3090 and Mesa lavapipe. The native
+  `DataRTX` client toggled the HDR path without rebuilding its scene.
+  The 1,076 unit tests, project mypy check, Ruff, Yamagi harnesses
+  and game-data smoke cases passed. The full-tree static scan still
+  reports the existing local OpenGL example import errors.
+  The legacy timedemo pairs measured 62.0 to 59.7 fps on GL1 and
+  90.1 to 90.8 fps on GL3. Bloom and histogram dispatches use only
+  the Vulkan path.
+  The final validated native `DataRTX` timedemo pair measured
+  61.2 fps with bloom off and 60.2 fps with bloom on, using the
+  default blur and blend strength on the RTX 3090.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -580,10 +647,9 @@ done
     window handle), so `vkpt` starts on Windows; it falls back to GL3
     there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
-    1. Q2RTX's physical sky (`physical_sky.c`, `precomputed_sky.c`,
-       `physical_sky.comp`, `precomputed_sky.glsl`): atmospheric
-       scattering, the sun's colour and elevation, and clouds. Also the
-       sky geometry the pack adds to some maps (`maps/sky/*.obj`).
+    1. Q2RTX's volumetric clouds, space views, terrain layers and
+       sun presets. Also the sky geometry the pack adds to some maps
+       (`maps/sky/*.obj`).
     2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
        preset, exposure). They are console commands for the `sun_*`,
        `physical_sky*` and `tm_*` cvars, so they need those cvars first.
@@ -592,9 +658,6 @@ done
       `collect_light_polys`) instead of one level-wide area distribution
       over the emissive triangles. Big levels need this to stop the
       lights' noise.
-    - Light styles on the emissive surfaces: flickering and switched
-      lights are static in the tracer today (only GL3's lightmaps read
-      `refdef.lightstyles`).
     - Model lights: emissive skins (`*_light.tga`, `extract_model_lights`
       in `models.c`), e.g. the health packs' glow and the weapons'
       displays.
@@ -610,7 +673,7 @@ done
     - Animated textures (`animate_materials.comp`: the texinfo chains
       that GL3 animates).
     - The remaining `.mat` keys, which `parse_materials` skips today:
-      `is_light`, `light_styles`, `texture_mask` (alpha-tested
+      `is_light`, `texture_mask` (alpha-tested
       surfaces), `synth_emissive` and `emissive_threshold`.
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - water, glass and the translucent walls, with reflection and
@@ -637,10 +700,11 @@ done
       is a simple stand-in.
     - Checkerboard rendering (`checkerboard_interleave.comp`).
   - *Image.*
-    - HDR: the tracer writes 8-bit colour now. A floating-point target,
-      Q2RTX's histogram-based exposure and tone-mapping curves
-      (`tone_mapping_*.comp`), bloom (`bloom_*.comp`), and
-      `compositing.comp`'s final mix remain.
+    - The dense HDR histogram and contrast-preserving tone curves
+      (`tone_mapping_*.comp`), menu bloom, HDR display output, and
+      `compositing.comp`'s final mix. The native
+      bloom pass currently runs before temporal upscaling and raster
+      overlays.
     - Volumetric effects: fog (`fog.c`) and god rays (`god_rays*.comp`,
       which use the sun's shadow map, `shadow_map.c`).
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar

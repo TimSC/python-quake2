@@ -14,7 +14,7 @@ from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
 from quake2.client.renderer.vulkan.materials import RtxMaterials
-from quake2.client.renderer.vulkan.world import SUBPIXEL_JITTER, PreviewCamera, WorldTracer
+from quake2.client.renderer.vulkan.world import SUBPIXEL_JITTER, Bloom, PreviewCamera, WorldTracer
 
 
 def spawn_camera(bsp: Bsp) -> PreviewCamera:
@@ -44,6 +44,8 @@ def main() -> int:
     parser.add_argument("--rtx-media", type=Path, help="Use a Q2RTX media archive for materials")
     parser.add_argument("--no-reflections", action="store_true", help="Use diffuse lighting")
     parser.add_argument("--no-denoise", action="store_true", help="Show raw lighting")
+    parser.add_argument("--bloom", type=float, default=0.0, help="HDR bloom blend strength")
+    parser.add_argument("--bloom-sigma", type=float, default=0.037, help="Blur in render heights")
     parser.add_argument("--origin", type=float, nargs=3)
     parser.add_argument("--angles", type=float, nargs=3, metavar=("PITCH", "YAW", "ROLL"))
     args = parser.parse_args()
@@ -66,16 +68,18 @@ def main() -> int:
                 tracer = WorldTracer(
                     device, lifetime, fs.read, bsp, *args.size, overrides=overrides
                 )
-                if args.upscale is not None:
-                    tracer.resize(*args.size, output_size=tuple(args.upscale))
+                bloom = Bloom(args.bloom, args.bloom_sigma)
+                output_size = tuple(args.upscale) if args.upscale is not None else None
+                tracer.resize(*args.size, output_size=output_size, bloom=bloom.enabled)
                 frames = len(SUBPIXEL_JITTER) if tracer.upscale_groups is not None else 1
                 for _ in range(frames):
-                    pixels = tracer.frame(
+                    tracer.trace(
                         camera,
                         denoise=not args.no_denoise,
                         reflections=not args.no_reflections,
+                        bloom=bloom,
                     )
-                Image.frombytes("RGBA", tracer.output_size, pixels).save(args.output)
+                Image.frombytes("RGBA", tracer.output_size, tracer.read_output()).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:
         sys.stderr.write(f"{error}\n")
         return 1

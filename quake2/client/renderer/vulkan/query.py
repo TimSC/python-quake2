@@ -7,6 +7,8 @@ from quake2.client.renderer.vulkan.acceleration import AccelerationBuild, record
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 
+type ComputePass = tuple[tuple[Any, Any, Any], tuple[int, int, int]]
+
 
 def create_query_pipelines(
     device: ComputeDevice,
@@ -16,6 +18,7 @@ def create_query_pipelines(
     storage_sets: tuple[tuple[Buffer, ...], ...],
     *,
     reflections: bool = False,
+    variants: dict[int, int] | None = None,
 ) -> list[tuple[tuple[Any, Any, Any], ...]]:
     """Create each shader pipeline once, then bind it to every buffer set."""
     vk = device.vk
@@ -106,7 +109,15 @@ def create_query_pipelines(
             pData=enabled,
         )
     pipelines = []
-    for shader in shaders:
+    for index, shader in enumerate(shaders):
+        pipeline_specialization = specialization
+        if variants is not None and index in variants:
+            variant = vk.ffi.new("uint32_t *", variants[index])
+            pipeline_specialization = vk.VkSpecializationInfo(
+                pMapEntries=[vk.VkSpecializationMapEntry(constantID=1, offset=0, size=4)],
+                dataSize=4,
+                pData=variant,
+            )
         module = vk.vkCreateShaderModule(
             device.handle,
             vk.VkShaderModuleCreateInfo(codeSize=len(shader), pCode=shader),
@@ -117,8 +128,8 @@ def create_query_pipelines(
                 stage=vk.VK_SHADER_STAGE_COMPUTE_BIT,
                 module=module,
                 pName="main",
-                pSpecializationInfo=vk.ffi.addressof(specialization)
-                if specialization is not None
+                pSpecializationInfo=vk.ffi.addressof(pipeline_specialization)
+                if pipeline_specialization is not None
                 else None,
             )
             pipeline = vk.vkCreateComputePipelines(
@@ -148,7 +159,8 @@ def dispatch_query(
     resolve: tuple[Any, Any, Any] | None = None,
     *,
     exposure: tuple[Any, Any, Any] | None = None,
-    upscale: tuple[tuple[Any, Any, Any], tuple[int, int, int]] | None = None,
+    postprocess: tuple[ComputePass, ...] = (),
+    upscale: ComputePass | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host readback."""
     vk = device.vk
@@ -187,6 +199,7 @@ def dispatch_query(
             passes.append((exposure, (1, 1, 1)))
         if resolve is not None:
             passes.append((resolve, groups))
+        passes.extend(postprocess)
         if upscale is not None:
             passes.append(upscale)
         for index, ((pipeline, layout, descriptors), dispatch_size) in enumerate(passes):

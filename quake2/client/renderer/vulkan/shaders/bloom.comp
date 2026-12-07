@@ -1,0 +1,113 @@
+#version 460
+
+// The same binding layout is used for the reduction, both separable blurs, and the composite.
+layout(constant_id = 1) const int BLOOM_PASS = 0;
+const int DOWNSAMPLE = 0;
+const int HORIZONTAL = 1;
+const int VERTICAL = 2;
+const int COMPOSITE = 3;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 1) buffer Postprocess {
+    uint samples[];
+};
+layout(std430, set = 0, binding = 2) readonly buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
+    vec4 post_settings;
+};
+layout(std430, set = 0, binding = 7) writeonly buffer Output {
+    uint pixels[];
+};
+
+vec3 get_sample(int base, ivec2 pixel, ivec2 size) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    int index = base + 2 * (pixel.y * size.x + pixel.x);
+    return vec3(unpackHalf2x16(samples[index]), unpackHalf2x16(samples[index + 1]).x);
+}
+
+void put_sample(int base, ivec2 pixel, ivec2 size, vec3 value) {
+    int index = base + 2 * (pixel.y * size.x + pixel.x);
+    samples[index] = packHalf2x16(value.rg);
+    samples[index + 1] = packHalf2x16(vec2(value.b, 0.0));
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(origin_width.w, forward_height.w);
+    ivec2 quarter = (size + 3) / 4;
+    int hdr = 2 * size.x * size.y;
+    int down = hdr * 2;
+    int quarter_words = 2 * quarter.x * quarter.y;
+    int horizontal = down + quarter_words;
+    int vertical = horizontal + quarter_words;
+
+    if (BLOOM_PASS == COMPOSITE) {
+        if (any(greaterThanEqual(pixel, size))) {
+            return;
+        }
+        vec2 position = (vec2(pixel) + 0.5) * vec2(quarter) / vec2(size) - 0.5;
+        ivec2 base = ivec2(floor(position));
+        vec2 fraction = fract(position);
+        vec3 top = mix(get_sample(vertical, base, quarter),
+                       get_sample(vertical, base + ivec2(1, 0), quarter), fraction.x);
+        vec3 bottom = mix(get_sample(vertical, base + ivec2(0, 1), quarter),
+                          get_sample(vertical, base + ivec2(1, 1), quarter), fraction.x);
+        vec3 halo = mix(top, bottom, fraction.y);
+        vec3 color = mix(get_sample(hdr, pixel, size), halo, clamp(post_settings.x, 0.0, 1.0));
+        color *= exp2(display_settings.x + display_settings.y);
+        vec3 gamma = pow(color / (1.0 + color), vec3(1.0 / 2.2));
+        uint packed = packUnorm4x8(vec4(gamma, 1.0));
+        int index = pixel.y * size.x + pixel.x;
+        if (material_info.z > 0.0) {
+            samples[index] = packed;
+        } else {
+            pixels[index] = packed;
+        }
+        return;
+    }
+
+    if (any(greaterThanEqual(pixel, quarter))) {
+        return;
+    }
+    if (BLOOM_PASS == DOWNSAMPLE) {
+        vec3 sum = vec3(0.0);
+        ivec2 edge = min(size - 4 * pixel, ivec2(4));
+        for (int y = 0; y < edge.y; ++y) {
+            for (int x = 0; x < edge.x; ++x) {
+                sum += get_sample(hdr, 4 * pixel + ivec2(x, y), size);
+            }
+        }
+        put_sample(down, pixel, quarter, sum / float(edge.x * edge.y));
+        return;
+    }
+
+    // Q2RTX measures sigma in screen heights and blurs at quarter resolution.
+    float sigma = clamp(post_settings.y * float(size.y) * 0.25, 1.0, 100.0);
+    int radius = int(round(4.0 * sigma));
+    ivec2 step = BLOOM_PASS == HORIZONTAL ? ivec2(1, 0) : ivec2(0, 1);
+    int source = BLOOM_PASS == HORIZONTAL ? down : horizontal;
+    int destination = BLOOM_PASS == HORIZONTAL ? horizontal : vertical;
+    float inverse_variance = -0.5 / (sigma * sigma);
+    vec3 sum = get_sample(source, pixel, quarter);
+    float weights = 1.0;
+    for (int tap = 1; tap <= radius; ++tap) {
+        float weight = exp(float(tap * tap) * inverse_variance);
+        ivec2 offset = step * tap;
+        sum += weight * (get_sample(source, pixel - offset, quarter)
+                       + get_sample(source, pixel + offset, quarter));
+        weights += 2.0 * weight;
+    }
+    put_sample(destination, pixel, quarter, sum / weights);
+}

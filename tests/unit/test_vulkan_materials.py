@@ -166,3 +166,28 @@ def test_the_atlas_holds_each_texture_with_its_mipmaps() -> None:
     assert packed[0] == 0xFF000000 | 100 << 8 | 200  # RGBA bytes, opaque
     assert packed[8] == packed[0] and packed[9] == 0xFF000000  # halves averaged
     assert packed[10] == 0xFF000000 | 50 << 8 | 100
+
+
+def test_emissive_surfaces_pack_the_first_animated_lightstyle() -> None:
+    from q2data.bsp import SurfaceFlags
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import TEXTURE, box_room
+
+    bsp = box_room()
+    bsp.texinfo[0]["flags"] = SurfaceFlags.LIGHT
+    bsp.texinfo[0]["value"] = 1000
+    bsp.faces[0]["styles"] = (0, 5, 7, 255)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    mesh = world_mesh(bsp)
+    surfaces, _ = _world_data(missing, bsp, [mesh])
+    np.testing.assert_array_equal(surfaces[:2, 4, 3], [5, 5])
+    assert np.all(surfaces[2:, 4, 3] == 0)
+
+    materials = f"textures/{TEXTURE}:\nlight_styles 0\n".encode()
+    with ZipArchive(write_zip({"materials/baseq2.mat": materials})) as archive:
+        disabled, _ = _world_data(missing, bsp, [mesh], RtxMaterials(archive, "base1"))
+    assert np.all(disabled[:, 4, 3] == 0)

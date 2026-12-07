@@ -165,3 +165,20 @@ def test_sun_changes_reset_lighting_history_but_exposure_does_not() -> None:
     current = previous.copy()
     SunLight(90, -30, 1, (2, 1, 0)).write(current)
     np.testing.assert_array_equal(current, previous)
+
+
+def test_bloom_switches_underwater_and_fades_out_when_resurfacing() -> None:
+    from quake2.client.renderer.vulkan.world import Bloom, BloomTransition
+
+    transition = BloomTransition()
+    dry = Bloom(0.002, 0.03)
+    wet = Bloom(0.2, 0.04)
+    assert transition.sample(dry, wet, 0.0, False) == dry
+    assert transition.sample(dry, wet, 0.4, True) == Bloom(0.2, 0.03)
+    assert transition.sample(dry, wet, 0.7, True) == Bloom(0.2, 0.03)
+    resurfaced = transition.sample(dry, wet, 0.8, False)
+    np.testing.assert_allclose(
+        [resurfaced.intensity, resurfaced.sigma],
+        [0.7 * wet.intensity + 0.3 * dry.intensity, 0.7 * wet.sigma + 0.3 * dry.sigma],
+    )
+    assert transition.sample(dry, wet, 1.3, False) == dry

@@ -10,7 +10,7 @@ devdocs/rtx_plan.md.
 import itertools
 import math
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -24,6 +24,7 @@ from quake2.client.renderer.common.frame import VideoSize
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.shared import ImageType, char_tex_coords
+from quake2.client.renderer.vulkan.atmosphere import PLANETS, Atmosphere
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import (
     ComputeDevice,
@@ -52,7 +53,7 @@ from quake2.client.renderer.vulkan.swapchain import (
 )
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
-from quake2.client.renderer.vulkan.world import SunLight
+from quake2.client.renderer.vulkan.world import Bloom, BloomTransition, SunLight
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
@@ -104,6 +105,7 @@ CVARS = (
     ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
     ("gl_polyblend", "gl_polyblend", "1", CVAR_ARCHIVE),
     ("sun_enabled", "rtx_sun", "0", CVAR_ARCHIVE),
+    ("atmosphere", "rtx_atmosphere", "0", CVAR_ARCHIVE),
     ("sun_elevation", "sun_elevation", "45", 0),
     ("sun_azimuth", "sun_azimuth", "345", 0),
     ("sun_angle", "sun_angle", "1.0", 0),
@@ -114,6 +116,13 @@ CVARS = (
     ("sun_bounce", "sun_bounce", "1.0", 0),
     ("exposure", "rtx_exposure", "0", CVAR_ARCHIVE),
     ("auto_exposure", "rtx_auto_exposure", "0", CVAR_ARCHIVE),
+    ("low_percentile", "tm_low_percentile", "70", 0),
+    ("high_percentile", "tm_high_percentile", "90", 0),
+    ("bloom", "rtx_bloom", "0", CVAR_ARCHIVE),
+    ("bloom_sigma", "bloom_sigma", "0.037", 0),
+    ("bloom_intensity", "bloom_intensity", "0.002", 0),
+    ("bloom_sigma_water", "bloom_sigma_water", "0.037", 0),
+    ("bloom_intensity_water", "bloom_intensity_water", "0.2", 0),
 )
 
 
@@ -145,6 +154,7 @@ class VkptCvars:
     r_modulate: Any = None
     gl_polyblend: Any = None
     sun_enabled: Any = None
+    atmosphere: Any = None
     sun_elevation: Any = None
     sun_azimuth: Any = None
     sun_angle: Any = None
@@ -155,6 +165,13 @@ class VkptCvars:
     sun_bounce: Any = None
     exposure: Any = None
     auto_exposure: Any = None
+    low_percentile: Any = None
+    high_percentile: Any = None
+    bloom: Any = None
+    bloom_sigma: Any = None
+    bloom_intensity: Any = None
+    bloom_sigma_water: Any = None
+    bloom_intensity_water: Any = None
 
 
 @dataclass(slots=True)
@@ -273,6 +290,13 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
         self.init_traced_world()
+        self.bloom_transition = BloomTransition()
+        self.sky_box: tuple[tuple[np.ndarray, ...] | None, float, tuple[float, ...]] = (
+            None, 0.0, (0.0, 0.0, 0.0),
+        )
+        self.atmosphere: Atmosphere | None = None
+        self.atmosphere_key: tuple[int, SunLight] | None = None
+        self.atmosphere_sun: SunLight | None = None
 
         self.device_resources = ExitStack()
         self.samplers: Samplers | None = None
@@ -559,7 +583,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def set_sky(self, name: str, rotate: float, axis: Any) -> None:
         if self.tracer is not None and self.tracer.sky_capacity:
-            self.tracer.set_sky(load_sky(self._read, name[:MAX_QPATH - 1]), rotate, axis[:3])
+            self.sky_box = load_sky(self._read, name[:MAX_QPATH - 1]), rotate, tuple(axis[:3])
+            self.tracer.set_sky(*self.sky_box)
+            self.atmosphere_key = None
 
     def translucent_surfaces(self, model: Any, whole: bool) -> SurfaceSet:
         """A brush model's translucent faces (with whole, all that are drawn),
@@ -579,6 +605,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def begin_registration(self, map_name: str) -> None:
         self.surface_meshes.clear()
+        self.bloom_transition = BloomTransition()
+        self.atmosphere = None
+        self.atmosphere_key = None
+        self.sky_box = None, 0.0, (0.0, 0.0, 0.0)
         self.close_traced_world()
         super().begin_registration(map_name)
         self.load_traced_world(map_name, mounted_materials=True)
@@ -777,6 +807,48 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             return None
         return world.submodels[0]
 
+    def _frame_sun(self) -> SunLight | None:
+        cvars = self.cvars
+        mode = int(cvars.atmosphere.value)
+        tracer = self.tracer
+        assert tracer is not None
+        physical = 1 <= mode <= len(PLANETS) and bool(tracer.sky_capacity)
+        manual = bool(cvars.sun_enabled.value)
+        if not physical and self.atmosphere_key is not None:
+            tracer.set_sky(*self.sky_box)
+            self.atmosphere_key = None
+        if not physical and not manual:
+            return None
+
+        strength = max(0.0, cvars.sun_brightness.value)
+        sun = SunLight(
+            cvars.sun_azimuth.value, cvars.sun_elevation.value, cvars.sun_angle.value,
+            (strength * max(0.0, cvars.sun_red.value), strength * max(0.0, cvars.sun_green.value),
+             strength * max(0.0, cvars.sun_blue.value)),
+            max(0.0, cvars.sun_bounce.value),
+        )
+        if not physical:
+            return sun
+
+        key = mode, sun
+        if self.atmosphere_key != key:
+            planet = PLANETS[mode - 1]
+            try:
+                if self.atmosphere is None or self.atmosphere.planet != planet:
+                    self.atmosphere = Atmosphere.load(self._read, planet)
+                # Q2RTX's default physical-sky environment scale is two stops down.
+                pairs = zip(sun.color, planet.sun_color, strict=True)
+                color = tuple(0.25 * value * factor for value, factor in pairs)
+                faces, direct = self.atmosphere.bake(sun.direction, (color[0], color[1], color[2]))
+                tracer.set_sky(faces, 0.0, (0, 0, 1), hdr=True)
+                self.atmosphere_sun = replace(sun, color=direct)
+            except (OSError, ValueError) as error:
+                printing.printf(f"RTX atmosphere unavailable, using sky box: {error}\n")
+                tracer.set_sky(*self.sky_box)
+                self.atmosphere_sun = None
+            self.atmosphere_key = key
+        return self.atmosphere_sun if self.atmosphere_sun is not None else sun if manual else None
+
     def _trace(self, refdef: RefDef) -> DepthFill | None:
         """Trace the view and draw it (copied from the tracer's output on the
         GPU); the depth it gives the raster drawing."""
@@ -785,20 +857,20 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         try:
             # every opaque model is seen, even the bright ones GL3 would draw
             cvars = self.cvars
-            sun = None
-            if cvars.sun_enabled.value:
-                strength = max(0.0, cvars.sun_brightness.value)
-                sun = SunLight(
-                    cvars.sun_azimuth.value, cvars.sun_elevation.value, cvars.sun_angle.value,
-                    (strength * max(0.0, cvars.sun_red.value),
-                     strength * max(0.0, cvars.sun_green.value),
-                     strength * max(0.0, cvars.sun_blue.value)),
-                    max(0.0, cvars.sun_bounce.value),
+            bloom = None
+            if cvars.bloom.value:
+                dry = Bloom(cvars.bloom_intensity.value, cvars.bloom_sigma.value)
+                wet = Bloom(cvars.bloom_intensity_water.value, cvars.bloom_sigma_water.value)
+                bloom = self.bloom_transition.sample(
+                    dry, wet, refdef.time, bool(refdef.rdflags & RDF_UNDERWATER),
                 )
             self.trace_view(
-                refdef, 2, all_primary=True, sun=sun,
+                refdef, 2, all_primary=True, sun=self._frame_sun(),
                 exposure=max(-8.0, min(8.0, cvars.exposure.value)),
                 auto_exposure=bool(cvars.auto_exposure.value),
+                exposure_percentiles=(cvars.low_percentile.value, cvars.high_percentile.value),
+                lightstyles=refdef.lightstyles,
+                bloom=bloom,
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")

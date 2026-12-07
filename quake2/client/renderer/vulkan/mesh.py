@@ -16,6 +16,7 @@ class WorldMesh:
     indices: np.ndarray
     normals: np.ndarray
     material_indices: np.ndarray
+    light_styles: np.ndarray
 
 
 def world_mesh(bsp: Bsp, model_index: int = 0) -> WorldMesh:
@@ -54,9 +55,15 @@ def world_mesh(bsp: Bsp, model_index: int = 0) -> WorldMesh:
         raise FormatError("BSP model mesh references an invalid vertex or plane")
     normals = bsp.planes["normal"][faces["plane"]].copy()
     normals[faces["side"] != 0] *= -1
+    # Q2RTX selects the first animated style and reserves 0 for steady light.
+    styles = np.zeros(len(faces), dtype=np.uint8)
+    for column in faces["styles"].T:
+        selected = (styles == 0) & (column != 255)
+        styles[selected] = column[selected]
     return WorldMesh(
         np.ascontiguousarray(bsp.vertices["point"], dtype="<f4"),
         indices,
         normals,
         faces["texinfo"].astype(np.intp),
+        styles,
     )

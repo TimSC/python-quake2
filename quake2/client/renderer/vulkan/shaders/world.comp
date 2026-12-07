@@ -23,6 +23,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 sun_direction_radius;
     vec4 sun_color_bounce;
     vec4 display_settings;
+    vec4 post_settings;
+    vec4 light_styles[64];
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -346,7 +348,12 @@ vec3 emitted_color(int surface, vec3 point, vec3 base) {
     if (power <= 0.0) {
         return vec3(0.0);
     }
-    uvec3 light_map = floatBitsToUint(triangles[surface + 4].xyz);
+    vec4 emissive = triangles[surface + 4];
+    int style = int(emissive.w);
+    if (style != 0) {
+        power *= light_styles[style / 4][style % 4];
+    }
+    uvec3 light_map = floatBitsToUint(emissive.xyz);
     vec3 color = light_map.y == 0u ? base : texture_color(light_map, surface_uv(surface, point));
     return color * power;
 }
@@ -401,10 +408,20 @@ vec3 sky(vec3 direction) {
     vec2 f = fract(coord);
     uint row_a = layout_data.x + a.y * layout_data.y;
     uint row_b = layout_data.x + b.y * layout_data.y;
-    vec3 top = mix(unpackUnorm4x8(texels[row_a + a.x]).rgb,
-                   unpackUnorm4x8(texels[row_a + b.x]).rgb, f.x);
-    vec3 bottom = mix(unpackUnorm4x8(texels[row_b + a.x]).rgb,
-                      unpackUnorm4x8(texels[row_b + b.x]).rgb, f.x);
+    vec4 top_left = unpackUnorm4x8(texels[row_a + a.x]);
+    vec4 top_right = unpackUnorm4x8(texels[row_a + b.x]);
+    vec4 bottom_left = unpackUnorm4x8(texels[row_b + a.x]);
+    vec4 bottom_right = unpackUnorm4x8(texels[row_b + b.x]);
+    if (sky_faces[face].w != 0u) {
+        // The atmosphere stores linear RGBE; interpolate the decoded radiance.
+        vec3 top = mix(top_left.rgb * exp2(top_left.a * 255.0 - 128.0),
+                       top_right.rgb * exp2(top_right.a * 255.0 - 128.0), f.x);
+        vec3 bottom = mix(bottom_left.rgb * exp2(bottom_left.a * 255.0 - 128.0),
+                          bottom_right.rgb * exp2(bottom_right.a * 255.0 - 128.0), f.x);
+        return mix(top, bottom, f.y) * (255.0 / 256.0);
+    }
+    vec3 top = mix(top_left.rgb, top_right.rgb, f.x);
+    vec3 bottom = mix(bottom_left.rgb, bottom_right.rgb, f.x);
     return pow(mix(top, bottom, f.y), vec3(2.2));
 }
 

@@ -32,10 +32,16 @@ from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
-from quake2.client.renderer.vulkan.query import create_query_pipelines, dispatch_query
+from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
 from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
-from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
+from quake2.client.scene import (
+    MAX_DLIGHTS,
+    MAX_ENTITIES,
+    MAX_LIGHTSTYLES,
+    DynamicLight,
+    LightStyle,
+)
 from quake2.shared.vectors import angle_vectors
 
 # std430: camera, lights, history, previous camera, materials, then sky rotation and faces.
@@ -44,7 +50,9 @@ MATERIAL_ROW = HISTORY_ROW + 5
 SKY_ROW = MATERIAL_ROW + 1
 SUN_ROW = SKY_ROW + 7
 DISPLAY_ROW = SUN_ROW + 2
-FRAME_BYTES = (DISPLAY_ROW + 1) * 16
+POST_ROW = DISPLAY_ROW + 1
+STYLE_ROW = POST_ROW + 1
+FRAME_BYTES = (STYLE_ROW + MAX_LIGHTSTYLES // 4) * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
 SURFACE_VECTORS = 7
@@ -100,17 +108,50 @@ class SunLight:
     color: tuple[float, float, float]
     bounce: float = 1.0
 
-    def write(self, frame: np.ndarray) -> None:
-        elevation = math.radians(self.elevation)
-        azimuth = math.radians(self.azimuth)
-        radius = math.radians(max(1.0, min(10.0, self.diameter))) * 0.5
-        height = math.sin(elevation)
-        if height < -math.sin(radius) or not any(self.color):
-            return
+    @property
+    def direction(self) -> tuple[float, float, float]:
+        elevation, azimuth = math.radians(self.elevation), math.radians(self.azimuth)
         horizontal = math.cos(elevation)
-        frame[SUN_ROW] = (horizontal * math.cos(azimuth), horizontal * math.sin(azimuth),
-                          height, math.cos(radius))
+        return horizontal * math.cos(azimuth), horizontal * math.sin(azimuth), math.sin(elevation)
+
+    def write(self, frame: np.ndarray) -> None:
+        direction = self.direction
+        radius = math.radians(max(1.0, min(10.0, self.diameter))) * 0.5
+        if direction[2] < -math.sin(radius) or not any(self.color):
+            return
+        frame[SUN_ROW] = (*direction, math.cos(radius))
         frame[SUN_ROW + 1] = (*self.color, self.bounce)
+
+
+@dataclass(frozen=True, slots=True)
+class Bloom:
+    """Blend strength and Gaussian sigma as a fraction of render height."""
+
+    intensity: float
+    sigma: float
+
+    @property
+    def enabled(self) -> bool:
+        return self.intensity > 0.0 and self.sigma > 0.0
+
+
+@dataclass(slots=True)
+class BloomTransition:
+    """Q2RTX uses the wet intensity immediately and fades it out on resurfacing."""
+
+    previous_time: float | None = None
+    wet_fraction: float = 0.0
+
+    def sample(self, dry: Bloom, wet: Bloom, time: float, underwater: bool) -> Bloom:
+        elapsed = 0.0 if self.previous_time is None else max(0.0, time - self.previous_time)
+        self.previous_time = time
+        if underwater:
+            self.wet_fraction = min(1.0, self.wet_fraction + 3.0 * elapsed)
+            return Bloom(wet.intensity, dry.sigma)
+        self.wet_fraction = max(0.0, self.wet_fraction - 3.0 * elapsed)
+        wet_amount = self.wet_fraction
+        return Bloom(dry.intensity + wet_amount * (wet.intensity - dry.intensity),
+                     dry.sigma + wet_amount * (wet.sigma - dry.sigma))
 
 
 def _frame_data(
@@ -120,7 +161,7 @@ def _frame_data(
     lights: Sequence[DynamicLight],
     polygon_count: int = 0,
 ) -> np.ndarray:
-    frame = np.zeros((DISPLAY_ROW + 1, 4), dtype="<f4")
+    frame = np.zeros((STYLE_ROW + MAX_LIGHTSTYLES // 4, 4), dtype="<f4")
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -175,6 +216,7 @@ def _world_data(
     layouts = np.zeros((len(bsp.texinfo), 4, 4), dtype="<f4")
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
+    uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
     for index in np.unique(material_indices):
         record = bsp.texinfo[index]
         name = record["texture"].decode("latin-1")
@@ -195,6 +237,7 @@ def _world_data(
             loaded[name] = (material, store(base), store(light), store(normals), size)
         material, base_desc, light_desc, normal_desc, size = loaded[name]
         uv_dimensions[index] = size
+        uses_styles[index] = material.light_styles
         layout = layouts[index]
         layout.view("<u4")[0, :3] = base_desc if base_desc[1] else (0, 1, 1)
         layout.view("<u4")[1, :3] = light_desc
@@ -220,6 +263,9 @@ def _world_data(
         bsp.texinfo["vecs"][material_indices] / uv_dimensions[material_indices, :, None]
     )
     triangles[:, 3:7, :] = layouts[material_indices]
+    light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
+    animated = uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
+    triangles[animated, 4, 3] = light_styles[animated]
     return triangles, np.concatenate(texels)
 
 
@@ -255,7 +301,8 @@ class HistoryMode(IntEnum):
 
 def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> HistoryMode:
     if (frame[MATERIAL_ROW, 1] != previous[MATERIAL_ROW, 1]
-            or not np.array_equal(frame[SKY_ROW:DISPLAY_ROW], previous[SKY_ROW:DISPLAY_ROW])):
+            or not np.array_equal(frame[SKY_ROW:DISPLAY_ROW], previous[SKY_ROW:DISPLAY_ROW])
+            or not np.array_equal(frame[STYLE_ROW:], previous[STYLE_ROW:])):
         return HistoryMode.RESET
     if frame[2, 3] != previous[2, 3] or not np.array_equal(
         frame[4:HISTORY_ROW],
@@ -298,6 +345,7 @@ class WorldTracer:
         self.width = self.height = 0
         self.output_size = (0, 0)
         self.upscale_groups: tuple[int, int, int] | None = None
+        self.bloom_groups: tuple[int, int, int] | None = None
         self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
@@ -310,6 +358,9 @@ class WorldTracer:
         meshes = {f"*{index}": world_mesh(bsp, index) for index in range(1, len(bsp.models))}
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
         surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()], overrides)
+        self.light_style_ids = tuple(
+            int(style) for style in np.unique(surfaces[:, 4, 3]) if style > 0
+        )
         self.has_normal_maps = bool(np.any(surfaces[:, 5, 1].view("<u4")))
         self.has_specular = bool(
             np.any(
@@ -395,14 +446,17 @@ class WorldTracer:
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
+        self.bloom_shader = shaders / "bloom.spv"
         self.exposure_shader = (shaders / "exposure.spv").read_bytes()
         self.upscale_shader = shaders / "upscale.spv"
         # Frame descriptors reference map buffers and must be released first.
         lifetime.callback(self.frame_resources.close)
         self.resize(width, height)
 
-    def set_sky(self, faces: tuple[np.ndarray, ...] | None, speed: float,
-                axis: Sequence[float]) -> None:
+    def set_sky(
+        self, faces: tuple[np.ndarray, ...] | None, speed: float,
+        axis: Sequence[float], *, hdr: bool = False,
+    ) -> None:
         """Fill the reserved atlas region and invalidate lighting from the old sky."""
         self.previous_frame = None
         self.sample_index = 0
@@ -420,7 +474,7 @@ class WorldTracer:
                 height, width = face.shape[:2]
                 end = offset + face.nbytes
                 mapped[offset:end] = face.tobytes()
-                descriptors[index, :3] = offset // 4, width, height
+                descriptors[index] = offset // 4, width, height, int(hdr)
                 offset = end
         norm = math.sqrt(sum(value * value for value in axis))
         if norm > 0.0:
@@ -429,10 +483,12 @@ class WorldTracer:
 
     def resize(
         self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
+        bloom: bool = False,
     ) -> None:
         """Replace per-pixel buffers while keeping the static scene."""
         output_size = output_size or (width, height)
-        if (width, height) == (self.width, self.height) and output_size == self.output_size:
+        if ((width, height) == (self.width, self.height) and output_size == self.output_size
+                and bloom == (self.bloom_groups is not None)):
             return
         if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
@@ -446,9 +502,16 @@ class WorldTracer:
         groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
         upscaling = output_size != (width, height)
         output_pixels = output_size[0] * output_size[1]
+        quarter_width, quarter_height = math.ceil(width / 4), math.ceil(height / 4)
+        quarter_pixels = quarter_width * quarter_height
+        bloom_groups = (math.ceil(quarter_width / 8), math.ceil(quarter_height / 8), 1)
+        low_size = size * 2 if upscaling else size
+        if bloom:
+            low_size = size * 4 + 24 * quarter_pixels
         upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
         output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
-        if max(history_size, upscale_size) > self.properties.limits.maxStorageBufferRange or any(
+        largest_buffer = max(history_size, upscale_size, low_size)
+        if largest_buffer > self.properties.limits.maxStorageBufferRange or any(
             max(groups[axis], output_groups[axis])
             > self.properties.limits.maxComputeWorkGroupCount[axis]
             for axis in range(3)
@@ -460,7 +523,8 @@ class WorldTracer:
             # read back by the preview, copied into a texture by the native renderer
             output = resources.enter_context(
                 allocate_buffer(
-                    device, output_pixels * 4, usage | vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                    device, output_pixels * 4,
+                    usage | vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                     host_visible=True,
                 ),
             )
@@ -469,8 +533,8 @@ class WorldTracer:
                 for _ in range(2)
             ]
             low = (
-                resources.enter_context(allocate_buffer(device, size * 2, usage))
-                if upscaling else output
+                resources.enter_context(allocate_buffer(device, low_size, usage))
+                if upscaling or bloom else output
             )
             storage = (low, self.world, self.textures, self.light_polygons)
             shaders: tuple[bytes, ...] = (
@@ -489,6 +553,12 @@ class WorldTracer:
                     (*sets[0], output, display[0], display[1]),
                     (*sets[1], output, display[1], display[0]),
                 )
+            variants = None
+            if bloom:
+                if not upscaling:
+                    sets = tuple((*storage_set, output) for storage_set in sets)
+                variants = {len(shaders) + stage: stage for stage in range(4)}
+                shaders += (self.bloom_shader.read_bytes(),) * len(variants)
             # The shaders share the two descriptor sets that swap current and old history.
             passes = create_query_pipelines(
                 device,
@@ -497,6 +567,7 @@ class WorldTracer:
                 shaders,
                 sets,
                 reflections=self.has_specular,
+                variants=variants,
             )
             self.frame_resources.close()
             self.frame_resources.enter_context(resources.pop_all())
@@ -505,6 +576,7 @@ class WorldTracer:
         self.passes = passes
         self.groups = groups
         self.upscale_groups = output_groups if upscaling else None
+        self.bloom_groups = bloom_groups if bloom else None
         self.output_size = output_size
         self.width, self.height = width, height
         self.previous_frame = None
@@ -704,9 +776,15 @@ class WorldTracer:
         sun: SunLight | None = None,
         exposure: float = 0.0,
         auto_exposure: bool = False,
+        exposure_percentiles: tuple[float, float] = (70.0, 90.0),
+        lightstyles: Sequence[LightStyle] | None = None,
+        bloom: Bloom | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns."""
+        bloom_enabled = bloom is not None and bloom.enabled
+        if bloom_enabled != (self.bloom_groups is not None):
+            self.resize(self.width, self.height, output_size=self.output_size, bloom=bloom_enabled)
         with vulkan_errors(self.device.vk):
             scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
@@ -721,6 +799,19 @@ class WorldTracer:
             sun.write(frame)
         frame[DISPLAY_ROW, 0] = exposure
         frame[DISPLAY_ROW, 2] = auto_exposure
+        if bloom_enabled and bloom is not None:
+            frame[POST_ROW, :2] = bloom.intensity, bloom.sigma
+        if auto_exposure:
+            lower = max(0.0, min(99.0, exposure_percentiles[0]))
+            upper = max(lower + 1.0, min(100.0, exposure_percentiles[1]))
+            frame[POST_ROW, 2:] = lower, upper
+        styles = frame[STYLE_ROW:].reshape(-1)
+        for style in self.light_style_ids:
+            white = (
+                lightstyles[style].white if lightstyles is not None and style < len(lightstyles)
+                else 1.0
+            )
+            styles[style] = min(2.0, max(0.0, white))
         frame_data = frame.tobytes()
         stationary = not scene_changed and frame_data == self.previous_frame
         if not stationary or self.history_count < HISTORY_LIMIT:
@@ -746,6 +837,13 @@ class WorldTracer:
                     self.sample_index = 0
             trace, resolve, meter, *display = self.passes[self.history_buffer]
             upscale = None
+            postprocess: tuple[ComputePass, ...] = ()
+            if self.bloom_groups is not None:
+                downsample, horizontal, vertical, composite = display[-4:]
+                postprocess = (
+                    (downsample, self.bloom_groups), (horizontal, self.bloom_groups),
+                    (vertical, self.bloom_groups), (composite, self.groups),
+                )
             if self.upscale_groups is not None:
                 jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
                 frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
@@ -764,7 +862,8 @@ class WorldTracer:
                         mapped[:FRAME_BYTES] = frame.tobytes()
                 dispatch_query(
                     self.device, trace, self.groups, self.builds, resolve,
-                    exposure=meter if auto_exposure else None, upscale=upscale,
+                    exposure=meter if auto_exposure else None,
+                    postprocess=postprocess, upscale=upscale,
                 )
             self.auto_exposure_active = auto_exposure
             if upscale is not None:

@@ -2,6 +2,7 @@
 the native Vulkan renderer (`vid_renderer vkpt`) both draw it: loading a
 level into a WorldTracer, the rtx_* cvars, and tracing a refdef's view."""
 
+from collections.abc import Sequence
 from contextlib import ExitStack
 from typing import Any
 
@@ -24,13 +25,14 @@ from quake2.client.renderer.vulkan.materials import (
     parse_materials,
 )
 from quake2.client.renderer.vulkan.world import (
+    Bloom,
     BrushInstance,
     PreviewCamera,
     SunLight,
     WorldTracer,
     trace_size,
 )
-from quake2.client.scene import Entity, RefDef
+from quake2.client.scene import Entity, LightStyle, RefDef
 from quake2.engine import printing
 from quake2.shared.effects import (
     RDF_IRGOGGLES,
@@ -277,13 +279,17 @@ class TracedWorld:
     def trace_view(
         self, refdef: RefDef, color_mode: float, all_primary: bool = False, *,
         sun: SunLight | None = None, exposure: float = 0.0, auto_exposure: bool = False,
+        exposure_percentiles: tuple[float, float] = (70.0, 90.0),
+        lightstyles: Sequence[LightStyle] | None = None,
+        bloom: Bloom | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size)."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
         display_size = (refdef.width, refdef.height) if self.upscale.value else None
-        tracer.resize(width, height, output_size=display_size)
+        tracer.resize(width, height, output_size=display_size,
+                      bloom=bloom is not None and bloom.enabled)
         tracer.trace(
             refdef_camera(refdef),
             dynamic_lights(refdef),
@@ -295,4 +301,7 @@ class TracedWorld:
             sun=sun,
             exposure=exposure,
             auto_exposure=auto_exposure,
+            exposure_percentiles=exposure_percentiles,
+            lightstyles=lightstyles,
+            bloom=bloom,
         )
