@@ -71,6 +71,7 @@ fs.add_game_directory("/path/to/quake2/mymod")
 | Map (`.bsp`, IBSP 38) | `load_bsp` | `write_bsp` | `Bsp`: every lump as a numpy record array |
 | Entity string | `parse_entities` | `format_entities` | a list of `Entity` |
 | Model (`.md2`) | `load_md2` | `write_md2` | `Md2`: skins, texture coordinates, triangles, frames, GL commands |
+| Quake III model (`.md3`) | `load_md3` | `write_md3` | `Md3`: frames, and meshes each with skins, triangles, texture coordinates and per-frame vertices |
 | Sprite (`.sp2`) | `load_sp2` | `write_sp2` | `Sp2`: frames with their picture names |
 | Wall texture (`.wal`) | `load_wal` | `write_wal` | `Wal`: four mip levels of palette indices |
 | Heretic II texture (`.m8`, `.m32`) | `load_m8`, `load_m32` | `write_m8`, `write_m32` | `MipTexture`: RGBA |

@@ -69,3 +69,22 @@ def test_cull_box_behind_a_plane():
     assert not mesh.cull_alias_model(model, seen, planes)[0]
     culled, box = mesh.cull_alias_model(model, behind, planes)
     assert culled and box.shape == (8, 3)
+
+
+def test_any_normal_is_lit_as_the_md2_normals_are():
+    from quake2.engine.messages import VERTEX_NORMALS
+
+    normals = np.array(VERTEX_NORMALS[:162], dtype=np.float32)
+    for yaw in range(0, 360, 15):
+        tilted = entity(angles=np.array([0, yaw, 0], dtype=np.float32))
+        table = mesh.shade_dots(tilted)[:162]
+        assert np.abs(mesh.shade_normals(tilted, normals) - table).max() < 0.006
+
+
+def test_an_md3_meshs_skin():
+    skins = ["first", None, "third"]
+    assert mesh.select_part_skin(entity(skinnum=2), skins, "none") == "third"
+    assert mesh.select_part_skin(entity(skinnum=1), skins, "none") == "first"
+    assert mesh.select_part_skin(entity(skinnum=7), skins, "none") == "first"
+    assert mesh.select_part_skin(entity(skin="own"), skins, "none") == "own"
+    assert mesh.select_part_skin(entity(), [None], "none") == "none"

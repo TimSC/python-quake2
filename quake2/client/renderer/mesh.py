@@ -60,6 +60,18 @@ def shade_dots(entity: Any) -> np.ndarray:
                               & (SHADEDOT_QUANT - 1)]
 
 
+def shade_normals(entity: Any, normals: np.ndarray) -> np.ndarray:
+    """The light on any normals (an MD3's) for the entity's yaw, as
+    VERTEX_NORMAL_DOTS gives it for the MD2 normals: the table follows (to its
+    two decimals) the normal's dot d with the quantized yaw's vector tilted
+    45 degrees up: 1 + d, or 1 + 0.3d facing away."""
+    quantized = int(entity.angles[1] * (SHADEDOT_QUANT / 360.0)) & (SHADEDOT_QUANT - 1)
+    angle = -quantized * 2 * math.pi / SHADEDOT_QUANT
+    toward = np.array((math.cos(angle), math.sin(angle), 1.0), dtype=np.float32) / math.sqrt(2)
+    dots = normals @ toward
+    return np.where(dots < 0, 1 + 0.3 * dots, 1 + dots).astype(np.float32)
+
+
 def cull_alias_model(model: Any, entity: Any, frustum: Any) -> tuple[bool, np.ndarray]:
     """Whether the model's box (both frames') is wholly outside a plane of
     the view's frustum, and the box's corners in the world. A bad frame is
@@ -125,6 +137,16 @@ def select_skin(entity: Any, model: Any, notexture: Any) -> Any:
     else:
         skin = model.skins[entity.skinnum] or model.skins[0]
     return skin or notexture
+
+
+def select_part_skin(entity: Any, skins: list[Any], notexture: Any) -> Any:
+    """An MD3 mesh's skin: the entity's own (a player's), else the mesh's
+    skinnum, else its first (Q2RTX's get_mesh_material), else notexture."""
+    if entity.skin:
+        return entity.skin
+    if 0 <= entity.skinnum < len(skins) and skins[entity.skinnum]:
+        return skins[entity.skinnum]
+    return (skins[0] if skins else None) or notexture
 
 
 def shade_light(entity: Any, light_point: Any, refdef: Any, light_level: Any,

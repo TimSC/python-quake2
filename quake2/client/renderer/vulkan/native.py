@@ -245,8 +245,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.particle: Image | None = None
         self.draw_chars: Image | None = None
         self.lighting = renderer_light.PointLighting()
+        # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
-                                            lambda _model, _surface: None)
+                                            lambda _model, _surface: None, md3=True)
         self.init_traced_world()
 
         self.device_resources = ExitStack()
@@ -736,6 +737,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             draw_world=bool(self.cvars.r_drawworld.value),
             translucent_surfaces=self.translucent_surfaces,
             light_point=lambda entity: self.light_point(entity, entity.origin),
+            material_kind=self.material_kind,
         )
         view = build_view(refdef, context, fill, bool(self.cvars.r_drawentities.value))
         presentation.scene.prepare(view)

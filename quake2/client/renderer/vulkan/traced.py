@@ -10,14 +10,19 @@ import numpy as np
 from q2data.archives import ZipArchive
 from q2data.bsp import Bsp, load_bsp
 from quake2.client.renderer.files import images
-from quake2.client.renderer.files.models import AliasModel
+from quake2.client.renderer.files.models import AliasModel, MeshModel
 from quake2.client.renderer.gl3.entities import rotation_zyx
 from quake2.client.renderer.light import dynamic_lights
-from quake2.client.renderer.mesh import SHELLS, select_skin
+from quake2.client.renderer.mesh import SHELLS, select_part_skin, select_skin
 from quake2.client.renderer.shared import ImageType, ModelType
-from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow
+from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow, part_shadows
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
-from quake2.client.renderer.vulkan.materials import RtxMaterials
+from quake2.client.renderer.vulkan.materials import (
+    Material,
+    MaterialKind,
+    RtxMaterials,
+    parse_materials,
+)
 from quake2.client.renderer.vulkan.world import (
     BrushInstance,
     PreviewCamera,
@@ -39,6 +44,9 @@ from quake2.shared.effects import (
     RF_WEAPONMODEL,
 )
 from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
+
+# the material files of the models' skins (Q2RTX's MAT_ChangeMap: the game's, then the map's)
+MATERIAL_FILES = ("materials/baseq2.mat", "maps/{}.mat")
 
 # the entities that aren't traced as opaque models
 UNTRACED_ALIAS_FLAGS = (
@@ -89,6 +97,7 @@ class TracedWorld:
         self.media_pack: Cvar = cvar_get("rtx_media", "", CVAR_ARCHIVE)
         self.alias_shadows: Cvar = cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
         self.alias_models: Cvar = cvar_get("rtx_alias_models", "0", CVAR_ARCHIVE)
+        self.model_materials: dict[str, Material] = {}
 
     def close_traced_world(self) -> None:
         self.tracer = None
@@ -125,9 +134,27 @@ class TracedWorld:
         )
         return skin if isinstance(skin, np.ndarray) else None
 
+    def material_kind(self, image: Any) -> MaterialKind:
+        """The Q2RTX material kind of a model's skin (by its name without the
+        extension, as Q2RTX's MAT_Find)."""
+        name = getattr(image, "name", None)
+        if not name:
+            return MaterialKind.REGULAR
+        material = self.model_materials.get((name.rpartition(".")[0] or name).lower())
+        return material.kind if material is not None else MaterialKind.REGULAR
+
+    def _load_model_materials(self, map_name: str) -> None:
+        self.model_materials = {}
+        for name in MATERIAL_FILES:
+            try:
+                self.model_materials.update(parse_materials(self._read(name.format(map_name))))
+            except FileNotFoundError:
+                continue
+
     def load_traced_world(self, map_name: str) -> None:
         """The level's tracer (None, with a message, if it can't be made)."""
         self.close_traced_world()
+        self._load_model_materials(map_name)
         device = self.device
         assert device is not None
         try:
@@ -201,23 +228,37 @@ class TracedWorld:
                     or entity.flags & UNTRACED_ALIAS_FLAGS):
                 continue
             header = model.extra_data
-            if not isinstance(header, AliasModel):
+            see_through = False
+            if isinstance(header, AliasModel):
+                pieces = [(alias_shadow(entity, header),
+                           select_skin(entity, model, self.notexture))]
+            elif isinstance(header, MeshModel):
+                skins = [select_part_skin(entity, part.skins, self.notexture)
+                         for part in header.parts]
+                kinds = [self.material_kind(skin) for skin in skins]
+                # glass is left to the raster drawing, with the whole model
+                see_through = MaterialKind.GLASS in kinds
+                pieces = [(pose, skin) for pose, skin, kind
+                          in zip(part_shadows(entity, header), skins, kinds, strict=True)
+                          if kind not in (MaterialKind.INVISIBLE, MaterialKind.GLASS)]
+            else:
                 continue
-            pose = alias_shadow(entity, header)
-            if color_mode:
-                skin = select_skin(entity, model, self.notexture)
+            bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
+            # the camera sees the traced model only if all of it is traced
+            primary = bool(
+                color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
+                and (all_primary or not bright) and not see_through
+                and all(skin is not self.notexture for _, skin in pieces)
+            )
+            for pose, skin in pieces:
                 # GL3 uses skin RGB for opaque MD2s even when a PCX
                 # palette contains transparent padding.
-                if skin is not self.notexture:
+                if color_mode and skin is not self.notexture:
                     pose.skin = skin.name
                     pose.entity_id = id(entity)
-                    bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
-                    pose.primary = bool(
-                        color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
-                        and (all_primary or not bright)
-                    )
-            if pose.skin or self.alias_shadows.value:
-                poses.append(pose)
+                    pose.primary = primary
+                if pose.skin or self.alias_shadows.value:
+                    poses.append(pose)
         return poses
 
     def trace_view(self, refdef: RefDef, color_mode: float, all_primary: bool = False) -> None:

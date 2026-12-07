@@ -1,4 +1,5 @@
-"""Prepare ray geometry and skin coordinates from the same MD2 poses used by GL3."""
+"""Prepare ray geometry and skin coordinates from the same MD2 and MD3 poses
+used by the raster drawing."""
 
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -6,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from quake2.client.renderer import mesh
-from quake2.client.renderer.files.models import AliasModel
+from quake2.client.renderer.files.models import AliasModel, MeshModel, MeshPart
 from quake2.client.renderer.gl3.entities import rotation_zyx
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.vulkan.acceleration import (
@@ -25,10 +26,19 @@ SHADOW_ONLY_INSTANCE = 0xFFFFFF
 
 
 @dataclass(slots=True)
+class TracedMesh:
+    """A model's triangles as the tracer takes them (an MD2's, or one MD3
+    mesh's): vertex indices, and each corner's skin coordinates."""
+
+    indices: np.ndarray  # (num_tris, 3) <u4
+    texcoords: np.ndarray  # (num_tris, 3, 2) float32
+
+
+@dataclass(slots=True)
 class AliasShadow:
     """A model pose with GL3's orientation and a compact triangle topology."""
 
-    model: AliasModel
+    mesh: TracedMesh
     vertices: bytes
     transform: list[list[float]]
     skin: str = ""
@@ -36,20 +46,31 @@ class AliasShadow:
     primary: bool = False
 
 
-def alias_triangles(model: AliasModel) -> np.ndarray:
-    if model.glcmds_tris is None:
-        model.glcmds_tris = fan_strip_triangles(model.glcmds_counts)
-    return np.asarray(model.glcmds_tris).reshape(-1, 3)
+def alias_mesh(model: AliasModel) -> TracedMesh:
+    """The MD2's GL command triangles, made once."""
+    if model.traced is None:
+        if model.glcmds_tris is None:
+            model.glcmds_tris = fan_strip_triangles(model.glcmds_counts)
+        triangles = np.asarray(model.glcmds_tris).reshape(-1, 3)
+        model.traced = TracedMesh(np.asarray(model.glcmds_xyz[triangles], dtype="<u4"),
+                                  model.glcmds_st[triangles])
+    return model.traced
+
+
+def part_mesh(part: MeshPart) -> TracedMesh:
+    """The MD3 mesh's triangles, made once."""
+    if part.traced is None:
+        part.traced = TracedMesh(part.triangles.astype("<u4"), part.texcoords[part.triangles])
+    return part.traced
 
 
 def alias_surfaces(
     pose: AliasShadow, texture: tuple[int, int, int], stride: int,
 ) -> bytes:
-    """Build local-space UV gradients from the MD2 command vertices, including seams."""
-    triangles = alias_triangles(pose.model)
+    """Build local-space UV gradients from each triangle's corners, including seams."""
     positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
-    points = positions[pose.model.glcmds_xyz[triangles]]
-    uv = pose.model.glcmds_st[triangles]
+    points = positions[pose.mesh.indices]
+    uv = pose.mesh.texcoords
     a = points[:, 1] - points[:, 0]
     b = points[:, 2] - points[:, 0]
     normal = np.cross(a, b)
@@ -60,7 +81,7 @@ def alias_surfaces(
     dual_b = np.cross(normal, a) / divisor
     gradient = ((uv[:, 1] - uv[:, 0])[:, :, None] * dual_a[:, None, :]
                 + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
-    surfaces = np.zeros((len(triangles), stride, 4), dtype="<f4")
+    surfaces = np.zeros((len(uv), stride, 4), dtype="<f4")
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
@@ -69,32 +90,63 @@ def alias_surfaces(
     return surfaces.tobytes()
 
 
+def _fixed_pose(entity: Entity) -> bool:
+    """Whether the entity shows one frame: a fixed pose must not refit just
+    because the interpolation fraction changes."""
+    return entity.backlerp == 0.0 or (
+        entity.frame == entity.oldframe and np.array_equal(entity.origin, entity.oldorigin))
+
+
+def _model_transform(entity: Entity) -> list[list[float]]:
+    pitch, yaw, roll = entity.angles
+    matrix = rotation_zyx(yaw, pitch, -roll)
+    matrix[3, :3] = entity.origin
+    return matrix.T[:3].tolist()
+
+
+def _valid_frames(entity: Entity, num_frames: int) -> tuple[int, int]:
+    frame, oldframe = entity.frame, entity.oldframe
+    if not (0 <= frame < num_frames and 0 <= oldframe < num_frames):
+        return 0, 0
+    return frame, oldframe
+
+
 def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
     """Build the ordinary silhouette without any color-shell extrusion."""
-    frame, oldframe = entity.frame, entity.oldframe
-    if not (0 <= frame < model.num_frames and 0 <= oldframe < model.num_frames):
-        frame = oldframe = 0
+    frame, oldframe = _valid_frames(entity, model.num_frames)
     current, previous = model.frames[frame], model.frames[oldframe]
-    if entity.backlerp == 0.0 or (
-        frame == oldframe and np.array_equal(entity.origin, entity.oldorigin)
-    ):
-        # A fixed pose must not refit just because the interpolation fraction changes.
+    if _fixed_pose(entity):
         positions = current.verts[:, :3] * current.scale + current.translate
     else:
         move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
         positions = np.empty((model.num_xyz, 3), dtype="<f4")
         mesh.lerp_vertices(False, model.num_xyz, current, previous, positions, move, front, back)
-    pitch, yaw, roll = entity.angles
-    matrix = rotation_zyx(yaw, pitch, -roll)
-    matrix[3, :3] = entity.origin
-    return AliasShadow(model, positions.astype("<f4", copy=False).tobytes(), matrix.T[:3].tolist())
+    return AliasShadow(alias_mesh(model), positions.astype("<f4", copy=False).tobytes(),
+                       _model_transform(entity))
+
+
+def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
+    """An MD3's meshes, each posed as alias_shadow poses an MD2."""
+    frame, oldframe = _valid_frames(entity, model.num_frames)
+    current, previous = model.frames[frame], model.frames[oldframe]
+    transform = _model_transform(entity)
+    if _fixed_pose(entity):
+        move, front, back = current.translate, current.scale, np.zeros(3, dtype=np.float32)
+    else:
+        move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
+    shadows = []
+    for part in model.parts:
+        positions = move + part.points[oldframe] * back + part.points[frame] * front
+        shadows.append(AliasShadow(part_mesh(part), positions.astype("<f4").tobytes(),
+                                   transform))
+    return shadows
 
 
 @dataclass(slots=True)
 class AliasGeometry:
     """Reusable GPU geometry for one visible model slot."""
 
-    model: AliasModel
+    mesh: TracedMesh
     resources: ExitStack
     buffer: Buffer
     build: AccelerationBuild
@@ -132,11 +184,9 @@ class AliasGeometry:
 
 def load_alias_geometry(device: ComputeDevice, pose: AliasShadow) -> AliasGeometry | None:
     """Allocate GPU buffers for a model with drawable triangles."""
-    model = pose.model
-    triangles = alias_triangles(model)
-    if not len(triangles):
+    indices = pose.mesh.indices
+    if not len(indices):
         return None
-    indices = np.asarray(model.glcmds_xyz[triangles], dtype="<u4")
     with ExitStack() as resources:
         buffer, build = prepare_triangle_buffer(
             device,
@@ -146,4 +196,5 @@ def load_alias_geometry(device: ComputeDevice, pose: AliasShadow) -> AliasGeomet
             allow_update=True,
         )
         address = acceleration_address(device, build.handle)
-        return AliasGeometry(model, resources.pop_all(), buffer, build, address, pose.vertices)
+        return AliasGeometry(pose.mesh, resources.pop_all(), buffer, build, address,
+                             pose.vertices)

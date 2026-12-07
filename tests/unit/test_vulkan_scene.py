@@ -9,13 +9,16 @@ import numpy as np
 import pytest
 
 from q2data.md2 import write_md2
-from quake2.client.renderer.files.models import load_md2
+from q2data.md3 import write_md3
+from quake2.client.renderer import mesh
+from quake2.client.renderer.files.models import load_md2, load_md3
 from quake2.client.renderer.shared import Model, ModelType
 from quake2.client.renderer.vulkan import scene
 from quake2.client.scene import Entity, RefDef
 from quake2.shared import vectors
 from quake2.shared.effects import RF_DEPTHHACK, RF_SHELL_RED, RF_TRANSLUCENT, RF_WEAPONMODEL
-from tests.q2data.builders import cube_model
+from quake2.client.renderer.vulkan.materials import MaterialKind
+from tests.q2data.builders import cube_model, md3_model
 
 ORIGIN = (100.0, -20.0, 40.0)
 ANGLES = (10.0, 30.0, 0.0)
@@ -169,3 +172,29 @@ def test_an_entity_without_a_model_is_gl3s_double_pyramid_in_its_light() -> None
     (draw,) = scene.build_view(_refdef(nothing), context, None, True).draws
     assert draw.texture is context.white and not draw.blended
     assert draw.vertices["color"][0, 0] == pytest.approx(63 / 255)
+
+
+def test_an_md3_is_drawn_mesh_by_mesh_in_its_skins_and_materials() -> None:
+    header = load_md3("*test", write_md3(md3_model()),
+                      lambda name, _kind: SimpleNamespace(name=name))
+    assert header is not None
+    model = Model(name="*test", type=ModelType.ALIAS, extra_data=header)
+    entity = Entity(model=model, skinnum=1, frame=1, oldframe=1,
+                    origin=np.array(ORIGIN, dtype=np.float32) + (100, 0, 0))
+    textures: dict[str, object] = {}
+    context = _context(texture=lambda image: textures.setdefault(image.name, object()))
+
+    top, bottom = scene.build_view(_refdef(entity), context, None, True).draws
+    assert top.texture is textures["models/test/top.tga"]
+    assert bottom.texture is textures["models/test/b.tga"]  # skin 1 of the second mesh
+    assert len(top.vertices) == 6 and len(bottom.vertices) == 3
+    assert top.vertices["position"][1].tolist() == [17.0, 17.0, 1.0]  # frame 1, translated
+    assert top.vertices["texcoord"][1].tolist() == [1.0, 1.0]
+    # lit as the MD2 normals are, from the meshes' own normals
+    level = mesh.shade_normals(entity, np.array([(0, 0, 1.0)], dtype=np.float32))[0]
+    assert top.vertices["color"][0, 0] == pytest.approx(level * 0.5 * scene.OVERBRIGHT)
+
+    kinds = {"models/test/top.tga": MaterialKind.INVISIBLE, "models/test/b.tga": MaterialKind.GLASS}
+    context.material_kind = lambda image: kinds.get(image.name, MaterialKind.REGULAR)
+    (glass,) = scene.build_view(_refdef(entity), context, None, True).draws
+    assert glass.blended and glass.vertices["color"][0, 3] == pytest.approx(scene.GLASS_ALPHA)

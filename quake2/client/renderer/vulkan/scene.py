@@ -19,20 +19,21 @@ import numpy as np
 from quake2.client.renderer import mesh
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import surf as files_surf
-from quake2.client.renderer.files.models import AliasModel, Sprite
+from quake2.client.renderer.files.models import AliasModel, MeshModel, MeshPart, Sprite
 from quake2.client.renderer.gl3.entities import entity_matrix, rotation_zyx
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.shared import Model, ModelType
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.draw2d import StreamBuffer
+from quake2.client.renderer.vulkan.materials import MaterialKind
 from quake2.client.renderer.vulkan.pipelines import (
     PipelineState,
     make_graphics_pipeline,
     pipeline_layout,
 )
 from quake2.client.renderer.vulkan.textures import Texture
-from quake2.client.scene import Entity, RefDef
+from quake2.client.scene import POWERSUIT_SCALE, Entity, RefDef
 from quake2.shared import vectors
 from quake2.shared.contents import SURF_FLOWING, SURF_TRANS33, SURF_TRANS66
 from quake2.shared.effects import (
@@ -61,6 +62,8 @@ SPRITE_ALPHA_CUTOFF = 0.666
 PARTICLE_SIZE = 40.0
 PARTICLE_FADE = 1.2
 NO_LIMIT = 1.0e9
+# the opacity of an MD3 mesh of glass (Q2RTX traces its refraction)
+GLASS_ALPHA = 0.3
 BEAM_SEGMENTS = 6
 TRANSLUCENT_SURFACES = SURF_TRANS33 | SURF_TRANS66
 # the faces of a translucent brush entity (R_DrawInlineBModel's)
@@ -241,16 +244,39 @@ def alias_vertices(entity: Entity, header: AliasModel, light: np.ndarray,
     if header.glcmds_tris is None:
         header.glcmds_tris = fan_strip_triangles(header.glcmds_counts)
     xyz = header.glcmds_xyz[header.glcmds_tris]
-    colors = np.empty((len(xyz), 4), dtype=np.float32)
     if shell:
-        colors[:, :3] = light
-    else:
-        level = mesh.shade_dots(entity)[frame.verts[xyz, 3]]
-        colors[:, :3] = level[:, None] * light
+        return _lit_triangles(lerped[xyz, :3], None, None, light, alpha)
+    levels = mesh.shade_dots(entity)[frame.verts[xyz, 3]]
+    return _lit_triangles(lerped[xyz, :3], levels, header.glcmds_st[header.glcmds_tris],
+                          light, alpha)
+
+
+def part_vertices(entity: Entity, model: MeshModel, part: MeshPart, light: np.ndarray,
+                  alpha: float) -> np.ndarray:
+    """An MD3 mesh between its frames, lit as alias_vertices lights an MD2
+    (its normals lit by GL3's formula for the MD2 normals)."""
+    frame, oldframe = model.frames[entity.frame], model.frames[entity.oldframe]
+    move, front, back = mesh.frame_lerp(entity, frame, oldframe, entity.backlerp)
+    normals = part.normals[entity.frame]
+    positions = move + part.points[entity.oldframe] * back + part.points[entity.frame] * front
+    corners = part.triangles.ravel()
+    if entity.flags & mesh.SHELLS:
+        positions = positions + normals * POWERSUIT_SCALE
+        return _lit_triangles(positions[corners], None, None, light, alpha)
+    levels = mesh.shade_normals(entity, normals)[corners]
+    return _lit_triangles(positions[corners], levels, part.texcoords[corners], light, alpha)
+
+
+def _lit_triangles(positions: np.ndarray, levels: np.ndarray | None,
+                   texcoords: np.ndarray | None, light: np.ndarray,
+                   alpha: float) -> np.ndarray:
+    """A model's triangle corners in the light: each lit by its normal's level
+    (a shell is its light's colour, untextured), with GL3's overbright."""
+    colors = np.empty((len(positions), 4), dtype=np.float32)
+    colors[:, :3] = light if levels is None else levels[:, None] * light
     colors[:, :3] *= OVERBRIGHT
     colors[:, 3] = alpha
-    texcoords = None if shell else header.glcmds_st[header.glcmds_tris]
-    return triangles(lerped[xyz, :3], texcoords, colors)
+    return triangles(positions, texcoords, colors)
 
 
 # the null model: a double pyramid, 16 units each way (GL3_DrawNullModel)
@@ -363,6 +389,8 @@ class SceneContext:
     # the light at an entity's origin (R_LightPoint), for the null model
     light_point: Callable[[Entity], np.ndarray] = (
         lambda _entity: np.ones(3, dtype=np.float32))
+    # the Q2RTX material kind of a model's skin (an image)
+    material_kind: Callable[[Any], MaterialKind] = lambda _image: MaterialKind.REGULAR
 
 
 def build_view(refdef: RefDef, context: SceneContext, fill: DepthFill | None,
@@ -498,19 +526,31 @@ def _alias_draws(entity: Entity, refdef: RefDef, context: SceneContext,
     if weapon and context.hand == 2:
         return []
     header = entity.model.extra_data
-    if not isinstance(header, AliasModel):
+    if not isinstance(header, AliasModel | MeshModel):
         return []
     mesh.check_frames(entity, entity.model)
     shell = bool(entity.flags & mesh.SHELLS)
-    if shell:
-        texture = context.white
-    else:
-        texture = context.texture(mesh.select_skin(entity, entity.model, context.notexture))
-        if texture is None:
-            return []
     translucent = bool(entity.flags & RF_TRANSLUCENT)
     alpha = entity.alpha * 0.666 if translucent else 1.0
-    vertices = alias_vertices(entity, header, context.light(entity), alpha)
+    light = context.light(entity)
+    pieces: list[tuple[np.ndarray, Texture, bool]] = []
+    if isinstance(header, AliasModel):
+        image = mesh.select_skin(entity, entity.model, context.notexture)
+        texture = context.white if shell else context.texture(image)
+        if texture is not None:
+            pieces.append((alias_vertices(entity, header, light, alpha), texture, translucent))
+    else:
+        for part in header.parts:
+            image = mesh.select_part_skin(entity, part.skins, context.notexture)
+            kind = context.material_kind(image)
+            if kind is MaterialKind.INVISIBLE:
+                continue  # as Q2RTX: the machinegun's flash, drawn otherwise
+            glass = kind is MaterialKind.GLASS
+            texture = context.white if shell else context.texture(image)
+            if texture is not None:
+                vertices = part_vertices(entity, header, part, light,
+                                         alpha * GLASS_ALPHA if glass else alpha)
+                pieces.append((vertices, texture, translucent or glass))
     transform = world
     if weapon:
         # the weapon in its own field of view (r_gunfov), mirrored for the left hand
@@ -519,12 +559,13 @@ def _alias_draws(entity: Entity, refdef: RefDef, context: SceneContext,
         tan_x = tan_y * refdef.width / refdef.height
         transform = view_projection(refdef.vieworg, refdef.viewangles, tan_x, tan_y,
                                     mirror=context.hand == 1)
+    transform = transform @ entity_transform(entity)
     return [MeshDraw(
-        vertices, texture, transform @ entity_transform(entity), blended=translucent,
+        vertices, texture, transform, blended=blended,
         intensity=1.0 if shell else context.intensity,
         color_limit=NO_LIMIT if shell else MODEL_LIGHT_LIMIT,
         max_depth=WEAPON_DEPTH if entity.flags & RF_DEPTHHACK else 1.0,
-    )]
+    ) for vertices, texture, blended in pieces]
 
 
 class SceneRaster:

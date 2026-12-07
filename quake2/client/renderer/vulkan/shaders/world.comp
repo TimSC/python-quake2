@@ -148,10 +148,105 @@ vec2 surface_uv(int surface, vec3 point) {
                 dot(vec4(point, 1.0), triangles[surface + 2]));
 }
 
-vec4 texture_pixel(uvec3 layout_data, vec2 uv) {
-    uvec2 texel = min(uvec2(fract(uv) * vec2(layout_data.yz)), layout_data.yz - 1u);
-    uint packed = texels[layout_data.x + texel.y * layout_data.y + texel.x];
-    return unpackUnorm4x8(packed);
+// Texture filtering. Each texture in the atlas is followed by its mipmaps
+// down to 1x1 (atlas_texels in world.py). A hit's footprint is how the
+// texture coordinates (in texture repeats) change across it: from the camera
+// ray's differentials for the first hit, and from a ray cone for the others.
+const float MAX_ANISOTROPY = 4.0;
+vec2 footprint_x = vec2(0.0);
+vec2 footprint_y = vec2(0.0);
+float cone_width = 0.0;   // the next traced ray's cone: its width at the origin
+float cone_spread = 0.0;  // and its growth per unit of distance
+mat3 hit_to_local = mat3(1.0);  // the last hit's instance coordinates from the world's
+
+uvec2 mip_size(uvec2 size) {
+    return max(size >> 1u, uvec2(1u));
+}
+
+// texel is from -1 to size (bilinear's corners), repeated; GLSL's % is
+// undefined for negative numbers, so size is added first
+vec4 texel_at(uint offset, uvec2 size, ivec2 texel) {
+    uvec2 wrapped = uvec2(texel + ivec2(size)) % size;
+    return unpackUnorm4x8(texels[offset + wrapped.y * size.x + wrapped.x]);
+}
+
+vec4 bilinear(uint offset, uvec2 size, vec2 uv) {
+    vec2 position = fract(uv) * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(position));
+    vec2 weight = position - vec2(base);
+    return mix(mix(texel_at(offset, size, base), texel_at(offset, size, base + ivec2(1, 0)),
+                   weight.x),
+               mix(texel_at(offset, size, base + ivec2(0, 1)),
+                   texel_at(offset, size, base + ivec2(1, 1)), weight.x),
+               weight.y);
+}
+
+// Trilinear: bilinear in the two mipmaps nearest the level of detail.
+vec4 texture_lod(uvec3 layout_data, vec2 uv, float lod) {
+    uvec2 size = layout_data.yz;
+    float top = float(findMSB(max(size.x, size.y)));
+    lod = clamp(lod, 0.0, top);
+    uint offset = layout_data.x;
+    for (float level = 1.0; level <= lod; level += 1.0) {
+        offset += size.x * size.y;
+        size = mip_size(size);
+    }
+    vec4 near = bilinear(offset, size, uv);
+    float blend = fract(lod);
+    if (blend <= 0.0) {
+        return near;
+    }
+    return mix(near, bilinear(offset + size.x * size.y, mip_size(size), uv), blend);
+}
+
+// Anisotropic: trilinear taps along the footprint's longer axis.
+vec4 texture_footprint(uvec3 layout_data, vec2 uv) {
+    vec2 size = vec2(layout_data.yz);
+    float along_x = length(footprint_x * size);
+    float along_y = length(footprint_y * size);
+    float major = max(along_x, along_y);
+    float taps = clamp(ceil(major / max(min(along_x, along_y), 1e-6)), 1.0, MAX_ANISOTROPY);
+    float lod = log2(max(major / taps, 1e-6));
+    if (taps == 1.0) {
+        return texture_lod(layout_data, uv, lod);
+    }
+    vec2 axis = along_x > along_y ? footprint_x : footprint_y;
+    vec4 sum = vec4(0.0);
+    for (float tap = 0.5; tap < taps; tap += 1.0) {
+        sum += texture_lod(layout_data, uv + axis * (tap / taps - 0.5), lod);
+    }
+    return sum / taps;
+}
+
+// An isotropic footprint of a cone width wide, met at cosine, on a surface
+// with a local normal.
+void cone_footprint(int surface, vec3 local_normal, float width, float cosine) {
+    vec3 axis = abs(local_normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 first = normalize(cross(axis, local_normal));
+    vec3 second = cross(local_normal, first);
+    float stretch = width / sqrt(max(cosine, 0.05));
+    vec3 u = triangles[surface + 1].xyz;
+    vec3 v = triangles[surface + 2].xyz;
+    footprint_x = vec2(dot(u, first), dot(v, first)) * stretch;
+    footprint_y = vec2(dot(u, second), dot(v, second)) * stretch;
+}
+
+// The camera ray's footprint: how the hit moves on its plane from one pixel
+// to the next (ray differentials), for the unnormalized ray direction.
+void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric, uvec2 size) {
+    float facing = dot(geometric, ray);
+    if (abs(facing) < 1e-6) {
+        return;
+    }
+    float along = distance / length(ray);
+    vec3 step_x = right.xyz * (2.0 / float(size.x));
+    vec3 step_y = -up.xyz * (2.0 / float(size.y));
+    vec3 moved_x = hit_to_local * (along * (step_x - ray * (dot(geometric, step_x) / facing)));
+    vec3 moved_y = hit_to_local * (along * (step_y - ray * (dot(geometric, step_y) / facing)));
+    vec3 u = triangles[surface + 1].xyz;
+    vec3 v = triangles[surface + 2].xyz;
+    footprint_x = vec2(dot(u, moved_x), dot(v, moved_x));
+    footprint_y = vec2(dot(u, moved_y), dot(v, moved_y));
 }
 
 vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
@@ -173,7 +268,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     tangent = normalize(tangent) * sign(dot(tangent, u));
     vec3 bitangent = cross(geometric, tangent);
     bitangent *= sign(dot(bitangent, v));
-    vec3 texel = texture_pixel(layout_data, surface_uv(surface, local_point)).rgb;
+    vec3 texel = texture_footprint(layout_data, surface_uv(surface, local_point)).rgb;
     // Q2RTX stores tangent-space X and Y biased to [0, 1] and Z unsigned.
     vec3 mapped = tangent * (texel.x * 2.0 - 1.0)
                 + bitangent * (texel.y * 2.0 - 1.0)
@@ -200,17 +295,21 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
         return SHADOW_ONLY_HIT;
     }
     int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
-    geometric = normalize(triangles[surface].xyz);
+    vec3 local_geometric = normalize(triangles[surface].xyz);
+    mat3 transform = mat3(1.0);
     if (instance_offset == 0) {
         local_point = origin + direction * distance;
-        normal = mapped_normal(surface, local_point, geometric);
     } else {
         local_point = rayQueryGetIntersectionObjectRayOriginEXT(query, true)
                     + rayQueryGetIntersectionObjectRayDirectionEXT(query, true) * distance;
-        mat3 transform = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
-        normal = transform * mapped_normal(surface, local_point, geometric);
-        geometric = transform * geometric;
+        transform = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
     }
+    // the instances only turn and move (no scale): the inverse is the transpose
+    hit_to_local = transpose(transform);
+    geometric = transform * local_geometric;
+    cone_footprint(surface, local_geometric, cone_width + cone_spread * distance,
+                   abs(dot(geometric, direction)));
+    normal = transform * mapped_normal(surface, local_point, local_geometric);
     if (dot(geometric, direction) > 0.0) {
         geometric = -geometric;
         normal = -normal;
@@ -228,7 +327,7 @@ bool occluded(vec3 origin, vec3 direction, float limit) {
 }
 
 vec3 texture_color(uvec3 layout_data, vec2 uv) {
-    return pow(texture_pixel(layout_data, uv).rgb, vec3(2.2));
+    return pow(texture_footprint(layout_data, uv).rgb, vec3(2.2));
 }
 
 vec3 albedo(int surface, vec3 point) {
@@ -399,6 +498,9 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, inout uint s
     );
 }
 
+// the camera's: the angle between pixels, and the primary hit's footprint width
+float pixel_angle = 0.0;
+
 vec4 reflect_material(
     int surface, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
     inout vec3 diffuse_color, inout uint seed
@@ -408,15 +510,16 @@ vec4 reflect_material(
     vec2 uv = surface_uv(surface, local_point);
     float metallic = settings.w;
     if (normal_map.y != 0u) {
-        metallic = max(metallic, clamp(texture_pixel(normal_map, uv).a * settings.y, 0.0, 1.0));
+        metallic = max(metallic,
+                       clamp(texture_footprint(normal_map, uv).a * settings.y, 0.0, 1.0));
     }
     if (metallic <= 0.0 && settings.x <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
     vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
     vec3 f0 = mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
-    float roughness = max(texture_pixel(floatBitsToUint(triangles[surface + 3].xyz), uv).a,
-                          settings.z);
+    float roughness = max(
+        texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv).a, settings.z);
     float no_v = dot(normal, view);
     if (no_v <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
@@ -448,6 +551,7 @@ vec4 reflect_material(
     // GGX BRDF times cosine, divided by the reflected-ray sampling density.
     float weight = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared)
                  * vo_h / max(1e-4, no_v * dot(normal, half_vector));
+    cone_spread = pixel_angle + roughness * roughness;
     vec3 radiance = reflected_lighting(point, geometric, direction, seed);
     return vec4(max(direct + radiance * schlick(f0, vo_h) * min(weight, 4.0), vec3(0.0)), roughness);
 }
@@ -461,11 +565,14 @@ void main() {
     uint index = pixel.y * size.x + pixel.x;
     vec2 jitter = vec2(previous_origin.w, previous_forward.w);
     vec2 sample_position = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    vec3 direction = normalize(forward_height.xyz + right.xyz * sample_position.x
-                                                  - up.xyz * sample_position.y);
+    vec3 ray = forward_height.xyz + right.xyz * sample_position.x - up.xyz * sample_position.y;
+    vec3 direction = normalize(ray);
     vec3 origin = origin_width.xyz;
     float distance;
     vec3 local_point, normal, geometric;
+    pixel_angle = 2.0 * length(up.xyz) / float(size.y);
+    cone_width = 0.0;
+    cone_spread = pixel_angle;
     int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal, geometric);
     vec3 lighting = sky(direction);
     vec3 color = vec3(1.0);
@@ -476,6 +583,8 @@ void main() {
     vec4 reflection = vec4(0.0, 0.0, 0.0, -1.0);
     if (surface >= 0) {
         point = origin + direction * distance;
+        camera_footprint(surface, ray, distance, geometric, size);
+        vec2 primary_x = footprint_x, primary_y = footprint_y;
         color = albedo(surface, local_point);
         guide = vec4(geometric, distance);
         emission = emitted_color(surface, local_point, color);
@@ -487,6 +596,10 @@ void main() {
         uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
         // The spatial filter handles moving frames that cannot reuse old lighting.
         int sample_count = (history_info.x == 2.0 || history_info.w != 0.0) ? 2 : 4;
+        // the bounces' cones start as wide as the pixel, and spread widely:
+        // their albedo is averaged over many samples anyway
+        cone_width = distance * pixel_angle;
+        cone_spread = 0.1;
         for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
             direct += polygon_lighting(point, normal, geometric, seed);
             vec3 bounce = cosine_direction(normal, seed);
@@ -509,6 +622,8 @@ void main() {
         lighting = max(vec3(0.0), (direct + indirect) / float(sample_count)
                                                + dynamic_lighting(point, normal, geometric));
         if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+            footprint_x = primary_x;
+            footprint_y = primary_y;
             reflection = reflect_material(surface, local_point, point, normal, geometric,
                                           -direction, color, seed);
         }

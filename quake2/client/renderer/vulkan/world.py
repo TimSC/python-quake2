@@ -26,7 +26,6 @@ from quake2.client.renderer.vulkan.alias import (
     SHADOW_ONLY_INSTANCE,
     AliasGeometry,
     AliasShadow,
-    alias_triangles,
     load_alias_geometry,
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
@@ -34,6 +33,7 @@ from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
 from quake2.client.renderer.vulkan.query import create_query_pipelines, dispatch_query
+from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
 from quake2.client.scene import MAX_DLIGHTS, MAX_ENTITIES, DynamicLight
 from quake2.shared.vectors import angle_vectors
 
@@ -53,6 +53,18 @@ ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
 ALIAS_TEXTURE_BYTES = 4 * 1024 * 1024
 
 type TextureDescriptor = tuple[int, int, int]
+
+
+def atlas_texels(pixels: np.ndarray) -> np.ndarray:
+    """A texture's texels as the atlas holds them: RGBA packed in little
+    endian words, rows top first, each mipmap after the last down to 1x1
+    (world.comp finds the levels from the width and height)."""
+    if pixels.shape[2] == 3:
+        pixels = np.dstack((pixels, np.full(pixels.shape[:2], 255, dtype=pixels.dtype)))
+    rgba = np.ascontiguousarray(pixels, dtype=np.uint8)
+    height, width = rgba.shape[:2]
+    levels = mip_chain(rgba, mip_levels(width, height))
+    return np.concatenate([np.ascontiguousarray(level).view("<u4").ravel() for level in levels])
 type SkinLoader = Callable[[str], np.ndarray | None]
 
 
@@ -120,15 +132,10 @@ def _world_data(
         if pixels is None:
             return 0, 0, 0
         height, width = pixels.shape[:2]
-        channels = pixels.astype(np.uint32)
-        alpha = channels[..., 3] if channels.shape[2] == 4 else 255
-        texels.append(
-            (channels[..., 0] | channels[..., 1] << 8 | channels[..., 2] << 16 | alpha << 24)
-            .astype("<u4")
-            .ravel(),
-        )
+        packed = atlas_texels(pixels)
+        texels.append(packed)
         descriptor = (next_offset, width, height)
-        next_offset += width * height
+        next_offset += len(packed)
         return descriptor
 
     material_indices = np.concatenate([mesh.material_indices for mesh in meshes])
@@ -460,11 +467,12 @@ class WorldTracer:
         if name not in self.skin_layouts:
             pixels = self.load_skin(name)
             self.skin_layouts[name] = None
-            if pixels is not None and self.texture_end + pixels.nbytes <= self.textures.size:
-                height, width = pixels.shape[:2]
-                end = self.texture_end + pixels.nbytes
+            packed = atlas_texels(pixels) if pixels is not None else None
+            if packed is not None and self.texture_end + packed.nbytes <= self.textures.size:
+                height, width = pixels.shape[:2]  # type: ignore[union-attr]
+                end = self.texture_end + packed.nbytes
                 with self.textures.mapped() as mapped:
-                    mapped[self.texture_end : end] = pixels.tobytes()
+                    mapped[self.texture_end : end] = packed.tobytes()
                 self.skin_layouts[name] = self.texture_end // 4, width, height
                 self.texture_end = end
         return self.skin_layouts[name]
@@ -483,7 +491,7 @@ class WorldTracer:
         if not aliases:
             self.alias_surface_data = b""
             return b"", ()
-        keys = [(id(pose.model), pose.vertices) for pose in aliases]
+        keys = [(id(pose.mesh), pose.vertices) for pose in aliases]
         requested = set(keys)
         available: dict[int, list[tuple[int, bytes]]] = {}
         for key in self.alias_geometry.keys() - requested:
@@ -514,7 +522,7 @@ class WorldTracer:
             material_key = key, pose.skin
             if material_key not in surface_offsets:
                 texture = self._alias_texture(pose.skin)
-                count = len(alias_triangles(pose.model)) if texture is not None else 0
+                count = len(pose.mesh.indices) if texture is not None else 0
                 end = surface_count + count
                 if (
                     texture is not None

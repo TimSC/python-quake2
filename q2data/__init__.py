@@ -20,6 +20,7 @@ from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
 from q2data.image import Image
 from q2data.md2 import Md2, load_md2, write_md2
+from q2data.md3 import Md3, load_md3, write_md3
 from q2data.miptex import MipTexture, load_m8, load_m32, write_m8, write_m32
 from q2data.pcx import load_palette, load_pcx, write_pcx
 from q2data.pictures import load_picture
@@ -38,6 +39,7 @@ __all__ = [
     "FormatError",
     "Image",
     "Md2",
+    "Md3",
     "MipTexture",
     "PakArchive",
     "Sp2",
@@ -51,6 +53,7 @@ __all__ = [
     "load_m8",
     "load_m32",
     "load_md2",
+    "load_md3",
     "load_palette",
     "load_pcx",
     "load_picture",
@@ -64,6 +67,7 @@ __all__ = [
     "write_m8",
     "write_m32",
     "write_md2",
+    "write_md3",
     "write_pak",
     "write_pcx",
     "write_sp2",

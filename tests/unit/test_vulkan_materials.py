@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 
 from q2data.archives import ZipArchive, write_zip
-from quake2.client.renderer.vulkan.materials import RtxMaterials, parse_materials
+from quake2.client.renderer.vulkan.materials import MaterialKind, RtxMaterials, parse_materials
 
 
 def test_grouped_materials_and_comments() -> None:
@@ -79,11 +79,12 @@ def test_override_uses_stock_wal_dimensions_for_texture_coordinates() -> None:
         )
     np.testing.assert_array_equal(triangles[0, 1:3], bsp.texinfo["vecs"][0] / 4)
     np.testing.assert_array_equal(triangles[0, 3, :3].view("<u4"), [1, 16, 8])
-    np.testing.assert_array_equal(triangles[0, 4, :3].view("<u4"), [129, 16, 8])
+    # each after the last and its mipmaps (128 + 32 + 8 + 2 + 1 texels)
+    np.testing.assert_array_equal(triangles[0, 4, :3].view("<u4"), [172, 16, 8])
     assert triangles[0, 3, 3] == 2 and triangles[0, 0, 3] == 2
-    np.testing.assert_array_equal(triangles[0, 5, :3].view("<u4"), [257, 16, 8])
+    np.testing.assert_array_equal(triangles[0, 5, :3].view("<u4"), [343, 16, 8])
     assert triangles[0, 5, 3] == 0.25
-    assert texels.size == 385
+    assert texels.size == 1 + 3 * 171
 
 
 def test_normal_map_downsampling_keeps_rgb_when_metalness_is_zero() -> None:
@@ -106,6 +107,13 @@ def test_specular_fields_keep_roughness_sentinel_and_chrome_kind() -> None:
     shiny = materials["textures/shiny"]
     assert shiny.chrome and shiny.metalness_factor == 0.6
     assert shiny.roughness_override == 0.15
+    assert ordinary.kind is MaterialKind.REGULAR and shiny.kind is MaterialKind.CHROME
+
+
+def test_the_kinds_of_model_skins() -> None:
+    materials = parse_materials(b"models/flash:\n\tkind invisible\nmodels/odd:\n\tkind NOSUCH\n")
+    assert materials["models/flash"].kind is MaterialKind.INVISIBLE
+    assert materials["models/odd"].kind is MaterialKind.REGULAR
 
 
 def test_packed_atlas_retains_roughness_and_metalness() -> None:
@@ -138,6 +146,20 @@ def test_packed_atlas_retains_roughness_and_metalness() -> None:
             [world_mesh(bsp)],
             RtxMaterials(overrides, "base1"),
         )
-    assert texels[1] >> 24 == 32
-    assert texels[17] >> 24 == 192
+    base, normals = (surfaces[0, index, :3].view("<u4") for index in (3, 5))
+    assert texels[base[0]] >> 24 == 32
+    assert texels[normals[0]] >> 24 == 192
     np.testing.assert_array_equal(surfaces[0, 6], [1.0, 0.5, 0.25, 0.0])
+
+
+def test_the_atlas_holds_each_texture_with_its_mipmaps() -> None:
+    from quake2.client.renderer.vulkan.world import atlas_texels
+
+    rgb = np.zeros((2, 4, 3), dtype=np.uint8)
+    rgb[:, :2] = (200, 100, 0)
+    packed = atlas_texels(rgb)
+
+    assert len(packed) == 8 + 2 + 1  # 4x2, 2x1, 1x1
+    assert packed[0] == 0xFF000000 | 100 << 8 | 200  # RGBA bytes, opaque
+    assert packed[8] == packed[0] and packed[9] == 0xFF000000  # halves averaged
+    assert packed[10] == 0xFF000000 | 50 << 8 | 100

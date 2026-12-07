@@ -1,15 +1,25 @@
 """The RTX shadow pose uses the model's existing GL3 interpolation."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from q2data.md2 import write_md2
-from quake2.client.renderer.files.models import load_md2
+from q2data.md3 import write_md3
+from quake2.client.renderer.files.models import MeshModel, load_md2, load_md3
 from quake2.client.renderer.gl3.entities import entity_matrix
+from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.mesh import frame_lerp, lerp_vertices
-from quake2.client.renderer.vulkan.alias import alias_shadow, alias_surfaces, alias_triangles
+from quake2.client.renderer.vulkan.alias import (
+    alias_mesh,
+    alias_shadow,
+    alias_surfaces,
+    part_shadows,
+)
+from quake2.client.renderer.vulkan.materials import MaterialKind
 from quake2.client.scene import Entity
-from tests.q2data.builders import cube_model
+from tests.q2data.builders import cube_model, md3_model
 
 
 def test_alias_shadow_matches_gl3_pose_and_rotation() -> None:
@@ -56,7 +66,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     model = load_md2("*test", write_md2(cube_model()), [None], lambda *_: None)
     assert model is not None
     pose = alias_shadow(Entity(), model)
-    triangles = alias_triangles(model)
+    triangles = np.asarray(fan_strip_triangles(model.glcmds_counts)).reshape(-1, 3)
     positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     points = positions[model.glcmds_xyz[triangles]]
     for stride in (6, 7):
@@ -72,8 +82,6 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
 
 
 def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() -> None:
-    from types import SimpleNamespace
-
     from quake2.client.renderer.shared import Model, ModelType
     from quake2.client.renderer.vulkan.traced import TracedWorld
     from quake2.client.scene import RefDef
@@ -110,7 +118,7 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
     )
 
     poses = TracedWorld._alias_shadows(settings, refdef, 0)
-    assert len(poses) == 1 and poses[0].model is header
+    assert len(poses) == 1 and poses[0].mesh is alias_mesh(header)
     settings.alias_shadows.value = 0
     assert not TracedWorld._alias_shadows(settings, refdef, 0)
     model.skins[0] = SimpleNamespace(name="models/test/skin.pcx", has_alpha=True)
@@ -145,3 +153,64 @@ def test_traced_alias_depth_precedes_rasterized_opaque_entities(
     renderer.draw_opaque_entities([raster, traced])
 
     assert events == [(False,) * 4, id(traced), (True,) * 4, id(raster)]
+
+
+def _mesh_model() -> MeshModel:
+    images = {}
+
+    def find_image(name: str, _kind: object) -> object:
+        return images.setdefault(name, SimpleNamespace(name=name))
+
+    model = load_md3("*test", write_md3(md3_model(frames=2)), find_image)
+    assert model is not None
+    return model
+
+
+def test_an_md3s_meshes_are_posed_as_an_md2_is() -> None:
+    model = _mesh_model()
+    entity = Entity(angles=np.array([20, 35, 10], dtype=np.float32),
+                    origin=np.array([40, 5, 2], dtype=np.float32),
+                    oldorigin=np.array([38, 0, 1], dtype=np.float32),
+                    frame=1, oldframe=0, backlerp=0.25)
+    top, bottom = part_shadows(entity, model)
+
+    move, front, back = frame_lerp(entity, model.frames[1], model.frames[0], 0.25)
+    part = model.parts[0]
+    expected = move + part.points[0] * back + part.points[1] * front
+    np.testing.assert_allclose(np.frombuffer(top.vertices, "<f4").reshape(-1, 3), expected)
+    assert top.transform == alias_shadow(entity, load_md2(
+        "*test", write_md2(cube_model()), [None], lambda *_: None)).transform
+    assert bottom.mesh.indices.tolist() == [[0, 2, 1]]
+    np.testing.assert_array_equal(bottom.mesh.texcoords[0], part_texcoords(model, 1, (0, 2, 1)))
+
+    # one frame shows: its positions, unlerped
+    still = np.frombuffer(part_shadows(Entity(frame=1, oldframe=1), model)[0].vertices, "<f4")
+    np.testing.assert_allclose(still.reshape(-1, 3)[2], (16.5 + 0.5,) * 2 + (0.5 + 0.5,))
+
+
+def part_texcoords(model: MeshModel, part: int, corners: tuple[int, ...]) -> np.ndarray:
+    return model.parts[part].texcoords[list(corners)]
+
+
+@pytest.mark.parametrize(("kinds", "traced", "primary"), [
+    ({}, ["models/test/top.tga", "models/test/a.tga"], True),
+    ({"models/test/a": MaterialKind.INVISIBLE}, ["models/test/top.tga"], True),
+    ({"models/test/a": MaterialKind.GLASS}, ["models/test/top.tga"], False),
+])
+def test_an_md3s_meshes_are_traced_by_their_materials(
+        kinds: dict[str, MaterialKind], traced: list[str], primary: bool) -> None:
+    from quake2.client.renderer.shared import Model, ModelType
+    from quake2.client.renderer.vulkan.traced import TracedWorld
+    from quake2.client.scene import RefDef
+
+    entity = Entity(model=Model(type=ModelType.ALIAS, extra_data=_mesh_model()))
+    settings = SimpleNamespace(
+        alias_shadows=SimpleNamespace(value=0),
+        cvars=SimpleNamespace(r_drawentities=SimpleNamespace(value=1)),
+        notexture=None,
+        material_kind=lambda image: kinds.get(image.name[:-4], MaterialKind.REGULAR),
+    )
+    poses = TracedWorld._alias_shadows(settings, RefDef(entities=[entity], num_entities=1), 2)
+
+    assert [pose.skin for pose in poses] == traced
+    assert all(pose.primary is primary for pose in poses)

@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import PurePosixPath
 
 import numpy as np
@@ -12,6 +13,21 @@ from q2data.pictures import load_picture
 
 # Bound the packed storage-buffer atlas while retaining more detail than WALs.
 MAX_TEXTURE_EDGE = 512
+
+
+class MaterialKind(StrEnum):
+    """The kinds a Q2RTX material file names (material.c's)."""
+
+    REGULAR = "REGULAR"
+    CHROME = "CHROME"
+    GLASS = "GLASS"
+    WATER = "WATER"
+    LAVA = "LAVA"
+    SKY = "SKY"
+    SLIME = "SLIME"
+    INVISIBLE = "INVISIBLE"
+    SCREEN = "SCREEN"
+    CAMERA = "CAMERA"
 
 
 @dataclass(slots=True)
@@ -30,6 +46,7 @@ class Material:
     metalness_factor: float = 1.0
     specular_factor: float = 1.0
     chrome: bool = False
+    kind: MaterialKind = MaterialKind.REGULAR
 
 
 def parse_materials(data: bytes) -> dict[str, Material]:
@@ -76,6 +93,8 @@ def parse_materials(data: bytes) -> dict[str, Material]:
                 setattr(current, key, factor)
         elif key == "kind":
             current.chrome = value.upper() in {"CHROME", "CHROME_MODEL"}
+            if value.upper() in MaterialKind:
+                current.kind = MaterialKind(value.upper())
         elif key == "bsp_radiance" and value in {"0", "1"}:
             current.bsp_radiance = value == "1"
     return definitions

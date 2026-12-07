@@ -14,9 +14,11 @@ class Models:
     """The renderer's methods: Registering and loading the models."""
 
     def make_model_cache(self, subdivide_surface: Callable[[Any, Any], None],
-                         build_polygon: Callable[[Any, Any], None]) -> model_cache.ModelCache:
+                         build_polygon: Callable[[Any, Any], None],
+                         md3: bool = False) -> model_cache.ModelCache:
         """The model cache, loading with the renderer's images and lightmaps,
-        and its way of cutting up the warps and making the polygons."""
+        and its way of cutting up the warps and making the polygons (md3: an
+        .md2's .md3 in its place)."""
         return model_cache.ModelCache(model_cache.ModelHooks(
             find_image=self.find_image,
             notexture=lambda: self.notexture,
@@ -29,6 +31,7 @@ class Models:
             load_file=lambda name: self.ri.load_file(name),
             free_file=lambda buf: self.ri.free_file(buf),
             cvar_get=lambda *args: self.ri.cvar_get(*args),
+            md3=md3,
         ))
 
     def init_models(self) -> None:

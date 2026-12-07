@@ -1,5 +1,6 @@
 """The model loading both renderers share (Yamagi's files/models.c): MD2 and
-SP2 models in the form the renderers draw, the BSP lumps that go into a brush
+SP2 models in the form the renderers draw (and MD3 models, which vkpt loads in
+place of an MD2 as Q2RTX does), the BSP lumps that go into a brush
 model the same way in each, and finding a point's leaf.
 
 The files are parsed by q2data; this checks the engine's limits and builds the
@@ -17,6 +18,7 @@ import numpy as np
 from q2data import FormatError
 from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
+from q2data import md3 as q2md3
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import images
@@ -63,6 +65,49 @@ class AliasModel:
     glcmds_st: np.ndarray
     glcmds_xyz: np.ndarray
     glcmds_tris: Any = None
+    traced: Any = None  # the ray tracer's cache of the triangles
+
+
+@dataclass(slots=True)
+class MeshFrame:
+    """One frame of an MD3 model. GL3's frame lerp (mesh.frame_lerp) takes
+    its translate and scale as an MD2 frame's."""
+
+    translate: np.ndarray
+    scale: np.ndarray  # the int16 positions times this
+    mins: np.ndarray
+    maxs: np.ndarray
+
+
+@dataclass(slots=True)
+class MeshPart:
+    """One mesh of an MD3 model, with its own skins.
+
+    The triangles keep the file's order, which winds as an MD2's GL command
+    triangles do. `traced` is the ray tracer's cache of the triangles.
+    """
+
+    name: str
+    skin_names: list[str]
+    skins: list[Any]  # the images, by skin number
+    triangles: np.ndarray  # (num_tris, 3) vertex indices
+    texcoords: np.ndarray  # (num_verts, 2) float32
+    points: np.ndarray  # (num_frames, num_verts, 3) float32: the int16 positions
+    normals: np.ndarray  # (num_frames, num_verts, 3) float32 unit vectors
+    traced: Any = None
+
+    @property
+    def num_verts(self) -> int:
+        return self.points.shape[1]
+
+
+@dataclass(slots=True)
+class MeshModel:
+    """An MD3 model: meshes animated by the same frames."""
+
+    num_frames: int
+    frames: list[MeshFrame]
+    parts: list[MeshPart]
 
 
 @dataclass(slots=True)
@@ -140,6 +185,26 @@ def load_md2(name: str, data: bytes, skins: list[Any], find_image: FindImage) ->
         glcmds_xyz=np.array(xyz, dtype=np.intp))
 
 
+def load_md3(name: str, data: bytes, find_image: FindImage) -> MeshModel | None:
+    """An MD3 model with its meshes' skins; None (with a message) if it can't
+    be read."""
+    try:
+        md3 = q2md3.load_md3(data)
+    except FormatError as err:
+        printing.printf("%s: model %s %s\n", "Mod_LoadMD3", name, str(err))
+        return None
+    scale = np.full(3, q2md3.XYZ_SCALE, dtype=np.float32)
+    frames = [MeshFrame(frame.translate, scale, frame.mins, frame.maxs) for frame in md3.frames]
+    parts = [MeshPart(
+        mesh.name, mesh.skins,
+        [find_image(skin, ref_shared.ImageType.SKIN) for skin in mesh.skins],
+        mesh.triangles.astype(np.intp), mesh.texcoords,
+        mesh.vertices["position"].astype(np.float32),
+        q2md3.decode_normals(mesh.vertices["normal"]),
+    ) for mesh in md3.meshes]
+    return MeshModel(len(frames), frames, parts)
+
+
 def _decode_glcmds(words: np.ndarray) -> tuple[list[float], list[int],
                                                 list[tuple[float, float]], list[int]]:
     """The GL commands: ints, with the texture coordinates as floats punned
@@ -197,6 +262,10 @@ def reload_skins(skins: list[Any], find_image: FindImage, model: Any) -> int:
     if isinstance(model, AliasModel):
         for i in range(model.num_skins):
             skins[i] = find_image(model.skin_names[i], ref_shared.ImageType.SKIN)
+        return model.num_frames
+    if isinstance(model, MeshModel):
+        for part in model.parts:
+            part.skins = [find_image(skin, ref_shared.ImageType.SKIN) for skin in part.skin_names]
         return model.num_frames
     return 0
 

@@ -1,7 +1,7 @@
 """The renderers' model cache and brush model loading, shared by gl1 and gl3.
 
 ``ModelCache`` keeps the loaded models (slot 0 is always the world), loads
-MD2, SP2 and BSP models into the renderer's model structures, and handles
+MD2, SP2 and BSP models (and MD3, for vkpt) into the renderer's model structures, and handles
 registration (which models and images a level still uses). What differs
 between the renderers (their model and surface classes, images, warp
 surfaces and lightmaps) comes in through ``ModelHooks``.
@@ -20,6 +20,7 @@ import numpy as np
 from q2data import FormatError
 from q2data import bsp as q2bsp
 from q2data import md2 as q2md2
+from q2data import md3 as q2md3
 from q2data import sp2 as q2sp2
 from quake2.client.renderer import shared as ref_shared
 from quake2.client.renderer.files import models, pvs
@@ -54,6 +55,8 @@ class ModelHooks:
     load_file: Callable[[str], tuple[int, Any]]
     free_file: Callable[[Any], None]
     cvar_get: Callable[[str, str, int], Any]
+    # Q2RTX's vkpt: load an .md2's .md3, where there is one, in its place
+    md3: bool = False
 
 
 class ModelCache:
@@ -180,7 +183,7 @@ class ModelCache:
         mod = self.known[slot]
         mod.name = name
 
-        length, buf = self.hooks.load_file(name)
+        length, buf = self._load_model_file(name)
         if buf is None:
             if crash:
                 _error(f"Mod_ForName: {name} not found")
@@ -188,7 +191,14 @@ class ModelCache:
             return None
 
         ident = bytes(buf[:4])
-        if ident in (q2md2.MD2_IDENT, q2sp2.SP2_IDENT):
+        if ident == q2md3.MD3_IDENT and self.hooks.md3:
+            mod.extra_data = models.load_md3(name, bytes(buf[:length]), self.hooks.find_image)
+            if mod.extra_data is None:
+                _error(f"Mod_ForName: Failed to load {name}")
+            mod.type = ModelType.ALIAS
+            mod.mins[:] = -32
+            mod.maxs[:] = 32
+        elif ident in (q2md2.MD2_IDENT, q2sp2.SP2_IDENT):
             loaders = models
             data = bytes(buf[:length])
             if ident == q2md2.MD2_IDENT:
@@ -211,6 +221,17 @@ class ModelCache:
         mod.extra_data_size = length  # the file size stands in for the C's hunk size
         self.hooks.free_file(buf)
         return mod
+
+    def _load_model_file(self, name: str) -> tuple[int, Any]:
+        """The file of a model: with md3, an .md2's .md3 if there is one (as
+        Q2RTX's MOD_ForName; it is loaded by its ident, as some of Q2RTX's
+        .md3 files hold MD2s)."""
+        stem, extension = name[:-4], name[-4:]
+        if self.hooks.md3 and extension == ".md2":
+            length, buf = self.hooks.load_file(stem + ".md3")
+            if buf is not None:
+                return length, buf
+        return self.hooks.load_file(name)
 
     def _load_brush_model(self, mod: Any, buffer: Any) -> None:
         if mod is not self.known[0]:

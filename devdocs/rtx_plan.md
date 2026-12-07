@@ -208,9 +208,12 @@ cinematics) in Vulkan, and takes screenshots. `rtx_intensity` (default
 1.5) is gl3_intensity's and gl3_intensity_2D's counterpart for everything
 it draws, gamma corrected by `vid_gamma` as GL3 does. The video menu
 offers it as **[Vulkan Path Tracer]**, with `rtx_intensity` and
-`rtx_scale` sliders. It is X11 only for now; elsewhere, or without a
-Vulkan ray-query driver, it fails to start and the client falls back to
-GL3:
+`rtx_scale` sliders. As Q2RTX's renderer does, it loads a model's `.md3`
+in place of its `.md2` where the game data has one (Q2RTX's media pack
+has the HD weapons and items). It needs an X11 window. Pyglet makes one
+under Wayland too, through XWayland, so Wayland needs no surface of its
+own. On Windows (no Win32 surface yet), or without a Vulkan ray-query
+driver, it fails to start and the client falls back to GL3:
 
 ```sh
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt +map base1
@@ -465,8 +468,55 @@ done
       increment's 134.7–135.0.
     - All 1,053 unit tests, mypy and Ruff passed, with the separate
       Q2RTX checkout excluded.
-- **Remaining.** For `vkpt`: Wayland and Windows surfaces. Then step 6:
-  smooth animated model normals,
+- **`vkpt`, fourth increment (step 6 begins): texture filtering and MD3
+  models.**
+  - *Texture filtering in the tracer.* The atlas keeps each texture with
+    its mip chain (`atlas_texels`; `world.comp` finds the levels from the
+    width and height). Texels are sampled trilinearly. The level of
+    detail comes from ray differentials for the camera's hits and from
+    ray cones for the bounces and reflections, the cone widened by the
+    surface's roughness. Up to four taps follow the footprint's long axis
+    (anisotropic). Q2RTX's 512-texel textures no longer sparkle at a
+    distance, which made them look "surreal".
+  - *MD3 models.* `q2data.md3` reads and writes Quake III's format,
+    checked as Q2PRO checks it. For `vkpt` only, the model cache loads an
+    `.md2`'s `.md3` in its place, by the file's ident as Q2RTX does:
+    33 of the pack's 54 `.md3` files hold MD2s. Each mesh has its own
+    skins, picked by `skinnum` as Q2RTX's `get_mesh_material`. The meshes
+    are lerped with GL3's frame formula. They are lit by the formula
+    GL3's shade-dot table was made with, applied to their own normals:
+    the normal's dot `d` with the yaw's vector tilted up, then `1 + d`,
+    or `1 + 0.3d` facing away. It matches the table to its rounding.
+    The tracer poses each mesh as it does an MD2 (`TracedMesh`).
+  - *Model materials.* The material files (`materials/baseq2.mat`, then
+    the map's) give the skins' kinds. As in Q2RTX, an INVISIBLE mesh
+    isn't drawn: the machine gun's muzzle-flash mesh. A GLASS mesh (the
+    health packs') is drawn blended at 0.3, standing in for Q2RTX's
+    refraction. A model with glass is left to the raster drawing; its
+    other meshes still cast traced shadows.
+  - *Verification.*
+    - Validated runs on DataRTX reported nothing. They drew all ten view
+      weapons (the HD models, hands included), the large and medium
+      health packs and the black hole, with `rtx_alias_models` 0 and 1.
+      The weapons' gold tint at base1's start is the room's light: GL3's
+      stock weapons are as gold there.
+    - All the pack's real MD3s load: positions within their frames'
+      bounds and unit normals. The writer keeps one layout, so files
+      that store a mesh's skins before its triangles, or junk after
+      their names' NULs, don't round-trip byte for byte, but their data
+      does.
+    - demo1 timedemos on the stock data: 133.4–138.5 fps with the
+      filtering. With MD3 support, in runs alternating with a copy of the
+      tree without it: 139.7 and 143.3 fps against 133.2–134.8 (a
+      first 124.0 overlapped another game instance). DataRTX:
+      120.7 fps.
+    - All 1,068 unit tests, mypy, Ruff and the q2data wheel
+      tests passed.
+- **Remaining.** For `vkpt`: a Win32 surface. Then the rest of step 6:
+  Q2RTX's sun and sky (`env/`, `maps/sky/*.obj`), HDR with tone mapping
+  and bloom, more bounces and the full A-SVGF denoiser, model materials
+  beyond their kinds (the emissive and normal maps), refraction for
+  glass, smooth animated model normals,
   full Q2RTX material and shader layouts, per-cluster light lists, the
   other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
   The C reference builds

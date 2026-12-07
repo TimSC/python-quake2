@@ -3,8 +3,8 @@ import struct
 import numpy as np
 import pytest
 
-from q2data import FormatError, md2, sp2
-from tests.q2data.builders import cube_model
+from q2data import FormatError, md2, md3, sp2
+from tests.q2data.builders import cube_model, md3_model
 
 
 def test_md2_round_trip():
@@ -89,3 +89,45 @@ def test_sp2_header_errors():
         sp2.load_sp2(b"ID")
     with pytest.raises(FormatError, match="not a sprite"):
         sp2.load_sp2(b"XXXX" + bytes(8))
+
+
+def test_md3_round_trip() -> None:
+    model = md3_model(frames=3)
+    data = md3.write_md3(model)
+    loaded = md3.load_md3(data)
+    assert loaded.name == "models/test/tris.md3"
+    assert [f.name for f in loaded.frames] == ["frame0", "frame1", "frame2"]
+    assert np.array_equal(loaded.frames[2].translate, model.frames[2].translate)
+    assert [(m.name, m.skins) for m in loaded.meshes] == [
+        ("top", ["models/test/top.tga"]), ("bottom", ["models/test/a.tga", "models/test/b.tga"])]
+    for a, b in zip(loaded.meshes, model.meshes, strict=True):
+        assert np.array_equal(a.triangles, b.triangles)
+        assert np.array_equal(a.texcoords, b.texcoords)
+        assert np.array_equal(a.vertices, b.vertices)
+    assert md3.write_md3(loaded) == data
+
+
+def test_md3_positions_and_normals() -> None:
+    top, bottom = md3_model().meshes
+    assert top.positions(1).tolist()[2] == [16.5, 16.5, 0.5]  # in 1/64 units, unscaled
+    assert np.allclose(top.normals(0), (0, 0, 1))
+    assert np.allclose(bottom.normals(0), (0, 0, -1), atol=1e-6)
+    # a quarter turn around z, a quarter turn down from +z: +y
+    assert np.allclose(md3.decode_normals(np.array((64, 64), np.uint8)), (0, 1, 0), atol=1e-6)
+
+
+def test_md3_checks() -> None:
+    data = md3.write_md3(md3_model())
+    with pytest.raises(FormatError, match="not an MD3"):
+        md3.load_md3(b"IDP2" + data[4:])
+    with pytest.raises(FormatError, match="wrong version"):
+        md3.load_md3(data[:4] + struct.pack("<i", 16) + data[8:])
+    with pytest.raises(FormatError, match="too short"):
+        md3.load_md3(data[:20])
+    with pytest.raises(FormatError, match="bad mesh size"):
+        md3.load_md3(data[:-4])  # the last mesh runs past the end
+
+    broken = md3_model()
+    broken.meshes[1].triangles[0, 1] = 3  # the triangle mesh has three vertices
+    with pytest.raises(FormatError, match="bad triangle index"):
+        md3.load_md3(md3.write_md3(broken))

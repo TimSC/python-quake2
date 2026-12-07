@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from q2data import bsp, md2
+from q2data import bsp, md2, md3
 from q2data.bsp import Bsp, Contents, PlaneType
 
 ROOM_HALF = 128      # the interior is [-128, 128] on every axis
@@ -178,6 +178,38 @@ def cube_model(frames: int = 2, skins: tuple[str, ...] = ("models/test/skin.pcx"
     glcmds.append(0)
     return md2.Md2(64, 64, list(skins), st, np.array(triangles, md2.TRIANGLE), frame_list,
                    np.array(glcmds, np.int32))
+
+
+def md3_model(frames: int = 2) -> md3.Md3:
+    """A two-mesh MD3: a square in the z = 0 plane facing up (skin
+    models/test/top.tga) and a triangle below it facing down (two skins).
+    Each frame moves the meshes up by a unit: half in the positions, half in
+    the frame's translate."""
+    square = np.array([(0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0)], np.float32)
+    below = np.array([(0, 0, -8), (0, 16, -8), (16, 0, -8)], np.float32)
+    up, down = np.array((0, 0), np.uint8), np.array((128, 0), np.uint8)
+    frame_list = []
+    meshes: list[tuple[str, list[str], np.ndarray, np.ndarray, np.ndarray]] = [
+        ("top", ["models/test/top.tga"], square, np.array([(0, 2, 1), (0, 3, 2)]), up),
+        ("bottom", ["models/test/a.tga", "models/test/b.tga"], below,
+         np.array([(0, 2, 1)]), down),
+    ]
+    vertices: list[list[np.ndarray]] = [[] for _ in meshes]
+    for f in range(frames):
+        translate = np.full(3, 0.5 * f, np.float32)
+        frame_list.append(md3.Md3Frame(np.array((0, 0, -8), np.float32) + translate + 0.5 * f,
+                                       np.array((16, 16, 0), np.float32) + translate + 0.5 * f,
+                                       translate, 12.0, f"frame{f}"))
+        for rows, (_, _, points, _, normal) in zip(vertices, meshes, strict=True):
+            row = np.zeros(len(points), md3.VERTEX)
+            row["position"] = np.round((points + 0.5 * f) / md3.XYZ_SCALE)
+            row["normal"] = normal
+            rows.append(row)
+    return md3.Md3(frame_list, [
+        md3.Md3Mesh(name, skins, triangles.astype(np.uint32),
+                    (points[:, :2] / 16).astype(np.float32), np.stack(rows))
+        for (name, skins, points, triangles, _), rows in zip(meshes, vertices, strict=True)
+    ], np.zeros((frames, 0), md3.TAG), "models/test/tris.md3")
 
 
 def gradient_palette() -> np.ndarray:

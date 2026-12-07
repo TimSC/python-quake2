@@ -3,8 +3,11 @@
 import pytest
 
 from quake2.client.renderer import model_cache, shared
-from q2data import bsp, md2
-from tests.q2data.builders import box_room, cube_model
+import numpy as np
+
+from q2data import bsp, md2, md3
+from quake2.client.renderer.files.models import AliasModel, MeshModel
+from tests.q2data.builders import box_room, cube_model, md3_model
 
 
 class Image:
@@ -16,7 +19,7 @@ class Image:
 class Renderer:
     """Records what the cache asked the renderer to do."""
 
-    def __init__(self, files: dict[str, bytes]) -> None:
+    def __init__(self, files: dict[str, bytes], md3: bool = False) -> None:
         self.files = files
         self.events: list[str] = []
         self.cache = model_cache.ModelCache(model_cache.ModelHooks(
@@ -29,7 +32,7 @@ class Renderer:
             build_polygon=lambda mod, surface: self.events.append("polygon"),
             end_lightmaps=lambda: self.events.append("end"),
             load_file=self.load, free_file=lambda buf: None,
-            cvar_get=lambda name, value, flags: type("Cvar", (), {"value": 0})()))
+            cvar_get=lambda name, value, flags: type("Cvar", (), {"value": 0})(), md3=md3))
         self.cache.init()
 
     def load(self, name: str):
@@ -89,3 +92,29 @@ def test_modellist(renderer, monkeypatch):
     assert printed[-2].startswith("Total resident: ")
     # as Yamagi, the world isn't counted: only registering marks a model in use
     assert printed[-1] == "Used 1 of 1 models, has free space.\n"
+
+
+@pytest.mark.parametrize("md3_wanted", [False, True])
+def test_an_md2s_md3_is_loaded_in_its_place_only_for_vkpt(md3_wanted):
+    renderer = Renderer({"models/cube/tris.md2": md2.write_md2(cube_model()),
+                         "models/cube/tris.md3": md3.write_md3(md3_model(frames=3))},
+                        md3=md3_wanted)
+    model = renderer.cache.register("models/cube/tris.md2", None)
+
+    assert model.name == "models/cube/tris.md2" and model.type == shared.ModelType.ALIAS
+    if not md3_wanted:
+        assert isinstance(model.extra_data, AliasModel)
+        return
+    mesh_model = model.extra_data
+    assert isinstance(mesh_model, MeshModel) and model.num_frames == 3
+    top, bottom = mesh_model.parts
+    assert [image.name for image in bottom.skins] == ["models/test/a.tga", "models/test/b.tga"]
+    assert top.points.shape == (3, 4, 3) and top.points[1, 2].tolist() == [16.5 * 64] * 2 + [32]
+    assert np.allclose(bottom.normals[0], (0, 0, -1), atol=1e-6)
+    assert mesh_model.frames[1].scale.tolist() == [1 / 64] * 3
+
+
+def test_an_md3_named_file_holding_an_md2_is_loaded_as_one():
+    renderer = Renderer({"models/cube/tris.md3": md2.write_md2(cube_model())}, md3=True)
+    model = renderer.cache.register("models/cube/tris.md2", None)
+    assert isinstance(model.extra_data, AliasModel)
