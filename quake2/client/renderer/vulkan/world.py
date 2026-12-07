@@ -387,8 +387,12 @@ class WorldTracer:
 
         usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
         with vulkan_errors(vk), ExitStack() as resources:
+            # read back by the preview, copied into a texture by the native renderer
             output = resources.enter_context(
-                allocate_buffer(device, output_pixels * 4, usage, host_visible=True),
+                allocate_buffer(
+                    device, output_pixels * 4, usage | vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                    host_visible=True,
+                ),
             )
             history = [
                 resources.enter_context(allocate_buffer(device, history_size, usage))
@@ -596,6 +600,27 @@ class WorldTracer:
         aliases: Sequence[AliasShadow] = (),
     ) -> bytes:
         """Trace a camera view and return tightly packed RGBA bytes."""
+        self.trace(camera, lights, denoise=denoise, reflections=reflections, brushes=brushes,
+                   aliases=aliases)
+        return self.read_output()
+
+    def read_output(self) -> bytes:
+        """The last traced frame's RGBA bytes."""
+        with vulkan_errors(self.device.vk), self.output.mapped() as mapped:
+            return bytes(mapped[:])
+
+    def trace(
+        self,
+        camera: PreviewCamera,
+        lights: Sequence[DynamicLight] = (),
+        *,
+        denoise: bool = True,
+        reflections: bool = True,
+        brushes: Sequence[BrushInstance] = (),
+        aliases: Sequence[AliasShadow] = (),
+    ) -> None:
+        """Trace a camera view into the output buffer (RGBA rows of
+        output_size), finished when this returns."""
         with vulkan_errors(self.device.vk):
             scene_changed = self._update_instances(brushes, aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
@@ -650,5 +675,3 @@ class WorldTracer:
             self.history_count = self.history_count + 1 if stationary else 1
             self.history_buffer = 1 - self.history_buffer
             self.sample_index = (self.sample_index + 1) % 65536
-        with vulkan_errors(self.device.vk), self.output.mapped() as mapped:
-            return bytes(mapped[:])

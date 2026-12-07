@@ -75,11 +75,12 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
     from types import SimpleNamespace
 
     from quake2.client.renderer.shared import Model, ModelType
-    from quake2.client.renderer.vulkan.main import PreviewRenderer
+    from quake2.client.renderer.vulkan.traced import TracedWorld
     from quake2.client.scene import RefDef
     from quake2.shared.effects import (
         RF_BEAM,
         RF_DEPTHHACK,
+        RF_FULLBRIGHT,
         RF_NOSHADOW,
         RF_SHELL_RED,
         RF_TRANSLUCENT,
@@ -104,23 +105,25 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
     )
     settings = SimpleNamespace(
         alias_shadows=SimpleNamespace(value=1),
-        alias_models=SimpleNamespace(value=0),
         cvars=SimpleNamespace(r_drawentities=SimpleNamespace(value=1)),
         notexture=None,
     )
 
-    poses = PreviewRenderer._alias_shadows(settings, refdef)
+    poses = TracedWorld._alias_shadows(settings, refdef, 0)
     assert len(poses) == 1 and poses[0].model is header
     settings.alias_shadows.value = 0
-    assert not PreviewRenderer._alias_shadows(settings, refdef)
+    assert not TracedWorld._alias_shadows(settings, refdef, 0)
     model.skins[0] = SimpleNamespace(name="models/test/skin.pcx", has_alpha=True)
-    settings.alias_models.value = 1
-    poses = PreviewRenderer._alias_shadows(settings, refdef)
+    poses = TracedWorld._alias_shadows(settings, refdef, 1)
     assert len(poses) == 1 and poses[0].skin == "models/test/skin.pcx" and not poses[0].primary
-    settings.alias_models.value = 2
-    poses = PreviewRenderer._alias_shadows(settings, refdef)
+    poses = TracedWorld._alias_shadows(settings, refdef, 2)
     assert len(poses) == 1 and poses[0].primary and poses[0].entity_id == id(refdef.entities[0])
-    assert not PreviewRenderer._alias_shadows(settings, RefDef())
+    assert not TracedWorld._alias_shadows(settings, RefDef(), 2)
+
+    # the bright models: GL3 draws them over the preview; vkpt traces them all
+    refdef.entities[0].flags = RF_FULLBRIGHT
+    assert not TracedWorld._alias_shadows(settings, refdef, 2)[0].primary
+    assert TracedWorld._alias_shadows(settings, refdef, 2, all_primary=True)[0].primary
 
 
 def test_traced_alias_depth_precedes_rasterized_opaque_entities(

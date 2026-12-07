@@ -1,0 +1,845 @@
+"""The native Vulkan renderer (`vid_renderer vkpt`, Q2RTX's name): the traced
+world and the 2D drawing in Vulkan, presented to the game window without
+OpenGL.
+
+Work in progress (devdocs/rtx_plan.md): the opaque world, brush models and
+alias models are traced; particles, sprites, beams, translucent surfaces,
+the view weapon and the underwater warp aren't drawn yet.
+"""
+
+import itertools
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from quake2.client import scene
+from quake2.client.renderer import image_cache, interface
+from quake2.client.renderer import light as renderer_light
+from quake2.client.renderer.common import models as common_models
+from quake2.client.renderer.common import startup as common_startup
+from quake2.client.renderer.common.frame import VideoSize
+from quake2.client.renderer.files import images as files_images
+from quake2.client.renderer.files import pcx as files_pcx
+from quake2.client.renderer.shared import ImageType, char_tex_coords
+from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
+from quake2.client.renderer.vulkan.device import (
+    ComputeDevice,
+    VulkanDeviceError,
+    open_compute_device,
+    vulkan_errors,
+    xlib_surface_factory,
+)
+from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
+from quake2.client.renderer.vulkan.swapchain import TIMEOUT, Swapchain, SwapchainOutOfDateError
+from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
+from quake2.client.renderer.vulkan.traced import TracedWorld
+from quake2.client.scene import RefDef, RefImport
+from quake2.engine import printing, protocol
+from quake2.engine.protocol import ERR_DROP, ERR_FATAL
+from quake2.platform.windowing import Window, WindowError, WindowFlag
+from quake2.shared.effects import RDF_NOWORLDMODEL
+from quake2.shared.game_api import CVAR_ARCHIVE
+from quake2.shared.limits import MAX_QPATH
+
+REF_VERSION = "Yamagi Quake II Python Vulkan path tracer (vkpt)"
+MAX_IMAGES = 1024
+BGRA8 = 44  # VK_FORMAT_B8G8R8A8_UNORM
+FILL_TEXTURE = "***white***"
+# the player menu's model view, with nothing traced in it (GL clears to grey)
+NO_WORLD_GREY = 0.3
+
+# (the field, the cvar's name, its default, its flags)
+CVARS = (
+    ("r_vsync", "r_vsync", "1", CVAR_ARCHIVE),
+    ("r_msaa_samples", "r_msaa_samples", "0", CVAR_ARCHIVE),
+    ("r_retexturing", "r_retexturing", "1", CVAR_ARCHIVE),
+    ("r_mode", "r_mode", "4", CVAR_ARCHIVE),
+    ("r_customwidth", "r_customwidth", "1024", CVAR_ARCHIVE),
+    ("r_customheight", "r_customheight", "768", CVAR_ARCHIVE),
+    ("r_norefresh", "r_norefresh", "0", 0),
+    ("r_drawentities", "r_drawentities", "1", 0),
+    ("r_drawworld", "r_drawworld", "1", 0),
+    ("r_fixsurfsky", "r_fixsurfsky", "0", CVAR_ARCHIVE),
+    ("r_validation", "r_validation", "0", CVAR_ARCHIVE),
+    ("r_nolerp_list", "r_nolerp_list",
+     "pics/conchars.pcx pics/ch1.pcx pics/ch2.pcx pics/ch3.pcx", CVAR_ARCHIVE),
+    ("r_lerp_list", "r_lerp_list", "", CVAR_ARCHIVE),
+    ("r_2d_unfiltered", "r_2D_unfiltered", "0", CVAR_ARCHIVE),
+    ("r_videos_unfiltered", "r_videos_unfiltered", "0", CVAR_ARCHIVE),
+    ("vid_fullscreen", "vid_fullscreen", "0", CVAR_ARCHIVE),
+    ("vid_gamma", "vid_gamma", "1.2", CVAR_ARCHIVE),
+    # gl3_intensity_2D's role: the 2D drawing and the traced view, which the
+    # GL3-composited preview draws as a 2D picture
+    ("intensity_2d", "rtx_intensity_2d", "1.5", CVAR_ARCHIVE),
+    ("r_lightlevel", "r_lightlevel", "0", 0),
+    ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
+)
+
+
+@dataclass(slots=True)
+class VkptCvars:
+    """The renderer's cvars (made by register_cvars), by their fields in CVARS."""
+
+    r_vsync: Any = None
+    r_msaa_samples: Any = None
+    r_retexturing: Any = None
+    r_mode: Any = None
+    r_customwidth: Any = None
+    r_customheight: Any = None
+    r_norefresh: Any = None
+    r_drawentities: Any = None
+    r_drawworld: Any = None
+    r_fixsurfsky: Any = None
+    r_validation: Any = None
+    r_nolerp_list: Any = None
+    r_lerp_list: Any = None
+    r_2d_unfiltered: Any = None
+    r_videos_unfiltered: Any = None
+    vid_fullscreen: Any = None
+    vid_gamma: Any = None
+    intensity_2d: Any = None
+    r_lightlevel: Any = None
+    r_modulate: Any = None
+
+
+@dataclass(slots=True)
+class Image:
+    """A registered image (what find_pic and register_skin return). Only the
+    pics keep their texels, for the texture made when one is first drawn:
+    the tracer loads the world's and the models' textures itself."""
+
+    name: str = ""  # its game path, with the extension
+    type: ImageType | int = 0
+    width: int = 0
+    height: int = 0
+    registration_sequence: int = 0  # 0: the slot is free
+    texture_chain: list[Any] | None = None  # (the model cache sets it)
+    texnum: int = 0  # 0: the slot is free (image_cache's test)
+    sl: float = 0.0
+    tl: float = 0.0
+    sh: float = 1.0
+    th: float = 1.0
+    has_alpha: bool = False
+    nearest: bool = False  # drawn unfiltered
+    pixels: np.ndarray | None = None  # RGBA rows, for the 2D drawing
+    texture: Texture | None = None
+
+
+@dataclass(slots=True)
+class ModeState:
+    prev_mode: int = 0  # the last mode that worked
+
+
+@dataclass(slots=True)
+class View:
+    """The level's world model and the PVS cluster (common/models.py's)."""
+
+    world_model: Any = None
+    refdef: RefDef = field(default_factory=RefDef)
+    cluster: int = -1
+    old_cluster: int = -1
+
+
+class WindowSurface:
+    """The window the frames are presented to (the GL renderers' GLContext role)."""
+
+    def __init__(self) -> None:
+        self.window: Window | None = None
+        self.high_dpi_aware = False
+        self.vsync_active = False
+
+    def drawable_size(self) -> tuple[int, int]:
+        assert self.window is not None
+        return self.window.drawable_size()
+
+    def is_vsync_active(self) -> bool:
+        return self.vsync_active
+
+
+class Presentation:
+    """The swapchain of the window and the 2D pipeline for its render pass,
+    made again with the window (resized, or remade for fullscreen)."""
+
+    def __init__(self, device: ComputeDevice, window: Window, vsync: bool,
+                 sets: TextureSets) -> None:
+        self.generation = window.generation
+        self.resources = ExitStack()
+        with self.resources as resources:
+            width, height = window.drawable_size()
+            self.swapchain = Swapchain(device, width, height, vsync)
+            resources.callback(self.swapchain.close)
+            self.draw2d = Draw2D(device, resources, self.swapchain.render_pass, sets.layout)
+            self.resources = resources.pop_all()
+
+    def close(self) -> None:
+        self.resources.close()
+
+
+def unshaded(value: float, gamma: float, intensity: float) -> float:
+    """The colour that the 2D shader, brightening and gamma correcting, shows
+    as value."""
+    return value ** (1.0 / gamma) / intensity if intensity > 0 else value
+
+
+class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
+    """The native Vulkan renderer: one is made each time it is loaded."""
+
+    SET_MODE_NAME = "ref_vkpt::R_SetMode()"
+
+    def __init__(self, imports: RefImport) -> None:
+        self.ri = imports
+        self.cvars = VkptCvars()
+        self.state = ModeState()
+        self.vid = VideoSize()
+        self.view = View()
+        self.context = WindowSurface()
+        self.palette: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)] * 256
+        self.raw_palette = np.zeros((256, 4), dtype=np.uint8)
+        self.images = image_cache.ImageCache(Image, MAX_IMAGES)
+        self.texture_numbers = itertools.count(1)
+        self.notexture: Image | None = None
+        self.white: Image | None = None
+        self.draw_chars: Image | None = None
+        self.lighting = renderer_light.PointLighting()
+        self.models = self.make_model_cache(lambda _model, _surface: None,
+                                            lambda _model, _surface: None)
+        self.init_traced_world()
+
+        self.device_resources = ExitStack()
+        self.samplers: Samplers | None = None
+        self.sets: TextureSets | None = None
+        self.presentation: Presentation | None = None
+        self.command: Any = None
+        self.image_available: Any = None
+        self.frame_done: Any = None
+        self.scene_texture: Texture | None = None
+        self.scene_traced = False  # the tracer's output is copied this frame
+        self.raw_texture: Texture | None = None
+        self.remake_presentation = False
+        self.surface_generation = 0  # the window generation the surface was made for
+
+    # The model cache's lightmaps: the tracer lights the world itself
+
+    def begin_building_lightmaps(self, _model: Any) -> None:
+        pass
+
+    def create_surface_lightmap(self, _surface: Any) -> None:
+        pass
+
+    def end_building_lightmaps(self) -> None:
+        pass
+
+    # Starting and stopping
+
+    def register_cvars(self) -> None:
+        for name, cvar_name, default, flags in CVARS:
+            setattr(self.cvars, name, self.ri.cvar_get(cvar_name, default, flags))
+        self.ri.add_command("imagelist", self.image_list_command)
+        self.ri.add_command("modellist", self.model_list_command)
+        self.ri.add_command("screenshot", self.screenshot)
+
+    def init(self) -> bool:
+        printing.printf(f"Refresh: {REF_VERSION}\n")
+        printing.printf(f"Client: {protocol.YQ2VERSION}\n\n")
+        self.palette[:] = files_pcx.load_palette(self.ri.load_file)
+        self.set_palette(None)
+        self.register_cvars()
+        self.state.prev_mode = 4  # safe
+        if not self.set_mode():
+            printing.printf(f"{self.SET_MODE_NAME} - could not set the video mode\n")
+            return False
+        self.ri.menu_init()
+        self.models.registration_sequence = 1
+        self.init_models()
+        checks = np.array([[0, 255], [255, 0]], dtype=np.uint8).repeat(4, 0).repeat(4, 1)
+        self.notexture = self._new_image("***r_notexture***", ImageType.WALL,
+                                         np.dstack([checks] * 3 + [np.full_like(checks, 255)]))
+        self.white = self._new_image(FILL_TEXTURE, ImageType.PIC,
+                                     np.full((1, 1, 4), 255, dtype=np.uint8))
+        self.draw_chars = files_images.find_pic("conchars", self.find_image)
+        if self.draw_chars is None:
+            printing.error(ERR_FATAL, "vkpt: Couldn't load pics/conchars.pcx")
+            return False
+        printing.printf("\n")
+        return True
+
+    def shutdown(self) -> None:
+        for command in ("modellist", "imagelist", "screenshot"):
+            self.ri.remove_command(command)
+        try:
+            if self.device is not None:
+                self.device.vk.vkDeviceWaitIdle(self.device.handle)
+            self.free_all_models()
+            self.images.shutdown(self._free_texture)
+            self.close_traced_world()
+            self._close_texture("scene_texture")
+            self._close_texture("raw_texture")
+            self.shutdown_context()
+        finally:
+            self.device = None
+            self.device_resources.close()
+
+    def prepare_for_window(self) -> int:
+        return int(WindowFlag.VULKAN)
+
+    def init_context(self, window: Window) -> bool:
+        """Open the device on the window's surface (on the first window; a new
+        window takes its new surface), and present to it."""
+        if window is None:
+            printing.error(ERR_FATAL, "R_InitContext() must not be called with NULL argument!")
+            return False
+        try:
+            surface_factory = xlib_surface_factory(*window.xlib_handles())
+            if self.device is None:
+                self._open_device(surface_factory)
+            else:
+                with vulkan_errors(self.device.vk):
+                    self.device.replace_surface(surface_factory)
+            self.context.window = window
+            self.surface_generation = window.generation
+            self._make_presentation()
+        except (VulkanDeviceError, WindowError) as error:
+            printing.printf(f"vkpt: Vulkan presentation failed: {error}\n")
+            return False
+        window.set_title(f"{protocol.APPNAME} {protocol.YQ2VERSION} - Vulkan")
+        return True
+
+    def _open_device(self, surface_factory: Any) -> None:
+        device = self.device_resources.enter_context(open_compute_device(surface_factory))
+        self.device = device
+        vk = device.vk
+        resources = self.device_resources
+        with vulkan_errors(vk):
+            self.samplers = Samplers(device, resources)
+            self.sets = TextureSets(device, resources)
+            self.command = vk.vkAllocateCommandBuffers(
+                device.handle,
+                vk.VkCommandBufferAllocateInfo(
+                    commandPool=device.command_pool,
+                    level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                    commandBufferCount=1,
+                ),
+            )[0]
+            self.image_available = vk.vkCreateSemaphore(
+                device.handle, vk.VkSemaphoreCreateInfo(), None,
+            )
+            resources.callback(vk.vkDestroySemaphore, device.handle, self.image_available, None)
+            self.frame_done = vk.vkCreateFence(device.handle, vk.VkFenceCreateInfo(), None)
+            resources.callback(vk.vkDestroyFence, device.handle, self.frame_done, None)
+        name = vk.vkGetPhysicalDeviceProperties(device.physical).deviceName
+        printing.printf(f"vkpt: using {name}\n")
+
+    def _make_presentation(self) -> None:
+        """(Re)make the swapchain, for the window as it is now."""
+        device, window, sets = self.device, self.context.window, self.sets
+        assert device is not None and window is not None and sets is not None
+        self._close_presentation()
+        with vulkan_errors(device.vk):
+            # pyglet makes the X window again for fullscreen changes
+            if window.generation != self.surface_generation:
+                device.replace_surface(xlib_surface_factory(*window.xlib_handles()))
+                self.surface_generation = window.generation
+            self.presentation = Presentation(device, window, bool(self.cvars.r_vsync.value),
+                                             sets)
+        swapchain = self.presentation.swapchain
+        self.context.vsync_active = swapchain.present_mode == device.vk.VK_PRESENT_MODE_FIFO_KHR
+        self.remake_presentation = False
+
+    def _close_presentation(self) -> None:
+        if self.presentation is not None:
+            self.presentation.close()
+            self.presentation = None
+
+    def shutdown_context(self) -> None:
+        """The window is going: nothing may present to it."""
+        self._close_presentation()
+        self.context.window = None
+
+    # Images
+
+    def _new_image(self, name: str, kind: ImageType, pixels: np.ndarray | None,
+                   width: int = 0, height: int = 0) -> Image:
+        if len(name) >= MAX_QPATH:
+            printing.error(ERR_DROP, f'vkpt LoadPic: "{name}" is too long')
+        _, image = self.images.free_slot("MAX_TEXTURES")
+        image.name = name
+        image.type = kind
+        image.registration_sequence = self.models.registration_sequence
+        image.texnum = next(self.texture_numbers)
+        if pixels is not None:
+            height, width = pixels.shape[:2]
+            image.has_alpha = bool(np.any(pixels[..., 3] != 255))
+        image.width, image.height = width, height
+        image.pixels = pixels if kind is ImageType.PIC else None
+        return image
+
+    def load_pic(self, name: str, pic: Any, width: int, real_width: int, height: int,
+                 real_height: int, _data_size: int, kind: ImageType, bits: int) -> Image:
+        """An image from 8 bit (palette) or 32 bit (RGBA) texels; real_width and
+        real_height are the original's size, for a high resolution replacement."""
+        pixels = None
+        if kind is ImageType.PIC:
+            if bits == 8:
+                indices = bytearray(pic[: width * height])
+                image_cache.whiten_crosshair(name, indices, width, height, self.palette)
+                pic = files_images.palette_to_rgba(indices, width, height, self.palette)
+            count = width * height * 4
+            flat = (pic.reshape(-1)[:count] if isinstance(pic, np.ndarray)
+                    else np.frombuffer(bytes(pic[:count]), dtype=np.uint8))
+            pixels = flat.astype(np.uint8, copy=False).reshape(height, width, 4)
+        image = self._new_image(name, kind, pixels, width, height)
+        image.nearest = image_cache.unfiltered(
+            name, kind, self.cvars.r_2d_unfiltered.value != 0, self.cvars.r_lerp_list.string,
+            self.cvars.r_nolerp_list.string,
+        )
+        if real_width and real_height:
+            if real_width <= image.width and real_height <= image.height:
+                image.width, image.height = real_width, real_height
+            else:
+                printing.dprintf(
+                    f"Warning, image '{name}' has hi-res replacement smaller than the original! "
+                    f"({image.width} x {image.height}) < ({real_width} x {real_height})\n")
+        return image
+
+    def find_image(self, name: str | None, kind: ImageType) -> Image | None:
+        def load(full_name: str, base: str, ext: str) -> Any:
+            return files_images.load_image(self.ri.load_file, full_name, base, ext, kind,
+                                           self.cvars.r_retexturing.value, self.load_pic)
+
+        return self.images.find(name, kind, self.models.registration_sequence, load,
+                                bool(self.cvars.r_validation.value), "vkpt FindImage")
+
+    def find_pic(self, name: str) -> Image | None:
+        return files_images.find_pic(name, self.find_image)
+
+    def pic_size(self, name: str) -> tuple[int, int]:
+        """(-1, -1) if there's no such pic."""
+        image = self.find_pic(name)
+        return (-1, -1) if image is None else (image.width, image.height)
+
+    def register_skin(self, name: str) -> Image | None:
+        return self.find_image(name, ImageType.SKIN)
+
+    def _free_texture(self, image: Image) -> None:
+        if image.texture is not None:
+            image.texture.close()
+
+    def image_has_free_space(self) -> bool:
+        return self.images.has_free_space(self.models.registration_sequence)
+
+    def free_unused_images(self) -> None:
+        keep = [image for image in (self.notexture, self.white) if image is not None]
+        self.images.free_unused(self.models.registration_sequence, keep, self._free_texture)
+
+    def image_list_command(self) -> None:
+        """imagelist: the loaded images (type, size, alpha)."""
+        sequence = self.models.registration_sequence
+        printing.printf("------------------\n")
+        texels = used = 0
+        for image in self.images.loaded():
+            if not image.texnum:
+                continue
+            in_use = ""
+            if image.registration_sequence == sequence:
+                in_use = "*"
+                used += 1
+            texels += image.width * image.height
+            kind = image_cache.TYPE_LETTERS.get(image.type, "?")
+            texture_format = "RGBA" if image.has_alpha else "RGB "
+            printing.printf(f" {kind}  {image.width:3} {image.height:3} {texture_format}: "
+                            f"{image.name} {in_use}\n")
+        printing.printf(f"Total texel count: {texels}\n")
+        free = self.image_has_free_space()
+        printing.printf(f"Used {used} of {self.images.max_used} images"
+                        f"{', has free space' if free else ''}.\n")
+
+    def _texture(self, image: Image) -> Texture | None:
+        """The image's texture, made when it is first drawn."""
+        if image.texture is None:
+            if image.pixels is None or self.device is None:
+                return None
+            assert self.sets is not None and self.samplers is not None
+            sampler = self.samplers.nearest if image.nearest else self.samplers.linear
+            with vulkan_errors(self.device.vk):
+                texture = Texture(self.device, self.sets, sampler, image.pixels.shape[1],
+                                  image.pixels.shape[0])
+                texture.upload(image.pixels)
+            image.texture = texture
+        return image.texture
+
+    def _close_texture(self, name: str) -> None:
+        texture = getattr(self, name)
+        if texture is not None:
+            texture.close()
+            setattr(self, name, None)
+
+    # Registration
+
+    def set_sky(self, _name: str, _rotate: float, _axis: Any) -> None:
+        """The tracer draws the level's sky from its own materials."""
+
+    def begin_registration(self, map_name: str) -> None:
+        self.close_traced_world()
+        super().begin_registration(map_name)
+        self.load_traced_world(map_name)
+
+    # 2D drawing
+
+    def _quad(self, image: Image, x: float, y: float, width: float, height: float,
+              color: tuple[int, int, int, int] = WHITE) -> None:
+        texture = self._texture(image)
+        if texture is not None and self.presentation is not None:
+            self.presentation.draw2d.quad(texture, x, y, width, height, image.sl, image.tl,
+                                          image.sh, image.th, color)
+
+    def _fill(self, x: float, y: float, width: float, height: float,
+              rgba: tuple[float, float, float, float]) -> None:
+        assert self.white is not None
+        color = tuple(max(0, min(255, round(c * 255))) for c in rgba)
+        self._quad(self.white, x, y, width, height, color)  # type: ignore[arg-type]
+
+    def _find_or_print(self, name: str) -> Image | None:
+        image = self.find_pic(name)
+        if image is None:
+            printing.printf(f"Can't find pic: {name}\n")
+        return image
+
+    def draw_pic_scaled(self, x: int, y: int, name: str, factor: float) -> None:
+        image = self._find_or_print(name)
+        if image is not None:
+            self._quad(image, x, y, image.width * factor, image.height * factor)
+
+    def draw_pic_scaled_col(self, x: int, y: int, name: str, factor: float, color: Any) -> None:
+        """A pic tinted with color (the crosshair)."""
+        image = self._find_or_print(name)
+        if image is not None:
+            tint = tuple(max(0, min(255, round(c * 255))) for c in color[:3]) + (255,)
+            self._quad(image, x, y, image.width * factor, image.height * factor,
+                       tint)  # type: ignore[arg-type]
+
+    def draw_stretch_pic(self, x: int, y: int, w: int, h: int, name: str) -> None:
+        image = self._find_or_print(name)
+        if image is not None:
+            self._quad(image, x, y, w, h)
+
+    def draw_char_scaled(self, x: int, y: int, num: int, scale: float) -> None:
+        """An 8x8 character; one above the screen's top isn't drawn."""
+        chars = self.draw_chars
+        if chars is None or y <= -8:
+            return
+        coords = char_tex_coords(chars, num)
+        texture = self._texture(chars)
+        if coords is None or texture is None or self.presentation is None:
+            return
+        size = 8 * scale
+        self.presentation.draw2d.quad(texture, x, y, size, size, *coords)
+
+    def draw_tile_clear(self, x: int, y: int, w: int, h: int, name: str) -> None:
+        """Repeats a tile over the rectangle, around a smaller view."""
+        if w <= 0 or h <= 0:
+            return
+        image = self.find_pic(name)
+        if image is None:
+            printing.printf(f"vkpt Draw_TileClear(): Can't find pic: {name}\n")
+            return
+        texture = self._texture(image)
+        if texture is None or self.presentation is None:
+            return
+        for x2 in range(0, w, image.width):
+            tile_w = min(image.width, w - x2)
+            for y2 in range(0, h, image.height):
+                tile_h = min(image.height, h - y2)
+                self.presentation.draw2d.quad(texture, x + x2, y + y2, tile_w, tile_h, 0.0, 0.0,
+                                              tile_w / image.width, tile_h / image.height)
+
+    def draw_fill(self, x: int, y: int, w: int, h: int, c: int) -> None:
+        """A rectangle in palette colour c."""
+        if c < 0 or c > 255:
+            printing.error(ERR_FATAL, "Draw_Fill: bad color")
+        r, g, b, _ = self.palette[c]
+        self._fill(x, y, w, h, (r / 255, g / 255, b / 255, 1.0))
+
+    def draw_fade_screen(self) -> None:
+        self._fill(0, 0, self.vid.width, self.vid.height, (0, 0, 0, 0.6))
+
+    def draw_stretch_raw(self, x: int, y: int, w: int, h: int, cols: int, rows: int,
+                         data: Any, bits: int = 8) -> None:
+        """A cinematic frame (8 bits through the cinematic palette, or RGBA)."""
+        device, sets, samplers = self.device, self.sets, self.samplers
+        if device is None or sets is None or samplers is None or self.presentation is None:
+            return
+        if bits == 32:
+            pixels = np.frombuffer(bytes(data[: cols * rows * 4]), dtype=np.uint8)
+        else:
+            indices = np.frombuffer(bytes(data[: cols * rows]), dtype=np.uint8)
+            pixels = self.raw_palette[indices]
+        sampler = samplers.nearest if self.cvars.r_videos_unfiltered.value else samplers.linear
+        with vulkan_errors(device.vk):
+            texture = self.raw_texture
+            if texture is None or (texture.width, texture.height) != (cols, rows):
+                self._close_texture("raw_texture")
+                texture = self.raw_texture = Texture(device, sets, sampler, cols, rows)
+            else:
+                texture.set_sampler(sampler)
+            texture.upload(pixels)
+        self.presentation.draw2d.quad(texture, x, y, w, h)
+
+    def set_palette(self, palette: Any) -> None:
+        """The palette for the cinematics: the given one, or the game's for None."""
+        if palette is not None:
+            self.raw_palette[:, :3] = np.frombuffer(bytes(palette[:768]),
+                                                    dtype=np.uint8).reshape(256, 3)
+        else:
+            self.raw_palette[:, :3] = np.array(self.palette, dtype=np.uint8)[:, :3]
+        self.raw_palette[:, 3] = 255
+
+    # The 3D view
+
+    def set_light_level(self, refdef: RefDef) -> None:
+        """r_lightlevel, for the server: the brightest of the light at the view."""
+        if refdef.rdflags & RDF_NOWORLDMODEL or self.view.world_model is None:
+            return
+        light = self.lighting.light_point(self.view.world_model, None, refdef.vieworg, refdef,
+                                          self.cvars.r_modulate.value)
+        self.cvars.r_lightlevel.value = 150 * float(max(light[0], light[1], light[2]))
+
+    def render_frame(self, refdef: RefDef) -> None:
+        if self.cvars.r_norefresh.value or refdef.width <= 0 or refdef.height <= 0:
+            return
+        if self.view.world_model is None and not refdef.rdflags & RDF_NOWORLDMODEL:
+            printing.error(ERR_DROP, "R_RenderView: NULL worldmodel")
+            return
+        x, y, width, height = refdef.x, refdef.y, refdef.width, refdef.height
+        gamma, intensity = self.cvars.vid_gamma.value, self.cvars.intensity_2d.value
+        if refdef.rdflags & RDF_NOWORLDMODEL or self.tracer is None:
+            grey = unshaded(NO_WORLD_GREY, 1.0 / gamma, intensity)
+            self._fill(x, y, width, height, (grey, grey, grey, 1.0))
+            return
+        if self.cvars.r_drawworld.value:
+            self._trace(refdef)
+        self.set_light_level(refdef)
+        if refdef.blend[3]:
+            self._fill(x, y, width, height, tuple(refdef.blend[:4]))  # type: ignore[arg-type]
+
+    def _trace(self, refdef: RefDef) -> None:
+        """Trace the view and draw it (copied from the tracer's output on the GPU)."""
+        device, sets, samplers = self.device, self.sets, self.samplers
+        assert device is not None and sets is not None and samplers is not None
+        try:
+            # every opaque model is seen, even the bright ones GL3 would draw
+            self.trace_view(refdef, 2, all_primary=True)
+        except (ValueError, VulkanDeviceError) as error:
+            printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")
+            self.close_traced_world()
+            return
+        tracer = self.tracer
+        assert tracer is not None
+        width, height = tracer.output_size
+        texture = self.scene_texture
+        if texture is None or (texture.width, texture.height) != (width, height):
+            self._close_texture("scene_texture")
+            with vulkan_errors(device.vk):
+                texture = self.scene_texture = Texture(device, sets, samplers.linear, width,
+                                                       height)
+        self.scene_traced = True
+        if self.presentation is not None:
+            self.presentation.draw2d.quad(texture, refdef.x, refdef.y, refdef.width,
+                                          refdef.height)
+
+    # Frames
+
+    def begin_frame(self, _camera_separation: float) -> None:
+        self.scene_traced = False
+        if self.cvars.r_vsync.modified:
+            self.cvars.r_vsync.modified = False
+            self.remake_presentation = True
+        window = self.context.window
+        if window is None or self.device is None:
+            return
+        presentation = self.presentation
+        if (presentation is None or self.remake_presentation
+                or presentation.generation != window.generation
+                or presentation.swapchain.extent != window.drawable_size()):
+            try:
+                self._make_presentation()
+            except SwapchainOutOfDateError:
+                self._close_presentation()  # minimized: nothing is drawn
+            except VulkanDeviceError as error:
+                printing.printf(f"vkpt: could not present to the window: {error}\n")
+                self._close_presentation()
+        if self.presentation is not None:
+            self.presentation.draw2d.begin()
+
+    def end_world_renderpass(self) -> bool:
+        return True
+
+    def end_frame(self) -> None:
+        presentation, device = self.presentation, self.device
+        if presentation is None or device is None:
+            return
+        try:
+            with vulkan_errors(device.vk):
+                self._draw_frame(device, presentation)
+        except SwapchainOutOfDateError:
+            self.remake_presentation = True
+        except VulkanDeviceError as error:
+            printing.printf(f"vkpt: frame failed: {error}\n")
+            self.remake_presentation = True
+
+    def screenshot(self) -> None:
+        """screenshot: draw the last frame again, and keep its pixels (the
+        command runs between frames, while the frame's quads are still there)."""
+        presentation, device = self.presentation, self.device
+        if presentation is None or device is None:
+            printing.printf("vkpt: nothing to take a screenshot of\n")
+            return
+        width, height = presentation.swapchain.extent
+        vk = device.vk
+        try:
+            with vulkan_errors(vk), allocate_buffer(
+                device, width * height * 4, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                host_visible=True,
+            ) as capture:
+                self._draw_frame(device, presentation, capture)
+                with capture.mapped() as mapped:
+                    pixels = np.frombuffer(bytes(mapped[:]), dtype=np.uint8)
+        except (SwapchainOutOfDateError, VulkanDeviceError) as error:
+            printing.printf(f"vkpt: screenshot failed: {error}\n")
+            return
+        rgb = screenshot_rgb(pixels, width, height, presentation.swapchain.format)
+        self.ri.write_screenshot(width, height, 3, rgb)
+
+    def _draw_frame(self, device: ComputeDevice, presentation: Presentation,
+                    capture: Buffer | None = None) -> None:
+        """Draw the frame's quads and present them; the image is copied into
+        capture (RGBA or BGRA rows, top first) too, for a screenshot."""
+        vk = device.vk
+        swapchain = presentation.swapchain
+        index, suboptimal = swapchain.acquire(self.image_available)
+        command = self.command
+        vk.vkResetCommandBuffer(command, 0)
+        vk.vkBeginCommandBuffer(command, vk.VkCommandBufferBeginInfo(
+            flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        ))
+        if self.scene_traced and self.scene_texture is not None and self.tracer is not None:
+            # the trace's writes (a finished submission) before the copy reads them
+            vk.vkCmdPipelineBarrier(
+                command, vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                [vk.VkMemoryBarrier(srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+                                    dstAccessMask=vk.VK_ACCESS_TRANSFER_READ_BIT)],
+                0, None, 0, None,
+            )
+            self.scene_texture.record_copy(command, self.tracer.output)
+        width, height = swapchain.extent
+        vk.vkCmdBeginRenderPass(
+            command,
+            vk.VkRenderPassBeginInfo(
+                renderPass=swapchain.render_pass,
+                framebuffer=swapchain.framebuffers[index],
+                renderArea=vk.VkRect2D(offset=vk.VkOffset2D(x=0, y=0),
+                                       extent=vk.VkExtent2D(width=width, height=height)),
+                pClearValues=[vk.VkClearValue(color=vk.VkClearColorValue(
+                    float32=[0.0, 0.0, 0.0, 1.0]))],
+            ),
+            vk.VK_SUBPASS_CONTENTS_INLINE,
+        )
+        presentation.draw2d.record(command, width, height, 1.0 / self.cvars.vid_gamma.value,
+                                   self.cvars.intensity_2d.value)
+        vk.vkCmdEndRenderPass(command)
+        if capture is not None:
+            record_capture(vk, command, swapchain.images[index], width, height, capture)
+        vk.vkEndCommandBuffer(command)
+        vk.vkQueueSubmit(device.queue, 1, [vk.VkSubmitInfo(
+            pWaitSemaphores=[self.image_available],
+            pWaitDstStageMask=[vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT],
+            pCommandBuffers=[command],
+            pSignalSemaphores=[swapchain.rendered[index]],
+        )], self.frame_done)
+        presented = swapchain.present(index)
+        # one frame at a time: the next frame's uploads and trace reuse what
+        # this one reads
+        vk.vkWaitForFences(device.handle, 1, [self.frame_done], True, TIMEOUT)
+        vk.vkResetFences(device.handle, 1, [self.frame_done])
+        if suboptimal or not presented:
+            self.remake_presentation = True
+
+
+def record_capture(vk: Any, command: Any, image: Any, width: int, height: int,
+                   capture: Buffer) -> None:
+    """Copy a presentable swapchain image into a buffer, and give it back for
+    presenting."""
+    stages = (
+        vk.VK_PIPELINE_STAGE_TRANSFER_BIT | vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        vk.VK_PIPELINE_STAGE_TRANSFER_BIT | vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+    )
+
+    def barrier(old: int, new: int, source: int, destination: int) -> None:
+        vk.vkCmdPipelineBarrier(
+            command, *stages, 0, 0, None, 0, None, 1,
+            [vk.VkImageMemoryBarrier(
+                srcAccessMask=source, dstAccessMask=destination, oldLayout=old, newLayout=new,
+                srcQueueFamilyIndex=vk.VK_QUEUE_FAMILY_IGNORED,
+                dstQueueFamilyIndex=vk.VK_QUEUE_FAMILY_IGNORED, image=image,
+                subresourceRange=vk.VkImageSubresourceRange(
+                    aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, levelCount=1, layerCount=1,
+                ),
+            )],
+        )
+
+    present, transfer = vk.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+    barrier(present, transfer, vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            vk.VK_ACCESS_TRANSFER_READ_BIT)
+    vk.vkCmdCopyImageToBuffer(command, image, transfer, capture.handle, 1, [
+        vk.VkBufferImageCopy(
+            imageSubresource=vk.VkImageSubresourceLayers(
+                aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, layerCount=1,
+            ),
+            imageExtent=vk.VkExtent3D(width=width, height=height, depth=1),
+        )
+    ])
+    barrier(transfer, present, vk.VK_ACCESS_TRANSFER_READ_BIT, 0)
+
+
+def screenshot_rgb(pixels: np.ndarray, width: int, height: int, image_format: int) -> bytes:
+    """RGB rows, top first, from a swapchain image's RGBA or BGRA rows."""
+    rgba = pixels[: width * height * 4].reshape(height, width, 4)
+    channels = (2, 1, 0) if image_format == BGRA8 else (0, 1, 2)
+    return np.ascontiguousarray(rgba[..., channels]).tobytes()
+
+
+def get_ref_api(imports: RefImport) -> interface.Renderer:
+    """The renderer for `vid_renderer vkpt`."""
+    renderer = VkptRenderer(imports)
+    imports.request_restart(scene.RestartKind.NO)
+    return interface.Renderer(
+        init=renderer.init,
+        shutdown=renderer.shutdown,
+        prepare_for_window=renderer.prepare_for_window,
+        init_context=renderer.init_context,
+        get_drawable_size=renderer.context.drawable_size,
+        shutdown_context=renderer.shutdown_context,
+        is_vsync_active=renderer.context.is_vsync_active,
+        begin_registration=renderer.begin_registration,
+        register_model=renderer.register_model,
+        register_skin=renderer.register_skin,
+        set_sky=renderer.set_sky,
+        end_registration=renderer.end_registration,
+        render_frame=renderer.render_frame,
+        find_pic=renderer.find_pic,
+        pic_size=renderer.pic_size,
+        draw_pic_scaled=renderer.draw_pic_scaled,
+        draw_pic_scaled_col=renderer.draw_pic_scaled_col,
+        draw_stretch_pic=renderer.draw_stretch_pic,
+        draw_char_scaled=renderer.draw_char_scaled,
+        draw_tile_clear=renderer.draw_tile_clear,
+        draw_fill=renderer.draw_fill,
+        draw_fade_screen=renderer.draw_fade_screen,
+        draw_stretch_raw=renderer.draw_stretch_raw,
+        set_palette=renderer.set_palette,
+        begin_frame=renderer.begin_frame,
+        end_world_renderpass=renderer.end_world_renderpass,
+        end_frame=renderer.end_frame,
+    )

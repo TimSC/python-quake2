@@ -1,0 +1,121 @@
+"""The native Vulkan renderer's parts that need no GPU: the 2D quads and
+their batches, the swapchain's choices, the colours and the screenshot's
+pixels, and the renderer's images."""
+
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+from quake2.client.renderer.shared import ImageType
+from quake2.client.renderer.vulkan import draw2d, native, swapchain
+from scripts import compile_shaders
+
+FIFO, MAILBOX, IMMEDIATE = 2, 1, 0
+VK = SimpleNamespace(
+    VK_PRESENT_MODE_FIFO_KHR=FIFO,
+    VK_PRESENT_MODE_MAILBOX_KHR=MAILBOX,
+    VK_PRESENT_MODE_IMMEDIATE_KHR=IMMEDIATE,
+)
+
+
+def test_a_quad_is_two_triangles_over_its_corners() -> None:
+    color = (1, 2, 3, 4)
+    vertices = draw2d.quad_vertices(10, 20, 30, 40, 0.0, 0.25, 0.5, 1.0, color)
+
+    assert vertices == [
+        (10, 20, 0.0, 0.25, color), (40, 20, 0.5, 0.25, color), (10, 60, 0.0, 1.0, color),
+        (10, 60, 0.0, 1.0, color), (40, 20, 0.5, 0.25, color), (40, 60, 0.5, 1.0, color),
+    ]
+
+
+def test_quads_batch_by_texture_in_drawing_order() -> None:
+    drawing = object.__new__(draw2d.Draw2D)
+    drawing.begin()
+    first, second = object(), object()
+    drawing.quad(first, 0, 0, 1, 1)
+    drawing.quad(first, 1, 0, 1, 1)
+    drawing.quad(second, 2, 0, 1, 1)
+    drawing.quad(first, 3, 0, 1, 1)  # after the second: a batch of its own, to keep the order
+
+    assert [(batch.texture, len(batch.vertices)) for batch in drawing.batches] == [
+        (first, 12), (second, 6), (first, 6),
+    ]
+    packed = draw2d.pack_vertices(drawing.batches)
+    assert packed.dtype.itemsize == 20 and len(packed) == 24
+    assert packed["position"][12].tolist() == [2, 0]
+    assert packed["color"][0].tolist() == [255, 255, 255, 255]
+
+
+def test_present_modes_follow_vsync() -> None:
+    assert swapchain.choose_present_mode(VK, [FIFO, MAILBOX, IMMEDIATE], True) == FIFO
+    assert swapchain.choose_present_mode(VK, [FIFO, MAILBOX, IMMEDIATE], False) == IMMEDIATE
+    assert swapchain.choose_present_mode(VK, [FIFO, MAILBOX], False) == MAILBOX
+    assert swapchain.choose_present_mode(VK, [FIFO], False) == FIFO
+
+
+def test_the_swapchain_takes_the_surfaces_size_or_the_windows_within_limits() -> None:
+    def extent(width: int, height: int) -> Any:
+        return SimpleNamespace(width=width, height=height)
+
+    fixed = SimpleNamespace(currentExtent=extent(800, 600))
+    assert swapchain.choose_extent(fixed, 640, 480) == (800, 600)
+    free = SimpleNamespace(currentExtent=extent(0xFFFFFFFF, 0xFFFFFFFF),
+                           minImageExtent=extent(1, 1), maxImageExtent=extent(1024, 512))
+    assert swapchain.choose_extent(free, 2048, 300) == (1024, 300)
+
+
+def test_unshaded_colours_show_as_given_through_the_2d_shader() -> None:
+    gamma, intensity = 1 / 1.2, 1.5
+    value = native.unshaded(0.3, gamma, intensity)
+    assert (value * intensity) ** gamma == pytest.approx(0.3)
+
+
+def test_screenshots_are_rgb_rows_from_bgra_or_rgba() -> None:
+    pixels = np.array([[1, 2, 3, 255], [4, 5, 6, 255]], dtype=np.uint8).reshape(-1)
+    assert native.screenshot_rgb(pixels, 2, 1, native.BGRA8) == bytes([3, 2, 1, 6, 5, 4])
+    assert native.screenshot_rgb(pixels, 1, 2, 37) == bytes([1, 2, 3, 4, 5, 6])
+
+
+def test_compiled_shaders_are_named_after_their_stage() -> None:
+    shaders = compile_shaders.SHADERS
+    assert compile_shaders.output_name(shaders / "world.comp") == shaders / "world.spv"
+    assert compile_shaders.output_name(shaders / "draw2d.frag") == shaders / "draw2d.frag.spv"
+
+
+def _renderer() -> native.VkptRenderer:
+    def cvar_get(name: str, default: str, _flags: int) -> Any:
+        return SimpleNamespace(name=name, string=default, value=float(default)
+                               if default.replace(".", "").isdigit() else 0.0, modified=False)
+
+    imports = SimpleNamespace(cvar_get=cvar_get, add_command=lambda *_: None)
+    renderer = native.VkptRenderer(imports)  # type: ignore[arg-type]
+    renderer.register_cvars()
+    renderer.palette[:] = [(i, i, i, 255) for i in range(255)] + [(0, 0, 0, 0)]
+    return renderer
+
+
+def test_pics_keep_rgba_texels_for_drawing_and_other_images_do_not() -> None:
+    renderer = _renderer()
+    pic = renderer.load_pic("pics/conchars.pcx", bytes([7, 255, 9, 10]), 2, 0, 2, 0, 4,
+                            ImageType.PIC, 8)
+    wall = renderer.load_pic("textures/e1u1/floor.wal", bytes(4), 2, 0, 2, 0, 4,
+                             ImageType.WALL, 8)
+
+    assert pic.pixels is not None and pic.pixels.shape == (2, 2, 4)
+    assert pic.pixels[0, 0].tolist() == [7, 7, 7, 255]
+    assert pic.has_alpha and pic.nearest  # conchars is on r_nolerp_list
+    assert wall.pixels is None and not wall.nearest
+    assert pic.texnum and wall.texnum and pic.texnum != wall.texnum
+    assert (wall.width, wall.height) == (2, 2)
+
+
+def test_a_true_colour_pic_keeps_its_original_size() -> None:
+    renderer = _renderer()
+    rgba = np.arange(4 * 4 * 4, dtype=np.uint8).reshape(4, 4, 4)
+    pic = renderer.load_pic("pics/m_main.png", rgba, 4, 2, 4, 2, rgba.nbytes, ImageType.PIC, 32)
+
+    assert pic.pixels is not None and pic.pixels.shape == (4, 4, 4)
+    assert np.array_equal(pic.pixels, rgba)
+    assert (pic.width, pic.height) == (2, 2)  # drawn at the original's size

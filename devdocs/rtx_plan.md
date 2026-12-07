@@ -191,8 +191,40 @@ The same world tracing code can write a PNG without a window. Add
 env/bin/python -m quake2.client.renderer.vulkan.preview /path/to/quake2data/Data/baseq2 base1 /tmp/base1.png
 ```
 
+### The native renderer
+
+`vid_renderer vkpt` (Q2RTX's renderer name) is the standalone Vulkan
+renderer. It uses no OpenGL: it presents to the game window through a
+swapchain. Like the preview, it traces the world, brush models and opaque
+MD2s, and it reads the same `rtx_*` cvars. Every opaque model shows in the
+camera view, as if `rtx_alias_models` were 2. It also draws the 2D UI
+(pics, text, the console, menus, the HUD and cinematics) in Vulkan, and
+takes screenshots. `rtx_intensity_2d` (default 1.5) is gl3_intensity_2D's
+counterpart for the 2D drawing and the traced view, gamma corrected by
+`vid_gamma` as GL3 does. It is X11 only for now, and stays out of the video
+menu until it reaches parity:
+
+```sh
+env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt +map base1
+```
+
+To run with the Khronos validation layer from a directory that isn't
+installed, the layer's directory must also be on `LD_LIBRARY_PATH`. Its
+manifest names the library without a path, and if the loader can't find
+it, it only says so with `VK_LOADER_DEBUG=layer`:
+
+```sh
+LD_LIBRARY_PATH=$layer/usr/lib/x86_64-linux-gnu \
+VK_ADD_LAYER_PATH=$layer/usr/share/vulkan/explicit_layer.d \
+VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation env/bin/python main.py ...
+```
+
 The demo shaders are original to this project. For shader changes, run
-the following from the project root with a Vulkan SDK shader compiler:
+`scripts/compile_shaders.py` with the shaders' names, or with `--all`. It
+compiles through the system libshaderc (Debian and Ubuntu: `libshaderc1`)
+and targets Vulkan 1.2. A compute shader `name.comp` becomes `name.spv`;
+any other stage `name.vert` becomes `name.vert.spv`. The same can be done
+from the project root with a Vulkan SDK shader compiler:
 
 ```sh
 shader_dir=quake2/client/renderer/vulkan/shaders
@@ -200,6 +232,8 @@ glslc --target-env=vulkan1.2 "$shader_dir/triangle.comp" -o "$shader_dir/triangl
 glslc --target-env=vulkan1.2 "$shader_dir/world.comp" -o "$shader_dir/world.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/resolve.comp" -o "$shader_dir/resolve.spv"
 glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/draw2d.vert" -o "$shader_dir/draw2d.vert.spv"
+glslc --target-env=vulkan1.2 "$shader_dir/draw2d.frag" -o "$shader_dir/draw2d.frag.spv"
 ```
 
 ## Progress
@@ -325,7 +359,39 @@ glslc --target-env=vulkan1.2 "$shader_dir/upscale.comp" -o "$shader_dir/upscale.
   Camera cuts, changing lights and moving traced instances reset the history.
   GL3 presents the reconstructed image alongside the remaining raster
   effects. This is the preview's first temporal upscaler.
-- **Remaining.** Native Vulkan presentation, smooth animated model normals,
+- **Native Vulkan presentation (`vid_renderer vkpt`), first increment.**
+  This is steps 4 and 5 without GL. On X11, the window is made with a GL
+  context detached from it (`WindowFlag.VULKAN`); NVIDIA refuses a
+  Vulkan surface on a window GLX is still attached to. Pyglet makes the
+  window again on fullscreen changes. It counts these in
+  `Window.generation`, and the renderer then makes its surface and
+  swapchain again (`ComputeDevice.replace_surface`). The device has one
+  queue for graphics, compute and present (`device.py`). The swapchain
+  is FIFO with `r_vsync`, else immediate or mailbox (`swapchain.py`).
+  One render pass draws batched, textured, tinted quads, one descriptor
+  set per texture (`draw2d.py`, `textures.py`). The traced view is
+  copied from the tracer's output buffer into a texture on the GPU, with
+  no readback, and drawn as a quad in drawing order. `WorldTracer.trace`
+  traces without the readback; `frame` still returns the bytes for the
+  preview. The traced-world code the preview and `vkpt` share moved into
+  `traced.py` (`TracedWorld`). Frames are drawn one at a time.
+  `screenshot` draws the last frame again and copies the swapchain image
+  back. Not drawn yet: particles, sprites, beams, translucent surfaces,
+  the view weapon and the underwater warp. The player menu's model view
+  is a grey rectangle.
+  On `base1` the traced world, models, HUD, crosshair, console, menus,
+  fade screen and the `idlog.cin` cinematic draw correctly. The Khronos
+  validation layer reported nothing in these runs or the preview's.
+  Earlier validated runs in this file may not have loaded the layer: see
+  "The native renderer" above. Without validation, RTX 3090 demo1
+  timedemos at 640×400 and `rtx_scale 50` gave 151.7–158.1 fps against
+  the preview's 79.2–82.7. All 1,034 unit tests and Ruff passed, with
+  the separate Q2RTX checkout excluded. Nothing in `q2data` or the GL
+  renderers changed.
+- **Remaining.** For `vkpt`: particles, sprites, beams, translucent and
+  warped surfaces, the view weapon, the underwater warp, the flash's
+  `gl_polyblend`, the player menu's model, Wayland and Windows surfaces,
+  and the menu entry once it reaches parity. Then smooth animated model normals,
   full Q2RTX material and shader layouts, per-cluster light lists, the
   other SVGF passes, and closer parity with Q2RTX's temporal upscaler.
   The C reference builds

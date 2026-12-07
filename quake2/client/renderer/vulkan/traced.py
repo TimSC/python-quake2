@@ -1,0 +1,237 @@
+"""The traced world, as the GL3-composited preview (`vid_renderer rtx`) and
+the native Vulkan renderer (`vid_renderer vkpt`) both draw it: loading a
+level into a WorldTracer, the rtx_* cvars, and tracing a refdef's view."""
+
+from contextlib import ExitStack
+from typing import Any
+
+import numpy as np
+
+from q2data.archives import ZipArchive
+from q2data.bsp import Bsp, load_bsp
+from quake2.client.renderer.files import images
+from quake2.client.renderer.files.models import AliasModel
+from quake2.client.renderer.gl3.entities import rotation_zyx
+from quake2.client.renderer.light import dynamic_lights
+from quake2.client.renderer.mesh import SHELLS, select_skin
+from quake2.client.renderer.shared import ImageType, ModelType
+from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow
+from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
+from quake2.client.renderer.vulkan.materials import RtxMaterials
+from quake2.client.renderer.vulkan.world import (
+    BrushInstance,
+    PreviewCamera,
+    WorldTracer,
+    trace_size,
+)
+from quake2.client.scene import Entity, RefDef
+from quake2.engine import printing
+from quake2.shared.effects import (
+    RDF_IRGOGGLES,
+    RF_BEAM,
+    RF_DEPTHHACK,
+    RF_FULLBRIGHT,
+    RF_GLOW,
+    RF_MINLIGHT,
+    RF_NOSHADOW,
+    RF_TRANSLUCENT,
+    RF_VIEWERMODEL,
+    RF_WEAPONMODEL,
+)
+from quake2.shared.game_api import CVAR_ARCHIVE, Cvar
+
+# the entities that aren't traced as opaque models
+UNTRACED_ALIAS_FLAGS = (
+    RF_BEAM | RF_DEPTHHACK | RF_NOSHADOW | RF_TRANSLUCENT | RF_VIEWERMODEL | RF_WEAPONMODEL
+    | SHELLS
+)
+
+
+def brush_instance(entity: Entity, name: str) -> BrushInstance:
+    """Use GL3's brush rotation signs and Vulkan's row-major transform."""
+    pitch, yaw, roll = entity.angles
+    matrix = rotation_zyx(yaw, pitch, roll)
+    matrix[3, :3] = entity.origin
+    return BrushInstance(name, matrix.T[:3].tolist())
+
+
+def refdef_camera(refdef: RefDef) -> PreviewCamera:
+    return PreviewCamera(
+        (refdef.vieworg[0], refdef.vieworg[1], refdef.vieworg[2]),
+        (refdef.viewangles[0], refdef.viewangles[1], refdef.viewangles[2]),
+        refdef.fov_x,
+        refdef.fov_y,
+    )
+
+
+class TracedWorld:
+    """The renderer's methods: the level's WorldTracer and tracing its view.
+
+    The renderer has ri, cvars (r_drawentities, r_retexturing), vid, palette
+    and notexture, and calls init_traced_world first."""
+
+    ri: Any
+    cvars: Any
+    vid: Any
+    palette: Any
+    notexture: Any
+
+    def init_traced_world(self) -> None:
+        self.device: ComputeDevice | None = None
+        self.map_resources = ExitStack()
+        self.tracer: WorldTracer | None = None
+        self.traced_brushes: set[int] = set()
+        cvar_get = self.ri.cvar_get
+        self.trace_scale: Cvar = cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
+        self.denoise: Cvar = cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
+        self.upscale: Cvar = cvar_get("rtx_upscale", "0", CVAR_ARCHIVE)
+        self.reflections: Cvar = cvar_get("rtx_reflections", "1", CVAR_ARCHIVE)
+        self.media_pack: Cvar = cvar_get("rtx_media", "", CVAR_ARCHIVE)
+        self.alias_shadows: Cvar = cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
+        self.alias_models: Cvar = cvar_get("rtx_alias_models", "0", CVAR_ARCHIVE)
+
+    def close_traced_world(self) -> None:
+        self.tracer = None
+        self.map_resources.close()
+
+    def _read(self, name: str) -> bytes:
+        _, data = self.ri.load_file(name)
+        if data is None:
+            raise FileNotFoundError(name)
+        return bytes(data)
+
+    def _load_skin(self, name: str) -> np.ndarray | None:
+        """Resolve the same game skin and true-color replacements as GL3."""
+        stem, dot, extension = name.rpartition(".")
+        if not dot:
+            return None
+
+        def rgba(
+            _name: str, pixels: Any, width: int, _real_width: int, height: int,
+            _real_height: int, _size: int, kind: ImageType, bits: int,
+        ) -> np.ndarray | None:
+            if bits == 8:
+                pixels = bytearray(pixels[: width * height])
+                if kind is ImageType.SKIN:
+                    images.flood_fill_skin(pixels, width, height, self.palette)
+                pixels = images.palette_to_rgba(pixels, width, height, self.palette)
+            if pixels is None:
+                return None
+            return np.frombuffer(bytes(pixels), dtype=np.uint8).reshape(height, width, 4)
+
+        skin = images.load_image(
+            self.ri.load_file, name, stem, extension, ImageType.SKIN,
+            self.cvars.r_retexturing.value, rgba,
+        )
+        return skin if isinstance(skin, np.ndarray) else None
+
+    def load_traced_world(self, map_name: str) -> None:
+        """The level's tracer (None, with a message, if it can't be made)."""
+        self.close_traced_world()
+        device = self.device
+        assert device is not None
+        try:
+            with vulkan_errors(device.vk), ExitStack() as resources:
+                bsp = load_bsp(self._read(f"maps/{map_name}.bsp"))
+                tracer = self._load_world(device, resources, bsp, map_name)
+                self.map_resources = resources.pop_all()
+                self.tracer = tracer
+        except (OSError, ValueError, VulkanDeviceError) as error:
+            printing.printf(f"RTX could not load {map_name}: {error}\n")
+
+    def _load_world(
+        self,
+        device: ComputeDevice,
+        resources: ExitStack,
+        bsp: Bsp,
+        map_name: str,
+    ) -> WorldTracer:
+        size = trace_size(self.vid.width, self.vid.height, self.trace_scale.value)
+        if self.media_pack.string:
+            try:
+                with ZipArchive(self.media_pack.string) as archive, ExitStack() as attempt:
+                    overrides = RtxMaterials(archive, map_name)
+                    with vulkan_errors(device.vk):
+                        tracer = WorldTracer(
+                            device,
+                            attempt,
+                            self._read,
+                            bsp,
+                            *size,
+                            overrides=overrides,
+                            load_skin=self._load_skin,
+                        )
+                    resources.enter_context(attempt.pop_all())
+                    return tracer
+            except (OSError, ValueError, VulkanDeviceError) as error:
+                printing.printf(f"RTX media pack unavailable, using stock materials: {error}\n")
+        return WorldTracer(device, resources, self._read, bsp, *size, load_skin=self._load_skin)
+
+    def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
+        self.traced_brushes.clear()
+        instances = []
+        if self.cvars.r_drawentities.value and refdef.num_entities:
+            for entity in refdef.entities[: refdef.num_entities]:
+                model = entity.model
+                if (
+                    model is not None
+                    and model.type is ModelType.BRUSH
+                    and model.name in tracer.brush_models
+                    and not entity.flags & (RF_TRANSLUCENT | RF_BEAM)
+                ):
+                    instances.append(brush_instance(entity, model.name))
+                    self.traced_brushes.add(id(entity))
+        return instances
+
+    def _alias_shadows(self, refdef: RefDef, color_mode: float,
+                       all_primary: bool = False) -> list[AliasShadow]:
+        """The opaque models to trace: as shadows (rtx_alias_shadows), in
+        colour (color_mode 1), and seen by the camera (2; all_primary: every
+        one, even the bright ones GL3 would draw)."""
+        if not (
+            (self.alias_shadows.value or color_mode)
+            and self.cvars.r_drawentities.value
+            and refdef.num_entities
+        ):
+            return []
+        poses = []
+        for entity in refdef.entities[: refdef.num_entities]:
+            model = entity.model
+            if (model is None or model.type is not ModelType.ALIAS
+                    or entity.flags & UNTRACED_ALIAS_FLAGS):
+                continue
+            header = model.extra_data
+            if not isinstance(header, AliasModel):
+                continue
+            pose = alias_shadow(entity, header)
+            if color_mode:
+                skin = select_skin(entity, model, self.notexture)
+                # GL3 uses skin RGB for opaque MD2s even when a PCX
+                # palette contains transparent padding.
+                if skin is not self.notexture:
+                    pose.skin = skin.name
+                    pose.entity_id = id(entity)
+                    bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
+                    pose.primary = bool(
+                        color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
+                        and (all_primary or not bright)
+                    )
+            if pose.skin or self.alias_shadows.value:
+                poses.append(pose)
+        return poses
+
+    def trace_view(self, refdef: RefDef, color_mode: float, all_primary: bool = False) -> None:
+        """Trace the refdef's view into the tracer's output (output_size)."""
+        tracer = self.tracer
+        assert tracer is not None
+        width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
+        display_size = (refdef.width, refdef.height) if self.upscale.value else None
+        tracer.resize(width, height, output_size=display_size)
+        tracer.trace(
+            refdef_camera(refdef),
+            dynamic_lights(refdef),
+            denoise=bool(self.denoise.value),
+            reflections=bool(self.reflections.value),
+            brushes=self._brush_instances(refdef, tracer),
+            aliases=self._alias_shadows(refdef, color_mode, all_primary),
+        )

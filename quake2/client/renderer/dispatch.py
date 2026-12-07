@@ -15,6 +15,10 @@ def get_renderer() -> ModuleType:
     Only the chosen renderer is imported: each loads its OpenGL bindings.
     """
     name = vid.video.cvars.renderer.string
+    if name == "vkpt":
+        from quake2.client.renderer.vulkan import native as vulkan_native
+
+        return vulkan_native
     if name == "rtx":
         from quake2.client.renderer.vulkan import main as vulkan_main
 

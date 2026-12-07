@@ -3,7 +3,7 @@
 import numpy as np
 
 from quake2.client.renderer.gl3.entities import entity_matrix
-from quake2.client.renderer.vulkan.main import brush_instance
+from quake2.client.renderer.vulkan.traced import brush_instance
 from quake2.client.scene import Entity
 
 

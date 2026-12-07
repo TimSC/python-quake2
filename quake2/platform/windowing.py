@@ -1,6 +1,6 @@
 """The window system, over pyglet: displays and their modes, the game's
-window and its GL context, the input events, the clipboard and the X11
-gamma ramp.
+window and its GL context (or, for the Vulkan renderer, its native X11
+handles), the input events, the clipboard and the X11 gamma ramp.
 
 Yamagi's C does this with SDL 2; the behaviour kept from it is noted where
 it matters (the window position, the display modes, the event order). The
@@ -46,6 +46,7 @@ class WindowFlag(IntFlag):
     NONE = 0
     OPENGL = 0x0002
     ALLOW_HIGHDPI = 0x2000
+    VULKAN = 0x10000000  # no GL context: the renderer presents with Vulkan
 
 
 class Fullscreen(IntEnum):
@@ -213,11 +214,31 @@ def _ask_not_to_focus(native: pyglet.window.Window) -> None:
 
 
 class _NativeWindow(pyglet.window.Window):
-    """pyglet's window, queueing its events on the window system."""
+    """pyglet's window, queueing its events on the window system.
 
-    def __init__(self, system: "WindowSystem", **kwargs: Any) -> None:
+    pyglet always makes a GL context with its windows. A Vulkan window
+    detaches it each time pyglet makes its X windows (at first, and again
+    when it changes to or from fullscreen), as NVIDIA's driver won't give a
+    swapchain for a window with a GL drawable. ``generation`` counts those
+    times: the renderer makes its surface again when it changes.
+    """
+
+    def __init__(self, system: "WindowSystem", vulkan: bool = False, **kwargs: Any) -> None:
         self._system = system
+        self.vulkan = vulkan
+        self.generation = 0
         super().__init__(**kwargs)
+
+    def _create(self) -> None:
+        super()._create()  # type: ignore[misc]  # pyglet's platform window's
+        if self.vulkan:
+            self.context.detach()
+        self.generation += 1
+
+    def switch_to(self) -> None:
+        # pyglet makes its context current on resize: a Vulkan window has none
+        if not self.vulkan:
+            super().switch_to()
 
     def activate(self) -> None:
         # pyglet focuses a window as it shows it
@@ -297,7 +318,7 @@ class _NativeWindow(pyglet.window.Window):
 
 
 class Window:
-    """A window with its GL context."""
+    """A window with its GL context (or, with WindowFlag.VULKAN, without one)."""
 
     def __init__(self, system: "WindowSystem", native: _NativeWindow, flags: WindowFlag,
                  fullscreen: Fullscreen) -> None:
@@ -376,6 +397,23 @@ class Window:
         if self.mouse_exclusive != exclusive:
             self.mouse_exclusive = exclusive
             self.native.set_exclusive_mouse(exclusive)
+
+    # Vulkan
+
+    @property
+    def generation(self) -> int:
+        """Changes when the native windows are made again (a Vulkan surface on
+        the old ones is lost)."""
+        return self.native.generation
+
+    def xlib_handles(self) -> tuple[int, int]:
+        """The X11 display connection's address and the window to present to,
+        for vkCreateXlibSurfaceKHR."""
+        display = getattr(self.native, "_x_display", None)
+        view = getattr(self.native, "_view", None)
+        if display is None or not view:
+            raise WindowError("Vulkan presentation needs an X11 window")
+        return ctypes.cast(display, ctypes.c_void_p).value or 0, int(view)
 
     # The GL context
 
@@ -674,7 +712,8 @@ class WindowSystem:
             else self._display.get_default_screen()
         kwargs: dict[str, Any] = dict(caption=title, screen=screen,
                                       config=self.gl_attributes.config(), vsync=False,
-                                      visible=not _NO_FOCUS)
+                                      visible=not _NO_FOCUS,
+                                      vulkan=bool(flags & WindowFlag.VULKAN))
         if fullscreen == Fullscreen.DESKTOP:
             kwargs["fullscreen"] = True  # at the desktop's size: the mode isn't changed
         else:
