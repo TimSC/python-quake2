@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import time
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -12,12 +13,14 @@ from q2data.bsp import Bsp, load_bsp
 from q2data.entities import Entity, iter_entities
 from q2data.errors import FormatError
 from q2data.filesystem import FileSystem
+from quake2.client.renderer.vulkan.atmosphere import preset_sun_direction
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
 from quake2.client.renderer.vulkan.materials import RtxMaterials
 from quake2.client.renderer.vulkan.world import (
     SUBPIXEL_JITTER,
     Bloom,
     PreviewCamera,
+    SunLight,
     ToneCurve,
     WorldTracer,
 )
@@ -83,6 +86,12 @@ def main() -> int:
         help="Camera at the start whose targetname matches; the default is the "
         "first unnamed start, where single-player begins",
     )
+    parser.add_argument(
+        "--sun-preset", type=int,
+        help="Aim the sun by the sun_preset (0-8); the clock presets read the current time",
+    )
+    parser.add_argument("--sun-latitude", type=float, default=32.9,
+                        help="Latitude for the clock sun presets")
     args = parser.parse_args()
     try:
         with FileSystem() as fs:
@@ -105,6 +114,11 @@ def main() -> int:
                 )
                 bloom = Bloom(args.bloom, args.bloom_sigma)
                 tone_curve = ToneCurve() if args.tone_curve else None
+                sun = None
+                if args.sun_preset is not None:
+                    azimuth, elevation = preset_sun_direction(
+                        args.sun_preset, args.sun_latitude, 345.0, 45.0, time.time())
+                    sun = SunLight(azimuth, elevation, 1.0, (1.0, 1.0, 1.0), 0.0)
                 output_size = tuple(args.upscale) if args.upscale is not None else None
                 tracer.resize(*args.size, output_size=output_size, bloom=bloom.enabled,
                               tone_curve=tone_curve is not None)
@@ -116,6 +130,7 @@ def main() -> int:
                         reflections=not args.no_reflections,
                         bloom=bloom,
                         tone_curve=tone_curve,
+                        sun=sun,
                     )
                 Image.frombytes("RGBA", tracer.output_size, tracer.read_output()).save(args.output)
     except (OSError, ValueError, VulkanDeviceError) as error:

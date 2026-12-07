@@ -83,6 +83,7 @@ REPLACEMENTS: dict[str, str] = {
     "gl1_polyblend": "gl_polyblend",
     "gl_cull": "r_cull",
     "intensity": "gl1_intensity",
+    "rtx_atmosphere": "physical_sky",
 }
 
 INFO_FLAGS = CVAR_USERINFO | CVAR_SERVERINFO

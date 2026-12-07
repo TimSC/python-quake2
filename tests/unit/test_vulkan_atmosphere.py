@@ -1,3 +1,4 @@
+import math
 import struct
 
 import numpy as np
@@ -6,10 +7,21 @@ import pytest
 from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.atmosphere import (
     PLANETS,
+    SUN_PRESET_AZIMUTH_ELEVATION,
+    SUN_PRESET_DAWN,
+    SUN_PRESET_DUSK,
+    SUN_PRESET_EVENING,
+    SUN_PRESET_FAST_TIME,
+    SUN_PRESET_MORNING,
+    SUN_PRESET_NIGHT,
+    SUN_PRESET_NONE,
+    SUN_PRESET_NOON,
     Atmosphere,
     _linear,
     _rays,
     _rgbe,
+    direction_to_sun,
+    preset_sun_direction,
     read_lut,
 )
 
@@ -58,3 +70,56 @@ def test_baked_sky_removes_direct_irradiance_below_horizon() -> None:
     assert daytime == (1, 0.5, 0.25) and nighttime == (0, 0, 0)
     assert len(faces) == 6
     assert all(face.shape == (4, 4, 4) and face.dtype == np.uint8 for face in faces)
+
+
+def test_direction_to_sun_puts_the_sun_overhead_at_the_equinox_noon() -> None:
+    # Day 79 is the spring equinox; at local noon on the equator the sun is straight up.
+    assert direction_to_sun(79.0, 12.0, 0.0) == pytest.approx((0.0, 0.0, 1.0), abs=1e-9)
+
+
+def test_direction_to_sun_is_a_unit_vector_all_year_and_day() -> None:
+    for day in (0.0, 79.0, 200.0, 350.0):
+        for hour in (0.0, 6.0, 12.0, 18.0):
+            x, y, z = direction_to_sun(day, hour, 32.9)
+            assert x * x + y * y + z * z == pytest.approx(1.0, abs=1e-9)
+
+
+def test_direction_to_sun_round_trips_through_azimuth_and_elevation() -> None:
+    x, y, z = direction_to_sun(200.0, 9.0, 32.9)
+    azimuth = math.atan2(y, x)
+    elevation = math.asin(max(-1.0, min(1.0, z)))
+    back = (math.cos(elevation) * math.cos(azimuth),
+            math.cos(elevation) * math.sin(azimuth),
+            math.sin(elevation))
+    assert back == pytest.approx((x, y, z), abs=1e-9)
+
+
+def test_sun_preset_table_matches_q2rtx() -> None:
+    # The fixed presets' (azimuth, elevation) in degrees, from Q2RTX's switch.
+    assert SUN_PRESET_AZIMUTH_ELEVATION == {
+        SUN_PRESET_NIGHT: (0.0, -90.0),
+        SUN_PRESET_DAWN: (0.0, -3.0),
+        SUN_PRESET_MORNING: (-15.0, 25.0),
+        SUN_PRESET_NOON: (-75.0, 80.0),
+        SUN_PRESET_EVENING: (190.0, 15.0),
+        SUN_PRESET_DUSK: (205.0, -6.0),
+    }
+
+
+def test_preset_sun_direction_fixed_and_manual() -> None:
+    # The fixed presets take their direction from the table; preset 0 falls back to the
+    # manually entered azimuth and elevation, ignoring the clock.
+    for preset, expected in SUN_PRESET_AZIMUTH_ELEVATION.items():
+        assert preset_sun_direction(preset, 32.9, 345.0, 45.0, 0.0) == expected
+    assert preset_sun_direction(SUN_PRESET_NONE, 32.9, 345.0, 45.0, 0.0) == (345.0, 45.0)
+
+
+def test_preset_sun_direction_fast_time_reads_utc() -> None:
+    # Epoch 0 is 1970-01-01 00:00 UTC: day 0 at midnight. Fast time runs the day twelve
+    # times as fast, so midnight stays midnight; the sun comes from that time.
+    latitude = 32.9
+    x, y, z = direction_to_sun(0.0, 0.0, latitude)
+    expected = (math.degrees(math.atan2(y, x)),
+                math.degrees(math.asin(max(-1.0, min(1.0, z)))))
+    assert preset_sun_direction(SUN_PRESET_FAST_TIME, latitude, 345.0, 45.0, 0.0) == \
+        pytest.approx(expected)

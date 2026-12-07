@@ -12,6 +12,10 @@ import pytest
 
 from quake2.client.renderer.shared import ImageType
 from quake2.client.renderer.vulkan import draw2d, native, swapchain, textures
+from quake2.client.renderer.vulkan.atmosphere import (
+    SUN_PRESET_AZIMUTH_ELEVATION,
+    SUN_PRESET_CURRENT_TIME,
+)
 from quake2.client.scene import RefDef
 from quake2.shared.effects import RDF_NOWORLDMODEL
 from scripts import compile_shaders
@@ -198,3 +202,21 @@ def test_the_screen_blend_follows_gl_polyblend(polyblend: float,
     renderer.render_frame(refdef)
     blends = [fill for fill in fills if fill == (1.0, 0.0, 0.0, 0.5)]
     assert len(blends) == int(polyblend)
+
+
+def test_sun_direction_follows_the_preset() -> None:
+    renderer = _renderer()
+    # The fixed presets take their direction from the table, not the clock.
+    for preset, expected in SUN_PRESET_AZIMUTH_ELEVATION.items():
+        renderer.cvars.sun_preset.value = preset
+        assert renderer._sun_direction() == expected
+    # sun_preset 0 falls back to the manually entered direction.
+    renderer.cvars.sun_preset.value = 0
+    assert renderer._sun_direction() == (345.0, 45.0)  # sun_azimuth, sun_elevation
+
+
+def test_sun_direction_from_the_clock_is_a_valid_direction() -> None:
+    renderer = _renderer()
+    renderer.cvars.sun_preset.value = SUN_PRESET_CURRENT_TIME
+    azimuth, elevation = renderer._sun_direction()
+    assert -180.0 <= azimuth <= 180.0 and -90.0 <= elevation <= 90.0

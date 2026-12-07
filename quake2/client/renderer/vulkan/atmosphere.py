@@ -2,6 +2,7 @@
 
 import math
 import struct
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -26,14 +27,125 @@ class Planet:
     mie_g: float
     sun_color: tuple[float, float, float]
     ground: tuple[float, float, float]
+    # The preset's angular diameter of the sun in degrees; UpdatePhysicalSkyCVars sets
+    # sun_angle to it, and Q2RTX clamps it to 1..10 degrees.
+    angular_diameter: float
 
 
 PLANETS = (
     Planet("earth", 6420.0, (1.474, 1.8504, 1.9120), (0.00580234, 0.01355776, 0.0331),
-           0.8, (1.45, 1.29, 1.27), (0.3, 0.15, 0.14)),
+           0.8, (1.45, 1.29, 1.27), (0.3, 0.15, 0.14), 1.0),
     Planet("stroggos", 6520.0, (2.474, 1.8504, 1.0120), (0.02709832, 0.04142236, 0.06472243),
-           0.9, (0.315, 0.137, 0.033), (0.133, 0.101, 0.047)),
+           0.9, (0.315, 0.137, 0.033), (0.133, 0.101, 0.047), 5.0),
 )
+
+
+# Q2RTX's sun presets (the SUN_PRESET_* enum in physical_sky.c). sun_preset picks one;
+# CURRENT_TIME and FAST_TIME take the sun's direction from the clock, the fixed ones from
+# the table below. 0 keeps the map's sky box and the manually entered sun_elevation and
+# sun_azimuth.
+SUN_PRESET_NONE = 0
+SUN_PRESET_CURRENT_TIME = 1
+SUN_PRESET_FAST_TIME = 2
+SUN_PRESET_NIGHT = 3
+SUN_PRESET_DAWN = 4
+SUN_PRESET_MORNING = 5
+SUN_PRESET_NOON = 6
+SUN_PRESET_EVENING = 7
+SUN_PRESET_DUSK = 8
+
+# The fixed presets' direction as (azimuth, elevation) in degrees, the values of Q2RTX's
+# switch in vkpt_physical_sky_update. Azimuth is compass degrees east of north, as
+# sun_azimuth; elevation is above the horizon. The table gives each preset its own
+# direction without consulting the clock.
+SUN_PRESET_AZIMUTH_ELEVATION = {
+    SUN_PRESET_NIGHT: (0.0, -90.0),
+    SUN_PRESET_DAWN: (0.0, -3.0),
+    SUN_PRESET_MORNING: (-15.0, 25.0),
+    SUN_PRESET_NOON: (-75.0, 80.0),
+    SUN_PRESET_EVENING: (190.0, 15.0),
+    SUN_PRESET_DUSK: (205.0, -6.0),
+}
+
+
+def direction_to_sun(day_of_year: float, time_of_day: float, latitude: float) -> tuple[float,
+                                                                                       float,
+                                                                                       float]:
+    """The sun's direction for a day of the year and an hour, in the sky box's frame (+z up).
+
+    Q2RTX's CalculateDirectionToSun: the sun sits at zenith at local noon, tipped by the
+    axial tilt's seasonal term, and swings around the earth's axis through the day. The
+    result is unit length.
+    """
+    # Elevation at local noon in degrees, then to radians: the latitude's noon sun tipped
+    # by the axial tilt's seasonal term from the spring equinox (day 79).
+    altitude_at_noon = math.radians(
+        90.0 - latitude + 23.439 * math.sin((day_of_year - 79.0) / 365.25 * 2.0 * math.pi))
+    altitude_of_earth_axis = math.radians(180.0 - latitude)
+    # X north, Y zenith, Z east.
+    noon = (math.cos(altitude_at_noon), math.sin(altitude_at_noon), 0.0)
+    axis = (math.cos(altitude_of_earth_axis), math.sin(altitude_of_earth_axis), 0.0)
+    angle_from_noon = (time_of_day - 12.0) / 24.0 * 2.0 * math.pi
+    # Rotating the noon vector about the earth's axis by the hour angle, as a quaternion
+    # (Q2RTX's rotationQuat and its inverse). At noon the angle is 0 and the sun stays at
+    # zenith.
+    half_angle = -0.5 * angle_from_noon
+    sin_half, cos_half = math.sin(half_angle), math.cos(half_angle)
+    rotation = (cos_half, axis[0] * sin_half, axis[1] * sin_half, axis[2] * sin_half)
+    # A unit quaternion's inverse is its conjugate; Q2RTX divides by the (unit) length.
+    length_squared = sum(c * c for c in rotation)
+    inverse = tuple(c / length_squared
+                    for c in (rotation[0], -rotation[1], -rotation[2], -rotation[3]))
+    sun = _quat_mult(inverse, (0.0, *noon))
+    sun = _quat_mult(sun, rotation)
+    length = math.sqrt(sum(c * c for c in sun))
+    sun = tuple(c / length for c in sun)
+    # Q2RTX hands the rotated vector's components over as (x, z, y); that puts zenith on
+    # +z, the frame the sky box and SunLight use.
+    return sun[1], sun[3], sun[2]
+
+
+def _quat_mult(a: tuple[float, float, float, float],
+               b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """The Hamilton product, as Q2RTX's quatMult."""
+    return (
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] + a[2] * b[0] + a[3] * b[1] - a[1] * b[3],
+        a[0] * b[3] + a[3] * b[0] + a[1] * b[2] - a[2] * b[1],
+    )
+
+
+def preset_sun_direction(preset: int, latitude: float, azimuth: float, elevation: float,
+                         latched_time: float) -> tuple[float, float]:
+    """The sun's direction as (azimuth, elevation) in degrees, for a sun_preset.
+
+    Q2RTX's active_sun_preset and CalculateDirectionToSun: the clock presets read the
+    time latched when the map loaded, the fixed ones the table above, and 0 the manually
+    entered azimuth and elevation. (Q2RTX also runs the current-time preset as fast time
+    in a multiplayer game; the renderer has no read-only way to see the game's
+    maxclients, so that rule is left out.)
+    """
+    if preset in (SUN_PRESET_CURRENT_TIME, SUN_PRESET_FAST_TIME):
+        fast_time = preset == SUN_PRESET_FAST_TIME
+        # Q2RTX reads the time latched when the map loaded: UTC for fast time, the local
+        # time otherwise.
+        now = time.gmtime(latched_time) if fast_time else time.localtime(latched_time)
+        # Python's tm_yday counts from 1, Q2RTX's C tm_yday from 0, so subtract one to
+        # land on the same day of the year its equinox constant expects.
+        day_of_year = float(now.tm_yday - 1)
+        # Q2RTX's time of day is the hour and minute; fast time runs a day twelve times
+        # as fast, and the local time drops an hour in DST.
+        time_of_day = now.tm_hour + now.tm_min / 60.0
+        if fast_time:
+            time_of_day *= 12.0
+        elif now.tm_isdst:
+            time_of_day -= 1.0
+        x, y, z = direction_to_sun(day_of_year, time_of_day, latitude)
+        return math.degrees(math.atan2(y, x)), math.degrees(math.asin(max(-1.0, min(1.0, z))))
+    if preset in SUN_PRESET_AZIMUTH_ELEVATION:
+        return SUN_PRESET_AZIMUTH_ELEVATION[preset]
+    return azimuth, elevation
 
 
 def read_lut(data: bytes, shape: tuple[int, int, int]) -> np.ndarray:

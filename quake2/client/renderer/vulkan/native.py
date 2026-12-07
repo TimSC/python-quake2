@@ -9,6 +9,7 @@ devdocs/rtx_plan.md.
 
 import itertools
 import math
+import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -24,7 +25,7 @@ from quake2.client.renderer.common.frame import VideoSize
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.shared import ImageType, char_tex_coords
-from quake2.client.renderer.vulkan.atmosphere import PLANETS, Atmosphere
+from quake2.client.renderer.vulkan.atmosphere import PLANETS, Atmosphere, preset_sun_direction
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import (
     ComputeDevice,
@@ -104,8 +105,17 @@ CVARS = (
     ("r_lightlevel", "r_lightlevel", "0", 0),
     ("r_modulate", "r_modulate", "1", CVAR_ARCHIVE),
     ("gl_polyblend", "gl_polyblend", "1", CVAR_ARCHIVE),
+    # Q2RTX's sun and physical sky. physical_sky picks the sky: 0 is the map's sky box,
+    # 1 Earth, 2 Stroggos; a sky bakes its own sunlight, so it works with rtx_sun 0.
+    # physical_sky_brightness is the environment scale in stops. rtx_sun is this port's
+    # manual sun (a directional light without a sky) for lighting comparisons; Q2RTX has
+    # no equivalent, so it stays a port cvar. sun_preset aims the sun, and sun_latitude
+    # is its latitude for the clock presets.
+    ("physical_sky", "physical_sky", "2", 0),
+    ("physical_sky_brightness", "physical_sky_brightness", "0", 0),
     ("sun_enabled", "rtx_sun", "0", CVAR_ARCHIVE),
-    ("atmosphere", "rtx_atmosphere", "0", CVAR_ARCHIVE),
+    ("sun_preset", "sun_preset", "5", CVAR_ARCHIVE),
+    ("sun_latitude", "sun_latitude", "32.9", CVAR_ARCHIVE),
     ("sun_elevation", "sun_elevation", "45", 0),
     ("sun_azimuth", "sun_azimuth", "345", 0),
     ("sun_angle", "sun_angle", "1.0", 0),
@@ -164,8 +174,11 @@ class VkptCvars:
     r_lightlevel: Any = None
     r_modulate: Any = None
     gl_polyblend: Any = None
+    physical_sky: Any = None
+    physical_sky_brightness: Any = None
     sun_enabled: Any = None
-    atmosphere: Any = None
+    sun_preset: Any = None
+    sun_latitude: Any = None
     sun_elevation: Any = None
     sun_azimuth: Any = None
     sun_angle: Any = None
@@ -317,8 +330,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             None, 0.0, (0.0, 0.0, 0.0),
         )
         self.atmosphere: Atmosphere | None = None
-        self.atmosphere_key: tuple[int, SunLight] | None = None
+        self.atmosphere_key: tuple[int, SunLight, float] | None = None
         self.atmosphere_sun: SunLight | None = None
+        # The local time latched when the map loaded, for the clock sun presets.
+        self.latched_time: float = time.time()
 
         self.device_resources = ExitStack()
         self.samplers: Samplers | None = None
@@ -631,6 +646,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.atmosphere = None
         self.atmosphere_key = None
         self.sky_box = None, 0.0, (0.0, 0.0, 0.0)
+        # Q2RTX latches the local time when the map loads, for the clock sun presets.
+        self.latched_time = time.time()
         self.close_traced_world()
         super().begin_registration(map_name)
         self.load_traced_world(map_name, mounted_materials=True)
@@ -831,7 +848,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def _frame_sun(self) -> SunLight | None:
         cvars = self.cvars
-        mode = int(cvars.atmosphere.value)
+        mode = int(cvars.physical_sky.value)
         tracer = self.tracer
         assert tracer is not None
         physical = 1 <= mode <= len(PLANETS) and bool(tracer.sky_capacity)
@@ -842,9 +859,13 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if not physical and not manual:
             return None
 
+        # The preset aims the sun in both modes; a sky takes the sun's angular diameter
+        # from its planet, the manual sun from sun_angle.
+        azimuth, elevation = self._sun_direction()
+        diameter = PLANETS[mode - 1].angular_diameter if physical else cvars.sun_angle.value
         strength = max(0.0, cvars.sun_brightness.value)
         sun = SunLight(
-            cvars.sun_azimuth.value, cvars.sun_elevation.value, cvars.sun_angle.value,
+            azimuth, elevation, diameter,
             (strength * max(0.0, cvars.sun_red.value), strength * max(0.0, cvars.sun_green.value),
              strength * max(0.0, cvars.sun_blue.value)),
             max(0.0, cvars.sun_bounce.value),
@@ -852,15 +873,17 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         if not physical:
             return sun
 
-        key = mode, sun
+        # Q2RTX's physical-sky environment scale: two stops down at the default
+        # brightness, clamped to [-10, 2] stops.
+        env_scale = math.exp2(max(-10.0, min(2.0, cvars.physical_sky_brightness.value)) - 2.0)
+        key = mode, sun, env_scale
         if self.atmosphere_key != key:
             planet = PLANETS[mode - 1]
             try:
                 if self.atmosphere is None or self.atmosphere.planet != planet:
                     self.atmosphere = Atmosphere.load(self._read, planet)
-                # Q2RTX's default physical-sky environment scale is two stops down.
                 pairs = zip(sun.color, planet.sun_color, strict=True)
-                color = tuple(0.25 * value * factor for value, factor in pairs)
+                color = tuple(env_scale * value * factor for value, factor in pairs)
                 faces, direct = self.atmosphere.bake(sun.direction, (color[0], color[1], color[2]))
                 tracer.set_sky(faces, 0.0, (0, 0, 1), hdr=True)
                 self.atmosphere_sun = replace(sun, color=direct)
@@ -870,6 +893,14 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 self.atmosphere_sun = None
             self.atmosphere_key = key
         return self.atmosphere_sun if self.atmosphere_sun is not None else sun if manual else None
+
+    def _sun_direction(self) -> tuple[float, float]:
+        """The sun's azimuth and elevation in degrees, from sun_preset; see
+        atmosphere.preset_sun_direction."""
+        cvars = self.cvars
+        return preset_sun_direction(int(cvars.sun_preset.value), cvars.sun_latitude.value,
+                                    cvars.sun_azimuth.value, cvars.sun_elevation.value,
+                                    self.latched_time)
 
     def _trace(self, refdef: RefDef) -> DepthFill | None:
         """Trace the view and draw it (copied from the tracer's output on the

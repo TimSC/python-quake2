@@ -794,6 +794,37 @@ done
     parse test. mypy (strict over `q2data`) and Ruff are clean. It is a
     no-op on the current data — no model skin is flagged `is_light` — so
     there is no render diff to check.
+- **Physical sky sun presets.** The traced renderer's sun now aims by
+    Q2RTX's sun presets and uses its `physical_sky` cvar names. In
+    `quake2/client/renderer/vulkan/atmosphere.py`: the `SUN_PRESET_*`
+    constants (0-8, as `physical_sky.c`'s enum), the
+    `SUN_PRESET_AZIMUTH_ELEVATION` table (Q2RTX's fixed-preset sun
+    directions), `direction_to_sun` (a port of `CalculateDirectionToSun`:
+    the 23.439° axial tilt folded into the noon altitude, the day-79
+    spring equinox, the day-of-year quaternion rotation, the frame whose X
+    is North, Y is Zenith and Z is East) and `preset_sun_direction`, which
+    reads the clock presets (Current Time and Fast Time) or returns a
+    fixed preset's direction. The renderer's `rtx_atmosphere` cvar is now
+    `physical_sky` (Q2RTX's name and default 2) with
+    `physical_sky_brightness` scaling the sky; `sun_preset` (default 5)
+    and `sun_latitude` (default 32.9) join it under Q2RTX's names, while
+    `rtx_sun` (`sun_enabled`) stays this port's own cvar. `_frame_sun`
+    takes the sun's angular diameter from the planet the mode selects, as
+    Q2RTX's `UpdatePhysicalSkyCVars` overwrites `sun_angle` from the sky's
+    `sunAngularDiameter`, and `_sun_direction` reads
+    `preset_sun_direction`. `quake2/engine/cvars.py` maps the old
+    `rtx_atmosphere` onto `physical_sky`. The preview gains `--sun-preset`
+    and `--sun-latitude` to aim the sun from a preset.
+  - *Verification.* 1,013 unit tests pass (1,138 with `tests/q2data`),
+    including 8 new sun tests covering the equinox-noon direction, the
+    unit-vector invariant, the azimuth/elevation round-trip, the preset
+    table against Q2RTX, the fixed, manual and clock preset directions,
+    and the renderer's dispatch. mypy (strict over `q2data`) and Ruff are
+    clean. Headless previews of q2dm1 aimed with `--sun-preset` 0, 5 and 6
+    differ from no sun in 35,541-45,976 of 49,152 pixels (mean absolute
+    difference 4-6 of 255) and from each other, while the below-horizon
+    Night preset (3) is identical to no sun — the sun is culled below the
+    horizon, as `SunLight.write` does.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -804,12 +835,16 @@ done
     window handle), so `vkpt` starts on Windows; it falls back to GL3
     there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
-    1. Q2RTX's volumetric clouds, space views, terrain layers and
-       sun presets. Also the sky geometry the pack adds to some maps
-       (`maps/sky/*.obj`).
+    1. Q2RTX's volumetric clouds, space views and terrain layers (the sun
+       presets are in, see above). Also the sky geometry the pack adds to
+       some maps (`maps/sky/*.obj`).
     2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
        preset, exposure). They are console commands for the `sun_*`,
        `physical_sky*` and `tm_*` cvars, so they need those cvars first.
+    3. The animated sun, `sun_animate`, which drifts the sun's azimuth and
+       elevation with elapsed time. The port's sun is static, which is
+       Q2RTX's own behaviour at its `sun_animate 0` default, so nothing is
+       wrong today; the animated `default:` branch is left for later.
   - *Lights.*
     - Model lights are extracted and instanced (see the progress entry
       above); what remains is `inject_model_lights`, merging them into the
