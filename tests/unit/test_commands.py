@@ -134,6 +134,18 @@ def test_exec(engine):
     assert engine.output[-1] == "couldn't exec missing.cfg\n"
 
 
+def test_add_config_file_runs_now_and_is_quiet_when_missing(engine):
+    # Q2RTX's Com_AddConfigFile: run the file if it exists, say nothing
+    # when it doesn't (most maps have no maps/<map>.cfg of their own).
+    engine.files["maps/default.cfg"] = b"say one\nsay two"
+    engine.system.add_config_file("maps/default.cfg")
+    assert engine.ran == [["say", "one"], ["say", "two"]]
+    assert engine.output == []
+    engine.system.add_config_file("maps/nomap.cfg")
+    assert engine.ran == [["say", "one"], ["say", "two"]]
+    assert engine.output == []
+
+
 def test_yq2_cfg_marks_default_cfg_done(engine):
     engine.system.execute_string("exec yq2.cfg")
     assert engine.system.done_with_default_cfg

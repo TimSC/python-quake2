@@ -21,16 +21,31 @@ def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
     np.testing.assert_array_equal(mesh.material_indices, np.repeat(np.arange(6), 2))
 
 
-def test_world_mesh_excludes_hidden_surfaces_and_brush_models() -> None:
+def test_world_mesh_excludes_sky_surfaces_and_brush_models() -> None:
     bsp = box_room()
-    bsp.texinfo["flags"][0] = SurfaceFlags.NODRAW
     bsp.texinfo["flags"][1] = SurfaceFlags.SKY
     bsp.models["num_faces"][0] = 5
 
     mesh = world_mesh(bsp)
 
-    assert mesh.indices.shape == (6, 3)
-    np.testing.assert_array_equal(mesh.material_indices, [2, 2, 3, 3, 4, 4])
+    assert mesh.indices.shape == (8, 3)
+    np.testing.assert_array_equal(mesh.material_indices, [0, 0, 2, 2, 3, 3, 4, 4])
+
+
+def test_world_mesh_keeps_nodraw_surfaces_unless_asked_to_drop_them() -> None:
+    # Q2RTX traces the SURF_NODRAW surfaces by default; its pt_enable_nodraw
+    # cvar removes them.
+    bsp = box_room()
+    bsp.texinfo["flags"][0] = SurfaceFlags.NODRAW
+    bsp.models["num_faces"][0] = 5
+
+    kept = world_mesh(bsp)
+    dropped = world_mesh(bsp, drop_nodraw=True)
+
+    assert kept.indices.shape == (10, 3)
+    np.testing.assert_array_equal(kept.material_indices, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4])
+    assert dropped.indices.shape == (8, 3)
+    np.testing.assert_array_equal(dropped.material_indices, [1, 1, 2, 2, 3, 3, 4, 4])
 
 
 def test_trace_frame_matches_shader_layout() -> None:

@@ -931,6 +931,36 @@ done
     up to 93,066 lit pixels of 307,200 -- match the pre-rework renderer
     exactly (maximum channel difference 0 of 255), and a full `q2dm1` run
     with the media pack mounted traces without errors.
+- **The map config files, and `pt_enable_nodraw`.** Each map load now runs
+    `maps/default.cfg` and then `maps/<map>.cfg`, as Q2RTX's
+    `R_BeginRegistration_RTX` does, before the traced world loads. A new
+    `Commands.add_config_file` (Q2RTX's `Com_AddConfigFile`) runs the file
+    if it exists and stays silent when it does not -- most maps have no cfg
+    of their own. `TracedWorld.exec_map_configs` calls it for both files,
+    and the `vkpt` renderer runs them first thing in `begin_registration`,
+    so their cvar values shape the world loaded below; the renderer import
+    gains `add_config_file`, wired in `vid.py`. `pt_enable_nodraw` is
+    registered (Q2RTX's name, default and flags) and wired to the world
+    mesh: Q2RTX traces the SURF_NODRAW surfaces by default and removes them
+    when the cvar is set, for maps that use them as fake lighting blocks.
+    `world_mesh` used to drop those surfaces unconditionally; it now keeps
+    them, matching Q2RTX, and `drop_nodraw` (the cvar) removes them. Q2RTX
+    keeps sky-material surfaces at the cvar's value 1; the port has no
+    material kinds yet, so it drops them all -- its SURF_SKY surfaces were
+    already excluded, for the sky pass. The change is invisible on the maps
+    at hand: q2dm1's 99 NODRAW surfaces are all SURF_SKY fake-sky blocks,
+    excluded either way.
+  - *Verification.* 1,154 tests pass (`tests/unit` and `tests/q2data`): a
+    new test for `add_config_file` (runs the file, silent when missing),
+    the world-mesh tests updated for the new default plus one for
+    `drop_nodraw`. mypy (strict over `q2data`) and Ruff are clean. A full
+    `q2dm1` run with the media pack traces without errors and runs the
+    config files -- the `reset` lines of `maps/default.cfg` print at map
+    load (`pt_enable_nodraw: 0`, `bloom_intensity: 0.002`;
+    `physical_sky_space` is not registered yet, so it reports as an unknown
+    cvar, per the rule below). A headless preview of q2dm1 is byte-identical
+    to the pre-change renderer (maximum channel difference 0 of 255), as its
+    NODRAW surfaces are all SURF_SKY.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -945,8 +975,10 @@ done
        presets are in, see above). Also the sky geometry the pack adds to
        some maps (`maps/sky/*.obj`).
     2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
-       preset, exposure). They are console commands for the `sun_*`,
-       `physical_sky*` and `tm_*` cvars, so they need those cvars first.
+       preset, exposure). The cfg files now run at map load (see above);
+       what is missing are the `sun_*`, `physical_sky_space` and `tm_*`
+       cvars their lines set, which land with the sky, space views and
+       tone mapping.
     3. The animated sun, `sun_animate`, which drifts the sun's azimuth and
        elevation with elapsed time. The port's sun is static, which is
        Q2RTX's own behaviour at its `sun_animate 0` default, so nothing is
@@ -1016,10 +1048,10 @@ done
     - `vkpt` registers the new cvars, so GL1, GL3 and the `rtx` preview
       are unchanged.
     - Each map load runs `maps/default.cfg` and then `maps/<map>.cfg`,
-      as Q2RTX's `main.c` does, once the cvars they set exist (today
-      `pt_enable_nodraw`, `physical_sky_space` and `bloom_intensity`).
-      This is a flagged behaviour change of its own, and does nothing
-      without Q2RTX's data.
+      as Q2RTX's `main.c` does (see the progress entry above).
+      `pt_enable_nodraw` and `bloom_intensity` exist today; the cfgs'
+      `physical_sky_space`, `sun_*` and `tm_*` lines report as unknown
+      cvars until those features land.
   - *Not planned.* Multi-GPU (`mgpu.c`), the profiler overlay and debug
     lines, freecam, and the IQM models (Q2RTX's pack has none for
     Quake II).

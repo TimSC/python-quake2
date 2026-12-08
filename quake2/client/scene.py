@@ -142,6 +142,7 @@ class RefImport:
     argv: Any = None
     execute_text: Any = None
     print: Any = None
+    add_config_file: Any = None
     load_file: Any = None
     free_file: Any = None
     add_pack: Any = None

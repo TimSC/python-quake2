@@ -19,8 +19,15 @@ class WorldMesh:
     light_styles: np.ndarray
 
 
-def world_mesh(bsp: Bsp, model_index: int = 0) -> WorldMesh:
-    """Fan triangulate the convex faces of one BSP model."""
+def world_mesh(bsp: Bsp, model_index: int = 0, *, drop_nodraw: bool = False) -> WorldMesh:
+    """Fan triangulate the convex faces of one BSP model.
+
+    Q2RTX traces the SURF_NODRAW surfaces by default; ``drop_nodraw``
+    (its ``pt_enable_nodraw`` cvar) removes them, for maps that use them
+    as fake lighting blocks. Q2RTX keeps sky-material surfaces at that
+    cvar's value 1; the port has no material kinds yet, so it drops them
+    all -- its SURF_SKY surfaces were already excluded, for the sky pass.
+    """
     if not len(bsp.models):
         raise FormatError("BSP has no world model")
     world = bsp.models[model_index]
@@ -28,7 +35,9 @@ def world_mesh(bsp: Bsp, model_index: int = 0) -> WorldMesh:
     if first < 0 or count < 0 or first + count > len(bsp.faces):
         raise FormatError("BSP model face range is invalid")
 
-    excluded = SurfaceFlags.NODRAW | SurfaceFlags.SKY | SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    excluded = SurfaceFlags.SKY | SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    if drop_nodraw:
+        excluded |= SurfaceFlags.NODRAW
     triangles: list[tuple[int, int, int]] = []
     face_indices: list[int] = []
     for index in range(first, first + count):

@@ -219,6 +219,7 @@ class Video:
         ri.argc = self.client.engine.commands.argc
         ri.argv = self.client.engine.commands.arg
         ri.execute_text = self.client.engine.commands.execute_text
+        ri.add_config_file = self.client.engine.commands.add_config_file
         ri.remove_command = self.client.engine.commands.remove_command
         ri.cvar_get = self.client.engine.cvars.get
         ri.cvar_set = self.client.engine.cvars.set

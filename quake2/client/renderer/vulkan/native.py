@@ -664,6 +664,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         return meshes
 
     def begin_registration(self, map_name: str) -> None:
+        # Q2RTX runs the map's config files first, so their cvar values
+        # shape the traced world loaded below.
+        self.exec_map_configs(map_name)
         self.surface_meshes.clear()
         self.bloom_transition = BloomTransition()
         self.atmosphere = None

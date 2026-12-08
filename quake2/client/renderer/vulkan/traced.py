@@ -101,11 +101,20 @@ class TracedWorld:
         self.media_pack: Cvar = cvar_get("rtx_media", "", CVAR_ARCHIVE)
         self.alias_shadows: Cvar = cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
         self.alias_models: Cvar = cvar_get("rtx_alias_models", "0", CVAR_ARCHIVE)
+        # Q2RTX's: nonzero removes the SURF_NODRAW surfaces from the world.
+        self.nodraw: Cvar = cvar_get("pt_enable_nodraw", "0", 0)
         self.model_materials: dict[str, Material] = {}
 
     def close_traced_world(self) -> None:
         self.tracer = None
         self.map_resources.close()
+
+    def exec_map_configs(self, map_name: str) -> None:
+        """Q2RTX runs maps/default.cfg and then maps/<map>.cfg at map
+        registration, before the BSP loads, so their cvar values shape the
+        traced world. A missing file is not an error."""
+        self.ri.add_config_file("maps/default.cfg")
+        self.ri.add_config_file(f"maps/{map_name}.cfg")
 
     def _read(self, name: str) -> bytes:
         _, data = self.ri.load_file(name)
@@ -198,6 +207,7 @@ class TracedWorld:
                             *size,
                             overrides=overrides,
                             load_skin=self._load_skin,
+                            drop_nodraw=int(self.nodraw.value) != 0,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -209,12 +219,16 @@ class TracedWorld:
                     tracer = WorldTracer(
                         device, attempt, self._read, bsp, *size,
                         overrides=RtxMaterials(self._read, map_name), load_skin=self._load_skin,
+                        drop_nodraw=int(self.nodraw.value) != 0,
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
             except (OSError, ValueError, VulkanDeviceError) as error:
                 printing.printf(f"RTX mounted materials unavailable, using WALs: {error}\n")
-        return WorldTracer(device, resources, self._read, bsp, *size, load_skin=self._load_skin)
+        return WorldTracer(
+            device, resources, self._read, bsp, *size,
+            load_skin=self._load_skin, drop_nodraw=int(self.nodraw.value) != 0,
+        )
 
     def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
         self.traced_brushes.clear()

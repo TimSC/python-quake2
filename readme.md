@@ -149,6 +149,14 @@ also be piped in, which is useful for scripted tests:
 Q2STDIN=1 env/bin/python main.py -datadir /path/to/quake2data/Data +map base1
 ```
 
+### Keeping the mouse and focus
+
+A windowed game grabs the mouse (`in_grab 2` with `windowed_mouse 1`), which
+is wrong for scripted runs and tests. Set `Q2PORT_NOMOUSE=1` to leave the
+mouse alone and keep the pointer visible, and `Q2PORT_NOFOCUS=1` so a new
+window does not take the keyboard and focus. The test runner (`tests/run_all.py`)
+sets both.
+
 ### OpenGL error checking
 
 PyOpenGL checks for an OpenGL error after every call by default. That costs

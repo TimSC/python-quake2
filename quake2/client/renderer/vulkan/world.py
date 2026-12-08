@@ -403,6 +403,7 @@ class WorldTracer:
         *,
         overrides: RtxMaterials | None = None,
         load_skin: SkinLoader | None = None,
+        drop_nodraw: bool = False,
     ) -> None:
         self.device = device
         self.width = self.height = 0
@@ -417,10 +418,13 @@ class WorldTracer:
         self.sample_index = 0
         self.frame_resources = ExitStack()
         self.bsp = bsp
-        mesh = world_mesh(bsp)
+        mesh = world_mesh(bsp, drop_nodraw=drop_nodraw)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
-        meshes = {f"*{index}": world_mesh(bsp, index) for index in range(1, len(bsp.models))}
+        meshes = {
+            f"*{index}": world_mesh(bsp, index, drop_nodraw=drop_nodraw)
+            for index in range(1, len(bsp.models))
+        }
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
         surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()], overrides)
         self.light_style_ids = tuple(

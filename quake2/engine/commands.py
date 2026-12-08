@@ -300,6 +300,12 @@ class CommandSystem:
     def wait_command(self) -> None:
         self.wait_started = self.milliseconds()
 
+    @staticmethod
+    def _script_text(data: bytes) -> str:
+        """A script file's text. The C treats it as bytes up to its first
+        NUL; latin-1 keeps every byte."""
+        return bytes(data).split(b"\0", 1)[0].decode("latin-1")
+
     def exec_command(self) -> None:
         if self.argc() != 2:
             self.print("exec <filename> : execute a script file\n")
@@ -309,8 +315,17 @@ class CommandSystem:
             self.print(f"couldn't exec {self.arg(1)}\n")
             return
         self.print(f"execing {self.arg(1)}.\n")
-        # the C treats the file as bytes; latin-1 keeps every byte
-        self.insert_text(bytes(data).split(b"\0", 1)[0].decode("latin-1") + "\n")
+        self.insert_text(self._script_text(data) + "\n")
+
+    def add_config_file(self, name: str) -> None:
+        """Com_AddConfigFile: run a config file now, if it exists; a missing
+        file is not an error. Q2RTX uses it for maps/default.cfg and
+        maps/<map>.cfg at map registration."""
+        data = self.load_file(name)
+        if data is None:
+            return
+        self.insert_text(self._script_text(data) + "\n")
+        self.execute()
 
     def vstr_command(self) -> None:
         if self.argc() != 2:
