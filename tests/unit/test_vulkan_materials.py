@@ -11,6 +11,7 @@ from quake2.client.renderer.vulkan.materials import (
     MaterialKind,
     RtxMaterials,
     parse_materials,
+    synthesize_emissive,
 )
 
 
@@ -267,3 +268,105 @@ def test_emissive_surfaces_pack_the_first_animated_lightstyle() -> None:
     with ZipArchive(write_zip({"materials/baseq2.mat": materials})) as archive:
         disabled, _ = _world_data(missing, bsp, [mesh], RtxMaterials(archive, "base1"))
     assert np.all(disabled[:, 4, 3] == 0)
+
+
+def test_synth_emissive_and_threshold_parse_as_attributes() -> None:
+    materials = parse_materials(
+        b"textures/glow:\n\tis_light 1\n\tsynth_emissive 1\n"
+        b"textures/custom:\n\tsynth_emissive 1\n\temissive_threshold 90\n"
+        b"textures/plain:\n\tbase_factor 2\n",
+    )
+    glow = materials["textures/glow"]
+    assert glow.is_light and glow.synth_emissive
+    # The threshold defaults to Q2RTX's pt_surface_lights_threshold (215).
+    assert glow.emissive_threshold == 215
+    custom = materials["textures/custom"]
+    assert custom.synth_emissive and custom.emissive_threshold == 90
+    plain = materials["textures/plain"]
+    assert not plain.synth_emissive and plain.emissive_threshold == 215
+
+
+def test_synthesize_emissive_grows_bright_pixels_into_a_glow() -> None:
+    # A 1x1 texture has nothing to blur; Q2RTX returns it unchanged.
+    one = np.full((1, 1, 4), 9, np.uint8)
+    np.testing.assert_array_equal(synthesize_emissive(one), one)
+
+    base = np.zeros((4, 4, 4), np.uint8)
+    base[..., 3] = 255
+    base[1, 2, :3] = 255  # a single bright texel
+    glow = synthesize_emissive(base, 215)
+    assert glow.shape == (8, 8, 4)  # doubled in size
+    assert (glow[..., 3] == 255).all()
+    # The glow peaks at the bright texel's doubled position and fades out from there.
+    peak = np.unravel_index(glow[..., :3].max(axis=2).argmax(), glow.shape[:2])
+    assert peak[0] in (2, 3) and peak[1] in (4, 5)
+    # A texture with nothing bright enough has no emissive at all.
+    dark = np.full((4, 4, 4), 40, np.uint8)
+    dark[..., 3] = 255
+    assert synthesize_emissive(dark, 215)[..., :3].max() == 0
+
+
+def test_get_synthesizes_emissive_only_when_synthetic_and_no_map_exists() -> None:
+    def picture(rgba: tuple[int, int, int, int]) -> bytes:
+        stream = io.BytesIO()
+        Image.new("RGBA", (4, 4), rgba).save(stream, format="TGA")
+        return stream.getvalue()
+
+    with ZipArchive(
+        write_zip(
+            {
+                "textures/glow.tga": picture((255, 250, 240, 255)),
+                "textures/plain.tga": picture((200, 100, 50, 255)),
+                "overrides/real_light.tga": picture((1, 2, 3, 255)),
+                "materials/baseq2.mat": (
+                    "textures/glow:\n\tsynth_emissive 1\n"
+                    "textures/real:\n\tsynth_emissive 1\n"
+                    "\ttexture_emissive overrides/real_light.tga\n"
+                    "textures/plain:\n\tbase_factor 2\n"
+                ).encode(),
+            }
+        )
+    ) as archive:
+        library = RtxMaterials(archive, "base1")
+        material, base, emissive, _ = library.get("glow")
+        assert material.synth_emissive and base is not None
+        # No emissive map of its own, so the bright diffuse is synthesized into a 2x glow.
+        assert emissive is not None and emissive.shape == (8, 8, 4)
+        assert emissive[..., :3].max() > 0
+
+        _, _, real_emissive, _ = library.get("real")
+        # An explicit emissive map wins over synthesis and keeps its own size.
+        assert real_emissive is not None and real_emissive.shape == (4, 4, 4)
+        np.testing.assert_array_equal(real_emissive[0, 0], [1, 2, 3, 255])
+
+        # A texture that is not synthetic never gets one, even with a diffuse.
+        _, _, plain_emissive, _ = library.get("plain")
+        assert plain_emissive is None
+
+
+def test_synth_emissive_texture_is_packed_at_double_size() -> None:
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import TEXTURE, box_room
+
+    pixels = np.zeros((4, 8, 4), np.uint8)  # 4 high, 8 wide
+    pixels[..., 3] = 255
+    pixels[1, 2, :3] = 255
+    stream = io.BytesIO()
+    Image.fromarray(pixels).save(stream, format="TGA")
+    name = f"textures/{TEXTURE}"
+    bsp = box_room()
+    with ZipArchive(write_zip({})) as stock, ZipArchive(
+        write_zip(
+            {
+                f"{name}.tga": stream.getvalue(),
+                "materials/baseq2.mat": f"{name}:\n\tsynth_emissive 1\n".encode(),
+            }
+        )
+    ) as overrides:
+        surfaces, _ = _world_data(
+            stock.read, bsp, [world_mesh(bsp)], RtxMaterials(overrides, "base1")
+        )
+    base_desc, light_desc = (surfaces[0, index, :3].view("<u4") for index in (3, 4))
+    # The emissive descriptor records the doubled dimensions the shader samples with.
+    np.testing.assert_array_equal(light_desc[1:], base_desc[1:] * 2)

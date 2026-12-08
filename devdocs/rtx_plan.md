@@ -961,6 +961,43 @@ done
     cvar, per the rule below). A headless preview of q2dm1 is byte-identical
     to the pre-change renderer (maximum channel difference 0 of 255), as its
     NODRAW surfaces are all SURF_SKY.
+- **Synthetic emissive textures.** Some textures are meant to glow but
+    ship without an emissive map; Q2RTX synthesizes one at load time
+    (`MAT_SynthesizeEmissive`, `material.c`, which calls
+    `apply_fake_emissive_threshold`, `textures.c`) whenever a material is
+    marked `synth_emissive` and has no emissive map of its own. The
+    synthesis decodes the texture from sRGB, measures each pixel's
+    luminance, keeps the pixels at or above `emissive_threshold` (Q2RTX's
+    `pt_surface_lights_threshold`, default 215), blurs that mask with an
+    11-tap filter, scales each bright pixel's color by the blurred mask and
+    its own luminance squared, doubles the result with wrap-around bilinear
+    filtering, smooths it once more with a 3-tap filter, and re-encodes to
+    sRGB at full alpha; a 1x1 texture passes through untouched. Q2RTX
+    renormalizes the mask to peak at one and the luminance by the brightest
+    pixel anywhere in the texture -- every pixel's, not only the bright
+    ones -- and the port keeps that arithmetic step for step.
+    `parse_materials` now reads `synth_emissive` (a bool) and
+    `emissive_threshold` (an int, defaulting to 215) into `Material`, and
+    `RtxMaterials.get` synthesizes the emissive under the same condition
+    Q2RTX uses, so the doubled texture is packed into the atlas at its own
+    size -- the shader already samples each texture with its own dimensions.
+    No new cvar is registered: the threshold is a constant unless a `.mat`
+    overrides it, and the surface-lights cvars land with the path-tracing
+    increment.
+  - *Verification.* 1,158 tests pass (`tests/unit` and `tests/q2data`):
+    four new tests -- parsing the two keys, the synthesis (a single bright
+    texel becomes a glow peaking at its doubled position, a dark texture
+    yields nothing, a 1x1 passes through) and the `get` wiring (synthesis
+    only when the material is synthetic and has no emissive map; an explicit
+    map wins and is not doubled). mypy (strict over `q2data`) and Ruff are
+    clean. The numpy port matches a literal translation of Q2RTX's
+    `apply_fake_emissive_threshold` exactly -- maximum channel difference 0
+    across 12 randomized textures (sizes, thresholds and contents varied).
+    The shipped pack marks only three The Reckoning textures
+    (`e2u2/yellow1_4`, `e2u2/yellow1_6`, `e2u3/baselt_6`), none of which
+    the DataRTX maps use, so a headless preview of q2dm1 is byte-identical
+    to the pre-change renderer (same checksum, maximum channel difference 0
+    of 255).
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -996,9 +1033,8 @@ done
       `cameras.c`, `maps/cameras/`).
     - Animated textures (`animate_materials.comp`: the texinfo chains
       that GL3 animates).
-    - The remaining `.mat` keys, which `parse_materials` skips today:
-      `texture_mask` (alpha-tested surfaces), `synth_emissive` and
-      `emissive_threshold`.
+    - The remaining `.mat` key, which `parse_materials` skips today:
+      `texture_mask` (alpha-tested surfaces).
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - water, glass and the translucent walls, with reflection and
       refraction (`reflect_refract.rgen`);

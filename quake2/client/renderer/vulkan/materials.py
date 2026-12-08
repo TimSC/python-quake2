@@ -15,6 +15,10 @@ from q2data.pictures import load_picture
 # Bound the packed storage-buffer atlas while retaining more detail than WALs.
 MAX_TEXTURE_EDGE = 512
 
+# Q2RTX's pt_surface_lights_threshold default: a synth_emissive texture without
+# its own emissive_threshold glows above this 8-bit brightness (material.c).
+DEFAULT_EMISSIVE_THRESHOLD = 215
+
 
 class MaterialKind(StrEnum):
     """The kinds a Q2RTX material file names (material.c's)."""
@@ -50,6 +54,8 @@ class Material:
     specular_factor: float = 1.0
     chrome: bool = False
     kind: MaterialKind = MaterialKind.REGULAR
+    synth_emissive: bool = False
+    emissive_threshold: int = DEFAULT_EMISSIVE_THRESHOLD
 
 
 def parse_materials(data: bytes) -> dict[str, Material]:
@@ -98,9 +104,96 @@ def parse_materials(data: bytes) -> dict[str, Material]:
             current.chrome = value.upper() in {"CHROME", "CHROME_MODEL"}
             if value.upper() in MaterialKind:
                 current.kind = MaterialKind(value.upper())
-        elif key in {"bsp_radiance", "light_styles", "is_light"} and value in {"0", "1"}:
+        elif (
+            key in {"bsp_radiance", "light_styles", "is_light", "synth_emissive"}
+            and value in {"0", "1"}
+        ):
             setattr(current, key, value == "1")
+        elif key == "emissive_threshold":
+            try:
+                current.emissive_threshold = int(value)
+            except ValueError:
+                pass
     return definitions
+
+
+# Q2RTX's fake-emissive kernels and luminance weights (textures.c's
+# apply_fake_emissive_threshold and color.h's LUMINANCE).
+_EMISSIVE_BLUR = (
+    0.0093, 0.028002, 0.065984, 0.121703, 0.175713, 0.198596,
+    0.175713, 0.121703, 0.065984, 0.028002, 0.0093,
+)
+_EMISSIVE_SMOOTH = (0.157731, 0.684538, 0.157731)
+_LUMINANCE = np.array((0.2126, 0.7152, 0.0722), dtype=np.float32)
+
+
+def _decode_srgb(rgb: np.ndarray) -> np.ndarray:
+    """color.h's decode_srgb, over float components already scaled to [0, 1]."""
+    return np.where(rgb < 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+
+
+def _encode_srgb(linear: np.ndarray) -> np.ndarray:
+    """color.h's encode_srgb, back to 8-bit sRGB."""
+    scaled = np.where(
+        linear <= 0.0031308,
+        linear * 12.92,
+        1.055 * np.power(linear, 1.0 / 2.4) - 0.055,
+    )
+    return np.clip(np.floor(np.clip(scaled, 0.0, 1.0) * 255.0 + 0.5), 0, 255).astype(np.uint8)
+
+
+def _blur(image: np.ndarray, kernel: tuple[float, ...]) -> np.ndarray:
+    """A separable blur with wrap-around edges (textures.c's filter_float_image)."""
+    weights = np.asarray(kernel, dtype=np.float32)
+    pad = len(kernel) // 2
+    result = np.asarray(image, dtype=np.float32)
+    for axis in (1, 0):  # Q2RTX filters horizontally, then vertically.
+        moved = np.moveaxis(result, axis, 0)
+        blurred = np.zeros_like(moved)
+        for index, weight in enumerate(weights):
+            blurred += weight * np.roll(moved, pad - index, axis=0)
+        result = np.moveaxis(blurred, 0, axis)
+    return result
+
+
+def _upscale_2x(image: np.ndarray) -> np.ndarray:
+    """The 2x wrap interpolation of textures.c's bilerp: even rows and columns
+    keep their sample, odd ones average it with the next (wrapping at the end)."""
+    vertical = np.empty((2 * image.shape[0], *image.shape[1:]), dtype=np.float32)
+    vertical[0::2] = image
+    vertical[1::2] = (image + np.roll(image, -1, axis=0)) * 0.5
+    scaled = np.empty(
+        (vertical.shape[0], 2 * vertical.shape[1], *image.shape[2:]), dtype=np.float32
+    )
+    scaled[:, 0::2] = vertical
+    scaled[:, 1::2] = (vertical + np.roll(vertical, -1, axis=1)) * 0.5
+    return scaled
+
+
+def synthesize_emissive(
+    base: np.ndarray,
+    threshold: int = DEFAULT_EMISSIVE_THRESHOLD,
+) -> np.ndarray:
+    """Q2RTX's fake emissive map (apply_fake_emissive_threshold): the pixels
+    brighter than ``threshold`` become a blurred glow, tinted by the diffuse and
+    doubled in size so it reads less blocky. A 1x1 texture is returned unchanged,
+    as Q2RTX does."""
+    if base.shape[0] == 1 and base.shape[1] == 1:
+        return base
+    rgb = base[..., :3]
+    linear = _decode_srgb(rgb.astype(np.float32) / 255.0)
+    luminance = linear @ _LUMINANCE
+    bright = rgb.max(axis=2) >= min(max(threshold, 0), 255)
+    mask = _blur(np.where(bright, luminance, 0.0), _EMISSIVE_BLUR)
+    peak = float(luminance.max())
+    blurred_peak = float(mask.max())
+    # Q2RTX's "objectively weird" combine: the blurred mask times the squared,
+    # source-normalised luminance keeps light pixels without bleeding neighbours.
+    src_lum = luminance * (1.0 / peak if peak > 0.0 else 1.0)
+    scale = mask * (src_lum * src_lum) * (1.0 / blurred_peak if blurred_peak > 0.0 else 1.0)
+    glow = _blur(_upscale_2x(linear * scale[..., None]), _EMISSIVE_SMOOTH)
+    alpha = np.full((*glow.shape[:2], 1), 255, dtype=np.uint8)
+    return np.concatenate((_encode_srgb(glow), alpha), axis=2)
 
 
 class RtxMaterials:
@@ -121,12 +214,14 @@ class RtxMaterials:
     ) -> tuple[Material, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
         name = f"textures/{texture}"
         material = self.definitions.get(name.lower(), Material())
-        return (
-            material,
-            self._image(name, material.texture_base, ".tga"),
-            self._image(name, material.texture_emissive, "_light.tga"),
-            self._image(name, material.texture_normals, "_n.tga"),
-        )
+        base = self._image(name, material.texture_base, ".tga")
+        emissive = self._image(name, material.texture_emissive, "_light.tga")
+        if material.synth_emissive and emissive is None and base is not None:
+            # Q2RTX's MAT_SynthesizeEmissive: a light texture with no emissive
+            # map of its own glows from a fake one built out of its diffuse.
+            emissive = synthesize_emissive(base, material.emissive_threshold)
+        normal = self._image(name, material.texture_normals, "_n.tga")
+        return material, base, emissive, normal
 
     def get_model(
         self,
