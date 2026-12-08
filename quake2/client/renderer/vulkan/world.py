@@ -407,6 +407,7 @@ class WorldTracer:
         drop_nodraw: bool = False,
         sky_clusters: tuple[int, ...] | None = None,
         bsp_sky_lights: int = 0,
+        custom_sky: np.ndarray | None = None,
     ) -> None:
         self.device = device
         self.width = self.height = 0
@@ -452,7 +453,9 @@ class WorldTracer:
         # Q2RTX samples the emissive polygons from the cluster the hit surface
         # belongs to; instances keep the level-wide run the lists end with. The
         # map's sky openings join those lists as lights of their own.
-        portals = portal_lights(bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights)
+        portals = portal_lights(
+            bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights, custom=custom_sky
+        )
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
             surfaces[: len(mesh.indices), 0, 3], self.surface_stride, portals=portals,

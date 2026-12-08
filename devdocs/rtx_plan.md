@@ -1125,6 +1125,36 @@ done
     areas, the sky-luminance clamps (`pt_min_log_sky_luminance`) and
     `pt_env_scale` on this path are not measured against the pinned build
     here.
+- **The maps' own sky polygons.** Fifteen maps ship a
+    `maps/sky/<map>.obj` beside the cluster file: polygons for openings
+    the BSP's own sky surfaces do not describe -- `fact2.obj` is a hall
+    window "brought a bit inwards to reduce noise", `q2dm1.obj` a 128x128
+    quad above a courtyard. Q2RTX appends their triangles to the light
+    polygons directly and does not consult the cluster file at all
+    (`bsp_mesh_create_custom_sky_prims`); each triangle's cluster is the
+    one holding the point a unit along its normal. `load_sky_obj` parses
+    them the way Q2RTX's tinyobj does -- a face fans from its first
+    corner, a corner may carry texture and normal indices after slashes,
+    and one that is not defined is an error rather than a guess. They
+    join the file's lights through `portal_lights`' `custom`, and the
+    demo levels read the base level's sky (`sky_file_name`, as
+    `bsp_mesh_create_from_bsp` does). Q2RTX adds the polygons to the
+    traced mesh as sky primitives as well; here they stay lights only,
+    because this port draws the sky where a ray misses rather than on a
+    sky surface, so the opening already shows sky.
+  - *Verification.* 1,191 tests pass, including the fan's vertex order,
+    the slash and undefined corners, the missing and empty files, the
+    demo-level fallback and the merge. mypy (strict over `q2data`), Ruff
+    and `check_static` are clean. The lists grow as the polygons say:
+    `fact2` has no cluster file, so its OBJ is the map's only sky light --
+    0 light polygons to 8, reaching 187 of its clusters; base1 210 to
+    227 polygons and 1,097 to 1,172 clusters; q2dm1 46 to 48. The
+    preview changes in 315 pixels of a base1 view of the `x = -1064`
+    window wall (maximum 21 of 255) and 38 of a `fact2` spawn view
+    (maximum 15): the openings are extra light, not a replacement, and
+    the spawn views are mostly away from them. Not compared against a
+    Q2RTX render, and the polygon areas are not measured against the
+    pinned build.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1136,8 +1166,8 @@ done
     there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
     1. Q2RTX's volumetric clouds, space views and terrain layers (the sun
-       presets are in, see above). Also the sky geometry the pack adds to
-       some maps (`maps/sky/*.obj`).
+       presets are in, see above). The sky polygons the pack adds to some
+       maps (`maps/sky/*.obj`) are in, see above.
     2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
        preset, exposure). The cfg files now run at map load (see above);
        what is missing are the `sun_*`, `physical_sky_space` and `tm_*`

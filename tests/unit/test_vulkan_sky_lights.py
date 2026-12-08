@@ -8,7 +8,12 @@ from q2data.bsp import Bsp, SurfaceFlags
 from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.light_lists import build_light_lists
 from quake2.client.renderer.vulkan.mesh import face_ring, world_mesh
-from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, portal_lights
+from quake2.client.renderer.vulkan.sky_lights import (
+    load_sky_clusters,
+    load_sky_obj,
+    portal_lights,
+    sky_file_name,
+)
 from tests.q2data.builders import box_room
 
 
@@ -126,6 +131,94 @@ def test_bsp_sky_lights_admits_sky_and_light_surfaces_on_their_flags() -> None:
     assert not len(portal_lights(plain, None, bsp_sky_lights=1).vertices)
     assert not len(portal_lights(hidden, None, bsp_sky_lights=1).vertices)
     assert len(portal_lights(hidden, None, bsp_sky_lights=2).vertices) == 2
+
+
+def test_custom_sky_lights_are_lights_whatever_the_file_lists() -> None:
+    # Q2RTX appends maps/sky/<map>.obj's polygons to the light polygons without
+    # consulting the cluster file, so a map with no file still gets them.
+    bsp = _sky_room()
+    triangle = np.asarray([[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]], "<f4")
+
+    portals = portal_lights(bsp, None, custom=triangle)
+
+    assert portals.vertices.shape == (1, 3, 3)
+    np.testing.assert_allclose(portals.vertices[0], triangle[0])
+    assert np.all(portals.radiance == -1.0)
+    # The cluster is the one holding the triangle's centroid, here the room.
+    assert portals.clusters.tolist() == [0]
+
+
+def test_custom_sky_lights_merge_with_the_files_ones() -> None:
+    bsp = _sky_room()
+    triangle = np.asarray([[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]], "<f4")
+
+    portals = portal_lights(bsp, (0,), custom=triangle)
+
+    # The sky surface's two triangles and the map's own polygon.
+    assert len(portals.vertices) == 3
+    assert np.all(portals.radiance == -1.0)
+
+
+# -- the map's own sky polygons ----------------------------------------------
+
+
+def test_load_sky_obj_triangulates_each_face_from_its_first_corner() -> None:
+    content = (
+        b"# a window in the first hall\n"
+        b"v 0 0 0\n"
+        b"v 0 1 0\n"
+        b"v 1 1 0\n"
+        b"v 1 0 0\n"
+        b"f 1 2 3 4\n"
+        b"f 2 3 4\n"
+    )
+
+    triangles = load_sky_obj(_source({"maps/sky/fact2.obj": content}), "fact2")
+
+    assert triangles is not None
+    assert triangles.shape == (3, 3, 3)
+    np.testing.assert_allclose(
+        triangles,
+        [
+            [[0, 0, 0], [0, 1, 0], [1, 1, 0]],
+            [[0, 0, 0], [1, 1, 0], [1, 0, 0]],
+            [[0, 1, 0], [1, 1, 0], [1, 0, 0]],
+        ],
+    )
+
+
+def test_load_sky_obj_takes_slash_corner_indices() -> None:
+    # tinyobj reads v/vt/vn; only the vertex index matters here.
+    content = b"v 0 0 0\nv 0 1 0\nv 1 1 0\nf 3/1/1 2/2/2 1/3/3\n"
+
+    triangles = load_sky_obj(_source({"maps/sky/x.obj": content}), "x")
+
+    assert triangles is not None
+    np.testing.assert_allclose(triangles, [[[1, 1, 0], [0, 1, 0], [0, 0, 0]]])
+
+
+def test_load_sky_obj_has_nothing_without_a_file_or_a_polygon() -> None:
+    assert load_sky_obj(_source({}), "q2dm1") is None
+    assert load_sky_obj(_source({"maps/sky/lab.obj": b"# nothing here\n"}), "lab") is None
+    assert load_sky_obj(_source({"maps/sky/lab.obj": b"v 0 0 0\n"}), "lab") is None
+
+
+def test_load_sky_obj_rejects_a_corner_that_is_not_defined() -> None:
+    content = b"v 0 0 0\nv 0 1 0\nf 1 2 9\n"
+
+    with pytest.raises(FormatError, match="vertex 9"):
+        load_sky_obj(_source({"maps/sky/x.obj": content}), "x")
+
+
+def test_sky_file_name_falls_back_for_the_demo_levels() -> None:
+    # Q2RTX reads the demo levels' sky from the base level each one reuses.
+    assert sky_file_name("demo1") == "base1"
+    assert sky_file_name("q2dm1") == "q2dm1"
+
+    read = _source({"maps/sky/base1.obj": b"v 0 0 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\n"})
+
+    assert load_sky_obj(read, "demo1") is not None
+    assert load_sky_clusters(read, "demo1") is None
 
 
 def test_portal_lights_need_a_world_model() -> None:

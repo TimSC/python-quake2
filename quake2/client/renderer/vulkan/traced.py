@@ -29,7 +29,7 @@ from quake2.client.renderer.vulkan.materials import (
     RtxMaterials,
     parse_materials,
 )
-from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters
+from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, load_sky_obj
 from quake2.client.renderer.vulkan.world import (
     Bloom,
     BrushInstance,
@@ -217,6 +217,7 @@ class TracedWorld:
                     archive = attempt.enter_context(ZipArchive(self.media_pack.string))
                     overrides = RtxMaterials(archive, map_name)
                     sky_clusters = load_sky_clusters(archive.read, map_name)
+                    custom_sky = load_sky_obj(archive.read, map_name)
                     with vulkan_errors(device.vk):
                         tracer = WorldTracer(
                             device,
@@ -229,6 +230,7 @@ class TracedWorld:
                             drop_nodraw=int(self.nodraw.value) != 0,
                             sky_clusters=sky_clusters,
                             bsp_sky_lights=int(self.bsp_sky_lights.value),
+                            custom_sky=custom_sky,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -244,6 +246,7 @@ class TracedWorld:
                         drop_nodraw=int(self.nodraw.value) != 0,
                         sky_clusters=load_sky_clusters(self._read, map_name),
                         bsp_sky_lights=int(self.bsp_sky_lights.value),
+                        custom_sky=load_sky_obj(self._read, map_name),
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
