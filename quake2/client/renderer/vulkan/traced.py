@@ -18,6 +18,11 @@ from quake2.client.renderer.mesh import SHELLS, select_part_skin, select_skin
 from quake2.client.renderer.shared import ImageType, ModelType
 from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow, part_shadows
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
+from quake2.client.renderer.vulkan.explosions import (
+    entity_alpha,
+    explosion_radiance,
+    is_explosion_model,
+)
 from quake2.client.renderer.vulkan.materials import (
     Material,
     MaterialKind,
@@ -103,6 +108,8 @@ class TracedWorld:
         self.alias_models: Cvar = cvar_get("rtx_alias_models", "0", CVAR_ARCHIVE)
         # Q2RTX's: nonzero removes the SURF_NODRAW surfaces from the world.
         self.nodraw: Cvar = cvar_get("pt_enable_nodraw", "0", 0)
+        # Q2RTX's: the brightness of the traced explosion fireballs.
+        self.explosion_brightness: Cvar = cvar_get("pt_explosion_brightness", "4.0", 0)
         self.model_materials: dict[str, Material] = {}
 
     def close_traced_world(self) -> None:
@@ -265,14 +272,27 @@ class TracedWorld:
         poses = []
         for entity in refdef.entities[: refdef.num_entities]:
             model = entity.model
-            if (model is None or model.type is not ModelType.ALIAS
-                    or entity.flags & UNTRACED_ALIAS_FLAGS):
+            if model is None or model.type is not ModelType.ALIAS:
+                continue
+            # Q2RTX classes the explosion and flash models by name and traces
+            # them whatever their flags say (main.c), so the tracer draws them
+            # and the raster pass leaves them their depth only.
+            explosion = is_explosion_model(model.name or "")
+            untraced = UNTRACED_ALIAS_FLAGS if not explosion else (
+                RF_VIEWERMODEL | RF_WEAPONMODEL | SHELLS)
+            if entity.flags & untraced:
                 continue
             header = model.extra_data
             see_through = False
             if isinstance(header, AliasModel):
                 pieces = [(alias_shadow(entity, header),
                            select_skin(entity, model, self.notexture))]
+                if explosion:
+                    radiance = explosion_radiance(
+                        model.name or "", entity_alpha(entity.flags, entity.alpha),
+                        self.explosion_brightness.value)
+                    for pose, _skin in pieces:
+                        pose.radiance = radiance
             elif isinstance(header, MeshModel):
                 skins = [select_part_skin(entity, part.skins, self.notexture)
                          for part in header.parts]

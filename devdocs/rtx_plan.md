@@ -1030,6 +1030,46 @@ done
     spikes); the water's raster draw is unit-tested above, and the full
     engine loads q2dm1 without errors. q2rdm2's water already carried the
     transparency flag, so its preview is byte-identical.
+- **Traced explosion fireballs.** The explosion and flash models Q2RTX
+    names (`models.c`'s `get_model_class`: `models/objects/explode`,
+    `r_explode` and `flash`) are traced now, whatever their entity flags
+    say, as Q2RTX's `main.c` lifts them out of the entity flag filtering
+    into its explosion geometry. Their surfaces carry a radiance in the
+    surface table's normal row -- the field the world's light surfaces
+    already use -- so the fireball the camera sees emits its own skin's
+    colour, and the traced fireball replaces the raster pass's: an entity
+    the tracer drew is left its depth only. The radiance is the entity's
+    alpha (`RF_TRANSLUCENT`'s, otherwise 1) times Q2RTX's
+    `pt_explosion_brightness` (default 4.0) for the explosion models and
+    the alpha alone for the flash, as Q2RTX's any-hit shader multiplies.
+    A fireball's alpha fades frame by frame, so its surface records are
+    rebuilt when the radiance changes, as for a change of skin.
+    Two differences from Q2RTX, both because its any-hit shaders have no
+    equivalent here: the traced fireball occludes, where a Q2RTX ray passes
+    through it; and it emits its skin's colour, where Q2RTX mixes
+    `get_explosion_color()`'s fire gradient into the emission by the
+    alpha. The fireball's dlight, which `temp_entities` raises, already
+    reached the scene and is unchanged.
+  - *Verification.* 1,172 tests pass: `is_explosion_model` on the model
+    names the map data holds, the radiance for each model and alpha, the
+    alpha rule Q2RTX's instance upload uses, the traced pose of a
+    translucent, fullbright fireball beside an excluded first-person
+    weapon, the surface record's radiance, and the rebuild when it changes.
+    mypy (strict over `q2data`), Ruff and `check_static` are clean. The
+    preview draws no entities, so its q2dm1 image is byte-identical to the
+    pre-change renderer (same checksum). In the engine, a fireball forced
+    into every frame at q2dm1's spawn 100 units ahead of the start (frame
+    1, alpha 1.0) changes `read_output` at frame 150 by 8,986 pixels
+    brighter by more than 4 of 255 and a maximum of 240 with
+    `cl_lights 0`, so the light comes from the traced geometry and not the
+    dlight; with the dlights on, 10,332 pixels. The tracer traced the
+    fireballs it was given (10 of 10 at frame 10). Two runs with no
+    fireball differ by 169 pixels above 8 of 255, the filter's history, so
+    the change is far above the noise. Filling the entity list with those
+    fireballs also exposed the instance buffer's bound: an MD3 entity
+    instances once per part, so 128 entities could need more than the
+    `MAX_ENTITIES + 1` it held, and the world stopped drawing. It now holds
+    `2 * MAX_ENTITIES + 1`.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1073,9 +1113,12 @@ done
     - water, glass and the translucent walls, with reflection and
       refraction (`reflect_refract.rgen`);
     - GLASS meshes, which are a 0.3-alpha stand-in now;
-    - particles, sprites, beams and explosions, as any-hit geometry
-      (`transparency.c`, `path_tracer_*.rahit`), so they are lit,
-      reflected and seen through glass.
+    - particles, sprites and beams, as any-hit geometry
+      (`transparency.c`, `path_tracer_particle.rahit`,
+      `path_tracer_sprite.rahit`, `path_tracer_beam.rahit`), so they are
+      lit, reflected and seen through glass. The explosion and flash
+      models are traced now (see above); Q2RTX traces them with its own
+      `path_tracer_explosion.rahit`, and they are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
   - *Path tracing.* One diffuse bounce and one mirror-like reflection
     now. Q2RTX traces a configurable number of bounces (`pt_num_bounce_rays`),

@@ -504,8 +504,11 @@ class WorldTracer:
         self.alias_geometry: dict[tuple[int, bytes], AliasGeometry] = {}
         self.retired_aliases: list[AliasGeometry] = []
         lifetime.callback(self._close_alias_geometry)
+        # The world's own instance plus one per entity, and an MD3's one per
+        # part, so the entity count alone is not the whole bound. _update_
+        # instances still refuses a scene that needs more than this.
         self.instance_buffer, self.top = prepare_instance_buffer(
-            device, lifetime, MAX_ENTITIES + 1
+            device, lifetime, 2 * MAX_ENTITIES + 1
         )
         self.builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = (
             tuple(builds),
@@ -878,7 +881,9 @@ class WorldTracer:
             if not pose.skin:
                 instances.append(geometry.instance(self.device, pose))
                 continue
-            material_key = key, pose.skin
+            # The radiance is part of the surface record, so an explosion's
+            # fading alpha rebuilds it like a change of skin does.
+            material_key = key, pose.skin, pose.radiance
             if material_key not in surface_offsets:
                 texture = self._alias_texture(pose.skin)
                 count = len(pose.mesh.indices) if texture is not None else 0
