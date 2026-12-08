@@ -998,6 +998,38 @@ done
     the DataRTX maps use, so a headless preview of q2dm1 is byte-identical
     to the pre-change renderer (same checksum, maximum channel difference 0
     of 255).
+- **Material kinds and the transparent pass.** A material's `kind` now
+    decides how its surfaces are drawn, as Q2RTX's `collect_surfaces`
+    (`bsp_mesh.c`) does. `surface_kind` resolves a surface's kind from its
+    material and flags: water and slime demote to regular without the warp
+    flag, glass without the transparency flag, a sky flag makes it sky, a
+    plain transparent surface becomes the derived TRANSPARENT kind unless
+    its material is a light, and a screen on a transparent surface becomes
+    glass. `world_mesh` leaves out the kinds Q2RTX draws in its transparent
+    pass -- water, slime, glass and transparent -- using the material
+    definitions, and `translucent_surfaces` draws exactly those kinds, so
+    water the tracer used to bake as opaque now goes to the raster pass's
+    water path, with GL3's texel-space texture coordinates.
+    `parse_materials` reads only the kind names `material.c`'s table names;
+    TRANSPARENT is derived per surface, never named. Without material
+    definitions every surface keeps the regular default and the transparent
+    flag alone decides, as before.
+  - *Verification.* 1,165 tests pass (`tests/unit` and `tests/q2data`):
+    `surface_kind`'s demotion rules, the kind parse, `world_mesh`'s
+    kind-based exclusion (water demotes without warp; a light material's
+    transparent surface stays traced), `surface_is_translucent`, and the
+    water primitive's texel-space coordinates and alpha. mypy (strict over
+    `q2data`) and Ruff are clean. A face-by-face census of both DataRTX
+    maps shows the change moves exactly one texture: q2dm1's `e2u3/bluwter`
+    water -- 73 faces, warp but no transparency flag -- leaves the traced
+    mesh (228 triangles) for the raster pass, and its light no longer
+    reaches the scene; Q2RTX emits none from water, whose texture has no
+    emissive map. The preview renders the traced world only, so its q2dm1
+    image changes deterministically where the water used to be hit and lit
+    (maximum channel difference 72 of 255, a smooth change with no
+    spikes); the water's raster draw is unit-tested above, and the full
+    engine loads q2dm1 without errors. q2rdm2's water already carried the
+    transparency flag, so its preview is byte-identical.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1028,9 +1060,11 @@ done
       light mass with `pdfw` MIS weighting, and brute-force sampling when
       the lists overflow -- these land with the path-tracing increment.
   - *Materials.*
-    - The other kinds: WATER, SLIME and LAVA (`water.glsl`'s waves), and
-      SCREEN and CAMERA (security cameras showing other views,
-      `cameras.c`, `maps/cameras/`).
+    - The other kinds' looks: water and slime now reach the raster pass
+      (see above) but draw without `water.glsl`'s waves, and LAVA traces
+      opaque; the waves and refraction land with the translucency item
+      below. SCREEN and CAMERA (security cameras showing other views,
+      `cameras.c`, `maps/cameras/`) are still unhandled.
     - Animated textures (`animate_materials.comp`: the texinfo chains
       that GL3 animates).
     - The remaining `.mat` key, which `parse_materials` skips today:

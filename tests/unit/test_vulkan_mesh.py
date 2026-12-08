@@ -3,8 +3,9 @@
 import numpy as np
 
 from q2data.bsp import SurfaceFlags
+from quake2.client.renderer.vulkan.materials import Material, MaterialKind
 from quake2.client.renderer.vulkan.mesh import world_mesh
-from tests.q2data.builders import box_room
+from tests.q2data.builders import TEXTURE, box_room
 
 
 def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
@@ -231,3 +232,40 @@ def test_tone_curve_parameters_are_postprocess_state() -> None:
     np.testing.assert_allclose(after[TONE_ROW], [32, -12, 12, -1])
     np.testing.assert_allclose(after[TONE_ROW + 1], [-1, 0.999, 1.001, 0])
     assert _history_mode(after, before, True) == HistoryMode.STATIC
+
+
+def test_world_mesh_leaves_water_kind_surfaces_to_the_translucent_pass() -> None:
+    # Q2RTX draws water, slime, glass and transparent surfaces in its
+    # transparent pass instead of the traced mesh (filter_static_opaque).
+    bsp = box_room()
+    bsp.texinfo["flags"][0] = SurfaceFlags.WARP
+    materials = {f"textures/{TEXTURE}": Material(kind=MaterialKind.WATER)}
+
+    mesh = world_mesh(bsp, materials=materials)
+
+    # Face 0's water keeps its kind (the WARP flag); the others demote to
+    # REGULAR without it and are traced, as collect_surfaces demotes them.
+    np.testing.assert_array_equal(mesh.material_indices, [1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+
+
+def test_world_mesh_without_materials_excludes_transparent_flag_surfaces() -> None:
+    # Without material definitions every surface keeps Q2RTX's REGULAR
+    # default, and the transparent flag alone decides, as before kinds.
+    bsp = box_room()
+    bsp.texinfo["flags"][2] = SurfaceFlags.TRANS66
+
+    mesh = world_mesh(bsp)
+
+    np.testing.assert_array_equal(mesh.material_indices, [0, 0, 1, 1, 3, 3, 4, 4, 5, 5])
+
+
+def test_world_mesh_keeps_tracing_a_light_material_on_a_transparent_surface() -> None:
+    # Q2RTX's TRANSPARENT kind skips light materials: their transparent
+    # surfaces stay traced instead of joining the transparent pass.
+    bsp = box_room()
+    bsp.texinfo["flags"][2] = SurfaceFlags.TRANS66
+    materials = {f"textures/{TEXTURE}": Material(kind=MaterialKind.REGULAR, is_light=True)}
+
+    mesh = world_mesh(bsp, materials=materials)
+
+    np.testing.assert_array_equal(mesh.material_indices, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])

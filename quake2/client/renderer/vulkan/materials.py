@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from q2data.archives import ZipArchive
+from q2data.bsp import SurfaceFlags
 from q2data.pictures import load_picture
 
 # Bound the packed storage-buffer atlas while retaining more detail than WALs.
@@ -19,9 +20,20 @@ MAX_TEXTURE_EDGE = 512
 # its own emissive_threshold glows above this 8-bit brightness (material.c).
 DEFAULT_EMISSIVE_THRESHOLD = 215
 
+# The kind names material.c's materialKinds[] table parses from a material
+# file. The rest (TRANSPARENT, EXPLOSION, the model kinds) are derived at
+# runtime, never named, so a file asking for one keeps the REGULAR default.
+_MAT_KIND_NAMES = frozenset({
+    "REGULAR", "CHROME", "GLASS", "WATER", "LAVA", "SKY", "SLIME",
+    "INVISIBLE", "SCREEN", "CAMERA",
+})
+
+_TRANS_MASK = SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+
 
 class MaterialKind(StrEnum):
-    """The kinds a Q2RTX material file names (material.c's)."""
+    """The kinds a Q2RTX material file names (material.c's), plus the
+    TRANSPARENT kind Q2RTX derives per surface instead of naming."""
 
     REGULAR = "REGULAR"
     CHROME = "CHROME"
@@ -33,6 +45,36 @@ class MaterialKind(StrEnum):
     INVISIBLE = "INVISIBLE"
     SCREEN = "SCREEN"
     CAMERA = "CAMERA"
+    TRANSPARENT = "TRANSPARENT"
+
+
+# The kinds Q2RTX draws in its transparent pass instead of tracing opaque
+# (filter_static_transparent, bsp_mesh.c).
+TRANSPARENT_KINDS = frozenset({
+    MaterialKind.WATER, MaterialKind.SLIME, MaterialKind.GLASS, MaterialKind.TRANSPARENT,
+})
+
+
+def surface_kind(kind: MaterialKind, is_light: bool, flags: int) -> MaterialKind:
+    """Resolve a surface's kind the way Q2RTX does before meshing it.
+
+    A material names a texture's look, but the surface flags decide how it
+    is drawn: Q2RTX demotes a kind when the surface lacks the effect it
+    needs, so a water texture on a non-warping surface is an ordinary wall
+    (bsp_mesh.c's collect_surfaces). ``flags`` are the surface's draw flags
+    and texinfo flags combined, as Q2RTX does.
+    """
+    if kind in (MaterialKind.WATER, MaterialKind.SLIME) and not flags & SurfaceFlags.WARP:
+        return MaterialKind.REGULAR
+    if kind is MaterialKind.GLASS and not flags & _TRANS_MASK:
+        return MaterialKind.REGULAR
+    if flags & SurfaceFlags.SKY:
+        return MaterialKind.SKY
+    if kind is MaterialKind.REGULAR and flags & _TRANS_MASK:
+        return MaterialKind.REGULAR if is_light else MaterialKind.TRANSPARENT
+    if kind is MaterialKind.SCREEN and flags & _TRANS_MASK:
+        return MaterialKind.GLASS
+    return kind
 
 
 @dataclass(slots=True)
@@ -102,7 +144,7 @@ def parse_materials(data: bytes) -> dict[str, Material]:
                 setattr(current, key, factor)
         elif key == "kind":
             current.chrome = value.upper() in {"CHROME", "CHROME_MODEL"}
-            if value.upper() in MaterialKind:
+            if value.upper() in _MAT_KIND_NAMES:
                 current.kind = MaterialKind(value.upper())
         elif (
             key in {"bsp_radiance", "light_styles", "is_light", "synth_emissive"}

@@ -1,11 +1,17 @@
 """Convert Quake II BSP world faces into indexed tracing geometry."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 
 from q2data.bsp import Bsp, SurfaceFlags
 from q2data.errors import FormatError
+from quake2.client.renderer.vulkan.materials import (
+    TRANSPARENT_KINDS,
+    Material,
+    surface_kind,
+)
 
 
 @dataclass(slots=True)
@@ -19,14 +25,34 @@ class WorldMesh:
     light_styles: np.ndarray
 
 
-def world_mesh(bsp: Bsp, model_index: int = 0, *, drop_nodraw: bool = False) -> WorldMesh:
+def _texinfo_material(
+    materials: Mapping[str, Material] | None, bsp: Bsp, texinfo: int
+) -> Material:
+    """A texinfo's Q2RTX material, or the REGULAR default Q2RTX gives a
+    texture with no definition (MAT_Find always finds one)."""
+    if materials is None:
+        return Material()
+    name = bsp.texinfo["texture"][texinfo].decode("latin-1")
+    return materials.get(f"textures/{name}".lower(), Material())
+
+
+def world_mesh(
+    bsp: Bsp,
+    model_index: int = 0,
+    *,
+    drop_nodraw: bool = False,
+    materials: Mapping[str, Material] | None = None,
+) -> WorldMesh:
     """Fan triangulate the convex faces of one BSP model.
 
     Q2RTX traces the SURF_NODRAW surfaces by default; ``drop_nodraw``
     (its ``pt_enable_nodraw`` cvar) removes them, for maps that use them
-    as fake lighting blocks. Q2RTX keeps sky-material surfaces at that
-    cvar's value 1; the port has no material kinds yet, so it drops them
-    all -- its SURF_SKY surfaces were already excluded, for the sky pass.
+    as fake lighting blocks. SURF_SKY surfaces are left out for the sky
+    pass, and so are the surfaces Q2RTX draws in its transparent pass --
+    water, slime, glass and transparent -- through ``materials``, the
+    Q2RTX material definitions that resolve each texinfo's kind. Without
+    them every surface keeps Q2RTX's REGULAR default, and the transparent
+    flag alone decides, as it did before kinds existed.
     """
     if not len(bsp.models):
         raise FormatError("BSP has no world model")
@@ -35,17 +61,19 @@ def world_mesh(bsp: Bsp, model_index: int = 0, *, drop_nodraw: bool = False) -> 
     if first < 0 or count < 0 or first + count > len(bsp.faces):
         raise FormatError("BSP model face range is invalid")
 
-    excluded = SurfaceFlags.SKY | SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
-    if drop_nodraw:
-        excluded |= SurfaceFlags.NODRAW
     triangles: list[tuple[int, int, int]] = []
     face_indices: list[int] = []
     for index in range(first, first + count):
         face = bsp.faces[index]
-        material = int(face["texinfo"])
-        if not 0 <= material < len(bsp.texinfo):
+        texinfo = int(face["texinfo"])
+        if not 0 <= texinfo < len(bsp.texinfo):
             raise FormatError(f"BSP face {index} references an invalid material")
-        if bsp.texinfo["flags"][material] & excluded:
+        flags = int(bsp.texinfo["flags"][texinfo])
+        if drop_nodraw and flags & SurfaceFlags.NODRAW:
+            continue
+        material = _texinfo_material(materials, bsp, texinfo)
+        kind = surface_kind(material.kind, material.is_light, flags)
+        if flags & SurfaceFlags.SKY or kind in TRANSPARENT_KINDS:
             continue
         start, size = int(face["first_edge"]), int(face["num_edges"])
         if start < 0 or size < 3 or start + size > len(bsp.surf_edges):

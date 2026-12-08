@@ -35,8 +35,12 @@ from quake2.client.renderer.vulkan.device import (
     xlib_surface_factory,
 )
 from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
+from quake2.client.renderer.vulkan.materials import (
+    TRANSPARENT_KINDS,
+    MaterialKind,
+    surface_kind,
+)
 from quake2.client.renderer.vulkan.scene import (
-    TRANSLUCENT_SURFACES,
     DepthFill,
     SceneContext,
     SceneRaster,
@@ -658,10 +662,22 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 surface_mesh(model, surface)
                 for surface in model.surfaces[first: first + model.num_model_surfaces]
                 if not surface.texinfo.flags & (SURF_SKY | SURF_NODRAW)
-                and (whole or surface.texinfo.flags & TRANSLUCENT_SURFACES)
+                and (whole or self.surface_is_translucent(surface))
             ])
             self.surface_meshes[key] = meshes
         return meshes
+
+    def surface_is_translucent(self, surface: Any) -> bool:
+        """Whether Q2RTX draws this surface in its transparent pass: the
+        resolved material kind is water, slime, glass or transparent
+        (filter_static_transparent), which is the transparency flag alone
+        when no material definition names the texture."""
+        material = self.surface_material(surface.texinfo.image)
+        return surface_kind(
+            MaterialKind.REGULAR if material is None else material.kind,
+            material is not None and material.is_light,
+            surface.texinfo.flags,
+        ) in TRANSPARENT_KINDS
 
     def begin_registration(self, map_name: str) -> None:
         # Q2RTX runs the map's config files first, so their cvar values

@@ -10,8 +10,10 @@ from typing import Any
 import numpy as np
 import pytest
 
+from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.shared import ImageType
 from quake2.client.renderer.vulkan import draw2d, native, swapchain, textures
+from quake2.client.renderer.vulkan.materials import Material, MaterialKind
 from quake2.client.renderer.vulkan.atmosphere import (
     SUN_PRESET_AZIMUTH_ELEVATION,
     SUN_PRESET_CURRENT_TIME,
@@ -247,3 +249,28 @@ def test_the_media_pack_is_unmounted_again() -> None:
     renderer.media_search = handle
     renderer._unmount_media_pack()
     assert removed == [handle] and renderer.media_search is None
+
+
+def test_surface_is_translucent_follows_the_resolved_material_kind() -> None:
+    # The raster pass draws the surfaces Q2RTX's transparent pass does: the
+    # water, slime, glass and transparent kinds, and -- with no material
+    # definition for the texture -- the transparent flag alone.
+    renderer = _renderer()
+    renderer.model_materials = {
+        "textures/e1u1/bluwter": Material(kind=MaterialKind.WATER),
+        "textures/e1u1/floor1_1": Material(kind=MaterialKind.REGULAR, is_light=True),
+    }
+
+    def surface(name: str, flags: int) -> Any:
+        return SimpleNamespace(
+            texinfo=SimpleNamespace(flags=flags, image=SimpleNamespace(name=name)),
+        )
+
+    warp, trans = SurfaceFlags.WARP, SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    assert renderer.surface_is_translucent(surface("textures/e1u1/bluwter.wal", warp))
+    assert not renderer.surface_is_translucent(surface("textures/e1u1/bluwter.wal", 0))
+    # A light material's transparent surface stays traced, not drawn here.
+    assert not renderer.surface_is_translucent(surface("textures/e1u1/floor1_1.wal", trans))
+    # No material definition: the transparent flag decides, as before.
+    assert renderer.surface_is_translucent(surface("textures/none.wal", trans))
+    assert not renderer.surface_is_translucent(surface("textures/none.wal", 0))

@@ -65,7 +65,6 @@ NO_LIMIT = 1.0e9
 # the opacity of an MD3 mesh of glass (Q2RTX traces its refraction)
 GLASS_ALPHA = 0.3
 BEAM_SEGMENTS = 6
-TRANSLUCENT_SURFACES = SURF_TRANS33 | SURF_TRANS66
 # the faces of a translucent brush entity (R_DrawInlineBModel's)
 TRANSLUCENT_BRUSH_ALPHA = 0.25
 

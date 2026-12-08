@@ -12,10 +12,11 @@ from q2data.md2 import write_md2
 from q2data.md3 import write_md3
 from quake2.client.renderer import mesh
 from quake2.client.renderer.files.models import load_md2, load_md3
-from quake2.client.renderer.shared import Model, ModelType
+from quake2.client.renderer.shared import Model, ModelType, SURF_DRAWTURB
 from quake2.client.renderer.vulkan import scene
 from quake2.client.scene import Entity, RefDef
 from quake2.shared import vectors
+from quake2.shared.contents import SURF_TRANS66
 from quake2.shared.effects import RF_DEPTHHACK, RF_SHELL_RED, RF_TRANSLUCENT, RF_WEAPONMODEL
 from quake2.client.renderer.vulkan.materials import MaterialKind
 from tests.q2data.builders import cube_model, md3_model
@@ -144,6 +145,52 @@ def test_flowing_surfaces_scroll_as_gl3s() -> None:
     assert scene.scroll(10.0, False) == pytest.approx(-64.0 * 0.25)
     assert scene.scroll(1.5, True) == pytest.approx(-64.0 * 0.75)
     assert scene.scroll(0.0, True) == -64.0  # never 0, as GL3_DrawGLFlowingPoly
+
+
+def _quad_brush() -> Any:
+    """A brush model with one 64x64 horizontal quad, for ``surface_mesh``."""
+    positions = ((0, 0, 0), (64, 0, 0), (64, 64, 0), (0, 64, 0))
+    return SimpleNamespace(
+        vertexes=[SimpleNamespace(position=np.array(p, dtype=np.float32)) for p in positions],
+        edges=[None, SimpleNamespace(v=(0, 1)), SimpleNamespace(v=(1, 2)),
+               SimpleNamespace(v=(2, 3)), SimpleNamespace(v=(3, 0))],
+        surfedges=[1, 2, 3, 4],
+    )
+
+
+def _face(surface_flags: int, texinfo_flags: int) -> Any:
+    return SimpleNamespace(
+        flags=surface_flags, num_edges=4, first_edge=0,
+        texture_mins=[0, 0], light_s=0, light_t=0,
+        texinfo=SimpleNamespace(
+            vecs=np.array(((1.0, 0, 0, 0), (0, 1.0, 0, 0)), dtype=np.float32),
+            image=SimpleNamespace(width=64, height=64),
+            flags=texinfo_flags, name="textures/e1u1/bluwter.wal",
+        ),
+    )
+
+
+def test_water_surfaces_draw_with_texel_coordinates_and_their_own_alpha() -> None:
+    brush = _quad_brush()
+
+    # q2dm1's water: the texinfo's warp flag becomes DRAWTURB on the
+    # renderer's surface, but its texinfo carries no transparency flag, so
+    # the water draws opaque (alpha 1), as GL3 draws water.
+    water = scene.surface_mesh(brush, _face(SURF_DRAWTURB, 0))
+    assert water.water
+    assert not water.flowing
+    assert water.alpha == 1.0
+    # GL3's water works in texels: the quad's 64 texels stay 64, not 0..1.
+    assert water.vertices["texcoord"].max() == pytest.approx(64.0)
+
+    # A solid surface keeps normalised (0..1) texture coordinates.
+    solid = scene.surface_mesh(brush, _face(0, 0))
+    assert not solid.water
+    assert solid.vertices["texcoord"].max() == pytest.approx(1.0)
+
+    # A transparency flag gives the water GL3's alpha.
+    trans = scene.surface_mesh(brush, _face(SURF_DRAWTURB, SURF_TRANS66))
+    assert trans.alpha == pytest.approx(0.666)
 
 
 def test_faces_outside_the_view_are_culled_by_their_bounding_spheres() -> None:

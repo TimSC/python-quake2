@@ -418,11 +418,12 @@ class WorldTracer:
         self.sample_index = 0
         self.frame_resources = ExitStack()
         self.bsp = bsp
-        mesh = world_mesh(bsp, drop_nodraw=drop_nodraw)
+        definitions = overrides.definitions if overrides is not None else None
+        mesh = world_mesh(bsp, drop_nodraw=drop_nodraw, materials=definitions)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
         meshes = {
-            f"*{index}": world_mesh(bsp, index, drop_nodraw=drop_nodraw)
+            f"*{index}": world_mesh(bsp, index, drop_nodraw=drop_nodraw, materials=definitions)
             for index in range(1, len(bsp.models))
         }
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}

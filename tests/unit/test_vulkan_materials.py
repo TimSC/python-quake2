@@ -6,11 +6,13 @@ import numpy as np
 from PIL import Image
 
 from q2data.archives import ZipArchive, write_zip
+from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import (
     Material,
     MaterialKind,
     RtxMaterials,
     parse_materials,
+    surface_kind,
     synthesize_emissive,
 )
 
@@ -370,3 +372,37 @@ def test_synth_emissive_texture_is_packed_at_double_size() -> None:
     base_desc, light_desc = (surfaces[0, index, :3].view("<u4") for index in (3, 4))
     # The emissive descriptor records the doubled dimensions the shader samples with.
     np.testing.assert_array_equal(light_desc[1:], base_desc[1:] * 2)
+
+
+def test_surface_kind_demotes_kinds_a_surface_cannot_draw() -> None:
+    # Q2RTX's collect_surfaces: the same texture is used with different
+    # effects, so a kind the surface's flags can't draw demotes to REGULAR,
+    # and a plain transparent surface becomes TRANSPARENT unless it lights.
+    warp = SurfaceFlags.WARP
+    trans = SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    assert surface_kind(MaterialKind.WATER, False, warp) is MaterialKind.WATER
+    assert surface_kind(MaterialKind.WATER, False, 0) is MaterialKind.REGULAR
+    assert surface_kind(MaterialKind.SLIME, False, warp) is MaterialKind.SLIME
+    assert surface_kind(MaterialKind.SLIME, False, 0) is MaterialKind.REGULAR
+    assert surface_kind(MaterialKind.GLASS, False, trans) is MaterialKind.GLASS
+    assert surface_kind(MaterialKind.GLASS, False, 0) is MaterialKind.REGULAR
+    assert surface_kind(MaterialKind.REGULAR, False, trans) is MaterialKind.TRANSPARENT
+    assert surface_kind(MaterialKind.REGULAR, True, trans) is MaterialKind.REGULAR
+    assert surface_kind(MaterialKind.REGULAR, False, 0) is MaterialKind.REGULAR
+    assert surface_kind(MaterialKind.SCREEN, False, trans) is MaterialKind.GLASS
+    assert surface_kind(MaterialKind.SCREEN, False, 0) is MaterialKind.SCREEN
+    # The sky flag wins over every kind, as in Q2RTX's rule order.
+    assert surface_kind(MaterialKind.WATER, False, warp | SurfaceFlags.SKY) is MaterialKind.SKY
+
+
+def test_kind_parse_ignores_the_kinds_only_q2rtx_derives() -> None:
+    # material.c's materialKinds[] table names the file-settable kinds;
+    # TRANSPARENT is derived per surface, so naming it keeps the default.
+    materials = parse_materials(
+        b"textures/water:\n\tkind water\n"
+        b"textures/clear:\n\tkind transparent\n"
+        b"textures/blast:\n\tkind explosion\n",
+    )
+    assert materials["textures/water"].kind is MaterialKind.WATER
+    assert materials["textures/clear"].kind is MaterialKind.REGULAR
+    assert materials["textures/blast"].kind is MaterialKind.REGULAR

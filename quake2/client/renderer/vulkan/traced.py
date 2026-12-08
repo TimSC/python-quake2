@@ -147,13 +147,18 @@ class TracedWorld:
         )
         return skin if isinstance(skin, np.ndarray) else None
 
-    def material_kind(self, image: Any) -> MaterialKind:
-        """The Q2RTX material kind of a model's skin (by its name without the
-        extension, as Q2RTX's MAT_Find)."""
+    def surface_material(self, image: Any) -> Material | None:
+        """The Q2RTX material of an image (by its name without the extension,
+        as MAT_Find does), or None when no definition names it."""
         name = getattr(image, "name", None)
         if not name:
-            return MaterialKind.REGULAR
-        material = self.model_materials.get((name.rpartition(".")[0] or name).lower())
+            return None
+        return self.model_materials.get((name.rpartition(".")[0] or name).lower())
+
+    def material_kind(self, image: Any) -> MaterialKind:
+        """The Q2RTX material kind of an image's material (by its name without
+        the extension, as Q2RTX's MAT_Find)."""
+        material = self.surface_material(image)
         return material.kind if material is not None else MaterialKind.REGULAR
 
     def _load_model_materials(self, map_name: str) -> None:
