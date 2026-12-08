@@ -16,10 +16,9 @@ stages; this module ports the first two, which are the CPU side:
   drops the ones that land in no cluster (``cluster < 0``).
 
 The third stage — ``inject_model_lights`` in ``vertex_buffer.c``, which merges the
-instanced lights into the per-cluster light lists the shader samples — is not ported
-here. It needs the per-frame light-list upload this renderer builds once at map load,
-and model lights only matter once model skins carry emissive maps, so it lands with
-that work. On the current data no model skin is flagged ``is_light``, so the
+instanced lights into the per-cluster light lists the shader samples — lives in
+``light_lists.py`` next to the lists it merges into, and ``WorldTracer`` runs it
+per frame. On the current data no model skin is flagged ``is_light``, so the
 extraction finds nothing and the pipeline is a no-op.
 """
 

@@ -44,6 +44,14 @@ class AliasTexture:
     emissive: tuple[int, int, int]
     normal: tuple[int, int, int]
     material: Material
+    # Q2RTX's per-image emissive statistics (textures.c), computed from the
+    # emissive texture when the skin is loaded: the mean sRGB-decoded colour of
+    # the non-zero texels normalised by their bounding-box area, whether every
+    # texel is emissive, and the emissive bounding box's texture-coordinate area.
+    # Model lights bake these into their polygon rows.
+    light_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    entire_texture_emissive: bool = False
+    light_texcoord_area: float = 0.0
 
 
 @dataclass(slots=True)
@@ -56,6 +64,10 @@ class AliasShadow:
     skin: str = ""
     entity_id: int = 0
     primary: bool = False
+    # How many animation frames the model has. Q2RTX refuses to extract light
+    # polygons from multi-frame or skinned models (models.c), so the tracer
+    # uses this to decide whether a model can light anything.
+    num_frames: int = 1
 
 
 def alias_mesh(model: AliasModel) -> TracedMesh:
@@ -146,7 +158,7 @@ def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
         positions = np.empty((model.num_xyz, 3), dtype="<f4")
         mesh.lerp_vertices(False, model.num_xyz, current, previous, positions, move, front, back)
     return AliasShadow(alias_mesh(model), positions.astype("<f4", copy=False).tobytes(),
-                       _model_transform(entity))
+                       _model_transform(entity), num_frames=model.num_frames)
 
 
 def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
@@ -162,7 +174,7 @@ def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
     for part in model.parts:
         positions = move + part.points[oldframe] * back + part.points[frame] * front
         shadows.append(AliasShadow(part_mesh(part), positions.astype("<f4").tobytes(),
-                                   transform))
+                                   transform, num_frames=model.num_frames))
     return shadows
 
 

@@ -172,7 +172,7 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
   collision and player movement with Yamagi's C code:
 
   ```
-  tests/run_all.sh
+  tests/run_all.py
   tests/harness/run.sh
   ```
 

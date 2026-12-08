@@ -145,8 +145,9 @@ def test_build_light_lists_empty_when_nothing_emits():
     mesh = world_mesh(bsp)
     radiance = np.zeros(len(mesh.indices), np.float32)
     lists = light_lists.build_light_lists(bsp, mesh.positions, mesh.indices, radiance, 6)
-    assert lists.polygons.shape == (0, 3, 4)
-    # One offset pair per cluster plus the empty level-wide fallback run.
+    assert lists.polygons.shape == (0, light_lists.LIGHT_POLY_VEC4S, 4)
+    assert lists.lights.shape == (0,)
+    # One offset pair per cluster plus the empty level-wide run.
     assert len(lists.offsets) == lists.num_clusters + 2
     assert not lists.offsets.any()
     assert len(lists.surface_clusters) == len(mesh.indices)
@@ -159,27 +160,24 @@ def test_build_light_lists_collects_emissive_triangles():
     radiance[0] = 2.0  # one emissive triangle
     lists = light_lists.build_light_lists(bsp, mesh.positions, mesh.indices, radiance, 6)
     total = int(lists.offsets[-1])
-    # The emissive triangle reaches at least one cluster's list, and the
-    # level-wide fallback run repeats every light after it.
+    # One light polygon, listed once per cluster it reaches plus the level-wide
+    # run that repeats every light.
+    assert lists.polygons.shape == (1, light_lists.LIGHT_POLY_VEC4S, 4)
     assert total >= 2
-    assert lists.polygons.shape == (total, 3, 4)
-    # Each run's sampling distribution ends at cumulative probability 1.
-    runs = [(int(lists.offsets[c]), int(lists.offsets[c + 1]))
-            for c in range(lists.num_clusters + 1)]
-    for start, end in runs:
-        if end > start:
-            assert lists.polygons[end - 1, 0, 3] == pytest.approx(1.0, abs=1e-3)
-    # The fallback run holds every light, with the emitter's surface row.
-    start, end = runs[-1]
-    assert end - start == 1
-    # The emitter row is the triangle index times the surface stride.
-    assert lists.polygons[start, 2, 3] == 0
+    # Every list entry indexes a light polygon.
+    assert lists.lights.min() >= 0 and lists.lights.max() < len(lists.polygons)
+    # The level-wide run holds every light, and the emitter's tail row carries
+    # the surface index (triangle times the stride) and the radiance.
+    start, end = int(lists.offsets[-2]), int(lists.offsets[-1])
+    np.testing.assert_array_equal(lists.lights[start:end], [0])
+    assert lists.polygons[0, 3, 0] == 0
+    assert lists.polygons[0, 3, 1] == 2.0
     np.testing.assert_allclose(
-        lists.polygons[start, :3, :3], mesh.positions[mesh.indices[0]]
+        lists.polygons[0, :3, :3], mesh.positions[mesh.indices[0]]
     )
 
 
-def test_build_light_lists_fallback_run_duplicates_the_cluster_lights():
+def test_build_light_lists_level_wide_run_holds_every_light():
     bsp = box_room()
     mesh = world_mesh(bsp)
     radiance = np.zeros(len(mesh.indices), np.float32)
@@ -187,13 +185,11 @@ def test_build_light_lists_fallback_run_duplicates_the_cluster_lights():
     radiance[2] = 3.0
     lists = light_lists.build_light_lists(bsp, mesh.positions, mesh.indices, radiance, 6)
     cluster_end = int(lists.offsets[lists.num_clusters])
-    fallback_start, fallback_end = int(lists.offsets[-2]), int(lists.offsets[-1])
-    # box_room is one cluster that sees itself: the fallback run is the same
-    # two lights again, area-weighted over both.
-    assert fallback_end - fallback_start == cluster_end == 2
-    np.testing.assert_allclose(
-        lists.polygons[fallback_start, 0, 3], [2.0 / 5.0], atol=1e-6
-    )
+    start, end = int(lists.offsets[-2]), int(lists.offsets[-1])
+    # box_room is one cluster that sees itself: the two lights are listed per
+    # cluster and again in the level-wide run, by index.
+    assert end - start == cluster_end == 2
+    np.testing.assert_array_equal(lists.lights[start:end], [0, 1])
 
 
 def test_build_light_lists_surface_clusters_match_the_leaf_walk():
@@ -204,3 +200,91 @@ def test_build_light_lists_surface_clusters_match_the_leaf_walk():
     points = light_lists.cluster_points(mesh.positions, mesh.indices)
     for i, point in enumerate(points):
         assert lists.surface_clusters[i] == q2bsp.point_cluster(bsp, point)
+
+# -- per-frame model-light injection ---------------------------------------
+
+
+def _static_lists():
+    """Two clusters, each seeing the other: L0 in cluster 0, L1 in cluster 1.
+
+    The static list holds the per-cluster entries first ([L0, L1]) and then the
+    level-wide run (every light once: [L0, L1]).
+    """
+    bsp = _two_cluster_bsp()
+    static_offsets = np.array([0, 1, 2], np.int32)
+    static_lights = np.array([0, 1, 0, 1], np.int32)
+    return bsp, static_offsets, static_lights
+
+
+def test_inject_model_lights_join_every_cluster_their_cluster_sees():
+    bsp, static_offsets, static_lights = _static_lists()
+    # One model light in cluster 0: both clusters see cluster 0's PVS.
+    result = light_lists.inject_model_lights(
+        bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+        warn=lambda msg: None,
+    )
+    assert result is not None
+    offsets, lights = result
+    np.testing.assert_array_equal(offsets, [0, 2, 4, 7])
+    # Cluster 0 = [L0, M0], cluster 1 = [L1, M0]; level-wide = [L0, L1, M0].
+    np.testing.assert_array_equal(lights, [0, 2, 1, 2, 0, 1, 2])
+
+
+def test_inject_model_lights_respect_the_pvs():
+    # Cluster 0 sees only itself: a model light in cluster 0 never reaches 1.
+    bsp = q2bsp.Bsp(visibility=q2bsp.build_visibility([[0], [0, 1]]))
+    static_offsets = np.array([0, 1, 2], np.int32)
+    static_lights = np.array([0, 1, 0, 1], np.int32)
+    result = light_lists.inject_model_lights(
+        bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+        warn=lambda msg: None,
+    )
+    assert result is not None
+    offsets, lights = result
+    np.testing.assert_array_equal(offsets, [0, 2, 3, 6])
+    # Cluster 0 = [L0, M0], cluster 1 = [L1]; level-wide = [L0, L1, M0].
+    np.testing.assert_array_equal(lights, [0, 2, 1, 0, 1, 2])
+
+
+def test_inject_model_lights_without_model_lights_keeps_the_static_lists():
+    bsp, static_offsets, static_lights = _static_lists()
+    result = light_lists.inject_model_lights(
+        bsp, 2, static_offsets, static_lights, np.zeros(0, np.int32), 2,
+        warn=lambda msg: None,
+    )
+    assert result is not None
+    offsets, lights = result
+    np.testing.assert_array_equal(offsets, [0, 1, 2, 4])
+    np.testing.assert_array_equal(lights, [0, 1, 0, 1])
+
+
+def test_inject_model_lights_warn_when_the_lists_would_not_fit():
+    bsp, static_offsets, static_lights = _static_lists()
+    warnings: list[str] = []
+    monkeypatched = light_lists.MAX_LIGHT_LIST_NODES
+    light_lists.MAX_LIGHT_LIST_NODES = 4  # force the overflow path
+    try:
+        result = light_lists.inject_model_lights(
+            bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+            warn=warnings.append,
+        )
+    finally:
+        light_lists.MAX_LIGHT_LIST_NODES = monkeypatched
+    assert result is None
+    assert any("Insufficient light interaction buffer size" in w for w in warnings)
+
+
+def test_inject_model_lights_indices_continue_after_the_world_polygons():
+    bsp, _, _ = _static_lists()
+    static_offsets = np.array([0, 1, 2], np.int32)
+    # The model light's polygon rows start at num_lights (the world polygons).
+    static_lights = np.array([0, 1, 0, 1, 2, 3, 4], np.int32)
+    result = light_lists.inject_model_lights(
+        bsp, 2, static_offsets, static_lights, np.array([1], np.int32), 5,
+        warn=lambda msg: None,
+    )
+    assert result is not None
+    offsets, lights = result
+    # Cluster 1's list holds L1 then the model light at index 5.
+    start, end = int(offsets[1]), int(offsets[2])
+    np.testing.assert_array_equal(lights[start:end], [1, 5])

@@ -33,11 +33,11 @@ struct SurfaceSample {
     vec4 emission;  // Emissive RGB and the diffuse luminance second moment.
 };
 
-layout(std430, set = 0, binding = 7) readonly buffer History {
+layout(std430, set = 0, binding = 8) readonly buffer History {
     SurfaceSample history[];
 };
 
-layout(std430, set = 0, binding = 7) readonly buffer ReflectionHistory {
+layout(std430, set = 0, binding = 8) readonly buffer ReflectionHistory {
     vec4 reflection_history[];
 };
 

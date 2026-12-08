@@ -146,7 +146,7 @@ There are three tiers. Only the first runs everywhere.
      save-game field tables.
    - **Setup:** pytest is a development dependency (`requirements-dev.txt`;
      run with `env/bin/python -m pytest`).
-2. **Engine integration tests (`tests/run_all.sh`, existing):**
+2. **Engine integration tests (`tests/run_all.py`, existing):**
    - **Data:** they use the real game data, and are skipped when
      `quake2data` is missing.
    - **Coverage:** they check whole-game behaviour (maps, monsters,
@@ -229,7 +229,7 @@ should land together.
       not yet reworked.
     - pytest and ruff are in `requirements-dev.txt`, and `tests/unit/`
       exists.
-    - `tests/run_all.sh` runs pytest and skips the game tests without the
+    - `tests/run_all.py` runs pytest and skips the game tests without the
       game data; `tests/harness/run.sh` skips without it too.
     - The unused `linux.cd_linux` imports are gone.
     - **id leftovers deleted:**
@@ -908,7 +908,7 @@ should land together.
     - **Small change:** an MD2 with the wrong version is skipped and
       let go; the C (and the port) kept it, and read the next model's
       skins from it.
-    - **New test:** `tests/download_test.py` (in `run_all.sh`) runs a
+    - **New test:** `tests/download_test.py` (in `run_all.py`) runs a
       dedicated server from a game directory it builds (the unit tests'
       box room and a generated sound, never the game data), and the
       client downloads the map and sound over UDP, skips a sound the

@@ -43,7 +43,7 @@ APIs and algorithms.
    - `env/bin/python -m pytest` (`tests/unit` and `tests/q2data`), always;
    - `env/bin/python -m mypy` (`q2data`, strict) and `ruff check`, always;
    - `scripts/test_q2data_wheel.sh`, when `q2data` changes;
-   - `tests/run_all.sh` and `tests/harness/run.sh`, when the game data is
+   - `tests/run_all.py` and `tests/harness/run.sh`, when the game data is
      available;
    - `timedemo` (`+demomap demo1.dm2 +timedemo 1`) for anything in a frame
      path. It must not get slower.
@@ -166,7 +166,7 @@ The self-contained loading library (step 1 of the plan).
   - No window or OpenGL context is needed. Test renderer logic without GL.
   - They share one engine, `tests.unit.shared_engine.engine`, whose printing
     `conftest.py` installs; patch its parts with `monkeypatch`.
-- **Engine tests** (`tests/run_all.sh`) and the C harnesses
+- **Engine tests** (`tests/run_all.py`) and the C harnesses
   (`tests/harness/`) use the real data. They skip when it is missing.
 - **When behaviour changes on purpose**, say so in the plan and update the
   tests in the same change.

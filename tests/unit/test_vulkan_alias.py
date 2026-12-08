@@ -153,6 +153,90 @@ def test_alias_texture_loads_model_overrides_into_atlas() -> None:
     # the normal map packs straight after the base, the model material's factors apply
     assert texture.normal == (len(base), 4, 4)
     assert texture.material.base_factor == 2
+    # no emissive map: the light statistics stay empty
+    assert texture.light_color == (0.0, 0.0, 0.0)
+    assert not texture.entire_texture_emissive
+    assert texture.light_texcoord_area == 0.0
+
+
+def test_alias_texture_computes_emissive_light_statistics() -> None:
+    import io
+    from contextlib import contextmanager
+
+    from PIL import Image
+
+    from q2data.archives import ZipArchive, write_zip
+    from quake2.client.renderer.vulkan.materials import RtxMaterials
+    from quake2.client.renderer.vulkan.world import (
+        WorldTracer,
+        _emissive_light_stats,
+        atlas_texels,
+    )
+
+    def stock_skin(name: str) -> np.ndarray:
+        return np.full((8, 8, 4), 200, dtype=np.uint8)
+
+    class Memory:
+        def __init__(self, size: int) -> None:
+            self.size = size
+            self.data = bytearray(size)
+
+        @contextmanager
+        def mapped(self):
+            yield memoryview(self.data)
+
+    class FakeTracer(WorldTracer):
+        """A WorldTracer carrying only the state _alias_texture touches, no GPU."""
+
+        def __init__(self) -> None:
+            self.load_skin = stock_skin
+            self.overrides = None
+            self.textures = Memory(1 << 20)
+            self.texture_end = 0
+            self.skin_layouts = {}
+
+    # A 4x4 emissive map whose non-zero texels fill the top-left 2x2 block.
+    emissive = np.zeros((4, 4, 4), dtype=np.uint8)
+    emissive[0:2, 0:2, :3] = (255, 0, 0)
+    emissive[..., 3] = 255
+    light = io.BytesIO()
+    Image.fromarray(emissive).save(light, format="TGA")
+    with ZipArchive(
+        write_zip(
+            {
+                "materials/baseq2.mat": (
+                    "models/light:\ntexture_emissive models/light_e.tga\nis_light 1\n"
+                ),
+                "models/light_e.tga": light.getvalue(),
+            }
+        )
+    ) as archive:
+        tracer = FakeTracer()
+        tracer.overrides = RtxMaterials(archive, "base1")
+        texture = tracer._alias_texture("models/light.tga")
+
+    assert texture is not None
+    assert texture.material.is_light
+    # Q2RTX's statistics: the mean decoded colour over the bounding box (the
+    # red texels decode to 1.0 and the box is 2x2), not every texel is emissive,
+    # and the box covers a quarter of the texture.
+    np.testing.assert_allclose(texture.light_color, (1.0, 0.0, 0.0), atol=1e-6)
+    assert not texture.entire_texture_emissive
+    assert texture.light_texcoord_area == 0.25
+
+
+def test_emissive_light_stats_empty_maps_stay_empty() -> None:
+    from quake2.client.renderer.vulkan.world import _emissive_light_stats
+
+    assert _emissive_light_stats(None) == ((0.0, 0.0, 0.0), False, 0.0)
+    zeros = np.zeros((4, 4, 4), dtype=np.uint8)
+    assert _emissive_light_stats(zeros) == ((0.0, 0.0, 0.0), False, 0.0)
+    # A fully emissive map covers the whole texture.
+    full = np.full((4, 4, 3), 255, dtype=np.uint8)
+    color, entire, area = _emissive_light_stats(full)
+    np.testing.assert_allclose(color, (1.0, 1.0, 1.0), atol=1e-6)
+    assert entire
+    assert area == 1.0
 
 
 def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() -> None:

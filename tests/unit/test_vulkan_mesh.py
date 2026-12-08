@@ -59,8 +59,8 @@ def test_trace_frame_matches_shader_layout() -> None:
 
 
 def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
-    # The per-cluster lists end with the level-wide fallback run instances
-    # sample; its distribution is area x emission weighted, as before.
+    # The per-cluster lists end with the level-wide run instances sample: the
+    # indices of every light polygon, in light order.
     from quake2.client.renderer.vulkan import light_lists
 
     mesh = world_mesh(box_room())
@@ -73,10 +73,16 @@ def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
     )
 
     start, end = int(lists.offsets[-2]), int(lists.offsets[-1])
-    lights = lists.polygons[start:end]
-    np.testing.assert_array_equal(lights[:, :, :3], mesh.positions[mesh.indices[[0, 2]]])
-    np.testing.assert_array_equal(lights[:, 0, 3], [0.25, 1.0])
-    np.testing.assert_array_equal(lights[:, 2, 3], [0, 14])
+    np.testing.assert_array_equal(lists.lights[start:end], [0, 1])
+    # Each light polygon is the emissive triangle, with the emitter's surface
+    # index (triangle times the stride) and radiance in the tail row.
+    np.testing.assert_array_equal(
+        lists.polygons[:, :3, :3], mesh.positions[mesh.indices[[0, 2]]]
+    )
+    np.testing.assert_array_equal(lists.polygons[:, 3, 0], [0, 14])
+    np.testing.assert_array_equal(lists.polygons[:, 3, 1], [1.0, 3.0])
+    # World lights carry no baked colour: the shader reads the emitter surface.
+    assert not lists.polygons[:, :3, 3].any()
 
 
 def test_trace_size_preserves_view_aspect_at_configured_scale() -> None:

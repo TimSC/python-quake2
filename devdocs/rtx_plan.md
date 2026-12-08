@@ -134,7 +134,7 @@ assets or scene data.
   binary layout and resource lifecycle as those pieces are introduced.
 - Run `env/bin/python -m pytest`, `env/bin/python -m mypy` and `ruff check`.
   Run `scripts/test_q2data_wheel.sh` if `q2data` changes.
-- With game data available, run `tests/run_all.sh` and
+- With game data available, run `tests/run_all.py` and
   `tests/harness/run.sh`. Exercise the new renderer on a supported GPU
   with Vulkan validation enabled, including resize, repeated map loads
   and switching renderers.
@@ -886,6 +886,51 @@ done
     `env/` LUT the atmosphere reads -- `inscatter`, `transmittance`,
     `irradiance` and `clouds`, for Stroggos and Earth -- and resolves none
     of them after `remove_pack`.
+- **Q2RTX's light lists, and `inject_model_lights`.** The world's light
+    lists are now Q2RTX's indexed interaction buffer, and the per-frame
+    model-light injection is in. `light_lists.py` stores each light polygon
+    once (`polygons`: four `vec4`s per light -- the three corner positions
+    and a tail carrying the emitter surface and the radiance, Q2RTX's
+    `LightPolygon`), and the per-cluster lists are ranges of polygon
+    indices (`offsets`' CSR plus the `lights` index list), with the
+    level-wide run at the end for instances. Q2RTX's constants: `MAX_LIGHTS_PER_CLUSTER
+    = 1024`, `MAX_LIGHT_LIST_NODES = 1 << 19`, `LIGHT_POLY_VEC4S = 4`. This
+    removes the per-cluster duplication of light polygons the old CDF runs
+    carried, and makes the injection below a cheap append of indices.
+    `inject_model_lights` is a parity port of `vertex_buffer.c`: each model
+    light joins every cluster its own cluster sees in the PVS, by appending
+    its polygon index into space reserved in that cluster's list; when the
+    lists would not fit it warns with Q2RTX's message and the caller keeps
+    the static lists (Q2RTX's `copy_bsp_lights` fallback), and a light
+    whose cluster is out of range joins no list. Q2RTX's light-count
+    history ring is not ported yet. `world.py` runs it per frame:
+    `_model_lights` extracts the emissive skins under Q2RTX's gating (an
+    `is_light` material with a non-zero emissive colour, no multi-frame or
+    skeletal models, capped at `MAX_MODEL_LIGHTS`), `_emissive_light_stats`
+    computes the statistics Q2RTX bakes into a model light polygon (the mean
+    sRGB-decoded colour normalised by the bounding-box area, whether the
+    whole texture is emissive, and the bounding box's texture-coordinate
+    area), and `_update_model_lights` rebuilds the interaction buffer only
+    when the instanced lights change. The polygon buffer is allocated with
+    headroom for the model rows and a new `light_list` storage buffer holds
+    the lists. `world.comp` walks a cluster's list, computes each light's
+    mass (the triangle area times the tail radiance), samples proportional
+    to the mass, and reads a world light's colour from its emitter surface
+    and a model light's (`emitter = -1`) from its polygon tail; the other
+    five shaders shift their bindings by one to make room, and all six are
+    recompiled. `alias.py` carries `AliasShadow.num_frames` and the three
+    light statistics on `AliasTexture`.
+  - *Verification.* 1,152 tests pass (`tests/unit` and `tests/q2data`):
+    five new tests for `inject_model_lights` (joining through the PVS,
+    respecting the PVS, no model lights, the overflow warning and fallback,
+    and the model indices after the world polygons), two new tests for the
+    emissive light statistics, and the light-list tests updated for the
+    indexed layout. mypy (strict over `q2data`) and Ruff are clean. The
+    rework leaves the image byte-identical where the two layouts overlap:
+    headless previews of q2dm1 from four viewpoints -- including views with
+    up to 93,066 lit pixels of 307,200 -- match the pre-rework renderer
+    exactly (maximum channel difference 0 of 255), and a full `q2dm1` run
+    with the media pack mounted traces without errors.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -907,11 +952,12 @@ done
        Q2RTX's own behaviour at its `sun_animate 0` default, so nothing is
        wrong today; the animated `default:` branch is left for later.
   - *Lights.*
-    - Model lights are extracted and instanced (see the progress entry
-      above); what remains is `inject_model_lights`, merging them into the
-      per-cluster lists per frame. That lands with the model emissive maps
-      under Materials, since model lights only matter once model skins
-      carry them.
+    - Model lights are extracted, instanced and injected into the
+      per-cluster lists (see the progress entry above). What remains is
+      Q2RTX's light-count history (which lets the shader keep sampling a
+      stable list while the counts change), its spherical-triangle-area
+      light mass with `pdfw` MIS weighting, and brute-force sampling when
+      the lists overflow -- these land with the path-tracing increment.
   - *Materials.*
     - The other kinds: WATER, SLIME and LAVA (`water.glsl`'s waves), and
       SCREEN and CAMERA (security cameras showing other views,

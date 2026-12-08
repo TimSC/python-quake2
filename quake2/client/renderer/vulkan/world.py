@@ -31,9 +31,21 @@ from quake2.client.renderer.vulkan.alias import (
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
-from quake2.client.renderer.vulkan.light_lists import build_light_lists
+from quake2.client.renderer.vulkan.light_lists import (
+    LIGHT_POLY_VEC4S,
+    MAX_LIGHT_LIST_NODES,
+    build_light_lists,
+    inject_model_lights,
+)
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
+from quake2.client.renderer.vulkan.model_lights import (
+    MAX_MODEL_LIGHTS,
+    LightPoly,
+    ModelMesh,
+    extract_model_lights,
+    instance_model_lights,
+)
 from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
 from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
@@ -44,6 +56,7 @@ from quake2.client.scene import (
     DynamicLight,
     LightStyle,
 )
+from quake2.engine import printing
 from quake2.shared.vectors import angle_vectors
 
 # std430: camera, lights, history, previous camera, materials, then sky rotation and faces.
@@ -71,6 +84,9 @@ ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
 ALIAS_TEXTURE_BYTES = 4 * 1024 * 1024
 
 type TextureDescriptor = tuple[int, int, int]
+# What _update_model_lights compares to know whether the lists changed: each
+# instanced light's cluster, skin, material and style.
+type ModelLightKey = tuple[int, bytes, tuple[float, ...], float]
 
 
 def atlas_texels(pixels: np.ndarray) -> np.ndarray:
@@ -90,6 +106,38 @@ def trace_size(width: int, height: int, percent: float | None) -> tuple[int, int
     """Scale both axes of the view by the same percentage."""
     scale = max(25.0, min(100.0, 50.0 if percent is None else percent)) / 100.0
     return max(1, math.floor(width * scale + 0.5)), max(1, math.floor(height * scale + 0.5))
+
+
+def _emissive_light_stats(
+    pixels: np.ndarray | None,
+) -> tuple[tuple[float, float, float], bool, float]:
+    """Q2RTX's per-image emissive statistics (``textures.c``), computed from a
+    skin's emissive map when the skin is loaded.
+
+    Returns the mean sRGB-decoded colour of the non-zero texels normalised by
+    their bounding-box area, whether every texel is emissive, and the bounding
+    box's texture-coordinate area — the three values ``extract_model_lights``
+    bakes into model light polygons.
+    """
+    if pixels is None:
+        return (0.0, 0.0, 0.0), False, 0.0
+    rgb = pixels[..., :3].astype(np.float32) / 255.0
+    # Q2RTX decodes sRGB at load (color.h's decode_srgb).
+    linear = np.where(rgb < 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    nonzero = linear.sum(axis=2) > 0.0
+    if not nonzero.any():
+        return (0.0, 0.0, 0.0), False, 0.0
+    height, width = nonzero.shape
+    ys, xs = np.nonzero(nonzero)
+    box_width = int(xs.max() - xs.min() + 1)
+    box_height = int(ys.max() - ys.min() + 1)
+    light_color = tuple(float(v) for v in linear[nonzero].sum(axis=0) / (box_width * box_height))
+    entire = bool(
+        xs.min() == 0 and ys.min() == 0
+        and xs.max() == width - 1 and ys.max() == height - 1
+    )
+    texcoord_area = box_width / width * box_height / height
+    return light_color, entire, texcoord_area
 
 
 @dataclass(slots=True)
@@ -368,6 +416,7 @@ class WorldTracer:
         self.history_buffer = 0
         self.sample_index = 0
         self.frame_resources = ExitStack()
+        self.bsp = bsp
         mesh = world_mesh(bsp)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
@@ -399,13 +448,23 @@ class WorldTracer:
             surfaces[: len(mesh.indices), 0, 3], self.surface_stride,
         )
         self.polygon_count = len(lists.polygons)
+        self.num_clusters = lists.num_clusters
+        # Q2RTX rewrites the whole interaction buffer every frame, merging this
+        # frame's model lights into the static lists; keep the static lists in
+        # hand so the merged copies can be rebuilt whenever they change.
+        self.static_cluster_offsets = lists.offsets[: lists.num_clusters + 1].copy()
+        self.static_light_offsets = lists.offsets
+        self.static_light_list = lists.lights
+        self.model_light_cache: dict[tuple[int, str], list[LightPoly]] = {}
+        self.previous_model_lights: tuple[ModelLightKey, ...] | None = None
         polygon_bytes = lists.polygons.tobytes() or bytes(16)
         offset_bytes = lists.offsets.tobytes()
+        list_bytes = lists.lights.tobytes() or bytes(4)
         cluster_bytes = lists.surface_clusters.tobytes() or bytes(4)
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
         if (
             max(len(world), texels.nbytes, len(polygon_bytes), len(offset_bytes),
-                len(cluster_bytes))
+                len(list_bytes), len(cluster_bytes))
             > self.properties.limits.maxStorageBufferRange
         ):
             raise ValueError("BSP exceeds Vulkan device buffer limits")
@@ -467,8 +526,13 @@ class WorldTracer:
             lifetime, texels.tobytes(),
             self.sky_capacity + (ALIAS_TEXTURE_BYTES if load_skin else 0),
         )
-        self.light_polygons = self._upload(lifetime, polygon_bytes)
+        # The polygon rows carry headroom for the model lights the frame
+        # injects after them; the index lists carry Q2RTX's node budget.
+        self.light_polygons = self._upload(
+            lifetime, polygon_bytes, MAX_MODEL_LIGHTS * LIGHT_POLY_VEC4S * 16
+        )
         self.cluster_offsets = self._upload(lifetime, offset_bytes)
+        self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
         self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
@@ -570,7 +634,7 @@ class WorldTracer:
             )
             storage = (
                 low, self.world, self.textures, self.light_polygons,
-                self.cluster_offsets, self.surface_clusters,
+                self.cluster_offsets, self.surface_clusters, self.light_list,
             )
             shaders: tuple[bytes, ...] = (
                 self.trace_shader, self.resolve_shader, self.exposure_shader,
@@ -662,13 +726,110 @@ class WorldTracer:
                 material = Material()
                 emissive: TextureDescriptor = (0, 0, 0)
                 normal: TextureDescriptor = (0, 0, 0)
+                light_color = (0.0, 0.0, 0.0)
+                entire = False
+                texcoord_area = 0.0
                 if self.overrides is not None:
                     model = name.rpartition(".")[0] or name
                     material, emissive_pixels, normal_pixels = self.overrides.get_model(model)
                     emissive = self._store_alias_texture(emissive_pixels) or (0, 0, 0)
                     normal = self._store_alias_texture(normal_pixels) or (0, 0, 0)
-                self.skin_layouts[name] = AliasTexture(base, emissive, normal, material)
+                    light_color, entire, texcoord_area = _emissive_light_stats(emissive_pixels)
+                self.skin_layouts[name] = AliasTexture(
+                    base, emissive, normal, material,
+                    light_color, entire, texcoord_area,
+                )
         return self.skin_layouts[name]
+
+    def _model_lights(self, aliases: Sequence[AliasShadow]) -> list[LightPoly]:
+        """This frame's instanced model lights (Q2RTX's model draw loop).
+
+        A model skin only lights the scene when its material carries Q2RTX's
+        ``is_light`` flag and its emissive map is not empty. The light polygons
+        are extracted once per model (``extract_model_lights``, which refuses
+        multi-frame and skeletal models the way Q2RTX does) and mapped into
+        world space per entity (``instance_model_lights``), capped at
+        ``MAX_MODEL_LIGHTS`` as Q2RTX breaks on overflow.
+        """
+        lights: list[LightPoly] = []
+        for pose in aliases:
+            texture = self._alias_texture(pose.skin)
+            if texture is None or not texture.material.is_light or texture.emissive == (0, 0, 0):
+                continue
+            key = (id(pose.mesh), pose.skin)
+            extracted = self.model_light_cache.get(key)
+            if extracted is None:
+                positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+                extracted = extract_model_lights(
+                    [ModelMesh(
+                        positions=positions,
+                        indices=pose.mesh.indices,
+                        is_light=True,
+                        has_emissive=True,
+                        light_color=texture.light_color,
+                        entire_texture_emissive=texture.entire_texture_emissive,
+                        light_texcoord_area=texture.light_texcoord_area,
+                    )],
+                    pose.num_frames,
+                    False,  # Q2 models have no skeletal animation
+                    pose.skin,
+                    printing.printf,
+                )
+                self.model_light_cache[key] = extracted
+            lights.extend(instance_model_lights(extracted, np.array(pose.transform), self.bsp))
+            if len(lights) >= MAX_MODEL_LIGHTS:
+                break
+        return lights[:MAX_MODEL_LIGHTS]
+
+    def _update_model_lights(self, aliases: Sequence[AliasShadow]) -> bool:
+        """Merge this frame's model lights into the interaction lists.
+
+        Q2RTX rewrites the whole light buffer every frame; this port rebuilds
+        only when the instanced lights change, and falls back to the static
+        lists when the merged lists would not fit (Q2RTX's ``copy_bsp_lights``).
+        Returns whether the lists changed, so the caller can reset the history.
+        """
+        lights = self._model_lights(aliases)
+        key = tuple(
+            (light.cluster, light.positions.tobytes(), light.color, light.emissive_factor)
+            for light in lights
+        )
+        if key == self.previous_model_lights:
+            return False
+        self.previous_model_lights = key
+        result = inject_model_lights(
+            self.bsp, self.num_clusters, self.static_cluster_offsets,
+            self.static_light_list,
+            np.fromiter((light.cluster for light in lights), dtype=np.int32,
+                        count=len(lights)),
+            self.polygon_count,
+            warn=printing.printf,
+        )
+        if result is None:
+            offsets, list_data = self.static_light_offsets, self.static_light_list
+        else:
+            offsets, list_data = result
+        with self.cluster_offsets.mapped() as mapped:
+            mapped[: offsets.nbytes] = offsets.tobytes()
+        with self.light_list.mapped() as mapped:
+            mapped[: list_data.nbytes] = list_data.tobytes()
+        # Append the model lights' polygon rows after the static ones; their
+        # indices run from polygon_count, as inject_model_lights assumed.
+        if lights:
+            rows = np.zeros((len(lights), LIGHT_POLY_VEC4S, 4), dtype="<f4")
+            for index, light in enumerate(lights):
+                # Q2RTX's copy_light: the colour carries the emissive factor,
+                # one component per vertex's .w slot, and the tail row marks a
+                # model light with emitter -1 and its radiance.
+                color = np.asarray(light.color, dtype="<f4") * light.emissive_factor
+                rows[index, :3, :3] = light.positions
+                rows[index, :3, 3] = color
+                rows[index, 3, 0] = -1.0
+                rows[index, 3, 1] = float(np.dot(color, (0.2126, 0.7152, 0.0722)))
+            start = self.polygon_count * LIGHT_POLY_VEC4S * 16
+            with self.light_polygons.mapped() as mapped:
+                mapped[start : start + rows.nbytes] = rows.tobytes()
+        return True
 
     def _close_alias_geometry(self) -> None:
         for geometry in (*self.alias_geometry.values(), *self.retired_aliases):
@@ -846,6 +1007,7 @@ class WorldTracer:
         auto_exposure = auto_exposure and not tone_enabled
         with vulkan_errors(self.device.vk):
             scene_changed = self._update_instances(brushes, aliases)
+            scene_changed |= self._update_model_lights(aliases)
         frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
         frame[HISTORY_ROW, 1] = denoise
         frame[MATERIAL_ROW, 0] = self.has_normal_maps

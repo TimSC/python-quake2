@@ -395,7 +395,7 @@ updated in the same change.
 ## Checks for every step
 
 - `env/bin/python -m pytest tests/unit`.
-- `tests/run_all.sh` and `tests/harness/run.sh`, with the game data.
+- `tests/run_all.py` and `tests/harness/run.sh`, with the game data.
 - The fake-clock game log on base1 compared with the tree before the step.
 - gl1 and gl3 frames compared with the tree before the step.
 - `timedemo` (`+demomap demo1.dm2 +timedemo 1`, `r_vsync 0`), in pairs,

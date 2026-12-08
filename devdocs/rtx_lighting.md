@@ -49,7 +49,8 @@ box. The shader samples the list of the hit primitive's cluster.
   - `_pack_distribution(vertices, areas, radiance, emitters)` — the `(n, 3, 4)`
     rows the shader binary-searches: cumsum probability in `[:, 0, 3]` (forced
     `1.0` on the last), `areas / probabilities` in `[:, 1, 3]`, emitter index in
-    `[:, 2, 3]`. The layout the old single-distribution path used.
+    `[:, 2, 3]`. The layout the old single-distribution path used. *(Superseded
+    by the restructure below.)*
   - `build_light_lists(bsp, positions, indices, radiance, surface_stride)` →
     `ClusterLightLists(polygons, offsets, surface_clusters, num_clusters)`.
     `radiance` is per-triangle emissive power (zero = not a light); `emitters`
@@ -133,6 +134,35 @@ queries.
   for the clusters the views see; the residue is sampling noise.
 - `build_light_lists` on base1: 0.712 s once per map load (1446 clusters),
   off the frame path. The demo timedemo was not rerun: no `.dm2` locally.
+
+## Restructure — Q2RTX's indexed interaction buffer
+
+The lists were later reworked to Q2RTX's layout and `inject_model_lights`
+landed (the progress entry and its verification live in
+`devdocs/rtx_plan.md`):
+
+- Each light polygon is stored once (`polygons`: `(n, LIGHT_POLY_VEC4S, 4)` —
+  the three corners in `[:, 0:3]`, the emitter surface in `[:, 3, 0]` and the
+  radiance in `[:, 3, 1]`), not duplicated into every run that sees it.
+  `_pack_distribution` and its CDF runs are gone; the per-cluster lists are
+  index ranges instead: `offsets` (`num_clusters + 2` `int32`, CSR) and
+  `lights` (the index list), with the level-wide run at the end bracketed by
+  the last two offsets. `collect_cluster_lights` returns `(offsets, indices)`
+  and `build_light_lists` concatenates the per-cluster runs with the
+  level-wide `arange`.
+- `inject_model_lights` (parity port of `vertex_buffer.c`) merges the
+  per-frame instanced model lights into the lists: a PVS-gated reservation
+  per cluster, the model polygon indices appended into it, Q2RTX's overflow
+  warning with the static-list fallback (`copy_bsp_lights`), and out-of-range
+  clusters joining no list. `world.py` runs it per frame, rebuilding the
+  interaction buffer only when the instanced lights change.
+- `world.comp` gains binding 7 `light_list[]`, so History and the buffers
+  after it shift by one (history 8/9, previous history 9). `polygon_lighting`
+  walks the cluster's list, samples proportional to each light's mass (the
+  triangle area × the tail radiance), reads a world light's colour from its
+  emitter surface and a model light's (`emitter = -1`) from its polygon tail.
+- The rework is byte-identical to the CDF layout where they overlap: four
+  q2dm1 viewpoints render the same pixels as before the restructure.
 
 ## Follow-ups
 
