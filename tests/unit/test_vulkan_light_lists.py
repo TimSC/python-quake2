@@ -197,9 +197,42 @@ def test_build_light_lists_surface_clusters_match_the_leaf_walk():
     mesh = world_mesh(bsp)
     radiance = np.zeros(len(mesh.indices), np.float32)
     lists = light_lists.build_light_lists(bsp, mesh.positions, mesh.indices, radiance, 6)
-    points = light_lists.cluster_points(mesh.positions, mesh.indices)
-    for i, point in enumerate(points):
-        assert lists.surface_clusters[i] == q2bsp.point_cluster(bsp, point)
+    near = light_lists.assign_clusters(
+        bsp, light_lists.cluster_points(mesh.positions, mesh.indices, 0.01)
+    )
+    for i, cluster in enumerate(near):
+        assert lists.surface_clusters[i] == cluster
+
+
+def test_triangle_clusters_retries_a_whole_unit_when_the_first_point_is_in_no_cluster():
+    bsp = box_room()
+    # One split at x = 127.5, its positive side holding no cluster. Triangle 0
+    # is the +x wall at x = 128 facing -x, so the point 0.01 along its normal is
+    # in front of the split (no cluster) and the point a unit along it is beyond
+    # it (cluster 0).
+    bsp.planes = np.concatenate([bsp.planes, np.zeros(1, q2bsp.PLANE)])
+    bsp.planes[-1] = ((1.0, 0.0, 0.0), 127.5, q2bsp.PlaneType.X)
+    bsp.nodes = np.zeros(1, q2bsp.NODE)
+    bsp.nodes[0] = (len(bsp.planes) - 1, (-2, -1), (-1, -1, -1), (1, 1, 1), 0, 1)
+    bsp.leafs = np.zeros(2, q2bsp.LEAF)
+    bsp.leafs[1] = (int(q2bsp.Contents.SOLID), -1, 0, (-1, -1, -1), (1, 1, 1), 0, 0, 0, 0)
+
+    mesh = world_mesh(bsp)
+    near = light_lists.assign_clusters(
+        bsp, light_lists.cluster_points(mesh.positions, mesh.indices, 0.01)
+    )
+    far = light_lists.assign_clusters(
+        bsp, light_lists.cluster_points(mesh.positions, mesh.indices, 1.0)
+    )
+    clusters = light_lists.triangle_clusters(bsp, mesh.positions, mesh.indices)
+
+    assert near[0] == -1
+    assert far[0] == 0
+    assert clusters[0] == 0
+    # A triangle the first point already places keeps that cluster.
+    placed = near >= 0
+    assert np.any(placed)
+    np.testing.assert_array_equal(clusters[placed], near[placed])
 
 # -- per-frame model-light injection ---------------------------------------
 

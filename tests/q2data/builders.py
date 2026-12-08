@@ -99,7 +99,14 @@ def box_room(half: int = ROOM_HALF, wall: int = WALL, texture: str = TEXTURE,
         angles = [np.arctan2(corners[v][v_axis] - centre[v_axis],
                              corners[v][u_axis] - centre[u_axis]) for v in on_face]
         ring = [on_face[j] for j in np.argsort(angles)]
-        if sign > 0:
+        # The ring runs the way the map compiler stores a face: its own cross
+        # product points into the solid, so the face's normal (the plane's,
+        # turned by the side bit) is the reverse of it, as in a real map. Which
+        # way the sorted ring runs depends on the axis, so check the geometry.
+        points = corners[ring]
+        outward = np.zeros(3)
+        outward[axis] = sign
+        if np.dot(np.cross(points[1] - points[0], points[2] - points[0]), outward) < 0:
             ring.reverse()
         first_edge = len(surf_edges)
         for j in range(4):

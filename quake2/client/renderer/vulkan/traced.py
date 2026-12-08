@@ -29,6 +29,7 @@ from quake2.client.renderer.vulkan.materials import (
     RtxMaterials,
     parse_materials,
 )
+from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters
 from quake2.client.renderer.vulkan.world import (
     Bloom,
     BrushInstance,
@@ -110,6 +111,11 @@ class TracedWorld:
         self.nodraw: Cvar = cvar_get("pt_enable_nodraw", "0", 0)
         # Q2RTX's: the brightness of the traced explosion fireballs.
         self.explosion_brightness: Cvar = cvar_get("pt_explosion_brightness", "4.0", 0)
+        # Q2RTX's: which sky surfaces become area lights. 0 (its default) takes
+        # only the clusters the map's maps/sky/<map>.txt lists; 1 also the sky
+        # surfaces with the LIGHT flag; 2 also the NODRAW ones. Q2RTX registers
+        # it with no flags, so it is not saved.
+        self.bsp_sky_lights: Cvar = cvar_get("pt_bsp_sky_lights", "0", 0)
         self.model_materials: dict[str, Material] = {}
 
     def close_traced_world(self) -> None:
@@ -210,6 +216,7 @@ class TracedWorld:
                     # with the tracer instead of here.
                     archive = attempt.enter_context(ZipArchive(self.media_pack.string))
                     overrides = RtxMaterials(archive, map_name)
+                    sky_clusters = load_sky_clusters(archive.read, map_name)
                     with vulkan_errors(device.vk):
                         tracer = WorldTracer(
                             device,
@@ -220,6 +227,8 @@ class TracedWorld:
                             overrides=overrides,
                             load_skin=self._load_skin,
                             drop_nodraw=int(self.nodraw.value) != 0,
+                            sky_clusters=sky_clusters,
+                            bsp_sky_lights=int(self.bsp_sky_lights.value),
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -228,10 +237,13 @@ class TracedWorld:
         elif mounted_materials and self.model_materials:
             try:
                 with ExitStack() as attempt:
+                    overrides = RtxMaterials(self._read, map_name)
                     tracer = WorldTracer(
                         device, attempt, self._read, bsp, *size,
-                        overrides=RtxMaterials(self._read, map_name), load_skin=self._load_skin,
+                        overrides=overrides, load_skin=self._load_skin,
                         drop_nodraw=int(self.nodraw.value) != 0,
+                        sky_clusters=load_sky_clusters(self._read, map_name),
+                        bsp_sky_lights=int(self.bsp_sky_lights.value),
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer

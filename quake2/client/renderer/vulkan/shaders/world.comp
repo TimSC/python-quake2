@@ -559,7 +559,9 @@ float light_mass(int row) {
     vec3 p0 = light_polygons[row].xyz;
     vec3 p1 = light_polygons[row + 1].xyz;
     vec3 p2 = light_polygons[row + 2].xyz;
-    return 0.5 * length(cross(p1 - p0, p2 - p0)) * light_polygons[row + 3].y;
+    // A sky light's radiance is Q2RTX's negative marker for "the sky", so its
+    // mass is its area, as Q2RTX's abs(light_lum) does for the environment.
+    return 0.5 * length(cross(p1 - p0, p2 - p0)) * abs(light_polygons[row + 3].y);
 }
 
 // Q2RTX extracts emissive polygons from BSP surfaces and samples the list of
@@ -636,9 +638,15 @@ vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int surface,
 
     float geometry = receiving * emitting / (distance * distance * 3.1415927);
     // The packed runs' weight was geometry x (mass / radiance); the same
-    // estimator applies to model lights. Clamp rare high-energy samples to
-    // keep short histories stable.
-    float weight = min(geometry * mass / tail.y, 4.0);
+    // estimator applies to model lights and to the sky lights, whose marker
+    // stands for a radiance of one. Clamp rare high-energy samples to keep
+    // short histories stable.
+    float weight = min(geometry * mass / abs(tail.y), 4.0);
+    if (tail.y < 0.0) {
+        // A sky light (Q2RTX's negative light colour) emits the environment
+        // along the direction to the sampled point, sun removed there too.
+        return weight * sky(direction);
+    }
     vec3 color = emitter >= 0
         ? emitted_color(emitter, position, albedo(emitter, position))
         : vec3(a.w, b.w, c.w);

@@ -43,6 +43,21 @@ LIGHT_POLY_VEC4S = 4
 
 
 @dataclass(slots=True)
+class PortalLights:
+    """Light polygons that are not surfaces: the map's sky openings.
+
+    ``sky_lights`` collects them from a map's ``maps/sky/<map>.txt``. Their
+    vertices are the sky surface's own triangles, ``clusters`` the visibility
+    cluster of each, and ``radiance`` Q2RTX's negative marker for a light that
+    emits the sky rather than a surface's emissive texture.
+    """
+
+    vertices: np.ndarray
+    clusters: np.ndarray
+    radiance: np.ndarray
+
+
+@dataclass(slots=True)
 class ClusterLightLists:
     """The per-cluster light lists, ready for the compute shader.
 
@@ -85,6 +100,21 @@ def cluster_points(positions: np.ndarray, indices: np.ndarray, offset: float = 1
     length = np.linalg.norm(normal, axis=1, keepdims=True)
     unit = normal / np.where(length > 0.0, length, 1.0)
     return center + unit * offset
+
+
+def triangle_clusters(bsp: Bsp, positions: np.ndarray, indices: np.ndarray) -> np.ndarray:
+    """The visibility cluster each triangle belongs to.
+
+    Q2RTX looks a triangle up by its centroid pushed 0.01 along its normal, and
+    pushes a whole unit instead when that point is in no cluster (a triangle on
+    a node plane, or in a leaf the compiler left unclustered).
+    """
+    clusters = assign_clusters(bsp, cluster_points(positions, indices, 0.01))
+    missing = clusters < 0
+    if np.any(missing):
+        further = assign_clusters(bsp, cluster_points(positions, indices, 1.0))
+        clusters[missing] = further[missing]
+    return clusters
 
 
 def assign_clusters(bsp: Bsp, points: np.ndarray) -> np.ndarray:
@@ -191,7 +221,8 @@ def collect_cluster_lights(
 
 
 def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
-                      radiance: np.ndarray, surface_stride: int) -> ClusterLightLists:
+                      radiance: np.ndarray, surface_stride: int,
+                      *, portals: PortalLights | None = None) -> ClusterLightLists:
     """Collect the world's emissive triangles into per-cluster light lists.
 
     ``radiance`` is the per-triangle emissive power (zero for non-emissive
@@ -200,8 +231,12 @@ def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
     shader looks up for a surface it hits. ``surface_stride`` is the number of
     ``vec4`` rows a surface occupies, so an emitter can index the surface buffer
     the way the single-distribution path did.
+
+    ``portals`` are the sky openings (``sky_lights.portal_lights``), appended
+    after the surface lights and joined to the lists the same way. They have no
+    emitter surface, so their rows carry ``-1`` there as the model lights do.
     """
-    surface_clusters = assign_clusters(bsp, cluster_points(positions, indices))
+    surface_clusters = triangle_clusters(bsp, positions, indices)
     num_clusters = max(
         bsp.visibility.num_clusters,
         int(surface_clusters.max(initial=-1)) + 1,
@@ -210,7 +245,7 @@ def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
     mins, maxs = cluster_bounds(positions, indices, surface_clusters, num_clusters)
 
     emissive = np.flatnonzero(radiance > 0)
-    if not len(emissive):
+    if not len(emissive) and (portals is None or not len(portals.vertices)):
         return ClusterLightLists(
             np.zeros((0, LIGHT_POLY_VEC4S, 4), dtype="<f4"),
             np.zeros(num_clusters + 2, dtype=np.int32),
@@ -229,10 +264,23 @@ def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
     # The emitter row indexes the surface buffer as triangle index times the
     # surface stride, the same convention the single distribution used.
     emitters = emissive * surface_stride
+    light_clusters = surface_clusters[emissive]
+    if portals is not None and len(portals.vertices):
+        # The sky openings join the same buffer and the same lists; their mass
+        # is their area, since a sky light's radiance is the environment.
+        vertices = np.concatenate((vertices, portals.vertices))
+        areas = np.concatenate(
+            (areas, 0.5 * np.linalg.norm(
+                np.cross(portals.vertices[:, 1] - portals.vertices[:, 0],
+                         portals.vertices[:, 2] - portals.vertices[:, 0]), axis=1))
+        )
+        light_radiance = np.concatenate((light_radiance, portals.radiance))
+        emitters = np.concatenate((emitters, np.full(len(portals.vertices), -1.0)))
+        light_clusters = np.concatenate((light_clusters, portals.clusters))
 
     # A light polygon belongs to the cluster of the triangle it came from.
     offsets, light_indices = collect_cluster_lights(
-        bsp, surface_clusters[emissive], vertices, mins, maxs
+        bsp, light_clusters, vertices, mins, maxs
     )
 
     # Q2RTX's light polygon rows: the triangle's three vertices, then the tail

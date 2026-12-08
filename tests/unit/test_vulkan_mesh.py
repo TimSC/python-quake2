@@ -4,20 +4,29 @@ import numpy as np
 
 from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import Material, MaterialKind
-from quake2.client.renderer.vulkan.mesh import world_mesh
+from quake2.client.renderer.vulkan.mesh import face_ring, world_mesh
 from tests.q2data.builders import TEXTURE, box_room
 
 
 def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
     bsp = box_room()
-    edge = bsp.surf_edges[0]
+    ring = face_ring(bsp, 0)
+
+    # Reverse the face's first edge in place, leaving its sign: the ring the
+    # mesh fans follows the edge's direction.
+    edge = int(bsp.surf_edges[int(bsp.faces[0]["first_edge"])])
     bsp.edges["v"][edge] = bsp.edges["v"][edge][::-1]
-    bsp.surf_edges[0] = -edge
+    flipped = face_ring(bsp, 0)
+    assert flipped != ring
 
     mesh = world_mesh(bsp)
 
     assert mesh.indices.shape == (12, 3)
-    np.testing.assert_array_equal(mesh.indices[0], [5, 7, 6])
+    # A face's fan runs (p0, p[i + 2], p[i + 1]) of its ring, the reverse of the
+    # ring's own order, so a triangle's normal is the face's normal: the light
+    # lists look a surface up by the point a little along it.
+    np.testing.assert_array_equal(mesh.indices[0], [flipped[0], flipped[2], flipped[1]])
+    np.testing.assert_array_equal(mesh.indices[1], [flipped[0], flipped[3], flipped[2]])
     np.testing.assert_array_equal(mesh.normals[:2], [[-1, 0, 0], [-1, 0, 0]])
     np.testing.assert_array_equal(mesh.material_indices, np.repeat(np.arange(6), 2))
 

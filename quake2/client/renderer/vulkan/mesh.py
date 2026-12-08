@@ -36,6 +36,28 @@ def _texinfo_material(
     return materials.get(f"textures/{name}".lower(), Material())
 
 
+def face_ring(bsp: Bsp, face_index: int) -> list[int]:
+    """A face's vertex indices, in ring order.
+
+    The edges' signs pick the vertex's side, and the ring runs around the face
+    in the winding the BSP stored it with. That winding runs the other way from
+    the face's normal: on a floor of q2dm1 the ring's cross product points down
+    into the solid while the plane's normal points up into the room. Fanning the
+    ring as it comes gives inside-out triangles, so callers that need an
+    outward normal fan it the other way (``world_mesh`` and
+    ``sky_lights.portal_lights`` both do, as Q2RTX's primitives are wound).
+    """
+    face = bsp.faces[face_index]
+    start, size = int(face["first_edge"]), int(face["num_edges"])
+    if start < 0 or size < 3 or start + size > len(bsp.surf_edges):
+        raise FormatError(f"BSP face {face_index} has an invalid edge range")
+    signed = bsp.surf_edges[start : start + size].astype(np.int64)
+    edges = np.abs(signed)
+    if np.any(edges >= len(bsp.edges)):
+        raise FormatError(f"BSP face {face_index} references an invalid edge")
+    return bsp.edges["v"][edges, (signed < 0).astype(np.intp)].tolist()
+
+
 def world_mesh(
     bsp: Bsp,
     model_index: int = 0,
@@ -75,16 +97,13 @@ def world_mesh(
         kind = surface_kind(material.kind, material.is_light, flags)
         if flags & SurfaceFlags.SKY or kind in TRANSPARENT_KINDS:
             continue
-        start, size = int(face["first_edge"]), int(face["num_edges"])
-        if start < 0 or size < 3 or start + size > len(bsp.surf_edges):
-            raise FormatError(f"BSP face {index} has an invalid edge range")
-        signed = bsp.surf_edges[start : start + size].astype(np.int64)
-        edges = np.abs(signed)
-        if np.any(edges >= len(bsp.edges)):
-            raise FormatError(f"BSP face {index} references an invalid edge")
-        ring = bsp.edges["v"][edges, (signed < 0).astype(np.intp)].tolist()
-        triangles.extend((ring[0], ring[i], ring[i + 1]) for i in range(1, size - 1))
-        face_indices.extend([index] * (size - 2))
+        ring = face_ring(bsp, index)
+        # Q2RTX's create_poly winds a face's fan (p0, p[i + 2], p[i + 1]), the
+        # reverse of the ring's own order, so that a triangle's normal is the
+        # face's normal: the light lists look each surface up by the point a
+        # little along it, and the ring's own order points into the solid.
+        triangles.extend((ring[0], ring[i + 1], ring[i]) for i in range(1, len(ring) - 1))
+        face_indices.extend([index] * (len(ring) - 2))
 
     indices = np.asarray(triangles, dtype="<u4").reshape(-1, 3)
     faces = bsp.faces[face_indices]

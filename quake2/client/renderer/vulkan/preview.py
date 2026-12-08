@@ -16,6 +16,7 @@ from q2data.filesystem import FileSystem
 from quake2.client.renderer.vulkan.atmosphere import preset_sun_direction
 from quake2.client.renderer.vulkan.device import VulkanDeviceError, open_compute_device
 from quake2.client.renderer.vulkan.materials import RtxMaterials
+from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters
 from quake2.client.renderer.vulkan.world import (
     SUBPIXEL_JITTER,
     Bloom,
@@ -106,11 +107,14 @@ def main() -> int:
                 camera.angles = tuple(args.angles)
             with open_compute_device() as device, ExitStack() as lifetime:
                 overrides = None
+                sky_clusters = None
                 if args.rtx_media is not None:
                     archive = lifetime.enter_context(ZipArchive(args.rtx_media))
                     overrides = RtxMaterials(archive, args.map)
+                    sky_clusters = load_sky_clusters(archive.read, args.map)
                 tracer = WorldTracer(
-                    device, lifetime, fs.read, bsp, *args.size, overrides=overrides
+                    device, lifetime, fs.read, bsp, *args.size, overrides=overrides,
+                    sky_clusters=sky_clusters,
                 )
                 bloom = Bloom(args.bloom, args.bloom_sigma)
                 tone_curve = ToneCurve() if args.tone_curve else None

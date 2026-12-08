@@ -48,6 +48,7 @@ from quake2.client.renderer.vulkan.model_lights import (
 )
 from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
 from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
+from quake2.client.renderer.vulkan.sky_lights import portal_lights
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
 from quake2.client.scene import (
     MAX_DLIGHTS,
@@ -404,6 +405,8 @@ class WorldTracer:
         overrides: RtxMaterials | None = None,
         load_skin: SkinLoader | None = None,
         drop_nodraw: bool = False,
+        sky_clusters: tuple[int, ...] | None = None,
+        bsp_sky_lights: int = 0,
     ) -> None:
         self.device = device
         self.width = self.height = 0
@@ -447,10 +450,12 @@ class WorldTracer:
         self.static_surface_count = len(surfaces)
         self.static_world_bytes = len(world)
         # Q2RTX samples the emissive polygons from the cluster the hit surface
-        # belongs to; instances keep the level-wide run the lists end with.
+        # belongs to; instances keep the level-wide run the lists end with. The
+        # map's sky openings join those lists as lights of their own.
+        portals = portal_lights(bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights)
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
-            surfaces[: len(mesh.indices), 0, 3], self.surface_stride,
+            surfaces[: len(mesh.indices), 0, 3], self.surface_stride, portals=portals,
         )
         self.polygon_count = len(lists.polygons)
         self.num_clusters = lists.num_clusters

@@ -1070,6 +1070,61 @@ done
     instances once per part, so 128 entities could need more than the
     `MAX_ENTITIES + 1` it held, and the world stopped drawing. It now holds
     `2 * MAX_ENTITIES + 1`.
+- **Sky openings are area lights.** The base1 report of a dark sky glow
+    was two things. The first was this: Q2RTX turns the sky openings a
+    map's `maps/sky/<map>.txt` names into light polygons, so a room sees
+    the sky through its own openings and not through the whole world
+    (`bsp_mesh.c`'s `collect_sky_and_lava_light_polys`). `sky_lights.py`
+    parses that file -- the cluster list, its comments, the `!all_lava`
+    marker, Q2RTX's `MAX_SKY_CLUSTERS` cap -- and `portal_lights` fans
+    each admitted face the way Q2RTX's light polygons fan, into the light
+    lists with Q2RTX's marker for "the sky" (a negative radiance) and no
+    emitter, so the lists keep one layout. `world.comp` samples them by
+    the same estimator and, where Q2RTX returns `env_map(L, true)` -- its
+    environment texture with the sun roughly removed -- returns
+    `sky(direction)`, the map's sky box faces. `pt_bsp_sky_lights`
+    (default 0, as in Q2RTX) admits the faces of any cluster; the file's
+    list is what decides by default. `!all_lava` is not ported: LAVA surfaces are
+    already emissive here, so Q2RTX's extra rule would only remove light
+    the map already has.
+    The second was the traced mesh's winding, and it is the larger fix.
+    Q2RTX's `create_poly` winds a face's fan `(p0, p[i + 2], p[i + 1])`,
+    the reverse of the ring's own order, so a triangle's normal is the
+    face's normal; our fan ran the ring's way, which points into the
+    solid (on q2dm1's floors the ring's cross product is down while the
+    plane's normal is up). The light lists look a surface up by the point
+    a little along that normal, so 18,867 of base1's 19,561 triangles
+    (8,171 of q2dm1's 8,606) landed in a solid leaf with no cluster and
+    joined no light list at all -- no surface light reached them, and the
+    sky portals could not either. `world_mesh` now fans as Q2RTX does,
+    and `triangle_clusters` ports Q2RTX's two-step lookup: the centroid
+    pushed 0.01 along the normal, and a whole unit instead where that is
+    in no cluster. base1 drops to 699 unclustered triangles, q2dm1 to
+    260. `box_room`'s rings now run the way a real map's do, checked
+    against the geometry rather than the axis, so the fixture and the
+    maps agree about which way a ring winds.
+  - *Verification.* 1,183 tests pass: the sky file's parse (comments,
+    `!all_lava`, the cap, the order and duplicates kept), the portal fan's
+    vertex order against `face_ring`, the unlisted-cluster and
+    non-sky-face exclusions, `pt_bsp_sky_lights` at 0, 1 and 2, the two
+    errors the loaders raise, the portals joining the lists after the
+    surface lights, the mesh's fan against a face's ring with an edge
+    reversed, and the cluster lookup's retry (a split placed between the
+    two offsets, with the placed clusters kept). mypy (strict over
+    `q2data`), Ruff and `check_static` are clean. The preview renders
+    base1 from `-139 579 200` looking up at an opening (pitch 45):
+    15,984 of 307,200 pixels change by more than 8 of 255 with the
+    portals on and a maximum of 114, the image brighter by 2 of 255 on
+    average; q2dm1 from its spawn changes in 20,585 pixels, maximum 82.
+    With the portals off, the winding fix alone changes 28,212 pixels of
+    the same base1 view, maximum 124 -- the surface lights now reach the
+    surfaces they name. The engine runs q2dm1 under `vkpt` for 150 frames
+    without an error and writes its output. The sky lights are not
+    compared against a Q2RTX render: the port's `sky()` is the map's sky
+    box and Q2RTX's `env_map` its environment texture, and the portal
+    areas, the sky-luminance clamps (`pt_min_log_sky_luminance`) and
+    `pt_env_scale` on this path are not measured against the pinned build
+    here.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1094,11 +1149,16 @@ done
        wrong today; the animated `default:` branch is left for later.
   - *Lights.*
     - Model lights are extracted, instanced and injected into the
-      per-cluster lists (see the progress entry above). What remains is
-      Q2RTX's light-count history (which lets the shader keep sampling a
-      stable list while the counts change), its spherical-triangle-area
-      light mass with `pdfw` MIS weighting, and brute-force sampling when
-      the lists overflow -- these land with the path-tracing increment.
+      per-cluster lists, and the sky openings are area lights (see the
+      progress entries above). Q2RTX's sky lights also clamp their
+      luminance (`pt_min_log_sky_luminance`, `pt_max_log_sky_luminance`)
+      and scale it by `pt_env_scale`, and read the environment texture
+      rather than the sky box; those land with the physical sky.
+    - What remains is Q2RTX's light-count history (which lets the shader
+      keep sampling a stable list while the counts change), its
+      spherical-triangle-area light mass with `pdfw` MIS weighting, and
+      brute-force sampling when the lists overflow -- these land with the
+      path-tracing increment.
   - *Materials.*
     - The other kinds' looks: water and slime now reach the raster pass
       (see above) but draw without `water.glsl`'s waves, and LAVA traces
