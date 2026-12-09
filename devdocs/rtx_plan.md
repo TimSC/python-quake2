@@ -1211,6 +1211,69 @@ done
   composite adds emission and applies the original albedo after filtering.
   The low-frequency spherical-harmonic buffer, separate direct-light
   channel and temporal gradient passes are still missing.
+- **Q2RTX's A-SVGF.** `shaders/asvgf.comp` ports Q2RTX's denoiser pass
+  by pass, as specializations of one compute shader: gradient
+  reprojection (one sample per 3×3 stratum, shaded again by
+  `world.comp`'s gradient variant with the previous frame's random seed
+  and light styles), the gradient image and its seven à-trous
+  iterations, the temporal filter with antilag, the low-frequency SH
+  downsample and its à-trous, and the four HF/specular à-trous
+  iterations, the last of which composites. The three channels are
+  Q2RTX's: direct diffuse (HF), indirect diffuse as SH (LF), and specular
+  divided by its base reflectivity. In `vkpt` the `flt_*` cvars (Q2RTX's
+  names and defaults, no flags) set it, and `flt_enable` replaces
+  `rtx_denoise`, which `vkpt` no longer registers (a flagged behaviour
+  change); the preview keeps `rtx_denoise`. Checked on base1: a static
+  gradient sample matches the previous frame to a median relative 6e-7, a
+  dynamic light switched off settles in one frame, and the Khronos
+  validation layer (with synchronization validation) reports nothing.
+  Still missing: per-object motion vectors, blue noise (a hash stands in)
+  and `flt_grad_weapon`.
+- **Water, slime, glass and the TRANS walls.** With `vkpt` the tracer
+  draws them as Q2RTX's `reflect_refract.rgen` does, and the raster pass
+  no longer draws the world's translucent surfaces, nor those of the brush
+  entities the tracer traces (a translucent entity stays rasterized).
+  `world_mesh(..., transparent=True)` gives the surfaces Q2RTX's
+  transparent pass takes, each with a `Transparency` code (water, slime,
+  glass, TRANS33, TRANS66, plus a flowing flag), kept negated in the
+  surface record's radiance slot: Q2RTX's transparent surfaces give no
+  light. They are separate instances (mask `0x04`) that the camera's rays
+  and all but the last reflected or refracted ray see, and shadow and
+  bounce rays don't; the world's transparent triangles keep their own
+  light clusters.
+  - Water and slime: index 1.34, Q2RTX's Fresnel from above and below
+    (with total internal reflection), the medium's extinction
+    (`pt_water_density`), and `water_n.tga`'s three moving wave samples
+    (a flowing surface's waves move along its texture's s axis, where
+    Q2RTX uses the BSPX tangent). Vertical water is glass, as Q2RTX's
+    force-field rule. The camera's medium is its leaf's contents.
+  - Glass: Q2RTX's thin glass (`pt_thick_glass` 0, its default): dual
+    refraction at 1.52, tinted by the base color. Thick glass isn't ported.
+  - TRANS walls: alpha 0.33 or 0.66 stays on the surface, the rest goes
+    through with a 1.005 dual refraction; Q2RTX's rule of passing through
+    the rest of the instance it split on is kept.
+  - Q2RTX splits a ray at its first transparent surface into its two
+    checkerboard fields. The port has no fields: it shades the path
+    Q2RTX's G-buffer keeps (the refraction, or what a wall lets through)
+    as the pixel's surface, at the path's length along the camera ray
+    (where Q2RTX puts a flat mirror's image), and adds the other path (the
+    reflection, or the wall itself) as the pixel's specular light. That
+    light is divided by the path's weight and its surface's albedo for
+    the denoiser, with roughness 1 so it is filtered like diffuse light,
+    and its surface's emission goes to the emission. It replaces the
+    shaded surface's own specular.
+  - `pt_reflect_refract` (0 to 2, default 2) and `pt_water_density` (0.5)
+    are Q2RTX's cvars, registered by `vkpt` with no flags. With 0 the
+    transparent surfaces are shaded as opaque ones, as in Q2RTX.
+  - A Q2RTX material whose `texture_base` is a `.wal` (its texture's own,
+    as the 24 water materials in `baseq2.mat`) is now loaded from the WAL
+    with the palette; the pack's image loader failed on it, and the tracer
+    then fell back to stock materials for the whole map (command, mine1).
+  - Checked: unit tests for the meshes, codes, records, rows, medium,
+    cvars and the raster skip; in game on command (teleport with
+    `cheats 1`) water and glass reflect and refract, and with
+    `pt_reflect_refract 0` draw opaque; the validation layer reports
+    nothing.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1246,18 +1309,16 @@ done
       brute-force sampling when the lists overflow -- these land with the
       path-tracing increment.
   - *Materials.*
-    - The other kinds' looks: water and slime now reach the raster pass
-      (see above) but draw without `water.glsl`'s waves, and LAVA traces
-      opaque; the waves and refraction land with the translucency item
-      below. SCREEN and CAMERA (security cameras showing other views,
-      `cameras.c`, `maps/cameras/`) are still unhandled.
+    - The other kinds' looks: LAVA traces opaque. SCREEN and CAMERA
+      (security cameras showing other views, `cameras.c`,
+      `maps/cameras/`) and CHROME's mirror path are still unhandled.
     - Animated textures (`animate_materials.comp`: the texinfo chains
       that GL3 animates).
     - The remaining `.mat` key, which `parse_materials` skips today:
       `texture_mask` (alpha-tested surfaces).
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
-    - water, glass and the translucent walls, with reflection and
-      refraction (`reflect_refract.rgen`);
+    - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
+      entities (`RF_TRANSLUCENT`), which stay rasterized;
     - GLASS meshes, which are a 0.3-alpha stand-in now;
     - particles, sprites and beams, as any-hit geometry
       (`transparency.c`, `path_tracer_particle.rahit`,
@@ -1274,11 +1335,8 @@ done
     lerped, not the face's), and their tangents for normal maps
     (`compute_missing_model_tangents`).
   - *Denoising and upscaling.*
-    - Q2RTX's A-SVGF (`asvgf.c`, `asvgf_*.comp`) separates diffuse
-      lighting into spherical-harmonic low-frequency and direct
-      high-frequency channels, and uses per-channel temporal gradients and
-      history rejection. The port now uses staged à-trous passes with
-      combined diffuse and separate specular lighting.
+    - A-SVGF is ported (see above), less per-object motion vectors and
+      blue noise.
     - Q2RTX's TAAU (`asvgf_taau.comp`) and FSR 1.0 (`fsr.c`,
       `fsr_*.comp`) for rendering below the window's size. `rtx_upscale`
       is a simple stand-in.

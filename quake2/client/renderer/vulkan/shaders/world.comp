@@ -35,6 +35,14 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // The previous frame's styles: gradient samples choose lights with them.
     vec4 previous_light_styles[64];
     vec4 filter_settings[7];
+    // Reflection and refraction (world.py's REFRACT_ROW): the bounces, the
+    // time, the camera's medium and the water density.
+    vec4 refraction;
+    // The water normal map's atlas descriptor; the world's transparent
+    // instance (its surface offset, where its triangles' clusters start,
+    // and whether it exists).
+    uvec4 water_normal_map;
+    uvec4 transparent_world;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -192,7 +200,7 @@ float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 co
         SurfaceSample previous = previous_history[index];
         previous_light = previous.lighting;
         previous_moment = previous.emission.w;
-        if (SPECULAR_PIPELINE && material_info.y != 0.0 && reflection.w >= 0.0) {
+        if (SPECULAR_PIPELINE && reflection.w >= 0.0) {
             uint reflection_index = 4u * size.x * size.y + index;
             vec4 specular = previous_reflection_history[reflection_index];
             if (abs(specular.w - reflection.w) <= 0.1) {
@@ -214,6 +222,46 @@ const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
 const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 7 : 6;
 const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
+
+// The instance masks (world.py's): the camera's rays, the opaque world and
+// models, and Q2RTX's transparent surfaces.
+const uint CAMERA_MASK = 0x01u;
+const uint TRANSPARENT_MASK = 0x04u;
+
+// A transparent surface keeps its code (world.py's Transparency), negated,
+// where an opaque one keeps its radiance.
+const int TRANSPARENCY_NONE = 0;
+const int TRANSPARENCY_WATER = 1;
+const int TRANSPARENCY_SLIME = 2;
+const int TRANSPARENCY_GLASS = 3;
+const int TRANSPARENCY_TRANS33 = 4;
+const int TRANSPARENCY_TRANS66 = 5;
+const int TRANSPARENCY_FLOWING = 8;
+
+int transparency_code(int surface) {
+    float code = triangles[surface].w;
+    return code < 0.0 ? int(-code) : TRANSPARENCY_NONE;
+}
+
+// Q2RTX's media (water.glsl): the extinction along a ray through them.
+const int MEDIUM_NONE = 0;
+const int MEDIUM_WATER = 1;
+const int MEDIUM_SLIME = 2;
+const int MEDIUM_LAVA = 3;
+
+vec3 extinction(int medium, float distance) {
+    vec3 factors = vec3(0.0);
+    if (medium == MEDIUM_WATER) {
+        factors = vec3(0.035, 0.013, 0.012);
+    } else if (medium == MEDIUM_SLIME) {
+        factors = vec3(0.200, 0.010, 0.050);
+    } else if (medium == MEDIUM_LAVA) {
+        factors = vec3(0.001, 0.100, 0.300);
+    }
+    return exp(-factors * refraction.w * distance);
+}
+
+int hit_instance = -1;  // the last hit's instance
 
 vec2 surface_uv(int surface, vec3 point) {
     return vec2(dot(vec4(point, 1.0), triangles[surface + 1]),
@@ -288,6 +336,52 @@ vec4 texture_footprint(uvec3 layout_data, vec2 uv) {
         sum += texture_lod(layout_data, uv + axis * (tap / taps - 0.5), lod);
     }
     return sum / taps;
+}
+
+// Duff and Frisvad's orthonormal basis around a normal, as Q2RTX's
+// construct_ONB_frisvad: the normal is the second column.
+mat3 frisvad_basis(vec3 normal) {
+    mat3 basis;
+    basis[1] = normal;
+    if (normal.z < -0.999805696) {
+        basis[0] = vec3(0.0, -1.0, 0.0);
+        basis[2] = vec3(-1.0, 0.0, 0.0);
+    } else {
+        float a = 1.0 / (1.0 + normal.z);
+        float b = -normal.x * normal.y * a;
+        basis[0] = vec3(1.0 - normal.x * normal.x * a, b, -normal.x);
+        basis[2] = vec3(b, 1.0 - normal.y * normal.y * a, -normal.y);
+    }
+    return basis;
+}
+
+// Q2RTX's get_water_normal (water.glsl): three moving samples of the water
+// normal map, in a basis around the unsigned normal so the waves are the
+// same from either side. A flowing surface's waves move along its texture's
+// s axis, where Q2RTX moves them along the BSPX tangent. Without the map
+// the water is flat.
+vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
+    if (water_normal_map.y == 0u) {
+        return geometric;
+    }
+    float time = refraction.y;
+    if (flowing) {
+        point -= normalize(triangles[surface + 1].xyz) * time * 32.0;
+    }
+    mat3 basis = frisvad_basis(abs(geometric));
+    vec2 p = vec2(dot(point, basis[0]), dot(point, basis[2]));
+    const float speed = 2.5;
+    vec3 a = texture_lod(water_normal_map.xyz, p * 0.006 + time * vec2(0.01, 0.02) * speed,
+                         0.0).xyz;
+    a.xy = (a.xy * 2.0 - 1.0) * 0.3;
+    vec3 b = texture_lod(water_normal_map.xyz, p * 0.003 + time * vec2(0.013, 0.014) * speed,
+                         0.0).xyz;
+    b.xy = (b.xy * 2.0 - 1.0) * 0.5;
+    vec3 c = texture_lod(water_normal_map.xyz, p * 0.0061 + time * vec2(-0.01, -0.02) * speed,
+                         0.0).xyz;
+    c.xy = (c.xy * 2.0 - 1.0) * 0.3;
+    vec3 n = basis * normalize(a + b + c).xzy;
+    return mix(n, -n, lessThan(geometric, vec3(0.0)));
 }
 
 // An isotropic footprint of a cone width wide, met at cosine, on a surface
@@ -369,8 +463,15 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     }
     int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
     int instance_id = rayQueryGetIntersectionInstanceIdEXT(query, true);
-    cluster = instance_offset == 0 ? surface_clusters[surface / SURFACE_VECTORS]
-                                  : surface_clusters[world_triangle_count + instance_id];
+    hit_instance = instance_id;
+    if (instance_offset == 0) {
+        cluster = surface_clusters[surface / SURFACE_VECTORS];
+    } else if (transparent_world.z != 0u && instance_offset == int(transparent_world.x)) {
+        cluster = surface_clusters[int(transparent_world.y)
+                                   + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)];
+    } else {
+        cluster = surface_clusters[world_triangle_count + instance_id];
+    }
     vec3 local_geometric = normalize(triangles[surface].xyz);
     mat3 transform = mat3(1.0);
     if (instance_offset == 0) {
@@ -1035,29 +1136,227 @@ float fwidth_depth(vec3 ray, vec3 direction, vec3 geometric, float distance, uve
     return 1.0 / max(0.1, abs(dot(a1, direction)) + abs(dot(a2, direction)));
 }
 
+// A surface seen along a side path: its albedo and lighting apart, as the
+// camera's surface keeps them, so the denoiser filters the lighting and not
+// the texture; and its emission, which needs no filtering.
+struct SideSample {
+    vec3 albedo;
+    vec3 lighting;
+    vec3 emission;
+};
+
+// A surface's light along a ray, sampled as the camera's surfaces are.
+SideSample side_surface(int surface, int cluster, vec3 point, vec3 local_point, vec3 direction,
+                        vec3 normal, vec3 geometric, float path, uint seed) {
+    vec3 base = albedo(surface, local_point);
+    vec3 emission = emitted_color(surface, local_point, base);
+    LightingSample lit = sample_lighting(surface, cluster, point, local_point, direction, normal,
+                                         geometric, path, base, footprint_x, footprint_y, seed);
+    return SideSample(lit.color, finite_light(lit.direct + lit.indirect), finite_light(emission));
+}
+
+// What a reflected ray sees: only the opaque surfaces, and the sky.
+SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint seed) {
+    cone_width = path * pixel_angle;
+    cone_spread = pixel_angle;
+    float distance;
+    vec3 local_point, normal, geometric;
+    int cluster;
+    int surface = trace(origin, direction, 16384.0, CAMERA_MASK, distance, local_point, normal,
+                        geometric, cluster);
+    if (surface < 0) {
+        vec3 sky_light = surface == MISS ? sky_with_sun(direction) : vec3(0.0);
+        return SideSample(vec3(0.0), vec3(0.0), sky_light);
+    }
+    vec3 point = origin + direction * distance;
+    SideSample side = side_surface(surface, cluster, point, local_point, direction, normal,
+                                   geometric, path + distance, seed);
+    vec3 through = extinction(medium, distance);
+    side.albedo *= through;
+    side.emission *= through;
+    return side;
+}
+
+// Q2RTX's Fresnel terms for water and glass are Schlick's, from a floor.
+float fresnel(float floor_value, float cosine) {
+    float grazing = clamp(1.0 - cosine, 0.0, 1.0);
+    return floor_value + (1.0 - floor_value) * grazing * grazing * grazing * grazing * grazing;
+}
+
+// Q2RTX's thin glass and TRANS walls: refract into the surface by its
+// normal map and out by its flat side, or go straight through when that
+// path is impossible.
+vec3 thin_refraction(vec3 direction, vec3 normal, vec3 geometric, float index_of_refraction) {
+    vec3 inside = refract(direction, normal, 1.0 / index_of_refraction);
+    vec3 outside = refract(inside, geometric, index_of_refraction);
+    return dot(outside, outside) > 0.0 ? outside : direction;
+}
+
+// Where a camera ray goes through Q2RTX's transparent surfaces, after
+// reflect_refract.rgen. Q2RTX splits a ray at its first transparent surface
+// into two paths, one on each checkerboard field, and blends the fields'
+// pixels. The port follows the path Q2RTX's G-buffer keeps (the refraction,
+// or what a TRANS wall lets through) for the surface it shades, and adds the
+// other (the reflection, or the TRANS wall itself) as the pixel's specular
+// light: weighted by side_weight and its surface's albedo, which the
+// denoiser divides it by.
+struct CameraPath {
+    vec3 origin;
+    vec3 direction;
+    vec3 throughput;
+    float travelled;  // the optical path length to the shaded surface
+    int medium;
+    bool split;
+    int split_instance;
+    SideSample side;
+    vec3 side_weight;
+};
+
+// Follow the path through one transparent surface: true if it goes on,
+// false if the surface is to be shaded as an ordinary one.
+bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 local_point,
+                      vec3 normal, vec3 geometric, uint seed) {
+    vec3 point = path.origin;  // the caller moves it to the hit
+    int code = transparency_code(surface);
+    int kind = code & 7;
+    vec3 direction = path.direction;
+    if (kind == TRANSPARENCY_TRANS33 || kind == TRANSPARENCY_TRANS66) {
+        if (path.split) {
+            // Q2RTX goes on through another surface of the model it split
+            // on, so as not to show a translucent model's inside.
+            if (hit_instance != path.split_instance) {
+                return false;
+            }
+        } else {
+            // One field stays on the surface (alpha), the other goes
+            // through it (one minus alpha).
+            float alpha = kind == TRANSPARENCY_TRANS33 ? 0.33 : 0.66;
+            path.side = side_surface(surface, cluster, point, local_point, direction, normal,
+                                     geometric, path.travelled, seed ^ 0x9e3779b9u);
+            path.side_weight = path.throughput * alpha;
+            path.throughput *= 1.0 - alpha;
+            path.split = true;
+            path.split_instance = hit_instance;
+        }
+        // A very light distortion, refracting as glass of index 1.005.
+        path.direction = thin_refraction(direction, normal, geometric, 1.005);
+        return true;
+    }
+
+    vec3 reflected;
+    vec3 refracted;
+    float factor;  // Fresnel's
+    int refracted_medium = path.medium;
+    vec3 refracted_tint = vec3(1.0);
+    if (kind == TRANSPARENCY_WATER || kind == TRANSPARENCY_SLIME) {
+        normal = water_normal(surface, geometric, point, code >= TRANSPARENCY_FLOWING);
+    }
+    if ((kind == TRANSPARENCY_WATER || kind == TRANSPARENCY_SLIME) && abs(geometric.z) >= 0.1) {
+        reflected = reflect(direction, normal);
+        float n_dot_v = abs(dot(direction, normal));
+        const float index_of_refraction = 1.34;
+        if (path.medium != MEDIUM_NONE) {
+            // Looking up from under the water: the Fresnel term is adjusted
+            // to blend into total internal reflection.
+            refracted = refract(direction, normal, index_of_refraction);
+            n_dot_v = 1.0 - (1.0 - n_dot_v) * 3.0;
+            if (n_dot_v <= 0.0 || dot(refracted, refracted) == 0.0) {
+                path.direction = reflected;
+                return true;
+            }
+            factor = pow(1.0 - n_dot_v, 5.0);
+            refracted_medium = MEDIUM_NONE;
+        } else {
+            refracted = refract(direction, normal, 1.0 / index_of_refraction);
+            factor = fresnel(0.1, n_dot_v);
+            refracted_medium = kind == TRANSPARENCY_WATER ? MEDIUM_WATER : MEDIUM_SLIME;
+        }
+    } else {
+        // Glass, and water that is not level: Q2RTX takes vertical water
+        // for a force field. Thin glass, as Q2RTX's default pt_thick_glass.
+        float n_dot_v = dot(direction, -normal);
+        reflected = reflect(direction, normal);
+        factor = fresnel(0.05, abs(n_dot_v));
+        if (dot(reflected, geometric) < 0.01) {
+            factor = 0.0;
+        }
+        refracted = thin_refraction(direction, normal, geometric, 1.52);
+        refracted_tint = albedo(surface, local_point);
+        if (!path.split && factor <= 0.0) {
+            path.direction = refracted;
+            path.throughput *= refracted_tint;
+            return true;
+        }
+    }
+
+    if (!path.split) {
+        // Split: the refraction is followed, the reflection added.
+        path.side_weight = path.throughput * factor;
+        path.side = traced_side(point, reflected, path.travelled, path.medium,
+                                seed ^ 0x9e3779b9u);
+        path.split = true;
+        path.split_instance = hit_instance;
+        path.throughput *= (1.0 - factor) * refracted_tint;
+        path.direction = refracted;
+        path.medium = refracted_medium;
+    } else if (factor < 0.1) {
+        // Already split: Q2RTX follows the likelier path.
+        path.throughput *= (1.0 - factor) * refracted_tint;
+        path.direction = refracted;
+        path.medium = refracted_medium;
+    } else {
+        path.throughput *= factor;
+        path.direction = reflected;
+    }
+    return true;
+}
+
 // Trace the camera ray and shade its surface into this frame's history. A
 // gradient sample (expected_distance > 0) must hit the surface the previous
 // frame saw at that distance, or it writes nothing and returns false.
 bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance) {
     uint index = pixel.y * size.x + pixel.x;
-    vec3 direction = normalize(ray);
-    vec3 origin = origin_width.xyz;
     float distance;
     vec3 local_point, normal, geometric;
     pixel_angle = 2.0 * length(up.xyz) / float(size.y);
     cone_width = 0.0;
     cone_spread = pixel_angle;
     int cluster;
-    int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal,
-                        geometric, cluster);
+    CameraPath path = CameraPath(origin_width.xyz, normalize(ray), vec3(1.0), 0.0,
+                                 int(refraction.z), false, -1,
+                                 SideSample(vec3(0.0), vec3(0.0), vec3(0.0)), vec3(0.0));
+    // Q2RTX's camera rays see the transparent surfaces, and so do the
+    // reflected or refracted rays but the last of pt_reflect_refract's.
+    int bounces = int(refraction.x);
+    int surface = trace(path.origin, path.direction, 16384.0, CAMERA_MASK | TRANSPARENT_MASK,
+                        distance, local_point, normal, geometric, cluster);
+    int bounce = 0;
+    while (surface >= 0) {
+        path.travelled += distance;
+        path.throughput *= extinction(path.medium, distance);
+        if (bounce >= bounces || transparency_code(surface) == TRANSPARENCY_NONE) {
+            break;
+        }
+        path.origin += path.direction * distance;
+        if (!pass_transparent(path, surface, cluster, local_point, normal, geometric, seed)) {
+            break;
+        }
+        ++bounce;
+        cone_width = path.travelled * pixel_angle;
+        cone_spread = pixel_angle;
+        uint mask = CAMERA_MASK | (bounce < bounces ? TRANSPARENT_MASK : 0u);
+        surface = trace(path.origin, path.direction, 16384.0, mask, distance, local_point,
+                        normal, geometric, cluster);
+    }
     if (expected_distance > 0.0 && (surface < 0 ||
-            abs(distance - expected_distance) > max(1.0, 0.015 * expected_distance))) {
+            abs(path.travelled - expected_distance) > max(1.0, 0.015 * expected_distance))) {
         return false;
     }
-    vec3 lighting = surface < 0 ? sky_with_sun(direction) : vec3(0.0);
+    vec3 direction = path.direction;
+    vec3 lighting = surface < 0 ? sky_with_sun(direction) * path.throughput : vec3(0.0);
     vec3 color = vec3(1.0);
     vec4 guide = vec4(0.0, 0.0, 0.0, -1.0);
-    vec3 point = origin;
+    vec3 point = path.origin;
     float lamp = 0.0;
     vec3 emission = vec3(0.0);
     vec4 reflection = vec4(0.0, 0.0, 0.0, -1.0);
@@ -1066,29 +1365,46 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     vec4 indirect_sh = vec4(0.0);
     vec2 indirect_chroma = vec2(0.0);
     float depth_scale = 0.0;
+    surface_f0 = vec3(0.04);
     if (surface >= 0) {
-        point = origin + direction * distance;
-        camera_footprint(surface, ray, distance, geometric, size);
+        point = path.origin + direction * distance;
+        if (bounce == 0) {
+            camera_footprint(surface, ray, distance, geometric, size);
+        }
         vec2 primary_x = footprint_x, primary_y = footprint_y;
         vec3 base_color = albedo(surface, local_point);
         color = base_color;
-        guide = vec4(geometric, distance);
-        emission = emitted_color(surface, local_point, color);
+        // The denoiser and the history find the surface where it seems to
+        // be: along the camera ray, at the path's length, as Q2RTX does for
+        // a flat mirror.
+        guide = vec4(geometric, path.travelled);
+        emission = emitted_color(surface, local_point, color) * path.throughput;
         // A light at the preview camera keeps dark areas readable.
         lamp = up.w * 0.85 * max(dot(normal, -direction), 0.0)
-                   / (1.0 + distance * distance / (192.0 * 192.0));
+                   / (1.0 + path.travelled * path.travelled / (192.0 * 192.0));
         LightingSample sample_value = sample_lighting(surface, cluster, point, local_point,
-            direction, normal, geometric, distance, color, primary_x, primary_y, seed);
+            direction, normal, geometric, path.travelled, color, primary_x, primary_y, seed);
         lighting = sample_value.direct;
-        color = sample_value.color;
+        color = sample_value.color * path.throughput;
         reflection = sample_value.reflection;
+        reflection.rgb *= path.throughput;
         if (denoise) {
             indirect_sh = sample_value.indirect_sh;
             indirect_chroma = sample_value.indirect_chroma;
-            depth_scale = fwidth_depth(ray, direction, geometric, distance, size);
+            depth_scale = fwidth_depth(ray, normalize(ray), geometric, path.travelled, size);
         } else {
             lighting = finite_light(lighting + sample_value.indirect);
         }
+    }
+    if (path.split) {
+        // The other path's lighting is the pixel's specular light, and its
+        // weight and albedo the reflectivity the denoiser divides it by. It
+        // takes the place of the surface's own specular. Its roughness of 1
+        // lets the denoiser filter it as widely as diffuse light.
+        vec3 reflectivity = clamp(path.side_weight * path.side.albedo, vec3(0.0), vec3(1.0));
+        reflection = vec4(reflectivity * path.side.lighting, 1.0);
+        surface_f0 = reflectivity;
+        emission += path.side_weight * path.side.emission;
     }
     float moment = luminance(lighting) * luminance(lighting);
     float history_count = 1.0;
@@ -1111,8 +1427,9 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         reflection_history[R_NORMAL * image_pixels + index] =
             vec4(surface >= 0 ? normal : vec3(0.0), expected_distance > 0.0 ? 1.0 : 0.0);
     }
-    if (denoise || (SPECULAR_PIPELINE && material_info.y != 0.0)) {
-        // Reflection data follows diffuse history only for maps with specular materials.
+    if (denoise || SPECULAR_PIPELINE) {
+        // Reflection data follows diffuse history only for maps with specular
+        // or transparent materials.
         // The reflected ray direction depends on the camera.
         reflection_history[R_SPEC * image_pixels + index] = reflection;
     }

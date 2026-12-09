@@ -252,3 +252,29 @@ def test_a_models_skin_alpha_never_cuts_holes_in_it() -> None:
     # in their alpha, so it is ignored for them; an MD2's skin keeps GL3's.
     view = scene.build_view(_refdef(Entity(model=_model())), _context(), None, True)
     assert [(draw.alpha_cutoff, draw.texture_alpha) for draw in view.draws] == [(-1.0, True)]
+
+
+def test_the_translucent_surfaces_the_tracer_draws_are_not_drawn_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # vkpt traces the water, glass and TRANS walls of the world and of the
+    # brush entities it traces; the others stay with the raster drawing.
+    monkeypatch.setattr(scene.files_surf, "texture_animation", lambda entity, texinfo: None)
+    face = scene.surface_mesh(_quad_brush(), _face(SURF_DRAWTURB, SURF_TRANS66))
+    asked: list[Any] = []
+
+    def translucent_surfaces(model: Model, whole: bool) -> scene.SurfaceSet:
+        asked.append(model)
+        return scene.SurfaceSet.of([face])
+
+    world = Model(name="*0", type=ModelType.BRUSH)
+    door = Model(name="*1", type=ModelType.BRUSH)
+    traced, untraced = Entity(model=door), Entity(model=door)
+    for traced_translucent, drawn in ((False, [world, door, door]), (True, [door])):
+        asked.clear()
+        context = _context(traced={id(traced)}, world_model=world,
+                           translucent_surfaces=translucent_surfaces,
+                           traced_translucent=traced_translucent)
+        view = scene.build_view(_refdef(traced, untraced), context, None, True)
+        assert asked == drawn
+        assert view.draws

@@ -35,6 +35,7 @@ from quake2.client.renderer.vulkan.world import (
     BrushInstance,
     Denoiser,
     PreviewCamera,
+    Refraction,
     SunLight,
     ToneCurve,
     WorldTracer,
@@ -95,10 +96,16 @@ class TracedWorld:
     palette: Any
     notexture: Any
 
-    def init_traced_world(self, *, scale_default: str = "50", denoise_cvar: bool = True) -> None:
+    def init_traced_world(
+        self, *, scale_default: str = "50", denoise_cvar: bool = True,
+        trace_transparent: bool = False,
+    ) -> None:
         """Register the cvars. vkpt passes denoise_cvar=False: Q2RTX's
-        flt_enable takes rtx_denoise's place there."""
+        flt_enable takes rtx_denoise's place there. With trace_transparent
+        (vkpt's), the tracer draws the water, glass and TRANS walls, which
+        the raster drawing then leaves out."""
         self.device: ComputeDevice | None = None
+        self.trace_transparent = trace_transparent
         self.map_resources = ExitStack()
         self.tracer: WorldTracer | None = None
         self.traced_brushes: set[int] = set()
@@ -236,6 +243,7 @@ class TracedWorld:
                             sky_clusters=sky_clusters,
                             bsp_sky_lights=int(self.bsp_sky_lights.value),
                             custom_sky=custom_sky,
+                            trace_transparent=self.trace_transparent,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -252,6 +260,7 @@ class TracedWorld:
                         sky_clusters=load_sky_clusters(self._read, map_name),
                         bsp_sky_lights=int(self.bsp_sky_lights.value),
                         custom_sky=load_sky_obj(self._read, map_name),
+                        trace_transparent=self.trace_transparent,
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -260,6 +269,7 @@ class TracedWorld:
         return WorldTracer(
             device, resources, self._read, bsp, *size,
             load_skin=self._load_skin, drop_nodraw=int(self.nodraw.value) != 0,
+            trace_transparent=self.trace_transparent,
         )
 
     def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
@@ -351,6 +361,7 @@ class TracedWorld:
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
         denoiser: Denoiser | None = None,
+        refraction: Refraction | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused."""
@@ -382,4 +393,5 @@ class TracedWorld:
             bloom=bloom,
             tone_curve=tone_curve,
             denoiser=denoiser,
+            refraction=refraction,
         )

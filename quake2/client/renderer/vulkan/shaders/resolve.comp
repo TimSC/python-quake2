@@ -53,8 +53,8 @@ void main() {
     int index = pixel.y * size.x + pixel.x;
     SurfaceSample center = history[index];
     vec3 reflection = vec3(0.0);
-    if (SPECULAR_PIPELINE && material_info.y != 0.0) {
-        reflection = reflection_history[4 * size.x * size.y + index].rgb;
+    if (SPECULAR_PIPELINE) {
+        reflection = max(reflection_history[4 * size.x * size.y + index].rgb, vec3(0.0));
     }
     float depth = center.normal_distance.w;
     if (material_info.z > 0.0) {

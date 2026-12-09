@@ -1,7 +1,8 @@
 """Convert Quake II BSP world faces into indexed tracing geometry."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import IntEnum
 
 import numpy as np
 
@@ -10,8 +11,44 @@ from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.materials import (
     TRANSPARENT_KINDS,
     Material,
+    MaterialKind,
     surface_kind,
 )
+
+
+class Transparency(IntEnum):
+    """How the tracer passes through a translucent surface (world.comp's
+    TRANSPARENCY_* codes). TRANS33 and TRANS66 are Q2RTX's TRANSPARENT kind
+    with its alpha of 0.33 or 0.66 (bsp_mesh.c's create_poly)."""
+
+    NONE = 0
+    WATER = 1
+    SLIME = 2
+    GLASS = 3
+    TRANS33 = 4
+    TRANS66 = 5
+
+
+# Added to a water or slime code: the surface flows (SURF_FLOWING), and so do
+# its waves (water.glsl's MATERIAL_FLAG_FLOWING).
+TRANSPARENCY_FLOWING = 8
+
+
+def transparency(kind: MaterialKind, flags: int) -> int:
+    """A resolved transparent kind's code, with the flowing flag."""
+    match kind:
+        case MaterialKind.WATER:
+            code = Transparency.WATER
+        case MaterialKind.SLIME:
+            code = Transparency.SLIME
+        case MaterialKind.GLASS:
+            code = Transparency.GLASS
+        case MaterialKind.TRANSPARENT:
+            # Q2RTX tests TRANS33 first.
+            code = Transparency.TRANS33 if flags & SurfaceFlags.TRANS33 else Transparency.TRANS66
+        case _:
+            return Transparency.NONE
+    return code + (TRANSPARENCY_FLOWING if flags & SurfaceFlags.FLOWING else 0)
 
 
 @dataclass(slots=True)
@@ -23,6 +60,9 @@ class WorldMesh:
     normals: np.ndarray
     material_indices: np.ndarray
     light_styles: np.ndarray
+    # each triangle's Transparency code (with TRANSPARENCY_FLOWING)
+    transparency: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.uint8))
 
 
 def _texinfo_material(
@@ -64,6 +104,7 @@ def world_mesh(
     *,
     drop_nodraw: bool = False,
     materials: Mapping[str, Material] | None = None,
+    transparent: bool = False,
 ) -> WorldMesh:
     """Fan triangulate the convex faces of one BSP model.
 
@@ -74,7 +115,8 @@ def world_mesh(
     water, slime, glass and transparent -- through ``materials``, the
     Q2RTX material definitions that resolve each texinfo's kind. Without
     them every surface keeps Q2RTX's REGULAR default, and the transparent
-    flag alone decides, as it did before kinds existed.
+    flag alone decides, as it did before kinds existed. With ``transparent``
+    it gives those transparent-pass surfaces instead, and their codes.
     """
     if not len(bsp.models):
         raise FormatError("BSP has no world model")
@@ -85,6 +127,7 @@ def world_mesh(
 
     triangles: list[tuple[int, int, int]] = []
     face_indices: list[int] = []
+    codes: list[int] = []
     for index in range(first, first + count):
         face = bsp.faces[index]
         texinfo = int(face["texinfo"])
@@ -95,7 +138,7 @@ def world_mesh(
             continue
         material = _texinfo_material(materials, bsp, texinfo)
         kind = surface_kind(material.kind, material.is_light, flags)
-        if flags & SurfaceFlags.SKY or kind in TRANSPARENT_KINDS:
+        if flags & SurfaceFlags.SKY or (kind in TRANSPARENT_KINDS) != transparent:
             continue
         ring = face_ring(bsp, index)
         # Q2RTX's create_poly winds a face's fan (p0, p[i + 2], p[i + 1]), the
@@ -104,6 +147,7 @@ def world_mesh(
         # little along it, and the ring's own order points into the solid.
         triangles.extend((ring[0], ring[i + 1], ring[i]) for i in range(1, len(ring) - 1))
         face_indices.extend([index] * (len(ring) - 2))
+        codes.extend([transparency(kind, flags)] * (len(ring) - 2))
 
     indices = np.asarray(triangles, dtype="<u4").reshape(-1, 3)
     faces = bsp.faces[face_indices]
@@ -122,4 +166,5 @@ def world_mesh(
         normals,
         faces["texinfo"].astype(np.intp),
         styles,
+        np.asarray(codes, dtype=np.uint8),
     )

@@ -11,9 +11,10 @@ from typing import Any
 
 import numpy as np
 
-from q2data.bsp import Bsp, SurfaceFlags, point_cluster
+from q2data.bsp import Bsp, SurfaceFlags, point_cluster, point_leaf
 from q2data.errors import FormatError
 from q2data.pcx import load_palette
+from q2data.pictures import load_picture
 from q2data.wal import load_wal
 from quake2.client.renderer.vulkan.acceleration import (
     AccelerationBuild,
@@ -40,9 +41,15 @@ from quake2.client.renderer.vulkan.light_lists import (
     emissive_region,
     inject_model_lights,
     model_light_cluster,
+    triangle_clusters,
 )
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
-from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
+from quake2.client.renderer.vulkan.mesh import (
+    TRANSPARENCY_FLOWING,
+    Transparency,
+    WorldMesh,
+    world_mesh,
+)
 from quake2.client.renderer.vulkan.model_lights import (
     MAX_MODEL_LIGHTS,
     LightPoly,
@@ -62,6 +69,7 @@ from quake2.client.scene import (
     LightStyle,
 )
 from quake2.engine import printing
+from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER
 from quake2.shared.vectors import angle_vectors
 
 # std430: camera, lights, history, previous camera, materials, then sky rotation and faces.
@@ -76,7 +84,13 @@ STYLE_ROW = TONE_ROW + 3
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROWS = 7
-FRAME_ROWS = FILTER_ROW + FILTER_ROWS
+# Reflection and refraction: the bounces, the time, the camera's medium and
+# the water density.
+REFRACT_ROW = FILTER_ROW + FILTER_ROWS
+# the water normal map's atlas descriptor, and the world's transparent
+# instance (see WorldTracer.transparent_world)
+TRANSPARENT_ROW = REFRACT_ROW + 1
+FRAME_ROWS = TRANSPARENT_ROW + 2
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -97,6 +111,13 @@ SUBPIXEL_JITTER = (
     (-3 / 8, -1 / 8), (1 / 8, 3 / 8), (3 / 8, -3 / 8), (-1 / 8, 1 / 8),
     (3 / 8, 1 / 8), (-1 / 8, -3 / 8), (-3 / 8, 3 / 8), (1 / 8, -1 / 8),
 )
+# The instance masks: the opaque world and models, and Q2RTX's transparent
+# surfaces (AS_FLAG_TRANSPARENT), which only the camera's rays and the
+# reflected or refracted rays see.
+OPAQUE_MASK = 0x03
+TRANSPARENT_MASK = 0x04
+# Q2RTX's water normal map (main.c's water_normal_texture).
+WATER_NORMAL_TEXTURE = "textures/water_n.tga"
 ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
 ALIAS_TEXTURE_BYTES = 4 * 1024 * 1024
 
@@ -368,7 +389,62 @@ def _world_data(
     light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
     animated = uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
     triangles[animated, 4, 3] = light_styles[animated]
+    # A transparent surface keeps its Transparency code, negated, where an
+    # opaque one keeps its radiance: Q2RTX's transparent surfaces give no
+    # light.
+    codes = np.concatenate([
+        mesh.transparency if len(mesh.transparency) == len(mesh.indices)
+        else np.zeros(len(mesh.indices), dtype=np.uint8)
+        for mesh in meshes
+    ])
+    transparent = codes != Transparency.NONE
+    triangles[transparent, 0, 3] = -codes[transparent].astype("<f4")
     return triangles, np.concatenate(texels)
+
+
+def _water_normal_map(overrides: RtxMaterials | None) -> np.ndarray | None:
+    """The water normal map's RGBA pixels, when the media pack has one;
+    without it the water is flat."""
+    if overrides is None:
+        return None
+    try:
+        return load_picture(overrides.read(WATER_NORMAL_TEXTURE)).pixels
+    except (FileNotFoundError, FormatError):
+        return None
+
+
+class Medium(IntEnum):
+    """What a ray travels through (Q2RTX's MEDIUM_*): its extinction."""
+
+    NONE = 0
+    WATER = 1
+    SLIME = 2
+    LAVA = 3
+
+
+def camera_medium(bsp: Bsp, origin: Sequence[float]) -> Medium:
+    """The medium of the camera's leaf, as Q2RTX's main.c finds it."""
+    contents = int(bsp.leafs["contents"][point_leaf(bsp, np.asarray(origin, dtype=np.float64))])
+    if contents & CONTENTS_WATER:
+        return Medium.WATER
+    if contents & CONTENTS_SLIME:
+        return Medium.SLIME
+    if contents & CONTENTS_LAVA:
+        return Medium.LAVA
+    return Medium.NONE
+
+
+@dataclass(frozen=True, slots=True)
+class Refraction:
+    """Q2RTX's reflection and refraction settings: pt_reflect_refract, the
+    reflection or refraction bounces (0 to 2), and pt_water_density, the
+    scale of the extinction in water, slime and lava."""
+
+    bounces: int = 2
+    water_density: float = 0.5
+
+    def write(self, frame: np.ndarray, time: float, medium: Medium) -> None:
+        frame[REFRACT_ROW] = max(0, min(2, self.bounces)), time, medium, self.water_density
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,7 +590,12 @@ class WorldTracer:
         sky_clusters: tuple[int, ...] | None = None,
         bsp_sky_lights: int = 0,
         custom_sky: np.ndarray | None = None,
+        trace_transparent: bool = False,
     ) -> None:
+        """With trace_transparent, the tracer draws Q2RTX's transparent
+        surfaces (water, slime, glass and the TRANS33 and TRANS66 walls) by
+        reflecting and refracting through them; otherwise it leaves them out
+        for the raster drawing."""
         self.device = device
         self.width = self.height = 0
         self.output_size = (0, 0)
@@ -540,12 +621,37 @@ class WorldTracer:
             for index in range(1, len(bsp.models))
         }
         meshes = {name: submodel for name, submodel in meshes.items() if len(submodel.indices)}
-        surfaces, texels = _world_data(read, bsp, [mesh, *meshes.values()], overrides)
+        transparent_meshes: dict[str, WorldMesh] = {}
+        if trace_transparent:
+            transparent_meshes = {
+                f"*{index}": world_mesh(bsp, index, drop_nodraw=drop_nodraw,
+                                        materials=definitions, transparent=True)
+                for index in range(len(bsp.models))
+            }
+            transparent_meshes = {
+                name: submodel for name, submodel in transparent_meshes.items()
+                if len(submodel.indices)
+            }
+        self.traces_transparent = trace_transparent
+        surfaces, texels = _world_data(
+            read, bsp, [mesh, *meshes.values(), *transparent_meshes.values()], overrides
+        )
+        self.water_normal_map = (0, 0, 0)
+        water_codes = (Transparency.WATER, Transparency.SLIME,
+                       Transparency.WATER + TRANSPARENCY_FLOWING,
+                       Transparency.SLIME + TRANSPARENCY_FLOWING)
+        if np.any(np.isin(-surfaces[:, 0, 3], water_codes)):
+            water = _water_normal_map(overrides)
+            if water is not None:
+                self.water_normal_map = (len(texels), water.shape[1], water.shape[0])
+                texels = np.concatenate((texels, atlas_texels(water)))
         self.light_style_ids = tuple(
             int(style) for style in np.unique(surfaces[:, 4, 3]) if style > 0
         )
         self.has_normal_maps = bool(np.any(surfaces[:, 5, 1].view("<u4")))
-        self.has_specular = bool(
+        # The transparent surfaces' reflections and see-through surfaces
+        # use the reflection rows too.
+        self.has_specular = bool(transparent_meshes) or bool(
             np.any(
                 surfaces[:, 6, 0]
                 + surfaces[:, 6, 3]
@@ -599,9 +705,20 @@ class WorldTracer:
         cluster_bytes = struct.pack("<i", len(lists.surface_clusters)) + (
             lists.surface_clusters.astype("<i4", copy=False).tobytes()
         )
-        instance_capacity = 2 * MAX_ENTITIES + 1
+        # The world's opaque and transparent instances, one per entity, and
+        # more for an MD3's parts and a brush model's transparent faces.
+        instance_capacity = 3 * MAX_ENTITIES + 2
         self.instance_cluster_offset = len(cluster_bytes)
-        cluster_capacity = self.instance_cluster_offset + 4 * instance_capacity
+        # The world's transparent triangles keep their own clusters after
+        # the instances': a window is lit by its own room's lights.
+        cluster_bytes += bytes(4 * instance_capacity)
+        transparent_world = transparent_meshes.get("*0")
+        self.transparent_cluster_start = (len(cluster_bytes) - 4) // 4
+        if transparent_world is not None:
+            cluster_bytes += triangle_clusters(
+                bsp, transparent_world.positions, transparent_world.indices
+            ).astype("<i4").tobytes()
+        cluster_capacity = len(cluster_bytes)
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
         if (
             max(len(world), texels.nbytes, len(polygon_bytes), len(offset_bytes),
@@ -611,9 +728,14 @@ class WorldTracer:
             raise ValueError("BSP exceeds Vulkan device buffer limits")
 
         builds: list[AccelerationBuild] = []
-        self.brush_models: dict[str, tuple[int, int]] = {}
+        # each brush model's instances: its geometry, surface offset and mask
+        self.brush_models: dict[str, list[tuple[int, int, int]]] = {}
         offset = 0
-        for name, submodel in (("*0", mesh), *meshes.items()):
+        parts = [(name, submodel, OPAQUE_MASK)
+                 for name, submodel in (("*0", mesh), *meshes.items())]
+        parts += [(name, submodel, TRANSPARENT_MASK)
+                  for name, submodel in transparent_meshes.items()]
+        for name, submodel, mask in parts:
             if offset >= SHADOW_ONLY_INSTANCE:
                 raise ValueError(
                     "BSP model surface offset exceeds the Vulkan instance index range"
@@ -632,11 +754,25 @@ class WorldTracer:
                 indices.tobytes(),
             )
             builds.append(build)
-            self.brush_models[name] = acceleration_address(device, build.handle), offset
+            self.brush_models.setdefault(name, []).append(
+                (acceleration_address(device, build.handle), offset, mask)
+            )
             offset += len(submodel.indices)
-        address, _ = self.brush_models.pop("*0")
         identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
-        self.static_instance = instance_data(device, TriangleInstance(address, 0, identity))
+        world_parts = self.brush_models.pop("*0")
+        self.static_instances = b"".join(
+            instance_data(device, TriangleInstance(address, surface_offset, identity, mask))
+            for address, surface_offset, mask in world_parts
+        )
+        self.static_clusters = [-1] * len(world_parts)
+        # world.comp's TRANSPARENT_ROW: the world's transparent instance (its
+        # surface offset) and where its triangles' clusters start.
+        self.transparent_world = next(
+            ((surface_offset, self.transparent_cluster_start, 1)
+             for _, surface_offset, mask in world_parts if mask == TRANSPARENT_MASK),
+            (0, 0, 0),
+        )
+        self.instance_bytes = len(self.static_instances) // len(world_parts)
         self.alias_geometry: dict[tuple[int, bytes], AliasGeometry] = {}
         self.retired_aliases: list[AliasGeometry] = []
         lifetime.callback(self._close_alias_geometry)
@@ -652,8 +788,8 @@ class WorldTracer:
         )
         self.scene = self.top.handle
         self.previous_brushes: tuple[tuple[str, bytes], ...] | None = None
-        self.brush_data = self.static_instance
-        self.brush_clusters = [-1]
+        self.brush_data = self.static_instances
+        self.brush_clusters = list(self.static_clusters)
         self.previous_instances: bytes | None = None
         self.previous_instance_clusters = b""
         self.load_skin = load_skin
@@ -682,7 +818,7 @@ class WorldTracer:
         )
         self.cluster_offsets = self._upload(lifetime, offset_bytes)
         self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
-        self.surface_clusters = self._upload(lifetime, cluster_bytes, 4 * instance_capacity)
+        self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
@@ -1133,19 +1269,18 @@ class WorldTracer:
             for brush in brushes
         )
         if key != self.previous_brushes:
-            instances = [self.static_instance]
-            clusters = [-1]
+            instances = [self.static_instances]
+            clusters = list(self.static_clusters)
             for brush in brushes:
-                model = self.brush_models.get(brush.name)
-                if model is not None:
-                    address, offset = model
+                cluster = point_cluster(self.bsp, np.asarray(brush.transform)[:, 3])
+                for address, offset, mask in self.brush_models.get(brush.name, ()):
                     instances.append(
                         instance_data(
                             self.device,
-                            TriangleInstance(address, offset, brush.transform),
+                            TriangleInstance(address, offset, brush.transform, mask),
                         )
                     )
-                    clusters.append(point_cluster(self.bsp, np.asarray(brush.transform)[:, 3]))
+                    clusters.append(cluster)
             self.brush_data = b"".join(instances)
             self.brush_clusters = clusters
             self.previous_brushes = key
@@ -1172,7 +1307,7 @@ class WorldTracer:
             return lighting_changed or self.alias_surface_data != previous_surfaces
         with self.instance_buffer.mapped() as mapped:
             mapped[: len(data)] = data
-        self.top.primitive_count = len(data) // len(self.static_instance)
+        self.top.primitive_count = len(data) // self.instance_bytes
         pending = () if self.builds is None else self.builds[0]
         self.builds = pending + changed, self.top
         self.previous_instances = data
@@ -1224,10 +1359,13 @@ class WorldTracer:
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
         denoiser: Denoiser | None = None,
+        refraction: Refraction | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
-        gives the filter's settings (Q2RTX's defaults if None)."""
+        gives the filter's settings (Q2RTX's defaults if None). refraction
+        sets how the transparent surfaces are traced (Q2RTX's defaults if
+        None), when the tracer traces them."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -1263,6 +1401,13 @@ class WorldTracer:
             frame[POST_ROW, 2:] = lower, upper
         if tone_curve is not None:
             tone_curve.write(frame, 0.0)
+        if self.traces_transparent:
+            (refraction or Refraction()).write(
+                frame, sky_time, camera_medium(self.bsp, camera.origin)
+            )
+            frame[TRANSPARENT_ROW : TRANSPARENT_ROW + 2, :3] = np.asarray(
+                (self.water_normal_map, self.transparent_world), dtype="<u4"
+            ).view("<f4")
         styles = frame[STYLE_ROW:PREVIOUS_STYLE_ROW].reshape(-1)
         for style in self.light_style_ids:
             white = (

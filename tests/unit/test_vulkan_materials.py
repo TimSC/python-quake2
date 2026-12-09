@@ -406,3 +406,16 @@ def test_kind_parse_ignores_the_kinds_only_q2rtx_derives() -> None:
     assert materials["textures/water"].kind is MaterialKind.WATER
     assert materials["textures/clear"].kind is MaterialKind.REGULAR
     assert materials["textures/blast"].kind is MaterialKind.REGULAR
+
+
+def test_a_material_naming_its_own_wal_leaves_it_to_the_palette() -> None:
+    # Q2RTX's water materials name their textures' WALs as texture_base,
+    # which the pack's image loader can't read: the WAL is loaded with the
+    # palette instead.
+    materials = b"textures/e1u1/water:\n\ttexture_base textures/e1u1/water.wal\n"
+    with ZipArchive(write_zip({
+        "materials/baseq2.mat": materials, "textures/e1u1/water.wal": b"not an image",
+    })) as archive:
+        material, base, _, _ = RtxMaterials(archive, "base1").get("e1u1/water")
+    assert material.texture_base == "textures/e1u1/water.wal"
+    assert base is None

@@ -62,6 +62,7 @@ from quake2.client.renderer.vulkan.world import (
     Bloom,
     BloomTransition,
     Denoiser,
+    Refraction,
     SunLight,
     ToneCurve,
 )
@@ -160,6 +161,10 @@ CVARS = (
     ("flt_enable", "flt_enable", "1", 0),
     *((f"flt_{setting.name}", f"flt_{setting.name}", f"{setting.default:g}", 0)
       for setting in fields(Denoiser)),
+    # Q2RTX's reflections and refractions through water, slime, glass and
+    # the TRANS walls: how many (0 to 2), and the extinction in water.
+    ("reflect_refract", "pt_reflect_refract", "2", 0),
+    ("water_density", "pt_water_density", "0.5", 0),
 )
 
 
@@ -223,6 +228,8 @@ class VkptCvars:
     bloom_intensity: Any = None
     bloom_sigma_water: Any = None
     bloom_intensity_water: Any = None
+    reflect_refract: Any = None
+    water_density: Any = None
     flt_enable: Any = None
     flt_antilag_hf: Any = None
     flt_antilag_lf: Any = None
@@ -366,7 +373,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
-        self.init_traced_world(scale_default="100", denoise_cvar=False)
+        self.init_traced_world(scale_default="100", denoise_cvar=False, trace_transparent=True)
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
@@ -897,8 +904,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         white_texture, particle_texture = self._texture(white), self._texture(particle)
         assert white_texture is not None and particle_texture is not None
         traced = set(self.traced_brushes)
+        traced_translucent = False
         if self.tracer is not None and fill is not None:
             traced |= self.tracer.primary_aliases
+            traced_translucent = self.tracer.traces_transparent
         context = SceneContext(
             texture=self._texture, white=white_texture, particle=particle_texture,
             palette=self.palette,
@@ -908,6 +917,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             gun_fov=self.cvars.r_gunfov.value, hand=self.cvars.hand.value, traced=traced,
             world_model=self._world_faces(refdef),
             draw_world=bool(self.cvars.r_drawworld.value),
+            traced_translucent=traced_translucent,
             translucent_surfaces=self.translucent_surfaces,
             light_point=lambda entity: self.light_point(entity, entity.origin),
             material_kind=self.material_kind,
@@ -1022,6 +1032,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 bloom=bloom,
                 tone_curve=tone_curve,
                 denoiser=denoiser,
+                refraction=Refraction(int(cvars.reflect_refract.value),
+                                      max(0.0, cvars.water_density.value)),
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")

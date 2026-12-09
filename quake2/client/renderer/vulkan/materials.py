@@ -287,6 +287,10 @@ class RtxMaterials:
         if override == "0":
             return None
         path = override.replace("*", PurePosixPath(name).name) if override else name + suffix
+        if path.lower().endswith(".wal"):
+            # Some of Q2RTX's materials name their texture's own WAL (water
+            # among them); the caller loads that with the palette.
+            return None
         try:
             content = self.read(path)
         except FileNotFoundError:

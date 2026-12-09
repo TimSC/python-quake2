@@ -293,3 +293,9 @@ def test_native_renderer_registers_q2rtx_denoiser_cvars_with_its_defaults() -> N
         assert flags == 0
     # flt_enable replaces the preview's rtx_denoise in vkpt.
     assert "rtx_denoise" not in registered
+
+
+def test_native_renderer_registers_q2rtx_reflection_and_refraction_cvars() -> None:
+    registered = {cvar: (value, flags) for _, cvar, value, flags in native.CVARS}
+    assert registered["pt_reflect_refract"] == ("2", 0)
+    assert registered["pt_water_density"] == ("0.5", 0)

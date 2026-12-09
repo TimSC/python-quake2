@@ -386,6 +386,9 @@ class SceneContext:
     traced: set[int]  # the entities the tracer drew (their ids)
     world_model: Model | None = None
     draw_world: bool = True
+    # the tracer drew the translucent surfaces of the world and of the
+    # brush entities it traced (Q2RTX's reflections and refractions)
+    traced_translucent: bool = False
     # a brush model's translucent faces (all its faces: for a translucent entity)
     translucent_surfaces: Callable[[Model, bool], SurfaceSet] = (
         lambda _model, _whole: SurfaceSet.of([]))
@@ -438,7 +441,7 @@ def _surface_draws(refdef: RefDef, context: SceneContext, world: np.ndarray,
     # (distance, face, entity, transform or None for the world's, alpha)
     placed: list[tuple[float, SurfaceMesh, Entity | None, np.ndarray | None, float]] = []
     origin = np.asarray(refdef.vieworg[:3], dtype=np.float64)
-    if context.world_model is not None and context.draw_world:
+    if context.world_model is not None and context.draw_world and not context.traced_translucent:
         faces = context.translucent_surfaces(context.world_model, False)
         if faces.meshes:
             inside = visible_spheres(frustum_planes(world), faces.centres, faces.radii)
@@ -449,6 +452,8 @@ def _surface_draws(refdef: RefDef, context: SceneContext, world: np.ndarray,
     for entity in entities:
         model = entity.model
         if model is None or model.type is not ModelType.BRUSH or entity.flags & RF_BEAM:
+            continue
+        if context.traced_translucent and id(entity) in context.traced:
             continue
         faces = context.translucent_surfaces(model, bool(entity.flags & RF_TRANSLUCENT))
         if not faces.meshes:

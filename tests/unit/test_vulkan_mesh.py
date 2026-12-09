@@ -361,3 +361,114 @@ def test_denoiser_history_survives_lighting_changes_but_not_cuts() -> None:
     reflections = previous.copy()
     reflections[MATERIAL_ROW, 1] = 1
     assert not _denoise_history_valid(reflections, previous)
+
+
+def test_world_mesh_gives_the_transparent_surfaces_apart_with_their_codes() -> None:
+    from quake2.client.renderer.vulkan.mesh import TRANSPARENCY_FLOWING, Transparency
+
+    bsp = box_room()
+    flags = bsp.texinfo["flags"]
+    flags[0] = SurfaceFlags.WARP | SurfaceFlags.FLOWING
+    flags[1] = SurfaceFlags.TRANS33
+    flags[2] = SurfaceFlags.TRANS66
+    flags[3] = SurfaceFlags.TRANS33 | SurfaceFlags.TRANS66
+    water = {f"textures/{TEXTURE}".lower(): Material(kind=MaterialKind.WATER)}
+
+    # Without materials every surface is REGULAR: the warp is no water, and
+    # a transparency flag makes a TRANSPARENT wall (TRANS33 when both).
+    opaque = world_mesh(bsp)
+    transparent = world_mesh(bsp, transparent=True)
+    np.testing.assert_array_equal(opaque.material_indices, [0, 0, 4, 4, 5, 5])
+    np.testing.assert_array_equal(transparent.material_indices, [1, 1, 2, 2, 3, 3])
+    np.testing.assert_array_equal(
+        transparent.transparency,
+        np.repeat([Transparency.TRANS33, Transparency.TRANS66, Transparency.TRANS33], 2),
+    )
+    assert not opaque.transparency.any()
+
+    # Every surface is water by the material, but only a warped one is.
+    flags[1:4] = 0
+    watery = world_mesh(bsp, materials=water, transparent=True)
+    np.testing.assert_array_equal(watery.material_indices, [0, 0])
+    assert set(watery.transparency) == {Transparency.WATER + TRANSPARENCY_FLOWING}
+
+
+def test_the_transparency_codes_and_media_match_the_shader() -> None:
+    import re
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan.mesh import TRANSPARENCY_FLOWING, Transparency
+    from quake2.client.renderer.vulkan.world import Medium
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    constants = {name: int(value) for name, value
+                 in re.findall(r"const int (\w+) = (\d+);", shader)}
+    for code in Transparency:
+        assert constants[f"TRANSPARENCY_{code.name}"] == code
+    assert constants["TRANSPARENCY_FLOWING"] == TRANSPARENCY_FLOWING
+    for medium in Medium:
+        assert constants[f"MEDIUM_{medium.name}"] == medium
+
+
+def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> None:
+    import re
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan import world
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-4:]
+    assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+                    ("water_normal_map", ""), ("transparent_world", "")]
+    assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
+    assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
+    assert world.FRAME_ROWS == world.TRANSPARENT_ROW + 2
+
+
+def test_refraction_settings_are_clamped_into_their_row() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_ROWS, REFRACT_ROW, Medium, Refraction
+
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    Refraction(bounces=5, water_density=0.25).write(frame, 12.5, Medium.SLIME)
+    np.testing.assert_array_equal(frame[REFRACT_ROW], [2, 12.5, Medium.SLIME, 0.25])
+    Refraction(bounces=-1).write(frame, 0.0, Medium.NONE)
+    np.testing.assert_array_equal(frame[REFRACT_ROW], [0, 0, 0, 0.5])
+
+
+def test_the_camera_medium_is_its_leafs_contents() -> None:
+    from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER
+    from quake2.client.renderer.vulkan.world import Medium, camera_medium
+
+    bsp = box_room()
+    centre = bsp.vertices["point"].mean(axis=0)
+    interior = len(bsp.leafs) - 1
+    assert camera_medium(bsp, centre) is Medium.NONE
+    # Q2RTX tests water, then slime, then lava.
+    for contents, medium in ((CONTENTS_WATER | CONTENTS_SLIME, Medium.WATER),
+                             (CONTENTS_SLIME | CONTENTS_LAVA, Medium.SLIME),
+                             (CONTENTS_LAVA, Medium.LAVA)):
+        bsp.leafs["contents"][interior] = contents
+        assert camera_medium(bsp, centre) is medium
+
+
+def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> None:
+    from quake2.client.renderer.vulkan.mesh import Transparency
+    from quake2.client.renderer.vulkan.world import _world_data
+
+    bsp = box_room()
+    bsp.texinfo["flags"][:] = SurfaceFlags.LIGHT
+    bsp.texinfo["value"][:] = 500
+    bsp.texinfo["flags"][1] |= SurfaceFlags.TRANS66
+    opaque = world_mesh(bsp)
+    transparent = world_mesh(bsp, transparent=True)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces, _ = _world_data(missing, bsp, [opaque, transparent])
+
+    assert np.all(surfaces[: len(opaque.indices), 0, 3] == 0.5)
+    np.testing.assert_array_equal(surfaces[len(opaque.indices):, 0, 3], -Transparency.TRANS66)
