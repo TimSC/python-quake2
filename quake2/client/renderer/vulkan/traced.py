@@ -33,6 +33,7 @@ from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, load_sky
 from quake2.client.renderer.vulkan.world import (
     Bloom,
     BrushInstance,
+    Denoiser,
     PreviewCamera,
     SunLight,
     ToneCurve,
@@ -94,14 +95,18 @@ class TracedWorld:
     palette: Any
     notexture: Any
 
-    def init_traced_world(self, *, scale_default: str = "50") -> None:
+    def init_traced_world(self, *, scale_default: str = "50", denoise_cvar: bool = True) -> None:
+        """Register the cvars. vkpt passes denoise_cvar=False: Q2RTX's
+        flt_enable takes rtx_denoise's place there."""
         self.device: ComputeDevice | None = None
         self.map_resources = ExitStack()
         self.tracer: WorldTracer | None = None
         self.traced_brushes: set[int] = set()
         cvar_get = self.ri.cvar_get
         self.trace_scale: Cvar = cvar_get("rtx_scale", scale_default, CVAR_ARCHIVE)
-        self.denoise: Cvar = cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
+        self.denoise: Cvar | None = (
+            cvar_get("rtx_denoise", "1", CVAR_ARCHIVE) if denoise_cvar else None
+        )
         self.upscale: Cvar = cvar_get("rtx_upscale", "0", CVAR_ARCHIVE)
         self.reflections: Cvar = cvar_get("rtx_reflections", "1", CVAR_ARCHIVE)
         self.media_pack: Cvar = cvar_get("rtx_media", "", CVAR_ARCHIVE)
@@ -345,13 +350,18 @@ class TracedWorld:
         preview_lamp: bool = True,
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
+        denoiser: Denoiser | None = None,
     ) -> None:
-        """Trace the refdef's view into the tracer's output (output_size)."""
+        """Trace the refdef's view into the tracer's output (output_size).
+        With a denoiser, it sets the filter and the denoise cvar is unused."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
         display_size = (refdef.width, refdef.height) if self.upscale.value else None
-        denoise = bool(self.denoise.value)
+        if self.denoise is not None:
+            denoise = bool(self.denoise.value)
+        else:
+            denoise = denoiser is not None
         tracer.resize(width, height, output_size=display_size,
                       bloom=bloom is not None and bloom.enabled, tone_curve=tone_curve is not None,
                       denoise=denoise)
@@ -371,4 +381,5 @@ class TracedWorld:
             preview_lamp=preview_lamp,
             bloom=bloom,
             tone_curve=tone_curve,
+            denoiser=denoiser,
         )

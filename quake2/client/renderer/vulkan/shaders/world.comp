@@ -2,6 +2,10 @@
 #extension GL_EXT_ray_query : require
 
 layout(constant_id = 0) const bool SPECULAR_PIPELINE = false;
+// 0 traces every pixel; 1 shades the denoiser's gradient samples again with
+// the previous frame's random numbers (asvgf.comp chooses them).
+layout(constant_id = 1) const int MODE = 0;
+const int MODE_GRADIENT = 1;
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
@@ -28,6 +32,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply;
     vec4 tone_adapt;
     vec4 light_styles[64];
+    // The previous frame's styles: gradient samples choose lights with them.
+    vec4 previous_light_styles[64];
+    vec4 filter_settings[7];
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -62,17 +69,28 @@ struct SurfaceSample {
     vec4 emission;  // Emissive RGB and the diffuse luminance second moment.
 };
 
-layout(std430, set = 0, binding = 8) writeonly buffer History {
+layout(std430, set = 0, binding = 8) buffer History {
     SurfaceSample history[];
+};
+layout(std430, set = 0, binding = 8) buffer HistoryBits {
+    uvec4 history_bits[];
 };
 
 layout(std430, set = 0, binding = 9) readonly buffer PreviousHistory {
     SurfaceSample previous_history[];
 };
+layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
+    uvec4 previous_history_bits[];
+};
+
+// The denoiser's rows after the SurfaceSamples; they match asvgf.comp's.
+// In denoise mode SurfaceSample.lighting.w holds Q2RTX's fwidth_depth and
+// emission.w the packed base reflectivity.
+const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, FRAME_ROWS = 12u;
 
 // The optional reflection tail shares these buffers. The two views access
 // disjoint regions, with the typed diffuse history first.
-layout(std430, set = 0, binding = 8) writeonly buffer ReflectionHistory {
+layout(std430, set = 0, binding = 8) buffer ReflectionHistory {
     vec4 reflection_history[];
 };
 
@@ -590,12 +608,19 @@ float polygon_solid_angle(mat3 directions) {
     return 2.0 * atan(abs(dot(a, cross(b, c))), 1.0 + dot(a, b) + dot(b, c) + dot(c, a));
 }
 
-float polygon_style(vec4 tail) {
+// Set while shading a gradient sample. As Q2RTX's, it then chooses lights by
+// the previous frame's styles, so it makes the same choices as that frame,
+// and the lighting it finds shows how the styles changed.
+bool gradient_sample = false;
+
+float polygon_style(vec4 tail, bool previous) {
     if (tail.z == 0.0) {
         return 1.0;
     }
     int style = int(triangles[int(tail.x) + 4].w);
-    return style == 0 ? 1.0 : clamp(light_styles[style / 4][style % 4], 0.0, 2.0);
+    float value = previous ? previous_light_styles[style / 4][style % 4]
+                           : light_styles[style / 4][style % 4];
+    return style == 0 ? 1.0 : clamp(value, 0.0, 2.0);
 }
 
 // Arvo's uniform spherical triangle sample, as used by Q2RTX.
@@ -641,7 +666,7 @@ float light_mass(int row, vec3 point, vec3 normal) {
     }
     vec4 tail = light_polygons[row + 3];
     float solid_angle = polygon_solid_angle(light_directions(row, point));
-    return max(0.0, solid_angle - 1e-5) * abs(tail.y) * polygon_style(tail);
+    return max(0.0, solid_angle - 1e-5) * abs(tail.y) * polygon_style(tail, gradient_sample);
 }
 
 vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
@@ -719,7 +744,7 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
         vec3 position = point + distance * direction;
         color = emitted_color(emitter, position, albedo(emitter, position));
     }
-    return weight * sqrt(emitting) * polygon_style(tail) * color;
+    return weight * sqrt(emitting) * polygon_style(tail, false) * color;
 }
 
 vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
@@ -842,6 +867,9 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, float roughn
 
 // the camera's: the angle between pixels, and the primary hit's footprint width
 float pixel_angle = 0.0;
+// The primary surface's specular base reflectivity, by which the denoiser
+// divides its specular lighting.
+vec3 surface_f0 = vec3(0.04);
 
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
@@ -860,6 +888,7 @@ vec4 reflect_material(
     }
     vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
     vec3 f0 = mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
+    surface_f0 = f0;
     float roughness = max(
         texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv).a, settings.z);
     float no_v = dot(normal, view);
@@ -989,52 +1018,28 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     return result;
 }
 
-int previous_gradient_pixel(uvec2 size, vec3 point, vec4 guide, vec3 color) {
-    if (history_info.x == 0.0) {
-        return -1;
-    }
-    vec3 relative = point - previous_origin.xyz;
-    float d = dot(relative, previous_forward.xyz);
-    if (d <= 0.0) {
-        return -1;
-    }
-    vec3 horizontal = previous_right.xyz, vertical = previous_up.xyz;
-    vec2 ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
-                   -dot(relative, vertical) / dot(vertical, vertical)) / d;
-    vec2 jitter = vec2(previous_right.w, previous_up.w);
-    ivec2 pixel = ivec2(floor((ndc * 0.5 + 0.5) * vec2(size) - jitter));
-    if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, ivec2(size)))) {
-        return -1;
-    }
-    int index = pixel.y * int(size.x) + pixel.x;
-    SurfaceSample prior = previous_history[index];
-    vec2 old_ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    vec3 old_ray = normalize(previous_forward.xyz + horizontal * old_ndc.x - vertical * old_ndc.y);
-    float plane = dot(relative, guide.xyz);
-    if (prior.normal_distance.w < 0.0 || dot(guide.xyz, prior.normal_distance.xyz) < 0.95 ||
-        distance(color, prior.color.rgb) > 0.35 ||
-        abs(dot(old_ray, guide.xyz) * prior.normal_distance.w - plane) >
-                max(1.0, abs(plane) * 0.015)) {
-        return -1;
-    }
-    return index;
+// Q2RTX's fwidth_depth (compute_anisotropic_texture_gradients): the inverse
+// of how far the hit distance changes across the pixel's footprint. The
+// denoiser scales depth differences by it.
+float fwidth_depth(vec3 ray, vec3 direction, vec3 geometric, float distance, uvec2 size) {
+    vec3 ray_x = normalize(ray + right.xyz * (2.0 / float(size.x)));
+    vec3 ray_y = normalize(ray - up.xyz * (2.0 / float(size.y)));
+    float closest = min(dot(direction, ray_x), dot(direction, ray_y));
+    float cone_radius = distance * sqrt(max(0.0, 1.0 - closest * closest));
+    vec3 a1 = direction - dot(geometric, direction) * geometric;
+    vec3 p1 = a1 - dot(direction, a1) * direction;
+    a1 *= cone_radius / max(0.0001, length(p1));
+    vec3 a2 = cross(geometric, a1);
+    vec3 p2 = a2 - dot(direction, a2) * direction;
+    a2 *= cone_radius / max(0.0001, length(p2));
+    return 1.0 / max(0.1, abs(dot(a1, direction)) + abs(dot(a2, direction)));
 }
 
-float light_gradient(float current, float prior) {
-    float relative = abs(current - prior) / max(1e-6, max(current, prior));
-    return relative * relative;
-}
-
-void main() {
-    uvec2 pixel = gl_GlobalInvocationID.xy;
-    uvec2 size = uvec2(origin_width.w, forward_height.w);
-    if (any(greaterThanEqual(pixel, size))) {
-        return;
-    }
+// Trace the camera ray and shade its surface into this frame's history. A
+// gradient sample (expected_distance > 0) must hit the surface the previous
+// frame saw at that distance, or it writes nothing and returns false.
+bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance) {
     uint index = pixel.y * size.x + pixel.x;
-    vec2 jitter = vec2(previous_origin.w, previous_forward.w);
-    vec2 sample_position = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    vec3 ray = forward_height.xyz + right.xyz * sample_position.x - up.xyz * sample_position.y;
     vec3 direction = normalize(ray);
     vec3 origin = origin_width.xyz;
     float distance;
@@ -1045,6 +1050,10 @@ void main() {
     int cluster;
     int surface = trace(origin, direction, 16384.0, 0x01, distance, local_point, normal,
                         geometric, cluster);
+    if (expected_distance > 0.0 && (surface < 0 ||
+            abs(distance - expected_distance) > max(1.0, 0.015 * expected_distance))) {
+        return false;
+    }
     vec3 lighting = surface < 0 ? sky_with_sun(direction) : vec3(0.0);
     vec3 color = vec3(1.0);
     vec4 guide = vec4(0.0, 0.0, 0.0, -1.0);
@@ -1054,11 +1063,9 @@ void main() {
     vec4 reflection = vec4(0.0, 0.0, 0.0, -1.0);
     bool denoise = history_info.y != 0.0;
     uint image_pixels = size.x * size.y;
-    uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
     vec4 indirect_sh = vec4(0.0);
     vec2 indirect_chroma = vec2(0.0);
-    vec2 raw_luminance = vec2(0.0);
-    vec2 gradients = vec2(0.0);
+    float depth_scale = 0.0;
     if (surface >= 0) {
         point = origin + direction * distance;
         camera_footprint(surface, ray, distance, geometric, size);
@@ -1078,19 +1085,7 @@ void main() {
         if (denoise) {
             indirect_sh = sample_value.indirect_sh;
             indirect_chroma = sample_value.indirect_chroma;
-            raw_luminance = vec2(luminance(lighting), luminance(reflection.rgb));
-            uvec2 anchor = min((pixel / 3u) * 3u + 1u, size - 1u);
-            if (pixel == anchor) {
-                int prior = previous_gradient_pixel(size, point, guide, color);
-                if (prior >= 0) {
-                    vec4 raw = previous_reflection_history[7u * image_pixels + uint(prior)];
-                    LightingSample paired = sample_lighting(surface, cluster, point, local_point,
-                        direction, normal, geometric, distance, base_color, primary_x, primary_y,
-                        floatBitsToUint(raw.z));
-                    gradients = vec2(light_gradient(luminance(paired.direct), raw.x),
-                                     light_gradient(luminance(paired.reflection.rgb), raw.y));
-                }
-            }
+            depth_scale = fwidth_depth(ray, direction, geometric, distance, size);
         } else {
             lighting = finite_light(lighting + sample_value.indirect);
         }
@@ -1100,22 +1095,81 @@ void main() {
     if (!denoise) {
         history_count = accumulate_history(index, size, point, guide, color, lighting,
                                            reflection, moment);
+        history[index] = SurfaceSample(
+            vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, moment)
+        );
     } else {
-        reflection_history[5u * image_pixels + index] = indirect_sh;
-        reflection_history[6u * image_pixels + index] = vec4(indirect_chroma, 1.0, 0.0);
-        reflection_history[7u * image_pixels + index] =
-            vec4(raw_luminance, uintBitsToFloat(seed), 1.0);
-        reflection_history[8u * image_pixels + index] =
-            vec4(surface >= 0 ? normal : vec3(0.0), 0.0);
-        reflection_history[9u * image_pixels + index] = vec4(gradients, 0.0, 0.0);
+        // Quantize the reflectivity here, so the denoiser divides and
+        // multiplies by the same value.
+        float f0 = uintBitsToFloat(packUnorm4x8(vec4(surface_f0, 0.0)));
+        history[index] = SurfaceSample(
+            vec4(lighting, depth_scale), guide, vec4(color, lamp), vec4(emission, f0)
+        );
+        reflection_history[R_LF_SH * image_pixels + index] = indirect_sh;
+        history_bits[R_LF_COCG * image_pixels + index] = uvec4(
+            floatBitsToUint(indirect_chroma), seed, uint(cluster));
+        reflection_history[R_NORMAL * image_pixels + index] =
+            vec4(surface >= 0 ? normal : vec3(0.0), expected_distance > 0.0 ? 1.0 : 0.0);
     }
-    history[index] = SurfaceSample(
-        vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, moment)
-    );
     if (denoise || (SPECULAR_PIPELINE && material_info.y != 0.0)) {
         // Reflection data follows diffuse history only for maps with specular materials.
-        uint reflection_index = 4u * size.x * size.y + index;
         // The reflected ray direction depends on the camera.
-        reflection_history[reflection_index] = reflection;
+        reflection_history[R_SPEC * image_pixels + index] = reflection;
     }
+    return true;
+}
+
+vec3 camera_ray(uvec2 pixel, uvec2 size) {
+    vec2 jitter = vec2(previous_origin.w, previous_forward.w);
+    vec2 sample_position = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+    return forward_height.xyz + right.xyz * sample_position.x - up.xyz * sample_position.y;
+}
+
+// Q2RTX's gradient samples: in each 3x3 stratum asvgf.comp may pick a pixel
+// whose surface the previous frame also saw. Shade it again with that
+// frame's random numbers at the point that frame saw, so the difference in
+// its lighting is a change in the scene, not noise.
+void shade_gradient_sample(uvec2 stratum, uvec2 size) {
+    uvec2 grad_size = (size + 2u) / 3u;
+    if (any(greaterThanEqual(stratum, grad_size))) {
+        return;
+    }
+    uint image_pixels = size.x * size.y;
+    uint slot = FRAME_ROWS * image_pixels + stratum.y * grad_size.x + stratum.x;
+    uvec4 gradient = history_bits[slot];
+    if (gradient.x == 0u) {
+        return;
+    }
+    uvec2 pixel = stratum * 3u + uvec2(gradient.x & 7u, (gradient.x >> 3u) & 7u);
+    uint prior = gradient.w;
+    uvec2 prior_pixel = uvec2(prior % size.x, prior / size.x);
+    vec2 prior_jitter = vec2(previous_right.w, previous_up.w);
+    vec2 ndc = 2.0 * (vec2(prior_pixel) + 0.5 + prior_jitter) / vec2(size) - 1.0;
+    vec3 prior_ray = normalize(previous_forward.xyz + previous_right.xyz * ndc.x
+                                                    - previous_up.xyz * ndc.y);
+    vec3 target = previous_origin.xyz + prior_ray * previous_history[prior].normal_distance.w;
+    vec3 toward = target - origin_width.xyz;
+    float expected = length(toward);
+    // Keep the camera ray's length, which sets the texture footprint.
+    vec3 ray = toward / max(expected, 1e-6) * length(camera_ray(pixel, size));
+    uint seed = previous_history_bits[R_LF_COCG * image_pixels + prior].z;
+    gradient_sample = true;
+    if (expected <= 0.0 || !shade(pixel, size, ray, seed, expected)) {
+        history_bits[slot] = uvec4(0u);
+    }
+}
+
+void main() {
+    uvec2 size = uvec2(origin_width.w, forward_height.w);
+    if (MODE == MODE_GRADIENT) {
+        shade_gradient_sample(gl_GlobalInvocationID.xy, size);
+        return;
+    }
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(pixel, size))) {
+        return;
+    }
+    uint index = pixel.y * size.x + pixel.x;
+    uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
+    shade(pixel, size, camera_ray(pixel, size), seed, 0.0);
 }

@@ -1,0 +1,1065 @@
+#version 460
+
+// Q2RTX's A-SVGF denoiser (asvgf.c and asvgf_*.comp), on storage buffers.
+//
+// Three lighting channels are filtered separately, as Q2RTX does:
+//   - HF: direct diffuse irradiance, through A-SVGF (temporal accumulation
+//     steered by gradients, then a variance-guided a-trous filter);
+//   - LF: indirect diffuse irradiance as per-pixel spherical harmonics, a
+//     temporal filter and a depth/normal-guided blur at 1/3 resolution;
+//   - SPEC: specular divided by its base reflectivity, a temporal filter and
+//     a short a-trous filter for rough surfaces.
+// Gradients compare a few pixels shaded with the previous frame's random
+// numbers against the previous frame, so changed lighting drops its history.
+//
+// Each pass is one specialization of this shader, dispatched in this order:
+// the gradient reprojection, world.comp's gradient shading, the gradient
+// image, seven gradient a-trous iterations, the temporal filter, the LF
+// downsample, then the four LF and HF a-trous iterations in turn. The last
+// HF iteration composites the image.
+//
+// Where Q2RTX packs channels as RGBE with a storage scale, this stores half
+// floats, which cover the port's unscaled range. Q2RTX jitters the a-trous
+// taps with a blue noise texture; this uses a hash. Q2RTX's checkerboard
+// fields, weapon flag, transparency overlay and SH-derived "fake" specular
+// have no counterpart in the port's tracer.
+
+layout(constant_id = 1) const int PASS = 0;
+const int GRADIENT_REPROJECT = 0;
+const int GRADIENT_IMAGE = 1;
+const int FIRST_GRADIENT_ATROUS = 2;  // seven iterations
+const int TEMPORAL = 9;
+const int LF_DOWNSAMPLE = 10;
+const int FIRST_LF_ATROUS = 11;  // four iterations, the first a deflicker
+const int FIRST_ATROUS = 15;  // four iterations, the last composites
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 1) writeonly buffer Pixels {
+    uint pixels[];
+};
+layout(std430, set = 0, binding = 2) readonly buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
+    vec4 post_settings;
+    vec4 tone_curve;
+    vec4 tone_apply;
+    vec4 tone_adapt;
+    vec4 light_styles[64];
+    vec4 previous_light_styles[64];
+    // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.
+    vec4 filter_settings[7];
+};
+
+// The traced frame (binding 8) and the previous one (binding 9). Rows 0 to 3
+// interleave world.comp's SurfaceSample per pixel; each later row holds one
+// vec4 per pixel. The gradient strata follow the rows.
+layout(std430, set = 0, binding = 8) buffer Frame {
+    vec4 frame[];
+};
+layout(std430, set = 0, binding = 8) buffer FrameBits {
+    uvec4 frame_bits[];
+};
+layout(std430, set = 0, binding = 9) readonly buffer PreviousFrame {
+    vec4 previous[];
+};
+layout(std430, set = 0, binding = 9) readonly buffer PreviousFrameBits {
+    uvec4 previous_bits[];
+};
+// The filter's own images. They persist between frames, as Q2RTX's
+// ASVGF_HIST_COLOR_HF must.
+layout(std430, set = 0, binding = 10) buffer Scratch {
+    uvec4 scratch[];
+};
+layout(std430, set = 0, binding = 10) buffer ScratchFloats {
+    vec4 scratch_floats[];
+};
+
+// Frame rows; they match world.comp's and world.py's.
+const int R_SPEC = 4;           // specular RGB, roughness (-1 without specular)
+const int R_LF_SH = 5;          // indirect diffuse SH luma
+const int R_LF_COCG = 6;        // indirect diffuse chroma, RNG seed, cluster
+const int R_NORMAL = 7;         // shading normal
+const int R_MOMENTS = 8;        // HF luminance moments, HF and LF history lengths
+const int R_HIST_LF_SH = 9;     // temporally filtered LF
+const int R_HIST_LF_COCG = 10;
+const int R_FILTERED_SPEC = 11; // temporally filtered SPEC and its history length
+const int FRAME_ROWS = 12;
+
+// Half-float RGB images, two to a scratch row.
+const int HIST_HF = 0, HF_PING = 1, HF_PONG = 2, SPEC_PING = 3, SPEC_PONG = 4;
+const int MOMENTS_ROW = 3;      // ping in xy, pong in zw
+const int SCRATCH_ROWS = 4;
+// Gradient-resolution scratch rows, after the full-resolution ones.
+const int LF_SH_PING = 0, LF_SH_PONG = 1, LF_COCG = 2, GRAD_LF = 3, GRAD_HF_SPEC = 4;
+
+const int GRAD_DWN = 3;
+const uint GRADIENT_BUSY = 0x80000000u;
+const int STRATUM_OFFSET_SHIFT = 3;
+const uint STRATUM_OFFSET_MASK = 7u;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+ivec2 size;
+int pixel_count;
+ivec2 grad_size;
+int grad_count;
+
+float flt_antilag_hf, flt_antilag_lf, flt_antilag_spec, flt_antilag_spec_motion;
+float flt_atrous_depth, flt_atrous_deflicker_lf, flt_atrous_hf, flt_atrous_lf;
+float flt_atrous_spec, flt_atrous_lum_hf, flt_atrous_normal_hf, flt_atrous_normal_lf;
+float flt_atrous_normal_spec, flt_min_alpha_color_hf, flt_min_alpha_color_lf,
+      flt_min_alpha_color_spec;
+float flt_min_alpha_moments_hf, flt_scale_hf, flt_scale_lf, flt_scale_spec;
+float flt_temporal_hf, flt_temporal_lf, flt_temporal_spec, flt_show_gradients;
+float flt_fixed_albedo;
+
+void load_settings() {
+    flt_antilag_hf = filter_settings[0].x;
+    flt_antilag_lf = filter_settings[0].y;
+    flt_antilag_spec = filter_settings[0].z;
+    flt_antilag_spec_motion = filter_settings[0].w;
+    flt_atrous_depth = filter_settings[1].x;
+    flt_atrous_deflicker_lf = filter_settings[1].y;
+    flt_atrous_hf = filter_settings[1].z;
+    flt_atrous_lf = filter_settings[1].w;
+    flt_atrous_spec = filter_settings[2].x;
+    flt_atrous_lum_hf = filter_settings[2].y;
+    flt_atrous_normal_hf = filter_settings[2].z;
+    flt_atrous_normal_lf = filter_settings[2].w;
+    flt_atrous_normal_spec = filter_settings[3].x;
+    flt_min_alpha_color_hf = filter_settings[3].y;
+    flt_min_alpha_color_lf = filter_settings[3].z;
+    flt_min_alpha_color_spec = filter_settings[3].w;
+    flt_min_alpha_moments_hf = filter_settings[4].x;
+    flt_scale_hf = filter_settings[4].y;
+    flt_scale_lf = filter_settings[4].z;
+    flt_scale_spec = filter_settings[4].w;
+    flt_temporal_hf = filter_settings[5].x;
+    flt_temporal_lf = filter_settings[5].y;
+    flt_temporal_spec = filter_settings[5].z;
+    flt_show_gradients = filter_settings[5].w;
+    flt_fixed_albedo = filter_settings[6].x;
+}
+
+const float wavelet_factor = 0.5;
+const float wavelet_kernel[2][2] = {
+    { 1.0, wavelet_factor },
+    { wavelet_factor, wavelet_factor * wavelet_factor }
+};
+
+float luminance(vec3 color) {
+    return dot(color, LUMA);
+}
+
+float square(float x) {
+    return x * x;
+}
+
+bool inside(ivec2 p, ivec2 bounds) {
+    return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, bounds));
+}
+
+int pixel_index(ivec2 p) {
+    return p.y * size.x + p.x;
+}
+
+int grad_index(ivec2 p) {
+    return p.y * grad_size.x + p.x;
+}
+
+int frame_row(int row, int index) {
+    return row * pixel_count + index;
+}
+
+int strata_start() {
+    return FRAME_ROWS * pixel_count;
+}
+
+int low_row(int row, int index) {
+    return SCRATCH_ROWS * pixel_count + row * grad_count + index;
+}
+
+// Spherical harmonics, as Q2RTX's utils.glsl.
+struct SH {
+    vec4 shY;
+    vec2 CoCg;
+};
+
+SH init_SH() {
+    return SH(vec4(0.0), vec2(0.0));
+}
+
+void accumulate_SH(inout SH accum, SH b, float scale) {
+    accum.shY += b.shY * scale;
+    accum.CoCg += b.CoCg * scale;
+}
+
+SH mix_SH(SH a, SH b, float s) {
+    return SH(mix(a.shY, b.shY, vec4(s)), mix(a.CoCg, b.CoCg, vec2(s)));
+}
+
+vec3 project_SH_irradiance(SH sh, vec3 N) {
+    float d = dot(sh.shY.xyz, N);
+    float Y = 2.0 * (1.023326 * d + 0.886226 * sh.shY.w);
+    Y = max(Y, 0.0);
+    sh.CoCg *= Y * 0.282095 / (sh.shY.w + 1e-6);
+    float T = Y - sh.CoCg.y * 0.5;
+    float G = sh.CoCg.y + T;
+    float B = T - sh.CoCg.x * 0.5;
+    float R = B + sh.CoCg.x;
+    return max(vec3(R, G, B), vec3(0.0));
+}
+
+// The traced frame's G-buffer.
+float depth_at(int index) {
+    return frame[4 * index + 1].w;
+}
+
+float previous_depth_at(int index) {
+    return previous[4 * index + 1].w;
+}
+
+vec3 geo_normal_at(int index) {
+    return frame[4 * index + 1].xyz;
+}
+
+vec3 normal_at(int index) {
+    return frame[frame_row(R_NORMAL, index)].xyz;
+}
+
+// Q2RTX's motion.w: the inverse depth change across a pixel's footprint.
+float fwidth_depth_at(int index) {
+    return frame[4 * index].w;
+}
+
+float roughness_at(int index) {
+    float roughness = frame[frame_row(R_SPEC, index)].w;
+    // Surfaces without specular are fully rough; their SPEC channel is zero.
+    return roughness < 0.0 ? 1.0 : roughness;
+}
+
+vec3 base_reflectivity(vec4 emission) {
+    return unpackUnorm4x8(floatBitsToUint(emission.w)).rgb;
+}
+
+// Q2RTX divides specular by its base reflectivity before filtering, so the
+// filters keep a metal's texture detail, and multiplies it back after.
+vec3 demodulate_specular(vec4 specular, vec4 emission) {
+    if (specular.w < 0.0) {
+        return vec3(0.0);
+    }
+    return specular.rgb / max(vec3(0.01), base_reflectivity(emission));
+}
+
+vec3 current_spec(int index) {
+    return demodulate_specular(frame[frame_row(R_SPEC, index)], frame[4 * index + 3]);
+}
+
+vec3 previous_spec(int index) {
+    return demodulate_specular(previous[frame_row(R_SPEC, index)], previous[4 * index + 3]);
+}
+
+SH current_lf(int index) {
+    return SH(frame[frame_row(R_LF_SH, index)], frame[frame_row(R_LF_COCG, index)].xy);
+}
+
+vec3 load_half3(int image, int index) {
+    uvec4 packed = scratch[(image / 2) * pixel_count + index];
+    uvec2 halves = image % 2 == 0 ? packed.xy : packed.zw;
+    return vec3(unpackHalf2x16(halves.x), unpackHalf2x16(halves.y).x);
+}
+
+void store_half3(int image, int index, vec3 color) {
+    color = clamp(color, vec3(0.0), vec3(65504.0));
+    uvec2 halves = uvec2(packHalf2x16(color.rg), packHalf2x16(vec2(color.b, 0.0)));
+    int row = (image / 2) * pixel_count + index;
+    if (image % 2 == 0) {
+        scratch[row].xy = halves;
+    } else {
+        scratch[row].zw = halves;
+    }
+}
+
+vec2 load_moments(bool pong, int index) {
+    vec4 moments = scratch_floats[MOMENTS_ROW * pixel_count + index];
+    return pong ? moments.zw : moments.xy;
+}
+
+void store_moments(bool pong, int index, vec2 moments) {
+    int row = MOMENTS_ROW * pixel_count + index;
+    if (pong) {
+        scratch_floats[row].zw = moments;
+    } else {
+        scratch_floats[row].xy = moments;
+    }
+}
+
+SH load_low_lf(bool pong, int index) {
+    vec4 cocg = scratch_floats[low_row(LF_COCG, index)];
+    return SH(scratch_floats[low_row(pong ? LF_SH_PONG : LF_SH_PING, index)],
+              pong ? cocg.zw : cocg.xy);
+}
+
+void store_low_lf(bool pong, int index, SH sh) {
+    scratch_floats[low_row(pong ? LF_SH_PONG : LF_SH_PING, index)] = sh.shY;
+    if (pong) {
+        scratch_floats[low_row(LF_COCG, index)].zw = sh.CoCg;
+    } else {
+        scratch_floats[low_row(LF_COCG, index)].xy = sh.CoCg;
+    }
+}
+
+vec2 load_gradient(int row, bool pong, int index) {
+    vec4 gradient = scratch_floats[low_row(row, index)];
+    return pong ? gradient.zw : gradient.xy;
+}
+
+void store_gradient(int row, bool pong, int index, vec2 gradient) {
+    if (pong) {
+        scratch_floats[low_row(row, index)].zw = gradient;
+    } else {
+        scratch_floats[low_row(row, index)].xy = gradient;
+    }
+}
+
+// Q2RTX finds a surface's previous position with motion vectors. The port's
+// scene has no per-object motion, so it projects the surface point into the
+// previous camera. This gives the previous frame's raster position (pixel p's
+// center at p) and the point's distance from the previous camera.
+bool previous_raster(ivec2 pixel, float depth, out vec2 raster, out float distance_prev) {
+    raster = vec2(-10.0);
+    distance_prev = 0.0;
+    if (history_info.x == 0.0) {
+        return false;
+    }
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+    vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+    vec3 relative = origin_width.xyz + ray * depth - previous_camera[0].xyz;
+    float forward_distance = dot(relative, previous_camera[1].xyz);
+    if (forward_distance <= 0.0) {
+        return false;
+    }
+    vec3 horizontal = previous_camera[2].xyz, vertical = previous_camera[3].xyz;
+    vec2 old_ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
+                        -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
+    raster = (0.5 * old_ndc + 0.5) * vec2(size) - 0.5
+             - vec2(previous_camera[2].w, previous_camera[3].w);
+    distance_prev = length(relative);
+    return true;
+}
+
+// White noise in place of Q2RTX's blue noise texture.
+float noise(ivec2 p, uint channel) {
+    uint x = uint(p.x) * 1973u + uint(p.y) * 9277u + channel * 26699u;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return float(x >> 8) / 16777216.0;
+}
+
+// asvgf_gradient_reproject.comp: in each 3x3 stratum, pick the pixel whose
+// surface was also seen in the previous frame and was brightest there. That
+// pixel becomes a gradient sample, which world.comp shades again with the
+// previous frame's random numbers.
+void gradient_reproject(ivec2 stratum) {
+    int sample_index = strata_start() + grad_index(stratum);
+    bool found = false;
+    ivec2 found_offset = ivec2(0);
+    int found_previous = 0;
+    vec2 found_prev_lum = vec2(0.0);
+    for (int offy = 0; offy < GRAD_DWN; offy++) {
+        for (int offx = 0; offx < GRAD_DWN; offx++) {
+            ivec2 p = stratum * GRAD_DWN + ivec2(offx, offy);
+            if (!inside(p, size)) {
+                continue;
+            }
+            int index = pixel_index(p);
+            float depth_curr = depth_at(index);
+            vec2 raster;
+            float distance_prev;
+            if (depth_curr < 0.0 || !previous_raster(p, depth_curr, raster, distance_prev)) {
+                continue;
+            }
+            ivec2 pp = ivec2(floor(raster + 0.5));
+            if (!inside(pp, size)) {
+                continue;
+            }
+            // A pixel that was a gradient sample in the previous frame is not
+            // picked again: carrying one random sequence forward biases it.
+            ivec2 pos_grad_prev = pp / GRAD_DWN;
+            uint prev_sample = previous_bits[strata_start() + grad_index(pos_grad_prev)].x;
+            ivec2 stratum_prev = ivec2(uvec2(prev_sample, prev_sample >> STRATUM_OFFSET_SHIFT)
+                                       & STRATUM_OFFSET_MASK);
+            if ((prev_sample & GRADIENT_BUSY) != 0u
+                    && pos_grad_prev * GRAD_DWN + stratum_prev == pp) {
+                continue;
+            }
+            int previous_index = pixel_index(pp);
+            float depth_prev = previous_depth_at(previous_index);
+            if (depth_prev < 0.0) {
+                continue;
+            }
+            uint cluster_curr = frame_bits[frame_row(R_LF_COCG, index)].w;
+            uint cluster_prev = previous_bits[frame_row(R_LF_COCG, previous_index)].w;
+            float dist_depth = abs(distance_prev - depth_prev) / abs(depth_curr);
+            float dot_geo_normals = dot(geo_normal_at(index),
+                                        previous[4 * previous_index + 1].xyz);
+            if (cluster_curr != cluster_prev || dist_depth >= 0.1 || dot_geo_normals <= 0.9) {
+                continue;
+            }
+            vec2 prev_lum = vec2(luminance(previous[4 * previous_index].rgb),
+                                 luminance(previous_spec(previous_index)));
+            // Picking the brightest pixel keeps gradients in a moving penumbra.
+            if (prev_lum.x + prev_lum.y > found_prev_lum.x + found_prev_lum.y) {
+                found_prev_lum = prev_lum;
+                found_offset = ivec2(offx, offy);
+                found_previous = previous_index;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        frame_bits[sample_index] = uvec4(0u);
+        return;
+    }
+    uint gradient = GRADIENT_BUSY | uint(found_offset.x)
+                    | (uint(found_offset.y) << STRATUM_OFFSET_SHIFT);
+    frame_bits[sample_index] = uvec4(gradient, floatBitsToUint(found_prev_lum.x),
+                                     floatBitsToUint(found_prev_lum.y), uint(found_previous));
+}
+
+// Gradients for HF and SPEC are the squared relative difference between the
+// gradient sample's lighting in this frame and the previous one.
+float get_gradient(float l_curr, float l_prev) {
+    float l_max = max(l_curr, l_prev);
+    if (l_max == 0.0) {
+        return 0.0;
+    }
+    float ret = abs(l_curr - l_prev) / l_max;
+    return ret * ret;
+}
+
+// The LF signal is too sparse for gradient samples, so Q2RTX compares the
+// raw LF luminance with the previous frame's filtered LF over large regions.
+// The sums are normalized after the gradient a-trous blur.
+vec2 get_lf_gradient(ivec2 ipos) {
+    if (!inside(ipos, size)) {
+        return vec2(0.0);
+    }
+    int index = pixel_index(ipos);
+    float depth = depth_at(index);
+    vec2 raster;
+    float distance_prev;
+    if (depth < 0.0 || !previous_raster(ipos, depth, raster, distance_prev)) {
+        return vec2(0.0);
+    }
+    ivec2 pos_prev = ivec2(floor(raster + 0.5));
+    if (!inside(pos_prev, size)) {
+        return vec2(0.0);
+    }
+    float lum_curr = frame[frame_row(R_LF_SH, index)].w;
+    float lum_prev = previous[frame_row(R_HIST_LF_SH, pixel_index(pos_prev))].w;
+    return vec2(lum_curr, lum_prev);
+}
+
+// asvgf_gradient_img.comp
+void gradient_image(ivec2 stratum) {
+    int index = grad_index(stratum);
+    uvec4 gradient_sample = frame_bits[strata_start() + index];
+    vec2 grad_lf = vec2(0.0);
+    float grad_hf = 0.0;
+    float grad_spec = 0.0;
+    if (gradient_sample.x != 0u) {
+        ivec2 strata_pos = ivec2(uvec2(gradient_sample.x,
+                                       gradient_sample.x >> STRATUM_OFFSET_SHIFT)
+                                 & STRATUM_OFFSET_MASK);
+        int sample_pixel = pixel_index(stratum * GRAD_DWN + strata_pos);
+        vec2 prev_hf_spec_lum = uintBitsToFloat(gradient_sample.yz);
+        grad_hf = get_gradient(luminance(frame[4 * sample_pixel].rgb), prev_hf_spec_lum.x);
+        grad_spec = get_gradient(luminance(current_spec(sample_pixel)), prev_hf_spec_lum.y);
+    }
+    for (int yy = 0; yy < GRAD_DWN; yy++) {
+        for (int xx = 0; xx < GRAD_DWN; xx++) {
+            grad_lf += get_lf_gradient(stratum * GRAD_DWN + ivec2(xx, yy));
+        }
+    }
+    store_gradient(GRAD_LF, false, index, grad_lf);
+    store_gradient(GRAD_HF_SPEC, false, index, vec2(grad_hf, grad_spec));
+}
+
+vec2 filter_gradient(int row, bool pong, ivec2 ipos, int iteration) {
+    int step_size = 1 << iteration;
+    vec2 sum_color = vec2(0.0);
+    float sum_w = 0.0;
+    for (int yy = -1; yy <= 1; yy++) {
+        for (int xx = -1; xx <= 1; xx++) {
+            ivec2 p = ipos + ivec2(xx, yy) * step_size;
+            // As Q2RTX, taps outside the image count as zero gradients.
+            vec2 c = inside(p, grad_size) ? load_gradient(row, pong, grad_index(p)) : vec2(0.0);
+            float w = wavelet_kernel[abs(xx)][abs(yy)];
+            sum_color += c * w;
+            sum_w += w;
+        }
+    }
+    return sum_color / sum_w;
+}
+
+// asvgf_gradient_atrous.comp: three iterations for HF and SPEC, seven for
+// LF, which is then normalized. The results end in the pong halves.
+void gradient_atrous(ivec2 ipos, int iteration) {
+    int index = grad_index(ipos);
+    bool source_pong = iteration % 2 == 1;
+    vec2 filtered_lf = filter_gradient(GRAD_LF, source_pong, ipos, iteration);
+    if (iteration == 6) {
+        filtered_lf = vec2(get_gradient(filtered_lf.x, filtered_lf.y), 0.0);
+    }
+    store_gradient(GRAD_LF, !source_pong, index, filtered_lf);
+    if (iteration < 3) {
+        vec2 filtered_hf_spec = filter_gradient(GRAD_HF_SPEC, source_pong, ipos, iteration);
+        store_gradient(GRAD_HF_SPEC, !source_pong, index, filtered_hf_spec);
+    }
+}
+
+// asvgf_temporal.comp: blend each channel with its reprojected history, by
+// history length and the gradients' antilag factors.
+void temporal(ivec2 ipos) {
+    int index = pixel_index(ipos);
+    float depth_curr = depth_at(index);
+    if (depth_curr < 0.0) {
+        // The sky has no lighting to filter; the composite uses it as traced.
+        frame[frame_row(R_MOMENTS, index)] = vec4(0.0);
+        frame[frame_row(R_HIST_LF_SH, index)] = vec4(0.0);
+        frame[frame_row(R_HIST_LF_COCG, index)] = vec4(0.0);
+        frame[frame_row(R_FILTERED_SPEC, index)] = vec4(0.0);
+        store_half3(HF_PING, index, vec3(0.0));
+        store_half3(SPEC_PING, index, vec3(0.0));
+        store_moments(false, index, vec2(0.0));
+        return;
+    }
+    vec3 normal_curr = normal_at(index);
+    vec3 color_curr_hf = frame[4 * index].rgb;
+    float lum_curr_hf = luminance(color_curr_hf);
+    float fwidth_depth = fwidth_depth_at(index);
+    float roughness = roughness_at(index);
+    float shininess = clamp(2.0 / square(square(roughness)) - 2.0, 0.0, 32.0);
+    vec3 geo_normal_curr = geo_normal_at(index);
+
+    bool temporal_sample_valid_diff = false;
+    bool temporal_sample_valid_spec = false;
+    SH temporal_color_lf = init_SH();
+    vec3 temporal_color_hf = vec3(0.0);
+    vec4 temporal_color_histlen_spec = vec4(0.0);
+    vec4 temporal_moments_histlen_hf = vec4(0.0);
+    float motion_length = 0.0;
+    vec2 raster;
+    float distance_prev;
+    if (previous_raster(ipos, depth_curr, raster, distance_prev)) {
+        motion_length = length(raster - vec2(ipos));
+        float temporal_sum_w_diff = 0.0;
+        float temporal_sum_w_spec = 0.0;
+        vec2 pos_ld = floor(raster);
+        vec2 subpix = raster - pos_ld;
+        const ivec2 off[4] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+        float w[4] = {
+            (1.0 - subpix.x) * (1.0 - subpix.y),
+            subpix.x * (1.0 - subpix.y),
+            (1.0 - subpix.x) * subpix.y,
+            subpix.x * subpix.y
+        };
+        for (int i = 0; i < 4; i++) {
+            ivec2 p = ivec2(pos_ld) + off[i];
+            if (!inside(p, size)) {
+                continue;
+            }
+            int previous_index = pixel_index(p);
+            float depth_prev = previous_depth_at(previous_index);
+            if (depth_prev < 0.0) {
+                continue;
+            }
+            vec3 normal_prev = previous[frame_row(R_NORMAL, previous_index)].xyz;
+            vec3 geo_normal_prev = previous[4 * previous_index + 1].xyz;
+            float dist_depth = abs(distance_prev - depth_prev) / abs(depth_curr);
+            float dot_normals = dot(normal_curr, normal_prev);
+            float dot_geo_normals = dot(geo_normal_curr, geo_normal_prev);
+            if (dist_depth < 0.1 && dot_geo_normals > 0.5) {
+                float w_diff = w[i] * max(dot_normals, 0.0);
+                // pow(0, 0) is undefined in GLSL; Q2RTX's drivers give 1.
+                float w_spec = shininess == 0.0 ? w[i]
+                    : w[i] * pow(max(dot_normals, 0.0), shininess);
+                SH hist_color_lf = SH(previous[frame_row(R_HIST_LF_SH, previous_index)],
+                                      previous[frame_row(R_HIST_LF_COCG, previous_index)].xy);
+                accumulate_SH(temporal_color_lf, hist_color_lf, w_diff);
+                temporal_color_hf += load_half3(HIST_HF, previous_index) * w_diff;
+                temporal_color_histlen_spec +=
+                    previous[frame_row(R_FILTERED_SPEC, previous_index)] * w_spec;
+                temporal_moments_histlen_hf +=
+                    previous[frame_row(R_MOMENTS, previous_index)] * w_diff;
+                temporal_sum_w_diff += w_diff;
+                temporal_sum_w_spec += w_spec;
+            }
+        }
+        if (temporal_sum_w_diff > 1e-6) {
+            float inv_w_diff = 1.0 / temporal_sum_w_diff;
+            temporal_color_lf.shY *= inv_w_diff;
+            temporal_color_lf.CoCg *= inv_w_diff;
+            temporal_color_hf *= inv_w_diff;
+            temporal_moments_histlen_hf *= inv_w_diff;
+            temporal_sample_valid_diff = true;
+        }
+        if (temporal_sum_w_spec > 1e-6) {
+            temporal_color_histlen_spec /= temporal_sum_w_spec;
+            temporal_sample_valid_spec = true;
+        }
+    }
+
+    // Spatial moments of HF in a 3x3 window.
+    vec2 spatial_moments_hf = vec2(lum_curr_hf, lum_curr_hf * lum_curr_hf);
+    float spatial_sum_w_hf = 1.0;
+    for (int yy = -1; yy <= 1; yy++) {
+        for (int xx = -1; xx <= 1; xx++) {
+            ivec2 p = ipos + ivec2(xx, yy);
+            if ((xx == 0 && yy == 0) || !inside(p, size)) {
+                continue;
+            }
+            int neighbor = pixel_index(p);
+            float depth = depth_at(neighbor);
+            if (depth < 0.0) {
+                continue;
+            }
+            float dist_z = abs(depth_curr - depth) * fwidth_depth;
+            if (dist_z < 2.0) {
+                float w_hf = pow(max(0.0, dot(normal_at(neighbor), normal_curr)), 128.0);
+                float lum_p_hf = luminance(frame[4 * neighbor].rgb);
+                spatial_moments_hf += vec2(lum_p_hf * w_hf, lum_p_hf * lum_p_hf * w_hf);
+                spatial_sum_w_hf += w_hf;
+            }
+        }
+    }
+    spatial_moments_hf /= spatial_sum_w_hf;
+
+    SH color_curr_lf = current_lf(index);
+    vec3 color_curr_spec = current_spec(index);
+    SH out_color_lf;
+    vec3 out_color_hf;
+    vec4 out_color_histlen_spec;
+    vec4 out_moments_histlen_hf;
+
+    int stratum = grad_index(ipos / GRAD_DWN);
+    float grad_lf = clamp(load_gradient(GRAD_LF, true, stratum).x, 0.0, 1.0);
+    vec2 grad_hf_spec = clamp(load_gradient(GRAD_HF_SPEC, true, stratum), vec2(0.0), vec2(1.0));
+
+    if (temporal_sample_valid_diff) {
+        float antilag_alpha_lf = clamp(mix(1.0, flt_antilag_lf * grad_lf, flt_temporal_lf),
+                                       0.0, 1.0);
+        float antilag_alpha_hf = clamp(mix(1.0, flt_antilag_hf * grad_hf_spec.x,
+                                           flt_temporal_hf), 0.0, 1.0);
+        float hist_len_hf = min(temporal_moments_histlen_hf.b
+                                * pow(1.0 - antilag_alpha_hf, 10.0) + 1.0, 256.0);
+        float hist_len_lf = min(temporal_moments_histlen_hf.a
+                                * pow(1.0 - antilag_alpha_lf, 10.0) + 1.0, 256.0);
+        // The first frame weighs 1, the second 1/2, the third 1/3 and so on.
+        float alpha_color_lf = max(flt_min_alpha_color_lf, 1.0 / hist_len_lf);
+        float alpha_color_hf = max(flt_min_alpha_color_hf, 1.0 / hist_len_hf);
+        float alpha_moments_hf = max(flt_min_alpha_moments_hf, 1.0 / hist_len_hf);
+        alpha_color_lf = mix(alpha_color_lf, 1.0, antilag_alpha_lf);
+        alpha_color_hf = mix(alpha_color_hf, 1.0, antilag_alpha_hf);
+        alpha_moments_hf = mix(alpha_moments_hf, 1.0, antilag_alpha_hf);
+        out_color_lf = mix_SH(temporal_color_lf, color_curr_lf, alpha_color_lf);
+        out_color_hf = mix(temporal_color_hf, color_curr_hf, alpha_color_hf);
+        out_moments_histlen_hf.rg = mix(temporal_moments_histlen_hf.rg, spatial_moments_hf,
+                                        alpha_moments_hf);
+        out_moments_histlen_hf.b = hist_len_hf;
+        out_moments_histlen_hf.a = hist_len_lf;
+    } else {
+        out_color_lf = color_curr_lf;
+        out_color_hf = color_curr_hf;
+        out_moments_histlen_hf = vec4(spatial_moments_hf, 1.0, 1.0);
+    }
+
+    if (temporal_sample_valid_spec) {
+        float antilag = grad_hf_spec.y * flt_antilag_spec
+                        + motion_length * flt_antilag_spec_motion;
+        float antilag_alpha_spec = clamp(mix(1.0, antilag, flt_temporal_spec), 0.0, 1.0);
+        float hist_len_spec = min(temporal_color_histlen_spec.a
+                                  * pow(1.0 - antilag_alpha_spec, 10.0) + 1.0, 256.0);
+        float alpha_color_spec = max(flt_min_alpha_color_spec, 1.0 / hist_len_spec);
+        alpha_color_spec = mix(alpha_color_spec, 1.0, antilag_alpha_spec);
+        out_color_histlen_spec.rgb = mix(temporal_color_histlen_spec.rgb, color_curr_spec,
+                                         alpha_color_spec);
+        out_color_histlen_spec.a = hist_len_spec;
+    } else {
+        out_color_histlen_spec = vec4(color_curr_spec, 1.0);
+    }
+
+    frame[frame_row(R_MOMENTS, index)] = out_moments_histlen_hf;
+    frame[frame_row(R_HIST_LF_SH, index)] = out_color_lf.shY;
+    frame[frame_row(R_HIST_LF_COCG, index)] = vec4(out_color_lf.CoCg, 0.0, 0.0);
+    frame[frame_row(R_FILTERED_SPEC, index)] = out_color_histlen_spec;
+    store_half3(HF_PING, index, out_color_hf);
+    store_half3(SPEC_PING, index, out_color_histlen_spec.rgb);
+    store_moments(false, index, out_moments_histlen_hf.rg);
+}
+
+// The second half of asvgf_temporal.comp: a 1/3-resolution LF image, each
+// pixel a bilateral average around the center (anchor) of its 3x3 square.
+void lf_downsample(ivec2 ipos_lowres) {
+    int low_index = grad_index(ipos_lowres);
+    ivec2 anchor = min(ipos_lowres * GRAD_DWN + ivec2(1), size - 1);
+    int center = pixel_index(anchor);
+    float center_depth = depth_at(center);
+    if (center_depth < 0.0) {
+        store_low_lf(false, low_index, init_SH());
+        return;
+    }
+    vec3 center_normal = normal_at(center);
+    float depth_width = fwidth_depth_at(center);
+    SH sum_lf = SH(frame[frame_row(R_HIST_LF_SH, center)],
+                   frame[frame_row(R_HIST_LF_COCG, center)].xy);
+    float sum_w = 1.0;
+    for (int yy = -1; yy <= 1; yy++) {
+        for (int xx = -1; xx <= 1; xx++) {
+            ivec2 p = anchor + ivec2(xx, yy);
+            if ((yy == 0 && xx == 0) || !inside(p, size)) {
+                continue;
+            }
+            int index = pixel_index(p);
+            float p_depth = depth_at(index);
+            if (p_depth < 0.0) {
+                continue;
+            }
+            float dist_depth = abs(p_depth - center_depth) * depth_width;
+            if (dist_depth < 2.0) {
+                float w = pow(max(dot(normal_at(index), center_normal), 0.0), 8.0);
+                SH p_lf = SH(frame[frame_row(R_HIST_LF_SH, index)],
+                             frame[frame_row(R_HIST_LF_COCG, index)].xy);
+                accumulate_SH(sum_lf, p_lf, w);
+                sum_w += w;
+            }
+        }
+    }
+    sum_lf.shY /= sum_w;
+    sum_lf.CoCg /= sum_w;
+    store_low_lf(false, low_index, sum_lf);
+}
+
+// A low-resolution pixel's anchor in the full-resolution G-buffer.
+int anchor_index(ivec2 ipos_lowres) {
+    return pixel_index(min(ipos_lowres * GRAD_DWN + ivec2(1), size - 1));
+}
+
+// asvgf_lf.comp: the first iteration limits pixels much brighter than their
+// neighbors, the others are a depth/normal-guided a-trous blur.
+void lf_atrous(ivec2 ipos_lowres, int iteration) {
+    int low_index = grad_index(ipos_lowres);
+    // The downsample writes ping; the last iteration leaves the result there.
+    bool source_pong = iteration % 2 == 1;
+    SH color_center_lf = load_low_lf(source_pong, low_index);
+    SH filtered_lf = color_center_lf;
+    if (iteration == 0) {
+        SH sum_color_lf = init_SH();
+        const float num_pixels = 8.0;
+        for (int yy = -1; yy <= 1; yy++) {
+            for (int xx = -1; xx <= 1; xx++) {
+                ivec2 p = ipos_lowres + ivec2(xx, yy);
+                if ((xx == 0 && yy == 0) || !inside(p, grad_size)) {
+                    continue;
+                }
+                accumulate_SH(sum_color_lf, load_low_lf(source_pong, grad_index(p)), 1.0);
+            }
+        }
+        float max_lum = sum_color_lf.shY.w * flt_atrous_deflicker_lf / num_pixels;
+        if (color_center_lf.shY.w > max_lum) {
+            float ratio = max_lum / color_center_lf.shY.w;
+            filtered_lf.shY *= ratio;
+            filtered_lf.CoCg *= ratio;
+        }
+    } else if (flt_atrous_lf > float(iteration)) {
+        int center = anchor_index(ipos_lowres);
+        vec3 geo_normal_center = geo_normal_at(center);
+        float depth_center = depth_at(center);
+        float fwidth_depth = fwidth_depth_at(center);
+        int step_size = 1 << (iteration - 1);
+        SH sum_color_lf = color_center_lf;
+        float sum_w_lf = 1.0;
+        for (int yy = -1; yy <= 1; yy++) {
+            for (int xx = -1; xx <= 1; xx++) {
+                ivec2 p_lowres = ipos_lowres + ivec2(xx, yy) * step_size;
+                if ((xx == 0 && yy == 0) || !inside(p_lowres, grad_size)) {
+                    continue;
+                }
+                int tap = anchor_index(p_lowres);
+                float depth = depth_at(tap);
+                if (depth < 0.0) {
+                    continue;
+                }
+                float dist_z = abs(depth_center - depth) * fwidth_depth * flt_atrous_depth;
+                float w_lf = exp(-dist_z / float(step_size * GRAD_DWN))
+                             * wavelet_kernel[abs(xx)][abs(yy)];
+                // Geometric normals let the blur reach further; the SH keep
+                // some of the lighting detail.
+                if (flt_atrous_normal_lf > 0.0) {
+                    float GNdotGN = max(0.0, dot(geo_normal_center, geo_normal_at(tap)));
+                    w_lf *= pow(GNdotGN, flt_atrous_normal_lf);
+                }
+                SH c_lf = load_low_lf(source_pong, grad_index(p_lowres));
+                // The widest footprint steps over obstacles, so drop samples
+                // much brighter than the center to avoid light leaks.
+                if (iteration == 3) {
+                    float ratio = c_lf.shY.w / max(color_center_lf.shY.w, 1e-20);
+                    w_lf *= clamp(1.5 - ratio * 0.25, 0.0, 1.0);
+                }
+                accumulate_SH(sum_color_lf, c_lf, w_lf);
+                sum_w_lf += w_lf;
+            }
+        }
+        filtered_lf.shY = sum_color_lf.shY / sum_w_lf;
+        filtered_lf.CoCg = sum_color_lf.CoCg / sum_w_lf;
+    }
+    store_low_lf(!source_pong, low_index, filtered_lf);
+}
+
+// The bilateral upsample of the 1/3-resolution LF image, from asvgf_atrous.comp.
+SH interpolate_lf(ivec2 ipos, int index) {
+    float depth_center = depth_at(index);
+    float fwidth_depth = fwidth_depth_at(index);
+    vec3 geo_normal_center = geo_normal_at(index);
+    vec2 pos_lowres = (vec2(ipos) + vec2(0.5)) / float(GRAD_DWN) - vec2(0.5);
+    vec2 pos_ld = floor(pos_lowres);
+    vec2 subpix = fract(pos_lowres - pos_ld);
+    SH sum_lf = init_SH();
+    float sum_w = 0.0;
+    const ivec2 off[4] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+    float w[4] = {
+        (1.0 - subpix.x) * (1.0 - subpix.y),
+        subpix.x * (1.0 - subpix.y),
+        (1.0 - subpix.x) * subpix.y,
+        subpix.x * subpix.y
+    };
+    for (int i = 0; i < 4; i++) {
+        ivec2 p_lowres = ivec2(pos_ld) + off[i];
+        if (!inside(p_lowres, grad_size)) {
+            continue;
+        }
+        int tap = anchor_index(p_lowres);
+        float p_depth = depth_at(tap);
+        if (p_depth < 0.0) {
+            continue;
+        }
+        float dist_depth = abs(p_depth - depth_center) * fwidth_depth;
+        float p_w = w[i] * exp(-dist_depth)
+                    * pow(max(0.0, dot(geo_normal_center, geo_normal_at(tap))), 8.0);
+        if (p_w > 0.0) {
+            accumulate_SH(sum_lf, load_low_lf(false, grad_index(p_lowres)), p_w);
+            sum_w += p_w;
+        }
+    }
+    if (sum_w > 0.0) {
+        sum_lf.shY /= sum_w;
+        sum_lf.CoCg /= sum_w;
+        return sum_lf;
+    }
+    // Nothing relevant nearby: use the full-resolution temporal LF.
+    return SH(frame[frame_row(R_HIST_LF_SH, index)], frame[frame_row(R_HIST_LF_COCG, index)].xy);
+}
+
+void write_output(ivec2 ipos, int index, vec3 radiance, float plane_depth) {
+    if (material_info.z > 0.0) {
+        // Display pixels sharing a trace sample also share its plane distance.
+        pixels[pixel_count + index] = floatBitsToUint(plane_depth);
+    }
+    if (post_settings.x > 0.0 || tone_curve.x > 0.0) {
+        // Leave space for the display pixels and optional upscaler's plane guides.
+        int hdr = 2 * (pixel_count + index);
+        vec3 linear = clamp(radiance, vec3(0.0), vec3(65504.0));
+        pixels[hdr] = packHalf2x16(linear.rg);
+        pixels[hdr + 1] = packHalf2x16(vec2(linear.b, 0.0));
+        return;
+    }
+    radiance *= exp2(display_settings.x + display_settings.y);
+    vec3 display_color = pow(radiance / (1.0 + radiance), vec3(1.0 / 2.2));
+    pixels[index] = packUnorm4x8(vec4(display_color, 1.0));
+}
+
+// asvgf_atrous.comp: the variance-guided a-trous filter for HF and SPEC.
+// The last iteration composites the image.
+void atrous(ivec2 ipos, int iteration) {
+    int index = pixel_index(ipos);
+    const int hf_in[4] = { HF_PING, HIST_HF, HF_PING, HF_PONG };
+    const int spec_in[4] = { SPEC_PING, SPEC_PONG, SPEC_PING, SPEC_PONG };
+    const int hf_out[3] = { HIST_HF, HF_PING, HF_PONG };
+    const int spec_out[3] = { SPEC_PONG, SPEC_PING, SPEC_PONG };
+    bool moments_in_pong = iteration % 2 == 1;
+
+    vec3 color_center_hf = load_half3(hf_in[iteration], index);
+    vec3 color_center_spec = load_half3(spec_in[iteration], index);
+    vec2 moments_center = load_moments(moments_in_pong, index);
+    vec3 filtered_hf = color_center_hf;
+    vec3 filtered_spec = color_center_spec;
+    vec2 filtered_moments = moments_center;
+    float depth_center = depth_at(index);
+
+    bool filtering = flt_atrous_hf > float(iteration) || flt_atrous_spec > float(iteration);
+    if (depth_center >= 0.0 && filtering) {
+        vec3 normal_center = normal_at(index);
+        float fwidth_depth = fwidth_depth_at(index);
+        float roughness_center = roughness_at(index);
+        float hist_len_hf = frame[frame_row(R_MOMENTS, index)].b;
+        float lum_mean_hf = 0.0;
+        float sigma_l_hf = 0.0;
+        if (flt_atrous_lum_hf != 0.0 && hist_len_hf > 1.0) {
+            // Var(X) = E[X^2] - E[X]^2. Combining the moments (not the
+            // variance) widens the filter as it grows, where there is noise.
+            lum_mean_hf = moments_center.x;
+            float lum_variance_hf = max(1e-8, moments_center.y - square(moments_center.x));
+            sigma_l_hf = min(hist_len_hf, flt_atrous_lum_hf) / (2.0 * lum_variance_hf);
+        }
+        // Less sensitivity to normals while the lighting history is short.
+        float normal_weight_scale = clamp(hist_len_hf / 8.0, 0.0, 1.0);
+        float normal_weight_hf = flt_atrous_normal_hf * normal_weight_scale;
+        float spec_power = max(0.01, 2.0 / (square(square(roughness_center)) + 1e-4) - 2.0);
+        float normal_weight_spec = clamp(spec_power * flt_atrous_normal_spec, 8.0, 1024.0)
+                                   * normal_weight_scale;
+        int step_size = 1 << iteration;
+        uint frame_number = uint(history_info.z);
+        ivec2 jitter = ivec2((vec2(noise(ipos, frame_number), noise(ipos, frame_number + 1u))
+                              - 0.5) * float(step_size));
+        float spec_filter_width_scale = clamp(roughness_center * 30.0 - float(iteration),
+                                              0.0, 1.0);
+
+        vec3 sum_color_hf = color_center_hf;
+        vec3 sum_color_spec = color_center_spec;
+        vec2 sum_moments = moments_center;
+        float sum_w_hf = 1.0;
+        float sum_w_spec = 1.0;
+        for (int yy = -1; yy <= 1; yy++) {
+            for (int xx = -1; xx <= 1; xx++) {
+                ivec2 p = ipos + ivec2(xx, yy) * step_size + jitter;
+                if ((xx == 0 && yy == 0) || !inside(p, size)) {
+                    continue;
+                }
+                int tap = pixel_index(p);
+                float depth = depth_at(tap);
+                if (depth < 0.0) {
+                    continue;
+                }
+                float dist_z = abs(depth_center - depth) * fwidth_depth * flt_atrous_depth;
+                float w = exp(-dist_z / float(step_size)) * wavelet_kernel[abs(xx)][abs(yy)];
+                vec3 c_hf = load_half3(hf_in[iteration], tap);
+                vec3 c_spec = load_half3(spec_in[iteration], tap);
+                vec2 c_mom = load_moments(moments_in_pong, tap);
+                float dist_l_hf = abs(lum_mean_hf - luminance(c_hf));
+                float w_hf = w * exp(-dist_l_hf * dist_l_hf * sigma_l_hf);
+                float w_spec = w_hf * max(0.0, 1.0 - 10.0 * abs(roughness_at(tap)
+                                                                 - roughness_center))
+                               * spec_filter_width_scale;
+                float NdotN = max(0.0, dot(normal_center, normal_at(tap)));
+                if (normal_weight_hf > 0.0) {
+                    w_hf *= pow(NdotN, normal_weight_hf);
+                }
+                if (normal_weight_spec > 0.0) {
+                    w_spec *= pow(NdotN, normal_weight_spec);
+                }
+                if (flt_atrous_hf <= float(iteration)) {
+                    w_hf = 0.0;
+                }
+                if (flt_atrous_spec <= float(iteration)) {
+                    w_spec = 0.0;
+                }
+                sum_color_hf += c_hf * w_hf;
+                sum_color_spec += c_spec * w_spec;
+                sum_moments += c_mom * w_hf;
+                sum_w_hf += w_hf;
+                sum_w_spec += w_spec;
+            }
+        }
+        filtered_hf = sum_color_hf / sum_w_hf;
+        filtered_spec = sum_color_spec / sum_w_spec;
+        filtered_moments = sum_moments / sum_w_hf;
+    }
+
+    if (iteration < 3) {
+        store_half3(hf_out[iteration], index, filtered_hf);
+        store_half3(spec_out[iteration], index, filtered_spec);
+        store_moments(!moments_in_pong, index, filtered_moments);
+        return;
+    }
+
+    // Composite: combine the channels and apply the albedo and reflectivity.
+    vec4 lighting = frame[4 * index];
+    vec4 guide = frame[4 * index + 1];
+    vec4 albedo = frame[4 * index + 2];
+    vec4 emission = frame[4 * index + 3];
+    vec4 specular = frame[frame_row(R_SPEC, index)];
+    float plane_depth = 0.0;
+    vec3 radiance;
+    if (depth_center < 0.0) {
+        // The sky, as traced.
+        radiance = emission.rgb + max(specular.rgb, vec3(0.0))
+                   + albedo.rgb * (lighting.rgb + albedo.w);
+    } else {
+        vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+        vec2 ndc = 2.0 * (vec2(ipos) + 0.5 + jitter) / vec2(size) - 1.0;
+        vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
+        plane_depth = dot(normalize(camera_ray), guide.xyz) * guide.w;
+        SH filtered_lf = interpolate_lf(ipos, index);
+        vec3 projected_lf = project_SH_irradiance(filtered_lf, normal_at(index));
+        vec3 diffuse = projected_lf * flt_scale_lf + filtered_hf * flt_scale_hf;
+        vec3 reflected = vec3(0.0);
+        if (specular.w >= 0.0) {
+            reflected = filtered_spec * flt_scale_spec
+                        * max(vec3(0.01), base_reflectivity(emission));
+        }
+        vec3 surface = flt_fixed_albedo != 0.0 ? vec3(flt_fixed_albedo) : albedo.rgb;
+        radiance = emission.rgb + reflected + surface * (diffuse + albedo.w);
+        if (flt_show_gradients != 0.0) {
+            int stratum = grad_index(ipos / GRAD_DWN);
+            float gradient_lf = load_gradient(GRAD_LF, true, stratum).x;
+            vec2 gradient_hf_spec = load_gradient(GRAD_HF_SPEC, true, stratum);
+            radiance += vec3(gradient_lf * flt_scale_lf, gradient_hf_spec.x * flt_scale_hf,
+                             gradient_hf_spec.y * flt_scale_spec);
+        }
+    }
+    write_output(ipos, index, radiance, plane_depth);
+}
+
+void main() {
+    size = ivec2(origin_width.w, forward_height.w);
+    pixel_count = size.x * size.y;
+    grad_size = (size + GRAD_DWN - 1) / GRAD_DWN;
+    grad_count = grad_size.x * grad_size.y;
+    load_settings();
+    ivec2 ipos = ivec2(gl_GlobalInvocationID.xy);
+    bool low_resolution = PASS < TEMPORAL || (PASS >= LF_DOWNSAMPLE && PASS < FIRST_ATROUS);
+    if (!inside(ipos, low_resolution ? grad_size : size)) {
+        return;
+    }
+    if (PASS == GRADIENT_REPROJECT) {
+        gradient_reproject(ipos);
+    } else if (PASS == GRADIENT_IMAGE) {
+        gradient_image(ipos);
+    } else if (PASS < TEMPORAL) {
+        gradient_atrous(ipos, PASS - FIRST_GRADIENT_ATROUS);
+    } else if (PASS == TEMPORAL) {
+        temporal(ipos);
+    } else if (PASS == LF_DOWNSAMPLE) {
+        lf_downsample(ipos);
+    } else if (PASS < FIRST_ATROUS) {
+        lf_atrous(ipos, PASS - FIRST_LF_ATROUS);
+    } else {
+        atrous(ipos, PASS - FIRST_ATROUS);
+    }
+}

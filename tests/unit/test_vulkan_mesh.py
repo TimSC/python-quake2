@@ -280,3 +280,84 @@ def test_world_mesh_keeps_tracing_a_light_material_on_a_transparent_surface() ->
     mesh = world_mesh(bsp, materials=materials)
 
     np.testing.assert_array_equal(mesh.material_indices, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+
+
+def test_denoiser_settings_fill_the_filter_rows_in_the_shaders_order() -> None:
+    import re
+    from dataclasses import astuple, fields
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan.world import (
+        FILTER_ROW,
+        FILTER_ROWS,
+        Denoiser,
+        PreviewCamera,
+        _frame_data,
+    )
+
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 64, 64, [])
+    settings = Denoiser(antilag_hf=5.0, fixed_albedo=0.5)
+    settings.write(frame)
+    values = frame[FILTER_ROW:FILTER_ROW + FILTER_ROWS].reshape(-1)
+    np.testing.assert_array_equal(values[:len(fields(Denoiser))],
+                                  np.asarray(astuple(settings), dtype="<f4"))
+
+    # asvgf.comp unpacks the rows by name: each flt_* from its own component.
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/asvgf.comp").read_text()
+    unpacked = re.findall(r"flt_(\w+) = filter_settings\[(\d)\]\.([xyzw]);", shader)
+    assert [name for name, _, _ in unpacked] == [field.name for field in fields(Denoiser)]
+    assert [4 * int(row) + "xyzw".index(axis) for _, row, axis in unpacked] == list(
+        range(len(unpacked)))
+
+
+def test_denoiser_frame_rows_agree_between_the_shaders_and_the_tracer() -> None:
+    import re
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan.world import DENOISE_FRAME_BYTES_PER_PIXEL
+
+    shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
+    for name in ("asvgf.comp", "world.comp"):
+        rows = re.search(r"FRAME_ROWS = (\d+)u?;", (shaders / name).read_text())
+        assert rows is not None
+        assert int(rows.group(1)) * 16 == DENOISE_FRAME_BYTES_PER_PIXEL
+
+
+def test_denoiser_passes_run_in_q2rtx_order() -> None:
+    from quake2.client.renderer.vulkan.world import DENOISE_PASSES
+
+    # None is world.comp's gradient shading; the rest are asvgf.comp's.
+    assert [stage.variant for stage in DENOISE_PASSES] == [
+        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18,
+    ]
+    full_resolution = [stage.variant for stage in DENOISE_PASSES if not stage.low_resolution]
+    assert full_resolution == [9, 15, 16, 17, 18]
+
+
+def test_denoiser_history_survives_lighting_changes_but_not_cuts() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        MATERIAL_ROW,
+        STYLE_ROW,
+        PreviewCamera,
+        _denoise_history_valid,
+        _frame_data,
+    )
+    from quake2.client.scene import DynamicLight
+
+    def frame(x: float = 0, yaw: float = 0, light: bool = False) -> np.ndarray:
+        lights = [DynamicLight(intensity=128)] if light else []
+        return _frame_data(PreviewCamera((x, 0, 0), (0, yaw, 0)), 640, 400, lights)
+
+    previous = frame()
+    # Q2RTX's gradients find changed lights, so the history stays.
+    assert _denoise_history_valid(frame(light=True), previous)
+    styled = previous.copy()
+    styled[STYLE_ROW, 1] = 0.5
+    assert _denoise_history_valid(styled, previous)
+    assert _denoise_history_valid(frame(8, 5), previous)
+    assert not _denoise_history_valid(frame(1000), previous)
+    assert not _denoise_history_valid(frame(yaw=180), previous)
+    reflections = previous.copy()
+    reflections[MATERIAL_ROW, 1] = 1
+    assert not _denoise_history_valid(reflections, previous)

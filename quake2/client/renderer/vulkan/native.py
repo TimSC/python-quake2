@@ -11,7 +11,7 @@ import itertools
 import math
 import time
 from contextlib import ExitStack
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 import numpy as np
@@ -58,7 +58,13 @@ from quake2.client.renderer.vulkan.swapchain import (
 )
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
 from quake2.client.renderer.vulkan.traced import TracedWorld
-from quake2.client.renderer.vulkan.world import Bloom, BloomTransition, SunLight, ToneCurve
+from quake2.client.renderer.vulkan.world import (
+    Bloom,
+    BloomTransition,
+    Denoiser,
+    SunLight,
+    ToneCurve,
+)
 from quake2.client.scene import Entity, RefDef, RefImport
 from quake2.engine import printing, protocol
 from quake2.engine.filesystem import SearchPath
@@ -149,6 +155,11 @@ CVARS = (
     ("bloom_intensity", "bloom_intensity", "0.002", 0),
     ("bloom_sigma_water", "bloom_sigma_water", "0.037", 0),
     ("bloom_intensity_water", "bloom_intensity_water", "0.2", 0),
+    # Q2RTX's A-SVGF denoiser (registered with no flags, as Q2RTX's UBO
+    # cvars). flt_enable replaces the preview's rtx_denoise.
+    ("flt_enable", "flt_enable", "1", 0),
+    *((f"flt_{setting.name}", f"flt_{setting.name}", f"{setting.default:g}", 0)
+      for setting in fields(Denoiser)),
 )
 
 
@@ -212,6 +223,32 @@ class VkptCvars:
     bloom_intensity: Any = None
     bloom_sigma_water: Any = None
     bloom_intensity_water: Any = None
+    flt_enable: Any = None
+    flt_antilag_hf: Any = None
+    flt_antilag_lf: Any = None
+    flt_antilag_spec: Any = None
+    flt_antilag_spec_motion: Any = None
+    flt_atrous_depth: Any = None
+    flt_atrous_deflicker_lf: Any = None
+    flt_atrous_hf: Any = None
+    flt_atrous_lf: Any = None
+    flt_atrous_spec: Any = None
+    flt_atrous_lum_hf: Any = None
+    flt_atrous_normal_hf: Any = None
+    flt_atrous_normal_lf: Any = None
+    flt_atrous_normal_spec: Any = None
+    flt_min_alpha_color_hf: Any = None
+    flt_min_alpha_color_lf: Any = None
+    flt_min_alpha_color_spec: Any = None
+    flt_min_alpha_moments_hf: Any = None
+    flt_scale_hf: Any = None
+    flt_scale_lf: Any = None
+    flt_scale_spec: Any = None
+    flt_temporal_hf: Any = None
+    flt_temporal_lf: Any = None
+    flt_temporal_spec: Any = None
+    flt_show_gradients: Any = None
+    flt_fixed_albedo: Any = None
 
 
 @dataclass(slots=True)
@@ -329,7 +366,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
-        self.init_traced_world(scale_default="100")
+        self.init_traced_world(scale_default="100", denoise_cvar=False)
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
@@ -971,6 +1008,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 speed_down=cvars.tone_down.value,
                 noise_blend=cvars.tone_noise_blend.value,
             ) if cvars.tone_curve.value else None
+            denoiser = Denoiser(**{
+                setting.name: getattr(cvars, f"flt_{setting.name}").value
+                for setting in fields(Denoiser)
+            }) if cvars.flt_enable.value else None
             self.trace_view(
                 refdef, 2, all_primary=True, sun=self._frame_sun(),
                 exposure=max(-8.0, min(8.0, cvars.exposure.value)),
@@ -980,6 +1021,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 preview_lamp=False,
                 bloom=bloom,
                 tone_curve=tone_curve,
+                denoiser=denoiser,
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")

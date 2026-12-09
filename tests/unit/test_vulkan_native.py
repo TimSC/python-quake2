@@ -280,3 +280,16 @@ def test_surface_is_translucent_follows_the_resolved_material_kind() -> None:
     # No material definition: the transparent flag decides, as before.
     assert renderer.surface_is_translucent(surface("textures/none.wal", trans))
     assert not renderer.surface_is_translucent(surface("textures/none.wal", 0))
+
+
+def test_native_renderer_registers_q2rtx_denoiser_cvars_with_its_defaults() -> None:
+    from quake2.client.renderer.vulkan.world import Denoiser
+
+    registered = {cvar: (value, flags) for _, cvar, value, flags in native.CVARS}
+    assert registered["flt_enable"] == ("1", 0)
+    for setting in fields(Denoiser):
+        value, flags = registered[f"flt_{setting.name}"]
+        assert float(value) == setting.default
+        assert flags == 0
+    # flt_enable replaces the preview's rtx_denoise in vkpt.
+    assert "rtx_denoise" not in registered

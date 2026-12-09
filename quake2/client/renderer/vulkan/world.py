@@ -4,9 +4,10 @@ import math
 import struct
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from enum import IntEnum
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -72,16 +73,26 @@ DISPLAY_ROW = SUN_ROW + 2
 POST_ROW = DISPLAY_ROW + 1
 TONE_ROW = POST_ROW + 1
 STYLE_ROW = TONE_ROW + 3
+PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
+FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
+FILTER_ROWS = 7
+FRAME_ROWS = FILTER_ROW + FILTER_ROWS
 TONE_BUFFER_WORDS = 128 + 129 + 1
-FRAME_BYTES = (STYLE_ROW + MAX_LIGHTSTYLES // 4) * 16
+FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
 SURFACE_VECTORS = 7
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-SPATIAL_BYTES_PER_PIXEL = 32  # two banks of packed lighting and variance
-SPATIAL_PASSES = (1, 2, 3, 4, 5, 6)  # seed, four wavelet passes, composite
+# With the denoiser, each traced frame keeps twelve vec4 rows per pixel (see
+# asvgf.comp), then one vec4 per 3x3 gradient stratum.
+DENOISE_FRAME_BYTES_PER_PIXEL = 12 * 16
+DENOISE_STRATUM_BYTES = 16
+# The denoiser's own images: four vec4 rows per pixel and five per stratum.
+DENOISE_SCRATCH_BYTES_PER_PIXEL = 4 * 16
+DENOISE_SCRATCH_BYTES_PER_STRATUM = 5 * 16
+GRADIENT_DOWNSCALE = 3
 SUBPIXEL_JITTER = (
     (-3 / 8, -1 / 8), (1 / 8, 3 / 8), (3 / 8, -3 / 8), (-1 / 8, 1 / 8),
     (3 / 8, 1 / 8), (-1 / 8, -3 / 8), (-3 / 8, 3 / 8), (1 / 8, -1 / 8),
@@ -252,7 +263,7 @@ def _frame_data(
     lights: Sequence[DynamicLight],
     preview_lamp: bool = True,
 ) -> np.ndarray:
-    frame = np.zeros((STYLE_ROW + MAX_LIGHTSTYLES // 4, 4), dtype="<f4")
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -360,6 +371,87 @@ def _world_data(
     return triangles, np.concatenate(texels)
 
 
+@dataclass(frozen=True, slots=True)
+class Denoiser:
+    """Q2RTX's A-SVGF settings: its flt_* cvars, with Q2RTX's defaults.
+    asvgf.comp reads them in this order."""
+
+    antilag_hf: float = 1.0
+    antilag_lf: float = 0.2
+    antilag_spec: float = 2.0
+    antilag_spec_motion: float = 0.004
+    atrous_depth: float = 0.5
+    atrous_deflicker_lf: float = 2.0
+    atrous_hf: float = 4.0
+    atrous_lf: float = 4.0
+    atrous_spec: float = 3.0
+    atrous_lum_hf: float = 16.0
+    atrous_normal_hf: float = 64.0
+    atrous_normal_lf: float = 8.0
+    atrous_normal_spec: float = 1.0
+    min_alpha_color_hf: float = 0.02
+    min_alpha_color_lf: float = 0.01
+    min_alpha_color_spec: float = 0.01
+    min_alpha_moments_hf: float = 0.01
+    scale_hf: float = 1.0
+    scale_lf: float = 1.0
+    scale_spec: float = 1.0
+    temporal_hf: float = 1.0
+    temporal_lf: float = 1.0
+    temporal_spec: float = 1.0
+    show_gradients: float = 0.0
+    fixed_albedo: float = 0.0
+
+    def write(self, frame: np.ndarray) -> None:
+        values = astuple(self)
+        frame[FILTER_ROW:FILTER_ROW + FILTER_ROWS].reshape(-1)[:len(values)] = values
+
+    def temporal(self) -> tuple[float, float, float]:
+        """The settings whose change invalidates the history, as Q2RTX's
+        temporal_cvar_changed."""
+        return self.temporal_hf, self.temporal_lf, self.temporal_spec
+
+
+@dataclass(frozen=True, slots=True)
+class DenoisePass:
+    """One denoiser dispatch: its asvgf.comp specialization (or world.comp's
+    gradient shading when None) and whether it runs over 3x3 strata."""
+
+    variant: int | None
+    low_resolution: bool
+
+
+# Q2RTX's order (vkpt_asvgf_gradient_reproject, the lighting passes, then
+# vkpt_asvgf_filter): the gradient samples, their shading, the gradient image
+# and its seven a-trous iterations, the temporal filter, the LF downsample,
+# then the LF and HF a-trous iterations in turn. The last HF one composites.
+DENOISE_PASSES = (
+    DenoisePass(0, True),
+    DenoisePass(None, True),
+    DenoisePass(1, True),
+    *(DenoisePass(2 + iteration, True) for iteration in range(7)),
+    DenoisePass(9, False),
+    DenoisePass(10, True),
+    *(
+        stage
+        for iteration in range(4)
+        for stage in (DenoisePass(11 + iteration, True), DenoisePass(15 + iteration, False))
+    ),
+)
+
+
+def _denoise_history_valid(frame: np.ndarray, previous: np.ndarray) -> bool:
+    """Whether the denoiser may reproject the previous frame. Q2RTX keeps
+    its history through lighting changes, which its gradients detect, and
+    rejects disoccluded surfaces pixel by pixel. Toggling reflections changes
+    what the history holds, and camera cuts start afresh as for the other
+    modes."""
+    if frame[MATERIAL_ROW, 1] != previous[MATERIAL_ROW, 1]:
+        return False
+    delta = frame[0, :3] - previous[0, :3]
+    return bool(np.dot(delta, delta) <= 64**2 and np.dot(frame[1, :3], previous[1, :3]) >= 0.85)
+
+
 class HistoryMode(IntEnum):
     """Match the history mode read by the world compute shader."""
 
@@ -377,7 +469,8 @@ def _history_mode(
 ) -> HistoryMode:
     if (frame[MATERIAL_ROW, 1] != previous[MATERIAL_ROW, 1]
             or not np.array_equal(frame[SKY_ROW:DISPLAY_ROW], previous[SKY_ROW:DISPLAY_ROW])
-            or not np.array_equal(frame[STYLE_ROW:], previous[STYLE_ROW:])):
+            or not np.array_equal(frame[STYLE_ROW:PREVIOUS_STYLE_ROW],
+                                  previous[STYLE_ROW:PREVIOUS_STYLE_ROW])):
         return HistoryMode.RESET
     if frame[2, 3] != previous[2, 3] or not np.array_equal(
         frame[4:HISTORY_ROW],
@@ -428,7 +521,9 @@ class WorldTracer:
         self.upscale_groups: tuple[int, int, int] | None = None
         self.bloom_groups: tuple[int, int, int] | None = None
         self.tone_enabled = False
-        self.spatial_passes = []
+        self.denoise_passes: list[tuple[tuple[Any, Any, Any], ...]] = []
+        self.low_groups = (1, 1, 1)
+        self.previous_denoiser: Denoiser | None = None
         self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
@@ -474,11 +569,14 @@ class WorldTracer:
         regions: dict[int, EmissiveRegion | None] = {}
         for index in np.flatnonzero(surfaces[:len(mesh.indices), 0, 3] > 0):
             surface = surfaces[index]
-            offset, width, height = map(int, surface[4, :3].view("<u4"))
-            if width:
+            offset, texture_width, texture_height = map(int, surface[4, :3].view("<u4"))
+            if texture_width:
                 if offset not in regions:
-                    pixels = texels[offset:offset + width * height].view(np.uint8)
-                    regions[offset] = emissive_region(pixels.reshape(height, width, 4))
+                    end = offset + texture_width * texture_height
+                    pixels = texels[offset:end].view(np.uint8)
+                    regions[offset] = emissive_region(
+                        pixels.reshape(texture_height, texture_width, 4)
+                    )
                 textured_lights[int(index)] = (surface[1:3], regions[offset])
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
@@ -588,6 +686,7 @@ class WorldTracer:
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
+        self.asvgf_shader = (shaders / "asvgf.spv").read_bytes()
         self.bloom_shader = shaders / "bloom.spv"
         self.tone_shader = shaders / "tone_curve.spv"
         self.exposure_shader = (shaders / "exposure.spv").read_bytes()
@@ -634,7 +733,7 @@ class WorldTracer:
         output_size = output_size or (width, height)
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
                 and bloom == (self.bloom_groups is not None)
-                and tone_curve == self.tone_enabled and denoise == bool(self.spatial_passes)
+                and tone_curve == self.tone_enabled and denoise == bool(self.denoise_passes)
                 and self.bound_textures is self.textures):
             return
         if min(width, height, *output_size) <= 0:
@@ -645,8 +744,18 @@ class WorldTracer:
         history_stride = HISTORY_BYTES_PER_PIXEL
         if self.has_specular:
             history_stride += REFLECTION_BYTES_PER_PIXEL
-        history_size = width * height * history_stride
         groups = (math.ceil(width / 8), math.ceil(height / 8), 1)
+        grad_width = math.ceil(width / GRADIENT_DOWNSCALE)
+        grad_height = math.ceil(height / GRADIENT_DOWNSCALE)
+        strata = grad_width * grad_height
+        low_groups = (math.ceil(grad_width / 8), math.ceil(grad_height / 8), 1)
+        history_size = width * height * history_stride
+        scratch_size = 0
+        if denoise:
+            history_size = width * height * DENOISE_FRAME_BYTES_PER_PIXEL
+            history_size += strata * DENOISE_STRATUM_BYTES
+            scratch_size = width * height * DENOISE_SCRATCH_BYTES_PER_PIXEL
+            scratch_size += strata * DENOISE_SCRATCH_BYTES_PER_STRATUM
         upscaling = output_size != (width, height)
         output_pixels = output_size[0] * output_size[1]
         quarter_width, quarter_height = math.ceil(width / 4), math.ceil(height / 4)
@@ -658,9 +767,8 @@ class WorldTracer:
         if tone_curve:
             low_size += 4 * TONE_BUFFER_WORDS
         upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
-        spatial_size = width * height * SPATIAL_BYTES_PER_PIXEL if denoise else 0
         output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
-        largest_buffer = max(history_size, upscale_size, low_size, spatial_size)
+        largest_buffer = max(history_size, upscale_size, low_size, scratch_size)
         if largest_buffer > self.properties.limits.maxStorageBufferRange or any(
             max(groups[axis], output_groups[axis])
             > self.properties.limits.maxComputeWorkGroupCount[axis]
@@ -696,19 +804,27 @@ class WorldTracer:
             sets: tuple[tuple[Buffer, ...], ...] = (
                 (*storage, history[0], history[1]), (*storage, history[1], history[0]),
             )
-            spatial_passes = []
+            denoise_passes = []
             if denoise:
-                scratch = resources.enter_context(allocate_buffer(device, spatial_size, usage))
-                # Binding 10 holds the two lighting banks in the denoiser's
-                # sets and the display output in the later postprocess sets.
-                spatial_passes = create_query_pipelines(
+                # Nothing needs clearing: a new size starts without history,
+                # and each frame writes every row the next one reads.
+                scratch = resources.enter_context(allocate_buffer(device, scratch_size, usage))
+                # Binding 10 holds the denoiser's images in its sets and the
+                # display output in the later postprocess sets.
+                denoise_passes = create_query_pipelines(
                     device,
                     resources,
                     self.scene,
-                    (self.resolve_shader,) * len(SPATIAL_PASSES),
+                    tuple(
+                        self.trace_shader if stage.variant is None else self.asvgf_shader
+                        for stage in DENOISE_PASSES
+                    ),
                     tuple((*storage_set, scratch) for storage_set in sets),
                     reflections=self.has_specular,
-                    variants=dict(enumerate(SPATIAL_PASSES)),
+                    variants={
+                        index: 1 if stage.variant is None else stage.variant
+                        for index, stage in enumerate(DENOISE_PASSES)
+                    },
                 )
             if upscaling:
                 display = [
@@ -744,8 +860,9 @@ class WorldTracer:
         self.output = output
         self.history = history
         self.passes = passes
-        self.spatial_passes = spatial_passes
+        self.denoise_passes = denoise_passes
         self.groups = groups
+        self.low_groups = low_groups
         self.upscale_groups = output_groups if upscaling else None
         self.bloom_groups = bloom_groups if bloom else None
         self.tone_enabled = tone_curve
@@ -1106,13 +1223,15 @@ class WorldTracer:
         preview_lamp: bool = True,
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
+        denoiser: Denoiser | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
-        output_size), finished when this returns."""
+        output_size), finished when this returns. With denoise, denoiser
+        gives the filter's settings (Q2RTX's defaults if None)."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
-                or denoise != bool(self.spatial_passes)):
+                or denoise != bool(self.denoise_passes)):
             self.resize(self.width, self.height, output_size=self.output_size,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         auto_exposure = auto_exposure and not tone_enabled
@@ -1144,29 +1263,51 @@ class WorldTracer:
             frame[POST_ROW, 2:] = lower, upper
         if tone_curve is not None:
             tone_curve.write(frame, 0.0)
-        styles = frame[STYLE_ROW:].reshape(-1)
+        styles = frame[STYLE_ROW:PREVIOUS_STYLE_ROW].reshape(-1)
         for style in self.light_style_ids:
             white = (
                 lightstyles[style].white if lightstyles is not None and style < len(lightstyles)
                 else 1.0
             )
             styles[style] = min(2.0, max(0.0, white))
+        previous = (
+            np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
+            if self.previous_frame is not None else None
+        )
+        denoise_history = False
+        if denoise:
+            denoiser = denoiser or Denoiser()
+            denoiser.write(frame)
+            denoise_history = (
+                previous is not None and _denoise_history_valid(frame, previous)
+                and (self.previous_denoiser is None
+                     or denoiser.temporal() == self.previous_denoiser.temporal())
+            )
+        # Gradient samples choose lights by the previous frame's styles, as
+        # Q2RTX's prev_lightstyles; without history, by the current ones.
+        frame[PREVIOUS_STYLE_ROW:FILTER_ROW] = (
+            previous[STYLE_ROW:PREVIOUS_STYLE_ROW] if previous is not None and denoise_history
+            else frame[STYLE_ROW:PREVIOUS_STYLE_ROW]
+        )
         frame_data = frame.tobytes()
         stationary = (
             not instances_changed and not lighting_changed and frame_data == self.previous_frame
         )
         if not stationary or self.history_count < HISTORY_LIMIT:
-            if self.previous_frame is not None:
-                previous = np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
+            if previous is not None:
                 # Moved brushes and model lights can invalidate the lighting
                 # far beyond their silhouettes. Animated aliases alone can
                 # reuse a short history through the surface-guide checks.
-                mode = (
-                    HistoryMode.RESET if lighting_changed else _history_mode(
-                        frame, previous, denoise or self.upscale_groups is not None,
+                # The denoiser's gradients find such changes themselves.
+                if denoise:
+                    mode = HistoryMode.REPROJECT if denoise_history else HistoryMode.RESET
+                elif lighting_changed:
+                    mode = HistoryMode.RESET
+                else:
+                    mode = _history_mode(
+                        frame, previous, self.upscale_groups is not None,
                         instances_changed=instances_changed,
                     )
-                )
                 if self.upscale_groups is not None and mode == HistoryMode.STATIC:
                     mode = HistoryMode.REPROJECT
                 if instances_changed and denoise and not np.array_equal(frame[:4], previous[:4]):
@@ -1183,8 +1324,10 @@ class WorldTracer:
             postprocess: tuple[ComputePass, ...] = ()
             if denoise:
                 postprocess = tuple(
-                    (spatial_pass, self.groups)
-                    for spatial_pass in self.spatial_passes[self.history_buffer]
+                    (stage_pass, self.low_groups if stage.low_resolution else self.groups)
+                    for stage, stage_pass in zip(
+                        DENOISE_PASSES, self.denoise_passes[self.history_buffer], strict=True
+                    )
                 )
                 resolve = None
             if self.bloom_groups is not None:
@@ -1233,6 +1376,7 @@ class WorldTracer:
                 geometry.resources.close()
             self.retired_aliases.clear()
             self.previous_frame = frame_data
+            self.previous_denoiser = denoiser
             self.history_count = self.history_count + 1 if stationary else 1
             self.history_buffer = 1 - self.history_buffer
             self.sample_index = (self.sample_index + 1) % 65536
