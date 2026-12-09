@@ -113,7 +113,7 @@ def test_alias_surfaces_carry_the_pose_radiance() -> None:
     for radiance in (0.0, 2.5):
         pose = alias_shadow(Entity(), header)
         pose.radiance = radiance
-        records = np.frombuffer(alias_surfaces(pose, texture, 6), "<f4").reshape(-1, 6, 4)
+        records = np.frombuffer(alias_surfaces(pose, texture, 7), "<f4").reshape(-1, 7, 4)
         np.testing.assert_allclose(records[:, 0, 3], radiance)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
 
@@ -125,9 +125,9 @@ def test_geometry_rebuilds_its_surfaces_when_the_radiance_changes() -> None:
     texture = AliasTexture((1, 2, 3), (0, 0, 0), (0, 0, 0), Material())
     with ExitStack() as resources:
         geometry = AliasGeometry(pose.mesh, resources, None, None, 0, pose.vertices)
-        first = geometry.surfaces(pose, texture, 6)
+        first = geometry.surfaces(pose, texture, 7)
         # The same radiance reuses the packed records.
-        assert geometry.surfaces(pose, texture, 6) is first
+        assert geometry.surfaces(pose, texture, 7) is first
         pose.radiance = 3.0
-        assert geometry.surfaces(pose, texture, 6) != first
-        assert geometry.surfaces(pose, texture, 6) == geometry.surfaces(pose, texture, 6)
+        assert geometry.surfaces(pose, texture, 7) != first
+        assert geometry.surfaces(pose, texture, 7) == geometry.surfaces(pose, texture, 7)

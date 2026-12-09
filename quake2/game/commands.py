@@ -51,7 +51,7 @@ from quake2.shared.infostring import value_for_key
 from quake2.shared.limits import CS_ITEMS
 from quake2.shared.movement import PMF_DUCKED, PMF_TIME_TELEPORT
 from quake2.shared.text import caseless_equal, parse_float, parse_int
-from quake2.shared.vectors import ORIGIN
+from quake2.shared.vectors import ORIGIN, to_short
 
 if TYPE_CHECKING:
     from quake2.game.main import Game
@@ -544,12 +544,14 @@ def cmd_playerlist(game: "Game", ent: Edict) -> None:
 
 
 def cmd_teleport(game: "Game", ent: Edict) -> None:
-    """teleport x y z: there, telefragging what's there."""
+    """teleport x y z [pitch yaw roll]: there, telefragging what's there,
+    and looking that way when the angles are given (else the view keeps its
+    angles)."""
     if not ent or _cheats_refused(game, ent):
         return
     gi = game.gi
-    if gi.argc() != 4:
-        _print(game, ent, "Usage: teleport x y z\n")
+    if gi.argc() not in (4, 7):
+        _print(game, ent, "Usage: teleport x y z [pitch yaw roll]\n")
         return
     # unlinked, so it doesn't touch anything on the way (linkentity puts it
     # back in the first free slot)
@@ -561,6 +563,14 @@ def cmd_teleport(game: "Game", ent: Edict) -> None:
     vectors.vector_clear(ent.velocity)
     ent.client.ps.pmove.pm_time = 20
     ent.client.ps.pmove.pm_flags |= PMF_TIME_TELEPORT
+    if gi.argc() == 7:
+        # as a teleporter turns the view: the delta from the client's own
+        # angles to the ones asked for
+        client = ent.client
+        for i in range(3):
+            angle = parse_float(gi.argv(4 + i))
+            client.ps.pmove.delta_angles[i] = to_short(
+                vectors.angle_to_short(angle - client.resp.cmd_angles[i]))
     # the client works out the view angles again
     vectors.vector_clear(ent.s.angles)
     vectors.vector_clear(ent.client.ps.viewangles)

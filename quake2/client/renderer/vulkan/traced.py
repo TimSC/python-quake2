@@ -4,6 +4,7 @@ level into a WorldTracer, the rtx_* cvars, and tracing a refdef's view."""
 
 from collections.abc import Sequence
 from contextlib import ExitStack
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,12 @@ from quake2.client.renderer.gl3.entities import rotation_zyx
 from quake2.client.renderer.light import dynamic_lights
 from quake2.client.renderer.mesh import SHELLS, select_part_skin, select_skin
 from quake2.client.renderer.shared import ImageType, ModelType
-from quake2.client.renderer.vulkan.alias import AliasShadow, alias_shadow, part_shadows
+from quake2.client.renderer.vulkan.alias import (
+    AliasShadow,
+    alias_shadow,
+    part_shadows,
+    view_weapon_pose,
+)
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
 from quake2.client.renderer.vulkan.explosions import (
     entity_alpha,
@@ -32,6 +38,7 @@ from quake2.client.renderer.vulkan.materials import (
 from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, load_sky_obj
 from quake2.client.renderer.vulkan.world import (
     Bloom,
+    Bounces,
     BrushInstance,
     Denoiser,
     PreviewCamera,
@@ -73,6 +80,15 @@ def brush_instance(entity: Entity, name: str) -> BrushInstance:
     matrix = rotation_zyx(yaw, pitch, roll)
     matrix[3, :3] = entity.origin
     return BrushInstance(name, matrix.T[:3].tolist())
+
+
+@dataclass(frozen=True, slots=True)
+class ViewWeapon:
+    """How the view weapon is drawn: r_gunfov (vertical, below zero the
+    view's) and hand (0 right, 1 left, 2 hidden)."""
+
+    gun_fov: float
+    hand: int
 
 
 def refdef_camera(refdef: RefDef) -> PreviewCamera:
@@ -289,10 +305,12 @@ class TracedWorld:
         return instances
 
     def _alias_shadows(self, refdef: RefDef, color_mode: float,
-                       all_primary: bool = False) -> list[AliasShadow]:
+                       all_primary: bool = False,
+                       weapon: ViewWeapon | None = None) -> list[AliasShadow]:
         """The opaque models to trace: as shadows (rtx_alias_shadows), in
         colour (color_mode 1), and seen by the camera (2; all_primary: every
-        one, even the bright ones GL3 would draw)."""
+        one, even the bright ones GL3 would draw). With weapon, the view
+        weapon is traced too, as Q2RTX's."""
         if not (
             (self.alias_shadows.value or color_mode)
             and self.cvars.r_drawentities.value
@@ -310,7 +328,13 @@ class TracedWorld:
             explosion = is_explosion_model(model.name or "")
             untraced = UNTRACED_ALIAS_FLAGS if not explosion else (
                 RF_VIEWERMODEL | RF_WEAPONMODEL | SHELLS)
-            if entity.flags & untraced:
+            is_weapon = bool(entity.flags & RF_WEAPONMODEL)
+            if is_weapon:
+                # a shell or a see-through weapon stays with the raster drawing
+                if (weapon is None or color_mode < 2 or weapon.hand == 2
+                        or entity.flags & (SHELLS | RF_TRANSLUCENT)):
+                    continue
+            elif entity.flags & untraced:
                 continue
             header = model.extra_data
             see_through = False
@@ -338,9 +362,11 @@ class TracedWorld:
             # the camera sees the traced model only if all of it is traced
             primary = bool(
                 color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
-                and (all_primary or not bright) and not see_through
+                and (all_primary or not bright or is_weapon) and not see_through
                 and all(skin is not self.notexture for _, skin in pieces)
             )
+            if is_weapon and not primary:
+                continue
             for pose, skin in pieces:
                 # GL3 uses skin RGB for opaque MD2s even when a PCX
                 # palette contains transparent padding.
@@ -348,7 +374,11 @@ class TracedWorld:
                     pose.skin = skin.name
                     pose.entity_id = id(entity)
                     pose.primary = primary
-                if pose.skin or self.alias_shadows.value:
+                if is_weapon:
+                    assert weapon is not None
+                    view_weapon_pose(pose, refdef, weapon.gun_fov, weapon.hand == 1)
+                    poses.append(pose)
+                elif pose.skin or self.alias_shadows.value:
                     poses.append(pose)
         return poses
 
@@ -362,9 +392,12 @@ class TracedWorld:
         tone_curve: ToneCurve | None = None,
         denoiser: Denoiser | None = None,
         refraction: Refraction | None = None,
+        bounces: Bounces | None = None,
+        weapon: ViewWeapon | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
-        With a denoiser, it sets the filter and the denoise cvar is unused."""
+        With a denoiser, it sets the filter and the denoise cvar is unused.
+        With weapon, the view weapon is traced (else the raster draws it)."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
@@ -382,7 +415,7 @@ class TracedWorld:
             denoise=denoise,
             reflections=bool(self.reflections.value),
             brushes=self._brush_instances(refdef, tracer),
-            aliases=self._alias_shadows(refdef, color_mode, all_primary),
+            aliases=self._alias_shadows(refdef, color_mode, all_primary, weapon),
             sky_time=refdef.time,
             sun=sun,
             exposure=exposure,
@@ -394,4 +427,5 @@ class TracedWorld:
             tone_curve=tone_curve,
             denoiser=denoiser,
             refraction=refraction,
+            bounces=bounces,
         )

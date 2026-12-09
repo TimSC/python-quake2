@@ -15,11 +15,14 @@ from quake2.client.renderer.vulkan.alias import (
     AliasTexture,
     alias_mesh,
     alias_shadow,
+    AliasShadow,
+    TracedMesh,
     alias_surfaces,
     part_shadows,
+    view_weapon_pose,
 )
 from quake2.client.renderer.vulkan.materials import Material, MaterialKind
-from quake2.client.scene import Entity
+from quake2.client.scene import Entity, RefDef
 from tests.q2data.builders import cube_model, md3_model
 
 
@@ -72,7 +75,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     points = positions[model.glcmds_xyz[triangles]]
     material = Material(base_factor=2.0, bump_scale=0.5, emissive_factor=0.2)
     texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
-    for stride in (6, 7):
+    for stride in (7, 8):
         records = np.frombuffer(alias_surfaces(pose, texture, stride), "<f4")
         records = records.reshape(-1, stride, 4)
         uv = np.einsum("ijk,ilk->ijl", points, records[:, 1:3, :3])
@@ -91,7 +94,9 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
         )
         np.testing.assert_allclose(records[:, 5, 3], 0.5)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
-        if stride == 7:
+        # the cube's vertices have normals of their own: each corner's is set
+        assert np.all(records[:, -1, :3].view("<u4") != 0)
+        if stride == 8:
             np.testing.assert_allclose(records[:, 6, 0], material.specular_factor)
             np.testing.assert_allclose(records[:, 6, 1], material.metalness_factor)
             np.testing.assert_allclose(records[:, 6, 2], material.roughness_override)
@@ -406,3 +411,72 @@ def test_an_md3s_meshes_are_traced_by_their_materials(
 
     assert [pose.skin for pose in poses] == traced
     assert all(pose.primary is primary for pose in poses)
+
+
+def _weapon_pose(points: list[list[float]], origin: list[float]) -> AliasShadow:
+    transform = [[1.0, 0.0, 0.0, origin[0]], [0.0, 1.0, 0.0, origin[1]],
+                 [0.0, 0.0, 1.0, origin[2]]]
+    mesh = TracedMesh(np.zeros((0, 3), "<u4"), np.zeros((0, 3, 2), "<f4"))
+    return AliasShadow(mesh, np.asarray(points, "<f4").tobytes(), transform)
+
+
+def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
+    # Looking along +x from (10, 20, 30); a point 8 ahead, 2 left and 1 up.
+    refdef = RefDef(width=100, height=100, fov_x=90.0, fov_y=90.0,
+                    vieworg=np.array([10.0, 20.0, 30.0]))
+    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    view_weapon_pose(pose, refdef, 90.0, mirror=False)
+    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    np.testing.assert_allclose(world, [[18.0, 22.0, 31.0]], atol=1e-5)
+    assert pose.weapon and pose.transform[0] == [1.0, 0.0, 0.0, 0.0]
+
+    # A narrower gun field of view draws it larger: the sideways and upward
+    # offsets grow by tan(45) / tan(30), as Q2RTX's create_viewweapon_matrix.
+    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    view_weapon_pose(pose, refdef, 60.0, mirror=False)
+    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    grow = 1.0 / np.tan(np.radians(30.0))
+    np.testing.assert_allclose(world, [[18.0, 20.0 + 2.0 * grow, 30.0 + grow]], atol=1e-4)
+
+    # The left hand mirrors it across the view.
+    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    view_weapon_pose(pose, refdef, -1.0, mirror=True)
+    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    np.testing.assert_allclose(world, [[18.0, 18.0, 31.0]], atol=1e-5)
+
+
+def _octahedral_decode(words: np.ndarray) -> np.ndarray:
+    """world.comp's vertex_normal: unpackSnorm2x16, then the octahedron."""
+    xy = np.stack([(words & 0xFFFF).astype(np.uint16).view(np.int16),
+                   (words >> 16).astype(np.uint16).view(np.int16)], axis=-1) / 32767.0
+    xy = np.clip(xy, -1.0, 1.0)
+    z = 1.0 - np.abs(xy).sum(axis=-1)
+    below = z < 0.0
+    folded = (1.0 - np.abs(xy[..., ::-1])) * np.where(xy >= 0.0, 1.0, -1.0)
+    xy = np.where(below[..., None], folded, xy)
+    n = np.concatenate([xy, z[..., None]], axis=-1)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+
+def test_vertex_normals_ride_in_the_last_row() -> None:
+    from quake2.client.renderer.vulkan.alias import octahedral
+
+    directions = np.array([[0, 0, 1], [0, 0, -1], [1, 0, 0], [0.6, -0.8, 0],
+                           [0.3, 0.4, -0.866]], np.float32)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    words = octahedral(directions)
+    assert np.all(words != 0)  # 0 is no normal
+    np.testing.assert_allclose(_octahedral_decode(words), directions, atol=1e-3)
+
+    # An MD3's normals, by each triangle's corners: the top faces up.
+    model = _mesh_model()
+    top = part_shadows(Entity(), model)[0]
+    assert top.normals is not None
+    material = Material()
+    texture = AliasTexture((1, 16, 16), (0, 0, 0), (0, 0, 0), material)
+    for stride in (7, 8):
+        records = np.frombuffer(alias_surfaces(top, texture, stride), "<f4")
+        corners = records.reshape(-1, stride, 4)[:, -1, :3].view("<u4")
+        np.testing.assert_allclose(_octahedral_decode(corners),
+                                   top.normals[top.mesh.indices], atol=1e-3)
+        np.testing.assert_allclose(_octahedral_decode(corners)[..., 2], 1.0, atol=1e-3)

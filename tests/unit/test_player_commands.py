@@ -207,3 +207,37 @@ def test_players_and_kill(game, monkeypatch):
     game.you.client.respawn_time = 4.0
     game.run("kill")
     assert died == [100000] and game.main.game.means_of_death == MOD_SUICIDE
+
+
+def test_teleport_places_the_player_and_may_turn_the_view(game):
+    from quake2.game import utils
+    from quake2.shared.movement import PMF_TIME_TELEPORT
+
+    linked = []
+    game.monkeypatch.setattr(game.main.game.gi, "unlinkentity", lambda ent: linked.append("out"),
+                             raising=False)
+    game.monkeypatch.setattr(game.main.game.gi, "linkentity", lambda ent: linked.append("in"),
+                             raising=False)
+    game.monkeypatch.setattr(utils, "kill_box", lambda g, ent: True)
+    you = game.you
+    you.velocity = np.array([5.0, 0.0, 0.0])
+    you.s.angles = np.array([1.0, 2.0, 3.0])
+    client = you.client
+    client.v_angle = np.array([1.0, 2.0, 3.0])
+    client.ps.viewangles = np.array([1.0, 2.0, 3.0])
+    client.ps.pmove.delta_angles = [11, 22, 33]
+    client.ps.pmove.pm_time = 0
+    client.resp.cmd_angles = np.array([0.0, 90.0, 0.0])
+
+    assert game.run("teleport", "1") == ["Usage: teleport x y z [pitch yaw roll]\n"]
+    assert game.run("teleport", "10", "20", "30") == []
+    np.testing.assert_array_equal(you.s.origin, [10, 20, 40])  # 10 above, as Q2RTX's
+    assert not you.velocity.any() and not client.v_angle.any() and not you.s.angles.any()
+    assert client.ps.pmove.pm_flags & PMF_TIME_TELEPORT and linked == ["out", "in"]
+    assert client.ps.pmove.delta_angles == [11, 22, 33]  # the view keeps its angles
+
+    # With angles, the delta takes the view from the client's angles to them,
+    # as a teleporter's does.
+    assert game.run("teleport", "0", "0", "0", "-10", "135", "0") == []
+    # in 65536ths of a turn: -10 and 135 - 90 degrees
+    assert client.ps.pmove.delta_angles == [-1820, 8192, 0]

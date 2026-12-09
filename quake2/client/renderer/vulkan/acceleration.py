@@ -192,6 +192,9 @@ class TriangleInstance:
     surface_offset: int
     transform: list[list[float]]
     visibility_mask: int = 0x03
+    # The instance's shader binding table offset, which ray queries don't
+    # use: world.comp reads it as the instance's flags (see INSTANCE_WEAPON).
+    flags: int = 0
 
 
 def instance_data(device: ComputeDevice, instance: TriangleInstance) -> bytes:
@@ -201,6 +204,7 @@ def instance_data(device: ComputeDevice, instance: TriangleInstance) -> bytes:
         transform=vk.VkTransformMatrixKHR(matrix=instance.transform),
         mask=instance.visibility_mask,
         instanceCustomIndex=instance.surface_offset,
+        instanceShaderBindingTableRecordOffset=instance.flags,
         accelerationStructureReference=instance.address,
     )
     return bytes(vk.ffi.buffer(vk.ffi.addressof(packed)))

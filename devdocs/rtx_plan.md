@@ -1282,6 +1282,73 @@ done
     `cheats 1`) water and glass reflect and refract, and with
     `pt_reflect_refract 0` draw opaque; the validation layer reports
     nothing.
+- **Bounce rays (`pt_num_bounce_rays`).** Q2RTX's indirect lighting
+  settings (`indirect_lighting.rgen`), as `Bounces` in `world.py` and a
+  `bounce_settings` row in `world.comp`:
+  - `pt_num_bounce_rays` (default 1, archived, as Q2RTX's): 0 traces no
+    bounce light and no specular bounce ray (the direct specular stays);
+    0.5 traces the diffuse bounce on every other row, alternating each
+    frame, at twice the weight, and no specular ray (Q2RTX's "low", whose
+    half-resolution pass has roughness 1 and no metal); 1 is the diffuse
+    bounce and the reflected ray; 2 adds Q2RTX's second diffuse bounce,
+    from the first bounce's hit (and the reflected ray's) around its
+    geometric normal. Other values are rounded into 0 to 2, as C's
+    `round`.
+  - The bounces' hits are lit as Q2RTX's: the first by the polygon lights,
+    the dynamic lights (`pt_indirect_dyn_lights` 1) and the sun, the second
+    by the sun only. Both add the emission of surfaces that aren't sampled
+    as polygon lights, with Q2RTX's spotlight term. The first bounce had no
+    dynamic lights or emission before: a change in the look, towards
+    Q2RTX's.
+  - `pt_sun_bounce_range` (2000): the sun's bounce light fades out with
+    the hit's distance, as Q2RTX's `sun_attenuation`.
+  - The port keeps its own sample count (two or four bounce rays a pixel,
+    where Q2RTX traces one ray that is either diffuse or specular). A ray
+    that leaves the map adds the sky, as the first bounce did; Q2RTX's
+    sky polygons are lights, which its diffuse bounces don't count.
+  - Checked: unit tests for the rounding, the row and the cvars; on base1
+    with the validation layer the mean brightness rises 2.8, 8.1, 10.3,
+    10.6 over 0, 0.5, 1, 2, and at 0.5 the even and odd rows match.
+- **Side-by-side with Q2RTX.** Fixed views on base1 in deathmatch
+  (`teleport x y z pitch yaw roll`, which both games now take), the port
+  at Q2RTX's fov 75 and gun fov. Fixed from those comparisons:
+  - *No gamma on the traced view.* Q2RTX applies neither `vid_gamma` nor
+    `intensity` to its 3D view. The port's 2D pass applied both to the
+    traced scene quad, which came out too bright; the quad is now drawn
+    ungraded (`Batch.graded`). This is a deliberate change in what the
+    player sees, towards Q2RTX's; the HUD and console keep the grading.
+  - *The traced view weapon.* As Q2RTX's `AS_FLAG_VIEWER_WEAPON`: the gun
+    is baked into world space with `create_viewweapon_matrix`'s gun-fov
+    scale and the hand mirror (`view_weapon_pose`), and traced under its
+    own mask (`WEAPON_MASK`). Primary rays see it; shadow and bounce rays
+    only from the weapon's own pixels, as Q2RTX's `cl_player_model 2`
+    default. Not ported: the weapon's motion vectors and
+    `flt_grad_weapon` in the denoiser.
+  - *Materials as `get_material`.* Metalness is the normal map's alpha
+    times `metalness_factor`, roughness the base texture's alpha (raised
+    to `roughness_override`), both only with a normal map; CHROME is a
+    mirror only below roughness 0.02. The port forced CHROME to metal,
+    which made the blaster dark.
+  - *Smooth vertex normals.* MD2 normals from `bytedirs`, MD3 normals per
+    frame, lerped, stored octahedral in an eighth surface row; the trace
+    interpolates them with the hit's barycentrics.
+  - Checked: tone-mapped means within about 1 of Q2RTX's at
+    `pt_num_bounce_rays` 1 and 2 (43.7 vs 44.3, 53.1 vs 54.3).
+  - Found, not yet ported (in the order to do them):
+    1. Direct sun specular (`get_sunlight`, `pt_sun_specular` 1), with the
+       sun taken out of what specular rays see (`env_map(dir, true)`).
+       The port's reflected rays see the sun disk instead, and get nothing
+       at `pt_num_bounce_rays` 0, where Q2RTX's metal trim is lit.
+    2. Direct specular from sky lights, MIS-weighted against the
+       specular ray (`pt_specular_mis`); the port skips sky lights.
+    3. Fake specular (`asvgf_atrous.comp`): above
+       `pt_fake_roughness_threshold` (0.2) Q2RTX's specular ray adds
+       nothing and the denoiser derives specular from the LF spherical
+       harmonics. The port traces it, which is noisier.
+    4. Below 1 bounce the port is 1 to 3 darker than Q2RTX (41.4 vs 42.5,
+       50.4 vs 53.6); items 1 and 2 account for most of it.
+    5. A small framing offset between the two views (the port sits a few
+       units lower or pitched), to explain before pixel comparisons.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1335,10 +1402,12 @@ done
       models are traced now (see above); Q2RTX traces them with its own
       `path_tracer_explosion.rahit`, and they are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
-  - *Path tracing.* One diffuse bounce and one mirror-like reflection
-    now. Q2RTX traces a configurable number of bounces (`pt_num_bounce_rays`),
-    splits direct and indirect lighting (`direct_lighting.rgen`,
-    `indirect_lighting.rgen`), and samples by its BRDF (`brdf.glsl`).
+  - *Path tracing.* `pt_num_bounce_rays` is ported (see above). Q2RTX
+    also chooses each bounce ray between diffuse and GGX's visible-normal
+    sampling (`brdf.glsl`, `ImportanceSampleGGX_VNDF`), with
+    `pt_specular_anti_flicker` and `pt_fake_roughness_threshold` weighting
+    the rough reflections, where the port traces its own diffuse rays and
+    reflected ray.
     Also: smooth, animated normals for the models (each vertex's normal,
     lerped, not the face's), and their tangents for normal maps
     (`compute_missing_model_tangents`).

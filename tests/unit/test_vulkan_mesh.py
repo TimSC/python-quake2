@@ -451,12 +451,27 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-4:]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-5:]
     assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
-                    ("water_normal_map", ""), ("transparent_world", "")]
+                    ("water_normal_map", ""), ("transparent_world", ""),
+                    ("bounce_settings", "")]
     assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
     assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
-    assert world.FRAME_ROWS == world.TRANSPARENT_ROW + 2
+    assert world.BOUNCE_ROW == world.TRANSPARENT_ROW + 2
+    assert world.FRAME_ROWS == world.BOUNCE_ROW + 1
+
+
+def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
+    from quake2.client.renderer.vulkan.world import BOUNCE_ROW, FRAME_ROWS, Bounces, bounce_rays
+
+    assert [bounce_rays(value) for value in (-1, 0, 0.25, 0.5, 0.75, 1, 1.5, 2, 7)] == [
+        0, 0, 0, 0.5, 1, 1, 2, 2, 2,
+    ]
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    Bounces().write(frame)
+    np.testing.assert_array_equal(frame[BOUNCE_ROW], [1, 2000, 0, 0])
+    Bounces(rays=2.4, sun_range=0.0).write(frame)
+    assert frame[BOUNCE_ROW, 0] == 2 and frame[BOUNCE_ROW, 1] > 0
 
 
 def test_refraction_settings_are_clamped_into_their_row() -> None:

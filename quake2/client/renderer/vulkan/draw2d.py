@@ -79,6 +79,9 @@ class Batch:
         default_factory=list,
     )
     first: int = 0  # its first vertex in the frame's buffer
+    # False draws the texture as it is, without the 2D drawing's intensity
+    # and gamma: Q2RTX shows its traced view so.
+    graded: bool = True
 
 
 @dataclass(slots=True)
@@ -164,11 +167,12 @@ class Draw2D:
 
     def quad(self, texture: Any, x: float, y: float, width: float, height: float,
              s1: float = 0.0, t1: float = 0.0, s2: float = 1.0, t2: float = 1.0,
-             color: tuple[int, int, int, int] = WHITE) -> None:
-        """A quad of the texture (a Texture), after those already drawn."""
+             color: tuple[int, int, int, int] = WHITE, graded: bool = True) -> None:
+        """A quad of the texture (a Texture), after those already drawn;
+        graded False leaves out the intensity and gamma."""
         last = self.batches[-1] if self.batches else None
-        if not isinstance(last, Batch) or last.texture is not texture:
-            last = Batch(texture)
+        if not isinstance(last, Batch) or last.texture is not texture or last.graded != graded:
+            last = Batch(texture, graded=graded)
             self.batches.append(last)
         last.vertices.extend(
             quad_vertices(x, y, width, height, s1, t1, s2, t2, color),
@@ -242,8 +246,12 @@ class Draw2D:
         vk = self.device.vk
         buffer = self.stream.buffer
         assert buffer is not None
-        constants = struct.pack("<4f", 2.0 / width, 2.0 / height, gamma, intensity)
-        bound = False  # the 2D pipeline, its constants and the quads' buffer
+        constants = {
+            True: struct.pack("<4f", 2.0 / width, 2.0 / height, gamma, intensity),
+            False: struct.pack("<4f", 2.0 / width, 2.0 / height, 1.0, 1.0),
+        }
+        bound = False  # the 2D pipeline and the quads' buffer
+        pushed: bool | None = None  # whose constants are pushed: graded or not
         for item in items:
             if isinstance(item, Warp):
                 self._record_warp(command, item, width, height, target, buffer)
@@ -257,8 +265,11 @@ class Draw2D:
                 continue
             if not bound:
                 self._bind(command, self.pipeline, self.layout, width, height, buffer)
-                self._push(command, self.layout, constants)
                 bound = True
+                pushed = None
+            if pushed != item.graded:
+                self._push(command, self.layout, constants[item.graded])
+                pushed = item.graded
             vk.vkCmdBindDescriptorSets(
                 command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.layout, 0, 1,
                 [item.texture.descriptor], 0, None,

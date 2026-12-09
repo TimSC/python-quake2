@@ -43,6 +43,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // and whether it exists).
     uvec4 water_normal_map;
     uvec4 transparent_world;
+    // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range.
+    vec4 bounce_settings;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -248,12 +250,23 @@ float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 co
 
 const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
-const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 7 : 6;
+// alias.py's SURFACE_ROWS; the stock records leave out the specular row
+const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 8 : 7;
 const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
 
 // The instance masks (world.py's): the camera's rays, the opaque world and
 // models, and Q2RTX's transparent surfaces.
 const uint CAMERA_MASK = 0x01u;
+// The view weapon (alias.py's WEAPON_MASK and INSTANCE_WEAPON, its instance's
+// shader binding table offset): Q2RTX's AS_FLAG_VIEWER_WEAPON. The camera's
+// rays see it, and so do the shadow and bounce rays of the weapon's own
+// pixels (Q2RTX's first-person player model default), not the world's.
+const uint WEAPON_MASK = 0x08u;
+const uint INSTANCE_WEAPON = 1u;
+// whether the last trace hit the view weapon
+bool hit_weapon = false;
+// WEAPON_MASK while shading a pixel of the weapon, for its shadow and bounce rays
+uint viewer_mask = 0u;
 const uint TRANSPARENT_MASK = 0x04u;
 
 // A transparent surface keeps its code (world.py's Transparency), negated,
@@ -473,6 +486,35 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     return normalize(mix(geometric, normalize(mapped), min(descriptor.w, 1.0)));
 }
 
+// A normal packed as alias.py's octahedral does.
+vec3 octahedral_normal(uint word) {
+    vec2 xy = unpackSnorm2x16(word);
+    float z = 1.0 - abs(xy.x) - abs(xy.y);
+    if (z < 0.0) {
+        xy = (1.0 - abs(xy.yx)) * vec2(xy.x >= 0.0 ? 1.0 : -1.0, xy.y >= 0.0 ? 1.0 : -1.0);
+    }
+    return normalize(vec3(xy, z));
+}
+
+// The hit's normal before normal mapping, as Q2RTX's geo_normal: its
+// corners' normals blended by the barycentrics, on the flat normal's side
+// (the triangles' winding needn't agree with the normals). The world's
+// records have none (0): the flat normal.
+vec3 vertex_normal(int surface, vec2 barycentrics, vec3 flat_normal) {
+    uvec3 words = floatBitsToUint(triangles[surface + SURFACE_VECTORS - 1].xyz);
+    if (words.x == 0u) {
+        return flat_normal;
+    }
+    vec3 blended = octahedral_normal(words.x) * (1.0 - barycentrics.x - barycentrics.y)
+                 + octahedral_normal(words.y) * barycentrics.x
+                 + octahedral_normal(words.z) * barycentrics.y;
+    if (dot(blended, blended) < 1e-8) {
+        return flat_normal;
+    }
+    blended = normalize(blended);
+    return dot(blended, flat_normal) < 0.0 ? -blended : blended;
+}
+
 int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distance,
           out vec3 local_point, out vec3 normal, out vec3 geometric, out int cluster) {
     cluster = -1;
@@ -492,6 +534,8 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
     int instance_id = rayQueryGetIntersectionInstanceIdEXT(query, true);
     hit_instance = instance_id;
+    hit_weapon = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true)
+                 == INSTANCE_WEAPON;
     if (instance_offset == 0) {
         cluster = surface_clusters[surface / SURFACE_VECTORS];
     } else if (transparent_world.z != 0u && instance_offset == int(transparent_world.x)) {
@@ -514,7 +558,9 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     geometric = transform * local_geometric;
     cone_footprint(surface, local_geometric, cone_width + cone_spread * distance,
                    abs(dot(geometric, direction)));
-    normal = transform * mapped_normal(surface, local_point, local_geometric);
+    vec3 local_shading = vertex_normal(
+        surface, rayQueryGetIntersectionBarycentricsEXT(query, true), local_geometric);
+    normal = transform * mapped_normal(surface, local_point, local_shading);
     if (dot(geometric, direction) > 0.0) {
         geometric = -geometric;
         normal = -normal;
@@ -525,7 +571,7 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
 bool occluded(vec3 origin, vec3 direction, float limit) {
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          0x02, origin, 0.05, direction, limit);
+                          0x02u | viewer_mask, origin, 0.05, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
@@ -934,6 +980,74 @@ vec3 specular_dynamic_lighting(
     return radiance;
 }
 
+// Whether a hit's emission is sampled as a polygon light (Q2RTX's
+// MATERIAL_FLAG_LIGHT), so a bounce ray must not count it again.
+bool polygon_emitter(int surface) {
+    return surface < world_triangle_count * SURFACE_VECTORS &&
+           floatBitsToUint(triangles[surface + 4].y) != 0u;
+}
+
+// Q2RTX's sun_attenuation: the sun's bounce light fades out towards
+// pt_sun_bounce_range, which keeps distant sunlit hits from adding noise.
+float sun_bounce_attenuation(float distance) {
+    float range = distance / bounce_settings.y;
+    float fade = clamp(1.0 - range * range * range * range, 0.0, 1.0);
+    return fade * fade;
+}
+
+// pt_num_bounce_rays 0.5 traces the diffuse bounce on every other row,
+// alternating each frame, as Q2RTX's half-resolution "low" setting.
+bool bounce_row = true;
+
+// The light a diffuse bounce ray brings back (indirect_lighting.rgen), from
+// bounce first to last. Q2RTX lights the first bounce's hit by the polygon
+// and dynamic lights and the sun, and the second's (with pt_num_bounce_rays
+// 2) by the sun only. Both add the emission of surfaces that aren't sampled
+// as polygon lights, and the second goes out from the first's hit, around
+// its geometric normal.
+vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int last,
+                     inout uint seed) {
+    vec3 throughput = vec3(1.0);
+    vec3 incoming = vec3(0.0);
+    for (int bounce = first; bounce <= last; ++bounce) {
+        if (bounce > first) {
+            direction = cosine_direction(geometric, seed);
+        }
+        float distance;
+        vec3 origin = point + 0.125 * geometric;
+        vec3 local_point, normal;
+        int cluster;
+        int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
+                        geometric, cluster);
+        if (hit == MISS) {
+            incoming += throughput * sky(direction);
+            break;
+        }
+        if (hit < 0) {
+            break;
+        }
+        point = origin + direction * distance;
+        vec3 color = albedo(hit, local_point);
+        if (!polygon_emitter(hit)) {
+            incoming += throughput * emitted_color(hit, local_point, color)
+                      * sqrt(max(0.0, -dot(direction, normal)));
+        }
+        throughput *= color;
+        vec3 light = vec3(0.0);
+        if (bounce == 0) {
+            light += polygon_lighting(point, normal, geometric, cluster, seed)
+                   + dynamic_lighting(point, normal, geometric, SOLID_ANGLE_BOUNCE);
+        }
+        float sun_fade = sun_bounce_attenuation(distance);
+        if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
+            light += sun_color_bounce.w * sun_fade
+                   * sun_lighting(point, normal, geometric, seed);
+        }
+        incoming += throughput * light;
+    }
+    return incoming;
+}
+
 float direct_specular_weight(float roughness) {
     return smoothstep(0.16, 0.20, roughness);
 }
@@ -969,7 +1083,7 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, float roughn
     vec3 local_point, normal, hit_geometric;
     vec3 origin = point + geometric * 0.125;
     int hit_cluster;
-    int hit = trace(origin, direction, 16384.0, 0x03, distance, local_point, normal,
+    int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
                     hit_geometric, hit_cluster);
     if (hit == MISS) {
         return sky_with_sun(direction);
@@ -982,16 +1096,19 @@ vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, float roughn
     vec3 emission = emitted_color(hit, local_point, base);
     // Q2RTX selects between light sampling and GGX sampling for explicit
     // emitters. Otherwise the same emissive hit contributes through both.
-    bool polygon_emitter = hit < world_triangle_count * SURFACE_VECTORS &&
-                           floatBitsToUint(triangles[hit + 4].y) != 0u;
-    float emission_weight = polygon_emitter ? 1.0 - direct_specular_weight(roughness)
-                                            : 1.0 / max(1.0, distance * roughness * 0.02);
+    float emission_weight = polygon_emitter(hit)
+                          ? 1.0 - direct_specular_weight(roughness)
+                          : 1.0 / max(1.0, distance * roughness * 0.02);
     emission *= emission_weight * sqrt(max(0.0, -dot(direction, normal)));
-    return emission + base * max(
-        vec3(0.0), polygon_lighting(hit_point, normal, hit_geometric, hit_cluster, seed)
-                  + dynamic_lighting(hit_point, normal, hit_geometric, SOLID_ANGLE_BOUNCE)
-                  + sun_lighting(hit_point, normal, hit_geometric, seed)
-    );
+    vec3 light = polygon_lighting(hit_point, normal, hit_geometric, hit_cluster, seed)
+               + dynamic_lighting(hit_point, normal, hit_geometric, SOLID_ANGLE_BOUNCE)
+               + sun_lighting(hit_point, normal, hit_geometric, seed);
+    if (bounce_settings.x >= 2.0) {
+        // Q2RTX's second bounce goes on from the reflection's hit too.
+        light += bounce_lighting(hit_point, hit_geometric, cosine_direction(hit_geometric, seed),
+                                 1, 1, seed);
+    }
+    return emission + base * max(vec3(0.0), light);
 }
 
 // the camera's: the angle between pixels, and the primary hit's footprint width
@@ -1007,10 +1124,21 @@ vec4 reflect_material(
     vec4 settings = triangles[surface + 6];
     uvec3 normal_map = floatBitsToUint(triangles[surface + 5].xyz);
     vec2 uv = surface_uv(surface, local_point);
-    float metallic = settings.w;
+    // Q2RTX's get_material: the normal map's alpha is the metalness and the
+    // base texture's alpha the roughness; without a normal map a surface is
+    // rough and not metal.
+    float metallic = 0.0;
+    float roughness = 1.0;
     if (normal_map.y != 0u) {
-        metallic = max(metallic,
-                       clamp(texture_footprint(normal_map, uv).a * settings.y, 0.0, 1.0));
+        metallic = clamp(texture_footprint(normal_map, uv).a * settings.y, 0.0, 1.0);
+        roughness = clamp(max(
+            texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv).a, settings.z),
+            0.0, 1.0);
+    }
+    // CHROME is Q2RTX's mirror below MAX_MIRROR_ROUGHNESS (0.02) and a
+    // regular material above it; a smooth metal stands in for the mirror.
+    if (settings.w != 0.0 && roughness < 0.02) {
+        metallic = 1.0;
     }
     if (metallic <= 0.0 && settings.x <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
@@ -1018,8 +1146,6 @@ vec4 reflect_material(
     vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
     vec3 f0 = mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
     surface_f0 = f0;
-    float roughness = max(
-        texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv).a, settings.z);
     float no_v = dot(normal, view);
     if (no_v <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
@@ -1053,6 +1179,10 @@ vec4 reflect_material(
     // GGX BRDF times cosine, divided by the reflected-ray sampling density.
     float weight = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared)
                  * vo_h / max(1e-4, no_v * dot(normal, half_vector));
+    if (bounce_settings.x < 1.0) {
+        // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1.
+        return vec4(max(direct, vec3(0.0)), roughness);
+    }
     cone_spread = pixel_angle + roughness * roughness;
     vec3 radiance = reflected_lighting(point, geometric, direction, roughness, seed);
     return vec4(max(direct + radiance * schlick(f0, vo_h) * min(weight, 4.0), vec3(0.0)), roughness);
@@ -1103,29 +1233,17 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
         if (sun_direction_radius.w > 0.0) {
             direct += sun_lighting(point, normal, geometric, seed);
         }
+        if (bounce_settings.x <= 0.0 || !bounce_row) {
+            continue;
+        }
         vec3 bounce = cosine_direction(normal, seed);
         if (dot(bounce, geometric) <= 0.0) {
             continue;
         }
-        float bounce_distance;
-        vec3 bounce_origin = point + 0.125 * geometric;
-        vec3 bounce_local, bounce_normal, bounce_geometric;
-        int bounce_cluster;
-        int hit = trace(bounce_origin, bounce, 16384.0, 0x03, bounce_distance,
-                        bounce_local, bounce_normal, bounce_geometric, bounce_cluster);
-        vec3 incoming = vec3(0.0);
-        if (hit == MISS) {
-            incoming = sky(bounce);
-        } else if (hit >= 0) {
-            vec3 bounce_point = bounce_origin + bounce * bounce_distance;
-            vec3 bounce_color = albedo(hit, bounce_local);
-            vec3 bounce_light = polygon_lighting(bounce_point, bounce_normal,
-                                                 bounce_geometric, bounce_cluster, seed);
-            if (sun_color_bounce.w > 0.0) {
-                bounce_light += sun_color_bounce.w *
-                                sun_lighting(bounce_point, bounce_normal, bounce_geometric, seed);
-            }
-            incoming = bounce_color * bounce_light;
+        int last = bounce_settings.x >= 2.0 ? 1 : 0;
+        vec3 incoming = bounce_lighting(point, geometric, bounce, 0, last, seed);
+        if (bounce_settings.x < 1.0) {
+            incoming *= 2.0;  // half the rows carry the bounce
         }
         if (denoise) {
             add_indirect_sh(incoming, bounce, normal, result.indirect_sh, result.indirect_chroma);
@@ -1379,8 +1497,10 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     // Q2RTX's camera rays see the transparent surfaces, and so do the
     // reflected or refracted rays but the last of pt_reflect_refract's.
     int bounces = int(refraction.x);
-    int surface = trace(path.origin, path.direction, 16384.0, CAMERA_MASK | TRANSPARENT_MASK,
+    int surface = trace(path.origin, path.direction, 16384.0,
+                        CAMERA_MASK | TRANSPARENT_MASK | WEAPON_MASK,
                         distance, local_point, normal, geometric, cluster);
+    viewer_mask = surface >= 0 && hit_weapon ? WEAPON_MASK : 0u;
     int bounce = 0;
     while (surface >= 0) {
         path.travelled += distance;
@@ -1529,6 +1649,8 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
              * length(camera_ray(checker_to_flat(pixel, size, field_swap(false)), size));
     uint seed = previous_history_bits[R_LF_COCG * image_pixels + prior].z;
     gradient_sample = true;
+    bounce_row = bounce_settings.x != 0.5
+              || ((prior / size.x) & 1u) == ((uint(history_info.z) + 1u) & 1u);
     if (expected <= 0.0 || !shade(pixel, size, ray, seed, expected)) {
         history_bits[slot] = uvec4(0u);
     }
@@ -1547,5 +1669,6 @@ void main() {
     uint index = pixel.y * size.x + pixel.x;
     uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
     uvec2 screen = CHECKERBOARD ? checker_to_flat(pixel, size, field_swap(false)) : pixel;
+    bounce_row = bounce_settings.x != 0.5 || (pixel.y & 1u) == (uint(history_info.z) & 1u);
     shade(pixel, size, camera_ray(screen, size), seed, 0.0);
 }

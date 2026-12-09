@@ -26,10 +26,12 @@ from quake2.client.renderer.vulkan.acceleration import (
 )
 from quake2.client.renderer.vulkan.alias import (
     SHADOW_ONLY_INSTANCE,
+    SURFACE_ROWS,
     AliasGeometry,
     AliasShadow,
     AliasTexture,
     load_alias_geometry,
+    stock_rows,
 )
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
@@ -90,12 +92,14 @@ REFRACT_ROW = FILTER_ROW + FILTER_ROWS
 # the water normal map's atlas descriptor, and the world's transparent
 # instance (see WorldTracer.transparent_world)
 TRANSPARENT_ROW = REFRACT_ROW + 1
-FRAME_ROWS = TRANSPARENT_ROW + 2
+# the diffuse bounces (see Bounces)
+BOUNCE_ROW = TRANSPARENT_ROW + 2
+FRAME_ROWS = BOUNCE_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
 HISTORY_LIMIT = 64
-SURFACE_VECTORS = 7
+SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
@@ -448,6 +452,32 @@ class Refraction:
 
 
 @dataclass(frozen=True, slots=True)
+class Bounces:
+    """Q2RTX's indirect lighting settings: pt_num_bounce_rays and
+    pt_sun_bounce_range.
+
+    rays is 0 (no bounce light, and no specular bounce ray), 0.5 (the
+    diffuse bounce on every other row, Q2RTX's "low"), 1 (a diffuse bounce
+    and the specular ray) or 2 (and a second diffuse bounce, lit by the sun
+    and the emitters that aren't polygon lights). The sun's bounce light
+    fades out towards sun_range."""
+
+    rays: float = 1.0
+    sun_range: float = 2000.0
+
+    def write(self, frame: np.ndarray) -> None:
+        frame[BOUNCE_ROW, :2] = bounce_rays(self.rays), max(1e-3, self.sun_range)
+
+
+def bounce_rays(value: float) -> float:
+    """pt_num_bounce_rays as Q2RTX reads it: 0.5 stays, anything else is
+    rounded (halves away from zero, as C's round) into 0 to 2."""
+    if value == 0.5:
+        return 0.5
+    return float(max(0, min(2, math.floor(value + 0.5))))
+
+
+@dataclass(frozen=True, slots=True)
 class Denoiser:
     """Q2RTX's A-SVGF settings: its flt_* cvars, with Q2RTX's defaults.
     asvgf.comp reads them in this order."""
@@ -687,9 +717,9 @@ class WorldTracer:
                 + surfaces[:, 6, 1] * (surfaces[:, 5, 1].view("<u4") != 0)
             )
         )
-        # The stock shader keeps the original six-vector surface records.
+        # The stock shader's records leave out the specular row.
         if not self.has_specular:
-            surfaces = np.ascontiguousarray(surfaces[:, :6, :])
+            surfaces = stock_rows(surfaces)
         world = bytes(FRAME_BYTES) + surfaces.tobytes()
         self.surface_stride = surfaces.shape[1]
         self.static_surface_count = len(surfaces)
@@ -1393,12 +1423,14 @@ class WorldTracer:
         tone_curve: ToneCurve | None = None,
         denoiser: Denoiser | None = None,
         refraction: Refraction | None = None,
+        bounces: Bounces | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
         gives the filter's settings (Q2RTX's defaults if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
-        None), when the tracer traces them."""
+        None), when the tracer traces them. bounces sets the indirect
+        lighting (Q2RTX's defaults if None)."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -1434,6 +1466,7 @@ class WorldTracer:
             frame[POST_ROW, 2:] = lower, upper
         if tone_curve is not None:
             tone_curve.write(frame, 0.0)
+        (bounces or Bounces()).write(frame)
         if self.traces_transparent:
             (refraction or Refraction()).write(
                 frame, sky_time, camera_medium(self.bsp, camera.origin)

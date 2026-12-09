@@ -1,6 +1,7 @@
 """Prepare ray geometry and skin coordinates from the same MD2 and MD3 poses
 used by the raster drawing."""
 
+import math
 from contextlib import ExitStack
 from dataclasses import dataclass
 
@@ -20,7 +21,12 @@ from quake2.client.renderer.vulkan.acceleration import (
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.materials import Material
-from quake2.client.scene import Entity
+from quake2.client.scene import Entity, RefDef
+from quake2.engine.vertex_normals import VERTEX_NORMALS as NORMAL_TABLE
+from quake2.shared.vectors import angle_vectors
+
+# Quake II's vertex normals table, which an MD2's normal indices look up
+VERTEX_NORMALS = np.array(NORMAL_TABLE, dtype=np.float32)
 
 # Reserved instance index in world.comp. It has no entry in the surface table.
 SHADOW_ONLY_INSTANCE = 0xFFFFFF
@@ -70,6 +76,85 @@ class AliasShadow:
     # polygons from multi-frame or skinned models (models.c), so the tracer
     # uses this to decide whether a model can light anything.
     num_frames: int = 1
+    # The view weapon (Q2RTX's AS_FLAG_VIEWER_WEAPON): seen by the camera
+    # and by its own shadow and bounce rays only.
+    weapon: bool = False
+    # Each vertex's unit normal, as the vertices (None: the triangles' flat
+    # normals, as Q2RTX's for an MD2 whose normals are all the same).
+    normals: np.ndarray | None = None
+
+
+# A surface record's rows (world.comp's SURFACE_VECTORS): the normal and
+# radiance, two texture gradients, the base, emissive and normal map slots,
+# the specular settings (SPECULAR_ROW), and the vertex normals (the last).
+# The stock shader's records leave out the specular row.
+SURFACE_ROWS = 8
+SPECULAR_ROW = 6
+
+
+def stock_rows(surfaces: np.ndarray) -> np.ndarray:
+    """Full surface records (n, SURFACE_ROWS, 4) without the specular row,
+    as the stock shader reads them."""
+    return np.ascontiguousarray(np.delete(surfaces, SPECULAR_ROW, axis=1))
+
+
+def octahedral(normals: np.ndarray) -> np.ndarray:
+    """Unit normals (..., 3) packed as GLSL's packSnorm2x16 of their
+    octahedral coordinates: one uint32 each, never 0 (world.comp reads 0 as
+    no normal)."""
+    n = normals / np.maximum(np.abs(normals).sum(axis=-1, keepdims=True), 1e-12)
+    xy = n[..., :2].copy()
+    below = n[..., 2] < 0.0
+    folded = (1.0 - np.abs(xy[..., ::-1])) * np.where(xy >= 0.0, 1.0, -1.0)
+    xy[below] = folded[below]
+    packed = np.round(np.clip(xy, -1.0, 1.0) * 32767.0).astype(np.int16).view(np.uint16)
+    words = packed[..., 0].astype(np.uint32) | (packed[..., 1].astype(np.uint32) << 16)
+    # (0, 0) is the +z or -z pole's fold at the equator: one step off it
+    return np.where(words == 0, np.uint32(1), words)
+
+
+# the view weapon's instance mask and flag (world.comp's WEAPON_MASK and
+# INSTANCE_WEAPON)
+WEAPON_MASK = 0x08
+INSTANCE_WEAPON = 1
+IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+
+
+def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: bool) -> None:
+    """Pose the view weapon in the world as Q2RTX's create_viewweapon_matrix
+    does: in view space its sideways and upward offsets are scaled so that it
+    looks drawn with its own field of view (gun_fov, vertical, as r_gunfov;
+    below zero, the view's), and mirrored for the left hand.
+
+    The scaling isn't rigid, and the tracer's instances only turn and move,
+    so the world positions go into the vertices, with no transform."""
+    local = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    matrix = np.asarray(pose.transform, dtype=np.float64)
+    points = local @ matrix[:, :3].T + matrix[:, 3]
+    forward, right, up = np.zeros(3), np.zeros(3), np.zeros(3)
+    angle_vectors(refdef.viewangles, forward, right, up)
+    origin = np.asarray(refdef.vieworg, dtype=np.float64)
+    tan_y = math.tan(math.radians(refdef.fov_y if gun_fov < 0 else gun_fov) * 0.5)
+    tan_x = tan_y * refdef.width / refdef.height
+    scale_x = math.tan(math.radians(refdef.fov_x) * 0.5) / tan_x
+    scale_y = math.tan(math.radians(refdef.fov_y) * 0.5) / tan_y
+    if mirror:
+        scale_x = -scale_x
+    relative = points - origin
+    points = (origin + np.outer(relative @ forward, forward)
+              + np.outer(relative @ right * scale_x, right)
+              + np.outer(relative @ up * scale_y, up))
+    pose.vertices = points.astype("<f4").tobytes()
+    if pose.normals is not None:
+        # normals go through the inverse transpose of the view-space scaling
+        normals = pose.normals @ matrix[:, :3].T
+        normals = (np.outer(normals @ forward, forward)
+                   + np.outer(normals @ right / scale_x, right)
+                   + np.outer(normals @ up / scale_y, up))
+        length = np.linalg.norm(normals, axis=-1, keepdims=True)
+        pose.normals = (normals / np.maximum(length, 1e-6)).astype(np.float32)
+    pose.transform = [row[:] for row in IDENTITY_TRANSFORM]
+    pose.weapon = True
 
 
 def alias_mesh(model: AliasModel) -> TracedMesh:
@@ -108,7 +193,7 @@ def alias_surfaces(
     dual_b = np.cross(normal, a) / divisor
     gradient = ((uv[:, 1] - uv[:, 0])[:, :, None] * dual_a[:, None, :]
                 + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
-    surfaces = np.zeros((len(uv), stride, 4), dtype="<f4")
+    surfaces = np.zeros((len(uv), SURFACE_ROWS, 4), dtype="<f4")
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
     material = texture.material
     radiance = pose.radiance
@@ -122,13 +207,16 @@ def alias_surfaces(
     surfaces[:, 4, :3].view("<u4")[:] = texture.emissive
     surfaces[:, 5, :3].view("<u4")[:] = texture.normal
     surfaces[:, 5, 3] = material.bump_scale
-    if stride >= 7:
-        surfaces[:, 6, 0] = (
-            material.specular_factor if texture.normal[1] or material.chrome else 0.0
-        )
-        surfaces[:, 6, 1] = material.metalness_factor
-        surfaces[:, 6, 2] = material.roughness_override
-        surfaces[:, 6, 3] = float(material.chrome)
+    surfaces[:, SPECULAR_ROW, 0] = (
+        material.specular_factor if texture.normal[1] or material.chrome else 0.0
+    )
+    surfaces[:, SPECULAR_ROW, 1] = material.metalness_factor
+    surfaces[:, SPECULAR_ROW, 2] = material.roughness_override
+    surfaces[:, SPECULAR_ROW, 3] = float(material.chrome)
+    if pose.normals is not None:
+        surfaces[:, -1, :3].view("<u4")[:] = octahedral(pose.normals[pose.mesh.indices])
+    if stride < SURFACE_ROWS:
+        surfaces = stock_rows(surfaces)
     return surfaces.tobytes()
 
 
@@ -163,8 +251,22 @@ def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
         move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
         positions = np.empty((model.num_xyz, 3), dtype="<f4")
         mesh.lerp_vertices(False, model.num_xyz, current, previous, positions, move, front, back)
+    normals = None
+    indices = current.verts[:, 3]
+    # Q2RTX's MD2 normals, unless they are all the same (then flat)
+    if len(indices) and np.any(indices != indices[0]):
+        normals = _lerp_normals(VERTEX_NORMALS[indices % len(VERTEX_NORMALS)],
+                                VERTEX_NORMALS[previous.verts[:, 3] % len(VERTEX_NORMALS)],
+                                0.0 if _fixed_pose(entity) else entity.backlerp)
     return AliasShadow(alias_mesh(model), positions.astype("<f4", copy=False).tobytes(),
-                       _model_transform(entity), num_frames=model.num_frames)
+                       _model_transform(entity), num_frames=model.num_frames, normals=normals)
+
+
+def _lerp_normals(current: np.ndarray, previous: np.ndarray, backlerp: float) -> np.ndarray:
+    """The frames' normals blended as the positions are, and made unit again."""
+    blended = current if backlerp == 0.0 else current * (1.0 - backlerp) + previous * backlerp
+    length = np.linalg.norm(blended, axis=-1, keepdims=True)
+    return (blended / np.maximum(length, 1e-6)).astype(np.float32)
 
 
 def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
@@ -179,8 +281,10 @@ def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
     shadows = []
     for part in model.parts:
         positions = move + part.points[oldframe] * back + part.points[frame] * front
+        normals = _lerp_normals(part.normals[frame], part.normals[oldframe],
+                                0.0 if _fixed_pose(entity) else entity.backlerp)
         shadows.append(AliasShadow(part_mesh(part), positions.astype("<f4").tobytes(),
-                                   transform, num_frames=model.num_frames))
+                                   transform, num_frames=model.num_frames, normals=normals))
     return shadows
 
 
@@ -220,6 +324,10 @@ class AliasGeometry:
     def instance(
         self, device: ComputeDevice, pose: AliasShadow, surface: int = SHADOW_ONLY_INSTANCE,
     ) -> bytes:
+        if pose.weapon:
+            mask = WEAPON_MASK if surface != SHADOW_ONLY_INSTANCE else 0
+            return instance_data(device, TriangleInstance(
+                self.address, surface, pose.transform, mask, INSTANCE_WEAPON))
         mask = 0x03 if surface != SHADOW_ONLY_INSTANCE and pose.primary else 0x02
         return instance_data(
             device,

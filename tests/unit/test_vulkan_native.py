@@ -70,6 +70,20 @@ def test_quads_batch_by_texture_in_drawing_order() -> None:
     assert packed["color"][0].tolist() == [255, 255, 255, 255]
 
 
+def test_ungraded_quads_batch_apart() -> None:
+    # Q2RTX shows its traced view without vid_gamma or the intensity, which
+    # the rest of the 2D drawing keeps.
+    drawing = object.__new__(draw2d.Draw2D)
+    drawing.begin()
+    texture = object()
+    drawing.quad(texture, 0, 0, 1, 1)
+    drawing.quad(texture, 1, 0, 1, 1, graded=False)
+    drawing.quad(texture, 2, 0, 1, 1, graded=False)
+    assert [(batch.graded, len(batch.vertices)) for batch in drawing.batches] == [
+        (True, 6), (False, 12),
+    ]
+
+
 def test_present_modes_follow_vsync() -> None:
     assert swapchain.choose_present_mode(VK, [FIFO, MAILBOX, IMMEDIATE], True) == FIFO
     assert swapchain.choose_present_mode(VK, [FIFO, MAILBOX, IMMEDIATE], False) == IMMEDIATE
@@ -299,3 +313,11 @@ def test_native_renderer_registers_q2rtx_reflection_and_refraction_cvars() -> No
     registered = {cvar: (value, flags) for _, cvar, value, flags in native.CVARS}
     assert registered["pt_reflect_refract"] == ("2", 0)
     assert registered["pt_water_density"] == ("0.5", 0)
+
+
+def test_native_renderer_registers_q2rtx_bounce_cvars() -> None:
+    from quake2.shared.game_api import CVAR_ARCHIVE
+
+    registered = {cvar: (value, flags) for _, cvar, value, flags in native.CVARS}
+    assert registered["pt_num_bounce_rays"] == ("1", CVAR_ARCHIVE)
+    assert registered["pt_sun_bounce_range"] == ("2000", 0)

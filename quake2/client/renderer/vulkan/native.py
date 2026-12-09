@@ -57,10 +57,11 @@ from quake2.client.renderer.vulkan.swapchain import (
     SwapchainOutOfDateError,
 )
 from quake2.client.renderer.vulkan.textures import Samplers, Texture, TextureSets
-from quake2.client.renderer.vulkan.traced import TracedWorld
+from quake2.client.renderer.vulkan.traced import TracedWorld, ViewWeapon
 from quake2.client.renderer.vulkan.world import (
     Bloom,
     BloomTransition,
+    Bounces,
     Denoiser,
     Refraction,
     SunLight,
@@ -165,6 +166,10 @@ CVARS = (
     # the TRANS walls: how many (0 to 2), and the extinction in water.
     ("reflect_refract", "pt_reflect_refract", "2", 0),
     ("water_density", "pt_water_density", "0.5", 0),
+    # Q2RTX's indirect lighting: the bounce rays (0, 0.5, 1 or 2; archived,
+    # as Q2RTX's), and the range of the sun's bounce light.
+    ("num_bounce_rays", "pt_num_bounce_rays", "1", CVAR_ARCHIVE),
+    ("sun_bounce_range", "pt_sun_bounce_range", "2000", 0),
 )
 
 
@@ -230,6 +235,8 @@ class VkptCvars:
     bloom_intensity_water: Any = None
     reflect_refract: Any = None
     water_density: Any = None
+    num_bounce_rays: Any = None
+    sun_bounce_range: Any = None
     flt_enable: Any = None
     flt_antilag_hf: Any = None
     flt_antilag_lf: Any = None
@@ -1034,6 +1041,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 denoiser=denoiser,
                 refraction=Refraction(int(cvars.reflect_refract.value),
                                       max(0.0, cvars.water_density.value)),
+                bounces=Bounces(cvars.num_bounce_rays.value, cvars.sun_bounce_range.value),
+                weapon=ViewWeapon(cvars.r_gunfov.value, int(cvars.hand.value)),
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")
@@ -1050,8 +1059,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                                        height)
         self.scene_traced = True
         if self.presentation is not None:
+            # Q2RTX shows its traced view as it is: no vid_gamma or intensity.
             self.presentation.draw2d.quad(texture, refdef.x, refdef.y, refdef.width,
-                                          refdef.height)
+                                          refdef.height, graded=False)
         return DepthFill(tracer.surface_history, tracer.width, tracer.height,
                          math.tan(math.radians(refdef.fov_x) * 0.5),
                          math.tan(math.radians(refdef.fov_y) * 0.5), tracer.field_swap)
