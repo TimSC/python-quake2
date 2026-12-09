@@ -106,6 +106,34 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousReflectionHistory {
     vec4 previous_reflection_history[];
 };
 
+// Q2RTX's checkerboard fields (checkerboard_interleave.comp): with the
+// denoiser, a frame holds two half-width images side by side, the pixels
+// whose x and y are both even or both odd (the even field) on the left and
+// the others on the right, so that the denoiser filters each field apart.
+// Where a ray splits at water or glass the fields take different paths.
+// The fields swap sides every frame, so each screen pixel samples both
+// paths in turn. The frame's width is even.
+#define CHECKERBOARD (history_info.y != 0.0)
+const int NO_FIELD = -1;
+const int EVEN_FIELD = 0;  // the left half
+const int ODD_FIELD = 1;   // the right half
+
+// Whether this frame's (or the previous frame's) fields are swapped.
+uint field_swap(bool previous) {
+    return (uint(history_info.z) & 1u) ^ (previous ? 1u : 0u);
+}
+
+// A position in the fields' frame, as Q2RTX's get_image_position: its
+// pixel on the screen.
+uvec2 checker_to_flat(uvec2 position, uvec2 size, uint swap) {
+    uint half_width = size.x / 2u;
+    bool right_half = position.x >= half_width;
+    bool even = right_half == (swap != 0u);
+    uint column = 2u * (position.x - (right_half ? half_width : 0u));
+    uint parity = position.y & 1u;
+    return uvec2(even ? column + parity : column + 1u - parity, position.y);
+}
+
 float luminance(vec3 light) {
     return dot(light, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -1194,12 +1222,13 @@ vec3 thin_refraction(vec3 direction, vec3 normal, vec3 geometric, float index_of
 
 // Where a camera ray goes through Q2RTX's transparent surfaces, after
 // reflect_refract.rgen. Q2RTX splits a ray at its first transparent surface
-// into two paths, one on each checkerboard field, and blends the fields'
-// pixels. The port follows the path Q2RTX's G-buffer keeps (the refraction,
-// or what a TRANS wall lets through) for the surface it shades, and adds the
-// other (the reflection, or the TRANS wall itself) as the pixel's specular
-// light: weighted by side_weight and its surface's albedo, which the
-// denoiser divides it by.
+// into two paths, one on each checkerboard field (see CHECKERBOARD below),
+// each weighted twice, and asvgf.comp's interleave blends the fields'
+// pixels. Without the denoiser there are no fields: the pixel follows the
+// path of Q2RTX's odd field (the refraction, or what a TRANS wall lets
+// through) for the surface it shades, and adds the other (the reflection,
+// or the TRANS wall itself) as its specular light, weighted by side_weight
+// and its surface's albedo, which the denoiser divides it by.
 struct CameraPath {
     vec3 origin;
     vec3 direction;
@@ -1208,6 +1237,8 @@ struct CameraPath {
     int medium;
     bool split;
     int split_instance;
+    int field;  // the checkerboard field, or NO_FIELD
+    bool side_traced;
     SideSample side;
     vec3 side_weight;
 };
@@ -1231,12 +1262,21 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
             // One field stays on the surface (alpha), the other goes
             // through it (one minus alpha).
             float alpha = kind == TRANSPARENCY_TRANS33 ? 0.33 : 0.66;
-            path.side = side_surface(surface, cluster, point, local_point, direction, normal,
-                                     geometric, path.travelled, seed ^ 0x9e3779b9u);
-            path.side_weight = path.throughput * alpha;
-            path.throughput *= 1.0 - alpha;
             path.split = true;
             path.split_instance = hit_instance;
+            if (path.field == EVEN_FIELD) {
+                path.throughput *= 2.0 * alpha;
+                return false;
+            }
+            if (path.field == ODD_FIELD) {
+                path.throughput *= 2.0 * (1.0 - alpha);
+            } else {
+                path.side = side_surface(surface, cluster, point, local_point, direction,
+                                         normal, geometric, path.travelled, seed ^ 0x9e3779b9u);
+                path.side_traced = true;
+                path.side_weight = path.throughput * alpha;
+                path.throughput *= 1.0 - alpha;
+            }
         }
         // A very light distortion, refracting as glass of index 1.005.
         path.direction = thin_refraction(direction, normal, geometric, 1.005);
@@ -1290,13 +1330,23 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
     }
 
     if (!path.split) {
-        // Split: the refraction is followed, the reflection added.
-        path.side_weight = path.throughput * factor;
-        path.side = traced_side(point, reflected, path.travelled, path.medium,
-                                seed ^ 0x9e3779b9u);
         path.split = true;
         path.split_instance = hit_instance;
-        path.throughput *= (1.0 - factor) * refracted_tint;
+        if (path.field == EVEN_FIELD) {
+            // Q2RTX's even field reflects, the odd one refracts.
+            path.throughput *= 2.0 * factor;
+            path.direction = reflected;
+            return true;
+        }
+        if (path.field == NO_FIELD) {
+            // The refraction is followed, the reflection added.
+            path.side_weight = path.throughput * factor;
+            path.side = traced_side(point, reflected, path.travelled, path.medium,
+                                    seed ^ 0x9e3779b9u);
+            path.side_traced = true;
+        }
+        float weight = path.field == ODD_FIELD ? 2.0 : 1.0;
+        path.throughput *= weight * (1.0 - factor) * refracted_tint;
         path.direction = refracted;
         path.medium = refracted_medium;
     } else if (factor < 0.1) {
@@ -1316,6 +1366,7 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
 // frame saw at that distance, or it writes nothing and returns false.
 bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance) {
     uint index = pixel.y * size.x + pixel.x;
+    int field = !CHECKERBOARD ? NO_FIELD : pixel.x < size.x / 2u ? EVEN_FIELD : ODD_FIELD;
     float distance;
     vec3 local_point, normal, geometric;
     pixel_angle = 2.0 * length(up.xyz) / float(size.y);
@@ -1323,7 +1374,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     cone_spread = pixel_angle;
     int cluster;
     CameraPath path = CameraPath(origin_width.xyz, normalize(ray), vec3(1.0), 0.0,
-                                 int(refraction.z), false, -1,
+                                 int(refraction.z), false, -1, field, false,
                                  SideSample(vec3(0.0), vec3(0.0), vec3(0.0)), vec3(0.0));
     // Q2RTX's camera rays see the transparent surfaces, and so do the
     // reflected or refracted rays but the last of pt_reflect_refract's.
@@ -1337,8 +1388,10 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         if (bounce >= bounces || transparency_code(surface) == TRANSPARENCY_NONE) {
             break;
         }
+        vec3 from = path.origin;
         path.origin += path.direction * distance;
         if (!pass_transparent(path, surface, cluster, local_point, normal, geometric, seed)) {
+            path.origin = from;  // the surface is shaded where the ray met it
             break;
         }
         ++bounce;
@@ -1396,7 +1449,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             lighting = finite_light(lighting + sample_value.indirect);
         }
     }
-    if (path.split) {
+    if (path.side_traced) {
         // The other path's lighting is the pixel's specular light, and its
         // weight and albedo the reflectivity the denoiser divides it by. It
         // takes the place of the surface's own specular. Its roughness of 1
@@ -1417,7 +1470,9 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     } else {
         // Quantize the reflectivity here, so the denoiser divides and
         // multiplies by the same value.
-        float f0 = uintBitsToFloat(packUnorm4x8(vec4(surface_f0, 0.0)));
+        // The fourth byte marks a checkerboarded pixel, whose fields took
+        // different paths, for the denoiser and its interleave.
+        float f0 = uintBitsToFloat(packUnorm4x8(vec4(surface_f0, path.split ? 1.0 : 0.0)));
         history[index] = SurfaceSample(
             vec4(lighting, depth_scale), guide, vec4(color, lamp), vec4(emission, f0)
         );
@@ -1459,7 +1514,9 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
     }
     uvec2 pixel = stratum * 3u + uvec2(gradient.x & 7u, (gradient.x >> 3u) & 7u);
     uint prior = gradient.w;
-    uvec2 prior_pixel = uvec2(prior % size.x, prior / size.x);
+    // The prior sample is in the same field, which held other screen pixels.
+    uvec2 prior_pixel = checker_to_flat(uvec2(prior % size.x, prior / size.x), size,
+                                        field_swap(true));
     vec2 prior_jitter = vec2(previous_right.w, previous_up.w);
     vec2 ndc = 2.0 * (vec2(prior_pixel) + 0.5 + prior_jitter) / vec2(size) - 1.0;
     vec3 prior_ray = normalize(previous_forward.xyz + previous_right.xyz * ndc.x
@@ -1468,7 +1525,8 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
     vec3 toward = target - origin_width.xyz;
     float expected = length(toward);
     // Keep the camera ray's length, which sets the texture footprint.
-    vec3 ray = toward / max(expected, 1e-6) * length(camera_ray(pixel, size));
+    vec3 ray = toward / max(expected, 1e-6)
+             * length(camera_ray(checker_to_flat(pixel, size, field_swap(false)), size));
     uint seed = previous_history_bits[R_LF_COCG * image_pixels + prior].z;
     gradient_sample = true;
     if (expected <= 0.0 || !shade(pixel, size, ray, seed, expected)) {
@@ -1488,5 +1546,6 @@ void main() {
     }
     uint index = pixel.y * size.x + pixel.x;
     uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
-    shade(pixel, size, camera_ray(pixel, size), seed, 0.0);
+    uvec2 screen = CHECKERBOARD ? checker_to_flat(pixel, size, field_swap(false)) : pixel;
+    shade(pixel, size, camera_ray(screen, size), seed, 0.0);
 }

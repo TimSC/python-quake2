@@ -16,13 +16,18 @@
 // the gradient reprojection, world.comp's gradient shading, the gradient
 // image, seven gradient a-trous iterations, the temporal filter, the LF
 // downsample, then the four LF and HF a-trous iterations in turn. The last
-// HF iteration composites the image.
+// HF iteration composites the image, and the interleave puts it on the
+// screen.
+//
+// As Q2RTX's, the frame holds the two checkerboard fields side by side
+// (world.comp's CHECKERBOARD). The filters keep to a pixel's own field; the
+// temporal filter reprojects across both for surfaces that didn't split.
 //
 // Where Q2RTX packs channels as RGBE with a storage scale, this stores half
 // floats, which cover the port's unscaled range. Q2RTX jitters the a-trous
-// taps with a blue noise texture; this uses a hash. Q2RTX's checkerboard
-// fields, weapon flag, transparency overlay and SH-derived "fake" specular
-// have no counterpart in the port's tracer.
+// taps with a blue noise texture; this uses a hash. Q2RTX's weapon flag,
+// transparency overlay and SH-derived "fake" specular have no counterpart
+// in the port's tracer.
 
 layout(constant_id = 1) const int PASS = 0;
 const int GRADIENT_REPROJECT = 0;
@@ -32,6 +37,7 @@ const int TEMPORAL = 9;
 const int LF_DOWNSAMPLE = 10;
 const int FIRST_LF_ATROUS = 11;  // four iterations, the first a deflicker
 const int FIRST_ATROUS = 15;  // four iterations, the last composites
+const int INTERLEAVE = 19;
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -174,6 +180,36 @@ int pixel_index(ivec2 p) {
     return p.y * size.x + p.x;
 }
 
+// The checkerboard fields: the left half of the frame and the right.
+bool same_field(ivec2 p, ivec2 center) {
+    return (p.x < size.x / 2) == (center.x < size.x / 2);
+}
+
+bool inside_field(ivec2 p, ivec2 center) {
+    return inside(p, size) && same_field(p, center);
+}
+
+// Whether this frame's (or the previous frame's) fields are swapped.
+uint field_swap(bool previous) {
+    return (uint(history_info.z) & 1u) ^ (previous ? 1u : 0u);
+}
+
+// world.comp's: a position in the fields' frame and its screen pixel.
+ivec2 checker_to_flat(ivec2 position, uint swap) {
+    int half_width = size.x / 2;
+    bool right_half = position.x >= half_width;
+    bool even = right_half == (swap != 0u);
+    int column = 2 * (position.x - (right_half ? half_width : 0));
+    int parity = position.y & 1;
+    return ivec2(even ? column + parity : column + 1 - parity, position.y);
+}
+
+ivec2 flat_to_checker(ivec2 pixel, uint swap) {
+    bool even = (pixel.x & 1) == (pixel.y & 1);
+    bool left = even != (swap != 0u);
+    return ivec2(pixel.x / 2 + (left ? 0 : size.x / 2), pixel.y);
+}
+
 int grad_index(ivec2 p) {
     return p.y * grad_size.x + p.x;
 }
@@ -241,6 +277,12 @@ vec3 normal_at(int index) {
 // Q2RTX's motion.w: the inverse depth change across a pixel's footprint.
 float fwidth_depth_at(int index) {
     return frame[4 * index].w;
+}
+
+// Whether the pixel's fields took different paths (world.comp keeps it in
+// the packed reflectivity's fourth byte).
+bool checkerboarded(int index) {
+    return unpackUnorm4x8(floatBitsToUint(frame[4 * index + 3].w)).w > 0.5;
 }
 
 float roughness_at(int index) {
@@ -336,13 +378,15 @@ void store_gradient(int row, bool pong, int index, vec2 gradient) {
 // Q2RTX finds a surface's previous position with motion vectors. The port's
 // scene has no per-object motion, so it projects the surface point into the
 // previous camera. This gives the previous frame's raster position (pixel p's
-// center at p) and the point's distance from the previous camera.
-bool previous_raster(ivec2 pixel, float depth, out vec2 raster, out float distance_prev) {
+// center at p) and the point's distance from the previous camera. The
+// position is in the fields' frame; the raster is on the screen.
+bool previous_raster(ivec2 position, float depth, out vec2 raster, out float distance_prev) {
     raster = vec2(-10.0);
     distance_prev = 0.0;
     if (history_info.x == 0.0) {
         return false;
     }
+    ivec2 pixel = checker_to_flat(position, field_swap(false));
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
     vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
@@ -358,6 +402,14 @@ bool previous_raster(ivec2 pixel, float depth, out vec2 raster, out float distan
              - vec2(previous_camera[2].w, previous_camera[3].w);
     distance_prev = length(relative);
     return true;
+}
+
+// A previous screen raster position in the previous frame's field on the
+// center's side, as Q2RTX reprojects in checkerboarded coordinates: a field
+// is a half-width image.
+vec2 field_raster(vec2 raster, ivec2 center) {
+    float side = center.x < size.x / 2 ? 0.0 : float(size.x / 2);
+    return vec2((raster.x + 0.5) * 0.5 - 0.5 + side, raster.y);
 }
 
 // White noise in place of Q2RTX's blue noise texture.
@@ -394,8 +446,8 @@ void gradient_reproject(ivec2 stratum) {
             if (depth_curr < 0.0 || !previous_raster(p, depth_curr, raster, distance_prev)) {
                 continue;
             }
-            ivec2 pp = ivec2(floor(raster + 0.5));
-            if (!inside(pp, size)) {
+            ivec2 pp = ivec2(floor(field_raster(raster, p) + 0.5));
+            if (!inside_field(pp, p)) {
                 continue;
             }
             // A pixel that was a gradient sample in the previous frame is not
@@ -467,8 +519,8 @@ vec2 get_lf_gradient(ivec2 ipos) {
     if (depth < 0.0 || !previous_raster(ipos, depth, raster, distance_prev)) {
         return vec2(0.0);
     }
-    ivec2 pos_prev = ivec2(floor(raster + 0.5));
-    if (!inside(pos_prev, size)) {
+    ivec2 pos_prev = ivec2(floor(field_raster(raster, ipos) + 0.5));
+    if (!inside_field(pos_prev, ipos)) {
         return vec2(0.0);
     }
     float lum_curr = frame[frame_row(R_LF_SH, index)].w;
@@ -568,11 +620,15 @@ void temporal(ivec2 ipos) {
     vec2 raster;
     float distance_prev;
     if (previous_raster(ipos, depth_curr, raster, distance_prev)) {
-        motion_length = length(raster - vec2(ipos));
+        motion_length = length(raster - vec2(checker_to_flat(ipos, field_swap(false))));
+        // A surface that didn't split may take its history from both
+        // fields, on the screen; a split one only from its own field.
+        bool across_fields = !checkerboarded(index);
+        vec2 position = across_fields ? raster : field_raster(raster, ipos);
         float temporal_sum_w_diff = 0.0;
         float temporal_sum_w_spec = 0.0;
-        vec2 pos_ld = floor(raster);
-        vec2 subpix = raster - pos_ld;
+        vec2 pos_ld = floor(position);
+        vec2 subpix = position - pos_ld;
         const ivec2 off[4] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
         float w[4] = {
             (1.0 - subpix.x) * (1.0 - subpix.y),
@@ -582,10 +638,11 @@ void temporal(ivec2 ipos) {
         };
         for (int i = 0; i < 4; i++) {
             ivec2 p = ivec2(pos_ld) + off[i];
-            if (!inside(p, size)) {
+            if (across_fields ? !inside(p, size) : !inside_field(p, ipos)) {
                 continue;
             }
-            int previous_index = pixel_index(p);
+            int previous_index = pixel_index(
+                across_fields ? flat_to_checker(p, field_swap(true)) : p);
             float depth_prev = previous_depth_at(previous_index);
             if (depth_prev < 0.0) {
                 continue;
@@ -632,7 +689,7 @@ void temporal(ivec2 ipos) {
     for (int yy = -1; yy <= 1; yy++) {
         for (int xx = -1; xx <= 1; xx++) {
             ivec2 p = ipos + ivec2(xx, yy);
-            if ((xx == 0 && yy == 0) || !inside(p, size)) {
+            if ((xx == 0 && yy == 0) || !inside_field(p, ipos)) {
                 continue;
             }
             int neighbor = pixel_index(p);
@@ -733,7 +790,7 @@ void lf_downsample(ivec2 ipos_lowres) {
     for (int yy = -1; yy <= 1; yy++) {
         for (int xx = -1; xx <= 1; xx++) {
             ivec2 p = anchor + ivec2(xx, yy);
-            if ((yy == 0 && xx == 0) || !inside(p, size)) {
+            if ((yy == 0 && xx == 0) || !inside_field(p, anchor)) {
                 continue;
             }
             int index = pixel_index(p);
@@ -757,8 +814,12 @@ void lf_downsample(ivec2 ipos_lowres) {
 }
 
 // A low-resolution pixel's anchor in the full-resolution G-buffer.
+ivec2 anchor_position(ivec2 ipos_lowres) {
+    return min(ipos_lowres * GRAD_DWN + ivec2(1), size - 1);
+}
+
 int anchor_index(ivec2 ipos_lowres) {
-    return pixel_index(min(ipos_lowres * GRAD_DWN + ivec2(1), size - 1));
+    return pixel_index(anchor_position(ipos_lowres));
 }
 
 // asvgf_lf.comp: the first iteration limits pixels much brighter than their
@@ -775,7 +836,8 @@ void lf_atrous(ivec2 ipos_lowres, int iteration) {
         for (int yy = -1; yy <= 1; yy++) {
             for (int xx = -1; xx <= 1; xx++) {
                 ivec2 p = ipos_lowres + ivec2(xx, yy);
-                if ((xx == 0 && yy == 0) || !inside(p, grad_size)) {
+                if ((xx == 0 && yy == 0) || !inside(p, grad_size)
+                        || !same_field(anchor_position(p), anchor_position(ipos_lowres))) {
                     continue;
                 }
                 accumulate_SH(sum_color_lf, load_low_lf(source_pong, grad_index(p)), 1.0);
@@ -798,7 +860,9 @@ void lf_atrous(ivec2 ipos_lowres, int iteration) {
         for (int yy = -1; yy <= 1; yy++) {
             for (int xx = -1; xx <= 1; xx++) {
                 ivec2 p_lowres = ipos_lowres + ivec2(xx, yy) * step_size;
-                if ((xx == 0 && yy == 0) || !inside(p_lowres, grad_size)) {
+                if ((xx == 0 && yy == 0) || !inside(p_lowres, grad_size)
+                        || !same_field(anchor_position(p_lowres),
+                                       anchor_position(ipos_lowres))) {
                     continue;
                 }
                 int tap = anchor_index(p_lowres);
@@ -851,7 +915,7 @@ SH interpolate_lf(ivec2 ipos, int index) {
     };
     for (int i = 0; i < 4; i++) {
         ivec2 p_lowres = ivec2(pos_ld) + off[i];
-        if (!inside(p_lowres, grad_size)) {
+        if (!inside(p_lowres, grad_size) || !same_field(anchor_position(p_lowres), ipos)) {
             continue;
         }
         int tap = anchor_index(p_lowres);
@@ -948,7 +1012,7 @@ void atrous(ivec2 ipos, int iteration) {
         for (int yy = -1; yy <= 1; yy++) {
             for (int xx = -1; xx <= 1; xx++) {
                 ivec2 p = ipos + ivec2(xx, yy) * step_size + jitter;
-                if ((xx == 0 && yy == 0) || !inside(p, size)) {
+                if ((xx == 0 && yy == 0) || !inside_field(p, ipos)) {
                     continue;
                 }
                 int tap = pixel_index(p);
@@ -1004,17 +1068,12 @@ void atrous(ivec2 ipos, int iteration) {
     vec4 albedo = frame[4 * index + 2];
     vec4 emission = frame[4 * index + 3];
     vec4 specular = frame[frame_row(R_SPEC, index)];
-    float plane_depth = 0.0;
     vec3 radiance;
     if (depth_center < 0.0) {
         // The sky, as traced.
         radiance = emission.rgb + max(specular.rgb, vec3(0.0))
                    + albedo.rgb * (lighting.rgb + albedo.w);
     } else {
-        vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
-        vec2 ndc = 2.0 * (vec2(ipos) + 0.5 + jitter) / vec2(size) - 1.0;
-        vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
-        plane_depth = dot(normalize(camera_ray), guide.xyz) * guide.w;
         SH filtered_lf = interpolate_lf(ipos, index);
         vec3 projected_lf = project_SH_irradiance(filtered_lf, normal_at(index));
         vec3 diffuse = projected_lf * flt_scale_lf + filtered_hf * flt_scale_hf;
@@ -1033,7 +1092,43 @@ void atrous(ivec2 ipos, int iteration) {
                              gradient_hf_spec.y * flt_scale_spec);
         }
     }
-    write_output(ipos, index, radiance, plane_depth);
+    // The interleave reads it; the last iteration read the pongs.
+    store_half3(HF_PING, index, radiance);
+}
+
+// checkerboard_interleave.comp: put the fields' pixels back on the screen.
+// Where the fields took different paths, a pixel is blended half and half
+// with its four neighbours, which are of the other field, so the paths
+// average. Q2RTX counts the missing neighbours at the frame's edges as
+// black, and so does this.
+vec3 other_field(ivec2 p) {
+    return inside(p, size) ? load_half3(HF_PING, pixel_index(p)) : vec3(0.0);
+}
+
+void interleave(ivec2 pixel) {
+    ivec2 ipos = flat_to_checker(pixel, field_swap(false));
+    int index = pixel_index(ipos);
+    vec3 color = load_half3(HF_PING, index);
+    if (checkerboarded(index)) {
+        int other = ipos.x < size.x / 2 ? size.x / 2 : -(size.x / 2);
+        vec3 a = other_field(ipos + ivec2(other, 1));
+        vec3 b = other_field(ipos + ivec2(other, -1));
+        vec3 c = vec3(0.0), d = vec3(0.0);
+        if (pixel.x != 0 && pixel.x != size.x - 1) {
+            c = other_field(ipos + ivec2(other, 0));
+            d = other_field(ipos + ivec2(other + ((pixel.x & 1) != 0 ? 1 : -1), 0));
+        }
+        color = mix(color, (a + b + c + d) * 0.25, 0.5);
+    }
+    vec4 guide = frame[4 * index + 1];
+    float plane_depth = 0.0;
+    if (guide.w >= 0.0) {
+        vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+        vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+        vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
+        plane_depth = dot(normalize(camera_ray), guide.xyz) * guide.w;
+    }
+    write_output(pixel, pixel_index(pixel), color, plane_depth);
 }
 
 void main() {
@@ -1059,7 +1154,9 @@ void main() {
         lf_downsample(ipos);
     } else if (PASS < FIRST_ATROUS) {
         lf_atrous(ipos, PASS - FIRST_LF_ATROUS);
-    } else {
+    } else if (PASS < INTERLEAVE) {
         atrous(ipos, PASS - FIRST_ATROUS);
+    } else {
+        interleave(ipos);
     }
 }

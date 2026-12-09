@@ -1054,7 +1054,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                           refdef.height)
         return DepthFill(tracer.surface_history, tracer.width, tracer.height,
                          math.tan(math.radians(refdef.fov_x) * 0.5),
-                         math.tan(math.radians(refdef.fov_y) * 0.5))
+                         math.tan(math.radians(refdef.fov_y) * 0.5), tracer.field_swap)
 
     # Frames
 

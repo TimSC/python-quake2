@@ -47,7 +47,8 @@ from quake2.shared.effects import (
 MESH_VERTEX = np.dtype([("position", "<f4", 3), ("texcoord", "<f4", 2), ("color", "<f4", 4)])
 # the transform; gamma, intensity, alpha cutoff and colour limit; water and scroll
 MESH_PUSH_BYTES = 96
-FILL_PUSH_BYTES = 40  # the viewport, the trace's size and tangents, near and far
+# the viewport, the trace's size and tangents, near, far, the field swap and padding
+FILL_PUSH_BYTES = 48
 
 # GL3's projection's near plane (gl_znear's default); far enough for the
 # traced distances
@@ -168,6 +169,9 @@ class DepthFill:
     height: int
     tan_x: float
     tan_y: float
+    # The denoiser's checkerboard field swap for the trace, None when its
+    # samples are in screen order.
+    field_swap: int | None = None
 
 
 @dataclass(slots=True)
@@ -671,8 +675,10 @@ class SceneRaster:
             vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS, self.fill)
             vk.vkCmdBindDescriptorSets(command, vk.VK_PIPELINE_BIND_POINT_GRAPHICS,
                                        self.fill_layout, 0, 1, [self.fill_set], 0, None)
-            constants = struct.pack("<10f", view.x, view.y, view.width, view.height,
-                                    fill.width, fill.height, fill.tan_x, fill.tan_y, NEAR, FAR)
+            swap = -1.0 if fill.field_swap is None else float(fill.field_swap)
+            constants = struct.pack("<12f", view.x, view.y, view.width, view.height,
+                                    fill.width, fill.height, fill.tan_x, fill.tan_y, NEAR, FAR,
+                                    swap, 0.0)
             vk.vkCmdPushConstants(command, self.fill_layout, vk.VK_SHADER_STAGE_FRAGMENT_BIT,
                                   0, FILL_PUSH_BYTES, vk.ffi.from_buffer(constants))
             vk.vkCmdDraw(command, 3, 1, 0, 0)

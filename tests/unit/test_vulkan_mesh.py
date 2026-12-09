@@ -1,5 +1,8 @@
 """The tracing mesh uses the BSP's oriented edges and world model."""
 
+import re
+from pathlib import Path
+
 import numpy as np
 
 from q2data.bsp import SurfaceFlags
@@ -312,8 +315,6 @@ def test_denoiser_settings_fill_the_filter_rows_in_the_shaders_order() -> None:
 
 
 def test_denoiser_frame_rows_agree_between_the_shaders_and_the_tracer() -> None:
-    import re
-    from pathlib import Path
 
     from quake2.client.renderer.vulkan.world import DENOISE_FRAME_BYTES_PER_PIXEL
 
@@ -329,10 +330,44 @@ def test_denoiser_passes_run_in_q2rtx_order() -> None:
 
     # None is world.comp's gradient shading; the rest are asvgf.comp's.
     assert [stage.variant for stage in DENOISE_PASSES] == [
-        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18,
+        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18, 19,
     ]
     full_resolution = [stage.variant for stage in DENOISE_PASSES if not stage.low_resolution]
-    assert full_resolution == [9, 15, 16, 17, 18]
+    assert full_resolution == [9, 15, 16, 17, 18, 19]
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/asvgf.comp").read_text()
+    assert re.search(r"const int INTERLEAVE = 19;", shader)
+
+
+def test_checkerboard_fields_cover_the_screen_once() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        checker_to_flat,
+        field_swap,
+        flat_to_checker,
+    )
+
+    width, height = 6, 4
+    for swap in (0, 1):
+        flat = {checker_to_flat(x, y, width, swap) for x in range(width) for y in range(height)}
+        assert flat == {(x, y) for x in range(width) for y in range(height)}
+        for x in range(width):
+            for y in range(height):
+                assert checker_to_flat(*flat_to_checker(x, y, width, swap), width, swap) == (x, y)
+    # The even field (x and y of the same parity) is on the left without the
+    # swap, as Q2RTX's, and the swap alternates each frame.
+    assert flat_to_checker(2, 0, width, 0) == (1, 0)
+    assert flat_to_checker(2, 0, width, 1) == (4, 0)
+    assert [field_swap(index) for index in range(4)] == [0, 1, 0, 1]
+
+
+def test_checkerboard_mapping_matches_the_shaders() -> None:
+    shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
+    for name in ("asvgf.comp", "world.comp"):
+        text = (shaders / name).read_text()
+        assert "bool even = right_half == (swap != 0u);" in text
+    assert "bool left = even != (swap != 0u);" in (shaders / "asvgf.comp").read_text()
+    assert "bool left = even != (fill.depth.z != 0.0);" in (
+        shaders / "depthfill.frag").read_text()
 
 
 def test_denoiser_history_survives_lighting_changes_but_not_cuts() -> None:
@@ -394,8 +429,6 @@ def test_world_mesh_gives_the_transparent_surfaces_apart_with_their_codes() -> N
 
 
 def test_the_transparency_codes_and_media_match_the_shader() -> None:
-    import re
-    from pathlib import Path
 
     from quake2.client.renderer.vulkan.mesh import TRANSPARENCY_FLOWING, Transparency
     from quake2.client.renderer.vulkan.world import Medium
@@ -412,8 +445,6 @@ def test_the_transparency_codes_and_media_match_the_shader() -> None:
 
 
 def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> None:
-    import re
-    from pathlib import Path
 
     from quake2.client.renderer.vulkan import world
 
@@ -439,8 +470,8 @@ def test_refraction_settings_are_clamped_into_their_row() -> None:
 
 
 def test_the_camera_medium_is_its_leafs_contents() -> None:
-    from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER
     from quake2.client.renderer.vulkan.world import Medium, camera_medium
+    from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER
 
     bsp = box_room()
     centre = bsp.vertices["point"].mean(axis=0)

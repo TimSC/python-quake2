@@ -1252,16 +1252,24 @@ done
   - TRANS walls: alpha 0.33 or 0.66 stays on the surface, the rest goes
     through with a 1.005 dual refraction; Q2RTX's rule of passing through
     the rest of the instance it split on is kept.
-  - Q2RTX splits a ray at its first transparent surface into its two
-    checkerboard fields. The port has no fields: it shades the path
-    Q2RTX's G-buffer keeps (the refraction, or what a wall lets through)
-    as the pixel's surface, at the path's length along the camera ray
-    (where Q2RTX puts a flat mirror's image), and adds the other path (the
-    reflection, or the wall itself) as the pixel's specular light. That
-    light is divided by the path's weight and its surface's albedo for
-    the denoiser, with roughness 1 so it is filtered like diffuse light,
-    and its surface's emission goes to the emission. It replaces the
-    shaded surface's own specular.
+  - Checkerboard (with the denoiser): as Q2RTX, the trace is two
+    half-width fields side by side, the even field (x and y of the same
+    parity) on the left unless the frame's swap (`sample_index & 1`, Q2RTX's
+    `pt_swap_checkerboard`) moves it right. At its first transparent
+    surface the left field reflects (or stays on a TRANS wall) and the
+    right one refracts (or goes through), each weighted by 2. The trace
+    width is rounded up to even. Every A-SVGF pass works in the fields:
+    spatial taps stay in their field; the temporal filter takes a split
+    pixel's history from its own field and other pixels' from the screen;
+    gradients reproject within the field. A last pass (variant 19, Q2RTX's
+    `checkerboard_interleave.comp`) puts the fields back on the screen and
+    blends each split pixel half with its four neighbours of the other
+    field. The raster depth fill maps screen pixels to the fields.
+  - Without the denoiser there are no fields: the path Q2RTX's G-buffer
+    keeps (the refraction, or what a wall lets through) is the pixel's
+    surface, at the path's length along the camera ray, and the other path
+    (the reflection, or the wall itself) is traced as a side path and added
+    as the pixel's specular light, in place of the surface's own.
   - `pt_reflect_refract` (0 to 2, default 2) and `pt_water_density` (0.5)
     are Q2RTX's cvars, registered by `vkpt` with no flags. With 0 the
     transparent surfaces are shaded as opaque ones, as in Q2RTX.
@@ -1340,7 +1348,6 @@ done
     - Q2RTX's TAAU (`asvgf_taau.comp`) and FSR 1.0 (`fsr.c`,
       `fsr_*.comp`) for rendering below the window's size. `rtx_upscale`
       is a simple stand-in.
-    - Checkerboard rendering (`checkerboard_interleave.comp`).
   - *Image.*
     - Menu bloom, HDR display output and `compositing.comp`'s final mix.
       The dense histogram and contrast-preserving curve of

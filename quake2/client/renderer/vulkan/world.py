@@ -500,7 +500,8 @@ class DenoisePass:
 # Q2RTX's order (vkpt_asvgf_gradient_reproject, the lighting passes, then
 # vkpt_asvgf_filter): the gradient samples, their shading, the gradient image
 # and its seven a-trous iterations, the temporal filter, the LF downsample,
-# then the LF and HF a-trous iterations in turn. The last HF one composites.
+# then the LF and HF a-trous iterations in turn. The last HF one composites,
+# and checkerboard_interleave puts the two fields back on the screen.
 DENOISE_PASSES = (
     DenoisePass(0, True),
     DenoisePass(None, True),
@@ -513,7 +514,33 @@ DENOISE_PASSES = (
         for iteration in range(4)
         for stage in (DenoisePass(11 + iteration, True), DenoisePass(15 + iteration, False))
     ),
+    DenoisePass(19, False),
 )
+
+
+def field_swap(sample_index: int) -> int:
+    """Q2RTX's pt_swap_checkerboard: which half of the frame holds the even
+    field (x and y of the same parity), 0 for the left. It alternates each
+    frame so that every pixel sees both the reflected and refracted path."""
+    return sample_index & 1
+
+
+def checker_to_flat(x: int, y: int, width: int, swap: int) -> tuple[int, int]:
+    """A position in the fields' frame and its screen pixel (as world.comp
+    and asvgf.comp map it)."""
+    half_width = width // 2
+    right_half = x >= half_width
+    even = right_half == bool(swap)
+    field_x = x - half_width if right_half else x
+    parity = y & 1
+    return 2 * field_x + (parity if even else 1 - parity), y
+
+
+def flat_to_checker(x: int, y: int, width: int, swap: int) -> tuple[int, int]:
+    """A screen pixel's position in the fields' frame."""
+    even = (x & 1) == (y & 1)
+    left = even != bool(swap)
+    return x // 2 + (0 if left else width // 2), y
 
 
 def _denoise_history_valid(frame: np.ndarray, previous: np.ndarray) -> bool:
@@ -610,6 +637,8 @@ class WorldTracer:
         self.history_count = 0
         self.history_buffer = 0
         self.sample_index = 0
+        # The last denoised trace's checkerboard field swap (see field_swap).
+        self.field_swap: int | None = None
         self.frame_resources = ExitStack()
         self.bsp = bsp
         definitions = overrides.definitions if overrides is not None else None
@@ -866,6 +895,10 @@ class WorldTracer:
         denoise: bool = True,
     ) -> None:
         """Replace per-pixel buffers while keeping the static scene."""
+        if denoise:
+            # Q2RTX's checkerboard splits each row into two fields of half
+            # the width, so the denoiser traces an even width.
+            width += width & 1
         output_size = output_size or (width, height)
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
                 and bloom == (self.bloom_groups is not None)
@@ -1464,6 +1497,7 @@ class WorldTracer:
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
             # A history reset must not repeat the same stochastic rays.
             frame[HISTORY_ROW, 2] = self.sample_index
+            self.field_swap = field_swap(self.sample_index) if denoise else None
             trace, resolve, meter, *display = self.passes[self.history_buffer]
             upscale = None
             postprocess: tuple[ComputePass, ...] = ()
