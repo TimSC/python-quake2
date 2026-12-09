@@ -69,9 +69,9 @@ def test_extensions():
 # --------------------------------------------------------------- images
 
 
-def png(width: int, height: int, color: tuple[int, int, int, int]) -> bytes:
+def png(width: int, height: int, color: tuple[int, int, int, int], kind: str = "PNG") -> bytes:
     out = io.BytesIO()
-    Image.new("RGBA", (width, height), color).save(out, "PNG")
+    Image.new("RGBA", (width, height), color).save(out, kind)
     return out.getvalue()
 
 
@@ -92,6 +92,28 @@ def test_load_image_by_format(files):
     t = images.load_image(files.load_file, "pics/t.png", "pics/t", "png", kind, 0, record_pic)
     assert (t.width, t.height, t.bits, bytes(t.pixels[:4])) == (3, 5, 32, b"\x01\x02\x03\x04")
     assert images.load_image(files.load_file, "pics/none.pcx", "pics/none", "pcx", kind, 0, record_pic) is None
+
+
+def test_a_missing_image_is_found_in_another_format(files):
+    # Q2RTX's MD3 skins name a .pcx that only exists as a .tga; PNG comes
+    # before TGA, and the image keeps the name it was asked by.
+    kind = ref_shared.ImageType.SKIN
+    files["models/a/skin.tga"] = png(2, 2, (5, 6, 7, 255), "TGA")
+    image = images.load_image_any_format(
+        files.load_file, "models/a/skin.pcx", "models/a/skin", "pcx", kind, 0, record_pic)
+    assert (image.name, image.bits, bytes(image.pixels[:4])) == ("models/a/skin.pcx", 32,
+                                                                 b"\x05\x06\x07\xff")
+    files["models/a/skin.png"] = png(2, 2, (1, 1, 1, 255))
+    image = images.load_image_any_format(
+        files.load_file, "models/a/skin.pcx", "models/a/skin", "pcx", kind, 0, record_pic)
+    assert bytes(image.pixels[:4]) == b"\x01\x01\x01\xff"
+    # a file that is there is loaded as itself, not replaced
+    files["models/a/skin.pcx"] = q2pcx.write_pcx(pattern(4, 2), gradient_palette())
+    image = images.load_image_any_format(
+        files.load_file, "models/a/skin.pcx", "models/a/skin", "pcx", kind, 0, record_pic)
+    assert image.bits == 8
+    assert images.load_image_any_format(
+        files.load_file, "models/b.pcx", "models/b", "pcx", kind, 0, record_pic) is None
 
 
 def test_retexturing_takes_a_big_enough_replacement(files):

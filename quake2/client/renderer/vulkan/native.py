@@ -709,8 +709,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def find_image(self, name: str | None, kind: ImageType) -> Image | None:
         def load(full_name: str, base: str, ext: str) -> Any:
-            return files_images.load_image(self.ri.load_file, full_name, base, ext, kind,
-                                           self.cvars.r_retexturing.value, self.load_pic)
+            return files_images.load_image_any_format(
+                self.ri.load_file, full_name, base, ext, kind,
+                self.cvars.r_retexturing.value, self.load_pic)
 
         return self.images.find(name, kind, self.models.registration_sequence, load,
                                 bool(self.cvars.r_validation.value), "vkpt FindImage")

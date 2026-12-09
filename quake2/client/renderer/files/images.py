@@ -156,6 +156,29 @@ def load_image(load_file: LoadFile, name: str, name_without_ext: str, ext: str,
     return None
 
 
+# Q2RTX's order for a missing image's other formats (r_texture_formats "pjt").
+OTHER_FORMATS = ("png", "jpg", "tga")
+
+
+def load_image_any_format(load_file: LoadFile, name: str, name_without_ext: str, ext: str,
+                          image_type: ImageType, retexturing: float,
+                          load_pic: LoadPic) -> Any:
+    """As load_image, but a missing file is looked for as a PNG, JPEG or TGA,
+    retexturing or not, as Q2RTX's IMG_Find does (try_other_formats): its media
+    pack's models name .pcx skins that it ships only as .tga. A file that is
+    there but bad is not replaced. The image keeps the name it was asked by."""
+    if _read(load_file, name) is None:
+        for other in OTHER_FORMATS:
+            if other == ext:
+                continue
+            loaded = load_rgba(load_file, name_without_ext, other)
+            if loaded is not None:
+                pixels, width, height = loaded
+                return load_pic(name, pixels, width, width, height, height, width * height,
+                                image_type, 32)
+    return load_image(load_file, name, name_without_ext, ext, image_type, retexturing, load_pic)
+
+
 # -------------------------------------------------- the names to look for
 
 
