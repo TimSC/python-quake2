@@ -88,6 +88,11 @@ CVARS = (
     ("gun_x", "gun_x", "0", 0),
     ("gun_y", "gun_y", "0", 0),
     ("gun_z", "gun_z", "0", 0),
+    # the port's, and Q2RTX's in this fork: 0 holds the gun still, for comparing
+    # screenshots; honoured only where cheats are allowed
+    ("g_gun_bob", "g_gun_bob", "1", 0),
+    # 0 holds a ready weapon on its first idle frame, as g_gun_bob
+    ("g_gun_idle", "g_gun_idle", "1", 0),
     ("sv_rollspeed", "sv_rollspeed", "200", 0),
     ("sv_rollangle", "sv_rollangle", "2", 0),
     ("sv_maxvelocity", "sv_maxvelocity", "2000", 0),

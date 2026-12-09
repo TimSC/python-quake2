@@ -138,11 +138,15 @@ void solve(int histogram) {
     for (int i = 0; i <= BINS; ++i) {
         float value = integrated;
         if (i < noise) {
-            // Extend the curve from the noise floor without introducing a valley.
-            float dark = at_noise_floor + float(i - noise) * BIN_WIDTH;
+            // Below the noise floor Q2RTX blends in a slope-one exposure
+            // line. Its tone_mapping_curve.comp takes the curve's value at
+            // the noise bin with the luminance of the bin before it, so the
+            // line runs one bin above the curve's point there; kept, as the
+            // dark scenes' brightness depends on it.
+            float dark = at_noise_floor + float(i - noise + 1) * BIN_WIDTH;
             float blend_to_curve = mix(smoothstep(0.5 * float(noise), float(noise), float(i)),
                                        1.0, tone_adapt.z);
-            value = mix(min(dark, integrated), integrated, blend_to_curve);
+            value = mix(dark, integrated, blend_to_curve);
         }
         if (tone_curve.w >= 0.0) {
             value = adapt(uintBitsToFloat(data[curve + i]), value);

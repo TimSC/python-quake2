@@ -1311,7 +1311,13 @@ done
     10.6 over 0, 0.5, 1, 2, and at 0.5 the even and odd rows match.
 - **Side-by-side with Q2RTX.** Fixed views on base1 in deathmatch
   (`teleport x y z pitch yaw roll`, which both games now take), the port
-  at Q2RTX's fov 75 and gun fov. Fixed from those comparisons:
+  at Q2RTX's fov 75 and gun fov. To hold the gun the same in both, the
+  port's game and the Q2RTX fork's game library have two new cvars, both
+  defaulting to 1 and honoured only where the cheat commands are (single
+  player, or `cheats 1`): `g_gun_bob 0` zeroes the gun angles (the bob and
+  the lag behind turns), and `g_gun_idle 0` holds a ready weapon on its
+  first idle frame (the hand grenade on frame 16). The default play is
+  unchanged. Fixed from those comparisons:
   - *No gamma on the traced view.* Q2RTX applies neither `vid_gamma` nor
     `intensity` to its 3D view. The port's 2D pass applied both to the
     traced scene quad, which came out too bright; the quad is now drawn
@@ -1401,6 +1407,137 @@ done
   decides. Checked: unit tests for the chains (looping and broken), the
   frames, and the in-place writes; on base1 the arrow by the second
   player start (brush model `*34`) flashes between its frames.
+- **Brush model lights.** As Q2RTX's `collect_light_polys` per model and
+  `process_bsp_entity`: a brush model's light surfaces become light
+  polygons in model space when the map loads (`brush_light_polys`), and
+  each frame they are moved with their entity and merged into the lists
+  with the model lights (`instance_model_lights`, `inject_model_lights`).
+  Before, only the world model's surfaces gave light. A textured light is
+  clipped to its glowing region with its colour, as the world's; one
+  without an emissive texture takes its base texture's mean colour. Each
+  keeps its surface record (`LightPoly.emitter`), so its light style
+  applies. Checked: unit tests for the extraction and the move; on base1
+  the light panels of the `func_door` over the second player start
+  (`*31`) take the view looking up at them from 18.7 to 25.4, against
+  Q2RTX's 28.8.
+- **Brush model clusters.** A brush entity's surfaces take their lights
+  from the cluster of the model's centre, moved with the entity, or of a
+  bounding-box corner when the centre is in no leaf (Q2RTX's
+  `process_bsp_entity`, with the port's `model_light_cluster`). They took
+  the cluster of the entity's origin, which for an inline model is
+  usually the map's origin: base1's lift by the second player start
+  (`*31`, its walls, ceiling and lights) was lit from cluster 385,
+  somewhere else, rather than 923. Checked: a unit test; with bloom off,
+  the lift's wall view goes from 29.9 to 39.8 at 0 bounces and from 37.0
+  to 44.7 at 1 (Q2RTX: 42.1 and 44.7), and the ceiling view from 14.6 to
+  17.6 and 18.4 to 21.9 (Q2RTX: 19.8 and 27.4). The ceiling grate is
+  still darker than Q2RTX's.
+- **God rays (`gr_enable`, `gr_intensity`, `gr_eccentricity`).** Q2RTX's
+  `god_rays.comp`: the sunlight scattered towards the camera along the
+  camera ray's last segment (after any reflection or refraction), marched
+  in steps of 5 to 20 units with a normalized Henyey-Greenstein phase
+  (0.75, or 0.5 in water), a density of 1 inside the world's box fading
+  out a quarter of its size outside it, and, in water, slime or lava, the
+  medium's extinction and depth below its surface. Where Q2RTX looks the
+  sun up in a shadow map (`shadow_map.c`), a ray towards the sun does, and
+  the depth below the water is a ray to the transparent surfaces. Q2RTX
+  marches at half resolution and blurs the result with a 5x5 bilateral
+  filter (`god_rays_filter.comp`) before adding it; here every pixel
+  marches, at most 160 steps (longer ones past that), and the result
+  joins the emission unfiltered, which is speckled where Q2RTX's is
+  smooth. At the default intensity that's below a level of the
+  8-bit output in air; in water, where Q2RTX scales it by 30 times the
+  water density, it may show. Checked: unit tests for the row and cvars;
+  in base1's courtyard looking towards the sun with `gr_intensity 100`
+  the haze falls where Q2RTX's does and adds about as much (1.7 against
+  2.1 on the mean).
+- **Survey of base1's deathmatch spots.** Eight views from the
+  `info_player_deathmatch` points, against Q2RTX with the gun held still
+  (`g_gun_bob 0`, `g_gun_idle 0`). Fixed from it:
+  - *God rays broke the denoiser's gradients.* The march drew its random
+    jitter from the pixel's seed in place, and the history keeps that
+    seed for A-SVGF's gradient samples, which re-shade the pixel with it
+    (and skip the god rays). Every gradient then saw different lighting,
+    so the denoiser dropped its history: indoors the image went speckled
+    and, through the exposure, darker (one view 39.2 against Q2RTX's
+    49.2, at any `gr_intensity`). The march now takes its own seed; the
+    view is 47.0, and the same with `gr_enable 0`.
+  - *Toksvig (`pt_toksvig`).* Q2RTX's `AdjustRoughnessToksvig`: a normal
+    map's mipmaps average its normals to less than unit length, and the
+    shorter they are the rougher the surface, faded in over the first mip
+    level of the hit's footprint; mirrors keep their roughness. The port's
+    mipmaps already average without renormalizing. Fine metal meshes
+    (base1's crate vents) sparkled where Q2RTX's are smooth.
+  - *The base colour is clamped to 1.* Q2RTX's `get_material` clamps the
+    base texture times `base_factor`; the port didn't, and with the pack's
+    usual factor of 2.5 bright texels went above white (base1's yellow
+    hazard stripes, `grate2_3`, glowed).
+  - Not a difference: `+0cgrate3_1`'s "GRID MA" screen blinks (its
+    second frame's emissive map is black), so a shot may catch either.
+  Then open: with base1's wall lamps (`baselt_2`) in view the port was
+  about 10% darker overall (37.8 against 42.6 at (488, 272), yaw 180).
+  Solved below ("Colour textures decode as sRGB"): it was the albedo, not
+  the lamp. The view weapon is a few degrees turned against Q2RTX's.
+- **Screens as black mirrors.** Q2RTX's SCREEN material, where it is
+  smoother than `MAX_MIRROR_ROUGHNESS` (0.02), is a "black mirror"
+  (`reflect_refract.rgen`): no diffuse light, a perfect reflection
+  weighted by Schlick's Fresnel from 0.05, and its emission (which Q2RTX
+  puts in the other checkerboard field, at twice the weight). 29 of the
+  pack's 32 screen textures have such glass. The record's mirror slot,
+  which held CHROME's flag, is now `materials.Mirror` (none, CHROME,
+  SCREEN): a screen's mirror texels lose their diffuse light and take an
+  f0 of 0.05, and Toksvig leaves both kinds of mirror alone, as Q2RTX's
+  `is_mirror` does. Checked: a unit test; base1's `cgrbase1_1` panel
+  matches Q2RTX's head on.
+- **Security cameras (`pt_cameras`).** Q2RTX's CAMERA monitors show what
+  one of the map's cameras sees (`cameras.c`, `reflect_refract.rgen`).
+  `cameras.py` reads `maps/cameras/<map>.txt` (up to 8 lines of position
+  and direction) and builds each camera's frustum as `prepare_camera`
+  does: a 90-degree width at a 1.75 aspect. Each CAMERA face of the world
+  gets one of them at random, as Q2RTX's `Q_rand` pick does (so which
+  monitor shows which camera differs between the two), stored in the
+  record's mirror slot as `Mirror.CAMERA + 1 + camera`. The mesh keeps
+  each triangle's BSP face for this. In the shader, a texel inside the
+  monitor's picture (texels 11..245 by 14..148 of the 256-square
+  texture) has no emission; its even checkerboard field restarts the
+  path from the camera, and its odd field is the screen's black mirror,
+  both at twice the weight. Outside the picture the monitor is a regular
+  surface; with `pt_cameras 0`, `pt_reflect_refract 0` or no camera file
+  it is a SCREEN. Q2RTX also turns on `sv_novis` on maps with cameras so
+  that entities outside the player's view are sent; the port leaves the
+  server alone, so a camera's picture shows the world but may miss
+  entities out of the player's PVS. Checked: unit tests; base3's monitors
+  show the same picture of camera 0 as Q2RTX's.
+- **Colour textures decode as sRGB.** The open "lamp exposure" gap of the
+  survey (view d 10% darker with base1's `baselt_2` lamp in view) was not
+  the lamp. Both games meter that corridor at the bottom of the adapted
+  luminance range (log2 0.0002), so neither exposure adapts and the
+  port's darker image was its darker HDR, which every brighter view hid
+  behind auto exposure. A direct-only, specular-only and fixed-albedo
+  split put it in the diffuse albedo: `texture_color` filtered the
+  texture's sRGB bytes and then decoded them with a 2.2 power, where
+  Q2RTX's sRGB images decode each texel with the exact curve and filter
+  linear light. base1's textures are dark (sRGB means 0.1 to 0.2, raised
+  by `base_factor 2.5`), where the curve's linear toe gives up to half as
+  much again: 0.0100 for 0.1 against 0.0063. Now `world.comp`'s texel
+  fetch takes an `srgb` flag (base, emissive and sky box textures decode;
+  normal maps don't), the atlas builds colour textures' mipmaps from
+  linear light (`mip_chain(..., srgb=True)`), as Q2RTX's blits of its sRGB
+  images do, and the brush-model lights' base colour and the emissive
+  statistics share `light_lists.srgb_to_linear`. Checked: unit tests; all
+  eight survey views within 1.4 of Q2RTX's mean (view d 43.1 against
+  42.9, was 37.8).
+- **The tone curve's noise floor as Q2RTX's.** Below `tm_noise_stops`,
+  Q2RTX blends the curve with a slope-one exposure line anchored at the
+  curve's value at the noise bin but the luminance of the bin before it,
+  so the line runs one bin (0.25 EV) higher than the port's; it is also
+  not capped at the curve. `tone_curve.comp` now does the same (about 3%
+  in the darkest views).
+- **CHROME's mirror tinted by its base colour.** Q2RTX's chrome mirror
+  multiplies the path by the base colour, with no Fresnel term
+  (`reflect_refract.rgen`); the port's weighted it by Schlick's from the
+  base colour, brighter at grazing angles. The viewmodel skins are
+  CHROME, but their mirror texels are few.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1436,9 +1573,13 @@ done
       brute-force sampling when the lists overflow -- these land with the
       path-tracing increment.
   - *Materials.*
-    - The other kinds' looks: LAVA traces opaque. SCREEN and CAMERA
-      (security cameras showing other views, `cameras.c`,
-      `maps/cameras/`) and CHROME's mirror path are still unhandled.
+    - The other kinds' looks: LAVA traces opaque. CHROME, SCREEN and
+      CAMERA are in (see above).
+    - Maps without a `maps/pvs/<map>.bin` (Q2RTX's patched PVS, the same
+      as the BSP's for base1): Q2RTX joins the PVS of clusters on either
+      side of water, glass and TRANS surfaces and makes it symmetric
+      (`connect_pvs`, `make_pvs_symmetric` in `bsp_mesh.c`) before
+      building its light lists; the port's lists use the BSP's PVS.
     - Animated light polygons: a surface that is a light in any frame
       of its animation, and the light's colour following the frame
       (`animate_light_polys`). The textures animate (see above).
@@ -1474,8 +1615,8 @@ done
       `tone_mapping_*.comp` are ported (see "Adaptive tone curve" above).
       The native bloom pass currently runs before temporal upscaling and
       raster overlays.
-    - Volumetric effects: fog (`fog.c`) and god rays (`god_rays*.comp`,
-      which use the sun's shadow map, `shadow_map.c`).
+    - Volumetric fog (`fog.c`). God rays are in (see above), without
+      their blur.
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
     names, when it lands and only once it works to Q2RTX's meaning: the
     same range, default and archive flag. That means `sun_*` and

@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from q2data.bsp import Bsp, SurfaceFlags, point_cluster, point_leaf
+from q2data.bsp import Bsp, SurfaceFlags, point_leaf
 from q2data.errors import FormatError
 from q2data.pcx import load_palette
 from q2data.pictures import load_picture
@@ -33,19 +33,24 @@ from quake2.client.renderer.vulkan.alias import (
     load_alias_geometry,
     stock_rows,
 )
+from quake2.client.renderer.vulkan.alias import SPECULAR_ROW as RECORD_SPECULAR_ROW
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
+from quake2.client.renderer.vulkan.cameras import MAX_CAMERAS, SecurityCamera, face_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.light_lists import (
     LIGHT_POLY_VEC4S,
     MAX_LIGHT_LIST_NODES,
     EmissiveRegion,
     build_light_lists,
+    clipped_light_triangles,
+    cluster_points,
     emissive_region,
     inject_model_lights,
     model_light_cluster,
+    srgb_to_linear,
     triangle_clusters,
 )
-from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
+from quake2.client.renderer.vulkan.materials import Material, Mirror, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import (
     TRANSPARENCY_FLOWING,
     Transparency,
@@ -96,7 +101,12 @@ TRANSPARENT_ROW = REFRACT_ROW + 1
 BOUNCE_ROW = TRANSPARENT_ROW + 2
 # the specular sampling settings, two rows (see Specular)
 SPECULAR_ROW = BOUNCE_ROW + 1
-FRAME_ROWS = SPECULAR_ROW + 2
+# the god rays and the world's box, two rows (see GodRays)
+GOD_RAYS_ROW = SPECULAR_ROW + 2
+# the security cameras: how many are shown (0 with pt_cameras off), then
+# each camera's frustum, four rows (see cameras.SecurityCamera.frustum)
+CAMERA_ROW = GOD_RAYS_ROW + 2
+FRAME_ROWS = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -133,15 +143,16 @@ type TextureDescriptor = tuple[int, int, int]
 type ModelLightKey = tuple[int, bytes, tuple[float, ...], float]
 
 
-def atlas_texels(pixels: np.ndarray) -> np.ndarray:
+def atlas_texels(pixels: np.ndarray, srgb: bool = False) -> np.ndarray:
     """A texture's texels as the atlas holds them: RGBA packed in little
     endian words, rows top first, each mipmap after the last down to 1x1
-    (world.comp finds the levels from the width and height)."""
+    (world.comp finds the levels from the width and height). Colour textures
+    (srgb) have their mipmaps averaged as linear light."""
     if pixels.shape[2] == 3:
         pixels = np.dstack((pixels, np.full(pixels.shape[:2], 255, dtype=pixels.dtype)))
     rgba = np.ascontiguousarray(pixels, dtype=np.uint8)
     height, width = rgba.shape[:2]
-    levels = mip_chain(rgba, mip_levels(width, height))
+    levels = mip_chain(rgba, mip_levels(width, height), srgb)
     return np.concatenate([np.ascontiguousarray(level).view("<u4").ravel() for level in levels])
 type SkinLoader = Callable[[str], np.ndarray | None]
 
@@ -166,8 +177,7 @@ def _emissive_light_stats(
     if pixels is None:
         return (0.0, 0.0, 0.0), False, 0.0
     rgb = pixels[..., :3].astype(np.float32) / 255.0
-    # Q2RTX decodes sRGB at load (color.h's decode_srgb).
-    linear = np.where(rgb < 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    linear = srgb_to_linear(rgb)
     nonzero = linear.sum(axis=2) > 0.0
     if not nonzero.any():
         return (0.0, 0.0, 0.0), False, 0.0
@@ -372,6 +382,26 @@ class WorldSurfaces:
     codes: np.ndarray
 
 
+def assign_cameras(surfaces: np.ndarray, faces: np.ndarray, count: int) -> None:
+    """Give each CAMERA monitor's records the camera its face shows, in the
+    mirror slot (materials.Mirror) as CAMERA + 1 + the camera's number. In a
+    map without cameras they keep CAMERA, and the shader takes them for
+    screens, as Q2RTX does."""
+    monitors = surfaces[:, RECORD_SPECULAR_ROW, 3] == Mirror.CAMERA
+    if count == 0 or not np.any(monitors):
+        return
+    picks = face_cameras(faces, count)
+    surfaces[monitors, RECORD_SPECULAR_ROW, 3] = Mirror.CAMERA + 1 + picks[monitors]
+
+
+def write_cameras(frame: np.ndarray, cameras: Sequence[SecurityCamera]) -> None:
+    """The cameras shown this frame: their count, then their frustums."""
+    frame[CAMERA_ROW] = (len(cameras), 0.0, 0.0, 0.0)
+    for index, camera in enumerate(cameras):
+        start = CAMERA_ROW + 1 + 4 * index
+        frame[start : start + 4] = camera.frustum()
+
+
 def texture_chain(bsp: Bsp, index: int) -> list[int]:
     """The texinfos of an animated texture, from index along next_texinfo
     back to it (Yamagi's Mod_LoadTexinfo counts its frames so). A texinfo
@@ -406,12 +436,12 @@ def _world_surfaces(
     texels = [np.array([0xFF888888], dtype="<u4")]
     next_offset = 1
 
-    def store(pixels: np.ndarray | None) -> TextureDescriptor:
+    def store(pixels: np.ndarray | None, srgb: bool = True) -> TextureDescriptor:
         nonlocal next_offset
         if pixels is None:
             return 0, 0, 0
         height, width = pixels.shape[:2]
-        packed = atlas_texels(pixels)
+        packed = atlas_texels(pixels, srgb)
         texels.append(packed)
         descriptor = (next_offset, width, height)
         next_offset += len(packed)
@@ -443,7 +473,7 @@ def _world_surfaces(
             size = (texture.width, texture.height) if texture else (1, 1)
             if texture is None and base is not None:
                 size = (base.shape[1], base.shape[0])
-            loaded[name] = (material, store(base), store(light), store(normals), size)
+            loaded[name] = (material, store(base), store(light), store(normals, srgb=False), size)
         material, base_desc, light_desc, normal_desc, size = loaded[name]
         uv_dimensions[index] = size
         uses_styles[index] = material.light_styles
@@ -459,7 +489,7 @@ def _world_surfaces(
             material.specular_factor,
             material.metalness_factor,
             material.roughness_override,
-            material.chrome,
+            material.mirror,
         )
         if record["flags"] & SurfaceFlags.LIGHT and (material.bsp_radiance or not light_desc[1]):
             radiance[index] = np.clip(record["value"] / 1000.0, 0.0, 32.0)
@@ -565,7 +595,11 @@ class Specular:
       importance sampling, or left to the light's sample.
     - ndf_trim (pt_ndf_trim): how much of GGX's visible normals the
       reflected ray samples (0 to 1); less cuts off the long tail, which
-      is noise more than highlight."""
+      is noise more than highlight.
+    - toksvig (pt_toksvig): Toksvig's roughness correction. A normal map's
+      filtered mipmaps average its normals to less than unit length, and
+      the shorter they are the rougher the surface is made, so bumps too
+      small to see blur the highlight instead of sparkling."""
 
     direct_threshold: float = 0.18
     fake_threshold: float = 0.20
@@ -573,6 +607,7 @@ class Specular:
     sun: float = 1.0
     mis: bool = True
     ndf_trim: float = 0.9
+    toksvig: float = 1.0
 
     def write(self, frame: np.ndarray) -> None:
         frame[SPECULAR_ROW] = (
@@ -581,7 +616,26 @@ class Specular:
             max(0.0, self.anti_flicker),
             max(0.0, self.sun),
         )
-        frame[SPECULAR_ROW + 1, :2] = float(self.mis), max(1e-3, min(1.0, self.ndf_trim))
+        frame[SPECULAR_ROW + 1, :3] = (
+            float(self.mis), max(1e-3, min(1.0, self.ndf_trim)), max(0.0, self.toksvig),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class GodRays:
+    """Q2RTX's volumetric sunlight (god_rays.c): gr_enable, gr_intensity and
+    gr_eccentricity, the Henyey-Greenstein phase function's forward bias."""
+
+    enabled: bool = True
+    intensity: float = 2.0
+    eccentricity: float = 0.75
+
+    def write(self, frame: np.ndarray, bounds: np.ndarray) -> None:
+        """bounds are the world's box, its minimum and maximum corners."""
+        intensity = max(0.0, self.intensity) if self.enabled else 0.0
+        frame[GOD_RAYS_ROW] = (*(bounds[0] + bounds[1]) * 0.5, intensity)
+        frame[GOD_RAYS_ROW + 1] = (*np.maximum((bounds[1] - bounds[0]) * 0.5, 1.0),
+                                   max(-0.99, min(0.99, self.eccentricity)))
 
 
 def bounce_rays(value: float) -> float:
@@ -788,6 +842,58 @@ def texture_animations(
     return animations
 
 
+def brush_light_polys(
+    mesh: WorldMesh, records: np.ndarray, texels: np.ndarray, first: int, stride: int
+) -> list[LightPoly]:
+    """A brush model's light polygons in model space, which move with its
+    entity (Q2RTX's collect_light_polys for a model, instanced each frame by
+    process_bsp_entity). records are the model's surface records, from
+    surface first. A light with an emissive texture is clipped to the
+    texture's glowing region and takes its colour, as the world's do; one
+    without takes its base texture's mean colour, which is what the world's
+    give off on average. Both are times the surface's radiance."""
+    lights: list[LightPoly] = []
+    off_centers = cluster_points(mesh.positions, mesh.indices)
+    regions: dict[int, EmissiveRegion | None] = {}
+
+    def pixels(row: np.ndarray) -> np.ndarray | None:
+        offset, width, height = map(int, row[:3].view("<u4"))
+        if not width:
+            return None
+        return texels[offset:offset + width * height].view(np.uint8).reshape(height, width, 4)
+
+    for index in np.flatnonzero(records[:, 0, 3] > 0):
+        record = records[index]
+        radiance = float(record[0, 3])
+        corners = mesh.positions[mesh.indices[index]].astype("<f4")
+        emissive = pixels(record[4])
+        if emissive is not None:
+            offset = int(record[4, :3].view("<u4")[0])
+            if offset not in regions:
+                regions[offset] = emissive_region(emissive)
+            region = regions[offset]
+            if region is None or not np.any(region.color):
+                continue
+            pieces = clipped_light_triangles(corners, record[1:3], region)
+            color = region.color * radiance
+        else:
+            # The surface glows with its base colour (emitted_color in
+            # world.comp), whose texels are decoded before they are averaged.
+            base = pixels(record[3])
+            mean = (np.full(3, srgb_to_linear(np.float64(0.5))) if base is None
+                    else srgb_to_linear(base[..., :3].reshape(-1, 3) / 255.0).mean(axis=0))
+            pieces = [corners]
+            color = mean * record[3, 3] * radiance
+        for piece in pieces:
+            lights.append(LightPoly(
+                np.ascontiguousarray(piece, dtype="<f4"),
+                np.ascontiguousarray(off_centers[index], dtype="<f4"),
+                (float(color[0]), float(color[1]), float(color[2])),
+                emitter=(first + int(index)) * stride,
+            ))
+    return lights
+
+
 def animation_frames(time: float, brushes: Sequence[BrushInstance]) -> dict[str, int]:
     """Each model's animation frame: Quake II steps the world's textures
     twice a second (Yamagi's R_DrawWorld sets its entity's frame to time *
@@ -816,11 +922,12 @@ class WorldTracer:
         bsp_sky_lights: int = 0,
         custom_sky: np.ndarray | None = None,
         trace_transparent: bool = False,
+        cameras: tuple[SecurityCamera, ...] = (),
     ) -> None:
         """With trace_transparent, the tracer draws Q2RTX's transparent
         surfaces (water, slime, glass and the TRANS33 and TRANS66 walls) by
         reflecting and refracting through them; otherwise it leaves them out
-        for the raster drawing."""
+        for the raster drawing. The CAMERA monitors show the cameras' views."""
         self.device = device
         self.width = self.height = 0
         self.output_size = (0, 0)
@@ -860,10 +967,12 @@ class WorldTracer:
                 if len(submodel.indices)
             }
         self.traces_transparent = trace_transparent
-        world_surfaces = _world_surfaces(
-            read, bsp, [mesh, *meshes.values(), *transparent_meshes.values()], overrides
-        )
+        all_meshes = [mesh, *meshes.values(), *transparent_meshes.values()]
+        world_surfaces = _world_surfaces(read, bsp, all_meshes, overrides)
         surfaces, texels = world_surfaces.triangles, world_surfaces.texels
+        self.cameras = cameras[:MAX_CAMERAS]
+        assign_cameras(surfaces, np.concatenate([part.faces for part in all_meshes]),
+                       len(self.cameras))
         self.surface_materials = world_surfaces.materials
         self.water_normal_map = (0, 0, 0)
         water_codes = (Transparency.WATER, Transparency.SLIME,
@@ -965,8 +1074,24 @@ class WorldTracer:
         parts += [(name, submodel, TRANSPARENT_MASK)
                   for name, submodel in transparent_meshes.items()]
         part_ranges = []
+        # each brush model's bounds, whose centre (or a corner) picks the
+        # cluster its surfaces take their lights from
+        self.brush_bounds: dict[str, np.ndarray] = {}
+        # Q2RTX's world_aabb: the world model's opaque and transparent
+        # triangles, and a unit's margin
+        world_points = np.concatenate([
+            submodel.positions[submodel.indices.reshape(-1)]
+            for name, submodel, _ in parts if name == "*0"
+        ])
+        self.world_bounds = np.stack((world_points.min(axis=0) - 1, world_points.max(axis=0) + 1))
         for name, submodel, mask in parts:
             part_ranges.append((name, offset, len(submodel.indices)))
+            used = submodel.positions[submodel.indices.reshape(-1)]
+            bounds = np.stack((used.min(axis=0), used.max(axis=0)))
+            if name in self.brush_bounds:
+                bounds = np.stack((np.minimum(bounds[0], self.brush_bounds[name][0]),
+                                   np.maximum(bounds[1], self.brush_bounds[name][1])))
+            self.brush_bounds[name] = bounds
             if offset >= SHADOW_ONLY_INSTANCE:
                 raise ValueError(
                     "BSP model surface offset exceeds the Vulkan instance index range"
@@ -990,6 +1115,14 @@ class WorldTracer:
             )
             offset += len(submodel.indices)
         self.texture_animations = texture_animations(bsp, world_surfaces, part_ranges)
+        # The brush models' lights, moved with their entities each frame.
+        self.brush_lights = {
+            name: brush_light_polys(
+                meshes[name], surfaces[start:start + count], texels, start, self.surface_stride
+            )
+            for name, start, count in part_ranges[1:len(meshes) + 1]
+        }
+        self.brush_lights = {name: lights for name, lights in self.brush_lights.items() if lights}
         identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
         world_parts = self.brush_models.pop("*0")
         self.static_instances = b"".join(
@@ -1261,11 +1394,13 @@ class WorldTracer:
             mapped[: len(data)] = data
         return buffer
 
-    def _store_alias_texture(self, pixels: np.ndarray | None) -> TextureDescriptor | None:
+    def _store_alias_texture(
+        self, pixels: np.ndarray | None, srgb: bool = True,
+    ) -> TextureDescriptor | None:
         """Pack skin pixels into the atlas tail and return their descriptor."""
         if pixels is None:
             return None
-        packed = atlas_texels(pixels)
+        packed = atlas_texels(pixels, srgb)
         height, width = pixels.shape[:2]
         end = self.texture_end + packed.nbytes
         if end > self.textures.size and not self._grow_texture_atlas(end):
@@ -1312,7 +1447,7 @@ class WorldTracer:
                     model = name.rpartition(".")[0] or name
                     material, emissive_pixels, normal_pixels = self.overrides.get_model(model)
                     emissive = self._store_alias_texture(emissive_pixels) or (0, 0, 0)
-                    normal = self._store_alias_texture(normal_pixels) or (0, 0, 0)
+                    normal = self._store_alias_texture(normal_pixels, srgb=False) or (0, 0, 0)
                     light_color, entire, texcoord_area = _emissive_light_stats(emissive_pixels)
                 self.skin_layouts[name] = AliasTexture(
                     base, emissive, normal, material,
@@ -1320,8 +1455,12 @@ class WorldTracer:
                 )
         return self.skin_layouts[name]
 
-    def _model_lights(self, aliases: Sequence[AliasShadow]) -> list[LightPoly]:
-        """This frame's instanced model lights (Q2RTX's model draw loop).
+    def _model_lights(
+        self, aliases: Sequence[AliasShadow], brushes: Sequence[BrushInstance] = ()
+    ) -> list[LightPoly]:
+        """This frame's instanced model lights (Q2RTX's model draw loop): the
+        brush models' first, as Q2RTX's process_bsp_entity adds them, then
+        the models'.
 
         A model skin only lights the scene when its material carries Q2RTX's
         ``is_light`` flag and its emissive map is not empty. The light polygons
@@ -1331,6 +1470,11 @@ class WorldTracer:
         ``MAX_MODEL_LIGHTS`` as Q2RTX breaks on overflow.
         """
         lights: list[LightPoly] = []
+        for brush in brushes:
+            polys = self.brush_lights.get(brush.name)
+            if polys:
+                transform = np.asarray(brush.transform, dtype="<f4")
+                lights.extend(instance_model_lights(polys, transform, self.bsp))
         for pose in aliases:
             texture = self._alias_texture(pose.skin)
             if texture is None or not texture.material.is_light or texture.emissive == (0, 0, 0):
@@ -1360,7 +1504,9 @@ class WorldTracer:
                 break
         return lights[:MAX_MODEL_LIGHTS]
 
-    def _update_model_lights(self, aliases: Sequence[AliasShadow]) -> bool:
+    def _update_model_lights(
+        self, aliases: Sequence[AliasShadow], brushes: Sequence[BrushInstance] = ()
+    ) -> bool:
         """Merge this frame's model lights into the interaction lists.
 
         Q2RTX rewrites the whole light buffer every frame; this port rebuilds
@@ -1368,9 +1514,10 @@ class WorldTracer:
         lists when the merged lists would not fit (Q2RTX's ``copy_bsp_lights``).
         Returns whether the lists changed, so the caller can reset the history.
         """
-        lights = self._model_lights(aliases)
+        lights = self._model_lights(aliases, brushes)
         key = tuple(
-            (light.cluster, light.positions.tobytes(), light.color, light.emissive_factor)
+            (light.cluster, light.positions.tobytes(), light.color, light.emissive_factor,
+             light.emitter)
             for light in lights
         )
         if key == self.previous_model_lights:
@@ -1399,12 +1546,15 @@ class WorldTracer:
             for index, light in enumerate(lights):
                 # Q2RTX's copy_light: the colour carries the emissive factor,
                 # one component per vertex's .w slot, and the tail row marks a
-                # model light with emitter -1 and its radiance.
+                # model light with emitter -1 and its radiance. A brush model's
+                # light names its surface, with a baked colour, so it follows
+                # the surface's light style as the world's lights do.
                 color = np.asarray(light.color, dtype="<f4") * light.emissive_factor
                 rows[index, :3, :3] = light.positions
                 rows[index, :3, 3] = color
-                rows[index, 3, 0] = -1.0
+                rows[index, 3, 0] = light.emitter
                 rows[index, 3, 1] = float(np.dot(color, (0.2126, 0.7152, 0.0722)))
+                rows[index, 3, 2] = light.emitter >= 0
             start = self.polygon_count * LIGHT_POLY_VEC4S * 16
             with self.light_polygons.mapped() as mapped:
                 mapped[start : start + rows.nbytes] = rows.tobytes()
@@ -1539,7 +1689,13 @@ class WorldTracer:
             instances = [self.static_instances]
             clusters = list(self.static_clusters)
             for brush in brushes:
-                cluster = point_cluster(self.bsp, np.asarray(brush.transform)[:, 3])
+                # Q2RTX's process_bsp_entity: the cluster of the model's
+                # centre, or of a corner when the centre is in no leaf (a
+                # door slid into a wall).
+                bounds = self.brush_bounds.get(brush.name)
+                cluster = -1 if bounds is None else model_light_cluster(
+                    self.bsp, bounds, np.asarray(brush.transform, dtype=np.float64)
+                )
                 for address, offset, mask in self.brush_models.get(brush.name, ()):
                     instances.append(
                         instance_data(
@@ -1629,14 +1785,17 @@ class WorldTracer:
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
         specular: Specular | None = None,
+        god_rays: GodRays | None = None,
+        show_cameras: bool = True,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
         gives the filter's settings (Q2RTX's defaults if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
         None), when the tracer traces them. bounces sets the indirect
-        lighting and specular the specular sampling (Q2RTX's defaults if
-        None)."""
+        lighting, specular the specular sampling and god_rays the sunlight
+        in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
+        without it the monitors are screens."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -1647,7 +1806,7 @@ class WorldTracer:
         with vulkan_errors(self.device.vk):
             previous_brushes = self.previous_brushes
             instances_changed = self._update_instances(brushes, aliases)
-            lighting_changed = self._update_model_lights(aliases)
+            lighting_changed = self._update_model_lights(aliases, brushes)
             lighting_changed |= self.previous_brushes != previous_brushes
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
@@ -1675,6 +1834,8 @@ class WorldTracer:
             tone_curve.write(frame, 0.0)
         (bounces or Bounces()).write(frame)
         (specular or Specular()).write(frame)
+        (god_rays or GodRays()).write(frame, self.world_bounds)
+        write_cameras(frame, self.cameras if show_cameras else ())
         if self.traces_transparent:
             (refraction or Refraction()).write(
                 frame, sky_time, camera_medium(self.bsp, camera.origin)

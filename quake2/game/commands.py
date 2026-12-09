@@ -80,8 +80,7 @@ def _print(game: "Game", ent: Edict, text: str, *args: Any) -> None:
 
 
 def _cheats_refused(game: "Game", ent: Edict) -> bool:
-    # in multiplayer, the cheats need the cheats cvar
-    if (game.deathmatch.value or game.coop.value) and not game.sv_cheats.value:
+    if not utils.cheats_allowed(game):
         _print(game, ent, CHEATS_OFF)
         return True
     return False

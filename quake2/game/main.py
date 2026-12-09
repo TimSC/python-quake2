@@ -88,6 +88,8 @@ class Game:
         self.gun_x: Any = None
         self.gun_y: Any = None
         self.gun_z: Any = None
+        self.g_gun_bob: Any = None
+        self.g_gun_idle: Any = None
         self.run_pitch: Any = None
         self.run_roll: Any = None
         self.bob_up: Any = None

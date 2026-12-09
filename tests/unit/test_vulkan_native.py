@@ -174,6 +174,21 @@ def test_mipmaps_halve_down_to_one_texel_averaging_blocks() -> None:
     assert chain[3][0, 0].tolist() == [66] * 4
 
 
+def test_srgb_mipmaps_average_colour_as_linear_light() -> None:
+    pixels = np.zeros((2, 2, 4), dtype=np.uint8)
+    pixels[0, 0] = 255
+    pixels[1, 1, :3] = 100
+
+    chain = textures.mip_chain(pixels, 2, srgb=True)
+    # A quarter of white is 0.25 linear, sRGB 137 (not the byte mean, 64,
+    # nor 100's own share); alpha averages as stored.
+    colour = (1.0 + ((100 / 255 + 0.055) / 1.055) ** 2.4) / 4
+    expected = round((1.055 * colour ** (1 / 2.4) - 0.055) * 255)
+    assert chain[1][0, 0].tolist() == [expected] * 3 + [64]
+    flat = np.full((2, 2, 4), 100, dtype=np.uint8)
+    assert textures.mip_chain(flat, 2, srgb=True)[1][0, 0].tolist() == [100] * 4
+
+
 def _drawing() -> draw2d.Draw2D:
     drawing = object.__new__(draw2d.Draw2D)
     drawing.begin()
@@ -327,3 +342,8 @@ def test_native_renderer_registers_q2rtx_bounce_and_specular_cvars() -> None:
     assert registered["pt_sun_specular"] == ("1.0", 0)
     assert registered["pt_specular_mis"] == ("1", 0)
     assert registered["pt_ndf_trim"] == ("0.9", 0)
+    assert registered["pt_toksvig"] == ("1", 0)
+    assert registered["pt_cameras"] == ("1", 0)
+    assert registered["gr_enable"] == ("1", 0)
+    assert registered["gr_intensity"] == ("2.0", 0)
+    assert registered["gr_eccentricity"] == ("0.75", 0)

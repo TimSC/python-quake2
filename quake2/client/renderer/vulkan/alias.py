@@ -211,7 +211,7 @@ def alias_surfaces(
     surfaces[:, SPECULAR_ROW, 0] = material.specular_factor
     surfaces[:, SPECULAR_ROW, 1] = material.metalness_factor
     surfaces[:, SPECULAR_ROW, 2] = material.roughness_override
-    surfaces[:, SPECULAR_ROW, 3] = float(material.chrome)
+    surfaces[:, SPECULAR_ROW, 3] = material.mirror
     if pose.normals is not None:
         surfaces[:, -1, :3].view("<u4")[:] = octahedral(pose.normals[pose.mesh.indices])
     if stride < SURFACE_ROWS:

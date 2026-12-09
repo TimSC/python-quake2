@@ -43,7 +43,9 @@ class LightPoly:
     ``positions`` are the triangle's three corners in model space until the light is
     instanced, then in world space. ``off_center`` is the centroid pushed along the
     normal, the point the cluster is looked up by. ``cluster`` is ``-1`` until
-    ``instance_model_lights`` assigns it.
+    ``instance_model_lights`` assigns it. ``emitter`` is the surface record a
+    brush model's light came from (its first row in the surface buffer), whose
+    light style it follows; ``-1`` for a model's.
     """
 
     positions: np.ndarray  # (3, 3) float32
@@ -51,6 +53,7 @@ class LightPoly:
     color: tuple[float, float, float]
     cluster: int = -1
     emissive_factor: float = 1.0
+    emitter: int = -1
 
 
 @dataclass(slots=True)
@@ -169,6 +172,7 @@ def instance_model_lights(
                 color=light.color,
                 cluster=cluster,
                 emissive_factor=light.emissive_factor,
+                emitter=light.emitter,
             )
         )
     return instanced

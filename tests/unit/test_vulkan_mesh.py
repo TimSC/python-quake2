@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import Material, MaterialKind
@@ -32,6 +33,8 @@ def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
     np.testing.assert_array_equal(mesh.indices[1], [flipped[0], flipped[3], flipped[2]])
     np.testing.assert_array_equal(mesh.normals[:2], [[-1, 0, 0], [-1, 0, 0]])
     np.testing.assert_array_equal(mesh.material_indices, np.repeat(np.arange(6), 2))
+    # Each triangle remembers its BSP face, for the security cameras' picks.
+    np.testing.assert_array_equal(mesh.faces, np.repeat(np.arange(6), 2))
 
 
 def test_world_mesh_excludes_sky_surfaces_and_brush_models() -> None:
@@ -451,15 +454,19 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-6:]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-9:]
     assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
-                    ("bounce_settings", ""), ("specular_settings", "2")]
+                    ("bounce_settings", ""), ("specular_settings", "2"),
+                    ("god_rays_settings", "2"), ("camera_settings", ""),
+                    ("cameras", str(4 * world.MAX_CAMERAS))]
     assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
     assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
     assert world.BOUNCE_ROW == world.TRANSPARENT_ROW + 2
     assert world.SPECULAR_ROW == world.BOUNCE_ROW + 1
-    assert world.FRAME_ROWS == world.SPECULAR_ROW + 2
+    assert world.GOD_RAYS_ROW == world.SPECULAR_ROW + 2
+    assert world.CAMERA_ROW == world.GOD_RAYS_ROW + 2
+    assert world.FRAME_ROWS == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
 
 
 def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
@@ -481,11 +488,26 @@ def test_specular_settings_take_q2rtx_defaults_and_clamp() -> None:
     frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
     Specular().write(frame)
     np.testing.assert_allclose(frame[SPECULAR_ROW], [0.18, 0.20, 2.0, 1.0])
-    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :2], [1, 0.9])
+    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :3], [1, 0.9, 1])
     Specular(direct_threshold=-1, fake_threshold=-1, anti_flicker=-1, sun=-1,
-             mis=False, ndf_trim=2).write(frame)
+             mis=False, ndf_trim=2, toksvig=-1).write(frame)
     np.testing.assert_allclose(frame[SPECULAR_ROW], [0.02, 0.0, 0.0, 0.0])
-    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :2], [0, 1])
+    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :3], [0, 1, 0])
+
+
+def test_god_rays_write_the_world_box_and_their_settings() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_ROWS, GOD_RAYS_ROW, GodRays
+
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    bounds = np.array([[-100.0, -50.0, 0.0], [100.0, 50.0, 0.5]])
+    GodRays().write(frame, bounds)
+    np.testing.assert_allclose(frame[GOD_RAYS_ROW], [0, 0, 0.25, 2.0])
+    # a flat world keeps a half size of at least a unit
+    np.testing.assert_allclose(frame[GOD_RAYS_ROW + 1], [100, 50, 1, 0.75])
+    GodRays(enabled=False).write(frame, bounds)
+    assert frame[GOD_RAYS_ROW, 3] == 0
+    GodRays(intensity=-1, eccentricity=5).write(frame, bounds)
+    assert frame[GOD_RAYS_ROW, 3] == 0 and frame[GOD_RAYS_ROW + 1, 3] == np.float32(0.99)
 
 
 def test_refraction_settings_are_clamped_into_their_row() -> None:
@@ -603,3 +625,64 @@ def test_animated_textures_step_with_time_and_entity_frames() -> None:
     np.testing.assert_allclose(records[first.triangles, 0, 3], 0.2)
     still = np.flatnonzero(mesh.material_indices == 3)
     assert not records[still].any()
+
+
+def test_brush_model_lights_keep_their_surface_and_base_colour() -> None:
+    from quake2.client.renderer.vulkan.model_lights import instance_model_lights
+    from quake2.client.renderer.vulkan.world import _world_surfaces, brush_light_polys
+
+    bsp = box_room()
+    bsp.texinfo["flags"][:] = 0
+    bsp.texinfo["flags"][2] = SurfaceFlags.LIGHT
+    bsp.texinfo["value"][2] = 500
+    mesh = world_mesh(bsp)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces = _world_surfaces(missing, bsp, [mesh])
+    lights = brush_light_polys(mesh, surfaces.triangles, surfaces.texels, 10, 8)
+    lit = np.flatnonzero(mesh.material_indices == 2)
+    assert len(lights) == len(lit) > 0
+    assert [light.emitter for light in lights] == [(10 + int(i)) * 8 for i in lit]
+    # no texture: the placeholder's grey, decoded with the sRGB curve, times
+    # the radiance
+    grey = ((0x88 / 255 + 0.055) / 1.055) ** 2.4
+    np.testing.assert_allclose(lights[0].color, [grey * 0.5] * 3, rtol=1e-5)
+    np.testing.assert_array_equal(lights[0].positions, mesh.positions[mesh.indices[lit[0]]])
+
+    # Instanced, a light moves with its entity and keeps its surface.
+    transform = np.array([[1, 0, 0, 0.25], [0, 1, 0, 0.5], [0, 0, 1, 0.5]], dtype="<f4")
+    moved = instance_model_lights(lights, transform, bsp)
+    assert moved and moved[0].emitter == lights[0].emitter
+    np.testing.assert_allclose(moved[0].positions, lights[0].positions + [0.25, 0.5, 0.5])
+
+
+def test_brush_instances_take_the_cluster_of_their_centre(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from q2data.bsp import point_cluster
+    from quake2.client.renderer.vulkan import world
+    from quake2.client.renderer.vulkan.world import BrushInstance, WorldTracer
+
+    monkeypatch.setattr(world, "instance_data", lambda device, instance: b"")
+
+    bsp = box_room()
+    centre = bsp.vertices["point"].mean(axis=0)
+    tracer = WorldTracer.__new__(WorldTracer)
+    tracer.bsp = bsp
+    tracer.device = None
+    tracer.brush_models = {"*1": [(0, 0, 1)], "*2": [(0, 0, 1)]}
+    tracer.static_instances = b""
+    tracer.static_clusters = []
+    tracer.previous_brushes = None
+    # An inline model inside the room, with its entity's origin far outside
+    # it: Q2RTX looks its cluster up at the model's centre, not the origin.
+    tracer.brush_bounds = {"*1": np.stack((centre - 8, centre + 8))}
+    identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+    tracer._brush_data([BrushInstance("*1", identity)])
+    assert tracer.brush_clusters == [point_cluster(bsp, centre)]
+    assert tracer.brush_clusters[0] >= 0
+    tracer.previous_brushes = None
+    tracer._brush_data([BrushInstance("*2", identity)])
+    assert tracer.brush_clusters == [-1]  # no bounds: no lights

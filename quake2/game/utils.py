@@ -42,6 +42,12 @@ FREE_WAIT_START = 2.0
 TELEFRAG_DAMAGE = 100000
 
 
+def cheats_allowed(game: "Game") -> bool:
+    """Whether cheats may be used: always in single player, and with the
+    cheats cvar in multiplayer."""
+    return not ((game.deathmatch.value or game.coop.value) and not game.sv_cheats.value)
+
+
 def project_source(point: Any, distance: Any, forward: Any, right: Any) -> np.ndarray:
     """A point offset from another: forward, right, and up."""
     return np.array(

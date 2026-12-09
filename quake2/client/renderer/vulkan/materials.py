@@ -3,7 +3,7 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
 
 import numpy as np
@@ -77,6 +77,21 @@ def surface_kind(kind: MaterialKind, is_light: bool, flags: int) -> MaterialKind
     return kind
 
 
+class Mirror(IntEnum):
+    """How a material reflects where it is smoother than Q2RTX's
+    MAX_MIRROR_ROUGHNESS (0.02): CHROME as a metal mirror tinted by its base
+    colour, SCREEN as a "black mirror" (a Fresnel reflection and its
+    emission, with no diffuse light). CAMERA is a monitor showing a security
+    camera's view (cameras.py), or a screen in a map without cameras. The
+    shader reads the value; a monitor's record holds CAMERA + 1 + its
+    camera's number instead."""
+
+    NONE = 0
+    CHROME = 1
+    SCREEN = 2
+    CAMERA = 3
+
+
 @dataclass(slots=True)
 class Material:
     """The subset of Q2RTX material attributes consumed by the preview."""
@@ -98,6 +113,14 @@ class Material:
     kind: MaterialKind = MaterialKind.REGULAR
     synth_emissive: bool = False
     emissive_threshold: int = DEFAULT_EMISSIVE_THRESHOLD
+
+    @property
+    def mirror(self) -> Mirror:
+        if self.chrome:
+            return Mirror.CHROME
+        if self.kind is MaterialKind.CAMERA:
+            return Mirror.CAMERA
+        return Mirror.SCREEN if self.kind is MaterialKind.SCREEN else Mirror.NONE
 
 
 def parse_materials(data: bytes) -> dict[str, Material]:

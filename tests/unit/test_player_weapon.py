@@ -24,6 +24,8 @@ def game(monkeypatch):
                         raising=False)
     monkeypatch.setattr(main.game, "g_swap_speed", SimpleNamespace(value=1),
                         raising=False)
+    for name, value in (("g_gun_idle", 1), ("deathmatch", 0), ("coop", 0), ("sv_cheats", 0)):
+        monkeypatch.setattr(main.game, name, SimpleNamespace(value=value), raising=False)
     monkeypatch.setattr(main.game, "gi", SimpleNamespace(
         sound=lambda ent, channel, sound, *a: sounds.append(sound),
         soundindex=lambda name: name, modelindex=lambda name: name,
@@ -118,3 +120,24 @@ def test_putting_away_changes_weapon(game, monkeypatch):
     assert changed == [] and ent.client.ps.gunframe == 55
     run(ent)
     assert changed == [ent]  # once the last frame is shown
+
+
+@pytest.mark.parametrize(("cvars", "held"), [
+    ({}, True),                                   # single player: always allowed
+    ({"deathmatch": 1}, False),                   # multiplayer needs cheats
+    ({"deathmatch": 1, "sv_cheats": 1}, True),
+])
+def test_g_gun_idle_0_holds_the_first_idle_frame_where_cheats_are_allowed(
+        game, monkeypatch, cvars, held):
+    for name, value in ({"g_gun_idle": 0} | cvars).items():
+        monkeypatch.setattr(main.game, name, SimpleNamespace(value=value))
+    ent = player(gunframe=12)
+    run(ent, 3)
+    assert ent.client.ps.gunframe == (9 if held else 15)
+
+
+def test_g_gun_idle_0_holds_the_grenade_too(game, monkeypatch):
+    monkeypatch.setattr(main.game, "g_gun_idle", SimpleNamespace(value=0))
+    ent = player(gunframe=20)
+    p_weapon.weapon_grenade(main.game, ent)
+    assert ent.client.ps.gunframe == 16

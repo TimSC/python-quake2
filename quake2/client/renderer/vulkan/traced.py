@@ -23,6 +23,7 @@ from quake2.client.renderer.vulkan.alias import (
     part_shadows,
     view_weapon_pose,
 )
+from quake2.client.renderer.vulkan.cameras import load_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
 from quake2.client.renderer.vulkan.explosions import (
     entity_alpha,
@@ -41,6 +42,7 @@ from quake2.client.renderer.vulkan.world import (
     Bounces,
     BrushInstance,
     Denoiser,
+    GodRays,
     PreviewCamera,
     Refraction,
     Specular,
@@ -247,6 +249,7 @@ class TracedWorld:
                     overrides = RtxMaterials(archive, map_name)
                     sky_clusters = load_sky_clusters(archive.read, map_name)
                     custom_sky = load_sky_obj(archive.read, map_name)
+                    cameras = load_cameras(archive.read, map_name)
                     with vulkan_errors(device.vk):
                         tracer = WorldTracer(
                             device,
@@ -261,6 +264,7 @@ class TracedWorld:
                             bsp_sky_lights=int(self.bsp_sky_lights.value),
                             custom_sky=custom_sky,
                             trace_transparent=self.trace_transparent,
+                            cameras=cameras,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -278,6 +282,7 @@ class TracedWorld:
                         bsp_sky_lights=int(self.bsp_sky_lights.value),
                         custom_sky=load_sky_obj(self._read, map_name),
                         trace_transparent=self.trace_transparent,
+                        cameras=load_cameras(self._read, map_name),
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -395,7 +400,9 @@ class TracedWorld:
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
         specular: Specular | None = None,
+        god_rays: GodRays | None = None,
         weapon: ViewWeapon | None = None,
+        show_cameras: bool = True,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
@@ -431,4 +438,6 @@ class TracedWorld:
             refraction=refraction,
             bounces=bounces,
             specular=specular,
+            god_rays=god_rays,
+            show_cameras=show_cameras,
         )

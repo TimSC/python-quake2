@@ -66,6 +66,12 @@ class EmissiveRegion:
     color: np.ndarray
 
 
+def srgb_to_linear(values: np.ndarray) -> np.ndarray:
+    """sRGB values in [0, 1] as linear light, with the exact sRGB curve
+    (color.h's decode_srgb), as Q2RTX's sRGB images decode."""
+    return np.where(values < 0.04045, values / 12.92, ((values + 0.055) / 1.055) ** 2.4)
+
+
 def emissive_region(pixels: np.ndarray) -> EmissiveRegion | None:
     """Extract Q2RTX's normalized UV bounds and mean linear light color."""
     rgb = pixels[..., :3]
@@ -76,8 +82,7 @@ def emissive_region(pixels: np.ndarray) -> EmissiveRegion | None:
     minimum = np.array([xs.min(), ys.min()])
     maximum = np.array([xs.max() + 1, ys.max() + 1])
     bounds = rgb[minimum[1]:maximum[1], minimum[0]:maximum[0]].astype(np.float32) / 255
-    linear = np.where(bounds < 0.04045, bounds / 12.92, ((bounds + 0.055) / 1.055) ** 2.4)
-    color = np.maximum(linear - 0.001, 0).mean(axis=(0, 1))
+    color = np.maximum(srgb_to_linear(bounds) - 0.001, 0).mean(axis=(0, 1))
     size = np.array([width, height])
     return EmissiveRegion(minimum / size, maximum / size, color)
 

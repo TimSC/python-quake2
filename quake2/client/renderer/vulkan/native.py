@@ -63,6 +63,7 @@ from quake2.client.renderer.vulkan.world import (
     BloomTransition,
     Bounces,
     Denoiser,
+    GodRays,
     Refraction,
     Specular,
     SunLight,
@@ -178,6 +179,13 @@ CVARS = (
     ("sun_specular", "pt_sun_specular", "1.0", 0),
     ("specular_mis", "pt_specular_mis", "1", 0),
     ("ndf_trim", "pt_ndf_trim", "0.9", 0),
+    ("toksvig", "pt_toksvig", "1", 0),
+    # Q2RTX's security cameras on CAMERA monitors (see cameras.py).
+    ("cameras", "pt_cameras", "1", 0),
+    # Q2RTX's god rays (see world.GodRays).
+    ("god_rays", "gr_enable", "1", 0),
+    ("god_rays_intensity", "gr_intensity", "2.0", 0),
+    ("god_rays_eccentricity", "gr_eccentricity", "0.75", 0),
 )
 
 
@@ -251,6 +259,11 @@ class VkptCvars:
     sun_specular: Any = None
     specular_mis: Any = None
     ndf_trim: Any = None
+    toksvig: Any = None
+    cameras: Any = None
+    god_rays: Any = None
+    god_rays_intensity: Any = None
+    god_rays_eccentricity: Any = None
     flt_enable: Any = None
     flt_antilag_hf: Any = None
     flt_antilag_lf: Any = None
@@ -1063,8 +1076,17 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                     cvars.sun_specular.value,
                     cvars.specular_mis.value != 0,
                     cvars.ndf_trim.value,
+                    cvars.toksvig.value,
+                ),
+                god_rays=GodRays(
+                    cvars.god_rays.value != 0,
+                    cvars.god_rays_intensity.value,
+                    cvars.god_rays_eccentricity.value,
                 ),
                 weapon=ViewWeapon(cvars.r_gunfov.value, int(cvars.hand.value)),
+                # Q2RTX shows the cameras only with reflections and
+                # refractions on; otherwise the monitors are screens.
+                show_cameras=cvars.cameras.value != 0 and cvars.reflect_refract.value > 0,
             )
         except (ValueError, VulkanDeviceError) as error:
             printing.printf(f"vkpt: tracing failed, the world is not drawn: {error}\n")

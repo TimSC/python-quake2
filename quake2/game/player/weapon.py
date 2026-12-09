@@ -441,6 +441,13 @@ def _change_speed(game: "Game") -> int:
     return (int(speed) if speed < USHRT_MAX else 1) if speed > 1 else 1
 
 
+def idle_held(game: "Game") -> bool:
+    """g_gun_idle 0 holds a ready weapon on its first idle frame, to compare
+    screenshots; like the cheat commands, it needs the cheats cvar in
+    multiplayer."""
+    return not game.g_gun_idle.value and utils.cheats_allowed(game)
+
+
 def weapon_generic(game: "Game", ent: Edict, weapon: WeaponFrames,
                    fire: Callable[["Game", Edict], None]) -> None:
     if ent is None or not weapon.fire_frames or not fire:
@@ -494,6 +501,9 @@ def weapon_generic(game: "Game", ent: Edict, weapon: WeaponFrames,
                 _no_ammo(game, ent)
             # on to the firing, this frame
         else:
+            if idle_held(game):
+                ps.gunframe = idle_first
+                return
             if ps.gunframe == weapon.idle_last:
                 ps.gunframe = idle_first
                 return
@@ -574,6 +584,9 @@ def weapon_grenade(game: "Game", ent: Edict) -> None:
                 client.grenade_time = 0
             else:
                 _no_ammo(game, ent)
+            return
+        if idle_held(game):
+            ps.gunframe = 16
             return
         if ps.gunframe in GRENADE_PAUSE_FRAMES and game.random.randk() & 15:
             return

@@ -61,6 +61,15 @@ def test_cluster_points_degenerate_keeps_centroid():
     assert np.allclose(point, [1.0, 0.0, 0.0])
 
 
+def test_srgb_to_linear_uses_the_exact_curve():
+    # The linear toe below 0.04045 and the 2.4 power above it: dark texels
+    # come out brighter than a plain 2.2 gamma would make them.
+    values = np.array([0.0, 0.04, 0.1, 0.5, 1.0])
+    expected = [0.0, 0.04 / 12.92, 0.01002, 0.21404, 1.0]
+    assert light_lists.srgb_to_linear(values) == pytest.approx(expected, abs=1e-5)
+    assert light_lists.srgb_to_linear(np.array([0.1]))[0] > 0.1 ** 2.2
+
+
 def test_world_light_is_clipped_to_the_glowing_region_in_each_repeat():
     pixels = np.zeros((2, 4, 3), dtype=np.uint8)
     pixels[:, 1, 0] = 255

@@ -95,3 +95,35 @@ def test_quad_shell_with_a_loaded_save_s_float_frame_numbers(monkeypatch, remain
                           s=SimpleNamespace(effects=0, renderfx=0))
     p_view.view.set_client_effects(main.game, ent)
     assert bool(ent.s.effects & EF_QUAD) == shows
+
+
+def swaying_gun(**cvars):
+    """A walking, turning player's gun after calc_gun_offset, with the
+    given game cvars' values."""
+    values = {"g_gun_bob": 1, "deathmatch": 0, "coop": 0, "sv_cheats": 0,
+              "gun_x": 0, "gun_y": 0, "gun_z": 0} | cvars
+    game = SimpleNamespace(**{name: SimpleNamespace(value=value) for name, value in values.items()})
+    view = p_view.PlayerView()
+    view.xyspeed, view.bob_fracsin, view.bob_cycle = 200.0, 0.5, 0
+    view.forward = view.right = view.up = np.zeros(3)
+    client = SimpleNamespace(oldviewangles=np.array([0.0, 10.0, 0.0]), ps=SimpleNamespace(
+        viewangles=np.zeros(3), gunangles=np.zeros(3), gunoffset=np.zeros(3)))
+    view.calc_gun_offset(game, SimpleNamespace(client=client))
+    return client.ps.gunangles.tolist()
+
+
+def test_the_gun_bobs_and_lags():
+    # bob: 200 * 0.5 * (0.005, 0.01, 0.005); the 10 degree turn adds 0.2 * 10
+    # to the yaw and 0.1 * 10 to the roll
+    assert swaying_gun() == pytest.approx([0.5, 1.0 + 2.0, 0.5 + 1.0])
+
+
+@pytest.mark.parametrize(("cvars", "still"), [
+    ({}, True),                                   # single player: always allowed
+    ({"deathmatch": 1}, False),                   # multiplayer needs cheats
+    ({"coop": 1}, False),
+    ({"deathmatch": 1, "sv_cheats": 1}, True),
+])
+def test_g_gun_bob_0_holds_the_gun_still_where_cheats_are_allowed(cvars, still):
+    angles = swaying_gun(g_gun_bob=0, **cvars)
+    assert (angles == [0.0, 0.0, 0.0]) == still

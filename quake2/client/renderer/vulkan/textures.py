@@ -126,24 +126,53 @@ def mip_levels(width: int, height: int) -> int:
     return max(width, height).bit_length()
 
 
-def mip_chain(pixels: np.ndarray, levels: int) -> list[np.ndarray]:
+def _halve(level: np.ndarray) -> np.ndarray:
+    """Sum each 2x2 block (an axis of size 1 counts twice)."""
+    height, width = level.shape[:2]
+    if height > 1:
+        level = level[: height // 2 * 2]
+        level = level[0::2] + level[1::2]
+    else:
+        level = level * 2
+    if width > 1:
+        level = level[:, : width // 2 * 2]
+        level = level[:, 0::2] + level[:, 1::2]
+    else:
+        level = level * 2
+    return level
+
+
+# sRGB byte -> linear light, the exact curve.
+_SRGB_TO_LINEAR = np.where(
+    np.arange(256) / 255 < 0.04045,
+    np.arange(256) / 255 / 12.92,
+    ((np.arange(256) / 255 + 0.055) / 1.055) ** 2.4,
+)
+
+
+def _linear_to_srgb(linear: np.ndarray) -> np.ndarray:
+    encoded = np.where(linear < 0.0031308, linear * 12.92,
+                       1.055 * np.power(np.maximum(linear, 0.0031308), 1 / 2.4) - 0.055)
+    return np.clip(np.rint(encoded * 255), 0, 255).astype(np.uint8)
+
+
+def mip_chain(pixels: np.ndarray, levels: int, srgb: bool = False) -> list[np.ndarray]:
     """The image (RGBA rows) and its mipmaps, each half the last's size (at
-    least 1), its texels the means of 2x2 blocks."""
+    least 1), its texels the means of 2x2 blocks. With srgb, the colour
+    channels are averaged as linear light, as Q2RTX's blits of its sRGB
+    images do; alpha, and every channel of other images, average as stored."""
     chain = [pixels]
+    if srgb:
+        level = np.dstack((_SRGB_TO_LINEAR[pixels[..., :3]], pixels[..., 3] / 255))
+        for _ in range(levels - 1):
+            level = _halve(level) / 4
+            chain.append(np.dstack((
+                _linear_to_srgb(level[..., :3]),
+                np.clip(np.rint(level[..., 3] * 255), 0, 255).astype(np.uint8),
+            )))
+        return chain
     for _ in range(levels - 1):
-        last = chain[-1].astype(np.uint16)
-        height, width = last.shape[:2]
-        if height > 1:
-            last = last[: height // 2 * 2]
-            last = last[0::2] + last[1::2]
-        else:
-            last = last * 2
-        if width > 1:
-            last = last[:, : width // 2 * 2]
-            last = last[:, 0::2] + last[:, 1::2]
-        else:
-            last = last * 2
-        chain.append(((last + 2) // 4).astype(np.uint8))
+        chain.append(((_halve(chain[-1].astype(np.uint16)) + 2) // 4).astype(np.uint8))
     return chain
 
 

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.game import combat, items
+from quake2.game import combat, items, utils
 from quake2.game.damage import DAMAGE_NO_ARMOR, MOD_FALLING, MOD_LAVA, MOD_SLIME, MOD_WATER
 from quake2.game.edict import (
     ANIM_BASIC,
@@ -288,6 +288,21 @@ class PlayerView:
         """The gun's sway: the bob, and lagging behind turns."""
         if ent is None:
             return
+        if self.gun_held_still(game):
+            ent.client.ps.gunangles[:] = 0
+        else:
+            self.sway_gun(game, ent)
+        self.offset_gun(game, ent)
+
+    @staticmethod
+    def gun_held_still(game: "Game") -> bool:
+        """g_gun_bob 0 stops the gun's bob and turn lag, to compare
+        screenshots; like the cheat commands, it needs the cheats cvar in
+        multiplayer."""
+        return not game.g_gun_bob.value and utils.cheats_allowed(game)
+
+    def sway_gun(self, game: "Game", ent: Edict) -> None:
+        """The gun's bob as the player walks, and its lag behind turns."""
         gun = ent.client.ps.gunangles
         sway = self.xyspeed * self.bob_fracsin
         gun[ROLL] = sway * 0.005
@@ -311,7 +326,8 @@ class PlayerView:
                 gun[ROLL] += 0.1 * delta
             gun[axis] += 0.2 * delta
 
-        # gun_x, gun_y and gun_z are for developers
+    def offset_gun(self, game: "Game", ent: Edict) -> None:
+        """The gun's position: gun_x, gun_y and gun_z, for developers."""
         offset = ent.client.ps.gunoffset
         offset[:] = 0
         for axis in range(3):

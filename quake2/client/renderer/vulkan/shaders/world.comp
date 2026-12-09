@@ -47,9 +47,17 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 bounce_settings;
     // Q2RTX's specular settings (world.py's Specular):
     // pt_direct_roughness_threshold, pt_fake_roughness_threshold,
-    // pt_specular_anti_flicker and pt_sun_specular; then pt_specular_mis
-    // and pt_ndf_trim.
+    // pt_specular_anti_flicker and pt_sun_specular; then pt_specular_mis,
+    // pt_ndf_trim and pt_toksvig.
     vec4 specular_settings[2];
+    // Q2RTX's god rays (world.py's GodRays): the world box's centre and
+    // gr_intensity (0 when off), its half size and gr_eccentricity.
+    vec4 god_rays_settings[2];
+    // Q2RTX's security cameras (world.py's write_cameras): how many are
+    // shown (0 with pt_cameras off), then each one's position, the direction
+    // through its view's top-left corner, and the steps across and down it.
+    vec4 camera_settings;
+    vec4 cameras[32];
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -331,24 +339,32 @@ uvec2 mip_size(uvec2 size) {
 
 // texel is from -1 to size (bilinear's corners), repeated; GLSL's % is
 // undefined for negative numbers, so size is added first
-vec4 texel_at(uint offset, uvec2 size, ivec2 texel) {
-    uvec2 wrapped = uvec2(texel + ivec2(size)) % size;
-    return unpackUnorm4x8(texels[offset + wrapped.y * size.x + wrapped.x]);
+vec3 srgb_to_linear(vec3 color) {
+    return mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)),
+               greaterThan(color, vec3(0.04045)));
 }
 
-vec4 bilinear(uint offset, uvec2 size, vec2 uv) {
+// A colour texture's texels are sRGB, decoded before they are filtered, as
+// Q2RTX's sRGB images are; other textures (normal maps) are linear.
+vec4 texel_at(uint offset, uvec2 size, ivec2 texel, bool srgb) {
+    uvec2 wrapped = uvec2(texel + ivec2(size)) % size;
+    vec4 color = unpackUnorm4x8(texels[offset + wrapped.y * size.x + wrapped.x]);
+    return srgb ? vec4(srgb_to_linear(color.rgb), color.a) : color;
+}
+
+vec4 bilinear(uint offset, uvec2 size, vec2 uv, bool srgb) {
     vec2 position = fract(uv) * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(position));
     vec2 weight = position - vec2(base);
-    return mix(mix(texel_at(offset, size, base), texel_at(offset, size, base + ivec2(1, 0)),
-                   weight.x),
-               mix(texel_at(offset, size, base + ivec2(0, 1)),
-                   texel_at(offset, size, base + ivec2(1, 1)), weight.x),
+    return mix(mix(texel_at(offset, size, base, srgb),
+                   texel_at(offset, size, base + ivec2(1, 0), srgb), weight.x),
+               mix(texel_at(offset, size, base + ivec2(0, 1), srgb),
+                   texel_at(offset, size, base + ivec2(1, 1), srgb), weight.x),
                weight.y);
 }
 
 // Trilinear: bilinear in the two mipmaps nearest the level of detail.
-vec4 texture_lod(uvec3 layout_data, vec2 uv, float lod) {
+vec4 texture_lod(uvec3 layout_data, vec2 uv, float lod, bool srgb) {
     uvec2 size = layout_data.yz;
     float top = float(findMSB(max(size.x, size.y)));
     lod = clamp(lod, 0.0, top);
@@ -357,16 +373,16 @@ vec4 texture_lod(uvec3 layout_data, vec2 uv, float lod) {
         offset += size.x * size.y;
         size = mip_size(size);
     }
-    vec4 near = bilinear(offset, size, uv);
+    vec4 near = bilinear(offset, size, uv, srgb);
     float blend = fract(lod);
     if (blend <= 0.0) {
         return near;
     }
-    return mix(near, bilinear(offset + size.x * size.y, mip_size(size), uv), blend);
+    return mix(near, bilinear(offset + size.x * size.y, mip_size(size), uv, srgb), blend);
 }
 
 // Anisotropic: trilinear taps along the footprint's longer axis.
-vec4 texture_footprint(uvec3 layout_data, vec2 uv) {
+vec4 texture_footprint(uvec3 layout_data, vec2 uv, bool srgb) {
     vec2 size = vec2(layout_data.yz);
     float along_x = length(footprint_x * size);
     float along_y = length(footprint_y * size);
@@ -374,12 +390,12 @@ vec4 texture_footprint(uvec3 layout_data, vec2 uv) {
     float taps = clamp(ceil(major / max(min(along_x, along_y), 1e-6)), 1.0, MAX_ANISOTROPY);
     float lod = log2(max(major / taps, 1e-6));
     if (taps == 1.0) {
-        return texture_lod(layout_data, uv, lod);
+        return texture_lod(layout_data, uv, lod, srgb);
     }
     vec2 axis = along_x > along_y ? footprint_x : footprint_y;
     vec4 sum = vec4(0.0);
     for (float tap = 0.5; tap < taps; tap += 1.0) {
-        sum += texture_lod(layout_data, uv + axis * (tap / taps - 0.5), lod);
+        sum += texture_lod(layout_data, uv + axis * (tap / taps - 0.5), lod, srgb);
     }
     return sum / taps;
 }
@@ -418,13 +434,13 @@ vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
     vec2 p = vec2(dot(point, basis[0]), dot(point, basis[2]));
     const float speed = 2.5;
     vec3 a = texture_lod(water_normal_map.xyz, p * 0.006 + time * vec2(0.01, 0.02) * speed,
-                         0.0).xyz;
+                         0.0, false).xyz;
     a.xy = (a.xy * 2.0 - 1.0) * 0.3;
     vec3 b = texture_lod(water_normal_map.xyz, p * 0.003 + time * vec2(0.013, 0.014) * speed,
-                         0.0).xyz;
+                         0.0, false).xyz;
     b.xy = (b.xy * 2.0 - 1.0) * 0.5;
     vec3 c = texture_lod(water_normal_map.xyz, p * 0.0061 + time * vec2(-0.01, -0.02) * speed,
-                         0.0).xyz;
+                         0.0, false).xyz;
     c.xy = (c.xy * 2.0 - 1.0) * 0.3;
     vec3 n = basis * normalize(a + b + c).xzy;
     return mix(n, -n, lessThan(geometric, vec3(0.0)));
@@ -480,7 +496,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     tangent = normalize(tangent) * sign(dot(tangent, u));
     vec3 bitangent = cross(geometric, tangent);
     bitangent *= sign(dot(bitangent, v));
-    vec3 texel = texture_footprint(layout_data, surface_uv(surface, local_point)).rgb;
+    vec3 texel = texture_footprint(layout_data, surface_uv(surface, local_point), false).rgb;
     // Q2RTX stores tangent-space X and Y biased to [0, 1] and Z unsigned.
     vec3 mapped = tangent * (texel.x * 2.0 - 1.0)
                 + bitangent * (texel.y * 2.0 - 1.0)
@@ -583,18 +599,52 @@ bool occluded(vec3 origin, vec3 direction, float limit) {
 }
 
 vec3 texture_color(uvec3 layout_data, vec2 uv) {
-    return pow(texture_footprint(layout_data, uv).rgb, vec3(2.2));
+    return texture_footprint(layout_data, uv, true).rgb;
 }
 
+// The mirror slot of a surface's record (materials.py's Mirror): CHROME 1,
+// SCREEN 2, CAMERA 3, and a monitor 4 and up, 4 + its camera's number.
+float mirror_kind(int surface) {
+    return SPECULAR_PIPELINE ? triangles[surface + 6].w : 0.0;
+}
+
+// The camera a monitor shows at this point, and where in the camera's view
+// (Q2RTX's get_camera_uv: the picture's part of the texture, from texel
+// (11, 14) to (245, 148) of 256); -1 off the picture, on other surfaces,
+// and with pt_cameras off.
+int monitor_camera(int surface, vec3 point, out vec2 camera_uv) {
+    camera_uv = vec2(0.0);
+    float kind = mirror_kind(surface);
+    if (kind < 3.5 || camera_settings.x <= 0.0) {
+        return -1;
+    }
+    int camera = int(kind + 0.5) - 4;
+    if (float(camera) >= camera_settings.x) {
+        return -1;
+    }
+    const vec2 picture_min = vec2(11.0, 14.0) / 256.0;
+    const vec2 picture_max = vec2(245.0, 148.0) / 256.0;
+    camera_uv = (fract(surface_uv(surface, point)) - picture_min) / (picture_max - picture_min);
+    if (any(lessThanEqual(camera_uv, vec2(0.0))) || any(greaterThanEqual(camera_uv, vec2(1.0)))) {
+        return -1;
+    }
+    return camera;
+}
+
+// The base colour times the material's base_factor, at most 1 as Q2RTX's
+// get_material clamps it: a bright texture with base_factor 2.5 (the pack's
+// usual) is white or a saturated colour, not brighter than white.
 vec3 albedo(int surface, vec3 point) {
     vec4 material = triangles[surface + 3];
-    return texture_color(floatBitsToUint(material.xyz), surface_uv(surface, point))
-         * material.w;
+    return clamp(texture_color(floatBitsToUint(material.xyz), surface_uv(surface, point))
+                 * material.w, vec3(0.0), vec3(1.0));
 }
 
 vec3 emitted_color(int surface, vec3 point, vec3 base) {
     float power = triangles[surface].w;
-    if (power <= 0.0) {
+    vec2 camera_uv;
+    // Q2RTX drops a monitor's emission where it shows a camera.
+    if (power <= 0.0 || monitor_camera(surface, point, camera_uv) >= 0) {
         return vec3(0.0);
     }
     vec4 emissive = triangles[surface + 4];
@@ -670,9 +720,9 @@ vec3 sky(vec3 direction) {
                           bottom_right.rgb * exp2(bottom_right.a * 255.0 - 128.0), f.x);
         return mix(top, bottom, f.y) * (255.0 / 256.0);
     }
-    vec3 top = mix(top_left.rgb, top_right.rgb, f.x);
-    vec3 bottom = mix(bottom_left.rgb, bottom_right.rgb, f.x);
-    return pow(mix(top, bottom, f.y), vec3(2.2));
+    vec3 top = mix(srgb_to_linear(top_left.rgb), srgb_to_linear(top_right.rgb), f.x);
+    vec3 bottom = mix(srgb_to_linear(bottom_left.rgb), srgb_to_linear(bottom_right.rgb), f.x);
+    return mix(top, bottom, f.y);
 }
 
 vec3 sky_with_sun(vec3 direction) {
@@ -1311,6 +1361,30 @@ vec3 visible_normal(vec3 normal, vec3 view, float roughness, inout uint seed) {
     return normalize(tangent * local.x + bitangent * local.y + normal * local.z);
 }
 
+// The mip level of the hit's footprint on a texture, as Q2RTX's
+// effective_mip: the log of its longer axis in texels.
+float footprint_mip(uvec3 layout_data) {
+    vec2 size = vec2(layout_data.yz);
+    vec2 along_x = footprint_x * size, along_y = footprint_y * size;
+    return 0.5 * log2(max(max(dot(along_x, along_x), dot(along_y, along_y)), 1e-12));
+}
+
+// Q2RTX's AdjustRoughnessToksvig: a filtered normal map's texel is shorter
+// than unit length where the normals it averages disagree; the shorter, the
+// rougher. It fades in over the first mip level, scaled by pt_toksvig.
+float toksvig_roughness(float roughness, vec3 texel, float mip) {
+    float length_in_map = length(vec3(texel.xy * 2.0 - 1.0, texel.z));
+    float effect = specular_settings[1].z * clamp(mip, 0.0, 1.0);
+    if (length_in_map <= 0.0 || effect <= 0.0) {
+        return roughness;
+    }
+    // Q2RTX doesn't square the roughness here: RoughnessSquareToSpecPower
+    // takes it as it is.
+    float shininess = max(0.01, 2.0 / (roughness * roughness + 1e-4) - 2.0) * effect;
+    float factor = max(length_in_map / mix(shininess, 1.0, length_in_map), 0.01);
+    return clamp(sqrt(max(0.0, 2.0 / (factor * shininess / effect + 2.0))), 0.0, 1.0);
+}
+
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
     inout vec3 diffuse_color, inout uint seed
@@ -1323,28 +1397,51 @@ vec4 reflect_material(
     // rough and not metal.
     float metallic = 0.0;
     float roughness = 1.0;
+    vec4 normal_texel = vec4(0.0);
     if (normal_map.y != 0u) {
-        metallic = clamp(texture_footprint(normal_map, uv).a * settings.y, 0.0, 1.0);
+        normal_texel = texture_footprint(normal_map, uv, false);
+        metallic = clamp(normal_texel.a * settings.y, 0.0, 1.0);
         roughness = clamp(max(
-            texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv).a, settings.z),
+            texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv, false).a, settings.z),
             0.0, 1.0);
     }
-    // CHROME is Q2RTX's mirror below MAX_MIRROR_ROUGHNESS (0.02) and a
-    // regular material above it; a smooth metal stands in for the mirror.
-    if (settings.w != 0.0 && roughness < 0.02) {
+    // CHROME and SCREEN (materials.py's Mirror, 1 and 2) are Q2RTX's mirrors
+    // below MAX_MIRROR_ROUGHNESS (0.02) and regular materials above it.
+    bool mirror = settings.w != 0.0 && roughness < 0.02;
+    // A monitor is a screen where it shows its camera, in the field that
+    // doesn't follow the camera, and a regular surface around the picture;
+    // with no cameras to show (none in the map, or pt_cameras off) it is a
+    // screen all over (Q2RTX's primary_rays.rgen).
+    vec2 camera_uv;
+    bool regular_monitor = settings.w > 3.5 && camera_settings.x > 0.0
+                           && monitor_camera(surface, local_point, camera_uv) < 0;
+    mirror = mirror && !regular_monitor;
+    bool black_mirror = mirror && settings.w > 1.5;
+    if (normal_map.y != 0u && !mirror) {
+        // Q2RTX leaves its mirrors' roughness as it is.
+        roughness = toksvig_roughness(roughness, normal_texel.xyz, footprint_mip(normal_map));
+    }
+    // CHROME's mirror is a metal whose reflection Q2RTX tints by the base
+    // colour alone, with no Fresnel term (reflect_refract.rgen).
+    bool chrome_mirror = mirror && !black_mirror;
+    if (chrome_mirror) {
         metallic = 1.0;
     }
-    if (metallic <= 0.0 && settings.x <= 0.0) {
+    if (metallic <= 0.0 && settings.x <= 0.0 && !black_mirror) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
     vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
-    vec3 f0 = mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
+    // A screen is a "black mirror" (Q2RTX's reflect_refract.rgen): no
+    // diffuse light, and a reflection weighted 0.05 + 0.95 (1 - n.v)^5,
+    // Schlick's with this f0. Its emission stays.
+    vec3 f0 = black_mirror ? vec3(0.05)
+                           : mix(vec3(min(0.04 * settings.x, 1.0)), base, metallic);
     surface_f0 = f0;
     float no_v = dot(normal, view);
     if (no_v <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
-    diffuse_color *= (1.0 - metallic) * (1.0 - schlick(f0, no_v));
+    diffuse_color *= black_mirror ? vec3(0.0) : (1.0 - metallic) * (1.0 - schlick(f0, no_v));
 
     vec3 half_vector = visible_normal(normal, view, roughness, seed);
     float vo_h = dot(view, half_vector);
@@ -1367,7 +1464,8 @@ vec4 reflect_material(
     cone_spread = pixel_angle + roughness * roughness;
     vec3 radiance = reflected_lighting(cluster, point, normal, geometric, view, direction,
                                        roughness, seed);
-    return vec4(max(direct + radiance * schlick(f0, vo_h) * weight, vec3(0.0)), roughness);
+    vec3 fresnel = chrome_mirror ? base : schlick(f0, vo_h);
+    return vec4(max(direct + radiance * fresnel * weight, vec3(0.0)), roughness);
 }
 
 
@@ -1543,6 +1641,37 @@ struct CameraPath {
     vec3 side_weight;
 };
 
+// A monitor showing a camera (Q2RTX's primary_rays.rgen and
+// reflect_refract.rgen): one field follows the camera's view from the
+// camera, the other shades the monitor as a screen, each at twice the
+// weight; without the checkerboard the screen is the side sample. True if
+// the path goes on from the camera.
+bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_point,
+                  vec3 normal, vec3 geometric, int camera, vec2 camera_uv, uint seed) {
+    if (path.split) {
+        return false;  // the path split already, on glass or another monitor
+    }
+    path.split = true;
+    path.split_instance = hit_instance;
+    if (path.field == ODD_FIELD) {
+        path.throughput *= 2.0;
+        return false;
+    }
+    if (path.field == EVEN_FIELD) {
+        path.throughput *= 2.0;
+    } else {
+        path.side = side_surface(surface, cluster, path.origin, local_point, path.direction,
+                                 normal, geometric, path.travelled, seed ^ 0x9e3779b9u);
+        path.side_traced = true;
+        path.side_weight = path.throughput;
+    }
+    path.origin = cameras[4 * camera].xyz;
+    path.direction = normalize(cameras[4 * camera + 1].xyz + cameras[4 * camera + 2].xyz
+                               * camera_uv.x + cameras[4 * camera + 3].xyz * camera_uv.y);
+    path.medium = MEDIUM_NONE;
+    return true;
+}
+
 // Follow the path through one transparent surface: true if it goes on,
 // false if the surface is to be shaded as an ordinary one.
 bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 local_point,
@@ -1664,6 +1793,103 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
 // Trace the camera ray and shade its surface into this frame's history. A
 // gradient sample (expected_distance > 0) must hit the surface the previous
 // frame saw at that distance, or it writes nothing and returns false.
+// Q2RTX's normalized Henyey-Greenstein phase function (god_rays.comp).
+float henyey_greenstein(float cosine, float g) {
+    float g_squared = g * g;
+    float fraction = (1.0 - abs(g)) / sqrt(max(1.0 - 2.0 * g * cosine + g_squared, 0.0));
+    return (g_squared + (1.0 - g_squared) / (4.0 * 3.1415927)) * fraction * fraction * fraction;
+}
+
+// Q2RTX's getDensity: 1 inside the world's box, fading to 0 a quarter of
+// its size outside it.
+float god_ray_density(vec3 point) {
+    vec3 bounds = clamp(3.0 - 2.0 * abs((point - god_rays_settings[0].xyz)
+                                        / god_rays_settings[1].xyz), vec3(0.0), vec3(1.0));
+    return bounds.x * bounds.y * bounds.z;
+}
+
+// How far below a water (or other transparent) surface a point is, towards
+// the sun: what Q2RTX's shadow map keeps in its water layer.
+float depth_below_surface(vec3 point, vec3 towards_sun) {
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, TRANSPARENT_MASK,
+                          point, 0.05, towards_sun, 16384.0);
+    while (rayQueryProceedEXT(query)) {
+    }
+    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        return 0.0;
+    }
+    return rayQueryGetIntersectionTEXT(query, true);
+}
+
+// Most steps a god ray march takes: Q2RTX's 5 to 20 unit steps grow longer
+// past it. Q2RTX marches at half resolution; this marches every pixel.
+const int GOD_RAY_STEPS = 160;
+
+// Q2RTX's god rays (god_rays.comp): the sunlight the air (or water) along
+// the camera ray's last segment scatters towards the camera, marched in
+// steps of 5 to 20 units, at each the sun shining or not. Q2RTX looks the
+// sun up in a shadow map; here a ray towards the sun does. Q2RTX blurs
+// the result a little and adds it after the denoiser; here it joins the
+// emission, which the denoiser leaves as it is.
+vec3 god_rays(vec3 origin, vec3 direction, float distance, vec3 throughput, int medium,
+              inout uint seed) {
+    float intensity = god_rays_settings[0].w;
+    vec3 sun = sun_direction_radius.xyz;
+    if (intensity <= 0.0 || sun_direction_radius.w == 0.0
+            || luminance(sun_color_bounce.rgb) <= 0.0) {
+        return vec3(0.0);
+    }
+    float eccentricity = medium != MEDIUM_NONE ? 0.5 : god_rays_settings[1].w;
+    float phase = henyey_greenstein(dot(direction, sun), eccentricity);
+    // The box where the density isn't zero: 0.75 of the world's size
+    // either side of its centre.
+    vec3 box = god_rays_settings[1].xyz * 1.5;
+    vec3 t1 = (god_rays_settings[0].xyz - box - origin) / direction;
+    vec3 t2 = (god_rays_settings[0].xyz + box - origin) / direction;
+    vec3 near = min(t1, t2), far = max(t1, t2);
+    float t_in = max(near.x, max(near.y, near.z));
+    float t_out = min(far.x, min(far.y, far.z));
+    if (!(t_in < t_out && t_out > 0.0) || t_in > distance) {
+        return vec3(0.0);
+    }
+    float offset = max(t_in, 0.0);
+    distance = min(t_out, distance);
+    vec3 factors = vec3(0.0001);
+    if (medium != MEDIUM_NONE) {
+        factors = -log(extinction(medium, 1.0));
+    }
+    float stretch = max(1.0, (distance - offset) / (10.0 * float(GOD_RAY_STEPS)));
+    vec3 point = origin + direction * offset;
+    vec3 inscatter = vec3(0.0);
+    offset += max(1.0, mix(20.0, 5.0, god_ray_density(point))) * stretch
+              * (sample_random(seed) - 1.0);
+    for (int step = 0; step < GOD_RAY_STEPS; ++step) {
+        float density = god_ray_density(point);
+        float step_length = max(1.0, mix(20.0, 5.0, density)) * stretch;
+        offset += step_length;
+        if (offset >= distance) {
+            break;
+        }
+        point = origin + direction * offset;
+        if (occluded(point, sun, 16384.0)) {
+            throughput *= exp(-(step_length * density) * factors);
+            continue;
+        }
+        vec3 scattered = phase * step_length * density * throughput;
+        if (medium != MEDIUM_NONE) {
+            scattered *= exp(-factors * depth_below_surface(point, sun));
+        }
+        inscatter += scattered;
+        throughput *= exp(-(step_length * density) * factors);
+    }
+    vec3 color = inscatter * sun_color_bounce.rgb * intensity * 0.0001;
+    if (medium != MEDIUM_NONE) {
+        color *= refraction.w * 30.0;
+    }
+    return color;
+}
+
 bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance) {
     uint index = pixel.y * size.x + pixel.x;
     int field = !CHECKERBOARD ? NO_FIELD : pixel.x < size.x / 2u ? EVEN_FIELD : ODD_FIELD;
@@ -1684,15 +1910,25 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
                         distance, local_point, normal, geometric, cluster);
     viewer_mask = surface >= 0 && hit_weapon ? WEAPON_MASK : 0u;
     int bounce = 0;
+    // the throughput at the start of the last segment, for the god rays
+    vec3 segment_throughput = path.throughput;
     while (surface >= 0) {
+        segment_throughput = path.throughput;
         path.travelled += distance;
         path.throughput *= extinction(path.medium, distance);
-        if (bounce >= bounces || transparency_code(surface) == TRANSPARENCY_NONE) {
+        vec2 camera_uv;
+        int camera = monitor_camera(surface, local_point, camera_uv);
+        if (bounce >= bounces
+                || (transparency_code(surface) == TRANSPARENCY_NONE && camera < 0)) {
             break;
         }
         vec3 from = path.origin;
         path.origin += path.direction * distance;
-        if (!pass_transparent(path, surface, cluster, local_point, normal, geometric, seed)) {
+        bool goes_on = camera >= 0
+            ? pass_monitor(path, surface, cluster, local_point, normal, geometric, camera,
+                           camera_uv, seed)
+            : pass_transparent(path, surface, cluster, local_point, normal, geometric, seed);
+        if (!goes_on) {
             path.origin = from;  // the surface is shaded where the ray met it
             break;
         }
@@ -1707,6 +1943,11 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             abs(path.travelled - expected_distance) > max(1.0, 0.015 * expected_distance))) {
         return false;
     }
+    if (surface < 0) {
+        segment_throughput = path.throughput;
+    }
+    // Q2RTX's primary rays end at 10000 units when they miss.
+    float segment = surface >= 0 ? distance : 10000.0;
     vec3 direction = path.direction;
     vec3 lighting = surface < 0 ? sky_with_sun(direction) * path.throughput : vec3(0.0);
     vec3 color = vec3(1.0);
@@ -1760,6 +2001,13 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         reflection = vec4(reflectivity * path.side.lighting, 1.0);
         surface_f0 = reflectivity;
         emission += path.side_weight * path.side.emission;
+    }
+    if (!gradient_sample) {
+        // Their own seed: the history keeps the seed the pixel started
+        // with, which A-SVGF's gradient samples reuse to repeat its lighting.
+        uint god_ray_seed = seed ^ 0x9e3779b9u;
+        emission += god_rays(path.origin, direction, segment, segment_throughput, path.medium,
+                             god_ray_seed);
     }
     float moment = luminance(lighting) * luminance(lighting);
     float history_count = 1.0;

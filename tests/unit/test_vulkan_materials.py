@@ -10,6 +10,7 @@ from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import (
     Material,
     MaterialKind,
+    Mirror,
     RtxMaterials,
     parse_materials,
     surface_kind,
@@ -178,6 +179,17 @@ def test_specular_fields_keep_roughness_sentinel_and_chrome_kind() -> None:
     assert shiny.chrome and shiny.metalness_factor == 0.6
     assert shiny.roughness_override == 0.15
     assert ordinary.kind is MaterialKind.REGULAR and shiny.kind is MaterialKind.CHROME
+
+
+def test_mirrors_are_chrome_and_screens() -> None:
+    materials = parse_materials(
+        b"textures/plain:\nbase_factor 2\ntextures/shiny:\nkind CHROME\n"
+        b"textures/model:\nkind CHROME_MODEL\ntextures/monitor:\nkind SCREEN\n"
+        b"textures/camera:\nkind CAMERA\n"
+    )
+    names = ("plain", "shiny", "model", "monitor", "camera")
+    assert [materials[f"textures/{name}"].mirror for name in names] \
+        == [Mirror.NONE, Mirror.CHROME, Mirror.CHROME, Mirror.SCREEN, Mirror.CAMERA]
 
 
 def test_the_kinds_of_model_skins() -> None:

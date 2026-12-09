@@ -63,6 +63,8 @@ class WorldMesh:
     # each triangle's Transparency code (with TRANSPARENCY_FLOWING)
     transparency: np.ndarray = field(
         default_factory=lambda: np.zeros(0, dtype=np.uint8))
+    # each triangle's face in the BSP (Q2RTX picks a monitor's camera by face)
+    faces: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.intp))
 
 
 def _texinfo_material(
@@ -167,4 +169,5 @@ def world_mesh(
         faces["texinfo"].astype(np.intp),
         styles,
         np.asarray(codes, dtype=np.uint8),
+        np.asarray(face_indices, dtype=np.intp),
     )
