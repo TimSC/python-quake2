@@ -1180,6 +1180,37 @@ done
   base1 this lets the barrels use their 1024×1024 skin, normal map and
   emissive map in the ray tracer. The native renderer uses scene lighting
   without the preview's camera light.
+- **Specular outliers and history.** Rough reflections crossfade from
+  ray hits on emissive world surfaces to direct polygon-light sampling.
+  This avoids counting the same emitter through both paths. Non-polygon
+  emissive hits use Q2RTX's distance-and-roughness anti-flicker factor.
+  Aliases with changing poses can reuse up to six samples through the
+  existing surface-guide checks. Rough specular history can use those
+  checks when the camera is stationary. Brush movement and lighting
+  changes still reset history. Resets advance the random sequence so a
+  bright outlier does not recur at the same pixel on each reset.
+  In the first base1 barrel view, the 99th-percentile linear luminance
+  dropped 78% and 87% in the left and right barrel patches, respectively.
+  Animated light styles remain the main cause of history resets in this
+  capture. Per-channel gradient tests and full A-SVGF are still pending.
+- **Spatial firefly rejection.** The resolve filters diffuse and rough
+  specular samples independently. The existing surface guides select
+  neighbors, and the local luminance quartiles limit unsupported bright
+  samples before the weighted average. Rough reflections also use a
+  median-based ceiling to handle clustered speckles near emitters.
+  Emission, albedo and smooth reflections bypass this rejection. In
+  matched base1 captures, the 99th-percentile linear luminance fell
+  about 52% in both barrel patches and over 98% in two patches alongside
+  the first lamp. The lamp core's luminance was effectively unchanged.
+- **À-trous spatial reconstruction.** The firefly filter seeds separate
+  diffuse and rough-specular buffers. Four à-trous wavelet iterations use
+  Q2RTX's 3×3 kernel at steps of 1, 2, 4 and 8 pixels. The specular channel
+  stops after the third iteration, and keeps its own roughness and normal
+  weights. Both channels use the surface guides, and diffuse luminance
+  variance controls how much they filter across lighting edges. The
+  composite adds emission and applies the original albedo after filtering.
+  The low-frequency spherical-harmonic buffer, separate direct-light
+  channel and temporal gradient passes are still missing.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1243,10 +1274,11 @@ done
     lerped, not the face's), and their tangents for normal maps
     (`compute_missing_model_tangents`).
   - *Denoising and upscaling.*
-    - `resolve.comp` is our own temporal and spatial filter. Q2RTX's
-      A-SVGF (`asvgf.c`, `asvgf_*.comp`) separates the lighting into its
-      low-frequency, high-frequency and specular parts, and has gradient
-      estimation, history rejection and à-trous passes.
+    - Q2RTX's A-SVGF (`asvgf.c`, `asvgf_*.comp`) separates diffuse
+      lighting into spherical-harmonic low-frequency and direct
+      high-frequency channels, and uses per-channel temporal gradients and
+      history rejection. The port now uses staged à-trous passes with
+      combined diffuse and separate specular lighting.
     - Q2RTX's TAAU (`asvgf_taau.comp`) and FSR 1.0 (`fsr.c`,
       `fsr_*.comp`) for rendering below the window's size. `rtx_upscale`
       is a simple stand-in.

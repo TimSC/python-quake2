@@ -351,12 +351,14 @@ class TracedWorld:
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
         display_size = (refdef.width, refdef.height) if self.upscale.value else None
+        denoise = bool(self.denoise.value)
         tracer.resize(width, height, output_size=display_size,
-                      bloom=bloom is not None and bloom.enabled, tone_curve=tone_curve is not None)
+                      bloom=bloom is not None and bloom.enabled, tone_curve=tone_curve is not None,
+                      denoise=denoise)
         tracer.trace(
             refdef_camera(refdef),
             dynamic_lights(refdef),
-            denoise=bool(self.denoise.value),
+            denoise=denoise,
             reflections=bool(self.reflections.value),
             brushes=self._brush_instances(refdef, tracer),
             aliases=self._alias_shadows(refdef, color_mode, all_primary),

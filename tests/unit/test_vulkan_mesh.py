@@ -134,6 +134,8 @@ def test_temporal_history_rejects_camera_cuts_and_live_light_changes() -> None:
 
     previous = frame()
     assert _history_mode(previous, previous, True) == HistoryMode.STATIC
+    assert _history_mode(previous, previous, True, instances_changed=True) == HistoryMode.REPROJECT
+    assert _history_mode(previous, previous, False, instances_changed=True) == HistoryMode.RESET
     assert _history_mode(frame(8, 5), previous, True) == HistoryMode.REPROJECT
     assert _history_mode(frame(8, 5), previous, False) == HistoryMode.RESET
     assert _history_mode(frame(1000), previous, True) == HistoryMode.RESET

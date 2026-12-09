@@ -112,10 +112,15 @@ def create_query_pipelines(
     for index, shader in enumerate(shaders):
         pipeline_specialization = specialization
         if variants is not None and index in variants:
-            variant = vk.ffi.new("uint32_t *", variants[index])
+            values = [variants[index]]
+            entries = [vk.VkSpecializationMapEntry(constantID=1, offset=0, size=4)]
+            if reflections:
+                values.append(1)
+                entries.append(vk.VkSpecializationMapEntry(constantID=0, offset=4, size=4))
+            variant = vk.ffi.new("uint32_t[]", values)
             pipeline_specialization = vk.VkSpecializationInfo(
-                pMapEntries=[vk.VkSpecializationMapEntry(constantID=1, offset=0, size=4)],
-                dataSize=4,
+                pMapEntries=entries,
+                dataSize=4 * len(values),
                 pData=variant,
             )
         module = vk.vkCreateShaderModule(

@@ -80,6 +80,8 @@ SURFACE_VECTORS = 7
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
+SPATIAL_BYTES_PER_PIXEL = 32  # two banks of packed lighting and variance
+SPATIAL_PASSES = (1, 2, 3, 4, 5, 6)  # seed, four wavelet passes, composite
 SUBPIXEL_JITTER = (
     (-3 / 8, -1 / 8), (1 / 8, 3 / 8), (3 / 8, -3 / 8), (-1 / 8, 1 / 8),
     (3 / 8, 1 / 8), (-1 / 8, -3 / 8), (-3 / 8, 3 / 8), (1 / 8, -1 / 8),
@@ -366,7 +368,13 @@ class HistoryMode(IntEnum):
     REPROJECT = 2
 
 
-def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> HistoryMode:
+def _history_mode(
+    frame: np.ndarray,
+    previous: np.ndarray,
+    denoise: bool,
+    *,
+    instances_changed: bool = False,
+) -> HistoryMode:
     if (frame[MATERIAL_ROW, 1] != previous[MATERIAL_ROW, 1]
             or not np.array_equal(frame[SKY_ROW:DISPLAY_ROW], previous[SKY_ROW:DISPLAY_ROW])
             or not np.array_equal(frame[STYLE_ROW:], previous[STYLE_ROW:])):
@@ -377,7 +385,9 @@ def _history_mode(frame: np.ndarray, previous: np.ndarray, denoise: bool) -> His
     ):
         return HistoryMode.RESET
     if np.array_equal(frame[:4], previous[:4]):
-        return HistoryMode.STATIC
+        if not instances_changed:
+            return HistoryMode.STATIC
+        return HistoryMode.REPROJECT if denoise else HistoryMode.RESET
     # Camera cuts, teleports and abrupt turns start with fresh lighting.
     delta = frame[0, :3] - previous[0, :3]
     if not denoise or np.dot(delta, delta) > 64**2 or np.dot(frame[1, :3], previous[1, :3]) < 0.85:
@@ -418,6 +428,7 @@ class WorldTracer:
         self.upscale_groups: tuple[int, int, int] | None = None
         self.bloom_groups: tuple[int, int, int] | None = None
         self.tone_enabled = False
+        self.spatial_passes = []
         self.previous_jitter = (0.0, 0.0)
         self.previous_frame: bytes | None = None
         self.history_count = 0
@@ -617,12 +628,14 @@ class WorldTracer:
         self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
         bloom: bool = False,
         tone_curve: bool = False,
+        denoise: bool = True,
     ) -> None:
         """Replace per-pixel buffers while keeping the static scene."""
         output_size = output_size or (width, height)
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
                 and bloom == (self.bloom_groups is not None)
-                and tone_curve == self.tone_enabled and self.bound_textures is self.textures):
+                and tone_curve == self.tone_enabled and denoise == bool(self.spatial_passes)
+                and self.bound_textures is self.textures):
             return
         if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
@@ -645,8 +658,9 @@ class WorldTracer:
         if tone_curve:
             low_size += 4 * TONE_BUFFER_WORDS
         upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
+        spatial_size = width * height * SPATIAL_BYTES_PER_PIXEL if denoise else 0
         output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
-        largest_buffer = max(history_size, upscale_size, low_size)
+        largest_buffer = max(history_size, upscale_size, low_size, spatial_size)
         if largest_buffer > self.properties.limits.maxStorageBufferRange or any(
             max(groups[axis], output_groups[axis])
             > self.properties.limits.maxComputeWorkGroupCount[axis]
@@ -682,6 +696,20 @@ class WorldTracer:
             sets: tuple[tuple[Buffer, ...], ...] = (
                 (*storage, history[0], history[1]), (*storage, history[1], history[0]),
             )
+            spatial_passes = []
+            if denoise:
+                scratch = resources.enter_context(allocate_buffer(device, spatial_size, usage))
+                # Binding 10 holds the two lighting banks in the denoiser's
+                # sets and the display output in the later postprocess sets.
+                spatial_passes = create_query_pipelines(
+                    device,
+                    resources,
+                    self.scene,
+                    (self.resolve_shader,) * len(SPATIAL_PASSES),
+                    tuple((*storage_set, scratch) for storage_set in sets),
+                    reflections=self.has_specular,
+                    variants=dict(enumerate(SPATIAL_PASSES)),
+                )
             if upscaling:
                 display = [
                     resources.enter_context(allocate_buffer(device, upscale_size, usage))
@@ -692,7 +720,7 @@ class WorldTracer:
                     (*sets[0], output, display[0], display[1]),
                     (*sets[1], output, display[1], display[0]),
                 )
-            if not upscaling and (bloom or tone_curve):
+            if not upscaling:
                 sets = tuple((*storage_set, output) for storage_set in sets)
             variants: dict[int, int] = {}
             for enabled, shader in ((bloom, self.bloom_shader), (tone_curve, self.tone_shader)):
@@ -716,6 +744,7 @@ class WorldTracer:
         self.output = output
         self.history = history
         self.passes = passes
+        self.spatial_passes = spatial_passes
         self.groups = groups
         self.upscale_groups = output_groups if upscaling else None
         self.bloom_groups = bloom_groups if bloom else None
@@ -1082,16 +1111,19 @@ class WorldTracer:
         output_size), finished when this returns."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
-        if bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled:
+        if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
+                or denoise != bool(self.spatial_passes)):
             self.resize(self.width, self.height, output_size=self.output_size,
-                        bloom=bloom_enabled, tone_curve=tone_enabled)
+                        bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         auto_exposure = auto_exposure and not tone_enabled
         with vulkan_errors(self.device.vk):
-            scene_changed = self._update_instances(brushes, aliases)
-            scene_changed |= self._update_model_lights(aliases)
+            previous_brushes = self.previous_brushes
+            instances_changed = self._update_instances(brushes, aliases)
+            lighting_changed = self._update_model_lights(aliases)
+            lighting_changed |= self.previous_brushes != previous_brushes
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
-                        bloom=bloom_enabled, tone_curve=tone_enabled)
+                        bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         frame = _frame_data(camera, self.width, self.height, lights, preview_lamp)
         frame[HISTORY_ROW, 1] = denoise
         frame[MATERIAL_ROW, 0] = self.has_normal_maps
@@ -1120,35 +1152,45 @@ class WorldTracer:
             )
             styles[style] = min(2.0, max(0.0, white))
         frame_data = frame.tobytes()
-        stationary = not scene_changed and frame_data == self.previous_frame
+        stationary = (
+            not instances_changed and not lighting_changed and frame_data == self.previous_frame
+        )
         if not stationary or self.history_count < HISTORY_LIMIT:
             if self.previous_frame is not None:
                 previous = np.frombuffer(self.previous_frame, dtype="<f4").reshape(-1, 4)
-                # Changing brushes can invalidate lighting far beyond their silhouettes.
+                # Moved brushes and model lights can invalidate the lighting
+                # far beyond their silhouettes. Animated aliases alone can
+                # reuse a short history through the surface-guide checks.
                 mode = (
-                    HistoryMode.RESET if scene_changed else _history_mode(
+                    HistoryMode.RESET if lighting_changed else _history_mode(
                         frame, previous, denoise or self.upscale_groups is not None,
+                        instances_changed=instances_changed,
                     )
                 )
                 if self.upscale_groups is not None and mode == HistoryMode.STATIC:
                     mode = HistoryMode.REPROJECT
-                if scene_changed and denoise and not np.array_equal(frame[:4], previous[:4]):
+                if instances_changed and denoise and not np.array_equal(frame[:4], previous[:4]):
                     frame[HISTORY_ROW, 3] = 1
                 if mode != HistoryMode.RESET:
                     frame[HISTORY_ROW, 0] = mode
-                    frame[HISTORY_ROW, 2] = self.sample_index
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5] = previous[:4]
                     # The camera rows' spare components carry subpixel offsets.
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
-                else:
-                    self.sample_index = 0
+            # A history reset must not repeat the same stochastic rays.
+            frame[HISTORY_ROW, 2] = self.sample_index
             trace, resolve, meter, *display = self.passes[self.history_buffer]
             upscale = None
             postprocess: tuple[ComputePass, ...] = ()
+            if denoise:
+                postprocess = tuple(
+                    (spatial_pass, self.groups)
+                    for spatial_pass in self.spatial_passes[self.history_buffer]
+                )
+                resolve = None
             if self.bloom_groups is not None:
                 start = int(self.upscale_groups is not None)
                 downsample, horizontal, vertical, composite = display[start:start + 4]
-                postprocess = (
+                postprocess += (
                     (downsample, self.bloom_groups), (horizontal, self.bloom_groups),
                     (vertical, self.bloom_groups), (composite, self.groups),
                 )
