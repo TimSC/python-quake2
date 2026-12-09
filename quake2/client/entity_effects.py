@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.client import effects, particles, state
+from quake2.client import effects, particles, scene, state
 from quake2.engine import messages, protocol
 from quake2.shared import rand, vectors
 
@@ -107,6 +107,7 @@ class EntityEffects:
             dist = vectors.vector_length(v) / 90.0
             p.color = math.floor(0xD0 + dist * 7)
             p.colorvel = 0
+            p.glow = scene.ParticleGlow.EMISSIVE
             p.alpha = 1.0 - dist
             p.alphavel = -100
 

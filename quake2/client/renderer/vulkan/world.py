@@ -37,6 +37,14 @@ from quake2.client.renderer.vulkan.alias import SPECULAR_ROW as RECORD_SPECULAR_
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.cameras import MAX_CAMERAS, SecurityCamera, face_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
+from quake2.client.renderer.vulkan.effects import (
+    EFFECTS_MASK,
+    PARTICLE_CAPACITY,
+    PARTICLE_COLOR_BYTES,
+    ParticleGeometry,
+    Particles,
+    ParticleSettings,
+)
 from quake2.client.renderer.vulkan.light_lists import (
     LIGHT_POLY_VEC4S,
     MAX_LIGHT_LIST_NODES,
@@ -112,7 +120,11 @@ GOD_RAYS_ROW = SPECULAR_ROW + 2
 # the security cameras: how many are shown (0 with pt_cameras off), then
 # each camera's frustum, four rows (see cameras.SecurityCamera.frustum)
 CAMERA_ROW = GOD_RAYS_ROW + 2
-FRAME_ROWS = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
+# the particles: pt_particle_softness, pt_particle_brightness, whether any
+# are traced, and their colours' index in world.comp's triangles[], as uint
+# bits (see ParticleSettings and WorldTracer.particle_color_offset)
+PARTICLE_ROW = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
+FRAME_ROWS = PARTICLE_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -121,9 +133,9 @@ SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-# With the denoiser, each traced frame keeps fourteen vec4 rows per pixel (see
+# With the denoiser, each traced frame keeps fifteen vec4 rows per pixel (see
 # asvgf.comp), then one vec4 per 3x3 gradient stratum.
-DENOISE_FRAME_BYTES_PER_PIXEL = 14 * 16
+DENOISE_FRAME_BYTES_PER_PIXEL = 15 * 16
 DENOISE_STRATUM_BYTES = 16
 # The denoiser's own images: four vec4 rows per pixel and five per stratum.
 DENOISE_SCRATCH_BYTES_PER_PIXEL = 4 * 16
@@ -1196,8 +1208,9 @@ class WorldTracer:
             lists.surface_clusters.astype("<i4", copy=False).tobytes()
         )
         # The world's opaque and transparent instances, one per entity, and
-        # more for an MD3's parts and a brush model's transparent faces.
-        instance_capacity = 3 * MAX_ENTITIES + 2
+        # more for an MD3's parts and a brush model's transparent faces;
+        # and the particles'.
+        instance_capacity = 3 * MAX_ENTITIES + 3
         self.instance_cluster_offset = len(cluster_bytes)
         # The world's transparent triangles keep their own clusters after
         # the instances': a window is lit by its own room's lights.
@@ -1323,7 +1336,19 @@ class WorldTracer:
         self.sky_light_mass = 0.0
         self.alias_surface_data = b""
         self.primary_aliases: set[int] = set()
-        self.world = self._upload(lifetime, world, ALIAS_SURFACE_BYTES if load_skin else 0)
+        # The particles' colours take the buffer's last bytes, after the
+        # models' records.
+        self.world = self._upload(
+            lifetime, world, (ALIAS_SURFACE_BYTES if load_skin else 0) + PARTICLE_COLOR_BYTES
+        )
+        self.particle_color_offset = (self.world.size - PARTICLE_COLOR_BYTES) & ~15
+        self.particles = ParticleGeometry(device, lifetime)
+        self.particle_instance = instance_data(
+            device,
+            TriangleInstance(self.particles.address, 0, identity, EFFECTS_MASK),
+        )
+        # None until the particles' first build, which the scene needs
+        self.particle_count: int | None = None
         self.texture_resources = lifetime.enter_context(ExitStack())
         self.retired_textures = lifetime.enter_context(ExitStack())
         self.textures = self._upload(
@@ -1774,7 +1799,8 @@ class WorldTracer:
                 if (
                     texture is not None
                     and end <= SHADOW_ONLY_INSTANCE
-                    and FRAME_BYTES + end * self.surface_stride * 16 <= self.world.size
+                    and FRAME_BYTES + end * self.surface_stride * 16
+                    <= self.particle_color_offset
                 ):
                     surface_blocks.append(geometry.surfaces(pose, texture, self.surface_stride))
                     surface_offsets[material_key] = surface_count
@@ -1904,7 +1930,9 @@ class WorldTracer:
     ) -> bool:
         previous_surfaces = self.alias_surface_data
         alias_data, changed, alias_clusters = self._alias_data(aliases)
-        data = self._brush_data(brushes) + alias_data
+        # The particles' instance goes last: the instance ids before it
+        # index the instances' clusters.
+        data = self._brush_data(brushes) + alias_data + self.particle_instance
         if len(data) > self.instance_buffer.size:
             raise ValueError("Model instance count exceeds the Vulkan scene capacity")
         clusters = np.asarray(self.brush_clusters + alias_clusters, dtype="<i4").tobytes()
@@ -1922,6 +1950,24 @@ class WorldTracer:
         pending = () if self.builds is None else self.builds[0]
         self.builds = pending + changed, self.top
         self.previous_instances = data
+        return True
+
+    def _update_particles(self, particles: Particles | None) -> bool:
+        """Write this frame's particles' quads and colours, and queue their
+        build and the scene's; false if there were none last frame either."""
+        particles = particles or Particles.empty()
+        count = min(len(particles), PARTICLE_CAPACITY)
+        if count == 0 and self.particle_count == 0:
+            return False
+        build = self.particles.update(particles)
+        colors = particles.colors[:count].astype("<f4", copy=False).tobytes()
+        start = self.particle_color_offset
+        with self.world.mapped() as mapped:
+            mapped[start : start + len(colors)] = colors
+        self.particle_count = count
+        # The scene is built again over the particles' new structure.
+        pending = () if self.builds is None else self.builds[0]
+        self.builds = pending + (build,), self.top
         return True
 
     def frame(
@@ -1975,6 +2021,8 @@ class WorldTracer:
         specular: Specular | None = None,
         god_rays: GodRays | None = None,
         show_cameras: bool = True,
+        particles: Particles | None = None,
+        particle_settings: ParticleSettings | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -1983,7 +2031,8 @@ class WorldTracer:
         None), when the tracer traces them. bounces sets the indirect
         lighting, specular the specular sampling and god_rays the sunlight
         in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
-        without it the monitors are screens."""
+        without it the monitors are screens. particles are traced with
+        particle_settings (Q2RTX's defaults if None)."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -1996,6 +2045,10 @@ class WorldTracer:
             instances_changed = self._update_instances(brushes, aliases)
             lighting_changed = self._update_model_lights(aliases, brushes)
             lighting_changed |= self.previous_brushes != previous_brushes
+            particle_settings = particle_settings or ParticleSettings()
+            particles_changed = self._update_particles(
+                particles if particle_settings.enabled else None
+            )
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
@@ -2025,6 +2078,13 @@ class WorldTracer:
         (specular or Specular()).write(frame)
         (god_rays or GodRays()).write(frame, self.world_bounds)
         write_cameras(frame, self.cameras if show_cameras else ())
+        frame[PARTICLE_ROW, :3] = (
+            particle_settings.softness, particle_settings.brightness, bool(self.particle_count)
+        )
+        # triangles[] starts after the frame rows
+        frame[PARTICLE_ROW, 3:] = np.asarray(
+            [(self.particle_color_offset - FRAME_BYTES) // 16], "<u4"
+        ).view("<f4")
         if self.traces_transparent:
             (refraction or Refraction()).write(
                 frame, sky_time, camera_medium(self.bsp, camera.origin)
@@ -2060,7 +2120,8 @@ class WorldTracer:
         )
         frame_data = frame.tobytes()
         stationary = (
-            not instances_changed and not lighting_changed and frame_data == self.previous_frame
+            not instances_changed and not lighting_changed and not particles_changed
+            and frame_data == self.previous_frame
         )
         if not stationary or self.history_count < HISTORY_LIMIT:
             if previous is not None:

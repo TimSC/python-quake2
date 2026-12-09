@@ -2,6 +2,7 @@ Copyright (c) 2019-2025, NVIDIA CORPORATION. All rights reserved.
 Copyright (c) 2018 Christoph Schied
 Copyright (C) 2018 Florian Simon
 Copyright (C) 2018 Tobias Zirr
+Copyright (C) 2009-2026 Yamagi Quake II contributors
 Copyright (c) 1997-2001 Id Software, Inc.
 
 GNU GENERAL PUBLIC LICENSE

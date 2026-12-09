@@ -59,6 +59,10 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // through its view's top-left corner, and the steps across and down it.
     vec4 camera_settings;
     vec4 cameras[32];
+    // Q2RTX's particles (world.py's ParticleSettings): pt_particle_softness,
+    // pt_particle_brightness, whether any are traced, and the colours' vec4
+    // offset in triangles[].
+    vec4 particle_settings;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -110,7 +114,16 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
 // The denoiser's rows after the SurfaceSamples; they match asvgf.comp's.
 // In denoise mode SurfaceSample.lighting.w holds Q2RTX's fwidth_depth and
 // emission.w the packed base reflectivity.
-const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, FRAME_ROWS = 14u;
+// R_TRANSPARENT is the particles' layer, premultiplied, which goes over the
+// denoised colour.
+const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, R_TRANSPARENT = 14u;
+const uint FRAME_ROWS = 15u;
+
+// The tone curve's buffer: its meter keeps the adapted luminance's EV
+// (tone_curve.comp), which Q2RTX's particles are lit by.
+layout(std430, set = 0, binding = 1) readonly buffer Postprocess {
+    uint postprocess[];
+};
 
 // The optional reflection tail shares these buffers. The two views access
 // disjoint regions, with the typed diffuse history first.
@@ -264,8 +277,11 @@ float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 co
 
 const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
-// alias.py's SURFACE_ROWS; the stock records leave out the specular row
-const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 8 : 7;
+// alias.py's SURFACE_ROWS; the stock records leave out the specular row.
+// The last two rows are the vertex normals and the vertex tangents.
+const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 9 : 8;
+const int NORMAL_VECTOR = SURFACE_VECTORS - 2;
+const int TANGENT_VECTOR = SURFACE_VECTORS - 1;
 const int SHADOW_ONLY_INSTANCE = 0xffffff;  // Reserved in alias.py.
 
 // The instance masks (world.py's): the camera's rays, the opaque world and
@@ -289,6 +305,9 @@ float ray_tmin = 0.05;
 // WEAPON_MASK while shading a pixel of the weapon, for its shadow and bounce rays
 uint viewer_mask = 0u;
 const uint TRANSPARENT_MASK = 0x04u;
+// The particles' instance (effects.py's EFFECTS_MASK): Q2RTX's
+// AS_FLAG_EFFECTS, seen only by trace_effects.
+const uint EFFECTS_MASK = 0x10u;
 
 // A transparent surface keeps its code (world.py's Transparency), negated,
 // where an opaque one keeps its radiance.
@@ -485,7 +504,19 @@ void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric, uve
     footprint_y = vec2(dot(u, moved_y), dot(v, moved_y));
 }
 
-vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
+vec3 octahedral_normal(uint word);
+
+// A packed tangent, or none (0: Q2RTX's zero tangent).
+vec3 corner_tangent(uint word) {
+    return word == 0u ? vec3(0.0) : octahedral_normal(word);
+}
+
+// The normal map's normal, as Q2RTX's get_material. A model's records carry
+// its vertex tangents (alias.py's vertex_tangents): the corners' blended,
+// with the bitangent the normal crossed with the tangent, turned by the
+// mesh's handedness. The world's carry none (Q2RTX's world tangents are one
+// per polygon): its tangent frame is the texture's axes on the plane.
+vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric, vec2 barycentrics) {
     if (material_info.x == 0.0) {
         return geometric;
     }
@@ -494,17 +525,39 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     if (layout_data.y == 0u || descriptor.w == 0.0) {
         return geometric;
     }
-
-    vec3 u = triangles[surface + 1].xyz;
-    vec3 v = triangles[surface + 2].xyz;
-    vec3 tangent = cross(v, geometric);
-    if (dot(tangent, tangent) < 1e-12 || abs(dot(tangent, u)) < 1e-12) {
-        return geometric;
-    }
-    tangent = normalize(tangent) * sign(dot(tangent, u));
-    vec3 bitangent = cross(geometric, tangent);
-    bitangent *= sign(dot(bitangent, v));
+    // Q2RTX softens glass's bumps
+    float bump = min(descriptor.w, 1.0)
+               * ((transparency_code(surface) & 7) == TRANSPARENCY_GLASS ? 0.2 : 1.0);
     vec3 texel = texture_footprint(layout_data, surface_uv(surface, local_point), false).rgb;
+
+    vec3 tangent;
+    vec3 bitangent;
+    vec4 tangents = triangles[surface + TANGENT_VECTOR];
+    uvec3 tangent_words = floatBitsToUint(tangents.xyz);
+    if (tangents.w != 0.0) {
+        // Q2RTX maps nothing where the first corner has no tangent
+        if (tangent_words.x == 0u) {
+            return geometric;
+        }
+        tangent = corner_tangent(tangent_words.x) * (1.0 - barycentrics.x - barycentrics.y)
+                + corner_tangent(tangent_words.y) * barycentrics.x
+                + corner_tangent(tangent_words.z) * barycentrics.y;
+        if (dot(tangent, tangent) < 1e-12) {
+            return geometric;
+        }
+        tangent = normalize(tangent);
+        bitangent = cross(geometric, tangent) * sign(tangents.w);
+    } else {
+        vec3 u = triangles[surface + 1].xyz;
+        vec3 v = triangles[surface + 2].xyz;
+        tangent = cross(v, geometric);
+        if (dot(tangent, tangent) < 1e-12 || abs(dot(tangent, u)) < 1e-12) {
+            return geometric;
+        }
+        tangent = normalize(tangent) * sign(dot(tangent, u));
+        bitangent = cross(geometric, tangent);
+        bitangent *= sign(dot(bitangent, v));
+    }
     // Q2RTX stores tangent-space X and Y biased to [0, 1] and Z unsigned.
     vec3 mapped = tangent * (texel.x * 2.0 - 1.0)
                 + bitangent * (texel.y * 2.0 - 1.0)
@@ -512,7 +565,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric) {
     if (dot(mapped, mapped) < 1e-6) {
         return geometric;
     }
-    return normalize(mix(geometric, normalize(mapped), min(descriptor.w, 1.0)));
+    return normalize(mix(geometric, normalize(mapped), bump));
 }
 
 // A normal packed as alias.py's octahedral does.
@@ -530,7 +583,7 @@ vec3 octahedral_normal(uint word) {
 // (the triangles' winding needn't agree with the normals). The world's
 // records have none (0): the flat normal.
 vec3 vertex_normal(int surface, vec2 barycentrics, vec3 flat_normal) {
-    uvec3 words = floatBitsToUint(triangles[surface + SURFACE_VECTORS - 1].xyz);
+    uvec3 words = floatBitsToUint(triangles[surface + NORMAL_VECTOR].xyz);
     if (words.x == 0u) {
         return flat_normal;
     }
@@ -587,9 +640,9 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     geometric = transform * local_geometric;
     cone_footprint(surface, local_geometric, cone_width + cone_spread * distance,
                    abs(dot(geometric, direction)));
-    vec3 local_shading = vertex_normal(
-        surface, rayQueryGetIntersectionBarycentricsEXT(query, true), local_geometric);
-    normal = transform * mapped_normal(surface, local_point, local_shading);
+    vec2 barycentrics = rayQueryGetIntersectionBarycentricsEXT(query, true);
+    vec3 local_shading = vertex_normal(surface, barycentrics, local_geometric);
+    normal = transform * mapped_normal(surface, local_point, local_shading, barycentrics);
     if (dot(geometric, direction) > 0.0) {
         geometric = -geometric;
         normal = -normal;
@@ -1806,6 +1859,69 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
 // Trace the camera ray and shade its surface into this frame's history. A
 // gradient sample (expected_distance > 0) must hit the surface the previous
 // frame saw at that distance, or it writes nothing and returns false.
+// Q2RTX's alpha_blend_premultiplied: top over bottom, both premultiplied.
+vec4 blend_premultiplied(vec4 top, vec4 bottom) {
+    return vec4(top.rgb + bottom.rgb * (1.0 - top.a), 1.0 - (1.0 - top.a) * (1.0 - bottom.a));
+}
+
+// The luminance the tone curve adapted to last frame (Q2RTX's
+// prev_adapted_luminance); without the tone curve, middle grey at the
+// display's exposure.
+float adapted_luminance() {
+    if (tone_curve.x > 0.0) {
+        uint pixels = uint(origin_width.w) * uint(forward_height.w);
+        uvec2 quarter = (uvec2(origin_width.w, forward_height.w) + 3u) / 4u;
+        uint meter = 4u * pixels + 6u * quarter.x * quarter.y + 2u * 128u + 1u;
+        return exp2(clamp(uintBitsToFloat(postprocess[meter]), -24.0, 0.0));
+    }
+    return 0.18 * exp2(-(display_settings.x + display_settings.y));
+}
+
+// Q2RTX's effects rays (path_tracer_particle.rahit): the particles a ray
+// passes through before limit, blended nearest first into one
+// premultiplied colour. Each particle is a camera-facing quad, two
+// triangles, faded towards its edge by pt_particle_softness and brought to
+// the adapted luminance times pt_particle_brightness.
+vec4 trace_effects(vec3 origin, vec3 direction, float limit) {
+    vec4 accumulated = vec4(0.0);
+    float nearest = 0.0;
+    float brightness = adapted_luminance() * particle_settings.y;
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsNoOpaqueEXT, EFFECTS_MASK,
+                          origin, 0.0, direction, limit);
+    while (rayQueryProceedEXT(query)) {
+        if (rayQueryGetIntersectionTypeEXT(query, false)
+                != gl_RayQueryCandidateIntersectionTriangleEXT) {
+            continue;
+        }
+        vec2 bary = rayQueryGetIntersectionBarycentricsEXT(query, false);
+        // both triangles' first corners take (0, 0), as Q2RTX's
+        vec2 uv = vec2(bary.x + bary.y, bary.y);
+        float factor = pow(clamp(1.0 - length(vec2(0.5) - uv) * 2.0, 0.0, 1.0),
+                           particle_settings.x);
+        if (factor <= 0.0) {
+            continue;
+        }
+        int particle = rayQueryGetIntersectionPrimitiveIndexEXT(query, false) / 2;
+        vec4 color = triangles[int(floatBitsToUint(particle_settings.w)) + particle];
+        color.a *= factor;
+        color.rgb *= color.a * brightness;
+        if (color.a <= 0.0) {
+            continue;
+        }
+        float t = rayQueryGetIntersectionTEXT(query, false);
+        // Q2RTX's update_payload_transparency: the order is only right
+        // for a nearest particle; the rest go behind what is there.
+        if (t < nearest || nearest == 0.0) {
+            accumulated = blend_premultiplied(color, accumulated);
+            nearest = t;
+        } else {
+            accumulated = blend_premultiplied(accumulated, color);
+        }
+    }
+    return accumulated;
+}
+
 // Q2RTX's normalized Henyey-Greenstein phase function (god_rays.comp).
 float henyey_greenstein(float cosine, float g) {
     float g_squared = g * g;
@@ -1929,8 +2045,18 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     int bounce = 0;
     // the throughput at the start of the last segment, for the god rays
     vec3 segment_throughput = path.throughput;
+    // The particles along the path's segments, nearest first, each
+    // segment's dimmed by the path's throughput, as Q2RTX's effects rays
+    // (path_tracer_rgen.h). Side paths don't see them.
+    bool particles = particle_settings.z != 0.0;
+    vec4 effects = vec4(0.0);
     while (surface >= 0) {
         segment_throughput = path.throughput;
+        if (particles) {
+            effects = blend_premultiplied(
+                effects, trace_effects(path.origin, path.direction, distance)
+                         * vec4(path.throughput, 1.0));
+        }
         path.travelled += distance;
         path.throughput *= extinction(path.medium, distance);
         vec2 camera_uv;
@@ -1960,11 +2086,16 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             abs(path.travelled - expected_distance) > max(1.0, 0.015 * expected_distance))) {
         return false;
     }
-    if (surface < 0) {
-        segment_throughput = path.throughput;
-    }
     // Q2RTX's primary rays end at 10000 units when they miss.
     float segment = surface >= 0 ? distance : 10000.0;
+    if (surface < 0) {
+        segment_throughput = path.throughput;
+        if (particles) {
+            effects = blend_premultiplied(
+                effects, trace_effects(path.origin, path.direction, segment)
+                         * vec4(path.throughput, 1.0));
+        }
+    }
     vec3 direction = path.direction;
     vec3 lighting = surface < 0 ? sky_with_sun(direction) * path.throughput : vec3(0.0);
     vec3 color = vec3(1.0);
@@ -2031,6 +2162,13 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     if (!denoise) {
         history_count = accumulate_history(index, size, point, guide, color, lighting,
                                            reflection, moment);
+        // Without the denoiser the particles go over the sample here: what
+        // they hide is dimmed and they add their own light. The reflection
+        // is left as it is, as the next frame's history.
+        float behind = 1.0 - effects.a;
+        color *= behind;
+        lamp *= behind;
+        emission = emission * behind + effects.rgb;
         history[index] = SurfaceSample(
             vec4(lighting, history_count), guide, vec4(color, lamp), vec4(emission, moment)
         );
@@ -2048,6 +2186,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             floatBitsToUint(indirect_chroma), seed, uint(cluster));
         reflection_history[R_NORMAL * image_pixels + index] =
             vec4(surface >= 0 ? normal : vec3(0.0), expected_distance > 0.0 ? 1.0 : 0.0);
+        reflection_history[R_TRANSPARENT * image_pixels + index] = effects;
     }
     if (denoise || SPECULAR_PIPELINE) {
         // Reflection data follows diffuse history only for maps with specular

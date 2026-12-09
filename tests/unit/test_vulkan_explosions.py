@@ -113,7 +113,7 @@ def test_alias_surfaces_carry_the_pose_radiance() -> None:
     for radiance in (0.0, 2.5):
         pose = alias_shadow(Entity(), header)
         pose.radiance = radiance
-        records = np.frombuffer(alias_surfaces(pose, texture, 7), "<f4").reshape(-1, 7, 4)
+        records = np.frombuffer(alias_surfaces(pose, texture, 8), "<f4").reshape(-1, 8, 4)
         np.testing.assert_allclose(records[:, 0, 3], radiance)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
 

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from quake2.client import particles, state, temp_entities
+from quake2.client import particles, scene, state, temp_entities
 from quake2.shared import rand, vectors
 from quake2.shared.effects import EF_GIB, EF_GREENGIB, EF_ROCKET, MZ_LOGIN, MZ_LOGOUT, EntityEvent
 from quake2.shared.game_api import (
@@ -162,7 +162,8 @@ class Effects:
             p.alphavel = -1.0 / (1.0 + rand.frandk() * 0.3)
 
     def _explosion_burst(self, org: np.ndarray, color: int, count: int, color_run: int | None,
-                         speed: int, fade: float, fade_time: float, fade_spread: float) -> None:
+                         speed: int, fade: float, fade_time: float, fade_spread: float,
+                         glow: scene.ParticleGlow = scene.ParticleGlow.NORMAL) -> None:
         """Particles flung from ``org`` in every direction, then falling."""
         time = self.client.level.time
         for _ in range(count):
@@ -178,12 +179,15 @@ class Effects:
             p.accel[2] = -GRAVITY
             p.alpha = 1.0
             p.alphavel = -fade / (fade_time + rand.frandk() * fade_spread)
+            p.glow = glow
 
     def explosion_particles(self, org: np.ndarray) -> None:
-        self._explosion_burst(org, 0xE0, 256, None, 192, 0.8, 0.5, 0.3)
+        self._explosion_burst(org, 0xE0, 256, None, 192, 0.8, 0.5, 0.3,
+                              scene.ParticleGlow.EMISSIVE)
 
     def bfg_explosion_particles(self, org: np.ndarray) -> None:
-        self._explosion_burst(org, 0xD0, 256, None, 192, 0.8, 0.5, 0.3)
+        self._explosion_burst(org, 0xD0, 256, None, 192, 0.8, 0.5, 0.3,
+                              scene.ParticleGlow.EMISSIVE)
 
     def color_explosion_particles(self, org: np.ndarray, color: int, run: int) -> None:
         self._explosion_burst(org, color, 128, run, 128, 0.4, 0.6, 0.2)
@@ -212,10 +216,11 @@ class Effects:
             p.alphavel = -0.3 / (0.5 + rand.frandk() * 0.3)
 
     def blaster_particles(self, org: np.ndarray, direction: np.ndarray) -> None:
-        """A blaster bolt's impact puff."""
-        self.blaster_particles2(org, direction, 0xE0)
+        """A blaster bolt's impact puff, glowing in Q2RTX."""
+        self.blaster_particles2(org, direction, 0xE0, scene.ParticleGlow.EMISSIVE)
 
-    def blaster_particles2(self, org: np.ndarray, direction: np.ndarray, color: int) -> None:
+    def blaster_particles2(self, org: np.ndarray, direction: np.ndarray, color: int,
+                           glow: scene.ParticleGlow = scene.ParticleGlow.NORMAL) -> None:
         """A blaster impact puff in eight shades of ``color``."""
         time = self.client.level.time
         for _ in range(40):
@@ -232,6 +237,7 @@ class Effects:
             p.accel[2] = -GRAVITY
             p.alpha = 1.0
             p.alphavel = -1.0 / (0.5 + rand.frandk() * 0.3)
+            p.glow = glow
 
     def teleport_particles(self, org: np.ndarray) -> None:
         """A player teleporting: a box of particles bursting out."""
@@ -367,6 +373,8 @@ class Effects:
             p.alphavel = -1.0 / (0.3 + rand.frandk() * 0.2)
             if color is not None:
                 p.color = color
+                # Q2RTX's blaster trail glows; its green one is left normal
+                p.glow = scene.ParticleGlow.EMISSIVE
             for j in range(3):
                 p.org[j] = move[j] + rand.crandk()
                 p.vel[j] = rand.crandk() * 5
@@ -464,6 +472,7 @@ class Effects:
                 p.alpha = 1.0
                 p.alphavel = -1.0 / (1 + rand.frandk() * 0.2)
                 p.color = 0xDC + (rand.randk() & 3)
+                p.glow = scene.ParticleGlow.EMISSIVE
                 for j in range(3):
                     p.org[j] = move[j] + rand.crandk() * 5
                     p.vel[j] = rand.crandk() * 20
@@ -492,6 +501,7 @@ class Effects:
             p.alpha = 1.0
             p.alphavel = -1.0 / (1 + rand.frandk() * 0.2)
             p.color = 0x74 + (rand.randk() & 7)
+            p.glow = scene.ParticleGlow.EMISSIVE
             for j in range(3):
                 p.org[j] = move[j] + direction[j] * 3
                 p.vel[j] = direction[j] * 6

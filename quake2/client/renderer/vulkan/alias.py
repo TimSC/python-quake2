@@ -39,6 +39,10 @@ class TracedMesh:
 
     indices: np.ndarray  # (num_tris, 3) <u4
     texcoords: np.ndarray  # (num_tris, 3, 2) float32
+    # Each corner's vertex as Q2RTX's model loaders number them: one per
+    # position and skin coordinate pair, so a skin seam splits a vertex and
+    # the tangents on its two sides aren't summed (made on first use)
+    corner_vertices: np.ndarray | None = None
 
 
 @dataclass(slots=True)
@@ -90,10 +94,13 @@ class AliasShadow:
 
 # A surface record's rows (world.comp's SURFACE_VECTORS): the normal and
 # radiance, two texture gradients, the base, emissive and normal map slots,
-# the specular settings (SPECULAR_ROW), and the vertex normals (the last).
-# The stock shader's records leave out the specular row.
-SURFACE_ROWS = 8
+# the specular settings (SPECULAR_ROW), the vertex normals (NORMAL_ROW) and
+# the vertex tangents (TANGENT_ROW, the last). The stock shader's records
+# leave out the specular row.
+SURFACE_ROWS = 9
 SPECULAR_ROW = 6
+NORMAL_ROW = 7
+TANGENT_ROW = 8
 
 
 def stock_rows(surfaces: np.ndarray) -> np.ndarray:
@@ -189,6 +196,67 @@ def part_mesh(part: MeshPart) -> TracedMesh:
     return part.traced
 
 
+def corner_vertices(mesh: TracedMesh) -> np.ndarray:
+    """Each corner's vertex, (num_tris, 3): Q2RTX's, one per position and
+    skin coordinate pair (MOD_LoadMD2_RTX's remap; an MD3's vertices are
+    already so)."""
+    if mesh.corner_vertices is None:
+        keys = np.empty((mesh.indices.size, 3), dtype=np.float64)
+        keys[:, 0] = mesh.indices.reshape(-1)
+        keys[:, 1:] = mesh.texcoords.reshape(-1, 2)
+        _, inverse = np.unique(keys, axis=0, return_inverse=True)
+        mesh.corner_vertices = inverse.reshape(mesh.indices.shape)
+    return mesh.corner_vertices
+
+
+def vertex_tangents(
+    mesh: TracedMesh, points: np.ndarray, normals: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    """Each corner's vertex tangent, (num_tris, 3, 3), and the mesh's
+    handedness (1, or -1 when the skin is mirrored), as Q2RTX's
+    compute_missing_model_tangents makes them for the pose's corner points
+    and normals.
+
+    A triangle's tangent is its position's derivative along the skin's s,
+    made unit; each vertex sums its triangles' and is made unit again. A
+    triangle whose skin coordinates have no area adds nothing. The
+    handedness is the first such triangle's: whether its normal (its first
+    corner's), crossed with its tangent, points along its t derivative."""
+    uv = mesh.texcoords.astype(np.float64)
+    p = points.astype(np.float64)
+    dp0, dp1 = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    dt0, dt1 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    inv_r = dt0[:, 0] * dt1[:, 1] - dt1[:, 0] * dt0[:, 1]
+    mapped = inv_r != 0.0
+    r = np.where(mapped, 1.0 / np.where(mapped, inv_r, 1.0), 0.0)[:, None]
+    tangent = (dt1[:, 1, None] * dp0 - dt0[:, 1, None] * dp1) * r
+    tangent = _unit(tangent) * mapped[:, None]
+
+    vertices = corner_vertices(mesh)
+    count = int(vertices.max()) + 1 if vertices.size else 0
+    summed = np.zeros((count, 3))
+    for axis in range(3):
+        summed[:, axis] = np.bincount(vertices.reshape(-1), np.repeat(tangent[:, axis], 3),
+                                      minlength=count)
+    corners = _unit(summed)[vertices]
+
+    handedness = 1.0
+    first = np.flatnonzero(mapped)
+    if first.size:
+        bitangent = (dt0[:, 0, None] * dp1 - dt1[:, 0, None] * dp0) * r
+        side = np.einsum("ij,ij->i", np.cross(normals[:, 0], tangent), _unit(bitangent))
+        decided = np.flatnonzero(mapped & (side != 0.0))
+        if decided.size and side[decided[0]] < 0.0:
+            handedness = -1.0
+    return corners.astype(np.float32), handedness
+
+
+def _unit(vectors: np.ndarray) -> np.ndarray:
+    """Vectors made unit, as Quake II's VectorNormalize: zero stays zero."""
+    length = np.linalg.norm(vectors, axis=-1, keepdims=True)
+    return np.asarray(np.divide(vectors, length, out=np.zeros_like(vectors), where=length > 0.0))
+
+
 def alias_surfaces(
     pose: AliasShadow, texture: AliasTexture, stride: int,
 ) -> bytes:
@@ -228,8 +296,22 @@ def alias_surfaces(
     surfaces[:, SPECULAR_ROW, 1] = material.metalness_factor
     surfaces[:, SPECULAR_ROW, 2] = material.roughness_override
     surfaces[:, SPECULAR_ROW, 3] = material.mirror
+    corner_normals = None
     if pose.normals is not None:
-        surfaces[:, -1, :3].view("<u4")[:] = octahedral(pose.normals[pose.mesh.indices])
+        corner_normals = pose.normals[pose.mesh.indices]
+        surfaces[:, NORMAL_ROW, :3].view("<u4")[:] = octahedral(corner_normals)
+    if texture.normal[1]:
+        # Q2RTX's model tangents, for the normal map; the flat normals stand
+        # in for the vertex normals of an MD2 that has none
+        if corner_normals is None:
+            corner_normals = np.repeat(surfaces[:, None, 0, :3], 3, axis=1)
+        tangents, handedness = vertex_tangents(pose.mesh, points, corner_normals)
+        words = octahedral(tangents)
+        # A vertex whose triangles all have collapsed skin coordinates has no
+        # tangent: 0, which world.comp reads as Q2RTX's zero tangent
+        words[~np.any(tangents, axis=-1)] = 0
+        surfaces[:, TANGENT_ROW, :3].view("<u4")[:] = words
+        surfaces[:, TANGENT_ROW, 3] = handedness
     if stride < SURFACE_ROWS:
         surfaces = stock_rows(surfaces)
     return surfaces.tobytes()

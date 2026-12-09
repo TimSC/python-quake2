@@ -70,13 +70,15 @@ class Scene:
         self.entities[self.num_entities] = ent.copy()
         self.num_entities += 1
 
-    def add_particle(self, org: np.ndarray, color: int, alpha: float) -> None:
+    def add_particle(self, org: np.ndarray, color: int, alpha: float,
+                     glow: ref.ParticleGlow = ref.ParticleGlow.NORMAL) -> None:
         if self.num_particles >= ref.MAX_PARTICLES:
             return
         p = self.particles[self.num_particles]
         p.origin[:] = org
         p.color = color
         p.alpha = alpha
+        p.glow = glow
         self.num_particles += 1
 
     def add_light(self, org: np.ndarray, intensity: float, r: float, g: float,

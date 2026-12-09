@@ -469,19 +469,20 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-9:]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-10:]
     assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
-                    ("cameras", str(4 * world.MAX_CAMERAS))]
+                    ("cameras", str(4 * world.MAX_CAMERAS)), ("particle_settings", "")]
     assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
     assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
     assert world.BOUNCE_ROW == world.TRANSPARENT_ROW + 2
     assert world.SPECULAR_ROW == world.BOUNCE_ROW + 1
     assert world.GOD_RAYS_ROW == world.SPECULAR_ROW + 2
     assert world.CAMERA_ROW == world.GOD_RAYS_ROW + 2
-    assert world.FRAME_ROWS == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
+    assert world.PARTICLE_ROW == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
+    assert world.FRAME_ROWS == world.PARTICLE_ROW + 1
 
 
 def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:

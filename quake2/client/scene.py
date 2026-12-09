@@ -11,7 +11,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 
 import copy
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Any
 
 import numpy as np
@@ -75,11 +75,24 @@ class DynamicLight:
     intensity: float = 0.0
 
 
+class ParticleGlow(IntEnum):
+    """How bright a particle is in Q2RTX's path tracer (its client's
+    cparticle_t brightness): impact puffs and blood half as bright as
+    their colour, the explosions', blasters', rockets' fire, rail
+    spirals' and BFG's glowing (pt_particle_emissive times). The other
+    renderers draw every particle in its colour."""
+
+    DIM = 0
+    NORMAL = 1
+    EMISSIVE = 2
+
+
 @dataclass(slots=True)
 class Particle:
     origin: np.ndarray = field(default_factory=_vec)
     color: int = 0
     alpha: float = 0.0
+    glow: ParticleGlow = ParticleGlow.NORMAL
 
 
 @dataclass(slots=True)

@@ -38,6 +38,7 @@ class Particle:
     colorvel: float = 0.0
     alpha: float = 0.0
     alphavel: float = 0.0  # per second; INSTANT for one frame
+    glow: scene.ParticleGlow = scene.ParticleGlow.NORMAL
 
 
 class ParticleSystem:
@@ -66,11 +67,12 @@ class ParticleSystem:
         """A free particle, now in the world; None when all are in use.
 
         Its fields are as its last use left them, as in the C: the effects
-        set what they use.
+        set what they use. Its glow, which isn't the C's, starts normal.
         """
         if not self.free:
             return None
         particle = self.free.pop()
+        particle.glow = scene.ParticleGlow.NORMAL
         self.active.append(particle)
         return particle
 
@@ -92,7 +94,7 @@ class ParticleSystem:
 
             age2 = age * age
             org = p.org + p.vel * age + p.accel * age2
-            add_particle(org, p.color, min(alpha, 1.0))
+            add_particle(org, p.color, min(alpha, 1.0), p.glow)
 
             if p.alphavel == INSTANT:
                 p.alphavel = 0.0
@@ -101,7 +103,8 @@ class ParticleSystem:
         self.active[:] = still_active
 
     def _spray(self, org: np.ndarray, direction: np.ndarray, color: int, count: int,
-               color_mask: int, spread: int, gravity: float, fade: float) -> None:
+               color_mask: int, spread: int, gravity: float, fade: float,
+               glow: scene.ParticleGlow = scene.ParticleGlow.NORMAL) -> None:
         """Particles scattered around ``org`` and along ``direction``, falling and fading.
 
         ``color_mask`` picks from the colors after ``color`` (0 for the one
@@ -123,11 +126,14 @@ class ParticleSystem:
             p.accel[2] = gravity
             p.alpha = 1.0
             p.alphavel = -1.0 / (0.5 + rand.frandk() * fade)
+            p.glow = glow
 
     def particle_effect(self, org: np.ndarray, direction: np.ndarray, color: int,
                         count: int) -> None:
-        """Wall impact puffs: eight shades of ``color``, falling a little slower."""
-        self._spray(org, direction, color, count, 7, 31, -GRAVITY + 0.2, 0.3)
+        """Wall impact puffs: eight shades of ``color``, falling a little
+        slower; dim in Q2RTX, as its impacts and blood."""
+        self._spray(org, direction, color, count, 7, 31, -GRAVITY + 0.2, 0.3,
+                    scene.ParticleGlow.DIM)
 
     def particle_effect2(self, org: np.ndarray, direction: np.ndarray, color: int,
                          count: int) -> None:

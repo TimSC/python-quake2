@@ -141,6 +141,18 @@ def test_particles_are_round_quads_facing_the_view() -> None:
     assert not len(scene.particle_vertices(RefDef(), [], up, right, 1.0))
 
 
+def test_traced_particles_are_left_to_the_tracer() -> None:
+    refdef = _refdef()
+    refdef.particles = [SimpleNamespace(origin=np.array(ORIGIN) + (64.0, 0.0, 0.0), color=7,
+                                        alpha=0.5)]
+    refdef.num_particles = 1
+    context = _context()
+
+    drawn = scene.build_view(refdef, context, None, True).draws
+    assert [draw.texture for draw in drawn] == [context.particle]
+    assert not scene.build_view(refdef, _context(traced_particles=True), None, True).draws
+
+
 def test_flowing_surfaces_scroll_as_gl3s() -> None:
     assert scene.scroll(10.0, False) == pytest.approx(-64.0 * 0.25)
     assert scene.scroll(1.5, True) == pytest.approx(-64.0 * 0.75)

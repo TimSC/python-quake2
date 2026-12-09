@@ -4,7 +4,7 @@ import numpy as np
 
 # imported the way the game imports the client (through the platform layer)
 import quake2.platform.system  # noqa: F401
-from quake2.client import lights as cl_lights, particles, view
+from quake2.client import lights as cl_lights, particles, scene, view
 from quake2.client import main
 from tests.unit.shared_engine import engine
 
@@ -37,9 +37,23 @@ def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
     p.vel[:] = (10, 0, 0)
     p.accel[:] = (0, 0, -40)
     system.add_to_view(3000)  # two seconds on
-    org, _, alpha = added[0]
+    org, _, alpha, glow = added[0]
     assert org.tolist() == [21, 2, -157]
     assert alpha == 1.0  # clamped
+    assert glow == scene.ParticleGlow.NORMAL
+
+
+def test_q2rtx_glows_are_set_by_the_effects_and_reset_on_reuse(monkeypatch):
+    system = particles.ParticleSystem(engine.client, count=1)
+    monkeypatch.setattr(engine.client, "particles", system)
+    engine.client.effects.explosion_particles(np.zeros(3, dtype=np.float32))
+    assert system.active[0].glow == scene.ParticleGlow.EMISSIVE
+    system.clear()
+    system.particle_effect(np.zeros(3, dtype=np.float32), np.zeros(3, dtype=np.float32), 0, 1)
+    assert system.active[0].glow == scene.ParticleGlow.DIM
+    system.clear()
+    system.particle_effect2(np.zeros(3, dtype=np.float32), np.zeros(3, dtype=np.float32), 0, 1)
+    assert system.active[0].glow == scene.ParticleGlow.NORMAL
 
 
 def test_instant_particle_is_drawn_once(monkeypatch):

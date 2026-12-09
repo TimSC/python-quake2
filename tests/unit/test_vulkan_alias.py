@@ -75,7 +75,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     points = positions[model.glcmds_xyz[triangles]]
     material = Material(base_factor=2.0, bump_scale=0.5, emissive_factor=0.2)
     texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
-    for stride in (7, 8):
+    for stride in (8, 9):
         records = np.frombuffer(alias_surfaces(pose, texture, stride), "<f4")
         records = records.reshape(-1, stride, 4)
         uv = np.einsum("ijk,ilk->ijl", points, records[:, 1:3, :3])
@@ -95,15 +95,15 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
         np.testing.assert_allclose(records[:, 5, 3], 0.5)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
         # the cube's vertices have normals of their own: each corner's is set
-        assert np.all(records[:, -1, :3].view("<u4") != 0)
-        if stride == 8:
+        assert np.all(records[:, stride - 2, :3].view("<u4") != 0)
+        if stride == 9:
             np.testing.assert_allclose(records[:, 6, 0], material.specular_factor)
             np.testing.assert_allclose(records[:, 6, 1], material.metalness_factor)
             np.testing.assert_allclose(records[:, 6, 2], material.roughness_override)
             np.testing.assert_allclose(records[:, 6, 3], 0.0)
     # a glass mesh keeps its transparency code, negated, in place of radiance
     pose.transparency = 3
-    records = np.frombuffer(alias_surfaces(pose, texture, 8), "<f4").reshape(-1, 8, 4)
+    records = np.frombuffer(alias_surfaces(pose, texture, 9), "<f4").reshape(-1, 9, 4)
     np.testing.assert_array_equal(records[:, 0, 3], -3)
 
 
@@ -477,7 +477,7 @@ def _octahedral_decode(words: np.ndarray) -> np.ndarray:
     return n / np.linalg.norm(n, axis=-1, keepdims=True)
 
 
-def test_vertex_normals_ride_in_the_last_row() -> None:
+def test_vertex_normals_ride_in_their_row() -> None:
     from quake2.client.renderer.vulkan.alias import octahedral
 
     directions = np.array([[0, 0, 1], [0, 0, -1], [1, 0, 0], [0.6, -0.8, 0],
@@ -493,9 +493,91 @@ def test_vertex_normals_ride_in_the_last_row() -> None:
     assert top.normals is not None
     material = Material()
     texture = AliasTexture((1, 16, 16), (0, 0, 0), (0, 0, 0), material)
-    for stride in (7, 8):
+    for stride in (8, 9):
         records = np.frombuffer(alias_surfaces(top, texture, stride), "<f4")
-        corners = records.reshape(-1, stride, 4)[:, -1, :3].view("<u4")
+        corners = records.reshape(-1, stride, 4)[:, stride - 2, :3].view("<u4")
         np.testing.assert_allclose(_octahedral_decode(corners),
                                    top.normals[top.mesh.indices], atol=1e-3)
         np.testing.assert_allclose(_octahedral_decode(corners)[..., 2], 1.0, atol=1e-3)
+
+
+# Q2RTX's model tangents (models.c's compute_missing_model_tangents)
+def _quad(s_sign: float = 1.0) -> TracedMesh:
+    """A unit square in z = 0 as two triangles, s along x (or mirrored)."""
+    indices = np.array([[0, 1, 2], [0, 2, 3]], dtype="<u4")
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float32)
+    texcoords = corners[indices] * np.array([s_sign, 1.0], np.float32)
+    return TracedMesh(indices, texcoords)
+
+
+_SQUARE = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=np.float32)
+_UP = np.array([0, 0, 1], dtype=np.float32)
+
+
+def test_vertex_tangents_follow_the_skins_s_axis() -> None:
+    from quake2.client.renderer.vulkan.alias import vertex_tangents
+
+    mesh = _quad()
+    points = _SQUARE[mesh.indices]
+    tangents, handedness = vertex_tangents(mesh, points, np.broadcast_to(_UP, points.shape))
+    np.testing.assert_allclose(tangents, np.broadcast_to([1, 0, 0], tangents.shape), atol=1e-6)
+    assert handedness == 1.0
+    # a mirrored skin: the tangent turns round, and normal x tangent points
+    # against t, so the mesh is left-handed
+    mesh = _quad(-1.0)
+    tangents, handedness = vertex_tangents(mesh, points, np.broadcast_to(_UP, points.shape))
+    np.testing.assert_allclose(tangents, np.broadcast_to([-1, 0, 0], tangents.shape), atol=1e-6)
+    assert handedness == -1.0
+
+
+def test_vertex_tangents_are_summed_over_a_vertexs_triangles() -> None:
+    from quake2.client.renderer.vulkan.alias import corner_vertices, vertex_tangents
+
+    # two triangles folded along the y axis, s running across the fold
+    indices = np.array([[0, 1, 2], [0, 2, 3]], dtype="<u4")
+    positions = np.array([[0, 0, 0], [0, 1, 0], [1, 1, 1], [-1, 0, 1]], dtype=np.float32)
+    texcoords = np.array([[[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 1], [-1, 0]]], np.float32)
+    mesh = TracedMesh(indices, texcoords)
+    points = positions[indices]
+    normals = np.broadcast_to(_UP, points.shape)
+    tangents, _ = vertex_tangents(mesh, points, normals)
+    first = np.array([1, 0, 1]) / np.sqrt(2)  # dP/ds of the first triangle
+    second = np.array([1, 0, -1]) / np.sqrt(2)
+    np.testing.assert_allclose(tangents[0, 0], [1, 0, 0], atol=1e-6)  # shared: the sum
+    np.testing.assert_allclose(tangents[0, 1], first, atol=1e-6)  # the first's alone
+    np.testing.assert_allclose(tangents[1, 2], second, atol=1e-6)
+    # a skin seam splits a vertex: same position, other coordinates
+    texcoords[1, 0] = [5, 5]
+    seam = TracedMesh(indices, texcoords)
+    vertices = corner_vertices(seam)
+    assert vertices[0, 0] != vertices[1, 0]  # split by the seam
+    assert vertices[0, 2] == vertices[1, 1]  # still one vertex
+
+
+def test_vertex_tangents_skip_collapsed_skin_coordinates() -> None:
+    from quake2.client.renderer.vulkan.alias import vertex_tangents
+
+    mesh = TracedMesh(np.array([[0, 1, 2]], dtype="<u4"), np.zeros((1, 3, 2), np.float32))
+    points = _SQUARE[mesh.indices]
+    tangents, handedness = vertex_tangents(mesh, points, np.broadcast_to(_UP, points.shape))
+    assert not np.any(tangents) and handedness == 1.0
+
+
+def test_alias_surfaces_carry_tangents_with_a_normal_map() -> None:
+    from quake2.client.renderer.vulkan.alias import TANGENT_ROW
+
+    mesh = _quad(-1.0)
+    pose = AliasShadow(mesh, _SQUARE.tobytes(), [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]],
+                       normals=np.broadcast_to(_UP, (4, 3)).copy())
+    plain = AliasTexture((1, 16, 16), (0, 0, 0), (0, 0, 0), Material())
+    records = np.frombuffer(alias_surfaces(pose, plain, 9), "<f4").reshape(-1, 9, 4)
+    assert not np.any(records[:, TANGENT_ROW])  # no normal map: no tangents
+    mapped = AliasTexture((1, 16, 16), (0, 0, 0), (2, 16, 16), Material())
+    records = np.frombuffer(alias_surfaces(pose, mapped, 9), "<f4").reshape(-1, 9, 4)
+    words = records[:, TANGENT_ROW, :3].view("<u4")
+    np.testing.assert_allclose(_octahedral_decode(words),
+                               np.broadcast_to([-1, 0, 0], (2, 3, 3)), atol=1e-3)
+    np.testing.assert_allclose(records[:, TANGENT_ROW, 3], -1.0)
+    # the stock records keep the tangents last too
+    stock = np.frombuffer(alias_surfaces(pose, mapped, 8), "<f4").reshape(-1, 8, 4)
+    np.testing.assert_array_equal(stock[:, 7], records[:, TANGENT_ROW])

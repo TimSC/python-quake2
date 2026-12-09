@@ -393,6 +393,8 @@ class SceneContext:
     # the tracer drew the translucent surfaces of the world and of the
     # brush entities it traced (Q2RTX's reflections and refractions)
     traced_translucent: bool = False
+    # the tracer drew the particles (Q2RTX's pt_enable_particles)
+    traced_particles: bool = False
     # a brush model's translucent faces (all its faces: for a translucent entity)
     translucent_surfaces: Callable[[Model, bool], SurfaceSet] = (
         lambda _model, _whole: SurfaceSet.of([]))
@@ -422,7 +424,8 @@ def build_view(refdef: RefDef, context: SceneContext, fill: DepthFill | None,
             if (bool(entity.flags & RF_TRANSLUCENT) == translucent
                     and id(entity) not in context.traced):
                 view.draws.extend(_entity_draws(entity, refdef, context, world, up, right))
-    particles = particle_vertices(refdef, context.palette, up, right, tan_y)
+    particles = (np.zeros(0, dtype=MESH_VERTEX) if context.traced_particles
+                 else particle_vertices(refdef, context.palette, up, right, tan_y))
     if len(particles):
         view.draws.append(MeshDraw(particles, context.particle, world, blended=True))
     view.draws.extend(_surface_draws(refdef, context, world, entities))

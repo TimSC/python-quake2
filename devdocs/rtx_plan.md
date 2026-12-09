@@ -1703,6 +1703,48 @@ done
   1 and 2 are the same here). Checked on base1's two views: edges as
   smooth as Q2RTX's, and as jagged as before with `flt_taa 0`; 46.6/45.7
   and 55.2 against Q2RTX's 43.9 and 54.4.
+- **The models' tangents.** Q2RTX normal-maps a model in a frame made of
+  its vertex tangents (`compute_missing_model_tangents`): each
+  triangle's position derivative along the skin's s, made unit, summed
+  over each vertex's triangles and made unit again, blended across the
+  triangle by its barycentrics, with the bitangent the normal crossed
+  with it and turned by the mesh's handedness (the first triangle with a
+  skin area: whether normal x tangent points along t). A vertex is a
+  position and skin coordinate pair, so a seam splits one. `vkpt` took
+  each triangle's own texture axes, so the frame jumped at every edge.
+  The records gain a ninth row (eighth in the stock layout), the three
+  corners' tangents packed as the normals are and the handedness, which
+  `alias_surfaces` fills for a skin with a normal map
+  (`vertex_tangents`); `world.comp` reads them where the handedness is
+  set, and the world, whose tangents are one per polygon in Q2RTX too,
+  keeps the texture axes. The tangents come from the pose being drawn,
+  where Q2RTX blends each frame's. Also Q2RTX's softer bumps on glass
+  (a fifth of the bump scale). Checked on base1's two views with the gun
+  pinned: the blaster's bumps and highlights as Q2RTX's.
+- **Traced particles.** Q2RTX doesn't rasterize its particles
+  (`transparency.c`, `path_tracer_particle.rahit`): each is a quad facing
+  the camera, half `pt_particle_size` (0.5) wide and shrunk by alpha^0.05
+  as it fades, in a structure only the effects rays see
+  (`AS_FLAG_EFFECTS`). Along each segment of the camera's path (through
+  water, glass and monitors, dimmed by the path's throughput) the shader
+  blends the particles it passes, nearest first, into a premultiplied
+  transparent layer: each faded to its edge by `pt_particle_softness`
+  and lit at `pt_particle_brightness` times last frame's adapted
+  luminance. The denoiser composites the layer over its output (a
+  fifteenth frame row), as Q2RTX's `compositing.comp`; without it the
+  sample is dimmed and the particles added to its emission. `effects.py`
+  builds the quads and colours on the CPU and keeps one bottom-level
+  structure, rebuilt each frame, whose instance is last in the scene; its
+  colours take the world buffer's last bytes. The raster pass leaves the
+  particles to the tracer while `pt_enable_particles` is on. Q2RTX's
+  client also gives each effect a brightness: the client's particles
+  carry it as a `ParticleGlow` (impact puffs and blood dim at 0.5;
+  explosions, blasters, rocket fire, rail spirals and the BFG's at
+  `pt_particle_emissive`, 10), which only `vkpt` reads. Q2RTX's own
+  client remade some effects (its impacts are dirt and sparks); the port
+  keeps Yamagi's and takes only the brightness. Checked on base1 against
+  Q2RTX: a rocket's pale smoke puffs and glowing fire, and the blaster's
+  glowing trail.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1742,10 +1784,11 @@ done
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
       entities (`RF_TRANSLUCENT`), which stay rasterized;
-    - particles, sprites and beams, as any-hit geometry
-      (`transparency.c`, `path_tracer_particle.rahit`,
+    - sprites and beams, as any-hit geometry (`transparency.c`,
       `path_tracer_sprite.rahit`, `path_tracer_beam.rahit`), so they are
-      lit, reflected and seen through glass. The explosion and flash
+      lit, reflected and seen through glass; the particles are in (see
+      above), less Q2RTX's per-particle radius, which its client never
+      sets. The explosion and flash
       models are traced now (see above); Q2RTX traces them with its own
       `path_tracer_explosion.rahit`, and they are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
@@ -1754,8 +1797,6 @@ done
     diffuse and GGX's visible-normal sampling (`brdf.glsl`,
     `ImportanceSampleGGX_VNDF`), where the port traces its own diffuse
     rays and a reflected ray sampled from GGX's normal distribution.
-    Also: the models' tangents for normal maps
-    (`compute_missing_model_tangents`); their smooth normals are in.
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), less per-object motion vectors and
       blue noise.

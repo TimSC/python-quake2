@@ -25,6 +25,7 @@ from quake2.client.renderer.vulkan.alias import (
 )
 from quake2.client.renderer.vulkan.cameras import load_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
+from quake2.client.renderer.vulkan.effects import ParticleSettings, refdef_particles
 from quake2.client.renderer.vulkan.explosions import (
     entity_alpha,
     explosion_radiance,
@@ -421,10 +422,13 @@ class TracedWorld:
         god_rays: GodRays | None = None,
         weapon: ViewWeapon | None = None,
         show_cameras: bool = True,
+        particles: ParticleSettings | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
-        With weapon, the view weapon is traced (else the raster draws it)."""
+        With weapon, the view weapon is traced (else the raster draws it).
+        With particles enabled, the particles are traced (else the raster
+        draws them)."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
@@ -458,4 +462,9 @@ class TracedWorld:
             specular=specular,
             god_rays=god_rays,
             show_cameras=show_cameras,
+            particles=(
+                refdef_particles(refdef, np.asarray(self.palette), particles)
+                if particles is not None and particles.enabled else None
+            ),
+            particle_settings=particles,
         )

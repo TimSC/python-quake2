@@ -112,7 +112,8 @@ const int R_HIST_LF_COCG = 10;
 const int R_FILTERED_SPEC = 11; // temporally filtered SPEC and its history length
 const int R_COLOR = 12;         // the interleaved image, by screen pixel, for the TAA
 const int R_TAA = 13;           // the TAA's output, PQ encoded, by screen pixel
-const int FRAME_ROWS = 14;
+const int R_TRANSPARENT = 14;   // the particles, premultiplied, over the composite
+const int FRAME_ROWS = 15;
 
 // Half-float RGB images, two to a scratch row.
 const int HIST_HF = 0, HF_PING = 1, HF_PONG = 2, SPEC_PING = 3, SPEC_PONG = 4;
@@ -1181,6 +1182,9 @@ void atrous(ivec2 ipos, int iteration) {
                              gradient_hf_spec.y * flt_scale_spec);
         }
     }
+    // Q2RTX's compositing.comp: the particles over the denoised colour.
+    vec4 transparent = frame[frame_row(R_TRANSPARENT, index)];
+    radiance = radiance * (1.0 - transparent.a) + transparent.rgb;
     // The interleave reads it; the last iteration read the pongs.
     store_half3(HF_PING, index, radiance);
 }

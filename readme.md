@@ -138,8 +138,8 @@ variable overrides the cvar.
 
 ### Vulkan path tracer
 
-The `vkpt` renderer traces the scene with Vulkan ray queries, after the
-renderer of [Quake II RTX](https://github.com/NVIDIA/Q2RTX) (Q2RTX). It is a
+The `vkpt` renderer traces the scene with Vulkan ray queries, based on the
+renderer of [Quake II RTX](https://github.com/NVIDIA/Q2RTX) (Q2RTX) by NVIDIA. It is a
 work in progress: what has been ported, and how it compares with Q2RTX, is in
 [devdocs/rtx_plan.md](devdocs/rtx_plan.md). It needs:
 
