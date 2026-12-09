@@ -31,6 +31,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_curve;
     vec4 tone_apply;
     vec4 tone_adapt;
+    vec4 tone_blend[2];
     vec4 light_styles[64];
     // The previous frame's styles: gradient samples choose lights with them.
     vec4 previous_light_styles[64];
@@ -278,6 +279,13 @@ const uint WEAPON_MASK = 0x08u;
 const uint INSTANCE_WEAPON = 1u;
 // whether the last trace hit the view weapon
 bool hit_weapon = false;
+// alias.py's VIEW_WEAPON_SCALE: the weapon is drawn a quarter size, so its
+// pixels' rays start that much nearer the surface they leave, or they would
+// skip its thin parts
+const float VIEW_WEAPON_SCALE = 0.25;
+// how far rays start off the surface they leave, and their tmin
+float ray_bias = 0.125;
+float ray_tmin = 0.05;
 // WEAPON_MASK while shading a pixel of the weapon, for its shadow and bounce rays
 uint viewer_mask = 0u;
 const uint TRANSPARENT_MASK = 0x04u;
@@ -541,7 +549,7 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     cluster = -1;
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, mask,
-                          origin, 0.05, direction, limit);
+                          origin, ray_tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -592,7 +600,7 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
 bool occluded(vec3 origin, vec3 direction, float limit) {
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          0x02u | viewer_mask, origin, 0.05, direction, limit);
+                          0x02u | viewer_mask, origin, ray_tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
@@ -751,7 +759,7 @@ bool sun_sample(vec3 point, vec3 normal, vec3 geometric, inout uint seed, out ve
     direction = center * cos_theta + radius *
                 (tangent * cos(phi) + cross(center, tangent) * sin(phi));
     return dot(normal, direction) > 0.0 && dot(geometric, direction) > 0.0 &&
-           !occluded(point + geometric * 0.125, direction, 16384.0);
+           !occluded(point + geometric * ray_bias, direction, 16384.0);
 }
 
 vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
@@ -829,8 +837,8 @@ vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric, float max_solid_a
                 continue;
             }
             // A sample inside the shadow origin's reach counts as visible.
-            if (light_distance > 0.25
-                && occluded(point + geometric * 0.125, direction, light_distance - 0.125)) {
+            if (light_distance > 2.0 * ray_bias
+                && occluded(point + geometric * ray_bias, direction, light_distance - ray_bias)) {
                 continue;
             }
             // The Lambert BRDF divides by pi, as Q2RTX's direct lighting does.
@@ -968,7 +976,8 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
         return vec3(0.0);
     }
     float distance = -dot(light_normal, a.xyz - point) / emitting;
-    if (distance <= 0.5 || occluded(point + geometric * 0.125, direction, distance - 0.25)) {
+    if (distance <= 4.0 * ray_bias
+            || occluded(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias)) {
         return vec3(0.0);
     }
 
@@ -1039,7 +1048,7 @@ vec3 specular_dynamic_lighting(
         float visibility = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared);
         float weight = min(4.0, distribution * visibility / max(1e-4, 4.0 * no_v));
         if (power * weight > 0.001 &&
-            !occluded(point + geometric * 0.125, direction, distance - 0.125)) {
+            !occluded(point + geometric * ray_bias, direction, distance - ray_bias)) {
             radiance += lights[index * 2 + 1].rgb * power * weight
                        * schlick(f0, max(0.0, dot(view, half_vector)));
         }
@@ -1081,7 +1090,7 @@ vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int 
             direction = cosine_direction(geometric, seed);
         }
         float distance;
-        vec3 origin = point + 0.125 * geometric;
+        vec3 origin = point + ray_bias * geometric;
         vec3 local_point, normal;
         int cluster;
         int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
@@ -1286,7 +1295,7 @@ vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, ve
     }
     float distance;
     vec3 local_point, hit_normal, hit_geometric;
-    vec3 origin = point + geometric * 0.125;
+    vec3 origin = point + geometric * ray_bias;
     int hit_cluster;
     int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point,
                     hit_normal, hit_geometric, hit_cluster);
@@ -1909,6 +1918,10 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
                         CAMERA_MASK | TRANSPARENT_MASK | WEAPON_MASK,
                         distance, local_point, normal, geometric, cluster);
     viewer_mask = surface >= 0 && hit_weapon ? WEAPON_MASK : 0u;
+    if (viewer_mask != 0u) {
+        ray_bias *= VIEW_WEAPON_SCALE;
+        ray_tmin *= VIEW_WEAPON_SCALE;
+    }
     int bounce = 0;
     // the throughput at the start of the last segment, for the god rays
     vec3 segment_throughput = path.throughput;

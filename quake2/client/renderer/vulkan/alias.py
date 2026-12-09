@@ -118,19 +118,26 @@ def octahedral(normals: np.ndarray) -> np.ndarray:
 WEAPON_MASK = 0x08
 INSTANCE_WEAPON = 1
 IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+# Q2RTX's cl_gunscale default: the view weapon is shrunk about its origin so
+# that it stays out of walls in the traced scene. The origin is the eye before
+# the client's 1/16 unit nudge of vieworg, so the shrinking shows: the gun
+# turns a little against the unscaled one.
+VIEW_WEAPON_SCALE = 0.25
 
 
 def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: bool) -> None:
     """Pose the view weapon in the world as Q2RTX's create_viewweapon_matrix
     does: in view space its sideways and upward offsets are scaled so that it
     looks drawn with its own field of view (gun_fov, vertical, as r_gunfov;
-    below zero, the view's), and mirrored for the left hand.
+    below zero, the view's), and mirrored for the left hand. As Q2RTX's
+    CL_AddViewWeapon, the model is first shrunk by VIEW_WEAPON_SCALE about
+    the entity's origin.
 
     The scaling isn't rigid, and the tracer's instances only turn and move,
     so the world positions go into the vertices, with no transform."""
     local = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     matrix = np.asarray(pose.transform, dtype=np.float64)
-    points = local @ matrix[:, :3].T + matrix[:, 3]
+    points = local @ (matrix[:, :3].T * VIEW_WEAPON_SCALE) + matrix[:, 3]
     forward, right, up = np.zeros(3), np.zeros(3), np.zeros(3)
     angle_vectors(refdef.viewangles, forward, right, up)
     origin = np.asarray(refdef.vieworg, dtype=np.float64)

@@ -241,6 +241,30 @@ def test_the_screen_blend_follows_gl_polyblend(polyblend: float,
     assert len(blends) == int(polyblend)
 
 
+@pytest.mark.parametrize("tone_curve", [0.0, 1.0])
+def test_the_tone_curve_takes_over_the_screen_blend(tone_curve: float,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    # Q2RTX mixes the blend into the traced view's HDR before its tone
+    # curve; without the curve the port draws it over the view as GL3 does.
+    renderer = _renderer()
+    renderer.cvars.tone_curve.value = tone_curve
+    renderer.view.world_model = object()  # type: ignore[assignment]
+    renderer.tracer = object()  # type: ignore[assignment]
+    fills = _fills(renderer, monkeypatch)
+    monkeypatch.setattr(renderer, "_trace", lambda refdef: object())
+    monkeypatch.setattr(renderer, "_raster", lambda refdef, fill: None)
+    monkeypatch.setattr(renderer, "set_light_level", lambda refdef: None)
+    refdef = RefDef(width=320, height=200)
+    refdef.blend[:] = (0.5, 0.3, 0.2, 0.4)
+
+    renderer.render_frame(refdef)
+    assert len(fills) == int(not tone_curve)
+    # tm_blend_enable 0 leaves the tone curve no blend
+    assert renderer._screen_blend(refdef) == pytest.approx((0.5, 0.3, 0.2, 0.4))
+    renderer.cvars.blend_enable.value = 0
+    assert renderer._screen_blend(refdef) == (0.0, 0.0, 0.0, 0.0)
+
+
 def test_sun_direction_follows_the_preset() -> None:
     renderer = _renderer()
     # The fixed presets take their direction from the table, not the clock.

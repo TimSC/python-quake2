@@ -421,10 +421,11 @@ def _weapon_pose(points: list[list[float]], origin: list[float]) -> AliasShadow:
 
 
 def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
-    # Looking along +x from (10, 20, 30); a point 8 ahead, 2 left and 1 up.
+    # Looking along +x from (10, 20, 30); a model point 32 ahead, 8 left and 4
+    # up, shrunk by Q2RTX's gun scale to 8 ahead, 2 left and 1 up.
     refdef = RefDef(width=100, height=100, fov_x=90.0, fov_y=90.0,
                     vieworg=np.array([10.0, 20.0, 30.0]))
-    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, 90.0, mirror=False)
     world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     np.testing.assert_allclose(world, [[18.0, 22.0, 31.0]], atol=1e-5)
@@ -432,17 +433,28 @@ def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
 
     # A narrower gun field of view draws it larger: the sideways and upward
     # offsets grow by tan(45) / tan(30), as Q2RTX's create_viewweapon_matrix.
-    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, 60.0, mirror=False)
     world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     grow = 1.0 / np.tan(np.radians(30.0))
     np.testing.assert_allclose(world, [[18.0, 20.0 + 2.0 * grow, 30.0 + grow]], atol=1e-4)
 
     # The left hand mirrors it across the view.
-    pose = _weapon_pose([[8.0, 2.0, 1.0]], [10.0, 20.0, 30.0])
+    pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, -1.0, mirror=True)
     world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     np.testing.assert_allclose(world, [[18.0, 18.0, 31.0]], atol=1e-5)
+
+
+def test_the_view_weapon_shrinks_about_its_origin() -> None:
+    # Q2RTX scales the gun about the entity's origin, not the eye: a gun
+    # origin 1 unit right of the eye stays there, the model shrinks to it.
+    refdef = RefDef(width=100, height=100, fov_x=90.0, fov_y=90.0,
+                    vieworg=np.array([0.0, 0.0, 0.0]))
+    pose = _weapon_pose([[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]], [0.0, -1.0, 0.0])
+    view_weapon_pose(pose, refdef, 90.0, mirror=False)
+    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    np.testing.assert_allclose(world, [[0.0, -1.0, 0.0], [10.0, -1.0, 0.0]], atol=1e-5)
 
 
 def _octahedral_decode(words: np.ndarray) -> np.ndarray:

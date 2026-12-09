@@ -1477,7 +1477,8 @@ done
   Then open: with base1's wall lamps (`baselt_2`) in view the port was
   about 10% darker overall (37.8 against 42.6 at (488, 272), yaw 180).
   Solved below ("Colour textures decode as sRGB"): it was the albedo, not
-  the lamp. The view weapon is a few degrees turned against Q2RTX's.
+  the lamp. The view weapon was a few degrees turned against Q2RTX's
+  (solved below, "The view weapon at Q2RTX's gun scale").
 - **Screens as black mirrors.** Q2RTX's SCREEN material, where it is
   smoother than `MAX_MIRROR_ROUGHNESS` (0.02), is a "black mirror"
   (`reflect_refract.rgen`): no diffuse light, a perfect reflection
@@ -1551,6 +1552,56 @@ done
   against the renderers' tables by a test). Q2RTX's entries the port
   lacks (caustics, TAA and FSR, texture LOD bias and filtering, thick
   glass, projection) join it as they are ported.
+- **The view weapon at Q2RTX's gun scale.** Q2RTX shrinks the gun to
+  `cl_gunscale` (0.25) about its origin, to keep it out of walls in the
+  traced scene. The origin is the eye before the client's 1/16 unit nudge
+  of `vieworg`, so the scale is not about the eye and shows: with the same
+  gun frame (`gun_next`), the port's unscaled gun was a few degrees turned
+  against Q2RTX's, and it now lies over it. `view_weapon_pose` scales by
+  `VIEW_WEAPON_SCALE` (not a cvar: the port has no `cl_gunscale`), and
+  the weapon's pixels start their shadow and bounce rays a quarter as far
+  off the surface (`ray_bias`, `ray_tmin` in `world.comp`).
+- **Animated light polygons.** As Q2RTX's `collect_frames_emissive_info`
+  and `animate_light_polys`: a world light on an animated texture (the
+  `comp10_1` screens of base3, lab, hangar1 and others) is clipped to the
+  union of its frames' glowing regions, and its polygons take each frame's
+  emissive colour times its radiance as the texture steps
+  (`AnimatedLights`, `union_region`). Their rows in the light buffer are
+  rewritten when the frame changes. Checked on base3's screens: the same
+  brightness as Q2RTX (37.9 against 38.0).
+- **The patched PVS.** Q2RTX's light lists follow the PVS in
+  `maps/pvs/<map>.bin`, which the media pack ships for all 39 maps; 16 of
+  them see more than the BSP's PVS (jail1 47% more, hangar1 30%), across
+  water, glass and transparent surfaces. The port read only the BSP's, so
+  those maps' lists missed lights behind such surfaces. Now `vkpt` loads
+  the file's first matrix (`load_patched_pvs`, from the media pack or the
+  game's files), and for a map without one joins the BSP's PVS as Q2RTX
+  does (`join_pvs`, `see_through_pairs`: `connect_pvs` per see-through
+  world triangle in face order, then `make_pvs_symmetric`). The light
+  lists and the model lights' injection take the matrix
+  (`ClusterLightLists.pvs`). Checked: Q2RTX regenerates biggun's file
+  byte for byte the same as the shipped one, and the port's join gives
+  the shipped matrix exactly on 13 of the 14 maps that differ from their
+  BSP (waste1 is 0.5% off). Not ported: Q2RTX saves the joined PVS for a
+  map without one (the port writes no file), and its server sends
+  entities by the patched PVS too, where the port's server keeps the
+  BSP's (the game and protocol stay Yamagi's).
+- **The full-screen blend as Q2RTX's.** The game's damage, pickup and
+  underwater blend was drawn over the traced view as GL3 draws it (alpha
+  0.4 in water, which made jail1's underwater view orange: 56.5 against
+  Q2RTX's 37.7). With the tone curve on, `vkpt` now mixes it into the HDR
+  before the curve as `tone_mapping_apply.comp` does: the colour brought
+  to the adapted luminance, the alpha held to `tm_blend_max_alpha` (0.2),
+  and fading from `tm_blend_scale_center` (0) at the screen's centre to
+  `tm_blend_scale_border` (1) at its edge (`tm_blend_scale_fade_exp`,
+  `tm_blend_distance_factor`); `tm_blend_enable` (archived) turns it off.
+  The underwater warp now follows Q2RTX's `pt_waterwarp` (archived,
+  default 0: no warp). Both are deliberate changes in what the player
+  sees with `vkpt`, towards Q2RTX's; with `rtx_tone_curve 0` the blend
+  is drawn as before. The cvars are Q2RTX's names and defaults. Checked
+  in jail1 under the water: 40.7 against 37.7. Still open there: the
+  water's surface seen from below is a little warmer than Q2RTX's, and a
+  block in the dark passage catches light Q2RTX's doesn't.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1588,16 +1639,14 @@ done
   - *Materials.*
     - The other kinds' looks: LAVA traces opaque. CHROME, SCREEN and
       CAMERA are in (see above).
-    - Maps without a `maps/pvs/<map>.bin` (Q2RTX's patched PVS, the same
-      as the BSP's for base1): Q2RTX joins the PVS of clusters on either
-      side of water, glass and TRANS surfaces and makes it symmetric
-      (`connect_pvs`, `make_pvs_symmetric` in `bsp_mesh.c`) before
-      building its light lists; the port's lists use the BSP's PVS.
-    - Animated light polygons: a surface that is a light in any frame
-      of its animation, and the light's colour following the frame
-      (`animate_light_polys`). The textures animate (see above).
+    - Animated light polygons: what remains is a surface that is a light
+      only in a later frame of its animation (Q2RTX lights it; the port
+      takes the first frame's), and the brush models' animated lights.
+      No stock map has either: every animated light chain is lit in all
+      its frames, and on the world (see "Animated light polygons" above).
     - The remaining `.mat` key, which `parse_materials` skips today:
-      `texture_mask` (alpha-tested surfaces).
+      `texture_mask` (alpha-tested surfaces); no `.mat` in the pack uses
+      it, so nothing shows its lack.
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
       entities (`RF_TRANSLUCENT`), which stay rasterized;

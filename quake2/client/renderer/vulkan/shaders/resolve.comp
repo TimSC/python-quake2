@@ -28,6 +28,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_curve;
     vec4 tone_apply;
     vec4 tone_adapt;
+    vec4 tone_blend[2];
 };
 
 struct SurfaceSample {

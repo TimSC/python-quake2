@@ -251,6 +251,16 @@ def test_tone_curve_parameters_are_postprocess_state() -> None:
     assert _history_mode(after, before, True) == HistoryMode.STATIC
 
 
+def test_the_screen_blend_is_capped_as_q2rtxs() -> None:
+    from quake2.client.renderer.vulkan.world import BLEND_ROW, PreviewCamera, ToneCurve, _frame_data
+
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 640, 480, [])
+    # the underwater blend's alpha of 0.4 is held to tm_blend_max_alpha
+    ToneCurve(blend=(0.5, 0.3, 0.2, 0.4), blend_distance=0.0).write(frame, 0.0)
+    np.testing.assert_allclose(frame[BLEND_ROW], [0.5, 0.3, 0.2, 0.2])
+    np.testing.assert_allclose(frame[BLEND_ROW + 1], [1, 0, 4, 0.1])
+
+
 def test_world_mesh_leaves_water_kind_surfaces_to_the_translucent_pass() -> None:
     # Q2RTX draws water, slime, glass and transparent surfaces in its
     # transparent pass instead of the traced mesh (filter_static_opaque).
@@ -615,6 +625,7 @@ def test_animated_textures_step_with_time_and_entity_frames() -> None:
 
     tracer = WorldTracer.__new__(WorldTracer)
     tracer.texture_animations = animations
+    tracer.animated_lights = []
     tracer.surface_materials = surfaces.materials
     tracer.surface_stride = stride
     tracer.world = FakeBuffer()  # type: ignore[assignment]
@@ -625,6 +636,71 @@ def test_animated_textures_step_with_time_and_entity_frames() -> None:
     np.testing.assert_allclose(records[first.triangles, 0, 3], 0.2)
     still = np.flatnonzero(mesh.material_indices == 3)
     assert not records[still].any()
+
+
+def test_animated_lights_cover_every_frame_and_take_its_colour() -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from quake2.client.renderer.vulkan.light_lists import LIGHT_POLY_VEC4S, srgb_to_linear
+    from quake2.client.renderer.vulkan.world import WorldTracer, animated_lights
+
+    # Two 2x2 emissive frames in the atlas: the first glows red in its left
+    # column, the second green in its right column.
+    texels = np.zeros((8, 4), dtype=np.uint8)
+    texels[[0, 2]] = (255, 0, 0, 255)
+    texels[[5, 7]] = (0, 255, 0, 255)
+    texels = texels.view("<u4").reshape(-1)
+
+    def records(offset: int, radiance: float) -> np.ndarray:
+        rows = np.zeros((2, 8, 4), dtype="<f4")
+        rows[:, 0, 3] = radiance
+        rows[:, 4, :3] = np.array([offset, 2, 2], dtype="<u4").view("<f4")
+        return rows
+
+    frames = [records(0, 0.5), records(4, 0.25)]
+    animation = SimpleNamespace(triangles=np.array([3, 4]), chain=np.array([7, 8]), step=0,
+                                rows=lambda step, materials: frames[step])
+    radiance = np.array([0, 0, 0, 0.5, 0.5])
+    lights = animated_lights(animation, radiance, None, texels, {})  # type: ignore[arg-type]
+    assert lights is not None
+    np.testing.assert_array_equal(lights.triangles, [3, 4])
+    # one polygon covers both frames' glow, in the first frame's colour
+    region = lights.regions[0]
+    assert region is not None
+    np.testing.assert_allclose(region.minimum, [0, 0])
+    np.testing.assert_allclose(region.maximum, [1, 1])
+    red = srgb_to_linear(np.float64(1.0)) - 0.001
+    np.testing.assert_allclose(region.color, [red, 0, 0], rtol=1e-5)
+    np.testing.assert_allclose(lights.colors[0, 0], [red * 0.5, 0, 0], rtol=1e-5)
+    np.testing.assert_allclose(lights.colors[1, 1], [0, red * 0.25, 0], rtol=1e-5)
+
+    # The polygons cut from those triangles find them by their emitter row,
+    # and take each frame's colour as the animation steps.
+    stride = 8
+    polygons = np.zeros((4, LIGHT_POLY_VEC4S, 4), dtype="<f4")
+    polygons[:, 3, 0] = [3 * stride, -1, 4 * stride, 1 * stride]
+    lights.link(polygons, stride)
+    np.testing.assert_array_equal(lights.polygons, [0, 2])
+    np.testing.assert_array_equal(lights.sources, [0, 1])
+
+    buffer = bytearray(polygons.nbytes)
+
+    class FakeBuffer:
+        @contextmanager
+        def mapped(self):  # type: ignore[no-untyped-def]
+            yield buffer
+
+    tracer = WorldTracer.__new__(WorldTracer)
+    tracer.animated_lights = [lights]
+    tracer.static_polygons = polygons
+    tracer.light_polygons = FakeBuffer()  # type: ignore[assignment]
+    animation.step = 1
+    tracer._recolor_animated_lights({id(animation)})
+    written = np.frombuffer(buffer, "<f4").reshape(polygons.shape)
+    np.testing.assert_allclose(written[2, :3, 3], [0, red * 0.25, 0], rtol=1e-5)
+    np.testing.assert_allclose(written[2, 3, 1], 0.7152 * red * 0.25, rtol=1e-5)
+    assert not written[[1, 3]].any()
 
 
 def test_brush_model_lights_keep_their_surface_and_base_colour() -> None:

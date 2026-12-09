@@ -61,6 +61,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_curve;
     vec4 tone_apply;
     vec4 tone_adapt;
+    vec4 tone_blend[2];
     vec4 light_styles[64];
     vec4 previous_light_styles[64];
     // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.

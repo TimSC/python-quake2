@@ -28,6 +28,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_curve; // display range, noise floor, slope sigma, elapsed (-1 resets)
     vec4 tone_apply; // bias, knee, white point, Reinhard mix
     vec4 tone_adapt; // exposure speeds and noise blend
+    vec4 tone_blend; // the full-screen blend: colour, alpha
+    vec4 tone_blend_shape; // its border and centre scales, fade exponent, distance
 };
 layout(std430, set = 0, binding = 10) writeonly buffer Output { uint pixels[]; };
 
@@ -200,9 +202,20 @@ void main() {
         }
     } else if (valid) {
         vec3 color = load_linear(hdr, index);
+        int curve = histogram + BINS;
+        if (tone_blend.a > 0.0) {
+            // Q2RTX's full-screen blend (tone_mapping_apply.comp): the colour
+            // brought to the adapted luminance so it shows on bright pixels,
+            // fading from the centre's scale to the border's
+            vec3 blend = tone_blend.rgb * exp2(uintBitsToFloat(data[curve + BINS + 1]))
+                         / max(dot(tone_blend.rgb, LUMA), exp2(MIN_EV));
+            vec2 from_centre = (vec2(pixel) / vec2(size) - 0.5) * (2.0 / tone_blend_shape.w);
+            float fade = pow(min(length(from_centre), 1.0), tone_blend_shape.z);
+            float scale = mix(tone_blend_shape.y, tone_blend_shape.x, smoothstep(0.0, 1.0, fade));
+            color = mix(color, blend, tone_blend.a * clamp(scale, 0.0, 1.0));
+        }
         float luma = max(dot(color, LUMA), exp2(MIN_EV));
         float bin = clamp((log2(luma) - MIN_EV) / BIN_WIDTH, 0.0, float(BINS));
-        int curve = histogram + BINS;
         int left = int(bin);
         int right = min(left + 1, BINS);
         float ev = mix(uintBitsToFloat(data[curve + left]), uintBitsToFloat(data[curve + right]),

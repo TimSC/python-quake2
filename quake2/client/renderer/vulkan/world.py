@@ -4,7 +4,7 @@ import math
 import struct
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, field
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -46,9 +46,13 @@ from quake2.client.renderer.vulkan.light_lists import (
     cluster_points,
     emissive_region,
     inject_model_lights,
+    join_pvs,
     model_light_cluster,
+    pvs_matrix,
+    see_through_pairs,
     srgb_to_linear,
     triangle_clusters,
+    union_region,
 )
 from quake2.client.renderer.vulkan.materials import Material, Mirror, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import (
@@ -87,7 +91,9 @@ SUN_ROW = SKY_ROW + 7
 DISPLAY_ROW = SUN_ROW + 2
 POST_ROW = DISPLAY_ROW + 1
 TONE_ROW = POST_ROW + 1
-STYLE_ROW = TONE_ROW + 3
+# the full-screen blend the tone pass mixes in, two rows (see ToneCurve)
+BLEND_ROW = TONE_ROW + 3
+STYLE_ROW = BLEND_ROW + 2
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROWS = 7
@@ -274,6 +280,17 @@ class ToneCurve:
     speed_up: float = 2.0
     speed_down: float = 1.0
     noise_blend: float = 0.5
+    # Q2RTX's full-screen blend (the refdef's damage, pickup and underwater
+    # colour), mixed into the HDR before the curve as tone_mapping_apply.comp
+    # does: brought to the adapted luminance, at most blend_max_alpha
+    # opaque, and fading from blend_center at the screen's centre to
+    # blend_border at its edge (tm_blend_*).
+    blend: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    blend_border: float = 1.0
+    blend_center: float = 0.0
+    blend_fade: float = 4.0
+    blend_distance: float = 1.2
+    blend_max_alpha: float = 0.2
 
     def write(self, frame: np.ndarray, elapsed: float) -> None:
         frame[TONE_ROW] = (max(0.01, min(32.0, self.display_range)), self.noise_floor,
@@ -282,6 +299,10 @@ class ToneCurve:
                                max(1.001, self.white_point), max(0.0, min(1.0, self.reinhard_mix)))
         frame[TONE_ROW + 2, :3] = (max(0.0, self.speed_up), max(0.0, self.speed_down),
                                    max(0.0, min(1.0, self.noise_blend)))
+        red, green, blue, alpha = self.blend
+        frame[BLEND_ROW] = (red, green, blue, max(0.0, min(alpha, self.blend_max_alpha)))
+        frame[BLEND_ROW + 1] = (self.blend_border, self.blend_center, self.blend_fade,
+                                max(0.1, self.blend_distance))
 
 
 # Q2RTX shades every dlight as a sphere of radius 10: its V_AddLight is
@@ -842,6 +863,75 @@ def texture_animations(
     return animations
 
 
+@dataclass(slots=True)
+class AnimatedLights:
+    """The world's textured lights on one animated texture, recoloured as
+    it steps (Q2RTX's animate_light_polys).
+
+    triangles are the lit world triangles, regions the glowing region of
+    each across every frame (union_region), and colors each one's light in
+    each frame of the chain: the frame's emissive colour times its radiance,
+    or black for a frame without an emissive map. polygons and sources are
+    filled once the lists are built: the light polygons cut from these
+    triangles, and which triangle (an index into triangles) each came from.
+    """
+
+    animation: AnimatedSurfaces
+    triangles: np.ndarray
+    regions: list[EmissiveRegion | None]
+    colors: np.ndarray
+    polygons: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    sources: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+
+    def link(self, polygons: np.ndarray, surface_stride: int) -> None:
+        """Find this texture's light polygons by their emitter rows."""
+        emitted = polygons[:, 3, 0].astype(np.int64) // surface_stride
+        emitted[polygons[:, 3, 0] < 0] = -1
+        mine = np.isin(emitted, self.triangles)
+        self.polygons = np.flatnonzero(mine)
+        self.sources = np.searchsorted(self.triangles, emitted[mine])
+
+
+def animated_lights(
+    animation: AnimatedSurfaces,
+    radiance: np.ndarray,
+    materials: SurfaceMaterials,
+    texels: np.ndarray,
+    regions: dict[int, EmissiveRegion | None],
+) -> AnimatedLights | None:
+    """The textured lights among an animated texture's world triangles, and
+    their colour in each frame. radiance is every world triangle's; a
+    triangle is a light where its first frame is (Q2RTX takes a surface lit
+    in any frame). regions caches emissive_region by atlas offset."""
+    lit = np.flatnonzero(radiance[animation.triangles] > 0)
+    if not len(lit):
+        return None
+    frames = [animation.rows(step, materials)[lit] for step in range(len(animation.chain))]
+    if not frames[0][:, 4, 1].view("<u4").any():
+        return None
+
+    def region_at(row: np.ndarray) -> EmissiveRegion | None:
+        offset, width, height = map(int, row[:3].view("<u4"))
+        if not width:
+            return None
+        if offset not in regions:
+            pixels = texels[offset:offset + width * height].view(np.uint8)
+            regions[offset] = emissive_region(pixels.reshape(height, width, 4))
+        return regions[offset]
+
+    textured = frames[0][:, 4, 1].view("<u4") != 0
+    triangles = animation.triangles[lit[textured]]
+    colors = np.zeros((len(frames), len(triangles), 3), dtype="<f4")
+    unions = []
+    for index, row in enumerate(np.flatnonzero(textured)):
+        frame_regions = [region_at(frame[row, 4]) for frame in frames]
+        unions.append(union_region(frame_regions))
+        for step, (frame, region) in enumerate(zip(frames, frame_regions, strict=True)):
+            if region is not None:
+                colors[step, index] = region.color * max(float(frame[row, 0, 3]), 0.0)
+    return AnimatedLights(animation, triangles, unions, colors)
+
+
 def brush_light_polys(
     mesh: WorldMesh, records: np.ndarray, texels: np.ndarray, first: int, stride: int
 ) -> list[LightPoly]:
@@ -923,11 +1013,15 @@ class WorldTracer:
         custom_sky: np.ndarray | None = None,
         trace_transparent: bool = False,
         cameras: tuple[SecurityCamera, ...] = (),
+        patched_pvs: np.ndarray | None = None,
     ) -> None:
         """With trace_transparent, the tracer draws Q2RTX's transparent
         surfaces (water, slime, glass and the TRANS33 and TRANS66 walls) by
         reflecting and refracting through them; otherwise it leaves them out
-        for the raster drawing. The CAMERA monitors show the cameras' views."""
+        for the raster drawing. The CAMERA monitors show the cameras' views.
+        The light lists follow patched_pvs, the map's Q2RTX patched PVS
+        (load_patched_pvs), or without one the BSP's joined across those
+        see-through surfaces, as Q2RTX joins it."""
         self.device = device
         self.width = self.height = 0
         self.output_size = (0, 0)
@@ -1022,13 +1116,41 @@ class WorldTracer:
                         pixels.reshape(texture_height, texture_width, 4)
                     )
                 textured_lights[int(index)] = (surface[1:3], regions[offset])
+        # An animated texture's lights cover what any of its frames lights,
+        # and take each frame's colour as it steps.
+        world_animations = texture_animations(
+            bsp, world_surfaces, [("*0", 0, len(mesh.indices))]
+        )
+        self.animated_lights: list[AnimatedLights] = []
+        for animation in world_animations:
+            lights = animated_lights(
+                animation, surfaces[: len(mesh.indices), 0, 3], world_surfaces.materials,
+                texels, regions,
+            )
+            if lights is None:
+                continue
+            self.animated_lights.append(lights)
+            for triangle, region in zip(lights.triangles, lights.regions, strict=True):
+                textured_lights[int(triangle)] = (surfaces[triangle, 1:3], region)
+        pvs = patched_pvs
+        if pvs is None and bsp.visibility.num_clusters:
+            pvs = pvs_matrix(bsp, bsp.visibility.num_clusters)
+            see_through = transparent_meshes.get("*0") or world_mesh(
+                bsp, drop_nodraw=drop_nodraw, materials=definitions, transparent=True
+            )
+            if len(see_through.indices):
+                join_pvs(pvs, see_through_pairs(bsp, see_through.positions, see_through.indices))
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
             surfaces[: len(mesh.indices), 0, 3], self.surface_stride, portals=portals,
-            textured_lights=textured_lights,
+            textured_lights=textured_lights, pvs=pvs,
         )
         self.polygon_count = len(lists.polygons)
+        self.static_polygons = lists.polygons
+        for lights in self.animated_lights:
+            lights.link(lists.polygons, self.surface_stride)
         self.num_clusters = lists.num_clusters
+        self.pvs = lists.pvs
         # Q2RTX rewrites the whole interaction buffer every frame, merging this
         # frame's model lights into the static lists; keep the static lists in
         # hand so the merged copies can be rebuilt whenever they change.
@@ -1114,7 +1236,9 @@ class WorldTracer:
                 (acceleration_address(device, build.handle), offset, mask)
             )
             offset += len(submodel.indices)
-        self.texture_animations = texture_animations(bsp, world_surfaces, part_ranges)
+        self.texture_animations = world_animations + texture_animations(
+            bsp, world_surfaces, part_ranges[1:]
+        )
         # The brush models' lights, moved with their entities each frame.
         self.brush_lights = {
             name: brush_light_polys(
@@ -1524,7 +1648,7 @@ class WorldTracer:
             return False
         self.previous_model_lights = key
         result = inject_model_lights(
-            self.bsp, self.num_clusters, self.static_cluster_offsets,
+            self.pvs, self.num_clusters, self.static_cluster_offsets,
             self.static_light_list,
             np.fromiter((light.cluster for light in lights), dtype=np.int32,
                         count=len(lights)),
@@ -1652,6 +1776,7 @@ class WorldTracer:
         rows are written again."""
         frames = animation_frames(time, brushes)
         writes = []
+        stepped: set[int] = set()
         for animation in self.texture_animations:
             frame = frames.get(animation.model)
             if frame is None:
@@ -1660,12 +1785,14 @@ class WorldTracer:
             if step == animation.step:
                 continue
             animation.step = step
+            stepped.add(id(animation))
             rows = animation.rows(step, self.surface_materials)
             if self.surface_stride < SURFACE_ROWS:
                 rows = stock_rows(rows)
             writes.append((animation.triangles, rows))
         if not writes:
             return
+        self._recolor_animated_lights(stepped)
         record_bytes = self.surface_stride * 16
         with self.world.mapped() as mapped:
             for triangles, rows in writes:
@@ -1676,6 +1803,31 @@ class WorldTracer:
                     start = FRAME_BYTES + int(run[0]) * record_bytes
                     data = run_rows.tobytes()
                     mapped[start:start + len(data)] = data
+
+    def _recolor_animated_lights(self, stepped: set[int]) -> None:
+        """Give the lights of the animated textures that stepped their new
+        frame's colour, in the polygon rows and their luminance."""
+        if not self.animated_lights:
+            return
+        polygons = self.static_polygons
+        changed = []
+        for lights in self.animated_lights:
+            if id(lights.animation) not in stepped or not len(lights.polygons):
+                continue
+            colors = lights.colors[lights.animation.step][lights.sources]
+            polygons[lights.polygons, :3, 3] = colors
+            polygons[lights.polygons, 3, 1] = colors @ np.array([0.2126, 0.7152, 0.0722])
+            changed.append(lights.polygons)
+        if not changed:
+            return
+        indices = np.unique(np.concatenate(changed))
+        row_bytes = LIGHT_POLY_VEC4S * 16
+        with self.light_polygons.mapped() as mapped:
+            breaks = np.flatnonzero(np.diff(indices) != 1) + 1
+            for run in np.split(indices, breaks):
+                start = int(run[0]) * row_bytes
+                data = polygons[run[0]:run[-1] + 1].tobytes()
+                mapped[start:start + len(data)] = data
 
     def _brush_data(self, brushes: Sequence[BrushInstance]) -> bytes:
         key = tuple(

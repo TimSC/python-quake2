@@ -146,7 +146,7 @@ def test_collect_cluster_lights_adds_each_light_to_seen_clusters():
     )
     light_clusters = np.array([0, 1], np.int32)
     offsets, indices = light_lists.collect_cluster_lights(
-        bsp, light_clusters, light_vertices, mins, maxs
+        light_lists.pvs_matrix(bsp, 2), light_clusters, light_vertices, mins, maxs
     )
     # Each light joins both clusters: cluster 0 = [L0, L1], cluster 1 = [L0, L1].
     assert list(offsets) == [0, 2, 4]
@@ -163,7 +163,7 @@ def test_collect_cluster_lights_respects_pvs():
     )
     light_clusters = np.array([0, 1], np.int32)
     offsets, indices = light_lists.collect_cluster_lights(
-        bsp, light_clusters, light_vertices, mins, maxs
+        light_lists.pvs_matrix(bsp, 2), light_clusters, light_vertices, mins, maxs
     )
     # L0 reaches only cluster 0; L1 (cluster 1 sees both) reaches clusters 0, 1.
     # So cluster 0 = [L0, L1], cluster 1 = [L1].
@@ -287,7 +287,7 @@ def test_inject_model_lights_join_every_cluster_their_cluster_sees():
     bsp, static_offsets, static_lights = _static_lists()
     # One model light in cluster 0: both clusters see cluster 0's PVS.
     result = light_lists.inject_model_lights(
-        bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+        light_lists.pvs_matrix(bsp, 2), 2, static_offsets, static_lights, np.array([0], np.int32), 2,
         warn=lambda msg: None,
     )
     assert result is not None
@@ -303,7 +303,7 @@ def test_inject_model_lights_respect_the_pvs():
     static_offsets = np.array([0, 1, 2], np.int32)
     static_lights = np.array([0, 1, 0, 1], np.int32)
     result = light_lists.inject_model_lights(
-        bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+        light_lists.pvs_matrix(bsp, 2), 2, static_offsets, static_lights, np.array([0], np.int32), 2,
         warn=lambda msg: None,
     )
     assert result is not None
@@ -316,7 +316,7 @@ def test_inject_model_lights_respect_the_pvs():
 def test_inject_model_lights_without_model_lights_keeps_the_static_lists():
     bsp, static_offsets, static_lights = _static_lists()
     result = light_lists.inject_model_lights(
-        bsp, 2, static_offsets, static_lights, np.zeros(0, np.int32), 2,
+        light_lists.pvs_matrix(bsp, 2), 2, static_offsets, static_lights, np.zeros(0, np.int32), 2,
         warn=lambda msg: None,
     )
     assert result is not None
@@ -332,7 +332,7 @@ def test_inject_model_lights_warn_when_the_lists_would_not_fit():
     light_lists.MAX_LIGHT_LIST_NODES = 4  # force the overflow path
     try:
         result = light_lists.inject_model_lights(
-            bsp, 2, static_offsets, static_lights, np.array([0], np.int32), 2,
+            light_lists.pvs_matrix(bsp, 2), 2, static_offsets, static_lights, np.array([0], np.int32), 2,
             warn=warnings.append,
         )
     finally:
@@ -347,7 +347,7 @@ def test_inject_model_lights_indices_continue_after_the_world_polygons():
     # The model light's polygon rows start at num_lights (the world polygons).
     static_lights = np.array([0, 1, 0, 1, 2, 3, 4], np.int32)
     result = light_lists.inject_model_lights(
-        bsp, 2, static_offsets, static_lights, np.array([1], np.int32), 5,
+        light_lists.pvs_matrix(bsp, 2), 2, static_offsets, static_lights, np.array([1], np.int32), 5,
         warn=lambda msg: None,
     )
     assert result is not None
@@ -355,3 +355,65 @@ def test_inject_model_lights_indices_continue_after_the_world_polygons():
     # Cluster 1's list holds L1 then the model light at index 5.
     start, end = int(offsets[1]), int(offsets[2])
     np.testing.assert_array_equal(lights[start:end], [1, 5])
+
+
+# -- the PVS the lists follow -------------------------------------------------
+
+
+def test_pvs_matrix_decompresses_each_clusters_row():
+    bsp = q2bsp.Bsp(visibility=q2bsp.build_visibility([[0], [0, 1]]))
+    np.testing.assert_array_equal(light_lists.pvs_matrix(bsp, 2), [[1, 0], [1, 1]])
+    # a map without visibility sees everything
+    assert light_lists.pvs_matrix(q2bsp.Bsp(), 3).all()
+
+
+def test_the_patched_pvs_is_the_files_first_matrix():
+    first = np.array([[1, 0, 1], [0, 1, 0], [1, 1, 1]], dtype=bool)
+    second = np.ones((3, 3), dtype=bool)
+    # one byte per row, bits low first, then the second-order matrix
+    data = (np.packbits(first, axis=1, bitorder="little").tobytes()
+            + np.packbits(second, axis=1, bitorder="little").tobytes())
+    np.testing.assert_array_equal(light_lists.patched_pvs(data, 3), first)
+    # Q2RTX ignores a file of the wrong size
+    assert light_lists.patched_pvs(data[:-1], 3) is None
+    assert light_lists.patched_pvs(data, 4) is None
+
+    def read(name: str) -> bytes:
+        if name != "maps/pvs/base1.bin":
+            raise FileNotFoundError(name)
+        return data
+
+    np.testing.assert_array_equal(light_lists.load_patched_pvs(read, "base1", 3), first)
+    assert light_lists.load_patched_pvs(read, "base2", 3) is None
+
+
+def test_joining_the_pvs_across_a_see_through_surface():
+    # Water lies between clusters 0 and 1. 0 sees 2 (2 doesn't see it back),
+    # 1 and 3 see each other, and 4 sees 0.
+    pvs = np.zeros((5, 5), dtype=bool)
+    for cluster, seen in enumerate(([0, 2], [1, 3], [2], [1, 3], [0, 4])):
+        pvs[cluster, seen] = True
+    light_lists.join_pvs(pvs, np.array([[0, 1], [0, -1], [2, 2]]))
+    # Q2RTX's connect_pvs: 2 (which 0 sees) takes in what 1 sees, 3 (which 1
+    # sees) what 0 sees, then 0 and 1 each other's; make_pvs_symmetric then
+    # marks every cluster that sees another as seen by it.
+    np.testing.assert_array_equal(pvs, [[1, 1, 1, 1, 1],
+                                        [1, 1, 1, 1, 0],
+                                        [1, 1, 1, 1, 0],
+                                        [1, 1, 1, 1, 0],
+                                        [1, 0, 0, 0, 1]])
+    # Clusters that already see each other, or a side outside the map, change
+    # nothing.
+    before = pvs.copy()
+    light_lists.join_pvs(pvs, np.array([[0, 1], [3, -1]]))
+    np.testing.assert_array_equal(pvs, before)
+
+
+def test_a_walls_far_side_is_outside_the_map():
+    bsp = box_room()
+    mesh = world_mesh(bsp)
+    pairs = light_lists.see_through_pairs(bsp, mesh.positions, mesh.indices)
+    assert pairs.shape == (len(mesh.indices), 2)
+    inside = light_lists.triangle_clusters(bsp, mesh.positions, mesh.indices)
+    np.testing.assert_array_equal(pairs[:, 0], inside)
+    assert (pairs[:, 0] >= 0).all() and (pairs[:, 1] == -1).all()

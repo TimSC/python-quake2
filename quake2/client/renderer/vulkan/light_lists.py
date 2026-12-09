@@ -24,7 +24,7 @@ visibility test, the index lists, and the per-frame model-light injection.
 """
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -87,6 +87,21 @@ def emissive_region(pixels: np.ndarray) -> EmissiveRegion | None:
     return EmissiveRegion(minimum / size, maximum / size, color)
 
 
+def union_region(regions: Sequence[EmissiveRegion | None]) -> EmissiveRegion | None:
+    """The glowing region of an animated texture as Q2RTX's
+    collect_frames_emissive_info finds it: the bounds of every frame's
+    region, so one light polygon covers what any frame lights, in the first
+    frame's colour (the animation recolours it). None when no frame glows."""
+    glowing = [region for region in regions if region is not None]
+    if not glowing:
+        return None
+    return EmissiveRegion(
+        np.min([region.minimum for region in glowing], axis=0),
+        np.max([region.maximum for region in glowing], axis=0),
+        glowing[0].color,
+    )
+
+
 def _clip_light_edge(polygon: np.ndarray, axis: int, edge: float, side: int) -> np.ndarray:
     clipped = []
     for start, end in zip(np.roll(polygon, 1, axis=0), polygon, strict=True):
@@ -135,7 +150,9 @@ class ClusterLightLists:
     say where each cluster's range begins and ends, and the last two bracket the
     level-wide run over every light. ``lights`` is the concatenated index lists the
     ranges point into. ``surface_clusters`` is the cluster of every world
-    triangle, and ``num_clusters`` how many clusters there are.
+    triangle, ``num_clusters`` how many clusters there are, and ``pvs`` the
+    visibility the lists follow, ``num_clusters`` square, for the model lights
+    joined to them later.
     """
 
     polygons: np.ndarray
@@ -143,6 +160,7 @@ class ClusterLightLists:
     lights: np.ndarray
     surface_clusters: np.ndarray
     num_clusters: int
+    pvs: np.ndarray
 
 
 def cluster_points(positions: np.ndarray, indices: np.ndarray, offset: float = 1.0) -> np.ndarray:
@@ -252,8 +270,98 @@ def light_affects_cluster(
     return False
 
 
+def pvs_matrix(bsp: Bsp, num_clusters: int) -> np.ndarray:
+    """The BSP's PVS decompressed, one bool row per cluster (Q2RTX's
+    BSP_BuildPvsMatrix): row c says which clusters c sees. A map without
+    visibility sees everything."""
+    visibility = bsp.visibility
+    if not visibility.num_clusters:
+        return np.ones((num_clusters, num_clusters), dtype=bool)
+    pvs = np.zeros((num_clusters, num_clusters), dtype=bool)
+    for cluster in range(visibility.num_clusters):
+        pvs[cluster] = visibility.cluster_vis(cluster, VisType.PVS, num_clusters)
+    return pvs
+
+
+def visible_clusters(bsp: Bsp, num_clusters: int, pvs: np.ndarray | None) -> np.ndarray:
+    """pvs padded to num_clusters square (the clusters past the BSP's see
+    nothing and are seen by none), or the BSP's own PVS when it is None."""
+    if pvs is None:
+        return pvs_matrix(bsp, num_clusters)
+    if len(pvs) >= num_clusters:
+        return pvs
+    padded = np.zeros((num_clusters, num_clusters), dtype=bool)
+    padded[: len(pvs), : len(pvs)] = pvs
+    return padded
+
+
+def patched_pvs(data: bytes, num_clusters: int) -> np.ndarray | None:
+    """The first-order matrix of Q2RTX's ``maps/pvs/<map>.bin``
+    (BSP_LoadPatchedPVS): the PVS joined across water and glass, which the
+    media pack ships for every map. The file holds that matrix and the
+    second-order one, each a packed row of bits per cluster; Q2RTX ignores a
+    file of any other size, and so does this (None)."""
+    row_bytes = (num_clusters + 7) >> 3
+    if not num_clusters or len(data) != 2 * row_bytes * num_clusters:
+        return None
+    rows = np.frombuffer(data, dtype=np.uint8, count=row_bytes * num_clusters)
+    bits = np.unpackbits(rows.reshape(num_clusters, row_bytes), axis=1, bitorder="little")
+    return bits[:, :num_clusters].astype(bool)
+
+
+def load_patched_pvs(
+    read: Callable[[str], bytes], map_name: str, num_clusters: int
+) -> np.ndarray | None:
+    """A map's patched PVS, or None when it has none (or one that doesn't
+    fit its clusters)."""
+    try:
+        data = read(f"maps/pvs/{map_name}.bin")
+    except FileNotFoundError:
+        return None
+    return patched_pvs(data, num_clusters)
+
+
+def join_pvs(pvs: np.ndarray, pairs: np.ndarray) -> None:
+    """Join, in place, the PVS of the clusters on either side of each see-through
+    surface, as Q2RTX does for a map without a patched PVS (collect_surfaces'
+    connect_pvs, then make_pvs_symmetric): where a and b don't see each
+    other, every cluster a sees takes in what b sees, every cluster b sees
+    what a sees, and then a and b each other's. pairs are (cluster, far-side
+    cluster) rows, in the surfaces' order, since each join builds on the
+    ones before it."""
+    joined = False
+    for a, b in pairs:
+        a, b = int(a), int(b)
+        if a < 0 or b < 0 or a == b or (pvs[a, b] and pvs[b, a]):
+            continue
+        row_a, row_b = pvs[a].copy(), pvs[b].copy()
+        seen_by_a, seen_by_b = row_a.copy(), row_b.copy()
+        seen_by_a[[a, b]] = seen_by_b[[a, b]] = False
+        pvs[seen_by_a] |= row_b
+        pvs[seen_by_b] |= row_a
+        pvs[b] |= pvs[a]
+        pvs[a] |= pvs[b]
+        joined = True
+    if joined:
+        pvs |= pvs.T
+
+
+def see_through_pairs(bsp: Bsp, positions: np.ndarray, indices: np.ndarray) -> np.ndarray:
+    """The cluster in front of each see-through triangle and the cluster
+    behind it (Q2RTX's center and anti_center, 0.01 units off the triangle,
+    or 1 unit where the near point falls outside every cluster)."""
+    near = assign_clusters(bsp, cluster_points(positions, indices, 0.01))
+    behind = assign_clusters(bsp, cluster_points(positions, indices, -0.01))
+    outside = near < 0
+    if np.any(outside):
+        far_indices = indices[outside]
+        near[outside] = assign_clusters(bsp, cluster_points(positions, far_indices, 1.0))
+        behind[outside] = assign_clusters(bsp, cluster_points(positions, far_indices, -1.0))
+    return np.column_stack((near, behind))
+
+
 def collect_cluster_lights(
-    bsp: Bsp,
+    pvs: np.ndarray,
     light_clusters: np.ndarray,
     light_vertices: np.ndarray,
     mins: np.ndarray,
@@ -262,23 +370,18 @@ def collect_cluster_lights(
     """Build each cluster's list of light-polygon indices (Q2RTX's structure).
 
     A light joins a cluster when the light's own cluster sees that cluster in the
-    PVS and the light is not wholly behind the cluster's box. Returns
+    PVS (``pvs``, from ``pvs_matrix``) and the light is not wholly behind the
+    cluster's box. Returns
     ``(offsets, indices)``: ``offsets`` has ``num_clusters + 1`` entries and the
     lights of cluster *c* are ``indices[offsets[c]:offsets[c + 1]]``.
     """
     num_clusters = len(mins)
     per_cluster: list[list[int]] = [[] for _ in range(num_clusters)]
-    visibility = bsp.visibility
     for light in range(len(light_clusters)):
         cluster = int(light_clusters[light])
         if cluster < 0 or cluster >= num_clusters:
             continue
-        pvs = (
-            visibility.cluster_vis(cluster, VisType.PVS, num_clusters)
-            if visibility.num_clusters
-            else np.ones(num_clusters, dtype=bool)
-        )
-        for other in np.flatnonzero(pvs):
+        for other in np.flatnonzero(pvs[cluster]):
             other = int(other)
             if light_affects_cluster(light_vertices[light], mins[other], maxs[other]):
                 if len(per_cluster[other]) < MAX_LIGHTS_PER_CLUSTER:
@@ -304,6 +407,7 @@ def build_light_lists(
     *,
     portals: PortalLights | None = None,
     textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] | None = None,
+    pvs: np.ndarray | None = None,
 ) -> ClusterLightLists:
     """Collect the world's emissive triangles into per-cluster light lists.
 
@@ -317,6 +421,10 @@ def build_light_lists(
     ``portals`` are the sky openings (``sky_lights.portal_lights``), appended
     after the surface lights and joined to the lists the same way. They have no
     emitter surface, so their rows carry ``-1`` there as the model lights do.
+
+    ``pvs`` is the visibility the lists follow (``pvs_matrix``,
+    ``load_patched_pvs``), at least ``bsp.visibility.num_clusters`` square;
+    by default the BSP's own.
     """
     surface_clusters = triangle_clusters(bsp, positions, indices)
     num_clusters = max(
@@ -325,6 +433,7 @@ def build_light_lists(
         1,
     )
     mins, maxs = cluster_bounds(positions, indices, surface_clusters, num_clusters)
+    pvs = visible_clusters(bsp, num_clusters, pvs)
 
     emissive = np.flatnonzero(radiance > 0)
     if not len(emissive) and (portals is None or not len(portals.vertices)):
@@ -334,6 +443,7 @@ def build_light_lists(
             np.zeros(0, dtype=np.int32),
             surface_clusters,
             num_clusters,
+            pvs,
         )
 
     vertices = positions[indices[emissive]]
@@ -395,7 +505,7 @@ def build_light_lists(
         baked = np.concatenate((baked, np.zeros(len(portals.vertices), dtype=bool)))
 
     offsets, light_indices = collect_cluster_lights(
-        bsp, light_clusters, vertices, mins, maxs
+        pvs, light_clusters, vertices, mins, maxs
     )
 
     # The tail carries the emitter index, luminance and baked-color flag.
@@ -412,11 +522,11 @@ def build_light_lists(
     extended = np.zeros(num_clusters + 2, dtype=np.int32)
     extended[: num_clusters + 1] = offsets
     extended[num_clusters + 1] = len(lights)
-    return ClusterLightLists(polygons, extended, lights, surface_clusters, num_clusters)
+    return ClusterLightLists(polygons, extended, lights, surface_clusters, num_clusters, pvs)
 
 
 def inject_model_lights(
-    bsp: Bsp,
+    pvs: np.ndarray,
     num_clusters: int,
     static_offsets: np.ndarray,
     static_lights: np.ndarray,
@@ -428,7 +538,8 @@ def inject_model_lights(
     """Merge instanced model lights into the per-cluster lists.
 
     A port of Q2RTX's ``inject_model_lights`` (``vertex_buffer.c``): each model
-    light joins every cluster its own cluster sees in the PVS, by appending its
+    light joins every cluster its own cluster sees in the PVS (``pvs``, as
+    ``build_light_lists`` used), by appending its
     polygon index into space reserved in that cluster's list. ``static_offsets``
     and ``static_lights`` are the map's lists (``num_clusters + 1`` offsets
     bracketing the per-cluster entries, which come first in ``static_lights``;
@@ -446,22 +557,12 @@ def inject_model_lights(
     """
     clusters = np.asarray(model_clusters)
     valid = (clusters >= 0) & (clusters < num_clusters)
-    visibility = bsp.visibility
-    has_pvs = visibility.num_clusters > 0
-
-    def pvs_of(cluster: int) -> np.ndarray:
-        return (
-            visibility.cluster_vis(cluster, VisType.PVS, num_clusters)
-            if has_pvs
-            else np.ones(num_clusters, dtype=bool)
-        )
-
     # Count the model lights per cluster, then the model lights visible from
     # each cluster through the PVS.
     local_counts = np.bincount(clusters[valid], minlength=num_clusters)
     light_counts = np.zeros(num_clusters, dtype=np.int64)
     for cluster in np.flatnonzero(local_counts):
-        light_counts[np.flatnonzero(pvs_of(int(cluster)))] += int(local_counts[cluster])
+        light_counts[pvs[cluster]] += int(local_counts[cluster])
 
     # The lists hold the static per-cluster entries, the model lights each
     # cluster can see, and the level-wide run (every static light once, then
@@ -505,7 +606,7 @@ def inject_model_lights(
         if not valid[nlight]:
             continue
         cluster = int(clusters[nlight])
-        for other in np.flatnonzero(pvs_of(cluster)):
+        for other in np.flatnonzero(pvs[cluster]):
             other = int(other)
             position = int(tails[other])
             tails[other] = position + 1

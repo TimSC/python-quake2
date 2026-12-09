@@ -152,6 +152,13 @@ CVARS = (
     ("tone_up", "tm_exposure_speed_up", "2", 0),
     ("tone_down", "tm_exposure_speed_down", "1", 0),
     ("tone_noise_blend", "tm_noise_blend", "0.5", 0),
+    ("blend_enable", "tm_blend_enable", "1", CVAR_ARCHIVE),
+    ("blend_border", "tm_blend_scale_border", "1", 0),
+    ("blend_center", "tm_blend_scale_center", "0", 0),
+    ("blend_fade", "tm_blend_scale_fade_exp", "4", 0),
+    ("blend_distance", "tm_blend_distance_factor", "1.2", 0),
+    ("blend_max_alpha", "tm_blend_max_alpha", "0.2", 0),
+    ("waterwarp", "pt_waterwarp", "0", CVAR_ARCHIVE),
     ("low_percentile", "tm_low_percentile", "70", 0),
     ("high_percentile", "tm_high_percentile", "90", 0),
     ("bloom", "rtx_bloom", "1", CVAR_ARCHIVE),
@@ -242,6 +249,13 @@ class VkptCvars:
     tone_up: Any = None
     tone_down: Any = None
     tone_noise_blend: Any = None
+    blend_enable: Any = None
+    blend_border: Any = None
+    blend_center: Any = None
+    blend_fade: Any = None
+    blend_distance: Any = None
+    blend_max_alpha: Any = None
+    waterwarp: Any = None
     low_percentile: Any = None
     high_percentile: Any = None
     bloom: Any = None
@@ -908,10 +922,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.view.refdef = refdef
         x, y, width, height = refdef.x, refdef.y, refdef.width, refdef.height
         blend = tuple(float(c) for c in refdef.blend[:4])
-        # under water the view is drawn off screen and warped into place, with
-        # the blend mixed in whatever gl_polyblend is, as GL3 does
+        # under water, with Q2RTX's pt_waterwarp, the view is drawn off screen
+        # and warped into place, with the blend mixed in whatever
+        # gl_polyblend is, as GL3 does
         presentation = self.presentation
-        underwater = refdef.rdflags & (RDF_NOWORLDMODEL | RDF_UNDERWATER) == RDF_UNDERWATER
+        underwater = (refdef.rdflags & (RDF_NOWORLDMODEL | RDF_UNDERWATER) == RDF_UNDERWATER
+                      and bool(self.cvars.waterwarp.value))
         start = presentation.draw2d.mark() if underwater and presentation is not None else 0
         fill = None
         if refdef.rdflags & RDF_NOWORLDMODEL or self.tracer is None:
@@ -920,6 +936,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             self._fill(x, y, width, height, (grey, grey, grey, 1.0))
         elif self.cvars.r_drawworld.value:
             fill = self._trace(refdef)
+        if fill is not None and self.cvars.tone_curve.value:
+            # the tone curve mixed the blend into the traced view, as Q2RTX's
+            # tone mapping does (ToneCurve.blend)
+            blend = (0.0, 0.0, 0.0, 0.0)
         self._raster(refdef, fill)
         self.set_light_level(refdef)
         if underwater and presentation is not None:
@@ -1025,6 +1045,14 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                                     cvars.sun_azimuth.value, cvars.sun_elevation.value,
                                     self.latched_time)
 
+    def _screen_blend(self, refdef: RefDef) -> tuple[float, float, float, float]:
+        """The refdef's full-screen blend for the tone curve: Q2RTX's
+        tm_blend_enable turns it off."""
+        if not self.cvars.blend_enable.value:
+            return (0.0, 0.0, 0.0, 0.0)
+        red, green, blue, alpha = (float(value) for value in refdef.blend[:4])
+        return (red, green, blue, alpha)
+
     def _trace(self, refdef: RefDef) -> DepthFill | None:
         """Trace the view and draw it (copied from the tracer's output on the
         GPU); the depth it gives the raster drawing."""
@@ -1051,6 +1079,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 speed_up=cvars.tone_up.value,
                 speed_down=cvars.tone_down.value,
                 noise_blend=cvars.tone_noise_blend.value,
+                blend=self._screen_blend(refdef),
+                blend_border=cvars.blend_border.value,
+                blend_center=cvars.blend_center.value,
+                blend_fade=cvars.blend_fade.value,
+                blend_distance=cvars.blend_distance.value,
+                blend_max_alpha=cvars.blend_max_alpha.value,
             ) if cvars.tone_curve.value else None
             denoiser = Denoiser(**{
                 setting.name: getattr(cvars, f"flt_{setting.name}").value

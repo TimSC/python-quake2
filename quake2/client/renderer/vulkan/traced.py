@@ -30,6 +30,7 @@ from quake2.client.renderer.vulkan.explosions import (
     explosion_radiance,
     is_explosion_model,
 )
+from quake2.client.renderer.vulkan.light_lists import load_patched_pvs
 from quake2.client.renderer.vulkan.materials import (
     Material,
     MaterialKind,
@@ -250,6 +251,11 @@ class TracedWorld:
                     sky_clusters = load_sky_clusters(archive.read, map_name)
                     custom_sky = load_sky_obj(archive.read, map_name)
                     cameras = load_cameras(archive.read, map_name)
+                    # the media pack ships the patched PVS; a mod may keep
+                    # its own in the game's files
+                    pvs = load_patched_pvs(archive.read, map_name, bsp.visibility.num_clusters)
+                    if pvs is None:
+                        pvs = self._patched_pvs(bsp, map_name)
                     with vulkan_errors(device.vk):
                         tracer = WorldTracer(
                             device,
@@ -265,6 +271,7 @@ class TracedWorld:
                             custom_sky=custom_sky,
                             trace_transparent=self.trace_transparent,
                             cameras=cameras,
+                            patched_pvs=pvs,
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -283,6 +290,7 @@ class TracedWorld:
                         custom_sky=load_sky_obj(self._read, map_name),
                         trace_transparent=self.trace_transparent,
                         cameras=load_cameras(self._read, map_name),
+                        patched_pvs=self._patched_pvs(bsp, map_name),
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -292,7 +300,13 @@ class TracedWorld:
             device, resources, self._read, bsp, *size,
             load_skin=self._load_skin, drop_nodraw=int(self.nodraw.value) != 0,
             trace_transparent=self.trace_transparent,
+            patched_pvs=self._patched_pvs(bsp, map_name),
         )
+
+    def _patched_pvs(self, bsp: Bsp, map_name: str) -> np.ndarray | None:
+        """Q2RTX reads the patched PVS from the game's files whatever its
+        materials come from."""
+        return load_patched_pvs(self._read, map_name, bsp.visibility.num_clusters)
 
     def _brush_instances(self, refdef: RefDef, tracer: WorldTracer) -> list[BrushInstance]:
         self.traced_brushes.clear()
