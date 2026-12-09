@@ -14,7 +14,7 @@ class and loader of each are also here.
 from q2data.archives import Archive, PakArchive, ZipArchive, write_pak, write_zip
 from q2data.bsp import Bsp, load_bsp, write_bsp
 from q2data.cinematic import CinematicReader, write_cinematic
-from q2data.dds import DdsImage, load_dds
+from q2data.dds import DdsImage, load_dds, write_dds
 from q2data.demo import load_demo, write_demo
 from q2data.entities import Entity, format_entities, parse_entities
 from q2data.errors import FormatError
@@ -66,6 +66,7 @@ __all__ = [
     "parse_entities",
     "write_bsp",
     "write_cinematic",
+    "write_dds",
     "write_demo",
     "write_m8",
     "write_m32",

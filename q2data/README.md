@@ -77,6 +77,7 @@ fs.add_game_directory("/path/to/quake2/mymod")
 | Heretic II texture (`.m8`, `.m32`) | `load_m8`, `load_m32` | `write_m8`, `write_m32` | `MipTexture`: RGBA |
 | PCX picture | `load_pcx`, `load_palette` | `write_pcx` | `Image`: palette indices and palette, or RGBA |
 | TGA, PNG, JPG, BMP | `load_picture` | (use Pillow) | `Image`: RGBA |
+| DDS texture | `load_dds` | `write_dds` (uncompressed) | `DdsImage`: the top mip level, 2D, 3D, cubemap or array |
 | Sound (`.wav`) | `load_wav` | `write_wav` | `Wav`: the header with its loop point, and the samples |
 | Cinematic (`.cin`) | `CinematicReader` | `write_cinematic` | frames of palette indices, palettes and sound |
 | Demo (`.dm2`) | `load_demo` | `write_demo` | the server messages, as a list of `bytes` |
@@ -137,6 +138,72 @@ if picture.warnings:
 wall = load_wal(wal_data)
 rgba = Image(wall.width, wall.height, wall.pixels).to_rgba(palette, transparent_index=255)
 ```
+
+### DDS textures
+
+`load_dds` reads the textures of Q2RTX's media pack (`env/*.dds`: the sky,
+clouds and terrain) the way Q2RTX's loader does, and the other common DDS
+formats too:
+
+- **Uncompressed:** 8-bit RGBA, BGRA, BGRX, RGB, BGR, luminance and alpha;
+  16-bit and half-float; 32-bit float. Pixels keep the file's type (uint8,
+  uint16, float16 or float32), with the channels in R, G, B, A order.
+- **Block-compressed:** BC1 (DXT1), BC2 (DXT2, DXT3), BC3 (DXT4, DXT5), BC4,
+  BC5 and BC7, decoded to uint8 with Pillow. BC6H is not read.
+- **Shapes:** a 2D texture is `(height, width, channels)`; a 3D texture
+  (`depth` above 1) is `(depth, height, width, channels)`; a cubemap or 2D
+  array is `(layers, height, width, channels)`, with a cubemap's faces in
+  the file's order.
+
+Only the top mip level is decoded, as Q2RTX does. `mip_levels` says how many
+the file holds, and `format` names its pixel format:
+
+```python
+from q2data import load_dds
+
+sky = load_dds(data)
+print(sky.format, sky.pixels.shape, sky.mip_levels)  # e.g. DXT5 (512, 512, 4) 10
+if sky.is_cube:
+    right, left, up, down, front, back = sky.pixels  # +X, -X, +Y, -Y, +Z, -Z
+```
+
+`write_dds` writes uncompressed textures with a DX10 header and one mip
+level. It picks the format from the pixels' type and channel count: 8-bit
+RGBA is stored as `B8G8R8A8_UNORM` and float32 as `R32_FLOAT` or
+`R32G32B32A32_FLOAT`, the formats Q2RTX reads. 8-bit RGB is padded to
+`B8G8R8X8_UNORM`. To choose the format yourself, pass `format` with a DXGI
+format name, as `DdsImage.format` gives it. The pixels must already have that
+format's type and channel count: `write_dds` stores them as they are and does
+not convert. Block compression is lossy and is left to texture tools.
+
+```python
+import numpy as np
+from q2data import DdsImage, write_dds
+
+heights = np.zeros((256, 256, 1), np.float32)
+data = write_dds(DdsImage(heights, 256, 256, 1))
+
+faces = np.zeros((6, 64, 64, 4), np.uint8)
+cube = write_dds(DdsImage(faces, 64, 64, 4, layers=6, is_cube=True))
+
+# stored R, G, B, A and tagged sRGB, instead of the default B8G8R8A8_UNORM
+photo = write_dds(DdsImage(faces[0], 64, 64, 4), format="R8G8B8A8_UNORM_SRGB")
+```
+
+To read another uncompressed format, add one line to the tables in
+`q2data/dds.py`:
+- `_DXGI_FORMATS` is keyed by the DX10 header's DXGI number;
+- `_LEGACY_MASKS` is keyed by a legacy header's bit count and R, G, B, A
+  masks;
+- `_LEGACY_FOURCC` is keyed by a legacy header's FourCC code.
+
+Each line is a `_Layout`: the format's name, the numpy type of one
+component, the number of components stored per pixel, and, when they are not
+stored R, G, B, A, the order to take them in. For example, B8G8R8A8 is
+`_Layout("B8G8R8A8_UNORM", "u1", 4, (2, 1, 0, 3))`. A line in
+`_DXGI_FORMATS` is also a format that `write_dds` can be asked for by name.
+To make it the default for its type and channel count, map those to its
+DXGI number in `_WRITE_DXGI`.
 
 ### Sounds, cinematics and demos
 
