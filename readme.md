@@ -61,6 +61,9 @@ that `yquake2` shares are listed in
   weapons, items and bosses.
 - Two OpenGL renderers: OpenGL 1 (`gl1`, the default) and OpenGL 3.2 core
   (`gl3`).
+- A Vulkan path tracer (`vkpt`), after Quake II RTX's, using Q2RTX's
+  remastered textures, models and sky. It is still being ported, and needs a
+  GPU with hardware ray tracing (see [Vulkan path tracer](#vulkan-path-tracer)).
 - Sound through OpenAL, with music from OGG files.
 - Cinematics, demos and `timedemo`.
 - Save games in Yamagi's format.
@@ -70,7 +73,7 @@ that `yquake2` shares are listed in
 - Screenshots in TGA, BMP, PNG and JPG.
 
 Not included:
-- the software and Vulkan renderers;
+- the software renderer;
 - gamepad and gyro input;
 - the C software sound mixer;
 - the mission packs and Capture the Flag;
@@ -92,6 +95,9 @@ Not included:
   Tracks must be audio-only Ogg Vorbis; Ogg files containing Theora video
   alongside the audio are not supported by libsndfile.
 - The Quake II game data.
+- For the Vulkan path tracer only: the `vulkan` package in
+  `requirements-rtx.txt`, and Quake II RTX's media pack (see
+  [Vulkan path tracer](#vulkan-path-tracer)).
 
 ## Setup
 
@@ -125,10 +131,77 @@ env/bin/python main.py -datadir /path/to/quake2data/Data +demomap demo1.dm2 +tim
 
 ### Renderer
 
-The `vid_renderer` cvar picks the renderer: `gl1` (the default) or `gl3`.
-Change it in the video menu, or on the command line with
-`+set vid_renderer gl3`. The `Q2_RENDERER` environment variable overrides
-the cvar.
+The `vid_renderer` cvar picks the renderer: `gl1` (the default), `gl3` or
+`vkpt` (the Vulkan path tracer, below). Change it in the video menu, or on the
+command line with `+set vid_renderer gl3`. The `Q2_RENDERER` environment
+variable overrides the cvar.
+
+### Vulkan path tracer
+
+The `vkpt` renderer traces the scene with Vulkan ray queries, after the
+renderer of [Quake II RTX](https://github.com/NVIDIA/Q2RTX) (Q2RTX). It is a
+work in progress: what has been ported, and how it compares with Q2RTX, is in
+[devdocs/rtx_plan.md](devdocs/rtx_plan.md). It needs:
+
+- **A GPU and driver with hardware ray tracing:** Vulkan 1.2 with the
+  `VK_KHR_acceleration_structure`, `VK_KHR_deferred_host_operations` and
+  `VK_KHR_ray_query` extensions (for example an NVIDIA RTX card, or an AMD
+  RDNA 2 or later card with Mesa's RADV).
+- **An X11 session** (or XWayland): the renderer presents through an Xlib
+  surface.
+- **The Python Vulkan binding:**
+
+  ```
+  env/bin/pip install -r requirements-rtx.txt
+  ```
+
+- **Q2RTX's media pack, `q2rtx_media.pkz`:** the remastered textures, the
+  models, the sky and the materials. It is not in this repository. Download
+  the Linux release from the
+  [Q2RTX releases page](https://github.com/NVIDIA/Q2RTX/releases) (e.g.
+  `q2rtx-1.8.1-linux.tar.gz`, about 1 GB; the Windows installer holds the same
+  file) and take the pack out of it:
+
+  ```
+  tar -xzf q2rtx-1.8.1-linux.tar.gz q2rtx/baseq2/q2rtx_media.pkz
+  mv q2rtx/baseq2/q2rtx_media.pkz /path/to/q2rtx_media.pkz
+  ```
+
+  The other files in the release are not needed: the port compiles its own
+  shaders (so not `shaders.pkz`), uses no blue noise texture (so not
+  `blue_noise.pkz`), and the release's `pak0.pak` is the shareware demo's.
+  The game data still comes from your own copy of Quake II. The media pack is
+  under NVIDIA's licence (`license.txt` in the release): don't commit it to
+  this repository.
+
+Check that the GPU has what the renderer needs, without starting the game:
+
+```
+env/bin/python -m quake2.client.renderer.vulkan.probe
+```
+
+Then start the game with `vid_renderer vkpt`, and `rtx_media` set to the
+pack's path:
+
+```
+env/bin/python main.py -datadir /path/to/quake2data/Data \
+    +set vid_renderer vkpt +set rtx_media /path/to/q2rtx_media.pkz +map base1
+```
+
+Both cvars are saved in the config, so later runs need only
+`env/bin/python main.py -datadir /path/to/quake2data/Data`. Without
+`rtx_media` the renderer traces the stock textures. The video menu has the
+renderer under "[Vulkan Path Tracer]", and its settings under "path tracer
+settings". After changing `rtx_media` in the console, run `vid_restart`.
+
+The renderer loads the pack itself, so keep `q2rtx_media.pkz` out of
+`baseq2`: there the engine would mount it for the OpenGL renderers too, whose
+skins don't fit Q2RTX's models.
+
+The compiled shaders (`quake2/client/renderer/vulkan/shaders/*.spv`) are in the
+repository, so playing needs no shader compiler. To change a shader, install
+libshaderc (Debian and Ubuntu: `libshaderc1`) and compile it with
+`env/bin/python scripts/compile_shaders.py NAME.comp` (or `--all`).
 
 ### Dedicated server
 
@@ -194,7 +267,7 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
 | `quake2/game/` | game logic: player, weapons, items, physics, triggers, save games |
 | `quake2/game/monsters/` | the monsters, their frame numbers (`*_frames.py`), and their AI and movement |
 | `quake2/client/` | the client: input, prediction, effects, screen, menus, sound, downloads |
-| `quake2/client/renderer/` | the renderers (`gl1`, `gl3`) and their shared loaders (`files`) |
+| `quake2/client/renderer/` | the renderers (`gl1`, `gl3`, and the Vulkan path tracer in `vulkan`) and their shared loaders (`files`) |
 | `quake2/platform/` | the platform layer: the system, networking, the window and input events (with pyglet, in place of SDL 2), and the key codes |
 | `q2data/` | the loading library: archives, maps, models, images, sounds, cinematics and demos |
 | `tests/` | unit tests, engine tests, and the C comparison harnesses |

@@ -56,6 +56,22 @@ def test_poll_leaves_the_events_not_taken():
     assert not system.events and list(system.poll()) == []
 
 
+@pytest.mark.parametrize("fullscreen", [True, False])
+def test_closing_a_fullscreen_window_restores_the_desktop_mode(fullscreen):
+    # pyglet restores the mode only on leaving fullscreen; SDL does it when a
+    # fullscreen window is destroyed too, and so does the window system
+    calls = []
+    screen = SimpleNamespace(restore_mode=lambda: calls.append("restore"))
+    native = SimpleNamespace(fullscreen=fullscreen, screen=screen,
+                             close=lambda: calls.append("close"))
+    system = windowing.WindowSystem()
+    window = windowing.Window(system, native, WindowFlag.VULKAN, Fullscreen.EXCLUSIVE)
+    system.windows.append(window)
+    system.destroy_window(window)
+    assert calls == (["restore", "close"] if fullscreen else ["close"])
+    assert system.windows == []
+
+
 def fake_screen(modes, current=None):
     return SimpleNamespace(
         width=1920, height=1080, x=0, y=0,

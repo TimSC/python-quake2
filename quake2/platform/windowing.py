@@ -481,6 +481,15 @@ class Window:
         return bool(xf86vmode.XF86VidModeSetGammaRamp(self.native._x_display,
                                                       self.native._x_screen_id, size, r, g, b))
 
+    def _restore_display_mode(self) -> None:
+        """Put back the mode the display had before an exclusive fullscreen
+        window changed it, as SDL does when it destroys a fullscreen window.
+        pyglet restores the mode only when a window leaves fullscreen, not when
+        it is closed. The screen remembers its first mode; a desktop fullscreen
+        window never changed it, and restoring it then changes nothing."""
+        if self.native.fullscreen:
+            self.native.screen.restore_mode()
+
     def _restore_gamma(self) -> None:
         if self._saved_gamma is not None:
             try:
@@ -738,6 +747,7 @@ class WindowSystem:
         if window not in self.windows:
             return
         window._restore_gamma()
+        window._restore_display_mode()
         if window.mouse_exclusive:
             window.native.set_exclusive_mouse(False)
         window.native.close()
