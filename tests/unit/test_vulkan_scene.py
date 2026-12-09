@@ -245,3 +245,10 @@ def test_an_md3_is_drawn_mesh_by_mesh_in_its_skins_and_materials() -> None:
     context.material_kind = lambda image: kinds.get(image.name, MaterialKind.REGULAR)
     (glass,) = scene.build_view(_refdef(entity), context, None, True).draws
     assert glass.blended and glass.vertices["color"][0, 3] == pytest.approx(scene.GLASS_ALPHA)
+
+
+def test_a_models_skin_alpha_never_cuts_holes_in_it() -> None:
+    # GL3's alias shader has no alpha test. Q2RTX's MD3 skins keep roughness
+    # in their alpha, so it is ignored for them; an MD2's skin keeps GL3's.
+    view = scene.build_view(_refdef(Entity(model=_model())), _context(), None, True)
+    assert [(draw.alpha_cutoff, draw.texture_alpha) for draw in view.draws] == [(-1.0, True)]

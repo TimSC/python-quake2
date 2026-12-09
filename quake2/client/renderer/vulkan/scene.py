@@ -153,6 +153,10 @@ class MeshDraw:
     water: bool = False  # warped (texel coordinates)
     time: float = 0.0
     scroll: float = 0.0
+    # False ignores the texture's alpha. Q2RTX's model skins (the media pack's
+    # MD3s) keep roughness there, not opacity: the blaster's is zero over
+    # much of the gun.
+    texture_alpha: bool = True
 
 
 @dataclass(slots=True)
@@ -532,12 +536,14 @@ def _alias_draws(entity: Entity, refdef: RefDef, context: SceneContext,
     translucent = bool(entity.flags & RF_TRANSLUCENT)
     alpha = entity.alpha * 0.666 if translucent else 1.0
     light = context.light(entity)
-    pieces: list[tuple[np.ndarray, Texture, bool]] = []
+    # (vertices, texture, blended, whether the skin's alpha is opacity)
+    pieces: list[tuple[np.ndarray, Texture, bool, bool]] = []
     if isinstance(header, AliasModel):
         image = mesh.select_skin(entity, entity.model, context.notexture)
         texture = context.white if shell else context.texture(image)
         if texture is not None:
-            pieces.append((alias_vertices(entity, header, light, alpha), texture, translucent))
+            pieces.append((alias_vertices(entity, header, light, alpha), texture, translucent,
+                           True))
     else:
         for part in header.parts:
             image = mesh.select_part_skin(entity, part.skins, context.notexture)
@@ -549,7 +555,7 @@ def _alias_draws(entity: Entity, refdef: RefDef, context: SceneContext,
             if texture is not None:
                 vertices = part_vertices(entity, header, part, light,
                                          alpha * GLASS_ALPHA if glass else alpha)
-                pieces.append((vertices, texture, translucent or glass))
+                pieces.append((vertices, texture, translucent or glass, False))
     transform = world
     if weapon:
         # the weapon in its own field of view (r_gunfov), mirrored for the left hand
@@ -564,7 +570,10 @@ def _alias_draws(entity: Entity, refdef: RefDef, context: SceneContext,
         intensity=1.0 if shell else context.intensity,
         color_limit=NO_LIMIT if shell else MODEL_LIGHT_LIMIT,
         max_depth=WEAPON_DEPTH if entity.flags & RF_DEPTHHACK else 1.0,
-    ) for vertices, texture, blended in pieces]
+        # GL3's alias shader has no alpha test: a skin's alpha never cuts holes.
+        alpha_cutoff=-1.0,
+        texture_alpha=texture_alpha,
+    ) for vertices, texture, blended, texture_alpha in pieces]
 
 
 class SceneRaster:
@@ -688,7 +697,7 @@ class SceneRaster:
             constants = (draw.transform.T.astype("<f4").tobytes()
                          + struct.pack("<8f", self.gamma, draw.intensity, draw.alpha_cutoff,
                                        draw.color_limit, float(draw.water), draw.time,
-                                       draw.scroll, 0.0))
+                                       draw.scroll, float(not draw.texture_alpha)))
             vk.vkCmdPushConstants(command, self.mesh_layout, stages, 0, MESH_PUSH_BYTES,
                                   vk.ffi.from_buffer(constants))
             vk.vkCmdDraw(command, len(draw.vertices), 1, first, 0)
