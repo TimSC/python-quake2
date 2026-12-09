@@ -451,14 +451,15 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-5:]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-6:]
     assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
-                    ("bounce_settings", "")]
+                    ("bounce_settings", ""), ("specular_settings", "2")]
     assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
     assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
     assert world.BOUNCE_ROW == world.TRANSPARENT_ROW + 2
-    assert world.FRAME_ROWS == world.BOUNCE_ROW + 1
+    assert world.SPECULAR_ROW == world.BOUNCE_ROW + 1
+    assert world.FRAME_ROWS == world.SPECULAR_ROW + 2
 
 
 def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
@@ -472,6 +473,19 @@ def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
     np.testing.assert_array_equal(frame[BOUNCE_ROW], [1, 2000, 0, 0])
     Bounces(rays=2.4, sun_range=0.0).write(frame)
     assert frame[BOUNCE_ROW, 0] == 2 and frame[BOUNCE_ROW, 1] > 0
+
+
+def test_specular_settings_take_q2rtx_defaults_and_clamp() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_ROWS, SPECULAR_ROW, Specular
+
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    Specular().write(frame)
+    np.testing.assert_allclose(frame[SPECULAR_ROW], [0.18, 0.20, 2.0, 1.0])
+    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :2], [1, 0.9])
+    Specular(direct_threshold=-1, fake_threshold=-1, anti_flicker=-1, sun=-1,
+             mis=False, ndf_trim=2).write(frame)
+    np.testing.assert_allclose(frame[SPECULAR_ROW], [0.02, 0.0, 0.0, 0.0])
+    np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :2], [0, 1])
 
 
 def test_refraction_settings_are_clamped_into_their_row() -> None:
@@ -518,3 +532,74 @@ def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> No
 
     assert np.all(surfaces[: len(opaque.indices), 0, 3] == 0.5)
     np.testing.assert_array_equal(surfaces[len(opaque.indices):, 0, 3], -Transparency.TRANS66)
+
+
+def test_texture_chains_follow_next_texinfo_back_to_their_start() -> None:
+    from quake2.client.renderer.vulkan.world import texture_chain, texture_chains
+
+    bsp = box_room()
+    bsp.texinfo["next_texinfo"][:] = [1, 2, 0, -1, 5, 4]
+    assert texture_chain(bsp, 0) == [0, 1, 2]
+    assert texture_chain(bsp, 1) == [1, 2, 0]
+    assert texture_chain(bsp, 3) == [3]
+    # a chain that never comes back ends where it would repeat
+    bsp.texinfo["next_texinfo"][:] = [1, 2, 1, -1, 99, 4]
+    assert texture_chain(bsp, 0) == [0, 1, 2]
+    assert texture_chain(bsp, 4) == [4]
+    assert texture_chains(bsp, np.array([0, 3])) == [0, 1, 2, 3]
+
+
+def test_animated_textures_step_with_time_and_entity_frames() -> None:
+    from contextlib import contextmanager
+
+    from quake2.client.renderer.vulkan.world import (
+        FRAME_BYTES,
+        BrushInstance,
+        WorldTracer,
+        _world_surfaces,
+        animation_frames,
+        texture_animations,
+    )
+
+    bsp = box_room()
+    bsp.texinfo["flags"][:] = SurfaceFlags.LIGHT
+    bsp.texinfo["value"][:] = [100, 200, 300, 400, 500, 600]
+    bsp.texinfo["next_texinfo"][:] = [1, 2, 0, -1, -1, -1]
+    mesh = world_mesh(bsp)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces = _world_surfaces(missing, bsp, [mesh])
+    animations = texture_animations(bsp, surfaces, [("*0", 0, len(mesh.indices))])
+    assert sorted(int(animation.chain[0]) for animation in animations) == [0, 1, 2]
+    first = next(animation for animation in animations if animation.chain[0] == 0)
+    np.testing.assert_array_equal(mesh.material_indices[first.triangles], 0)
+    # step 1 of texinfo 0's chain shows texinfo 1, whose light is 200
+    np.testing.assert_allclose(first.rows(1, surfaces.materials)[:, 0, 3], 0.2)
+    np.testing.assert_allclose(first.rows(0, surfaces.materials),
+                               surfaces.triangles[first.triangles])
+
+    assert animation_frames(1.6, [BrushInstance("*1", [], 5)]) == {"*0": 3, "*1": 5}
+
+    # The tracer writes only the records whose frame changed, in place.
+    stride = surfaces.triangles.shape[1]
+    buffer = bytearray(FRAME_BYTES + surfaces.triangles.nbytes)
+
+    class FakeBuffer:
+        @contextmanager
+        def mapped(self):  # type: ignore[no-untyped-def]
+            yield buffer
+
+    tracer = WorldTracer.__new__(WorldTracer)
+    tracer.texture_animations = animations
+    tracer.surface_materials = surfaces.materials
+    tracer.surface_stride = stride
+    tracer.world = FakeBuffer()  # type: ignore[assignment]
+    tracer._animate_textures(0.2, ())
+    assert not any(buffer)
+    tracer._animate_textures(0.5, ())
+    records = np.frombuffer(buffer, "<f4", offset=FRAME_BYTES).reshape(-1, stride, 4)
+    np.testing.assert_allclose(records[first.triangles, 0, 3], 0.2)
+    still = np.flatnonzero(mesh.material_indices == 3)
+    assert not records[still].any()

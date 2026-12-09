@@ -315,9 +315,15 @@ def test_native_renderer_registers_q2rtx_reflection_and_refraction_cvars() -> No
     assert registered["pt_water_density"] == ("0.5", 0)
 
 
-def test_native_renderer_registers_q2rtx_bounce_cvars() -> None:
+def test_native_renderer_registers_q2rtx_bounce_and_specular_cvars() -> None:
     from quake2.shared.game_api import CVAR_ARCHIVE
 
     registered = {cvar: (value, flags) for _, cvar, value, flags in native.CVARS}
     assert registered["pt_num_bounce_rays"] == ("1", CVAR_ARCHIVE)
     assert registered["pt_sun_bounce_range"] == ("2000", 0)
+    assert registered["pt_direct_roughness_threshold"] == ("0.18", 0)
+    assert registered["pt_fake_roughness_threshold"] == ("0.20", 0)
+    assert registered["pt_specular_anti_flicker"] == ("2", 0)
+    assert registered["pt_sun_specular"] == ("1.0", 0)
+    assert registered["pt_specular_mis"] == ("1", 0)
+    assert registered["pt_ndf_trim"] == ("0.9", 0)

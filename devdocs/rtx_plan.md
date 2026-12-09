@@ -1334,21 +1334,73 @@ done
     interpolates them with the hit's barycentrics.
   - Checked: tone-mapped means within about 1 of Q2RTX's at
     `pt_num_bounce_rays` 1 and 2 (43.7 vs 44.3, 53.1 vs 54.3).
-  - Found, not yet ported (in the order to do them):
-    1. Direct sun specular (`get_sunlight`, `pt_sun_specular` 1), with the
-       sun taken out of what specular rays see (`env_map(dir, true)`).
-       The port's reflected rays see the sun disk instead, and get nothing
-       at `pt_num_bounce_rays` 0, where Q2RTX's metal trim is lit.
-    2. Direct specular from sky lights, MIS-weighted against the
-       specular ray (`pt_specular_mis`); the port skips sky lights.
-    3. Fake specular (`asvgf_atrous.comp`): above
-       `pt_fake_roughness_threshold` (0.2) Q2RTX's specular ray adds
-       nothing and the denoiser derives specular from the LF spherical
-       harmonics. The port traces it, which is noisier.
-    4. Below 1 bounce the port is 1 to 3 darker than Q2RTX (41.4 vs 42.5,
-       50.4 vs 53.6); items 1 and 2 account for most of it.
-    5. A small framing offset between the two views (the port sits a few
-       units lower or pitched), to explain before pixel comparisons.
+  - Found from them, and ported in the next entry: Q2RTX's direct sun
+    and sky-light highlights, and its fake specular. The gun's size and
+    place still differ a little (its scale is Q2RTX's; the pose and
+    animation frame come from the client).
+- **Specular as Q2RTX samples it.** `Specular` in `world.py` and a
+  `specular_settings` row (two vec4s) in `world.comp` and `asvgf.comp`,
+  with Q2RTX's cvars and defaults:
+  - `pt_sun_specular` (1): the sun's direct highlight (`get_sunlight`),
+    GGX towards the sun's centre widened by its disk, at any roughness.
+    The reflected ray now sees the sky without the sun, as Q2RTX's
+    `env_map(dir, true)`, where it saw the sun's disk before.
+  - `pt_specular_mis` (1): the sky lights' highlights are sampled from
+    the lights too (they were skipped), shared with the reflected ray by
+    the balance heuristic between the light's density (one over the
+    triangle's solid angle) and GGX's visible-normal density. Q2RTX's
+    ray hits the sky triangle; here a miss searches the cluster's sky
+    lights for the one it left through (`sky_light_crossing`).
+  - `pt_direct_roughness_threshold` (0.18): where the lights' highlights
+    move from the reflected ray to light sampling (0.16 to 0.20 was
+    fixed before).
+  - `pt_fake_roughness_threshold` (0.2) and `pt_specular_anti_flicker`
+    (2): the reflected ray's `indirect_specular_weight`, which now fades
+    all it sees (the hit's lighting as well as its emission) and is zero
+    above roughness 0.3, where the ray is no longer traced. The denoiser
+    derives that rough specular from the filtered indirect diffuse
+    harmonics instead (`fake_specular` in `asvgf.comp`, from
+    `asvgf_atrous.comp`), when the bounce light is traced.
+  - The reflection's hit is lit by the sun with `sun_bounce` and the
+    `pt_sun_bounce_range` fade, shortened by roughness, as Q2RTX's.
+  - Every surface now has its material's `specular_factor` (1 by
+    default), with or without a normal map, as Q2RTX's `get_material`:
+    without one it is a rough (1) dielectric with a faint highlight.
+    This changes the look of surfaces without normal maps (all of the
+    stock data's), towards Q2RTX's, and the specular pipeline always
+    runs.
+  - Checked: unit tests for the row, its clamping and the cvars. Against
+    Q2RTX on the two base1 views, the tone-mapped means at
+    `pt_num_bounce_rays` 0, 0.5, 1, 2 are now 41.7, 44.0, 44.2, 44.6
+    against 42.5, 43.9, 44.3, 44.1 (they were 41.4, 41.7, 43.7, 44.0),
+    and 52.2, 52.8, 53.2, 53.7 against 53.6, 54.8, 54.3, 54.5. The metal
+    trim under the ceiling is lit at 0 bounces, as in Q2RTX. No
+    artifacts with `pt_specular_mis 0` or `flt_enable 0`. The Khronos
+    validation layer isn't installed on this machine, so it wasn't run.
+- **Visible-normal sampling (`pt_ndf_trim`).** The reflected ray samples
+  GGX's visible normals as Q2RTX's `ImportanceSampleGGX_VNDF` does, with
+  `pt_ndf_trim` (0.9) cutting the distribution's tail, and weighs what it
+  sees by `F * G1(NoL)`, Q2RTX's estimator. It sampled the plain normal
+  distribution before, with a weight capped at 4, and went straight to
+  the mirror direction below roughness 0.05. Checked: unit tests for the
+  setting and cvar; the first base1 view is within 0.4 of Q2RTX's mean
+  at every `pt_num_bounce_rays` (42.9, 44.0, 44.2, 44.0 against 42.5,
+  43.9, 44.3, 44.1). The second is 1 to 2 darker, mostly its sky and
+  around the crashed ship's top, still to look into.
+- **Animated textures.** As Q2RTX's `animate_materials.comp`, with
+  Yamagi's frame choice (`GL3_TextureAnimation`): a surface whose texinfo
+  has a `next_texinfo` chain shows frame `int(time * 2)` of it in the
+  world, and its entity's frame on a brush model (the client sets that
+  from `EF_ANIM*`). The textures of every frame are loaded with the map
+  (`texture_chains`). When a frame changes, `WorldTracer` writes the
+  records of those triangles again (`AnimatedSurfaces`, built with the
+  same `SurfaceMaterials.rows` as the static records), one write per run
+  of consecutive triangles. The surface's light follows its texture
+  where it is sampled from the texture; Q2RTX also makes a surface a
+  light polygon if any frame is one, which here only the first frame
+  decides. Checked: unit tests for the chains (looping and broken), the
+  frames, and the in-place writes; on base1 the arrow by the second
+  player start (brush model `*34`) flashes between its frames.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1387,8 +1439,9 @@ done
     - The other kinds' looks: LAVA traces opaque. SCREEN and CAMERA
       (security cameras showing other views, `cameras.c`,
       `maps/cameras/`) and CHROME's mirror path are still unhandled.
-    - Animated textures (`animate_materials.comp`: the texinfo chains
-      that GL3 animates).
+    - Animated light polygons: a surface that is a light in any frame
+      of its animation, and the light's colour following the frame
+      (`animate_light_polys`). The textures animate (see above).
     - The remaining `.mat` key, which `parse_materials` skips today:
       `texture_mask` (alpha-tested surfaces).
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
@@ -1402,15 +1455,13 @@ done
       models are traced now (see above); Q2RTX traces them with its own
       `path_tracer_explosion.rahit`, and they are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
-  - *Path tracing.* `pt_num_bounce_rays` is ported (see above). Q2RTX
-    also chooses each bounce ray between diffuse and GGX's visible-normal
-    sampling (`brdf.glsl`, `ImportanceSampleGGX_VNDF`), with
-    `pt_specular_anti_flicker` and `pt_fake_roughness_threshold` weighting
-    the rough reflections, where the port traces its own diffuse rays and
-    reflected ray.
-    Also: smooth, animated normals for the models (each vertex's normal,
-    lerped, not the face's), and their tangents for normal maps
-    (`compute_missing_model_tangents`).
+  - *Path tracing.* `pt_num_bounce_rays` and the specular weights are
+    ported (see above). Q2RTX also chooses each bounce ray between
+    diffuse and GGX's visible-normal sampling (`brdf.glsl`,
+    `ImportanceSampleGGX_VNDF`), where the port traces its own diffuse
+    rays and a reflected ray sampled from GGX's normal distribution.
+    Also: the models' tangents for normal maps
+    (`compute_missing_model_tangents`); their smooth normals are in.
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), less per-object motion vectors and
       blue noise.

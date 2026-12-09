@@ -94,7 +94,9 @@ REFRACT_ROW = FILTER_ROW + FILTER_ROWS
 TRANSPARENT_ROW = REFRACT_ROW + 1
 # the diffuse bounces (see Bounces)
 BOUNCE_ROW = TRANSPARENT_ROW + 2
-FRAME_ROWS = BOUNCE_ROW + 1
+# the specular sampling settings, two rows (see Specular)
+SPECULAR_ROW = BOUNCE_ROW + 1
+FRAME_ROWS = SPECULAR_ROW + 2
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -317,6 +319,86 @@ def _world_data(
     meshes: Sequence[WorldMesh],
     overrides: RtxMaterials | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """The meshes' surface records and the texel atlas."""
+    surfaces = _world_surfaces(read, bsp, meshes, overrides)
+    return surfaces.triangles, surfaces.texels
+
+
+@dataclass(slots=True)
+class SurfaceMaterials:
+    """What each texinfo puts in a surface record: its texture layout (rows 3
+    to 6), its texture axes over the texture's size (rows 1 and 2), its
+    radiance, and whether its light follows a light style."""
+
+    layouts: np.ndarray
+    axes: np.ndarray
+    radiance: np.ndarray
+    uses_styles: np.ndarray
+
+    def rows(
+        self,
+        material_indices: np.ndarray,
+        normals: np.ndarray,
+        light_styles: np.ndarray,
+        codes: np.ndarray,
+    ) -> np.ndarray:
+        """The surface records of triangles with these texinfos, normals,
+        light styles and Transparency codes."""
+        triangles = np.zeros((len(material_indices), SURFACE_VECTORS, 4), dtype="<f4")
+        triangles[:, 0, :3] = normals
+        triangles[:, 0, 3] = self.radiance[material_indices]
+        triangles[:, 1:3, :] = self.axes[material_indices]
+        triangles[:, 3:7, :] = self.layouts[material_indices]
+        styled = self.uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
+        triangles[styled, 4, 3] = light_styles[styled]
+        # A transparent surface keeps its Transparency code, negated, where an
+        # opaque one keeps its radiance: Q2RTX's transparent surfaces give no
+        # light.
+        transparent = codes != Transparency.NONE
+        triangles[transparent, 0, 3] = -codes[transparent].astype("<f4")
+        return triangles
+
+
+@dataclass(slots=True)
+class WorldSurfaces:
+    """The world's surface records, the texel atlas, and what is needed to
+    write a record again for another frame of an animated texture."""
+
+    triangles: np.ndarray
+    texels: np.ndarray
+    materials: SurfaceMaterials
+    material_indices: np.ndarray
+    light_styles: np.ndarray
+    codes: np.ndarray
+
+
+def texture_chain(bsp: Bsp, index: int) -> list[int]:
+    """The texinfos of an animated texture, from index along next_texinfo
+    back to it (Yamagi's Mod_LoadTexinfo counts its frames so). A texinfo
+    without a next is one frame; a chain that doesn't come back ends where
+    it would repeat."""
+    chain = [index]
+    following = int(bsp.texinfo[index]["next_texinfo"])
+    while 0 <= following < len(bsp.texinfo) and following not in chain:
+        chain.append(following)
+        following = int(bsp.texinfo[following]["next_texinfo"])
+    return chain
+
+
+def texture_chains(bsp: Bsp, indices: np.ndarray) -> list[int]:
+    """The texinfos of these, and every frame their animations reach."""
+    reached: dict[int, None] = {}
+    for index in indices:
+        reached.update(dict.fromkeys(texture_chain(bsp, int(index))))
+    return list(reached)
+
+
+def _world_surfaces(
+    read: Callable[[str], bytes],
+    bsp: Bsp,
+    meshes: Sequence[WorldMesh],
+    overrides: RtxMaterials | None = None,
+) -> WorldSurfaces:
     try:
         palette = load_palette(read("pics/colormap.pcx"))
     except FileNotFoundError:
@@ -344,7 +426,7 @@ def _world_data(
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
-    for index in np.unique(material_indices):
+    for index in texture_chains(bsp, np.unique(material_indices)):
         record = bsp.texinfo[index]
         name = record["texture"].decode("latin-1")
         if name not in loaded:
@@ -371,8 +453,10 @@ def _world_data(
         layout.view("<u4")[2, :3] = normal_desc
         layout[0, 3] = material.base_factor
         layout[2, 3] = material.bump_scale
+        # Q2RTX's get_material gives every surface a dielectric highlight
+        # (its specular_factor, roughness 1 without a normal map).
         layout[3] = (
-            material.specular_factor if normal_desc[1] or material.chrome else 0.0,
+            material.specular_factor,
             material.metalness_factor,
             material.roughness_override,
             material.chrome,
@@ -383,27 +467,20 @@ def _world_data(
             radiance[index] = material.default_radiance
         radiance[index] *= material.emissive_factor if light_desc[1] else 1.0
 
-    triangles = np.zeros((len(material_indices), SURFACE_VECTORS, 4), dtype="<f4")
-    triangles[:, 0, :3] = np.concatenate([mesh.normals for mesh in meshes])
-    triangles[:, 0, 3] = radiance[material_indices]
-    triangles[:, 1:3, :] = (
-        bsp.texinfo["vecs"][material_indices] / uv_dimensions[material_indices, :, None]
+    materials = SurfaceMaterials(
+        layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles
     )
-    triangles[:, 3:7, :] = layouts[material_indices]
     light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
-    animated = uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
-    triangles[animated, 4, 3] = light_styles[animated]
-    # A transparent surface keeps its Transparency code, negated, where an
-    # opaque one keeps its radiance: Q2RTX's transparent surfaces give no
-    # light.
     codes = np.concatenate([
         mesh.transparency if len(mesh.transparency) == len(mesh.indices)
         else np.zeros(len(mesh.indices), dtype=np.uint8)
         for mesh in meshes
     ])
-    transparent = codes != Transparency.NONE
-    triangles[transparent, 0, 3] = -codes[transparent].astype("<f4")
-    return triangles, np.concatenate(texels)
+    normals = np.concatenate([mesh.normals for mesh in meshes])
+    triangles = materials.rows(material_indices, normals, light_styles, codes)
+    return WorldSurfaces(
+        triangles, np.concatenate(texels), materials, material_indices, light_styles, codes
+    )
 
 
 def _water_normal_map(overrides: RtxMaterials | None) -> np.ndarray | None:
@@ -467,6 +544,44 @@ class Bounces:
 
     def write(self, frame: np.ndarray) -> None:
         frame[BOUNCE_ROW, :2] = bounce_rays(self.rays), max(1e-3, self.sun_range)
+
+
+@dataclass(frozen=True, slots=True)
+class Specular:
+    """Q2RTX's specular sampling settings, from direct_lighting.rgen,
+    indirect_lighting.rgen and asvgf_atrous.comp.
+
+    - direct_threshold (pt_direct_roughness_threshold): above this
+      roughness the lights' highlights are sampled from the lights, below
+      it only the reflected ray sees them; the two blend over 0.04.
+    - fake_threshold (pt_fake_roughness_threshold): above this roughness
+      the reflected ray fades out over 0.1, and the denoiser derives the
+      specular from the indirect diffuse spherical harmonics instead.
+    - anti_flicker (pt_specular_anti_flicker): fades rough reflections of
+      far surfaces.
+    - sun (pt_sun_specular): the scale of the sun's direct highlight.
+    - mis (pt_specular_mis): whether a sky light's highlight is shared
+      between the light's sample and the reflected ray by multiple
+      importance sampling, or left to the light's sample.
+    - ndf_trim (pt_ndf_trim): how much of GGX's visible normals the
+      reflected ray samples (0 to 1); less cuts off the long tail, which
+      is noise more than highlight."""
+
+    direct_threshold: float = 0.18
+    fake_threshold: float = 0.20
+    anti_flicker: float = 2.0
+    sun: float = 1.0
+    mis: bool = True
+    ndf_trim: float = 0.9
+
+    def write(self, frame: np.ndarray) -> None:
+        frame[SPECULAR_ROW] = (
+            max(0.02, min(1.0, self.direct_threshold)),
+            max(0.0, self.fake_threshold),
+            max(0.0, self.anti_flicker),
+            max(0.0, self.sun),
+        )
+        frame[SPECULAR_ROW + 1, :2] = float(self.mis), max(1e-3, min(1.0, self.ndf_trim))
 
 
 def bounce_rays(value: float) -> float:
@@ -623,10 +738,63 @@ def _history_mode(
 
 @dataclass(slots=True)
 class BrushInstance:
-    """Inline BSP model name and its Vulkan row-major transform."""
+    """Inline BSP model name, its Vulkan row-major transform, and its
+    entity's frame, which picks its animated textures' frames."""
 
     name: str
     transform: list[list[float]]
+    frame: int = 0
+
+
+@dataclass(slots=True)
+class AnimatedSurfaces:
+    """The triangles of one model that show one animated texture: its frames'
+    texinfos (the triangles' own first) and what else their records keep.
+    The world ("*0") animates with time, a brush model with its entity's
+    frame, as Yamagi's GL3_TextureAnimation."""
+
+    model: str
+    triangles: np.ndarray
+    chain: np.ndarray
+    normals: np.ndarray
+    light_styles: np.ndarray
+    codes: np.ndarray
+    step: int = 0
+
+    def rows(self, step: int, materials: SurfaceMaterials) -> np.ndarray:
+        """The triangles' records showing the chain's frame step."""
+        indices = np.full(len(self.triangles), self.chain[step])
+        return materials.rows(indices, self.normals, self.light_styles, self.codes)
+
+
+def texture_animations(
+    bsp: Bsp, surfaces: WorldSurfaces, parts: Sequence[tuple[str, int, int]]
+) -> list[AnimatedSurfaces]:
+    """The animated textures of each model's triangles; parts gives each
+    model's name and the start and count of its triangles."""
+    animations = []
+    for name, start, count in parts:
+        indices = surfaces.material_indices[start:start + count]
+        for texinfo in np.unique(indices):
+            chain = texture_chain(bsp, int(texinfo))
+            if len(chain) < 2:
+                continue
+            triangles = start + np.flatnonzero(indices == texinfo)
+            animations.append(AnimatedSurfaces(
+                name, triangles, np.asarray(chain),
+                surfaces.triangles[triangles, 0, :3],
+                surfaces.light_styles[triangles], surfaces.codes[triangles],
+            ))
+    return animations
+
+
+def animation_frames(time: float, brushes: Sequence[BrushInstance]) -> dict[str, int]:
+    """Each model's animation frame: Quake II steps the world's textures
+    twice a second (Yamagi's R_DrawWorld sets its entity's frame to time *
+    2), and a brush model's by its entity's frame."""
+    frames = {"*0": int(time * 2)}
+    frames.update((brush.name, brush.frame) for brush in brushes)
+    return frames
 
 
 class WorldTracer:
@@ -692,9 +860,11 @@ class WorldTracer:
                 if len(submodel.indices)
             }
         self.traces_transparent = trace_transparent
-        surfaces, texels = _world_data(
+        world_surfaces = _world_surfaces(
             read, bsp, [mesh, *meshes.values(), *transparent_meshes.values()], overrides
         )
+        surfaces, texels = world_surfaces.triangles, world_surfaces.texels
+        self.surface_materials = world_surfaces.materials
         self.water_normal_map = (0, 0, 0)
         water_codes = (Transparency.WATER, Transparency.SLIME,
                        Transparency.WATER + TRANSPARENCY_FLOWING,
@@ -794,7 +964,9 @@ class WorldTracer:
                  for name, submodel in (("*0", mesh), *meshes.items())]
         parts += [(name, submodel, TRANSPARENT_MASK)
                   for name, submodel in transparent_meshes.items()]
+        part_ranges = []
         for name, submodel, mask in parts:
+            part_ranges.append((name, offset, len(submodel.indices)))
             if offset >= SHADOW_ONLY_INSTANCE:
                 raise ValueError(
                     "BSP model surface offset exceeds the Vulkan instance index range"
@@ -817,6 +989,7 @@ class WorldTracer:
                 (acceleration_address(device, build.handle), offset, mask)
             )
             offset += len(submodel.indices)
+        self.texture_animations = texture_animations(bsp, world_surfaces, part_ranges)
         identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
         world_parts = self.brush_models.pop("*0")
         self.static_instances = b"".join(
@@ -1323,6 +1496,37 @@ class WorldTracer:
             self.alias_surface_data = surface_data
         return b"".join(instances), tuple(changed), clusters
 
+    def _animate_textures(self, time: float, brushes: Sequence[BrushInstance]) -> None:
+        """Write the records of the animated textures whose frame changed:
+        Q2RTX's animate_materials.comp steps them on the GPU, here their
+        rows are written again."""
+        frames = animation_frames(time, brushes)
+        writes = []
+        for animation in self.texture_animations:
+            frame = frames.get(animation.model)
+            if frame is None:
+                continue
+            step = frame % len(animation.chain)
+            if step == animation.step:
+                continue
+            animation.step = step
+            rows = animation.rows(step, self.surface_materials)
+            if self.surface_stride < SURFACE_ROWS:
+                rows = stock_rows(rows)
+            writes.append((animation.triangles, rows))
+        if not writes:
+            return
+        record_bytes = self.surface_stride * 16
+        with self.world.mapped() as mapped:
+            for triangles, rows in writes:
+                # one write per run of consecutive triangles
+                breaks = np.flatnonzero(np.diff(triangles) != 1) + 1
+                runs = zip(np.split(triangles, breaks), np.split(rows, breaks), strict=True)
+                for run, run_rows in runs:
+                    start = FRAME_BYTES + int(run[0]) * record_bytes
+                    data = run_rows.tobytes()
+                    mapped[start:start + len(data)] = data
+
     def _brush_data(self, brushes: Sequence[BrushInstance]) -> bytes:
         key = tuple(
             (
@@ -1424,13 +1628,15 @@ class WorldTracer:
         denoiser: Denoiser | None = None,
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
+        specular: Specular | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
         gives the filter's settings (Q2RTX's defaults if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
         None), when the tracer traces them. bounces sets the indirect
-        lighting (Q2RTX's defaults if None)."""
+        lighting and specular the specular sampling (Q2RTX's defaults if
+        None)."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -1446,6 +1652,7 @@ class WorldTracer:
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
+        self._animate_textures(sky_time, brushes)
         frame = _frame_data(camera, self.width, self.height, lights, preview_lamp)
         frame[HISTORY_ROW, 1] = denoise
         frame[MATERIAL_ROW, 0] = self.has_normal_maps
@@ -1467,6 +1674,7 @@ class WorldTracer:
         if tone_curve is not None:
             tone_curve.write(frame, 0.0)
         (bounces or Bounces()).write(frame)
+        (specular or Specular()).write(frame)
         if self.traces_transparent:
             (refraction or Refraction()).write(
                 frame, sky_time, camera_medium(self.bsp, camera.origin)

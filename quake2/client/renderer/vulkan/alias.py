@@ -207,9 +207,8 @@ def alias_surfaces(
     surfaces[:, 4, :3].view("<u4")[:] = texture.emissive
     surfaces[:, 5, :3].view("<u4")[:] = texture.normal
     surfaces[:, 5, 3] = material.bump_scale
-    surfaces[:, SPECULAR_ROW, 0] = (
-        material.specular_factor if texture.normal[1] or material.chrome else 0.0
-    )
+    # Q2RTX's get_material: every surface has a dielectric highlight.
+    surfaces[:, SPECULAR_ROW, 0] = material.specular_factor
     surfaces[:, SPECULAR_ROW, 1] = material.metalness_factor
     surfaces[:, SPECULAR_ROW, 2] = material.roughness_override
     surfaces[:, SPECULAR_ROW, 3] = float(material.chrome)

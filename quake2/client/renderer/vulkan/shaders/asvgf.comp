@@ -25,9 +25,8 @@
 //
 // Where Q2RTX packs channels as RGBE with a storage scale, this stores half
 // floats, which cover the port's unscaled range. Q2RTX jitters the a-trous
-// taps with a blue noise texture; this uses a hash. Q2RTX's weapon flag,
-// transparency overlay and SH-derived "fake" specular have no counterpart
-// in the port's tracer.
+// taps with a blue noise texture; this uses a hash. Q2RTX's weapon flag
+// and transparency overlay have no counterpart in the port's tracer.
 
 layout(constant_id = 1) const int PASS = 0;
 const int GRADIENT_REPROJECT = 0;
@@ -66,6 +65,13 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 previous_light_styles[64];
     // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.
     vec4 filter_settings[7];
+    // The rest of world.comp's rows: the fake specular reads the bounce
+    // and specular settings.
+    vec4 refraction;
+    uvec4 water_normal_map;
+    uvec4 transparent_world;
+    vec4 bounce_settings;
+    vec4 specular_settings[2];
 };
 
 // The traced frame (binding 8) and the previous one (binding 9). Rows 0 to 3
@@ -958,6 +964,72 @@ void write_output(ivec2 ipos, int index, vec3 radiance, float plane_depth) {
     pixels[index] = packUnorm4x8(vec4(display_color, 1.0));
 }
 
+// The camera ray through a field pixel's screen pixel, from the eye, as
+// Q2RTX's view direction.
+vec3 view_direction(ivec2 ipos) {
+    ivec2 pixel = checker_to_flat(ipos, field_swap(false));
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+    return normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+}
+
+// Q2RTX's GGX_times_NdotL (brdf.glsl), with view from the eye.
+vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 f0) {
+    vec3 half_vector = normalize(light - view);
+    float no_l = max(0.0, dot(normal, light));
+    float vo_h = max(0.0, -dot(view, half_vector));
+    if (no_l <= 0.0 || vo_h <= 0.0) {
+        return vec3(0.0);
+    }
+    float no_v = max(0.0, -dot(normal, view));
+    float no_h = clamp(dot(normal, half_vector), 0.0, 1.0);
+    float alpha_squared = pow(roughness, 4.0);
+    float visibility = no_l / (no_l + sqrt(alpha_squared + (1.0 - alpha_squared) * no_l * no_l))
+                     / (no_v + sqrt(alpha_squared + (1.0 - alpha_squared) * no_v * no_v));
+    float peak = pow(max(roughness, 0.02), 4.0);
+    float denominator = no_h * no_h * peak + 1.0 - no_h * no_h;
+    float distribution = peak / (3.1415927 * denominator * denominator);
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vo_h, 5.0);
+    return clamp(fresnel, 0.0, 1.0) * (distribution * visibility);
+}
+
+// Q2RTX's fake specular (asvgf_atrous.comp): above
+// pt_fake_roughness_threshold world.comp's reflected ray fades out, and the
+// rough specular is derived here from the filtered indirect diffuse light,
+// as a highlight towards the spherical harmonics' dominant direction. Where
+// that direction is weak the surface is taken as rougher, so the highlight
+// spreads. Q2RTX does it only when the bounce light is traced.
+vec3 fake_specular(ivec2 ipos, int index, SH lf, float roughness, vec3 f0) {
+    float threshold = specular_settings[0].y;
+    if (bounce_settings.x < 0.5 || threshold >= 1.0 || lf.shY.w <= 0.0) {
+        return vec3(0.0);
+    }
+    float weight = smoothstep(threshold, threshold + 0.1, roughness);
+    if (weight <= 0.0) {
+        return vec3(0.0);
+    }
+    vec3 view = view_direction(ipos);
+    vec3 normal = normal_at(index);
+    vec3 incoming = lf.shY.xyz / lf.shY.w * (0.282095 / 0.488603);
+    float directionality = length(incoming);
+    float scale = 1.0;
+    if (directionality >= 1.0) {
+        incoming /= directionality;
+    } else {
+        incoming = mix(reflect(view, normal), incoming / (directionality + 1e-6),
+                       vec3(directionality));
+        roughness = mix(1.0, roughness, directionality * directionality * directionality);
+        scale = pow(roughness + 1.0, 3.0);
+    }
+    // Q2RTX's SH_to_irradiance: the harmonics' colour.
+    float y = lf.shY.w / 0.282095;
+    float t = y - lf.CoCg.y * 0.5;
+    float g = lf.CoCg.y + t;
+    float b = t - lf.CoCg.x * 0.5;
+    vec3 color = max(vec3(b + lf.CoCg.x, g, b), vec3(0.0));
+    return color * weight * scale * ggx_times_cosine(view, incoming, normal, roughness, f0);
+}
+
 // asvgf_atrous.comp: the variance-guided a-trous filter for HF and SPEC.
 // The last iteration composites the image.
 void atrous(ivec2 ipos, int iteration) {
@@ -1079,8 +1151,10 @@ void atrous(ivec2 ipos, int iteration) {
         vec3 diffuse = projected_lf * flt_scale_lf + filtered_hf * flt_scale_hf;
         vec3 reflected = vec3(0.0);
         if (specular.w >= 0.0) {
-            reflected = filtered_spec * flt_scale_spec
-                        * max(vec3(0.01), base_reflectivity(emission));
+            vec3 f0 = base_reflectivity(emission);
+            reflected = (filtered_spec * max(vec3(0.01), f0)
+                         + fake_specular(ipos, index, filtered_lf, specular.w, f0))
+                        * flt_scale_spec;
         }
         vec3 surface = flt_fixed_albedo != 0.0 ? vec3(flt_fixed_albedo) : albedo.rgb;
         radiance = emission.rgb + reflected + surface * (diffuse + albedo.w);

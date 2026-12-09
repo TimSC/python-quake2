@@ -64,6 +64,7 @@ from quake2.client.renderer.vulkan.world import (
     Bounces,
     Denoiser,
     Refraction,
+    Specular,
     SunLight,
     ToneCurve,
 )
@@ -170,6 +171,13 @@ CVARS = (
     # as Q2RTX's), and the range of the sun's bounce light.
     ("num_bounce_rays", "pt_num_bounce_rays", "1", CVAR_ARCHIVE),
     ("sun_bounce_range", "pt_sun_bounce_range", "2000", 0),
+    # Q2RTX's specular sampling (see world.Specular).
+    ("direct_roughness_threshold", "pt_direct_roughness_threshold", "0.18", 0),
+    ("fake_roughness_threshold", "pt_fake_roughness_threshold", "0.20", 0),
+    ("specular_anti_flicker", "pt_specular_anti_flicker", "2", 0),
+    ("sun_specular", "pt_sun_specular", "1.0", 0),
+    ("specular_mis", "pt_specular_mis", "1", 0),
+    ("ndf_trim", "pt_ndf_trim", "0.9", 0),
 )
 
 
@@ -237,6 +245,12 @@ class VkptCvars:
     water_density: Any = None
     num_bounce_rays: Any = None
     sun_bounce_range: Any = None
+    direct_roughness_threshold: Any = None
+    fake_roughness_threshold: Any = None
+    specular_anti_flicker: Any = None
+    sun_specular: Any = None
+    specular_mis: Any = None
+    ndf_trim: Any = None
     flt_enable: Any = None
     flt_antilag_hf: Any = None
     flt_antilag_lf: Any = None
@@ -1042,6 +1056,14 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 refraction=Refraction(int(cvars.reflect_refract.value),
                                       max(0.0, cvars.water_density.value)),
                 bounces=Bounces(cvars.num_bounce_rays.value, cvars.sun_bounce_range.value),
+                specular=Specular(
+                    cvars.direct_roughness_threshold.value,
+                    cvars.fake_roughness_threshold.value,
+                    cvars.specular_anti_flicker.value,
+                    cvars.sun_specular.value,
+                    cvars.specular_mis.value != 0,
+                    cvars.ndf_trim.value,
+                ),
                 weapon=ViewWeapon(cvars.r_gunfov.value, int(cvars.hand.value)),
             )
         except (ValueError, VulkanDeviceError) as error:

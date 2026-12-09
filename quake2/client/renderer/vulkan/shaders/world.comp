@@ -45,6 +45,11 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     uvec4 transparent_world;
     // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range.
     vec4 bounce_settings;
+    // Q2RTX's specular settings (world.py's Specular):
+    // pt_direct_roughness_threshold, pt_fake_roughness_threshold,
+    // pt_specular_anti_flicker and pt_sun_specular; then pt_specular_mis
+    // and pt_ndf_trim.
+    vec4 specular_settings[2];
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -680,9 +685,12 @@ vec3 sky_with_sun(vec3 direction) {
     return incident;
 }
 
-vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
+// A direction to a random point on the sun's disk, if the sun shines on the
+// point from there.
+bool sun_sample(vec3 point, vec3 normal, vec3 geometric, inout uint seed, out vec3 direction) {
+    direction = normal;
     if (sun_direction_radius.w == 0.0) {
-        return vec3(0.0);
+        return false;
     }
     vec3 center = sun_direction_radius.xyz;
     float cos_theta = mix(sun_direction_radius.w, 1.0, sample_random(seed));
@@ -690,14 +698,18 @@ vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
     float phi = 6.2831853 * sample_random(seed);
     vec3 axis = abs(center.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 tangent = normalize(cross(axis, center));
-    vec3 direction = center * cos_theta + radius *
-                     (tangent * cos(phi) + cross(center, tangent) * sin(phi));
+    direction = center * cos_theta + radius *
+                (tangent * cos(phi) + cross(center, tangent) * sin(phi));
+    return dot(normal, direction) > 0.0 && dot(geometric, direction) > 0.0 &&
+           !occluded(point + geometric * 0.125, direction, 16384.0);
+}
 
-    float cosine = dot(normal, direction);
-    if (cosine <= 0.0 || dot(geometric, direction) <= 0.0 ||
-        occluded(point + geometric * 0.125, direction, 16384.0)) {
+vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
+    vec3 direction;
+    if (!sun_sample(point, normal, geometric, seed, direction)) {
         return vec3(0.0);
     }
+    float cosine = dot(normal, direction);
     // Diffuse Lambert BRDF; the sun color represents irradiance integrated over the disk.
     return (cosine / 3.1415927) * sun_color_bounce.rgb;
 }
@@ -844,10 +856,13 @@ float light_mass(int row, vec3 point, vec3 normal) {
     return max(0.0, solid_angle - 1e-5) * abs(tail.y) * polygon_style(tail, gradient_sample);
 }
 
+// solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.
 vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
-                          inout uint seed, out vec3 direction, out bool sky_light) {
+                          inout uint seed, out vec3 direction, out bool sky_light,
+                          out float solid_angle) {
     direction = normal;
     sky_light = false;
+    solid_angle = 0.0;
     if (cluster < 0) {
         return vec3(0.0);
     }
@@ -892,6 +907,7 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
     vec4 tail = light_polygons[row + 3];
     mat3 directions = light_directions(row, point);
     float angle = polygon_solid_angle(directions);
+    solid_angle = angle;
     float u = sample_random(seed);
     float v = sample_random(seed);
     direction = sample_spherical_triangle(directions, angle, vec2(u, v));
@@ -925,8 +941,9 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
 vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
     vec3 direction;
     bool sky_light;
+    float solid_angle;
     vec3 incident = sample_polygon_light(point, normal, geometric, cluster, seed,
-                                         direction, sky_light);
+                                         direction, sky_light, solid_angle);
     return incident * max(0.0, dot(normal, direction)) / 3.1415927;
 }
 
@@ -989,8 +1006,8 @@ bool polygon_emitter(int surface) {
 
 // Q2RTX's sun_attenuation: the sun's bounce light fades out towards
 // pt_sun_bounce_range, which keeps distant sunlit hits from adding noise.
-float sun_bounce_attenuation(float distance) {
-    float range = distance / bounce_settings.y;
+float sun_bounce_attenuation(float distance, float range) {
+    range = distance / max(range, 1e-3);
     float fade = clamp(1.0 - range * range * range * range, 0.0, 1.0);
     return fade * fade;
 }
@@ -1038,7 +1055,7 @@ vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int 
             light += polygon_lighting(point, normal, geometric, cluster, seed)
                    + dynamic_lighting(point, normal, geometric, SOLID_ANGLE_BOUNCE);
         }
-        float sun_fade = sun_bounce_attenuation(distance);
+        float sun_fade = sun_bounce_attenuation(distance, bounce_settings.y);
         if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
             light += sun_color_bounce.w * sun_fade
                    * sun_lighting(point, normal, geometric, seed);
@@ -1048,8 +1065,77 @@ vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int 
     return incoming;
 }
 
+// Q2RTX's direct_specular_weight: above pt_direct_roughness_threshold the
+// lights' highlights come from sampling the lights, below it from the
+// reflected ray, blended over 0.04 of roughness.
 float direct_specular_weight(float roughness) {
-    return smoothstep(0.16, 0.20, roughness);
+    float threshold = specular_settings[0].x;
+    return smoothstep(threshold - 0.02, threshold + 0.02, roughness);
+}
+
+// Q2RTX's fake_specular_weight: above pt_fake_roughness_threshold the
+// reflected ray fades out over 0.1 of roughness, and the denoiser derives
+// the rough specular from the indirect diffuse light instead (asvgf.comp).
+float fake_specular_weight(float roughness) {
+    float threshold = specular_settings[0].y;
+    return smoothstep(threshold, threshold + 0.1, roughness);
+}
+
+// Q2RTX's indirect_specular_weight: what the reflected ray keeps of what
+// it sees, besides the polygon lights. pt_specular_anti_flicker fades the
+// rough reflections of far surfaces, whose few samples flicker.
+float indirect_specular_weight(float roughness, float distance) {
+    float cone = distance * roughness;
+    return (1.0 - fake_specular_weight(roughness))
+           / max(1.0, cone * specular_settings[0].z * 0.01);
+}
+
+// Q2RTX's GGX_times_NdotL (brdf.glsl), with view pointing to the viewer:
+// the GGX BRDF times the light's cosine. noh_offset widens the peak, for
+// the sun's disk.
+vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 f0,
+                      float noh_offset) {
+    vec3 half_vector = normalize(light + view);
+    float no_l = max(0.0, dot(normal, light));
+    float vo_h = max(0.0, dot(view, half_vector));
+    if (no_l <= 0.0 || vo_h <= 0.0) {
+        return vec3(0.0);
+    }
+    float no_v = max(0.0, dot(normal, view));
+    float no_h = clamp(dot(normal, half_vector) + noh_offset, 0.0, 1.0);
+    float alpha_squared = pow(roughness, 4.0);
+    // Smith's G over 4 NoV NoL: the cosine and the 4 NoV cancel.
+    float visibility = no_l / (no_l + sqrt(alpha_squared + (1.0 - alpha_squared) * no_l * no_l))
+                     / (no_v + sqrt(alpha_squared + (1.0 - alpha_squared) * no_v * no_v));
+    float peak = pow(max(roughness, 0.02), 4.0);
+    float denominator = no_h * no_h * peak + 1.0 - no_h * no_h;
+    float distribution = peak / (3.1415927 * denominator * denominator);
+    return schlick(f0, vo_h) * (distribution * visibility);
+}
+
+// Q2RTX's ImportanceSampleGGX_VNDF_PDF: the density with which the
+// reflected ray goes towards light.
+float ggx_sample_density(float roughness, vec3 normal, vec3 view, vec3 light) {
+    vec3 half_vector = normalize(light + view);
+    float no_h = clamp(dot(normal, half_vector), 0.0, 1.0);
+    float vo_h = clamp(dot(view, half_vector), 0.0, 1.0);
+    float alpha_squared = pow(roughness, 4.0);
+    float denominator = no_h * no_h * alpha_squared + 1.0 - no_h * no_h;
+    float distribution = alpha_squared / (3.1415927 * denominator * denominator);
+    return vo_h > 0.0 ? distribution / (4.0 * vo_h) : 0.0;
+}
+
+// Q2RTX's pt_specular_mis: how much of a sky light's highlight its light
+// sample takes, by the balance heuristic between that sample (its density
+// is one over the triangle's solid angle) and the reflected ray. Without
+// it the light sample takes it all.
+float sky_light_share(float roughness, vec3 normal, vec3 view, vec3 light, float solid_angle) {
+    if (specular_settings[1].x == 0.0) {
+        return 1.0;
+    }
+    float light_density = 1.0 / max(solid_angle, 1e-8);
+    float ray_density = ggx_sample_density(max(roughness, 0.01), normal, view, light);
+    return clamp(light_density / (light_density + ray_density), 0.0, 1.0);
 }
 
 vec3 specular_polygon_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric,
@@ -1062,11 +1148,17 @@ vec3 specular_polygon_lighting(int cluster, vec3 point, vec3 normal, vec3 geomet
     }
     vec3 direction;
     bool sky_light;
+    float solid_angle;
     vec3 incident = sample_polygon_light(point, normal, geometric, cluster, seed,
-                                         direction, sky_light);
+                                         direction, sky_light, solid_angle);
     float no_l = dot(normal, direction);
-    if (sky_light || no_l <= 0.0 || !any(greaterThan(incident, vec3(0.0)))) {
+    if (no_l <= 0.0 || !any(greaterThan(incident, vec3(0.0)))) {
         return vec3(0.0);
+    }
+    if (sky_light) {
+        // Q2RTX shares the sky's highlight with the reflected ray, which
+        // sees the sky through the same opening (reflected_lighting).
+        blend *= sky_light_share(roughness, normal, view, direction, solid_angle);
     }
     vec3 half_vector = normalize(view + direction);
     float no_h = max(0.0, dot(normal, half_vector));
@@ -1078,37 +1170,112 @@ vec3 specular_polygon_lighting(int cluster, vec3 point, vec3 normal, vec3 geomet
     return incident * weight * schlick(f0, max(0.0, dot(view, half_vector)));
 }
 
-vec3 reflected_lighting(vec3 point, vec3 geometric, vec3 direction, float roughness, inout uint seed) {
+// Q2RTX's get_sunlight specular: the sun's highlight, GGX towards the
+// sun's centre with the peak widened by its disk (NoH_offset), scaled by
+// pt_sun_specular. The reflected ray sees the sky without the sun, so the
+// highlight comes from here alone, at any roughness.
+vec3 sun_specular(vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0, float roughness,
+                  inout uint seed) {
+    if (specular_settings[0].w <= 0.0) {
+        return vec3(0.0);
+    }
+    vec3 direction;
+    if (!sun_sample(point, normal, geometric, seed, direction)) {
+        return vec3(0.0);
+    }
+    float cos_half = sun_direction_radius.w;
+    float tan_half_squared = (1.0 - cos_half * cos_half) / max(cos_half * cos_half, 1e-6);
+    return sun_color_bounce.rgb * specular_settings[0].w
+           * ggx_times_cosine(view, sun_direction_radius.xyz, normal, roughness, f0,
+                              0.5 * tan_half_squared);
+}
+
+// Where a ray from point that left the map goes through one of the
+// cluster's sky lights: that triangle's solid angle and distance, or a
+// zero solid angle. Q2RTX's ray hits the sky triangle itself and learns
+// this from it; here the sky is where rays miss, so the cluster's sky
+// lights are searched.
+vec2 sky_light_crossing(int cluster, vec3 point, vec3 direction) {
+    if (cluster < 0) {
+        return vec2(0.0);
+    }
+    for (int index = cluster_offsets[cluster]; index < cluster_offsets[cluster + 1]; index++) {
+        int row = light_list[index] * LIGHT_POLY_VEC4S;
+        if (light_polygons[row + 3].y >= 0.0) {
+            continue;
+        }
+        mat3 directions = light_directions(row, point);
+        // Inside the spherical triangle: on the inner side of its three edges.
+        float orientation = dot(cross(directions[0], directions[1]), directions[2]);
+        if (orientation * dot(cross(directions[0], directions[1]), direction) < 0.0 ||
+            orientation * dot(cross(directions[1], directions[2]), direction) < 0.0 ||
+            orientation * dot(cross(directions[2], directions[0]), direction) < 0.0) {
+            continue;
+        }
+        vec3 a = light_polygons[row].xyz;
+        vec3 plane = cross(light_polygons[row + 1].xyz - a, light_polygons[row + 2].xyz - a);
+        float along = dot(plane, direction);
+        float distance = abs(along) > 1e-8 ? dot(plane, a - point) / along : 0.0;
+        return vec2(polygon_solid_angle(directions), max(0.0, distance));
+    }
+    return vec2(0.0);
+}
+
+// What Q2RTX's specular ray (indirect_lighting.rgen) adds: the sky without
+// the sun, the emission of surfaces that aren't polygon lights, and the
+// hit's diffuse lighting, all faded by indirect_specular_weight; and the
+// polygon lights' emission where light sampling doesn't take it
+// (direct_specular_weight). A sky light's share is split with its light
+// sample (sky_light_share).
+vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, vec3 view,
+                        vec3 direction, float roughness, inout uint seed) {
+    float direct_weight = direct_specular_weight(roughness);
+    if (fake_specular_weight(roughness) >= 1.0 && direct_weight >= 1.0) {
+        // Nothing it sees would count.
+        return vec3(0.0);
+    }
     float distance;
-    vec3 local_point, normal, hit_geometric;
+    vec3 local_point, hit_normal, hit_geometric;
     vec3 origin = point + geometric * 0.125;
     int hit_cluster;
-    int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
-                    hit_geometric, hit_cluster);
+    int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point,
+                    hit_normal, hit_geometric, hit_cluster);
     if (hit == MISS) {
-        return sky_with_sun(direction);
+        vec2 crossing = sky_light_crossing(cluster, point, direction);
+        float weight = indirect_specular_weight(roughness, crossing.y);
+        if (crossing.x > 0.0) {
+            weight *= 1.0 - direct_weight
+                * sky_light_share(roughness, normal, view, direction, crossing.x);
+        }
+        return sky(direction) * weight;
     }
     if (hit == SHADOW_ONLY_HIT) {
         return vec3(0.0);
     }
+    float weight = indirect_specular_weight(roughness, distance);
     vec3 hit_point = origin + direction * distance;
     vec3 base = albedo(hit, local_point);
-    vec3 emission = emitted_color(hit, local_point, base);
-    // Q2RTX selects between light sampling and GGX sampling for explicit
-    // emitters. Otherwise the same emissive hit contributes through both.
-    float emission_weight = polygon_emitter(hit)
-                          ? 1.0 - direct_specular_weight(roughness)
-                          : 1.0 / max(1.0, distance * roughness * 0.02);
-    emission *= emission_weight * sqrt(max(0.0, -dot(direction, normal)));
-    vec3 light = polygon_lighting(hit_point, normal, hit_geometric, hit_cluster, seed)
-               + dynamic_lighting(hit_point, normal, hit_geometric, SOLID_ANGLE_BOUNCE)
-               + sun_lighting(hit_point, normal, hit_geometric, seed);
+    vec3 emission = emitted_color(hit, local_point, base)
+                  * (polygon_emitter(hit) ? 1.0 - direct_weight : weight)
+                  * sqrt(max(0.0, -dot(direction, hit_normal)));
+    if (weight <= 0.0) {
+        return emission;
+    }
+    vec3 light = polygon_lighting(hit_point, hit_normal, hit_geometric, hit_cluster, seed)
+               + dynamic_lighting(hit_point, hit_normal, hit_geometric, SOLID_ANGLE_BOUNCE);
+    // Q2RTX's sun_attenuation, over a range that shrinks with roughness.
+    float sun_fade = sun_bounce_attenuation(distance,
+                                            bounce_settings.y * (1.0 - sqrt(roughness)));
+    if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
+        light += sun_color_bounce.w * sun_fade
+               * sun_lighting(hit_point, hit_normal, hit_geometric, seed);
+    }
     if (bounce_settings.x >= 2.0) {
         // Q2RTX's second bounce goes on from the reflection's hit too.
         light += bounce_lighting(hit_point, hit_geometric, cosine_direction(hit_geometric, seed),
                                  1, 1, seed);
     }
-    return emission + base * max(vec3(0.0), light);
+    return emission + weight * base * max(vec3(0.0), light);
 }
 
 // the camera's: the angle between pixels, and the primary hit's footprint width
@@ -1116,6 +1283,33 @@ float pixel_angle = 0.0;
 // The primary surface's specular base reflectivity, by which the denoiser
 // divides its specular lighting.
 vec3 surface_f0 = vec3(0.04);
+
+// Q2RTX's ImportanceSampleGGX_VNDF (brdf.glsl, after Heitz, "Sampling the
+// GGX Distribution of Visible Normals", 2018): a microfacet normal as the
+// viewer sees them, so the reflected ray never goes below the surface's
+// horizon as often. pt_ndf_trim cuts off the distribution's long tail.
+vec3 visible_normal(vec3 normal, vec3 view, float roughness, inout uint seed) {
+    float alpha = roughness * roughness;
+    vec3 axis = abs(normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 tangent = normalize(cross(axis, normal));
+    vec3 bitangent = cross(normal, tangent);
+    vec3 local_view = vec3(dot(view, tangent), dot(view, bitangent), dot(view, normal));
+    vec3 stretched = normalize(vec3(alpha * local_view.xy, local_view.z));
+    float length_squared = dot(stretched.xy, stretched.xy);
+    vec3 t1 = length_squared > 0.0
+            ? vec3(-stretched.y, stretched.x, 0.0) * inversesqrt(length_squared)
+            : vec3(1.0, 0.0, 0.0);
+    vec3 t2 = cross(stretched, t1);
+    float radius = sqrt(sample_random(seed) * specular_settings[1].y);
+    float phi = 6.2831853 * sample_random(seed);
+    float p1 = radius * cos(phi);
+    float p2 = radius * sin(phi);
+    float blend = 0.5 * (1.0 + stretched.z);
+    p2 = (1.0 - blend) * sqrt(1.0 - p1 * p1) + blend * p2;
+    vec3 hemisphere = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * stretched;
+    vec3 local = normalize(vec3(alpha * hemisphere.xy, max(0.0, hemisphere.z)));
+    return normalize(tangent * local.x + bitangent * local.y + normal * local.z);
+}
 
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
@@ -1152,40 +1346,28 @@ vec4 reflect_material(
     }
     diffuse_color *= (1.0 - metallic) * (1.0 - schlick(f0, no_v));
 
-    // Sample one microfacet from the GGX distribution. For smooth materials
-    // use the geometric mirror direction without adding sample noise.
-    vec3 half_vector = normal;
-    float alpha_squared = pow(roughness, 4.0);
-    if (roughness > 0.05) {
-        float sample_u = sample_random(seed);
-        float phi = 6.2831853 * sample_random(seed);
-        float cos_theta = sqrt((1.0 - sample_u) / (1.0 + (alpha_squared - 1.0) * sample_u));
-        float sin_theta = sqrt(max(0.0, 1.0 - cos_theta * cos_theta));
-        vec3 axis = abs(normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
-        vec3 tangent = normalize(cross(axis, normal));
-        half_vector = normalize(normal * cos_theta + tangent * (sin_theta * cos(phi))
-                              + cross(normal, tangent) * (sin_theta * sin(phi)));
-    }
-
+    vec3 half_vector = visible_normal(normal, view, roughness, seed);
     float vo_h = dot(view, half_vector);
     vec3 direction = reflect(-view, half_vector);
     float no_l = dot(normal, direction);
     vec3 direct = specular_dynamic_lighting(point, normal, geometric, view, f0, no_v, roughness);
     direct += specular_polygon_lighting(cluster, point, normal, geometric, view, f0,
                                         no_v, roughness, seed);
+    direct += sun_specular(point, normal, geometric, view, f0, roughness, seed);
     if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
         return vec4(max(direct, vec3(0.0)), roughness);
     }
-    // GGX BRDF times cosine, divided by the reflected-ray sampling density.
-    float weight = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared)
-                 * vo_h / max(1e-4, no_v * dot(normal, half_vector));
+    // Q2RTX's estimator for a visible-normal sample: the GGX BRDF times the
+    // cosine over the sample's density is F * G1(NoL).
+    float weight = ggx_visibility(no_l, pow(roughness, 4.0));
     if (bounce_settings.x < 1.0) {
         // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1.
         return vec4(max(direct, vec3(0.0)), roughness);
     }
     cone_spread = pixel_angle + roughness * roughness;
-    vec3 radiance = reflected_lighting(point, geometric, direction, roughness, seed);
-    return vec4(max(direct + radiance * schlick(f0, vo_h) * min(weight, 4.0), vec3(0.0)), roughness);
+    vec3 radiance = reflected_lighting(cluster, point, normal, geometric, view, direction,
+                                       roughness, seed);
+    return vec4(max(direct + radiance * schlick(f0, vo_h) * weight, vec3(0.0)), roughness);
 }
 
 

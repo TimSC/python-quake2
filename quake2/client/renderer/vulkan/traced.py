@@ -43,6 +43,7 @@ from quake2.client.renderer.vulkan.world import (
     Denoiser,
     PreviewCamera,
     Refraction,
+    Specular,
     SunLight,
     ToneCurve,
     WorldTracer,
@@ -79,7 +80,7 @@ def brush_instance(entity: Entity, name: str) -> BrushInstance:
     pitch, yaw, roll = entity.angles
     matrix = rotation_zyx(yaw, pitch, roll)
     matrix[3, :3] = entity.origin
-    return BrushInstance(name, matrix.T[:3].tolist())
+    return BrushInstance(name, matrix.T[:3].tolist(), entity.frame)
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +394,7 @@ class TracedWorld:
         denoiser: Denoiser | None = None,
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
+        specular: Specular | None = None,
         weapon: ViewWeapon | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
@@ -428,4 +430,5 @@ class TracedWorld:
             denoiser=denoiser,
             refraction=refraction,
             bounces=bounces,
+            specular=specular,
         )
