@@ -65,7 +65,7 @@ def test_trace_frame_matches_shader_layout() -> None:
     camera = PreviewCamera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0))
     light = DynamicLight(np.array([4.0, 5.0, 6.0]), np.array([1.0, 0.5, 0.0]), 200.0)
 
-    frame = _frame_data(camera, 320, 240, [light])
+    frame = _frame_data(camera, 320, 240, [light], preview_lamp=False)
 
     assert frame.nbytes == FRAME_BYTES
     np.testing.assert_array_equal(

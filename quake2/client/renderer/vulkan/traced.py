@@ -94,13 +94,13 @@ class TracedWorld:
     palette: Any
     notexture: Any
 
-    def init_traced_world(self) -> None:
+    def init_traced_world(self, *, scale_default: str = "50") -> None:
         self.device: ComputeDevice | None = None
         self.map_resources = ExitStack()
         self.tracer: WorldTracer | None = None
         self.traced_brushes: set[int] = set()
         cvar_get = self.ri.cvar_get
-        self.trace_scale: Cvar = cvar_get("rtx_scale", "50", CVAR_ARCHIVE)
+        self.trace_scale: Cvar = cvar_get("rtx_scale", scale_default, CVAR_ARCHIVE)
         self.denoise: Cvar = cvar_get("rtx_denoise", "1", CVAR_ARCHIVE)
         self.upscale: Cvar = cvar_get("rtx_upscale", "0", CVAR_ARCHIVE)
         self.reflections: Cvar = cvar_get("rtx_reflections", "1", CVAR_ARCHIVE)
@@ -342,6 +342,7 @@ class TracedWorld:
         sun: SunLight | None = None, exposure: float = 0.0, auto_exposure: bool = False,
         exposure_percentiles: tuple[float, float] = (70.0, 90.0),
         lightstyles: Sequence[LightStyle] | None = None,
+        preview_lamp: bool = True,
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
     ) -> None:
@@ -365,6 +366,7 @@ class TracedWorld:
             auto_exposure=auto_exposure,
             exposure_percentiles=exposure_percentiles,
             lightstyles=lightstyles,
+            preview_lamp=preview_lamp,
             bloom=bloom,
             tone_curve=tone_curve,
         )

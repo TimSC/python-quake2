@@ -58,22 +58,77 @@ class PortalLights:
 
 
 @dataclass(slots=True)
+class EmissiveRegion:
+    """The glowing rectangle in one repeat of an emissive texture."""
+
+    minimum: np.ndarray
+    maximum: np.ndarray
+    color: np.ndarray
+
+
+def emissive_region(pixels: np.ndarray) -> EmissiveRegion | None:
+    """Extract Q2RTX's normalized UV bounds and mean linear light color."""
+    rgb = pixels[..., :3]
+    height, width = rgb.shape[:2]
+    ys, xs = np.nonzero(np.any(rgb, axis=2))
+    if not len(xs):
+        return None
+    minimum = np.array([xs.min(), ys.min()])
+    maximum = np.array([xs.max() + 1, ys.max() + 1])
+    bounds = rgb[minimum[1]:maximum[1], minimum[0]:maximum[0]].astype(np.float32) / 255
+    linear = np.where(bounds < 0.04045, bounds / 12.92, ((bounds + 0.055) / 1.055) ** 2.4)
+    color = np.maximum(linear - 0.001, 0).mean(axis=(0, 1))
+    size = np.array([width, height])
+    return EmissiveRegion(minimum / size, maximum / size, color)
+
+
+def _clip_light_edge(polygon: np.ndarray, axis: int, edge: float, side: int) -> np.ndarray:
+    clipped = []
+    for start, end in zip(np.roll(polygon, 1, axis=0), polygon, strict=True):
+        a, b = side * (start[axis] - edge), side * (end[axis] - edge)
+        if (a >= 0) != (b >= 0):
+            clipped.append(start + (end - start) * (a / (a - b)))
+        if b >= 0:
+            clipped.append(end)
+    return np.asarray(clipped)
+
+
+def clipped_light_triangles(
+    vertices: np.ndarray, uv_axes: np.ndarray, region: EmissiveRegion,
+) -> list[np.ndarray]:
+    """Clip a world triangle to the glowing region of each texture repeat."""
+    if np.all(region.minimum == 0) and np.all(region.maximum == 1):
+        return [vertices]
+    uv = vertices @ uv_axes[:, :3].T + uv_axes[:, 3]
+    polygon = np.column_stack((uv, vertices))
+    first = np.floor(uv.min(axis=0)).astype(int)
+    end = np.ceil(uv.max(axis=0)).astype(int)
+    triangles = []
+    for x, y in itertools.product(range(first[0], end[0]), range(first[1], end[1])):
+        clipped = polygon
+        for axis, tile in enumerate((x, y)):
+            clipped = _clip_light_edge(clipped, axis, tile + region.minimum[axis], 1)
+            clipped = _clip_light_edge(clipped, axis, tile + region.maximum[axis], -1)
+            if len(clipped) < 3:
+                break
+        for i in range(1, len(clipped) - 1):
+            triangles.append(clipped[[0, i, i + 1], 2:])
+    return triangles
+
+
+@dataclass(slots=True)
 class ClusterLightLists:
     """The per-cluster light lists, ready for the compute shader.
 
     ``polygons`` holds every light polygon as Q2RTX's ``light_poly_t`` rows:
     ``LIGHT_POLY_VEC4S`` ``vec4``s each — the triangle's three vertices and a
-    tail row. For a world light the vertices' ``.w`` components are zero and the
-    tail row carries the emitter's surface index and its emissive radiance; for
-    an instanced model light the renderer appends the light's baked colour in
-    the vertices' ``.w`` components (Q2RTX's ``copy_light``) and puts ``-1`` in
-    the tail's emitter slot.
+    tail row. The vertices' ``.w`` components carry baked RGB for textured
+    world lights and instanced model lights. World lights keep the emitter
+    surface index for the light style. Model lights put ``-1`` in that slot.
 
     ``offsets`` has ``num_clusters + 2`` entries: the first ``num_clusters + 1``
     say where each cluster's range begins and ends, and the last two bracket the
-    level-wide run over every light. Instances (aliases, moving brushes) share
-    their surface-block custom index and cannot look up a cluster, so they
-    sample the level-wide run. ``lights`` is the concatenated index lists the
+    level-wide run over every light. ``lights`` is the concatenated index lists the
     ranges point into. ``surface_clusters`` is the cluster of every world
     triangle, and ``num_clusters`` how many clusters there are.
     """
@@ -124,6 +179,21 @@ def assign_clusters(bsp: Bsp, points: np.ndarray) -> np.ndarray:
         dtype=np.int32,
         count=len(points),
     )
+
+
+def model_light_cluster(bsp: Bsp, positions: np.ndarray, transform: np.ndarray) -> int:
+    """Resolve an alias's lighting cluster from its center or a bounds corner."""
+    mins, maxs = positions.min(axis=0), positions.max(axis=0)
+    center = (mins + maxs) * 0.5
+    rotation, translation = transform[:, :3], transform[:, 3]
+    cluster = q2bsp.point_cluster(bsp, rotation @ center + translation)
+    if cluster >= 0:
+        return cluster
+    for corner in itertools.product(*zip(mins, maxs, strict=True)):
+        cluster = q2bsp.point_cluster(bsp, rotation @ corner + translation)
+        if cluster >= 0:
+            return cluster
+    return -1
 
 
 def cluster_bounds(
@@ -220,13 +290,20 @@ def collect_cluster_lights(
     return offsets, np.asarray(indices, dtype=np.int32)
 
 
-def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
-                      radiance: np.ndarray, surface_stride: int,
-                      *, portals: PortalLights | None = None) -> ClusterLightLists:
+def build_light_lists(
+    bsp: Bsp,
+    positions: np.ndarray,
+    indices: np.ndarray,
+    radiance: np.ndarray,
+    surface_stride: int,
+    *,
+    portals: PortalLights | None = None,
+    textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] | None = None,
+) -> ClusterLightLists:
     """Collect the world's emissive triangles into per-cluster light lists.
 
     ``radiance`` is the per-triangle emissive power (zero for non-emissive
-    triangles); an emissive triangle becomes one light polygon. Each world
+    triangles). A textured light is clipped to the emissive region. Each world
     triangle is assigned the cluster of its centroid, which is also what the
     shader looks up for a surface it hits. ``surface_stride`` is the number of
     ``vec4`` rows a surface occupies, so an emitter can index the surface buffer
@@ -255,16 +332,48 @@ def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
         )
 
     vertices = positions[indices[emissive]]
+    colors = np.zeros((len(vertices), 3), dtype="<f4")
+    baked = np.zeros(len(vertices), dtype=bool)
+    if textured_lights:
+        pieces = []
+        sources = []
+        baked_colors = []
+        baked_flags = []
+        for index, triangle in zip(emissive, vertices, strict=True):
+            has_texture = index in textured_lights
+            if has_texture:
+                axes, region = textured_lights[int(index)]
+                if region is None or not np.any(region.color):
+                    continue
+                clipped = clipped_light_triangles(triangle, axes, region)
+                color = region.color * radiance[index]
+            else:
+                clipped = [triangle]
+                color = (0, 0, 0)
+            pieces.extend(clipped)
+            sources.extend([index] * len(clipped))
+            baked_colors.extend([color] * len(clipped))
+            baked_flags.extend([has_texture] * len(clipped))
+        vertices = np.asarray(pieces, dtype="<f4").reshape(-1, 3, 3)
+        emissive = np.asarray(sources, dtype=np.int32)
+        colors = np.asarray(baked_colors, dtype="<f4").reshape(-1, 3)
+        baked = np.asarray(baked_flags, dtype=bool)
     areas = 0.5 * np.linalg.norm(
         np.cross(vertices[:, 1] - vertices[:, 0], vertices[:, 2] - vertices[:, 0]), axis=1
     )
     valid = areas > 0
     emissive, vertices, areas = emissive[valid], vertices[valid], areas[valid]
-    light_radiance = radiance[emissive]
+    baked, colors = baked[valid], colors[valid]
+    light_radiance = radiance[emissive].copy()
+    light_radiance[baked] = colors[baked] @ np.array([0.2126, 0.7152, 0.0722])
     # The emitter row indexes the surface buffer as triangle index times the
     # surface stride, the same convention the single distribution used.
     emitters = emissive * surface_stride
-    light_clusters = surface_clusters[emissive]
+    light_clusters = surface_clusters[emissive].copy()
+    if baked.any():
+        corners = vertices[baked].reshape(-1, 3)
+        triangles = np.arange(len(corners)).reshape(-1, 3)
+        light_clusters[baked] = assign_clusters(bsp, cluster_points(corners, triangles))
     if portals is not None and len(portals.vertices):
         # The sky openings join the same buffer and the same lists; their mass
         # is their area, since a sky light's radiance is the environment.
@@ -277,22 +386,21 @@ def build_light_lists(bsp: Bsp, positions: np.ndarray, indices: np.ndarray,
         light_radiance = np.concatenate((light_radiance, portals.radiance))
         emitters = np.concatenate((emitters, np.full(len(portals.vertices), -1.0)))
         light_clusters = np.concatenate((light_clusters, portals.clusters))
+        colors = np.concatenate((colors, np.zeros((len(portals.vertices), 3))))
+        baked = np.concatenate((baked, np.zeros(len(portals.vertices), dtype=bool)))
 
-    # A light polygon belongs to the cluster of the triangle it came from.
     offsets, light_indices = collect_cluster_lights(
         bsp, light_clusters, vertices, mins, maxs
     )
 
-    # Q2RTX's light polygon rows: the triangle's three vertices, then the tail
-    # row with the emitter's surface index and emissive radiance. The vertices'
-    # .w components stay zero — a world light's colour comes from its surface's
-    # emissive texture at shading time, the way the packed runs sampled it.
+    # The tail carries the emitter index, luminance and baked-color flag.
     polygons = np.zeros((len(areas), LIGHT_POLY_VEC4S, 4), dtype="<f4")
     polygons[:, :3, :3] = vertices
+    polygons[:, :3, 3] = colors
     polygons[:, 3, 0] = emitters
     polygons[:, 3, 1] = light_radiance
-    # The per-cluster lists index into those rows, and the level-wide run that
-    # instances sample repeats every light after them.
+    polygons[:, 3, 2] = baked
+    # The level-wide run repeats every light after the per-cluster lists.
     lights = np.concatenate(
         (light_indices, np.arange(len(areas), dtype=np.int32))
     )
@@ -323,7 +431,7 @@ def inject_model_lights(
     ``model_clusters`` the visibility cluster of each instanced model light (in
     the order the renderer appended their polygon rows, which start at
     ``num_lights``), and the result's offsets keep this port's extra pair
-    bracketing the level-wide run instances sample.
+    bracketing the level-wide run.
 
     Returns ``(offsets, lights)``, or ``None`` when the lists would not fit —
     after warning with Q2RTX's message — and the caller keeps the static lists,

@@ -131,7 +131,7 @@ CVARS = (
     ("sun_bounce", "sun_bounce", "1.0", 0),
     ("exposure", "rtx_exposure", "0", CVAR_ARCHIVE),
     ("auto_exposure", "rtx_auto_exposure", "0", CVAR_ARCHIVE),
-    ("tone_curve", "rtx_tone_curve", "0", CVAR_ARCHIVE),
+    ("tone_curve", "rtx_tone_curve", "1", CVAR_ARCHIVE),
     ("tone_range", "tm_dyn_range_stops", "7", 0),
     ("tone_noise", "tm_noise_stops", "-12", 0),
     ("tone_sigma", "tm_slope_blur_sigma", "12", 0),
@@ -144,7 +144,7 @@ CVARS = (
     ("tone_noise_blend", "tm_noise_blend", "0.5", 0),
     ("low_percentile", "tm_low_percentile", "70", 0),
     ("high_percentile", "tm_high_percentile", "90", 0),
-    ("bloom", "rtx_bloom", "0", CVAR_ARCHIVE),
+    ("bloom", "rtx_bloom", "1", CVAR_ARCHIVE),
     ("bloom_sigma", "bloom_sigma", "0.037", 0),
     ("bloom_intensity", "bloom_intensity", "0.002", 0),
     ("bloom_sigma_water", "bloom_sigma_water", "0.037", 0),
@@ -329,7 +329,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
-        self.init_traced_world()
+        self.init_traced_world(scale_default="100")
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
@@ -977,6 +977,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 auto_exposure=bool(cvars.auto_exposure.value),
                 exposure_percentiles=(cvars.low_percentile.value, cvars.high_percentile.value),
                 lightstyles=refdef.lightstyles,
+                preview_lamp=False,
                 bloom=bloom,
                 tone_curve=tone_curve,
             )

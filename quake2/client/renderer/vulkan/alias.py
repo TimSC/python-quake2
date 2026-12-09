@@ -64,10 +64,8 @@ class AliasShadow:
     skin: str = ""
     entity_id: int = 0
     primary: bool = False
-    # The radiance the surface emits (world.comp's triangles[surface].w): the
-    # world's light surfaces take theirs from their texinfo, a model's from its
-    # entity (an explosion's alpha, as explosions.explosion_radiance).
-    radiance: float = 0.0
+    # Explosions override the skin's normal emissive strength with their alpha.
+    radiance: float | None = None
     # How many animation frames the model has. Q2RTX refuses to extract light
     # polygons from multi-frame or skinned models (models.c), so the tracer
     # uses this to decide whether a model can light anything.
@@ -112,10 +110,13 @@ def alias_surfaces(
                 + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
     surfaces = np.zeros((len(uv), stride, 4), dtype="<f4")
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
-    surfaces[:, 0, 3] = pose.radiance
+    material = texture.material
+    radiance = pose.radiance
+    if radiance is None:
+        radiance = material.emissive_factor if texture.emissive[1] else 0.0
+    surfaces[:, 0, 3] = radiance
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
-    material = texture.material
     surfaces[:, 3, :3].view("<u4")[:] = texture.base
     surfaces[:, 3, 3] = material.base_factor
     surfaces[:, 4, :3].view("<u4")[:] = texture.emissive
@@ -194,7 +195,7 @@ class AliasGeometry:
     address: int
     vertices: bytes
     surface_texture: AliasTexture | None = None
-    surface_radiance: float = 0.0
+    surface_radiance: float | None = None
     surface_records: bytes = b""
 
     def update(self, device: ComputeDevice, vertices: bytes) -> None:
@@ -203,7 +204,7 @@ class AliasGeometry:
             mapped[: len(vertices)] = vertices
         self.vertices = vertices
         self.surface_texture = None
-        self.surface_radiance = 0.0
+        self.surface_radiance = None
         self.surface_records = b""
         self.build.info.mode = device.vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
         self.build.info.srcAccelerationStructure = self.build.handle

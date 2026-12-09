@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from q2data.bsp import Bsp, SurfaceFlags
+from q2data.bsp import Bsp, SurfaceFlags, point_cluster
 from q2data.errors import FormatError
 from q2data.pcx import load_palette
 from q2data.wal import load_wal
@@ -34,8 +34,11 @@ from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.light_lists import (
     LIGHT_POLY_VEC4S,
     MAX_LIGHT_LIST_NODES,
+    EmissiveRegion,
     build_light_lists,
+    emissive_region,
     inject_model_lights,
+    model_light_cluster,
 )
 from quake2.client.renderer.vulkan.materials import Material, RtxMaterials
 from quake2.client.renderer.vulkan.mesh import WorldMesh, world_mesh
@@ -245,7 +248,7 @@ def _frame_data(
     width: int,
     height: int,
     lights: Sequence[DynamicLight],
-    polygon_count: int = 0,
+    preview_lamp: bool = True,
 ) -> np.ndarray:
     frame = np.zeros((STYLE_ROW + MAX_LIGHTSTYLES // 4, 4), dtype="<f4")
     frame[0, :3] = camera.origin
@@ -262,7 +265,7 @@ def _frame_data(
     frame[2, :3] *= horizontal
     frame[3, :3] *= vertical
     frame[2, 3] = min(len(lights), MAX_DLIGHTS)
-    frame[3, 3] = polygon_count
+    frame[3, 3] = preview_lamp
     for i, light in enumerate(lights[:MAX_DLIGHTS]):
         frame[4 + 2 * i, :3] = light.origin
         frame[4 + 2 * i, 3] = DLIGHT_RADIUS
@@ -456,9 +459,20 @@ class WorldTracer:
         portals = portal_lights(
             bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights, custom=custom_sky
         )
+        textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] = {}
+        regions: dict[int, EmissiveRegion | None] = {}
+        for index in np.flatnonzero(surfaces[:len(mesh.indices), 0, 3] > 0):
+            surface = surfaces[index]
+            offset, width, height = map(int, surface[4, :3].view("<u4"))
+            if width:
+                if offset not in regions:
+                    pixels = texels[offset:offset + width * height].view(np.uint8)
+                    regions[offset] = emissive_region(pixels.reshape(height, width, 4))
+                textured_lights[int(index)] = (surface[1:3], regions[offset])
         lists = build_light_lists(
             bsp, mesh.positions, mesh.indices,
             surfaces[: len(mesh.indices), 0, 3], self.surface_stride, portals=portals,
+            textured_lights=textured_lights,
         )
         self.polygon_count = len(lists.polygons)
         self.num_clusters = lists.num_clusters
@@ -473,11 +487,16 @@ class WorldTracer:
         polygon_bytes = lists.polygons.tobytes() or bytes(16)
         offset_bytes = lists.offsets.tobytes()
         list_bytes = lists.lights.tobytes() or bytes(4)
-        cluster_bytes = lists.surface_clusters.tobytes() or bytes(4)
+        cluster_bytes = struct.pack("<i", len(lists.surface_clusters)) + (
+            lists.surface_clusters.astype("<i4", copy=False).tobytes()
+        )
+        instance_capacity = 2 * MAX_ENTITIES + 1
+        self.instance_cluster_offset = len(cluster_bytes)
+        cluster_capacity = self.instance_cluster_offset + 4 * instance_capacity
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
         if (
             max(len(world), texels.nbytes, len(polygon_bytes), len(offset_bytes),
-                len(list_bytes), len(cluster_bytes))
+                len(list_bytes), cluster_capacity)
             > self.properties.limits.maxStorageBufferRange
         ):
             raise ValueError("BSP exceeds Vulkan device buffer limits")
@@ -516,7 +535,7 @@ class WorldTracer:
         # part, so the entity count alone is not the whole bound. _update_
         # instances still refuses a scene that needs more than this.
         self.instance_buffer, self.top = prepare_instance_buffer(
-            device, lifetime, 2 * MAX_ENTITIES + 1
+            device, lifetime, instance_capacity
         )
         self.builds: tuple[tuple[AccelerationBuild, ...], AccelerationBuild] | None = (
             tuple(builds),
@@ -525,7 +544,9 @@ class WorldTracer:
         self.scene = self.top.handle
         self.previous_brushes: tuple[tuple[str, bytes], ...] | None = None
         self.brush_data = self.static_instance
+        self.brush_clusters = [-1]
         self.previous_instances: bytes | None = None
+        self.previous_instance_clusters = b""
         self.load_skin = load_skin
         self.overrides = overrides
         self.skin_layouts: dict[str, AliasTexture | None] = {}
@@ -538,10 +559,13 @@ class WorldTracer:
         self.alias_surface_data = b""
         self.primary_aliases: set[int] = set()
         self.world = self._upload(lifetime, world, ALIAS_SURFACE_BYTES if load_skin else 0)
+        self.texture_resources = lifetime.enter_context(ExitStack())
+        self.retired_textures = lifetime.enter_context(ExitStack())
         self.textures = self._upload(
-            lifetime, texels.tobytes(),
+            self.texture_resources, texels.tobytes(),
             self.sky_capacity + (ALIAS_TEXTURE_BYTES if load_skin else 0),
         )
+        self.bound_textures: Buffer | None = None
         # The polygon rows carry headroom for the model lights the frame
         # injects after them; the index lists carry Q2RTX's node budget.
         self.light_polygons = self._upload(
@@ -549,7 +573,7 @@ class WorldTracer:
         )
         self.cluster_offsets = self._upload(lifetime, offset_bytes)
         self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
-        self.surface_clusters = self._upload(lifetime, cluster_bytes)
+        self.surface_clusters = self._upload(lifetime, cluster_bytes, 4 * instance_capacity)
         shaders = Path(__file__).parent / "shaders"
         self.trace_shader = (shaders / "world.spv").read_bytes()
         self.resolve_shader = (shaders / "resolve.spv").read_bytes()
@@ -598,7 +622,7 @@ class WorldTracer:
         output_size = output_size or (width, height)
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
                 and bloom == (self.bloom_groups is not None)
-                and tone_curve == self.tone_enabled):
+                and tone_curve == self.tone_enabled and self.bound_textures is self.textures):
             return
         if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
@@ -686,7 +710,9 @@ class WorldTracer:
                 variants=variants,
             )
             self.frame_resources.close()
+            self.retired_textures.close()
             self.frame_resources.enter_context(resources.pop_all())
+        self.bound_textures = self.textures
         self.output = output
         self.history = history
         self.passes = passes
@@ -722,15 +748,34 @@ class WorldTracer:
         if pixels is None:
             return None
         packed = atlas_texels(pixels)
-        if self.texture_end + packed.nbytes > self.textures.size:
-            return None
         height, width = pixels.shape[:2]
         end = self.texture_end + packed.nbytes
+        if end > self.textures.size and not self._grow_texture_atlas(end):
+            return None
         with self.textures.mapped() as mapped:
             mapped[self.texture_end : end] = packed.tobytes()
         descriptor = self.texture_end // 4, width, height
         self.texture_end = end
         return descriptor
+
+    def _grow_texture_atlas(self, required: int) -> bool:
+        """Keep atlas offsets stable as new model skins appear."""
+        limit = self.properties.limits.maxStorageBufferRange
+        if required > limit:
+            return False
+        atlas = self.textures
+        size = min(limit, max(required, atlas.size * 2))
+        with ExitStack() as resources:
+            replacement = resources.enter_context(allocate_buffer(
+                self.device, size, self.device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                host_visible=True,
+            ))
+            with atlas.mapped() as old, replacement.mapped() as new:
+                new[:self.texture_end] = old[:self.texture_end]
+            self.retired_textures.enter_context(self.texture_resources.pop_all())
+            self.texture_resources.enter_context(resources.pop_all())
+        self.textures = replacement
+        return True
 
     def _alias_texture(self, name: str) -> AliasTexture | None:
         if not name or self.load_skin is None:
@@ -856,11 +901,11 @@ class WorldTracer:
     def _alias_data(
         self,
         aliases: Sequence[AliasShadow],
-    ) -> tuple[bytes, tuple[AccelerationBuild, ...]]:
+    ) -> tuple[bytes, tuple[AccelerationBuild, ...], list[int]]:
         self.primary_aliases.clear()
         if not aliases:
             self.alias_surface_data = b""
-            return b"", ()
+            return b"", (), []
         keys = [(id(pose.mesh), pose.vertices) for pose in aliases]
         requested = set(keys)
         available: dict[int, list[tuple[int, bytes]]] = {}
@@ -868,9 +913,10 @@ class WorldTracer:
             available.setdefault(key[0], []).append(key)
 
         instances = []
+        clusters: list[int] = []
         changed = []
         surface_blocks = []
-        surface_offsets: dict[tuple[tuple[int, bytes], str], int] = {}
+        surface_offsets: dict[tuple[tuple[int, bytes], str, float | None], int] = {}
         surface_count = self.static_surface_count
         for key, pose in zip(keys, aliases, strict=True):
             geometry = self.alias_geometry.get(key)
@@ -888,6 +934,7 @@ class WorldTracer:
                 changed.append(geometry.build)
             if not pose.skin:
                 instances.append(geometry.instance(self.device, pose))
+                clusters.append(-1)
                 continue
             # The radiance is part of the surface record, so an explosion's
             # fading alpha rebuilds it like a change of skin does.
@@ -910,6 +957,11 @@ class WorldTracer:
             if pose.primary and offset != SHADOW_ONLY_INSTANCE:
                 self.primary_aliases.add(pose.entity_id)
             instances.append(geometry.instance(self.device, pose, offset))
+            cluster = -1
+            if offset != SHADOW_ONLY_INSTANCE:
+                positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+                cluster = model_light_cluster(self.bsp, positions, np.asarray(pose.transform))
+            clusters.append(cluster)
 
         # Retain unused poses for reuse, with a map-wide bound on their storage.
         excess = len(self.alias_geometry) - MAX_ENTITIES
@@ -924,7 +976,7 @@ class WorldTracer:
                     start = self.static_world_bytes
                     mapped[start : start + len(surface_data)] = surface_data
             self.alias_surface_data = surface_data
-        return b"".join(instances), tuple(changed)
+        return b"".join(instances), tuple(changed), clusters
 
     def _brush_data(self, brushes: Sequence[BrushInstance]) -> bytes:
         key = tuple(
@@ -936,6 +988,7 @@ class WorldTracer:
         )
         if key != self.previous_brushes:
             instances = [self.static_instance]
+            clusters = [-1]
             for brush in brushes:
                 model = self.brush_models.get(brush.name)
                 if model is not None:
@@ -946,7 +999,9 @@ class WorldTracer:
                             TriangleInstance(address, offset, brush.transform),
                         )
                     )
+                    clusters.append(point_cluster(self.bsp, np.asarray(brush.transform)[:, 3]))
             self.brush_data = b"".join(instances)
+            self.brush_clusters = clusters
             self.previous_brushes = key
         return self.brush_data
 
@@ -956,12 +1011,19 @@ class WorldTracer:
         aliases: Sequence[AliasShadow],
     ) -> bool:
         previous_surfaces = self.alias_surface_data
-        alias_data, changed = self._alias_data(aliases)
+        alias_data, changed, alias_clusters = self._alias_data(aliases)
         data = self._brush_data(brushes) + alias_data
-        if not changed and data == self.previous_instances:
-            return self.alias_surface_data != previous_surfaces
         if len(data) > self.instance_buffer.size:
             raise ValueError("Model instance count exceeds the Vulkan scene capacity")
+        clusters = np.asarray(self.brush_clusters + alias_clusters, dtype="<i4").tobytes()
+        lighting_changed = clusters != self.previous_instance_clusters
+        if lighting_changed:
+            start = self.instance_cluster_offset
+            with self.surface_clusters.mapped() as mapped:
+                mapped[start:start + len(clusters)] = clusters
+            self.previous_instance_clusters = clusters
+        if not changed and data == self.previous_instances:
+            return lighting_changed or self.alias_surface_data != previous_surfaces
         with self.instance_buffer.mapped() as mapped:
             mapped[: len(data)] = data
         self.top.primitive_count = len(data) // len(self.static_instance)
@@ -1012,6 +1074,7 @@ class WorldTracer:
         auto_exposure: bool = False,
         exposure_percentiles: tuple[float, float] = (70.0, 90.0),
         lightstyles: Sequence[LightStyle] | None = None,
+        preview_lamp: bool = True,
         bloom: Bloom | None = None,
         tone_curve: ToneCurve | None = None,
     ) -> None:
@@ -1026,7 +1089,10 @@ class WorldTracer:
         with vulkan_errors(self.device.vk):
             scene_changed = self._update_instances(brushes, aliases)
             scene_changed |= self._update_model_lights(aliases)
-        frame = _frame_data(camera, self.width, self.height, lights, self.polygon_count)
+        if self.bound_textures is not self.textures:
+            self.resize(self.width, self.height, output_size=self.output_size,
+                        bloom=bloom_enabled, tone_curve=tone_enabled)
+        frame = _frame_data(camera, self.width, self.height, lights, preview_lamp)
         frame[HISTORY_ROW, 1] = denoise
         frame[MATERIAL_ROW, 0] = self.has_normal_maps
         frame[MATERIAL_ROW, 1] = self.has_specular and reflections

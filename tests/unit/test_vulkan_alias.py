@@ -70,7 +70,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     triangles = np.asarray(fan_strip_triangles(model.glcmds_counts)).reshape(-1, 3)
     positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     points = positions[model.glcmds_xyz[triangles]]
-    material = Material(base_factor=2.0, bump_scale=0.5)
+    material = Material(base_factor=2.0, bump_scale=0.5, emissive_factor=0.2)
     texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
     for stride in (6, 7):
         records = np.frombuffer(alias_surfaces(pose, texture, stride), "<f4")
@@ -82,6 +82,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
             records[:, 3, :3].view("<u4"), np.tile([87, 16, 32], (len(records), 1))
         )
         np.testing.assert_allclose(records[:, 3, 3], 2.0)
+        np.testing.assert_allclose(records[:, 0, 3], 0.2)
         np.testing.assert_array_equal(
             records[:, 4, :3].view("<u4"), np.tile([200, 16, 8], (len(records), 1))
         )
@@ -157,6 +158,39 @@ def test_alias_texture_loads_model_overrides_into_atlas() -> None:
     assert texture.light_color == (0.0, 0.0, 0.0)
     assert not texture.entire_texture_emissive
     assert texture.light_texcoord_area == 0.0
+
+
+def test_alias_atlas_grows_without_moving_existing_texels(monkeypatch) -> None:
+    from contextlib import ExitStack, contextmanager
+
+    from quake2.client.renderer.vulkan import world
+
+    class Memory:
+        def __init__(self, size: int) -> None:
+            self.size = size
+            self.data = bytearray(size)
+
+        @contextmanager
+        def mapped(self):
+            yield memoryview(self.data)
+
+    @contextmanager
+    def allocate(_device, size, _usage, *, host_visible):
+        assert host_visible
+        yield Memory(size)
+
+    monkeypatch.setattr(world, "allocate_buffer", allocate)
+    tracer = object.__new__(world.WorldTracer)
+    tracer.device = SimpleNamespace(vk=SimpleNamespace(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT=1))
+    tracer.properties = SimpleNamespace(limits=SimpleNamespace(maxStorageBufferRange=256))
+    tracer.textures = Memory(16)
+    tracer.textures.data[:8] = b"old data"
+    tracer.texture_end = 8
+    with ExitStack() as lifetime:
+        tracer.texture_resources = lifetime.enter_context(ExitStack())
+        tracer.retired_textures = lifetime.enter_context(ExitStack())
+        assert tracer._store_alias_texture(np.zeros((4, 4, 4), dtype=np.uint8)) == (2, 4, 4)
+        assert tracer.textures.data[:8] == b"old data"
 
 
 def test_alias_texture_computes_emissive_light_statistics() -> None:

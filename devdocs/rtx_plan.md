@@ -161,7 +161,8 @@ env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer rtx +
 ```
 
 `rtx_scale` controls the traced resolution as a percentage of the view.
-It defaults to 50 and accepts 25–100. Use `set rtx_scale 100` for native
+It accepts 25–100. Native Vulkan defaults to 100 and the GL preview
+defaults to 50. Use `set rtx_scale 100` for native
 resolution. `rtx_denoise` defaults to 1. Set it to 0 to disable spatial
 filtering and reprojection during motion. Both take effect in the next
 rendered frame. To try animated MD2 shadows, set `rtx_alias_shadows 1`.
@@ -246,7 +247,8 @@ for Stroggos at the morning sun direction. Mode 1 uses Earth and mode
 0 restores the map sky box. The atmosphere supplies its own direct
 sunlight, so it can run with `rtx_sun 0`.
 
-Use `+set rtx_bloom 1` for bloom. `bloom_sigma` is the Gaussian
+Native Vulkan enables bloom by default. Use `+set rtx_bloom 0` to disable
+it. `bloom_sigma` is the Gaussian
 standard deviation relative to render height and defaults to 0.037.
 `bloom_intensity` sets the blend strength and defaults to 0.002.
 The underwater settings are `bloom_intensity_water` and
@@ -255,8 +257,9 @@ The underwater settings are `bloom_intensity_water` and
 `tm_low_percentile` and `tm_high_percentile` select which part of the
 luminance histogram sets the exposure, defaulting to 70 and 90.
 
-`set rtx_tone_curve 1` replaces the fixed tone mapping with Q2RTX's
-adaptive SDR curve, which meters a dense log-luminance histogram and
+The native Vulkan renderer defaults to Q2RTX's adaptive SDR curve.
+`set rtx_tone_curve 0` selects the fixed curve. The adaptive curve
+meters a dense log-luminance histogram and
 solves an exposure and a contrast-preserving slope each frame. Its
 controls are Q2RTX's `tm_*` cvars (`tm_dyn_range_stops`, `tm_noise_stops`,
 `tm_slope_blur_sigma`, `tm_exposure_bias`, `tm_knee_start`,
@@ -1155,6 +1158,28 @@ done
     the spawn views are mostly away from them. Not compared against a
     Q2RTX render, and the polygon areas are not measured against the
     pinned build.
+- **World light regions and SDR defaults.** For textured world lights,
+  `light_lists.py` clips each triangle to the glowing region of each UV
+  repeat, bakes the mean linear emissive color, and finds the cluster of
+  the clipped polygon. The shader uses the emitter's light style and
+  Q2RTX's square-root cosine spotlight term. It samples an interleaved
+  partition of at most eight candidates, weights them by luminance and
+  projected solid angle, and samples uniform directions over the chosen
+  spherical triangle. Rough reflections also use direct GGX highlights
+  from polygon emitters. Q2RTX's BRDF weighting during light selection
+  and temporal shadow statistics are still missing. Native `vkpt` now defaults to
+  full-resolution tracing, bloom and adaptive tone mapping. The adaptive pass
+  encodes SDR with the sRGB transfer function. Archived `rtx_scale` and
+  `rtx_tone_curve` values continue to take precedence.
+- **Model lighting and atlas capacity.** The instance index selects a
+  per-instance lighting cluster for brushes and alias models. Aliases
+  use the center of their posed bounds and try the corners if the center
+  is in solid, following Q2RTX. Ordinary aliases emit according to the
+  skin material. The texture atlas grows within the device's storage
+  limit, preserving offsets and rebuilding the frame descriptors. On
+  base1 this lets the barrels use their 1024×1024 skin, normal map and
+  emissive map in the ray tracer. The native renderer uses scene lighting
+  without the preview's camera light.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1244,7 +1269,7 @@ done
       behaviour `vkpt` doesn't have.
     - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
       `rtx_media`, `rtx_upscale`, `rtx_reflections`, `rtx_alias_*`,
-      `rtx_tone_curve` as the tone curve's opt-in switch, and
+      `rtx_tone_curve` as the tone curve's switch, and
       `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar
       takes over one's job, the `rtx_*` cvar is retired in the same
       change, as a flagged behaviour change.

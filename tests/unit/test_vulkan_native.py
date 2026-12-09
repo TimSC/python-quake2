@@ -36,6 +36,12 @@ def test_native_renderer_registers_every_cvar_field() -> None:
     }
 
 
+def test_native_renderer_defaults_to_adaptive_tone_mapping_and_bloom() -> None:
+    defaults = {cvar: value for _, cvar, value, _ in native.CVARS}
+    assert defaults["rtx_tone_curve"] == "1"
+    assert defaults["rtx_bloom"] == "1"
+
+
 def test_a_quad_is_two_triangles_over_its_corners() -> None:
     color = (1, 2, 3, 4)
     vertices = draw2d.quad_vertices(10, 20, 30, 40, 0.0, 0.25, 0.5, 1.0, color)

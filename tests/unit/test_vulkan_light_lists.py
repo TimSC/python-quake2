@@ -31,6 +31,15 @@ def test_point_leaf_in_a_wall_is_that_wall_leaf():
     assert q2bsp.point_cluster(bsp, np.array([ROOM_HALF + WALL / 2, 0.0, 0.0])) == -1
 
 
+def test_alias_lighting_cluster_uses_a_corner_when_the_center_is_in_solid():
+    bsp = box_room()
+    transform = np.eye(4, dtype=np.float32)[:3]
+    transform[0, 3] = ROOM_HALF + 1
+    positions = np.array([[-2, -1, -1], [2, 1, 1]], dtype=np.float32)
+    assert q2bsp.point_cluster(bsp, transform[:, 3]) == -1
+    assert light_lists.model_light_cluster(bsp, positions, transform) == 0
+
+
 # -- the offset lookup point ------------------------------------------------
 
 
@@ -50,6 +59,22 @@ def test_cluster_points_degenerate_keeps_centroid():
     indices = np.array([[0, 1, 2]], np.uint32)
     point = light_lists.cluster_points(positions, indices, offset=1.0)[0]
     assert np.allclose(point, [1.0, 0.0, 0.0])
+
+
+def test_world_light_is_clipped_to_the_glowing_region_in_each_repeat():
+    pixels = np.zeros((2, 4, 3), dtype=np.uint8)
+    pixels[:, 1, 0] = 255
+    region = light_lists.emissive_region(pixels)
+    assert region is not None
+    assert region.color == pytest.approx([0.999, 0, 0])
+
+    triangle = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0]], dtype=np.float32)
+    uv_axes = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], dtype=np.float32)
+    pieces = np.asarray(light_lists.clipped_light_triangles(triangle, uv_axes, region))
+    assert np.all(np.isin(pieces[..., 0] % 1, [0.25, 0.5]))
+    area = np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0])[:, 2] / 2
+    assert np.all(area >= 0)
+    assert area.sum() == pytest.approx(0.5625)
 
 
 # -- per-cluster bounds -----------------------------------------------------
