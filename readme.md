@@ -200,8 +200,6 @@ speed. Set `PYOPENGL_ERROR_CHECKING=0` to turn it off.
 | `tests/` | unit tests, engine tests, and the C comparison harnesses |
 | `scripts/` | tools used while porting |
 | `devdocs/` | plans and notes |
-| `yquake2/` | a checkout of Yamagi Quake II, the reference for behaviour (not tracked) |
-| `quake2-original/` | id Software's 3.21 C source (not tracked) |
 
 `AGENTS.md` has the coding conventions.
 

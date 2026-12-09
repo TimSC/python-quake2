@@ -558,9 +558,10 @@ done
   - *Model materials.* The material files (`materials/baseq2.mat`, then
     the map's) give the skins' kinds. As in Q2RTX, an INVISIBLE mesh
     isn't drawn: the machine gun's muzzle-flash mesh. A GLASS mesh (the
-    health packs') is drawn blended at 0.3, standing in for Q2RTX's
-    refraction. A model with glass is left to the raster drawing; its
-    other meshes still cast traced shadows.
+    health packs') is traced as Q2RTX's transparent geometry: its records
+    carry the glass code (negated, in the radiance slot) and its instances
+    the transparent mask, so the camera sees it refract and reflect as the
+    world's glass does (`traced.py`, `alias_surfaces`).
   - *Verification.*
     - Validated runs on DataRTX reported nothing. They drew all ten view
       weapons (the HD models, hands included), the large and medium
@@ -1550,8 +1551,9 @@ done
   is chosen in the list, before apply; a renderer that hasn't run yet has
   its cvars made with its own defaults (`RENDERER_CVAR_DEFAULTS`, checked
   against the renderers' tables by a test). Q2RTX's entries the port
-  lacks (caustics, TAA and FSR, texture LOD bias and filtering, thick
-  glass, projection) join it as they are ported.
+  lacks (caustics, FSR, texture LOD bias and filtering, thick glass,
+  projection) join it as they are ported; the anti-aliasing entry
+  (`flt_taa`) is in, with Q2RTX's three choices.
 - **The view weapon at Q2RTX's gun scale.** Q2RTX shrinks the gun to
   `cl_gunscale` (0.25) about its origin, to keep it out of walls in the
   traced scene. The origin is the eye before the client's 1/16 unit nudge
@@ -1602,6 +1604,105 @@ done
   in jail1 under the water: 40.7 against 37.7. Still open there: the
   water's surface seen from below is a little warmer than Q2RTX's, and a
   block in the dark passage catches light Q2RTX's doesn't.
+- **The physical sky's clouds and mountains.** Q2RTX draws both into its
+  sky (`physical_sky.comp`); the port's sky had a flat ground colour and
+  no clouds (city1 showed a bare horizon where Q2RTX has mountains under
+  a clouded sky). `sky_layers.py` now bakes them into the sky cube on the
+  CPU, from the media pack's `env/` files: the clouds ray marched through
+  `clouds.dds` as `RaymarchClouds` does (128 steps through a layer 2 to
+  3.4 km up, the sun's light through 8 steps towards it, lit by the
+  precomputed atmosphere at the layer, seen through the air in front);
+  the terrain from the `terrain_albedo`, `terrain_normal` and
+  `terrain_depth` cubes, box filtered to the bake's size with a coverage
+  share, lit by the sun and sky and shadowed by marching the 30 km height
+  field (`terrain_heightmap.dds`) towards the sun, where Q2RTX renders a
+  shadow map of it. The sun's light is dimmed by the clouds'
+  transmittance towards it, as Q2RTX's sun colour, summed over the
+  clouded sun disc, is. The atmosphere gained Q2RTX's general
+  `precomputed_sky.glsl` functions for this (`sky_radiance`,
+  `sky_radiance_to_point`, `sky_irradiance`), checked against the old
+  ground-level bake within its RGBE rounding. With the layers, the sky is
+  baked at 256 texels a side (the clouds at 128, filled in between), in
+  about 5 s when the sun or the sky changes; without the pack's files it
+  falls back to the flat ground. The cvars are Q2RTX's:
+  `physical_sky_draw_clouds`, `sky_scattering`, `sky_transmittance`,
+  `sky_phase_g`, `sky_amb_phase_g`. Checked on city1 (the view from the
+  tower): the mountains' outline and the cloud bands sit where Q2RTX's
+  do; the port's mountains are softer, its cube being a quarter of
+  Q2RTX's 1024 texels. Not ported: the sun's disc hidden by clouds (the
+  port draws the disc apart from the sky), and the space views
+  (`physical_sky_space`).
+- **The view from space.** boss2 and space turn on `physical_sky_space`
+  from their `maps/*.cfg`, and Q2RTX then draws `physical_sky_space.comp`
+  in place of the atmosphere: the map's sky box at a tenth of its
+  (gamma 2.2) brightness, and a planet along the sky's -X, textured from
+  the pack's `env/planet_albedo.tga` and `planet_normal.tga` (an ocean
+  that glints, city lights on the night side) in O'Neil's thin
+  scattering atmosphere. `space.py` bakes it into the sky cube; the
+  environment scale is fixed at 0.3, the sun never sets, its light is
+  its colour times the share Q2RTX's narrow disc edge gives
+  (`sun_disc_share`: 0.57 for Stroggos' 5 degree sun) unless the planet
+  hides it, and god rays are off, as Q2RTX's ("they look weird in
+  space"). The cvar is Q2RTX's `physical_sky_space`. Checked on boss2
+  with the sky held still (`sky space1 0 0 0 1` in both): the nebula,
+  sun and planet in the same places, 29.4/27.4, 38.0/40.9 and 44.7/44.9
+  against Q2RTX. The planet's ground is a little darker than Q2RTX's.
+- **The sky box as Q2RTX turns it.** Q2RTX loads a sky box's faces "ft",
+  "bk", "up", "dn", "rt" and "lf" as a Vulkan cube's +X to -Z and looks
+  it up with y and z swapped: a quarter turn from Quake II's layout, which
+  `vkpt` drew. `load_sky` now resamples the faces into the tracer's cube
+  as Q2RTX shows them (a sky whose faces aren't square keeps Quake II's
+  layout), and takes a PNG or JPG ahead of the TGA, as Q2RTX's
+  `r_texture_formats` "pjt" does (the pack's `space1` is PNG). A
+  deliberate change in what `vkpt` shows, towards Q2RTX's; GL3 is as
+  before. Checked on boss2 with `physical_sky 0`: 43.4/42.1 and
+  31.8/32.0 against Q2RTX, where the old layout showed another part of
+  the nebula.
+- **The physical sky turns with the map's.** Q2RTX's sky matrix turns
+  the environment, physical or not, by the map's `skyrotate` about its
+  `skyaxis`, and carries the sun's direction with it
+  (`vkpt_evaluate_sun_light`). `vkpt` baked its physical sky unturned and
+  kept the sun still; now the baked sky takes the sky box's rotation and
+  `SunLight.write` turns the sun by the frame's sky angle.
+- **The animated sun.** Q2RTX's `sun_animate` moves the manual sun
+  (`sun_preset 0`) from `sun_azimuth` and `sun_elevation`: at speed 1 a
+  degree of elevation every 3.6 s, coming down the far side past the
+  zenith with its azimuth turned half round (`animate_sun`), timed from
+  when the cvar last changed. Q2RTX redraws its sky every frame; the
+  port's bake takes seconds, so a moving sun re-bakes the sky at each
+  whole degree, while its light and disc move every frame. Checked on
+  city1 (`sun_animate 20`): the sun rises between shots.
+- **The sky lights weighed by the sky's luminance.** Under the physical
+  sky, Q2RTX picks a sky light (a sky opening) by its solid angle times
+  the sky's mean luminance, held between `pt_min_log_sky_luminance` and
+  `pt_max_log_sky_luminance` (2^-10 and 2^-3), where `vkpt` counted it
+  as a light of luminance 1, as Q2RTX does for the sky box. The mean is
+  taken over the baked sky's texels (`sky_luminance`) and passed with
+  the sky (`set_sky(sky_light_mass=)`, `bounce_settings.z` in
+  `world.comp`). This moves samples between the sky and the other lights
+  without changing what they add up to: city1's views are as before
+  (59.9, 66.5, 50.5 against Q2RTX's 54.9, 64.6, 47.0). The cvars are
+  Q2RTX's.
+- **Temporal anti-aliasing.** Q2RTX's default `flt_taa 2` runs its
+  TAAU (`asvgf_taau.comp`) even at the window's size: the camera is
+  jittered each frame by a 128-step Halton (2, 3) sequence and the
+  denoised image is blended with the previous output. `vkpt` had none
+  at full size, so its edges were jagged where Q2RTX's are smooth. It is
+  now the denoiser's last pass (variant 20 of `asvgf.comp`, after the
+  interleave), as Q2RTX's: in PQ space, the centre held to its
+  neighbours' mean (`flt_taa_anti_sparkle`), the history from the
+  previous output by a Catmull-Rom filter at the longest motion of the
+  3x3 window, clamped to the neighbourhood's spread (`flt_taa_variance`,
+  doubled where the fields split), and blended at a tenth (more with
+  motion). The motion is the camera's, from each pixel's depth (the sky's
+  as a direction): the port has no per-object motion vectors. The
+  interleaved image and the TAA's output are two more rows of the
+  denoiser's frame (`R_COLOR`, `R_TAA`), which swaps each frame. It runs
+  with the denoiser at the screen's size; an upscaled frame keeps
+  `rtx_upscale`'s pass. The cvars are Q2RTX's (`flt_taa` 0 turns it off;
+  1 and 2 are the same here). Checked on base1's two views: edges as
+  smooth as Q2RTX's, and as jagged as before with `flt_taa 0`; 46.6/45.7
+  and 55.2 against Q2RTX's 43.9 and 54.4.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1612,25 +1713,16 @@ done
     window handle), so `vkpt` starts on Windows; it falls back to GL3
     there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
-    1. Q2RTX's volumetric clouds, space views and terrain layers (the sun
-       presets are in, see above). The sky polygons the pack adds to some
-       maps (`maps/sky/*.obj`) are in, see above.
-    2. The per-map settings in `maps/*.cfg` (the sun's direction, sky
-       preset, exposure). The cfg files now run at map load (see above);
-       what is missing are the `sun_*`, `physical_sky_space` and `tm_*`
-       cvars their lines set, which land with the sky, space views and
-       tone mapping.
-    3. The animated sun, `sun_animate`, which drifts the sun's azimuth and
-       elevation with elapsed time. The port's sun is static, which is
-       Q2RTX's own behaviour at its `sun_animate 0` default, so nothing is
-       wrong today; the animated `default:` branch is left for later.
+    1. The clouds' cover of the sun's disc (the clouds, terrain, space
+       views and sun presets are in, see above). The sky polygons the
+       pack adds to some maps (`maps/sky/*.obj`) are in, see above.
+    2. The per-map settings in `maps/*.cfg`: the cfg files run at map
+       load, and the cvars the shipped ones set (`physical_sky_space`,
+       `bloom_intensity`, `pt_enable_nodraw`) are all in.
   - *Lights.*
     - Model lights are extracted, instanced and injected into the
-      per-cluster lists, and the sky openings are area lights (see the
-      progress entries above). Q2RTX's sky lights also clamp their
-      luminance (`pt_min_log_sky_luminance`, `pt_max_log_sky_luminance`)
-      and scale it by `pt_env_scale`, and read the environment texture
-      rather than the sky box; those land with the physical sky.
+      per-cluster lists, and the sky openings are area lights, weighed
+      by the physical sky's luminance (see the progress entries above).
     - What remains is Q2RTX's light-count history (which lets the shader
       keep sampling a stable list while the counts change), its
       spherical-triangle-area light mass with `pdfw` MIS weighting, and
@@ -1650,7 +1742,6 @@ done
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
       entities (`RF_TRANSLUCENT`), which stay rasterized;
-    - GLASS meshes, which are a 0.3-alpha stand-in now;
     - particles, sprites and beams, as any-hit geometry
       (`transparency.c`, `path_tracer_particle.rahit`,
       `path_tracer_sprite.rahit`, `path_tracer_beam.rahit`), so they are
@@ -1668,9 +1759,9 @@ done
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), less per-object motion vectors and
       blue noise.
-    - Q2RTX's TAAU (`asvgf_taau.comp`) and FSR 1.0 (`fsr.c`,
-      `fsr_*.comp`) for rendering below the window's size. `rtx_upscale`
-      is a simple stand-in.
+    - Q2RTX's TAAU and FSR 1.0 (`fsr.c`, `fsr_*.comp`) for rendering
+      below the window's size, where `rtx_upscale` is a simple stand-in;
+      the TAA at the window's size is in (see above).
   - *Image.*
     - Menu bloom, HDR display output and `compositing.comp`'s final mix.
       The dense histogram and contrast-preserving curve of

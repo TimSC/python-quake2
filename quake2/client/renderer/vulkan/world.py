@@ -121,14 +121,27 @@ SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-# With the denoiser, each traced frame keeps twelve vec4 rows per pixel (see
+# With the denoiser, each traced frame keeps fourteen vec4 rows per pixel (see
 # asvgf.comp), then one vec4 per 3x3 gradient stratum.
-DENOISE_FRAME_BYTES_PER_PIXEL = 12 * 16
+DENOISE_FRAME_BYTES_PER_PIXEL = 14 * 16
 DENOISE_STRATUM_BYTES = 16
 # The denoiser's own images: four vec4 rows per pixel and five per stratum.
 DENOISE_SCRATCH_BYTES_PER_PIXEL = 4 * 16
 DENOISE_SCRATCH_BYTES_PER_STRATUM = 5 * 16
 GRADIENT_DOWNSCALE = 3
+def _halton(base: int, index: int) -> float:
+    fraction, result = 1.0, 0.0
+    while index > 0:
+        fraction /= base
+        result += fraction * (index % base)
+        index //= base
+    return result
+
+
+# Q2RTX's TAA jitter: the Halton (2, 3) sequence about the pixel's centre,
+# 128 offsets, one a frame.
+TAA_JITTER = tuple((_halton(2, index + 1) - 0.5, _halton(3, index + 1) - 0.5)
+                   for index in range(128))
 SUBPIXEL_JITTER = (
     (-3 / 8, -1 / 8), (1 / 8, 3 / 8), (3 / 8, -3 / 8), (-1 / 8, 1 / 8),
     (3 / 8, 1 / 8), (-1 / 8, -3 / 8), (-3 / 8, 3 / 8), (1 / 8, -1 / 8),
@@ -219,6 +232,8 @@ class SunLight:
     diameter: float
     color: tuple[float, float, float]
     bounce: float = 1.0
+    # Seen from orbit the sun never sets (Q2RTX's physical_sky_space)
+    orbit: bool = False
 
     @property
     def direction(self) -> tuple[float, float, float]:
@@ -226,11 +241,19 @@ class SunLight:
         horizontal = math.cos(elevation)
         return horizontal * math.cos(azimuth), horizontal * math.sin(azimuth), math.sin(elevation)
 
-    def write(self, frame: np.ndarray) -> None:
+    def write(self, frame: np.ndarray, axis: Sequence[float] | np.ndarray = (0.0, 0.0, 1.0),
+              angle: float = 0.0) -> None:
+        """Write the sun's rows; it turns with the sky by angle (radians)
+        about axis, as Q2RTX's sky matrix carries it into the world."""
         direction = self.direction
         radius = math.radians(max(1.0, min(10.0, self.diameter))) * 0.5
-        if direction[2] < -math.sin(radius) or not any(self.color):
+        below = direction[2] < -math.sin(radius) and not self.orbit
+        if below or not any(self.color):
             return
+        if angle:
+            d, a = np.asarray(direction), np.asarray(axis)
+            c, s = math.cos(angle), math.sin(angle)
+            direction = tuple(d * c + np.cross(a, d) * s + a * (a @ d) * (1 - c))
         frame[SUN_ROW] = (*direction, math.cos(radius))
         frame[SUN_ROW + 1] = (*self.color, self.bounce)
 
@@ -697,6 +720,11 @@ class Denoiser:
     temporal_spec: float = 1.0
     show_gradients: float = 0.0
     fixed_albedo: float = 0.0
+    # The temporal anti-aliasing after the filter: 0 off, otherwise on (1 and
+    # 2 are Q2RTX's TAA and TAAU, the same at the screen's own size)
+    taa: float = 2.0
+    taa_anti_sparkle: float = 0.25
+    taa_variance: float = 1.0
 
     def write(self, frame: np.ndarray) -> None:
         values = astuple(self)
@@ -721,7 +749,8 @@ class DenoisePass:
 # vkpt_asvgf_filter): the gradient samples, their shading, the gradient image
 # and its seven a-trous iterations, the temporal filter, the LF downsample,
 # then the LF and HF a-trous iterations in turn. The last HF one composites,
-# and checkerboard_interleave puts the two fields back on the screen.
+# checkerboard_interleave puts the two fields back on the screen, and the
+# TAA (asvgf_taau) blends it with the previous frames.
 DENOISE_PASSES = (
     DenoisePass(0, True),
     DenoisePass(None, True),
@@ -735,6 +764,7 @@ DENOISE_PASSES = (
         for stage in (DenoisePass(11 + iteration, True), DenoisePass(15 + iteration, False))
     ),
     DenoisePass(19, False),
+    DenoisePass(20, False),
 )
 
 
@@ -1290,6 +1320,7 @@ class WorldTracer:
         self.texture_end = texels.nbytes + self.sky_capacity
         self.sky_data = np.zeros((7, 4), dtype="<f4")
         self.sky_speed = 0.0
+        self.sky_light_mass = 0.0
         self.alias_surface_data = b""
         self.primary_aliases: set[int] = set()
         self.world = self._upload(lifetime, world, ALIAS_SURFACE_BYTES if load_skin else 0)
@@ -1322,11 +1353,16 @@ class WorldTracer:
 
     def set_sky(
         self, faces: tuple[np.ndarray, ...] | None, speed: float,
-        axis: Sequence[float], *, hdr: bool = False,
+        axis: Sequence[float], *, hdr: bool = False, sky_light_mass: float = 0.0,
     ) -> None:
-        """Fill the reserved atlas region and invalidate lighting from the old sky."""
+        """Fill the reserved atlas region and invalidate lighting from the old
+        sky. sky_light_mass, where it's positive, weighs the sky lights
+        against the other polygon lights when one is picked to sample, as
+        Q2RTX's physical sky does with its luminance; otherwise each counts
+        as a light of luminance 1, as Q2RTX's sky box."""
         self.previous_frame = None
         self.sample_index = 0
+        self.sky_light_mass = sky_light_mass
         self.sky_data.fill(0)
         self.sky_speed = 0.0
         if faces is None or not self.sky_capacity:
@@ -1708,7 +1744,7 @@ class WorldTracer:
         clusters: list[int] = []
         changed = []
         surface_blocks = []
-        surface_offsets: dict[tuple[tuple[int, bytes], str, float | None], int] = {}
+        surface_offsets: dict[tuple[tuple[int, bytes], str, float | None, int], int] = {}
         surface_count = self.static_surface_count
         for key, pose in zip(keys, aliases, strict=True):
             geometry = self.alias_geometry.get(key)
@@ -1730,7 +1766,7 @@ class WorldTracer:
                 continue
             # The radiance is part of the surface record, so an explosion's
             # fading alpha rebuilds it like a change of skin does.
-            material_key = key, pose.skin, pose.radiance
+            material_key = key, pose.skin, pose.radiance, pose.transparency
             if material_key not in surface_offsets:
                 texture = self._alias_texture(pose.skin)
                 count = len(pose.mesh.indices) if texture is not None else 0
@@ -1972,8 +2008,9 @@ class WorldTracer:
             frame[MATERIAL_ROW, 2:4] = self.output_size
         frame[SKY_ROW:SUN_ROW] = self.sky_data
         frame[SKY_ROW, 3] = math.radians((self.sky_speed * sky_time) % 360.0)
+        frame[BOUNCE_ROW, 2] = self.sky_light_mass
         if sun is not None:
-            sun.write(frame)
+            sun.write(frame, self.sky_data[0, :3], frame[SKY_ROW, 3])
         frame[DISPLAY_ROW, 0] = exposure
         frame[DISPLAY_ROW, 2] = auto_exposure
         if bloom_enabled and bloom is not None:
@@ -2078,11 +2115,16 @@ class WorldTracer:
                 if self.previous_tone_time is not None:
                     elapsed = max(1 / 240, min(0.25, sky_time - self.previous_tone_time))
                 frame[TONE_ROW, 3] = elapsed
+            jitter = None
             if self.upscale_groups is not None:
                 jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
+                upscale = display[0], self.upscale_groups
+            elif denoise and denoiser is not None and denoiser.taa:
+                # Q2RTX jitters the camera for its TAA, a new offset each frame
+                jitter = TAA_JITTER[self.sample_index % len(TAA_JITTER)]
+            if jitter is not None:
                 frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
                 frame[HISTORY_ROW + 3 : HISTORY_ROW + 5, 3] = self.previous_jitter
-                upscale = display[0], self.upscale_groups
             with vulkan_errors(self.device.vk):
                 with self.world.mapped() as mapped:
                     if auto_exposure and self.auto_exposure_active:
@@ -2102,8 +2144,7 @@ class WorldTracer:
             self.auto_exposure_active = auto_exposure
             if tone_enabled:
                 self.previous_tone_time = sky_time
-            if upscale is not None:
-                self.previous_jitter = jitter
+            self.previous_jitter = jitter if jitter is not None else (0.0, 0.0)
             self.builds = None
             for geometry in self.retired_aliases:
                 geometry.resources.close()

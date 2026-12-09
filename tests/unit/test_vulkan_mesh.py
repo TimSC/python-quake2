@@ -212,6 +212,10 @@ def test_sun_changes_reset_lighting_history_but_exposure_does_not() -> None:
     SunLight(90, -30, 1, (2, 1, 0)).write(current)
     np.testing.assert_array_equal(current, previous)
 
+    # from orbit the sun doesn't set; and it turns with the sky
+    SunLight(90, -30, 1, (2, 1, 0), orbit=True).write(current, (0, 0, 1), np.pi / 2)
+    np.testing.assert_allclose(current[SUN_ROW, :3], [-np.sqrt(0.75), 0, -0.5], atol=1e-7)
+
 
 def test_bloom_switches_underwater_and_fades_out_when_resurfacing() -> None:
     from quake2.client.renderer.vulkan.world import Bloom, BloomTransition
@@ -343,13 +347,14 @@ def test_denoiser_passes_run_in_q2rtx_order() -> None:
 
     # None is world.comp's gradient shading; the rest are asvgf.comp's.
     assert [stage.variant for stage in DENOISE_PASSES] == [
-        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18, 19,
+        0, None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 12, 16, 13, 17, 14, 18, 19, 20,
     ]
     full_resolution = [stage.variant for stage in DENOISE_PASSES if not stage.low_resolution]
-    assert full_resolution == [9, 15, 16, 17, 18, 19]
+    assert full_resolution == [9, 15, 16, 17, 18, 19, 20]
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/asvgf.comp").read_text()
     assert re.search(r"const int INTERLEAVE = 19;", shader)
+    assert re.search(r"const int TAA = 20;", shader)
 
 
 def test_checkerboard_fields_cover_the_screen_once() -> None:
@@ -762,3 +767,18 @@ def test_brush_instances_take_the_cluster_of_their_centre(
     tracer.previous_brushes = None
     tracer._brush_data([BrushInstance("*2", identity)])
     assert tracer.brush_clusters == [-1]  # no bounds: no lights
+
+
+def test_taa_jitter_is_q2rtxs_halton_sequence() -> None:
+    from quake2.client.renderer.vulkan.world import TAA_JITTER, Denoiser
+
+    assert len(TAA_JITTER) == 128
+    assert TAA_JITTER[0] == (0.0, 1 / 3 - 0.5)
+    assert TAA_JITTER[1] == (-0.25, 2 / 3 - 0.5)
+    assert all(-0.5 <= x < 0.5 and -0.5 <= y < 0.5 for x, y in TAA_JITTER)
+    # the TAA's settings fill the denoiser's rows, after Q2RTX's other flt_*
+    frame = np.zeros((300, 4), dtype=np.float32)
+    from quake2.client.renderer.vulkan.world import FILTER_ROW
+
+    Denoiser().write(frame)
+    np.testing.assert_allclose(frame[FILTER_ROW + 6], [0.0, 2.0, 0.25, 1.0])

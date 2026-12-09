@@ -110,7 +110,7 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
 // The denoiser's rows after the SurfaceSamples; they match asvgf.comp's.
 // In denoise mode SurfaceSample.lighting.w holds Q2RTX's fwidth_depth and
 // emission.w the packed base reflectivity.
-const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, FRAME_ROWS = 12u;
+const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, FRAME_ROWS = 14u;
 
 // The optional reflection tail shares these buffers. The two views access
 // disjoint regions, with the typed diffuse history first.
@@ -911,7 +911,11 @@ float light_mass(int row, vec3 point, vec3 normal) {
     }
     vec4 tail = light_polygons[row + 3];
     float solid_angle = polygon_solid_angle(light_directions(row, point));
-    return max(0.0, solid_angle - 1e-5) * abs(tail.y) * polygon_style(tail, gradient_sample);
+    // Q2RTX weighs a sky light by the physical sky's luminance, held between
+    // pt_min_log_sky_luminance and pt_max_log_sky_luminance (bounce_settings.z;
+    // 0 for the sky box, whose lights count as luminance 1)
+    float strength = tail.y < 0.0 && bounce_settings.z > 0.0 ? bounce_settings.z : abs(tail.y);
+    return max(0.0, solid_angle - 1e-5) * strength * polygon_style(tail, gradient_sample);
 }
 
 // solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.

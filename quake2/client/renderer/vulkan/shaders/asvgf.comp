@@ -17,7 +17,8 @@
 // image, seven gradient a-trous iterations, the temporal filter, the LF
 // downsample, then the four LF and HF a-trous iterations in turn. The last
 // HF iteration composites the image, and the interleave puts it on the
-// screen.
+// screen. With flt_taa, a last pass (asvgf_taau.comp at the screen's size)
+// blends it with the previous frames.
 //
 // As Q2RTX's, the frame holds the two checkerboard fields side by side
 // (world.comp's CHECKERBOARD). The filters keep to a pixel's own field; the
@@ -37,6 +38,7 @@ const int LF_DOWNSAMPLE = 10;
 const int FIRST_LF_ATROUS = 11;  // four iterations, the first a deflicker
 const int FIRST_ATROUS = 15;  // four iterations, the last composites
 const int INTERLEAVE = 19;
+const int TAA = 20;
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -108,7 +110,9 @@ const int R_MOMENTS = 8;        // HF luminance moments, HF and LF history lengt
 const int R_HIST_LF_SH = 9;     // temporally filtered LF
 const int R_HIST_LF_COCG = 10;
 const int R_FILTERED_SPEC = 11; // temporally filtered SPEC and its history length
-const int FRAME_ROWS = 12;
+const int R_COLOR = 12;         // the interleaved image, by screen pixel, for the TAA
+const int R_TAA = 13;           // the TAA's output, PQ encoded, by screen pixel
+const int FRAME_ROWS = 14;
 
 // Half-float RGB images, two to a scratch row.
 const int HIST_HF = 0, HF_PING = 1, HF_PONG = 2, SPEC_PING = 3, SPEC_PONG = 4;
@@ -128,6 +132,7 @@ int pixel_count;
 ivec2 grad_size;
 int grad_count;
 
+float flt_taa, flt_taa_anti_sparkle, flt_taa_variance;
 float flt_antilag_hf, flt_antilag_lf, flt_antilag_spec, flt_antilag_spec_motion;
 float flt_atrous_depth, flt_atrous_deflicker_lf, flt_atrous_hf, flt_atrous_lf;
 float flt_atrous_spec, flt_atrous_lum_hf, flt_atrous_normal_hf, flt_atrous_normal_lf;
@@ -163,6 +168,15 @@ void load_settings() {
     flt_temporal_spec = filter_settings[5].z;
     flt_show_gradients = filter_settings[5].w;
     flt_fixed_albedo = filter_settings[6].x;
+    flt_taa = filter_settings[6].y;
+    flt_taa_anti_sparkle = filter_settings[6].z;
+    flt_taa_variance = filter_settings[6].w;
+}
+
+// The TAA runs at the screen's own size only; an upscaled frame (the
+// port's rtx_upscale) keeps its own temporal pass.
+bool taa_enabled() {
+    return flt_taa != 0.0 && material_info.z <= 0.0;
 }
 
 const float wavelet_factor = 0.5;
@@ -1180,6 +1194,8 @@ vec3 other_field(ivec2 p) {
     return inside(p, size) ? load_half3(HF_PING, pixel_index(p)) : vec3(0.0);
 }
 
+float plane_depth(ivec2 pixel);
+
 void interleave(ivec2 pixel) {
     ivec2 ipos = flat_to_checker(pixel, field_swap(false));
     int index = pixel_index(ipos);
@@ -1195,15 +1211,160 @@ void interleave(ivec2 pixel) {
         }
         color = mix(color, (a + b + c + d) * 0.25, 0.5);
     }
-    vec4 guide = frame[4 * index + 1];
-    float plane_depth = 0.0;
-    if (guide.w >= 0.0) {
-        vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
-        vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-        vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
-        plane_depth = dot(normalize(camera_ray), guide.xyz) * guide.w;
+    if (taa_enabled()) {
+        frame[frame_row(R_COLOR, pixel_index(pixel))] = vec4(color, 0.0);
+        return;
     }
-    write_output(pixel, pixel_index(pixel), color, plane_depth);
+    write_output(pixel, pixel_index(pixel), color, plane_depth(pixel));
+}
+
+// The distance along a screen pixel's normal to its surface's plane, which
+// the raster drawing's depth fill takes.
+float plane_depth(ivec2 pixel) {
+    vec4 guide = frame[4 * pixel_index(flat_to_checker(pixel, field_swap(false))) + 1];
+    if (guide.w < 0.0) {
+        return 0.0;
+    }
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
+    vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
+    return dot(normalize(camera_ray), guide.xyz) * guide.w;
+}
+
+// asvgf_taau.comp's PQ curve: the TAA blends in it, where a bright pixel
+// weighs about as much as the eye says.
+const float PQ_M1 = 0.1593017578125, PQ_M2 = 78.84375;
+const float PQ_C1 = 0.8359375, PQ_C2 = 18.8515625, PQ_C3 = 18.6875, PQ_C = 10000.0;
+
+vec3 pq_decode(vec3 image) {
+    vec3 np = pow(max(image, 0.0), vec3(1.0 / PQ_M2));
+    vec3 l = max(np - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * np);
+    return pow(l, vec3(1.0 / PQ_M1)) * PQ_C;
+}
+
+vec3 pq_encode(vec3 image) {
+    vec3 lm = pow(max(image / PQ_C, 0.0), vec3(PQ_M1));
+    return clamp(pow((PQ_C1 + PQ_C2 * lm) / (1.0 + PQ_C3 * lm), vec3(PQ_M2)), 0.0, 1.0);
+}
+
+vec3 taa_color(ivec2 pixel) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    return pq_encode(frame[frame_row(R_COLOR, pixel_index(pixel))].rgb);
+}
+
+vec3 taa_history(ivec2 pixel) {
+    pixel = clamp(pixel, ivec2(0), size - 1);
+    return previous[frame_row(R_TAA, pixel_index(pixel))].rgb;
+}
+
+// The screen motion (pixels) of what a screen pixel sees: where its
+// (jittered) sample's point was in the previous frame's unjittered raster,
+// less where it is now. The port has no per-object motion, so this is the
+// camera's; the sky moves as a direction.
+vec2 screen_motion(ivec2 pixel) {
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    vec2 sample_position = vec2(pixel) + jitter;
+    vec2 ndc = 2.0 * (sample_position + 0.5) / vec2(size) - 1.0;
+    vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+    float depth = frame[4 * pixel_index(flat_to_checker(pixel, field_swap(false))) + 1].w;
+    vec3 relative = depth >= 0.0 ? origin_width.xyz + ray * depth - previous_camera[0].xyz
+                                 : ray;
+    float forward_distance = dot(relative, previous_camera[1].xyz);
+    if (forward_distance <= 0.0) {
+        return vec2(1e4);
+    }
+    vec3 horizontal = previous_camera[2].xyz, vertical = previous_camera[3].xyz;
+    vec2 old_ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
+                        -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
+    return (0.5 * old_ndc + 0.5) * vec2(size) - 0.5 - sample_position;
+}
+
+// sample_texture_catmull_rom: the previous output at a texel position
+// (texel centres at +0.5), with a bicubic Catmull-Rom filter.
+vec3 catmull_rom_history(vec2 position) {
+    vec2 texel = position - 0.5;
+    vec2 base = floor(texel);
+    vec2 f = texel - base;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 weights[4] = vec2[4](w0, w1, w2, w3);
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            ivec2 tap = ivec2(base) + ivec2(x - 1, y - 1);
+            sum += taa_history(tap) * weights[x].x * weights[y].y;
+        }
+    }
+    return sum;
+}
+
+// asvgf_taau.comp at the screen's size (Q2RTX's flt_taa 2 without
+// upscaling): blend the frame, rendered through jittered pixels, with the
+// previous output, kept to the colors around the pixel.
+void taa(ivec2 pixel) {
+    vec3 center = taa_color(pixel);
+    vec3 output_pq = center;
+    vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    if (history_info.x != 0.0) {
+        vec3 mom1 = vec3(0.0), mom2 = vec3(0.0);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                if (x == 0 && y == 0) {
+                    continue;
+                }
+                vec3 c = taa_color(pixel + ivec2(x, y));
+                mom1 += c;
+                mom2 += c * c;
+            }
+        }
+        if (flt_taa_anti_sparkle > 0.0) {
+            // Q2RTX's curve, so the blur grows about linearly with the cvar
+            float scale = pow(min(1.0, flt_taa_anti_sparkle), -0.25);
+            center = min(center, scale * mom1 / 8.0);
+        }
+        mom1 = (mom1 + center) / 9.0;
+        mom2 = (mom2 + center * center) / 9.0;
+        // the longest motion in the 3x3 window
+        vec2 motion = vec2(0.0);
+        float longest = -1.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec2 m = screen_motion(clamp(pixel + ivec2(x, y), ivec2(0), size - 1));
+                if (dot(m, m) > longest) {
+                    longest = dot(m, m);
+                    motion = m;
+                }
+            }
+        }
+        output_pq = center;
+        vec2 position = vec2(pixel) + 0.5 + motion;
+        if (all(greaterThanEqual(ivec2(position), ivec2(1)))
+                && all(lessThan(ivec2(position), size - 1))) {
+            vec3 past = catmull_rom_history(position);
+            if (!any(isnan(past))) {
+                if (flt_taa_variance > 0.0) {
+                    float variance_scale = flt_taa_variance;
+                    int field = pixel_index(flat_to_checker(pixel, field_swap(false)));
+                    if (checkerboarded(field)) {
+                        variance_scale *= 2.0;
+                    }
+                    vec3 sigma = sqrt(max(vec3(0.0), mom2 - mom1 * mom1));
+                    past = clamp(past, mom1 - sigma * variance_scale,
+                                 mom1 + sigma * variance_scale);
+                }
+                float motion_weight = smoothstep(0.0, 1.0, length(motion));
+                // the sample's distance from the pixel's centre
+                float sample_weight = clamp(1.0 - dot(jitter, jitter), 0.0, 1.0);
+                float weight = clamp(max(motion_weight, sample_weight) * 0.1, 0.0, 1.0);
+                output_pq = mix(past, center, weight);
+            }
+        }
+    }
+    int index = pixel_index(pixel);
+    frame[frame_row(R_TAA, index)] = vec4(output_pq, 0.0);
+    write_output(pixel, index, pq_decode(output_pq), plane_depth(pixel));
 }
 
 void main() {
@@ -1231,7 +1392,9 @@ void main() {
         lf_atrous(ipos, PASS - FIRST_LF_ATROUS);
     } else if (PASS < INTERLEAVE) {
         atrous(ipos, PASS - FIRST_ATROUS);
-    } else {
+    } else if (PASS == INTERLEAVE) {
         interleave(ipos);
+    } else if (taa_enabled()) {
+        taa(ipos);
     }
 }

@@ -82,6 +82,10 @@ class AliasShadow:
     # Each vertex's unit normal, as the vertices (None: the triangles' flat
     # normals, as Q2RTX's for an MD2 whose normals are all the same).
     normals: np.ndarray | None = None
+    # A see-through mesh's world.comp transparency code (mesh.Transparency:
+    # the health packs' GLASS): traced as Q2RTX's transparent geometry,
+    # which casts no shadow
+    transparency: int = 0
 
 
 # A surface record's rows (world.comp's SURFACE_VECTORS): the normal and
@@ -116,6 +120,9 @@ def octahedral(normals: np.ndarray) -> np.ndarray:
 # the view weapon's instance mask and flag (world.comp's WEAPON_MASK and
 # INSTANCE_WEAPON)
 WEAPON_MASK = 0x08
+# world.py's: Q2RTX's transparent surfaces, which only the camera's rays and
+# the reflected or refracted rays see
+TRANSPARENT_MASK = 0x04
 INSTANCE_WEAPON = 1
 IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
 # Q2RTX's cl_gunscale default: the view weapon is shrunk about its origin so
@@ -206,7 +213,9 @@ def alias_surfaces(
     radiance = pose.radiance
     if radiance is None:
         radiance = material.emissive_factor if texture.emissive[1] else 0.0
-    surfaces[:, 0, 3] = radiance
+    # a transparent surface keeps its code, negated, where others keep their
+    # radiance (as the world's)
+    surfaces[:, 0, 3] = -pose.transparency if pose.transparency else radiance
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
     surfaces[:, 3, :3].view("<u4")[:] = texture.base
@@ -335,6 +344,11 @@ class AliasGeometry:
             return instance_data(device, TriangleInstance(
                 self.address, surface, pose.transform, mask, INSTANCE_WEAPON))
         mask = 0x03 if surface != SHADOW_ONLY_INSTANCE and pose.primary else 0x02
+        if pose.transparency:
+            # seen, reflected and refracted, but casting no shadow; a model
+            # the raster draws keeps its glass there too
+            traced = surface != SHADOW_ONLY_INSTANCE and pose.primary
+            mask = TRANSPARENT_MASK if traced else 0
         return instance_data(
             device,
             TriangleInstance(self.address, surface, pose.transform, mask),

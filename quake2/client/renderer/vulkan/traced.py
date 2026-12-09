@@ -37,6 +37,7 @@ from quake2.client.renderer.vulkan.materials import (
     RtxMaterials,
     parse_materials,
 )
+from quake2.client.renderer.vulkan.mesh import Transparency
 from quake2.client.renderer.vulkan.sky_lights import load_sky_clusters, load_sky_obj
 from quake2.client.renderer.vulkan.world import (
     Bloom,
@@ -357,7 +358,6 @@ class TracedWorld:
             elif entity.flags & untraced:
                 continue
             header = model.extra_data
-            see_through = False
             if isinstance(header, AliasModel):
                 pieces = [(alias_shadow(entity, header),
                            select_skin(entity, model, self.notexture))]
@@ -371,18 +371,22 @@ class TracedWorld:
                 skins = [select_part_skin(entity, part.skins, self.notexture)
                          for part in header.parts]
                 kinds = [self.material_kind(skin) for skin in skins]
-                # glass is left to the raster drawing, with the whole model
-                see_through = MaterialKind.GLASS in kinds
-                pieces = [(pose, skin) for pose, skin, kind
-                          in zip(part_shadows(entity, header), skins, kinds, strict=True)
-                          if kind not in (MaterialKind.INVISIBLE, MaterialKind.GLASS)]
+                pieces = []
+                for pose, skin, kind in zip(part_shadows(entity, header), skins, kinds,
+                                            strict=True):
+                    if kind is MaterialKind.INVISIBLE:
+                        continue
+                    if kind is MaterialKind.GLASS:
+                        # traced as glass, as Q2RTX's (the health packs')
+                        pose.transparency = Transparency.GLASS
+                    pieces.append((pose, skin))
             else:
                 continue
             bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
             # the camera sees the traced model only if all of it is traced
             primary = bool(
                 color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
-                and (all_primary or not bright or is_weapon) and not see_through
+                and (all_primary or not bright or is_weapon)
                 and all(skin is not self.notexture for _, skin in pieces)
             )
             if is_weapon and not primary:

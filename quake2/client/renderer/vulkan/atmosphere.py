@@ -9,11 +9,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from q2data.errors import FormatError
-from quake2.client.renderer.warp import ST_TO_VEC
+from quake2.client.renderer.vulkan.sky import sky_rays
+from quake2.client.renderer.vulkan.sky_layers import CloudSettings, SkyLayers, overlay
 
 GROUND_RADIUS = 6360.0
 CAMERA_RADIUS = GROUND_RADIUS + 0.1
 FACE_EDGE = 128
+DEFAULT_CLOUDS = CloudSettings()
 # Photometric conversion used by the precomputed Q2RTX tables.
 SPECTRAL_RATIO = (0.98242786222 / 0.683, 0.69954398112 / 0.683, 0.66475012354 / 0.683)
 
@@ -116,6 +118,29 @@ def _quat_mult(a: tuple[float, float, float, float],
     )
 
 
+def animate_sun(azimuth: float, elevation: float, elapsed: float,
+                speed: float) -> tuple[float, float]:
+    """Q2RTX's sun_animate: the manual sun's azimuth and elevation (degrees)
+    after elapsed seconds. At speed 1 the sun climbs a degree every 3.6
+    seconds and swings round once in a day; past the zenith it comes down
+    on the other side, its azimuth turned half round."""
+    milliseconds = elapsed * 1000.0 * speed
+    # C's fmod, which keeps the dividend's sign, as Q2RTX's
+    azimuth = math.fmod(azimuth + milliseconds / (24.0 * 60.0 * 60.0), 360.0)
+    climbed = math.fmod(elevation + milliseconds / (60.0 * 60.0), 360.0)
+    if climbed > 270.0:
+        elevation = -(360.0 - climbed)
+    elif climbed > 180.0:
+        elevation = -(climbed - 180.0)
+        azimuth = math.fmod(azimuth + 180.0, 360.0)
+    elif climbed > 90.0:
+        elevation = 180.0 - climbed
+        azimuth = math.fmod(azimuth + 180.0, 360.0)
+    else:
+        elevation = climbed
+    return azimuth, max(-90.0, min(90.0, elevation))
+
+
 def preset_sun_direction(preset: int, latitude: float, azimuth: float, elevation: float,
                          latched_time: float) -> tuple[float, float]:
     """The sun's direction as (azimuth, elevation) in degrees, for a sun_preset.
@@ -167,39 +192,32 @@ def read_lut(data: bytes, shape: tuple[int, int, int]) -> np.ndarray:
     return table
 
 
-def _linear(table: np.ndarray, x: np.ndarray, y: np.ndarray, z: float = 0.0) -> np.ndarray:
+def _linear(
+    table: np.ndarray, x: np.ndarray, y: np.ndarray, z: float | np.ndarray = 0.0
+) -> np.ndarray:
     """Sample texel-center coordinates as a clamped, linear Vulkan sampler."""
     depth, height, width, _ = table.shape
     x = np.clip(x, 0, width - 1)
     y = np.clip(y, 0, height - 1)
-    z = max(0.0, min(depth - 1, z))
-    x0, y0, z0 = x.astype(np.intp), y.astype(np.intp), int(z)
+    z = np.clip(np.broadcast_to(np.asarray(z, dtype=np.float64), np.shape(x)), 0, depth - 1)
+    x0, y0, z0 = x.astype(np.intp), y.astype(np.intp), z.astype(np.intp)
     x1, y1 = np.minimum(x0 + 1, width - 1), np.minimum(y0 + 1, height - 1)
-    z1 = min(z0 + 1, depth - 1)
-    fx, fy = (x - x0)[..., None], (y - y0)[..., None]
+    z1 = np.minimum(z0 + 1, depth - 1)
+    fx, fy, fz = (x - x0)[..., None], (y - y0)[..., None], (z - z0)[..., None]
 
-    def slice_at(layer: int) -> np.ndarray:
+    def slice_at(layer: np.ndarray) -> np.ndarray:
         top = table[layer, y0, x0] * (1 - fx) + table[layer, y0, x1] * fx
         bottom = table[layer, y1, x0] * (1 - fx) + table[layer, y1, x1] * fx
         return np.asarray(top * (1 - fy) + bottom * fy)
 
     first = slice_at(z0)
-    return np.asarray(first + (slice_at(z1) - first) * (z - z0)) if z != z0 else first
+    if depth == 1:
+        return first
+    return np.asarray(first + (slice_at(z1) - first) * fz)
 
 
 def _top_distance(radius: float, cosine: np.ndarray, top: float) -> np.ndarray:
     return np.sqrt(np.maximum(0.0, top**2 - radius**2 * (1 - cosine**2))) - radius * cosine
-
-
-def _rays(edge: int) -> np.ndarray:
-    coords = (np.arange(edge, dtype=np.float64) + 0.5) * (2 / edge) - 1
-    s, t = np.meshgrid(coords, -coords)
-    components = (s, t, np.ones_like(s))
-    faces = np.array([
-        np.stack([np.sign(axis) * components[abs(axis) - 1] for axis in axes], axis=-1)
-        for axes in ST_TO_VEC
-    ])
-    return np.asarray(faces / np.linalg.norm(faces, axis=-1, keepdims=True))
 
 
 def _rgbe(linear: np.ndarray) -> np.ndarray:
@@ -211,10 +229,29 @@ def _rgbe(linear: np.ndarray) -> np.ndarray:
                           axis=-1)
 
 
+def encode_sky(radiance: np.ndarray) -> tuple[np.ndarray, ...]:
+    """A sky cube's linear radiance (6, edge, edge, 3) as the faces the
+    tracer takes, RGBE bytes."""
+    return tuple(_rgbe(np.maximum(radiance, 0.0)))
+
+
+def sky_luminance(faces: tuple[np.ndarray, ...]) -> float:
+    """The mean luminance of a baked sky's texels, as Q2RTX's sky colour
+    (sky_buffer_resolve.comp) averages a grid of them."""
+    total = 0.0
+    count = 0
+    for face in faces:
+        texels = face.reshape(-1, 4).astype(np.float64)
+        radiance = texels[:, :3] * np.exp2(texels[:, 3:] - 136)
+        total += float((radiance @ np.array([0.2126, 0.7152, 0.0722])).sum())
+        count += len(texels)
+    return total / max(count, 1)
+
+
 @dataclass(slots=True)
 class Atmosphere:
     planet: Planet
-    scattering: np.ndarray
+    inscatter: np.ndarray
     transmittance: np.ndarray
     irradiance: np.ndarray
 
@@ -228,13 +265,186 @@ class Atmosphere:
             read_lut(read("env/irradiance" + suffix), (1, 16, 64)),
         )
 
+    # Q2RTX's precomputed_sky.glsl, for points anywhere in the atmosphere:
+    # arrays of radii r, view cosines mu (to the zenith), sun cosines mu_s
+    # and view-sun cosines nu, as Bruneton's precomputed scattering names
+    # them. The bake below is the ground-level case.
+
+    @property
+    def _horizontal(self) -> float:
+        """The distance to the top of the atmosphere along the ground."""
+        return math.sqrt(self.planet.top_radius**2 - GROUND_RADIUS**2)
+
+    @property
+    def _normalization(self) -> np.ndarray:
+        """SKY_IRRADIANCE_TO_RADIANCE over the star's irradiance in luminance."""
+        return 0.5 / (math.pi * np.asarray(self.planet.irradiance) * SPECTRAL_RATIO)
+
+    def transmittance_to_top(self, r: np.ndarray, mu: np.ndarray) -> np.ndarray:
+        """GetTransmittanceToTopAtmosphereBoundary."""
+        top = self.planet.top_radius
+        horizontal = self._horizontal
+        to_horizon = np.sqrt(np.maximum(0.0, r * r - GROUND_RADIUS**2))
+        to_top = np.maximum(
+            0.0, -r * mu + np.sqrt(np.maximum(0.0, r * r * (mu * mu - 1) + top * top)))
+        above = top - r
+        u = (to_top - above) / (to_horizon + horizontal - above)
+        v = to_horizon / horizontal
+        return _linear(self.transmittance, u * 255, v * 63)[..., :3]
+
+    def transmittance_along(
+        self, r: np.ndarray, mu: np.ndarray, distance: np.ndarray, ground: np.ndarray
+    ) -> np.ndarray:
+        """GetTransmittance: from (r, mu) to a point distance along the ray,
+        as the ratio of the two transmittances to the top (reversed where
+        the ray meets the ground)."""
+        end_r = np.clip(np.sqrt(distance * distance + 2 * r * mu * distance + r * r),
+                        GROUND_RADIUS, self.planet.top_radius)
+        end_mu = np.clip((r * mu + distance) / end_r, -1.0, 1.0)
+        g = ground[..., None]
+        numerator = np.where(g, self.transmittance_to_top(end_r, -end_mu),
+                             self.transmittance_to_top(r, mu))
+        denominator = np.where(g, self.transmittance_to_top(r, -mu),
+                               self.transmittance_to_top(end_r, end_mu))
+        ratio = np.divide(numerator, denominator, out=np.ones_like(numerator),
+                          where=denominator > 0)
+        return np.minimum(ratio, 1.0)
+
+    def scattering(
+        self, r: np.ndarray, mu: np.ndarray, mu_s: np.ndarray, nu: np.ndarray,
+        ground: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Sample4D: the Rayleigh and single Mie scattering of the 4D table
+        (GetScatteringUVWZ's parameterization, as texel coordinates)."""
+        top = self.planet.top_radius
+        horizontal = self._horizontal
+        to_horizon = np.sqrt(np.maximum(0.0, r * r - GROUND_RADIUS**2))
+        discriminant = -r * r * (1 - mu * mu) + GROUND_RADIUS**2
+        to_ground = -r * mu - np.sqrt(np.maximum(0.0, discriminant))
+        near = r - GROUND_RADIUS
+        span = to_horizon - near
+        ground_fraction = np.divide(to_ground - near, span, out=np.zeros_like(r),
+                                    where=span != 0)
+        to_top = -r * mu + np.sqrt(np.maximum(0.0, discriminant + horizontal**2))
+        sky_fraction = (to_top - (top - r)) / (to_horizon + horizontal - (top - r))
+        # the table's lower half holds the rays that meet the ground
+        y = np.where(ground, 63 - 63 * ground_fraction, 64 + 63 * sky_fraction)
+        z = 31 * to_horizon / horizontal
+        height = top - GROUND_RADIUS
+        sun_distance = np.maximum(0.0, -GROUND_RADIUS * mu_s + np.sqrt(
+            np.maximum(0.0, GROUND_RADIUS**2 * (mu_s * mu_s - 1) + top * top)))
+        a = (sun_distance - height) / (horizontal - height)
+        stretch = 0.41582 * GROUND_RADIUS / (horizontal - height)
+        sun_x = 31 * np.maximum(1 - a / stretch, 0.0) / (1 + a)
+        angle = 3.5 * (nu + 1)
+        slab = np.floor(angle)
+        low = _linear(self.inscatter, 32 * slab + sun_x, y, z)
+        high = _linear(self.inscatter, 32 * (slab + 1) + sun_x, y, z)
+        combined = low + (high - low) * (angle - slab)[..., None]
+        rayleigh = np.asarray(self.planet.rayleigh)
+        # GetMieFromVec4, with Q2RTX's grey Mie scattering
+        ratio = np.divide(combined[..., 3:4], combined[..., :1],
+                          out=np.zeros_like(combined[..., :1]), where=combined[..., :1] != 0)
+        return combined[..., :3], combined[..., :3] * ratio * rayleigh[0] / rayleigh
+
+    def _phases(self, nu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        g = self.planet.mie_g
+        molecular = 3 / (16 * math.pi) * (1 + nu * nu)
+        aerosol = (3 / (8 * math.pi) * (1 - g * g) / (2 + g * g) * (1 + nu * nu)
+                   / (1 + g * g - 2 * g * nu) ** 1.5)
+        return molecular[..., None], aerosol[..., None]
+
+    def _ground(self, r: np.ndarray, mu: np.ndarray) -> np.ndarray:
+        """RayIntersectsGround."""
+        return np.asarray((mu < 0) & (r * r * (mu * mu - 1) + GROUND_RADIUS**2 >= 0))
+
+    def sky_radiance(
+        self, camera: np.ndarray, view: np.ndarray, sun: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """GetSkyRadiance from points inside the atmosphere: the sky's
+        radiance along view, and the transmittance to the top (none for a
+        ray that meets the ground)."""
+        r = np.linalg.norm(camera, axis=-1)
+        mu = np.einsum("...i,...i", camera, view) / r
+        mu_s = camera @ sun / r
+        nu = view @ sun
+        ground = self._ground(r, mu)
+        transmittance = np.where(ground[..., None], 0.0, self.transmittance_to_top(r, mu))
+        rayleigh, mie = self.scattering(r, mu, mu_s, nu, ground)
+        molecular, aerosol = self._phases(nu)
+        radiance = (rayleigh * molecular + mie * aerosol) * self._normalization
+        return radiance, transmittance
+
+    def sky_radiance_to_point(
+        self, camera: np.ndarray, point: np.ndarray, sun: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """GetSkyRadianceToPoint: the light scattered in between a camera and
+        a point, and the transmittance between them. As Q2RTX, the view ray
+        is bent away from the sun (CorrectViewRay) and, near the horizon,
+        blended between two fixed angles to hide the table's seam."""
+        view = point - camera
+        distance = np.linalg.norm(view, axis=-1)
+        view = view / np.maximum(distance, 1e-12)[..., None]
+        if sun[2] != 1:
+            axis = np.array([sun[0], sun[1], 0.0]) / math.hypot(sun[0], sun[1])
+            ortho = np.array([axis[1], -axis[0], 0.0])
+            along = (view @ axis) * 0.75 - 0.25
+            view = (along[..., None] * axis + (view @ ortho)[..., None] * ortho
+                    + view[..., 2:3] * np.array([0.0, 0.0, 1.0]))
+        r = np.linalg.norm(camera, axis=-1)
+        mu = np.einsum("...i,...i", camera, view) / r
+        mu_s = camera @ sun / r
+        nu = view @ sun
+
+        def between(cosine: np.ndarray) -> tuple[np.ndarray, ...]:
+            ground = self._ground(r, cosine)
+            transmittance = self.transmittance_along(r, cosine, distance, ground)
+            rayleigh, mie = self.scattering(r, cosine, mu_s, nu, ground)
+            end_r = np.clip(np.sqrt(distance**2 + 2 * r * cosine * distance + r * r),
+                            GROUND_RADIUS, self.planet.top_radius)
+            end_mu = (r * cosine + distance) / end_r
+            end_mu_s = (r * mu_s + distance * nu) / end_r
+            far_rayleigh, far_mie = self.scattering(end_r, end_mu, end_mu_s, nu, ground)
+            return transmittance, rayleigh, mie, far_rayleigh, far_mie
+
+        exact = between(mu)
+        upper, lower = 0.02, -0.06
+        seam = (mu <= upper) & (mu >= lower)
+        if np.any(seam):
+            above = between(np.full_like(mu, upper))
+            below = between(np.full_like(mu, lower))
+            blend = ((upper - mu) / (upper - lower))[..., None]
+            exact = tuple(np.where(seam[..., None], a + (b - a) * blend, e)
+                          for e, a, b in zip(exact, above, below, strict=True))
+        transmittance, rayleigh, mie, far_rayleigh, far_mie = exact
+        rayleigh = rayleigh - transmittance * far_rayleigh
+        mie = mie - transmittance * far_mie
+        # Bruneton's hack against artefacts with the sun below the horizon
+        t = np.clip(mu_s / 0.01, 0.0, 1.0)
+        mie = mie * (t * t * (3 - 2 * t))[..., None]
+        molecular, aerosol = self._phases(nu)
+        return (rayleigh * molecular + mie * aerosol) * self._normalization, transmittance
+
+    def sky_irradiance(self, point: np.ndarray, sun: np.ndarray) -> np.ndarray:
+        """GetSkyIrradiance: the sky's light on a point, in radiance units."""
+        r = np.linalg.norm(point, axis=-1)
+        mu_s = point @ sun / r
+        height = self.planet.top_radius - GROUND_RADIUS
+        irradiance = _linear(self.irradiance, 63 * (mu_s * 0.5 + 0.5),
+                             15 * (r - GROUND_RADIUS) / height)[..., :3]
+        return np.asarray(irradiance * self._normalization)
+
     def bake(
         self, direction: tuple[float, float, float], color: tuple[float, float, float],
-        edge: int = FACE_EDGE,
+        edge: int = FACE_EDGE, layers: SkyLayers | None = None,
+        clouds: CloudSettings = DEFAULT_CLOUDS,
     ) -> tuple[tuple[np.ndarray, ...], tuple[float, float, float]]:
-        """Bake sky radiance and return the matching attenuated solar irradiance."""
+        """Bake sky radiance and return the matching attenuated solar
+        irradiance. With layers, the clouds and the terrain are drawn as
+        Q2RTX's physical sky does; without, the ground is the planet's flat
+        colour."""
         planet = self.planet
-        rays = _rays(edge)
+        rays = sky_rays(edge)
         view = rays[..., 2]
         zenith = direction[2]
         sun_view = np.clip(rays @ direction, -1, 1)
@@ -259,8 +469,8 @@ class Atmosphere:
         sun_x = 31 * max(0.0, 1 - a / stretch) / (1 + a)
         angle = 3.5 * (sun_view + 1)
         slab = np.floor(angle)
-        low = _linear(self.scattering, 32 * slab + sun_x, table_y, table_z)
-        high = _linear(self.scattering, 32 * (slab + 1) + sun_x, table_y, table_z)
+        low = _linear(self.inscatter, 32 * slab + sun_x, table_y, table_z)
+        high = _linear(self.inscatter, 32 * (slab + 1) + sun_x, table_y, table_z)
         combined = low + (high - low) * (angle - slab)[..., None]
 
         rayleigh = np.asarray(planet.rayleigh)
@@ -284,9 +494,12 @@ class Atmosphere:
         ambient = _linear(self.irradiance, np.asarray(31.5 * (zenith + 1)), np.asarray(
             15 * (CAMERA_RADIUS - GROUND_RADIUS) / atmosphere_height,
         ))[:3] * normalization
-        ground_light = ambient + max(0.0, zenith) * direct
-        radiance[ground] += np.asarray(planet.ground) * ground_light / math.pi
+        if layers is None:
+            ground_light = ambient + max(0.0, zenith) * direct
+            radiance[ground] += np.asarray(planet.ground) * ground_light / math.pi
+        else:
+            direct = direct * overlay(self, layers, clouds, rays, radiance, np.asarray(direction))
         irradiance = direct * color
-        return tuple(_rgbe(np.maximum(radiance * color, 0.0))), (
+        return encode_sky(radiance * color), (
             float(irradiance[0]), float(irradiance[1]), float(irradiance[2]),
         )

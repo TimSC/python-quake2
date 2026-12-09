@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from q2data.errors import FormatError
+from quake2.client.renderer.vulkan.sky import sky_rays
 from quake2.client.renderer.vulkan.atmosphere import (
     PLANETS,
     SUN_PRESET_AZIMUTH_ELEVATION,
@@ -18,7 +19,6 @@ from quake2.client.renderer.vulkan.atmosphere import (
     SUN_PRESET_NOON,
     Atmosphere,
     _linear,
-    _rays,
     _rgbe,
     direction_to_sun,
     preset_sun_direction,
@@ -49,7 +49,7 @@ def test_atmosphere_tables_read_dx10_rgba32f_volume_data() -> None:
 
 def test_atmosphere_uses_world_face_order_and_preserves_hdr_magnitudes() -> None:
     np.testing.assert_array_equal(
-        _rays(1)[:, 0, 0], [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
+        sky_rays(1)[:, 0, 0], [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
                             [0, 0, 1], [0, 0, -1]],
     )
     radiance = np.array([[0.001, 0.002, 0.003], [2.0, 5.0, 64.0]])
@@ -123,3 +123,27 @@ def test_preset_sun_direction_fast_time_reads_utc() -> None:
                 math.degrees(math.asin(max(-1.0, min(1.0, z)))))
     assert preset_sun_direction(SUN_PRESET_FAST_TIME, latitude, 345.0, 45.0, 0.0) == \
         pytest.approx(expected)
+
+
+def test_the_animated_sun_climbs_and_comes_down_the_other_side() -> None:
+    from quake2.client.renderer.vulkan.atmosphere import animate_sun
+
+    assert animate_sun(10.0, 20.0, 0.0, 1.0) == (10.0, 20.0)
+    # a degree of elevation every 3.6 seconds at speed 1, twice as fast at 2
+    azimuth, elevation = animate_sun(10.0, 20.0, 36.0, 1.0)
+    assert elevation == pytest.approx(30.0) and azimuth == pytest.approx(10.0 + 36000 / 86400)
+    assert animate_sun(10.0, 20.0, 18.0, 2.0) == pytest.approx((azimuth, elevation))
+    # past the zenith: coming down, the azimuth turned half round
+    azimuth, elevation = animate_sun(10.0, 80.0, 72.0, 1.0)
+    assert elevation == pytest.approx(80.0) and azimuth == pytest.approx(190.0 + 72000 / 86400)
+    # below the horizon after half a turn
+    _, elevation = animate_sun(0.0, 0.0, 3600 * 0.25, 1.0)
+    assert elevation == pytest.approx(-70.0)
+
+
+def test_sky_luminance_averages_the_baked_texels() -> None:
+    from quake2.client.renderer.vulkan.atmosphere import encode_sky, sky_luminance
+
+    radiance = np.zeros((6, 2, 2, 3))
+    radiance[0, 0, 0] = 24.0  # one bright texel of 24
+    assert sky_luminance(encode_sky(radiance)) == pytest.approx(1.0, rel=0.01)

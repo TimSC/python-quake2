@@ -101,6 +101,10 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
             np.testing.assert_allclose(records[:, 6, 1], material.metalness_factor)
             np.testing.assert_allclose(records[:, 6, 2], material.roughness_override)
             np.testing.assert_allclose(records[:, 6, 3], 0.0)
+    # a glass mesh keeps its transparency code, negated, in place of radiance
+    pose.transparency = 3
+    records = np.frombuffer(alias_surfaces(pose, texture, 8), "<f4").reshape(-1, 8, 4)
+    np.testing.assert_array_equal(records[:, 0, 3], -3)
 
 
 def test_alias_texture_loads_model_overrides_into_atlas() -> None:
@@ -392,7 +396,8 @@ def part_texcoords(model: MeshModel, part: int, corners: tuple[int, ...]) -> np.
 @pytest.mark.parametrize(("kinds", "traced", "primary"), [
     ({}, ["models/test/top.tga", "models/test/a.tga"], True),
     ({"models/test/a": MaterialKind.INVISIBLE}, ["models/test/top.tga"], True),
-    ({"models/test/a": MaterialKind.GLASS}, ["models/test/top.tga"], False),
+    # glass is traced as glass (Q2RTX's transparent geometry)
+    ({"models/test/a": MaterialKind.GLASS}, ["models/test/top.tga", "models/test/a.tga"], True),
 ])
 def test_an_md3s_meshes_are_traced_by_their_materials(
         kinds: dict[str, MaterialKind], traced: list[str], primary: bool) -> None:
@@ -411,6 +416,8 @@ def test_an_md3s_meshes_are_traced_by_their_materials(
 
     assert [pose.skin for pose in poses] == traced
     assert all(pose.primary is primary for pose in poses)
+    glass = MaterialKind.GLASS in kinds.values()
+    assert [pose.transparency for pose in poses][1:] == ([3] if glass else [0] * (len(poses) - 1))
 
 
 def _weapon_pose(points: list[list[float]], origin: list[float]) -> AliasShadow:

@@ -25,7 +25,17 @@ from quake2.client.renderer.common.frame import VideoSize
 from quake2.client.renderer.files import images as files_images
 from quake2.client.renderer.files import pcx as files_pcx
 from quake2.client.renderer.shared import ImageType, char_tex_coords
-from quake2.client.renderer.vulkan.atmosphere import PLANETS, Atmosphere, preset_sun_direction
+from quake2.client.renderer.vulkan.atmosphere import (
+    FACE_EDGE,
+    PLANETS,
+    SUN_PRESET_NONE,
+    Atmosphere,
+    Planet,
+    animate_sun,
+    encode_sky,
+    preset_sun_direction,
+    sky_luminance,
+)
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import (
     ComputeDevice,
@@ -49,7 +59,10 @@ from quake2.client.renderer.vulkan.scene import (
     particle_texels,
     surface_mesh,
 )
-from quake2.client.renderer.vulkan.sky import load_sky
+from quake2.client.renderer.vulkan.sky import SKY_EDGE, load_sky, sky_rays
+from quake2.client.renderer.vulkan.sky_layers import CloudSettings, SkyLayers
+from quake2.client.renderer.vulkan.space import ENVIRONMENT_SCALE as SPACE_ENVIRONMENT_SCALE
+from quake2.client.renderer.vulkan.space import PlanetMaps, bake_space
 from quake2.client.renderer.vulkan.swapchain import (
     TIMEOUT,
     OffscreenTarget,
@@ -128,11 +141,28 @@ CVARS = (
     # is its latitude for the clock presets.
     ("physical_sky", "physical_sky", "2", 0),
     ("physical_sky_brightness", "physical_sky_brightness", "0", 0),
+    # the physical sky's clouds: whether they're drawn, how much light they
+    # scatter and stop, and their phase functions' forward bias for the sun
+    # and for the sky's light
+    ("physical_sky_draw_clouds", "physical_sky_draw_clouds", "1", 0),
+    ("sky_scattering", "sky_scattering", "5.0", 0),
+    ("sky_transmittance", "sky_transmittance", "10.0", 0),
+    ("sky_phase_g", "sky_phase_g", "0.9", 0),
+    ("sky_amb_phase_g", "sky_amb_phase_g", "0.3", 0),
+    # the view from orbit, which the space maps' cfg files turn on
+    ("physical_sky_space", "physical_sky_space", "0", 0),
     ("sun_enabled", "rtx_sun", "0", CVAR_ARCHIVE),
     ("sun_preset", "sun_preset", "5", CVAR_ARCHIVE),
     ("sun_latitude", "sun_latitude", "32.9", CVAR_ARCHIVE),
     ("sun_elevation", "sun_elevation", "45", 0),
     ("sun_azimuth", "sun_azimuth", "345", 0),
+    # moves the manual sun (sun_preset 0) across the sky; 1 is a degree of
+    # elevation every 3.6 seconds
+    ("sun_animate", "sun_animate", "0", 0),
+    # the limits, in stops, of the sky's luminance as Q2RTX weighs its sky
+    # lights by it under the physical sky
+    ("min_log_sky_luminance", "pt_min_log_sky_luminance", "-10", 0),
+    ("max_log_sky_luminance", "pt_max_log_sky_luminance", "-3", 0),
     ("sun_angle", "sun_angle", "1.0", 0),
     ("sun_brightness", "sun_brightness", "10", 0),
     ("sun_red", "sun_color_r", "1.0", 0),
@@ -225,11 +255,20 @@ class VkptCvars:
     gl_polyblend: Any = None
     physical_sky: Any = None
     physical_sky_brightness: Any = None
+    physical_sky_draw_clouds: Any = None
+    sky_scattering: Any = None
+    sky_transmittance: Any = None
+    sky_phase_g: Any = None
+    sky_amb_phase_g: Any = None
+    physical_sky_space: Any = None
     sun_enabled: Any = None
     sun_preset: Any = None
     sun_latitude: Any = None
     sun_elevation: Any = None
     sun_azimuth: Any = None
+    sun_animate: Any = None
+    min_log_sky_luminance: Any = None
+    max_log_sky_luminance: Any = None
     sun_angle: Any = None
     sun_brightness: Any = None
     sun_red: Any = None
@@ -279,6 +318,9 @@ class VkptCvars:
     god_rays_intensity: Any = None
     god_rays_eccentricity: Any = None
     flt_enable: Any = None
+    flt_taa: Any = None
+    flt_taa_anti_sparkle: Any = None
+    flt_taa_variance: Any = None
     flt_antilag_hf: Any = None
     flt_antilag_lf: Any = None
     flt_antilag_spec: Any = None
@@ -429,8 +471,17 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             None, 0.0, (0.0, 0.0, 0.0),
         )
         self.atmosphere: Atmosphere | None = None
-        self.atmosphere_key: tuple[int, SunLight, float] | None = None
+        self.atmosphere_key: tuple[int, SunLight, float, CloudSettings, bool] | None = None
+        # the clouds and terrain the physical sky draws, loaded with its first
+        # bake; without the media pack's files it's drawn without them
+        self.sky_layers: SkyLayers | None = None
+        self.sky_layers_loaded = False
+        # the planet of the space view, loaded when a map first shows it
+        self.planet_maps: PlanetMaps | None = None
         self.atmosphere_sun: SunLight | None = None
+        # sun_animate's speed when it last changed, and the time it did
+        self.sun_animate_speed = 0.0
+        self.sun_animate_start = 0.0
         # The local time latched when the map loaded, for the clock sun presets.
         self.latched_time: float = time.time()
 
@@ -989,7 +1040,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             return None
         return world.submodels[0]
 
-    def _frame_sun(self) -> SunLight | None:
+    def _frame_sun(self, time: float) -> SunLight | None:
+        """The frame's sun at refdef time (seconds), baking the physical sky
+        anew when it, or the sun, changes."""
         cvars = self.cvars
         mode = int(cvars.physical_sky.value)
         tracer = self.tracer
@@ -1005,6 +1058,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # The preset aims the sun in both modes; a sky takes the sun's angular diameter
         # from its planet, the manual sun from sun_angle.
         azimuth, elevation = self._sun_direction()
+        animating = self._sun_animated(time)
+        if animating is not None:
+            azimuth, elevation = animating
         diameter = PLANETS[mode - 1].angular_diameter if physical else cvars.sun_angle.value
         strength = max(0.0, cvars.sun_brightness.value)
         sun = SunLight(
@@ -1017,25 +1073,97 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             return sun
 
         # Q2RTX's physical-sky environment scale: two stops down at the default
-        # brightness, clamped to [-10, 2] stops.
+        # brightness, clamped to [-10, 2] stops. In space it's fixed.
+        space = cvars.physical_sky_space.value > 0
         env_scale = math.exp2(max(-10.0, min(2.0, cvars.physical_sky_brightness.value)) - 2.0)
-        key = mode, sun, env_scale
+        clouds = CloudSettings(
+            cvars.physical_sky_draw_clouds.value != 0, cvars.sky_scattering.value,
+            cvars.sky_transmittance.value, cvars.sky_phase_g.value, cvars.sky_amb_phase_g.value,
+        )
+        moving = sun
+        if animating is not None:
+            # a moving sun bakes the sky at each whole degree it reaches, as
+            # a bake takes seconds; its light and disc move smoothly
+            sun = replace(sun, azimuth=round(azimuth), elevation=round(elevation))
+        key = mode, sun, env_scale, clouds, space
         if self.atmosphere_key != key:
             planet = PLANETS[mode - 1]
+            # Q2RTX's light colour: the sun cvars' (the preset's colour, here
+            # a factor of it) times sun_brightness
+            light = np.array(sun.color) * np.array(planet.sun_color)
             try:
-                if self.atmosphere is None or self.atmosphere.planet != planet:
-                    self.atmosphere = Atmosphere.load(self._read, planet)
-                pairs = zip(sun.color, planet.sun_color, strict=True)
-                color = tuple(env_scale * value * factor for value, factor in pairs)
-                faces, direct = self.atmosphere.bake(sun.direction, (color[0], color[1], color[2]))
-                tracer.set_sky(faces, 0.0, (0, 0, 1), hdr=True)
-                self.atmosphere_sun = replace(sun, color=direct)
+                if space:
+                    faces, direct = self._bake_space(sun, light)
+                else:
+                    faces, direct = self._bake_atmosphere(planet, sun, light * env_scale, clouds)
+                # Q2RTX turns its physical sky with the map's sky box,
+                # and the sun with it
+                # Q2RTX picks its sky lights by the sky's luminance, within limits
+                low, high = (math.exp2(cvars.min_log_sky_luminance.value),
+                             math.exp2(cvars.max_log_sky_luminance.value))
+                mass = max(low, min(high, sky_luminance(faces)))
+                tracer.set_sky(faces, self.sky_box[1], self.sky_box[2], hdr=True,
+                               sky_light_mass=mass)
+                self.atmosphere_sun = replace(sun, color=direct, orbit=space)
             except (OSError, ValueError) as error:
                 printing.printf(f"RTX atmosphere unavailable, using sky box: {error}\n")
                 tracer.set_sky(*self.sky_box)
                 self.atmosphere_sun = None
             self.atmosphere_key = key
-        return self.atmosphere_sun if self.atmosphere_sun is not None else sun if manual else None
+        if self.atmosphere_sun is None:
+            return moving if manual else None
+        return replace(self.atmosphere_sun, azimuth=moving.azimuth, elevation=moving.elevation)
+
+    def _sun_animated(self, time: float) -> tuple[float, float] | None:
+        """The animated sun's azimuth and elevation, or None when it stands
+        still. As Q2RTX, sun_animate moves only the manual sun
+        (sun_preset 0), and the time runs from when sun_animate last changed."""
+        cvars = self.cvars
+        speed = cvars.sun_animate.value
+        if speed != self.sun_animate_speed:
+            self.sun_animate_speed = speed
+            self.sun_animate_start = time
+        if speed <= 0 or int(cvars.sun_preset.value) != SUN_PRESET_NONE:
+            return None
+        return animate_sun(cvars.sun_azimuth.value, cvars.sun_elevation.value,
+                           time - self.sun_animate_start, speed)
+
+    def _bake_atmosphere(
+        self, planet: Planet, sun: SunLight, color: np.ndarray, clouds: CloudSettings,
+    ) -> tuple[tuple[np.ndarray, ...], tuple[float, float, float]]:
+        """The physical sky seen from the ground, and the sun's light through it."""
+        if self.atmosphere is None or self.atmosphere.planet != planet:
+            self.atmosphere = Atmosphere.load(self._read, planet)
+        layers = self._sky_layers()
+        # the terrain's detail wants the sky box's full size; the plain sky
+        # is smooth enough for the bake's default
+        edge = SKY_EDGE if layers is not None else FACE_EDGE
+        return self.atmosphere.bake(
+            sun.direction, (color[0], color[1], color[2]), edge, layers, clouds)
+
+    def _bake_space(
+        self, sun: SunLight, light: np.ndarray,
+    ) -> tuple[tuple[np.ndarray, ...], tuple[float, float, float]]:
+        """Q2RTX's space view: the map's sky box with a planet in it."""
+        if self.planet_maps is None:
+            self.planet_maps = PlanetMaps.load(self._read)
+        rays = sky_rays(SKY_EDGE)
+        half_angle = math.radians(max(1.0, min(10.0, sun.diameter))) / 2
+        radiance, direct = bake_space(rays, np.array(sun.direction), light, self.sky_box[0],
+                                      self.planet_maps, math.cos(half_angle))
+        faces = encode_sky(radiance * SPACE_ENVIRONMENT_SCALE)
+        direct = direct * SPACE_ENVIRONMENT_SCALE
+        return faces, (float(direct[0]), float(direct[1]), float(direct[2]))
+
+    def _sky_layers(self) -> SkyLayers | None:
+        """The physical sky's clouds and terrain, loaded once."""
+        if not self.sky_layers_loaded:
+            self.sky_layers_loaded = True
+            try:
+                self.sky_layers = SkyLayers.load(self._read)
+            except (OSError, ValueError) as error:
+                printing.printf(f"RTX sky clouds and terrain unavailable: {error}\n")
+        return self.sky_layers
 
     def _sun_direction(self) -> tuple[float, float]:
         """The sun's azimuth and elevation in degrees, from sun_preset; see
@@ -1090,8 +1218,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 setting.name: getattr(cvars, f"flt_{setting.name}").value
                 for setting in fields(Denoiser)
             }) if cvars.flt_enable.value else None
+            sun = self._frame_sun(refdef.time)
             self.trace_view(
-                refdef, 2, all_primary=True, sun=self._frame_sun(),
+                refdef, 2, all_primary=True, sun=sun,
                 exposure=max(-8.0, min(8.0, cvars.exposure.value)),
                 auto_exposure=bool(cvars.auto_exposure.value),
                 exposure_percentiles=(cvars.low_percentile.value, cvars.high_percentile.value),
@@ -1112,8 +1241,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                     cvars.ndf_trim.value,
                     cvars.toksvig.value,
                 ),
+                # Q2RTX turns god rays off in space: they'd show outside
+                # the station too
                 god_rays=GodRays(
-                    cvars.god_rays.value != 0,
+                    cvars.god_rays.value != 0 and not (sun is not None and sun.orbit),
                     cvars.god_rays_intensity.value,
                     cvars.god_rays_eccentricity.value,
                 ),

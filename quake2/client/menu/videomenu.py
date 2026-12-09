@@ -100,7 +100,7 @@ RENDERER_CVAR_DEFAULTS = {
     "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "rtx_bloom": "1",
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
-    "flt_fixed_albedo": "0",
+    "flt_fixed_albedo": "0", "flt_taa": "2",
 }
 
 
@@ -178,6 +178,8 @@ class PathTracerMenu:
             _slider("contrast", "tm_reinhard", 0.0, 1.0, 0.1),
         ]
         self.choices = [
+            _choice("anti-aliasing", "flt_taa",
+                    [("none", 0), ("temporal AA", 1), ("temporal upscaling", 2)]),
             _choice("global illumination", "pt_num_bounce_rays",
                     [("off", 0), ("low", 0.5), ("medium", 1), ("high", 2)]),
             _choice("refraction depth", "pt_reflect_refract", [("off", 0), ("1", 1), ("2", 2)]),

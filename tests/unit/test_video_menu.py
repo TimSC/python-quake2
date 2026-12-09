@@ -164,7 +164,7 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
 
     by_name = {item.name: item for item in items}
     assert [item.name for item in items] == [
-        "exposure bias", "contrast", "global illumination", "refraction depth",
+        "exposure bias", "contrast", "anti-aliasing", "global illumination", "refraction depth",
         "reflections", "security cameras", "god rays", "bloom", "denoiser", "textures",
         "tone mapping", "auto exposure", "exposure", "color intensity", "render scale",
         "upscaling", "manual sun"]
@@ -181,6 +181,7 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
     textures.curvalue = 1
     assert videomenu.qmenu.slide_list(textures, -1)  # off: a fixed albedo
     assert video.registry.value("flt_fixed_albedo") == 1
+    assert videomenu.qmenu.selected_name(by_name["anti-aliasing"]) == "temporal upscaling"
 
 
 def test_menu_defaults_match_the_renderers() -> None:
