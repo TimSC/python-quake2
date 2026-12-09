@@ -1,9 +1,12 @@
 """The video menu: renderer, mode, scaling and the renderers' own settings.
 
-Which settings it shows depends on the renderer; a new renderer needs its
-entries here.
+Which settings it shows depends on the renderer chosen in its list (the
+running one until the list is changed); a new renderer needs its entries
+here. The Vulkan path tracer's settings are many, so they have a menu of
+their own, opened from the video menu.
 """
 
+from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -84,6 +87,32 @@ CUSTOM_MODE = len(MODE_NAMES) - 1
 CUSTOM_UISCALE = len(UISCALE_NAMES) - 1
 
 
+# The renderer settings' cvars that the menu may show before their renderer
+# has run (chosen in the list, not yet applied), with the renderer's own
+# default for each; the menu creates them with it, and the renderer's
+# registration adds its flags later. A test checks them against the
+# renderers' registrations.
+RENDERER_CVAR_DEFAULTS = {
+    "gl1_intensity": "2", "gl1_overbrightbits": "0", "gl1_minlight": "0",
+    "gl3_intensity": "1.5", "gl3_overbrightbits": "1.3",
+    # vkpt's (native.py's CVARS and traced.py's TracedWorld)
+    "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_upscale": "0", "rtx_reflections": "1",
+    "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "rtx_bloom": "1",
+    "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
+    "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
+    "flt_fixed_albedo": "0",
+}
+
+
+@dataclass(slots=True)
+class CvarChoice:
+    """A spin control that sets a cvar to one of its values as it turns."""
+
+    item: qmenu.ListItem
+    cvar: str
+    values: list[float]
+
+
 def mode_position(mode: float) -> int:
     """Where r_mode is in the menu's list (640x400 if it isn't there)."""
     for position, (number, _) in enumerate(MODES):
@@ -114,6 +143,98 @@ def _spin(name: str) -> qmenu.ListItem:
     return qmenu.ListItem(type=T.SPINCONTROL, name=name)
 
 
+def _choice(name: str, cvar_name: str, choices: list[tuple[str, float]],
+            statusbar: str | None = None) -> CvarChoice:
+    item = qmenu.ListItem(type=T.SPINCONTROL, name=name, statusbar=statusbar,
+                          itemnames=[label for label, _ in choices])
+    return CvarChoice(item, cvar_name, [value for _, value in choices])
+
+
+def _toggle(name: str, cvar_name: str, statusbar: str | None = None) -> CvarChoice:
+    return _choice(name, cvar_name, [("off", 0), ("on", 1)], statusbar)
+
+
+def ensure_cvars(cvars: "CvarRegistry", items: list[qmenu.MenuItem]) -> None:
+    """Creates the items' cvars that don't exist yet, with their renderer's
+    default, so a renderer chosen but not running shows its real values."""
+    for item in items:
+        name = item.cvar if isinstance(item, qmenu.Slider) else None
+        if name in RENDERER_CVAR_DEFAULTS:
+            cvars.get(name, RENDERER_CVAR_DEFAULTS[name], 0)
+
+
+class PathTracerMenu:
+    """The Vulkan path tracer's settings: Q2RTX's video menu entries that the
+    port has, and the port's own rtx_* cvars. Each takes effect as it is
+    changed, as Q2RTX's do."""
+
+    def __init__(self, client: "Client") -> None:
+        self.engine = client.engine
+        self.client = client
+        self.menu = qmenu.MenuFramework()
+        no_curve = "only without tone mapping"
+        self.sliders = [
+            _slider("exposure bias", "tm_exposure_bias", -5.0, 0.0, 0.5),
+            _slider("contrast", "tm_reinhard", 0.0, 1.0, 0.1),
+        ]
+        self.choices = [
+            _choice("global illumination", "pt_num_bounce_rays",
+                    [("off", 0), ("low", 0.5), ("medium", 1), ("high", 2)]),
+            _choice("refraction depth", "pt_reflect_refract", [("off", 0), ("1", 1), ("2", 2)]),
+            _toggle("reflections", "rtx_reflections"),
+            _toggle("security cameras", "pt_cameras",
+                    "some monitors show security camera views"),
+            _toggle("god rays", "gr_enable"),
+            _toggle("bloom", "rtx_bloom"),
+            _toggle("denoiser", "flt_enable"),
+            _choice("textures", "flt_fixed_albedo", [("off", 1), ("on", 0)]),
+            _toggle("tone mapping", "rtx_tone_curve"),
+            _toggle("auto exposure", "rtx_auto_exposure", no_curve),
+        ]
+        self.exposure = _slider("exposure", "rtx_exposure", -8.0, 8.0, 0.5)
+        self.exposure.statusbar = no_curve
+        self.intensity = _slider("color intensity", "rtx_intensity", 0.1, 5.0)
+        self.scale = _slider("render scale", "rtx_scale", 25, 100, 25, whole=True)
+        self.upscale = _toggle("upscaling", "rtx_upscale",
+                               "trace below the screen's size and upscale")
+        self.sun = _toggle("manual sun", "rtx_sun", "a directional sun without a sky")
+        for choice in [*self.choices, self.upscale, self.sun]:
+            choice.item.callback = self._setter(choice)
+
+    def _setter(self, choice: CvarChoice) -> qmenu.Hook:
+        def set_cvar(_: object) -> None:
+            self.engine.cvars.set_value(choice.cvar, choice.values[choice.item.curvalue])
+        return set_cvar
+
+    def items(self) -> list[qmenu.MenuItem]:
+        """The items in order, their spin controls showing their cvars."""
+        rows: list[qmenu.MenuItem] = [*self.sliders]
+        rows += [choice.item for choice in self.choices]
+        rows += [self.exposure, self.intensity, self.scale, self.upscale.item, self.sun.item]
+        ensure_cvars(self.engine.cvars, rows)
+        for choice in [*self.choices, self.upscale, self.sun]:
+            cvar = self.engine.cvars.get(choice.cvar, RENDERER_CVAR_DEFAULTS[choice.cvar], 0)
+            assert cvar is not None
+            value = float(cvar.value or 0.0)
+            # the nearest choice, for a value set at the console
+            distances = [abs(choice_value - value) for choice_value in choice.values]
+            choice.item.curvalue = distances.index(min(distances))
+        return rows
+
+    def open(self) -> None:
+        self.menu.clear()
+        self.menu.x = int(vid.display.width * 0.50)
+        self.menu.banner = "m_banner_video"
+        y = 30
+        for item in self.items():
+            item.x, item.y = 0, y
+            qmenu.add_item(self.menu, item)
+            y += 10
+        self.client.menus.widgets.center_menu(self.menu)
+        self.menu.x -= 8
+        self.client.menus.stack.push_with_defaults(self.menu)
+
+
 class VideoMenu:
     """The menu and its items, kept between openings as the C's statics are.
 
@@ -127,6 +248,8 @@ class VideoMenu:
         self.menu = qmenu.MenuFramework()
         self.renderers: list[str] = []  # the vid_renderer of each available renderer
         self.renderer = _spin("renderer")
+        self.renderer.callback = self._show_chosen_renderer
+        self.shown_kind = RendererKind.CUSTOM  # whose settings the menu shows
         self.mode = _spin("video mode")
         self.brightness = _slider("brightness", "vid_gamma", 0.1, 2.0)
         self.brightness.callback = self._restart_needed_for_gles1
@@ -139,8 +262,9 @@ class VideoMenu:
         self.gl3_intensity = _slider("color intensity", "gl3_intensity", 0.1, 5.0)
         self.gl3_overbrightbits = _slider("overbrights", "gl3_overbrightbits", 0.1, 5.0)
         self.gl3_colorlight = _spin("color light")
-        self.vkpt_intensity = _slider("color intensity", "rtx_intensity", 0.1, 5.0)
-        self.vkpt_scale = _slider("render scale", "rtx_scale", 25, 100, 25, whole=True)
+        self.path_tracer = PathTracerMenu(client)
+        self.vkpt_settings = qmenu.Action(type=T.ACTION, name="path tracer settings",
+                                          callback=lambda _: self.path_tracer.open())
         self.gl4_intensity = _slider("color intensity", "gl4_intensity", 0.1, 5.0)
         self.gl4_overbrightbits = _slider("overbrights", "gl4_overbrightbits", 0.1, 5.0)
         self.gl4_colorlight = _spin("color light")
@@ -192,7 +316,7 @@ class VideoMenu:
             self.vk_dynamic.curvalue = int(vk_dynamic.value != 0)
             return [self.vk_intensity, self.vk_overbrightbits, self.vk_dynamic]
         if kind == RendererKind.VKPT:
-            return [self.vkpt_intensity, self.vkpt_scale]
+            return [self.vkpt_settings]
         if kind == RendererKind.GL1:
             self.gl3_colorlight_cvar = None
             return [self.gl1_intensity, self.gl1_overbrightbits, self.gl1_minlight]
@@ -229,7 +353,6 @@ class VideoMenu:
         r_vsync = self.engine.cvars.get("r_vsync", "1", CVAR_ARCHIVE)
         anisotropic = self.engine.cvars.get("r_anisotropic", "0", CVAR_ARCHIVE)
         msaa = self.engine.cvars.get("r_msaa_samples", "0", CVAR_ARCHIVE)
-        kind = current_renderer(self.engine.cvars)
 
         available = [(name, renderer) for name, renderer in RENDERERS
                      if vid.has_renderer(renderer)]
@@ -256,11 +379,30 @@ class VideoMenu:
         self.anisotropic.curvalue = pow2_position(anisotropic.value)
         self.msaa.itemnames = POW2_NAMES
         self.msaa.curvalue = pow2_position(msaa.value)
+        self._lay_out(current_renderer(self.engine.cvars))
+
+    def _chosen_kind(self) -> RendererKind:
+        """The family of the renderer chosen in the list (the running one's
+        for the custom entry, which the menu can't set)."""
+        if self.renderer.curvalue >= len(self.renderers):
+            return current_renderer(self.engine.cvars)
+        return RENDERER_KINDS[self.renderers[self.renderer.curvalue]]
+
+    def _show_chosen_renderer(self, _: object) -> None:
+        """Shows the settings of the renderer just chosen in the list, keeping
+        the other items' choices; nothing is set until apply."""
+        self._lay_out(self._chosen_kind())
+
+    def _lay_out(self, kind: RendererKind) -> None:
+        """Lays the menu out with the given renderer family's settings."""
+        self.shown_kind = kind
         filter_position = self._filter_position(kind)
         self.filter.curvalue = filter_position or 0
 
         items: list[qmenu.MenuItem] = [self.renderer, self.mode, self.brightness, self.fov]
-        items += self._renderer_items(kind)
+        renderer_items = self._renderer_items(kind)
+        ensure_cvars(self.engine.cvars, renderer_items)
+        items += renderer_items
         items += [self.uiscale, self.fullscreen, self.vsync, self.anisotropic, self.msaa]
         if filter_position is not None:
             items.append(self.filter)
@@ -290,7 +432,7 @@ class VideoMenu:
             self._restart_needed(None)
 
     def _apply_filter(self, _: object) -> None:
-        kind = current_renderer(self.engine.cvars)
+        kind = self.shown_kind
         if kind in (RendererKind.GL3, RendererKind.GL1):
             if self.filter.curvalue < len(GL_FILTERS):
                 self.engine.cvars.set("gl_texturemode", GL_FILTERS[self.filter.curvalue])

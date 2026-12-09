@@ -129,6 +129,70 @@ def test_select_the_vulkan_path_tracer_and_its_settings(video, monkeypatch) -> N
 
     assert video.registry.string("vid_renderer") == "vkpt"
     video.menu.build()
-    assert "color intensity" in names(video) and "render scale" in names(video)
-    assert [item.cvar for item in video.menu.menu.items
-            if item.name in ("color intensity", "render scale")] == ["rtx_intensity", "rtx_scale"]
+    # the path tracer's settings have their own menu
+    assert "path tracer settings" in names(video)
+    assert "color intensity" not in names(video) and "render scale" not in names(video)
+
+
+def test_choosing_a_renderer_shows_its_settings_before_apply(video, monkeypatch) -> None:
+    monkeypatch.setattr(videomenu.vid, "has_renderer", lambda name: name in ("gl1", "gl3", "vkpt"))
+    video.menu.build()
+    menu = video.menu
+    menu.mode.curvalue = 7
+    renderer = menu.renderer
+    renderer.curvalue = renderer.itemnames.index("[Vulkan Path Tracer]")
+    renderer.callback(renderer)
+
+    assert "path tracer settings" in names(video) and "min. light level" not in names(video)
+    assert menu.mode.curvalue == 7  # the other choices stay
+    assert video.registry.string("vid_renderer") == "gl1"  # nothing set until apply
+    assert video.commands == []
+
+    renderer.curvalue = renderer.itemnames.index("[OpenGL 3.2]")
+    renderer.callback(renderer)
+    assert "color light" in names(video)
+    # gl3 hasn't run: its sliders' cvars are made with gl3's defaults
+    assert video.registry.string("gl3_intensity") == "1.5"
+    assert video.registry.string("gl3_overbrightbits") == "1.3"
+
+
+def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
+    tracer = videomenu.PathTracerMenu(engine.client)
+    video.registry.set("pt_num_bounce_rays", "2")
+    video.registry.set("rtx_bloom", "0.5")  # not a choice: the nearest is shown
+    items = tracer.items()
+
+    by_name = {item.name: item for item in items}
+    assert [item.name for item in items] == [
+        "exposure bias", "contrast", "global illumination", "refraction depth",
+        "reflections", "security cameras", "god rays", "bloom", "denoiser", "textures",
+        "tone mapping", "auto exposure", "exposure", "color intensity", "render scale",
+        "upscaling", "manual sun"]
+    # every cvar exists, with vkpt's default where it hadn't run
+    assert video.registry.string("tm_exposure_bias") == "-1"
+    assert video.registry.string("rtx_scale") == "100"
+    gi = by_name["global illumination"]
+    assert videomenu.qmenu.selected_name(gi) == "high"
+    assert by_name["bloom"].curvalue in (0, 1)
+
+    assert videomenu.qmenu.slide_list(gi, -1)
+    assert video.registry.value("pt_num_bounce_rays") == 1
+    textures = by_name["textures"]
+    textures.curvalue = 1
+    assert videomenu.qmenu.slide_list(textures, -1)  # off: a fixed albedo
+    assert video.registry.value("flt_fixed_albedo") == 1
+
+
+def test_menu_defaults_match_the_renderers() -> None:
+    from quake2.client.renderer.gl1 import main as gl1
+    from quake2.client.renderer.gl3 import main as gl3
+    from quake2.client.renderer.vulkan import native
+
+    defaults = {name: default for table in (gl1._CVARS, gl3._CVARS, native.CVARS)
+                for _, name, default, _ in table}
+    defaults["gl1_intensity"] = "2"  # gl1's image.py registers it
+    # traced.py's, with vkpt's render scale
+    defaults |= {"rtx_scale": "100", "rtx_upscale": "0", "rtx_reflections": "1"}
+    defaults["flt_fixed_albedo"] = f"{native.Denoiser().fixed_albedo:g}"
+    for name, default in videomenu.RENDERER_CVAR_DEFAULTS.items():
+        assert defaults[name] == default, name

@@ -1538,6 +1538,19 @@ done
   (`reflect_refract.rgen`); the port's weighted it by Schlick's from the
   base colour, brighter at grazing angles. The viewmodel skins are
   CHROME, but their mirror texels are few.
+- **The path tracer's menu.** The video menu shows a "path tracer
+  settings" entry for `vkpt` in place of its two sliders. It opens a menu
+  of Q2RTX's video settings that the port has (exposure bias, contrast,
+  global illumination, refraction depth, security cameras, god rays,
+  denoiser, textures) and the port's `rtx_*` cvars (reflections, bloom,
+  tone mapping, auto exposure and exposure, colour intensity, render
+  scale, upscaling, manual sun). They take effect as they change, as
+  Q2RTX's do. The video menu now shows a renderer's settings as soon as it
+  is chosen in the list, before apply; a renderer that hasn't run yet has
+  its cvars made with its own defaults (`RENDERER_CVAR_DEFAULTS`, checked
+  against the renderers' tables by a test). Q2RTX's entries the port
+  lacks (caustics, TAA and FSR, texture LOD bias and filtering, thick
+  glass, projection) join it as they are ported.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
