@@ -96,6 +96,32 @@ PRECACHED_PICS = ("w_machinegun", "a_bullets", "i_health", "a_grenades")
 
 # TE_SPLASH's colors, by the kind of splash
 SPLASH_COLORS = (0x00, 0xE0, 0xB0, 0x50, 0xD0, 0xE0, 0xE8)
+# Q2RTX's lights of explosions when path traced (ex_poly_light and
+# ex_blaster_light): the colour, the sphere's radius and its height above
+# the explosion, at even steps over its life, at EXPLOSION_LIGHT_INTENSITY
+POLY_LIGHT_CURVE = np.array([
+    (0.4, 0.2, 0.02, 12.5, 20.00),
+    (0.351563, 0.175781, 0.017578, 15.0, 23.27),
+    (0.30625, 0.153125, 0.015312, 20.0, 24.95),
+    (0.264062, 0.132031, 0.013203, 22.5, 25.01),
+    (0.225, 0.1125, 0.01125, 25.0, 27.53),
+    (0.189063, 0.094531, 0.009453, 27.5, 28.55),
+    (0.15625, 0.078125, 0.007813, 30.0, 30.80),
+    (0.126563, 0.063281, 0.006328, 27.5, 40.43),
+    (0.1, 0.05, 0.005, 25.0, 49.02),
+    (0.076563, 0.038281, 0.003828, 22.5, 58.15),
+    (0.05625, 0.028125, 0.002812, 20.0, 61.03),
+    (0.039063, 0.019531, 0.001953, 17.5, 63.59),
+    (0.025, 0.0125, 0.00125, 15.0, 66.47),
+    (0.014063, 0.007031, 0.000703, 12.5, 71.34),
+    (0.0, 0.0, 0.0, 10.0, 72.00),
+], dtype=np.float32)
+BLASTER_LIGHT_CURVE = np.array([
+    (0.04, 0.02, 0.0, 5.0, 15.0),
+    (0.2, 0.15, 0.01, 15.0, 15.0),
+    (0.04, 0.02, 0.0, 5.0, 15.0),
+], dtype=np.float32)
+EXPLOSION_LIGHT_INTENSITY = 500.0
 # the offset of the player's heat beam from the gun
 PLAYER_HEATBEAM_OFFSET = np.array([2, 7, -3], dtype=np.float32)
 
@@ -108,6 +134,15 @@ class ExplosionType(Enum):
     MFLASH = 4
     POLY = 5  # the rocket and grenade fireballs
     POLY2 = 6
+    # Q2RTX's blaster impact (ex_blaster): drawn and faded as MISC, with
+    # its own light when path traced
+    BLASTER = 7
+
+
+EXPLOSION_LIGHT_CURVES = {
+    ExplosionType.POLY: POLY_LIGHT_CURVE,
+    ExplosionType.BLASTER: BLASTER_LIGHT_CURVE,
+}
 
 
 def _vector() -> np.ndarray:
@@ -123,6 +158,7 @@ class Explosion:
     lightcolor: np.ndarray = field(default_factory=_vector)
     start: float = 0.0  # server time (ms)
     baseframe: int = 0
+    frametime: int = 0  # ms a frame, 0 for Quake II's 100 (Q2RTX's sprites)
 
 
 @dataclass(slots=True, eq=False)
@@ -225,6 +261,9 @@ class TempEntities:
         self.sounds: dict[str, Any] = dict.fromkeys(SOUNDS)
         self.footsteps: list[Any] = [None] * NUM_FOOTSTEPS
         self.models: dict[str, Any] = dict.fromkeys(MODELS)
+        self.explosion_sprites: list[Any] = []
+        # cl_explosion_sprites and cl_explosion_frametime, once there are sprites
+        self.sprite_cvars: tuple[Any, Any] | None = None
 
     # --- loading and clearing
 
@@ -287,6 +326,17 @@ class TempEntities:
             vid.find_pic(pic)
         for name, path in models:
             self.models[name] = vid.register_model(path)
+        # Only the sprites there are: without the media pack (other
+        # renderers) none are registered and the cvars aren't made.
+        exists = self.engine.filesystem.file_exists
+        self.explosion_sprites = [
+            model for model in (vid.register_model(path)
+                                for path in scene.EXPLOSION_SPRITES if exists(path))
+            if model is not None
+        ]
+        if self.explosion_sprites and self.sprite_cvars is None:
+            self.sprite_cvars = (self.engine.cvars.get("cl_explosion_sprites", "1", 0),
+                                 self.engine.cvars.get("cl_explosion_frametime", "20", 0))
 
     def clear_models(self) -> None:
         """Forgets the models (the renderer is restarting) and what draws them."""
@@ -294,6 +344,7 @@ class TempEntities:
         self.beams[:] = [Beam() for _ in range(MAX_BEAMS)]
         self.heat_beams[:] = [Beam() for _ in range(MAX_BEAMS)]
         self.models = dict.fromkeys(MODELS)
+        self.explosion_sprites = []
 
     def clear(self) -> None:
         self.clear_models()
@@ -344,6 +395,25 @@ class TempEntities:
         """A rocket or grenade explosion's fireball (``frames`` and ``baseframe`` to set)."""
         return self._explosion(pos, ExplosionType.POLY, RF_FULLBRIGHT | RF_NOSHADOW,
                                model, 0, 350, (1.0, 0.5, 0.5))
+
+    def _explosion_sprite(self, ex: Explosion) -> bool:
+        """Draw a fireball as one of Q2RTX's explosion sprites instead of its
+        model (CL_PlainExplosion), when there are any and
+        cl_explosion_sprites is on; false otherwise. The sprite follows the
+        fireball's random yaw rather than a random number of its own, so
+        the client's effects draw the same random numbers whatever the
+        renderer."""
+        if not self.explosion_sprites or self.sprite_cvars is None:
+            return False
+        enabled, frametime = self.sprite_cvars
+        if not enabled.value:
+            return False
+        model = self.explosion_sprites[int(ex.ent.angles[1]) % len(self.explosion_sprites)]
+        ex.ent.model = model
+        ex.frames = model.extra_data.num_frames
+        ex.baseframe = 0
+        ex.frametime = int(frametime.value)
+        return True
 
     def _beam_slot(self, beams: list[Beam], src: int, dest: int) -> tuple[Beam | None, bool]:
         """The beam between the same entities (and True), else a free one, else None."""
@@ -451,7 +521,10 @@ class TempEntities:
     def _blaster(self, msg: SizeBuffer, kind: int) -> None:
         pos, direction = _read_pos(msg), _read_dir(msg)
         self.client.effects.blaster_particles(pos, direction)
-        ex = self._explosion(pos, ExplosionType.MISC, 0, "explode", 4, 150, (1, 1, 0))
+        # Yamagi draws this impact solid; Q2RTX draws it like the others,
+        # fullbright and translucent
+        flags = RF_FULLBRIGHT | RF_TRANSLUCENT if vid.path_traced() else 0
+        ex = self._explosion(pos, ExplosionType.BLASTER, flags, "explode", 4, 150, (1, 1, 0))
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
         self._start_sound(pos, self.sounds["lashit"])
 
@@ -461,7 +534,7 @@ class TempEntities:
         blaster2 = kind == TempEvent.BLASTER2
         self.client.effects.blaster_particles2(pos, direction, 0xD0 if blaster2 else 0x6)
         color = (0, 1, 0) if blaster2 else (0.19, 0.41, 0.75)
-        ex = self._explosion(pos, ExplosionType.MISC, RF_FULLBRIGHT | RF_TRANSLUCENT,
+        ex = self._explosion(pos, ExplosionType.BLASTER, RF_FULLBRIGHT | RF_TRANSLUCENT,
                              "explode", 4, 150, color)
         ex.ent.angles[0], ex.ent.angles[1] = impact_angles(direction)
         ex.ent.skinnum = 1 if blaster2 else 2
@@ -483,6 +556,7 @@ class TempEntities:
         ex.frames = 19
         ex.baseframe = 30
         ex.ent.angles[1] = rand.randk() % 360
+        self._explosion_sprite(ex)
         self.client.effects.explosion_particles(pos)
         water = kind == TempEvent.GRENADE_EXPLOSION_WATER
         self._start_sound(pos, self.sounds["watrexp" if water else "grenexp"])
@@ -497,6 +571,8 @@ class TempEntities:
         if rand.frandk() < 0.5:
             ex.baseframe = 15
         ex.frames = 15
+        if not big:
+            self._explosion_sprite(ex)
         if not big and kind != TempEvent.EXPLOSION1_NP:
             self.client.effects.explosion_particles(pos)
         water = kind == TempEvent.ROCKET_EXPLOSION_WATER
@@ -509,6 +585,7 @@ class TempEntities:
         if rand.frandk() < 0.5:
             ex.baseframe = 15
         ex.frames = 15
+        self._explosion_sprite(ex)
         self._start_sound(pos, self.sounds["rockexp"])
 
     def _bfg_explosion(self, msg: SizeBuffer, kind: int) -> None:
@@ -811,7 +888,7 @@ class TempEntities:
         for ex in self.explosions:
             if ex.type == ExplosionType.FREE:
                 continue
-            frac = (cl.time - ex.start) / 100.0
+            frac = (cl.time - ex.start) / float(ex.frametime or 100)
             f = math.floor(frac)
             ent = ex.ent
             last = 1 if ex.type == ExplosionType.FLASH else ex.frames - 1
@@ -819,10 +896,14 @@ class TempEntities:
             if f >= last and ex.type != ExplosionType.EXPLOSION:
                 ex.type = ExplosionType.FREE
                 continue
-            if ex.type == ExplosionType.MISC:
+            if ex.type in (ExplosionType.MISC, ExplosionType.BLASTER):
                 ent.alpha = 1.0 - frac / (ex.frames - 1)
             elif ex.type == ExplosionType.FLASH:
                 ent.alpha = 1.0
+            elif ex.type == ExplosionType.POLY and ex.frametime:
+                # Q2RTX's sprite fades over its frames along a smoothstep
+                alpha = min(max((ex.frames - f) / ex.frames, 0.0), 1.0)
+                ent.alpha = alpha * alpha * (3.0 - 2.0 * alpha)
             elif ex.type == ExplosionType.POLY:
                 ent.alpha = (16.0 - float(f)) / 16.0
                 if f < 10:
@@ -835,7 +916,13 @@ class TempEntities:
                 ent.skinnum = 0
                 ent.flags |= RF_TRANSLUCENT
 
-            if ex.light:
+            if vid.path_traced():
+                # Q2RTX lights only its fireballs and blaster impacts then,
+                # along their curves
+                curve = EXPLOSION_LIGHT_CURVES.get(ex.type)
+                if curve is not None and ex.frames > 1:
+                    self._curve_light(ex, curve, frac / (ex.frames - 1))
+            elif ex.light:
                 self.client.scene.add_light(ent.origin, ex.light * ent.alpha, *ex.lightcolor)
             ent.oldorigin[:] = ent.origin
             f = max(f, 0)
@@ -843,6 +930,23 @@ class TempEntities:
             ent.oldframe = ex.baseframe + f
             ent.backlerp = 1.0 - cl.lerpfrac
             self.client.scene.add_entity(ent)
+
+    def _curve_light(self, ex: Explosion, curve: np.ndarray, phase: float) -> None:
+        """Q2RTX's light of an explosion at this phase of its life, 0 to 1
+        (CL_AddExplosionLight): the curve's two nearest steps mixed, a
+        sphere above the explosion along its up."""
+        steps = len(curve)
+        time = (steps - 1) * phase
+        base = min(max(math.floor(time), 0), steps - 2)
+        weight = time - base
+        red, green, blue, radius, height = (
+            curve[base] * (1.0 - weight) + curve[base + 1] * weight
+        )
+        up = [0.0] * 3
+        vectors.angle_vectors(list(ex.ent.angles), None, None, up)
+        origin = ex.ent.origin + float(height) * np.asarray(up, dtype=np.float32)
+        self.client.scene.add_light(origin, EXPLOSION_LIGHT_INTENSITY, float(red), float(green),
+                                    float(blue), float(radius))
 
     def _add_lasers(self) -> None:
         for laser in self.lasers:

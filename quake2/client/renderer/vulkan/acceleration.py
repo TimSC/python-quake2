@@ -174,6 +174,39 @@ def prepare_triangle_buffer(
     )
 
 
+def prepare_box_buffer(
+    device: ComputeDevice,
+    lifetime: ExitStack,
+    capacity: int,
+) -> tuple[Buffer, AccelerationBuild]:
+    """A host-visible buffer for up to capacity boxes (VkAabbPositionsKHR:
+    six floats, the minimum then the maximum) and the bottom-level build of
+    them, for primitives a shader tests itself (procedural geometry)."""
+    vk = device.vk
+    usage = (
+        vk.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+        | SHADER_DEVICE_ADDRESS_USAGE
+    )
+    box_buffer = lifetime.enter_context(
+        allocate_buffer(device, capacity * 24, usage, host_visible=True),
+    )
+    boxes = vk.VkAccelerationStructureGeometryAabbsDataKHR(
+        data=vk.VkDeviceOrHostAddressConstKHR(deviceAddress=box_buffer.address()),
+        stride=24,
+    )
+    geometry = vk.VkAccelerationStructureGeometryKHR(
+        geometryType=vk.VK_GEOMETRY_TYPE_AABBS_KHR,
+        geometry=vk.VkAccelerationStructureGeometryDataKHR(aabbs=boxes),
+    )
+    return box_buffer, prepare_build(
+        device,
+        lifetime,
+        geometry,
+        vk.VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+        capacity,
+    )
+
+
 def prepare_triangle_geometry(
     device: ComputeDevice,
     lifetime: ExitStack,

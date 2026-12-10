@@ -424,6 +424,11 @@ def is_vsync_active() -> bool:
     return video.renderer.is_vsync_active() if video.renderer is not None else False
 
 
+def path_traced() -> bool:
+    """Whether the renderer path traces (Q2RTX's REF_TYPE_VKPT)."""
+    return video.renderer is not None and video.renderer.path_traced
+
+
 def refresh_rate() -> float:
     """The display's refresh rate (only asked with vsync on)."""
     return window.game_window.get_refresh_rate()

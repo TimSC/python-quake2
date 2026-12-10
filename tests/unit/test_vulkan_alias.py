@@ -118,7 +118,7 @@ def test_alias_texture_loads_model_overrides_into_atlas() -> None:
     from quake2.client.renderer.vulkan.materials import RtxMaterials
     from quake2.client.renderer.vulkan.world import WorldTracer, atlas_texels
 
-    def stock_skin(name: str) -> np.ndarray:
+    def stock_skin(name: str, _kind: object = None) -> np.ndarray:
         return np.full((8, 8, 4), 200, dtype=np.uint8)
 
     class Memory:
@@ -216,7 +216,7 @@ def test_alias_texture_computes_emissive_light_statistics() -> None:
         atlas_texels,
     )
 
-    def stock_skin(name: str) -> np.ndarray:
+    def stock_skin(name: str, _kind: object = None) -> np.ndarray:
         return np.full((8, 8, 4), 200, dtype=np.uint8)
 
     class Memory:

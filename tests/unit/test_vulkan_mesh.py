@@ -10,6 +10,7 @@ from q2data.bsp import SurfaceFlags
 from quake2.client.renderer.vulkan.materials import Material, MaterialKind
 from quake2.client.renderer.vulkan.mesh import face_ring, world_mesh
 from tests.q2data.builders import TEXTURE, box_room
+from tests.unit.media_pack import bright_pack
 
 
 def test_world_mesh_triangulates_signed_edges_with_bsp_normals() -> None:
@@ -474,15 +475,15 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
-                    ("cameras", str(4 * world.MAX_CAMERAS)), ("particle_settings", "")]
+                    ("cameras", str(4 * world.MAX_CAMERAS)), ("effect_settings", "2")]
     assert world.REFRACT_ROW == world.FILTER_ROW + world.FILTER_ROWS
     assert world.TRANSPARENT_ROW == world.REFRACT_ROW + 1
     assert world.BOUNCE_ROW == world.TRANSPARENT_ROW + 2
     assert world.SPECULAR_ROW == world.BOUNCE_ROW + 1
     assert world.GOD_RAYS_ROW == world.SPECULAR_ROW + 2
     assert world.CAMERA_ROW == world.GOD_RAYS_ROW + 2
-    assert world.PARTICLE_ROW == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
-    assert world.FRAME_ROWS == world.PARTICLE_ROW + 1
+    assert world.EFFECTS_ROW == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
+    assert world.FRAME_ROWS == world.EFFECTS_ROW + 2
 
 
 def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
@@ -553,6 +554,7 @@ def test_the_camera_medium_is_its_leafs_contents() -> None:
 
 
 def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> None:
+    from quake2.client.renderer.vulkan.alias import NORMAL_ROW
     from quake2.client.renderer.vulkan.mesh import Transparency
     from quake2.client.renderer.vulkan.world import _world_data
 
@@ -566,10 +568,13 @@ def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> No
     def missing(name: str) -> bytes:
         raise FileNotFoundError(name)
 
-    surfaces, _ = _world_data(missing, bsp, [opaque, transparent])
+    surfaces, _ = _world_data(missing, bsp, [opaque, transparent], bright_pack(TEXTURE))
 
     assert np.all(surfaces[: len(opaque.indices), 0, 3] == 0.5)
     np.testing.assert_array_equal(surfaces[len(opaque.indices):, 0, 3], -Transparency.TRANS66)
+    # the transparent ones' radiance, for the glow a path passing them sees
+    np.testing.assert_array_equal(surfaces[len(opaque.indices):, NORMAL_ROW, 3], 0.5)
+    assert np.all(surfaces[: len(opaque.indices), NORMAL_ROW, 3] == 0.0)
 
 
 def test_texture_chains_follow_next_texinfo_back_to_their_start() -> None:
@@ -608,7 +613,7 @@ def test_animated_textures_step_with_time_and_entity_frames() -> None:
     def missing(name: str) -> bytes:
         raise FileNotFoundError(name)
 
-    surfaces = _world_surfaces(missing, bsp, [mesh])
+    surfaces = _world_surfaces(missing, bsp, [mesh], bright_pack(TEXTURE))
     animations = texture_animations(bsp, surfaces, [("*0", 0, len(mesh.indices))])
     assert sorted(int(animation.chain[0]) for animation in animations) == [0, 1, 2]
     first = next(animation for animation in animations if animation.chain[0] == 0)
@@ -709,7 +714,7 @@ def test_animated_lights_cover_every_frame_and_take_its_colour() -> None:
     assert not written[[1, 3]].any()
 
 
-def test_brush_model_lights_keep_their_surface_and_base_colour() -> None:
+def test_brush_model_lights_keep_their_surface_and_emissive_colour() -> None:
     from quake2.client.renderer.vulkan.model_lights import instance_model_lights
     from quake2.client.renderer.vulkan.world import _world_surfaces, brush_light_polys
 
@@ -722,16 +727,19 @@ def test_brush_model_lights_keep_their_surface_and_base_colour() -> None:
     def missing(name: str) -> bytes:
         raise FileNotFoundError(name)
 
-    surfaces = _world_surfaces(missing, bsp, [mesh])
+    surfaces = _world_surfaces(missing, bsp, [mesh], bright_pack(TEXTURE))
     lights = brush_light_polys(mesh, surfaces.triangles, surfaces.texels, 10, 8)
     lit = np.flatnonzero(mesh.material_indices == 2)
-    assert len(lights) == len(lit) > 0
-    assert [light.emitter for light in lights] == [(10 + int(i)) * 8 for i in lit]
-    # no texture: the placeholder's grey, decoded with the sRGB curve, times
-    # the radiance
-    grey = ((0x88 / 255 + 0.055) / 1.055) ** 2.4
-    np.testing.assert_allclose(lights[0].color, [grey * 0.5] * 3, rtol=1e-5)
-    np.testing.assert_array_equal(lights[0].positions, mesh.positions[mesh.indices[lit[0]]])
+    assert len(lit) and lights
+    # each piece is of a lit triangle, clipped to its emissive region
+    assert {light.emitter for light in lights} == {(10 + int(i)) * 8 for i in lit}
+    # the synthesized map of a white texture glows white, times the radiance
+    color = lights[0].color
+    assert color[0] > 0
+    np.testing.assert_allclose(color, [color[0]] * 3, rtol=1e-5)
+    # without the texture there is no emissive map, and no light
+    bare = _world_surfaces(missing, bsp, [mesh])
+    assert not brush_light_polys(mesh, bare.triangles, bare.texels, 10, 8)
 
     # Instanced, a light moves with its entity and keeps its surface.
     transform = np.array([[1, 0, 0, 0.25], [0, 1, 0, 0.5], [0, 0, 1, 0.5]], dtype="<f4")
@@ -783,3 +791,23 @@ def test_taa_jitter_is_q2rtxs_halton_sequence() -> None:
 
     Denoiser().write(frame)
     np.testing.assert_allclose(frame[FILTER_ROW + 6], [0.0, 2.0, 0.25, 1.0])
+
+
+def test_a_translucent_bsp_light_stays_opaque_as_q2rtxs() -> None:
+    from quake2.client.renderer.vulkan.materials import with_surface_lights
+
+    bsp = box_room()
+    bsp.texinfo["flags"][1] = SurfaceFlags.TRANS33 | SurfaceFlags.LIGHT
+    bsp.texinfo["value"][1] = 300
+    bsp.texinfo["flags"][2] = SurfaceFlags.TRANS66
+    # Q2RTX makes the texture a light before meshing, so its translucent
+    # surfaces are ordinary walls; the light's own and the TRANS66 one.
+    lit = with_surface_lights(bsp, {})
+    assert lit[f"textures/{TEXTURE}".lower()].is_light
+    assert not len(world_mesh(bsp, materials=lit, transparent=True).indices)
+    # A texture the pack defines keeps its own material, and stays translucent.
+    defined = {f"textures/{TEXTURE}".lower(): Material(defined=True)}
+    kept = with_surface_lights(bsp, defined)
+    assert kept == defined
+    np.testing.assert_array_equal(
+        world_mesh(bsp, materials=kept, transparent=True).material_indices, [1, 1, 2, 2])

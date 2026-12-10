@@ -59,10 +59,10 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // through its view's top-left corner, and the steps across and down it.
     vec4 camera_settings;
     vec4 cameras[32];
-    // Q2RTX's particles (world.py's ParticleSettings): pt_particle_softness,
-    // pt_particle_brightness, whether any are traced, and the colours' vec4
-    // offset in triangles[].
-    vec4 particle_settings;
+    // Q2RTX's traced effects (world.py's EFFECTS_ROW): pt_particle_softness,
+    // pt_particle_brightness, whether any are traced, and the effects'
+    // records' index in triangles[], as uint bits; then pt_beam_softness.
+    vec4 effect_settings[2];
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -702,7 +702,12 @@ vec3 albedo(int surface, vec3 point) {
 }
 
 vec3 emitted_color(int surface, vec3 point, vec3 base) {
+    // a transparent surface's is in its vertex normals' row (world.py's
+    // SurfaceMaterials.rows)
     float power = triangles[surface].w;
+    if (power < 0.0) {
+        power = triangles[surface + NORMAL_VECTOR].w;
+    }
     vec2 camera_uv;
     // Q2RTX drops a monitor's emission where it shows a camera.
     if (power <= 0.0 || monitor_camera(surface, point, camera_uv) >= 0) {
@@ -952,6 +957,15 @@ mat3 light_directions(int row, vec3 point) {
                 normalize(light_polygons[row + 2].xyz - point));
 }
 
+float adapted_luminance();
+
+// A beam's light (model_lights.py's LightPoly.adapted, the tail's w) is
+// brought to last frame's adapted luminance, as Q2RTX's
+// vkpt_build_beam_lights.
+float light_adaptation(vec4 tail) {
+    return tail.w != 0.0 ? adapted_luminance() : 1.0;
+}
+
 float light_mass(int row, vec3 point, vec3 normal) {
     vec3 a = light_polygons[row].xyz - point;
     vec3 b = light_polygons[row + 1].xyz - point;
@@ -968,7 +982,8 @@ float light_mass(int row, vec3 point, vec3 normal) {
     // pt_min_log_sky_luminance and pt_max_log_sky_luminance (bounce_settings.z;
     // 0 for the sky box, whose lights count as luminance 1)
     float strength = tail.y < 0.0 && bounce_settings.z > 0.0 ? bounce_settings.z : abs(tail.y);
-    return max(0.0, solid_angle - 1e-5) * strength * polygon_style(tail, gradient_sample);
+    return max(0.0, solid_angle - 1e-5) * strength * polygon_style(tail, gradient_sample)
+           * light_adaptation(tail);
 }
 
 // solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.
@@ -1051,7 +1066,7 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
         vec3 position = point + distance * direction;
         color = emitted_color(emitter, position, albedo(emitter, position));
     }
-    return weight * sqrt(emitting) * polygon_style(tail, false) * color;
+    return weight * sqrt(emitting) * polygon_style(tail, false) * light_adaptation(tail) * color;
 }
 
 vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
@@ -1877,41 +1892,195 @@ float adapted_luminance() {
     return 0.18 * exp2(-(display_settings.x + display_settings.y));
 }
 
-// Q2RTX's effects rays (path_tracer_particle.rahit): the particles a ray
-// passes through before limit, blended nearest first into one
-// premultiplied colour. Each particle is a camera-facing quad, two
-// triangles, faded towards its edge by pt_particle_softness and brought to
-// the adapted luminance times pt_particle_brightness.
+// The effects' records in triangles[] (effects.py's): the particles', then
+// the sprites'.
+const int PARTICLE_CAPACITY = 4096, SPRITE_CAPACITY = 128;
+const int EFFECT_PARTICLE = 0, EFFECT_SPRITE = 1, EFFECT_BEAM = 2;  // the instances' custom index
+int effect_records() {
+    return int(floatBitsToUint(effect_settings[0].w));
+}
+
+// Q2RTX's pt_logic_particle: a camera-facing quad, faded towards its edge
+// by pt_particle_softness and brought to the adapted luminance times
+// pt_particle_brightness. Premultiplied.
+vec4 particle_color(int primitive, vec2 bary, float adapted) {
+    // both triangles' first corners take (0, 0), as Q2RTX's
+    vec2 uv = vec2(bary.x + bary.y, bary.y);
+    float factor = pow(clamp(1.0 - length(vec2(0.5) - uv) * 2.0, 0.0, 1.0),
+                       effect_settings[0].x);
+    if (factor <= 0.0) {
+        return vec4(0.0);
+    }
+    vec4 color = triangles[effect_records() + primitive / 2];
+    color.a *= factor;
+    color.rgb *= color.a * adapted * effect_settings[0].y;
+    return color;
+}
+
+// Q2RTX's pt_logic_sprite: the sprite's picture (its top mip), its alpha
+// times the entity's, its colour's luminance raised to 2.2 and brought to
+// 2000 times the adapted luminance. Q2RTX applies the entity's alpha to
+// the colour twice, and so does this.
+vec4 sprite_color(int primitive, vec2 bary, float adapted) {
+    vec3 weights = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+    vec2 uv = (primitive & 1) == 0
+        ? vec2(0.0, 1.0) * weights.x + vec2(1.0, 0.0) * weights.z
+        : vec2(1.0, 0.0) * weights.x + vec2(1.0, 1.0) * weights.y
+          + vec2(0.0, 1.0) * weights.z;
+    uvec4 info = floatBitsToUint(
+        triangles[effect_records() + PARTICLE_CAPACITY + primitive / 2]);
+    float alpha = uintBitsToFloat(info.w);
+    vec4 color = texture_lod(info.xyz, uv, 0.0, true);
+    color.a *= alpha;
+    float lum = luminance(color.rgb);
+    if (lum > 0.0) {
+        color.rgb *= pow(lum, 2.2) / lum * color.a * alpha * adapted * 2000.0;
+    }
+    return color;
+}
+
+// Q2RTX's solve_quadratic: both roots, nearest first.
+bool solve_quadratic(float a, float b, float c, out vec2 t) {
+    float discriminant = b * b - 4.0 * a * c;
+    if (discriminant < 0.0) {
+        return false;
+    }
+    float q = b < 0.0 ? -0.5 * (b - sqrt(discriminant)) : -0.5 * (b + sqrt(discriminant));
+    float t0 = q / a;
+    float t1 = c / q;
+    t = vec2(min(t0, t1), max(t0, t1));
+    return true;
+}
+
+// Q2RTX's pt_logic_beam_intersection (path_tracer_beam.rint): where the
+// ray enters a beam, a cylinder along +z with round ends in the beam's own
+// space, and how strongly it shows there: fading away from its axis (by
+// the ray's nearest approach, mixed between the segment's and the
+// infinite line's by how head-on the ray is) and with how much of it the
+// ray crosses. False where the ray misses it between 0 and limit.
+bool beam_hit(int beam, vec3 origin, vec3 direction, float limit, out float hit_t,
+              out vec2 fade_and_thickness) {
+    hit_t = 0.0;
+    fade_and_thickness = vec2(0.0);
+    int record = effect_records() + PARTICLE_CAPACITY + SPRITE_CAPACITY + 3 * beam;
+    vec4 start_radius = triangles[record + 1];
+    vec4 axis_length = triangles[record + 2];
+    float radius = start_radius.w;
+    float beam_length = axis_length.w;
+    // any frame around the axis does: the cylinder is round
+    mat3 basis = frisvad_basis(axis_length.xyz);
+    mat3 to_beam = transpose(mat3(basis[0], basis[2], axis_length.xyz));
+    vec3 o = to_beam * (origin - start_radius.xyz);
+    vec3 d = to_beam * direction;
+
+    vec2 t;
+    if (!solve_quadratic(dot(d.xy, d.xy), 2.0 * dot(d.xy, o.xy),
+                         dot(o.xy, o.xy) - radius * radius, t)) {
+        return false;
+    }
+    vec2 hit_z = o.z + d.z * t;
+    bvec2 below = lessThan(hit_z, vec2(0.0));
+    if (any(below)) {
+        vec2 sphere;
+        if (!solve_quadratic(dot(d, d), 2.0 * dot(d, o), dot(o, o) - radius * radius, sphere)) {
+            return false;
+        }
+        if (below.x) t.x = max(t.x, sphere.x);
+        if (below.y) t.y = min(t.y, sphere.y);
+    }
+    bvec2 above = greaterThan(hit_z, vec2(beam_length));
+    if (any(above)) {
+        vec3 o_end = o - vec3(0.0, 0.0, beam_length);
+        vec2 sphere;
+        if (!solve_quadratic(dot(d, d), 2.0 * dot(d, o_end),
+                             dot(o_end, o_end) - radius * radius, sphere)) {
+            return false;
+        }
+        if (above.x) t.x = max(t.x, sphere.x);
+        if (above.y) t.y = min(t.y, sphere.y);
+    }
+    if (t.x >= limit || t.y < 0.0) {
+        return false;
+    }
+    hit_t = t.x;
+    if (hit_t < 0.0) {
+        hit_t = t.y;
+        if (hit_t >= limit) {
+            return false;
+        }
+    }
+    // the ray's and the axis's nearest points
+    vec3 perpendicular = normalize(vec3(d.y, -d.x, 0.0));
+    vec3 n2 = vec3(-perpendicular.y, perpendicular.x, 0.0);
+    float t1 = dot(-o, n2) / dot(d, n2);
+    vec3 n1 = cross(d, perpendicular);
+    float t2 = dot(o, n1) / n1.z;
+    vec3 on_ray = o + t1 * d;
+    float side = distance(on_ray, vec3(0.0, 0.0, clamp(t2, 0.0, beam_length)));
+    float head_on = distance(on_ray, vec3(0.0, 0.0, t2));
+    float fade = 1.0 - mix(side, head_on, abs(d.z)) / radius;
+    float thickness = t.y - t.x;
+    fade *= clamp(thickness / (2.0 * radius), 0.0, 1.0);
+    fade_and_thickness = vec2(fade, thickness);
+    return true;
+}
+
+// Q2RTX's pt_logic_beam: the beam's colour faded by pt_beam_softness,
+// brought to 20 times the adapted luminance, scaled by a noise squared
+// (Q2RTX's blue noise; here a random number per pixel and frame), and
+// fading out where it goes into a surface. Premultiplied.
+vec4 beam_color(int beam, vec2 fade_and_thickness, float hit_t, float limit, float adapted) {
+    float factor = pow(clamp(fade_and_thickness.x, 0.0, 1.0), effect_settings[1].x);
+    if (factor <= 0.0) {
+        return vec4(0.0);
+    }
+    vec4 color = triangles[effect_records() + PARTICLE_CAPACITY + SPRITE_CAPACITY + 3 * beam];
+    color.a *= factor;
+    color.rgb *= color.a * adapted * 20.0;
+    uint seed = (gl_GlobalInvocationID.x * 1973u + gl_GlobalInvocationID.y * 9277u
+                 + uint(history_info.z) * 26699u) | 1u;
+    float noise = sample_random(seed);
+    color.rgb *= noise * noise + 0.1;
+    float thickness = fade_and_thickness.y;
+    if (thickness > 0.0) {
+        color *= clamp((limit - hit_t) / thickness, 0.0, 1.0);
+    }
+    return color;
+}
+
+// Q2RTX's effects rays: the particles, sprites and beams a ray passes
+// through before limit, blended nearest first into one premultiplied colour.
 vec4 trace_effects(vec3 origin, vec3 direction, float limit) {
     vec4 accumulated = vec4(0.0);
     float nearest = 0.0;
-    float brightness = adapted_luminance() * particle_settings.y;
+    float adapted = adapted_luminance();
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsNoOpaqueEXT, EFFECTS_MASK,
                           origin, 0.0, direction, limit);
     while (rayQueryProceedEXT(query)) {
+        int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, false);
+        vec4 color;
+        float t;
         if (rayQueryGetIntersectionTypeEXT(query, false)
-                != gl_RayQueryCandidateIntersectionTriangleEXT) {
-            continue;
+                == gl_RayQueryCandidateIntersectionAABBEXT) {
+            // only the beams are boxes; nothing is committed, the ray goes on
+            vec2 fade_and_thickness;
+            if (!beam_hit(primitive, origin, direction, limit, t, fade_and_thickness)) {
+                continue;
+            }
+            color = beam_color(primitive, fade_and_thickness, t, limit, adapted);
+        } else {
+            vec2 bary = rayQueryGetIntersectionBarycentricsEXT(query, false);
+            color = rayQueryGetIntersectionInstanceCustomIndexEXT(query, false) == EFFECT_SPRITE
+                ? sprite_color(primitive, bary, adapted)
+                : particle_color(primitive, bary, adapted);
+            t = rayQueryGetIntersectionTEXT(query, false);
         }
-        vec2 bary = rayQueryGetIntersectionBarycentricsEXT(query, false);
-        // both triangles' first corners take (0, 0), as Q2RTX's
-        vec2 uv = vec2(bary.x + bary.y, bary.y);
-        float factor = pow(clamp(1.0 - length(vec2(0.5) - uv) * 2.0, 0.0, 1.0),
-                           particle_settings.x);
-        if (factor <= 0.0) {
-            continue;
-        }
-        int particle = rayQueryGetIntersectionPrimitiveIndexEXT(query, false) / 2;
-        vec4 color = triangles[int(floatBitsToUint(particle_settings.w)) + particle];
-        color.a *= factor;
-        color.rgb *= color.a * brightness;
         if (color.a <= 0.0) {
             continue;
         }
-        float t = rayQueryGetIntersectionTEXT(query, false);
         // Q2RTX's update_payload_transparency: the order is only right
-        // for a nearest particle; the rest go behind what is there.
+        // for a nearest effect; the rest go behind what is there.
         if (t < nearest || nearest == 0.0) {
             accumulated = blend_premultiplied(color, accumulated);
             nearest = t;
@@ -2045,14 +2214,18 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     int bounce = 0;
     // the throughput at the start of the last segment, for the god rays
     vec3 segment_throughput = path.throughput;
-    // The particles along the path's segments, nearest first, each
+    // The effects along the path's segments, nearest first, each
     // segment's dimmed by the path's throughput, as Q2RTX's effects rays
     // (path_tracer_rgen.h). Side paths don't see them.
-    bool particles = particle_settings.z != 0.0;
+    bool traced_effects = effect_settings[0].z != 0.0;
     vec4 effects = vec4(0.0);
+    // The light of the surfaces the path passes through: Q2RTX adds each
+    // one's emission to its transparent layer (primary_rays.rgen,
+    // reflect_refract.rgen), so a glass screen shows its picture.
+    vec3 passed_emission = vec3(0.0);
     while (surface >= 0) {
         segment_throughput = path.throughput;
-        if (particles) {
+        if (traced_effects) {
             effects = blend_premultiplied(
                 effects, trace_effects(path.origin, path.direction, distance)
                          * vec4(path.throughput, 1.0));
@@ -2067,6 +2240,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         }
         vec3 from = path.origin;
         path.origin += path.direction * distance;
+        vec3 throughput_before = path.throughput;
         bool goes_on = camera >= 0
             ? pass_monitor(path, surface, cluster, local_point, normal, geometric, camera,
                            camera_uv, seed)
@@ -2074,6 +2248,15 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         if (!goes_on) {
             path.origin = from;  // the surface is shaded where the ray met it
             break;
+        }
+        if (camera < 0) {
+            // A translucent face's light is weighed by its field's share,
+            // glass's and water's before their Fresnel split; a monitor
+            // showing a camera gives none, as Q2RTX's.
+            int kind = transparency_code(surface) & 7;
+            bool translucent = kind == TRANSPARENCY_TRANS33 || kind == TRANSPARENCY_TRANS66;
+            passed_emission += emitted_color(surface, local_point, albedo(surface, local_point))
+                               * (translucent ? path.throughput : throughput_before);
         }
         ++bounce;
         cone_width = path.travelled * pixel_angle;
@@ -2090,7 +2273,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     float segment = surface >= 0 ? distance : 10000.0;
     if (surface < 0) {
         segment_throughput = path.throughput;
-        if (particles) {
+        if (traced_effects) {
             effects = blend_premultiplied(
                 effects, trace_effects(path.origin, path.direction, segment)
                          * vec4(path.throughput, 1.0));
@@ -2140,6 +2323,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             lighting = finite_light(lighting + sample_value.indirect);
         }
     }
+    emission += passed_emission;
     if (path.side_traced) {
         // The other path's lighting is the pixel's specular light, and its
         // weight and albedo the reflectivity the denoiser divides it by. It

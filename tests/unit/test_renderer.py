@@ -27,6 +27,7 @@ def test_renderers_provide_every_entry_point(module):
     assert isinstance(re, interface.Renderer)
     assert re.api_version == interface.API_VERSION
     for field in dataclasses.fields(interface.Renderer):
-        if field.name != "api_version":
+        if field.name not in ("api_version", "path_traced"):
             assert callable(getattr(re, field.name)), field.name
+    assert not re.path_traced
     assert len(imports.restart_requests) == 1  # the new restart API is announced

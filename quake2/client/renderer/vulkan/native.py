@@ -45,7 +45,7 @@ from quake2.client.renderer.vulkan.device import (
     xlib_surface_factory,
 )
 from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
-from quake2.client.renderer.vulkan.effects import ParticleSettings
+from quake2.client.renderer.vulkan.effects import EffectSettings
 from quake2.client.renderer.vulkan.materials import (
     TRANSPARENT_KINDS,
     MaterialKind,
@@ -224,8 +224,14 @@ CVARS = (
     ("god_rays", "gr_enable", "1", 0),
     ("god_rays_intensity", "gr_intensity", "2.0", 0),
     ("god_rays_eccentricity", "gr_eccentricity", "0.75", 0),
-    # Q2RTX's traced particles (see effects.py).
+    # Q2RTX's traced particles, sprites and beams (see effects.py):
+    # switched off, they aren't drawn, as Q2RTX's.
     ("particles", "pt_enable_particles", "1", 0),
+    ("sprites", "pt_enable_sprites", "1", 0),
+    ("beams", "pt_enable_beams", "1", 0),
+    ("beam_width", "pt_beam_width", "1.0", 0),
+    ("beam_softness", "pt_beam_softness", "1.0", 0),
+    ("beam_lights", "pt_beam_lights", "1.0", 0),
     ("particle_size", "pt_particle_size", "0.5", 0),
     ("particle_softness", "pt_particle_softness", "0.7", 0),
     ("particle_brightness", "pt_particle_brightness", "100", 0),
@@ -325,6 +331,11 @@ class VkptCvars:
     god_rays_intensity: Any = None
     god_rays_eccentricity: Any = None
     particles: Any = None
+    sprites: Any = None
+    beams: Any = None
+    beam_width: Any = None
+    beam_softness: Any = None
+    beam_lights: Any = None
     particle_size: Any = None
     particle_softness: Any = None
     particle_brightness: Any = None
@@ -1023,11 +1034,11 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         assert white_texture is not None and particle_texture is not None
         traced = set(self.traced_brushes)
         traced_translucent = False
-        traced_particles = False
+        traced_effects = False
         if self.tracer is not None and fill is not None:
             traced |= self.tracer.primary_aliases
             traced_translucent = self.tracer.traces_transparent
-            traced_particles = self.cvars.particles.value != 0
+            traced_effects = True
         context = SceneContext(
             texture=self._texture, white=white_texture, particle=particle_texture,
             palette=self.palette,
@@ -1038,7 +1049,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             world_model=self._world_faces(refdef),
             draw_world=bool(self.cvars.r_drawworld.value),
             traced_translucent=traced_translucent,
-            traced_particles=traced_particles,
+            traced_effects=traced_effects,
             translucent_surfaces=self.translucent_surfaces,
             light_point=lambda entity: self.light_point(entity, entity.origin),
             material_kind=self.material_kind,
@@ -1268,12 +1279,17 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 # Q2RTX shows the cameras only with reflections and
                 # refractions on; otherwise the monitors are screens.
                 show_cameras=cvars.cameras.value != 0 and cvars.reflect_refract.value > 0,
-                particles=ParticleSettings(
-                    cvars.particles.value != 0,
-                    cvars.particle_size.value,
-                    cvars.particle_softness.value,
-                    cvars.particle_brightness.value,
-                    cvars.particle_emissive.value,
+                effects=EffectSettings(
+                    particles=cvars.particles.value != 0,
+                    sprites=cvars.sprites.value != 0,
+                    beams=cvars.beams.value != 0,
+                    particle_size=cvars.particle_size.value,
+                    softness=cvars.particle_softness.value,
+                    brightness=cvars.particle_brightness.value,
+                    emissive=cvars.particle_emissive.value,
+                    beam_width=cvars.beam_width.value,
+                    beam_softness=cvars.beam_softness.value,
+                    beam_lights=cvars.beam_lights.value,
                 ),
             )
         except (ValueError, VulkanDeviceError) as error:
@@ -1499,4 +1515,5 @@ def get_ref_api(imports: RefImport) -> interface.Renderer:
         begin_frame=renderer.begin_frame,
         end_world_renderpass=renderer.end_world_renderpass,
         end_frame=renderer.end_frame,
+        path_traced=True,
     )

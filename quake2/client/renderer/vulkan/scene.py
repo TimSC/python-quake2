@@ -26,6 +26,7 @@ from quake2.client.renderer.shared import Model, ModelType
 from quake2.client.renderer.vulkan.buffer import Buffer
 from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.draw2d import StreamBuffer
+from quake2.client.renderer.vulkan.effects import sprite_corners
 from quake2.client.renderer.vulkan.materials import MaterialKind
 from quake2.client.renderer.vulkan.pipelines import (
     PipelineState,
@@ -305,14 +306,7 @@ def null_vertices(light: np.ndarray, fullbright: bool) -> np.ndarray:
 def sprite_vertices(entity: Entity, sprite: Sprite, up: np.ndarray, right: np.ndarray,
                     alpha: float) -> np.ndarray:
     """The sprite frame's quad, facing the view."""
-    frame = sprite.frames[entity.frame]
-    origin = np.asarray(entity.origin[:3], dtype=np.float32)
-    corners = np.array([origin + along_up * up + along_right * right
-                        for along_up, along_right in (
-                            (-frame.origin_y, -frame.origin_x),
-                            (frame.height - frame.origin_y, -frame.origin_x),
-                            (frame.height - frame.origin_y, frame.width - frame.origin_x),
-                            (-frame.origin_y, frame.width - frame.origin_x))])
+    corners = sprite_corners(entity.origin, sprite.frames[entity.frame], up, right)
     texcoords = np.array(((0, 1), (0, 0), (1, 0), (1, 1)), dtype=np.float32)
     return triangles(fan(corners), fan(texcoords), np.array((1, 1, 1, alpha)))
 
@@ -393,8 +387,10 @@ class SceneContext:
     # the tracer drew the translucent surfaces of the world and of the
     # brush entities it traced (Q2RTX's reflections and refractions)
     traced_translucent: bool = False
-    # the tracer drew the particles (Q2RTX's pt_enable_particles)
-    traced_particles: bool = False
+    # the tracer drew the particles, sprites and beams (or left them out,
+    # as Q2RTX's pt_enable_particles, pt_enable_sprites and pt_enable_beams
+    # say)
+    traced_effects: bool = False
     # a brush model's translucent faces (all its faces: for a translucent entity)
     translucent_surfaces: Callable[[Model, bool], SurfaceSet] = (
         lambda _model, _whole: SurfaceSet.of([]))
@@ -424,7 +420,7 @@ def build_view(refdef: RefDef, context: SceneContext, fill: DepthFill | None,
             if (bool(entity.flags & RF_TRANSLUCENT) == translucent
                     and id(entity) not in context.traced):
                 view.draws.extend(_entity_draws(entity, refdef, context, world, up, right))
-    particles = (np.zeros(0, dtype=MESH_VERTEX) if context.traced_particles
+    particles = (np.zeros(0, dtype=MESH_VERTEX) if context.traced_effects
                  else particle_vertices(refdef, context.palette, up, right, tan_y))
     if len(particles):
         view.draws.append(MeshDraw(particles, context.particle, world, blended=True))
@@ -506,6 +502,8 @@ def _entity_draws(entity: Entity, refdef: RefDef, context: SceneContext, world: 
                   up: np.ndarray, right: np.ndarray) -> list[MeshDraw]:
     translucent = bool(entity.flags & RF_TRANSLUCENT)
     if entity.flags & RF_BEAM:
+        if context.traced_effects:
+            return []
         vertices = beam_vertices(entity, context.palette[entity.skinnum & 0xFF])
         if vertices is None:
             return []
@@ -521,6 +519,8 @@ def _entity_draws(entity: Entity, refdef: RefDef, context: SceneContext, world: 
     if model.type is ModelType.BRUSH:
         return []  # the opaque brush models are traced
     if model.type is ModelType.SPRITE:
+        if context.traced_effects:
+            return []
         sprite = model.extra_data
         entity.frame %= sprite.num_frames
         texture = context.texture(model.skins[entity.frame] or context.notexture)

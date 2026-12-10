@@ -3,6 +3,7 @@
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from q2data.archives import ZipArchive, write_zip
@@ -16,6 +17,7 @@ from quake2.client.renderer.vulkan.materials import (
     surface_kind,
     synthesize_emissive,
 )
+from tests.unit.media_pack import bright_pack
 
 
 def test_grouped_materials_and_comments() -> None:
@@ -274,14 +276,64 @@ def test_emissive_surfaces_pack_the_first_animated_lightstyle() -> None:
         raise FileNotFoundError(name)
 
     mesh = world_mesh(bsp)
-    surfaces, _ = _world_data(missing, bsp, [mesh])
+    surfaces, _ = _world_data(missing, bsp, [mesh], bright_pack(TEXTURE))
     np.testing.assert_array_equal(surfaces[:2, 4, 3], [5, 5])
     assert np.all(surfaces[2:, 4, 3] == 0)
 
-    materials = f"textures/{TEXTURE}:\nlight_styles 0\n".encode()
-    with ZipArchive(write_zip({"materials/baseq2.mat": materials})) as archive:
-        disabled, _ = _world_data(missing, bsp, [mesh], RtxMaterials(archive, "base1"))
+    # a light whose material turns its styles off
+    pack = bright_pack(TEXTURE, "\tlight_styles 0\n\tsynth_emissive 1")
+    disabled, _ = _world_data(missing, bsp, [mesh], pack)
+    assert disabled[:2, 0, 3].max() > 0
     assert np.all(disabled[:, 4, 3] == 0)
+
+
+@pytest.mark.parametrize(
+    ("flags", "material", "glows"),
+    [
+        (1, "", True),  # LIGHT: synthesized from the texture
+        (1 | 8, "", False),  # LIGHT and WARP: Q2RTX leaves warped lights dark
+        (1, "\tbase_factor 2", False),  # named in a material file: no synthesis
+        (0, "", False),  # not a light
+    ],
+)
+def test_bsp_lights_glow_only_from_an_emissive_map(
+    flags: int, material: str, glows: bool,
+) -> None:
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import TEXTURE, box_room
+
+    bsp = box_room()
+    bsp.texinfo[0]["flags"] = flags
+    bsp.texinfo[0]["value"] = 2000
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces, _ = _world_data(missing, bsp, [world_mesh(bsp)], bright_pack(TEXTURE, material))
+    radiance = surfaces[:, 0, 3]
+    emissive_width = surfaces[:, 4, :3].view("<u4")[:, 1]
+    if glows:
+        assert radiance.max() == pytest.approx(2.0)
+        assert emissive_width.max() > 0
+    else:
+        assert radiance.max() == 0.0
+
+
+def test_a_light_without_a_texture_gives_no_light() -> None:
+    from quake2.client.renderer.vulkan.mesh import world_mesh
+    from quake2.client.renderer.vulkan.world import _world_data
+    from tests.q2data.builders import box_room
+
+    bsp = box_room()
+    bsp.texinfo[0]["flags"] = 1
+    bsp.texinfo[0]["value"] = 1000
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces, _ = _world_data(missing, bsp, [world_mesh(bsp)])
+    assert surfaces[:, 0, 3].max() == 0.0
 
 
 def test_synth_emissive_and_threshold_parse_as_attributes() -> None:

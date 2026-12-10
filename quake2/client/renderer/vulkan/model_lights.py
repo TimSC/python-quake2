@@ -54,6 +54,8 @@ class LightPoly:
     cluster: int = -1
     emissive_factor: float = 1.0
     emitter: int = -1
+    # brought to last frame's adapted luminance by the shader (a beam's)
+    adapted: bool = False
 
 
 @dataclass(slots=True)

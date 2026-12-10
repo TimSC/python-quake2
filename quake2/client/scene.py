@@ -73,6 +73,15 @@ class DynamicLight:
     origin: np.ndarray = field(default_factory=_vec)
     color: np.ndarray = field(default_factory=_vec)
     intensity: float = 0.0
+    # the sphere a path-traced renderer gives it (Q2RTX's V_AddSphereLight;
+    # its V_AddLight's is 10)
+    radius: float = 10.0
+
+
+# Q2RTX's explosion sprites (cl_explosion_sprites): animated fireballs in
+# the RTX media pack, which only the vkpt renderer mounts. Q2RTX's client
+# marks them vertical: they stand upright, facing the view.
+EXPLOSION_SPRITES = tuple(f"sprites/rocket_{i}.sp2" for i in (0, 1, 5, 6))
 
 
 class ParticleGlow(IntEnum):

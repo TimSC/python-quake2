@@ -16,6 +16,7 @@ from q2data.errors import FormatError
 from q2data.pcx import load_palette
 from q2data.pictures import load_picture
 from q2data.wal import load_wal
+from quake2.client.renderer.shared import ImageType
 from quake2.client.renderer.vulkan.acceleration import (
     AccelerationBuild,
     TriangleInstance,
@@ -25,6 +26,7 @@ from quake2.client.renderer.vulkan.acceleration import (
     prepare_triangle_geometry,
 )
 from quake2.client.renderer.vulkan.alias import (
+    NORMAL_ROW,
     SHADOW_ONLY_INSTANCE,
     SURFACE_ROWS,
     AliasGeometry,
@@ -38,12 +40,17 @@ from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.cameras import MAX_CAMERAS, SecurityCamera, face_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, vulkan_errors
 from quake2.client.renderer.vulkan.effects import (
+    BEAM_CAPACITY,
+    BEAM_RECORD_ROWS,
+    EFFECT_RECORD_BYTES,
     EFFECTS_MASK,
     PARTICLE_CAPACITY,
-    PARTICLE_COLOR_BYTES,
-    ParticleGeometry,
-    Particles,
-    ParticleSettings,
+    SPRITE_CAPACITY,
+    Boxes,
+    EffectGeometry,
+    Effects,
+    EffectSettings,
+    Quads,
 )
 from quake2.client.renderer.vulkan.light_lists import (
     LIGHT_POLY_VEC4S,
@@ -62,7 +69,15 @@ from quake2.client.renderer.vulkan.light_lists import (
     triangle_clusters,
     union_region,
 )
-from quake2.client.renderer.vulkan.materials import Material, Mirror, RtxMaterials
+from quake2.client.renderer.vulkan.materials import (
+    Material,
+    Mirror,
+    RtxMaterials,
+    as_surface_light,
+    surface_light_textures,
+    synthesize_emissive,
+    with_surface_lights,
+)
 from quake2.client.renderer.vulkan.mesh import (
     TRANSPARENCY_FLOWING,
     Transparency,
@@ -120,11 +135,12 @@ GOD_RAYS_ROW = SPECULAR_ROW + 2
 # the security cameras: how many are shown (0 with pt_cameras off), then
 # each camera's frustum, four rows (see cameras.SecurityCamera.frustum)
 CAMERA_ROW = GOD_RAYS_ROW + 2
-# the particles: pt_particle_softness, pt_particle_brightness, whether any
-# are traced, and their colours' index in world.comp's triangles[], as uint
-# bits (see ParticleSettings and WorldTracer.particle_color_offset)
-PARTICLE_ROW = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
-FRAME_ROWS = PARTICLE_ROW + 1
+# the traced effects, two rows: pt_particle_softness, pt_particle_brightness,
+# whether any are traced, and their records' index in world.comp's
+# triangles[], as uint bits; then pt_beam_softness (see EffectSettings and
+# WorldTracer.effect_record_offset)
+EFFECTS_ROW = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
+FRAME_ROWS = EFFECTS_ROW + 2
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -185,7 +201,8 @@ def atlas_texels(pixels: np.ndarray, srgb: bool = False) -> np.ndarray:
     height, width = rgba.shape[:2]
     levels = mip_chain(rgba, mip_levels(width, height), srgb)
     return np.concatenate([np.ascontiguousarray(level).view("<u4").ravel() for level in levels])
-type SkinLoader = Callable[[str], np.ndarray | None]
+# A picture's RGBA pixels by name, loaded as a model skin or a sprite.
+type SkinLoader = Callable[[str, ImageType], np.ndarray | None]
 
 
 def trace_size(width: int, height: int, percent: float | None) -> tuple[int, int]:
@@ -340,12 +357,11 @@ class ToneCurve:
                                 max(0.1, self.blend_distance))
 
 
-# Q2RTX shades every dlight as a sphere of radius 10: its V_AddLight is
-# V_AddSphereLight(org, intensity, r, g, b, 10.f), and both the entity trail
-# lights and the pooled flashes (CL_AddDLights) go through it. The engine's
-# dlight intensity field is Yamagi's dl->radius, which Q2RTX's add_dlights
-# turns into a colour scale: VectorScale(color, intensity / 25, color).
-DLIGHT_RADIUS = 10.0
+# Q2RTX shades every dlight as a sphere, of the radius the client gives it
+# (scene.DynamicLight.radius: 10 from V_AddLight, the explosions' from
+# their light curves). The engine's dlight intensity field is Yamagi's
+# dl->radius, which Q2RTX's add_dlights turns into a colour scale:
+# VectorScale(color, intensity / 25, color).
 DLIGHT_COLOR_SCALE = 1.0 / 25.0
 
 
@@ -374,7 +390,7 @@ def _frame_data(
     frame[3, 3] = preview_lamp
     for i, light in enumerate(lights[:MAX_DLIGHTS]):
         frame[4 + 2 * i, :3] = light.origin
-        frame[4 + 2 * i, 3] = DLIGHT_RADIUS
+        frame[4 + 2 * i, 3] = light.radius
         frame[5 + 2 * i, :3] = light.color * (light.intensity * DLIGHT_COLOR_SCALE)
     return frame
 
@@ -418,9 +434,11 @@ class SurfaceMaterials:
         styled = self.uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
         triangles[styled, 4, 3] = light_styles[styled]
         # A transparent surface keeps its Transparency code, negated, where an
-        # opaque one keeps its radiance: Q2RTX's transparent surfaces give no
-        # light.
+        # opaque one keeps its radiance: Q2RTX's transparent surfaces are no
+        # lights. Their radiance moves to the vertex normals' spare float,
+        # for the glow a path passing through them still sees.
         transparent = codes != Transparency.NONE
+        triangles[transparent, NORMAL_ROW, 3] = triangles[transparent, 0, 3]
         triangles[transparent, 0, 3] = -codes[transparent].astype("<f4")
         return triangles
 
@@ -512,6 +530,9 @@ def _world_surfaces(
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
+    surface_lights = surface_light_textures(
+        bsp, overrides.definitions if overrides is not None else {}
+    )
     for index in texture_chains(bsp, np.unique(material_indices)):
         record = bsp.texinfo[index]
         name = record["texture"].decode("latin-1")
@@ -526,6 +547,12 @@ def _world_surfaces(
             base = replacement
             if base is None and texture is not None and palette is not None:
                 base = palette[texture.pixels]
+            if f"textures/{name}".lower() in surface_lights:
+                if light is None and base is not None:
+                    # Q2RTX's MAT_SynthesizeEmissive for a BSP light with no
+                    # emissive map
+                    light = synthesize_emissive(base, material.emissive_threshold)
+                material = as_surface_light(material)
             size = (texture.width, texture.height) if texture else (1, 1)
             if texture is None and base is not None:
                 size = (base.shape[1], base.shape[0])
@@ -547,11 +574,15 @@ def _world_surfaces(
             material.roughness_override,
             material.mirror,
         )
-        if record["flags"] & SurfaceFlags.LIGHT and (material.bsp_radiance or not light_desc[1]):
+        # Q2RTX's get_emissive_factor (pt_bsp_radiance_scale 0.001); only
+        # an emissive map glows, so a surface without one gives no light.
+        if not light_desc[1]:
+            radiance[index] = 0.0
+        elif record["flags"] & SurfaceFlags.LIGHT and material.bsp_radiance:
             radiance[index] = np.clip(record["value"] / 1000.0, 0.0, 32.0)
-        elif light_desc[1]:
+        else:
             radiance[index] = material.default_radiance
-        radiance[index] *= material.emissive_factor if light_desc[1] else 1.0
+        radiance[index] *= material.emissive_factor
 
     materials = SurfaceMaterials(
         layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles
@@ -980,10 +1011,9 @@ def brush_light_polys(
     """A brush model's light polygons in model space, which move with its
     entity (Q2RTX's collect_light_polys for a model, instanced each frame by
     process_bsp_entity). records are the model's surface records, from
-    surface first. A light with an emissive texture is clipped to the
-    texture's glowing region and takes its colour, as the world's do; one
-    without takes its base texture's mean colour, which is what the world's
-    give off on average. Both are times the surface's radiance."""
+    surface first. A light is clipped to its emissive texture's glowing
+    region and takes its colour times the surface's radiance, as the
+    world's do (only a surface with an emissive texture has radiance)."""
     lights: list[LightPoly] = []
     off_centers = cluster_points(mesh.positions, mesh.indices)
     regions: dict[int, EmissiveRegion | None] = {}
@@ -999,23 +1029,16 @@ def brush_light_polys(
         radiance = float(record[0, 3])
         corners = mesh.positions[mesh.indices[index]].astype("<f4")
         emissive = pixels(record[4])
-        if emissive is not None:
-            offset = int(record[4, :3].view("<u4")[0])
-            if offset not in regions:
-                regions[offset] = emissive_region(emissive)
-            region = regions[offset]
-            if region is None or not np.any(region.color):
-                continue
-            pieces = clipped_light_triangles(corners, record[1:3], region)
-            color = region.color * radiance
-        else:
-            # The surface glows with its base colour (emitted_color in
-            # world.comp), whose texels are decoded before they are averaged.
-            base = pixels(record[3])
-            mean = (np.full(3, srgb_to_linear(np.float64(0.5))) if base is None
-                    else srgb_to_linear(base[..., :3].reshape(-1, 3) / 255.0).mean(axis=0))
-            pieces = [corners]
-            color = mean * record[3, 3] * radiance
+        if emissive is None:
+            continue
+        offset = int(record[4, :3].view("<u4")[0])
+        if offset not in regions:
+            regions[offset] = emissive_region(emissive)
+        region = regions[offset]
+        if region is None or not np.any(region.color):
+            continue
+        pieces = clipped_light_triangles(corners, record[1:3], region)
+        color = region.color * radiance
         for piece in pieces:
             lights.append(LightPoly(
                 np.ascontiguousarray(piece, dtype="<f4"),
@@ -1082,7 +1105,9 @@ class WorldTracer:
         self.field_swap: int | None = None
         self.frame_resources = ExitStack()
         self.bsp = bsp
-        definitions = overrides.definitions if overrides is not None else None
+        definitions = with_surface_lights(
+            bsp, overrides.definitions if overrides is not None else {}
+        )
         mesh = world_mesh(bsp, drop_nodraw=drop_nodraw, materials=definitions)
         if not len(mesh.indices):
             raise FormatError("BSP has no triangles to trace")
@@ -1209,8 +1234,8 @@ class WorldTracer:
         )
         # The world's opaque and transparent instances, one per entity, and
         # more for an MD3's parts and a brush model's transparent faces;
-        # and the particles'.
-        instance_capacity = 3 * MAX_ENTITIES + 3
+        # and the particles', the sprites' and the beams'.
+        instance_capacity = 3 * MAX_ENTITIES + 5
         self.instance_cluster_offset = len(cluster_bytes)
         # The world's transparent triangles keep their own clusters after
         # the instances': a window is lit by its own room's lights.
@@ -1336,19 +1361,29 @@ class WorldTracer:
         self.sky_light_mass = 0.0
         self.alias_surface_data = b""
         self.primary_aliases: set[int] = set()
-        # The particles' colours take the buffer's last bytes, after the
+        # The effects' records take the buffer's last bytes, after the
         # models' records.
         self.world = self._upload(
-            lifetime, world, (ALIAS_SURFACE_BYTES if load_skin else 0) + PARTICLE_COLOR_BYTES
+            lifetime, world, (ALIAS_SURFACE_BYTES if load_skin else 0) + EFFECT_RECORD_BYTES
         )
-        self.particle_color_offset = (self.world.size - PARTICLE_COLOR_BYTES) & ~15
-        self.particles = ParticleGeometry(device, lifetime)
-        self.particle_instance = instance_data(
-            device,
-            TriangleInstance(self.particles.address, 0, identity, EFFECTS_MASK),
+        self.effect_record_offset = (self.world.size - EFFECT_RECORD_BYTES) & ~15
+        # The particles', the sprites' and the beams' structures; their
+        # instances' custom index tells world.comp which kind was hit (0, 1
+        # and 2), and their records' sizes where each kind's start.
+        self.effect_geometry = (
+            EffectGeometry(device, lifetime, PARTICLE_CAPACITY),
+            EffectGeometry(device, lifetime, SPRITE_CAPACITY),
+            EffectGeometry(device, lifetime, BEAM_CAPACITY, boxes=True),
         )
-        # None until the particles' first build, which the scene needs
-        self.particle_count: int | None = None
+        self.effect_record_bytes = (16, 16, BEAM_RECORD_ROWS * 16)
+        self.effect_instances = b"".join(
+            instance_data(device, TriangleInstance(geometry.address, kind, identity,
+                                                   EFFECTS_MASK))
+            for kind, geometry in enumerate(self.effect_geometry)
+        )
+        # each kind's count; None until its first build, which the scene needs
+        self.effect_counts: list[int | None] = [None, None, None]
+        self.sprite_textures: dict[str, TextureDescriptor | None] = {}
         self.texture_resources = lifetime.enter_context(ExitStack())
         self.retired_textures = lifetime.enter_context(ExitStack())
         self.textures = self._upload(
@@ -1620,7 +1655,7 @@ class WorldTracer:
             return None
         if name not in self.skin_layouts:
             self.skin_layouts[name] = None
-            base = self._store_alias_texture(self.load_skin(name))
+            base = self._store_alias_texture(self.load_skin(name, ImageType.SKIN))
             if base is not None:
                 material = Material()
                 emissive: TextureDescriptor = (0, 0, 0)
@@ -1690,7 +1725,10 @@ class WorldTracer:
         return lights[:MAX_MODEL_LIGHTS]
 
     def _update_model_lights(
-        self, aliases: Sequence[AliasShadow], brushes: Sequence[BrushInstance] = ()
+        self,
+        aliases: Sequence[AliasShadow],
+        brushes: Sequence[BrushInstance] = (),
+        beam_lights: Sequence[LightPoly] = (),
     ) -> bool:
         """Merge this frame's model lights into the interaction lists.
 
@@ -1699,10 +1737,11 @@ class WorldTracer:
         lists when the merged lists would not fit (Q2RTX's ``copy_bsp_lights``).
         Returns whether the lists changed, so the caller can reset the history.
         """
-        lights = self._model_lights(aliases, brushes)
+        # Q2RTX appends the beams' lights to the models'.
+        lights = [*self._model_lights(aliases, brushes), *beam_lights][:MAX_MODEL_LIGHTS]
         key = tuple(
             (light.cluster, light.positions.tobytes(), light.color, light.emissive_factor,
-             light.emitter)
+             light.emitter, light.adapted)
             for light in lights
         )
         if key == self.previous_model_lights:
@@ -1740,6 +1779,7 @@ class WorldTracer:
                 rows[index, 3, 0] = light.emitter
                 rows[index, 3, 1] = float(np.dot(color, (0.2126, 0.7152, 0.0722)))
                 rows[index, 3, 2] = light.emitter >= 0
+                rows[index, 3, 3] = light.adapted
             start = self.polygon_count * LIGHT_POLY_VEC4S * 16
             with self.light_polygons.mapped() as mapped:
                 mapped[start : start + rows.nbytes] = rows.tobytes()
@@ -1800,7 +1840,7 @@ class WorldTracer:
                     texture is not None
                     and end <= SHADOW_ONLY_INSTANCE
                     and FRAME_BYTES + end * self.surface_stride * 16
-                    <= self.particle_color_offset
+                    <= self.effect_record_offset
                 ):
                     surface_blocks.append(geometry.surfaces(pose, texture, self.surface_stride))
                     surface_offsets[material_key] = surface_count
@@ -1930,9 +1970,9 @@ class WorldTracer:
     ) -> bool:
         previous_surfaces = self.alias_surface_data
         alias_data, changed, alias_clusters = self._alias_data(aliases)
-        # The particles' instance goes last: the instance ids before it
+        # The effects' instances go last: the instance ids before them
         # index the instances' clusters.
-        data = self._brush_data(brushes) + alias_data + self.particle_instance
+        data = self._brush_data(brushes) + alias_data + self.effect_instances
         if len(data) > self.instance_buffer.size:
             raise ValueError("Model instance count exceeds the Vulkan scene capacity")
         clusters = np.asarray(self.brush_clusters + alias_clusters, dtype="<i4").tobytes()
@@ -1952,23 +1992,35 @@ class WorldTracer:
         self.previous_instances = data
         return True
 
-    def _update_particles(self, particles: Particles | None) -> bool:
-        """Write this frame's particles' quads and colours, and queue their
-        build and the scene's; false if there were none last frame either."""
-        particles = particles or Particles.empty()
-        count = min(len(particles), PARTICLE_CAPACITY)
-        if count == 0 and self.particle_count == 0:
-            return False
-        build = self.particles.update(particles)
-        colors = particles.colors[:count].astype("<f4", copy=False).tobytes()
-        start = self.particle_color_offset
-        with self.world.mapped() as mapped:
-            mapped[start : start + len(colors)] = colors
-        self.particle_count = count
-        # The scene is built again over the particles' new structure.
-        pending = () if self.builds is None else self.builds[0]
-        self.builds = pending + (build,), self.top
-        return True
+    def sprite_texture(self, name: str) -> TextureDescriptor | None:
+        """A sprite picture's place in the atlas, stored on first use; None
+        when it can't be loaded."""
+        if name not in self.sprite_textures:
+            pixels = self.load_skin(name, ImageType.SPRITE) if self.load_skin else None
+            self.sprite_textures[name] = self._store_alias_texture(pixels)
+        return self.sprite_textures[name]
+
+    def _update_effects(self, effects: Effects) -> bool:
+        """Write this frame's effects' quads and records, and queue the
+        builds of the kinds that changed and the scene's; false if there
+        were none last frame either."""
+        changed = False
+        start = self.effect_record_offset
+        kinds: tuple[Quads | Boxes, ...] = (effects.particles, effects.sprites, effects.beams)
+        for kind, (geometry, items) in enumerate(zip(self.effect_geometry, kinds, strict=True)):
+            count = min(len(items), geometry.capacity)
+            if count or self.effect_counts[kind] != 0:
+                build = geometry.update(items)
+                records = np.ascontiguousarray(items.records[:count]).tobytes()
+                with self.world.mapped() as mapped:
+                    mapped[start : start + len(records)] = records
+                self.effect_counts[kind] = count
+                # The scene is built again over the kind's new structure.
+                pending = () if self.builds is None else self.builds[0]
+                self.builds = pending + (build,), self.top
+                changed = True
+            start += geometry.capacity * self.effect_record_bytes[kind]
+        return changed
 
     def frame(
         self,
@@ -2021,8 +2073,8 @@ class WorldTracer:
         specular: Specular | None = None,
         god_rays: GodRays | None = None,
         show_cameras: bool = True,
-        particles: Particles | None = None,
-        particle_settings: ParticleSettings | None = None,
+        effects: Effects | None = None,
+        effect_settings: EffectSettings | None = None,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -2031,8 +2083,8 @@ class WorldTracer:
         None), when the tracer traces them. bounces sets the indirect
         lighting, specular the specular sampling and god_rays the sunlight
         in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
-        without it the monitors are screens. particles are traced with
-        particle_settings (Q2RTX's defaults if None)."""
+        without it the monitors are screens. effects are traced with
+        effect_settings (Q2RTX's defaults if None)."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -2043,12 +2095,11 @@ class WorldTracer:
         with vulkan_errors(self.device.vk):
             previous_brushes = self.previous_brushes
             instances_changed = self._update_instances(brushes, aliases)
-            lighting_changed = self._update_model_lights(aliases, brushes)
+            effects = effects or Effects()
+            lighting_changed = self._update_model_lights(aliases, brushes, effects.lights)
             lighting_changed |= self.previous_brushes != previous_brushes
-            particle_settings = particle_settings or ParticleSettings()
-            particles_changed = self._update_particles(
-                particles if particle_settings.enabled else None
-            )
+            effect_settings = effect_settings or EffectSettings()
+            effects_changed = self._update_effects(effects)
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
@@ -2078,12 +2129,13 @@ class WorldTracer:
         (specular or Specular()).write(frame)
         (god_rays or GodRays()).write(frame, self.world_bounds)
         write_cameras(frame, self.cameras if show_cameras else ())
-        frame[PARTICLE_ROW, :3] = (
-            particle_settings.softness, particle_settings.brightness, bool(self.particle_count)
+        frame[EFFECTS_ROW, :3] = (
+            effect_settings.softness, effect_settings.brightness, any(self.effect_counts)
         )
+        frame[EFFECTS_ROW + 1, 0] = effect_settings.beam_softness
         # triangles[] starts after the frame rows
-        frame[PARTICLE_ROW, 3:] = np.asarray(
-            [(self.particle_color_offset - FRAME_BYTES) // 16], "<u4"
+        frame[EFFECTS_ROW, 3:] = np.asarray(
+            [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"
         ).view("<f4")
         if self.traces_transparent:
             (refraction or Refraction()).write(
@@ -2120,7 +2172,7 @@ class WorldTracer:
         )
         frame_data = frame.tobytes()
         stationary = (
-            not instances_changed and not lighting_changed and not particles_changed
+            not instances_changed and not lighting_changed and not effects_changed
             and frame_data == self.previous_frame
         )
         if not stationary or self.history_count < HISTORY_LIMIT:

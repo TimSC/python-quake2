@@ -62,3 +62,5 @@ class Renderer:
     end_frame: Callable[[], None]
 
     api_version: int = API_VERSION
+    # Q2RTX's REF_TYPE_VKPT: the client lights explosions as Q2RTX's does
+    path_traced: bool = False

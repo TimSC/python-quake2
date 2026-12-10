@@ -82,12 +82,13 @@ class Scene:
         self.num_particles += 1
 
     def add_light(self, org: np.ndarray, intensity: float, r: float, g: float,
-                  b: float) -> None:
+                  b: float, radius: float = 10.0) -> None:
         if self.num_lights >= ref.MAX_DLIGHTS:
             return
         light = self.lights[self.num_lights]
         light.origin[:] = org
         light.intensity = intensity
+        light.radius = radius
         light.color[0] = r
         light.color[1] = g
         light.color[2] = b

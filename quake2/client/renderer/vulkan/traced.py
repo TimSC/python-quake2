@@ -25,7 +25,16 @@ from quake2.client.renderer.vulkan.alias import (
 )
 from quake2.client.renderer.vulkan.cameras import load_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
-from quake2.client.renderer.vulkan.effects import ParticleSettings, refdef_particles
+from quake2.client.renderer.vulkan.effects import (
+    Boxes,
+    Effects,
+    EffectSettings,
+    Quads,
+    beam_lights,
+    refdef_beams,
+    refdef_particles,
+    refdef_sprites,
+)
 from quake2.client.renderer.vulkan.explosions import (
     entity_alpha,
     explosion_radiance,
@@ -169,19 +178,20 @@ class TracedWorld:
             raise FileNotFoundError(name)
         return bytes(data)
 
-    def _load_skin(self, name: str) -> np.ndarray | None:
-        """Resolve the same game skin and true-color replacements as GL3."""
+    def _load_skin(self, name: str, kind: ImageType = ImageType.SKIN) -> np.ndarray | None:
+        """Resolve the same game skin (or sprite picture, by kind) and
+        true-color replacements as GL3."""
         stem, dot, extension = name.rpartition(".")
         if not dot:
             return None
 
         def rgba(
             _name: str, pixels: Any, width: int, _real_width: int, height: int,
-            _real_height: int, _size: int, kind: ImageType, bits: int,
+            _real_height: int, _size: int, loaded_kind: ImageType, bits: int,
         ) -> np.ndarray | None:
             if bits == 8:
                 pixels = bytearray(pixels[: width * height])
-                if kind is ImageType.SKIN:
+                if loaded_kind is ImageType.SKIN:
                     images.flood_fill_skin(pixels, width, height, self.palette)
                 pixels = images.palette_to_rgba(pixels, width, height, self.palette)
             if pixels is None:
@@ -189,7 +199,7 @@ class TracedWorld:
             return np.frombuffer(bytes(pixels), dtype=np.uint8).reshape(height, width, 4)
 
         skin = images.load_image(
-            self.ri.load_file, name, stem, extension, ImageType.SKIN,
+            self.ri.load_file, name, stem, extension, kind,
             self.cvars.r_retexturing.value, rgba,
         )
         return skin if isinstance(skin, np.ndarray) else None
@@ -407,6 +417,22 @@ class TracedWorld:
                     poses.append(pose)
         return poses
 
+    def _effects(self, refdef: RefDef, tracer: WorldTracer,
+                 settings: EffectSettings | None) -> Effects:
+        """The refdef's particles, sprites and beams, as the settings switch
+        them."""
+        if settings is None:
+            return Effects()
+        return Effects(
+            refdef_particles(refdef, np.asarray(self.palette), settings)
+            if settings.particles else Quads.empty(),
+            refdef_sprites(refdef, tracer.sprite_texture) if settings.sprites else Quads.empty(),
+            refdef_beams(refdef, np.asarray(self.palette), settings)
+            if settings.beams else Boxes.empty(),
+            # Q2RTX lights the beams whether or not it draws them
+            beam_lights(refdef, np.asarray(self.palette), settings, tracer.bsp),
+        )
+
     def trace_view(
         self, refdef: RefDef, color_mode: float, all_primary: bool = False, *,
         sun: SunLight | None = None, exposure: float = 0.0, auto_exposure: bool = False,
@@ -422,13 +448,13 @@ class TracedWorld:
         god_rays: GodRays | None = None,
         weapon: ViewWeapon | None = None,
         show_cameras: bool = True,
-        particles: ParticleSettings | None = None,
+        effects: EffectSettings | None = None,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
         With weapon, the view weapon is traced (else the raster draws it).
-        With particles enabled, the particles are traced (else the raster
-        draws them)."""
+        With effects, the particles, sprites and beams are traced as its
+        switches say (else the raster draws them)."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
@@ -462,9 +488,6 @@ class TracedWorld:
             specular=specular,
             god_rays=god_rays,
             show_cameras=show_cameras,
-            particles=(
-                refdef_particles(refdef, np.asarray(self.palette), particles)
-                if particles is not None and particles.enabled else None
-            ),
-            particle_settings=particles,
+            effects=self._effects(refdef, tracer, effects),
+            effect_settings=effects,
         )

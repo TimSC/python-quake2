@@ -1745,6 +1745,103 @@ done
   keeps Yamagi's and takes only the brightness. Checked on base1 against
   Q2RTX: a rocket's pale smoke puffs and glowing fire, and the blaster's
   glowing trail.
+- **Traced sprites.** The sprites go the particles' way
+  (`path_tracer_sprite.rahit`): each frame's quad facing the view, in a
+  second effects structure whose instance's custom index tells the shader
+  it hit a sprite. Its picture (the frame's, loaded as a sprite and kept
+  in the atlas) is sampled at its top mip, its alpha times the entity's
+  (applied twice to the colour, as Q2RTX's), its colour's luminance raised
+  to 2.2 and brought to 2000 times the adapted luminance.
+  `pt_enable_particles` and `pt_enable_sprites` now mean what they do in
+  Q2RTX: off, the effect isn't drawn at all; the raster pass draws them
+  only when the tracer doesn't run. Stock Quake II's only sprites are the
+  BFG's; checked on base1 against Q2RTX: the ball leaving the gun.
+- **Traced beams.** The lasers (`RF_BEAM`) go the particles' way too
+  (`path_tracer_beam.rint`, `pt_logic_beam`): a third effects structure
+  of boxes (procedural geometry, `prepare_box_buffer`), one per beam,
+  from its old origin to its origin with radius `pt_beam_width` times
+  half its frame (2 for a laser, 8 for a fat one). The shader tests a
+  box's candidate itself: a cylinder with round ends, faded away from its
+  axis by `pt_beam_softness` and with how much of it the ray crosses, in
+  its palette colour made linear and brought to `pt_particle_emissive`,
+  times 20 times the adapted luminance and a noise (Q2RTX's blue noise; a
+  random number here). `pt_enable_beams` switches them as the others.
+  Checked on city3 against Q2RTX (the fat yellow lasers in the cave).
+- **Beams as lights.** Q2RTX makes each beam (up to 64, in a stable
+  order) a light as well, drawn or not (`vkpt_build_beam_lights`,
+  `vkpt_build_cylinder_light`): the three sides of a prism of its radius,
+  five units longer at both ends, six triangles appended to the model
+  lights, in its palette colour made linear times `pt_beam_lights` (1)
+  and 20 and last frame's adapted luminance. `effects.beam_lights` builds
+  them; the adapted luminance is on the GPU, so the light row's spare
+  float (`LightPoly.adapted`) asks the shader to apply it, to the light's
+  sampling weight as well as its colour. Checked on city3 against Q2RTX:
+  the lights add the same to the view (1.4 of the mean in Q2RTX, 1.3 in
+  the port); the cave is a little darker than Q2RTX's either way.
+- **Explosion sprites.** Q2RTX's client draws a rocket's or grenade's
+  fireball (not a big one) as one of the media pack's animated sprites
+  (`cl_explosion_sprites` 1, `rocket_{0,1,5,6}.sp2`, 60 frames at
+  `cl_explosion_frametime` 20 ms, fading along a smoothstep), standing
+  upright and facing the view (`sprite_vertical`). The pack is mounted
+  only while vkpt runs, so the client registers the sprites only when
+  they exist, and only then makes the two cvars: gl1 and gl3 keep
+  Yamagi's models and cvar list. The sprite follows the fireball's
+  random yaw instead of a random number of its own, so the client's
+  random numbers stay those of Yamagi's whatever the renderer. The
+  sprites now take their entity's alpha whether or not it is translucent,
+  as Q2RTX's. Checked on base1 against Q2RTX: a rocket's fireball rising
+  off the wall. gl3's timedemo is unchanged (115 fps).
+- **Explosion lights.** With a path-traced renderer Q2RTX's client
+  lights a fireball with a sphere light that follows a curve over its
+  life (`CL_AddExplosionLight`, `ex_poly_light`: orange to dark, growing
+  then shrinking, rising from 20 to 72 units above it, at intensity 500)
+  and gives the other explosions no light. The renderer interface now
+  says whether it path traces (`Renderer.path_traced`, Q2RTX's
+  `REF_TYPE_VKPT`; only vkpt does), the client asks `vid.path_traced()`,
+  and a dynamic light carries its sphere's radius (`DynamicLight.radius`,
+  10 unless given, as Q2RTX's `V_AddLight`), which the tracer now reads
+  instead of a fixed 10. gl1 and gl3 keep Yamagi's lights. Checked on
+  base1 against Q2RTX: the wall's glow around a rocket's fireball.
+- **BSP lights without an emissive map.** A LIGHT surface glows only
+  from an emissive map (Q2RTX's `get_emissive_factor` times its emissive
+  texture); with none, Q2RTX synthesizes one from the texture
+  (`bsp_mesh_register_textures`, `MAT_SynthesizeEmissive`) only when no
+  material file names the texture, and never for a warped one
+  (`pt_enable_surface_lights` 1, `pt_enable_surface_lights_warp` 0, kept
+  as constants in `materials.py`). The port used to light such a surface
+  with its whole base colour: city3's warped light (`e3u1/metal4_1`,
+  value 20000) lit its cave five times brighter than Q2RTX's. Brush model
+  lights follow (no emissive map, no light polygon).
+- **The glow of the surfaces a path passes.** Q2RTX adds the emission of
+  every surface a camera path meets to its transparent layer, the ones it
+  goes through as well (`primary_rays.rgen`, `reflect_refract.rgen`), so a
+  screen on a translucent face (a SCREEN material there becomes GLASS)
+  shows its picture over what is behind it. The shader now adds each
+  passed surface's emission, times the path's throughput (a translucent
+  face's after its field's share, glass's and water's before their
+  Fresnel split); a monitor showing a camera gives none. A transparent
+  surface's record keeps its Transparency code where an opaque one keeps
+  its radiance, so its radiance moves to the vertex normals' spare float;
+  transparent surfaces are still no light polygons. Checked on base3
+  against Q2RTX: the console's radar and the side screens' text. Q2RTX's
+  side screens still let less of the room through than the port's.
+- **Blaster impacts.** Q2RTX's client makes the blaster, green blaster
+  and flechette impacts their own explosion type (`ex_blaster`), which
+  fades as the others do but, path traced, is lit by its own short curve
+  (`ex_blaster_light`: a yellow sphere 15 units off the wall, brightest
+  halfway); it also draws the yellow blaster's impact fullbright and
+  translucent, as it does the other two. The client now has
+  `ExplosionType.BLASTER` and a light curve per type; gl1 and gl3 keep
+  Yamagi's solid impact and its fading light. Checked on base1 against
+  Q2RTX: the wall's glow around a blaster bolt's impact.
+- **Translucent BSP lights.** Q2RTX turns a texture into a light material
+  before it meshes the map (`bsp_mesh_register_textures` runs before
+  `collect_surfaces`), so a TRANS33 or TRANS66 LIGHT surface whose
+  emissive map it synthesizes stays opaque. The port now does the same
+  (`with_surface_lights`), and also makes such a texture a light when the
+  pack has an emissive map for it but no material, as Q2RTX does. No
+  stock map has one: the pack defines every texture its translucent
+  lights use.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1778,19 +1875,24 @@ done
       takes the first frame's), and the brush models' animated lights.
       No stock map has either: every animated light chain is lit in all
       its frames, and on the world (see "Animated light polygons" above).
+    - base3's glass screens (`+0comp10_1`): Q2RTX's let less of the room
+      through than the port's, though both tint by the same base colour.
     - The remaining `.mat` key, which `parse_materials` skips today:
       `texture_mask` (alpha-tested surfaces); no `.mat` in the pack uses
       it, so nothing shows its lack.
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
-      entities (`RF_TRANSLUCENT`), which stay rasterized;
-    - sprites and beams, as any-hit geometry (`transparency.c`,
-      `path_tracer_sprite.rahit`, `path_tracer_beam.rahit`), so they are
-      lit, reflected and seen through glass; the particles are in (see
-      above), less Q2RTX's per-particle radius, which its client never
-      sets. The explosion and flash
-      models are traced now (see above); Q2RTX traces them with its own
-      `path_tracer_explosion.rahit`, and they are lit by no geometry here.
+      entities (`RF_TRANSLUCENT`), which stay rasterized. Q2RTX splits
+      the camera's path at them as at a TRANS33 wall (the entity's alpha
+      in its instance, `primary_rays.rgen`); baseq2's game makes no
+      brush entity translucent, so only mods show it;
+    - the particles, sprites and beams are in (see above), less
+      Q2RTX's per-particle radius, which its client never sets, and its
+      vertical sprites (`sprite_vertical`), which only its explosion
+      sprites use;
+    - the explosion and flash models are traced (see above); Q2RTX
+      traces them with its own `path_tracer_explosion.rahit`, and they
+      are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
   - *Path tracing.* `pt_num_bounce_rays` and the specular weights are
     ported (see above). Q2RTX also chooses each bounce ray between
