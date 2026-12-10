@@ -362,6 +362,11 @@ class View:
         refdef.y = vrect.y
         refdef.width = vrect.width
         refdef.height = vrect.height
+        # the game is paused under a menu: Q2RTX's frame_menu_mode
+        refdef.menu_mode = bool(
+            self.client.persistent.key_dest == state.KeyDest.MENU
+            and self.client.cvars.paused.value == 1
+        )
         refdef.fov_y = calc_fov(refdef.fov_x, float(refdef.width), float(refdef.height))
         vid.render_frame(refdef)
 

@@ -63,6 +63,12 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // pt_particle_brightness, whether any are traced, and the effects'
     // records' index in triangles[], as uint bits; then pt_beam_softness.
     vec4 effect_settings[2];
+    // Q2RTX's fog volumes (world.py's FOG_ROW, fog.py's FogVolume.rows),
+    // four rows each: mins and whether active, maxs, colour, density.
+    vec4 fog_volumes[32];
+    // Q2RTX's blue noise (world.py's NOISE_ROW): its texels' offset in
+    // texels[] and whether there is any.
+    uvec4 blue_noise;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -302,8 +308,14 @@ const float VIEW_WEAPON_SCALE = 0.25;
 // how far rays start off the surface they leave, and their tmin
 float ray_bias = 0.125;
 float ray_tmin = 0.05;
-// WEAPON_MASK while shading a pixel of the weapon, for its shadow and bounce rays
-uint viewer_mask = 0u;
+// The player's own model (alias.py's VIEWER_MASK): Q2RTX's
+// AS_FLAG_VIEWER_MODELS, seen by the world's shadow and bounce rays and by
+// reflections and security cameras, never by the camera's rays.
+const uint VIEWER_MASK = 0x20u;
+// What the shadow and bounce rays see of the viewer: the weapon from its
+// own pixels, the player's model from the world's (Q2RTX's
+// first_person_model)
+uint viewer_mask = VIEWER_MASK;
 const uint TRANSPARENT_MASK = 0x04u;
 // The particles' instance (effects.py's EFFECTS_MASK): Q2RTX's
 // AS_FLAG_EFFECTS, seen only by trace_effects.
@@ -601,7 +613,12 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
           out vec3 local_point, out vec3 normal, out vec3 geometric, out int cluster) {
     cluster = -1;
     rayQueryEXT query;
-    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, mask,
+    // The camera's, reflected, refracted and bounce rays pass through back
+    // faces, as Q2RTX's (trace_geometry_ray; its thick glass, not ported,
+    // is the exception); the instances seen from both sides say so in their
+    // flags (alias.py's alias_facing).
+    rayQueryInitializeEXT(query, scene,
+                          gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, mask,
                           origin, ray_tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
@@ -724,10 +741,52 @@ vec3 emitted_color(int surface, vec3 point, vec3 base) {
     return color * power;
 }
 
+// Q2RTX's blue noise (blue_noise.py): 512 layers of 256 by 256, four to a
+// texel. A seed holds a pixel (x in its low byte, y in the next) and a
+// layer above; each random number reads the seed's layer at its pixel and
+// moves the seed to the next layer, as Q2RTX's get_rng reads a layer for
+// each of its RNG_* numbers. The 8-bit value is spread over its step by a
+// hash.
+const uint BLUE_NOISE_SIZE = 256u;
+const uint BLUE_NOISE_LAYERS = 512u;
+
+uint hash_bits(uint value) {
+    value = value * 747796405u + 2891336453u;
+    uint bits = ((value >> ((value >> 28u) + 4u)) ^ value) * 277803737u;
+    return bits ^ (bits >> 22u);
+}
+
+float blue_noise_at(uvec2 texel, uint layer) {
+    texel &= uvec2(BLUE_NOISE_SIZE - 1u);
+    layer &= BLUE_NOISE_LAYERS - 1u;
+    uint word = texels[blue_noise.x + (layer >> 2u) * BLUE_NOISE_SIZE * BLUE_NOISE_SIZE
+                       + texel.y * BLUE_NOISE_SIZE + texel.x];
+    return float((word >> (8u * (layer & 3u))) & 255u) / 255.0;
+}
+
+// The seed a pixel starts a frame with: Q2RTX's generate_rng_seed, which
+// starts each frame a layer on and moves the pixels every 512 frames.
+uint pixel_seed(uvec2 pixel, uint index, uint frame) {
+    if (blue_noise.y == 0u) {
+        return (index + 1u) ^ (frame * 1664525u);
+    }
+    uint offset = frame / BLUE_NOISE_LAYERS;
+    return ((pixel.x + offset) % BLUE_NOISE_SIZE)
+         | (((pixel.y + (offset << 4u)) % BLUE_NOISE_SIZE) << 8u)
+         | ((frame % BLUE_NOISE_LAYERS) << 16u);
+}
+
 float sample_random(inout uint seed) {
-    seed = seed * 747796405u + 2891336453u;
-    uint bits = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
-    return float((bits ^ (bits >> 22u)) >> 8u) / 16777216.0;
+    if (blue_noise.y == 0u) {
+        seed = seed * 747796405u + 2891336453u;
+        uint bits = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+        return float((bits ^ (bits >> 22u)) >> 8u) / 16777216.0;
+    }
+    uint layer = seed >> 16u;
+    float step = float(hash_bits(seed) >> 8u) / 16777216.0;
+    float value = blue_noise_at(uvec2(seed & 255u, (seed >> 8u) & 255u), layer);
+    seed += 1u << 16u;
+    return min((value * 255.0 + step) / 256.0, 0.99999994);
 }
 
 vec3 cosine_direction(vec3 normal, inout uint seed) {
@@ -1669,8 +1728,9 @@ SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint
     float distance;
     vec3 local_point, normal, geometric;
     int cluster;
-    int surface = trace(origin, direction, 16384.0, CAMERA_MASK, distance, local_point, normal,
-                        geometric, cluster);
+    // a reflection: it sees the player's model, unless from the weapon
+    int surface = trace(origin, direction, 16384.0, CAMERA_MASK | (viewer_mask & VIEWER_MASK),
+                        distance, local_point, normal, geometric, cluster);
     if (surface < 0) {
         vec3 sky_light = surface == MISS ? sky_with_sun(direction) : vec3(0.0);
         return SideSample(vec3(0.0), vec3(0.0), sky_light);
@@ -2037,9 +2097,16 @@ vec4 beam_color(int beam, vec2 fade_and_thickness, float hit_t, float limit, flo
     vec4 color = triangles[effect_records() + PARTICLE_CAPACITY + SPRITE_CAPACITY + 3 * beam];
     color.a *= factor;
     color.rgb *= color.a * adapted * 20.0;
-    uint seed = (gl_GlobalInvocationID.x * 1973u + gl_GlobalInvocationID.y * 9277u
-                 + uint(history_info.z) * 26699u) | 1u;
-    float noise = sample_random(seed);
+    // Q2RTX's beams flicker by the frame's blue noise layer at the pixel
+    // (path_tracer_hit_shaders.h).
+    float noise;
+    if (blue_noise.y != 0u) {
+        noise = blue_noise_at(gl_GlobalInvocationID.xy, uint(history_info.z));
+    } else {
+        uint seed = (gl_GlobalInvocationID.x * 1973u + gl_GlobalInvocationID.y * 9277u
+                     + uint(history_info.z) * 26699u) | 1u;
+        noise = sample_random(seed);
+    }
     color.rgb *= noise * noise + 0.1;
     float thickness = fade_and_thickness.y;
     if (thickness > 0.0) {
@@ -2050,9 +2117,87 @@ vec4 beam_color(int beam, vec2 fade_and_thickness, float hit_t, float limit, flo
 
 // Q2RTX's effects rays: the particles, sprites and beams a ray passes
 // through before limit, blended nearest first into one premultiplied colour.
+// Q2RTX's fog volumes along a ray (path_tracer_rgen.h's find_fog_volumes):
+// two at most, each as its span along the ray (t_in, t_out), its density
+// there as a * t + b (the span's z and w), and its colour.
+const int MAX_FOG_VOLUMES = 8;
+struct FogSpan {
+    vec4 span;
+    vec3 color;
+};
+FogSpan fog_near, fog_far;
+
+bool fog_active(FogSpan fog) {
+    return fog.span.z != 0.0 || fog.span.w != 0.0;
+}
+
+void find_fog_volumes(vec3 origin, vec3 direction, float limit) {
+    fog_near = FogSpan(vec4(0.0), vec3(0.0));
+    fog_far = fog_near;
+    vec3 inverse = 1.0 / direction;
+    for (int i = 0; i < MAX_FOG_VOLUMES; ++i) {
+        vec4 mins = fog_volumes[4 * i];
+        if (mins.w == 0.0) {
+            return;  // the active volumes come first
+        }
+        vec3 t1 = (mins.xyz - origin) * inverse;
+        vec3 t2 = (fog_volumes[4 * i + 1].xyz - origin) * inverse;
+        vec3 near_planes = min(t1, t2), far_planes = max(t1, t2);
+        float t_in = max(max(near_planes.x, max(near_planes.y, near_planes.z)), 0.0);
+        float t_out = min(min(far_planes.x, min(far_planes.y, far_planes.z)), limit);
+        if (t_out <= t_in) {
+            continue;
+        }
+        // Q2RTX tests each slot by its packed density (it unpacks fog.w
+        // where it means fog.z, the span), so in effect the first two
+        // volumes the ray crosses, in their order, are kept: kept here,
+        // as it decides what is seen.
+        bool replaces_near = t_in < fog_near.span.z * 65536.0 || fog_near.span.w == 0.0;
+        bool replaces_far = t_in < fog_far.span.z * 65536.0 || fog_far.span.w == 0.0;
+        if (!replaces_near && !replaces_far) {
+            continue;
+        }
+        vec4 density = fog_volumes[4 * i + 3];
+        FogSpan fog = FogSpan(
+            vec4(t_in, t_out, dot(density.xyz, direction) * 0.5,
+                 dot(density.xyz, origin) + density.w),
+            fog_volumes[4 * i + 2].rgb);
+        if (replaces_near) {
+            fog_far = fog_near;
+            fog_near = fog;
+        } else {
+            fog_far = fog;
+        }
+    }
+}
+
+// Q2RTX's evaluate_fog: the fog between t1 and t2, premultiplied. The
+// density a * t + b integrates to the exponent.
+vec4 fog_color(FogSpan fog, float t1, float t2) {
+    t1 = max(t1, fog.span.x);
+    t2 = min(t2, fog.span.y);
+    if (t1 >= t2) {
+        return vec4(0.0);
+    }
+    float alpha = 1.0 - exp((t1 * t1 - t2 * t2) * fog.span.z + (t1 - t2) * fog.span.w);
+    return vec4(fog.color * alpha, alpha);
+}
+
+// Q2RTX's blend_fogs: the further volume first, then the nearer one, over
+// what is there.
+void blend_fogs(float t1, float t2, inout vec4 accumulated) {
+    if (fog_active(fog_far)) {
+        accumulated = blend_premultiplied(fog_color(fog_far, t1, t2), accumulated);
+    }
+    if (fog_active(fog_near)) {
+        accumulated = blend_premultiplied(fog_color(fog_near, t1, t2), accumulated);
+    }
+}
+
 vec4 trace_effects(vec3 origin, vec3 direction, float limit) {
     vec4 accumulated = vec4(0.0);
-    float nearest = 0.0;
+    float nearest = 0.0, farthest = 0.0;
+    find_fog_volumes(origin, direction, limit);
     float adapted = adapted_luminance();
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsNoOpaqueEXT, EFFECTS_MASK,
@@ -2080,15 +2225,33 @@ vec4 trace_effects(vec3 origin, vec3 direction, float limit) {
             continue;
         }
         // Q2RTX's update_payload_transparency: the order is only right
-        // for a nearest effect; the rest go behind what is there.
+        // for a nearest effect; the rest go behind what is there. The fog
+        // between the effects goes in as Q2RTX's does.
         if (t < nearest || nearest == 0.0) {
+            if (nearest > 0.0) {
+                blend_fogs(t, nearest, accumulated);
+            }
             accumulated = blend_premultiplied(color, accumulated);
             nearest = t;
         } else {
+            if (t > farthest && farthest > 0.0) {
+                blend_fogs(farthest, t, accumulated);
+            }
             accumulated = blend_premultiplied(accumulated, color);
         }
+        farthest = max(farthest, t);
     }
-    return accumulated;
+    // Q2RTX's get_payload_transparency_with_fog: the fog behind the
+    // effects, the effects, then the fog in front of them.
+    vec4 result = vec4(0.0);
+    float in_front = limit;
+    if (farthest > 0.0) {
+        blend_fogs(farthest, limit, result);
+        result = blend_premultiplied(accumulated, result);
+        in_front = nearest;
+    }
+    blend_fogs(0.0, in_front, result);
+    return result;
 }
 
 // Q2RTX's normalized Henyey-Greenstein phase function (god_rays.comp).
@@ -2206,8 +2369,9 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     int surface = trace(path.origin, path.direction, 16384.0,
                         CAMERA_MASK | TRANSPARENT_MASK | WEAPON_MASK,
                         distance, local_point, normal, geometric, cluster);
-    viewer_mask = surface >= 0 && hit_weapon ? WEAPON_MASK : 0u;
-    if (viewer_mask != 0u) {
+    bool weapon_pixel = surface >= 0 && hit_weapon;
+    viewer_mask = weapon_pixel ? WEAPON_MASK : VIEWER_MASK;
+    if (weapon_pixel) {
         ray_bias *= VIEW_WEAPON_SCALE;
         ray_tmin *= VIEW_WEAPON_SCALE;
     }
@@ -2217,7 +2381,8 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     // The effects along the path's segments, nearest first, each
     // segment's dimmed by the path's throughput, as Q2RTX's effects rays
     // (path_tracer_rgen.h). Side paths don't see them.
-    bool traced_effects = effect_settings[0].z != 0.0;
+    // the effects, or the fog around them
+    bool traced_effects = effect_settings[0].z != 0.0 || fog_volumes[0].w != 0.0;
     vec4 effects = vec4(0.0);
     // The light of the surfaces the path passes through: Q2RTX adds each
     // one's emission to its transparent layer (primary_rays.rgen,
@@ -2239,6 +2404,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             break;
         }
         vec3 from = path.origin;
+        vec3 from_direction = path.direction;
         path.origin += path.direction * distance;
         vec3 throughput_before = path.throughput;
         bool goes_on = camera >= 0
@@ -2262,6 +2428,12 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         cone_width = path.travelled * pixel_angle;
         cone_spread = pixel_angle;
         uint mask = CAMERA_MASK | (bounce < bounces ? TRANSPARENT_MASK : 0u);
+        // Q2RTX's reflections and security cameras show the player's model
+        // (include_player_model), its refractions don't, nor the weapon's
+        bool reflected = dot(path.direction, geometric) * dot(from_direction, geometric) < 0.0;
+        if (!weapon_pixel && (camera >= 0 || reflected)) {
+            mask |= VIEWER_MASK;
+        }
         surface = trace(path.origin, path.direction, 16384.0, mask, distance, local_point,
                         normal, geometric, cluster);
     }
@@ -2437,7 +2609,7 @@ void main() {
         return;
     }
     uint index = pixel.y * size.x + pixel.x;
-    uint seed = (index + 1u) ^ (uint(history_info.z) * 1664525u);
+    uint seed = pixel_seed(pixel, index, uint(history_info.z));
     uvec2 screen = CHECKERBOARD ? checker_to_flat(pixel, size, field_swap(false)) : pixel;
     bounce_row = bounce_settings.x != 0.5 || (pixel.y & 1u) == (uint(history_info.z) & 1u);
     shade(pixel, size, camera_ray(screen, size), seed, 0.0);

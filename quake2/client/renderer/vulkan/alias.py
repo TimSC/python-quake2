@@ -13,6 +13,7 @@ from quake2.client.renderer.gl3.entities import rotation_zyx
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.vulkan.acceleration import (
     AccelerationBuild,
+    InstanceFlags,
     TriangleInstance,
     acceleration_address,
     instance_data,
@@ -90,6 +91,11 @@ class AliasShadow:
     # the health packs' GLASS): traced as Q2RTX's transparent geometry,
     # which casts no shadow
     transparency: int = 0
+    # The player's own model (RF_VIEWERMODEL): traced under VIEWER_MASK.
+    viewer: bool = False
+    # The view weapon drawn for the left hand: its vertices are mirrored,
+    # which turns its triangles' winding round.
+    mirrored: bool = False
 
 
 # A surface record's rows (world.comp's SURFACE_VECTORS): the normal and
@@ -130,6 +136,10 @@ WEAPON_MASK = 0x08
 # world.py's: Q2RTX's transparent surfaces, which only the camera's rays and
 # the reflected or refracted rays see
 TRANSPARENT_MASK = 0x04
+# the player's own model (world.comp's VIEWER_MASK, Q2RTX's
+# AS_FLAG_VIEWER_MODELS): seen by the world's shadow and bounce rays and by
+# reflections, never by the camera's rays
+VIEWER_MASK = 0x20
 INSTANCE_WEAPON = 1
 IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
 # Q2RTX's cl_gunscale default: the view weapon is shrunk about its origin so
@@ -176,6 +186,7 @@ def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: 
         pose.normals = (normals / np.maximum(length, 1e-6)).astype(np.float32)
     pose.transform = [row[:] for row in IDENTITY_TRANSFORM]
     pose.weapon = True
+    pose.mirrored = mirror
 
 
 def alias_mesh(model: AliasModel) -> TracedMesh:
@@ -421,20 +432,38 @@ class AliasGeometry:
     def instance(
         self, device: ComputeDevice, pose: AliasShadow, surface: int = SHADOW_ONLY_INSTANCE,
     ) -> bytes:
+        facing = alias_facing(pose)
         if pose.weapon:
             mask = WEAPON_MASK if surface != SHADOW_ONLY_INSTANCE else 0
             return instance_data(device, TriangleInstance(
-                self.address, surface, pose.transform, mask, INSTANCE_WEAPON))
+                self.address, surface, pose.transform, mask, INSTANCE_WEAPON, facing))
         mask = 0x03 if surface != SHADOW_ONLY_INSTANCE and pose.primary else 0x02
-        if pose.transparency:
+        if pose.viewer:
+            mask = VIEWER_MASK
+        elif pose.transparency:
             # seen, reflected and refracted, but casting no shadow; a model
             # the raster draws keeps its glass there too
             traced = surface != SHADOW_ONLY_INSTANCE and pose.primary
             mask = TRANSPARENT_MASK if traced else 0
         return instance_data(
             device,
-            TriangleInstance(self.address, surface, pose.transform, mask),
+            TriangleInstance(self.address, surface, pose.transform, mask, facing=facing),
         )
+
+
+def alias_facing(pose: AliasShadow) -> InstanceFlags:
+    """How a pose's triangles face the tracer's culling rays. Q2RTX turns
+    every MD2's and MD3's triangles round as it loads them (models.c), and
+    the port keeps the files' order, so the instance takes anticlockwise for
+    the front instead; the left hand's mirrored weapon is turned round once
+    more. Q2RTX sees the player's own model and the explosions from both
+    sides (path_tracer.c's AS_FLAG_VIEWER_MODELS instance, and its effects
+    rays, which cull nothing)."""
+    if pose.viewer or pose.radiance is not None:
+        return InstanceFlags.CULL_DISABLE
+    if pose.mirrored:
+        return InstanceFlags(0)
+    return InstanceFlags.FRONT_COUNTERCLOCKWISE
 
 
 def load_alias_geometry(device: ComputeDevice, pose: AliasShadow) -> AliasGeometry | None:

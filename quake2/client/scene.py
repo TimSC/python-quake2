@@ -125,6 +125,8 @@ class RefDef:
     blend: np.ndarray = field(default_factory=lambda: _vec(4))  # the full screen blend, rgba
     time: float = 0.0  # for animating
     rdflags: int = 0  # RDF_UNDERWATER, ...
+    # the game is paused under a menu (Q2RTX's renderer blurs the view then)
+    menu_mode: bool = False
     areabits: Any = None  # if set, only the areas with their bit set are drawn
     lightstyles: Any = None  # MAX_LIGHTSTYLES LightStyles
     num_entities: int = 0

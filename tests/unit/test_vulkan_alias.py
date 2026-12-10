@@ -1,5 +1,6 @@
 """The RTX shadow pose uses the model's existing GL3 interpolation."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,6 +12,7 @@ from quake2.client.renderer.files.models import MeshModel, load_md2, load_md3
 from quake2.client.renderer.gl3.entities import entity_matrix
 from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.mesh import frame_lerp, lerp_vertices
+from quake2.client.renderer.vulkan.acceleration import InstanceFlags
 from quake2.client.renderer.vulkan.alias import (
     AliasTexture,
     alias_mesh,
@@ -318,16 +320,26 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
         notexture=None,
     )
 
+    # the plain model, and the player's own (RF_VIEWERMODEL) for the
+    # shadows and reflections only
     poses = TracedWorld._alias_shadows(settings, refdef, 0)
-    assert len(poses) == 1 and poses[0].mesh is alias_mesh(header)
+    assert len(poses) == 2 and all(pose.mesh is alias_mesh(header) for pose in poses)
+    assert [pose.viewer for pose in poses] == [False, True]
     settings.alias_shadows.value = 0
     assert not TracedWorld._alias_shadows(settings, refdef, 0)
     model.skins[0] = SimpleNamespace(name="models/test/skin.pcx", has_alpha=True)
     poses = TracedWorld._alias_shadows(settings, refdef, 1)
-    assert len(poses) == 1 and poses[0].skin == "models/test/skin.pcx" and not poses[0].primary
+    assert len(poses) == 2 and all(pose.skin == "models/test/skin.pcx" for pose in poses)
+    assert not any(pose.primary for pose in poses)
     poses = TracedWorld._alias_shadows(settings, refdef, 2)
-    assert len(poses) == 1 and poses[0].primary and poses[0].entity_id == id(refdef.entities[0])
+    assert [(pose.primary, pose.viewer) for pose in poses] == [(True, False), (False, True)]
+    assert poses[0].entity_id == id(refdef.entities[0])
     assert not TracedWorld._alias_shadows(settings, RefDef(), 2)
+    # a see-through player model stays out: the tracer has no see-through
+    # models yet (Q2RTX traces it with its alpha)
+    refdef.entities[5].flags = RF_VIEWERMODEL | RF_TRANSLUCENT
+    assert not any(pose.viewer for pose in TracedWorld._alias_shadows(settings, refdef, 2))
+    refdef.entities[5].flags = RF_VIEWERMODEL
 
     # the bright models: GL3 draws them over the preview; vkpt traces them all
     refdef.entities[0].flags = RF_FULLBRIGHT
@@ -436,7 +448,7 @@ def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
     view_weapon_pose(pose, refdef, 90.0, mirror=False)
     world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     np.testing.assert_allclose(world, [[18.0, 22.0, 31.0]], atol=1e-5)
-    assert pose.weapon and pose.transform[0] == [1.0, 0.0, 0.0, 0.0]
+    assert pose.weapon and not pose.mirrored and pose.transform[0] == [1.0, 0.0, 0.0, 0.0]
 
     # A narrower gun field of view draws it larger: the sideways and upward
     # offsets grow by tan(45) / tan(30), as Q2RTX's create_viewweapon_matrix.
@@ -451,6 +463,8 @@ def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
     view_weapon_pose(pose, refdef, -1.0, mirror=True)
     world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
     np.testing.assert_allclose(world, [[18.0, 18.0, 31.0]], atol=1e-5)
+    # which turns its triangles round
+    assert pose.mirrored
 
 
 def test_the_view_weapon_shrinks_about_its_origin() -> None:
@@ -581,3 +595,55 @@ def test_alias_surfaces_carry_tangents_with_a_normal_map() -> None:
     # the stock records keep the tangents last too
     stock = np.frombuffer(alias_surfaces(pose, mapped, 8), "<f4").reshape(-1, 8, 4)
     np.testing.assert_array_equal(stock[:, 7], records[:, TANGENT_ROW])
+
+
+def test_the_players_model_is_traced_under_its_own_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    made = []
+    monkeypatch.setattr(alias, "instance_data", lambda device, instance: made.append(instance))
+    geometry = SimpleNamespace(address=7)
+    pose = SimpleNamespace(weapon=False, primary=False, transparency=0, viewer=True,
+                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM)
+    alias.AliasGeometry.instance(geometry, None, pose, 12)
+    alias.AliasGeometry.instance(geometry, None, pose)
+    assert [instance.visibility_mask for instance in made] == [alias.VIEWER_MASK] * 2
+    shader = (Path(alias.__file__).parent / "shaders/world.comp").read_text()
+    assert f"const uint VIEWER_MASK = {alias.VIEWER_MASK:#04x}u;" in shader
+
+
+@pytest.mark.parametrize(
+    ("changes", "facing"),
+    [
+        # Q2RTX turns the files' triangles round; the port's instances do
+        ({}, InstanceFlags.FRONT_COUNTERCLOCKWISE),
+        ({"weapon": True}, InstanceFlags.FRONT_COUNTERCLOCKWISE),
+        # the left hand's weapon is mirrored, which turns them back
+        ({"weapon": True, "mirrored": True}, InstanceFlags(0)),
+        # seen from both sides: the player's own model and the explosions
+        ({"viewer": True}, InstanceFlags.CULL_DISABLE),
+        ({"radiance": 2.0}, InstanceFlags.CULL_DISABLE),
+    ],
+)
+def test_an_instance_says_how_its_triangles_face(
+    monkeypatch: pytest.MonkeyPatch, changes: dict[str, object], facing: InstanceFlags,
+) -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    made = []
+    monkeypatch.setattr(alias, "instance_data", lambda device, instance: made.append(instance))
+    pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
+                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM)
+    for name, value in changes.items():
+        setattr(pose, name, value)
+    alias.AliasGeometry.instance(SimpleNamespace(address=7), None, pose, 12)
+    assert made[0].facing == facing
+
+
+def test_the_traced_rays_cull_back_faces() -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    shader = (Path(alias.__file__).parent / "shaders/world.comp").read_text()
+    trace = shader[shader.index("int trace(vec3 origin"):]
+    trace = trace[:trace.index("rayQueryProceedEXT")]
+    assert "gl_RayFlagsCullBackFacingTrianglesEXT" in trace

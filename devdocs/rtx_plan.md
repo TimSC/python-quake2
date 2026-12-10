@@ -1842,6 +1842,85 @@ done
   pack has an emissive map for it but no material, as Q2RTX does. No
   stock map has one: the pack defines every texture its translucent
   lights use.
+- **Menu bloom.** When a single-player game is paused under a menu, Q2RTX
+  blurs the view behind it (`vkpt_bloom_update`'s menu mode,
+  `frame_menu_mode`): the bloom alone at full strength, its sigma growing
+  to 0.03 of the height over 150 ms of real time, whether or not bloom is
+  on. The refdef now says when that is (`RefDef.menu_mode`: a menu has the
+  keys and `paused` is 1), set even while the paused view isn't rebuilt;
+  gl1 and gl3 ignore it. Checked on base1 against Q2RTX's options menu:
+  the same blur. The menus stay Yamagi's, which dim the whole screen
+  (`Draw_FadeScreen`) where Q2PRO's draw a tinted band.
+- **Fog volumes.** Q2RTX's local fog (`fog.c`): up to eight boxes of
+  uniform fog, or fog graded to nothing at one face, set with the `fog`
+  console command (options parsed as Q2PRO's `Cmd_ParseOptions`, `-a here`
+  taking the last view's origin, `-p` printing a volume as a command) and
+  cleared at each map load, before the map's configs run. `fog.py` keeps
+  them and packs them as `vkpt_fog_upload`; the frame carries them after
+  the effects' rows, their colours scaled by `pt_fog_brightness` (0.01).
+  The shader finds a camera ray's two volumes and blends their fog around
+  the traced effects, as `path_tracer_transparency.glsl` does, along the
+  whole camera path. Q2RTX picks the two by testing each slot's packed
+  density where it means its span, which keeps the first two volumes a
+  ray crosses rather than the nearest; kept, as it decides what is seen.
+  No stock map or pack config uses fog. Checked on base1 against Q2RTX
+  with a uniform volume and a graded one over it: the same haze.
+- **The player's own model.** Q2RTX's client hands a path tracer the
+  player's model and its linked ones (the weapon, models 3 and 4) with
+  `RF_VIEWERMODEL`, upright and 15 units behind the eye (`entities.c`,
+  `cl_player_model 3`); the tracer puts them under their own mask
+  (`AS_FLAG_VIEWER_MODELS`), which the world's shadow and bounce rays,
+  the reflections and the security cameras see and the camera's rays and
+  the weapon's own pixels don't. The port's client now does the same when
+  `vid.path_traced()` (gl1 and gl3 keep Yamagi's, which leaves the model
+  out), the raster pass never draws it, and the tracer traces it under
+  `VIEWER_MASK` (0x20). A see-through or shelled player model stays out,
+  as the tracer has no see-through models yet. There is no
+  `cl_player_model` cvar: its first-person default is the only mode. Seen
+  on base3 in a glass screen, below the view as in Q2RTX's, but darker
+  and duller; not found why (the comparison runs the port with the stock
+  skins, `r_retexturing 0`, where Q2RTX has the pack's).
+- **Bounce sampling (checked).** The port's reflected ray already samples
+  GGX's visible normals (`visible_normal`, Q2RTX's
+  `ImportanceSampleGGX_VNDF`) and weighs it as Q2RTX does (F times
+  G1(NoL)). Where Q2RTX chooses each first bounce at random between that
+  ray and a diffuse one (`indirect_lighting.rgen`, half and half unless
+  the surface is a pure metal), the port traces both: the same mean, with
+  less noise for a second ray's cost. Kept.
+- **Back faces.** Q2RTX's camera, reflected, refracted and bounce rays
+  cull back-facing triangles (`trace_geometry_ray`; only its thick glass
+  doesn't); its shadow and effects rays don't. The port's `trace` now
+  culls them too. Q2RTX turns every MD2's and MD3's triangles round as it
+  loads them (`models.c`), so the port's alias instances take
+  anticlockwise for their front instead (`alias_facing`); the left hand's
+  weapon, which the port mirrors in its vertices, is turned back, and the
+  player's own model and the explosions are seen from both sides, as
+  Q2RTX's `AS_FLAG_VIEWER_MODELS` instance and its effects rays. The
+  instance flags are written by value: the `vulkan` module's
+  `VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR` is 8
+  (`FORCE_NO_OPAQUE`), where the spec's is 2. A ray through a translucent
+  brush now leaves it through its far face, as Q2RTX's (base3's glass
+  screens are boxes of glass, front and back).
+- **Blue noise.** Q2RTX samples with blue noise (`textures.c`'s
+  `load_blue_noise`, `get_rng`): 512 layers of 256 by 256 from the
+  game's `blue_noise.pkz`, a layer for each random number, the pixel's
+  seed starting each frame a layer on (`generate_rng_seed`). The port's
+  `sample_random` now does the same where the files are found
+  (`blue_noise.py`, read once, appended to the texture atlas; its offset
+  in `NOISE_ROW`): a seed holds the pixel and the layer, and each number
+  reads its layer and moves to the next. It takes the 8-bit copies of the
+  images, four layers to a texel, with each value spread over its step by
+  a hash; the beams flicker by the frame's layer, and A-SVGF's a-trous
+  passes jitter their taps by two layers, as Q2RTX's. A-SVGF's
+  gradient samples replay a pixel's seed as before. Without the files the
+  tracer hashes, as it did. The timedemo doesn't slow (vkpt, demo1: 20.2
+  and 20.0 fps with it, 19.6 without).
+- **Survey (with back faces and blue noise).** The single-player spawn
+  views against Q2RTX, mean of 255: bunk1 41.5 against 41.6, ware1 50.3
+  against 50.0, jail1 56.1 against 55.2, fact1 49.8 against 47.4, power1
+  64.9 against 62.2, lab 19.9 against 19.7, with the same colours. mine1's
+  spawns differ between the two (Q2RTX's player lands hurt, elsewhere), so
+  it compares nothing.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1876,7 +1955,13 @@ done
       No stock map has either: every animated light chain is lit in all
       its frames, and on the world (see "Animated light polygons" above).
     - base3's glass screens (`+0comp10_1`): Q2RTX's let less of the room
-      through than the port's, though both tint by the same base colour.
+      through than the port's, though both tint by the same base colour;
+      the port's show a grey band along their top that Q2RTX's don't. Each
+      screen is a box of glass (`flat1_2` faces inside, at its top and
+      bottom); the band is in the refracted path, where the texture's
+      lighter top strip lets through the box's inner top face, which
+      Q2RTX's leaves dark. Not found why: the inside is a WINDOW leaf in
+      the room's own cluster.
     - The remaining `.mat` key, which `parse_materials` skips today:
       `texture_mask` (alpha-tested surfaces); no `.mat` in the pack uses
       it, so nothing shows its lack.
@@ -1894,25 +1979,28 @@ done
       traces them with its own `path_tracer_explosion.rahit`, and they
       are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
-  - *Path tracing.* `pt_num_bounce_rays` and the specular weights are
-    ported (see above). Q2RTX also chooses each bounce ray between
-    diffuse and GGX's visible-normal sampling (`brdf.glsl`,
-    `ImportanceSampleGGX_VNDF`), where the port traces its own diffuse
-    rays and a reflected ray sampled from GGX's normal distribution.
+  - *Path tracing.* The bounces are in (see "Bounce sampling" above).
+    What remains lowers noise, not the mean: Q2RTX's light-sampling
+    refinements (`light_lists.h`), namely the shadowing statistics that
+    sample less the lights a surface rarely sees (`pt_light_stats`, on by
+    default), the light mass weighed by the specular lobe
+    (`spherical_tri_area`'s Phong terms), and the light-count history for
+    gradient samples.
   - *Denoising and upscaling.*
-    - A-SVGF is ported (see above), less per-object motion vectors and
-      blue noise.
+    - A-SVGF is ported (see above), less per-object motion vectors.
     - Q2RTX's TAAU and FSR 1.0 (`fsr.c`, `fsr_*.comp`) for rendering
       below the window's size, where `rtx_upscale` is a simple stand-in;
-      the TAA at the window's size is in (see above).
+      the TAA at the window's size is in (see above). FSR is off by
+      default (`flt_fsr_enable 0`) and runs on the tone-mapped image, after
+      the port's upscaling: it needs the post chain reordered.
   - *Image.*
-    - Menu bloom, HDR display output and `compositing.comp`'s final mix.
+    - HDR display output. `compositing.comp` runs only with Q2RTX's
+      denoiser off, where the port has its own resolve.
       The dense histogram and contrast-preserving curve of
       `tone_mapping_*.comp` are ported (see "Adaptive tone curve" above).
       The native bloom pass currently runs before temporal upscaling and
       raster overlays.
-    - Volumetric fog (`fog.c`). God rays are in (see above), without
-      their blur.
+    - God rays are in (see above), without their blur.
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
     names, when it lands and only once it works to Q2RTX's meaning: the
     same range, default and archive flag. That means `sun_*` and

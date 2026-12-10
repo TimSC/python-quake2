@@ -470,8 +470,11 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-10:]
-    assert tail == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-12:]
+    assert tail[-2:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
+                         ("blue_noise", "")]
+    assert world.FRAME_ROWS == world.NOISE_ROW + 1
+    assert tail[:-2] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
@@ -483,7 +486,7 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     assert world.GOD_RAYS_ROW == world.SPECULAR_ROW + 2
     assert world.CAMERA_ROW == world.GOD_RAYS_ROW + 2
     assert world.EFFECTS_ROW == world.CAMERA_ROW + 1 + 4 * world.MAX_CAMERAS
-    assert world.FRAME_ROWS == world.EFFECTS_ROW + 2
+    assert world.FOG_ROW == world.EFFECTS_ROW + 2
 
 
 def test_bounce_rays_are_read_as_q2rtx_reads_them() -> None:
@@ -811,3 +814,19 @@ def test_a_translucent_bsp_light_stays_opaque_as_q2rtxs() -> None:
     assert kept == defined
     np.testing.assert_array_equal(
         world_mesh(bsp, materials=kept, transparent=True).material_indices, [1, 1, 2, 2])
+
+
+def test_a_pausing_menu_blurs_the_view_in_150_ms() -> None:
+    from quake2.client.renderer.vulkan.world import Bloom, MenuBloom
+
+    menu = MenuBloom()
+    assert menu.sample(False, 5.0) is None
+    assert menu.sample(True, 10.0) == Bloom(1.0, 0.0)
+    halfway = menu.sample(True, 10.075)
+    assert halfway is not None
+    assert halfway.intensity == 1.0
+    assert halfway.sigma == pytest.approx(0.5**0.25 * 0.03)
+    assert menu.sample(True, 11.0) == Bloom(1.0, 0.03)
+    # closing the menu starts it over
+    assert menu.sample(False, 12.0) is None
+    assert menu.sample(True, 13.0) == Bloom(1.0, 0.0)

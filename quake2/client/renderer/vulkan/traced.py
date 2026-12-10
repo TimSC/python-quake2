@@ -23,6 +23,7 @@ from quake2.client.renderer.vulkan.alias import (
     part_shadows,
     view_weapon_pose,
 )
+from quake2.client.renderer.vulkan.blue_noise import load_blue_noise
 from quake2.client.renderer.vulkan.cameras import load_cameras
 from quake2.client.renderer.vulkan.device import ComputeDevice, VulkanDeviceError, vulkan_errors
 from quake2.client.renderer.vulkan.effects import (
@@ -160,6 +161,19 @@ class TracedWorld:
         # it with no flags, so it is not saved.
         self.bsp_sky_lights: Cvar = cvar_get("pt_bsp_sky_lights", "0", 0)
         self.model_materials: dict[str, Material] = {}
+        # Q2RTX's blue noise, read at the first map (see traced_blue_noise)
+        self.blue_noise: np.ndarray | None = None
+        self.blue_noise_read = False
+
+    def traced_blue_noise(self) -> np.ndarray | None:
+        """Q2RTX's blue noise from the game's files, read once; None, with
+        a message, when they don't have it."""
+        if not self.blue_noise_read:
+            self.blue_noise_read = True
+            self.blue_noise = load_blue_noise(self._read)
+            if self.blue_noise is None:
+                printing.printf("No blue noise (blue_noise.pkz): hashing random numbers\n")
+        return self.blue_noise
 
     def close_traced_world(self) -> None:
         self.tracer = None
@@ -284,6 +298,7 @@ class TracedWorld:
                             trace_transparent=self.trace_transparent,
                             cameras=cameras,
                             patched_pvs=pvs,
+                            blue_noise=self.traced_blue_noise(),
                         )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -303,6 +318,7 @@ class TracedWorld:
                         trace_transparent=self.trace_transparent,
                         cameras=load_cameras(self._read, map_name),
                         patched_pvs=self._patched_pvs(bsp, map_name),
+                        blue_noise=self.traced_blue_noise(),
                     )
                     resources.enter_context(attempt.pop_all())
                     return tracer
@@ -313,6 +329,7 @@ class TracedWorld:
             load_skin=self._load_skin, drop_nodraw=int(self.nodraw.value) != 0,
             trace_transparent=self.trace_transparent,
             patched_pvs=self._patched_pvs(bsp, map_name),
+            blue_noise=self.traced_blue_noise(),
         )
 
     def _patched_pvs(self, bsp: Bsp, map_name: str) -> np.ndarray | None:
@@ -361,12 +378,17 @@ class TracedWorld:
             untraced = UNTRACED_ALIAS_FLAGS if not explosion else (
                 RF_VIEWERMODEL | RF_WEAPONMODEL | SHELLS)
             is_weapon = bool(entity.flags & RF_WEAPONMODEL)
+            # the player's own model, for shadows and reflections; a
+            # see-through or shelled one stays out, as the tracer has no
+            # see-through models yet (Q2RTX traces it with its alpha)
+            viewer = bool(entity.flags & RF_VIEWERMODEL) and not explosion and not (
+                entity.flags & (UNTRACED_ALIAS_FLAGS & ~RF_VIEWERMODEL))
             if is_weapon:
                 # a shell or a see-through weapon stays with the raster drawing
                 if (weapon is None or color_mode < 2 or weapon.hand == 2
                         or entity.flags & (SHELLS | RF_TRANSLUCENT)):
                     continue
-            elif entity.flags & untraced:
+            elif entity.flags & untraced and not viewer:
                 continue
             header = model.extra_data
             if isinstance(header, AliasModel):
@@ -409,6 +431,9 @@ class TracedWorld:
                     pose.skin = skin.name
                     pose.entity_id = id(entity)
                     pose.primary = primary
+                if viewer:
+                    pose.viewer = True
+                    pose.primary = False
                 if is_weapon:
                     assert weapon is not None
                     view_weapon_pose(pose, refdef, weapon.gun_fov, weapon.hand == 1)

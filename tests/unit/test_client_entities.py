@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 # imported the way the game imports the client (through the platform layer)
@@ -48,3 +49,17 @@ def test_adapt_fov_keeps_4_3_and_widens_16_9():
     expected = math.degrees(2 * math.atan(16 / 9 * 0.75))
     assert entities.adapt_fov(90, 1920, 1080) == pytest.approx(expected)
     assert entities.adapt_fov(90, 0, 480) == 90
+
+
+def test_the_players_model_stands_behind_the_eye_for_a_path_tracer():
+    from quake2.client.scene import Entity
+
+    # Q2RTX's client: upright, and 15 units back along the yaw
+    ent = Entity()
+    ent.origin[:] = (100, 50, 20)
+    ent.oldorigin[:] = (90, 50, 20)
+    ent.angles[:] = (30, 90, 5)
+    entities._stand_behind_the_eye(ent)
+    assert ent.angles.tolist() == [0, 90, 5]
+    np.testing.assert_allclose(ent.origin, (100, 35, 20), atol=1e-5)
+    np.testing.assert_allclose(ent.oldorigin, (90, 35, 20), atol=1e-5)

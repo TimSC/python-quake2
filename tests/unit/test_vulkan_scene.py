@@ -105,6 +105,16 @@ def test_traced_models_are_left_to_the_tracer_and_the_rest_are_drawn_solid_first
     assert solid_draw.color_limit == scene.MODEL_LIGHT_LIMIT
 
 
+def test_the_players_own_model_is_never_drawn() -> None:
+    from quake2.shared.effects import RF_VIEWERMODEL
+
+    # the client hands it over for the tracer's shadows and reflections only
+    model = _model()
+    player = Entity(model=model, flags=RF_VIEWERMODEL)
+    see_through = Entity(model=model, flags=RF_VIEWERMODEL | RF_TRANSLUCENT, alpha=0.5)
+    assert not scene.build_view(_refdef(player, see_through), _context(), None, True).draws
+
+
 def test_the_weapon_has_its_own_depth_range_and_can_be_hidden() -> None:
     weapon = Entity(model=_model(), flags=RF_WEAPONMODEL | RF_DEPTHHACK)
 

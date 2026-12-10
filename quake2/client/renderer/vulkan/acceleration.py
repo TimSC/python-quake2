@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass
+from enum import IntFlag
 from typing import Any
 
 from quake2.client.renderer.vulkan.buffer import (
@@ -217,6 +218,20 @@ def prepare_triangle_geometry(
     return prepare_triangle_buffer(device, lifetime, vertices, indices)[1]
 
 
+class InstanceFlags(IntFlag):
+    """Vulkan's VkGeometryInstanceFlagBitsKHR for how an instance's triangles
+    face. The world tracer culls back faces on the camera's, reflected,
+    refracted and bounce rays, as Q2RTX's; these keep an instance seen from
+    both sides, or take its anticlockwise triangles for its front.
+
+    The vulkan module's VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_
+    BIT_KHR is wrong (8, which is FORCE_NO_OPAQUE); the spec's is FLIP_FACING's
+    2."""
+
+    CULL_DISABLE = 0x1
+    FRONT_COUNTERCLOCKWISE = 0x2
+
+
 @dataclass(slots=True)
 class TriangleInstance:
     """One rigid transform and its index into the shader surface table."""
@@ -228,6 +243,8 @@ class TriangleInstance:
     # The instance's shader binding table offset, which ray queries don't
     # use: world.comp reads it as the instance's flags (see INSTANCE_WEAPON).
     flags: int = 0
+    # Vulkan's instance flags (InstanceFlags): how its triangles face.
+    facing: int = 0
 
 
 def instance_data(device: ComputeDevice, instance: TriangleInstance) -> bytes:
@@ -238,6 +255,7 @@ def instance_data(device: ComputeDevice, instance: TriangleInstance) -> bytes:
         mask=instance.visibility_mask,
         instanceCustomIndex=instance.surface_offset,
         instanceShaderBindingTableRecordOffset=instance.flags,
+        flags=instance.facing,
         accelerationStructureReference=instance.address,
     )
     return bytes(vk.ffi.buffer(vk.ffi.addressof(packed)))

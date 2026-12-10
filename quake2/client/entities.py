@@ -159,6 +159,21 @@ def _set_origin(ent: scene.Entity, cent: state.ClientEntity, renderfx: int, lerp
         ent.oldorigin[:] = ent.origin
 
 
+# how far Q2RTX's client sets the player's own model back from the eye, so
+# that the view point is in front of its head
+VIEWER_MODEL_OFFSET = -15.0
+
+
+def _stand_behind_the_eye(ent: scene.Entity) -> None:
+    """The player's own model as Q2RTX's client hands it to a path tracer:
+    upright (a tilted model looks wrong) and set back along its yaw."""
+    ent.angles[0] = 0.0
+    yaw = math.radians(ent.angles[1])
+    offset = np.array([math.cos(yaw), math.sin(yaw), 0.0], dtype=np.float32) * VIEWER_MODEL_OFFSET
+    ent.origin += offset
+    ent.oldorigin += offset
+
+
 def adapt_fov(fov: float, width: float, height: float) -> float:
     """A 4:3 field of view adapted to the view's aspect (Hor+).
 
@@ -225,8 +240,9 @@ class FrameEntities:
                 ent.angles[i] = vectors.lerp_angle(cent.prev.angles[i], cent.current.angles[i],
                                                    lerp)
 
-    def _add_linked_models(self, ent: scene.Entity, s1: EntityState) -> None:
-        """The entity's other models: a player's weapon, and models 3 and 4."""
+    def _add_linked_models(self, ent: scene.Entity, s1: EntityState, viewer: int = 0) -> None:
+        """The entity's other models: a player's weapon, and models 3 and 4;
+        ``viewer`` (RF_VIEWERMODEL or 0) goes on them as on the entity."""
         cl = self.client.level
         if s1.modelindex2:
             if s1.modelindex2 == 255:
@@ -245,7 +261,7 @@ class FrameEntities:
                 ent.alpha = 0.32
                 ent.flags = RF_TRANSLUCENT
             self.client.scene.add_entity(ent)
-            ent.flags = 0
+            ent.flags = viewer
             ent.alpha = 0
         for index in (s1.modelindex3, s1.modelindex4):
             if index:
@@ -348,6 +364,7 @@ class FrameEntities:
             ent.flags = 0 if effects & EF_COLOR_SHELL else renderfx
             self._set_angles(ent, cent, s1, effects, autorotate, lerp)
 
+            viewer = 0
             if s1.number == cl.player_number + 1:
                 # the player's own model isn't drawn in first person, only its light
                 ent.flags |= RF_VIEWERMODEL
@@ -355,7 +372,12 @@ class FrameEntities:
                     if effects & effect:
                         self.client.scene.add_light(ent.origin, 225, *color)
                         break
-                continue
+                if not vid.path_traced():
+                    continue
+                # Q2RTX's client hands a path tracer the player's model and
+                # its linked ones, seen only in shadows and reflections
+                viewer = RF_VIEWERMODEL
+                _stand_behind_the_eye(ent)
 
             # invisible
             if not s1.modelindex:
@@ -376,15 +398,15 @@ class FrameEntities:
             if effects & EF_COLOR_SHELL:
                 if self._game_is_rogue():
                     renderfx = rogue_shell_colors(renderfx)
-                ent.flags = renderfx | RF_TRANSLUCENT
+                ent.flags = renderfx | RF_TRANSLUCENT | viewer
                 ent.alpha = 0.30
                 self.client.scene.add_entity(ent)
 
             ent.skin = None  # never a custom skin on the linked models
             ent.skinnum = 0
-            ent.flags = 0
+            ent.flags = viewer
             ent.alpha = 0
-            self._add_linked_models(ent, s1)
+            self._add_linked_models(ent, s1, viewer)
 
             if effects & EF_POWERSCREEN:
                 ent.model = self.client.temp_entities.models["powerscreen"]

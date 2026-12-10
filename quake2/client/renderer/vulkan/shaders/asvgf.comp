@@ -25,8 +25,8 @@
 // temporal filter reprojects across both for surfaces that didn't split.
 //
 // Where Q2RTX packs channels as RGBE with a storage scale, this stores half
-// floats, which cover the port's unscaled range. Q2RTX jitters the a-trous
-// taps with a blue noise texture; this uses a hash. Q2RTX's weapon flag
+// floats, which cover the port's unscaled range. The a-trous taps jitter by
+// Q2RTX's blue noise, or a hash without it (see noise). Q2RTX's weapon flag
 // and transparency overlay have no counterpart in the port's tracer.
 
 layout(constant_id = 1) const int PASS = 0;
@@ -75,6 +75,17 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     uvec4 transparent_world;
     vec4 bounce_settings;
     vec4 specular_settings[2];
+    // ... and its blue noise, after the rows the denoiser doesn't read.
+    vec4 god_rays_settings[2];
+    vec4 camera_settings;
+    vec4 cameras[32];
+    vec4 effect_settings[2];
+    vec4 fog_volumes[32];
+    uvec4 blue_noise;
+};
+// world.comp's texture atlas, which holds the blue noise (blue_noise.py)
+layout(std430, set = 0, binding = 3) readonly buffer Textures {
+    uint texels[];
 };
 
 // The traced frame (binding 8) and the previous one (binding 9). Rows 0 to 3
@@ -434,8 +445,15 @@ vec2 field_raster(vec2 raster, ivec2 center) {
     return vec2((raster.x + 0.5) * 0.5 - 0.5 + side, raster.y);
 }
 
-// White noise in place of Q2RTX's blue noise texture.
+// Q2RTX's blue noise texture, layer by layer as world.comp's blue_noise_at;
+// white noise without it.
 float noise(ivec2 p, uint channel) {
+    if (blue_noise.y != 0u) {
+        uvec2 texel = uvec2(p) & 255u;
+        uint layer = channel & 511u;
+        uint word = texels[blue_noise.x + (layer >> 2u) * 65536u + texel.y * 256u + texel.x];
+        return float((word >> (8u * (layer & 3u))) & 255u) / 255.0;
+    }
     uint x = uint(p.x) * 1973u + uint(p.y) * 9277u + channel * 26699u;
     x ^= x >> 16;
     x *= 0x7feb352du;

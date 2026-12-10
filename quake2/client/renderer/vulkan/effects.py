@@ -78,7 +78,9 @@ class EffectSettings:
     pt_particle_emissive (a glowing particle's and a beam's brightness,
     see ParticleGlow), pt_beam_width (a beam's width over its frame's),
     pt_beam_softness (how a beam fades to its edge) and pt_beam_lights (a
-    beam's brightness as a light; 0 makes it none)."""
+    beam's brightness as a light; 0 makes it none). The fog volumes' rows
+    (fog.py's FogVolumes.rows) and pt_fog_brightness, their colours' scale,
+    go with them: the tracer blends the fog around the effects."""
 
     particles: bool = True
     sprites: bool = True
@@ -90,6 +92,8 @@ class EffectSettings:
     beam_width: float = 1.0
     beam_softness: float = 1.0
     beam_lights: float = 1.0
+    fog_volumes: np.ndarray | None = None
+    fog_brightness: float = 0.01
 
     def glow_brightness(self, glows: np.ndarray) -> np.ndarray:
         """Each glow's brightness, as Q2RTX's client sets it."""

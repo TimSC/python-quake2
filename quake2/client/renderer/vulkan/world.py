@@ -52,6 +52,7 @@ from quake2.client.renderer.vulkan.effects import (
     EffectSettings,
     Quads,
 )
+from quake2.client.renderer.vulkan.fog import FOG_VOLUME_ROWS, MAX_FOG_VOLUMES
 from quake2.client.renderer.vulkan.light_lists import (
     LIGHT_POLY_VEC4S,
     MAX_LIGHT_LIST_NODES,
@@ -140,7 +141,13 @@ CAMERA_ROW = GOD_RAYS_ROW + 2
 # triangles[], as uint bits; then pt_beam_softness (see EffectSettings and
 # WorldTracer.effect_record_offset)
 EFFECTS_ROW = CAMERA_ROW + 1 + 4 * MAX_CAMERAS
-FRAME_ROWS = EFFECTS_ROW + 2
+# Q2RTX's fog volumes, four rows each (see fog.FogVolume.rows), their
+# colours scaled by pt_fog_brightness
+FOG_ROW = EFFECTS_ROW + 2
+# Q2RTX's blue noise (blue_noise.py): its texels' offset in the atlas and
+# whether there is any, as uint bits
+NOISE_ROW = FOG_ROW + MAX_FOG_VOLUMES * FOG_VOLUME_ROWS
+FRAME_ROWS = NOISE_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -316,6 +323,26 @@ class BloomTransition:
         wet_amount = self.wet_fraction
         return Bloom(dry.intensity + wet_amount * (wet.intensity - dry.intensity),
                      dry.sigma + wet_amount * (wet.sigma - dry.sigma))
+
+
+@dataclass(slots=True)
+class MenuBloom:
+    """Q2RTX's blur of the view behind a menu that pauses the game
+    (vkpt_bloom_update's menu mode): the bloom alone, at full strength, its
+    sigma growing to 0.03 of the height over 150 ms. It runs on the real
+    clock, as the game's stands still then."""
+
+    start: float | None = None
+
+    def sample(self, menu: bool, now: float) -> Bloom | None:
+        """The menu's bloom at ``now`` (seconds), or None out of the menu."""
+        if not menu:
+            self.start = None
+            return None
+        if self.start is None:
+            self.start = now
+        phase = min(max((now - self.start) / 0.150, 0.0), 1.0)
+        return Bloom(1.0, phase**0.25 * 0.03)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1079,6 +1106,7 @@ class WorldTracer:
         trace_transparent: bool = False,
         cameras: tuple[SecurityCamera, ...] = (),
         patched_pvs: np.ndarray | None = None,
+        blue_noise: np.ndarray | None = None,
     ) -> None:
         """With trace_transparent, the tracer draws Q2RTX's transparent
         surfaces (water, slime, glass and the TRANS33 and TRANS66 walls) by
@@ -1086,7 +1114,9 @@ class WorldTracer:
         for the raster drawing. The CAMERA monitors show the cameras' views.
         The light lists follow patched_pvs, the map's Q2RTX patched PVS
         (load_patched_pvs), or without one the BSP's joined across those
-        see-through surfaces, as Q2RTX joins it."""
+        see-through surfaces, as Q2RTX joins it. blue_noise is Q2RTX's
+        (load_blue_noise), which the tracer samples with; without it, it
+        hashes its random numbers."""
         self.device = device
         self.width = self.height = 0
         self.output_size = (0, 0)
@@ -1144,6 +1174,10 @@ class WorldTracer:
             if water is not None:
                 self.water_normal_map = (len(texels), water.shape[1], water.shape[0])
                 texels = np.concatenate((texels, atlas_texels(water)))
+        self.blue_noise = (0, 0)
+        if blue_noise is not None:
+            self.blue_noise = (len(texels), 1)
+            texels = np.concatenate((texels, blue_noise))
         self.light_style_ids = tuple(
             int(style) for style in np.unique(surfaces[:, 4, 3]) if style > 0
         )
@@ -2133,6 +2167,11 @@ class WorldTracer:
             effect_settings.softness, effect_settings.brightness, any(self.effect_counts)
         )
         frame[EFFECTS_ROW + 1, 0] = effect_settings.beam_softness
+        if effect_settings.fog_volumes is not None:
+            fog = frame[FOG_ROW : FOG_ROW + MAX_FOG_VOLUMES * FOG_VOLUME_ROWS]
+            fog[:] = effect_settings.fog_volumes
+            fog[2::FOG_VOLUME_ROWS, :3] *= effect_settings.fog_brightness
+        frame[NOISE_ROW, :2] = np.asarray(self.blue_noise, "<u4").view("<f4")
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"

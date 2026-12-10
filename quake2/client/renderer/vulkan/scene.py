@@ -42,6 +42,7 @@ from quake2.shared.effects import (
     RF_DEPTHHACK,
     RF_FULLBRIGHT,
     RF_TRANSLUCENT,
+    RF_VIEWERMODEL,
     RF_WEAPONMODEL,
 )
 
@@ -414,10 +415,12 @@ def build_view(refdef: RefDef, context: SceneContext, fill: DepthFill | None,
     vectors.angle_vectors(refdef.viewangles, forward, right, up)
 
     entities = refdef.entities[: refdef.num_entities] if draw_entities else []
-    # the solid ones first, then the translucent (unsorted, as GL3)
+    # the solid ones first, then the translucent (unsorted, as GL3); the
+    # player's own model is only for the tracer's shadows and reflections
     for translucent in (False, True):
         for entity in entities:
             if (bool(entity.flags & RF_TRANSLUCENT) == translucent
+                    and not entity.flags & RF_VIEWERMODEL
                     and id(entity) not in context.traced):
                 view.draws.extend(_entity_draws(entity, refdef, context, world, up, right))
     particles = (np.zeros(0, dtype=MESH_VERTEX) if context.traced_effects

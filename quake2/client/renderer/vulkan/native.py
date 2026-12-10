@@ -46,6 +46,7 @@ from quake2.client.renderer.vulkan.device import (
 )
 from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
 from quake2.client.renderer.vulkan.effects import EffectSettings
+from quake2.client.renderer.vulkan.fog import FogVolumes
 from quake2.client.renderer.vulkan.materials import (
     TRANSPARENT_KINDS,
     MaterialKind,
@@ -78,6 +79,7 @@ from quake2.client.renderer.vulkan.world import (
     Bounces,
     Denoiser,
     GodRays,
+    MenuBloom,
     Refraction,
     Specular,
     SunLight,
@@ -232,6 +234,7 @@ CVARS = (
     ("beam_width", "pt_beam_width", "1.0", 0),
     ("beam_softness", "pt_beam_softness", "1.0", 0),
     ("beam_lights", "pt_beam_lights", "1.0", 0),
+    ("fog_brightness", "pt_fog_brightness", "0.01", 0),
     ("particle_size", "pt_particle_size", "0.5", 0),
     ("particle_softness", "pt_particle_softness", "0.7", 0),
     ("particle_brightness", "pt_particle_brightness", "100", 0),
@@ -336,6 +339,7 @@ class VkptCvars:
     beam_width: Any = None
     beam_softness: Any = None
     beam_lights: Any = None
+    fog_brightness: Any = None
     particle_size: Any = None
     particle_softness: Any = None
     particle_brightness: Any = None
@@ -490,6 +494,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
+        self.menu_bloom = MenuBloom()
+        self.fog = FogVolumes()
         self.sky_box: tuple[tuple[np.ndarray, ...] | None, float, tuple[float, ...]] = (
             None, 0.0, (0.0, 0.0, 0.0),
         )
@@ -542,6 +548,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.ri.add_command("imagelist", self.image_list_command)
         self.ri.add_command("modellist", self.model_list_command)
         self.ri.add_command("screenshot", self.screenshot)
+        self.ri.add_command("fog", self.fog_command)
 
     # The RTX media pack. Q2RTX searches q2rtx_media.pkz ahead of pak0.pak, so
     # its models, textures and sky LUTs take precedence over baseq2's. It is
@@ -589,7 +596,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         return True
 
     def shutdown(self) -> None:
-        for command in ("modellist", "imagelist", "screenshot"):
+        for command in ("modellist", "imagelist", "screenshot", "fog"):
             self.ri.remove_command(command)
         try:
             if self.device is not None:
@@ -849,6 +856,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
     def begin_registration(self, map_name: str) -> None:
         # Q2RTX runs the map's config files first, so their cvar values
         # shape the traced world loaded below.
+        # Q2RTX clears the fog volumes before the map's configs, which may
+        # set them again
+        self.fog.reset()
         self.exec_map_configs(map_name)
         self.surface_meshes.clear()
         self.bloom_transition = BloomTransition()
@@ -1216,8 +1226,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         try:
             # every opaque model is seen, even the bright ones GL3 would draw
             cvars = self.cvars
-            bloom = None
-            if cvars.bloom.value:
+            # Q2RTX blurs the view under a pausing menu even with bloom off
+            bloom = self.menu_bloom.sample(refdef.menu_mode, time.monotonic())
+            if bloom is None and cvars.bloom.value:
                 dry = Bloom(cvars.bloom_intensity.value, cvars.bloom_sigma.value)
                 wet = Bloom(cvars.bloom_intensity_water.value, cvars.bloom_sigma_water.value)
                 bloom = self.bloom_transition.sample(
@@ -1290,6 +1301,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                     beam_width=cvars.beam_width.value,
                     beam_softness=cvars.beam_softness.value,
                     beam_lights=cvars.beam_lights.value,
+                    fog_volumes=self.fog.rows(),
+                    fog_brightness=cvars.fog_brightness.value,
                 ),
             )
         except (ValueError, VulkanDeviceError) as error:
@@ -1353,6 +1366,12 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         except VulkanDeviceError as error:
             printing.printf(f"vkpt: frame failed: {error}\n")
             self.remake_presentation = True
+
+    def fog_command(self) -> None:
+        """fog: set the fog volumes (see fog.FogVolumes.command)."""
+        args = [self.ri.argv(index) for index in range(1, self.ri.argc())]
+        # "here" is where the last view was, as Q2RTX's vkpt_refdef
+        self.fog.command(args, lambda: self.view.refdef.vieworg.tolist())
 
     def screenshot(self) -> None:
         """screenshot: draw the last frame again, and keep its pixels (the
