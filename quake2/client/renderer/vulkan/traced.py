@@ -476,6 +476,7 @@ class TracedWorld:
         weapon: ViewWeapon | None = None,
         show_cameras: bool = True,
         effects: EffectSettings | None = None,
+        light_stats: bool = True,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
@@ -515,6 +516,7 @@ class TracedWorld:
             specular=specular,
             god_rays=god_rays,
             show_cameras=show_cameras,
+            light_stats=light_stats,
             effects=self._effects(refdef, tracer, effects),
             effect_settings=effects,
         )

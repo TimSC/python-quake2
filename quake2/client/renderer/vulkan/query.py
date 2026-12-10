@@ -19,11 +19,16 @@ def create_query_pipelines(
     *,
     reflections: bool = False,
     variants: dict[int, int] | None = None,
+    fixed: tuple[tuple[int, Buffer], ...] = (),
 ) -> list[tuple[tuple[Any, Any, Any], ...]]:
-    """Create each shader pipeline once, then bind it to every buffer set."""
+    """Create each shader pipeline once, then bind it to every buffer set.
+    A set's buffers take the bindings from 1; fixed adds buffers at given
+    bindings past them, the same in every set."""
     vk = device.vk
-    storage_count = len(storage_sets[0])
     set_count = len(storage_sets)
+    storage_sets = tuple((*storage, *(buffer for _, buffer in fixed)) for storage in storage_sets)
+    storage_count = len(storage_sets[0])
+    bindings = [*range(1, storage_count - len(fixed) + 1), *(binding for binding, _ in fixed)]
     layout = vk.vkCreateDescriptorSetLayout(
         device.handle,
         vk.VkDescriptorSetLayoutCreateInfo(
@@ -34,11 +39,9 @@ def create_query_pipelines(
                     descriptorCount=1,
                     stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT,
                 )
-                for index, kind in enumerate(
-                    (
-                        vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-                        *[vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] * storage_count,
-                    )
+                for index, kind in (
+                    (0, vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR),
+                    *((binding, vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) for binding in bindings),
                 )
             ]
         ),
@@ -81,7 +84,7 @@ def create_query_pipelines(
                 descriptorType=vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
             ),
         ]
-        for index, buffer in enumerate(storage, start=1):
+        for index, buffer in zip(bindings, storage, strict=True):
             buffer_info = vk.VkDescriptorBufferInfo(buffer=buffer.handle, range=buffer.size)
             writes.append(
                 vk.VkWriteDescriptorSet(
@@ -166,8 +169,10 @@ def dispatch_query(
     exposure: tuple[Any, Any, Any] | None = None,
     postprocess: tuple[ComputePass, ...] = (),
     upscale: ComputePass | None = None,
+    clear: tuple[Buffer, int, int] | None = None,
 ) -> None:
-    """Build the scene, dispatch a compute shader and synchronize host readback."""
+    """Build the scene, dispatch a compute shader and synchronize host
+    readback. clear zeroes a buffer's range (offset and size) first."""
     vk = device.vk
     build_stage = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
     compute_stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
@@ -188,6 +193,17 @@ def dispatch_query(
         dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
     )
     with device.commands() as command:
+        if clear is not None:
+            buffer, offset, size = clear
+            vk.vkCmdFillBuffer(command, buffer.handle, offset, size, 0)
+            cleared = vk.VkMemoryBarrier(
+                srcAccessMask=vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+                dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
+            )
+            vk.vkCmdPipelineBarrier(
+                command, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, compute_stage,
+                0, 1, [cleared], 0, None, 0, None,
+            )
         if builds is not None:
             bottom, top = builds
             if bottom:

@@ -1989,6 +1989,30 @@ done
   Checked in base1's courtyard with `gr_intensity 100`: the haze is as
   smooth as Q2RTX's, and as bright as before (2 to 4 of 255 above Q2RTX's).
   The timedemo doesn't slow (21.0 fps).
+- **Shadowing statistics (`pt_light_stats`).** Q2RTX counts, for each
+  cluster, light and six orientations of the surface
+  (`get_primary_direction`), the shadow rays that reached the light and
+  those that didn't, and weighs each light's chance by the last frame's
+  share that reached it (at least 0.1); a gradient sample reads the frame
+  before, whose choice it replays (`light_lists.h`, `path_tracer_rgen.h`).
+  Its buffers hold every cluster and light pair, three times over (power2:
+  2048 clusters by 2509 lights, 247 MB each). The port keeps the counts
+  per entry of the static light lists instead, the only pairs it reads
+  (power2: 305 099 entries, 15 MB each): a device-local buffer of three
+  regions, a frame's each, bound at binding 16 in every set
+  (`create_query_pipelines`' `fixed`), this frame's region cleared before
+  the trace (`dispatch_query`'s `clear`). The static lists' offsets
+  follow the light list lengths in `cluster_offsets`, so a cluster's list
+  entry finds its static entry (its static lights lead its list; the
+  injected model lights, which Q2RTX leaves out too, follow).
+  `sample_polygon_light` weighs each light by `light_stats_share` and
+  counts its shadow ray (`count_light_ray`). Checked on base1's spawn
+  without the denoiser, turning by 0.01 degrees a second so that each
+  frame is a single sample: frames are 1.5% nearer the still view's
+  converged image (28.3 against 28.7 RMS of 255) with the same mean;
+  there most lights reach the surfaces, where Q2RTX aims it at shadowed
+  ones. The timedemo, on an idle machine: 20.5 fps with it, 20.8 without
+  (the timedemo is held by the CPU: the GPU is busy about 21% of it).
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2046,11 +2070,9 @@ done
       are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
   - *Path tracing.* The bounces are in (see "Bounce sampling" above).
-    What remains lowers noise, not the mean: Q2RTX's shadowing
-    statistics that sample less the lights a surface rarely sees
-    (`pt_light_stats`, on by default; `light_lists.h`). The light-count
-    history and the specular lobe in the light choice are in (see
-    above).
+    Q2RTX's light-sampling refinements are in: the light-count history,
+    the specular lobe in the light choice and the shadowing statistics
+    (see above).
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), with motion vectors (see "Motion
       vectors").

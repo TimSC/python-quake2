@@ -176,3 +176,14 @@ def test_the_denoiser_filters_the_god_rays_where_the_tracer_traced_them() -> Non
         offsets.add(shader[start:shader.index("}", start)])
     assert len(offsets) == 1
     assert "ivec2(block.y & 1, 1 - (block.x & 1))" in offsets.pop()
+
+
+def test_the_shadowing_statistics_are_where_the_tracer_counts_them() -> None:
+    # Q2RTX's pt_light_stats: two counts for six orientations per static
+    # list entry, three frames' worth, at a binding past the shared sets'
+    shader = (Path(world.__file__).parent / "shaders" / "world.comp").read_text()
+    binding = re.search(r"binding = (\d+)\) buffer LightStats", shader)
+    assert binding and int(binding.group(1)) == world.LIGHT_STATS_BINDING
+    assert "+ entry * 12 + int(primary_direction(normal)) * 2" in shader
+    assert world.LIGHT_STATS_PER_ENTRY == 6 * 2 and world.LIGHT_STATS_REGIONS == 3
+    assert "% 3u" in shader

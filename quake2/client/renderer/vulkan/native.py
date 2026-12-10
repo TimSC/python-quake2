@@ -222,6 +222,9 @@ CVARS = (
     ("toksvig", "pt_toksvig", "1", 0),
     # Q2RTX's security cameras on CAMERA monitors (see cameras.py).
     ("cameras", "pt_cameras", "1", 0),
+    # Q2RTX's shadowing statistics for choosing lights (world.comp's
+    # light_stats_share).
+    ("light_stats", "pt_light_stats", "1", 0),
     # Q2RTX's god rays (see world.GodRays).
     ("god_rays", "gr_enable", "1", 0),
     ("god_rays_intensity", "gr_intensity", "2.0", 0),
@@ -330,6 +333,7 @@ class VkptCvars:
     ndf_trim: Any = None
     toksvig: Any = None
     cameras: Any = None
+    light_stats: Any = None
     god_rays: Any = None
     god_rays_intensity: Any = None
     god_rays_eccentricity: Any = None
@@ -1290,6 +1294,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 # Q2RTX shows the cameras only with reflections and
                 # refractions on; otherwise the monitors are screens.
                 show_cameras=cvars.cameras.value != 0 and cvars.reflect_refract.value > 0,
+                light_stats=cvars.light_stats.value != 0,
                 effects=EffectSettings(
                     particles=cvars.particles.value != 0,
                     sprites=cvars.sprites.value != 0,

@@ -73,7 +73,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // surface_clusters[] and how many instances have them.
     uvec4 instance_motion;
     // Q2RTX's light_counts_history (world.py's LIGHT_COUNTS_ROW): where the
-    // last frame's light list lengths start in cluster_offsets[].
+    // last frame's light list lengths start in cluster_offsets[]; then where
+    // the static lists' offsets start, the size of a frame's shadowing
+    // statistics (0 with pt_light_stats off) and this frame's of three.
     uvec4 light_counts;
     vec4 triangles[];
 };
@@ -101,6 +103,15 @@ layout(std430, set = 0, binding = 7) readonly buffer LightList {
 };
 
 const int LIGHT_POLY_VEC4S = 4;
+
+// Q2RTX's light_stats (pt_light_stats): for each static list entry and six
+// orientations of the surface (primary_direction), the rays towards the
+// light that reached it and those shadowed, in three regions of
+// light_counts.z: this frame's counts, and the last two frames', which the
+// light choice reads.
+layout(std430, set = 0, binding = 16) buffer LightStats {
+    uint light_stats[];
+};
 
 struct SurfaceSample {
     vec4 lighting;
@@ -1124,6 +1135,57 @@ float light_mass(int row, vec3 point, vec3 normal, Lobe lobe) {
            * light_adaptation(tail);
 }
 
+// Q2RTX's get_primary_direction: the axis and side the normal leans to.
+uint primary_direction(vec3 direction) {
+    vec3 size = abs(direction);
+    if (size.x > size.y && size.x > size.z) {
+        return direction.x < 0.0 ? 1u : 0u;
+    }
+    if (size.y > size.z) {
+        return direction.y < 0.0 ? 3u : 2u;
+    }
+    return direction.z < 0.0 ? 5u : 4u;
+}
+
+// Where a light list entry's statistics are in a region: its place in the
+// static lists, for the cluster's static lights, which lead its list; -1
+// for a model light, or with pt_light_stats off.
+int light_stats_address(int cluster, int index, vec3 normal, uint region) {
+    if (light_counts.z == 0u) {
+        return -1;
+    }
+    int static_start = cluster_offsets[int(light_counts.y) + cluster];
+    int static_end = cluster_offsets[int(light_counts.y) + cluster + 1];
+    int entry = static_start + index - cluster_offsets[cluster];
+    if (entry >= static_end) {
+        return -1;
+    }
+    return int(region * light_counts.z) + entry * 12 + int(primary_direction(normal)) * 2;
+}
+
+// Q2RTX's light_lists.h: a light weighed by the share of the rays to it
+// that reached a surface facing this way in this cluster, in the last
+// frame, or the one before for a gradient sample, which replays the last
+// frame's choice. At least 0.1, so that no light is left out.
+float light_stats_share(int cluster, int index, vec3 normal) {
+    uint region = (light_counts.w + (gradient_sample ? 1u : 2u)) % 3u;
+    int address = light_stats_address(cluster, index, normal, region);
+    if (address < 0) {
+        return 1.0;
+    }
+    uint reached = light_stats[address];
+    uint total = reached + light_stats[address + 1];
+    return total > 0u ? max(float(reached) / float(total), 0.1) : 1.0;
+}
+
+// Count a ray towards a light in this frame's statistics.
+void count_light_ray(int cluster, int index, vec3 normal, bool reached) {
+    int address = light_stats_address(cluster, index, normal, light_counts.w);
+    if (address >= 0) {
+        atomicAdd(light_stats[address + (reached ? 0 : 1)], 1u);
+    }
+}
+
 // solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.
 vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, Lobe lobe,
                           inout uint seed, out vec3 direction, out bool sky_light,
@@ -1158,6 +1220,9 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
         int index = first + i * partitions;
         masses[i] = index < end
             ? light_mass(light_list[index] * LIGHT_POLY_VEC4S, point, normal, lobe) : 0.0;
+        if (masses[i] > 0.0) {
+            masses[i] *= light_stats_share(cluster, index, normal);
+        }
         mass += masses[i];
     }
     if (mass <= 0.0) {
@@ -1193,8 +1258,10 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
         return vec3(0.0);
     }
     float distance = -dot(light_normal, a.xyz - point) / emitting;
-    if (distance <= 4.0 * ray_bias
-            || occluded(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias)) {
+    bool shadowed = distance <= 4.0 * ray_bias
+        || occluded(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias);
+    count_light_ray(cluster, first + chosen * partitions, normal, !shadowed);
+    if (shadowed) {
         return vec3(0.0);
     }
 

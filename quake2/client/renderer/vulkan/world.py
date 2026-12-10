@@ -153,7 +153,15 @@ NOISE_ROW = FOG_ROW + MAX_FOG_VOLUMES * FOG_VOLUME_ROWS
 MOTION_ROW = NOISE_ROW + 1
 # Q2RTX's light_counts_history: where the last frame's light list lengths
 # start in world.comp's cluster_offsets[], as uint bits
+# its rows: the lengths' start, then the static lists' offsets' start, the
+# size of a frame's shadowing statistics (0 with pt_light_stats off) and
+# this frame's statistics (of LIGHT_STATS_REGIONS)
 LIGHT_COUNTS_ROW = MOTION_ROW + 1
+# Q2RTX's light_stats buffers (world.comp's LightStats binding): two counts
+# for each of six orientations per static list entry, in three regions
+LIGHT_STATS_BINDING = 16
+LIGHT_STATS_REGIONS = 3
+LIGHT_STATS_PER_ENTRY = 12
 FRAME_ROWS = LIGHT_COUNTS_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
@@ -1508,9 +1516,23 @@ class WorldTracer:
         # light, which its lengths set
         self.light_count_start = len(lists.offsets)
         self.list_lengths = np.diff(lists.offsets).astype("<i4")
+        # and the static lists' offsets, which index the shadowing
+        # statistics (Q2RTX's pt_light_stats): a cluster's static lights
+        # lead its list, the injected model lights follow
+        self.static_offset_start = self.light_count_start + len(self.list_lengths)
         self.cluster_offsets = self._upload(
-            lifetime, offset_bytes + self.list_lengths.tobytes())
+            lifetime, offset_bytes + self.list_lengths.tobytes() + offset_bytes)
         self.written_lengths = self.list_lengths
+        # Q2RTX's light_stats buffers: for each static list entry and each of
+        # six orientations of the surface, the rays to the light that reached
+        # it and those that were shadowed; three of them, a frame's each
+        self.light_stats_size = max(1, int(lists.offsets[-1])) * LIGHT_STATS_PER_ENTRY
+        self.light_stats = lifetime.enter_context(allocate_buffer(
+            device, 4 * LIGHT_STATS_REGIONS * self.light_stats_size,
+            device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+            | device.vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        ))
+        self.light_stats_cleared = False
         self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
         self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
@@ -1664,6 +1686,7 @@ class WorldTracer:
                         index: 1 if stage.variant is None else stage.variant
                         for index, stage in enumerate(DENOISE_PASSES)
                     },
+                    fixed=((LIGHT_STATS_BINDING, self.light_stats),),
                 )
             if upscaling:
                 display = [
@@ -1691,6 +1714,7 @@ class WorldTracer:
                 sets,
                 reflections=self.has_specular,
                 variants=variants,
+                fixed=((LIGHT_STATS_BINDING, self.light_stats),),
             )
             self.frame_resources.close()
             self.retired_textures.close()
@@ -2252,6 +2276,7 @@ class WorldTracer:
         show_cameras: bool = True,
         effects: Effects | None = None,
         effect_settings: EffectSettings | None = None,
+        light_stats: bool = True,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -2261,7 +2286,8 @@ class WorldTracer:
         lighting, specular the specular sampling and god_rays the sunlight
         in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
         without it the monitors are screens. effects are traced with
-        effect_settings (Q2RTX's defaults if None)."""
+        effect_settings (Q2RTX's defaults if None). light_stats is
+        pt_light_stats: the lights are chosen by how often they were seen."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -2319,7 +2345,10 @@ class WorldTracer:
         frame[NOISE_ROW, :2] = np.asarray(self.blue_noise, "<u4").view("<f4")
         frame[MOTION_ROW, :2] = np.asarray(
             (self.instance_motion_start, self.motion_count), "<u4").view("<f4")
-        frame[LIGHT_COUNTS_ROW, :1] = np.asarray([self.light_count_start], "<u4").view("<f4")
+        region = self.sample_index % LIGHT_STATS_REGIONS
+        frame[LIGHT_COUNTS_ROW] = np.asarray(
+            (self.light_count_start, self.static_offset_start,
+             self.light_stats_size if light_stats else 0, region), "<u4").view("<f4")
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"
@@ -2436,10 +2465,19 @@ class WorldTracer:
                         mapped[offset + 4:FRAME_BYTES] = packed[offset + 4:]
                     else:
                         mapped[:FRAME_BYTES] = frame.tobytes()
+                # this frame's statistics start from nothing; the first
+                # frame clears them all
+                stats_bytes = 4 * self.light_stats_size
+                clear = (
+                    (self.light_stats, region * stats_bytes, stats_bytes)
+                    if self.light_stats_cleared
+                    else (self.light_stats, 0, self.light_stats.size)
+                )
+                self.light_stats_cleared = True
                 dispatch_query(
                     self.device, trace, self.groups, self.builds, resolve,
                     exposure=meter if auto_exposure else None,
-                    postprocess=postprocess, upscale=upscale,
+                    postprocess=postprocess, upscale=upscale, clear=clear,
                 )
             self.auto_exposure_active = auto_exposure
             if tone_enabled:
