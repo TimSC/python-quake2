@@ -78,9 +78,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // the static lists' offsets start, the size of a frame's shadowing
     // statistics (0 with pt_light_stats off) and this frame's of three.
     uvec4 light_counts;
-    // Q2RTX's pt_nearest (world.py's TEXTURE_ROW, TextureFilter): the
-    // walls' and models' texture filter.
-    vec4 texture_settings;
+    // world.py's VIEW_ROW: Q2RTX's pt_nearest (TextureFilter), the walls'
+    // and models' texture filter, and pt_projection (Projection).
+    vec4 view_settings;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -198,18 +198,139 @@ float luminance(vec3 light) {
     return dot(light, vec3(0.2126, 0.7152, 0.0722));
 }
 
+// --- projection: the same in world.comp and asvgf.comp ---
+// Q2RTX's pt_projection (projection.glsl): where a screen position (ndc, -1
+// to 1, y down) looks. A camera's right and up rows span tan of half its
+// field of view; the other projections keep its vertical field of view and
+// its aspect, as Q2RTX's main.c scales them. Views are x right, y up, z
+// forward.
+const int PROJECTION_RECTILINEAR = 0;
+const int PROJECTION_PANINI = 1;
+const int PROJECTION_STEREOGRAPHIC = 2;
+const int PROJECTION_CYLINDRICAL = 3;
+const int PROJECTION_EQUIRECTANGULAR = 4;
+const int PROJECTION_MERCATOR = 5;
+const float STEREOGRAPHIC_ANGLE = 0.5;
+const float PANINI_D = 1.0;  // 0 rectilinear, 1 cylindrical stereographic
+
+int view_projection() {
+    return int(view_settings.y);
+}
+
+// The screen's half extent in the projection's plane (Q2RTX's
+// projection_fov_scale; the cylinder's width is its cylindrical_hfov).
+vec2 projection_scale(int projection, vec3 right_axis, vec3 up_axis) {
+    float tan_y = length(up_axis);
+    float aspect = length(right_axis) / tan_y;
+    float half_fov = atan(tan_y);
+    float y = tan_y;
+    if (projection == PROJECTION_STEREOGRAPHIC) {
+        y = tan(half_fov * STEREOGRAPHIC_ANGLE);
+    } else if (projection == PROJECTION_EQUIRECTANGULAR) {
+        y = half_fov;
+    } else if (projection == PROJECTION_MERCATOR) {
+        y = log(tan(0.78539816 + half_fov * 0.5));
+    }
+    return vec2(y * aspect, y);
+}
+
+// The view direction at ndc (Q2RTX's *_reverse).
+vec3 projection_view(int projection, vec2 ndc, vec2 scale) {
+    vec2 s = ndc * scale;
+    if (projection == PROJECTION_CYLINDRICAL) {
+        return normalize(vec3(sin(s.x), -s.y, cos(s.x)));
+    }
+    if (projection == PROJECTION_STEREOGRAPHIC) {
+        float r = length(s);
+        if (r == 0.0) {
+            return vec3(0.0, 0.0, 1.0);
+        }
+        float theta = atan(r) / STEREOGRAPHIC_ANGLE;
+        return vec3(vec2(s.x, -s.y) / r * sin(theta), cos(theta));
+    }
+    float lon = s.x;
+    float lat = s.y;
+    if (projection == PROJECTION_PANINI) {
+        float k = s.x * s.x / ((PANINI_D + 1.0) * (PANINI_D + 1.0));
+        float discriminant = k * k * PANINI_D * PANINI_D
+                             - (k + 1.0) * (k * PANINI_D * PANINI_D - 1.0);
+        float cos_lon = (-k * PANINI_D + sqrt(discriminant)) / (k + 1.0);
+        float stretch = (PANINI_D + 1.0) / (PANINI_D + cos_lon);
+        lon = atan(s.x, stretch * cos_lon);
+        lat = atan(s.y, stretch);
+    } else if (projection == PROJECTION_MERCATOR) {
+        lat = atan(sinh(s.y));
+    }
+    return vec3(sin(lon) * cos(lat), -sin(lat), cos(lon) * cos(lat));
+}
+
+// Where a view direction falls (Q2RTX's *_forward).
+vec2 projection_ndc(int projection, vec3 view, vec2 scale) {
+    view = normalize(view);
+    vec2 s;
+    if (projection == PROJECTION_CYLINDRICAL) {
+        s = vec2(atan(view.x, view.z), -view.y / length(view.xz));
+    } else if (projection == PROJECTION_STEREOGRAPHIC) {
+        float across = length(view.xy);
+        float r = tan(acos(clamp(view.z, -1.0, 1.0)) * STEREOGRAPHIC_ANGLE);
+        s = across > 0.0 ? vec2(view.x, -view.y) * (r / across) : vec2(0.0);
+    } else {
+        float lon = atan(view.x, view.z);
+        float lat = atan(-view.y, length(view.xz));
+        if (projection == PROJECTION_PANINI) {
+            float stretch = (PANINI_D + 1.0) / (PANINI_D + cos(lon));
+            s = vec2(stretch * sin(lon), stretch * tan(lat));
+        } else if (projection == PROJECTION_MERCATOR) {
+            s = vec2(lon, log(tan(0.78539816 + lat * 0.5)));
+        } else {
+            s = vec2(lon, lat);
+        }
+    }
+    return s / scale;
+}
+
+// The ray through ndc of a camera (its forward, right and up rows): the
+// rectilinear one spans the frustum, as its length sets the texture
+// footprint; the others are unit vectors.
+vec3 projected_ray(int projection, vec2 ndc, vec3 forward_axis, vec3 right_axis,
+                   vec3 up_axis) {
+    if (projection == PROJECTION_RECTILINEAR) {
+        return forward_axis + right_axis * ndc.x - up_axis * ndc.y;
+    }
+    vec3 view = projection_view(projection, ndc,
+                                projection_scale(projection, right_axis, up_axis));
+    return normalize(right_axis) * view.x + normalize(up_axis) * view.y
+           + normalize(forward_axis) * view.z;
+}
+
+// Where a direction from a camera falls on its screen; false behind a
+// rectilinear camera, which sees nothing there.
+bool projected_ndc(int projection, vec3 direction, vec3 forward_axis, vec3 right_axis,
+                   vec3 up_axis, out vec2 ndc) {
+    if (projection == PROJECTION_RECTILINEAR) {
+        float forward_distance = dot(direction, forward_axis);
+        ndc = vec2(dot(direction, right_axis) / dot(right_axis, right_axis),
+                   -dot(direction, up_axis) / dot(up_axis, up_axis)) / forward_distance;
+        return forward_distance > 0.0;
+    }
+    vec3 view = vec3(dot(direction, normalize(right_axis)), dot(direction, normalize(up_axis)),
+                     dot(direction, normalize(forward_axis)));
+    ndc = projection_ndc(projection, view, projection_scale(projection, right_axis, up_axis));
+    return true;
+}
+// --- end of projection ---
+
+
 vec4 reproject_history(uvec2 size, vec3 relative, vec4 guide, vec3 color,
                        float roughness, out float moment, out vec4 prior_reflection) {
     moment = 0.0;
     prior_reflection = vec4(0.0);
-    float forward_distance = dot(relative, previous_forward.xyz);
-    if (guide.w < 0.0 || forward_distance <= 0.0) {
+    int projection = view_projection();
+    vec2 ndc;
+    if (guide.w < 0.0 || !projected_ndc(projection, relative, previous_forward.xyz,
+                                         previous_right.xyz, previous_up.xyz, ndc)) {
         return vec4(0.0);
     }
-    vec3 horizontal = previous_right.xyz;
-    vec3 vertical = previous_up.xyz;
-    vec2 ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
-                    -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
     vec2 past_jitter = vec2(previous_right.w, previous_up.w);
     vec2 raster = (0.5 * ndc + 0.5) * vec2(size) - 0.5 - past_jitter;
     if (any(lessThan(raster, vec2(-0.5))) ||
@@ -243,8 +364,8 @@ vec4 reproject_history(uvec2 size, vec3 relative, vec4 guide, vec3 color,
             continue;
         }
         vec2 sample_ndc = 2.0 * (vec2(pixel) + 0.5 + past_jitter) / vec2(size) - 1.0;
-        vec3 ray = normalize(previous_forward.xyz + horizontal * sample_ndc.x
-                                                  - vertical * sample_ndc.y);
+        vec3 ray = normalize(projected_ray(projection, sample_ndc, previous_forward.xyz,
+                                           previous_right.xyz, previous_up.xyz));
         float sample_plane = dot(ray, guide.xyz) * sample_value.normal_distance.w;
         if (abs(sample_plane - plane_distance) > tolerance) {
             continue;
@@ -329,6 +450,16 @@ const uint WEAPON_MASK = 0x08u;
 const uint INSTANCE_WEAPON = 1u;
 // whether the last trace hit the view weapon
 bool hit_weapon = false;
+// A translucent brush entity (alias.py's INSTANCE_TRANSLUCENT and
+// translucent_flags): its alpha, in 255ths, in the flags' second byte.
+const uint INSTANCE_TRANSLUCENT = 2u;
+// the last hit's instance alpha (Q2RTX's alpha_and_frame), 1 but for a
+// translucent entity
+float hit_alpha = 1.0;
+
+float instance_alpha(uint flags) {
+    return (flags & INSTANCE_TRANSLUCENT) != 0u ? float((flags >> 8) & 255u) / 255.0 : 1.0;
+}
 // alias.py's VIEW_WEAPON_SCALE: the weapon is drawn a quarter size, so its
 // pixels' rays start that much nearer the surface they leave, or they would
 // skip its thin parts
@@ -380,6 +511,22 @@ vec3 extinction(int medium, float distance) {
         factors = vec3(0.001, 0.100, 0.300);
     }
     return exp(-factors * refraction.w * distance);
+}
+
+// The alpha Q2RTX gives a TRANS wall (the rest are opaque), which a
+// translucent entity's alpha multiplies (vertex_buffer.h's instance alpha).
+float translucent_alpha(int kind) {
+    if (kind == TRANSPARENCY_TRANS33) {
+        return 0.33;
+    }
+    return kind == TRANSPARENCY_TRANS66 ? 0.66 : 1.0;
+}
+
+// Whether a hit splits the path as Q2RTX's translucent surfaces do: a TRANS
+// wall, or a translucent entity's surface that isn't glass, water or slime.
+bool is_translucent(int kind, float entity_alpha) {
+    return kind == TRANSPARENCY_TRANS33 || kind == TRANSPARENCY_TRANS66
+           || (kind == TRANSPARENCY_NONE && entity_alpha < 1.0);
 }
 
 int hit_instance = -1;  // the last hit's instance
@@ -494,7 +641,7 @@ vec4 nearest(uvec3 layout_data, vec2 uv, bool srgb) {
 // always the top mipmap's nearest texel (Q2RTX's nearest sampler has no
 // mipmaps).
 vec4 texture_footprint(uvec3 layout_data, vec2 uv, bool srgb) {
-    if (texture_settings.x == TEXTURE_NEAREST) {
+    if (view_settings.x == TEXTURE_NEAREST) {
         return nearest(layout_data, uv, srgb);
     }
     vec2 size = vec2(layout_data.yz);
@@ -503,7 +650,7 @@ vec4 texture_footprint(uvec3 layout_data, vec2 uv, bool srgb) {
     float major = max(along_x, along_y);
     float taps = clamp(ceil(major / max(min(along_x, along_y), 1e-6)), 1.0, MAX_ANISOTROPY);
     float lod = log2(max(major / taps, 1e-6));
-    if (texture_settings.x == TEXTURE_MIXED && lod <= 0.0) {
+    if (view_settings.x == TEXTURE_MIXED && lod <= 0.0) {
         return nearest(layout_data, uv, srgb);
     }
     if (taps == 1.0) {
@@ -584,14 +731,18 @@ void cone_footprint(int surface, vec3 local_normal, float width, float cosine) {
 
 // The camera ray's footprint: how the hit moves on its plane from one pixel
 // to the next (ray differentials), for the unnormalized ray direction.
+// The camera ray's change across a pixel, right and down (camera_ray's).
+vec3 camera_step_x = vec3(0.0);
+vec3 camera_step_y = vec3(0.0);
+
 void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric, uvec2 size) {
     float facing = dot(geometric, ray);
     if (abs(facing) < 1e-6) {
         return;
     }
     float along = distance / length(ray);
-    vec3 step_x = right.xyz * (2.0 / float(size.x));
-    vec3 step_y = -up.xyz * (2.0 / float(size.y));
+    vec3 step_x = camera_step_x;
+    vec3 step_y = camera_step_y;
     vec3 moved_x = hit_to_local * (along * (step_x - ray * (dot(geometric, step_x) / facing)));
     vec3 moved_y = hit_to_local * (along * (step_y - ray * (dot(geometric, step_y) / facing)));
     vec3 u = triangles[surface + 1].xyz;
@@ -721,8 +872,10 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
     int instance_id = rayQueryGetIntersectionInstanceIdEXT(query, true);
     hit_instance = instance_id;
-    hit_weapon = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true)
-                 == INSTANCE_WEAPON;
+    uint instance_flags =
+        rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true);
+    hit_weapon = (instance_flags & INSTANCE_WEAPON) != 0u;
+    hit_alpha = instance_alpha(instance_flags);
     if (instance_offset == 0) {
         cluster = surface_clusters[surface / SURFACE_VECTORS];
     } else if (transparent_world.z != 0u && instance_offset == int(transparent_world.x)) {
@@ -856,13 +1009,14 @@ vec3 caustics(vec3 origin, vec3 direction, float limit) {
             vec4 material = triangles[surface + 3];
             uvec3 layout_data = floatBitsToUint(material.xyz);
             vec2 uv = surface_uv(surface, local_point);
-            vec4 base = texture_settings.x == TEXTURE_NEAREST
+            vec4 base = view_settings.x == TEXTURE_NEAREST
                 ? nearest(layout_data, uv, true) : texture_lod(layout_data, uv, 2.0, true);
             throughput = clamp(base.rgb * material.w, vec3(0.0), vec3(1.0));
-        } else if (kind == TRANSPARENCY_TRANS33) {
-            throughput = vec3(1.0 - 0.33);
-        } else if (kind == TRANSPARENCY_TRANS66) {
-            throughput = vec3(1.0 - 0.66);
+        } else {
+            // a TRANS wall, or any surface of a translucent entity
+            float alpha = instance_alpha(
+                rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true));
+            throughput = vec3(1.0 - translucent_alpha(kind) * alpha);
         }
     }
     return extinction(medium, extinction_distance) * throughput;
@@ -1993,8 +2147,9 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
 // of how far the hit distance changes across the pixel's footprint. The
 // denoiser scales depth differences by it.
 float fwidth_depth(vec3 ray, vec3 direction, vec3 geometric, float distance, uvec2 size) {
-    vec3 ray_x = normalize(ray + right.xyz * (2.0 / float(size.x)));
-    vec3 ray_y = normalize(ray - up.xyz * (2.0 / float(size.y)));
+    // the neighbouring pixels' camera rays (camera_ray's steps)
+    vec3 ray_x = normalize(ray + camera_step_x);
+    vec3 ray_y = normalize(ray + camera_step_y);
     float closest = min(dot(direction, ray_x), dot(direction, ray_y));
     float cone_radius = distance * sqrt(max(0.0, 1.0 - closest * closest));
     vec3 a1 = direction - dot(geometric, direction) * geometric;
@@ -2127,7 +2282,8 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
     int code = transparency_code(surface);
     int kind = code & 7;
     vec3 direction = path.direction;
-    if (kind == TRANSPARENCY_TRANS33 || kind == TRANSPARENCY_TRANS66) {
+    float entity_alpha = hit_alpha;  // the side sample traces again
+    if (is_translucent(kind, entity_alpha)) {
         if (path.split) {
             // Q2RTX goes on through another surface of the model it split
             // on, so as not to show a translucent model's inside.
@@ -2137,7 +2293,7 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
         } else {
             // One field stays on the surface (alpha), the other goes
             // through it (one minus alpha).
-            float alpha = kind == TRANSPARENCY_TRANS33 ? 0.33 : 0.66;
+            float alpha = translucent_alpha(kind) * entity_alpha;
             path.split = true;
             path.split_instance = hit_instance;
             if (path.field == EVEN_FIELD) {
@@ -2155,8 +2311,12 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
                 path.throughput *= 1.0 - alpha;
             }
         }
-        // A very light distortion, refracting as glass of index 1.005.
-        path.direction = thin_refraction(direction, normal, geometric, 1.005);
+        // A very light distortion, refracting as glass of index 1.005, for
+        // a TRANS wall; a translucent entity's other surfaces (Q2RTX's
+        // MATERIAL_KIND_TRANSP_MODEL) let the ray through straight.
+        if (kind != TRANSPARENCY_NONE) {
+            path.direction = thin_refraction(direction, normal, geometric, 1.005);
+        }
         return true;
     }
 
@@ -2718,8 +2878,10 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         path.throughput *= extinction(path.medium, distance);
         vec2 camera_uv;
         int camera = monitor_camera(surface, local_point, camera_uv);
+        int kind = transparency_code(surface) & 7;
+        bool translucent = is_translucent(kind, hit_alpha);
         if (bounce >= bounces
-                || (transparency_code(surface) == TRANSPARENCY_NONE && camera < 0)) {
+                || (kind == TRANSPARENCY_NONE && !translucent && camera < 0)) {
             break;
         }
         vec3 from = path.origin;
@@ -2738,8 +2900,6 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
             // A translucent face's light is weighed by its field's share,
             // glass's and water's before their Fresnel split; a monitor
             // showing a camera gives none, as Q2RTX's.
-            int kind = transparency_code(surface) & 7;
-            bool translucent = kind == TRANSPARENCY_TRANS33 || kind == TRANSPARENCY_TRANS66;
             passed_emission += emitted_color(surface, local_point, albedo(surface, local_point))
                                * (translucent ? path.throughput : throughput_before);
         }
@@ -2894,7 +3054,19 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
 vec3 camera_ray(uvec2 pixel, uvec2 size) {
     vec2 jitter = vec2(previous_origin.w, previous_forward.w);
     vec2 sample_position = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    return forward_height.xyz + right.xyz * sample_position.x - up.xyz * sample_position.y;
+    int projection = view_projection();
+    vec2 pixel_size = 2.0 / vec2(size);
+    vec3 ray = projected_ray(projection, sample_position, forward_height.xyz, right.xyz, up.xyz);
+    if (projection == PROJECTION_RECTILINEAR) {
+        camera_step_x = right.xyz * pixel_size.x;
+        camera_step_y = -up.xyz * pixel_size.y;
+    } else {
+        camera_step_x = projected_ray(projection, sample_position + vec2(pixel_size.x, 0.0),
+                                      forward_height.xyz, right.xyz, up.xyz) - ray;
+        camera_step_y = projected_ray(projection, sample_position + vec2(0.0, pixel_size.y),
+                                      forward_height.xyz, right.xyz, up.xyz) - ray;
+    }
+    return ray;
 }
 
 // Q2RTX's gradient samples: in each 3x3 stratum asvgf.comp may pick a pixel
@@ -2919,8 +3091,8 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
                                         field_swap(true));
     vec2 prior_jitter = vec2(previous_right.w, previous_up.w);
     vec2 ndc = 2.0 * (vec2(prior_pixel) + 0.5 + prior_jitter) / vec2(size) - 1.0;
-    vec3 prior_ray = normalize(previous_forward.xyz + previous_right.xyz * ndc.x
-                                                    - previous_up.xyz * ndc.y);
+    vec3 prior_ray = normalize(projected_ray(view_projection(), ndc, previous_forward.xyz,
+                                             previous_right.xyz, previous_up.xyz));
     vec3 target = previous_origin.xyz + prior_ray * previous_history[prior].normal_distance.w;
     vec3 toward = target - origin_width.xyz;
     float expected = length(toward);

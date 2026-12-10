@@ -75,8 +75,8 @@ def test_the_shader_reads_the_same_layout() -> None:
 
 
 def test_the_denoiser_finds_the_noise_where_the_tracer_does() -> None:
-    # asvgf.comp's World block is world.comp's up to blue_noise (its rows
-    # before it may be named for the denoiser, but they are as many)
+    # asvgf.comp's World block is world.comp's up to the view row (its rows
+    # may be named for the denoiser, but they are as many)
     shaders = Path(blue_noise.__file__).parent / "shaders"
 
     def rows(name: str) -> list[tuple[str, int]]:
@@ -87,10 +87,11 @@ def test_the_denoiser_finds_the_noise_where_the_tracer_does() -> None:
         return [(field, int(count or 1)) for field, count in declared]
 
     traced, denoised = rows("world.comp"), rows("asvgf.comp")
-    assert denoised[-1] == ("blue_noise", 1)
+    assert denoised[-1] == ("view_settings", 1)
 
-    def offset(declared: list[tuple[str, int]]) -> int:
+    def offset(declared: list[tuple[str, int]], name: str) -> int:
         names = [field for field, _ in declared]
-        return sum(count for _, count in declared[:names.index("blue_noise")])
+        return sum(count for _, count in declared[:names.index(name)])
 
-    assert offset(denoised) == offset(traced)
+    for name in ("blue_noise", "view_settings"):
+        assert offset(denoised, name) == offset(traced, name)

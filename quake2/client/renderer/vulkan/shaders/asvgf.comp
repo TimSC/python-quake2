@@ -84,6 +84,10 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 effect_settings[2];
     vec4 fog_volumes[32];
     uvec4 blue_noise;
+    uvec4 instance_motion;
+    uvec4 light_counts;
+    // pt_nearest and pt_projection (world.py's VIEW_ROW)
+    vec4 view_settings;
 };
 // world.comp's texture atlas, which holds the blue noise (blue_noise.py)
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -209,6 +213,128 @@ const float wavelet_kernel[2][2] = {
     { 1.0, wavelet_factor },
     { wavelet_factor, wavelet_factor * wavelet_factor }
 };
+
+// --- projection: the same in world.comp and asvgf.comp ---
+// Q2RTX's pt_projection (projection.glsl): where a screen position (ndc, -1
+// to 1, y down) looks. A camera's right and up rows span tan of half its
+// field of view; the other projections keep its vertical field of view and
+// its aspect, as Q2RTX's main.c scales them. Views are x right, y up, z
+// forward.
+const int PROJECTION_RECTILINEAR = 0;
+const int PROJECTION_PANINI = 1;
+const int PROJECTION_STEREOGRAPHIC = 2;
+const int PROJECTION_CYLINDRICAL = 3;
+const int PROJECTION_EQUIRECTANGULAR = 4;
+const int PROJECTION_MERCATOR = 5;
+const float STEREOGRAPHIC_ANGLE = 0.5;
+const float PANINI_D = 1.0;  // 0 rectilinear, 1 cylindrical stereographic
+
+int view_projection() {
+    return int(view_settings.y);
+}
+
+// The screen's half extent in the projection's plane (Q2RTX's
+// projection_fov_scale; the cylinder's width is its cylindrical_hfov).
+vec2 projection_scale(int projection, vec3 right_axis, vec3 up_axis) {
+    float tan_y = length(up_axis);
+    float aspect = length(right_axis) / tan_y;
+    float half_fov = atan(tan_y);
+    float y = tan_y;
+    if (projection == PROJECTION_STEREOGRAPHIC) {
+        y = tan(half_fov * STEREOGRAPHIC_ANGLE);
+    } else if (projection == PROJECTION_EQUIRECTANGULAR) {
+        y = half_fov;
+    } else if (projection == PROJECTION_MERCATOR) {
+        y = log(tan(0.78539816 + half_fov * 0.5));
+    }
+    return vec2(y * aspect, y);
+}
+
+// The view direction at ndc (Q2RTX's *_reverse).
+vec3 projection_view(int projection, vec2 ndc, vec2 scale) {
+    vec2 s = ndc * scale;
+    if (projection == PROJECTION_CYLINDRICAL) {
+        return normalize(vec3(sin(s.x), -s.y, cos(s.x)));
+    }
+    if (projection == PROJECTION_STEREOGRAPHIC) {
+        float r = length(s);
+        if (r == 0.0) {
+            return vec3(0.0, 0.0, 1.0);
+        }
+        float theta = atan(r) / STEREOGRAPHIC_ANGLE;
+        return vec3(vec2(s.x, -s.y) / r * sin(theta), cos(theta));
+    }
+    float lon = s.x;
+    float lat = s.y;
+    if (projection == PROJECTION_PANINI) {
+        float k = s.x * s.x / ((PANINI_D + 1.0) * (PANINI_D + 1.0));
+        float discriminant = k * k * PANINI_D * PANINI_D
+                             - (k + 1.0) * (k * PANINI_D * PANINI_D - 1.0);
+        float cos_lon = (-k * PANINI_D + sqrt(discriminant)) / (k + 1.0);
+        float stretch = (PANINI_D + 1.0) / (PANINI_D + cos_lon);
+        lon = atan(s.x, stretch * cos_lon);
+        lat = atan(s.y, stretch);
+    } else if (projection == PROJECTION_MERCATOR) {
+        lat = atan(sinh(s.y));
+    }
+    return vec3(sin(lon) * cos(lat), -sin(lat), cos(lon) * cos(lat));
+}
+
+// Where a view direction falls (Q2RTX's *_forward).
+vec2 projection_ndc(int projection, vec3 view, vec2 scale) {
+    view = normalize(view);
+    vec2 s;
+    if (projection == PROJECTION_CYLINDRICAL) {
+        s = vec2(atan(view.x, view.z), -view.y / length(view.xz));
+    } else if (projection == PROJECTION_STEREOGRAPHIC) {
+        float across = length(view.xy);
+        float r = tan(acos(clamp(view.z, -1.0, 1.0)) * STEREOGRAPHIC_ANGLE);
+        s = across > 0.0 ? vec2(view.x, -view.y) * (r / across) : vec2(0.0);
+    } else {
+        float lon = atan(view.x, view.z);
+        float lat = atan(-view.y, length(view.xz));
+        if (projection == PROJECTION_PANINI) {
+            float stretch = (PANINI_D + 1.0) / (PANINI_D + cos(lon));
+            s = vec2(stretch * sin(lon), stretch * tan(lat));
+        } else if (projection == PROJECTION_MERCATOR) {
+            s = vec2(lon, log(tan(0.78539816 + lat * 0.5)));
+        } else {
+            s = vec2(lon, lat);
+        }
+    }
+    return s / scale;
+}
+
+// The ray through ndc of a camera (its forward, right and up rows): the
+// rectilinear one spans the frustum, as its length sets the texture
+// footprint; the others are unit vectors.
+vec3 projected_ray(int projection, vec2 ndc, vec3 forward_axis, vec3 right_axis,
+                   vec3 up_axis) {
+    if (projection == PROJECTION_RECTILINEAR) {
+        return forward_axis + right_axis * ndc.x - up_axis * ndc.y;
+    }
+    vec3 view = projection_view(projection, ndc,
+                                projection_scale(projection, right_axis, up_axis));
+    return normalize(right_axis) * view.x + normalize(up_axis) * view.y
+           + normalize(forward_axis) * view.z;
+}
+
+// Where a direction from a camera falls on its screen; false behind a
+// rectilinear camera, which sees nothing there.
+bool projected_ndc(int projection, vec3 direction, vec3 forward_axis, vec3 right_axis,
+                   vec3 up_axis, out vec2 ndc) {
+    if (projection == PROJECTION_RECTILINEAR) {
+        float forward_distance = dot(direction, forward_axis);
+        ndc = vec2(dot(direction, right_axis) / dot(right_axis, right_axis),
+                   -dot(direction, up_axis) / dot(up_axis, up_axis)) / forward_distance;
+        return forward_distance > 0.0;
+    }
+    vec3 view = vec3(dot(direction, normalize(right_axis)), dot(direction, normalize(up_axis)),
+                     dot(direction, normalize(forward_axis)));
+    ndc = projection_ndc(projection, view, projection_scale(projection, right_axis, up_axis));
+    return true;
+}
+// --- end of projection ---
 
 float luminance(vec3 color) {
     return dot(color, LUMA);
@@ -436,16 +562,15 @@ bool previous_raster(ivec2 position, float depth, out vec2 raster, out float dis
     ivec2 pixel = checker_to_flat(position, field_swap(false));
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+    int projection = view_projection();
+    vec3 ray = normalize(projected_ray(projection, ndc, forward_height.xyz, right.xyz, up.xyz));
     vec3 relative = origin_width.xyz + ray * depth - previous_camera[0].xyz
                   + frame[frame_row(R_MOTION, pixel_index(position))].xyz;
-    float forward_distance = dot(relative, previous_camera[1].xyz);
-    if (forward_distance <= 0.0) {
+    vec2 old_ndc;
+    if (!projected_ndc(projection, relative, previous_camera[1].xyz, previous_camera[2].xyz,
+                       previous_camera[3].xyz, old_ndc)) {
         return false;
     }
-    vec3 horizontal = previous_camera[2].xyz, vertical = previous_camera[3].xyz;
-    vec2 old_ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
-                        -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
     raster = (0.5 * old_ndc + 0.5) * vec2(size) - 0.5
              - vec2(previous_camera[2].w, previous_camera[3].w);
     distance_prev = length(relative);
@@ -1021,7 +1146,8 @@ vec3 view_direction(ivec2 ipos) {
     ivec2 pixel = checker_to_flat(ipos, field_swap(false));
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    return normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+    return normalize(projected_ray(view_projection(), ndc, forward_height.xyz, right.xyz,
+                                   up.xyz));
 }
 
 // Q2RTX's GGX_times_NdotL (brdf.glsl), with view from the eye.
@@ -1308,7 +1434,8 @@ float plane_depth(ivec2 pixel) {
     }
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
-    vec3 camera_ray = forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y;
+    vec3 camera_ray = projected_ray(view_projection(), ndc, forward_height.xyz, right.xyz,
+                                    up.xyz);
     return dot(normalize(camera_ray), guide.xyz) * guide.w;
 }
 
@@ -1347,19 +1474,18 @@ vec2 screen_motion(ivec2 pixel) {
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 sample_position = vec2(pixel) + jitter;
     vec2 ndc = 2.0 * (sample_position + 0.5) / vec2(size) - 1.0;
-    vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
+    int projection = view_projection();
+    vec3 ray = normalize(projected_ray(projection, ndc, forward_height.xyz, right.xyz, up.xyz));
     int field = pixel_index(flat_to_checker(pixel, field_swap(false)));
     float depth = frame[4 * field + 1].w;
     vec3 relative = depth >= 0.0 ? origin_width.xyz + ray * depth - previous_camera[0].xyz
                                    + frame[frame_row(R_MOTION, field)].xyz
                                  : ray;
-    float forward_distance = dot(relative, previous_camera[1].xyz);
-    if (forward_distance <= 0.0) {
+    vec2 old_ndc;
+    if (!projected_ndc(projection, relative, previous_camera[1].xyz, previous_camera[2].xyz,
+                       previous_camera[3].xyz, old_ndc)) {
         return vec2(1e4);
     }
-    vec3 horizontal = previous_camera[2].xyz, vertical = previous_camera[3].xyz;
-    vec2 old_ndc = vec2(dot(relative, horizontal) / dot(horizontal, horizontal),
-                        -dot(relative, vertical) / dot(vertical, vertical)) / forward_distance;
     return (0.5 * old_ndc + 0.5) * vec2(size) - 0.5 - sample_position;
 }
 

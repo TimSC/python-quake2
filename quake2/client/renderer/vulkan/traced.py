@@ -58,6 +58,7 @@ from quake2.client.renderer.vulkan.world import (
     Fsr,
     GodRays,
     PreviewCamera,
+    Projection,
     Refraction,
     Scaling,
     Specular,
@@ -95,11 +96,13 @@ UNTRACED_ALIAS_FLAGS = (
 
 
 def brush_instance(entity: Entity, name: str) -> BrushInstance:
-    """Use GL3's brush rotation signs and Vulkan's row-major transform."""
+    """Use GL3's brush rotation signs and Vulkan's row-major transform; a
+    translucent entity keeps its alpha, as Q2RTX's."""
     pitch, yaw, roll = entity.angles
     matrix = rotation_zyx(yaw, pitch, roll)
     matrix[3, :3] = entity.origin
-    return BrushInstance(name, matrix.T[:3].tolist(), entity.frame)
+    alpha = entity.alpha if entity.flags & RF_TRANSLUCENT else 1.0
+    return BrushInstance(name, matrix.T[:3].tolist(), entity.frame, alpha)
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,11 +353,14 @@ class TracedWorld:
         if self.cvars.r_drawentities.value and refdef.num_entities:
             for entity in refdef.entities[: refdef.num_entities]:
                 model = entity.model
+                # a translucent one only where the tracer traces Q2RTX's
+                # transparent surfaces (vkpt); the preview rasterizes it
+                untraced = RF_BEAM if tracer.traces_transparent else RF_TRANSLUCENT | RF_BEAM
                 if (
                     model is not None
                     and model.type is ModelType.BRUSH
                     and model.name in tracer.brush_models
-                    and not entity.flags & (RF_TRANSLUCENT | RF_BEAM)
+                    and not entity.flags & untraced
                 ):
                     instances.append(brush_instance(entity, model.name))
                     self.traced_brushes.add(id(entity))
@@ -487,6 +493,7 @@ class TracedWorld:
         fsr: Fsr | None = None,
         texture_lod_bias: float = 0.0,
         texture_filter: TextureFilter = TextureFilter.ANISOTROPIC,
+        projection: Projection = Projection.RECTILINEAR,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
@@ -541,6 +548,7 @@ class TracedWorld:
             sharpness=fsr.sharpness,
             texture_lod_bias=texture_lod_bias,
             texture_filter=texture_filter,
+            projection=projection,
             effects=self._effects(refdef, tracer, effects),
             effect_settings=effects,
         )

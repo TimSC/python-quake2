@@ -168,7 +168,7 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
         "global illumination", "refraction depth", "reflections", "security cameras",
         "caustics",
         "god rays", "bloom", "denoiser", "textures", "texture filtering",
-        "tone mapping", "auto exposure",
+        "projection", "tone mapping", "auto exposure",
         "exposure", "color intensity", "render scale", "manual sun"]
     # every cvar exists, with vkpt's default where it hadn't run
     assert video.registry.string("tm_exposure_bias") == "-1"

@@ -82,6 +82,7 @@ from quake2.client.renderer.vulkan.world import (
     Fsr,
     GodRays,
     MenuBloom,
+    Projection,
     Refraction,
     Specular,
     SunLight,
@@ -215,6 +216,7 @@ CVARS = (
     # Q2RTX's: the textures' level of detail, in mips (negative is sharper)
     ("texture_lod_bias", "pt_texture_lod_bias", "0", 0),
     ("nearest", "pt_nearest", "0", CVAR_ARCHIVE),
+    ("projection", "pt_projection", "0", CVAR_ARCHIVE),
     # Q2RTX's reflections and refractions through water, slime, glass and
     # the TRANS walls: how many (0 to 2), and the extinction in water.
     ("reflect_refract", "pt_reflect_refract", "2", 0),
@@ -368,6 +370,7 @@ class VkptCvars:
     fsr_sharpness: Any = None
     texture_lod_bias: Any = None
     nearest: Any = None
+    projection: Any = None
     flt_taa: Any = None
     flt_taa_anti_sparkle: Any = None
     flt_taa_variance: Any = None
@@ -1087,7 +1090,13 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             light_point=lambda entity: self.light_point(entity, entity.origin),
             material_kind=self.material_kind,
         )
-        view = build_view(refdef, context, fill, bool(self.cvars.r_drawentities.value))
+        # Q2RTX traces every 3D thing; under its other projections the
+        # raster's rectilinear drawing would not line up with the traced
+        # view, so it draws only where the projection is rectilinear
+        draw_entities = bool(self.cvars.r_drawentities.value) and (
+            fill is None or Projection.from_cvar(self.cvars.projection.value)
+            is Projection.RECTILINEAR)
+        view = build_view(refdef, context, fill, draw_entities)
         presentation.scene.prepare(view)
         scene = presentation.scene
         presentation.draw2d.view(lambda command, stream: scene.record(command, stream, view),
@@ -1319,6 +1328,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                         cvars.fsr_rcas.value != 0, cvars.fsr_sharpness.value),
                 texture_lod_bias=cvars.texture_lod_bias.value,
                 texture_filter=TextureFilter.from_cvar(cvars.nearest.value),
+                projection=Projection.from_cvar(cvars.projection.value),
                 effects=EffectSettings(
                     particles=cvars.particles.value != 0,
                     sprites=cvars.sprites.value != 0,

@@ -155,6 +155,15 @@ TRANSPARENT_MASK = 0x04
 # reflections, never by the camera's rays
 VIEWER_MASK = 0x20
 INSTANCE_WEAPON = 1
+# A translucent brush entity's instance (world.comp's INSTANCE_TRANSLUCENT):
+# its alpha, in 255ths, is in the flags' second byte (translucent_flags)
+INSTANCE_TRANSLUCENT = 2
+
+
+def translucent_flags(alpha: float) -> int:
+    """The instance flags of an entity drawn with alpha (Q2RTX's
+    alpha_and_frame, which holds it as a half float)."""
+    return INSTANCE_TRANSLUCENT | round(min(1.0, max(0.0, alpha)) * 255) << 8
 IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
 # Q2RTX's cl_gunscale default: the view weapon is shrunk about its origin so
 # that it stays out of walls in the traced scene. The origin is the eye before

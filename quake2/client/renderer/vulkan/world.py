@@ -34,6 +34,7 @@ from quake2.client.renderer.vulkan.alias import (
     AliasTexture,
     load_alias_geometry,
     stock_rows,
+    translucent_flags,
 )
 from quake2.client.renderer.vulkan.alias import SPECULAR_ROW as RECORD_SPECULAR_ROW
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
@@ -168,9 +169,9 @@ LIGHT_STATS_BINDING = 16
 LIGHT_STATS_REGIONS = 3
 LIGHT_STATS_PER_ENTRY = 12
 # Q2RTX's pt_nearest, the walls' and skins' texture filter (see
-# TextureFilter)
-TEXTURE_ROW = LIGHT_COUNTS_ROW + 1
-FRAME_ROWS = TEXTURE_ROW + 1
+# TextureFilter), and pt_projection (see Projection)
+VIEW_ROW = LIGHT_COUNTS_ROW + 1
+FRAME_ROWS = VIEW_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -728,6 +729,26 @@ class TextureFilter(IntEnum):
         return cls.MIXED if mode == 1 else cls.ANISOTROPIC
 
 
+class Projection(IntEnum):
+    """Q2RTX's pt_projection: how the camera's rays leave the screen
+    (world.comp's PROJECTION_*, after Q2RTX's projection.glsl). The others
+    keep the view's vertical field of view."""
+
+    RECTILINEAR = 0
+    PANINI = 1
+    STEREOGRAPHIC = 2
+    CYLINDRICAL = 3
+    EQUIRECTANGULAR = 4
+    MERCATOR = 5
+
+    @classmethod
+    def from_cvar(cls, value: float) -> "Projection":
+        """pt_projection's projection: Q2RTX's switch takes any other
+        integer for rectilinear."""
+        mode = int(value)
+        return cls(mode) if mode in cls._value2member_map_ else cls.RECTILINEAR
+
+
 def camera_medium(bsp: Bsp, origin: Sequence[float]) -> Medium:
     """The medium of the camera's leaf, as Q2RTX's main.c finds it."""
     contents = int(bsp.leafs["contents"][point_leaf(bsp, np.asarray(origin, dtype=np.float64))])
@@ -1112,12 +1133,19 @@ def instance_motion(
 
 @dataclass(slots=True)
 class BrushInstance:
-    """Inline BSP model name, its Vulkan row-major transform, and its
-    entity's frame, which picks its animated textures' frames."""
+    """Inline BSP model name, its Vulkan row-major transform, its entity's
+    frame, which picks its animated textures' frames, and its alpha: below
+    1 (RF_TRANSLUCENT) it is traced as Q2RTX's translucent models are, with
+    the transparent surfaces, the camera's path split at it."""
 
     name: str
     transform: list[list[float]]
     frame: int = 0
+    alpha: float = 1.0
+
+    @property
+    def translucent(self) -> bool:
+        return self.alpha < 1.0
 
 
 @dataclass(slots=True)
@@ -2266,6 +2294,7 @@ class WorldTracer:
             (
                 brush.name,
                 struct.pack("<12f", *brush.transform[0], *brush.transform[1], *brush.transform[2]),
+                brush.alpha,
             )
             for brush in brushes
         )
@@ -2280,11 +2309,17 @@ class WorldTracer:
                 cluster = -1 if bounds is None else model_light_cluster(
                     self.bsp, bounds, np.asarray(brush.transform, dtype=np.float64)
                 )
+                # Q2RTX's process_bsp_entity: a translucent model is all
+                # transparent (AS_FLAG_TRANSPARENT), its alpha in its
+                # instance; it casts no shadow
+                flags = translucent_flags(brush.alpha) if brush.translucent else 0
                 for address, offset, mask in self.brush_models.get(brush.name, ()):
+                    if brush.translucent:
+                        mask = TRANSPARENT_MASK
                     instances.append(
                         instance_data(
                             self.device,
-                            TriangleInstance(address, offset, brush.transform, mask),
+                            TriangleInstance(address, offset, brush.transform, mask, flags),
                         )
                     )
                     clusters.append(cluster)
@@ -2458,6 +2493,7 @@ class WorldTracer:
         sharpness: float = 0.2,
         texture_lod_bias: float = 0.0,
         texture_filter: TextureFilter = TextureFilter.ANISOTROPIC,
+        projection: Projection = Projection.RECTILINEAR,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -2471,7 +2507,7 @@ class WorldTracer:
         pt_light_stats: the lights are chosen by how often they were seen.
         sharpness is flt_fsr_sharpness, where RCAS runs, and
         texture_lod_bias pt_texture_lod_bias. texture_filter is
-        pt_nearest."""
+        pt_nearest and projection pt_projection."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -2547,7 +2583,7 @@ class WorldTracer:
         frame[LIGHT_COUNTS_ROW] = np.asarray(
             (self.light_count_start, self.static_offset_start,
              self.light_stats_size if light_stats else 0, region), "<u4").view("<f4")
-        frame[TEXTURE_ROW, 0] = texture_filter
+        frame[VIEW_ROW, :2] = texture_filter, projection
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"

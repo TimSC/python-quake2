@@ -473,10 +473,10 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-15:]
     assert tail[-5:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
                          ("blue_noise", ""), ("instance_motion", ""), ("light_counts", ""),
-                         ("texture_settings", "")]
+                         ("view_settings", "")]
     assert world.MOTION_ROW == world.NOISE_ROW + 1
-    assert world.TEXTURE_ROW == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
-    assert world.FRAME_ROWS == world.TEXTURE_ROW + 1
+    assert world.VIEW_ROW == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
+    assert world.FRAME_ROWS == world.VIEW_ROW + 1
     assert tail[:-5] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
@@ -824,6 +824,53 @@ def test_brush_instances_take_the_cluster_of_their_centre(
     assert tracer.brush_clusters == [-1]  # no bounds: no lights
 
 
+def test_a_translucent_brush_entity_is_transparent_with_its_alpha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from quake2.client.renderer.vulkan import world
+    from quake2.client.renderer.vulkan.alias import INSTANCE_TRANSLUCENT, translucent_flags
+    from quake2.client.renderer.vulkan.world import (
+        OPAQUE_MASK,
+        TRANSPARENT_MASK,
+        BrushInstance,
+        WorldTracer,
+    )
+
+    placed = []
+    monkeypatch.setattr(world, "instance_data", lambda device, instance: placed.append(instance)
+                        or b"")
+    tracer = WorldTracer.__new__(WorldTracer)
+    tracer.bsp = box_room()
+    tracer.device = None
+    # an opaque part and a glass part, as world_parts makes them
+    tracer.brush_models = {"*1": [(0, 0, OPAQUE_MASK), (0, 4, TRANSPARENT_MASK)]}
+    tracer.static_instances = b""
+    tracer.static_clusters = []
+    tracer.previous_brushes = None
+    tracer.brush_bounds = {}
+    identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+    tracer._brush_data([BrushInstance("*1", identity)])
+    assert [(i.visibility_mask, i.flags) for i in placed] == [
+        (OPAQUE_MASK, 0), (TRANSPARENT_MASK, 0)]
+    # Q2RTX's process_bsp_entity: the whole model goes transparent, with
+    # its alpha, which a new alpha alone rebuilds
+    placed.clear()
+    tracer._brush_data([BrushInstance("*1", identity, alpha=0.7)])
+    assert [(i.visibility_mask, i.flags) for i in placed] == [
+        (TRANSPARENT_MASK, translucent_flags(0.7))] * 2
+    assert translucent_flags(0.7) == INSTANCE_TRANSLUCENT | 178 << 8
+    assert translucent_flags(2.0) >> 8 == 255 and translucent_flags(-1.0) >> 8 == 0
+
+
+def test_the_instance_flags_match_the_shaders() -> None:
+    from quake2.client.renderer.vulkan.alias import INSTANCE_TRANSLUCENT, INSTANCE_WEAPON
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    assert f"const uint INSTANCE_WEAPON = {INSTANCE_WEAPON}u;" in shader
+    assert f"const uint INSTANCE_TRANSLUCENT = {INSTANCE_TRANSLUCENT}u;" in shader
+
+
 def test_taa_jitter_is_q2rtxs_halton_sequence() -> None:
     from quake2.client.renderer.vulkan.world import TAA_JITTER, Denoiser
 
@@ -893,3 +940,30 @@ def test_the_texture_filters_match_the_shaders_constants() -> None:
     constants = dict(re.findall(r"const float TEXTURE_(\w+) = ([\d.]+);", shader))
     assert {name: float(value) for name, value in constants.items()} == {
         "MIXED": TextureFilter.MIXED, "NEAREST": TextureFilter.NEAREST}
+
+
+def test_pt_projection_chooses_q2rtxs_projections() -> None:
+    from quake2.client.renderer.vulkan.world import Projection
+
+    assert Projection.from_cvar(0) is Projection.RECTILINEAR
+    assert Projection.from_cvar(3.9) is Projection.CYLINDRICAL
+    assert Projection.from_cvar(5) is Projection.MERCATOR
+    # Q2RTX's switch draws any other value rectilinear
+    assert Projection.from_cvar(6) is Projection.RECTILINEAR
+    assert Projection.from_cvar(-1) is Projection.RECTILINEAR
+
+
+def test_the_projection_is_the_same_in_both_shaders_and_python() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_ROWS, VIEW_ROW, Projection
+
+    shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
+    blocks = set()
+    for name in ("world.comp", "asvgf.comp"):
+        shader = (shaders / name).read_text()
+        start = shader.index("// --- projection: the same in world.comp and asvgf.comp ---")
+        blocks.add(shader[start:shader.index("// --- end of projection ---", start)])
+    assert len(blocks) == 1
+    constants = dict(re.findall(r"const int PROJECTION_(\w+) = (\d+);", blocks.pop()))
+    assert {name: int(value) for name, value in constants.items()} == {
+        projection.name: projection.value for projection in Projection}
+    assert VIEW_ROW == FRAME_ROWS - 1

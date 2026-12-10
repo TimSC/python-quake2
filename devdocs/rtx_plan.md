@@ -1554,9 +1554,10 @@ done
   is chosen in the list, before apply; a renderer that hasn't run yet has
   its cvars made with its own defaults (`RENDERER_CVAR_DEFAULTS`, checked
   against the renderers' tables by a test). Q2RTX's entries the port
-  lacks (texture LOD bias, thick glass, projection) join it as they are
-  ported (caustics and texture filtering are in, see "Caustics, texture
-  filtering and lava"); the anti-aliasing entry
+  lacks (texture LOD bias, thick glass) join it as they are ported
+  (caustics and texture filtering are in, see "Caustics, texture
+  filtering and lava", and projection, see "Translucent brush entities
+  and projections"); the anti-aliasing entry
   (`flt_taa`) is in, with Q2RTX's three choices, and FSR's two (see "TAAU
   and FSR 1.0", which replaced the upscaling toggle).
 - **The view weapon at Q2RTX's gun scale.** Q2RTX shrinks the gun to
@@ -2138,6 +2139,42 @@ done
     tests pass. The timedemo, alternating with the previous commit on
     the same (busier) machine: 19.6 and 20.2 fps against 20.0 and 19.9;
     caustics cost about 0.2 fps (20.1 with `pt_caustics 0`).
+- **Translucent brush entities and projections.**
+  - *Translucent brush entities* (`RF_TRANSLUCENT`): traced as Q2RTX's
+    `process_bsp_entity` does. The whole model goes into the transparent
+    instances (`AS_FLAG_TRANSPARENT`: no shadow, seen by the camera's,
+    reflected and refracted rays), with the entity's alpha (0.70 from the
+    client) in the instance's flags (`alias.translucent_flags`,
+    `INSTANCE_TRANSLUCENT` and the alpha in 255ths, where Q2RTX keeps a
+    half float in `alpha_and_frame`). `pass_transparent` splits the path
+    at it as at a TRANS wall, its alpha the surface's (1, 0.33 or 0.66)
+    times the entity's, and goes on through the same model's other
+    surfaces so its inside doesn't show. Unlike a TRANS wall it doesn't
+    distort what is behind (Q2RTX's `MATERIAL_KIND_TRANSP_MODEL`). The
+    caustic rays let `1 - alpha` through, as Q2RTX's. The `rtx` preview
+    still rasterizes them, at GL3's 0.25.
+  - *Projections* (`pt_projection`, default 0, archived): Q2RTX's
+    `projection.glsl`, perspective, panini, stereographic, cylindrical,
+    equirectangular and Mercator, each keeping the view's vertical field
+    of view, as its `main.c` scales them. A projection block, the same
+    text in `world.comp` and `asvgf.comp` (a test keeps them equal), maps
+    a screen position to a view direction and back; the camera rays, the
+    texture footprint and `fwidth_depth` (by the ray's per-pixel steps),
+    and every reprojection (the history, the gradient samples, the
+    motion vectors, the TAA) go through it, the previous frame's by its
+    own camera rows. Perspective keeps the former expressions. The mode
+    is the view row's `y` (`VIEW_ROW`, the former `TEXTURE_ROW`), which
+    `asvgf.comp` now declares too. As in Q2RTX, a view without a world
+    stays perspective; the raster pass draws no 3D things under the
+    others, which it couldn't place (all of Q2RTX's are traced). The
+    video menu's "projection" choice follows "texture filtering".
+  - *Checked against Q2RTX:* with every brush entity made translucent in
+    both clients for the test (a temporary change, removed), base1's
+    door `*19` (`teleport -1240 1632 0 0 0 0`) shows the corridor behind
+    it alike (crop mean 56.4/45.8/28.0 here, 58.8/48.7/30.2 in Q2RTX).
+    The five projections at `teleport 62 -51 46 0 35 0` put the lamp
+    within 0.1 pixel of Q2RTX's. 1,244 unit tests pass. The timedemo
+    is not yet measured: the machine was busy.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2180,11 +2217,11 @@ done
       `texture_mask` (alpha-tested surfaces); no `.mat` in the pack uses
       it, so nothing shows its lack.
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
-    - Q2RTX's thick glass (`pt_thick_glass`) and the translucent brush
-      entities (`RF_TRANSLUCENT`), which stay rasterized. Q2RTX splits
-      the camera's path at them as at a TRANS33 wall (the entity's alpha
-      in its instance, `primary_rays.rgen`); baseq2's game makes no
-      brush entity translucent, so only mods show it;
+    - Q2RTX's thick glass (`pt_thick_glass`); the translucent brush
+      entities are in (see "Translucent brush entities and
+      projections"). Translucent and shelled models (`RF_TRANSLUCENT`,
+      the power-up shells) are still rasterized, and so not drawn under
+      a non-perspective projection; Q2RTX traces them with their alpha;
     - the particles, sprites and beams are in (see above), less
       Q2RTX's per-particle radius, which its client never sets, and its
       vertical sprites (`sprite_vertical`), which only its explosion
