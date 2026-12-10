@@ -107,3 +107,21 @@ def test_air_acceleration_is_the_servers():
         assert abs(pm.s.velocity[1]) == 30 * 8
     finally:
         engine.movement.airaccelerate = 0
+
+
+def test_falling_out_of_the_map_wraps_around() -> None:
+    # Quake II stores the origin in shorts of 1/8 units: falling past
+    # -4096 wraps to the top of the world instead of failing
+    void = Trace()
+    pm = mover(origin=(0, 0, -4095), velocity=(0, 0, -1000))
+    pm.trace = lambda start, mins, maxs, end: (
+        setattr(void, "endpos", np.array(end, dtype=np.float32)) or void)
+    run(pm, 1)
+    assert pm.s.origin[2] > 4000 * 8
+
+
+def test_as_short_truncates_and_wraps_like_a_c_short() -> None:
+    from quake2.engine.player_movement import as_short
+
+    assert [as_short(v) for v in (-1.9, 32767.5, 32768, -32769, 65536 + 5)] == [
+        -1, 32767, -32768, 32767, 5]

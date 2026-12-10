@@ -1554,8 +1554,9 @@ done
   is chosen in the list, before apply; a renderer that hasn't run yet has
   its cvars made with its own defaults (`RENDERER_CVAR_DEFAULTS`, checked
   against the renderers' tables by a test). Q2RTX's entries the port
-  lacks (caustics, texture LOD bias and filtering, thick glass,
-  projection) join it as they are ported; the anti-aliasing entry
+  lacks (texture LOD bias, thick glass, projection) join it as they are
+  ported (caustics and texture filtering are in, see "Caustics, texture
+  filtering and lava"); the anti-aliasing entry
   (`flt_taa`) is in, with Q2RTX's three choices, and FSR's two (see "TAAU
   and FSR 1.0", which replaced the upscaling toggle).
 - **The view weapon at Q2RTX's gun scale.** Q2RTX shrinks the gun to
@@ -2086,6 +2087,57 @@ done
   The focused fullscreen window hides the cursor over its client area even
   when mouse capture is off. Win32's cursor message and pyglet's visibility
   updates both apply this rule.
+- **Caustics, texture filtering and lava.**
+  - *Caustics* (`pt_caustics`, default 1, archived): Q2RTX's
+    `trace_caustic_ray`. A light sample from a surface under water or
+    behind glass casts one more ray, at the transparent surfaces only,
+    back faces culled. Level water and slime focus the light by their
+    wave normal (`clamp((1 - (1 - |n.xz|)^2) * 100, 0, 8)`, fading in
+    over the first 50 units below the surface) and add the medium's
+    extinction; glass and vertical water tint it by their base colour at
+    mip 2, TRANS33 and TRANS66 by their alpha. As in Q2RTX
+    (`ENABLE_SHADOW_CAUSTICS` in `direct_lighting.rgen` and
+    `reflect_refract.rgen`), only the direct light of the surfaces the
+    camera and the reflected or refracted paths see takes it: the polygon
+    lights, the sun, the dynamic lights and the direct specular. The
+    flag is the second transparent row's `w`; the shared water normal
+    is `local_water_normal`. The video menu's "caustics" toggle follows
+    "security cameras", as in Q2RTX's menu.
+  - *Texture filtering* (`pt_nearest`, default 0, archived): Q2RTX's
+    samplers for its wall and skin images, in the software filter
+    (`texture_footprint`, every material texture): 0 anisotropic; 1
+    "mixed", the nearest texel where the footprint magnifies (level of
+    detail at most 0), anisotropic where it minifies; 2 the top mip's
+    nearest texel, as Q2RTX's nearest sampler has no mips. Sprites and
+    the water normal map stay linear, as Q2RTX's other samplers are. A
+    new frame row, `TEXTURE_ROW` (`world.TextureFilter`), carries it.
+    The menu's "texture filtering" choice follows "textures".
+  - *Lava*: Q2RTX traces lava opaque too, and the port already lit the
+    scene with it. What the port lacked was Q2RTX's `perturb_tex_coord`
+    and lava's bounces: a SURF_WARP surface's textures now turbulate
+    (`lava_uv_warp`, the software renderer's turb table) and a
+    SURF_FLOWING one's scroll (half a repeat a second), in the base,
+    emissive and normal maps; and a LAVA surface takes no diffuse or
+    specular bounce light (`indirect_lighting.rgen`). An opaque surface
+    keeps these as `world.SurfaceTraits` in its vertex normals' spare
+    float, where a transparent one keeps its radiance. The frame's time
+    is written for the preview too.
+  - *Fixed along the way*: falling out of the map crashed the port
+    (`OverflowError` storing the origin's 1/8 units in an int16). The
+    origin and velocity now wrap as C's shorts do
+    (`player_movement.as_short`), so the player comes back at the top
+    of the world, as in Quake II.
+  - Checked against Q2RTX: base1's pool floor (`teleport 608 672 -170 60
+    90 0`) brightens and turns green with caustics in both (15.9 to
+    17.2 in Q2RTX, 15.8 to 17.2 here); the three filters give the same
+    blocky texels on the magnified view weapon in both, with the media
+    pack's wall textures minified alike; mine2's lava pool (`noclip`,
+    `teleport -1175 -593 -120 40 0 0`) warps alike. The port's lava
+    room there is brighter than Q2RTX's (the walls by about a quarter,
+    the lava by a tenth), as it was before this change. 1,239 unit
+    tests pass. The timedemo, alternating with the previous commit on
+    the same (busier) machine: 19.6 and 20.2 fps against 20.0 and 19.9;
+    caustics cost about 0.2 fps (20.1 with `pt_caustics 0`).
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2107,8 +2159,10 @@ done
       `pdfw` MIS weighting, and brute-force sampling when the lists
       overflow -- these land with the path-tracing increment.
   - *Materials.*
-    - The other kinds' looks: LAVA traces opaque. CHROME, SCREEN and
-      CAMERA are in (see above).
+    - The other kinds' looks are in: LAVA (see "Caustics, texture
+      filtering and lava"), CHROME, SCREEN and CAMERA (see above).
+    - mine2's lava room is brighter here than in Q2RTX (walls by about a
+      quarter, the lava by a tenth); not yet found why.
     - Animated light polygons: what remains is a surface that is a light
       only in a later frame of its animation (Q2RTX lights it; the port
       takes the first frame's), and the brush models' animated lights.

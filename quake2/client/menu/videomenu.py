@@ -101,6 +101,7 @@ RENDERER_CVAR_DEFAULTS = {
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
     "flt_fixed_albedo": "0", "flt_taa": "2", "flt_fsr_enable": "0", "flt_fsr_sharpness": "0.2",
+    "pt_caustics": "1", "pt_nearest": "0",
 }
 
 
@@ -187,10 +188,13 @@ class PathTracerMenu:
             _toggle("reflections", "rtx_reflections"),
             _toggle("security cameras", "pt_cameras",
                     "some monitors show security camera views"),
+            _toggle("caustics", "pt_caustics"),
             _toggle("god rays", "gr_enable"),
             _toggle("bloom", "rtx_bloom"),
             _toggle("denoiser", "flt_enable"),
             _choice("textures", "flt_fixed_albedo", [("off", 1), ("on", 0)]),
+            _choice("texture filtering", "pt_nearest",
+                    [("anisotropic", 0), ("mixed", 1), ("nearest (noisy)", 2)]),
             _toggle("tone mapping", "rtx_tone_curve"),
             _toggle("auto exposure", "rtx_auto_exposure", no_curve),
         ]

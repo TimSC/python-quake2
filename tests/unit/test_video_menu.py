@@ -166,7 +166,9 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
     assert [item.name for item in items] == [
         "exposure bias", "contrast", "anti-aliasing", "AMD FSR 1.0", "AMD FSR 1.0 sharpness",
         "global illumination", "refraction depth", "reflections", "security cameras",
-        "god rays", "bloom", "denoiser", "textures", "tone mapping", "auto exposure",
+        "caustics",
+        "god rays", "bloom", "denoiser", "textures", "texture filtering",
+        "tone mapping", "auto exposure",
         "exposure", "color intensity", "render scale", "manual sun"]
     # every cvar exists, with vkpt's default where it hadn't run
     assert video.registry.string("tm_exposure_bias") == "-1"

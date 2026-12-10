@@ -62,6 +62,7 @@ from quake2.client.renderer.vulkan.world import (
     Scaling,
     Specular,
     SunLight,
+    TextureFilter,
     ToneCurve,
     WorldTracer,
     choose_scaling,
@@ -485,6 +486,7 @@ class TracedWorld:
         light_stats: bool = True,
         fsr: Fsr | None = None,
         texture_lod_bias: float = 0.0,
+        texture_filter: TextureFilter = TextureFilter.ANISOTROPIC,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
@@ -538,6 +540,7 @@ class TracedWorld:
             light_stats=light_stats,
             sharpness=fsr.sharpness,
             texture_lod_bias=texture_lod_bias,
+            texture_filter=texture_filter,
             effects=self._effects(refdef, tracer, effects),
             effect_settings=effects,
         )

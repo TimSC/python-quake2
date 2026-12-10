@@ -5,7 +5,7 @@ import struct
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import astuple, dataclass, field, replace
-from enum import Enum, IntEnum
+from enum import Enum, IntEnum, IntFlag
 from pathlib import Path
 from typing import Any
 
@@ -72,9 +72,11 @@ from quake2.client.renderer.vulkan.light_lists import (
 )
 from quake2.client.renderer.vulkan.materials import (
     Material,
+    MaterialKind,
     Mirror,
     RtxMaterials,
     as_surface_light,
+    surface_kind,
     surface_light_textures,
     synthesize_emissive,
     with_surface_lights,
@@ -127,7 +129,8 @@ FILTER_ROWS = 7
 # the water density.
 REFRACT_ROW = FILTER_ROW + FILTER_ROWS
 # the water normal map's atlas descriptor, and the world's transparent
-# instance (see WorldTracer.transparent_world)
+# instance (see WorldTracer.transparent_world); the second row's w is
+# pt_caustics (see Refraction)
 TRANSPARENT_ROW = REFRACT_ROW + 1
 # the diffuse bounces (see Bounces)
 BOUNCE_ROW = TRANSPARENT_ROW + 2
@@ -164,7 +167,10 @@ LIGHT_COUNTS_ROW = MOTION_ROW + 1
 LIGHT_STATS_BINDING = 16
 LIGHT_STATS_REGIONS = 3
 LIGHT_STATS_PER_ENTRY = 12
-FRAME_ROWS = LIGHT_COUNTS_ROW + 1
+# Q2RTX's pt_nearest, the walls' and skins' texture filter (see
+# TextureFilter)
+TEXTURE_ROW = LIGHT_COUNTS_ROW + 1
+FRAME_ROWS = TEXTURE_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -453,16 +459,44 @@ def _world_data(
     return surfaces.triangles, surfaces.texels
 
 
+class SurfaceTraits(IntFlag):
+    """An opaque surface's traits, in its record's vertex normals' spare
+    float (world.comp's TRAIT_*)."""
+
+    # Q2RTX's perturb_tex_coord: the texture scrolls (MATERIAL_FLAG_FLOWING)
+    FLOWING = 1
+    # and turbulates, as lava does (MATERIAL_FLAG_WARP)
+    WARP = 2
+    # Q2RTX's lava takes no indirect light (indirect_lighting.rgen): it
+    # glows, and its own bounce light upsets the denoiser
+    LAVA = 4
+
+
+def surface_traits(flags: int, kind: MaterialKind) -> SurfaceTraits:
+    """An opaque surface's traits from its texinfo's flags and its resolved
+    material kind (materials.surface_kind)."""
+    traits = SurfaceTraits(0)
+    if flags & SurfaceFlags.FLOWING:
+        traits |= SurfaceTraits.FLOWING
+    if flags & SurfaceFlags.WARP:
+        traits |= SurfaceTraits.WARP
+    if kind is MaterialKind.LAVA:
+        traits |= SurfaceTraits.LAVA
+    return traits
+
+
 @dataclass(slots=True)
 class SurfaceMaterials:
     """What each texinfo puts in a surface record: its texture layout (rows 3
     to 6), its texture axes over the texture's size (rows 1 and 2), its
-    radiance, and whether its light follows a light style."""
+    radiance, whether its light follows a light style, and its
+    SurfaceTraits."""
 
     layouts: np.ndarray
     axes: np.ndarray
     radiance: np.ndarray
     uses_styles: np.ndarray
+    traits: np.ndarray
 
     def rows(
         self,
@@ -480,10 +514,12 @@ class SurfaceMaterials:
         triangles[:, 3:7, :] = self.layouts[material_indices]
         styled = self.uses_styles[material_indices] & (triangles[:, 0, 3] > 0.0)
         triangles[styled, 4, 3] = light_styles[styled]
+        triangles[:, NORMAL_ROW, 3] = self.traits[material_indices]
         # A transparent surface keeps its Transparency code, negated, where an
         # opaque one keeps its radiance: Q2RTX's transparent surfaces are no
-        # lights. Their radiance moves to the vertex normals' spare float,
-        # for the glow a path passing through them still sees.
+        # lights. Their radiance moves to the vertex normals' spare float, in
+        # place of the traits, for the glow a path passing through them still
+        # sees.
         transparent = codes != Transparency.NONE
         triangles[transparent, NORMAL_ROW, 3] = triangles[transparent, 0, 3]
         triangles[transparent, 0, 3] = -codes[transparent].astype("<f4")
@@ -577,6 +613,7 @@ def _world_surfaces(
     uv_dimensions = np.ones((len(bsp.texinfo), 2), dtype="<f4")
     radiance = np.zeros(len(bsp.texinfo), dtype="<f4")
     uses_styles = np.ones(len(bsp.texinfo), dtype=bool)
+    traits = np.zeros(len(bsp.texinfo), dtype="<f4")
     surface_lights = surface_light_textures(
         bsp, overrides.definitions if overrides is not None else {}
     )
@@ -607,6 +644,9 @@ def _world_surfaces(
         material, base_desc, light_desc, normal_desc, size = loaded[name]
         uv_dimensions[index] = size
         uses_styles[index] = material.light_styles
+        flags = int(record["flags"])
+        traits[index] = surface_traits(
+            flags, surface_kind(material.kind, bool(flags & SurfaceFlags.LIGHT), flags))
         layout = layouts[index]
         layout.view("<u4")[0, :3] = base_desc if base_desc[1] else (0, 1, 1)
         layout.view("<u4")[1, :3] = light_desc
@@ -632,7 +672,7 @@ def _world_surfaces(
         radiance[index] *= material.emissive_factor
 
     materials = SurfaceMaterials(
-        layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles
+        layouts, bsp.texinfo["vecs"] / uv_dimensions[:, :, None], radiance, uses_styles, traits
     )
     light_styles = np.concatenate([mesh.light_styles for mesh in meshes])
     codes = np.concatenate([
@@ -667,6 +707,27 @@ class Medium(IntEnum):
     LAVA = 3
 
 
+class TextureFilter(IntEnum):
+    """Q2RTX's pt_nearest: how the walls' and models' textures are
+    filtered. The other pictures (sprites, the water's normal map) are
+    always linear, as Q2RTX's other samplers are."""
+
+    ANISOTROPIC = 0
+    # nearest when magnified, anisotropic when minified
+    MIXED = 1
+    # nearest in the top mipmap: Q2RTX's nearest sampler has no mipmaps
+    NEAREST = 2
+
+    @classmethod
+    def from_cvar(cls, value: float) -> "TextureFilter":
+        """pt_nearest's filter, as Q2RTX reads its integer: 1 mixed, 2 or
+        more nearest, anything else anisotropic."""
+        mode = int(value)
+        if mode >= 2:
+            return cls.NEAREST
+        return cls.MIXED if mode == 1 else cls.ANISOTROPIC
+
+
 def camera_medium(bsp: Bsp, origin: Sequence[float]) -> Medium:
     """The medium of the camera's leaf, as Q2RTX's main.c finds it."""
     contents = int(bsp.leafs["contents"][point_leaf(bsp, np.asarray(origin, dtype=np.float64))])
@@ -682,14 +743,19 @@ def camera_medium(bsp: Bsp, origin: Sequence[float]) -> Medium:
 @dataclass(frozen=True, slots=True)
 class Refraction:
     """Q2RTX's reflection and refraction settings: pt_reflect_refract, the
-    reflection or refraction bounces (0 to 2), and pt_water_density, the
-    scale of the extinction in water, slime and lava."""
+    reflection or refraction bounces (0 to 2), pt_water_density, the
+    scale of the extinction in water, slime and lava, and pt_caustics,
+    whether the direct light is focused and coloured by the water and glass
+    it comes through."""
 
     bounces: int = 2
     water_density: float = 0.5
+    caustics: bool = True
 
     def write(self, frame: np.ndarray, time: float, medium: Medium) -> None:
         frame[REFRACT_ROW] = max(0, min(2, self.bounces)), time, medium, self.water_density
+        # world.comp's transparent_world.w
+        frame[TRANSPARENT_ROW + 1, 3:] = np.asarray([int(self.caustics)], "<u4").view("<f4")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2391,6 +2457,7 @@ class WorldTracer:
         light_stats: bool = True,
         sharpness: float = 0.2,
         texture_lod_bias: float = 0.0,
+        texture_filter: TextureFilter = TextureFilter.ANISOTROPIC,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -2403,7 +2470,8 @@ class WorldTracer:
         effect_settings (Q2RTX's defaults if None). light_stats is
         pt_light_stats: the lights are chosen by how often they were seen.
         sharpness is flt_fsr_sharpness, where RCAS runs, and
-        texture_lod_bias pt_texture_lod_bias."""
+        texture_lod_bias pt_texture_lod_bias. texture_filter is
+        pt_nearest."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
@@ -2479,10 +2547,14 @@ class WorldTracer:
         frame[LIGHT_COUNTS_ROW] = np.asarray(
             (self.light_count_start, self.static_offset_start,
              self.light_stats_size if light_stats else 0, region), "<u4").view("<f4")
+        frame[TEXTURE_ROW, 0] = texture_filter
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"
         ).view("<f4")
+        # the time also moves the flowing and warped textures, with or
+        # without the transparent surfaces
+        frame[REFRACT_ROW, 1] = sky_time
         if self.traces_transparent:
             (refraction or Refraction()).write(
                 frame, sky_time, camera_medium(self.bsp, camera.origin)

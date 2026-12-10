@@ -470,12 +470,14 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-14:]
-    assert tail[-4:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
-                         ("blue_noise", ""), ("instance_motion", ""), ("light_counts", "")]
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-15:]
+    assert tail[-5:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
+                         ("blue_noise", ""), ("instance_motion", ""), ("light_counts", ""),
+                         ("texture_settings", "")]
     assert world.MOTION_ROW == world.NOISE_ROW + 1
-    assert world.FRAME_ROWS == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
-    assert tail[:-4] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+    assert world.TEXTURE_ROW == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
+    assert world.FRAME_ROWS == world.TEXTURE_ROW + 1
+    assert tail[:-5] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
@@ -541,6 +543,16 @@ def test_refraction_settings_are_clamped_into_their_row() -> None:
     np.testing.assert_array_equal(frame[REFRACT_ROW], [0, 0, 0, 0.5])
 
 
+def test_caustics_flag_is_the_second_transparent_rows_w() -> None:
+    from quake2.client.renderer.vulkan.world import FRAME_ROWS, TRANSPARENT_ROW, Medium, Refraction
+
+    frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    Refraction().write(frame, 0.0, Medium.NONE)
+    assert frame[TRANSPARENT_ROW + 1, 3:].view("<u4")[0] == 1
+    Refraction(caustics=False).write(frame, 0.0, Medium.NONE)
+    assert frame[TRANSPARENT_ROW + 1, 3:].view("<u4")[0] == 0
+
+
 def test_the_camera_medium_is_its_leafs_contents() -> None:
     from quake2.client.renderer.vulkan.world import Medium, camera_medium
     from quake2.shared.contents import CONTENTS_LAVA, CONTENTS_SLIME, CONTENTS_WATER
@@ -579,6 +591,36 @@ def test_transparent_surfaces_keep_their_code_where_others_keep_radiance() -> No
     # the transparent ones' radiance, for the glow a path passing them sees
     np.testing.assert_array_equal(surfaces[len(opaque.indices):, NORMAL_ROW, 3], 0.5)
     assert np.all(surfaces[: len(opaque.indices), NORMAL_ROW, 3] == 0.0)
+
+
+def test_opaque_surfaces_keep_their_traits_where_transparent_ones_keep_radiance() -> None:
+    from quake2.client.renderer.vulkan.alias import NORMAL_ROW
+    from quake2.client.renderer.vulkan.world import SurfaceTraits, _world_data
+
+    bsp = box_room()
+    bsp.texinfo["flags"][:] = SurfaceFlags.WARP | SurfaceFlags.FLOWING
+    opaque = world_mesh(bsp)
+
+    def missing(name: str) -> bytes:
+        raise FileNotFoundError(name)
+
+    surfaces, _ = _world_data(missing, bsp, [opaque], bright_pack(TEXTURE))
+    assert np.all(surfaces[:, NORMAL_ROW, 3] == SurfaceTraits.WARP | SurfaceTraits.FLOWING)
+
+
+def test_surface_traits_follow_the_flags_and_the_resolved_kind() -> None:
+    from quake2.client.renderer.vulkan.materials import MaterialKind
+    from quake2.client.renderer.vulkan.world import SurfaceTraits, surface_traits
+
+    assert surface_traits(0, MaterialKind.REGULAR) == 0
+    assert surface_traits(SurfaceFlags.WARP | SurfaceFlags.LIGHT, MaterialKind.LAVA) == (
+        SurfaceTraits.WARP | SurfaceTraits.LAVA)
+    assert surface_traits(SurfaceFlags.FLOWING, MaterialKind.REGULAR) == SurfaceTraits.FLOWING
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    constants = dict(re.findall(r"const int TRAIT_(\w+) = (\d+);", shader))
+    assert {name: int(value) for name, value in constants.items()} == {
+        trait.name: trait.value for trait in SurfaceTraits}
 
 
 def test_texture_chains_follow_next_texinfo_back_to_their_start() -> None:
@@ -831,3 +873,23 @@ def test_a_pausing_menu_blurs_the_view_in_150_ms() -> None:
     # closing the menu starts it over
     assert menu.sample(False, 12.0) is None
     assert menu.sample(True, 13.0) == Bloom(1.0, 0.0)
+
+
+def test_pt_nearest_chooses_the_texture_filter_as_q2rtx_reads_it() -> None:
+    from quake2.client.renderer.vulkan.world import TextureFilter
+
+    assert TextureFilter.from_cvar(0) == TextureFilter.ANISOTROPIC
+    assert TextureFilter.from_cvar(-1) == TextureFilter.ANISOTROPIC
+    assert TextureFilter.from_cvar(1.5) == TextureFilter.MIXED
+    assert TextureFilter.from_cvar(2) == TextureFilter.NEAREST
+    assert TextureFilter.from_cvar(7) == TextureFilter.NEAREST
+
+
+def test_the_texture_filters_match_the_shaders_constants() -> None:
+    from quake2.client.renderer.vulkan.world import TextureFilter
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    constants = dict(re.findall(r"const float TEXTURE_(\w+) = ([\d.]+);", shader))
+    assert {name: float(value) for name, value in constants.items()} == {
+        "MIXED": TextureFilter.MIXED, "NEAREST": TextureFilter.NEAREST}

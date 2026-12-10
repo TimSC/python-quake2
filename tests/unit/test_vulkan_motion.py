@@ -160,9 +160,8 @@ def test_the_tracer_finds_the_last_lengths_where_the_frame_says() -> None:
     shader = (Path(world.__file__).parent / "shaders" / "world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
     declared = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)
-    rows = sum(int(count or 1) for _, count in declared[:-1])
-    assert declared[-1][0] == "light_counts" and rows == world.LIGHT_COUNTS_ROW
-    assert world.FRAME_ROWS == world.LIGHT_COUNTS_ROW + 1
+    rows = sum(int(count or 1) for _, count in declared[:-2])
+    assert declared[-2][0] == "light_counts" and rows == world.LIGHT_COUNTS_ROW
 
 
 def test_the_denoiser_filters_the_god_rays_where_the_tracer_traced_them() -> None:

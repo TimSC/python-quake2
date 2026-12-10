@@ -42,7 +42,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 refraction;
     // The water normal map's atlas descriptor; the world's transparent
     // instance (its surface offset, where its triangles' clusters start,
-    // and whether it exists).
+    // and whether it exists) and Q2RTX's pt_caustics.
     uvec4 water_normal_map;
     uvec4 transparent_world;
     // Q2RTX's pt_num_bounce_rays (0, 0.5, 1 or 2) and pt_sun_bounce_range.
@@ -78,6 +78,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // the static lists' offsets start, the size of a frame's shadowing
     // statistics (0 with pt_light_stats off) and this frame's of three.
     uvec4 light_counts;
+    // Q2RTX's pt_nearest (world.py's TEXTURE_ROW, TextureFilter): the
+    // walls' and models' texture filter.
+    vec4 texture_settings;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -388,6 +391,33 @@ vec2 surface_uv(int surface, vec3 point) {
                 dot(vec4(point, 1.0), triangles[surface + 2]));
 }
 
+// An opaque surface's traits (world.py's SurfaceTraits), in its vertex
+// normals' spare float, where a transparent surface keeps its radiance.
+const int TRAIT_FLOWING = 1;
+const int TRAIT_WARP = 2;
+const int TRAIT_LAVA = 4;
+
+int surface_traits(int surface) {
+    return triangles[surface].w < 0.0 ? 0 : int(triangles[surface + NORMAL_VECTOR].w);
+}
+
+// Where a surface's material textures are read: Q2RTX's perturb_tex_coord
+// scrolls a flowing texture and turbulates a warped one (lava_uv_warp, after
+// the software renderer's turb table: 8 texels of 64 over a 128-step cycle,
+// 20 steps a second).
+vec2 material_uv(int surface, vec3 point) {
+    vec2 uv = surface_uv(surface, point);
+    int traits = surface_traits(surface);
+    float time = refraction.y;
+    if ((traits & TRAIT_FLOWING) != 0) {
+        uv.x -= time * 0.5;
+    }
+    if ((traits & TRAIT_WARP) != 0) {
+        uv += sin(fract(uv.yx * 0.5 + time * 20.0 / 128.0) * 6.2831853) * 0.125;
+    }
+    return uv;
+}
+
 // Texture filtering. Each texture in the atlas is followed by its mipmaps
 // down to 1x1 (atlas_texels in world.py). A hit's footprint is how the
 // texture coordinates (in texture repeats) change across it: from the camera
@@ -447,14 +477,35 @@ vec4 texture_lod(uvec3 layout_data, vec2 uv, float lod, bool srgb) {
     return mix(near, bilinear(offset + size.x * size.y, mip_size(size), uv, srgb), blend);
 }
 
-// Anisotropic: trilinear taps along the footprint's longer axis.
+// pt_nearest's filters for the walls' and models' textures (Q2RTX's IT_WALL
+// and IT_SKIN images; world.py's TextureFilter)
+const float TEXTURE_MIXED = 1.0;
+const float TEXTURE_NEAREST = 2.0;
+
+// The top mipmap's texel under uv.
+vec4 nearest(uvec3 layout_data, vec2 uv, bool srgb) {
+    uvec2 size = layout_data.yz;
+    return texel_at(layout_data.x, size, ivec2(floor(fract(uv) * vec2(size))), srgb);
+}
+
+// Anisotropic: trilinear taps along the footprint's longer axis. pt_nearest's
+// "mixed" magnifies to the nearest texel, as Q2RTX's sampler with a nearest
+// magFilter does where the level of detail is at most 0; "nearest" is
+// always the top mipmap's nearest texel (Q2RTX's nearest sampler has no
+// mipmaps).
 vec4 texture_footprint(uvec3 layout_data, vec2 uv, bool srgb) {
+    if (texture_settings.x == TEXTURE_NEAREST) {
+        return nearest(layout_data, uv, srgb);
+    }
     vec2 size = vec2(layout_data.yz);
     float along_x = length(footprint_x * size);
     float along_y = length(footprint_y * size);
     float major = max(along_x, along_y);
     float taps = clamp(ceil(major / max(min(along_x, along_y), 1e-6)), 1.0, MAX_ANISOTROPY);
     float lod = log2(max(major / taps, 1e-6));
+    if (texture_settings.x == TEXTURE_MIXED && lod <= 0.0) {
+        return nearest(layout_data, uv, srgb);
+    }
     if (taps == 1.0) {
         return texture_lod(layout_data, uv, lod, srgb);
     }
@@ -488,10 +539,8 @@ mat3 frisvad_basis(vec3 normal) {
 // same from either side. A flowing surface's waves move along its texture's
 // s axis, where Q2RTX moves them along the BSPX tangent. Without the map
 // the water is flat.
-vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
-    if (water_normal_map.y == 0u) {
-        return geometric;
-    }
+// in the basis's frame: the waves' normal, its second axis the surface's
+vec3 local_water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
     float time = refraction.y;
     if (flowing) {
         point -= normalize(triangles[surface + 1].xyz) * time * 32.0;
@@ -508,7 +557,15 @@ vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
     vec3 c = texture_lod(water_normal_map.xyz, p * 0.0061 + time * vec2(-0.01, -0.02) * speed,
                          0.0, false).xyz;
     c.xy = (c.xy * 2.0 - 1.0) * 0.3;
-    vec3 n = basis * normalize(a + b + c).xzy;
+    return normalize(a + b + c).xzy;
+}
+
+vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
+    if (water_normal_map.y == 0u) {
+        return geometric;
+    }
+    vec3 n = frisvad_basis(abs(geometric))
+             * local_water_normal(surface, geometric, point, flowing);
     return mix(n, -n, lessThan(geometric, vec3(0.0)));
 }
 
@@ -571,7 +628,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric, vec2 barycentr
     // Q2RTX softens glass's bumps
     float bump = min(descriptor.w, 1.0)
                * ((transparency_code(surface) & 7) == TRANSPARENCY_GLASS ? 0.2 : 1.0);
-    vec3 texel = texture_footprint(layout_data, surface_uv(surface, local_point), false).rgb;
+    vec3 texel = texture_footprint(layout_data, material_uv(surface, local_point), false).rgb;
 
     vec3 tangent;
     vec3 bitangent;
@@ -742,6 +799,75 @@ bool occluded(vec3 origin, vec3 direction, float limit) {
     return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
+// Q2RTX's trace_caustic_ray (pt_caustics): the light the first water,
+// slime, glass or TRANS surface towards a light lets through to the
+// surface being lit directly. Level water and slime focus it by their
+// waves' slope, more the further the light has gone below them (from
+// nothing within a few units), and tint it by their medium along the way;
+// glass and vertical water tint it by their colour, TRANS walls by their
+// opacity. caustics_medium is the lit surface's medium while its direct
+// light is sampled, and NO_CAUSTICS otherwise: the bounces have none, as
+// Q2RTX's.
+const int NO_CAUSTICS = -1;
+int caustics_medium = NO_CAUSTICS;
+
+vec3 caustics(vec3 origin, vec3 direction, float limit) {
+    if (caustics_medium == NO_CAUSTICS) {
+        return vec3(1.0);
+    }
+    int medium = caustics_medium;
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene,
+                          gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT,
+                          TRANSPARENT_MASK, origin, ray_tmin, direction, limit);
+    while (rayQueryProceedEXT(query)) {
+    }
+    float extinction_distance = limit - ray_tmin;
+    vec3 throughput = vec3(1.0);
+    if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        float distance = rayQueryGetIntersectionTEXT(query, true);
+        int surface = (rayQueryGetIntersectionInstanceCustomIndexEXT(query, true)
+                       + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
+        mat3 transform = mat3(rayQueryGetIntersectionObjectToWorldEXT(query, true));
+        vec3 geometric = transform * normalize(triangles[surface].xyz);
+        vec3 point = origin + direction * distance;
+        int code = transparency_code(surface);
+        int kind = code & 7;
+        bool level = abs(geometric.z) >= 0.1;
+        bool liquid = kind == TRANSPARENCY_WATER || kind == TRANSPARENCY_SLIME;
+        if (liquid && level) {
+            if (water_normal_map.y != 0u) {
+                vec3 waves = local_water_normal(surface, geometric, point,
+                                                code >= TRANSPARENCY_FLOWING);
+                float slope = clamp(1.0 - length(waves.xz), 0.0, 1.0);
+                float focus = clamp((1.0 - slope * slope) * 100.0, 0.0, 8.0);
+                throughput = vec3(mix(1.0, focus, clamp(distance * 0.02, 0.0, 1.0)));
+            }
+            if (medium != MEDIUM_NONE) {
+                extinction_distance = distance;
+            } else {
+                medium = kind == TRANSPARENCY_WATER ? MEDIUM_WATER : MEDIUM_SLIME;
+                extinction_distance = max(0.0, limit - distance);
+            }
+        } else if (kind == TRANSPARENCY_GLASS || liquid) {
+            // its colour from a mip two down, as Q2RTX's
+            vec3 local_point = rayQueryGetIntersectionObjectRayOriginEXT(query, true)
+                + rayQueryGetIntersectionObjectRayDirectionEXT(query, true) * distance;
+            vec4 material = triangles[surface + 3];
+            uvec3 layout_data = floatBitsToUint(material.xyz);
+            vec2 uv = surface_uv(surface, local_point);
+            vec4 base = texture_settings.x == TEXTURE_NEAREST
+                ? nearest(layout_data, uv, true) : texture_lod(layout_data, uv, 2.0, true);
+            throughput = clamp(base.rgb * material.w, vec3(0.0), vec3(1.0));
+        } else if (kind == TRANSPARENCY_TRANS33) {
+            throughput = vec3(1.0 - 0.33);
+        } else if (kind == TRANSPARENCY_TRANS66) {
+            throughput = vec3(1.0 - 0.66);
+        }
+    }
+    return extinction(medium, extinction_distance) * throughput;
+}
+
 vec3 texture_color(uvec3 layout_data, vec2 uv) {
     return texture_footprint(layout_data, uv, true).rgb;
 }
@@ -780,7 +906,7 @@ int monitor_camera(int surface, vec3 point, out vec2 camera_uv) {
 // usual) is white or a saturated colour, not brighter than white.
 vec3 albedo(int surface, vec3 point) {
     vec4 material = triangles[surface + 3];
-    return clamp(texture_color(floatBitsToUint(material.xyz), surface_uv(surface, point))
+    return clamp(texture_color(floatBitsToUint(material.xyz), material_uv(surface, point))
                  * material.w, vec3(0.0), vec3(1.0));
 }
 
@@ -803,7 +929,7 @@ vec3 emitted_color(int surface, vec3 point, vec3 base) {
     }
     uvec3 light_map = floatBitsToUint(emissive.xyz);
     vec3 color = light_map.y == 0u ? base : max(vec3(0.0),
-        texture_color(light_map, surface_uv(surface, point)) - vec3(0.001));
+        texture_color(light_map, material_uv(surface, point)) - vec3(0.001));
     return color * power;
 }
 
@@ -952,7 +1078,8 @@ vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
     }
     float cosine = dot(normal, direction);
     // Diffuse Lambert BRDF; the sun color represents irradiance integrated over the disk.
-    return (cosine / 3.1415927) * sun_color_bounce.rgb;
+    return (cosine / 3.1415927) * sun_color_bounce.rgb
+           * caustics(point + geometric * ray_bias, direction, 16384.0);
 }
 
 // Q2RTX treats dynamic lights as emissive spheres: the irradiance is the
@@ -1025,7 +1152,8 @@ vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric, float max_solid_a
                 continue;
             }
             // The Lambert BRDF divides by pi, as Q2RTX's direct lighting does.
-            light_sum += lights[index * 2 + 1].rgb * (irradiance * cosine / 3.1415927);
+            light_sum += lights[index * 2 + 1].rgb * (irradiance * cosine / 3.1415927)
+                * caustics(point + geometric * ray_bias, direction, light_distance - ray_bias);
         }
     }
     return light_sum / 5.0;
@@ -1272,7 +1400,8 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
 
     // Convert the discrete light probability and uniform directional PDF
     // to incident radiance before applying either BRDF.
-    float weight = angle * (mass * float(partitions) / masses[chosen]);
+    vec3 weight = angle * (mass * float(partitions) / masses[chosen])
+                   * caustics(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias);
     if (tail.y < 0.0) {
         sky_light = true;
         return weight * sky(direction);
@@ -1339,7 +1468,8 @@ vec3 specular_dynamic_lighting(
         if (power * weight > 0.001 &&
             !occluded(point + geometric * ray_bias, direction, distance - ray_bias)) {
             radiance += lights[index * 2 + 1].rgb * power * weight
-                       * schlick(f0, max(0.0, dot(view, half_vector)));
+                       * schlick(f0, max(0.0, dot(view, half_vector)))
+                       * caustics(point + geometric * ray_bias, direction, distance - ray_bias);
         }
     }
     return radiance;
@@ -1536,7 +1666,8 @@ vec3 sun_specular(vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0, f
     float tan_half_squared = (1.0 - cos_half * cos_half) / max(cos_half * cos_half, 1e-6);
     return sun_color_bounce.rgb * specular_settings[0].w
            * ggx_times_cosine(view, sun_direction_radius.xyz, normal, roughness, f0,
-                              0.5 * tan_half_squared);
+                              0.5 * tan_half_squared)
+           * caustics(point + geometric * ray_bias, direction, 16384.0);
 }
 
 // Where a ray from point that left the map goes through one of the
@@ -1686,11 +1817,11 @@ float toksvig_roughness(float roughness, vec3 texel, float mip) {
 
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
-    inout vec3 diffuse_color, inout uint seed
+    inout vec3 diffuse_color, inout uint seed, int caustics
 ) {
     vec4 settings = triangles[surface + 6];
     uvec3 normal_map = floatBitsToUint(triangles[surface + 5].xyz);
-    vec2 uv = surface_uv(surface, local_point);
+    vec2 uv = material_uv(surface, local_point);
     // Q2RTX's get_material: the normal map's alpha is the metalness and the
     // base texture's alpha the roughness; without a normal map a surface is
     // rough and not metal.
@@ -1746,18 +1877,21 @@ vec4 reflect_material(
     float vo_h = dot(view, half_vector);
     vec3 direction = reflect(-view, half_vector);
     float no_l = dot(normal, direction);
+    caustics_medium = caustics;
     vec3 direct = specular_dynamic_lighting(point, normal, geometric, view, f0, no_v, roughness);
     direct += specular_polygon_lighting(cluster, point, normal, geometric, view, f0,
                                         no_v, roughness, seed);
     direct += sun_specular(point, normal, geometric, view, f0, roughness, seed);
+    caustics_medium = NO_CAUSTICS;
     if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
         return vec4(max(direct, vec3(0.0)), roughness);
     }
     // Q2RTX's estimator for a visible-normal sample: the GGX BRDF times the
     // cosine over the sample's density is F * G1(NoL).
     float weight = ggx_visibility(no_l, pow(roughness, 4.0));
-    if (bounce_settings.x < 1.0) {
-        // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1.
+    if (bounce_settings.x < 1.0 || (surface_traits(surface) & TRAIT_LAVA) != 0) {
+        // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1,
+        // nor from lava.
         return vec4(max(direct, vec3(0.0)), roughness);
     }
     cone_spread = pixel_angle + roughness * roughness;
@@ -1797,7 +1931,7 @@ void add_indirect_sh(vec3 incoming, vec3 direction, vec3 normal,
 
 LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_point,
                               vec3 direction, vec3 normal, vec3 geometric, float distance,
-                              vec3 color, vec2 primary_x, vec2 primary_y, uint seed) {
+                              vec3 color, vec2 primary_x, vec2 primary_y, uint seed, int medium) {
     LightingSample result = LightingSample(vec3(0.0), vec3(0.0), vec4(0.0),
                                            vec2(0.0), vec4(0.0, 0.0, 0.0, -1.0), color);
     vec3 direct = vec3(0.0);
@@ -1807,12 +1941,20 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     int sample_count = (!denoise && (history_info.x == 2.0 || history_info.w != 0.0)) ? 2 : 4;
     cone_width = distance * pixel_angle;
     cone_spread = 0.1;
+    // pt_caustics: the direct light comes through the water and glass
+    // above, the surface being in medium
+    int caustics = transparent_world.w != 0u ? medium : NO_CAUSTICS;
+    // Q2RTX's lava takes no bounce light (indirect_lighting.rgen)
+    bool bounces = bounce_settings.x > 0.0 && bounce_row
+                   && (surface_traits(surface) & TRAIT_LAVA) == 0;
     for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
+        caustics_medium = caustics;
         direct += polygon_lighting(point, normal, geometric, cluster, seed);
         if (sun_direction_radius.w > 0.0) {
             direct += sun_lighting(point, normal, geometric, seed);
         }
-        if (bounce_settings.x <= 0.0 || !bounce_row) {
+        caustics_medium = NO_CAUSTICS;
+        if (!bounces) {
             continue;
         }
         vec3 bounce = cosine_direction(normal, seed);
@@ -1829,8 +1971,11 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
         }
         indirect += incoming;
     }
-    result.direct = finite_light(direct / float(sample_count) +
-        dynamic_lighting(point, normal, geometric, SOLID_ANGLE_PRIMARY));
+    caustics_medium = caustics;
+    direct = direct / float(sample_count)
+             + dynamic_lighting(point, normal, geometric, SOLID_ANGLE_PRIMARY);
+    caustics_medium = NO_CAUSTICS;
+    result.direct = finite_light(direct);
     result.indirect = finite_light(indirect / float(sample_count));
     result.indirect_sh /= float(sample_count);
     result.indirect_chroma /= float(sample_count);
@@ -1838,7 +1983,7 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
         footprint_x = primary_x;
         footprint_y = primary_y;
         result.reflection = reflect_material(surface, cluster, local_point, point, normal, geometric,
-                                             -direction, result.color, seed);
+                                             -direction, result.color, seed, caustics);
         result.reflection.rgb = finite_light(result.reflection.rgb);
     }
     return result;
@@ -1872,11 +2017,12 @@ struct SideSample {
 
 // A surface's light along a ray, sampled as the camera's surfaces are.
 SideSample side_surface(int surface, int cluster, vec3 point, vec3 local_point, vec3 direction,
-                        vec3 normal, vec3 geometric, float path, uint seed) {
+                        vec3 normal, vec3 geometric, float path, uint seed, int medium) {
     vec3 base = albedo(surface, local_point);
     vec3 emission = emitted_color(surface, local_point, base);
     LightingSample lit = sample_lighting(surface, cluster, point, local_point, direction, normal,
-                                         geometric, path, base, footprint_x, footprint_y, seed);
+                                         geometric, path, base, footprint_x, footprint_y, seed,
+                                         medium);
     return SideSample(lit.color, finite_light(lit.direct + lit.indirect), finite_light(emission));
 }
 
@@ -1896,7 +2042,7 @@ SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint
     }
     vec3 point = origin + direction * distance;
     SideSample side = side_surface(surface, cluster, point, local_point, direction, normal,
-                                   geometric, path + distance, seed);
+                                   geometric, path + distance, seed, medium);
     vec3 through = extinction(medium, distance);
     side.albedo *= through;
     side.emission *= through;
@@ -1961,7 +2107,8 @@ bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_po
         path.throughput *= 2.0;
     } else {
         path.side = side_surface(surface, cluster, path.origin, local_point, path.direction,
-                                 normal, geometric, path.travelled, seed ^ 0x9e3779b9u);
+                                 normal, geometric, path.travelled, seed ^ 0x9e3779b9u,
+                                 path.medium);
         path.side_traced = true;
         path.side_weight = path.throughput;
     }
@@ -2001,7 +2148,8 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
                 path.throughput *= 2.0 * (1.0 - alpha);
             } else {
                 path.side = side_surface(surface, cluster, point, local_point, direction,
-                                         normal, geometric, path.travelled, seed ^ 0x9e3779b9u);
+                                         normal, geometric, path.travelled, seed ^ 0x9e3779b9u,
+                                         path.medium);
                 path.side_traced = true;
                 path.side_weight = path.throughput * alpha;
                 path.throughput *= 1.0 - alpha;
@@ -2661,7 +2809,8 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         lamp = up.w * 0.85 * max(dot(normal, -direction), 0.0)
                    / (1.0 + path.travelled * path.travelled / (192.0 * 192.0));
         LightingSample sample_value = sample_lighting(surface, cluster, point, local_point,
-            direction, normal, geometric, path.travelled, color, primary_x, primary_y, seed);
+            direction, normal, geometric, path.travelled, color, primary_x, primary_y, seed,
+            path.medium);
         lighting = sample_value.direct;
         color = sample_value.color * path.throughput;
         reflection = sample_value.reflection;

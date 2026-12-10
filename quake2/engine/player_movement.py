@@ -78,6 +78,12 @@ CURRENTS = ((CONTENTS_CURRENT_0, 0, 1), (CONTENTS_CURRENT_90, 1, 1),
 JITTER_BITS = (0, 4, 1, 2, 3, 5, 6, 7)
 
 
+def as_short(value: float) -> int:
+    """value in a C short: truncated toward zero and wrapped. A player
+    falling out of the map wraps around to its other side, as in Quake II."""
+    return ((int(value) + 0x8000) & 0xFFFF) - 0x8000
+
+
 def _pm_type(pm_type: Any) -> int:
     return 0 if pm_type is None else int(pm_type)
 
@@ -626,11 +632,11 @@ class PlayerMovement:
         nearest corner that is, else the previous origin."""
         pm = self.pm
         for i in range(3):
-            pm.s.velocity[i] = int(self.velocity[i] * 8)
+            pm.s.velocity[i] = as_short(self.velocity[i] * 8)
         sign = [0, 0, 0]
         for i in range(3):
             sign[i] = 1 if self.origin[i] >= 0 else -1
-            pm.s.origin[i] = int(self.origin[i] * 8)
+            pm.s.origin[i] = as_short(self.origin[i] * 8)
             if pm.s.origin[i] * 0.125 == self.origin[i]:
                 sign[i] = 0
         base = pm.s.origin.copy()
@@ -639,7 +645,7 @@ class PlayerMovement:
             pm.s.origin[:] = base
             for i in range(3):
                 if bits & (1 << i):
-                    pm.s.origin[i] += sign[i]
+                    pm.s.origin[i] = as_short(int(base[i]) + sign[i])
             if self._good_position():
                 return
         # go back to the last position
@@ -673,8 +679,7 @@ class PlayerMovement:
         else:
             # circularly clamp the angles with deltas, as shorts
             for i in range(3):
-                temp = int(pm.cmd.angles[i]) + int(pm.s.delta_angles[i])
-                temp = ((temp + 0x8000) & 0xFFFF) - 0x8000
+                temp = as_short(int(pm.cmd.angles[i]) + int(pm.s.delta_angles[i]))
                 pm.viewangles[i] = vectors.short_to_angle(temp)
             # don't let the player look up or down more than 90 degrees
             pitch = pm.viewangles[PITCH]

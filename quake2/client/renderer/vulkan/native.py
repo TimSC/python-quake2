@@ -85,6 +85,7 @@ from quake2.client.renderer.vulkan.world import (
     Refraction,
     Specular,
     SunLight,
+    TextureFilter,
     ToneCurve,
 )
 from quake2.client.scene import Entity, RefDef, RefImport
@@ -213,10 +214,12 @@ CVARS = (
     ("fsr_sharpness", "flt_fsr_sharpness", "0.2", CVAR_ARCHIVE),
     # Q2RTX's: the textures' level of detail, in mips (negative is sharper)
     ("texture_lod_bias", "pt_texture_lod_bias", "0", 0),
+    ("nearest", "pt_nearest", "0", CVAR_ARCHIVE),
     # Q2RTX's reflections and refractions through water, slime, glass and
     # the TRANS walls: how many (0 to 2), and the extinction in water.
     ("reflect_refract", "pt_reflect_refract", "2", 0),
     ("water_density", "pt_water_density", "0.5", 0),
+    ("caustics", "pt_caustics", "1", CVAR_ARCHIVE),
     # Q2RTX's indirect lighting: the bounce rays (0, 0.5, 1 or 2; archived,
     # as Q2RTX's), and the range of the sun's bounce light.
     ("num_bounce_rays", "pt_num_bounce_rays", "1", CVAR_ARCHIVE),
@@ -332,6 +335,7 @@ class VkptCvars:
     bloom_intensity_water: Any = None
     reflect_refract: Any = None
     water_density: Any = None
+    caustics: Any = None
     num_bounce_rays: Any = None
     sun_bounce_range: Any = None
     direct_roughness_threshold: Any = None
@@ -363,6 +367,7 @@ class VkptCvars:
     fsr_rcas: Any = None
     fsr_sharpness: Any = None
     texture_lod_bias: Any = None
+    nearest: Any = None
     flt_taa: Any = None
     flt_taa_anti_sparkle: Any = None
     flt_taa_variance: Any = None
@@ -1286,7 +1291,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 tone_curve=tone_curve,
                 denoiser=denoiser,
                 refraction=Refraction(int(cvars.reflect_refract.value),
-                                      max(0.0, cvars.water_density.value)),
+                                      max(0.0, cvars.water_density.value),
+                                      cvars.caustics.value != 0),
                 bounces=Bounces(cvars.num_bounce_rays.value, cvars.sun_bounce_range.value),
                 specular=Specular(
                     cvars.direct_roughness_threshold.value,
@@ -1312,6 +1318,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 fsr=Fsr(int(cvars.fsr_enable.value), cvars.fsr_easu.value != 0,
                         cvars.fsr_rcas.value != 0, cvars.fsr_sharpness.value),
                 texture_lod_bias=cvars.texture_lod_bias.value,
+                texture_filter=TextureFilter.from_cvar(cvars.nearest.value),
                 effects=EffectSettings(
                     particles=cvars.particles.value != 0,
                     sprites=cvars.sprites.value != 0,
