@@ -1,19 +1,28 @@
 """Own the Vulkan ray-query device: windowless for the preview and the tools,
 or presenting to the game window for the native renderer."""
 
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quake2.client.renderer.vulkan.probe import RAY_QUERY_EXTENSIONS
 
-SURFACE_EXTENSIONS = ("VK_KHR_surface", "VK_KHR_xlib_surface")
+if TYPE_CHECKING:
+    from quake2.platform.windowing import Window
+
+SURFACE_EXTENSION = "VK_KHR_surface"
 SWAPCHAIN_EXTENSION = "VK_KHR_swapchain"
 
-# Makes the window surface for a new instance: (vk, instance) -> VkSurfaceKHR.
-type SurfaceFactory = Callable[[Any, Any], Any]
+
+@dataclass(slots=True, frozen=True)
+class SurfaceFactory:
+    """The instance extension and constructor for a native window surface."""
+
+    extension: str
+    create: Callable[[Any, Any], Any]
 
 
 class VulkanDeviceError(RuntimeError):
@@ -73,7 +82,7 @@ class ComputeDevice:
         if self.surface is not None:
             destroy(self.instance, self.surface, None)
             self.surface = None
-        surface = surface_factory(self.vk, self.instance)
+        surface = surface_factory.create(self.vk, self.instance)
         supports = self.instance_function("vkGetPhysicalDeviceSurfaceSupportKHR")
         if not supports(self.physical, self.queue_family, surface):
             destroy(self.instance, surface, None)
@@ -81,15 +90,28 @@ class ComputeDevice:
         self.surface = surface
 
 
-def xlib_surface_factory(display: int, window: int) -> SurfaceFactory:
-    """Make surfaces on an X11 window (Window.xlib_handles' values)."""
+def window_surface_factory(window: "Window") -> SurfaceFactory:
+    """Capture the handles of the current native drawable."""
+    if sys.platform == "win32":
+        module, view = window.win32_handles()
 
-    def create(vk: Any, instance: Any) -> Any:
+        def create_win32(vk: Any, instance: Any) -> Any:
+            create_surface = vk.vkGetInstanceProcAddr(instance, "vkCreateWin32SurfaceKHR")
+            info = vk.VkWin32SurfaceCreateInfoKHR(
+                hinstance=vk.ffi.cast("HINSTANCE", module), hwnd=vk.ffi.cast("HWND", view),
+            )
+            return create_surface(instance, info, None)
+
+        return SurfaceFactory("VK_KHR_win32_surface", create_win32)
+
+    display, view = window.xlib_handles()
+
+    def create_xlib(vk: Any, instance: Any) -> Any:
         create_surface = vk.vkGetInstanceProcAddr(instance, "vkCreateXlibSurfaceKHR")
-        info = vk.VkXlibSurfaceCreateInfoKHR(dpy=vk.ffi.cast("Display *", display), window=window)
+        info = vk.VkXlibSurfaceCreateInfoKHR(dpy=vk.ffi.cast("Display *", display), window=view)
         return create_surface(instance, info, None)
 
-    return create
+    return SurfaceFactory("VK_KHR_xlib_surface", create_xlib)
 
 
 def _queue_family(vk: Any, physical: Any, instance: Any, surface: Any) -> int | None:
@@ -124,7 +146,9 @@ def open_compute_device(
     with vulkan_errors(vk), ExitStack() as lifetime:
         api_version = vk.VK_MAKE_VERSION(1, 2, 0)
         app = vk.VkApplicationInfo(pApplicationName="Quake II", apiVersion=api_version)
-        instance_extensions = list(SURFACE_EXTENSIONS) if surface_factory else []
+        instance_extensions = (
+            [SURFACE_EXTENSION, surface_factory.extension] if surface_factory else []
+        )
         instance = vk.vkCreateInstance(
             vk.VkInstanceCreateInfo(
                 pApplicationInfo=app,
@@ -137,7 +161,7 @@ def open_compute_device(
         # the device's surface, which replace_surface may change
         opened: list[ComputeDevice] = []
         if surface_factory is not None:
-            surface = surface_factory(vk, instance)
+            surface = surface_factory.create(vk, instance)
             destroy_surface = vk.vkGetInstanceProcAddr(instance, "vkDestroySurfaceKHR")
 
             def destroy() -> None:

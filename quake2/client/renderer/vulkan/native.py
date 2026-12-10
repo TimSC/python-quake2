@@ -39,10 +39,11 @@ from quake2.client.renderer.vulkan.atmosphere import (
 from quake2.client.renderer.vulkan.buffer import Buffer, allocate_buffer
 from quake2.client.renderer.vulkan.device import (
     ComputeDevice,
+    SurfaceFactory,
     VulkanDeviceError,
     open_compute_device,
     vulkan_errors,
-    xlib_surface_factory,
+    window_surface_factory,
 )
 from quake2.client.renderer.vulkan.draw2d import WHITE, Draw2D
 from quake2.client.renderer.vulkan.effects import EffectSettings
@@ -639,7 +640,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             printing.error(ERR_FATAL, "R_InitContext() must not be called with NULL argument!")
             return False
         try:
-            surface_factory = xlib_surface_factory(*window.xlib_handles())
+            surface_factory = window_surface_factory(window)
             if self.device is None:
                 self._open_device(surface_factory)
             else:
@@ -654,7 +655,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         window.set_title(f"{protocol.APPNAME} {protocol.YQ2VERSION} - Vulkan")
         return True
 
-    def _open_device(self, surface_factory: Any) -> None:
+    def _open_device(self, surface_factory: SurfaceFactory) -> None:
         device = self.device_resources.enter_context(open_compute_device(surface_factory))
         self.device = device
         vk = device.vk
@@ -685,9 +686,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         assert device is not None and window is not None and sets is not None
         self._close_presentation()
         with vulkan_errors(device.vk):
-            # pyglet makes the X window again for fullscreen changes
+            # Pyglet may recreate the native drawable when fullscreen changes.
             if window.generation != self.surface_generation:
-                device.replace_surface(xlib_surface_factory(*window.xlib_handles()))
+                device.replace_surface(window_surface_factory(window))
                 self.surface_generation = window.generation
             assert self.samplers is not None
             self.presentation = Presentation(device, window, bool(self.cvars.r_vsync.value),
@@ -1366,7 +1367,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 self._make_presentation()
             except SwapchainOutOfDateError:
                 self._close_presentation()  # minimized: nothing is drawn
-            except VulkanDeviceError as error:
+            except (VulkanDeviceError, WindowError) as error:
                 printing.printf(f"vkpt: could not present to the window: {error}\n")
                 self._close_presentation()
         if self.presentation is not None:

@@ -1,5 +1,5 @@
 """The window system, over pyglet: displays and their modes, the game's
-window and its GL context (or, for the Vulkan renderer, its native X11
+window and its GL context (or, for the Vulkan renderer, its native window
 handles), the input events, the clipboard and the X11 gamma ramp.
 
 Yamagi's C does this with SDL 2; the behaviour kept from it is noted where
@@ -30,6 +30,7 @@ pyglet.options["shadow_window"] = False
 pyglet.options["debug_gl"] = False
 
 import pyglet.window  # noqa: E402 (after the options)
+from pyglet.display.base import Canvas  # noqa: E402
 from pyglet.window import key as pyglet_key  # noqa: E402
 from pyglet.window import mouse as pyglet_mouse  # noqa: E402
 
@@ -213,25 +214,46 @@ def _ask_not_to_focus(native: pyglet.window.Window) -> None:
                          ctypes.cast(value, ctypes.POINTER(ctypes.c_ubyte)), 1)
 
 
-class _NativeWindow(pyglet.window.Window):
-    """pyglet's window, queueing its events on the window system.
+class _Win32VulkanConfig(pyglet.gl.Config):
+    """Skip pyglet's GL pixel format selection for a Vulkan window."""
 
-    pyglet always makes a GL context with its windows. A Vulkan window
-    detaches it each time pyglet makes its X windows (at first, and again
-    when it changes to or from fullscreen), as NVIDIA's driver won't give a
-    swapchain for a window with a GL drawable. ``generation`` counts those
-    times: the renderer makes its surface again when it changes.
+    def is_complete(self) -> bool:
+        return True
+
+    def compatible(self, canvas: Canvas) -> bool:
+        return True
+
+
+class _Win32VulkanContext(pyglet.gl.Context):
+    """Keep pyglet's window lifecycle without setting a WGL pixel format."""
+
+    _context: None = None  # pyglet's Win32 window checks this for a WGL handle
+
+    def set_vsync(self, vsync: bool) -> None:
+        pass  # Vulkan's swapchain controls vsync.
+
+
+class _NativeWindow(pyglet.window.Window):
+    """Pyglet's window, queueing its events on the window system.
+
+    On X11, detach the GL context when pyglet creates the drawable so the
+    Vulkan driver can create a swapchain. On Win32, keep the drawable free
+    of a WGL pixel format, which Windows only allows setting once.
     """
 
     def __init__(self, system: "WindowSystem", vulkan: bool = False, **kwargs: Any) -> None:
         self._system = system
         self.vulkan = vulkan
         self.generation = 0
+        self._vulkan_win32 = vulkan and sys.platform == "win32"
+        if self._vulkan_win32:
+            config = _Win32VulkanConfig()
+            kwargs.update(config=config, context=_Win32VulkanContext(config))
         super().__init__(**kwargs)
 
     def _create(self) -> None:
         super()._create()  # type: ignore[misc]  # pyglet's platform window's
-        if self.vulkan:
+        if self.vulkan and not self._vulkan_win32:
             self.context.detach()
         self.generation += 1
 
@@ -414,6 +436,18 @@ class Window:
         if display is None or not view:
             raise WindowError("Vulkan presentation needs an X11 window")
         return ctypes.cast(display, ctypes.c_void_p).value or 0, int(view)
+
+    def win32_handles(self) -> tuple[int, int]:
+        """The module and client-area window handles for vkCreateWin32SurfaceKHR."""
+        view = getattr(self.native, "_view_hwnd", None)
+        if not view or not getattr(self.native, "_hwnd", None):
+            raise WindowError("Vulkan presentation needs a Win32 window")
+        from pyglet.libs.win32 import _kernel32
+
+        module = _kernel32.GetModuleHandleW(None)
+        if not module:
+            raise WindowError("Could not get the Win32 module handle for Vulkan presentation")
+        return int(module), int(view)
 
     # The GL context
 

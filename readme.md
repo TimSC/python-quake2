@@ -147,8 +147,8 @@ work in progress: what has been ported, and how it compares with Q2RTX, is in
   `VK_KHR_acceleration_structure`, `VK_KHR_deferred_host_operations` and
   `VK_KHR_ray_query` extensions (for example an NVIDIA RTX card, or an AMD
   RDNA 2 or later card with Mesa's RADV).
-- **An X11 session** (or XWayland): the renderer presents through an Xlib
-  surface.
+- **A Win32 window on Windows, or an X11 session on Linux** (XWayland
+  works too). The renderer uses the corresponding Vulkan window surface.
 - **The Python Vulkan binding:**
 
   ```
@@ -200,6 +200,18 @@ pack's path:
 ```
 env/bin/python main.py -datadir /path/to/quake2data/Data \
     +set vid_renderer vkpt +set rtx_media /path/to/q2rtx_media.pkz +map base1
+```
+
+On Windows, run these commands from the repo root in PowerShell with a
+Python 3.12 or later virtual environment. A cold world shader compile can
+take several minutes on some drivers. The timeout settings give the local
+client and server time to finish loading.
+
+```powershell
+.\venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-rtx.txt
+.\venv\Scripts\python.exe main.py -datadir C:\Dev\quake2data\Data `
+    +set vid_renderer vkpt +set rtx_media C:\Dev\quake2data\q2rtx_media.pkz `
+    +set timeout 600 +set cl_timeout 600 +map base1
 ```
 
 Both cvars are saved in the config, so later runs need only

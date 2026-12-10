@@ -214,10 +214,10 @@ it draws, gamma corrected by `vid_gamma` as GL3 does. The video menu
 offers it as **[Vulkan Path Tracer]**, with `rtx_intensity` and
 `rtx_scale` sliders. As Q2RTX's renderer does, it loads a model's `.md3`
 in place of its `.md2` where the game data has one (Q2RTX's media pack
-has the HD weapons and items). It needs an X11 window. Pyglet makes one
-under Wayland too, through XWayland, so Wayland needs no surface of its
-own. On Windows (no Win32 surface yet), or without a Vulkan ray-query
-driver, it fails to start and the client falls back to GL3:
+has the HD weapons and items). It presents to a Win32 window on Windows
+and an X11 window on Linux. Pyglet uses XWayland in Wayland sessions.
+When Vulkan presentation fails or the driver lacks ray-query support,
+the client falls back to GL3:
 
 ```sh
 env/bin/python main.py -datadir /path/to/quake2data/Data +set vid_renderer vkpt +map base1
@@ -2068,15 +2068,25 @@ done
     RCAS 4.53 against 4.89; before the LOD bias the port's TAAU was
     visibly softer. The timedemo (native size, idle machine): 20.7 fps,
     as before.
+- **Win32 presentation.** The Vulkan instance enables `VK_KHR_win32_surface`
+  and creates its surface on pyglet's client-area window. The Windows
+  Vulkan window skips WGL pixel format setup so Vulkan can own the drawable.
+  Startup and surface recreation use the same platform selection. On an
+  RTX 3090, the menu presented in windowed, desktop fullscreen and
+  exclusive fullscreen modes. The renderer captured screenshots after
+  `vid_restart` and after minimizing and restoring the exclusive window.
+  An injected Vulkan surface failure fell back to GL3 and drew a frame.
+  With the RTX media pack, `base1` rendered at 1920×1080 in exclusive
+  fullscreen. The driver's cold world shader compile outlasted the
+  default connection timeouts. The Windows launch example in the README
+  raises both for the local game. With those settings, `demo1.dm2` completed
+  689 frames at 13.1 fps at 640×480 with vsync off.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
   CPU side, our own compute shaders through ray queries (no ray-tracing
   pipeline). Each is checked against fixed views of the pinned Q2RTX
   build on DataRTX.
-  - *Platform.* A Win32 surface (`vkCreateWin32SurfaceKHR` from pyglet's
-    window handle), so `vkpt` starts on Windows; it falls back to GL3
-    there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
     1. The clouds' detail across the sun's disc (decided against, see
        above; the clouds, terrain, space views and sun presets are in). The sky polygons the
