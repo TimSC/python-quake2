@@ -215,6 +215,8 @@ class ServerMessageParser:
             ent.prev = EntityState()
             ent.prev.copy_from(state)  # so the lerp doesn't hurt anything
             ent.server_frame_created = cl.frame.server_frame
+            self.client.last_entity_id += 1
+            ent.id = self.client.last_entity_id
             teleported = state.event == EntityEvent.OTHER_TELEPORT
             start = state.origin if teleported else state.old_origin
             vectors.vector_copy(start, ent.prev.origin)

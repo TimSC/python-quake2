@@ -69,6 +69,12 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     // Q2RTX's blue noise (world.py's NOISE_ROW): its texels' offset in
     // texels[] and whether there is any.
     uvec4 blue_noise;
+    // The instances' motion (world.py's MOTION_ROW): where its rows start in
+    // surface_clusters[] and how many instances have them.
+    uvec4 instance_motion;
+    // Q2RTX's light_counts_history (world.py's LIGHT_COUNTS_ROW): where the
+    // last frame's light list lengths start in cluster_offsets[].
+    uvec4 light_counts;
     vec4 triangles[];
 };
 layout(std430, set = 0, binding = 3) readonly buffer Textures {
@@ -122,8 +128,12 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
 // emission.w the packed base reflectivity.
 // R_TRANSPARENT is the particles' layer, premultiplied, which goes over the
 // denoised colour.
+// R_MOTION is the surface's motion since the last frame, in the world;
+// R_GOD_RAYS the god rays of one pixel in each 2x2 block, which the denoiser
+// filters (god_ray_pixel).
 const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, R_TRANSPARENT = 14u;
-const uint FRAME_ROWS = 15u;
+const uint R_MOTION = 15u, R_GOD_RAYS = 16u;
+const uint FRAME_ROWS = 17u;
 
 // The tone curve's buffer: its meter keeps the adapted luminance's EV
 // (tone_curve.comp), which Q2RTX's particles are lit by.
@@ -244,8 +254,11 @@ vec4 reproject_history(uvec2 size, vec3 relative, vec4 guide, vec3 color,
     return history_sum / weight_sum;
 }
 
-float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 color,
-                         inout vec3 lighting, inout vec4 reflection, out float moment) {
+// point is where the surface was in the last frame; a surface that moved
+// (moved) is reprojected even when the camera stayed put.
+float accumulate_history(uint index, uvec2 size, vec3 point, bool moved, vec4 guide,
+                         vec3 color, inout vec3 lighting, inout vec4 reflection,
+                         out float moment) {
     float lum = luminance(lighting);
     moment = lum * lum;
     if (history_info.x == 0.0) {
@@ -255,7 +268,7 @@ float accumulate_history(uint index, uvec2 size, vec3 point, vec4 guide, vec3 co
     vec4 previous_light;
     vec4 prior_reflection = vec4(0.0);
     float limit = 63.0;
-    if (history_info.x == 2.0) {
+    if (history_info.x == 2.0 || moved) {
         previous_light = reproject_history(size, point - previous_origin.xyz, guide, color,
                                            reflection.w, previous_moment, prior_reflection);
         limit = 5.0;
@@ -355,6 +368,8 @@ vec3 extinction(int medium, float distance) {
 }
 
 int hit_instance = -1;  // the last hit's instance
+int hit_primitive = 0;  // and its triangle there, and where on it
+vec2 hit_barycentrics = vec2(0.0);
 
 vec2 surface_uv(int surface, vec3 point) {
     return vec2(dot(vec4(point, 1.0), triangles[surface + 1]),
@@ -658,6 +673,8 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     cone_footprint(surface, local_geometric, cone_width + cone_spread * distance,
                    abs(dot(geometric, direction)));
     vec2 barycentrics = rayQueryGetIntersectionBarycentricsEXT(query, true);
+    hit_primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+    hit_barycentrics = barycentrics;
     vec3 local_shading = vertex_normal(surface, barycentrics, local_geometric);
     normal = transform * mapped_normal(surface, local_point, local_shading, barycentrics);
     if (dot(geometric, direction) > 0.0) {
@@ -665,6 +682,39 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
         normal = -normal;
     }
     return surface;
+}
+
+// Where a point on an instance was in the last frame, as Q2RTX's motion
+// vectors find it: on an animated model, its triangle's corners in the last
+// frame (world.py's previous_corners), blended as the hit's; else the
+// instance's motion (instance_motion). Four rows per instance in
+// surface_clusters[]: the motion's three, then where the corners start
+// (-1 for none).
+vec3 previous_position(int instance, int primitive, vec2 barycentrics, vec3 point) {
+    if (instance < 0 || uint(instance) >= instance_motion.y) {
+        return point;
+    }
+    int row = int(instance_motion.x) + 16 * instance;
+    int corners = surface_clusters[row + 12];
+    if (corners >= 0) {
+        int corner = corners + 9 * primitive;
+        vec3 a = intBitsToFloat(ivec3(surface_clusters[corner], surface_clusters[corner + 1],
+                                      surface_clusters[corner + 2]));
+        vec3 b = intBitsToFloat(ivec3(surface_clusters[corner + 3], surface_clusters[corner + 4],
+                                      surface_clusters[corner + 5]));
+        vec3 c = intBitsToFloat(ivec3(surface_clusters[corner + 6], surface_clusters[corner + 7],
+                                      surface_clusters[corner + 8]));
+        return a * (1.0 - barycentrics.x - barycentrics.y) + b * barycentrics.x
+             + c * barycentrics.y;
+    }
+    vec4 x = intBitsToFloat(ivec4(surface_clusters[row], surface_clusters[row + 1],
+                                  surface_clusters[row + 2], surface_clusters[row + 3]));
+    vec4 y = intBitsToFloat(ivec4(surface_clusters[row + 4], surface_clusters[row + 5],
+                                  surface_clusters[row + 6], surface_clusters[row + 7]));
+    vec4 z = intBitsToFloat(ivec4(surface_clusters[row + 8], surface_clusters[row + 9],
+                                  surface_clusters[row + 10], surface_clusters[row + 11]));
+    vec4 homogeneous = vec4(point, 1.0);
+    return vec3(dot(x, homogeneous), dot(y, homogeneous), dot(z, homogeneous));
 }
 
 bool occluded(vec3 origin, vec3 direction, float limit) {
@@ -1025,7 +1075,28 @@ float light_adaptation(vec4 tail) {
     return tail.w != 0.0 ? adapted_luminance() : 1.0;
 }
 
-float light_mass(int row, vec3 point, vec3 normal) {
+// Q2RTX's specular lobe for choosing lights (path_tracer_rgen.h): the view
+// direction (towards the surface), RoughnessSquareToSpecPower's exponent,
+// the lobe's scale and how much it weighs (0: the lights are chosen by
+// their solid angle alone).
+struct Lobe {
+    vec3 view;
+    float exponent;
+    float scale;
+    float weight;
+};
+
+const Lobe NO_LOBE = Lobe(vec3(0.0), 1.0, 1.0, 0.0);
+
+// A lobe for a roughness, weighed as Q2RTX's highest phong_weight: no light
+// is left out of the choice, so the lobe changes the noise, not the mean.
+Lobe specular_lobe(vec3 view, float roughness) {
+    float alpha = roughness * roughness;
+    return Lobe(-view, max(0.01, 2.0 / (alpha * alpha + 1e-4) - 2.0),
+                min(100.0, 1.0 / (3.1415927 * alpha * alpha)), 0.9);
+}
+
+float light_mass(int row, vec3 point, vec3 normal, Lobe lobe) {
     vec3 a = light_polygons[row].xyz - point;
     vec3 b = light_polygons[row + 1].xyz - point;
     vec3 c = light_polygons[row + 2].xyz - point;
@@ -1035,18 +1106,26 @@ float light_mass(int row, vec3 point, vec3 normal) {
     if (dot(cross(b - a, c - a), a) >= 0.0) {
         return 0.0;
     }
+    // Q2RTX's spherical_tri_area: the lobe towards the triangle's centre
+    float brdf = 1.0;
+    if (lobe.weight > 0.0) {
+        vec3 towards = normalize(a + b + c);
+        vec3 half_vector = normalize(towards - lobe.view);
+        float specular = pow(max(0.0, dot(half_vector, normal)), lobe.exponent) * lobe.scale;
+        brdf = mix(1.0, specular, lobe.weight);
+    }
     vec4 tail = light_polygons[row + 3];
     float solid_angle = polygon_solid_angle(light_directions(row, point));
     // Q2RTX weighs a sky light by the physical sky's luminance, held between
     // pt_min_log_sky_luminance and pt_max_log_sky_luminance (bounce_settings.z;
     // 0 for the sky box, whose lights count as luminance 1)
     float strength = tail.y < 0.0 && bounce_settings.z > 0.0 ? bounce_settings.z : abs(tail.y);
-    return max(0.0, solid_angle - 1e-5) * strength * polygon_style(tail, gradient_sample)
+    return max(0.0, solid_angle - 1e-5) * brdf * strength * polygon_style(tail, gradient_sample)
            * light_adaptation(tail);
 }
 
 // solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.
-vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
+vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, Lobe lobe,
                           inout uint seed, out vec3 direction, out bool sky_light,
                           out float solid_angle) {
     direction = normal;
@@ -1057,21 +1136,28 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
     }
     int first = cluster_offsets[cluster];
     int end = cluster_offsets[cluster + 1];
-    if (end <= first) {
+    // A gradient sample partitions the list by its length in the last
+    // frame, whose choice it replays, as Q2RTX's light_counts_history: a
+    // model light coming or going doesn't change what the others are
+    // chosen by. It reads no further than the list's end.
+    int listed = gradient_sample ? cluster_offsets[int(light_counts.x) + cluster] : end - first;
+    if (listed <= 0) {
         return vec3(0.0);
     }
 
     // Q2RTX chooses an interleaved partition and evaluates at most eight lights.
     const int limit = 8;
-    int partitions = (end - first + limit - 1) / limit;
+    int partitions = (listed + limit - 1) / limit;
     float choice = sample_random(seed) * float(partitions);
-    first += min(int(choice), partitions - 1);
+    int part = min(int(choice), partitions - 1);
+    first += part;
     float masses[limit];
     float mass = 0.0;
-    int count = min(limit, (end - first + partitions - 1) / partitions);
+    int count = min(limit, (listed - part + partitions - 1) / partitions);
     for (int i = 0; i < count; i++) {
-        int row = light_list[first + i * partitions] * LIGHT_POLY_VEC4S;
-        masses[i] = light_mass(row, point, normal);
+        int index = first + i * partitions;
+        masses[i] = index < end
+            ? light_mass(light_list[index] * LIGHT_POLY_VEC4S, point, normal, lobe) : 0.0;
         mass += masses[i];
     }
     if (mass <= 0.0) {
@@ -1132,7 +1218,7 @@ vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int cluster, inou
     vec3 direction;
     bool sky_light;
     float solid_angle;
-    vec3 incident = sample_polygon_light(point, normal, geometric, cluster, seed,
+    vec3 incident = sample_polygon_light(point, normal, geometric, cluster, NO_LOBE, seed,
                                          direction, sky_light, solid_angle);
     return incident * max(0.0, dot(normal, direction)) / 3.1415927;
 }
@@ -1339,7 +1425,8 @@ vec3 specular_polygon_lighting(int cluster, vec3 point, vec3 normal, vec3 geomet
     vec3 direction;
     bool sky_light;
     float solid_angle;
-    vec3 incident = sample_polygon_light(point, normal, geometric, cluster, seed,
+    vec3 incident = sample_polygon_light(point, normal, geometric, cluster,
+                                         specular_lobe(view, roughness), seed,
                                          direction, sky_light, solid_angle);
     float no_l = dot(normal, direction);
     if (no_l <= 0.0 || !any(greaterThan(incident, vec3(0.0)))) {
@@ -2293,6 +2380,18 @@ const int GOD_RAY_STEPS = 160;
 // sun up in a shadow map; here a ray towards the sun does. Q2RTX blurs
 // the result a little and adds it after the denoiser; here it joins the
 // emission, which the denoiser leaves as it is.
+// The pixel of its 2x2 block that traces the god rays: Q2RTX's
+// GetRotatedGridOffset, which takes a different corner in neighbouring
+// blocks.
+ivec2 god_ray_offset(ivec2 block) {
+    return ivec2(block.y & 1, 1 - (block.x & 1));
+}
+
+bool god_ray_pixel(ivec2 pixel) {
+    ivec2 block = pixel >> 1;
+    return pixel == block * 2 + god_ray_offset(block);
+}
+
 vec3 god_rays(vec3 origin, vec3 direction, float distance, vec3 throughput, int medium,
               inout uint seed) {
     float intensity = god_rays_settings[0].w;
@@ -2437,6 +2536,11 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         surface = trace(path.origin, path.direction, 16384.0, mask, distance, local_point,
                         normal, geometric, cluster);
     }
+    // The camera ray's own hit moves with its instance; a surface seen
+    // through glass or water, or in a mirror, is taken to stay put.
+    int moving_instance = surface >= 0 && bounce == 0 ? hit_instance : -1;
+    int moving_primitive = hit_primitive;
+    vec2 moving_barycentrics = hit_barycentrics;
     if (expected_distance > 0.0 && (surface < 0 ||
             abs(path.travelled - expected_distance) > max(1.0, 0.015 * expected_distance))) {
         return false;
@@ -2465,8 +2569,11 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     vec2 indirect_chroma = vec2(0.0);
     float depth_scale = 0.0;
     surface_f0 = vec3(0.04);
+    vec3 motion = vec3(0.0);
     if (surface >= 0) {
         point = path.origin + direction * distance;
+        motion = previous_position(moving_instance, moving_primitive, moving_barycentrics,
+                                   point) - point;
         if (bounce == 0) {
             camera_footprint(surface, ray, distance, geometric, size);
         }
@@ -2506,18 +2613,27 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         surface_f0 = reflectivity;
         emission += path.side_weight * path.side.emission;
     }
-    if (!gradient_sample) {
+    // With the denoiser, Q2RTX traces the god rays at half the resolution,
+    // and its filter spreads them over the others (asvgf.comp's
+    // filtered_god_rays).
+    vec3 god_light = vec3(0.0);
+    if (!gradient_sample && (!denoise || god_ray_pixel(ivec2(pixel)))) {
         // Their own seed: the history keeps the seed the pixel started
         // with, which A-SVGF's gradient samples reuse to repeat its lighting.
         uint god_ray_seed = seed ^ 0x9e3779b9u;
-        emission += god_rays(path.origin, direction, segment, segment_throughput, path.medium,
+        god_light = god_rays(path.origin, direction, segment, segment_throughput, path.medium,
                              god_ray_seed);
+    }
+    if (!denoise) {
+        emission += god_light;
+    } else if (!gradient_sample) {
+        reflection_history[R_GOD_RAYS * image_pixels + index] = vec4(god_light, 0.0);
     }
     float moment = luminance(lighting) * luminance(lighting);
     float history_count = 1.0;
     if (!denoise) {
-        history_count = accumulate_history(index, size, point, guide, color, lighting,
-                                           reflection, moment);
+        history_count = accumulate_history(index, size, point + motion, motion != vec3(0.0),
+                                           guide, color, lighting, reflection, moment);
         // Without the denoiser the particles go over the sample here: what
         // they hide is dimmed and they add their own light. The reflection
         // is left as it is, as the next frame's history.
@@ -2543,6 +2659,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         reflection_history[R_NORMAL * image_pixels + index] =
             vec4(surface >= 0 ? normal : vec3(0.0), expected_distance > 0.0 ? 1.0 : 0.0);
         reflection_history[R_TRANSPARENT * image_pixels + index] = effects;
+        reflection_history[R_MOTION * image_pixels + index] = vec4(motion, 0.0);
     }
     if (denoise || SPECULAR_PIPELINE) {
         // Reflection data follows diffuse history only for maps with specular

@@ -350,6 +350,7 @@ class FrameEntities:
             if s1.number < 0 or s1.number >= len(self.client.entities):
                 continue
             cent = self.client.entities[s1.number]
+            ent.id = cent.id + scene.RESERVED_ENTITY_IDS
 
             ent.frame = animation_frame(s1.effects, s1.frame, cl.time)
             effects, renderfx = powerup_shells(s1.effects, s1.renderfx)
@@ -446,6 +447,7 @@ class FrameEntities:
             # frame 0: the weapon just changed, so no lerp from the old one
             gun.oldframe = 0 if gun.frame == 0 else ops.gunframe
         gun.flags = RF_MINLIGHT | RF_DEPTHHACK | RF_WEAPONMODEL
+        gun.id = scene.VIEW_WEAPON_ID
         gun.backlerp = 1.0 - lerp
         gun.oldorigin[:] = gun.origin  # no lerp at all
         self.client.scene.add_entity(gun)

@@ -36,6 +36,11 @@ SHELL_WHITE_COLOR = 0xD7
 
 ENTITY_FLAGS = 68
 
+# Q2RTX's reserved entity ids (RESERVED_ENTITIY_GUN and _COUNT): the view
+# weapon's, and the offset of the packet entities' ids past them.
+VIEW_WEAPON_ID = 1
+RESERVED_ENTITY_IDS = 3
+
 
 def _vec(size: int = 3) -> np.ndarray:
     return np.zeros(size, dtype=np.float32)
@@ -58,6 +63,10 @@ class Entity:
     alpha: float = 1.0  # only with RF_TRANSLUCENT
     skin: Any = None  # None: the model's own
     flags: int = 0
+    # Q2RTX's entity id: the same thing keeps it from frame to frame, so a
+    # path tracer finds where it was in the last frame (its motion vectors).
+    # 0 for none (temporary entities); the view weapon's is VIEW_WEAPON_ID.
+    id: int = 0
 
     def copy(self) -> "Entity":
         """As the C's struct assignment: the vectors copied, the model and skin shared."""

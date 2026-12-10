@@ -73,6 +73,9 @@ class ClientEntity:
     trail_count: int = 0  # for the diminishing grenade trails
     lerp_origin: np.ndarray = field(default_factory=_vec3)  # for trails
     fly_stop_time: int = 0
+    # Q2RTX's centity id: a new one each time the entity starts fresh, for
+    # the renderer's entity ids (scene.Entity.id)
+    id: int = 0
 
 
 @dataclass(slots=True)

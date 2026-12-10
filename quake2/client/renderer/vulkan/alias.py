@@ -96,6 +96,20 @@ class AliasShadow:
     # The view weapon drawn for the left hand: its vertices are mirrored,
     # which turns its triangles' winding round.
     mirrored: bool = False
+    # Where the pose was in the last frame, for the motion vectors: Q2RTX's
+    # entity hash (the scene entity's id, its model and the mesh part), or
+    # None for an entity without an id.
+    motion_key: tuple[int, int, int] | None = None
+    # The affine (3x4) that places the vertices in the world, when it isn't
+    # the transform: the view weapon's, whose world positions are its
+    # vertices (view_weapon_pose).
+    placement: np.ndarray | None = None
+
+    def world_placement(self) -> np.ndarray:
+        """The affine (3x4) that places the pose's vertices in the world."""
+        if self.placement is not None:
+            return self.placement
+        return np.asarray(self.transform, dtype=np.float64)
 
 
 # A surface record's rows (world.comp's SURFACE_VECTORS): the normal and
@@ -172,9 +186,14 @@ def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: 
     if mirror:
         scale_x = -scale_x
     relative = points - origin
-    points = (origin + np.outer(relative @ forward, forward)
-              + np.outer(relative @ right * scale_x, right)
-              + np.outer(relative @ up * scale_y, up))
+    # the view-space scaling, as a matrix on the vectors from the eye
+    view_scale = (np.outer(forward, forward) + scale_x * np.outer(right, right)
+                  + scale_y * np.outer(up, up))
+    points = origin + relative @ view_scale.T
+    # the whole of it as one affine on the model's vertices, for the motion
+    # vectors
+    linear = view_scale @ matrix[:, :3] * VIEW_WEAPON_SCALE
+    pose.placement = np.column_stack((linear, view_scale @ (matrix[:, 3] - origin) + origin))
     pose.vertices = points.astype("<f4").tobytes()
     if pose.normals is not None:
         # normals go through the inverse transpose of the view-space scaling

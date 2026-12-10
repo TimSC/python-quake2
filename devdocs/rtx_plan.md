@@ -907,7 +907,7 @@ done
     lists would not fit it warns with Q2RTX's message and the caller keeps
     the static lists (Q2RTX's `copy_bsp_lights` fallback), and a light
     whose cluster is out of range joins no list. Q2RTX's light-count
-    history ring is not ported yet. `world.py` runs it per frame:
+    history came later (see "Light-count history"). `world.py` runs it per frame:
     `_model_lights` extracts the emissive skins under Q2RTX's gating (an
     `is_light` material with a non-zero emissive colour, no multi-frame or
     skeletal models, capped at `MAX_MODEL_LIGHTS`), `_emissive_light_stats`
@@ -1921,6 +1921,74 @@ done
   64.9 against 62.2, lab 19.9 against 19.7, with the same colours. mine1's
   spawns differ between the two (Q2RTX's player lands hurt, elsewhere), so
   it compares nothing.
+- **Motion vectors.** Q2RTX reprojects its history by each pixel's
+  motion, from each instance's transform in the last frame
+  (`transform_prev`, matched by an entity hash of the scene entity's id,
+  its model and the mesh). The port's denoiser and TAA projected the
+  surface point into the last camera, so a model moving across the
+  screen (the view weapon while turning) dragged the history behind it.
+  Now the client gives each entity an id, as Q2RTX's `centity_t.id` (a new
+  one each time the entity starts afresh; the gun's is 1); the tracer
+  keeps each instance's placement by that hash (a brush model's by its
+  name; the view weapon's is the affine of `view_weapon_pose`) and writes
+  each instance's motion, the affine from this frame's world point to the
+  last's (`instance_motion`), after the clusters in `surface_clusters`.
+  `world.comp` moves the camera ray's hit back by it and keeps the
+  difference in a new frame row (`R_MOTION`), which A-SVGF's
+  `previous_raster` and the TAA's `screen_motion` add. A model's
+  animation moves its points too, as Q2RTX's (which keeps each vertex's
+  last position): when a pose's world vertices change, the tracer writes
+  where its triangles' corners were in the last frame (`previous_corners`,
+  after the motion rows, up to a million floats), the instance's fourth
+  motion row says where, and `world.comp` blends them by the hit's
+  barycentrics. A surface seen through glass or in a mirror is taken to
+  stay put. Checked on base1 turning with `+right` and `+left`, and
+  firing while turning: the weapon stays as sharp as Q2RTX's, mid-recoil
+  too. The timedemo doesn't slow (vkpt, demo1: 21.3 fps with the
+  instances' motion, 21.2 with the corners).
+- **Light-count history.** Q2RTX keeps each frame's light list lengths
+  (`light_counts_history`), and a gradient sample, which replays the last
+  frame's random numbers, partitions its cluster's list by the length the
+  last frame had (`light_lists.h`): a model light coming or going then
+  doesn't change which of the others the replay chooses, which would read
+  as a change in the lighting and drop the history. The port rebuilds
+  the lists when the model lights change; the tracer now keeps the last
+  frame's lengths after the offsets in `cluster_offsets` (their start in
+  `LIGHT_COUNTS_ROW`), and `sample_polygon_light` partitions a gradient
+  sample's list by them, reading no further than the list's end (Q2RTX
+  reads on into the next cluster's). Checked on base1 firing the blaster.
+- **The sun's disc behind the clouds (decided).** Q2RTX draws the disc
+  into its sky and the clouds over it, so the clouds' structure shows
+  across the disc. The port draws the disc apart, in a colour already
+  dimmed by the clouds' average over the disc (see "The physical sky's
+  clouds and mountains"), so it is as bright on average; what's missing
+  is the clouds' detail across a disc about a degree wide, which isn't
+  worth a pass.
+- **The specular lobe in the light choice.** Q2RTX weighs each light's
+  chance by its solid angle and the surface's Phong lobe towards the
+  light's centre (`spherical_tri_area`, with `RoughnessSquareToSpecPower`,
+  mixed in by `phong_weight`, at most 0.9), as one sample serves both its
+  diffuse and specular light. The port samples a light for each apart;
+  its specular sample now chooses by the lobe (`Lobe`, `specular_lobe`),
+  weighed 0.9 so that no light is left out, and its diffuse sample by
+  the solid angle alone, as before. The mean doesn't move (base1's spawn
+  without the denoiser: 42.8 against 42.7 of 255), and there it shows no
+  measurable change in noise: its surfaces are rough, with few lights in
+  their highlights. The timedemo doesn't slow (21.0 fps).
+- **The god rays' filter.** Q2RTX marches its god rays at half the
+  resolution, one pixel of each 2x2 block on a rotated grid
+  (`GetRotatedGridOffset`), and `god_rays_filter.comp` spreads them over
+  the rest with a 5x5 filter of those blocks within the pixel's field,
+  weighed by depth and distance, and adds them to the transparent layer.
+  The port marched at every pixel and added the result to the emission
+  unfiltered, which left it speckled. With the denoiser it now does as
+  Q2RTX's: `world.comp` marches at the grid's pixel (`god_ray_pixel`) and
+  keeps the result in a frame row of its own (`R_GOD_RAYS`), and A-SVGF's
+  composite adds it through the filter (`filtered_god_rays`) to the
+  transparent layer. Without the denoiser every pixel marches, as before.
+  Checked in base1's courtyard with `gr_intensity 100`: the haze is as
+  smooth as Q2RTX's, and as bright as before (2 to 4 of 255 above Q2RTX's).
+  The timedemo doesn't slow (21.0 fps).
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -1931,8 +1999,8 @@ done
     window handle), so `vkpt` starts on Windows; it falls back to GL3
     there today. Wayland needs nothing: pyglet runs on XWayland.
   - *Physical sky and sun presets.*
-    1. The clouds' cover of the sun's disc (the clouds, terrain, space
-       views and sun presets are in, see above). The sky polygons the
+    1. The clouds' detail across the sun's disc (decided against, see
+       above; the clouds, terrain, space views and sun presets are in). The sky polygons the
        pack adds to some maps (`maps/sky/*.obj`) are in, see above.
     2. The per-map settings in `maps/*.cfg`: the cfg files run at map
        load, and the cvars the shipped ones set (`physical_sky_space`,
@@ -1941,11 +2009,9 @@ done
     - Model lights are extracted, instanced and injected into the
       per-cluster lists, and the sky openings are area lights, weighed
       by the physical sky's luminance (see the progress entries above).
-    - What remains is Q2RTX's light-count history (which lets the shader
-      keep sampling a stable list while the counts change), its
-      spherical-triangle-area light mass with `pdfw` MIS weighting, and
-      brute-force sampling when the lists overflow -- these land with the
-      path-tracing increment.
+    - What remains is Q2RTX's spherical-triangle-area light mass with
+      `pdfw` MIS weighting, and brute-force sampling when the lists
+      overflow -- these land with the path-tracing increment.
   - *Materials.*
     - The other kinds' looks: LAVA traces opaque. CHROME, SCREEN and
       CAMERA are in (see above).
@@ -1980,14 +2046,14 @@ done
       are lit by no geometry here.
     The raster pass stays for the 2D UI and the view weapon's depth.
   - *Path tracing.* The bounces are in (see "Bounce sampling" above).
-    What remains lowers noise, not the mean: Q2RTX's light-sampling
-    refinements (`light_lists.h`), namely the shadowing statistics that
-    sample less the lights a surface rarely sees (`pt_light_stats`, on by
-    default), the light mass weighed by the specular lobe
-    (`spherical_tri_area`'s Phong terms), and the light-count history for
-    gradient samples.
+    What remains lowers noise, not the mean: Q2RTX's shadowing
+    statistics that sample less the lights a surface rarely sees
+    (`pt_light_stats`, on by default; `light_lists.h`). The light-count
+    history and the specular lobe in the light choice are in (see
+    above).
   - *Denoising and upscaling.*
-    - A-SVGF is ported (see above), less per-object motion vectors.
+    - A-SVGF is ported (see above), with motion vectors (see "Motion
+      vectors").
     - Q2RTX's TAAU and FSR 1.0 (`fsr.c`, `fsr_*.comp`) for rendering
       below the window's size, where `rtx_upscale` is a simple stand-in;
       the TAA at the window's size is in (see above). FSR is off by
@@ -2000,7 +2066,7 @@ done
       `tone_mapping_*.comp` are ported (see "Adaptive tone curve" above).
       The native bloom pass currently runs before temporal upscaling and
       raster overlays.
-    - God rays are in (see above), without their blur.
+    - God rays are in, with their filter (see above).
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
     names, when it lands and only once it works to Q2RTX's meaning: the
     same range, default and archive flag. That means `sun_*` and

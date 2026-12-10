@@ -122,6 +122,8 @@ class Client:
         self.persistent = state.ClientStatic()
         self.cvars: context.ClientCvars = None  # type: ignore[assignment]  # made by cl_main.init
         self.entities: list[state.ClientEntity] = []  # by number, grown by alloc_entity
+        # the last id given to an entity that started fresh (ClientEntity.id)
+        self.last_entity_id = 0
         # the entities of the last frames, for deltas
         self.parse_entities = [EntityState()
                                for _ in range(state.MAX_PARSE_ENTITIES)]

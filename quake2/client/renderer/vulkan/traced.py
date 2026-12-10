@@ -424,7 +424,9 @@ class TracedWorld:
             )
             if is_weapon and not primary:
                 continue
-            for pose, skin in pieces:
+            for part, (pose, skin) in enumerate(pieces):
+                if entity.id:
+                    pose.motion_key = (entity.id, id(model), part)
                 # GL3 uses skin RGB for opaque MD2s even when a PCX
                 # palette contains transparent padding.
                 if color_mode and skin is not self.notexture:

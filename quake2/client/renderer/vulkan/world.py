@@ -2,7 +2,7 @@
 
 import math
 import struct
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import astuple, dataclass, field
 from enum import IntEnum
@@ -147,7 +147,14 @@ FOG_ROW = EFFECTS_ROW + 2
 # Q2RTX's blue noise (blue_noise.py): its texels' offset in the atlas and
 # whether there is any, as uint bits
 NOISE_ROW = FOG_ROW + MAX_FOG_VOLUMES * FOG_VOLUME_ROWS
-FRAME_ROWS = NOISE_ROW + 1
+# The instances' motion (see instance_motion): where its rows start in
+# world.comp's surface_clusters[] and how many instances have one, as uint
+# bits
+MOTION_ROW = NOISE_ROW + 1
+# Q2RTX's light_counts_history: where the last frame's light list lengths
+# start in world.comp's cluster_offsets[], as uint bits
+LIGHT_COUNTS_ROW = MOTION_ROW + 1
+FRAME_ROWS = LIGHT_COUNTS_ROW + 1
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -156,9 +163,9 @@ SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-# With the denoiser, each traced frame keeps fifteen vec4 rows per pixel (see
-# asvgf.comp), then one vec4 per 3x3 gradient stratum.
-DENOISE_FRAME_BYTES_PER_PIXEL = 15 * 16
+# With the denoiser, each traced frame keeps seventeen vec4 rows per pixel
+# (see asvgf.comp), then one vec4 per 3x3 gradient stratum.
+DENOISE_FRAME_BYTES_PER_PIXEL = 17 * 16
 DENOISE_STRATUM_BYTES = 16
 # The denoiser's own images: four vec4 rows per pixel and five per stratum.
 DENOISE_SCRATCH_BYTES_PER_PIXEL = 4 * 16
@@ -911,6 +918,60 @@ def _history_mode(
     return HistoryMode.REPROJECT
 
 
+# An instance's key for finding it in the last frame (Q2RTX's entity hash:
+# a model's AliasShadow.motion_key, a brush model's name; None for none),
+# and the affine (3x4) that places its vertices in the world.
+Placement = tuple[Hashable | None, np.ndarray]
+IDENTITY_PLACEMENT = np.eye(3, 4)
+# an instance's motion rows: a 3x4 affine of float32, then where its
+# triangles' corners were in the last frame (previous_corners), as an int
+# index in world.comp's surface_clusters[] (-1 for none)
+MOTION_BYTES = 4 * 16
+# the room for the models' last corners, in floats
+CORNER_CAPACITY = 1 << 20
+
+
+def world_vertices(pose: AliasShadow) -> np.ndarray:
+    """A pose's vertices in the world (float32)."""
+    local = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    transform = np.asarray(pose.transform, dtype=np.float32)
+    return local @ transform[:, :3].T + transform[:, 3]
+
+
+def previous_corners(
+    pose: AliasShadow, vertices: np.ndarray, previous: np.ndarray | None,
+) -> np.ndarray | None:
+    """Where the pose's triangles' corners were in the last frame (t, 3, 3),
+    in the world, from its last vertices: Q2RTX's motion vectors move an
+    animated model's points with its vertices (its prim_offset_prev_pose).
+    None where the last frame hadn't the pose, or its vertices didn't move,
+    which the instance's affine motion covers."""
+    if previous is None or previous.shape != vertices.shape or np.array_equal(
+            previous, vertices):
+        return None
+    corners: np.ndarray = previous[pose.mesh.indices]
+    return corners
+
+
+def instance_motion(
+    placements: Sequence[Placement], previous: Mapping[Hashable, np.ndarray],
+) -> np.ndarray:
+    """Each instance's motion (n, 3, 4 float32): the affine that takes a
+    point on it in this frame to where that point was in the last, as
+    Q2RTX's motion vectors find it from each instance's transform_prev. An
+    instance the last frame hadn't stays put. A model's animation moves its
+    vertices too (see previous_corners)."""
+    motion = np.tile(IDENTITY_PLACEMENT, (len(placements), 1, 1))
+    for index, (key, placement) in enumerate(placements):
+        before = previous.get(key) if key is not None else None
+        if before is None:
+            continue
+        linear = before[:, :3] @ np.linalg.inv(placement[:, :3])
+        motion[index, :, :3] = linear
+        motion[index, :, 3] = before[:, 3] - linear @ placement[:, 3]
+    return motion.astype("<f4")
+
+
 @dataclass(slots=True)
 class BrushInstance:
     """Inline BSP model name, its Vulkan row-major transform, and its
@@ -1280,6 +1341,12 @@ class WorldTracer:
             cluster_bytes += triangle_clusters(
                 bsp, transparent_world.positions, transparent_world.indices
             ).astype("<i4").tobytes()
+        # then each instance's motion, three rows of floats
+        self.instance_motion_start = (len(cluster_bytes) - 4) // 4
+        cluster_bytes += bytes(MOTION_BYTES * instance_capacity)
+        # and the models' corners in the last frame (previous_corners)
+        self.corner_start = (len(cluster_bytes) - 4) // 4
+        cluster_bytes += bytes(4 * CORNER_CAPACITY)
         cluster_capacity = len(cluster_bytes)
         self.properties = device.vk.vkGetPhysicalDeviceProperties(device.physical)
         if (
@@ -1383,6 +1450,12 @@ class WorldTracer:
         self.brush_clusters = list(self.static_clusters)
         self.previous_instances: bytes | None = None
         self.previous_instance_clusters = b""
+        # the instances' placements (instance_motion) in the last frame and
+        # their motion rows in this one
+        self.previous_placements: dict[Hashable, np.ndarray] = {}
+        self.previous_vertices: dict[Hashable, np.ndarray] = {}
+        self.instance_motion_rows = b""
+        self.motion_count = 0
         self.load_skin = load_skin
         self.overrides = overrides
         self.skin_layouts: dict[str, AliasTexture | None] = {}
@@ -1430,7 +1503,14 @@ class WorldTracer:
         self.light_polygons = self._upload(
             lifetime, polygon_bytes, MAX_MODEL_LIGHTS * LIGHT_POLY_VEC4S * 16
         )
-        self.cluster_offsets = self._upload(lifetime, offset_bytes)
+        # then the last frame's list lengths (Q2RTX's light_counts_history):
+        # the denoiser's gradient samples replay the last frame's choice of
+        # light, which its lengths set
+        self.light_count_start = len(lists.offsets)
+        self.list_lengths = np.diff(lists.offsets).astype("<i4")
+        self.cluster_offsets = self._upload(
+            lifetime, offset_bytes + self.list_lengths.tobytes())
+        self.written_lengths = self.list_lengths
         self.light_list = self._upload(lifetime, list_bytes, MAX_LIGHT_LIST_NODES * 4)
         self.surface_clusters = self._upload(lifetime, cluster_bytes)
         shaders = Path(__file__).parent / "shaders"
@@ -1793,6 +1873,7 @@ class WorldTracer:
             offsets, list_data = self.static_light_offsets, self.static_light_list
         else:
             offsets, list_data = result
+        self.list_lengths = np.diff(offsets).astype("<i4")
         with self.cluster_offsets.mapped() as mapped:
             mapped[: offsets.nbytes] = offsets.tobytes()
         with self.light_list.mapped() as mapped:
@@ -1819,6 +1900,15 @@ class WorldTracer:
                 mapped[start : start + rows.nbytes] = rows.tobytes()
         return True
 
+    def _write_last_lengths(self, lengths: np.ndarray) -> None:
+        """Keep the last frame's light list lengths after the offsets."""
+        if np.array_equal(lengths, self.written_lengths):
+            return
+        start = 4 * self.light_count_start
+        with self.cluster_offsets.mapped() as mapped:
+            mapped[start:start + lengths.nbytes] = lengths.tobytes()
+        self.written_lengths = lengths
+
     def _close_alias_geometry(self) -> None:
         for geometry in (*self.alias_geometry.values(), *self.retired_aliases):
             geometry.resources.close()
@@ -1828,11 +1918,13 @@ class WorldTracer:
     def _alias_data(
         self,
         aliases: Sequence[AliasShadow],
-    ) -> tuple[bytes, tuple[AccelerationBuild, ...], list[int]]:
+    ) -> tuple[bytes, tuple[AccelerationBuild, ...], list[int], list[AliasShadow]]:
+        """The models' instances, the builds that changed, and each
+        instance's cluster and pose."""
         self.primary_aliases.clear()
         if not aliases:
             self.alias_surface_data = b""
-            return b"", (), []
+            return b"", (), [], []
         keys = [(id(pose.mesh), pose.vertices) for pose in aliases]
         requested = set(keys)
         available: dict[int, list[tuple[int, bytes]]] = {}
@@ -1841,6 +1933,7 @@ class WorldTracer:
 
         instances = []
         clusters: list[int] = []
+        instance_poses: list[AliasShadow] = []
         changed = []
         surface_blocks = []
         surface_offsets: dict[tuple[tuple[int, bytes], str, float | None, int], int] = {}
@@ -1859,6 +1952,7 @@ class WorldTracer:
                         continue
                 self.alias_geometry[key] = geometry
                 changed.append(geometry.build)
+            instance_poses.append(pose)
             if not pose.skin:
                 instances.append(geometry.instance(self.device, pose))
                 clusters.append(-1)
@@ -1904,7 +1998,7 @@ class WorldTracer:
                     start = self.static_world_bytes
                     mapped[start : start + len(surface_data)] = surface_data
             self.alias_surface_data = surface_data
-        return b"".join(instances), tuple(changed), clusters
+        return b"".join(instances), tuple(changed), clusters, instance_poses
 
     def _animate_textures(self, time: float, brushes: Sequence[BrushInstance]) -> None:
         """Write the records of the animated textures whose frame changed:
@@ -1997,13 +2091,62 @@ class WorldTracer:
             self.previous_brushes = key
         return self.brush_data
 
+    def _update_motion(
+        self, brushes: Sequence[BrushInstance], alias_poses: Sequence[AliasShadow],
+    ) -> None:
+        """Write each instance's motion since the last frame, in the order
+        of the instances: the world's, the brush models' and the models';
+        and where the models' moving corners were."""
+        placements: list[Placement] = [(None, IDENTITY_PLACEMENT)] * len(self.static_clusters)
+        for brush in brushes:
+            placement = np.asarray(brush.transform, dtype=np.float64)
+            placements += [(brush.name, placement)] * len(self.brush_models.get(brush.name, ()))
+        first_alias = len(placements)
+        placements += [(pose.motion_key, pose.world_placement()) for pose in alias_poses]
+        rows = np.zeros((len(placements), 4, 4), dtype="<f4")
+        rows[:, :3] = instance_motion(placements, self.previous_placements)
+        corner_rows = rows[:, 3, 0].view("<i4")
+        corner_rows[:] = -1
+        self.previous_placements = {key: placement for key, placement in placements
+                                    if key is not None}
+        blocks = []
+        used = 0
+        vertices_by_key: dict[Hashable, np.ndarray] = {}
+        for index, pose in enumerate(alias_poses, start=first_alias):
+            if pose.motion_key is None:
+                continue
+            vertices = world_vertices(pose)
+            corners = previous_corners(
+                pose, vertices, self.previous_vertices.get(pose.motion_key))
+            vertices_by_key[pose.motion_key] = vertices
+            if corners is None or used + corners.size > CORNER_CAPACITY:
+                continue
+            corner_rows[index] = self.corner_start + used
+            blocks.append(corners.astype("<f4", copy=False).reshape(-1))
+            used += corners.size
+        self.previous_vertices = vertices_by_key
+        self.motion_count = len(placements)
+        data = rows.tobytes()
+        if data == self.instance_motion_rows and not blocks:
+            return
+        with self.surface_clusters.mapped() as mapped:
+            if data != self.instance_motion_rows:
+                start = 4 + 4 * self.instance_motion_start
+                mapped[start:start + len(data)] = data
+                self.instance_motion_rows = data
+            if blocks:
+                start = 4 + 4 * self.corner_start
+                corner_data = np.concatenate(blocks).tobytes()
+                mapped[start:start + len(corner_data)] = corner_data
+
     def _update_instances(
         self,
         brushes: Sequence[BrushInstance],
         aliases: Sequence[AliasShadow],
     ) -> bool:
         previous_surfaces = self.alias_surface_data
-        alias_data, changed, alias_clusters = self._alias_data(aliases)
+        alias_data, changed, alias_clusters, alias_poses = self._alias_data(aliases)
+        self._update_motion(brushes, alias_poses)
         # The effects' instances go last: the instance ids before them
         # index the instances' clusters.
         data = self._brush_data(brushes) + alias_data + self.effect_instances
@@ -2130,7 +2273,9 @@ class WorldTracer:
             previous_brushes = self.previous_brushes
             instances_changed = self._update_instances(brushes, aliases)
             effects = effects or Effects()
+            last_lengths = self.list_lengths
             lighting_changed = self._update_model_lights(aliases, brushes, effects.lights)
+            self._write_last_lengths(last_lengths)
             lighting_changed |= self.previous_brushes != previous_brushes
             effect_settings = effect_settings or EffectSettings()
             effects_changed = self._update_effects(effects)
@@ -2172,6 +2317,9 @@ class WorldTracer:
             fog[:] = effect_settings.fog_volumes
             fog[2::FOG_VOLUME_ROWS, :3] *= effect_settings.fog_brightness
         frame[NOISE_ROW, :2] = np.asarray(self.blue_noise, "<u4").view("<f4")
+        frame[MOTION_ROW, :2] = np.asarray(
+            (self.instance_motion_start, self.motion_count), "<u4").view("<f4")
+        frame[LIGHT_COUNTS_ROW, :1] = np.asarray([self.light_count_start], "<u4").view("<f4")
         # triangles[] starts after the frame rows
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"

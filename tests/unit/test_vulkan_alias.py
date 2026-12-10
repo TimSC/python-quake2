@@ -478,6 +478,21 @@ def test_the_view_weapon_shrinks_about_its_origin() -> None:
     np.testing.assert_allclose(world, [[0.0, -1.0, 0.0], [10.0, -1.0, 0.0]], atol=1e-5)
 
 
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_view_weapons_placement_takes_its_model_to_its_world_vertices(mirror: bool) -> None:
+    # the motion vectors move the weapon by its placement's change
+    refdef = RefDef(width=160, height=100, fov_x=100.0, fov_y=70.0,
+                    vieworg=np.array([10.0, 20.0, 30.0]),
+                    viewangles=np.array([15.0, 40.0, 5.0]))
+    local = np.array([[32.0, 8.0, 4.0], [-3.0, 5.0, 12.0], [0.0, 0.0, 0.0]])
+    pose = _weapon_pose(local, [12.0, 19.0, 31.0])
+    assert np.array_equal(pose.world_placement(), np.asarray(pose.transform))
+    view_weapon_pose(pose, refdef, 55.0, mirror=mirror)
+    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    placed = local @ pose.world_placement()[:, :3].T + pose.world_placement()[:, 3]
+    np.testing.assert_allclose(placed, world, atol=1e-4)
+
+
 def _octahedral_decode(words: np.ndarray) -> np.ndarray:
     """world.comp's vertex_normal: unpackSnorm2x16, then the octahedron."""
     xy = np.stack([(words & 0xFFFF).astype(np.uint16).view(np.int16),

@@ -552,8 +552,7 @@ def inject_model_lights(
     Returns ``(offsets, lights)``, or ``None`` when the lists would not fit —
     after warning with Q2RTX's message — and the caller keeps the static lists,
     as Q2RTX's ``copy_bsp_lights`` fallback does. Q2RTX's light-count history
-    (which lets the shader keep sampling a stable list while counts change) is
-    not ported yet.
+    is kept by the tracer (``WorldTracer.list_lengths``).
     """
     clusters = np.asarray(model_clusters)
     valid = (clusters >= 0) & (clusters < num_clusters)

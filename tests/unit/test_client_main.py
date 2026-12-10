@@ -9,6 +9,7 @@ import pytest
 import quake2.platform.system  # noqa: F401
 from quake2.client import main
 from quake2.client import state
+from quake2.shared.game_api import EntityState
 from quake2.shared.limits import CS_MAXCLIENTS, MAX_CLIENTS
 from tests.unit.shared_engine import engine
 
@@ -91,3 +92,22 @@ def test_cheat_cvars_reset_in_multiplayer(monkeypatch):
     cl.configstrings[CS_MAXCLIENTS] = "8"
     client._fix_cvar_cheats()
     assert set_to == [("timescale", "1")]
+
+
+def test_an_entity_keeps_its_id_until_it_starts_afresh(entities, monkeypatch):
+    # Q2RTX's centity id, which the path tracer's motion vectors follow: a
+    # new one each time the entity is not in the last frame
+    client = engine.client
+    monkeypatch.setattr(client, "level", state.ClientState())
+    monkeypatch.setattr(client, "last_entity_id", 0)
+
+    def receive(server_frame: int, number: int = 5) -> int:
+        client.level.frame.server_frame = server_frame
+        client.parser.delta_entity(state.Frame(), number, EntityState(), 0)
+        return entities[number].id
+
+    first = receive(10)
+    assert first and receive(11) == first
+    other = receive(11, number=6)
+    assert other not in (0, first)
+    assert receive(13) not in (0, first, other)  # missed frame 12

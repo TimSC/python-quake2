@@ -124,7 +124,9 @@ const int R_FILTERED_SPEC = 11; // temporally filtered SPEC and its history leng
 const int R_COLOR = 12;         // the interleaved image, by screen pixel, for the TAA
 const int R_TAA = 13;           // the TAA's output, PQ encoded, by screen pixel
 const int R_TRANSPARENT = 14;   // the particles, premultiplied, over the composite
-const int FRAME_ROWS = 15;
+const int R_MOTION = 15;        // the surface's motion since the last frame, in the world
+const int R_GOD_RAYS = 16;      // the god rays, one pixel in each 2x2 block
+const int FRAME_ROWS = 17;
 
 // Half-float RGB images, two to a scratch row.
 const int HIST_HF = 0, HF_PING = 1, HF_PONG = 2, SPEC_PING = 3, SPEC_PONG = 4;
@@ -408,11 +410,12 @@ void store_gradient(int row, bool pong, int index, vec2 gradient) {
     }
 }
 
-// Q2RTX finds a surface's previous position with motion vectors. The port's
-// scene has no per-object motion, so it projects the surface point into the
-// previous camera. This gives the previous frame's raster position (pixel p's
-// center at p) and the point's distance from the previous camera. The
-// position is in the fields' frame; the raster is on the screen.
+// Q2RTX finds a surface's previous position with motion vectors. The port
+// projects where the surface point was (world.comp moves it back with its
+// instance, R_MOTION) into the previous camera. This gives the previous
+// frame's raster position (pixel p's center at p) and the point's distance
+// from the previous camera. The position is in the fields' frame; the raster
+// is on the screen.
 bool previous_raster(ivec2 position, float depth, out vec2 raster, out float distance_prev) {
     raster = vec2(-10.0);
     distance_prev = 0.0;
@@ -423,7 +426,8 @@ bool previous_raster(ivec2 position, float depth, out vec2 raster, out float dis
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 ndc = 2.0 * (vec2(pixel) + 0.5 + jitter) / vec2(size) - 1.0;
     vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
-    vec3 relative = origin_width.xyz + ray * depth - previous_camera[0].xyz;
+    vec3 relative = origin_width.xyz + ray * depth - previous_camera[0].xyz
+                  + frame[frame_row(R_MOTION, pixel_index(position))].xyz;
     float forward_distance = dot(relative, previous_camera[1].xyz);
     if (forward_distance <= 0.0) {
         return false;
@@ -1066,6 +1070,45 @@ vec3 fake_specular(ivec2 ipos, int index, SH lf, float roughness, vec3 f0) {
 
 // asvgf_atrous.comp: the variance-guided a-trous filter for HF and SPEC.
 // The last iteration composites the image.
+// god_rays_filter.comp: the god rays, traced at one pixel of each 2x2
+// block (world.comp's god_ray_pixel), spread over the others by a 5x5
+// filter of those blocks within the pixel's field, weighed by how near their
+// depth and position are to the pixel's.
+ivec2 god_ray_offset(ivec2 block) {
+    return ivec2(block.y & 1, 1 - (block.x & 1));
+}
+
+vec3 filtered_god_rays(ivec2 ipos) {
+    if (god_rays_settings[0].w <= 0.0) {
+        return vec3(0.0);
+    }
+    float reference = depth_at(pixel_index(ipos));
+    ivec2 origin = ipos >> 1;
+    int field_left = ipos.x < size.x / 2 ? 0 : size.x / 2;
+    int field_right = ipos.x < size.x / 2 ? size.x / 2 : size.x;
+    vec3 result = vec3(0.0), fallback = vec3(0.0);
+    float weight_sum = 0.0;
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            ivec2 block = origin + ivec2(dx, dy);
+            ivec2 tap = block * 2 + god_ray_offset(block);
+            if (tap.x < field_left || tap.x >= field_right || tap.y < 0 || tap.y >= size.y) {
+                continue;
+            }
+            int index = pixel_index(tap);
+            vec3 color = frame[frame_row(R_GOD_RAYS, index)].rgb;
+            float depth = depth_at(index);
+            float weight = clamp(1.0 - 10.0 * abs(depth - reference) / abs(reference), 0.0, 1.0);
+            weight *= clamp(5.0 - length(vec2(tap - ipos)), 0.0, 1.0);
+            result += color * weight;
+            fallback += color;
+            weight_sum += weight;
+        }
+    }
+    // Q2RTX's fallback where no block is near: a plain blur
+    return weight_sum > 0.0 ? result / weight_sum : fallback / 16.0;
+}
+
 void atrous(ivec2 ipos, int iteration) {
     int index = pixel_index(ipos);
     const int hf_in[4] = { HF_PING, HIST_HF, HF_PING, HF_PONG };
@@ -1202,6 +1245,9 @@ void atrous(ivec2 ipos, int iteration) {
     }
     // Q2RTX's compositing.comp: the particles over the denoised colour.
     vec4 transparent = frame[frame_row(R_TRANSPARENT, index)];
+    // Q2RTX adds the god rays to the transparent layer, unblended: they
+    // don't darken what they cover.
+    transparent.rgb += filtered_god_rays(ipos);
     radiance = radiance * (1.0 - transparent.a) + transparent.rgb;
     // The interleave reads it; the last iteration read the pongs.
     store_half3(HF_PING, index, radiance);
@@ -1281,15 +1327,17 @@ vec3 taa_history(ivec2 pixel) {
 
 // The screen motion (pixels) of what a screen pixel sees: where its
 // (jittered) sample's point was in the previous frame's unjittered raster,
-// less where it is now. The port has no per-object motion, so this is the
-// camera's; the sky moves as a direction.
+// less where it is now: the camera's and the surface's own (R_MOTION). The
+// sky moves as a direction.
 vec2 screen_motion(ivec2 pixel) {
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
     vec2 sample_position = vec2(pixel) + jitter;
     vec2 ndc = 2.0 * (sample_position + 0.5) / vec2(size) - 1.0;
     vec3 ray = normalize(forward_height.xyz + right.xyz * ndc.x - up.xyz * ndc.y);
-    float depth = frame[4 * pixel_index(flat_to_checker(pixel, field_swap(false))) + 1].w;
+    int field = pixel_index(flat_to_checker(pixel, field_swap(false)));
+    float depth = frame[4 * field + 1].w;
     vec3 relative = depth >= 0.0 ? origin_width.xyz + ray * depth - previous_camera[0].xyz
+                                   + frame[frame_row(R_MOTION, field)].xyz
                                  : ray;
     float forward_distance = dot(relative, previous_camera[1].xyz);
     if (forward_distance <= 0.0) {

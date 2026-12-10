@@ -470,11 +470,12 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-12:]
-    assert tail[-2:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
-                         ("blue_noise", "")]
-    assert world.FRAME_ROWS == world.NOISE_ROW + 1
-    assert tail[:-2] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-14:]
+    assert tail[-4:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
+                         ("blue_noise", ""), ("instance_motion", ""), ("light_counts", "")]
+    assert world.MOTION_ROW == world.NOISE_ROW + 1
+    assert world.FRAME_ROWS == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
+    assert tail[:-4] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
