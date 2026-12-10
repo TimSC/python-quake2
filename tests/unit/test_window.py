@@ -1,6 +1,7 @@
 """The window system's logic (keys, events, modes, gamma, GL attributes) and
 the game window's fallbacks, with fakes for pyglet's windows and screens."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +71,47 @@ def test_closing_a_fullscreen_window_restores_the_desktop_mode(fullscreen):
     system.destroy_window(window)
     assert calls == (["restore", "close"] if fullscreen else ["close"])
     assert system.windows == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 cursor messages")
+@pytest.mark.parametrize(
+    ("vulkan", "fullscreen", "focused", "in_client", "mouse_disabled", "hide"),
+    [
+        (True, True, True, True, False, True),
+        (True, False, True, True, False, False),
+        (True, True, False, True, False, False),
+        (True, True, True, False, False, False),
+        (False, True, True, True, False, False),
+        (True, True, True, True, True, False),
+    ],
+)
+def test_win32_fullscreen_vulkan_hides_the_client_cursor(
+    monkeypatch: pytest.MonkeyPatch, vulkan: bool, fullscreen: bool, focused: bool,
+    in_client: bool, mouse_disabled: bool, hide: bool,
+) -> None:
+    from pyglet.libs.win32 import _user32, constants
+    from pyglet.window.win32 import Win32Window
+
+    cursors = []
+    monkeypatch.setattr(_user32, "SetCursor", cursors.append)
+    monkeypatch.setattr(Win32Window, "_event_setcursor", lambda *args: None)
+    monkeypatch.setattr(Win32Window, "set_mouse_platform_visible", lambda *args: None)
+    monkeypatch.delenv("Q2PORT_NOMOUSE", raising=False)
+    if mouse_disabled:
+        monkeypatch.setenv("Q2PORT_NOMOUSE", "1")
+
+    window = object.__new__(windowing._NativeWindow)
+    window._vulkan_win32 = vulkan
+    window._fullscreen = fullscreen
+    window._has_focus = focused
+    window._mouse_in_window = in_client
+    hit = constants.HTCLIENT if in_client else constants.HTCAPTION
+
+    window.set_mouse_platform_visible(True)
+    assert cursors == ([None] if hide else [])
+    cursors.clear()
+    assert window._event_setcursor(constants.WM_SETCURSOR, 0, hit) == (1 if hide else None)
+    assert cursors == ([None] if hide else [])
 
 
 def fake_screen(modes, current=None):

@@ -5,8 +5,10 @@ import pytest
 from quake2.client.renderer import model_cache, shared
 import numpy as np
 
-from q2data import bsp, md2, md3
+from q2data import bsp, md2, md3, sp2
 from quake2.client.renderer.files.models import AliasModel, MeshModel
+from quake2.client.renderer.vulkan import effects
+from quake2.client.scene import Entity, RefDef
 from tests.q2data.builders import box_room, cube_model, md3_model
 
 
@@ -72,6 +74,26 @@ def test_models_and_inline_models(renderer):
     assert renderer.cache.register("models/missing.md2", world) is None
     with pytest.raises(Exception, match="bad inline model number"):
         renderer.cache.for_name("*5", world, True)
+
+
+def test_registering_a_long_sprite_keeps_its_last_frame() -> None:
+    name = "sprites/explosion.sp2"
+    frames = [sp2.Sp2Frame(32, 16, 16, 8, f"sprites/frame_{i}.pcx") for i in range(60)]
+    renderer = Renderer({name: sp2.write_sp2(sp2.Sp2(frames))})
+    model = renderer.cache.register(name, None)
+    assert model.type is shared.ModelType.SPRITE and model.num_frames == len(frames)
+    assert [image.name for image in model.skins] == [frame.name for frame in frames]
+
+    # Re-registering a cached model still looks up its last frame's image.
+    old_image = model.skins[-1]
+    assert renderer.cache.register(name, None) is model
+    assert model.skins[-1] is not old_image and model.skins[-1].name == frames[-1].name
+
+    entities = [Entity(model=model, frame=len(frames) - 1)]
+    sprites = effects.refdef_sprites(
+        RefDef(entities=entities, num_entities=1), {frames[-1].name: (10, 32, 16)}.get,
+    )
+    assert sprites.records[:, :3].tolist() == [[10, 32, 16]]
 
 
 def test_pvs_without_vis_sees_everything(renderer):

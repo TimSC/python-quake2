@@ -36,6 +36,11 @@ from pyglet.window import mouse as pyglet_mouse  # noqa: E402
 
 from quake2.platform.keys import Keycode, KeyMod, MouseButton, Scancode  # noqa: E402
 
+if sys.platform == "win32":
+    from pyglet.libs.win32 import _user32
+    from pyglet.libs.win32 import constants as win32
+    from pyglet.window.win32 import Win32EventHandler
+
 
 class WindowError(Exception):
     """The window system couldn't do what was asked (SDL_GetError's text)."""
@@ -261,6 +266,26 @@ class _NativeWindow(pyglet.window.Window):
         # pyglet makes its context current on resize: a Vulkan window has none
         if not self.vulkan:
             super().switch_to()
+
+    if sys.platform == "win32":
+        @property
+        def _hide_fullscreen_cursor(self) -> bool:
+            return (self._vulkan_win32 and self.fullscreen and self._has_focus
+                    and not os.environ.get("Q2PORT_NOMOUSE"))
+
+        def set_mouse_platform_visible(self, platform_visible: bool | None = None) -> None:
+            super().set_mouse_platform_visible(platform_visible)
+            # Pyglet can set the arrow again when it changes mouse capture.
+            if self._hide_fullscreen_cursor and (self._mouse_in_window or self._exclusive_mouse):
+                _user32.SetCursor(None)
+
+        @Win32EventHandler(win32.WM_SETCURSOR)
+        def _event_setcursor(self, msg: int, wparam: int, lparam: int) -> int | None:
+            # Consume the client-area message so Windows cannot restore the arrow on motion.
+            if self._hide_fullscreen_cursor and lparam & 0xFFFF == win32.HTCLIENT:
+                _user32.SetCursor(None)
+                return 1
+            return super()._event_setcursor(msg, wparam, lparam)
 
     def activate(self) -> None:
         # pyglet focuses a window as it shows it

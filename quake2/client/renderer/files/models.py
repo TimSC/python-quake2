@@ -243,12 +243,7 @@ def load_sp2(name: str, data: bytes, skins: list[Any], find_image: FindImage) ->
         return None
     sprite = Sprite(len(sp2.frames), [SpriteFrame(f.width, f.height, f.origin_x, f.origin_y,
                                                   f.name) for f in sp2.frames])
-    if sprite.num_frames > q2md2.MAX_SKINS:
-        printing.printf("%s has too many frames (%i > %i), extra frames will be ignored\n",
-                            name, sprite.num_frames, q2md2.MAX_SKINS)
-        sprite.num_frames = q2md2.MAX_SKINS
-    for i in range(sprite.num_frames):
-        skins[i] = find_image(sprite.frames[i].name, ref_shared.ImageType.SPRITE)
+    reload_skins(skins, find_image, sprite)
     return sprite
 
 
@@ -256,8 +251,11 @@ def reload_skins(skins: list[Any], find_image: FindImage, model: Any) -> int:
     """Looks up a model's images again (marking them used by the level);
     returns its frame count, 0 for other models."""
     if isinstance(model, Sprite):
-        for i in range(model.num_frames):
-            skins[i] = find_image(model.frames[i].name, ref_shared.ImageType.SPRITE)
+        # SP2 frames can outnumber the slots preallocated for MD2 skins.
+        skins[:model.num_frames] = [
+            find_image(frame.name, ref_shared.ImageType.SPRITE)
+            for frame in model.frames[:model.num_frames]
+        ]
         return model.num_frames
     if isinstance(model, AliasModel):
         for i in range(model.num_skins):

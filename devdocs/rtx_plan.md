@@ -1795,8 +1795,10 @@ done
   random yaw instead of a random number of its own, so the client's
   random numbers stay those of Yamagi's whatever the renderer. The
   sprites now take their entity's alpha whether or not it is translucent,
-  as Q2RTX's. Checked on base1 against Q2RTX: a rocket's fireball rising
-  off the wall. gl3's timedemo is unchanged (115 fps).
+  as Q2RTX's. The shared sprite loader grows the image list for all 60
+  frames so the animation reaches its final frame. Checked on base1
+  against Q2RTX: a rocket's fireball rising off the wall. gl3's timedemo
+  is unchanged (115 fps).
 - **Explosion lights.** With a path-traced renderer Q2RTX's client
   lights a fireball with a sphere light that follows a curve over its
   life (`CL_AddExplosionLight`, `ex_poly_light`: orange to dark, growing
@@ -2081,6 +2083,9 @@ done
   default connection timeouts. The Windows launch example in the README
   raises both for the local game. With those settings, `demo1.dm2` completed
   689 frames at 13.1 fps at 640×480 with vsync off.
+  The focused fullscreen window hides the cursor over its client area even
+  when mouse capture is off. Win32's cursor message and pyglet's visibility
+  updates both apply this rule.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
