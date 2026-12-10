@@ -30,6 +30,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply;
     vec4 tone_adapt;
     vec4 tone_blend[2];
+    vec4 scaling[2];
 };
 layout(std430, set = 0, binding = 10) writeonly buffer Output {
     uint pixels[];
@@ -49,7 +50,8 @@ void put_sample(int base, ivec2 pixel, ivec2 size, vec3 value) {
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = ivec2(origin_width.w, forward_height.w);
+    // the TAA's output size: the window's with TAAU
+    ivec2 size = ivec2(scaling[0].xy);
     ivec2 quarter = (size + 3) / 4;
     int hdr = 2 * size.x * size.y;
     int down = hdr * 2;
@@ -78,7 +80,7 @@ void main() {
         vec3 gamma = pow(color / (1.0 + color), vec3(1.0 / 2.2));
         uint packed = packUnorm4x8(vec4(gamma, 1.0));
         int index = pixel.y * size.x + pixel.x;
-        if (material_info.z > 0.0) {
+        if (scaling[1].x != 0.0) {  // a later pass upscales or sharpens it
             samples[index] = packed;
         } else {
             pixels[index] = packed;

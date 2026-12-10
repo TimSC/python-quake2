@@ -1,0 +1,258 @@
+#version 460
+
+// Q2RTX's FSR 1.0 (fsr.c, fsr_easu.glsl and fsr_rcas.glsl): AMD's
+// FidelityFX Super Resolution 1, the FP32 path of ffx_fsr1.h v1.20210629,
+// on the port's storage buffers.
+//
+// Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+//
+// Both passes take the tone-mapped (sRGB encoded) image, as FSR asks:
+//   - EASU (edge adaptive spatial upsampling) scales the post-processed
+//     image (binding 1, scaling[0].xy) to the output's size
+//     (scaling[0].zw), with a 12-tap Lanczos-like kernel stretched along
+//     the local edge;
+//   - RCAS (robust contrast adaptive sharpening) sharpens the output-sized
+//     image: EASU's (binding 11), or with flt_fsr_easu 0 the TAAU's
+//     (binding 1).
+// One thread a pixel, where Q2RTX's runs four in a 16x16 tile; the result
+// is the same.
+
+layout(constant_id = 1) const int PASS = 0;
+const int EASU = 0;
+const int RCAS = 1;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, set = 0, binding = 1) readonly buffer Postprocessed {
+    uint image[];
+};
+layout(std430, set = 0, binding = 2) readonly buffer World {
+    vec4 origin_width;
+    vec4 forward_height;
+    vec4 right;
+    vec4 up;
+    vec4 lights[64];
+    vec4 history_info;
+    vec4 previous_camera[4];
+    vec4 material_info;
+    vec4 sky_rotation;
+    uvec4 sky_faces[6];
+    vec4 sun_direction_radius;
+    vec4 sun_color_bounce;
+    vec4 display_settings;
+    vec4 post_settings;
+    vec4 tone_curve;
+    vec4 tone_apply;
+    vec4 tone_adapt;
+    vec4 tone_blend[2];
+    // the post-processed size, the output's; whether a later pass takes the
+    // image, RCAS's sharpness (0 without RCAS), whether EASU runs
+    vec4 scaling[2];
+};
+layout(std430, set = 0, binding = 10) writeonly buffer Output {
+    uint pixels[];
+};
+layout(std430, set = 0, binding = 11) buffer Upscaled {
+    uint upscaled[];
+};
+
+// ffx_a.h's approximations, which FSR's results depend on
+float rcp_low(float a) {
+    return uintBitsToFloat(0x7ef07ebbu - floatBitsToUint(a));
+}
+
+float rcp_medium(float a) {
+    float b = uintBitsToFloat(0x7ef19fffu - floatBitsToUint(a));
+    return b * (-b * a + 2.0);
+}
+
+float rsqrt_low(float a) {
+    return uintBitsToFloat(0x5f347d74u - (floatBitsToUint(a) >> 1u));
+}
+
+// luma times 2, FSR's cheapest
+float luma2(vec3 c) {
+    return c.b * 0.5 + (c.r * 0.5 + c.g);
+}
+
+vec3 easu_input(ivec2 p, ivec2 size) {
+    // the edge's texels repeat, as a clamped sampler's
+    p = clamp(p, ivec2(0), size - 1);
+    return unpackUnorm4x8(image[p.y * size.x + p.x]).rgb;
+}
+
+// FsrEasuTapF: one tap's Lanczos-like weight, the kernel turned along the
+// edge (dir) and stretched across it (len)
+void easu_tap(inout vec3 sum, inout float weights, vec2 offset, vec2 dir, vec2 len,
+              float lob, float clp, vec3 c) {
+    vec2 v = vec2(offset.x * dir.x + offset.y * dir.y, offset.x * -dir.y + offset.y * dir.x);
+    v *= len;
+    float d2 = min(dot(v, v), clp);
+    float wb = 2.0 / 5.0 * d2 - 1.0;
+    float wa = lob * d2 - 1.0;
+    wb *= wb;
+    wa *= wa;
+    wb = 25.0 / 16.0 * wb - (25.0 / 16.0 - 1.0);
+    float w = wb * wa;
+    sum += c * w;
+    weights += w;
+}
+
+// FsrEasuSetF: one of the four nearest texels' gradient (from its '+' of
+// neighbours a, b, c, d, e) and edge length, weighted bilinearly
+void easu_set(inout vec2 dir, inout float len, float w,
+              float a, float b, float c, float d, float e) {
+    float dc = d - c;
+    float cb = c - b;
+    float len_x = rcp_low(max(abs(dc), abs(cb)));
+    float dir_x = d - b;
+    dir.x += dir_x * w;
+    len_x = clamp(abs(dir_x) * len_x, 0.0, 1.0);
+    len += len_x * len_x * w;
+    float ec = e - c;
+    float ca = c - a;
+    float len_y = rcp_low(max(abs(ec), abs(ca)));
+    float dir_y = e - a;
+    dir.y += dir_y * w;
+    len_y = clamp(abs(dir_y) * len_y, 0.0, 1.0);
+    len += len_y * len_y * w;
+}
+
+// FsrEasuF
+vec3 easu(ivec2 pixel, ivec2 input_size, ivec2 output_size) {
+    vec2 ratio = vec2(input_size) / vec2(output_size);
+    vec2 pp = vec2(pixel) * ratio + (0.5 * ratio - 0.5);
+    vec2 fp = floor(pp);
+    pp -= fp;
+    ivec2 f0 = ivec2(fp);
+    // the 12 taps:
+    //    b c
+    //  e f g h
+    //  i j k l
+    //    n o
+    vec3 b = easu_input(f0 + ivec2(0, -1), input_size);
+    vec3 c = easu_input(f0 + ivec2(1, -1), input_size);
+    vec3 e = easu_input(f0 + ivec2(-1, 0), input_size);
+    vec3 f = easu_input(f0, input_size);
+    vec3 g = easu_input(f0 + ivec2(1, 0), input_size);
+    vec3 h = easu_input(f0 + ivec2(2, 0), input_size);
+    vec3 i = easu_input(f0 + ivec2(-1, 1), input_size);
+    vec3 j = easu_input(f0 + ivec2(0, 1), input_size);
+    vec3 k = easu_input(f0 + ivec2(1, 1), input_size);
+    vec3 l = easu_input(f0 + ivec2(2, 1), input_size);
+    vec3 n = easu_input(f0 + ivec2(0, 2), input_size);
+    vec3 o = easu_input(f0 + ivec2(1, 2), input_size);
+    float bl = luma2(b), cl = luma2(c), el = luma2(e), fl = luma2(f);
+    float gl = luma2(g), hl = luma2(h), il = luma2(i), jl = luma2(j);
+    float kl = luma2(k), ll = luma2(l), nl = luma2(n), ol = luma2(o);
+
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    easu_set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bl, el, fl, gl, jl);
+    easu_set(dir, len, pp.x * (1.0 - pp.y), cl, fl, gl, hl, kl);
+    easu_set(dir, len, (1.0 - pp.x) * pp.y, fl, il, jl, kl, nl);
+    easu_set(dir, len, pp.x * pp.y, gl, jl, kl, ll, ol);
+
+    // normalize the direction, and clean up near zero
+    vec2 dir2 = dir * dir;
+    float dir_r = dir2.x + dir2.y;
+    bool zero = dir_r < 1.0 / 32768.0;
+    dir_r = zero ? 1.0 : rsqrt_low(dir_r);
+    dir.x = zero ? 1.0 : dir.x;
+    dir *= dir_r;
+    // {0 to 2} to {0 to 1}, shaped with a square
+    len = len * 0.5;
+    len *= len;
+    // stretch the kernel from 1 (vertical or horizontal) to sqrt(2) on the diagonal
+    float stretch = dot(dir, dir) * rcp_low(max(abs(dir.x), abs(dir.y)));
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    // the window grows from +/-sqrt(2) to slightly beyond 2 with the edge
+    float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    float clp = rcp_low(lob);
+
+    vec3 min4 = min(min(f, g), min(j, k));
+    vec3 max4 = max(max(f, g), max(j, k));
+    vec3 sum = vec3(0.0);
+    float weights = 0.0;
+    easu_tap(sum, weights, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
+    easu_tap(sum, weights, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
+    easu_tap(sum, weights, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
+    easu_tap(sum, weights, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
+    easu_tap(sum, weights, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, f);
+    easu_tap(sum, weights, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
+    easu_tap(sum, weights, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
+    easu_tap(sum, weights, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
+    easu_tap(sum, weights, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
+    easu_tap(sum, weights, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
+    easu_tap(sum, weights, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
+    easu_tap(sum, weights, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
+    // normalize, and dering to the four nearest texels
+    return min(max4, max(min4, sum * (1.0 / weights)));
+}
+
+vec3 rcas_input(ivec2 p, ivec2 size) {
+    p = clamp(p, ivec2(0), size - 1);
+    uint packed = scaling[1].z != 0.0 ? upscaled[p.y * size.x + p.x] : image[p.y * size.x + p.x];
+    return unpackUnorm4x8(packed).rgb;
+}
+
+// FSR_RCAS_LIMIT: the strongest lobe before the sharpening looks unnatural
+const float RCAS_LIMIT = 0.25 - 1.0 / 16.0;
+
+// FsrRcasF, without its optional denoise
+vec3 rcas(ivec2 pixel, ivec2 size, float sharpness) {
+    //    b
+    //  d e f
+    //    h
+    vec3 b = rcas_input(pixel + ivec2(0, -1), size);
+    vec3 d = rcas_input(pixel + ivec2(-1, 0), size);
+    vec3 e = rcas_input(pixel, size);
+    vec3 f = rcas_input(pixel + ivec2(1, 0), size);
+    vec3 h = rcas_input(pixel + ivec2(0, 1), size);
+    // the ring's range
+    vec3 mn4 = min(min(b, d), min(f, h));
+    vec3 mx4 = max(max(b, d), max(f, h));
+    // the lobe that keeps the result inside it ("these need to be high
+    // precision RCPs")
+    vec3 hit_min = mn4 / (4.0 * mx4);
+    vec3 hit_max = (1.0 - mx4) / (4.0 * mn4 - 4.0);
+    vec3 lobes = max(-hit_min, hit_max);
+    float lobe = max(-RCAS_LIMIT, min(max(lobes.r, max(lobes.g, lobes.b)), 0.0)) * sharpness;
+    float rcp_l = rcp_medium(4.0 * lobe + 1.0);
+    return (lobe * (b + d + h + f) + e) * rcp_l;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 output_size = ivec2(scaling[0].zw);
+    if (any(greaterThanEqual(pixel, output_size))) {
+        return;
+    }
+    int index = pixel.y * output_size.x + pixel.x;
+    float sharpness = scaling[1].y;
+    if (PASS == EASU) {
+        uint packed = packUnorm4x8(vec4(easu(pixel, ivec2(scaling[0].xy), output_size), 1.0));
+        if (sharpness > 0.0) {
+            upscaled[index] = packed;
+        } else {
+            pixels[index] = packed;
+        }
+    } else {
+        pixels[index] = packUnorm4x8(vec4(rcas(pixel, output_size, sharpness), 1.0));
+    }
+}

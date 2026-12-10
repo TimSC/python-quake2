@@ -167,12 +167,26 @@ work in progress: what has been ported, and how it compares with Q2RTX, is in
   mv q2rtx/baseq2/q2rtx_media.pkz /path/to/q2rtx_media.pkz
   ```
 
+- **Optionally, Q2RTX's blue noise, `blue_noise.pkz`:** the random numbers
+  Q2RTX's path tracer samples with, which make its noise finer and easier to
+  denoise. It is in the same release; put it in your game data's `baseq2`
+  directory, where the engine mounts it with the other archives:
+
+  ```
+  tar -xzf q2rtx-1.8.1-linux.tar.gz q2rtx/baseq2/blue_noise.pkz
+  mv q2rtx/baseq2/blue_noise.pkz /path/to/quake2data/Data/baseq2/
+  ```
+
+  The renderer reads its images (`blue_noise/256_256/LDR_RGBA_*.png`) by
+  name at the first map. Without them it prints "No blue noise
+  (blue_noise.pkz): hashing random numbers" and uses hashed random numbers
+  instead. The OpenGL renderers never read it, so it can stay in `baseq2`.
+
   The other files in the release are not needed: the port compiles its own
-  shaders (so not `shaders.pkz`), uses no blue noise texture (so not
-  `blue_noise.pkz`), and the release's `pak0.pak` is the shareware demo's.
-  The game data still comes from your own copy of Quake II. The media pack is
-  under NVIDIA's licence (`license.txt` in the release): don't commit it to
-  this repository.
+  shaders (so not `shaders.pkz`), and the release's `pak0.pak` is the
+  shareware demo's. The game data still comes from your own copy of Quake
+  II. The media pack is under NVIDIA's licence (`license.txt` in the
+  release): don't commit it, or the blue noise, to this repository.
 
 Check that the GPU has what the renderer needs, without starting the game:
 

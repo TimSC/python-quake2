@@ -4,8 +4,8 @@ import math
 import struct
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import astuple, dataclass, field
-from enum import IntEnum
+from dataclasses import astuple, dataclass, field, replace
+from enum import Enum, IntEnum
 from pathlib import Path
 from typing import Any
 
@@ -117,7 +117,9 @@ POST_ROW = DISPLAY_ROW + 1
 TONE_ROW = POST_ROW + 1
 # the full-screen blend the tone pass mixes in, two rows (see ToneCurve)
 BLEND_ROW = TONE_ROW + 3
-STYLE_ROW = BLEND_ROW + 2
+# the image's sizes and FSR's settings, two rows (see Scaling.write)
+SCALE_ROW = BLEND_ROW + 2
+STYLE_ROW = SCALE_ROW + 2
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROWS = 7
@@ -171,9 +173,12 @@ SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-# With the denoiser, each traced frame keeps seventeen vec4 rows per pixel
+# With the denoiser, each traced frame keeps sixteen vec4 rows per pixel
 # (see asvgf.comp), then one vec4 per 3x3 gradient stratum.
-DENOISE_FRAME_BYTES_PER_PIXEL = 17 * 16
+DENOISE_FRAME_BYTES_PER_PIXEL = 16 * 16
+# The TAA's output, PQ encoded as half floats, by output pixel: two
+# buffers, the frame's and the previous one (asvgf.comp's TaaHistory)
+TAA_HISTORY_BYTES_PER_PIXEL = 8
 DENOISE_STRATUM_BYTES = 16
 # The denoiser's own images: four vec4 rows per pixel and five per stratum.
 DENOISE_SCRATCH_BYTES_PER_PIXEL = 4 * 16
@@ -805,8 +810,9 @@ class Denoiser:
     temporal_spec: float = 1.0
     show_gradients: float = 0.0
     fixed_albedo: float = 0.0
-    # The temporal anti-aliasing after the filter: 0 off, otherwise on (1 and
-    # 2 are Q2RTX's TAA and TAAU, the same at the screen's own size)
+    # The temporal anti-aliasing after the filter: 0 off, 1 Q2RTX's TAA (at
+    # the traced size, no jitter), 2 its TAAU (jittered, and upscaling below
+    # the window's size: see choose_scaling)
     taa: float = 2.0
     taa_anti_sparkle: float = 0.25
     taa_variance: float = 1.0
@@ -851,6 +857,64 @@ DENOISE_PASSES = (
     DenoisePass(19, False),
     DenoisePass(20, False),
 )
+
+
+# The TAA's pass, the denoiser's last: it runs at the output's size with TAAU.
+TAA_VARIANT = 20
+
+
+class Upscaler(Enum):
+    """What brings the traced image to the output's size."""
+
+    TEMPORAL = "temporal"  # upscale.comp, the rtx preview's rtx_upscale
+    TAAU = "taau"  # the denoiser's TAA at the output's size (Q2RTX's flt_taa 2)
+    FSR = "fsr"  # FSR 1.0's EASU, on the tone-mapped image
+
+
+@dataclass(frozen=True, slots=True)
+class Fsr:
+    """Q2RTX's FSR 1.0 cvars (fsr.c): flt_fsr_enable (0 off, 1 only when
+    tracing below the window's size, 2 always), flt_fsr_easu and
+    flt_fsr_rcas (its upscaling and sharpening passes) and
+    flt_fsr_sharpness (RCAS's, in stops below the sharpest)."""
+
+    enable: int = 0
+    easu: bool = True
+    rcas: bool = True
+    sharpness: float = 0.2
+
+
+@dataclass(frozen=True, slots=True)
+class Scaling:
+    """How the traced image becomes the output: its size (None for the
+    traced size, which the window shows stretched), what upscales it and
+    whether FSR's RCAS sharpens it."""
+
+    output_size: tuple[int, int] | None = None
+    upscaler: Upscaler = Upscaler.TEMPORAL
+    sharpen: bool = False
+
+
+def choose_scaling(
+    trace_size: tuple[int, int], window_size: tuple[int, int], *, denoise: bool, taa: int,
+    fsr: Fsr,
+) -> Scaling:
+    """Q2RTX's evaluate_taa_settings and vkpt_fsr_is_enabled. FSR runs
+    with flt_fsr_enable 2, or 1 below the window's size: EASU upscales the
+    TAA's output, at the traced size, and RCAS sharpens it. Without EASU,
+    RCAS needs an upscaled image, so the TAA upscales (TAAU) whatever
+    flt_taa says. Otherwise flt_taa 2 is TAAU when tracing below the
+    window's size; the denoiser's TAA, as Q2RTX's, needs the denoiser."""
+    below = trace_size[0] < window_size[0] and trace_size[1] < window_size[1]
+    fsr_enabled = (fsr.enable == 2 or (fsr.enable == 1 and below)) and (fsr.easu or fsr.rcas)
+    if fsr_enabled and fsr.easu:
+        return Scaling(window_size, Upscaler.FSR, fsr.rcas)
+    above = trace_size[0] > window_size[0] or trace_size[1] > window_size[1]
+    if not denoise or above or not (taa == 2 or fsr_enabled):
+        return Scaling()
+    if not fsr_enabled and trace_size == window_size:
+        return Scaling()
+    return Scaling(window_size, Upscaler.TAAU, fsr_enabled)
 
 
 def field_swap(sample_index: int) -> int:
@@ -1190,6 +1254,12 @@ class WorldTracer:
         self.width = self.height = 0
         self.output_size = (0, 0)
         self.upscale_groups: tuple[int, int, int] | None = None
+        # upscale.comp, EASU and RCAS run, and the post-processing's size
+        self.scaling_passes: tuple[bool, bool, bool, tuple[int, int]] = (
+            False, False, False, (0, 0))
+        self.upscaler = Upscaler.TEMPORAL
+        self.sharpen = False
+        self.post_groups = self.output_groups = (0, 0, 1)
         self.bloom_groups: tuple[int, int, int] | None = None
         self.tone_enabled = False
         self.denoise_passes: list[tuple[tuple[Any, Any, Any], ...]] = []
@@ -1543,6 +1613,7 @@ class WorldTracer:
         self.tone_shader = shaders / "tone_curve.spv"
         self.exposure_shader = (shaders / "exposure.spv").read_bytes()
         self.upscale_shader = shaders / "upscale.spv"
+        self.fsr_shader = shaders / "fsr.spv"
         # Frame descriptors reference map buffers and must be released first.
         lifetime.callback(self.frame_resources.close)
         self.resize(width, height)
@@ -1582,17 +1653,31 @@ class WorldTracer:
 
     def resize(
         self, width: int, height: int, *, output_size: tuple[int, int] | None = None,
+        upscaler: Upscaler = Upscaler.TEMPORAL,
+        sharpen: bool = False,
         bloom: bool = False,
         tone_curve: bool = False,
         denoise: bool = True,
     ) -> None:
-        """Replace per-pixel buffers while keeping the static scene."""
+        """Replace per-pixel buffers while keeping the static scene. The
+        upscaler brings the traced image to output_size (see Scaling); with
+        sharpen, FSR's RCAS sharpens EASU's or TAAU's output."""
         if denoise:
             # Q2RTX's checkerboard splits each row into two fields of half
             # the width, so the denoiser traces an even width.
             width += width & 1
         output_size = output_size or (width, height)
+        if upscaler is Upscaler.TAAU and not denoise:
+            raise ValueError("TAAU is the denoiser's TAA")
+        # what runs after the tone curve, on the image at post_size
+        temporal = upscaler is Upscaler.TEMPORAL and output_size != (width, height)
+        easu = upscaler is Upscaler.FSR
+        rcas = sharpen and upscaler in (Upscaler.FSR, Upscaler.TAAU)
+        post_size = output_size if upscaler is Upscaler.TAAU else (width, height)
+        if post_size != output_size and not (temporal or easu):
+            raise ValueError("Nothing upscales the traced image")
         if ((width, height) == (self.width, self.height) and output_size == self.output_size
+                and (temporal, easu, rcas, post_size) == self.scaling_passes
                 and bloom == (self.bloom_groups is not None)
                 and tone_curve == self.tone_enabled and denoise == bool(self.denoise_passes)
                 and self.bound_textures is self.textures):
@@ -1601,7 +1686,6 @@ class WorldTracer:
             raise ValueError("Trace width and height must be positive")
         device = self.device
         vk = device.vk
-        size = width * height * 4
         history_stride = HISTORY_BYTES_PER_PIXEL
         if self.has_specular:
             history_stride += REFLECTION_BYTES_PER_PIXEL
@@ -1612,32 +1696,39 @@ class WorldTracer:
         low_groups = (math.ceil(grad_width / 8), math.ceil(grad_height / 8), 1)
         history_size = width * height * history_stride
         scratch_size = 0
+        post_pixels = post_size[0] * post_size[1]
         if denoise:
             history_size = width * height * DENOISE_FRAME_BYTES_PER_PIXEL
             history_size += strata * DENOISE_STRATUM_BYTES
             scratch_size = width * height * DENOISE_SCRATCH_BYTES_PER_PIXEL
             scratch_size += strata * DENOISE_SCRATCH_BYTES_PER_STRATUM
-        upscaling = output_size != (width, height)
         output_pixels = output_size[0] * output_size[1]
-        quarter_width, quarter_height = math.ceil(width / 4), math.ceil(height / 4)
+        # The post-processing buffer, at post_size: the display pixels, the
+        # upscaler's plane guides, the HDR image, the bloom's quarter-size
+        # images and the tone curve's words.
+        size = post_pixels * 4
+        quarter_width, quarter_height = math.ceil(post_size[0] / 4), math.ceil(post_size[1] / 4)
         quarter_pixels = quarter_width * quarter_height
         bloom_groups = (math.ceil(quarter_width / 8), math.ceil(quarter_height / 8), 1)
-        low_size = size * 2 if upscaling else size
+        post_groups = (math.ceil(post_size[0] / 8), math.ceil(post_size[1] / 8), 1)
+        low_size = size * 2 if temporal else size
         if bloom or tone_curve:
             low_size = size * 4 + 24 * quarter_pixels
         if tone_curve:
             low_size += 4 * TONE_BUFFER_WORDS
-        upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if upscaling else 0
+        upscale_size = output_pixels * UPSCALE_HISTORY_BYTES_PER_PIXEL if temporal else 0
+        taa_size = post_pixels * TAA_HISTORY_BYTES_PER_PIXEL if denoise else 0
         output_groups = (math.ceil(output_size[0] / 8), math.ceil(output_size[1] / 8), 1)
-        largest_buffer = max(history_size, upscale_size, low_size, scratch_size)
+        largest_buffer = max(history_size, upscale_size, low_size, scratch_size, taa_size)
         if largest_buffer > self.properties.limits.maxStorageBufferRange or any(
-            max(groups[axis], output_groups[axis])
+            max(groups[axis], output_groups[axis], post_groups[axis])
             > self.properties.limits.maxComputeWorkGroupCount[axis]
             for axis in range(3)
         ):
             raise ValueError("Trace resolution exceeds Vulkan device buffer or dispatch limits")
 
         usage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+        hand_on = temporal or easu or rcas
         with vulkan_errors(vk), ExitStack() as resources:
             # read back by the preview, copied into a texture by the native renderer
             output = resources.enter_context(
@@ -1653,7 +1744,7 @@ class WorldTracer:
             ]
             low = (
                 resources.enter_context(allocate_buffer(device, low_size, usage))
-                if upscaling or bloom or tone_curve else output
+                if hand_on or bloom or tone_curve else output
             )
             storage = (
                 low, self.world, self.textures, self.light_polygons,
@@ -1670,8 +1761,13 @@ class WorldTracer:
                 # Nothing needs clearing: a new size starts without history,
                 # and each frame writes every row the next one reads.
                 scratch = resources.enter_context(allocate_buffer(device, scratch_size, usage))
+                taa = [
+                    resources.enter_context(allocate_buffer(device, taa_size, usage))
+                    for _ in range(2)
+                ]
                 # Binding 10 holds the denoiser's images in its sets and the
-                # display output in the later postprocess sets.
+                # display output in the later postprocess sets; 11 and 12
+                # the TAA's output and the previous one.
                 denoise_passes = create_query_pipelines(
                     device,
                     resources,
@@ -1680,7 +1776,10 @@ class WorldTracer:
                         self.trace_shader if stage.variant is None else self.asvgf_shader
                         for stage in DENOISE_PASSES
                     ),
-                    tuple((*storage_set, scratch) for storage_set in sets),
+                    (
+                        (*sets[0], scratch, taa[0], taa[1]),
+                        (*sets[1], scratch, taa[1], taa[0]),
+                    ),
                     reflections=self.has_specular,
                     variants={
                         index: 1 if stage.variant is None else stage.variant
@@ -1688,7 +1787,10 @@ class WorldTracer:
                     },
                     fixed=((LIGHT_STATS_BINDING, self.light_stats),),
                 )
-            if upscaling:
+            # The postprocess sets: binding 10 is the output, 11 and 12
+            # upscale.comp's history, or 11 EASU's output for RCAS.
+            variants: dict[int, int] = {}
+            if temporal:
                 display = [
                     resources.enter_context(allocate_buffer(device, upscale_size, usage))
                     for _ in range(2)
@@ -1698,9 +1800,15 @@ class WorldTracer:
                     (*sets[0], output, display[0], display[1]),
                     (*sets[1], output, display[1], display[0]),
                 )
-            if not upscaling:
+            elif easu or rcas:
+                upscaled = resources.enter_context(
+                    allocate_buffer(device, output_pixels * 4, usage)
+                )
+                variants.update({len(shaders): 0, len(shaders) + 1: 1})
+                shaders += (self.fsr_shader.read_bytes(),) * 2
+                sets = tuple((*storage_set, output, upscaled) for storage_set in sets)
+            else:
                 sets = tuple((*storage_set, output) for storage_set in sets)
-            variants: dict[int, int] = {}
             for enabled, shader in ((bloom, self.bloom_shader), (tone_curve, self.tone_shader)):
                 if enabled:
                     variants.update({len(shaders) + stage: stage for stage in range(4)})
@@ -1726,7 +1834,11 @@ class WorldTracer:
         self.denoise_passes = denoise_passes
         self.groups = groups
         self.low_groups = low_groups
-        self.upscale_groups = output_groups if upscaling else None
+        self.post_groups = post_groups
+        self.output_groups = output_groups
+        self.scaling_passes = (temporal, easu, rcas, post_size)
+        self.upscaler, self.sharpen = upscaler, sharpen
+        self.upscale_groups = output_groups if temporal else None
         self.bloom_groups = bloom_groups if bloom else None
         self.tone_enabled = tone_curve
         self.previous_tone_time: float | None = None
@@ -2277,6 +2389,8 @@ class WorldTracer:
         effects: Effects | None = None,
         effect_settings: EffectSettings | None = None,
         light_stats: bool = True,
+        sharpness: float = 0.2,
+        texture_lod_bias: float = 0.0,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
         output_size), finished when this returns. With denoise, denoiser
@@ -2287,12 +2401,15 @@ class WorldTracer:
         in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
         without it the monitors are screens. effects are traced with
         effect_settings (Q2RTX's defaults if None). light_stats is
-        pt_light_stats: the lights are chosen by how often they were seen."""
+        pt_light_stats: the lights are chosen by how often they were seen.
+        sharpness is flt_fsr_sharpness, where RCAS runs, and
+        texture_lod_bias pt_texture_lod_bias."""
         bloom_enabled = bloom is not None and bloom.enabled
         tone_enabled = tone_curve is not None
         if (bloom_enabled != (self.bloom_groups is not None) or tone_enabled != self.tone_enabled
                 or denoise != bool(self.denoise_passes)):
             self.resize(self.width, self.height, output_size=self.output_size,
+                        upscaler=self.upscaler, sharpen=self.sharpen,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         auto_exposure = auto_exposure and not tone_enabled
         with vulkan_errors(self.device.vk):
@@ -2307,6 +2424,7 @@ class WorldTracer:
             effects_changed = self._update_effects(effects)
         if self.bound_textures is not self.textures:
             self.resize(self.width, self.height, output_size=self.output_size,
+                        upscaler=self.upscaler, sharpen=self.sharpen,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         self._animate_textures(sky_time, brushes)
         frame = _frame_data(camera, self.width, self.height, lights, preview_lamp)
@@ -2315,6 +2433,18 @@ class WorldTracer:
         frame[MATERIAL_ROW, 1] = self.has_specular and reflections
         if self.upscale_groups is not None:
             frame[MATERIAL_ROW, 2:4] = self.output_size
+        temporal, easu, rcas, post_size = self.scaling_passes
+        frame[SCALE_ROW] = (*post_size, *self.output_size)
+        if easu or self.upscaler is Upscaler.TAAU:
+            # Q2RTX's: the textures' level of detail follows the output's
+            # pixels, a mip down for each halving of the traced size
+            texture_lod_bias += math.log2(
+                max(0.1, min(1.0, self.height / self.output_size[1])))
+        # RCAS's sharpness is in stops below the sharpest (FsrRcasCon)
+        frame[SCALE_ROW + 1] = (
+            temporal or easu or rcas, 2.0 ** -sharpness if rcas else 0.0, easu,
+            2.0 ** texture_lod_bias,
+        )
         frame[SKY_ROW:SUN_ROW] = self.sky_data
         frame[SKY_ROW, 3] = math.radians((self.sky_speed * sky_time) % 360.0)
         frame[BOUNCE_ROW, 2] = self.sky_light_mass
@@ -2374,6 +2504,9 @@ class WorldTracer:
         denoise_history = False
         if denoise:
             denoiser = denoiser or Denoiser()
+            if self.upscaler is Upscaler.TAAU and denoiser.taa != 2:
+                # Q2RTX's: RCAS without EASU forces TAAU, whatever flt_taa says
+                denoiser = replace(denoiser, taa=2.0)
             denoiser.write(frame)
             denoise_history = (
                 previous is not None and _denoise_history_valid(frame, previous)
@@ -2419,37 +2552,48 @@ class WorldTracer:
             frame[HISTORY_ROW, 2] = self.sample_index
             self.field_swap = field_swap(self.sample_index) if denoise else None
             trace, resolve, meter, *display = self.passes[self.history_buffer]
-            upscale = None
+            # upscale.comp, or EASU and RCAS, then the bloom's and the tone
+            # curve's passes (see resize)
+            fsr = easu or rcas
+            scalers = int(temporal) or 2 * int(fsr)
             postprocess: tuple[ComputePass, ...] = ()
             if denoise:
                 postprocess = tuple(
-                    (stage_pass, self.low_groups if stage.low_resolution else self.groups)
+                    (stage_pass,
+                     self.low_groups if stage.low_resolution
+                     else self.post_groups if stage.variant == TAA_VARIANT else self.groups)
                     for stage, stage_pass in zip(
                         DENOISE_PASSES, self.denoise_passes[self.history_buffer], strict=True
                     )
                 )
                 resolve = None
             if self.bloom_groups is not None:
-                start = int(self.upscale_groups is not None)
-                downsample, horizontal, vertical, composite = display[start:start + 4]
+                downsample, horizontal, vertical, composite = display[scalers:scalers + 4]
                 postprocess += (
                     (downsample, self.bloom_groups), (horizontal, self.bloom_groups),
-                    (vertical, self.bloom_groups), (composite, self.groups),
+                    (vertical, self.bloom_groups), (composite, self.post_groups),
                 )
             if tone_enabled:
                 clear, histogram, solve, apply = display[-4:]
-                postprocess += ((clear, (1, 1, 1)), (histogram, self.groups),
-                                (solve, (1, 1, 1)), (apply, self.groups))
+                postprocess += ((clear, (1, 1, 1)), (histogram, self.post_groups),
+                                (solve, (1, 1, 1)), (apply, self.post_groups))
                 elapsed = -1.0
                 if self.previous_tone_time is not None:
                     elapsed = max(1 / 240, min(0.25, sky_time - self.previous_tone_time))
                 frame[TONE_ROW, 3] = elapsed
+            # FSR takes the tone-mapped image, as fsr.c says it must
+            if temporal:
+                postprocess += ((display[0], self.output_groups),)
+            if easu:
+                postprocess += ((display[0], self.output_groups),)
+            if rcas:
+                postprocess += ((display[1], self.output_groups),)
             jitter = None
             if self.upscale_groups is not None:
                 jitter = SUBPIXEL_JITTER[self.sample_index % len(SUBPIXEL_JITTER)]
-                upscale = display[0], self.upscale_groups
-            elif denoise and denoiser is not None and denoiser.taa:
-                # Q2RTX jitters the camera for its TAA, a new offset each frame
+            elif denoise and denoiser is not None and denoiser.taa == 2:
+                # Q2RTX jitters the camera for its TAAU (flt_taa 2, at any
+                # size), a new offset each frame; flt_taa 1's TAA isn't
                 jitter = TAA_JITTER[self.sample_index % len(TAA_JITTER)]
             if jitter is not None:
                 frame[HISTORY_ROW + 1 : HISTORY_ROW + 3, 3] = jitter
@@ -2477,7 +2621,7 @@ class WorldTracer:
                 dispatch_query(
                     self.device, trace, self.groups, self.builds, resolve,
                     exposure=meter if auto_exposure else None,
-                    postprocess=postprocess, upscale=upscale, clear=clear,
+                    postprocess=postprocess, clear=clear,
                 )
             self.auto_exposure_active = auto_exposure
             if tone_enabled:

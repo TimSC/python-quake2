@@ -78,6 +78,7 @@ from quake2.client.renderer.vulkan.world import (
     BloomTransition,
     Bounces,
     Denoiser,
+    Fsr,
     GodRays,
     MenuBloom,
     Refraction,
@@ -204,6 +205,13 @@ CVARS = (
     ("flt_enable", "flt_enable", "1", 0),
     *((f"flt_{setting.name}", f"flt_{setting.name}", f"{setting.default:g}", 0)
       for setting in fields(Denoiser)),
+    # Q2RTX's FSR 1.0 (see world.Fsr), archived as Q2RTX's
+    ("fsr_enable", "flt_fsr_enable", "0", CVAR_ARCHIVE),
+    ("fsr_easu", "flt_fsr_easu", "1", CVAR_ARCHIVE),
+    ("fsr_rcas", "flt_fsr_rcas", "1", CVAR_ARCHIVE),
+    ("fsr_sharpness", "flt_fsr_sharpness", "0.2", CVAR_ARCHIVE),
+    # Q2RTX's: the textures' level of detail, in mips (negative is sharper)
+    ("texture_lod_bias", "pt_texture_lod_bias", "0", 0),
     # Q2RTX's reflections and refractions through water, slime, glass and
     # the TRANS walls: how many (0 to 2), and the extinction in water.
     ("reflect_refract", "pt_reflect_refract", "2", 0),
@@ -349,6 +357,11 @@ class VkptCvars:
     particle_brightness: Any = None
     particle_emissive: Any = None
     flt_enable: Any = None
+    fsr_enable: Any = None
+    fsr_easu: Any = None
+    fsr_rcas: Any = None
+    fsr_sharpness: Any = None
+    texture_lod_bias: Any = None
     flt_taa: Any = None
     flt_taa_anti_sparkle: Any = None
     flt_taa_variance: Any = None
@@ -1295,6 +1308,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 # refractions on; otherwise the monitors are screens.
                 show_cameras=cvars.cameras.value != 0 and cvars.reflect_refract.value > 0,
                 light_stats=cvars.light_stats.value != 0,
+                fsr=Fsr(int(cvars.fsr_enable.value), cvars.fsr_easu.value != 0,
+                        cvars.fsr_rcas.value != 0, cvars.fsr_sharpness.value),
+                texture_lod_bias=cvars.texture_lod_bias.value,
                 effects=EffectSettings(
                     particles=cvars.particles.value != 0,
                     sprites=cvars.sprites.value != 0,

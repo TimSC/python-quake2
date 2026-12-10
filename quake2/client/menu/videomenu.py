@@ -96,11 +96,11 @@ RENDERER_CVAR_DEFAULTS = {
     "gl1_intensity": "2", "gl1_overbrightbits": "0", "gl1_minlight": "0",
     "gl3_intensity": "1.5", "gl3_overbrightbits": "1.3",
     # vkpt's (native.py's CVARS and traced.py's TracedWorld)
-    "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_upscale": "0", "rtx_reflections": "1",
+    "rtx_intensity": "1.5", "rtx_scale": "100", "rtx_reflections": "1",
     "rtx_tone_curve": "1", "rtx_auto_exposure": "0", "rtx_exposure": "0", "rtx_bloom": "1",
     "rtx_sun": "0", "tm_exposure_bias": "-1", "tm_reinhard": "0.5", "pt_num_bounce_rays": "1",
     "pt_reflect_refract": "2", "pt_cameras": "1", "gr_enable": "1", "flt_enable": "1",
-    "flt_fixed_albedo": "0", "flt_taa": "2",
+    "flt_fixed_albedo": "0", "flt_taa": "2", "flt_fsr_enable": "0", "flt_fsr_sharpness": "0.2",
 }
 
 
@@ -180,6 +180,7 @@ class PathTracerMenu:
         self.choices = [
             _choice("anti-aliasing", "flt_taa",
                     [("none", 0), ("temporal AA", 1), ("temporal upscaling", 2)]),
+            _toggle("AMD FSR 1.0", "flt_fsr_enable"),
             _choice("global illumination", "pt_num_bounce_rays",
                     [("off", 0), ("low", 0.5), ("medium", 1), ("high", 2)]),
             _choice("refraction depth", "pt_reflect_refract", [("off", 0), ("1", 1), ("2", 2)]),
@@ -196,11 +197,12 @@ class PathTracerMenu:
         self.exposure = _slider("exposure", "rtx_exposure", -8.0, 8.0, 0.5)
         self.exposure.statusbar = no_curve
         self.intensity = _slider("color intensity", "rtx_intensity", 0.1, 5.0)
+        # Q2RTX's, after its FSR toggle
+        self.sharpness = _slider("AMD FSR 1.0 sharpness", "flt_fsr_sharpness", 0.0, 2.0, 0.1)
+        self.sharpness.statusbar = "lower is sharper"
         self.scale = _slider("render scale", "rtx_scale", 25, 100, 25, whole=True)
-        self.upscale = _toggle("upscaling", "rtx_upscale",
-                               "trace below the screen's size and upscale")
         self.sun = _toggle("manual sun", "rtx_sun", "a directional sun without a sky")
-        for choice in [*self.choices, self.upscale, self.sun]:
+        for choice in [*self.choices, self.sun]:
             choice.item.callback = self._setter(choice)
 
     def _setter(self, choice: CvarChoice) -> qmenu.Hook:
@@ -211,10 +213,12 @@ class PathTracerMenu:
     def items(self) -> list[qmenu.MenuItem]:
         """The items in order, their spin controls showing their cvars."""
         rows: list[qmenu.MenuItem] = [*self.sliders]
-        rows += [choice.item for choice in self.choices]
-        rows += [self.exposure, self.intensity, self.scale, self.upscale.item, self.sun.item]
+        rows += [choice.item for choice in self.choices[:2]]
+        rows += [self.sharpness]
+        rows += [choice.item for choice in self.choices[2:]]
+        rows += [self.exposure, self.intensity, self.scale, self.sun.item]
         ensure_cvars(self.engine.cvars, rows)
-        for choice in [*self.choices, self.upscale, self.sun]:
+        for choice in [*self.choices, self.sun]:
             cvar = self.engine.cvars.get(choice.cvar, RENDERER_CVAR_DEFAULTS[choice.cvar], 0)
             assert cvar is not None
             value = float(cvar.value or 0.0)

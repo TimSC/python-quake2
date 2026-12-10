@@ -164,10 +164,10 @@ def test_path_tracer_menu_sets_its_cvars_as_they_change(video) -> None:
 
     by_name = {item.name: item for item in items}
     assert [item.name for item in items] == [
-        "exposure bias", "contrast", "anti-aliasing", "global illumination", "refraction depth",
-        "reflections", "security cameras", "god rays", "bloom", "denoiser", "textures",
-        "tone mapping", "auto exposure", "exposure", "color intensity", "render scale",
-        "upscaling", "manual sun"]
+        "exposure bias", "contrast", "anti-aliasing", "AMD FSR 1.0", "AMD FSR 1.0 sharpness",
+        "global illumination", "refraction depth", "reflections", "security cameras",
+        "god rays", "bloom", "denoiser", "textures", "tone mapping", "auto exposure",
+        "exposure", "color intensity", "render scale", "manual sun"]
     # every cvar exists, with vkpt's default where it hadn't run
     assert video.registry.string("tm_exposure_bias") == "-1"
     assert video.registry.string("rtx_scale") == "100"
@@ -193,7 +193,7 @@ def test_menu_defaults_match_the_renderers() -> None:
                 for _, name, default, _ in table}
     defaults["gl1_intensity"] = "2"  # gl1's image.py registers it
     # traced.py's, with vkpt's render scale
-    defaults |= {"rtx_scale": "100", "rtx_upscale": "0", "rtx_reflections": "1"}
+    defaults |= {"rtx_scale": "100", "rtx_reflections": "1"}
     defaults["flt_fixed_albedo"] = f"{native.Denoiser().fixed_albedo:g}"
     for name, default in videomenu.RENDERER_CVAR_DEFAULTS.items():
         assert defaults[name] == default, name

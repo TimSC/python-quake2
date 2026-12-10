@@ -168,7 +168,6 @@ def dispatch_query(
     *,
     exposure: tuple[Any, Any, Any] | None = None,
     postprocess: tuple[ComputePass, ...] = (),
-    upscale: ComputePass | None = None,
     clear: tuple[Buffer, int, int] | None = None,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host
@@ -221,8 +220,6 @@ def dispatch_query(
         if resolve is not None:
             passes.append((resolve, groups))
         passes.extend(postprocess)
-        if upscale is not None:
-            passes.append(upscale)
         for index, ((pipeline, layout, descriptors), dispatch_size) in enumerate(passes):
             if index:
                 vk.vkCmdPipelineBarrier(

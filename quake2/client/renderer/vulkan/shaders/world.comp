@@ -32,6 +32,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply;
     vec4 tone_adapt;
     vec4 tone_blend[2];
+    vec4 scaling[2];
     vec4 light_styles[64];
     // The previous frame's styles: gradient samples choose lights with them.
     vec4 previous_light_styles[64];
@@ -142,9 +143,9 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
 // R_MOTION is the surface's motion since the last frame, in the world;
 // R_GOD_RAYS the god rays of one pixel in each 2x2 block, which the denoiser
 // filters (god_ray_pixel).
-const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, R_TRANSPARENT = 14u;
-const uint R_MOTION = 15u, R_GOD_RAYS = 16u;
-const uint FRAME_ROWS = 17u;
+const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, R_TRANSPARENT = 13u;
+const uint R_MOTION = 14u, R_GOD_RAYS = 15u;
+const uint FRAME_ROWS = 16u;
 
 // The tone curve's buffer: its meter keeps the adapted luminance's EV
 // (tone_curve.comp), which Q2RTX's particles are lit by.
@@ -538,8 +539,12 @@ void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric, uve
     vec3 moved_y = hit_to_local * (along * (step_y - ray * (dot(geometric, step_y) / facing)));
     vec3 u = triangles[surface + 1].xyz;
     vec3 v = triangles[surface + 2].xyz;
-    footprint_x = vec2(dot(u, moved_x), dot(v, moved_x));
-    footprint_y = vec2(dot(u, moved_y), dot(v, moved_y));
+    // Q2RTX's pt_texture_lod_bias, as a scale (2 to the bias): it includes
+    // a mip down for each halving of the traced size where TAAU or FSR
+    // upscales it, so the textures are as sharp as the output's pixels
+    float lod_scale = scaling[1].w;
+    footprint_x = vec2(dot(u, moved_x), dot(v, moved_x)) * lod_scale;
+    footprint_y = vec2(dot(u, moved_y), dot(v, moved_y)) * lod_scale;
 }
 
 vec3 octahedral_normal(uint word);

@@ -17,8 +17,9 @@
 // image, seven gradient a-trous iterations, the temporal filter, the LF
 // downsample, then the four LF and HF a-trous iterations in turn. The last
 // HF iteration composites the image, and the interleave puts it on the
-// screen. With flt_taa, a last pass (asvgf_taau.comp at the screen's size)
-// blends it with the previous frames.
+// screen. With flt_taa, a last pass (asvgf_taau.comp) blends it with the
+// previous frames, at the output's size with Q2RTX's TAAU (flt_taa 2 below
+// the window's size).
 //
 // As Q2RTX's, the frame holds the two checkerboard fields side by side
 // (world.comp's CHECKERBOARD). The filters keep to a pixel's own field; the
@@ -64,6 +65,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply;
     vec4 tone_adapt;
     vec4 tone_blend[2];
+    vec4 scaling[2];
     vec4 light_styles[64];
     vec4 previous_light_styles[64];
     // Q2RTX's flt_* cvars, in the order world.py's Denoiser writes them.
@@ -111,6 +113,14 @@ layout(std430, set = 0, binding = 10) buffer Scratch {
 layout(std430, set = 0, binding = 10) buffer ScratchFloats {
     vec4 scratch_floats[];
 };
+// The TAA's output, PQ encoded as half floats, by output pixel: this
+// frame's and the previous one's (Q2RTX's ASVGF_TAA_A and B).
+layout(std430, set = 0, binding = 11) writeonly buffer TaaOutput {
+    uvec2 taa_output[];
+};
+layout(std430, set = 0, binding = 12) readonly buffer TaaPrevious {
+    uvec2 taa_previous[];
+};
 
 // Frame rows; they match world.comp's and world.py's.
 const int R_SPEC = 4;           // specular RGB, roughness (-1 without specular)
@@ -122,11 +132,10 @@ const int R_HIST_LF_SH = 9;     // temporally filtered LF
 const int R_HIST_LF_COCG = 10;
 const int R_FILTERED_SPEC = 11; // temporally filtered SPEC and its history length
 const int R_COLOR = 12;         // the interleaved image, by screen pixel, for the TAA
-const int R_TAA = 13;           // the TAA's output, PQ encoded, by screen pixel
-const int R_TRANSPARENT = 14;   // the particles, premultiplied, over the composite
-const int R_MOTION = 15;        // the surface's motion since the last frame, in the world
-const int R_GOD_RAYS = 16;      // the god rays, one pixel in each 2x2 block
-const int FRAME_ROWS = 17;
+const int R_TRANSPARENT = 13;   // the particles, premultiplied, over the composite
+const int R_MOTION = 14;        // the surface's motion since the last frame, in the world
+const int R_GOD_RAYS = 15;      // the god rays, one pixel in each 2x2 block
+const int FRAME_ROWS = 16;
 
 // Half-float RGB images, two to a scratch row.
 const int HIST_HF = 0, HF_PING = 1, HF_PONG = 2, SPEC_PING = 3, SPEC_PONG = 4;
@@ -143,6 +152,8 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 ivec2 size;
 int pixel_count;
+// the TAA's output size: the window's with TAAU, else the traced frame's
+ivec2 taa_size;
 ivec2 grad_size;
 int grad_count;
 
@@ -187,8 +198,8 @@ void load_settings() {
     flt_taa_variance = filter_settings[6].w;
 }
 
-// The TAA runs at the screen's own size only; an upscaled frame (the
-// port's rtx_upscale) keeps its own temporal pass.
+// The TAA runs unless the preview's upscaler (rtx_upscale, upscale.comp)
+// keeps its own temporal pass.
 bool taa_enabled() {
     return flt_taa != 0.0 && material_info.z <= 0.0;
 }
@@ -984,14 +995,16 @@ SH interpolate_lf(ivec2 ipos, int index) {
     return SH(frame[frame_row(R_HIST_LF_SH, index)], frame[frame_row(R_HIST_LF_COCG, index)].xy);
 }
 
-void write_output(ivec2 ipos, int index, vec3 radiance, float plane_depth) {
+// index and count: the pixel's and its image's (the traced frame, or the
+// TAA's output)
+void write_output(int index, int count, vec3 radiance, float plane_depth) {
     if (material_info.z > 0.0) {
         // Display pixels sharing a trace sample also share its plane distance.
-        pixels[pixel_count + index] = floatBitsToUint(plane_depth);
+        pixels[count + index] = floatBitsToUint(plane_depth);
     }
     if (post_settings.x > 0.0 || tone_curve.x > 0.0) {
         // Leave space for the display pixels and optional upscaler's plane guides.
-        int hdr = 2 * (pixel_count + index);
+        int hdr = 2 * (count + index);
         vec3 linear = clamp(radiance, vec3(0.0), vec3(65504.0));
         pixels[hdr] = packHalf2x16(linear.rg);
         pixels[hdr + 1] = packHalf2x16(vec2(linear.b, 0.0));
@@ -1283,7 +1296,7 @@ void interleave(ivec2 pixel) {
         frame[frame_row(R_COLOR, pixel_index(pixel))] = vec4(color, 0.0);
         return;
     }
-    write_output(pixel, pixel_index(pixel), color, plane_depth(pixel));
+    write_output(pixel_index(pixel), pixel_count, color, plane_depth(pixel));
 }
 
 // The distance along a screen pixel's normal to its surface's plane, which
@@ -1321,8 +1334,9 @@ vec3 taa_color(ivec2 pixel) {
 }
 
 vec3 taa_history(ivec2 pixel) {
-    pixel = clamp(pixel, ivec2(0), size - 1);
-    return previous[frame_row(R_TAA, pixel_index(pixel))].rgb;
+    pixel = clamp(pixel, ivec2(0), taa_size - 1);
+    uvec2 packed = taa_previous[pixel.y * taa_size.x + pixel.x];
+    return vec3(unpackHalf2x16(packed.x), unpackHalf2x16(packed.y).x);
 }
 
 // The screen motion (pixels) of what a screen pixel sees: where its
@@ -1370,13 +1384,18 @@ vec3 catmull_rom_history(vec2 position) {
     return sum;
 }
 
-// asvgf_taau.comp at the screen's size (Q2RTX's flt_taa 2 without
-// upscaling): blend the frame, rendered through jittered pixels, with the
-// previous output, kept to the colors around the pixel.
+// asvgf_taau.comp: blend the frame, rendered through jittered pixels, with
+// the previous output, kept to the colors around the pixel. The output is
+// taa_size: the window's with TAAU, where each output pixel takes the
+// traced pixel nearest its centre, weighed by how near it is.
 void taa(ivec2 pixel) {
-    vec3 center = taa_color(pixel);
-    vec3 output_pq = center;
     vec2 jitter = vec2(previous_camera[0].w, previous_camera[1].w);
+    // traced pixels per output pixel
+    vec2 scale = vec2(size) / vec2(taa_size);
+    vec2 render_position = (vec2(pixel) + 0.5) * scale - 0.5 - jitter;
+    ivec2 render_pixel = clamp(ivec2(round(render_position)), ivec2(0), size - 1);
+    vec3 center = taa_color(render_pixel);
+    vec3 output_pq = center;
     if (history_info.x != 0.0) {
         vec3 mom1 = vec3(0.0), mom2 = vec3(0.0);
         for (int y = -1; y <= 1; y++) {
@@ -1384,7 +1403,7 @@ void taa(ivec2 pixel) {
                 if (x == 0 && y == 0) {
                     continue;
                 }
-                vec3 c = taa_color(pixel + ivec2(x, y));
+                vec3 c = taa_color(render_pixel + ivec2(x, y));
                 mom1 += c;
                 mom2 += c * c;
             }
@@ -1396,27 +1415,28 @@ void taa(ivec2 pixel) {
         }
         mom1 = (mom1 + center) / 9.0;
         mom2 = (mom2 + center * center) / 9.0;
-        // the longest motion in the 3x3 window
+        // the longest motion in the 3x3 window, in output pixels
         vec2 motion = vec2(0.0);
         float longest = -1.0;
         for (int y = -1; y <= 1; y++) {
             for (int x = -1; x <= 1; x++) {
-                vec2 m = screen_motion(clamp(pixel + ivec2(x, y), ivec2(0), size - 1));
+                vec2 m = screen_motion(clamp(render_pixel + ivec2(x, y), ivec2(0), size - 1));
                 if (dot(m, m) > longest) {
                     longest = dot(m, m);
                     motion = m;
                 }
             }
         }
+        motion /= scale;
         output_pq = center;
         vec2 position = vec2(pixel) + 0.5 + motion;
         if (all(greaterThanEqual(ivec2(position), ivec2(1)))
-                && all(lessThan(ivec2(position), size - 1))) {
+                && all(lessThan(ivec2(position), taa_size - 1))) {
             vec3 past = catmull_rom_history(position);
             if (!any(isnan(past))) {
                 if (flt_taa_variance > 0.0) {
                     float variance_scale = flt_taa_variance;
-                    int field = pixel_index(flat_to_checker(pixel, field_swap(false)));
+                    int field = pixel_index(flat_to_checker(render_pixel, field_swap(false)));
                     if (checkerboarded(field)) {
                         variance_scale *= 2.0;
                     }
@@ -1425,27 +1445,30 @@ void taa(ivec2 pixel) {
                                  mom1 + sigma * variance_scale);
                 }
                 float motion_weight = smoothstep(0.0, 1.0, length(motion));
-                // the sample's distance from the pixel's centre
-                float sample_weight = clamp(1.0 - dot(jitter, jitter), 0.0, 1.0);
+                // the traced sample's distance from the output pixel's centre
+                vec2 offset = render_position - vec2(render_pixel);
+                float sample_weight = clamp(1.0 - dot(offset, offset) / scale.x, 0.0, 1.0);
                 float weight = clamp(max(motion_weight, sample_weight) * 0.1, 0.0, 1.0);
                 output_pq = mix(past, center, weight);
             }
         }
     }
-    int index = pixel_index(pixel);
-    frame[frame_row(R_TAA, index)] = vec4(output_pq, 0.0);
-    write_output(pixel, index, pq_decode(output_pq), plane_depth(pixel));
+    int index = pixel.y * taa_size.x + pixel.x;
+    taa_output[index] = uvec2(packHalf2x16(output_pq.rg), packHalf2x16(vec2(output_pq.b, 0.0)));
+    // the preview's upscaler, which wants the plane distances, has no TAA
+    write_output(index, taa_size.x * taa_size.y, pq_decode(output_pq), 0.0);
 }
 
 void main() {
     size = ivec2(origin_width.w, forward_height.w);
     pixel_count = size.x * size.y;
+    taa_size = ivec2(scaling[0].xy);
     grad_size = (size + GRAD_DWN - 1) / GRAD_DWN;
     grad_count = grad_size.x * grad_size.y;
     load_settings();
     ivec2 ipos = ivec2(gl_GlobalInvocationID.xy);
     bool low_resolution = PASS < TEMPORAL || (PASS >= LF_DOWNSAMPLE && PASS < FIRST_ATROUS);
-    if (!inside(ipos, low_resolution ? grad_size : size)) {
+    if (!inside(ipos, PASS == TAA ? taa_size : low_resolution ? grad_size : size)) {
         return;
     }
     if (PASS == GRADIENT_REPROJECT) {

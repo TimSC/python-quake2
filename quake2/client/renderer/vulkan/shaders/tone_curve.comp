@@ -30,6 +30,9 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_adapt; // exposure speeds and noise blend
     vec4 tone_blend; // the full-screen blend: colour, alpha
     vec4 tone_blend_shape; // its border and centre scales, fade exponent, distance
+    // the size the post-processing works at, and the output's; whether a
+    // later pass (the upscaler, FSR) takes the image, and FSR's settings
+    vec4 scaling[2];
 };
 layout(std430, set = 0, binding = 10) writeonly buffer Output { uint pixels[]; };
 
@@ -161,7 +164,8 @@ void solve(int histogram) {
 }
 
 void main() {
-    ivec2 size = ivec2(origin_width.w, forward_height.w);
+    // the TAA's output size: the window's with TAAU
+    ivec2 size = ivec2(scaling[0].xy);
     ivec2 quarter = (size + 3) / 4;
     int hdr = 2 * size.x * size.y;
     int histogram = hdr * 2 + 6 * quarter.x * quarter.y;
@@ -234,7 +238,7 @@ void main() {
         vec3 srgb = mix(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
                         greaterThan(linear, vec3(0.0031308)));
         uint output_pixel = packUnorm4x8(vec4(srgb, 1.0));
-        if (material_info.z > 0.0) {
+        if (scaling[1].x != 0.0) {  // a later pass upscales or sharpens it
             data[index] = output_pixel;
         } else {
             pixels[index] = output_pixel;

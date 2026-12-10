@@ -175,6 +175,9 @@ mode takes effect on the next frame.
 Use `set rtx_upscale 1` to reconstruct a viewport-sized image while ray
 tracing at `rtx_scale`. It defaults to 0 and can be toggled live. At
 100% render scale, the renderer presents the native trace directly.
+`vkpt` has no `rtx_upscale`: below 100% it upscales with Q2RTX's TAAU
+(`flt_taa 2`, the default) or FSR 1.0 (`flt_fsr_enable 1`), see the
+progress entry "TAAU and FSR 1.0".
 For the headless preview, `--size 320 200 --upscale 640 400` uses eight
 jittered frames to produce a 640×400 PNG.
 
@@ -1546,14 +1549,15 @@ done
   global illumination, refraction depth, security cameras, god rays,
   denoiser, textures) and the port's `rtx_*` cvars (reflections, bloom,
   tone mapping, auto exposure and exposure, colour intensity, render
-  scale, upscaling, manual sun). They take effect as they change, as
+  scale, manual sun). They take effect as they change, as
   Q2RTX's do. The video menu now shows a renderer's settings as soon as it
   is chosen in the list, before apply; a renderer that hasn't run yet has
   its cvars made with its own defaults (`RENDERER_CVAR_DEFAULTS`, checked
   against the renderers' tables by a test). Q2RTX's entries the port
-  lacks (caustics, FSR, texture LOD bias and filtering, thick glass,
+  lacks (caustics, texture LOD bias and filtering, thick glass,
   projection) join it as they are ported; the anti-aliasing entry
-  (`flt_taa`) is in, with Q2RTX's three choices.
+  (`flt_taa`) is in, with Q2RTX's three choices, and FSR's two (see "TAAU
+  and FSR 1.0", which replaced the upscaling toggle).
 - **The view weapon at Q2RTX's gun scale.** Q2RTX shrinks the gun to
   `cl_gunscale` (0.25) about its origin, to keep it out of walls in the
   traced scene. The origin is the eye before the client's 1/16 unit nudge
@@ -1700,7 +1704,9 @@ done
   denoiser's frame (`R_COLOR`, `R_TAA`), which swaps each frame. It runs
   with the denoiser at the screen's size; an upscaled frame keeps
   `rtx_upscale`'s pass. The cvars are Q2RTX's (`flt_taa` 0 turns it off;
-  1 and 2 are the same here). Checked on base1's two views: edges as
+  1 and 2 are the same here). (Since "TAAU and FSR 1.0": the output has
+  its own buffers in place of the `R_TAA` row, and `flt_taa 1` is Q2RTX's
+  TAA without the jitter.) Checked on base1's two views: edges as
   smooth as Q2RTX's, and as jagged as before with `flt_taa 0`; 46.6/45.7
   and 55.2 against Q2RTX's 43.9 and 54.4.
 - **The models' tangents.** Q2RTX normal-maps a model in a frame made of
@@ -2013,6 +2019,55 @@ done
   there most lights reach the surfaces, where Q2RTX aims it at shadowed
   ones. The timedemo, on an idle machine: 20.5 fps with it, 20.8 without
   (the timedemo is held by the CPU: the GPU is busy about 21% of it).
+- **TAAU and FSR 1.0.** Below the window's size (`rtx_scale` under
+  100) `vkpt` now upscales as Q2RTX does, choosing as its
+  `evaluate_taa_settings` and `vkpt_fsr_is_enabled` do
+  (`world.choose_scaling`):
+  - *TAAU* (`flt_taa 2`, the default, with the denoiser): the TAA pass
+    (`asvgf_taau.comp`) runs at the window's size. Each output pixel takes
+    the traced pixel nearest its centre, less the jitter, its 3x3
+    neighbourhood's moments and longest motion, and blends with its
+    history by a Catmull-Rom filter, weighted by the traced sample's
+    distance from its centre (`get_sample_weight`). The history is two
+    output-sized buffers of PQ half floats (bindings 11 and 12 of the
+    denoiser's sets), which replace the `R_TAA` frame row (sixteen rows
+    now). Bloom and the tone curve then run at the window's size, as
+    Q2RTX's do on the TAA's output.
+  - *FSR 1.0* (`flt_fsr_enable`: 0 off, the default; 1 below the
+    window's size; 2 always; `flt_fsr_easu`, `flt_fsr_rcas` and
+    `flt_fsr_sharpness`, archived, as Q2RTX's `fsr.c`): `fsr.comp` is
+    AMD's FP32 EASU and RCAS from `ffx_fsr1.h`, with its approximations,
+    on storage buffers, one thread a pixel. It runs last, on the
+    tone-mapped (sRGB) image, as FSR asks: the TAA, bloom and tone curve
+    stay at the traced size, EASU upscales to the window (into its own
+    buffer, binding 11) and RCAS sharpens it into the output. Without
+    EASU, RCAS sharpens the TAAU's output, and TAAU is forced whatever
+    `flt_taa` says, as Q2RTX's `force_upscaling`.
+  - The post chain is reordered for this: the World block has a
+    `scaling` pair of rows after the screen blend (the post-processing
+    size, the output's, whether a later pass takes the image, RCAS's
+    sharpness, whether EASU ran, and the texture LOD scale), which bloom
+    and the tone curve read in place of the traced size and the old
+    upscaler flag. The upscaler (`upscale.comp`, the preview's
+    `rtx_upscale`), EASU and RCAS are the last postprocess passes;
+    `dispatch_query` lost its `upscale` argument.
+  - Q2RTX's `pt_texture_lod_bias` (0) is in: it scales the camera rays'
+    texture footprints by 2 to the bias, and TAAU and FSR add log2 of the
+    scale (a mip sharper at 50%), as Q2RTX's `main.c` does, so the
+    textures are as sharp as the output's pixels.
+  - Q2RTX jitters the camera only in its upscaling mode (`flt_taa 2`, at
+    any size); `flt_taa 1` is its TAA without jitter. The port jittered
+    for both, and now follows it.
+  - `rtx_upscale` is retired from `vkpt` (a flagged change of the cvar
+    rule): TAAU and FSR take its job. The preview keeps it. The video
+    menu's upscaling toggle became Q2RTX's "AMD FSR 1.0" toggle and
+    sharpness slider, after the anti-aliasing entry.
+  - Checked on base1's courtyard at `rtx_scale 50` / `viewsize 50`
+    against Q2RTX, by the mean horizontal gradient of the frame (its
+    sharpness): TAAU 3.03 against 3.10, FSR 3.91 against 3.96, TAAU with
+    RCAS 4.53 against 4.89; before the LOD bias the port's TAAU was
+    visibly softer. The timedemo (native size, idle machine): 20.7 fps,
+    as before.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2076,18 +2131,16 @@ done
   - *Denoising and upscaling.*
     - A-SVGF is ported (see above), with motion vectors (see "Motion
       vectors").
-    - Q2RTX's TAAU and FSR 1.0 (`fsr.c`, `fsr_*.comp`) for rendering
-      below the window's size, where `rtx_upscale` is a simple stand-in;
-      the TAA at the window's size is in (see above). FSR is off by
-      default (`flt_fsr_enable 0`) and runs on the tone-mapped image, after
-      the port's upscaling: it needs the post chain reordered.
+    - TAAU and FSR 1.0 are in (see above). Q2RTX's dynamic resolution
+      (`drs_*`) and its `viewsize` render scale are not: the port's
+      `rtx_scale` sets the scale (Quake II's `viewsize` shrinks the view).
   - *Image.*
     - HDR display output. `compositing.comp` runs only with Q2RTX's
       denoiser off, where the port has its own resolve.
       The dense histogram and contrast-preserving curve of
       `tone_mapping_*.comp` are ported (see "Adaptive tone curve" above).
-      The native bloom pass currently runs before temporal upscaling and
-      raster overlays.
+      The native bloom pass runs on the TAA's output, at the window's
+      size with TAAU, and before FSR and the raster overlays.
     - God rays are in, with their filter (see above).
   - *Cvars (decided).* A feature ported from Q2RTX takes Q2RTX's cvar
     names, when it lands and only once it works to Q2RTX's meaning: the
@@ -2098,8 +2151,8 @@ done
     - No name is registered before its feature works, so none claims a
       behaviour `vkpt` doesn't have.
     - The `rtx_*` cvars stay for what is this port's own: `rtx_scale`,
-      `rtx_media`, `rtx_upscale`, `rtx_reflections`, `rtx_alias_*`,
-      `rtx_tone_curve` as the tone curve's switch, and
+      `rtx_media`, `rtx_upscale` (the preview's only), `rtx_reflections`,
+      `rtx_alias_*`, `rtx_tone_curve` as the tone curve's switch, and
       `rtx_denoise` until A-SVGF replaces our filter. When a Q2RTX cvar
       takes over one's job, the `rtx_*` cvar is retired in the same
       change, as a flagged behaviour change.

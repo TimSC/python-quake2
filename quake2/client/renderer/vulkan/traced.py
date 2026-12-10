@@ -55,13 +55,16 @@ from quake2.client.renderer.vulkan.world import (
     Bounces,
     BrushInstance,
     Denoiser,
+    Fsr,
     GodRays,
     PreviewCamera,
     Refraction,
+    Scaling,
     Specular,
     SunLight,
     ToneCurve,
     WorldTracer,
+    choose_scaling,
     trace_size,
 )
 from quake2.client.scene import Entity, LightStyle, RefDef
@@ -146,7 +149,10 @@ class TracedWorld:
         self.denoise: Cvar | None = (
             cvar_get("rtx_denoise", "1", CVAR_ARCHIVE) if denoise_cvar else None
         )
-        self.upscale: Cvar = cvar_get("rtx_upscale", "0", CVAR_ARCHIVE)
+        # vkpt has Q2RTX's TAAU and FSR in its place (see trace_view)
+        self.upscale: Cvar | None = (
+            cvar_get("rtx_upscale", "0", CVAR_ARCHIVE) if denoise_cvar else None
+        )
         self.reflections: Cvar = cvar_get("rtx_reflections", "1", CVAR_ARCHIVE)
         self.media_pack: Cvar = cvar_get("rtx_media", "", CVAR_ARCHIVE)
         self.alias_shadows: Cvar = cvar_get("rtx_alias_shadows", "0", CVAR_ARCHIVE)
@@ -477,21 +483,34 @@ class TracedWorld:
         show_cameras: bool = True,
         effects: EffectSettings | None = None,
         light_stats: bool = True,
+        fsr: Fsr | None = None,
+        texture_lod_bias: float = 0.0,
     ) -> None:
         """Trace the refdef's view into the tracer's output (output_size).
         With a denoiser, it sets the filter and the denoise cvar is unused.
+        vkpt's output is the window's size where Q2RTX's TAAU (flt_taa 2)
+        or FSR 1.0 (fsr's settings, off if None) upscales the trace; the
+        preview's, where rtx_upscale asks.
         With weapon, the view weapon is traced (else the raster draws it).
         With effects, the particles, sprites and beams are traced as its
         switches say (else the raster draws them)."""
         tracer = self.tracer
         assert tracer is not None
         width, height = trace_size(refdef.width, refdef.height, self.trace_scale.value)
-        display_size = (refdef.width, refdef.height) if self.upscale.value else None
+        window = (refdef.width, refdef.height)
         if self.denoise is not None:
             denoise = bool(self.denoise.value)
         else:
             denoise = denoiser is not None
-        tracer.resize(width, height, output_size=display_size,
+        fsr = fsr or Fsr()
+        if self.upscale is None:
+            scaling = choose_scaling((width, height), window, denoise=denoise,
+                                     taa=int(denoiser.taa) if denoiser is not None else 0,
+                                     fsr=fsr)
+        else:
+            scaling = Scaling(window if self.upscale.value else None)
+        tracer.resize(width, height, output_size=scaling.output_size,
+                      upscaler=scaling.upscaler, sharpen=scaling.sharpen,
                       bloom=bloom is not None and bloom.enabled, tone_curve=tone_curve is not None,
                       denoise=denoise)
         tracer.trace(
@@ -517,6 +536,8 @@ class TracedWorld:
             god_rays=god_rays,
             show_cameras=show_cameras,
             light_stats=light_stats,
+            sharpness=fsr.sharpness,
+            texture_lod_bias=texture_lod_bias,
             effects=self._effects(refdef, tracer, effects),
             effect_settings=effects,
         )
