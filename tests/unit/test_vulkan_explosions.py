@@ -101,9 +101,12 @@ def test_first_person_explosion_models_stay_on_gl3() -> None:
     # class, so those are still the raster drawing's.
     refdef = _explosion_refdef(EXPLODE, RF_TRANSLUCENT | RF_VIEWERMODEL)
     assert not TracedWorld._alias_shadows(_settings(), refdef, 2, all_primary=True)
-    # An ordinary translucent model is left to the raster drawing.
-    refdef = _explosion_refdef("models/objects/smoke/tris.md2", RF_TRANSLUCENT)
-    assert not TracedWorld._alias_shadows(_settings(), refdef, 2, all_primary=True)
+    # An ordinary translucent model is traced with its alpha (Q2RTX's
+    # MATERIAL_KIND_TRANSP_MODEL); the preview leaves it to the raster.
+    refdef = _explosion_refdef("models/objects/smoke/tris.md2", RF_TRANSLUCENT, 0.4)
+    poses = TracedWorld._alias_shadows(_settings(), refdef, 2, all_primary=True)
+    assert [(pose.alpha, pose.radiance) for pose in poses] == [(0.4, None)]
+    assert not TracedWorld._alias_shadows(_settings(), refdef, 2)
 
 
 def test_alias_surfaces_carry_the_pose_radiance() -> None:

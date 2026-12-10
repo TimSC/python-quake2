@@ -392,6 +392,8 @@ class SceneContext:
     # as Q2RTX's pt_enable_particles, pt_enable_sprites and pt_enable_beams
     # say)
     traced_effects: bool = False
+    # GL3's marker for an entity without a model; Q2RTX draws none
+    null_models: bool = True
     # a brush model's translucent faces (all its faces: for a translucent entity)
     translucent_surfaces: Callable[[Model, bool], SurfaceSet] = (
         lambda _model, _whole: SurfaceSet.of([]))
@@ -513,6 +515,8 @@ def _entity_draws(entity: Entity, refdef: RefDef, context: SceneContext, world: 
         return [MeshDraw(vertices, context.white, world, blended=True)]
     model = entity.model
     if model is None:
+        if not context.null_models:
+            return []
         vertices = null_vertices(context.light_point(entity),
                                  bool(entity.flags & RF_FULLBRIGHT))
         # GL3 rotates it as any entity, not as an alias model
@@ -675,6 +679,11 @@ class SceneRaster:
                                       depthStencil=vk.VkClearDepthStencilValue(depth=1.0)))],
             1, [vk.VkClearRect(rect=rect, baseArrayLayer=0, layerCount=1)],
         )
+        draws = [draw for draw in view.draws if len(draw.vertices)]
+        if not draws:
+            # nothing to test against the traced depth (Q2RTX's view: the
+            # tracer drew every 3D thing)
+            return
         self._set_viewport(command, view, 1.0)
         if view.fill is not None:
             fill = view.fill
@@ -688,9 +697,6 @@ class SceneRaster:
             vk.vkCmdPushConstants(command, self.fill_layout, vk.VK_SHADER_STAGE_FRAGMENT_BIT,
                                   0, FILL_PUSH_BYTES, vk.ffi.from_buffer(constants))
             vk.vkCmdDraw(command, 3, 1, 0, 0)
-        draws = [draw for draw in view.draws if len(draw.vertices)]
-        if not draws:
-            return
         assert stream.buffer is not None
         offset = stream.append(np.concatenate([draw.vertices for draw in draws]))
         vk.vkCmdBindVertexBuffers(command, 0, 1, [stream.buffer.handle], [offset])

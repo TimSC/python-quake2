@@ -27,7 +27,7 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 post_settings;
     vec4 tone_curve; // display range, noise floor, slope sigma, elapsed (-1 resets)
     vec4 tone_apply; // bias, knee, white point, Reinhard mix
-    vec4 tone_adapt; // exposure speeds and noise blend
+    vec4 tone_adapt; // exposure speeds, noise blend, IR goggles' colorize
     vec4 tone_blend; // the full-screen blend: colour, alpha
     vec4 tone_blend_shape; // its border and centre scales, fade exponent, distance
     // the size the post-processing works at, and the output's; whether a
@@ -207,6 +207,12 @@ void main() {
     } else if (valid) {
         vec3 color = load_linear(hdr, index);
         int curve = histogram + BINS;
+        if (tone_adapt.w > 0.0) {
+            // Q2RTX's colorize under the IR goggles (tone_mapping_apply.comp):
+            // red, as bright as the pixel was
+            vec3 red = vec3(dot(color, LUMA) / LUMA.r, 0.0, 0.0);
+            color = mix(color, red, tone_adapt.w);
+        }
         if (tone_blend.a > 0.0) {
             // Q2RTX's full-screen blend (tone_mapping_apply.comp): the colour
             // brought to the adapted luminance so it shows on bright pixels,

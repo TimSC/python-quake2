@@ -120,6 +120,8 @@ POST_ROW = DISPLAY_ROW + 1
 TONE_ROW = POST_ROW + 1
 # the full-screen blend the tone pass mixes in, two rows (see ToneCurve)
 BLEND_ROW = TONE_ROW + 3
+# how much the IR goggles turn the picture red (tone_curve.comp's colorize)
+IR_GOGGLES_COLORIZE = 0.8
 # the image's sizes and FSR's settings, two rows (see Scaling.write)
 SCALE_ROW = BLEND_ROW + 2
 STYLE_ROW = SCALE_ROW + 2
@@ -397,14 +399,18 @@ class ToneCurve:
     blend_fade: float = 4.0
     blend_distance: float = 1.2
     blend_max_alpha: float = 0.2
+    # Under the IR goggles (RDF_IRGOGGLES), Q2RTX tints the picture red at
+    # 0.8 strength (main.c's fs_colorize), keeping each pixel's luminance.
+    ir_goggles: bool = False
 
     def write(self, frame: np.ndarray, elapsed: float) -> None:
         frame[TONE_ROW] = (max(0.01, min(32.0, self.display_range)), self.noise_floor,
                            max(0.0, self.slope_sigma), elapsed)
         frame[TONE_ROW + 1] = (self.bias, max(0.0, min(0.999, self.knee)),
                                max(1.001, self.white_point), max(0.0, min(1.0, self.reinhard_mix)))
-        frame[TONE_ROW + 2, :3] = (max(0.0, self.speed_up), max(0.0, self.speed_down),
-                                   max(0.0, min(1.0, self.noise_blend)))
+        frame[TONE_ROW + 2] = (max(0.0, self.speed_up), max(0.0, self.speed_down),
+                               max(0.0, min(1.0, self.noise_blend)),
+                               IR_GOGGLES_COLORIZE if self.ir_goggles else 0.0)
         red, green, blue, alpha = self.blend
         frame[BLEND_ROW] = (red, green, blue, max(0.0, min(alpha, self.blend_max_alpha)))
         frame[BLEND_ROW + 1] = (self.blend_border, self.blend_center, self.blend_fade,

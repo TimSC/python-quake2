@@ -201,10 +201,10 @@ env/bin/python -m quake2.client.renderer.vulkan.preview /path/to/quake2data/Data
 renderer. It uses no OpenGL: it presents to the game window through a
 swapchain. Like the preview, it traces the world, brush models and opaque
 MD2s, and it reads the same `rtx_*` cvars. Every opaque model shows in the
-camera view, as if `rtx_alias_models` were 2. Over the traced view it
-rasterizes what the tracer leaves out: the view weapon (`r_gunfov`,
-`hand`), translucent and shell models, sprites, beams, particles, and the
-translucent, flowing and warped surfaces, and the null model. Under water
+camera view, as if `rtx_alias_models` were 2. As Q2RTX, it traces every
+3D thing (see "Traced translucent models, shells and IR goggles"); the
+raster pass draws only a model whose skin is missing over the traced
+view, and skips the depth fill when there is none. Under water
 the view is drawn off screen and warped into place with the screen blend,
 as GL3's framebuffer object does; elsewhere `gl_polyblend` turns the blend
 off. It also draws the 2D UI (pics, text, the console, menus, the HUD and
@@ -2175,6 +2175,44 @@ done
     The five projections at `teleport 62 -51 46 0 35 0` put the lamp
     within 0.1 pixel of Q2RTX's. 1,244 unit tests pass. The timedemo
     is not yet measured: the machine was busy.
+- **Traced translucent models, shells and IR goggles.** `vkpt` now traces
+  the models it rasterized, as Q2RTX's renderer does, so its raster pass
+  has no 3D drawing left but a model whose skin is missing.
+  - *Translucent models* (`RF_TRANSLUCENT`: the BFG and plasma balls, the
+    spheres, the powerscreen): the pose's alpha
+    goes into its instance flags as a brush entity's does, and the
+    instance into the transparent mask (no shadow), as Q2RTX's
+    `MATERIAL_KIND_TRANSP_MODEL` and `AS_FLAG_TRANSPARENT`.
+    `pass_transparent` already split the path at an entity's alpha, with
+    no distortion. Explosions keep their own radiance and are not made
+    see-through.
+  - *Shells*: Q2RTX's client hands the path tracer the shell renderfx on
+    the model itself (and on its linked weapon), not as a second 0.30
+    alpha entity, and gives the view weapon the player's powerups
+    (`shell_effect_hack`); the port's client does the same when
+    `vid.path_traced()`. The renderer packs the shell into the instance
+    flags' third byte (`alias.shell_bits`; glass parts get none, as
+    Q2RTX's), and `world.comp`'s `shell_emission` is Q2RTX's
+    `get_emissive_shell`: the shell's colour (half damage and double
+    first, then red, green, blue added), a fifth on the view weapon,
+    times the adapted luminance times 100, times the base colour. The
+    camera's and the side samples' hits dim it by `1 - 0.9 * metallic`;
+    the bounce and specular rays add it on the base colour, as
+    `indirect_lighting.rgen` does.
+  - *IR goggles* (`RDF_IRGOGGLES`, the Rogue pack's): a warm model
+    (`RF_IR_VISIBLE`) gets a red shell whatever its own, and the tone
+    pass tints the picture red at 0.8, keeping each pixel's luminance
+    (Q2RTX's `fs_colorize`, `ToneCurve.ir_goggles`, the tone row's
+    `w`). Without the tone curve (`tm_enable 0`) there is no tint yet.
+  - *The raster's leftovers*: no null-model marker (Q2RTX draws none),
+    and no depth fill when there is nothing to draw over the trace.
+  - The `rtx` preview is unchanged: it still rasterizes translucent and
+    shelled models with GL3's second shell entity.
+  - *Checked:* unit tests for the client's shell entities (both ways),
+    the pose selection, the instance flags and masks, the shell bits
+    against the shader, the tone row and the null model. 1,250 unit
+    tests pass. Not yet compared with Q2RTX in the game, nor timed: the
+    machine was busy.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2219,9 +2257,10 @@ done
   - *Translucency and refraction.* Q2RTX traces what `vkpt` rasterizes:
     - Q2RTX's thick glass (`pt_thick_glass`); the translucent brush
       entities are in (see "Translucent brush entities and
-      projections"). Translucent and shelled models (`RF_TRANSLUCENT`,
-      the power-up shells) are still rasterized, and so not drawn under
-      a non-perspective projection; Q2RTX traces them with their alpha;
+      projections") and so are the translucent and shelled models (see
+      "Traced translucent models, shells and IR goggles"). A model with
+      a missing skin is still rasterized (Q2RTX traces it with its
+      checkered default); the IR goggles' tint needs the tone curve;
     - the particles, sprites and beams are in (see above), less
       Q2RTX's per-particle radius, which its client never sets, and its
       vertical sprites (`sprite_vertical`), which only its explosion
@@ -2229,7 +2268,7 @@ done
     - the explosion and flash models are traced (see above); Q2RTX
       traces them with its own `path_tracer_explosion.rahit`, and they
       are lit by no geometry here.
-    The raster pass stays for the 2D UI and the view weapon's depth.
+    The raster pass stays for the 2D UI.
   - *Path tracing.* The bounces are in (see "Bounce sampling" above).
     Q2RTX's light-sampling refinements are in: the light-count history,
     the specular lobe in the light choice and the shadowing statistics

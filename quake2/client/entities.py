@@ -240,9 +240,12 @@ class FrameEntities:
                 ent.angles[i] = vectors.lerp_angle(cent.prev.angles[i], cent.current.angles[i],
                                                    lerp)
 
-    def _add_linked_models(self, ent: scene.Entity, s1: EntityState, viewer: int = 0) -> None:
+    def _add_linked_models(self, ent: scene.Entity, s1: EntityState, viewer: int = 0,
+                           shell: int = 0) -> None:
         """The entity's other models: a player's weapon, and models 3 and 4;
-        ``viewer`` (RF_VIEWERMODEL or 0) goes on them as on the entity."""
+        ``viewer`` (RF_VIEWERMODEL or 0) goes on them as on the entity, and
+        ``shell`` (a path tracer's shell renderfx) on the weapon, as Q2RTX's
+        client does."""
         cl = self.client.level
         if s1.modelindex2:
             if s1.modelindex2 == 255:
@@ -260,6 +263,7 @@ class FrameEntities:
             if text.caseless_equal(model_name, DEFENDER_SPHERE):
                 ent.alpha = 0.32
                 ent.flags = RF_TRANSLUCENT
+            ent.flags |= shell
             self.client.scene.add_entity(ent)
             ent.flags = viewer
             ent.alpha = 0
@@ -393,12 +397,19 @@ class FrameEntities:
             if effects & EF_SPHERETRANS:
                 ent.flags |= RF_TRANSLUCENT
                 ent.alpha = 0.6 if effects & EF_TRACKERTRAIL else 0.3
-            self.client.scene.add_entity(ent)
-
-            # the color shell is a second entity over the model
+            # Q2RTX's client gives a path tracer the color shell on the
+            # model itself, which glows with it
+            shell = 0
             if effects & EF_COLOR_SHELL:
                 if self._game_is_rogue():
                     renderfx = rogue_shell_colors(renderfx)
+                if vid.path_traced():
+                    shell = renderfx
+            ent.flags |= shell
+            self.client.scene.add_entity(ent)
+
+            # else the color shell is a second entity over the model
+            if effects & EF_COLOR_SHELL and not vid.path_traced():
                 ent.flags = renderfx | RF_TRANSLUCENT | viewer
                 ent.alpha = 0.30
                 self.client.scene.add_entity(ent)
@@ -407,7 +418,7 @@ class FrameEntities:
             ent.skinnum = 0
             ent.flags = viewer
             ent.alpha = 0
-            self._add_linked_models(ent, s1, viewer)
+            self._add_linked_models(ent, s1, viewer, shell)
 
             if effects & EF_POWERSCREEN:
                 ent.model = self.client.temp_entities.models["powerscreen"]
@@ -447,10 +458,26 @@ class FrameEntities:
             # frame 0: the weapon just changed, so no lerp from the old one
             gun.oldframe = 0 if gun.frame == 0 else ops.gunframe
         gun.flags = RF_MINLIGHT | RF_DEPTHHACK | RF_WEAPONMODEL
+        if vid.path_traced():
+            # Q2RTX's shell_effect_hack: a path tracer's gun glows with the
+            # player's powerups
+            gun.flags |= self._player_shell()
         gun.id = scene.VIEW_WEAPON_ID
         gun.backlerp = 1.0 - lerp
         gun.oldorigin[:] = gun.origin  # no lerp at all
         self.client.scene.add_entity(gun)
+
+    def _player_shell(self) -> int:
+        """The shell renderfx of the player's powerups, if the player's
+        entity is in this frame."""
+        cl = self.client.level
+        number = cl.player_number + 1
+        if number >= len(self.client.entities):
+            return 0
+        player = self.client.entities[number]
+        if player.server_frame != cl.frame.server_frame or not player.current.modelindex:
+            return 0
+        return powerup_shells(player.current.effects, 0)[1]
 
     def _previous_frame(self) -> state.Frame:
         """The frame to lerp from: the one before, unless it was dropped or invalid."""

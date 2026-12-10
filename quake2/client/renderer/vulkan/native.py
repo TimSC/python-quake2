@@ -95,7 +95,7 @@ from quake2.engine.filesystem import SearchPath
 from quake2.engine.protocol import ERR_DROP, ERR_FATAL
 from quake2.platform.windowing import Window, WindowError, WindowFlag
 from quake2.shared.contents import SURF_NODRAW, SURF_SKY
-from quake2.shared.effects import RDF_NOWORLDMODEL, RDF_UNDERWATER
+from quake2.shared.effects import RDF_IRGOGGLES, RDF_NOWORLDMODEL, RDF_UNDERWATER
 from quake2.shared.game_api import CVAR_ARCHIVE, CVAR_USERINFO
 from quake2.shared.limits import MAX_QPATH
 
@@ -1086,6 +1086,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             draw_world=bool(self.cvars.r_drawworld.value),
             traced_translucent=traced_translucent,
             traced_effects=traced_effects,
+            null_models=not traced_effects,
             translucent_surfaces=self.translucent_surfaces,
             light_point=lambda entity: self.light_point(entity, entity.origin),
             material_kind=self.material_kind,
@@ -1278,6 +1279,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 speed_down=cvars.tone_down.value,
                 noise_blend=cvars.tone_noise_blend.value,
                 blend=self._screen_blend(refdef),
+                ir_goggles=bool(refdef.rdflags & RDF_IRGOGGLES),
                 blend_border=cvars.blend_border.value,
                 blend_center=cvars.blend_center.value,
                 blend_fade=cvars.blend_fade.value,

@@ -24,6 +24,14 @@ from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.materials import Material
 from quake2.client.scene import Entity, RefDef
 from quake2.engine.vertex_normals import VERTEX_NORMALS as NORMAL_TABLE
+from quake2.shared.effects import (
+    RF_IR_VISIBLE,
+    RF_SHELL_BLUE,
+    RF_SHELL_DOUBLE,
+    RF_SHELL_GREEN,
+    RF_SHELL_HALF_DAM,
+    RF_SHELL_RED,
+)
 from quake2.shared.vectors import angle_vectors
 
 # Quake II's vertex normals table, which an MD2's normal indices look up
@@ -93,6 +101,11 @@ class AliasShadow:
     transparency: int = 0
     # The player's own model (RF_VIEWERMODEL): traced under VIEWER_MASK.
     viewer: bool = False
+    # A translucent entity's alpha (RF_TRANSLUCENT): below 1, the camera
+    # sees it as Q2RTX's MATERIAL_KIND_TRANSP_MODEL, and it casts no shadow
+    alpha: float = 1.0
+    # Its colour shell (shell_bits): Q2RTX's glow on the model itself
+    shell: int = 0
     # The view weapon drawn for the left hand: its vertices are mirrored,
     # which turns its triangles' winding round.
     mirrored: bool = False
@@ -164,6 +177,40 @@ def translucent_flags(alpha: float) -> int:
     """The instance flags of an entity drawn with alpha (Q2RTX's
     alpha_and_frame, which holds it as a half float)."""
     return INSTANCE_TRANSLUCENT | round(min(1.0, max(0.0, alpha)) * 255) << 8
+
+
+# A model's colour shell, in its instance flags' third byte (world.comp's
+# SHELL_* and shell_emission, Q2RTX's constants.h)
+SHELL_RED = 0x01
+SHELL_GREEN = 0x02
+SHELL_BLUE = 0x04
+SHELL_HALF_DAM = 0x08
+SHELL_DOUBLE = 0x10
+SHELL_SHIFT = 16
+_SHELL_FLAGS = (
+    (RF_SHELL_RED, SHELL_RED),
+    (RF_SHELL_GREEN, SHELL_GREEN),
+    (RF_SHELL_BLUE, SHELL_BLUE),
+    (RF_SHELL_HALF_DAM, SHELL_HALF_DAM),
+    (RF_SHELL_DOUBLE, SHELL_DOUBLE),
+)
+
+
+def shell_bits(flags: int, ir_goggles: bool) -> int:
+    """An entity's shell, as Q2RTX's compute_mesh_material_flags gives it:
+    under the IR goggles a warm (RF_IR_VISIBLE) one glows red whatever its
+    shell, else its RF_SHELL_* flags."""
+    if ir_goggles and flags & RF_IR_VISIBLE:
+        return SHELL_RED
+    return sum(bit for flag, bit in _SHELL_FLAGS if flags & flag)
+
+
+def pose_flags(pose: AliasShadow) -> int:
+    """A pose's instance flags: the weapon's, its alpha and its shell."""
+    flags = INSTANCE_WEAPON if pose.weapon else 0
+    if pose.alpha < 1.0:
+        flags |= translucent_flags(pose.alpha)
+    return flags | pose.shell << SHELL_SHIFT
 IDENTITY_TRANSFORM = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
 # Q2RTX's cl_gunscale default: the view weapon is shrunk about its origin so
 # that it stays out of walls in the traced scene. The origin is the eye before
@@ -460,23 +507,24 @@ class AliasGeometry:
     def instance(
         self, device: ComputeDevice, pose: AliasShadow, surface: int = SHADOW_ONLY_INSTANCE,
     ) -> bytes:
-        facing = alias_facing(pose)
-        if pose.weapon:
-            mask = WEAPON_MASK if surface != SHADOW_ONLY_INSTANCE else 0
-            return instance_data(device, TriangleInstance(
-                self.address, surface, pose.transform, mask, INSTANCE_WEAPON, facing))
-        mask = 0x03 if surface != SHADOW_ONLY_INSTANCE and pose.primary else 0x02
-        if pose.viewer:
-            mask = VIEWER_MASK
-        elif pose.transparency:
-            # seen, reflected and refracted, but casting no shadow; a model
-            # the raster draws keeps its glass there too
-            traced = surface != SHADOW_ONLY_INSTANCE and pose.primary
-            mask = TRANSPARENT_MASK if traced else 0
-        return instance_data(
-            device,
-            TriangleInstance(self.address, surface, pose.transform, mask, facing=facing),
-        )
+        return instance_data(device, TriangleInstance(
+            self.address, surface, pose.transform, instance_mask(pose, surface),
+            pose_flags(pose), alias_facing(pose)))
+
+
+def instance_mask(pose: AliasShadow, surface: int) -> int:
+    """Which rays see a pose's instance (surface: its records' offset)."""
+    traced = surface != SHADOW_ONLY_INSTANCE
+    if pose.weapon:
+        return WEAPON_MASK if traced else 0
+    if pose.viewer:
+        return VIEWER_MASK
+    if pose.transparency or pose.alpha < 1.0:
+        # seen, reflected and refracted, but casting no shadow (Q2RTX's
+        # AS_FLAG_TRANSPARENT); a model the raster draws keeps its glass
+        # there too
+        return TRANSPARENT_MASK if traced and pose.primary else 0
+    return 0x03 if traced and pose.primary else 0x02
 
 
 def alias_facing(pose: AliasShadow) -> InstanceFlags:

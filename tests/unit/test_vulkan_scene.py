@@ -241,6 +241,8 @@ def test_an_entity_without_a_model_is_gl3s_double_pyramid_in_its_light() -> None
     (draw,) = scene.build_view(_refdef(nothing), context, None, True).draws
     assert draw.texture is context.white and not draw.blended
     assert draw.vertices["color"][0, 0] == pytest.approx(63 / 255)
+    # Q2RTX draws none: vkpt's view leaves them out
+    assert not scene.build_view(_refdef(nothing), _context(null_models=False), None, True).draws
 
 
 def test_an_md3_is_drawn_mesh_by_mesh_in_its_skins_and_materials() -> None:

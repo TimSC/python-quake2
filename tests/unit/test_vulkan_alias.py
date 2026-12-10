@@ -347,6 +347,91 @@ def test_alias_shadow_selection_keeps_first_person_and_special_draws_on_gl3() ->
     assert TracedWorld._alias_shadows(settings, refdef, 2, all_primary=True)[0].primary
 
 
+def test_vkpt_traces_see_through_shelled_and_ir_models_as_q2rtx() -> None:
+    from quake2.client.renderer.shared import Model, ModelType
+    from quake2.client.renderer.vulkan import alias
+    from quake2.client.renderer.vulkan.traced import TracedWorld
+    from quake2.shared.effects import (
+        RDF_IRGOGGLES,
+        RF_IR_VISIBLE,
+        RF_SHELL_BLUE,
+        RF_SHELL_RED,
+        RF_TRANSLUCENT,
+        RF_VIEWERMODEL,
+    )
+
+    header = load_md2("*test", write_md2(cube_model()), [None], lambda *_: None)
+    model = Model(type=ModelType.ALIAS, extra_data=header)
+    model.skins[0] = SimpleNamespace(name="models/test/skin.pcx", has_alpha=True)
+    refdef = RefDef(entities=[
+        Entity(model=model, flags=RF_TRANSLUCENT, alpha=0.3),
+        Entity(model=model, flags=RF_SHELL_RED | RF_SHELL_BLUE),
+        Entity(model=model, flags=RF_VIEWERMODEL | RF_SHELL_BLUE),
+        Entity(model=model, flags=RF_IR_VISIBLE | RF_SHELL_BLUE),
+    ], num_entities=4)
+    settings = SimpleNamespace(
+        alias_shadows=SimpleNamespace(value=0),
+        cvars=SimpleNamespace(r_drawentities=SimpleNamespace(value=1)),
+        notexture=None,
+    )
+
+    poses = TracedWorld._alias_shadows(settings, refdef, 2, all_primary=True)
+    assert [(pose.primary, pose.viewer, pose.alpha, pose.shell) for pose in poses] == [
+        (True, False, 0.3, 0),
+        (True, False, 1.0, alias.SHELL_RED | alias.SHELL_BLUE),
+        (False, True, 1.0, alias.SHELL_BLUE),
+        (True, False, 1.0, alias.SHELL_BLUE),
+    ]
+    # under the IR goggles a warm model glows red, whatever its shell
+    refdef.rdflags = RDF_IRGOGGLES
+    poses = TracedWorld._alias_shadows(settings, refdef, 2, all_primary=True)
+    assert all(pose.primary for pose in poses if not pose.viewer)
+    assert poses[3].shell == alias.SHELL_RED
+    # the preview leaves them all to the raster (but the player's shadow)
+    refdef.rdflags = 0
+    assert not TracedWorld._alias_shadows(settings, refdef, 2)
+
+
+def test_a_see_through_or_shelled_pose_carries_its_alpha_and_shell() -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
+                           alpha=0.3, shell=alias.SHELL_GREEN)
+    flags = alias.pose_flags(pose)
+    assert flags & alias.INSTANCE_TRANSLUCENT and (flags >> 8) & 255 == round(0.3 * 255)
+    assert flags >> alias.SHELL_SHIFT == alias.SHELL_GREEN
+    assert flags < 1 << 24  # the instance's 24-bit shader binding table offset
+    # seen as Q2RTX's transparent geometry, casting no shadow
+    assert alias.instance_mask(pose, 12) == alias.TRANSPARENT_MASK
+    assert alias.instance_mask(pose, alias.SHADOW_ONLY_INSTANCE) == 0
+    pose.alpha = 1.0
+    assert alias.pose_flags(pose) == alias.SHELL_GREEN << alias.SHELL_SHIFT
+    assert alias.instance_mask(pose, 12) == 0x03
+    pose.weapon = True
+    assert alias.pose_flags(pose) & alias.INSTANCE_WEAPON
+    assert alias.instance_mask(pose, 12) == alias.WEAPON_MASK
+
+
+def test_shell_bits_are_q2rtxs_and_the_shaders() -> None:
+    from quake2.client.renderer.vulkan import alias
+    from quake2.shared.effects import (
+        RF_IR_VISIBLE,
+        RF_SHELL_DOUBLE,
+        RF_SHELL_GREEN,
+        RF_SHELL_HALF_DAM,
+    )
+
+    assert alias.shell_bits(RF_SHELL_DOUBLE | RF_SHELL_HALF_DAM, False) == (
+        alias.SHELL_DOUBLE | alias.SHELL_HALF_DAM)
+    assert alias.shell_bits(RF_IR_VISIBLE | RF_SHELL_GREEN, False) == alias.SHELL_GREEN
+    assert alias.shell_bits(RF_IR_VISIBLE | RF_SHELL_GREEN, True) == alias.SHELL_RED
+    assert alias.shell_bits(RF_SHELL_GREEN, True) == alias.SHELL_GREEN
+    shader = (Path(alias.__file__).parent / "shaders/world.comp").read_text()
+    for name in ("SHELL_RED", "SHELL_GREEN", "SHELL_BLUE", "SHELL_HALF_DAM", "SHELL_DOUBLE"):
+        assert f"const uint {name} = {getattr(alias, name):#04x}u;" in shader
+    assert f"const uint SHELL_SHIFT = {alias.SHELL_SHIFT}u;" in shader
+
+
 def test_traced_alias_depth_precedes_rasterized_opaque_entities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -619,7 +704,8 @@ def test_the_players_model_is_traced_under_its_own_mask(monkeypatch: pytest.Monk
     monkeypatch.setattr(alias, "instance_data", lambda device, instance: made.append(instance))
     geometry = SimpleNamespace(address=7)
     pose = SimpleNamespace(weapon=False, primary=False, transparency=0, viewer=True,
-                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM)
+                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM,
+                           alpha=1.0, shell=0)
     alias.AliasGeometry.instance(geometry, None, pose, 12)
     alias.AliasGeometry.instance(geometry, None, pose)
     assert [instance.visibility_mask for instance in made] == [alias.VIEWER_MASK] * 2
@@ -648,7 +734,8 @@ def test_an_instance_says_how_its_triangles_face(
     made = []
     monkeypatch.setattr(alias, "instance_data", lambda device, instance: made.append(instance))
     pose = SimpleNamespace(weapon=False, primary=True, transparency=0, viewer=False,
-                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM)
+                           radiance=None, mirrored=False, transform=alias.IDENTITY_TRANSFORM,
+                           alpha=1.0, shell=0)
     for name, value in changes.items():
         setattr(pose, name, value)
     alias.AliasGeometry.instance(SimpleNamespace(address=7), None, pose, 12)

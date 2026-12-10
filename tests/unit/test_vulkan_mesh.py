@@ -266,6 +266,20 @@ def test_the_screen_blend_is_capped_as_q2rtxs() -> None:
     np.testing.assert_allclose(frame[BLEND_ROW + 1], [1, 0, 4, 0.1])
 
 
+def test_the_ir_goggles_turn_the_picture_red_as_q2rtxs() -> None:
+    from quake2.client.renderer.vulkan.world import TONE_ROW, PreviewCamera, ToneCurve, _frame_data
+
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 640, 480, [])
+    ToneCurve().write(frame, 0.0)
+    assert frame[TONE_ROW + 2, 3] == 0.0
+    # main.c's fs_colorize: red at 0.8, in tone_curve.comp's tone_adapt.w
+    ToneCurve(ir_goggles=True).write(frame, 0.0)
+    assert frame[TONE_ROW + 2, 3] == pytest.approx(0.8)
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/tone_curve.comp").read_text()
+    assert "color = mix(color, red, tone_adapt.w);" in shader
+
+
 def test_world_mesh_leaves_water_kind_surfaces_to_the_translucent_pass() -> None:
     # Q2RTX draws water, slime, glass and transparent surfaces in its
     # transparent pass instead of the traced mesh (filter_static_opaque).

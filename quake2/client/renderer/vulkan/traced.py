@@ -21,6 +21,7 @@ from quake2.client.renderer.vulkan.alias import (
     AliasShadow,
     alias_shadow,
     part_shadows,
+    shell_bits,
     view_weapon_pose,
 )
 from quake2.client.renderer.vulkan.blue_noise import load_blue_noise
@@ -369,16 +370,21 @@ class TracedWorld:
     def _alias_shadows(self, refdef: RefDef, color_mode: float,
                        all_primary: bool = False,
                        weapon: ViewWeapon | None = None) -> list[AliasShadow]:
-        """The opaque models to trace: as shadows (rtx_alias_shadows), in
-        colour (color_mode 1), and seen by the camera (2; all_primary: every
-        one, even the bright ones GL3 would draw). With weapon, the view
-        weapon is traced too, as Q2RTX's."""
+        """The models to trace: as shadows (rtx_alias_shadows), in colour
+        (color_mode 1), and seen by the camera (2). With all_primary, as
+        Q2RTX's: every one, even the bright ones GL3 would draw, and the
+        see-through and shelled ones, under the IR goggles too. With weapon,
+        the view weapon is traced too, as Q2RTX's."""
         if not (
             (self.alias_shadows.value or color_mode)
             and self.cvars.r_drawentities.value
             and refdef.num_entities
         ):
             return []
+        # what only Q2RTX's way traces: the rest of the time the raster
+        # draws these
+        traced_flags = RF_TRANSLUCENT | SHELLS if all_primary else 0
+        ir_goggles = bool(refdef.rdflags & RDF_IRGOGGLES)
         poses = []
         for entity in refdef.entities[: refdef.num_entities]:
             model = entity.model
@@ -390,16 +396,16 @@ class TracedWorld:
             explosion = is_explosion_model(model.name or "")
             untraced = UNTRACED_ALIAS_FLAGS if not explosion else (
                 RF_VIEWERMODEL | RF_WEAPONMODEL | SHELLS)
+            untraced &= ~traced_flags
             is_weapon = bool(entity.flags & RF_WEAPONMODEL)
-            # the player's own model, for shadows and reflections; a
-            # see-through or shelled one stays out, as the tracer has no
-            # see-through models yet (Q2RTX traces it with its alpha)
+            # the player's own model, for shadows and reflections
             viewer = bool(entity.flags & RF_VIEWERMODEL) and not explosion and not (
-                entity.flags & (UNTRACED_ALIAS_FLAGS & ~RF_VIEWERMODEL))
+                entity.flags & (UNTRACED_ALIAS_FLAGS & ~RF_VIEWERMODEL & ~traced_flags))
             if is_weapon:
-                # a shell or a see-through weapon stays with the raster drawing
+                # a shell or a see-through weapon stays with the raster
+                # drawing, but for Q2RTX's way
                 if (weapon is None or color_mode < 2 or weapon.hand == 2
-                        or entity.flags & (SHELLS | RF_TRANSLUCENT)):
+                        or entity.flags & (SHELLS | RF_TRANSLUCENT) & ~traced_flags):
                     continue
             elif entity.flags & untraced and not viewer:
                 continue
@@ -431,13 +437,20 @@ class TracedWorld:
             bright = entity.flags & (RF_FULLBRIGHT | RF_MINLIGHT | RF_GLOW)
             # the camera sees the traced model only if all of it is traced
             primary = bool(
-                color_mode >= 2 and not refdef.rdflags & RDF_IRGOGGLES
-                and (all_primary or not bright or is_weapon)
+                color_mode >= 2
+                and (all_primary or not ir_goggles and (not bright or is_weapon))
                 and all(skin is not self.notexture for _, skin in pieces)
             )
             if is_weapon and not primary:
                 continue
+            alpha = 1.0
+            if entity.flags & RF_TRANSLUCENT and not explosion and all_primary:
+                alpha = entity.alpha
+            shell = shell_bits(entity.flags, ir_goggles) if all_primary else 0
             for part, (pose, skin) in enumerate(pieces):
+                pose.alpha = alpha
+                # Q2RTX gives glass no shell
+                pose.shell = 0 if pose.transparency else shell
                 if entity.id:
                     pose.motion_key = (entity.id, id(model), part)
                 # GL3 uses skin RGB for opaque MD2s even when a PCX
