@@ -141,6 +141,7 @@ def test_alias_texture_loads_model_overrides_into_atlas() -> None:
             self.textures = Memory(1 << 20)
             self.texture_end = 0
             self.skin_layouts = {}
+            self.device = SimpleNamespace(finish=lambda: None)
 
     normal = io.BytesIO()
     Image.new("RGBA", (4, 4), (128, 128, 255, 255)).save(normal, format="TGA")
@@ -181,6 +182,10 @@ def test_alias_atlas_grows_without_moving_existing_texels(monkeypatch) -> None:
             self.size = size
             self.data = bytearray(size)
 
+        @property
+        def handle(self):
+            return self
+
         @contextmanager
         def mapped(self):
             yield memoryview(self.data)
@@ -190,9 +195,31 @@ def test_alias_atlas_grows_without_moving_existing_texels(monkeypatch) -> None:
         assert host_visible
         yield Memory(size)
 
+    class Vulkan:
+        """The copy the atlas grows by, done at once; flags are 0."""
+
+        def __getattr__(self, name):
+            return 0
+
+        def vkCmdCopyBuffer(self, _command, source, destination, _count, regions):
+            for region in regions:
+                start, end = region.srcOffset, region.srcOffset + region.size
+                destination.data[region.dstOffset:region.dstOffset + region.size] = (
+                    source.data[start:end])
+
+        VkBufferCopy = SimpleNamespace
+        VkMemoryBarrier = SimpleNamespace
+
+        def vkCmdPipelineBarrier(self, *_args):
+            pass
+
+    @contextmanager
+    def commands():
+        yield None
+
     monkeypatch.setattr(world, "allocate_buffer", allocate)
     tracer = object.__new__(world.WorldTracer)
-    tracer.device = SimpleNamespace(vk=SimpleNamespace(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT=1))
+    tracer.device = SimpleNamespace(vk=Vulkan(), finish=lambda: None, commands=commands)
     tracer.properties = SimpleNamespace(limits=SimpleNamespace(maxStorageBufferRange=256))
     tracer.textures = Memory(16)
     tracer.textures.data[:8] = b"old data"
@@ -239,6 +266,7 @@ def test_alias_texture_computes_emissive_light_statistics() -> None:
             self.textures = Memory(1 << 20)
             self.texture_end = 0
             self.skin_layouts = {}
+            self.device = SimpleNamespace(finish=lambda: None)
 
     # A 4x4 emissive map whose non-zero texels fill the top-left 2x2 block.
     emissive = np.zeros((4, 4, 4), dtype=np.uint8)

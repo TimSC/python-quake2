@@ -4,7 +4,7 @@ or presenting to the game window for the native renderer."""
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
@@ -43,9 +43,29 @@ class ComputeDevice:
     surface: Any = None  # the window's, when the device presents
     queue_family: int = 0
 
+    # Work submitted without waiting for it (commands(wait=False), and the
+    # native renderer's present): the command buffers to free once it is
+    # done, an empty list for one freed elsewhere
+    pending: list[list[Any]] = field(default_factory=list)
+
+    def finish(self) -> None:
+        """Wait for the work submitted without waiting, and free its command
+        buffers: before the host writes or frees what that work may use."""
+        if not self.pending:
+            return
+        vk = self.vk
+        vk.vkQueueWaitIdle(self.queue)
+        for buffers in self.pending:
+            if buffers:
+                vk.vkFreeCommandBuffers(self.handle, self.command_pool, len(buffers), buffers)
+        self.pending.clear()
+
     @contextmanager
-    def commands(self) -> Iterator[Any]:
-        """Record and submit work, keeping its resources alive until completion."""
+    def commands(self, wait: bool = True) -> Iterator[Any]:
+        """Record and submit work, after the work still pending. With wait,
+        it is done when this returns; without, it is pending until finish()
+        (which must come before the host touches what it uses)."""
+        self.finish()
         vk = self.vk
         allocation = vk.VkCommandBufferAllocateInfo(
             commandPool=self.command_pool,
@@ -53,6 +73,7 @@ class ComputeDevice:
             commandBufferCount=1,
         )
         buffers = vk.vkAllocateCommandBuffers(self.handle, allocation)
+        submitted = False
         try:
             command = buffers[0]
             begin = vk.VkCommandBufferBeginInfo(
@@ -63,9 +84,14 @@ class ComputeDevice:
             vk.vkEndCommandBuffer(command)
             submit = vk.VkSubmitInfo(commandBufferCount=1, pCommandBuffers=buffers)
             vk.vkQueueSubmit(self.queue, 1, [submit], vk.ffi.NULL)
-            vk.vkQueueWaitIdle(self.queue)
+            submitted = True
+            if wait:
+                vk.vkQueueWaitIdle(self.queue)
         finally:
-            vk.vkFreeCommandBuffers(self.handle, self.command_pool, 1, buffers)
+            if submitted and not wait:
+                self.pending.append(buffers)
+            else:
+                vk.vkFreeCommandBuffers(self.handle, self.command_pool, 1, buffers)
 
     def instance_function(self, name: str) -> Any:
         """An instance-level extension function (the surface's)."""

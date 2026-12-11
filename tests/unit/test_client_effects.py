@@ -15,21 +15,33 @@ def capture(monkeypatch, name):
     return calls
 
 
+def fresh_scene(monkeypatch):
+    """An empty scene in the client's place, to see what reaches the view."""
+    shown = view.Scene()
+    monkeypatch.setattr(engine.client, "scene", shown)
+    return shown
+
+
+def shown_particles(shown):
+    return shown.particles[:shown.num_particles]
+
+
 def test_particle_pool_runs_out_and_is_freed_when_faded(monkeypatch):
-    added = capture(monkeypatch, "add_particle")
+    shown = fresh_scene(monkeypatch)
     system = particles.ParticleSystem(engine.client, count=3)
     made = [system.new() for _ in range(3)]
     assert system.full() and system.new() is None
     for i, p in enumerate(made):
         p.time, p.alpha, p.alphavel, p.color = 0, 1.0, -1.0 / (i + 1), i
     system.add_to_view(1500)  # the first has faded out
-    assert [args[1] for args in added] == [2, 1]  # newest first, as the C's list
+    # newest first, as the C's list
+    assert [p.color for p in shown_particles(shown)] == [2, 1]
     assert system.active == made[1:] and system.free == [made[0]]
     assert system.new() is made[0]
 
 
 def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
-    added = capture(monkeypatch, "add_particle")
+    shown = fresh_scene(monkeypatch)
     system = particles.ParticleSystem(engine.client, count=1)
     p = system.new()
     p.time, p.alpha, p.alphavel = 1000, 2.0, -0.5
@@ -37,10 +49,10 @@ def test_particle_moves_with_its_velocity_and_acceleration(monkeypatch):
     p.vel[:] = (10, 0, 0)
     p.accel[:] = (0, 0, -40)
     system.add_to_view(3000)  # two seconds on
-    org, _, alpha, glow = added[0]
-    assert org.tolist() == [21, 2, -157]
-    assert alpha == 1.0  # clamped
-    assert glow == scene.ParticleGlow.NORMAL
+    (particle,) = shown_particles(shown)
+    assert particle.origin.tolist() == [21, 2, -157]
+    assert particle.alpha == 1.0  # clamped
+    assert particle.glow == scene.ParticleGlow.NORMAL
 
 
 def test_q2rtx_glows_are_set_by_the_effects_and_reset_on_reuse(monkeypatch):
@@ -57,13 +69,25 @@ def test_q2rtx_glows_are_set_by_the_effects_and_reset_on_reuse(monkeypatch):
 
 
 def test_instant_particle_is_drawn_once(monkeypatch):
-    added = capture(monkeypatch, "add_particle")
+    shown = fresh_scene(monkeypatch)
     system = particles.ParticleSystem(engine.client, count=1)
     p = system.new()
     p.alpha, p.alphavel = 1.0, particles.INSTANT
     system.add_to_view(0)
+    assert len(shown_particles(shown)) == 1
+    shown.clear()
     system.add_to_view(10)
-    assert len(added) == 1 and system.free == [p]
+    assert not shown_particles(shown) and system.free == [p]
+
+
+def test_a_full_view_drops_the_particles_past_it():
+    shown = view.Scene()
+    shown.num_particles = scene.MAX_PARTICLES - 1
+    origins = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32)
+    shown.add_particles(origins, [7, 8], [0.5, 0.25], [scene.ParticleGlow.DIM] * 2)
+    assert shown.num_particles == scene.MAX_PARTICLES
+    last = shown.particles[-1]
+    assert (last.origin.tolist(), last.color, last.alpha) == ([1, 2, 3], 7, 0.5)
 
 
 def test_clear_frees_every_particle_in_order():

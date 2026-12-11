@@ -9,6 +9,7 @@ Copyright (C) 1997-2001 Id Software, Inc.; GPL version 2 or later.
 """
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -52,7 +53,10 @@ class Scene:
 
     def __init__(self) -> None:
         self.entities = [ref.Entity() for _ in range(ref.MAX_ENTITIES)]
-        self.particles = [ref.Particle() for _ in range(ref.MAX_PARTICLES)]
+        # the particles' origins are rows of one array, so add_particles
+        # sets them all at once
+        self.particle_origins = np.zeros((ref.MAX_PARTICLES, 3), dtype=np.float32)
+        self.particles = [ref.Particle(origin=origin) for origin in self.particle_origins]
         self.lights = [ref.DynamicLight() for _ in range(ref.MAX_DLIGHTS)]
         self.light_styles = [ref.LightStyle() for _ in range(ref.MAX_LIGHTSTYLES)]
         self.num_entities = 0
@@ -80,6 +84,20 @@ class Scene:
         p.alpha = alpha
         p.glow = glow
         self.num_particles += 1
+
+    def add_particles(self, origins: np.ndarray, colors: Sequence[int],
+                      alphas: Sequence[float], glows: Sequence[ref.ParticleGlow]) -> None:
+        """add_particle for each, as many as there is room for."""
+        start = self.num_particles
+        count = max(0, min(len(origins), ref.MAX_PARTICLES - start))
+        self.particle_origins[start:start + count] = origins[:count]
+        # the view is full past count: the rest are dropped, as add_particle does
+        for p, color, alpha, glow in zip(self.particles[start:start + count], colors[:count],
+                                         alphas[:count], glows[:count], strict=True):
+            p.color = color
+            p.alpha = alpha
+            p.glow = glow
+        self.num_particles = start + count
 
     def add_light(self, org: np.ndarray, intensity: float, r: float, g: float,
                   b: float, radius: float = 10.0) -> None:

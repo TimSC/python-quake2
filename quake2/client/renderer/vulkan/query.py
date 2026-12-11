@@ -169,9 +169,11 @@ def dispatch_query(
     exposure: tuple[Any, Any, Any] | None = None,
     postprocess: tuple[ComputePass, ...] = (),
     clear: tuple[Buffer, int, int] | None = None,
+    wait: bool = True,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host
-    readback. clear zeroes a buffer's range (offset and size) first."""
+    readback. clear zeroes a buffer's range (offset and size) first.
+    Without wait, the work is left pending on the device (device.finish)."""
     vk = device.vk
     build_stage = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
     compute_stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
@@ -191,7 +193,7 @@ def dispatch_query(
         srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
         dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT,
     )
-    with device.commands() as command:
+    with device.commands(wait) as command:
         if clear is not None:
             buffer, offset, size = clear
             vk.vkCmdFillBuffer(command, buffer.handle, offset, size, 0)

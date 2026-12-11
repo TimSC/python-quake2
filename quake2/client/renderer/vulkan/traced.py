@@ -138,14 +138,16 @@ class TracedWorld:
 
     def init_traced_world(
         self, *, scale_default: str = "50", denoise_cvar: bool = True,
-        trace_transparent: bool = False,
+        trace_transparent: bool = False, asynchronous: bool = False,
     ) -> None:
         """Register the cvars. vkpt passes denoise_cvar=False: Q2RTX's
         flt_enable takes rtx_denoise's place there. With trace_transparent
         (vkpt's), the tracer draws the water, glass and TRANS walls, which
-        the raster drawing then leaves out."""
+        the raster drawing then leaves out. With asynchronous (vkpt's), a
+        trace runs on while the next frame is built (WorldTracer.asynchronous)."""
         self.device: ComputeDevice | None = None
         self.trace_transparent = trace_transparent
+        self.asynchronous_trace = asynchronous
         self.map_resources = ExitStack()
         self.tracer: WorldTracer | None = None
         self.traced_brushes: set[int] = set()
@@ -187,6 +189,8 @@ class TracedWorld:
         return self.blue_noise
 
     def close_traced_world(self) -> None:
+        if self.tracer is not None:
+            self.tracer.device.finish()
         self.tracer = None
         self.map_resources.close()
 
@@ -261,6 +265,7 @@ class TracedWorld:
             with vulkan_errors(device.vk), ExitStack() as resources:
                 bsp = load_bsp(self._read(f"maps/{map_name}.bsp"))
                 tracer = self._load_world(device, resources, bsp, map_name, mounted_materials)
+                tracer.asynchronous = self.asynchronous_trace
                 self.map_resources = resources.pop_all()
                 self.tracer = tracer
         except (OSError, ValueError, VulkanDeviceError) as error:

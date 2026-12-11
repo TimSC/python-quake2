@@ -114,3 +114,17 @@ def test_an_empty_map_round_trips():
     loaded = bsp.load_bsp(bsp.write_bsp(bsp.Bsp()))
     assert loaded.entities == "" and len(loaded.planes) == 0
     assert loaded.visibility.num_clusters == 0
+
+
+def test_many_points_find_the_leaves_one_point_does(room_bytes):
+    room = bsp.load_bsp(room_bytes)
+    rng = np.random.default_rng(3)
+    # inside the room, in each wall and beyond, and exactly on a plane
+    points = np.concatenate([rng.uniform(-ROOM_HALF - 40, ROOM_HALF + 40, (200, 3)),
+                             [(ROOM_HALF, 0.0, 0.0), (0.0, 0.0, 0.0)]])
+    leaves = bsp.point_leaves(room, points)
+    assert leaves.tolist() == [bsp.point_leaf(room, point) for point in points]
+    assert bsp.point_clusters(room, points).tolist() == [
+        bsp.point_cluster(room, point) for point in points]
+    assert bsp.point_clusters(room, [(0, 0, 0)]).tolist() == [0]
+    assert len(bsp.point_leaves(room, np.zeros((0, 3)))) == 0

@@ -299,6 +299,15 @@ def vertex_tangents(
     mesh: TracedMesh, points: np.ndarray, normals: np.ndarray,
 ) -> tuple[np.ndarray, float]:
     """Each corner's vertex tangent, (num_tris, 3, 3), and the mesh's
+    handedness, as model_tangents gives them for each vertex."""
+    tangents, handedness = model_tangents(mesh, points, normals)
+    return tangents[corner_vertices(mesh)], handedness
+
+
+def model_tangents(
+    mesh: TracedMesh, points: np.ndarray, normals: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    """Each vertex's tangent (corner_vertices numbers them), and the mesh's
     handedness (1, or -1 when the skin is mirrored), as Q2RTX's
     compute_missing_model_tangents makes them for the pose's corner points
     and normals.
@@ -324,22 +333,22 @@ def vertex_tangents(
     for axis in range(3):
         summed[:, axis] = np.bincount(vertices.reshape(-1), np.repeat(tangent[:, axis], 3),
                                       minlength=count)
-    corners = _unit(summed)[vertices]
 
     handedness = 1.0
     first = np.flatnonzero(mapped)
     if first.size:
         bitangent = (dt0[:, 0, None] * dp1 - dt1[:, 0, None] * dp0) * r
-        side = np.einsum("ij,ij->i", np.cross(normals[:, 0], tangent), _unit(bitangent))
+        side = np.einsum("ij,ij->i", cross(normals[:, 0], tangent), _unit(bitangent))
         decided = np.flatnonzero(mapped & (side != 0.0))
         if decided.size and side[decided[0]] < 0.0:
             handedness = -1.0
-    return corners.astype(np.float32), handedness
+    return _unit(summed).astype(np.float32), handedness
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:
     """Vectors made unit, as Quake II's VectorNormalize: zero stays zero."""
-    length = np.linalg.norm(vectors, axis=-1, keepdims=True)
+    # np.linalg.norm's sums, without its checks
+    length = np.sqrt(np.add.reduce(vectors * vectors, axis=-1, keepdims=True))
     return np.asarray(np.divide(vectors, length, out=np.zeros_like(vectors), where=length > 0.0))
 
 
@@ -353,54 +362,79 @@ def alias_surfaces(
     uv = pose.mesh.texcoords
     a = points[:, 1] - points[:, 0]
     b = points[:, 2] - points[:, 0]
-    normal = np.cross(a, b)
+    normal = cross(a, b)
     squared_area = np.einsum("ij,ij->i", normal, normal)
     # A collapsed triangle has no hit, but still needs a record for its primitive index.
     divisor = np.where(squared_area > 0.0, squared_area, 1.0)[:, None]
-    dual_a = np.cross(b, normal) / divisor
-    dual_b = np.cross(normal, a) / divisor
+    dual_a = cross(b, normal) / divisor
+    dual_b = cross(normal, a) / divisor
     gradient = ((uv[:, 1] - uv[:, 0])[:, :, None] * dual_a[:, None, :]
                 + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
-    surfaces = np.zeros((len(uv), SURFACE_ROWS, 4), dtype="<f4")
+    surfaces = np.empty((len(uv), SURFACE_ROWS, 4), dtype="<f4")
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
-    material = texture.material
     radiance = pose.radiance
     if radiance is None:
-        radiance = material.emissive_factor if texture.emissive[1] else 0.0
+        radiance = texture.material.emissive_factor if texture.emissive[1] else 0.0
     # a transparent surface keeps its code, negated, where others keep their
     # radiance (as the world's)
     surfaces[:, 0, 3] = -pose.transparency if pose.transparency else radiance
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
-    surfaces[:, 3, :3].view("<u4")[:] = texture.base
-    surfaces[:, 3, 3] = material.base_factor
-    surfaces[:, 4, :3].view("<u4")[:] = texture.emissive
-    surfaces[:, 5, :3].view("<u4")[:] = texture.normal
-    surfaces[:, 5, 3] = material.bump_scale
-    # Q2RTX's get_material: every surface has a dielectric highlight.
-    surfaces[:, SPECULAR_ROW, 0] = material.specular_factor
-    surfaces[:, SPECULAR_ROW, 1] = material.metalness_factor
-    surfaces[:, SPECULAR_ROW, 2] = material.roughness_override
-    surfaces[:, SPECULAR_ROW, 3] = material.mirror
-    corner_normals = None
+    # the skin's rows, the same on every triangle, and no normals or
+    # tangents until they are filled in below
+    surfaces[:, 3:] = _skin_rows(texture)
+    # the normals and tangents are packed once a vertex, then spread to the
+    # corners: a model has several corners to a vertex
     if pose.normals is not None:
-        corner_normals = pose.normals[pose.mesh.indices]
-        surfaces[:, NORMAL_ROW, :3].view("<u4")[:] = octahedral(corner_normals)
+        surfaces[:, NORMAL_ROW, :3].view("<u4")[:] = (
+            octahedral(pose.normals)[pose.mesh.indices])
     if texture.normal[1]:
         # Q2RTX's model tangents, for the normal map; the flat normals stand
         # in for the vertex normals of an MD2 that has none
-        if corner_normals is None:
+        if pose.normals is not None:
+            corner_normals = pose.normals[pose.mesh.indices]
+        else:
             corner_normals = np.repeat(surfaces[:, None, 0, :3], 3, axis=1)
-        tangents, handedness = vertex_tangents(pose.mesh, points, corner_normals)
+        tangents, handedness = model_tangents(pose.mesh, points, corner_normals)
         words = octahedral(tangents)
         # A vertex whose triangles all have collapsed skin coordinates has no
         # tangent: 0, which world.comp reads as Q2RTX's zero tangent
         words[~np.any(tangents, axis=-1)] = 0
-        surfaces[:, TANGENT_ROW, :3].view("<u4")[:] = words
+        surfaces[:, TANGENT_ROW, :3].view("<u4")[:] = words[corner_vertices(pose.mesh)]
         surfaces[:, TANGENT_ROW, 3] = handedness
     if stride < SURFACE_ROWS:
         surfaces = stock_rows(surfaces)
     return surfaces.tobytes()
+
+
+def _skin_rows(texture: AliasTexture) -> np.ndarray:
+    """A surface record's rows from the base texture's on (3 to the end):
+    the skin's atlas slots and its material's factors, and zero vertex
+    normals and tangents."""
+    material = texture.material
+    rows = np.zeros((SURFACE_ROWS - 3, 4), dtype="<f4")
+    rows[0, :3].view("<u4")[:] = texture.base
+    rows[0, 3] = material.base_factor
+    rows[1, :3].view("<u4")[:] = texture.emissive
+    rows[2, :3].view("<u4")[:] = texture.normal
+    rows[2, 3] = material.bump_scale
+    # Q2RTX's get_material: every surface has a dielectric highlight.
+    rows[SPECULAR_ROW - 3] = (material.specular_factor, material.metalness_factor,
+                              material.roughness_override, material.mirror)
+    return rows
+
+
+def cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """np.cross of (..., 3) vectors, the same sums in the same order, without
+    its axis handling, which costs more than the sums on a model's few
+    hundred triangles (it runs for every animated model every frame)."""
+    a0, a1, a2 = a[..., 0], a[..., 1], a[..., 2]
+    b0, b1, b2 = b[..., 0], b[..., 1], b[..., 2]
+    out = np.empty(np.broadcast_shapes(a.shape, b.shape), dtype=np.result_type(a, b))
+    np.subtract(a1 * b2, a2 * b1, out=out[..., 0])
+    np.subtract(a2 * b0, a0 * b2, out=out[..., 1])
+    np.subtract(a0 * b1, a1 * b0, out=out[..., 2])
+    return out
 
 
 def _fixed_pose(entity: Entity) -> bool:

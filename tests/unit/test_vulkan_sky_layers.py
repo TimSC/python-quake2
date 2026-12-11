@@ -7,6 +7,7 @@ from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.atmosphere import PLANETS, Atmosphere
 from quake2.client.renderer.vulkan.sky import cube_lookup
 from quake2.client.renderer.vulkan.sky_layers import (
+    TERRAIN_SIZE,
     CloudSettings,
     SkyLayers,
     _double,
@@ -110,6 +111,34 @@ def test_terrain_shadow_needs_ground_between_the_point_and_the_sun() -> None:
     heights[:, 40:44] = 5.0  # a ridge on the sun's side
     assert terrain_shadow(heights, point, sun)[0] == 0
     assert terrain_shadow(heights, point, -sun)[0] == 0  # the sun has set
+
+
+def test_terrain_shadow_agrees_with_marching_every_point_all_the_way() -> None:
+    """Points leave the march once shadowed or above the ground: the same
+    answer as marching each one every step."""
+    rng = np.random.default_rng(3)
+    heights = terrain_heights(rng.random((32, 32)) * 2)
+    points = np.column_stack([rng.uniform(-TERRAIN_SIZE / 2, TERRAIN_SIZE / 2, (2, 2000)).T,
+                              rng.uniform(-6, 8, 2000)])
+    sun = np.array([0.4, 0.2, 0.5]) / np.linalg.norm([0.4, 0.2, 0.5])
+    size, cell = heights.shape[0], TERRAIN_SIZE / heights.shape[0]
+    expected = np.ones(len(points))
+    for distance in 0.05 * 1.05 ** np.arange(130):
+        if distance >= TERRAIN_SIZE * 1.5:
+            break
+        point = points + sun * distance
+        column = (point[:, 0] + TERRAIN_SIZE / 2) / cell
+        row = (point[:, 1] + TERRAIN_SIZE / 2) / cell
+        inside = (column >= 0) & (column < size - 1) & (row >= 0) & (row < size - 1)
+        c0 = np.clip(column.astype(np.intp), 0, size - 2)
+        r0 = np.clip(row.astype(np.intp), 0, size - 2)
+        fc, fr = column - c0, row - r0
+        ground = ((heights[r0, c0] * (1 - fc) + heights[r0, c0 + 1] * fc) * (1 - fr)
+                  + (heights[r0 + 1, c0] * (1 - fc) + heights[r0 + 1, c0 + 1] * fc) * fr)
+        expected[inside & (ground > point[:, 2])] = 0.0
+    shadow = terrain_shadow(heights, points, sun)
+    assert 0 < shadow.sum() < len(points)
+    np.testing.assert_array_equal(shadow, expected)
 
 
 def test_cloud_faces_halve_and_double_within_each_face() -> None:

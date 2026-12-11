@@ -516,7 +516,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         # Q2RTX's models: an .md2's .md3, where the game data has one
         self.models = self.make_model_cache(lambda _model, _surface: None,
                                             lambda _model, _surface: None, md3=True)
-        self.init_traced_world(scale_default="100", denoise_cvar=False, trace_transparent=True)
+        self.init_traced_world(scale_default="100", denoise_cvar=False, trace_transparent=True,
+                               asynchronous=True)
         # The RTX media pack, mounted in init() and unmounted in shutdown()
         self.media_search: SearchPath | None = None
         self.bloom_transition = BloomTransition()
@@ -547,6 +548,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         self.command: Any = None
         self.image_available: Any = None
         self.frame_done: Any = None
+        # The last frame's drawing was submitted with frame_done and not
+        # waited for: it is pending on the device (device.finish), and the
+        # fence is reset before it is used again
+        self.frame_pending = False
         self.scene_texture: Texture | None = None
         self.scene_traced = False  # the tracer's output is copied this frame
         self.raw_texture: Texture | None = None
@@ -626,6 +631,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             self.ri.remove_command(command)
         try:
             if self.device is not None:
+                self.device.finish()
                 self.device.vk.vkDeviceWaitIdle(self.device.handle)
             self.free_all_models()
             self.images.shutdown(self._free_texture)
@@ -707,6 +713,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
 
     def _close_presentation(self) -> None:
         if self.presentation is not None:
+            if self.device is not None:
+                self.device.finish()  # the last frame may still draw with it
             self.presentation.close()
             self.presentation = None
 
@@ -1098,6 +1106,10 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             fill is None or Projection.from_cvar(self.cvars.projection.value)
             is Projection.RECTILINEAR)
         view = build_view(refdef, context, fill, draw_entities)
+        assert self.device is not None
+        # the last frame's drawing reads the scene's buffers; this frame's
+        # trace runs on meanwhile
+        self._wait_frame(self.device)
         presentation.scene.prepare(view)
         scene = presentation.scene
         presentation.draw2d.view(lambda command, stream: scene.record(command, stream, view),
@@ -1429,6 +1441,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 host_visible=True,
             ) as capture:
                 self._draw_frame(device, presentation, capture)
+                device.finish()
                 with capture.mapped() as mapped:
                     pixels = np.frombuffer(bytes(mapped[:]), dtype=np.uint8)
         except (SwapchainOutOfDateError, VulkanDeviceError) as error:
@@ -1437,11 +1450,23 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         rgb = screenshot_rgb(pixels, width, height, presentation.swapchain.format)
         self.ri.write_screenshot(width, height, 3, rgb)
 
+    def _wait_frame(self, device: ComputeDevice) -> None:
+        """Wait for the last frame's drawing, and the work submitted before
+        it, but not for what came after (this frame's trace)."""
+        if self.frame_pending:
+            device.vk.vkWaitForFences(device.handle, 1, [self.frame_done], True, TIMEOUT)
+            device.vk.vkResetFences(device.handle, 1, [self.frame_done])
+            self.frame_pending = False
+
     def _draw_frame(self, device: ComputeDevice, presentation: Presentation,
                     capture: Buffer | None = None) -> None:
         """Draw the frame's quads and present them; the image is copied into
         capture (RGBA or BGRA rows, top first) too, for a screenshot."""
         vk = device.vk
+        # one frame drawn at a time: this frame's uploads and command buffer
+        # reuse what the last one reads. Its trace runs on, and the frame
+        # runs on while the CPU builds the next, up to the next trace.
+        self._wait_frame(device)
         swapchain = presentation.swapchain
         index, suboptimal = swapchain.acquire(self.image_available)
         command = self.command
@@ -1450,12 +1475,15 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             flags=vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         ))
         if self.scene_traced and self.scene_texture is not None and self.tracer is not None:
-            # the trace's writes (a finished submission) before the copy reads them
+            # the trace's writes (an earlier submission on the queue) before
+            # the copy reads its output and the depth fill its history
             vk.vkCmdPipelineBarrier(
                 command, vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                vk.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                vk.VK_PIPELINE_STAGE_TRANSFER_BIT | vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 1,
                 [vk.VkMemoryBarrier(srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
-                                    dstAccessMask=vk.VK_ACCESS_TRANSFER_READ_BIT)],
+                                    dstAccessMask=vk.VK_ACCESS_TRANSFER_READ_BIT
+                                    | vk.VK_ACCESS_SHADER_READ_BIT)],
                 0, None, 0, None,
             )
             self.scene_texture.record_copy(command, self.tracer.output)
@@ -1491,11 +1519,9 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             pCommandBuffers=[command],
             pSignalSemaphores=[swapchain.rendered[index]],
         )], self.frame_done)
+        self.frame_pending = True
+        device.pending.append([])  # self.command is reused, not freed
         presented = swapchain.present(index)
-        # one frame at a time: the next frame's uploads and trace reuse what
-        # this one reads
-        vk.vkWaitForFences(device.handle, 1, [self.frame_done], True, TIMEOUT)
-        vk.vkResetFences(device.handle, 1, [self.frame_done])
         if suboptimal or not presented:
             self.remake_presentation = True
 

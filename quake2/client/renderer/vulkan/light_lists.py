@@ -197,26 +197,46 @@ def triangle_clusters(bsp: Bsp, positions: np.ndarray, indices: np.ndarray) -> n
 
 def assign_clusters(bsp: Bsp, points: np.ndarray) -> np.ndarray:
     """The visibility cluster containing each point."""
-    return np.fromiter(
-        (q2bsp.point_cluster(bsp, point) for point in points),
-        dtype=np.int32,
-        count=len(points),
-    )
+    return q2bsp.point_clusters(bsp, points)
+
+
+# the eight corners of a box, as which of each axis's bounds they take
+_BOX_CORNERS = np.array(list(itertools.product((False, True), repeat=3)))
+
+
+def model_light_clusters(
+    bsp: Bsp, placements: Sequence[tuple[np.ndarray, np.ndarray]],
+) -> list[int]:
+    """Each model's lighting cluster, from its bounds' centre or, if that is
+    in none, a corner: the models' (positions (n, 3), transform (3, 4)).
+    The centres are looked up together, as there are many each frame."""
+    if not placements:
+        return []
+    bounds = np.array([(positions.min(axis=0), positions.max(axis=0))
+                       for positions, _ in placements], dtype=np.float64)
+    transforms = np.array([transform for _, transform in placements], dtype=np.float64)
+    centres = (bounds[:, 0] + bounds[:, 1]) * 0.5
+    points = (transforms[:, :, :3] @ centres[:, :, None])[:, :, 0] + transforms[:, :, 3]
+    clusters = q2bsp.point_clusters(bsp, points)
+    lost = np.flatnonzero(clusters < 0)
+    if lost.size:
+        # the corners of the boxes whose centre is in no cluster, in
+        # itertools.product's order, all looked up at once: each takes its
+        # first corner that is in one
+        corners = np.where(_BOX_CORNERS, bounds[lost, None, 1], bounds[lost, None, 0])
+        rotations, translations = transforms[lost, :, :3], transforms[lost, :, 3]
+        placed = corners @ rotations.transpose(0, 2, 1) + translations[:, None, :]
+        corner_clusters = q2bsp.point_clusters(bsp, placed.reshape(-1, 3)).reshape(-1, 8)
+        found = corner_clusters >= 0
+        first = np.argmax(found, axis=1)
+        clusters[lost] = np.where(found.any(axis=1),
+                                  corner_clusters[np.arange(lost.size), first], -1)
+    return clusters.tolist()
 
 
 def model_light_cluster(bsp: Bsp, positions: np.ndarray, transform: np.ndarray) -> int:
-    """Resolve an alias's lighting cluster from its center or a bounds corner."""
-    mins, maxs = positions.min(axis=0), positions.max(axis=0)
-    center = (mins + maxs) * 0.5
-    rotation, translation = transform[:, :3], transform[:, 3]
-    cluster = q2bsp.point_cluster(bsp, rotation @ center + translation)
-    if cluster >= 0:
-        return cluster
-    for corner in itertools.product(*zip(mins, maxs, strict=True)):
-        cluster = q2bsp.point_cluster(bsp, rotation @ corner + translation)
-        if cluster >= 0:
-            return cluster
-    return -1
+    """One model's lighting cluster (model_light_clusters)."""
+    return model_light_clusters(bsp, [(positions, transform)])[0]
 
 
 def cluster_bounds(
@@ -249,25 +269,36 @@ def cluster_bounds(
 def light_affects_cluster(
     vertices: np.ndarray, mins: np.ndarray, maxs: np.ndarray
 ) -> bool:
-    """Whether a light polygon is visible to a cluster's bounding box.
+    """Whether a light polygon is visible to a cluster's bounding box
+    (light_affects_clusters, for one cluster)."""
+    return bool(light_affects_clusters(np.asarray(vertices), np.asarray(mins)[None],
+                                       np.asarray(maxs)[None])[0])
+
+
+def light_affects_clusters(
+    vertices: np.ndarray, mins: np.ndarray, maxs: np.ndarray
+) -> np.ndarray:
+    """Whether a light polygon is visible to each of the clusters' bounding
+    boxes (mins and maxs (n, 3)).
 
     Mirrors Q2RTX: the light's plane comes from its triangle, and the light is
     culled only when all eight corners of the cluster's box lie behind it (on the
     side the triangle's normal points away from). An empty box is always culled.
     """
-    if mins[0] > maxs[0]:  # empty cluster
-        return False
+    filled = mins[:, 0] <= maxs[:, 0]
     v0, v1, v2 = vertices
     normal = np.cross(v1 - v0, v2 - v0)
     length = float(np.linalg.norm(normal))
     if length == 0.0:
-        return True  # degenerate triangle: keep it rather than drop the light
+        return filled  # degenerate triangle: keep it rather than drop the light
     normal = normal / length
     offset = -float(np.dot(normal, v0))
-    for corner in itertools.product(*zip(mins, maxs, strict=True)):
-        if float(np.dot(normal, corner)) + offset > 0.0:
-            return True
-    return False
+    corners = np.where(_BOX_CORNERS, maxs[:, None, :], mins[:, None, :])
+    # each corner's dot product in the vertices' precision, the offset then
+    # added in double, as the one-corner sums were
+    with np.errstate(invalid="ignore"):  # an empty box's infinite corners
+        distances = (corners @ normal).astype(np.float64) + offset
+    return filled & np.any(distances > 0.0, axis=1)
 
 
 def pvs_matrix(bsp: Bsp, num_clusters: int) -> np.ndarray:
@@ -381,11 +412,11 @@ def collect_cluster_lights(
         cluster = int(light_clusters[light])
         if cluster < 0 or cluster >= num_clusters:
             continue
-        for other in np.flatnonzero(pvs[cluster]):
-            other = int(other)
-            if light_affects_cluster(light_vertices[light], mins[other], maxs[other]):
-                if len(per_cluster[other]) < MAX_LIGHTS_PER_CLUSTER:
-                    per_cluster[other].append(light)
+        seen = np.flatnonzero(pvs[cluster])
+        affected = light_affects_clusters(light_vertices[light], mins[seen], maxs[seen])
+        for other in seen[affected].tolist():
+            if len(per_cluster[other]) < MAX_LIGHTS_PER_CLUSTER:
+                per_cluster[other].append(light)
     offsets = np.zeros(num_clusters + 1, dtype=np.int32)
     indices: list[int] = []
     for cluster in range(num_clusters):

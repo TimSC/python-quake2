@@ -328,12 +328,18 @@ def terrain_shadow(heights: np.ndarray, points: np.ndarray, sun: np.ndarray) -> 
     lit = np.ones(len(points))
     if sun[2] <= 0:
         return np.zeros(len(points))
+    # The march rises with the sun, so a point is done once it is shadowed
+    # or above the highest ground: only the others take the next step.
+    highest = heights.max()
+    active = np.flatnonzero(points[:, 2] <= highest)
     # far enough to leave the grid's highest ground, in steps a grid cell long
     # near the point and growing with distance
     distances = 0.05 * 1.05 ** np.arange(130)
     distances = distances[distances < TERRAIN_SIZE * 1.5]
     for distance in distances:
-        point = points + sun * distance
+        if not len(active):
+            break
+        point = points[active] + sun * distance
         column = (point[:, 0] + TERRAIN_SIZE / 2) / cell
         row = (point[:, 1] + TERRAIN_SIZE / 2) / cell
         inside = (column >= 0) & (column < size - 1) & (row >= 0) & (row < size - 1)
@@ -342,7 +348,9 @@ def terrain_shadow(heights: np.ndarray, points: np.ndarray, sun: np.ndarray) -> 
         fc, fr = column - c0, row - r0
         ground = ((heights[r0, c0] * (1 - fc) + heights[r0, c0 + 1] * fc) * (1 - fr)
                   + (heights[r0 + 1, c0] * (1 - fc) + heights[r0 + 1, c0 + 1] * fc) * fr)
-        lit[inside & (ground > point[:, 2])] = 0.0
+        shadowed = inside & (ground > point[:, 2])
+        lit[active[shadowed]] = 0.0
+        active = active[~shadowed & (point[:, 2] <= highest)]
     return lit
 
 

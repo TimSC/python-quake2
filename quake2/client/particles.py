@@ -78,8 +78,9 @@ class ParticleSystem:
 
     def add_to_view(self, time: float) -> None:
         """Adds the particles to the view at ``time`` (ms), and frees the faded ones."""
-        still_active = []
-        add_particle = self.client.scene.add_particle
+        shown: list[Particle] = []  # newest first, as the C's list
+        ages: list[float] = []
+        alphas: list[float] = []
         for p in reversed(self.active):
             if p.alphavel != INSTANT:
                 age = (time - p.time) * 0.001
@@ -90,17 +91,24 @@ class ParticleSystem:
             else:
                 age = 0.0
                 alpha = p.alpha
-            still_active.append(p)
-
-            age2 = age * age
-            org = p.org + p.vel * age + p.accel * age2
-            add_particle(org, p.color, min(alpha, 1.0), p.glow)
-
-            if p.alphavel == INSTANT:
+                # shown this frame only
                 p.alphavel = 0.0
                 p.alpha = 0.0
-        still_active.reverse()
-        self.active[:] = still_active
+            shown.append(p)
+            ages.append(age)
+            alphas.append(min(alpha, 1.0))
+        self.active[:] = shown[::-1]
+        if not shown:
+            return
+        # where each is now, all at once: org + vel * age + accel * age²,
+        # in float32 as a particle's own arrays would sum it (age rounded
+        # to float32 first, age² worked out in double)
+        age = np.array(ages)
+        origins = (np.array([p.org for p in shown]) + np.array([p.vel for p in shown])
+                   * age.astype(np.float32)[:, None]
+                   + np.array([p.accel for p in shown]) * (age * age).astype(np.float32)[:, None])
+        self.client.scene.add_particles(origins, [p.color for p in shown], alphas,
+                                        [p.glow for p in shown])
 
     def _spray(self, org: np.ndarray, direction: np.ndarray, color: int, count: int,
                color_mask: int, spread: int, gravity: float, fade: float,

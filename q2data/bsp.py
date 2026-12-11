@@ -66,7 +66,9 @@ __all__ = [
     "load_bsp",
     "lump_records",
     "point_cluster",
+    "point_clusters",
     "point_leaf",
+    "point_leaves",
     "read_header",
     "texture_names",
     "write_bsp",
@@ -472,17 +474,60 @@ def point_leaf(bsp: Bsp, point: np.ndarray, model: int = 0) -> int:
     (``BSP_PointLeaf``): at each node the point is measured against the node's
     plane and a negative distance takes the second child, otherwise the first.
     A negative child encodes a leaf as ``-1 - leaf``, so the walk ends on a
-    negative child and the leaf index is recovered from it.
+    negative child and the leaf index is recovered from it. The measure is
+    ``point_leaves``'s, so one point and many go the same way.
     """
+    point = _measured(np.asarray(point))
+    x, y, z = point[0], point[1], point[2]
     nodes = bsp.nodes
     planes = bsp.planes
     node = int(bsp.models[model]["head_node"])
     while node >= 0:
         record = nodes[node]
         plane = planes[int(record["plane"])]
-        distance = float(np.dot(plane["normal"], point)) - float(plane["dist"])
+        normal = plane["normal"].astype(point.dtype)
+        dot = normal[0] * x + normal[1] * y + normal[2] * z
+        distance = float(dot) - float(plane["dist"])
         node = int(record["children"][1 if distance < 0 else 0])
     return -1 - node
+
+
+def _measured(points: np.ndarray) -> np.ndarray:
+    """Points as they are measured against the planes: in their own
+    precision, but at least the planes' (float32); not floats, in double."""
+    if not np.issubdtype(points.dtype, np.floating):
+        return points.astype(np.float64)
+    return points.astype(np.result_type(points.dtype, np.float32), copy=False)
+
+
+def point_leaves(bsp: Bsp, points: np.ndarray, model: int = 0) -> np.ndarray:
+    """``point_leaf`` for each of ``points`` (n, 3): the same walk, every
+    point a level at a time, for looking many points up at once."""
+    points = _measured(np.asarray(points).reshape(-1, 3))
+    plane_index = bsp.nodes["plane"].astype(np.intp)
+    children = bsp.nodes["children"].astype(np.int64)
+    # the dot product in the points' precision, left to right, the plane's
+    # distance then taken away in double: a point on a plane falls to the
+    # same side as in point_leaf
+    normals = bsp.planes["normal"].astype(points.dtype)
+    dists = bsp.planes["dist"].astype(np.float64)
+    node = np.full(len(points), int(bsp.models[model]["head_node"]), dtype=np.int64)
+    walking = np.flatnonzero(node >= 0)
+    while walking.size:
+        current = node[walking]
+        plane = plane_index[current]
+        normal, point = normals[plane], points[walking]
+        dot = (normal[:, 0] * point[:, 0] + normal[:, 1] * point[:, 1]
+               + normal[:, 2] * point[:, 2])
+        distance = dot.astype(np.float64) - dists[plane]
+        node[walking] = children[current, (distance < 0).astype(np.intp)]
+        walking = walking[node[walking] >= 0]
+    return -1 - node
+
+
+def point_clusters(bsp: Bsp, points: np.ndarray, model: int = 0) -> np.ndarray:
+    """The visibility cluster that contains each of ``points`` (n, 3)."""
+    return np.asarray(bsp.leafs["cluster"][point_leaves(bsp, points, model)], dtype=np.int32)
 
 
 def point_cluster(bsp: Bsp, point: np.ndarray, model: int = 0) -> int:

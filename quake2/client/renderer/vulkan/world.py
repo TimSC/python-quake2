@@ -65,6 +65,7 @@ from quake2.client.renderer.vulkan.light_lists import (
     inject_model_lights,
     join_pvs,
     model_light_cluster,
+    model_light_clusters,
     pvs_matrix,
     see_through_pairs,
     srgb_to_linear,
@@ -1611,6 +1612,11 @@ class WorldTracer:
         self.instance_bytes = len(self.static_instances) // len(world_parts)
         self.alias_geometry: dict[tuple[int, bytes], AliasGeometry] = {}
         self.retired_aliases: list[AliasGeometry] = []
+        # With asynchronous, trace() returns once its work is submitted, so
+        # the frame's trace runs on the GPU while the CPU builds the next
+        # one; whatever writes or frees what the trace reads waits for it
+        # first (device.finish). Q2RTX's frames overlap the same way.
+        self.asynchronous = False
         lifetime.callback(self._close_alias_geometry)
         # The world's own instance plus one per entity, and an MD3's one per
         # part, so the entity count alone is not the whole bound. _update_
@@ -1671,9 +1677,11 @@ class WorldTracer:
         self.sprite_textures: dict[str, TextureDescriptor | None] = {}
         self.texture_resources = lifetime.enter_context(ExitStack())
         self.retired_textures = lifetime.enter_context(ExitStack())
+        # the atlas is copied on the GPU when it grows (_grow_texture_atlas)
         self.textures = self._upload(
             self.texture_resources, texels.tobytes(),
             self.sky_capacity + (ALIAS_TEXTURE_BYTES if load_skin else 0),
+            device.vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         )
         self.bound_textures: Buffer | None = None
         # The polygon rows carry headroom for the model lights the frame
@@ -1727,6 +1735,7 @@ class WorldTracer:
         against the other polygon lights when one is picked to sample, as
         Q2RTX's physical sky does with its luminance; otherwise each counts
         as a light of luminance 1, as Q2RTX's sky box."""
+        self.device.finish()
         self.previous_frame = None
         self.sample_index = 0
         self.sky_light_mass = sky_light_mass
@@ -1784,6 +1793,8 @@ class WorldTracer:
             return
         if min(width, height, *output_size) <= 0:
             raise ValueError("Trace width and height must be positive")
+        # the buffers replaced may be in use by a frame still tracing
+        self.device.finish()
         device = self.device
         vk = device.vk
         history_stride = HISTORY_BYTES_PER_PIXEL
@@ -1951,12 +1962,13 @@ class WorldTracer:
         self.previous_jitter = (0.0, 0.0)
         self.auto_exposure_active = False
 
-    def _upload(self, lifetime: ExitStack, data: bytes, reserve: int = 0) -> Buffer:
+    def _upload(self, lifetime: ExitStack, data: bytes, reserve: int = 0,
+                usage: int = 0) -> Buffer:
         buffer = lifetime.enter_context(
             allocate_buffer(
                 self.device,
                 min(len(data) + reserve, self.properties.limits.maxStorageBufferRange),
-                self.device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                self.device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | usage,
                 host_visible=True,
             )
         )
@@ -1970,6 +1982,7 @@ class WorldTracer:
         """Pack skin pixels into the atlas tail and return their descriptor."""
         if pixels is None:
             return None
+        self.device.finish()
         packed = atlas_texels(pixels, srgb)
         height, width = pixels.shape[:2]
         end = self.texture_end + packed.nbytes
@@ -1988,13 +2001,30 @@ class WorldTracer:
             return False
         atlas = self.textures
         size = min(limit, max(required, atlas.size * 2))
+        vk = self.device.vk
         with ExitStack() as resources:
             replacement = resources.enter_context(allocate_buffer(
-                self.device, size, self.device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                self.device, size,
+                vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                | vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 host_visible=True,
             ))
-            with atlas.mapped() as old, replacement.mapped() as new:
-                new[:self.texture_end] = old[:self.texture_end]
+            # copied on the GPU: the host reads mapped memory slowly (it is
+            # not cached), a second for a few hundred MB
+            if self.texture_end:
+                with self.device.commands() as command:
+                    vk.vkCmdCopyBuffer(command, atlas.handle, replacement.handle, 1, [
+                        vk.VkBufferCopy(srcOffset=0, dstOffset=0, size=self.texture_end)])
+                    # before the traces read it and the host writes after it
+                    vk.vkCmdPipelineBarrier(
+                        command, vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | vk.VK_PIPELINE_STAGE_HOST_BIT,
+                        0, 1, [vk.VkMemoryBarrier(
+                            srcAccessMask=vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+                            dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT
+                            | vk.VK_ACCESS_HOST_READ_BIT | vk.VK_ACCESS_HOST_WRITE_BIT)],
+                        0, None, 0, None,
+                    )
             self.retired_textures.enter_context(self.texture_resources.pop_all())
             self.texture_resources.enter_context(resources.pop_all())
         self.textures = replacement
@@ -2146,6 +2176,7 @@ class WorldTracer:
         self.written_lengths = lengths
 
     def _close_alias_geometry(self) -> None:
+        self.device.finish()
         for geometry in (*self.alias_geometry.values(), *self.retired_aliases):
             geometry.resources.close()
         self.alias_geometry.clear()
@@ -2169,6 +2200,10 @@ class WorldTracer:
 
         instances = []
         clusters: list[int] = []
+        # the models whose light cluster is looked up, all at once: their
+        # places in clusters, and their positions and transforms
+        lit: list[int] = []
+        placements: list[tuple[np.ndarray, np.ndarray]] = []
         instance_poses: list[AliasShadow] = []
         changed = []
         surface_blocks = []
@@ -2215,11 +2250,13 @@ class WorldTracer:
             if pose.primary and offset != SHADOW_ONLY_INSTANCE:
                 self.primary_aliases.add(pose.entity_id)
             instances.append(geometry.instance(self.device, pose, offset))
-            cluster = -1
+            clusters.append(-1)
             if offset != SHADOW_ONLY_INSTANCE:
-                positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
-                cluster = model_light_cluster(self.bsp, positions, np.asarray(pose.transform))
-            clusters.append(cluster)
+                lit.append(len(clusters) - 1)
+                placements.append((np.frombuffer(pose.vertices, "<f4").reshape(-1, 3),
+                                   np.asarray(pose.transform)))
+        for index, cluster in zip(lit, model_light_clusters(self.bsp, placements), strict=True):
+            clusters[index] = cluster
 
         # Retain unused poses for reuse, with a map-wide bound on their storage.
         excess = len(self.alias_geometry) - MAX_ENTITIES
@@ -2466,6 +2503,7 @@ class WorldTracer:
 
     def read_output(self) -> bytes:
         """The last traced frame's RGBA bytes."""
+        self.device.finish()
         with vulkan_errors(self.device.vk), self.output.mapped() as mapped:
             return bytes(mapped[:])
 
@@ -2502,7 +2540,8 @@ class WorldTracer:
         projection: Projection = Projection.RECTILINEAR,
     ) -> None:
         """Trace a camera view into the output buffer (RGBA rows of
-        output_size), finished when this returns. With denoise, denoiser
+        output_size), finished when this returns unless the tracer is
+        asynchronous. With denoise, denoiser
         gives the filter's settings (Q2RTX's defaults if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
         None), when the tracer traces them. bounces sets the indirect
@@ -2522,6 +2561,12 @@ class WorldTracer:
                         upscaler=self.upscaler, sharpen=self.sharpen,
                         bloom=bloom_enabled, tone_curve=tone_enabled, denoise=denoise)
         auto_exposure = auto_exposure and not tone_enabled
+        # the last frame's trace reads the buffers this one writes, and the
+        # models it retired
+        self.device.finish()
+        for geometry in self.retired_aliases:
+            geometry.resources.close()
+        self.retired_aliases.clear()
         with vulkan_errors(self.device.vk):
             previous_brushes = self.previous_brushes
             instances_changed = self._update_instances(brushes, aliases)
@@ -2736,15 +2781,13 @@ class WorldTracer:
                     self.device, trace, self.groups, self.builds, resolve,
                     exposure=meter if auto_exposure else None,
                     postprocess=postprocess, clear=clear,
+                    wait=not self.asynchronous,
                 )
             self.auto_exposure_active = auto_exposure
             if tone_enabled:
                 self.previous_tone_time = sky_time
             self.previous_jitter = jitter if jitter is not None else (0.0, 0.0)
             self.builds = None
-            for geometry in self.retired_aliases:
-                geometry.resources.close()
-            self.retired_aliases.clear()
             self.previous_frame = frame_data
             self.previous_denoiser = denoiser
             self.history_count = self.history_count + 1 if stationary else 1

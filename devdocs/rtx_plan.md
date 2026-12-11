@@ -2211,8 +2211,65 @@ done
   - *Checked:* unit tests for the client's shell entities (both ways),
     the pose selection, the instance flags and masks, the shell bits
     against the shader, the tone row and the null model. 1,250 unit
-    tests pass. Not yet compared with Q2RTX in the game, nor timed: the
-    machine was busy.
+    tests pass. Compared with Q2RTX on base1 (2026-12-11): the quad
+    shell on the view weapon matches. The BFG ball is translucent in both,
+    but Q2RTX's is paler (whiter, more see-through) and the port's a
+    more saturated green. At the ball's impact Q2RTX lights the room a
+    broad yellow-green, the port a dimmer green near the explosion; the
+    later laser is brighter in the port. Not yet found why.
+- **Timedemo profiling and speed-ups.** All four renderers profiled on
+  `demo1.dm2` and `demo2.dm2` (`+timedemo 1`, `r_vsync 0`).
+  - *Frame path:*
+    - `alias_surfaces` packs normals and tangents per vertex and gathers
+      them to corners afterwards (bit-identical output; 607 to 403 µs a
+      model with a normal map).
+    - `q2data.bsp.point_leaves`/`point_clusters` find many points' leaves
+      at once, and the model light clusters are found in one batch. The
+      single and batch lookups share one arithmetic, so they agree. Against
+      the old lookup, 0 to 2 triangles a map change leaf: points exactly
+      on a plane.
+    - The light lists test a light against all its PVS clusters at once
+      (map load: 1.9 s to 0.05 s).
+    - The client's particles go to the scene in one batch
+      (`Scene.add_particles`; 1.4 to 0.3 ms for 560).
+    - `vkpt`'s trace no longer blocks. `ComputeDevice.commands(wait=False)`
+      leaves the work pending until `device.finish()`, which everything that
+      writes or frees what a trace reads calls first: the next trace, a
+      skin upload, `set_sky`, `resize`, `read_output`, `Texture.close` and
+      closing the level. The frame's drawing waits only on the last frame's
+      fence, so the trace runs on the GPU while the CPU builds the raster,
+      the 2D drawing and the next frame, as in Q2RTX. The barrier before
+      the copy also covers the depth fill's read of the history. The `rtx`
+      preview stays synchronous, because it reads the trace back each frame.
+  - *Load (counted in the timedemo, as it falls in the first frames):*
+    - the physical sky's terrain shadow marches only the points still
+      below the highest ground and unshadowed (identical, about 6×);
+    - the alias atlas grows by a GPU copy, not a host read of mapped
+      memory.
+  - *Measured (fps, demo1/demo2, machine idle):*
+
+    | | before | after round 1 | async trace |
+    |---|---|---|---|
+    | gl1 | 80.9/75.8 | 84.7/82.9 | |
+    | gl3 | 114.2/97.5 | 124.7/108.8 | |
+    | rtx | 38.8/35.1 | 41.1/43.2 | |
+    | vkpt | 20.4/17.6 | 23.6/21.2 | 28.6/26.4 |
+
+    A later batch, run while Steam was open, gave gl1 83.4/83.1, gl3
+    125.9/109.7, rtx 33.5/32.9 and vkpt 23.9/22.5. With both load changes
+    reverted, `vkpt` scored the same there (22.0), so that drop was the
+    machine, not the code.
+  - *Left, by size:*
+    - `vkpt` is now CPU-bound (about 34 ms a frame in `render_frame`):
+      `alias_surfaces` about 8 ms, `_alias_shadows` and `_effects` 3 ms
+      each, and the first-use skin loads and the sky bake (about 4 s, once).
+      Q2RTX animates its models on the GPU, which would remove the first.
+    - `rtx`: the per-frame wait (about 12 ms) and the readback for GL
+      (5 ms).
+    - GL1/GL3: the BSP walk (`_recursive_world_node`, `box_on_plane_side`,
+      about 2 ms a frame) and `cull_alias_model`; GL1's PyOpenGL call
+      overhead.
+    - Map load: `block_alloc.alloc` and the MD4 checksum.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the

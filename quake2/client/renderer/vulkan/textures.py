@@ -341,4 +341,6 @@ class Texture:
                 self.record_copy(command, staging)
 
     def close(self) -> None:
+        # a frame still drawing may sample it
+        self.device.finish()
         self.resources.close()
