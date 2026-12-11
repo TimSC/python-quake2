@@ -555,6 +555,14 @@ void store_gradient(int row, bool pong, int index, vec2 gradient) {
 // frame's raster position (pixel p's center at p) and the point's distance
 // from the previous camera. The position is in the fields' frame; the raster
 // is on the screen.
+// Q2RTX's motion vectors are the point's move between the two unjittered
+// projections, added to the pixel's centre: the camera's jitter (TAAU's)
+// is left out, so a still view takes each pixel's history from the same
+// pixel. Taking it from where the previous jittered sample lay instead
+// moved it by up to a pixel each frame, and the bilinear taps then mixed
+// in the neighbours' specular, divided by their own reflectivity: on a
+// bumpy metal (base1's studded walls, the crate grills) that spread a
+// highlight on a dark texel over its brighter neighbours as a bright blob.
 bool previous_raster(ivec2 position, float depth, out vec2 raster, out float distance_prev) {
     raster = vec2(-10.0);
     distance_prev = 0.0;
@@ -573,8 +581,7 @@ bool previous_raster(ivec2 position, float depth, out vec2 raster, out float dis
                        previous_camera[3].xyz, old_ndc)) {
         return false;
     }
-    raster = (0.5 * old_ndc + 0.5) * vec2(size) - 0.5
-             - vec2(previous_camera[2].w, previous_camera[3].w);
+    raster = (0.5 * old_ndc + 0.5) * vec2(size) - 0.5 - jitter;
     distance_prev = length(relative);
     return true;
 }

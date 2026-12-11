@@ -2435,6 +2435,43 @@ done
     Fresnel, Smith's G, `phong_weight` and the compositing. The cause is
     not yet found. A second lead: with `-1`, the port's bounce rays see
     the lights much brighter than Q2RTX's do.
+- **The denoiser's history follows Q2RTX's motion vectors.** Shiny metal
+  smeared and glowed under the denoiser. Example: the band of ribbed metal
+  at the top left of base1's single-player start, a bright smear where
+  Q2RTX shows a highlight on each rib. The cause was `asvgf.comp`'s
+  `previous_raster`:
+  - It reprojected each jittered sample to where the previous frame's
+    jittered sample lay. Q2RTX's motion vectors leave the camera's jitter
+    out, so in a still view a pixel takes its history from the same
+    pixel.
+  - The port's history therefore moved by the difference between the two
+    jitters, up to a pixel each frame. The bilinear taps mixed in the
+    neighbours' specular, divided by their own reflectivity, and a
+    highlight on a dark texel spread over its brighter neighbours.
+  - Now the raster subtracts the current frame's jitter, as Q2RTX's
+    motion does. This applies to the gradient samples' choice, the LF
+    gradient and the temporal filter alike.
+
+  *Checked* (base1, `tm_min_luminance` = `tm_max_luminance` = 0.01, out of
+  255):
+
+  | View | Q2RTX | Port before | Port after |
+  |---|---|---|---|
+  | start, studded wall, metal 1, roughness 0.1 | 14.2 | 75.4 | 22.6 |
+  | start, metal band, same | 27.4 | 86.6 | 46.6 |
+  | start, metal band, defaults | 74.0 | 112.4 | 92.5 |
+
+  The band's smear is gone: its ribs show as Q2RTX's do.
+  - *Still open, the denoiser:* without the camera's jitter (`flt_taa 0`),
+    the port's temporal specular filter still brightens a textured metal
+    about twofold, where Q2RTX's barely does. Without the temporal filter,
+    or without the denoiser, the two match.
+  - *Still open, the grills' shading:* without the denoiser, the port's
+    left grill is 2.5 against Q2RTX's 7.8, though the crate around it
+    matches (17.1 and 20.1). The polygon lights' highlight on the grill's
+    metal is weaker in the port.
+  - *Also open:* at the start, the whole view is about 20% brighter in the
+    port, even with metal 0 (41.7 against 33.8), and not at the grill.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
