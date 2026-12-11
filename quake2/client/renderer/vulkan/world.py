@@ -2454,7 +2454,8 @@ class WorldTracer:
         when it can't be loaded."""
         if name not in self.sprite_textures:
             pixels = self.load_skin(name, ImageType.SPRITE) if self.load_skin else None
-            self.sprite_textures[name] = self._store_alias_texture(pixels)
+            # not sRGB, as Q2RTX's (see world.comp's sprite_color)
+            self.sprite_textures[name] = self._store_alias_texture(pixels, srgb=False)
         return self.sprite_textures[name]
 
     def _update_effects(self, effects: Effects) -> bool:

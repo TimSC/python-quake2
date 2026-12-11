@@ -183,3 +183,21 @@ def test_beams_are_lights_brought_to_the_adapted_luminance() -> None:
 
     off = effects.beam_lights(refdef, PALETTE, effects.EffectSettings(beam_lights=0.0), bsp)
     assert off == []
+
+
+def test_sprite_pictures_are_not_srgb_as_q2rtxs():
+    """Q2RTX loads sprite frames as UNORM images (IF_NONE): the tracer
+    stores them, and world.comp's sprite_color reads them, without the sRGB
+    decoding the skins get."""
+    from quake2.client.renderer.vulkan.world import WorldTracer
+
+    tracer = object.__new__(WorldTracer)
+    tracer.sprite_textures = {}
+    tracer.load_skin = lambda name, kind: np.zeros((2, 2, 4), np.uint8)
+    stored = []
+    tracer._store_alias_texture = lambda pixels, srgb=True: stored.append(srgb) or (1, 2, 2)
+    assert tracer.sprite_texture("sprites/s_bfg1_0.pcx") == (1, 2, 2)
+    assert stored == [False]
+    shader = (Path(effects.__file__).parent / "shaders" / "world.comp").read_text()
+    sprite_color = shader[shader.index("vec4 sprite_color("):]
+    assert "texture_lod(info.xyz, uv, 0.0, false)" in sprite_color[:sprite_color.index("\n}")]

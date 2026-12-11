@@ -2212,11 +2212,18 @@ done
     the pose selection, the instance flags and masks, the shell bits
     against the shader, the tone row and the null model. 1,250 unit
     tests pass. Compared with Q2RTX on base1 (2026-12-11): the quad
-    shell on the view weapon matches. The BFG ball is translucent in both,
-    but Q2RTX's is paler (whiter, more see-through) and the port's a
-    more saturated green. At the ball's impact Q2RTX lights the room a
-    broad yellow-green, the port a dimmer green near the explosion; the
-    later laser is brighter in the port. Not yet found why.
+    shell on the view weapon matches. The BFG differed in two ways, now
+    fixed and matching:
+    - *Its light:* when path traced, Q2RTX's client lights the BFG with a
+      sphere of radius 20 in a yellow-green ("nvgreen", 0.27, 0.58, 0.05),
+      at 100 for the flying ball rather than Yamagi's 200
+      (`entities.BFG_SPHERE_LIGHT`). The port lit it pure green, so the room
+      at the impact was a dimmer green where Q2RTX's is yellow-green.
+    - *Its sprite:* Q2RTX loads sprite frames as UNORM images, not sRGB
+      (`IF_NONE` in models.c), so the traced sprites read their bytes
+      without decoding. The port decoded them, making the ball a saturated
+      green where Q2RTX's is pale. This applies to every traced sprite,
+      the explosions' too.
 - **Timedemo profiling and speed-ups.** All four renderers profiled on
   `demo1.dm2` and `demo2.dm2` (`+timedemo 1`, `r_vsync 0`).
   - *Frame path:*

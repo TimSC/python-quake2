@@ -106,3 +106,37 @@ def test_a_path_tracer_gets_the_shell_on_the_model(monkeypatch):
     added = _shelled_entities(monkeypatch, path_traced=True)
     assert [(name, flags) for name, flags, _ in added] == [
         ("monster", RF_SHELL_BLUE), ("gun", RF_SHELL_BLUE)]
+
+
+@pytest.mark.parametrize(("path_traced", "light"), [
+    (False, (200, 0.0, 1.0, 0.0, 10.0)),
+    # Q2RTX's client: half as bright, yellow-green, a sphere of radius 20
+    (True, (100, 0.2716, 0.5795, 0.04615, 20.0)),
+])
+def test_the_flying_bfg_ball_lights_as_its_renderer_expects(monkeypatch, path_traced, light):
+    from types import SimpleNamespace
+
+    from quake2.client import state
+    from quake2.client.vid import vid
+    from quake2.shared.effects import EF_BFG
+    from quake2.shared.game_api import EntityState
+    from tests.unit.shared_engine import engine
+
+    client = engine.client
+    level = state.ClientState()
+    level.player_number = 0
+    level.model_draw[1] = SimpleNamespace(name="sprites/s_bfg1.sp2")
+    level.frame = state.Frame(valid=True, server_frame=5, num_entities=1)
+    monkeypatch.setattr(client, "level", level)
+    parse = list(client.parse_entities)
+    parse[0] = EntityState(number=2, modelindex=1, effects=EF_BFG | EF_ANIM_ALLFAST)
+    monkeypatch.setattr(client, "parse_entities", parse)
+    monkeypatch.setattr(client, "entities", [state.ClientEntity() for _ in range(3)])
+    monkeypatch.setattr(client.scene, "add_entity", lambda ent: None)
+    monkeypatch.setattr(client.entity_effects, "bfg_particles", lambda ent: None)
+    lights = []
+    monkeypatch.setattr(client.scene, "add_light", lambda origin, intensity, r, g, b,
+                        radius=10.0: lights.append((intensity, r, g, b, radius)))
+    monkeypatch.setattr(vid.video, "renderer", SimpleNamespace(path_traced=path_traced))
+    client.frame_entities.add_packet_entities(level.frame)
+    assert lights == [pytest.approx(light)]

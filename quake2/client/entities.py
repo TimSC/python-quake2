@@ -75,6 +75,9 @@ if TYPE_CHECKING:
 # beams lerp only after this many frames, so a new one doesn't sweep in
 LASERLERP_NSKIPS = 2
 BFG_LIGHT_RAMP = (300, 400, 600, 300, 150, 75)
+# Q2RTX's BFG light when path traced: its colour ("nvgreen") and the
+# sphere's radius
+BFG_SPHERE_LIGHT = (0.2716, 0.5795, 0.04615, 20.0)
 # powerups shown as a colored shell: (effect, shell)
 POWERUP_SHELLS = (
     (EF_PENT, RF_SHELL_RED),
@@ -302,12 +305,18 @@ class FrameEntities:
         elif effects & EF_FLIES:
             self.client.entity_effects.fly_effect(cent, origin)
         elif effects & EF_BFG:
+            path_traced = vid.path_traced()
             if effects & EF_ANIM_ALLFAST:
                 self.client.entity_effects.bfg_particles(ent)
-                intensity = 200
+                # Q2RTX's flying ball is half as bright as Yamagi's
+                intensity = 100 if path_traced else 200
             else:
                 intensity = BFG_LIGHT_RAMP[s1.frame]
-            add_light(origin, intensity, 0, 1, 0)
+            if path_traced:
+                # Q2RTX's client lights the BFG with a yellow-green sphere
+                add_light(origin, intensity, *BFG_SPHERE_LIGHT)
+            else:
+                add_light(origin, intensity, 0, 1, 0)
         elif effects & EF_TRAP:
             origin[2] += 32
             self.client.entity_effects.trap_particles(ent)

@@ -2495,7 +2495,9 @@ vec4 particle_color(int primitive, vec2 bary, float adapted) {
 // Q2RTX's pt_logic_sprite: the sprite's picture (its top mip), its alpha
 // times the entity's, its colour's luminance raised to 2.2 and brought to
 // 2000 times the adapted luminance. Q2RTX applies the entity's alpha to
-// the colour twice, and so does this.
+// the colour twice, and so does this. Q2RTX loads sprite pictures as
+// UNORM, not sRGB (models.c, IF_NONE), so their bytes are read as linear
+// as they are: paler than decoded.
 vec4 sprite_color(int primitive, vec2 bary, float adapted) {
     vec3 weights = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
     vec2 uv = (primitive & 1) == 0
@@ -2505,7 +2507,7 @@ vec4 sprite_color(int primitive, vec2 bary, float adapted) {
     uvec4 info = floatBitsToUint(
         triangles[effect_records() + PARTICLE_CAPACITY + primitive / 2]);
     float alpha = uintBitsToFloat(info.w);
-    vec4 color = texture_lod(info.xyz, uv, 0.0, true);
+    vec4 color = texture_lod(info.xyz, uv, 0.0, false);
     color.a *= alpha;
     float lum = luminance(color.rgb);
     if (lum > 0.0) {
