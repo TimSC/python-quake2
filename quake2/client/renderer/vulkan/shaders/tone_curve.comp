@@ -30,6 +30,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_adapt; // exposure speeds, noise blend, IR goggles' colorize
     vec4 tone_blend; // the full-screen blend: colour, alpha
     vec4 tone_blend_shape; // its border and centre scales, fade exponent, distance
+    // tm_min_luminance and tm_max_luminance, in stops (world.py's LUMINANCE_ROW)
+    vec4 tone_limits;
     // the size the post-processing works at, and the output's; whether a
     // later pass (the upscaler, FSR) takes the image, and FSR's settings
     vec4 scaling[2];
@@ -76,7 +78,8 @@ void solve(int histogram) {
         high = max(high, probability[i]);
         active_bins += probability[i] > 0.0 ? 1.0 : 0.0;
     }
-    float ev = clamp(weighted_ev / max(metered_mass, 1e-6), log2(0.0002), 0.0);
+    // Q2RTX's tm_min_luminance and tm_max_luminance (tone_mapping_curve.comp)
+    float ev = clamp(weighted_ev / max(metered_mass, 1e-6), tone_limits.x, tone_limits.y);
     if (tone_curve.w >= 0.0) {
         ev = adapt(uintBitsToFloat(data[meter]), ev);
     }

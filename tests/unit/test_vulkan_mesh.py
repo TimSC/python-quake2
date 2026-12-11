@@ -66,7 +66,13 @@ def test_world_mesh_keeps_nodraw_surfaces_unless_asked_to_drop_them() -> None:
 
 
 def test_trace_frame_matches_shader_layout() -> None:
-    from quake2.client.renderer.vulkan.world import FRAME_BYTES, PreviewCamera, _frame_data
+    from quake2.client.renderer.vulkan.world import (
+        FRAME_BYTES,
+        LIGHTING_ROW,
+        LightingSwitches,
+        PreviewCamera,
+        _frame_data,
+    )
     from quake2.client.scene import DynamicLight
 
     camera = PreviewCamera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0))
@@ -87,7 +93,12 @@ def test_trace_frame_matches_shader_layout() -> None:
             [8, 4, 0, 0],
         ],
     )
-    assert not frame[6:].any()
+    # and the lighting switches at Q2RTX's defaults
+    switches = np.zeros_like(frame)
+    LightingSwitches().write(switches)
+    np.testing.assert_array_equal(frame[LIGHTING_ROW:LIGHTING_ROW + 2],
+                                  switches[LIGHTING_ROW:LIGHTING_ROW + 2])
+    assert not frame[6:LIGHTING_ROW].any()
 
 
 def test_emissive_polygon_sampling_uses_area_and_emission() -> None:
@@ -264,6 +275,30 @@ def test_the_screen_blend_is_capped_as_q2rtxs() -> None:
     ToneCurve(blend=(0.5, 0.3, 0.2, 0.4), blend_distance=0.0).write(frame, 0.0)
     np.testing.assert_allclose(frame[BLEND_ROW], [0.5, 0.3, 0.2, 0.2])
     np.testing.assert_allclose(frame[BLEND_ROW + 1], [1, 0, 4, 0.1])
+
+
+def test_the_exposure_limits_are_q2rtxs_in_stops() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        LUMINANCE_ROW,
+        PreviewCamera,
+        ToneCurve,
+        _frame_data,
+    )
+
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 640, 480, [])
+    # tm_min_luminance 0.0002 and tm_max_luminance 1, the clamp the tone
+    # curve's meter had before they were cvars
+    ToneCurve().write(frame, 0.0)
+    np.testing.assert_allclose(frame[LUMINANCE_ROW, :2], [np.log2(0.0002), 0.0], rtol=1e-6)
+    # equal limits fix the exposure; a maximum below the minimum is the minimum
+    ToneCurve(min_luminance=0.01, max_luminance=0.01).write(frame, 0.0)
+    np.testing.assert_allclose(frame[LUMINANCE_ROW, :2], [np.log2(0.01)] * 2, rtol=1e-6)
+    ToneCurve(min_luminance=0.25, max_luminance=0.0).write(frame, 0.0)
+    np.testing.assert_allclose(frame[LUMINANCE_ROW, :2], [-2.0, -2.0])
+
+    shader = (Path(__file__).parents[2]
+              / "quake2/client/renderer/vulkan/shaders/tone_curve.comp").read_text()
+    assert "tone_limits.x, tone_limits.y)" in shader
 
 
 def test_the_ir_goggles_turn_the_picture_red_as_q2rtxs() -> None:
@@ -484,14 +519,15 @@ def test_the_refraction_rows_follow_the_filter_rows_as_the_shader_declares() -> 
     shader = (Path(__file__).parents[2]
               / "quake2/client/renderer/vulkan/shaders/world.comp").read_text()
     block = shader[shader.index("buffer World {"):shader.index("vec4 triangles[];")]
-    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-15:]
-    assert tail[-5:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
+    tail = re.findall(r"^\s*u?vec4 (\w+)(?:\[(\d+)\])?;", block, re.MULTILINE)[-16:]
+    assert tail[-6:] == [("fog_volumes", str(world.NOISE_ROW - world.FOG_ROW)),
                          ("blue_noise", ""), ("instance_motion", ""), ("light_counts", ""),
-                         ("view_settings", "")]
+                         ("view_settings", ""), ("lighting_switches", "2")]
     assert world.MOTION_ROW == world.NOISE_ROW + 1
     assert world.VIEW_ROW == world.LIGHT_COUNTS_ROW + 1 == world.MOTION_ROW + 2
-    assert world.FRAME_ROWS == world.VIEW_ROW + 1
-    assert tail[:-5] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
+    assert world.LIGHTING_ROW == world.VIEW_ROW + 1
+    assert world.FRAME_ROWS == world.LIGHTING_ROW + 2
+    assert tail[:-6] == [("filter_settings", str(world.FILTER_ROWS)), ("refraction", ""),
                     ("water_normal_map", ""), ("transparent_world", ""),
                     ("bounce_settings", ""), ("specular_settings", "2"),
                     ("god_rays_settings", "2"), ("camera_settings", ""),
@@ -530,6 +566,31 @@ def test_specular_settings_take_q2rtx_defaults_and_clamp() -> None:
              mis=False, ndf_trim=2, toksvig=-1).write(frame)
     np.testing.assert_allclose(frame[SPECULAR_ROW], [0.02, 0.0, 0.0, 0.0])
     np.testing.assert_allclose(frame[SPECULAR_ROW + 1, :3], [0, 1, 0])
+
+
+def test_lighting_switches_take_q2rtx_defaults_and_read_as_q2rtx_reads_them() -> None:
+    from quake2.client.renderer.vulkan.world import (
+        LIGHTING_ROW,
+        LightingSwitches,
+        PreviewCamera,
+        _frame_data,
+    )
+
+    # Every frame starts with the lights on and the materials as they are,
+    # whether or not the caller passes switches.
+    frame = _frame_data(PreviewCamera((0, 0, 0), (0, 0, 0)), 64, 64, [])
+    np.testing.assert_array_equal(frame[LIGHTING_ROW], [1, 1, 1, 1])
+    np.testing.assert_array_equal(frame[LIGHTING_ROW + 1], [1, 1, -1, -1])
+
+    # The polygon lights keep their sign (-1 hands them to the bounce
+    # rays); the dynamic lights are on above 0 and the sun when not 0, as
+    # Q2RTX tests them.
+    LightingSwitches(direct_polygon_lights=-1, direct_dynamic_lights=-1, direct_sun=-1,
+                     indirect_polygon_lights=0, indirect_dynamic_lights=0.5,
+                     roughness_override=2, metallic_override=0.25,
+                     bump_scale=-1).write(frame)
+    np.testing.assert_array_equal(frame[LIGHTING_ROW], [-1, 0, 1, 0])
+    np.testing.assert_array_equal(frame[LIGHTING_ROW + 1], [0, 1, 1, 0.25])
 
 
 def test_god_rays_write_the_world_box_and_their_settings() -> None:
@@ -968,7 +1029,7 @@ def test_pt_projection_chooses_q2rtxs_projections() -> None:
 
 
 def test_the_projection_is_the_same_in_both_shaders_and_python() -> None:
-    from quake2.client.renderer.vulkan.world import FRAME_ROWS, VIEW_ROW, Projection
+    from quake2.client.renderer.vulkan.world import LIGHTING_ROW, VIEW_ROW, Projection
 
     shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
     blocks = set()
@@ -980,4 +1041,4 @@ def test_the_projection_is_the_same_in_both_shaders_and_python() -> None:
     constants = dict(re.findall(r"const int PROJECTION_(\w+) = (\d+);", blocks.pop()))
     assert {name: int(value) for name, value in constants.items()} == {
         projection.name: projection.value for projection in Projection}
-    assert VIEW_ROW == FRAME_ROWS - 1
+    assert VIEW_ROW == LIGHTING_ROW - 1

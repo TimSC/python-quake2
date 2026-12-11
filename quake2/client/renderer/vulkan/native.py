@@ -81,6 +81,7 @@ from quake2.client.renderer.vulkan.world import (
     Denoiser,
     Fsr,
     GodRays,
+    LightingSwitches,
     MenuBloom,
     Projection,
     Refraction,
@@ -189,6 +190,8 @@ CVARS = (
     ("tone_up", "tm_exposure_speed_up", "2", 0),
     ("tone_down", "tm_exposure_speed_down", "1", 0),
     ("tone_noise_blend", "tm_noise_blend", "0.5", 0),
+    ("tone_min_luminance", "tm_min_luminance", "0.0002", 0),
+    ("tone_max_luminance", "tm_max_luminance", "1.0", 0),
     ("blend_enable", "tm_blend_enable", "1", CVAR_ARCHIVE),
     ("blend_border", "tm_blend_scale_border", "1", 0),
     ("blend_center", "tm_blend_scale_center", "0", 0),
@@ -234,6 +237,16 @@ CVARS = (
     ("specular_mis", "pt_specular_mis", "1", 0),
     ("ndf_trim", "pt_ndf_trim", "0.9", 0),
     ("toksvig", "pt_toksvig", "1", 0),
+    # Q2RTX's switches for taking the lighting apart (see
+    # world.LightingSwitches).
+    ("direct_polygon_lights", "pt_direct_polygon_lights", "1", 0),
+    ("direct_dyn_lights", "pt_direct_dyn_lights", "1", 0),
+    ("direct_sun_light", "pt_direct_sun_light", "1", 0),
+    ("indirect_polygon_lights", "pt_indirect_polygon_lights", "1", 0),
+    ("indirect_dyn_lights", "pt_indirect_dyn_lights", "1", 0),
+    ("roughness_override", "pt_roughness_override", "-1", 0),
+    ("metallic_override", "pt_metallic_override", "-1", 0),
+    ("bump_scale", "pt_bump_scale", "1.0", 0),
     # Q2RTX's security cameras on CAMERA monitors (see cameras.py).
     ("cameras", "pt_cameras", "1", 0),
     # Q2RTX's shadowing statistics for choosing lights (world.comp's
@@ -321,6 +334,8 @@ class VkptCvars:
     tone_up: Any = None
     tone_down: Any = None
     tone_noise_blend: Any = None
+    tone_min_luminance: Any = None
+    tone_max_luminance: Any = None
     blend_enable: Any = None
     blend_border: Any = None
     blend_center: Any = None
@@ -347,6 +362,14 @@ class VkptCvars:
     specular_mis: Any = None
     ndf_trim: Any = None
     toksvig: Any = None
+    direct_polygon_lights: Any = None
+    direct_dyn_lights: Any = None
+    direct_sun_light: Any = None
+    indirect_polygon_lights: Any = None
+    indirect_dyn_lights: Any = None
+    roughness_override: Any = None
+    metallic_override: Any = None
+    bump_scale: Any = None
     cameras: Any = None
     light_stats: Any = None
     god_rays: Any = None
@@ -1290,6 +1313,8 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 speed_up=cvars.tone_up.value,
                 speed_down=cvars.tone_down.value,
                 noise_blend=cvars.tone_noise_blend.value,
+                min_luminance=cvars.tone_min_luminance.value,
+                max_luminance=cvars.tone_max_luminance.value,
                 blend=self._screen_blend(refdef),
                 ir_goggles=bool(refdef.rdflags & RDF_IRGOGGLES),
                 blend_border=cvars.blend_border.value,
@@ -1325,6 +1350,16 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                     cvars.specular_mis.value != 0,
                     cvars.ndf_trim.value,
                     cvars.toksvig.value,
+                ),
+                lighting=LightingSwitches(
+                    direct_polygon_lights=cvars.direct_polygon_lights.value,
+                    direct_dynamic_lights=cvars.direct_dyn_lights.value,
+                    direct_sun=cvars.direct_sun_light.value,
+                    indirect_polygon_lights=cvars.indirect_polygon_lights.value,
+                    indirect_dynamic_lights=cvars.indirect_dyn_lights.value,
+                    roughness_override=cvars.roughness_override.value,
+                    metallic_override=cvars.metallic_override.value,
+                    bump_scale=cvars.bump_scale.value,
                 ),
                 # Q2RTX turns god rays off in space: they'd show outside
                 # the station too

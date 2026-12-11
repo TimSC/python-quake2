@@ -65,6 +65,8 @@ layout(std430, set = 0, binding = 2) readonly buffer World {
     vec4 tone_apply;
     vec4 tone_adapt;
     vec4 tone_blend[2];
+    // tm_min_luminance and tm_max_luminance, in stops (world.py's LUMINANCE_ROW)
+    vec4 tone_limits;
     vec4 scaling[2];
     vec4 light_styles[64];
     vec4 previous_light_styles[64];

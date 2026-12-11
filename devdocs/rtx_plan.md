@@ -2395,6 +2395,46 @@ done
     sample.
   - Still open: the port's left grill shows dimmer, softer highlights
     than Q2RTX's (mean 14 against 27). This was so before the change.
+- **Q2RTX's switches for taking the lighting apart.** `world.py`'s
+  `LightingSwitches`, two frame rows after the view row, carry Q2RTX's
+  `pt_direct_polygon_lights`, `pt_direct_dyn_lights`, `pt_direct_sun_light`,
+  `pt_indirect_polygon_lights`, `pt_indirect_dyn_lights`,
+  `pt_roughness_override`, `pt_metallic_override` and `pt_bump_scale`.
+  Their defaults and flags are Q2RTX's (no archive flag). They act as in
+  `direct_lighting.rgen`, `indirect_lighting.rgen` and `get_material`:
+  - the polygon lights are sampled above 0, dropped at 0, and below 0 the
+    bounce and reflected rays see them as bright surfaces instead;
+  - the overrides replace the roughness after Toksvig's, and the
+    metalness, whether or not the material has a normal map;
+  - `pt_bump_scale` scales every normal map's bumps.
+
+  The Q2RTX build already has all eight.
+  - *A fixed exposure:* Q2RTX's `tm_min_luminance` and `tm_max_luminance`
+    (defaults 0.0002 and 1, the clamp the port's meter had) are in the
+    port too. `ToneCurve` writes them, in stops, to a new row
+    (`LUMINANCE_ROW`, the shaders' `tone_limits`) after the blend rows.
+    `tone_curve.comp` holds the metered luminance between them, as
+    `tone_mapping_curve.comp` does. Set equal, they fix the exposure in
+    both engines. At the grill view with both at 0.01 (denoised), the
+    whole view is 20.4 in Q2RTX and 20.5 in the port, and the crate 29.5
+    and 29.6. The left grill is 11.7 and 6.4.
+  - *First use, base1's crate grills* (`flt_enable 0`; brightness of the
+    left grill and of the whole view, out of 255):
+
+    | Setting | Q2RTX left / whole | Port left / whole |
+    |---|---|---|
+    | defaults | 19.9 / 32.8 | 7.5 / 33.8 |
+    | `pt_bump_scale 0` | 36.6 / 33.0 | 8.2 / 34.3 |
+    | `pt_roughness_override 0.3`, `pt_metallic_override 1` | 32.6 / 23.1 | 5.8 / 11.9 |
+    | `pt_direct_polygon_lights 0` | 9.0 / 7.6 | 3.2 / 7.2 |
+    | `pt_direct_polygon_lights -1` | 10.9 / 11.1 | 7.0 / 24.2 |
+
+    Without the polygon lights the two views match, so the polygon
+    lights' highlight on metal is where the port falls short. The code
+    that makes it matches Q2RTX's: the light's choice and weight, GGX,
+    Fresnel, Smith's G, `phong_weight` and the compositing. The cause is
+    not yet found. A second lead: with `-1`, the port's bounce rays see
+    the lights much brighter than Q2RTX's do.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the

@@ -64,13 +64,15 @@ def test_fsr_without_either_pass_is_off() -> None:
     assert choose(HALF, taa=0, fsr=Fsr(enable=2, easu=False, rcas=False)) == Scaling()
 
 
-def test_the_scaling_rows_follow_the_screen_blend() -> None:
-    assert world.SCALE_ROW == world.BLEND_ROW + 2
+def test_the_scaling_rows_follow_the_screen_blend_and_the_exposure_limits() -> None:
+    assert world.LUMINANCE_ROW == world.BLEND_ROW + 2
+    assert world.SCALE_ROW == world.LUMINANCE_ROW + 1
     assert world.STYLE_ROW == world.SCALE_ROW + 2
     shaders = Path(world.__file__).parent / "shaders"
     for name in ("world.comp", "asvgf.comp", "bloom.comp", "tone_curve.comp", "fsr.comp"):
         block = (shaders / name).read_text()
         assert re.search(r"vec4 tone_blend(\[2\];|;.*\n\s*vec4 tone_blend_shape;)"
+                         r"(\s*//[^\n]*)*\s*vec4 tone_limits;"
                          r"(\s*//[^\n]*)*\s*vec4 scaling\[2\];", block), name
 
 

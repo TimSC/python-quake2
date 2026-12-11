@@ -129,8 +129,11 @@ TONE_ROW = POST_ROW + 1
 BLEND_ROW = TONE_ROW + 3
 # how much the IR goggles turn the picture red (tone_curve.comp's colorize)
 IR_GOGGLES_COLORIZE = 0.8
+# Q2RTX's tm_min_luminance and tm_max_luminance: the limits of the auto
+# exposure's luminance, in stops (see ToneCurve)
+LUMINANCE_ROW = BLEND_ROW + 2
 # the image's sizes and FSR's settings, two rows (see Scaling.write)
-SCALE_ROW = BLEND_ROW + 2
+SCALE_ROW = LUMINANCE_ROW + 1
 STYLE_ROW = SCALE_ROW + 2
 PREVIOUS_STYLE_ROW = STYLE_ROW + MAX_LIGHTSTYLES // 4
 FILTER_ROW = PREVIOUS_STYLE_ROW + MAX_LIGHTSTYLES // 4
@@ -180,7 +183,10 @@ LIGHT_STATS_PER_ENTRY = 12
 # Q2RTX's pt_nearest, the walls' and skins' texture filter (see
 # TextureFilter), and pt_projection (see Projection)
 VIEW_ROW = LIGHT_COUNTS_ROW + 1
-FRAME_ROWS = VIEW_ROW + 1
+# Q2RTX's switches for taking the lighting apart, two rows (see
+# LightingSwitches)
+LIGHTING_ROW = VIEW_ROW + 1
+FRAME_ROWS = LIGHTING_ROW + 2
 TONE_BUFFER_WORDS = 128 + 129 + 1
 FRAME_BYTES = FRAME_ROWS * 16
 ADAPTED_EXPOSURE_OFFSET = DISPLAY_ROW * 16 + 4
@@ -409,6 +415,11 @@ class ToneCurve:
     # Under the IR goggles (RDF_IRGOGGLES), Q2RTX tints the picture red at
     # 0.8 strength (main.c's fs_colorize), keeping each pixel's luminance.
     ir_goggles: bool = False
+    # tm_min_luminance and tm_max_luminance: the scene's metered luminance
+    # is held between them before the eye adapts to it. Set equal, they
+    # fix the exposure.
+    min_luminance: float = 0.0002
+    max_luminance: float = 1.0
 
     def write(self, frame: np.ndarray, elapsed: float) -> None:
         frame[TONE_ROW] = (max(0.01, min(32.0, self.display_range)), self.noise_floor,
@@ -422,6 +433,11 @@ class ToneCurve:
         frame[BLEND_ROW] = (red, green, blue, max(0.0, min(alpha, self.blend_max_alpha)))
         frame[BLEND_ROW + 1] = (self.blend_border, self.blend_center, self.blend_fade,
                                 max(0.1, self.blend_distance))
+        # in stops; a maximum below the minimum is taken as the minimum
+        lowest = math.log2(max(self.min_luminance, 1e-10))
+        frame[LUMINANCE_ROW, :2] = (
+            lowest, max(lowest, math.log2(max(self.max_luminance, 1e-10))),
+        )
 
 
 # Q2RTX shades every dlight as a sphere, of the radius the client gives it
@@ -440,6 +456,7 @@ def _frame_data(
     preview_lamp: bool = True,
 ) -> np.ndarray:
     frame = np.zeros((FRAME_ROWS, 4), dtype="<f4")
+    LightingSwitches().write(frame)
     frame[0, :3] = camera.origin
     frame[0, 3], frame[1, 3] = width, height
     forward, right, up = [0.0] * 3, [0.0] * 3, [0.0] * 3
@@ -852,6 +869,50 @@ class Specular:
         )
         frame[SPECULAR_ROW + 1, :3] = (
             float(self.mis), max(1e-3, min(1.0, self.ndf_trim)), max(0.0, self.toksvig),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LightingSwitches:
+    """Q2RTX's switches for taking the lighting apart (global_ubo.h), so
+    that each part can be compared with Q2RTX's on its own.
+
+    - direct_polygon_lights (pt_direct_polygon_lights) and
+      indirect_polygon_lights (pt_indirect_polygon_lights): the light
+      polygons and sky openings, sampled at the primary hit, and at the
+      hits of the rays that bounce off it. Above 0 they are sampled; 0
+      drops them; below 0 the bounce rays see them instead, as they see
+      any other bright surface.
+    - direct_dynamic_lights (pt_direct_dyn_lights) and
+      indirect_dynamic_lights (pt_indirect_dyn_lights): the same for the
+      dynamic lights, on above 0.
+    - direct_sun (pt_direct_sun_light): the sun's light and highlight at
+      the primary hit, on when not 0.
+    - roughness_override (pt_roughness_override) and metallic_override
+      (pt_metallic_override): when not negative, every material's.
+    - bump_scale (pt_bump_scale): scales every normal map's bumps."""
+
+    direct_polygon_lights: float = 1.0
+    direct_dynamic_lights: float = 1.0
+    direct_sun: float = 1.0
+    indirect_polygon_lights: float = 1.0
+    indirect_dynamic_lights: float = 1.0
+    roughness_override: float = -1.0
+    metallic_override: float = -1.0
+    bump_scale: float = 1.0
+
+    def write(self, frame: np.ndarray) -> None:
+        frame[LIGHTING_ROW] = (
+            self.direct_polygon_lights,
+            float(self.direct_dynamic_lights > 0.0),
+            float(self.direct_sun != 0.0),
+            max(0.0, self.bump_scale),
+        )
+        frame[LIGHTING_ROW + 1] = (
+            self.indirect_polygon_lights,
+            float(self.indirect_dynamic_lights > 0.0),
+            min(1.0, self.roughness_override),
+            min(1.0, self.metallic_override),
         )
 
 
@@ -2580,6 +2641,7 @@ class WorldTracer:
         refraction: Refraction | None = None,
         bounces: Bounces | None = None,
         specular: Specular | None = None,
+        lighting: LightingSwitches | None = None,
         god_rays: GodRays | None = None,
         show_cameras: bool = True,
         effects: Effects | None = None,
@@ -2596,8 +2658,9 @@ class WorldTracer:
         gives the filter's settings (Q2RTX's defaults if None). refraction
         sets how the transparent surfaces are traced (Q2RTX's defaults if
         None), when the tracer traces them. bounces sets the indirect
-        lighting, specular the specular sampling and god_rays the sunlight
-        in the air (Q2RTX's defaults if None). show_cameras is pt_cameras:
+        lighting, specular the specular sampling, lighting the switches
+        that take the lighting apart and god_rays the sunlight in the air
+        (Q2RTX's defaults if None). show_cameras is pt_cameras:
         without it the monitors are screens. effects are traced with
         effect_settings (Q2RTX's defaults if None). light_stats is
         pt_light_stats: the lights are chosen by how often they were seen.
@@ -2668,6 +2731,7 @@ class WorldTracer:
             tone_curve.write(frame, 0.0)
         (bounces or Bounces()).write(frame)
         (specular or Specular()).write(frame)
+        (lighting or LightingSwitches()).write(frame)
         (god_rays or GodRays()).write(frame, self.world_bounds)
         write_cameras(frame, self.cameras if show_cameras else ())
         frame[EFFECTS_ROW, :3] = (
