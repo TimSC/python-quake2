@@ -1,0 +1,273 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+// The models' poses, blended on the GPU as Q2RTX's instance_geometry.comp
+// blends them: one workgroup per pose (alias.py's animation_record), which
+// writes what the frame needs of it. Its vertices, for its acceleration
+// structure to be built or refitted from; its surface records (alias.py's
+// alias_surfaces, the CPU's reference of this); and where its triangles'
+// corners were in the last frame, for the motion vectors (world.comp's
+// previous_position). A mesh's frames (alias.py's frame_data) and a pose's
+// vertices are read and written through their buffers' addresses.
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Frames {
+    uint words[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Vertices {
+    float values[];
+};
+
+// alias.py's ANIMATION_RECORD_ROWS rows of four words a pose
+const uint RECORD_ROWS = 24u;
+const uint NO_TARGET = 0xFFFFFFFFu;
+const uint ANIMATE_PLACED = 1u;
+const uint ANIMATE_NORMAL_MAP = 2u;
+// the surface records' rows (alias.py's SURFACE_ROWS: 9, or 8 for the
+// stock shader's, which leave out the specular row)
+const uint SPECULAR_STRIDE = 9u;
+// alias.py's COLLAPSED_SINE: a triangle whose sides are nearer in line
+const float COLLAPSED_SINE = 1e-5;
+
+layout(std430, set = 0, binding = 1) readonly buffer Records {
+    uvec4 records[];
+};
+// the tracer's world buffer, whose triangles[] hold the surface records
+layout(std430, set = 0, binding = 2) buffer World {
+    vec4 world[];
+};
+// the clusters buffer, whose words hold the corners
+layout(std430, set = 0, binding = 3) buffer Clusters {
+    int cluster_words[];
+};
+
+struct Pose {
+    Frames frames;
+    uint vertex_count;
+    uint triangle_count;
+    uint normals;
+    uint tangents;
+    uint indices;
+    uint corners;
+    uint texcoords;
+    uint corner_vertex_count;
+    uint frame;
+    uint oldframe;
+    vec3 move;
+    vec3 front;
+    vec3 back;
+    float normal_lerp;
+    bool placed;
+    mat3x4 placement;
+    mat3 normal_matrix;
+};
+
+uint record_row;
+Pose pose;
+
+vec4 row_floats(uint row) {
+    return uintBitsToFloat(records[record_row + row]);
+}
+
+vec3 frame_vector(uint start, uint frame, uint count, uint index) {
+    uint word = start + 3u * (frame * count + index);
+    return uintBitsToFloat(uvec3(pose.frames.words[word], pose.frames.words[word + 1u],
+                                 pose.frames.words[word + 2u]));
+}
+
+// GL3's lerp_vertices: move + the old frame's point * back + the frame's *
+// front, then the pose's placement (the view weapon's)
+vec3 blended_point(uint vertex, uint frame, uint oldframe, vec3 move, vec3 front, vec3 back) {
+    vec3 point = move + frame_vector(0u, oldframe, pose.vertex_count, vertex) * back
+               + frame_vector(0u, frame, pose.vertex_count, vertex) * front;
+    return point;
+}
+
+vec3 placed(vec3 point) {
+    return pose.placed ? vec4(point, 1.0) * pose.placement : point;
+}
+
+// alias.py's pose_normals: the frames' blended and made unit (no shorter
+// than a millionth), turned by the placement's inverse transpose
+vec3 vertex_normal(uint vertex) {
+    vec3 current = frame_vector(pose.normals, pose.frame, pose.vertex_count, vertex);
+    vec3 normal = current;
+    if (pose.normal_lerp != 0.0) {
+        vec3 previous = frame_vector(pose.normals, pose.oldframe, pose.vertex_count, vertex);
+        normal = current * (1.0 - pose.normal_lerp) + previous * pose.normal_lerp;
+    }
+    if (pose.placed) {
+        normal = pose.normal_matrix * normal;
+    }
+    return normal / max(length(normal), 1e-6);
+}
+
+// alias.py's pose_tangents: the frames' blended, as Q2RTX's, turned by the
+// placement and made unit; zero stays zero
+vec3 vertex_tangent(uint corner_vertex) {
+    vec3 current = frame_vector(pose.tangents, pose.frame, pose.corner_vertex_count,
+                                corner_vertex);
+    vec3 tangent = current;
+    if (pose.normal_lerp != 0.0) {
+        vec3 previous = frame_vector(pose.tangents, pose.oldframe, pose.corner_vertex_count,
+                                     corner_vertex);
+        tangent = current * (1.0 - pose.normal_lerp) + previous * pose.normal_lerp;
+    }
+    if (pose.placed) {
+        tangent = vec4(tangent, 0.0) * pose.placement;
+    }
+    float size = length(tangent);
+    return size > 0.0 ? tangent / size : vec3(0.0);
+}
+
+// alias.py's octahedral: packSnorm2x16 of the octahedral coordinates, never 0
+uint octahedral(vec3 normal) {
+    vec3 n = normal / max(abs(normal.x) + abs(normal.y) + abs(normal.z), 1e-12);
+    vec2 xy = n.xy;
+    if (n.z < 0.0) {
+        xy = (1.0 - abs(xy.yx)) * vec2(xy.x >= 0.0 ? 1.0 : -1.0, xy.y >= 0.0 ? 1.0 : -1.0);
+    }
+    uint word = packSnorm2x16(clamp(xy, -1.0, 1.0));
+    return word == 0u ? 1u : word;
+}
+
+uvec3 triangle_words(uint start, uint triangle) {
+    uint word = start + 3u * triangle;
+    return uvec3(pose.frames.words[word], pose.frames.words[word + 1u],
+                 pose.frames.words[word + 2u]);
+}
+
+vec2 texcoord(uint triangle, uint corner) {
+    uint word = pose.texcoords + 6u * triangle + 2u * corner;
+    return uintBitsToFloat(uvec2(pose.frames.words[word], pose.frames.words[word + 1u]));
+}
+
+// alias.py's alias_surfaces for one triangle
+void write_surface(uint triangle, uint first_row, uint stride, uint flags) {
+    uvec3 vertices = triangle_words(pose.indices, triangle);
+    vec3 p0 = placed(blended_point(vertices.x, pose.frame, pose.oldframe, pose.move,
+                                   pose.front, pose.back));
+    vec3 p1 = placed(blended_point(vertices.y, pose.frame, pose.oldframe, pose.move,
+                                   pose.front, pose.back));
+    vec3 p2 = placed(blended_point(vertices.z, pose.frame, pose.oldframe, pose.move,
+                                   pose.front, pose.back));
+    vec2 uv0 = texcoord(triangle, 0u), uv1 = texcoord(triangle, 1u), uv2 = texcoord(triangle, 2u);
+    vec3 a = p1 - p0;
+    vec3 b = p2 - p0;
+    vec3 normal = cross(a, b);
+    float squared_area = dot(normal, normal);
+    // a collapsed triangle has no hit, but keeps its record (alias.py's
+    // alias_surfaces: rounding leaves collinear points a sliver of area)
+    bool collapsed = squared_area <= COLLAPSED_SINE * COLLAPSED_SINE * dot(a, a) * dot(b, b);
+    normal = collapsed ? vec3(0.0) : normal;
+    float divisor = collapsed ? 1.0 : squared_area;
+    vec3 dual_a = cross(b, normal) / divisor;
+    vec3 dual_b = cross(normal, a) / divisor;
+    vec3 gradient_s = (uv1.x - uv0.x) * dual_a + (uv2.x - uv0.x) * dual_b;
+    vec3 gradient_t = (uv1.y - uv0.y) * dual_a + (uv2.y - uv0.y) * dual_b;
+    uint row = first_row + triangle * stride;
+    world[row] = vec4(normal / sqrt(divisor), row_floats(5u).w);
+    world[row + 1u] = vec4(gradient_s, uv0.x - dot(gradient_s, p0));
+    world[row + 2u] = vec4(gradient_t, uv0.y - dot(gradient_t, p0));
+    // the skin's rows: its base, emissive and normal map slots, then the
+    // specular row, which the stock records leave out
+    for (uint skin = 0u; skin < 3u; skin++) {
+        world[row + 3u + skin] = row_floats(13u + skin);
+    }
+    uint next = row + 6u;
+    if (stride == SPECULAR_STRIDE) {
+        world[next] = row_floats(16u);
+        next++;
+    }
+    uvec4 normals = uvec4(0u);
+    if (pose.normals != NO_TARGET) {
+        normals.xyz = uvec3(octahedral(vertex_normal(vertices.x)),
+                            octahedral(vertex_normal(vertices.y)),
+                            octahedral(vertex_normal(vertices.z)));
+    }
+    world[next] = uintBitsToFloat(normals);
+    vec4 tangents = vec4(0.0);
+    if ((flags & ANIMATE_NORMAL_MAP) != 0u) {
+        uvec3 corner_vertices = triangle_words(pose.corners, triangle);
+        uvec3 words = uvec3(0u);
+        for (int corner = 0; corner < 3; corner++) {
+            vec3 tangent = vertex_tangent(corner_vertices[corner]);
+            words[corner] = tangent == vec3(0.0) ? 0u : octahedral(tangent);
+        }
+        tangents = vec4(uintBitsToFloat(words), row_floats(6u).w);
+    }
+    world[next + 1u] = tangents;
+}
+
+// world.py's corners: where the triangle's corners were in the last frame,
+// in the world, from the last frame's blend and placement
+void write_corners(uint triangle, uint first_word) {
+    uvec4 previous = records[record_row + 17u];
+    vec3 move = row_floats(18u).xyz, front = row_floats(19u).xyz, back = row_floats(20u).xyz;
+    mat3x4 world_placement = mat3x4(row_floats(21u), row_floats(22u), row_floats(23u));
+    uvec3 vertices = triangle_words(pose.indices, triangle);
+    uint word = first_word + 9u * triangle;
+    for (int corner = 0; corner < 3; corner++) {
+        vec3 point = blended_point(vertices[corner], previous.x, previous.y, move, front, back);
+        vec3 where = vec4(point, 1.0) * world_placement;
+        cluster_words[word] = floatBitsToInt(where.x);
+        cluster_words[word + 1u] = floatBitsToInt(where.y);
+        cluster_words[word + 2u] = floatBitsToInt(where.z);
+        word += 3u;
+    }
+}
+
+void main() {
+    record_row = gl_WorkGroupID.x * RECORD_ROWS;
+    uvec4 header = records[record_row];
+    uvec4 offsets = records[record_row + 1u];
+    uvec4 more = records[record_row + 2u];
+    uvec4 targets = records[record_row + 3u];
+    uvec4 settings = records[record_row + 17u];
+    uint flags = settings.w;
+    pose.frames = Frames(header.xy);
+    pose.vertex_count = header.z;
+    pose.triangle_count = header.w;
+    pose.normals = offsets.x;
+    pose.tangents = offsets.y;
+    pose.indices = offsets.z;
+    pose.corners = offsets.w;
+    pose.texcoords = more.x;
+    pose.corner_vertex_count = more.y;
+    pose.frame = more.z;
+    pose.oldframe = more.w;
+    pose.move = row_floats(4u).xyz;
+    pose.normal_lerp = row_floats(4u).w;
+    pose.front = row_floats(5u).xyz;
+    pose.back = row_floats(6u).xyz;
+    pose.placed = (flags & ANIMATE_PLACED) != 0u;
+    pose.placement = mat3x4(row_floats(7u), row_floats(8u), row_floats(9u));
+    pose.normal_matrix = transpose(mat3(row_floats(10u).xyz, row_floats(11u).xyz,
+                                        row_floats(12u).xyz));
+
+    uint local = gl_LocalInvocationID.x;
+    if (targets.xy != uvec2(0u)) {
+        Vertices out_vertices = Vertices(targets.xy);
+        for (uint vertex = local; vertex < pose.vertex_count; vertex += gl_WorkGroupSize.x) {
+            vec3 point = placed(blended_point(vertex, pose.frame, pose.oldframe, pose.move,
+                                              pose.front, pose.back));
+            out_vertices.values[3u * vertex] = point.x;
+            out_vertices.values[3u * vertex + 1u] = point.y;
+            out_vertices.values[3u * vertex + 2u] = point.z;
+        }
+    }
+    if (targets.z != NO_TARGET) {
+        for (uint triangle = local; triangle < pose.triangle_count;
+             triangle += gl_WorkGroupSize.x) {
+            write_surface(triangle, targets.z, settings.z, flags);
+        }
+    }
+    if (targets.w != NO_TARGET) {
+        for (uint triangle = local; triangle < pose.triangle_count;
+             triangle += gl_WorkGroupSize.x) {
+            write_corners(triangle, targets.w);
+        }
+    }
+}

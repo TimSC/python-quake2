@@ -14,13 +14,16 @@ from quake2.client.renderer.gl3.mesh import fan_strip_triangles
 from quake2.client.renderer.mesh import frame_lerp, lerp_vertices
 from quake2.client.renderer.vulkan.acceleration import InstanceFlags
 from quake2.client.renderer.vulkan.alias import (
+    AliasShadow,
     AliasTexture,
+    TracedMesh,
     alias_mesh,
     alias_shadow,
-    AliasShadow,
-    TracedMesh,
     alias_surfaces,
     part_shadows,
+    pose_normals,
+    pose_points,
+    still_pose,
     view_weapon_pose,
 )
 from quake2.client.renderer.vulkan.materials import Material, MaterialKind
@@ -51,7 +54,7 @@ def test_alias_shadow_matches_gl3_pose_and_rotation() -> None:
     )
     pose = alias_shadow(entity, model)
     np.testing.assert_array_equal(
-        np.frombuffer(pose.vertices, "<f4").reshape(-1, 3), expected[:, :3]
+        pose_points(pose), expected[:, :3]
     )
     raster = entity.copy()
     raster.angles[0] *= -1
@@ -64,7 +67,8 @@ def test_bad_frame_uses_gl3_fallback_without_mutating_entity() -> None:
     entity = Entity(frame=999, oldframe=1, backlerp=0.5)
     reference = Entity(frame=0, oldframe=0, backlerp=0.5)
 
-    assert alias_shadow(entity, model).vertices == alias_shadow(reference, model).vertices
+    np.testing.assert_array_equal(pose_points(alias_shadow(entity, model)),
+                                  pose_points(alias_shadow(reference, model)))
     assert (entity.frame, entity.oldframe) == (999, 1)
 
 
@@ -73,7 +77,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     assert model is not None
     pose = alias_shadow(Entity(), model)
     triangles = np.asarray(fan_strip_triangles(model.glcmds_counts)).reshape(-1, 3)
-    positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    positions = pose_points(pose)
     points = positions[model.glcmds_xyz[triangles]]
     material = Material(base_factor=2.0, bump_scale=0.5, emissive_factor=0.2)
     texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
@@ -201,7 +205,7 @@ def test_alias_atlas_grows_without_moving_existing_texels(monkeypatch) -> None:
         def __getattr__(self, name):
             return 0
 
-        def vkCmdCopyBuffer(self, _command, source, destination, _count, regions):
+        def vkCmdCopyBuffer(self, _command, source, destination, _count, regions):  # noqa: N802 (Vulkan's name)
             for region in regions:
                 start, end = region.srcOffset, region.srcOffset + region.size
                 destination.data[region.dstOffset:region.dstOffset + region.size] = (
@@ -210,7 +214,7 @@ def test_alias_atlas_grows_without_moving_existing_texels(monkeypatch) -> None:
         VkBufferCopy = SimpleNamespace
         VkMemoryBarrier = SimpleNamespace
 
-        def vkCmdPipelineBarrier(self, *_args):
+        def vkCmdPipelineBarrier(self, *_args):  # noqa: N802 (Vulkan's name)
             pass
 
     @contextmanager
@@ -241,8 +245,6 @@ def test_alias_texture_computes_emissive_light_statistics() -> None:
     from quake2.client.renderer.vulkan.materials import RtxMaterials
     from quake2.client.renderer.vulkan.world import (
         WorldTracer,
-        _emissive_light_stats,
-        atlas_texels,
     )
 
     def stock_skin(name: str, _kind: object = None) -> np.ndarray:
@@ -503,15 +505,15 @@ def test_an_md3s_meshes_are_posed_as_an_md2_is() -> None:
     move, front, back = frame_lerp(entity, model.frames[1], model.frames[0], 0.25)
     part = model.parts[0]
     expected = move + part.points[0] * back + part.points[1] * front
-    np.testing.assert_allclose(np.frombuffer(top.vertices, "<f4").reshape(-1, 3), expected)
+    np.testing.assert_allclose(pose_points(top), expected)
     assert top.transform == alias_shadow(entity, load_md2(
         "*test", write_md2(cube_model()), [None], lambda *_: None)).transform
     assert bottom.mesh.indices.tolist() == [[0, 2, 1]]
     np.testing.assert_array_equal(bottom.mesh.texcoords[0], part_texcoords(model, 1, (0, 2, 1)))
 
     # one frame shows: its positions, unlerped
-    still = np.frombuffer(part_shadows(Entity(frame=1, oldframe=1), model)[0].vertices, "<f4")
-    np.testing.assert_allclose(still.reshape(-1, 3)[2], (16.5 + 0.5,) * 2 + (0.5 + 0.5,))
+    still = pose_points(part_shadows(Entity(frame=1, oldframe=1), model)[0])
+    np.testing.assert_allclose(still[2], (16.5 + 0.5,) * 2 + (0.5 + 0.5,))
 
 
 def part_texcoords(model: MeshModel, part: int, corners: tuple[int, ...]) -> np.ndarray:
@@ -549,7 +551,7 @@ def _weapon_pose(points: list[list[float]], origin: list[float]) -> AliasShadow:
     transform = [[1.0, 0.0, 0.0, origin[0]], [0.0, 1.0, 0.0, origin[1]],
                  [0.0, 0.0, 1.0, origin[2]]]
     mesh = TracedMesh(np.zeros((0, 3), "<u4"), np.zeros((0, 3, 2), "<f4"))
-    return AliasShadow(mesh, np.asarray(points, "<f4").tobytes(), transform)
+    return still_pose(mesh, np.asarray(points, "<f4"), transform)
 
 
 def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
@@ -559,7 +561,7 @@ def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
                     vieworg=np.array([10.0, 20.0, 30.0]))
     pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, 90.0, mirror=False)
-    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    world = pose_points(pose)
     np.testing.assert_allclose(world, [[18.0, 22.0, 31.0]], atol=1e-5)
     assert pose.weapon and not pose.mirrored and pose.transform[0] == [1.0, 0.0, 0.0, 0.0]
 
@@ -567,14 +569,14 @@ def test_the_view_weapon_is_posed_with_its_own_field_of_view() -> None:
     # offsets grow by tan(45) / tan(30), as Q2RTX's create_viewweapon_matrix.
     pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, 60.0, mirror=False)
-    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    world = pose_points(pose)
     grow = 1.0 / np.tan(np.radians(30.0))
     np.testing.assert_allclose(world, [[18.0, 20.0 + 2.0 * grow, 30.0 + grow]], atol=1e-4)
 
     # The left hand mirrors it across the view.
     pose = _weapon_pose([[32.0, 8.0, 4.0]], [10.0, 20.0, 30.0])
     view_weapon_pose(pose, refdef, -1.0, mirror=True)
-    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    world = pose_points(pose)
     np.testing.assert_allclose(world, [[18.0, 18.0, 31.0]], atol=1e-5)
     # which turns its triangles round
     assert pose.mirrored
@@ -587,7 +589,7 @@ def test_the_view_weapon_shrinks_about_its_origin() -> None:
                     vieworg=np.array([0.0, 0.0, 0.0]))
     pose = _weapon_pose([[0.0, 0.0, 0.0], [40.0, 0.0, 0.0]], [0.0, -1.0, 0.0])
     view_weapon_pose(pose, refdef, 90.0, mirror=False)
-    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    world = pose_points(pose)
     np.testing.assert_allclose(world, [[0.0, -1.0, 0.0], [10.0, -1.0, 0.0]], atol=1e-5)
 
 
@@ -601,7 +603,7 @@ def test_the_view_weapons_placement_takes_its_model_to_its_world_vertices(mirror
     pose = _weapon_pose(local, [12.0, 19.0, 31.0])
     assert np.array_equal(pose.world_placement(), np.asarray(pose.transform))
     view_weapon_pose(pose, refdef, 55.0, mirror=mirror)
-    world = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    world = pose_points(pose)
     placed = local @ pose.world_placement()[:, :3].T + pose.world_placement()[:, 3]
     np.testing.assert_allclose(placed, world, atol=1e-4)
 
@@ -632,14 +634,15 @@ def test_vertex_normals_ride_in_their_row() -> None:
     # An MD3's normals, by each triangle's corners: the top faces up.
     model = _mesh_model()
     top = part_shadows(Entity(), model)[0]
-    assert top.normals is not None
+    normals = pose_normals(top)
+    assert normals is not None
     material = Material()
     texture = AliasTexture((1, 16, 16), (0, 0, 0), (0, 0, 0), material)
     for stride in (8, 9):
         records = np.frombuffer(alias_surfaces(top, texture, stride), "<f4")
         corners = records.reshape(-1, stride, 4)[:, stride - 2, :3].view("<u4")
         np.testing.assert_allclose(_octahedral_decode(corners),
-                                   top.normals[top.mesh.indices], atol=1e-3)
+                                   normals[top.mesh.indices], atol=1e-3)
         np.testing.assert_allclose(_octahedral_decode(corners)[..., 2], 1.0, atol=1e-3)
 
 
@@ -709,8 +712,8 @@ def test_alias_surfaces_carry_tangents_with_a_normal_map() -> None:
     from quake2.client.renderer.vulkan.alias import TANGENT_ROW
 
     mesh = _quad(-1.0)
-    pose = AliasShadow(mesh, _SQUARE.tobytes(), [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]],
-                       normals=np.broadcast_to(_UP, (4, 3)).copy())
+    pose = still_pose(mesh, _SQUARE, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]],
+                      normals=np.broadcast_to(_UP, (4, 3)))
     plain = AliasTexture((1, 16, 16), (0, 0, 0), (0, 0, 0), Material())
     records = np.frombuffer(alias_surfaces(pose, plain, 9), "<f4").reshape(-1, 9, 4)
     assert not np.any(records[:, TANGENT_ROW])  # no normal map: no tangents
@@ -777,3 +780,57 @@ def test_the_traced_rays_cull_back_faces() -> None:
     trace = shader[shader.index("int trace(vec3 origin"):]
     trace = trace[:trace.index("rayQueryProceedEXT")]
     assert "gl_RayFlagsCullBackFacingTrianglesEXT" in trace
+
+
+def test_the_animation_records_are_laid_out_as_the_shader_reads_them() -> None:
+    from quake2.client.renderer.vulkan import alias
+
+    shader = (Path(alias.__file__).parent / "shaders/alias_animate.comp").read_text()
+    for line in (f"const uint RECORD_ROWS = {alias.ANIMATION_RECORD_ROWS}u;",
+                 "const uint NO_TARGET = 0xFFFFFFFFu;",
+                 f"const uint ANIMATE_PLACED = {alias.ANIMATE_PLACED}u;",
+                 f"const uint ANIMATE_NORMAL_MAP = {alias.ANIMATE_NORMAL_MAP}u;",
+                 f"const uint SPECULAR_STRIDE = {alias.SURFACE_ROWS}u;",
+                 "const float COLLAPSED_SINE = 1e-5;"):
+        assert line in shader
+    assert alias.COLLAPSED_SINE == 1e-5
+
+    # a mesh of two frames, its points first, then its normals, tangents,
+    # indices, corner vertices and skin coordinates
+    mesh = _quad()
+    points = np.stack((_SQUARE, _SQUARE * 2.0))
+    mesh.frames = alias.mesh_frames(mesh, points, points, np.broadcast_to(_UP, (2, 4, 3)))
+    data, layout = alias.frame_data(mesh)
+    words = np.frombuffer(data, "<u4")
+    floats = words.view("<f4")
+    assert (layout.vertices, layout.triangles, layout.corner_vertices) == (4, 2, 4)
+    np.testing.assert_array_equal(floats[:24].reshape(2, 4, 3), points)
+    np.testing.assert_array_equal(floats[layout.normals:layout.normals + 24].reshape(2, 4, 3),
+                                  np.broadcast_to(_UP, (2, 4, 3)))
+    np.testing.assert_array_equal(
+        floats[layout.tangents:layout.tangents + 24].reshape(2, 4, 3), mesh.frames.tangents)
+    np.testing.assert_array_equal(words[layout.indices:layout.indices + 6], mesh.indices.ravel())
+    np.testing.assert_array_equal(words[layout.corners:layout.corners + 6],
+                                  alias.corner_vertices(mesh).ravel())
+    np.testing.assert_array_equal(floats[layout.texcoords:], mesh.texcoords.ravel())
+    # flat normals leave theirs out
+    mesh.frames.normals = None
+    assert alias.frame_data(mesh)[1].normals == alias.NO_TARGET
+
+    pose = AliasShadow(mesh, alias.PoseBlend(1, 0, normal_lerp=0.25),
+                       alias.IDENTITY_TRANSFORM)
+    pose.placement = np.array([[0.0, -1.0, 0.0, 5.0], [2.0, 0.0, 0.0, 6.0],
+                               [0.0, 0.0, 1.0, 7.0]])
+    buffer = alias.MeshBuffer(None, (3 << 32) | 8, layout)  # type: ignore[arg-type]
+    texture = AliasTexture((1, 16, 16), (0, 0, 0), (2, 16, 16), Material())
+    record = alias.animation_record(pose, buffer, vertex_address=(5 << 32) | 16,
+                                    surface_row=40, texture=texture, stride=8)
+    assert record.shape == (alias.ANIMATION_RECORD_ROWS, 4)
+    assert record[0].tolist() == [8, 3, 4, 2]
+    assert record[2, 2:].tolist() == [1, 0]
+    assert record[3].tolist() == [16, 5, 40, alias.NO_TARGET]
+    assert record[17].tolist() == [0, 0, 8, alias.ANIMATE_PLACED | alias.ANIMATE_NORMAL_MAP]
+    floats = record.view("<f4")
+    assert floats[4, 3] == 0.25
+    np.testing.assert_array_equal(floats[7:10], pose.placement)
+    np.testing.assert_allclose(floats[10:13, :3], alias.normal_matrix(pose.placement))

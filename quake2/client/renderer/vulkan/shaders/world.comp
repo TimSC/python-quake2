@@ -923,7 +923,7 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
 
 // Where a point on an instance was in the last frame, as Q2RTX's motion
 // vectors find it: on an animated model, its triangle's corners in the last
-// frame (world.py's previous_corners), blended as the hit's; else the
+// frame (alias_animate.comp's write_corners), blended as the hit's; else the
 // instance's motion (instance_motion). Four rows per instance in
 // surface_clusters[]: the motion's three, then where the corners start
 // (-1 for none).

@@ -2270,13 +2270,60 @@ done
     - `vkpt` is now CPU-bound (about 34 ms a frame in `render_frame`):
       `alias_surfaces` about 8 ms, `_alias_shadows` and `_effects` 3 ms
       each, and the first-use skin loads and the sky bake (about 4 s, once).
-      Q2RTX animates its models on the GPU, which would remove the first.
+      The first is gone: the models are animated on the GPU (below).
     - `rtx`: the per-frame wait (about 12 ms) and the readback for GL
       (5 ms).
     - GL1/GL3: the BSP walk (`_recursive_world_node`, `box_on_plane_side`,
       about 2 ms a frame) and `cull_alias_model`; GL1's PyOpenGL call
       overhead.
     - Map load: `block_alloc.alloc` and the MD4 checksum.
+- **Models animated on the GPU.** As Q2RTX's `instance_geometry.comp`,
+  a compute pass (`alias_animate.comp`) blends the models' poses, where
+  `alias_surfaces` used to on the CPU.
+  - *At load:* each mesh's frames go to the GPU once
+    (`alias.load_mesh_buffer`):
+    - its points, and its vertex normals (none for flat ones);
+    - its tangents, made per frame as Q2RTX's
+      `compute_missing_model_tangents`, with one handedness a mesh;
+    - its indices, corner vertices and skin coordinates.
+  - *Each frame:* the CPU writes one 384-byte record a pose with work
+    (`animation_record`): the frames and blend (GL3's `frame_lerp`), the
+    view weapon's placement and the skin's rows. The pass then writes, by
+    buffer address:
+    - the vertices of a new or refitted acceleration structure, before
+      the builds;
+    - the surface records. These are written again only when a model's
+      pose, skin or radiance changes, or its records move;
+    - for the motion vectors, where its corners were in the last frame,
+      from the last frame's blend and placement. These are written only
+      when the blend changed: the instance's motion covers the rest.
+
+    `alias_surfaces`, `pose_points`, `pose_normals` and `pose_tangents`
+    stay as the shader's CPU reference. On real MD2s and MD3s (still,
+    lerped and weapon poses), the GPU agrees with them:
+    - vertices and corners to float rounding;
+    - normals within 0.04° (the octahedral packing);
+    - tangents within 0.005°.
+  - *Changed on purpose, to match Q2RTX:*
+    - a lerped pose's tangents are its two frames' tangents blended, not
+      made again from the blended pose (up to about 5° apart; still
+      poses are unchanged);
+    - the handedness is the mesh's (its first deciding triangle), not the
+      pose's. The left hand's mirrored weapon keeps its mesh's;
+    - an MD2's normals are flat when frame 0's are all the same;
+    - a model is lit from its origin's cluster (Q2RTX's
+      `fill_model_instance`), not its bounds' centre;
+    - the view weapon's tangents turn with its placement;
+    - a triangle whose sides are within a sine of 1e-5 of a line counts
+      as collapsed (`COLLAPSED_SINE`). The GPU's rounding leaves exactly
+      collinear corners a sliver of area.
+  - *Measured:* `vkpt`, fps, demo1/demo2, two rounds with the trees
+    interleaved, machine idle:
+    - before: 31.5/29.1 and 32.0/29.4;
+    - after: 41.5/37.1 and 41.5/37.1.
+
+    One more demo2 run counted 819 frames, not 618, at 43.2 fps. This is
+    a known timedemo pacing flake, so it is left out.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the

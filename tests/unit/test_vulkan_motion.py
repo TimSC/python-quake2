@@ -9,14 +9,17 @@ from pathlib import Path
 import numpy as np
 
 from quake2.client.renderer.vulkan import world
-from quake2.client.renderer.vulkan.alias import AliasShadow, TracedMesh
+from quake2.client.renderer.vulkan.alias import (
+    AliasShadow,
+    PoseBlend,
+    TracedMesh,
+    mesh_frames,
+)
 from quake2.client.renderer.vulkan.world import (
     IDENTITY_PLACEMENT,
     BrushInstance,
     WorldTracer,
     instance_motion,
-    previous_corners,
-    world_vertices,
 )
 
 
@@ -89,8 +92,8 @@ class _FakeBuffer:
         yield self.data
 
 
-def test_the_instances_motion_follows_their_order() -> None:
-    # the world's instances, then each brush model's, then the models'
+def _motion_tracer() -> WorldTracer:
+    """A tracer with the world's two instances and a door of two."""
     tracer = WorldTracer.__new__(WorldTracer)
     tracer.static_clusters = [-1, -1]
     tracer.brush_models = {"*1": [(0, 0, 1), (0, 0, 4)]}
@@ -99,48 +102,72 @@ def test_the_instances_motion_follows_their_order() -> None:
         4 + 4 * 3 + 5 * world.MOTION_BYTES + 4 * 64)
     tracer.corner_start = 3 + 5 * world.MOTION_BYTES // 4
     tracer.previous_placements = {}
-    tracer.previous_vertices = {}
+    tracer.previous_poses = {}
     tracer.instance_motion_rows = b""
+    return tracer
+
+
+def _motion_rows(tracer: WorldTracer) -> np.ndarray:
+    data = tracer.surface_clusters.data  # type: ignore[attr-defined]
+    return np.frombuffer(bytes(data[16:16 + 5 * world.MOTION_BYTES]), "<f4").reshape(5, 4, 4)
+
+
+def test_the_instances_motion_follows_their_order() -> None:
+    # the world's instances, then each brush model's, then the models'
+    tracer = _motion_tracer()
     door = BrushInstance("*1", _placement(0.0, (0.0, 0.0, 0.0)).tolist())
-    tracer._update_motion([door], [_monster((5.0, 0.0, 0.0))])
+    mesh = _mesh()
+    tracer._update_motion([door], [_monster(mesh, (5.0, 0.0, 0.0), 0)], [{}])
     assert tracer.motion_count == 5
     door = BrushInstance("*1", _placement(0.0, (0.0, 0.0, 16.0)).tolist())
-    tracer._update_motion([door], [_monster((7.0, 0.0, 0.0))])
-    data = tracer.surface_clusters.data  # type: ignore[attr-defined]
-    rows = np.frombuffer(bytes(data[16:16 + 5 * world.MOTION_BYTES]), "<f4").reshape(5, 4, 4)
+    work: list[dict[str, object]] = [{}]
+    tracer._update_motion([door], [_monster(mesh, (7.0, 0.0, 0.0), 1)], work)
+    rows = _motion_rows(tracer)
     np.testing.assert_array_equal(rows[:2, :3], [IDENTITY_PLACEMENT] * 2)
     np.testing.assert_allclose(rows[2:4, :3, 3], [[0.0, 0.0, -16.0]] * 2)
     np.testing.assert_allclose(rows[4, :3, 3], [-2.0, 0.0, 0.0])
-    # only the model moved its vertices: its triangle's last corners follow
+    # only the model's blend changed: its triangle's last corners follow,
+    # which alias_animate.comp writes from its last blend and placement
     corners = rows[:, 3, 0].view("<i4")
     assert corners[:4].tolist() == [-1] * 4 and corners[4] == tracer.corner_start
-    start = 4 + 4 * tracer.corner_start
-    last = np.frombuffer(bytes(data[start:start + 36]), "<f4").reshape(3, 3)
-    np.testing.assert_allclose(last, _TRIANGLE + (5.0, 0.0, 0.0))
+    assert work[0]["corner_word"] == 1 + tracer.corner_start
+    before, placement = work[0]["previous"]  # type: ignore[misc]
+    assert before.frame == 0
+    np.testing.assert_allclose(placement, _placement(0.0, (5.0, 0.0, 0.0)))
 
 
 _TRIANGLE = np.array([[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 8.0, 4.0]])
 
 
-def _monster(origin: tuple[float, float, float], triangle: np.ndarray = _TRIANGLE) -> AliasShadow:
+def _mesh() -> TracedMesh:
+    """One triangle, in two frames: the second bent."""
     mesh = TracedMesh(np.array([[0, 1, 2]], "<u4"), np.zeros((1, 3, 2), "<f4"))
-    transform = _placement(0.0, origin).tolist()
-    pose = AliasShadow(mesh, np.asarray(triangle, "<f4").tobytes(), transform)
+    bent = _TRIANGLE.copy()
+    bent[2] += (0.0, 1.0, 2.0)
+    points = np.stack((_TRIANGLE, bent)).astype(np.float32)
+    mesh.frames = mesh_frames(mesh, points, points, None)
+    return mesh
+
+
+def _monster(mesh: TracedMesh, origin: tuple[float, float, float], frame: int) -> AliasShadow:
+    pose = AliasShadow(mesh, PoseBlend(frame, frame), _placement(0.0, origin).tolist())
     pose.motion_key = (9, 1, 0)
     return pose
 
 
-def test_an_animated_models_corners_are_where_its_vertices_were() -> None:
-    before = _monster((0.0, 0.0, 0.0))
-    still = previous_corners(before, world_vertices(before), world_vertices(before))
-    assert still is None  # the affine motion covers it
-    assert previous_corners(before, world_vertices(before), None) is None
-    bent = _TRIANGLE.copy()
-    bent[2] += (0.0, 1.0, 2.0)
-    now = _monster((0.0, 0.0, 3.0), bent)
-    corners = previous_corners(now, world_vertices(now), world_vertices(before))
-    assert corners is not None
-    np.testing.assert_allclose(corners, [_TRIANGLE])
+def test_a_model_moved_with_the_same_blend_has_no_corners() -> None:
+    # the instance's affine motion covers it
+    tracer = _motion_tracer()
+    mesh = _mesh()
+    tracer._update_motion([], [_monster(mesh, (0.0, 0.0, 0.0), 1)], [{}])
+    work: list[dict[str, object]] = [{}]
+    tracer._update_motion([], [_monster(mesh, (0.0, 0.0, 3.0), 1)], work)
+    assert work == [{}]
+    # nor has one the last frame hadn't, or whose mesh was another's
+    tracer = _motion_tracer()
+    tracer._update_motion([], [_monster(_mesh(), (0.0, 0.0, 0.0), 0)], [{}])
+    tracer._update_motion([], [_monster(mesh, (0.0, 0.0, 0.0), 1)], work)
+    assert work == [{}]
 
 
 def test_the_last_frames_light_list_lengths_follow_the_offsets() -> None:

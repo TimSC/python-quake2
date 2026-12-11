@@ -2,8 +2,10 @@
 used by the raster drawing."""
 
 import math
+from collections.abc import Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -19,7 +21,11 @@ from quake2.client.renderer.vulkan.acceleration import (
     instance_data,
     prepare_triangle_buffer,
 )
-from quake2.client.renderer.vulkan.buffer import Buffer
+from quake2.client.renderer.vulkan.buffer import (
+    SHADER_DEVICE_ADDRESS_USAGE,
+    Buffer,
+    allocate_buffer,
+)
 from quake2.client.renderer.vulkan.device import ComputeDevice
 from quake2.client.renderer.vulkan.materials import Material
 from quake2.client.scene import Entity, RefDef
@@ -42,6 +48,21 @@ SHADOW_ONLY_INSTANCE = 0xFFFFFF
 
 
 @dataclass(slots=True)
+class MeshFrames:
+    """A mesh's animation frames, as alias_animate.comp blends them on the
+    GPU (Q2RTX keeps them in its model vertex buffers): each frame's points,
+    which a pose takes to its positions (PoseBlend); its vertices' unit
+    normals, or None for flat ones (an MD2 whose normals are all the same,
+    as Q2RTX's); and its tangents, one a corner vertex (corner_vertices),
+    with the mesh's handedness (1, or -1 for a mirrored skin)."""
+
+    points: np.ndarray  # (frames, vertices, 3) float32
+    normals: np.ndarray | None  # (frames, vertices, 3) float32
+    tangents: np.ndarray  # (frames, corner vertices, 3) float32
+    handedness: float
+
+
+@dataclass(slots=True)
 class TracedMesh:
     """A model's triangles as the tracer takes them (an MD2's, or one MD3
     mesh's): vertex indices, and each corner's skin coordinates."""
@@ -52,6 +73,28 @@ class TracedMesh:
     # position and skin coordinate pair, so a skin seam splits a vertex and
     # the tangents on its two sides aren't summed (made on first use)
     corner_vertices: np.ndarray | None = None
+    # its animation frames (made on first use: alias_frames, part_frames)
+    frames: MeshFrames | None = None
+
+
+@dataclass(slots=True)
+class PoseBlend:
+    """Where a pose is between its mesh's frames, as GL3's frame_lerp puts
+    it: a point is move + its oldframe point * back + its frame point *
+    front. Its normals and tangents are the two frames' blended by
+    normal_lerp (the entity's backlerp; 0 for one frame) and made unit."""
+
+    frame: int = 0
+    oldframe: int = 0
+    move: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float32))
+    front: np.ndarray = field(default_factory=lambda: np.ones(3, dtype=np.float32))
+    back: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float32))
+    normal_lerp: float = 0.0
+
+    def key(self) -> tuple[int, int, bytes, float]:
+        """What the blended pose depends on, to compare and share poses by."""
+        numbers = np.concatenate((self.move, self.front, self.back)).astype("<f4")
+        return self.frame, self.oldframe, numbers.tobytes(), self.normal_lerp
 
 
 @dataclass(slots=True)
@@ -75,10 +118,12 @@ class AliasTexture:
 
 @dataclass(slots=True)
 class AliasShadow:
-    """A model pose with GL3's orientation and a compact triangle topology."""
+    """A model pose with GL3's orientation and a compact triangle topology:
+    its mesh (whose frames it blends), where it is between them, and the
+    transform that places it."""
 
     mesh: TracedMesh
-    vertices: bytes
+    blend: PoseBlend
     transform: list[list[float]]
     skin: str = ""
     entity_id: int = 0
@@ -92,9 +137,6 @@ class AliasShadow:
     # The view weapon (Q2RTX's AS_FLAG_VIEWER_WEAPON): seen by the camera
     # and by its own shadow and bounce rays only.
     weapon: bool = False
-    # Each vertex's unit normal, as the vertices (None: the triangles' flat
-    # normals, as Q2RTX's for an MD2 whose normals are all the same).
-    normals: np.ndarray | None = None
     # A see-through mesh's world.comp transparency code (mesh.Transparency:
     # the health packs' GLASS): traced as Q2RTX's transparent geometry,
     # which casts no shadow
@@ -113,9 +155,9 @@ class AliasShadow:
     # entity hash (the scene entity's id, its model and the mesh part), or
     # None for an entity without an id.
     motion_key: tuple[int, int, int] | None = None
-    # The affine (3x4) that places the vertices in the world, when it isn't
-    # the transform: the view weapon's, whose world positions are its
-    # vertices (view_weapon_pose).
+    # The affine (3x4) that places the blended points in the world, when it
+    # isn't the transform: the view weapon's, whose world positions are its
+    # vertices, under an identity transform (view_weapon_pose).
     placement: np.ndarray | None = None
 
     def world_placement(self) -> np.ndarray:
@@ -228,10 +270,9 @@ def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: 
     the entity's origin.
 
     The scaling isn't rigid, and the tracer's instances only turn and move,
-    so the world positions go into the vertices, with no transform."""
-    local = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
+    so the whole of it is the pose's placement, which alias_animate.comp
+    puts into the vertices, under an identity transform."""
     matrix = np.asarray(pose.transform, dtype=np.float64)
-    points = local @ (matrix[:, :3].T * VIEW_WEAPON_SCALE) + matrix[:, 3]
     forward, right, up = np.zeros(3), np.zeros(3), np.zeros(3)
     angle_vectors(refdef.viewangles, forward, right, up)
     origin = np.asarray(refdef.vieworg, dtype=np.float64)
@@ -241,24 +282,11 @@ def view_weapon_pose(pose: AliasShadow, refdef: RefDef, gun_fov: float, mirror: 
     scale_y = math.tan(math.radians(refdef.fov_y) * 0.5) / tan_y
     if mirror:
         scale_x = -scale_x
-    relative = points - origin
     # the view-space scaling, as a matrix on the vectors from the eye
     view_scale = (np.outer(forward, forward) + scale_x * np.outer(right, right)
                   + scale_y * np.outer(up, up))
-    points = origin + relative @ view_scale.T
-    # the whole of it as one affine on the model's vertices, for the motion
-    # vectors
     linear = view_scale @ matrix[:, :3] * VIEW_WEAPON_SCALE
     pose.placement = np.column_stack((linear, view_scale @ (matrix[:, 3] - origin) + origin))
-    pose.vertices = points.astype("<f4").tobytes()
-    if pose.normals is not None:
-        # normals go through the inverse transpose of the view-space scaling
-        normals = pose.normals @ matrix[:, :3].T
-        normals = (np.outer(normals @ forward, forward)
-                   + np.outer(normals @ right / scale_x, right)
-                   + np.outer(normals @ up / scale_y, up))
-        length = np.linalg.norm(normals, axis=-1, keepdims=True)
-        pose.normals = (normals / np.maximum(length, 1e-6)).astype(np.float32)
     pose.transform = [row[:] for row in IDENTITY_TRANSFORM]
     pose.weapon = True
     pose.mirrored = mirror
@@ -307,19 +335,27 @@ def vertex_tangents(
 def model_tangents(
     mesh: TracedMesh, points: np.ndarray, normals: np.ndarray,
 ) -> tuple[np.ndarray, float]:
-    """Each vertex's tangent (corner_vertices numbers them), and the mesh's
-    handedness (1, or -1 when the skin is mirrored), as Q2RTX's
-    compute_missing_model_tangents makes them for the pose's corner points
-    and normals.
+    """Each vertex's tangent (corner_vertices numbers them) in each frame,
+    and the mesh's handedness (1, or -1 when the skin is mirrored), as
+    Q2RTX's compute_missing_model_tangents makes them from the frames'
+    corner points and normals: (..., num_tris, 3, 3) for any frames before
+    the triangles, the tangents (..., vertices, 3) for the same frames.
 
     A triangle's tangent is its position's derivative along the skin's s,
     made unit; each vertex sums its triangles' and is made unit again. A
     triangle whose skin coordinates have no area adds nothing. The
-    handedness is the first such triangle's: whether its normal (its first
-    corner's), crossed with its tangent, points along its t derivative."""
+    handedness is the first triangle's that decides it, frame by frame:
+    whether its normal (its first corner's), crossed with its tangent,
+    points along its t derivative."""
+    leading = points.shape[:-3]
+    triangles = len(mesh.indices)
+    if not triangles:
+        return np.zeros((*leading, 0, 3), dtype=np.float32), 1.0
+    p = points.astype(np.float64).reshape(-1, triangles, 3, 3)
+    n = np.broadcast_to(normals, points.shape).reshape(p.shape)
+    frames = len(p)
     uv = mesh.texcoords.astype(np.float64)
-    p = points.astype(np.float64)
-    dp0, dp1 = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+    dp0, dp1 = p[:, :, 1] - p[:, :, 0], p[:, :, 2] - p[:, :, 0]
     dt0, dt1 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
     inv_r = dt0[:, 0] * dt1[:, 1] - dt1[:, 0] * dt0[:, 1]
     mapped = inv_r != 0.0
@@ -329,20 +365,22 @@ def model_tangents(
 
     vertices = corner_vertices(mesh)
     count = int(vertices.max()) + 1 if vertices.size else 0
-    summed = np.zeros((count, 3))
+    # each frame's vertices numbered after the last frame's
+    ids = (vertices.reshape(1, -1) + count * np.arange(frames)[:, None]).reshape(-1)
+    summed = np.zeros((frames * count, 3))
     for axis in range(3):
-        summed[:, axis] = np.bincount(vertices.reshape(-1), np.repeat(tangent[:, axis], 3),
-                                      minlength=count)
+        summed[:, axis] = np.bincount(ids, np.repeat(tangent[..., axis], 3, axis=1).reshape(-1),
+                                      minlength=frames * count)
 
     handedness = 1.0
-    first = np.flatnonzero(mapped)
-    if first.size:
+    if mapped.any():
         bitangent = (dt0[:, 0, None] * dp1 - dt1[:, 0, None] * dp0) * r
-        side = np.einsum("ij,ij->i", cross(normals[:, 0], tangent), _unit(bitangent))
+        side = np.einsum("...j,...j->...", cross(n[:, :, 0], tangent), _unit(bitangent))
         decided = np.flatnonzero(mapped & (side != 0.0))
-        if decided.size and side[decided[0]] < 0.0:
+        if decided.size and side.reshape(-1)[decided[0]] < 0.0:
             handedness = -1.0
-    return _unit(summed).astype(np.float32), handedness
+    tangents = _unit(summed).astype(np.float32).reshape(*leading, count, 3)
+    return tangents, handedness
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:
@@ -352,59 +390,196 @@ def _unit(vectors: np.ndarray) -> np.ndarray:
     return np.asarray(np.divide(vectors, length, out=np.zeros_like(vectors), where=length > 0.0))
 
 
+def mesh_frames(
+    mesh: TracedMesh, points: np.ndarray, positions: np.ndarray, normals: np.ndarray | None,
+) -> MeshFrames:
+    """A mesh's frames from each frame's points (frames, vertices, 3), the
+    positions they stand for (the points scaled and moved by the frame's
+    own scale and translate, which the tangents are made from) and its
+    normals (None: flat)."""
+    corners = positions[:, mesh.indices]
+    if normals is None:
+        flat = _unit(cross(corners[:, :, 1] - corners[:, :, 0],
+                           corners[:, :, 2] - corners[:, :, 0]))
+        corner_normals = np.repeat(flat[:, :, None], 3, axis=2)
+    else:
+        corner_normals = normals[:, mesh.indices]
+    tangents, handedness = model_tangents(mesh, corners, corner_normals)
+    return MeshFrames(np.ascontiguousarray(points, dtype=np.float32),
+                      None if normals is None else np.ascontiguousarray(normals, np.float32),
+                      tangents, handedness)
+
+
+def _frame_placement(frames: Sequence[Any]) -> tuple[np.ndarray, np.ndarray]:
+    """The frames' scales and translations, (frames, 1, 3) each."""
+    scale = np.array([frame.scale for frame in frames], dtype=np.float32)[:, None]
+    translate = np.array([frame.translate for frame in frames], dtype=np.float32)[:, None]
+    return scale, translate
+
+
+def alias_frames(model: AliasModel) -> TracedMesh:
+    """The MD2's mesh with its frames (made once): the points are the
+    files' bytes. Its normals are flat when all its first frame's are the
+    same, as Q2RTX's MOD_LoadMD2_RTX decides (players' w_ models)."""
+    mesh = alias_mesh(model)
+    if mesh.frames is None:
+        verts = np.stack([frame.verts for frame in model.frames])
+        points = verts[..., :3].astype(np.float32)
+        scale, translate = _frame_placement(model.frames)
+        normal_indices = verts[..., 3]
+        first = normal_indices[0][mesh.indices]
+        normals = None
+        if first.size and np.any(first != first.flat[0]):
+            normals = VERTEX_NORMALS[normal_indices % len(VERTEX_NORMALS)]
+        mesh.frames = mesh_frames(mesh, points, points * scale + translate, normals)
+    return mesh
+
+
+def part_frames(model: MeshModel, part: MeshPart) -> TracedMesh:
+    """An MD3 mesh with its frames (made once)."""
+    mesh = part_mesh(part)
+    if mesh.frames is None:
+        points = np.asarray(part.points, dtype=np.float32)
+        scale, translate = _frame_placement(model.frames)
+        mesh.frames = mesh_frames(mesh, points, points * scale + translate,
+                                  np.asarray(part.normals, dtype=np.float32))
+    return mesh
+
+
+def still_pose(
+    mesh: TracedMesh, positions: np.ndarray, transform: list[list[float]],
+    normals: np.ndarray | None = None,
+) -> AliasShadow:
+    """A pose of a mesh made of one frame, at these positions (vertices, 3)
+    with these unit normals (None: flat)."""
+    points = np.asarray(positions, dtype=np.float32)[None]
+    mesh.frames = mesh_frames(mesh, points, points,
+                              None if normals is None else np.asarray(normals, np.float32)[None])
+    return AliasShadow(mesh, PoseBlend(), transform)
+
+
+def _frames(pose: AliasShadow) -> MeshFrames:
+    frames = pose.mesh.frames
+    assert frames is not None, "a pose's mesh has its frames"
+    return frames
+
+
+def _blend_unit(current: np.ndarray, previous: np.ndarray, weight: float) -> np.ndarray:
+    """Two frames' unit vectors blended (weight on the previous) and made
+    unit again, as alias_animate.comp's."""
+    blended = current if weight == 0.0 else current * (1.0 - weight) + previous * weight
+    return np.asarray(blended, dtype=np.float32)
+
+
+def pose_points(pose: AliasShadow) -> np.ndarray:
+    """The pose's vertices (vertices, 3) float32 as its acceleration
+    structure holds them: blended (GL3's lerp_vertices), and placed in the
+    world when the pose has its own placement. alias_animate.comp computes
+    them on the GPU; this is the same on the CPU."""
+    frames, blend = _frames(pose), pose.blend
+    points = (blend.move + frames.points[blend.oldframe] * blend.back
+              + frames.points[blend.frame] * blend.front)
+    if pose.placement is not None:
+        points = points @ pose.placement[:, :3].T + pose.placement[:, 3]
+    return np.asarray(points, dtype=np.float32)
+
+
+def normal_matrix(placement: np.ndarray) -> np.ndarray:
+    """What turns a placed model's normals: its linear part's inverse
+    transpose (3, 3)."""
+    return np.asarray(np.linalg.inv(placement[:, :3]).T)
+
+
+def pose_normals(pose: AliasShadow) -> np.ndarray | None:
+    """The pose's unit vertex normals (vertices, 3), or None for flat ones."""
+    frames, blend = _frames(pose), pose.blend
+    if frames.normals is None:
+        return None
+    normals = _blend_unit(frames.normals[blend.frame], frames.normals[blend.oldframe],
+                          blend.normal_lerp)
+    if pose.placement is not None:
+        normals = normals @ normal_matrix(pose.placement).T
+    length = np.linalg.norm(normals, axis=-1, keepdims=True)
+    return np.asarray(normals / np.maximum(length, 1e-6), dtype=np.float32)
+
+
+def pose_tangents(pose: AliasShadow) -> np.ndarray:
+    """The pose's unit tangents, one a corner vertex (corner vertices, 3):
+    the frames' blended, as Q2RTX's instance_geometry.comp blends them,
+    not made again from the blended pose."""
+    frames, blend = _frames(pose), pose.blend
+    tangents = _blend_unit(frames.tangents[blend.frame], frames.tangents[blend.oldframe],
+                           blend.normal_lerp)
+    if pose.placement is not None:
+        tangents = tangents @ pose.placement[:, :3].T
+    return np.asarray(_unit(tangents), dtype=np.float32)
+
+
+# below this sine between its sides a model triangle is collapsed
+# (alias_animate.comp's COLLAPSED_SINE)
+COLLAPSED_SINE = 1e-5
+
+
 def alias_surfaces(
     pose: AliasShadow, texture: AliasTexture, stride: int,
 ) -> bytes:
-    """Build local-space UV gradients from each triangle's corners, including seams,
-    and carry the skin's base, emissive and normal atlas slots and material factors."""
-    positions = np.frombuffer(pose.vertices, "<f4").reshape(-1, 3)
-    points = positions[pose.mesh.indices]
+    """The pose's surface records, as alias_animate.comp writes them: each
+    triangle's normal, its skin's gradients in the pose's space (from its
+    corners, seams and all), the skin's base, emissive and normal atlas
+    slots and material factors, and its corners' normals and tangents.
+    The CPU's reference of the shader's."""
+    points = pose_points(pose)[pose.mesh.indices]
     uv = pose.mesh.texcoords
     a = points[:, 1] - points[:, 0]
     b = points[:, 2] - points[:, 0]
     normal = cross(a, b)
     squared_area = np.einsum("ij,ij->i", normal, normal)
-    # A collapsed triangle has no hit, but still needs a record for its primitive index.
-    divisor = np.where(squared_area > 0.0, squared_area, 1.0)[:, None]
+    # A collapsed triangle has no hit, but still needs a record for its
+    # primitive index. Its sides are as good as in line when the sine
+    # between them is below COLLAPSED_SINE: the shader's rounding (fused
+    # multiply-adds) leaves exactly collinear points a sliver of area.
+    lengths = np.einsum("ij,ij->i", a, a) * np.einsum("ij,ij->i", b, b)
+    collapsed = squared_area <= COLLAPSED_SINE**2 * lengths
+    normal[collapsed] = 0.0
+    divisor = np.where(collapsed, 1.0, squared_area)[:, None]
     dual_a = cross(b, normal) / divisor
     dual_b = cross(normal, a) / divisor
     gradient = ((uv[:, 1] - uv[:, 0])[:, :, None] * dual_a[:, None, :]
                 + (uv[:, 2] - uv[:, 0])[:, :, None] * dual_b[:, None, :])
     surfaces = np.empty((len(uv), SURFACE_ROWS, 4), dtype="<f4")
     surfaces[:, 0, :3] = normal / np.sqrt(divisor)
-    radiance = pose.radiance
-    if radiance is None:
-        radiance = texture.material.emissive_factor if texture.emissive[1] else 0.0
-    # a transparent surface keeps its code, negated, where others keep their
-    # radiance (as the world's)
-    surfaces[:, 0, 3] = -pose.transparency if pose.transparency else radiance
+    surfaces[:, 0, 3] = surface_radiance(pose, texture)
     surfaces[:, 1:3, :3] = gradient
     surfaces[:, 1:3, 3] = uv[:, 0] - np.einsum("ijk,ik->ij", gradient, points[:, 0])
     # the skin's rows, the same on every triangle, and no normals or
     # tangents until they are filled in below
     surfaces[:, 3:] = _skin_rows(texture)
-    # the normals and tangents are packed once a vertex, then spread to the
-    # corners: a model has several corners to a vertex
-    if pose.normals is not None:
-        surfaces[:, NORMAL_ROW, :3].view("<u4")[:] = (
-            octahedral(pose.normals)[pose.mesh.indices])
+    normals = pose_normals(pose)
+    if normals is not None:
+        surfaces[:, NORMAL_ROW, :3].view("<u4")[:] = octahedral(normals)[pose.mesh.indices]
     if texture.normal[1]:
-        # Q2RTX's model tangents, for the normal map; the flat normals stand
-        # in for the vertex normals of an MD2 that has none
-        if pose.normals is not None:
-            corner_normals = pose.normals[pose.mesh.indices]
-        else:
-            corner_normals = np.repeat(surfaces[:, None, 0, :3], 3, axis=1)
-        tangents, handedness = model_tangents(pose.mesh, points, corner_normals)
+        # Q2RTX's model tangents, for the normal map
+        tangents = pose_tangents(pose)
         words = octahedral(tangents)
         # A vertex whose triangles all have collapsed skin coordinates has no
         # tangent: 0, which world.comp reads as Q2RTX's zero tangent
         words[~np.any(tangents, axis=-1)] = 0
         surfaces[:, TANGENT_ROW, :3].view("<u4")[:] = words[corner_vertices(pose.mesh)]
-        surfaces[:, TANGENT_ROW, 3] = handedness
+        surfaces[:, TANGENT_ROW, 3] = _frames(pose).handedness
     if stride < SURFACE_ROWS:
         surfaces = stock_rows(surfaces)
     return surfaces.tobytes()
+
+
+def surface_radiance(pose: AliasShadow, texture: AliasTexture) -> float:
+    """A surface record's first row's last word: a transparent surface's
+    code, negated, where others keep their radiance (as the world's): the
+    pose's own (an explosion's), else the skin's emissive strength."""
+    if pose.transparency:
+        return float(-pose.transparency)
+    if pose.radiance is not None:
+        return pose.radiance
+    return texture.material.emissive_factor if texture.emissive[1] else 0.0
 
 
 def _skin_rows(texture: AliasTexture) -> np.ndarray:
@@ -458,85 +633,52 @@ def _valid_frames(entity: Entity, num_frames: int) -> tuple[int, int]:
     return frame, oldframe
 
 
-def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
-    """Build the ordinary silhouette without any color-shell extrusion."""
-    frame, oldframe = _valid_frames(entity, model.num_frames)
-    current, previous = model.frames[frame], model.frames[oldframe]
+def pose_blend(entity: Entity, num_frames: int, frames: Sequence[Any]) -> PoseBlend:
+    """Where the entity's model is between its frames (a bad frame shows
+    the first, as GL3's). One frame shows as itself: a fixed pose doesn't
+    refit just because the interpolation fraction changes."""
+    frame, oldframe = _valid_frames(entity, num_frames)
+    current, previous = frames[frame], frames[oldframe]
     if _fixed_pose(entity):
-        positions = current.verts[:, :3] * current.scale + current.translate
-    else:
-        move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
-        positions = np.empty((model.num_xyz, 3), dtype="<f4")
-        mesh.lerp_vertices(False, model.num_xyz, current, previous, positions, move, front, back)
-    normals = None
-    indices = current.verts[:, 3]
-    # Q2RTX's MD2 normals, unless they are all the same (then flat)
-    if len(indices) and np.any(indices != indices[0]):
-        normals = _lerp_normals(VERTEX_NORMALS[indices % len(VERTEX_NORMALS)],
-                                VERTEX_NORMALS[previous.verts[:, 3] % len(VERTEX_NORMALS)],
-                                0.0 if _fixed_pose(entity) else entity.backlerp)
-    return AliasShadow(alias_mesh(model), positions.astype("<f4", copy=False).tobytes(),
-                       _model_transform(entity), num_frames=model.num_frames, normals=normals)
+        return PoseBlend(frame, frame, np.asarray(current.translate, dtype=np.float32),
+                         np.asarray(current.scale, dtype=np.float32))
+    move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
+    return PoseBlend(frame, oldframe, move, front, back, float(entity.backlerp))
 
 
-def _lerp_normals(current: np.ndarray, previous: np.ndarray, backlerp: float) -> np.ndarray:
-    """The frames' normals blended as the positions are, and made unit again."""
-    blended = current if backlerp == 0.0 else current * (1.0 - backlerp) + previous * backlerp
-    length = np.linalg.norm(blended, axis=-1, keepdims=True)
-    return (blended / np.maximum(length, 1e-6)).astype(np.float32)
+def alias_shadow(entity: Entity, model: AliasModel) -> AliasShadow:
+    """The MD2's pose, without any color-shell extrusion."""
+    return AliasShadow(alias_frames(model), pose_blend(entity, model.num_frames, model.frames),
+                       _model_transform(entity), num_frames=model.num_frames)
 
 
 def part_shadows(entity: Entity, model: MeshModel) -> list[AliasShadow]:
     """An MD3's meshes, each posed as alias_shadow poses an MD2."""
-    frame, oldframe = _valid_frames(entity, model.num_frames)
-    current, previous = model.frames[frame], model.frames[oldframe]
+    blend = pose_blend(entity, model.num_frames, model.frames)
     transform = _model_transform(entity)
-    if _fixed_pose(entity):
-        move, front, back = current.translate, current.scale, np.zeros(3, dtype=np.float32)
-    else:
-        move, front, back = mesh.frame_lerp(entity, current, previous, entity.backlerp)
-    shadows = []
-    for part in model.parts:
-        positions = move + part.points[oldframe] * back + part.points[frame] * front
-        normals = _lerp_normals(part.normals[frame], part.normals[oldframe],
-                                0.0 if _fixed_pose(entity) else entity.backlerp)
-        shadows.append(AliasShadow(part_mesh(part), positions.astype("<f4").tobytes(),
-                                   transform, num_frames=model.num_frames, normals=normals))
-    return shadows
+    return [AliasShadow(part_frames(model, part), blend, [row[:] for row in transform],
+                        num_frames=model.num_frames)
+            for part in model.parts]
 
 
 @dataclass(slots=True)
 class AliasGeometry:
-    """Reusable GPU geometry for one visible model slot."""
+    """Reusable GPU geometry for one visible model slot: its vertices, which
+    alias_animate.comp writes (at vertex_address), and its acceleration
+    structure."""
 
     mesh: TracedMesh
     resources: ExitStack
     buffer: Buffer
     build: AccelerationBuild
     address: int
-    vertices: bytes
-    surface_texture: AliasTexture | None = None
-    surface_radiance: float | None = None
-    surface_records: bytes = b""
+    vertex_address: int
 
-    def update(self, device: ComputeDevice, vertices: bytes) -> None:
-        """Replace vertex positions and schedule an in-place refit."""
-        with self.buffer.mapped() as mapped:
-            mapped[: len(vertices)] = vertices
-        self.vertices = vertices
-        self.surface_texture = None
-        self.surface_radiance = None
-        self.surface_records = b""
+    def refit(self, device: ComputeDevice) -> None:
+        """Take another pose of the same mesh: the shader writes its vertices,
+        then the structure is refitted in place."""
         self.build.info.mode = device.vk.VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
         self.build.info.srcAccelerationStructure = self.build.handle
-
-    def surfaces(self, pose: AliasShadow, texture: AliasTexture, stride: int) -> bytes:
-        """Reuse packed surfaces when the pose, skin and radiance stay put."""
-        if self.surface_texture != texture or self.surface_radiance != pose.radiance:
-            self.surface_records = alias_surfaces(pose, texture, stride)
-            self.surface_texture = texture
-            self.surface_radiance = pose.radiance
-        return self.surface_records
 
     def instance(
         self, device: ComputeDevice, pose: AliasShadow, surface: int = SHADOW_ONLY_INSTANCE,
@@ -577,18 +719,138 @@ def alias_facing(pose: AliasShadow) -> InstanceFlags:
 
 
 def load_alias_geometry(device: ComputeDevice, pose: AliasShadow) -> AliasGeometry | None:
-    """Allocate GPU buffers for a model with drawable triangles."""
+    """Allocate GPU buffers for a model with drawable triangles; its
+    vertices are left for alias_animate.comp to write."""
     indices = pose.mesh.indices
     if not len(indices):
         return None
+    vertex_count = _frames(pose).points.shape[1]
     with ExitStack() as resources:
         buffer, build = prepare_triangle_buffer(
             device,
             resources,
-            pose.vertices,
+            bytes(12 * vertex_count),
             indices.tobytes(),
             allow_update=True,
         )
         address = acceleration_address(device, build.handle)
         return AliasGeometry(pose.mesh, resources.pop_all(), buffer, build, address,
-                             pose.vertices)
+                             buffer.address())
+
+
+# alias_animate.comp's animation records (its Record): one a pose that has
+# work, ANIMATION_RECORD_ROWS rows of four words. NO_TARGET leaves a part of
+# the work out (no vertices, surfaces or corners to write; no normals).
+ANIMATION_RECORD_ROWS = 24
+NO_TARGET = 0xFFFFFFFF
+# the record's flags: the pose has its own placement; its skin a normal map
+ANIMATE_PLACED = 1
+ANIMATE_NORMAL_MAP = 2
+
+
+@dataclass(slots=True)
+class MeshBuffer:
+    """A mesh's frames on the GPU (frame_data's), read by their address."""
+
+    resources: ExitStack
+    address: int
+    layout: "FrameLayout"
+
+
+@dataclass(slots=True)
+class FrameLayout:
+    """Where a mesh's frame data lie, in words: the points first (each
+    frame's vertices), then the normals (NO_TARGET: flat), the tangents
+    (each frame's corner vertices), the triangles' vertex indices, their
+    corners' vertices and their skin coordinates."""
+
+    vertices: int
+    corner_vertices: int
+    triangles: int
+    normals: int
+    tangents: int
+    indices: int
+    corners: int
+    texcoords: int
+
+
+def frame_data(mesh: TracedMesh) -> tuple[bytes, FrameLayout]:
+    """A mesh's frames packed for alias_animate.comp, and where each part is."""
+    frames = mesh.frames
+    assert frames is not None, "a mesh's frames are made before they are packed"
+    parts: list[np.ndarray] = [frames.points]
+    if frames.normals is not None:
+        parts.append(frames.normals)
+    parts += [frames.tangents, mesh.indices.astype("<u4"),
+              corner_vertices(mesh).astype("<u4"), mesh.texcoords]
+    starts = np.cumsum([0] + [part.size for part in parts])
+    normals = NO_TARGET
+    if frames.normals is not None:
+        normals = int(starts[1])
+    first = 2 if frames.normals is not None else 1
+    tangents, indices, corners, texcoords = (int(start) for start in starts[first:first + 4])
+    layout = FrameLayout(frames.points.shape[1], frames.tangents.shape[1], len(mesh.indices),
+                         normals, tangents, indices, corners, texcoords)
+    data = b"".join(np.ascontiguousarray(part).astype(
+        "<u4" if part.dtype.kind == "u" else "<f4", copy=False).tobytes() for part in parts)
+    return data, layout
+
+
+def animation_record(
+    pose: AliasShadow, mesh: MeshBuffer, *,
+    vertex_address: int = 0,
+    surface_row: int = NO_TARGET,
+    texture: AliasTexture | None = None,
+    stride: int = SURFACE_ROWS,
+    corner_word: int = NO_TARGET,
+    previous: tuple[PoseBlend, np.ndarray] | None = None,
+) -> np.ndarray:
+    """A pose's record for alias_animate.comp, (ANIMATION_RECORD_ROWS, 4)
+    words: write its vertices at vertex_address (0: none), its surface
+    records from row surface_row of the world buffer with the texture's
+    skin rows (stride rows each), and where its triangles' corners were in
+    the last frame from word corner_word of the clusters buffer, from the
+    previous blend and world placement."""
+    layout, frames, blend = mesh.layout, _frames(pose), pose.blend
+    record = np.zeros((ANIMATION_RECORD_ROWS, 4), dtype="<u4")
+    floats = record.view("<f4")
+    record[0] = (mesh.address & 0xFFFFFFFF, mesh.address >> 32, layout.vertices,
+                 layout.triangles)
+    record[1] = (layout.normals, layout.tangents, layout.indices, layout.corners)
+    record[2] = (layout.texcoords, layout.corner_vertices, blend.frame, blend.oldframe)
+    record[3] = (vertex_address & 0xFFFFFFFF, vertex_address >> 32, surface_row, corner_word)
+    floats[4, :3], floats[4, 3] = blend.move, blend.normal_lerp
+    floats[5, :3] = blend.front
+    floats[6, :3], floats[6, 3] = blend.back, frames.handedness
+    flags = 0
+    placement = pose.placement
+    if placement is not None:
+        flags |= ANIMATE_PLACED
+        floats[7:10] = placement
+        floats[10:13, :3] = normal_matrix(placement)
+    if texture is not None:
+        floats[5, 3] = surface_radiance(pose, texture)
+        floats[13:17] = _skin_rows(texture)[:4]
+        if texture.normal[1]:
+            flags |= ANIMATE_NORMAL_MAP
+    record[17, 2:] = stride, flags
+    if previous is not None:
+        before, world = previous
+        record[17, :2] = before.frame, before.oldframe
+        floats[18, :3], floats[19, :3], floats[20, :3] = before.move, before.front, before.back
+        floats[21:24] = world
+    return record
+
+
+def load_mesh_buffer(device: ComputeDevice, mesh: TracedMesh) -> MeshBuffer:
+    """Upload a mesh's frames for alias_animate.comp."""
+    data, layout = frame_data(mesh)
+    with ExitStack() as resources:
+        buffer = resources.enter_context(allocate_buffer(
+            device, len(data),
+            device.vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | SHADER_DEVICE_ADDRESS_USAGE,
+            host_visible=True,
+        ))
+        with buffer.mapped() as mapped:
+            mapped[:] = data
+        return MeshBuffer(resources.pop_all(), buffer.address(), layout)

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from q2data.md2 import write_md2
 from quake2.client.renderer.files.models import load_md2
@@ -121,16 +122,40 @@ def test_alias_surfaces_carry_the_pose_radiance() -> None:
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
 
 
-def test_geometry_rebuilds_its_surfaces_when_the_radiance_changes() -> None:
+def test_a_models_surfaces_are_written_again_when_its_radiance_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from quake2.client.renderer.vulkan import world
+
     header = load_md2("*test", write_md2(cube_model()), [None], lambda *_: None)
     assert header is not None
-    pose = alias_shadow(Entity(), header)
     texture = AliasTexture((1, 2, 3), (0, 0, 0), (0, 0, 0), Material())
-    with ExitStack() as resources:
-        geometry = AliasGeometry(pose.mesh, resources, None, None, 0, pose.vertices)
-        first = geometry.surfaces(pose, texture, 7)
-        # The same radiance reuses the packed records.
-        assert geometry.surfaces(pose, texture, 7) is first
-        pose.radiance = 3.0
-        assert geometry.surfaces(pose, texture, 7) != first
-        assert geometry.surfaces(pose, texture, 7) == geometry.surfaces(pose, texture, 7)
+    monkeypatch.setattr(world, "load_alias_geometry", lambda _device, pose: SimpleNamespace(
+        mesh=pose.mesh, build=object(), vertex_address=64,
+        instance=lambda _device, _pose, _surface=0: bytes(4)))
+    monkeypatch.setattr(world, "point_clusters", lambda _bsp, points: np.zeros(len(points)))
+    tracer = world.WorldTracer.__new__(world.WorldTracer)
+    tracer.primary_aliases = set()
+    tracer.alias_geometry = {}
+    tracer.retired_aliases = []
+    tracer.alias_surface_layout = ()
+    tracer.static_surface_count = 10
+    tracer.surface_stride = 8
+    tracer.effect_record_offset = 1 << 30
+    tracer.bsp = None  # type: ignore[assignment]
+    tracer.device = None  # type: ignore[assignment]
+    monkeypatch.setattr(tracer, "_alias_texture", lambda _skin: texture)
+    pose = alias_shadow(Entity(), header)
+    pose.skin = "skin"
+
+    def work() -> dict[str, object]:
+        return tracer._alias_data([pose])[4][0]
+
+    first = work()
+    row = world.FRAME_BYTES // 16 + 10 * 8
+    assert first["vertex_address"] == 64 and first["surface_row"] == row
+    # The same pose and radiance leave the records where they are.
+    assert work() == {}
+    # An explosion's fading radiance writes them again, like a change of skin.
+    pose.radiance = 3.0
+    assert work() == {"surface_row": row, "texture": texture, "stride": 8}

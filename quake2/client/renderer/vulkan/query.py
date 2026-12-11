@@ -169,11 +169,14 @@ def dispatch_query(
     exposure: tuple[Any, Any, Any] | None = None,
     postprocess: tuple[ComputePass, ...] = (),
     clear: tuple[Buffer, int, int] | None = None,
+    animate: ComputePass | None = None,
     wait: bool = True,
 ) -> None:
     """Build the scene, dispatch a compute shader and synchronize host
-    readback. clear zeroes a buffer's range (offset and size) first.
-    Without wait, the work is left pending on the device (device.finish)."""
+    readback. clear zeroes a buffer's range (offset and size) first, and
+    animate runs before the builds (the models' poses, whose vertices they
+    take). Without wait, the work is left pending on the device
+    (device.finish)."""
     vk = device.vk
     build_stage = vk.VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR
     compute_stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
@@ -204,6 +207,25 @@ def dispatch_query(
             vk.vkCmdPipelineBarrier(
                 command, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, compute_stage,
                 0, 1, [cleared], 0, None, 0, None,
+            )
+        if animate is not None:
+            (pipeline, layout, descriptors), dispatch_size = animate
+            vk.vkCmdBindPipeline(command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+            vk.vkCmdBindDescriptorSets(
+                command, vk.VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, descriptors, 0, None
+            )
+            vk.vkCmdDispatch(command, *dispatch_size)
+            animated = vk.VkMemoryBarrier(
+                srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+                dstAccessMask=(
+                    vk.VK_ACCESS_SHADER_READ_BIT
+                    | vk.VK_ACCESS_SHADER_WRITE_BIT
+                    | vk.VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR
+                ),
+            )
+            vk.vkCmdPipelineBarrier(
+                command, compute_stage, build_stage | compute_stage,
+                0, 1, [animated], 0, None, 0, None,
             )
         if builds is not None:
             bottom, top = builds
