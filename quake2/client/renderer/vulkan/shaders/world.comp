@@ -1363,6 +1363,18 @@ float polygon_solid_angle(mat3 directions) {
 // the previous frame's styles, so it makes the same choices as that frame,
 // and the lighting it finds shows how the styles changed.
 bool gradient_sample = false;
+// A gradient sample's surface as the previous frame shaded it: its point,
+// shading normal and roughness. Q2RTX's asvgf_gradient_reproject.comp
+// copies these into the G-buffer in place of what it traced. A fine normal
+// map (base1's crate grills) changes from one texel to the next, so a
+// surface sampled again a fraction of a pixel away lights differently, and
+// the denoiser would take that for a change in the scene and drop its
+// specular history.
+// The base colour and metalness are sampled again: reusing the stored
+// reflectivity darkened the grills' highlights.
+vec3 gradient_point;
+vec3 gradient_normal;
+float gradient_roughness;
 
 float polygon_style(vec4 tail, bool previous) {
     if (tail.z == 0.0) {
@@ -2056,6 +2068,9 @@ vec4 reflect_material(
     if (normal_map.y != 0u && !mirror) {
         // Q2RTX leaves its mirrors' roughness as it is.
         roughness = toksvig_roughness(roughness, normal_texel.xyz, footprint_mip(normal_map));
+    }
+    if (gradient_sample && gradient_roughness >= 0.0) {
+        roughness = gradient_roughness;
     }
     // CHROME's mirror is a metal whose reflection Q2RTX tints by the base
     // colour alone, with no Fresnel term (reflect_refract.rgen).
@@ -3004,6 +3019,12 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     vec3 motion = vec3(0.0);
     if (surface >= 0) {
         point = path.origin + direction * distance;
+        if (gradient_sample && bounce == 0) {
+            point = gradient_point;
+            if (gradient_normal != vec3(0.0)) {
+                normal = gradient_normal;
+            }
+        }
         motion = previous_position(moving_instance, moving_primitive, moving_barycentrics,
                                    point) - point;
         if (bounce == 0) {
@@ -3156,6 +3177,9 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
              * length(camera_ray(checker_to_flat(pixel, size, field_swap(false)), size));
     uint seed = previous_history_bits[R_LF_COCG * image_pixels + prior].z;
     gradient_sample = true;
+    gradient_point = target;
+    gradient_normal = previous_reflection_history[R_NORMAL * image_pixels + prior].xyz;
+    gradient_roughness = previous_reflection_history[R_SPEC * image_pixels + prior].w;
     bounce_row = bounce_settings.x != 0.5
               || ((prior / size.x) & 1u) == ((uint(history_info.z) + 1u) & 1u);
     if (expected <= 0.0 || !shade(pixel, size, ray, seed, expected)) {

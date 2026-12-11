@@ -2368,6 +2368,33 @@ done
   - *Timedemo* (`vkpt`, fps, demo1/demo2, two interleaved rounds against
     a tree that differs only in the shader): before 41.4/36.9 and
     41.5/37.1, after 44.8/39.3 and 43.5/38.1.
+- **Gradient samples replay the previous surface.** base1's crate grills
+  (at `599 -202 -145`, angles `1 45 0`) shimmered in multi-pixel blobs,
+  where Q2RTX's barely do. The cause was in the A-SVGF gradient samples.
+  `shade_gradient_sample` traces again toward the point the previous frame
+  saw, and the grill's fine normal map gave that hit a slightly different
+  normal and Toksvig roughness. The replayed highlight then differed from
+  the previous one, so the specular gradient was false
+  (`flt_show_gradients 1` showed the grills blue). `flt_antilag_spec`
+  then cut the specular history short.
+  - Q2RTX's `asvgf_gradient_reproject.comp` copies the previous G-buffer
+    into the gradient pixel. The port now does the same for the point,
+    the shading normal (`R_NORMAL`) and the roughness (`R_SPEC`'s w).
+  - Base colour and metalness are still sampled again. Reusing the stored
+    reflectivity (the history's packed f0) darkened the grills' highlights
+    by about 40%; why is not yet known.
+  - *Checked* (bursts of six shots, single player, `r_retexturing 1`;
+    pixels in the grill area whose luminance swings by more than 40
+    levels): before 123 and 124, after 75 and 49, Q2RTX 35. The grills'
+    brightness is unchanged (left 14.1 to 14.6, right 11.9 to 13.1).
+    With `flt_show_gradients 1` the grills' false gradients are gone.
+  - *Timedemo* (`vkpt`, fps, demo1/demo2, two interleaved rounds against
+    HEAD): before 38.0/32.7 and 43.9/32.9, after 36.1/39.6 and 41.3/34.6.
+    The runs were noisy (HEAD's demo1 varied by 6 fps), and they show no
+    consistent change. The change adds three reads to each gradient
+    sample.
+  - Still open: the port's left grill shows dimmer, softer highlights
+    than Q2RTX's (mean 14 against 27). This was so before the change.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
