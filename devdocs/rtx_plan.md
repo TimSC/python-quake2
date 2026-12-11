@@ -2324,6 +2324,50 @@ done
 
     One more demo2 run counted 819 frames, not 618, at 43.2 fps. This is
     a known timedemo pacing flake, so it is left out.
+- **Light sampling as Q2RTX's.** The spherical-triangle light mass, the
+  Arvo sampling, the eight-light partitions of a list, the shadowing
+  statistics and the sky lights' `pdfw` MIS were in already. What
+  differed was the structure around them. `world.comp`'s
+  `direct_illumination` is now Q2RTX's `get_direct_illumination`
+  (`light_lists.h`, `path_tracer_rgen.h`):
+  - *One sample for each shading event.* It takes a candidate from the
+    polygon lights (`sample_polygon_light`) and one from the dynamic
+    lights (`sample_dynamic_light`), with the same random numbers. It
+    chooses between them by luminance, weighed by the specular lobe
+    towards each, and traces one shadow ray. The diffuse light and the
+    highlight both come from that sample. Only a chosen polygon light
+    counts in the shadowing statistics, as in Q2RTX.
+  - *The lobe* is weighed by the material's `phong_weight` (its share of
+    specular reflection, at most 0.9). It was a fixed 0.9 on a separate
+    specular sample, and none on the diffuse one.
+  - *Primary hits:* one light sample a pixel, as `direct_lighting.rgen`
+    (it was 4, or 2 on gradient pixels). The sun is sampled once too. The
+    diffuse bounce rays keep their count.
+  - *Bounce and reflection hits:* the same function, with no specular,
+    and the dynamic lights capped at 0.02 sr (`indirect_lighting.rgen`).
+
+  *Changed on purpose, to match Q2RTX:*
+  - *Dynamic lights:* one, chosen at random, at a random point on its
+    near hemisphere (`compute_dynlight_sphere`). This replaces every
+    light at 5 fixed points with 5 shadow rays. The fade-out between 6
+    and 12 radii is gone: Q2RTX cuts no light off.
+  - *Their highlights:* they come from the shared sample's GGX, weighed
+    by `direct_specular_weight`, like the polygon lights'. A smooth
+    surface (below `pt_direct_roughness_threshold`) shows none, as in
+    Q2RTX, whose reflected rays don't see dynamic lights. The port drew a
+    highlight for every light, on every surface, from the light's centre.
+  - *Noise:* more before the denoiser, as in Q2RTX, from one sample a
+    pixel and the random dynamic light.
+
+  *Checked on base1:*
+  - Against the old shader, the views' mean brightness is unchanged:
+    42.7 to 42.9, 58.2 to 58.5 and 15.6 to 15.8 of 255. Q2RTX's: 40.8,
+    56.5 and 14.4.
+  - With quad damage (a steady blue dynamic light on the player), the
+    old and new shots agree within about one level.
+  - *Timedemo* (`vkpt`, fps, demo1/demo2, two interleaved rounds against
+    a tree that differs only in the shader): before 41.4/36.9 and
+    41.5/37.1, after 44.8/39.3 and 43.5/38.1.
 - **Remaining.** What `vkpt` still lacks against Q2RTX, roughly in the
   order it shows. The paths are in `Q2RTX/src/refresh/vkpt/` and its
   `shader/` directory. Each item is ported the Python way: numpy on the
@@ -2341,9 +2385,8 @@ done
     - Model lights are extracted, instanced and injected into the
       per-cluster lists, and the sky openings are area lights, weighed
       by the physical sky's luminance (see the progress entries above).
-    - What remains is Q2RTX's spherical-triangle-area light mass with
-      `pdfw` MIS weighting, and brute-force sampling when the lists
-      overflow -- these land with the path-tracing increment.
+    - The light sampling is Q2RTX's `get_direct_illumination` (see
+      "Light sampling as Q2RTX's" above). Nothing is left of it.
   - *Materials.*
     - The other kinds' looks are in: LAVA (see "Caustics, texture
       filtering and lava"), CHROME, SCREEN and CAMERA (see above).

@@ -1294,81 +1294,64 @@ vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
            * caustics(point + geometric * ray_bias, direction, 16384.0);
 }
 
-// Q2RTX treats dynamic lights as emissive spheres: the irradiance is the
-// solid angle the sphere subtends, 2 * (1 - sqrt(max(0, 1 - (R/d)^2))),
-// and shadows are tested against points on the hemisphere facing the
-// shading point, which gives the soft shadows. The engine's dlight
-// "intensity" field carries Yamagi's dl->radius, so here it is the sphere
-// radius. Q2RTX samples one light per shading event at random; this
-// evaluates every light with a fixed quadrature over that disk instead,
-// keeping the result stable frame to frame.
-float dynamic_light_irradiance(float radius, float distance) {
-    float rdist = 1.0 / distance;
-    return 2.0 * (1.0 - sqrt(max(0.0, 1.0 - radius * radius * rdist * rdist)));
-}
-
-// The centre of the unit disk and a ring at 0.7: the set is symmetric
-// under ninety-degree turns, so the frame across the light direction is
-// free. Q2RTX draws these points from sample_disk at random.
-const vec2 LIGHT_DISK_SAMPLES[5] = vec2[5](
-    vec2(0.0, 0.0), vec2(0.7, 0.0), vec2(-0.7, 0.0),
-    vec2(0.0, 0.7), vec2(0.0, -0.7)
-);
-
 // Q2RTX caps the solid angle per bounce: a primary hit may see the whole
 // sphere (2*pi never binds, as the irradiance peaks at 2), while bounce
 // hits are capped at 0.02 to suppress fireflies near many sphere lights.
 const float SOLID_ANGLE_PRIMARY = 6.2831853;
 const float SOLID_ANGLE_BOUNCE = 0.02;
 
-vec3 dynamic_lighting(vec3 point, vec3 normal, vec3 geometric, float max_solid_angle) {
-    vec3 light_sum = vec3(0.0);
-    for (int index = 0; index < int(right.w); ++index) {
-        vec4 source = lights[index * 2];
-        vec3 center = source.xyz;
-        float radius = source.w;
-        vec3 delta = center - point;
-        float distance = length(delta);
-        // Q2RTX samples a single light per event and never truncates; this
-        // loop evaluates every light, so it fades the contribution out
-        // between six and twelve radii -- where the sphere already
-        // subtends little more than a hundredth of its peak -- keeping the
-        // truncation a soft gradient rather than a visible step.
-        float fade = 1.0 - smoothstep(6.0 * radius, 12.0 * radius, distance);
-        if (distance <= 0.25 || fade <= 0.0) {
-            continue;
-        }
-        float irradiance = min(dynamic_light_irradiance(radius, distance),
-                               max_solid_angle) * fade;
-        vec3 toward = delta / distance;
-        vec3 axis = abs(toward.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-        vec3 tangent = normalize(cross(axis, toward));
-        vec3 bitangent = cross(toward, tangent);
-        for (int tap = 0; tap < 5; ++tap) {
-            vec2 disk = LIGHT_DISK_SAMPLES[tap];
-            float height = sqrt(max(0.0, 1.0 - dot(disk, disk)));
-            // The point on the sphere's hemisphere facing the shading
-            // point, as compute_dynlight_sphere places it.
-            vec3 position_light = center
-                + radius * (tangent * disk.x + bitangent * disk.y - toward * height);
-            vec3 offset = position_light - point;
-            float light_distance = length(offset);
-            vec3 direction = offset / light_distance;
-            float cosine = dot(normal, direction);
-            if (cosine <= 0.0 || dot(geometric, direction) <= 0.0) {
-                continue;
-            }
-            // A sample inside the shadow origin's reach counts as visible.
-            if (light_distance > 2.0 * ray_bias
-                && occluded(point + geometric * ray_bias, direction, light_distance - ray_bias)) {
-                continue;
-            }
-            // The Lambert BRDF divides by pi, as Q2RTX's direct lighting does.
-            light_sum += lights[index * 2 + 1].rgb * (irradiance * cosine / 3.1415927)
-                * caustics(point + geometric * ray_bias, direction, light_distance - ray_bias);
-        }
+// A light sample, as Q2RTX's get_direct_illumination takes one from the
+// polygon lights and one from the dynamic lights before choosing between
+// them: the light it brings (its radiance over the sample's density, not
+// yet shadowed), where on the light it is, and for a polygon light its
+// list entry (for the shadowing statistics), solid angle and whether it
+// is the sky.
+struct LightSample {
+    vec3 color;
+    vec3 position;
+    int entry;
+    float solid_angle;
+    bool sky_light;
+};
+
+const LightSample NO_LIGHT = LightSample(vec3(0.0), vec3(0.0), -1, 0.0, false);
+
+// Q2RTX's sample_dynamic_lights and compute_dynlight_sphere: one of the
+// dynamic lights, chosen uniformly (random.x), and a point on its
+// hemisphere facing the shading point (random.yz, sample_disk), which
+// gives the soft shadows. Q2RTX's lights are emissive spheres whose light
+// is the solid angle the sphere subtends, 2 * (1 - sqrt(1 - (R/d)^2)),
+// capped at max_solid_angle. The engine's dlight "intensity" field
+// carries Yamagi's dl->radius, so here it is the sphere radius.
+LightSample sample_dynamic_light(vec3 point, vec3 geometric, float max_solid_angle,
+                                 vec3 random) {
+    int count = int(right.w);
+    if (count == 0) {
+        return NO_LIGHT;
     }
-    return light_sum / 5.0;
+    int index = min(count - 1, int(random.x * float(count)));
+    vec4 source = lights[index * 2];
+    vec3 center = source.xyz;
+    float radius = source.w;
+    vec3 offset = center - point;
+    float distance = length(offset);
+    if (distance <= 0.0) {
+        return NO_LIGHT;
+    }
+    vec3 toward = offset / distance;
+    float ratio = radius / distance;
+    float irradiance = 2.0 * (1.0 - sqrt(max(0.0, 1.0 - ratio * ratio)));
+    mat3 basis = frisvad_basis(toward);
+    float theta = 6.2831853 * random.y;
+    vec2 disk = vec2(cos(theta), sin(theta)) * sqrt(random.z);
+    float height = sqrt(max(0.0, 1.0 - dot(disk, disk)));
+    vec3 position = center + (basis[0] * disk.x + basis[2] * disk.y - toward * height) * radius;
+    if (dot(position - point, geometric) <= 0.0) {
+        return NO_LIGHT;
+    }
+    // over the chance of choosing this light
+    irradiance = min(irradiance, max_solid_angle) * float(count);
+    return LightSample(lights[index * 2 + 1].rgb * irradiance, position, -1, 0.0, false);
 }
 
 float polygon_solid_angle(mat3 directions) {
@@ -1444,12 +1427,33 @@ struct Lobe {
 
 const Lobe NO_LOBE = Lobe(vec3(0.0), 1.0, 1.0, 0.0);
 
-// A lobe for a roughness, weighed as Q2RTX's highest phong_weight: no light
-// is left out of the choice, so the lobe changes the noise, not the mean.
-Lobe specular_lobe(vec3 view, float roughness) {
+// Q2RTX's lobe for a roughness (get_direct_illumination's phong_exp and
+// phong_scale), weighed by phong_weight; view points to the viewer.
+Lobe specular_lobe(vec3 view, float roughness, float weight) {
     float alpha = roughness * roughness;
     return Lobe(-view, max(0.01, 2.0 / (alpha * alpha + 1e-4) - 2.0),
-                min(100.0, 1.0 / (3.1415927 * alpha * alpha)), 0.9);
+                min(100.0, 1.0 / (3.1415927 * alpha * alpha)), weight);
+}
+
+// Q2RTX's phong_weight: how much the specular lobe counts in choosing a
+// light, by the material's share of specular reflection (get_reflectivity's
+// albedo and base reflectivity), at most 0.9 so that no light is left out.
+float phong_weight(vec3 base, float metallic, float specular_factor) {
+    vec3 diffuse = mix(base * (1.0 - 0.04), vec3(0.0), metallic);
+    float reflective = luminance(mix(vec3(0.04), base, metallic));
+    return clamp(specular_factor * reflective / max(reflective + luminance(diffuse), 1e-6),
+                 0.0, 0.9);
+}
+
+// The lobe's weight towards a direction (Q2RTX's mix(1, phong * scale,
+// phong_weight)).
+float lobe_brdf(Lobe lobe, vec3 normal, vec3 towards) {
+    if (lobe.weight <= 0.0) {
+        return 1.0;
+    }
+    vec3 half_vector = normalize(towards - lobe.view);
+    float specular = pow(max(0.0, dot(half_vector, normal)), lobe.exponent) * lobe.scale;
+    return mix(1.0, specular, lobe.weight);
 }
 
 float light_mass(int row, vec3 point, vec3 normal, Lobe lobe) {
@@ -1463,13 +1467,7 @@ float light_mass(int row, vec3 point, vec3 normal, Lobe lobe) {
         return 0.0;
     }
     // Q2RTX's spherical_tri_area: the lobe towards the triangle's centre
-    float brdf = 1.0;
-    if (lobe.weight > 0.0) {
-        vec3 towards = normalize(a + b + c);
-        vec3 half_vector = normalize(towards - lobe.view);
-        float specular = pow(max(0.0, dot(half_vector, normal)), lobe.exponent) * lobe.scale;
-        brdf = mix(1.0, specular, lobe.weight);
-    }
+    float brdf = lobe_brdf(lobe, normal, normalize(a + b + c));
     vec4 tail = light_polygons[row + 3];
     float solid_angle = polygon_solid_angle(light_directions(row, point));
     // Q2RTX weighs a sky light by the physical sky's luminance, held between
@@ -1531,15 +1529,15 @@ void count_light_ray(int cluster, int index, vec3 normal, bool reached) {
     }
 }
 
-// solid_angle is the chosen triangle's, Q2RTX's 1 / pdfw.
-vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, Lobe lobe,
-                          inout uint seed, out vec3 direction, out bool sky_light,
-                          out float solid_angle) {
-    direction = normal;
-    sky_light = false;
-    solid_angle = 0.0;
+// Q2RTX's sample_polygonal_lights: one of the cluster's polygon lights,
+// chosen by its mass among at most eight (an interleaved partition of the
+// list, random.x), and a point on it, uniform in its solid angle
+// (random.yz). Not yet shadowed: get_direct_illumination traces one
+// shadow ray, to the light it chooses.
+LightSample sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster,
+                                 Lobe lobe, vec3 random) {
     if (cluster < 0) {
-        return vec3(0.0);
+        return NO_LIGHT;
     }
     int first = cluster_offsets[cluster];
     int end = cluster_offsets[cluster + 1];
@@ -1549,13 +1547,13 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
     // chosen by. It reads no further than the list's end.
     int listed = gradient_sample ? cluster_offsets[int(light_counts.x) + cluster] : end - first;
     if (listed <= 0) {
-        return vec3(0.0);
+        return NO_LIGHT;
     }
 
     // Q2RTX chooses an interleaved partition and evaluates at most eight lights.
     const int limit = 8;
     int partitions = (listed + limit - 1) / limit;
-    float choice = sample_random(seed) * float(partitions);
+    float choice = random.x * float(partitions);
     int part = min(int(choice), partitions - 1);
     first += part;
     float masses[limit];
@@ -1571,7 +1569,7 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
         mass += masses[i];
     }
     if (mass <= 0.0) {
-        return vec3(0.0);
+        return NO_LIGHT;
     }
     float selection = fract(choice) * mass;
     int chosen = 0;
@@ -1582,58 +1580,124 @@ vec3 sample_polygon_light(vec3 point, vec3 normal, vec3 geometric, int cluster, 
         selection -= masses[chosen];
     }
     if (masses[chosen] <= 0.0) {
-        return vec3(0.0);
+        return NO_LIGHT;
     }
 
-    int row = light_list[first + chosen * partitions] * LIGHT_POLY_VEC4S;
+    int entry = first + chosen * partitions;
+    int row = light_list[entry] * LIGHT_POLY_VEC4S;
     vec4 a = light_polygons[row];
     vec4 b = light_polygons[row + 1];
     vec4 c = light_polygons[row + 2];
     vec4 tail = light_polygons[row + 3];
     mat3 directions = light_directions(row, point);
     float angle = polygon_solid_angle(directions);
-    solid_angle = angle;
-    float u = sample_random(seed);
-    float v = sample_random(seed);
-    direction = sample_spherical_triangle(directions, angle, vec2(u, v));
-    float receiving = dot(normal, direction);
+    vec3 direction = sample_spherical_triangle(directions, angle, random.yz);
     vec3 light_normal = normalize(cross(b.xyz - a.xyz, c.xyz - a.xyz));
+    // Q2RTX's spotlight: the light leaves its polygon by sqrt(-N.L), and
+    // none towards the surface's back
     float emitting = -dot(light_normal, direction);
-    if (receiving <= 0.0 || emitting <= 0.0 || dot(geometric, direction) <= 0.0) {
-        return vec3(0.0);
+    if (emitting <= 0.0 || dot(geometric, direction) <= 0.0) {
+        return NO_LIGHT;
     }
+    // where the direction meets the polygon's plane
     float distance = -dot(light_normal, a.xyz - point) / emitting;
-    bool shadowed = distance <= 4.0 * ray_bias
-        || occluded(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias);
-    count_light_ray(cluster, first + chosen * partitions, normal, !shadowed);
-    if (shadowed) {
-        return vec3(0.0);
-    }
-
-    // Convert the discrete light probability and uniform directional PDF
-    // to incident radiance before applying either BRDF.
-    vec3 weight = angle * (mass * float(partitions) / masses[chosen])
-                   * caustics(point + geometric * ray_bias, direction, distance - 2.0 * ray_bias);
+    vec3 position = point + distance * direction;
+    // over the sample's density: the light's chance and the uniform
+    // density in its solid angle (Q2RTX's 1 / pdfw)
+    float weight = angle * mass * float(partitions) / masses[chosen];
     if (tail.y < 0.0) {
-        sky_light = true;
-        return weight * sky(direction);
+        return LightSample(weight * sky(direction), position, entry, angle, true);
     }
     int emitter = int(tail.x);
     vec3 color = vec3(a.w, b.w, c.w);
     if (emitter >= 0 && tail.z == 0.0) {
-        vec3 position = point + distance * direction;
         color = emitted_color(emitter, position, albedo(emitter, position));
     }
-    return weight * sqrt(emitting) * polygon_style(tail, false) * light_adaptation(tail) * color;
+    return LightSample(weight * sqrt(emitting) * polygon_style(tail, false)
+                       * light_adaptation(tail) * color, position, entry, angle, false);
 }
 
-vec3 polygon_lighting(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
-    vec3 direction;
-    bool sky_light;
-    float solid_angle;
-    vec3 incident = sample_polygon_light(point, normal, geometric, cluster, NO_LOBE, seed,
-                                         direction, sky_light, solid_angle);
-    return incident * max(0.0, dot(normal, direction)) / 3.1415927;
+float sky_light_share(float roughness, vec3 normal, vec3 view, vec3 light, float solid_angle);
+vec3 ggx_times_cosine(vec3 view, vec3 light, vec3 normal, float roughness, vec3 f0,
+                      float noh_offset);
+
+// The light one shading event gets: the diffuse light (before the albedo,
+// with the cosine and Lambert's 1/pi) and the highlight.
+struct DirectLight {
+    vec3 diffuse;
+    vec3 specular;
+};
+
+// Q2RTX's get_direct_illumination: a sample from the polygon lights and
+// one from the dynamic lights (the same random numbers), then one of the
+// two, chosen by their luminance weighed by the specular lobe towards
+// them; one shadow ray, and the diffuse light and the highlight both from
+// it. view points to the viewer; the highlight is GGX with f0, weighed by
+// specular_weight (Q2RTX's direct_specular_weight), which a sky light
+// shares with the reflected ray (pt_specular_mis). Only a chosen polygon
+// light counts in the shadowing statistics. max_solid_angle caps the
+// dynamic lights (SOLID_ANGLE_PRIMARY, SOLID_ANGLE_BOUNCE).
+DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int cluster,
+                                vec3 view, Lobe lobe, vec3 f0, float roughness,
+                                float specular_weight, float max_solid_angle, inout uint seed) {
+    DirectLight result = DirectLight(vec3(0.0), vec3(0.0));
+    vec3 random = vec3(sample_random(seed), sample_random(seed), sample_random(seed));
+    float type_choice = sample_random(seed);
+    LightSample polygon = sample_polygon_light(point, normal, geometric, cluster, lobe, random);
+    LightSample dynamic = sample_dynamic_light(point, geometric, max_solid_angle, random);
+    float polygon_share = luminance(abs(polygon.color));
+    if (polygon_share > 0.0) {
+        polygon_share *= lobe_brdf(lobe, normal, normalize(polygon.position - point));
+    }
+    float dynamic_share = luminance(dynamic.color);
+    if (dynamic_share > 0.0) {
+        dynamic_share *= lobe_brdf(lobe, normal, normalize(dynamic.position - point));
+    }
+    float total = polygon_share + dynamic_share;
+    if (!(total > 0.0)) {
+        // Q2RTX's null light: no shadow ray, nothing counted
+        return result;
+    }
+    float polygon_chance = polygon_share / total;
+    bool polygonal = type_choice < polygon_chance;
+    LightSample light = polygonal ? polygon : dynamic;
+    vec3 radiance = light.color / (polygonal ? polygon_chance : 1.0 - polygon_chance);
+    vec3 offset = light.position - point;
+    float distance = length(offset);
+    vec3 direction = offset / max(distance, 1e-6);
+    vec3 origin = point + geometric * ray_bias;
+    bool shadowed;
+    if (polygonal) {
+        shadowed = distance <= 4.0 * ray_bias
+            || occluded(origin, direction, distance - 2.0 * ray_bias);
+        count_light_ray(cluster, light.entry, normal, !shadowed);
+    } else {
+        // a point on a dynamic light inside the shadow origin's reach is seen
+        shadowed = distance > 2.0 * ray_bias
+            && occluded(origin, direction, distance - ray_bias);
+    }
+    if (shadowed) {
+        return result;
+    }
+    radiance *= caustics(origin, direction, max(distance - 2.0 * ray_bias, 0.0));
+    if (polygonal && light.sky_light && specular_weight > 0.0) {
+        // Q2RTX shares the sky's highlight with the reflected ray, which
+        // sees the sky through the same opening (reflected_lighting).
+        specular_weight *= sky_light_share(roughness, normal, view, direction, light.solid_angle);
+    }
+    if (specular_weight > 0.0) {
+        result.specular = radiance * ggx_times_cosine(view, direction, normal, roughness, f0, 0.0)
+                          * specular_weight;
+    }
+    result.diffuse = radiance * (max(0.0, dot(normal, direction)) / 3.1415927);
+    return result;
+}
+
+// A bounce or reflection hit's direct light: Q2RTX's get_direct_illumination
+// with no specular, and the dynamic lights capped (indirect_lighting.rgen).
+vec3 bounce_direct(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
+    return direct_illumination(point, normal, geometric, cluster, vec3(0.0), NO_LOBE, vec3(0.0),
+                               1.0, 0.0, SOLID_ANGLE_BOUNCE, seed).diffuse;
 }
 
 vec3 schlick(vec3 f0, float cosine) {
@@ -1643,48 +1707,6 @@ vec3 schlick(vec3 f0, float cosine) {
 
 float ggx_visibility(float cosine, float alpha_squared) {
     return 2.0 * cosine / (cosine + sqrt(alpha_squared + (1.0 - alpha_squared) * cosine * cosine));
-}
-
-vec3 specular_dynamic_lighting(
-    vec3 point, vec3 normal, vec3 geometric, vec3 view, vec3 f0,
-    float no_v, float roughness
-) {
-    vec3 radiance = vec3(0.0);
-    // Give the lights a finite highlight width below the subpixel scale.
-    float alpha_squared = pow(max(0.15, roughness), 4.0);
-    for (int index = 0; index < int(right.w); ++index) {
-        vec4 source = lights[index * 2];
-        vec3 delta = source.xyz - point;
-        float distance = length(delta);
-        float radius = source.w;
-        // The sphere's solid angle, as the diffuse path uses it, with the
-        // same fade-out; the highlight aims at the centre, the sphere's
-        // width already setting a floor on the highlight below.
-        float fade = 1.0 - smoothstep(6.0 * radius, 12.0 * radius, distance);
-        float power = distance > 0.25 && fade > 0.0
-                      ? dynamic_light_irradiance(radius, distance) * fade : 0.0;
-        if (power <= 0.0) {
-            continue;
-        }
-        vec3 direction = delta / distance;
-        float no_l = dot(normal, direction);
-        if (no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
-            continue;
-        }
-        vec3 half_vector = normalize(view + direction);
-        float no_h = max(0.0, dot(normal, half_vector));
-        float denominator = 1.0 + (alpha_squared - 1.0) * no_h * no_h;
-        float distribution = alpha_squared / max(1e-6, 3.1415927 * denominator * denominator);
-        float visibility = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared);
-        float weight = min(4.0, distribution * visibility / max(1e-4, 4.0 * no_v));
-        if (power * weight > 0.001 &&
-            !occluded(point + geometric * ray_bias, direction, distance - ray_bias)) {
-            radiance += lights[index * 2 + 1].rgb * power * weight
-                       * schlick(f0, max(0.0, dot(view, half_vector)))
-                       * caustics(point + geometric * ray_bias, direction, distance - ray_bias);
-        }
-    }
-    return radiance;
 }
 
 // Whether a hit's emission is sampled as a polygon light (Q2RTX's
@@ -1743,8 +1765,7 @@ vec3 bounce_lighting(vec3 point, vec3 geometric, vec3 direction, int first, int 
         throughput *= color;
         vec3 light = vec3(0.0);
         if (bounce == 0) {
-            light += polygon_lighting(point, normal, geometric, cluster, seed)
-                   + dynamic_lighting(point, normal, geometric, SOLID_ANGLE_BOUNCE);
+            light += bounce_direct(point, normal, geometric, cluster, seed);
         }
         float sun_fade = sun_bounce_attenuation(distance, bounce_settings.y);
         if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
@@ -1827,39 +1848,6 @@ float sky_light_share(float roughness, vec3 normal, vec3 view, vec3 light, float
     float light_density = 1.0 / max(solid_angle, 1e-8);
     float ray_density = ggx_sample_density(max(roughness, 0.01), normal, view, light);
     return clamp(light_density / (light_density + ray_density), 0.0, 1.0);
-}
-
-vec3 specular_polygon_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric,
-                               vec3 view, vec3 f0, float no_v, float roughness, inout uint seed) {
-    // Use explicit light sampling for rough highlights. Smooth reflections
-    // already see the emitters via the reflected ray.
-    float blend = direct_specular_weight(roughness);
-    if (blend <= 0.0) {
-        return vec3(0.0);
-    }
-    vec3 direction;
-    bool sky_light;
-    float solid_angle;
-    vec3 incident = sample_polygon_light(point, normal, geometric, cluster,
-                                         specular_lobe(view, roughness), seed,
-                                         direction, sky_light, solid_angle);
-    float no_l = dot(normal, direction);
-    if (no_l <= 0.0 || !any(greaterThan(incident, vec3(0.0)))) {
-        return vec3(0.0);
-    }
-    if (sky_light) {
-        // Q2RTX shares the sky's highlight with the reflected ray, which
-        // sees the sky through the same opening (reflected_lighting).
-        blend *= sky_light_share(roughness, normal, view, direction, solid_angle);
-    }
-    vec3 half_vector = normalize(view + direction);
-    float no_h = max(0.0, dot(normal, half_vector));
-    float alpha_squared = pow(roughness, 4.0);
-    float denominator = 1.0 + (alpha_squared - 1.0) * no_h * no_h;
-    float distribution = alpha_squared / (3.1415927 * denominator * denominator);
-    float visibility = ggx_visibility(no_v, alpha_squared) * ggx_visibility(no_l, alpha_squared);
-    float weight = blend * distribution * visibility / (4.0 * no_v);
-    return incident * weight * schlick(f0, max(0.0, dot(view, half_vector)));
 }
 
 // Q2RTX's get_sunlight specular: the sun's highlight, GGX towards the
@@ -1955,8 +1943,7 @@ vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, ve
     if (weight <= 0.0) {
         return emission;
     }
-    vec3 light = polygon_lighting(hit_point, hit_normal, hit_geometric, hit_cluster, seed)
-               + dynamic_lighting(hit_point, hit_normal, hit_geometric, SOLID_ANGLE_BOUNCE);
+    vec3 light = bounce_direct(hit_point, hit_normal, hit_geometric, hit_cluster, seed);
     // Q2RTX's sun_attenuation, over a range that shrinks with roughness.
     float sun_fade = sun_bounce_attenuation(distance,
                                             bounce_settings.y * (1.0 - sqrt(roughness)));
@@ -2029,6 +2016,11 @@ float toksvig_roughness(float roughness, vec3 texel, float mip) {
     return clamp(sqrt(max(0.0, 2.0 / (factor * shininess / effect + 2.0))), 0.0, 1.0);
 }
 
+// The primary hit's diffuse direct light, when reflect_material took the
+// light sample it shares with the highlight.
+vec3 primary_direct = vec3(0.0);
+bool primary_direct_sampled = false;
+
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
     inout vec3 diffuse_color, inout uint seed, int caustics
@@ -2092,10 +2084,16 @@ vec4 reflect_material(
     vec3 direction = reflect(-view, half_vector);
     float no_l = dot(normal, direction);
     caustics_medium = caustics;
-    vec3 direct = specular_dynamic_lighting(point, normal, geometric, view, f0, no_v, roughness);
-    direct += specular_polygon_lighting(cluster, point, normal, geometric, view, f0,
-                                        no_v, roughness, seed);
-    direct += sun_specular(point, normal, geometric, view, f0, roughness, seed);
+    // One light sample gives the surface's diffuse light and its highlight,
+    // as Q2RTX's get_direct_illumination; sample_lighting takes the first.
+    DirectLight sampled = direct_illumination(
+        point, normal, geometric, cluster, view,
+        specular_lobe(view, roughness, phong_weight(base, metallic, settings.x)), f0, roughness,
+        direct_specular_weight(roughness), SOLID_ANGLE_PRIMARY, seed);
+    primary_direct = sampled.diffuse;
+    primary_direct_sampled = true;
+    vec3 direct = sampled.specular + sun_specular(point, normal, geometric, view, f0, roughness,
+                                                 seed);
     caustics_medium = NO_CAUSTICS;
     if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
         return vec4(max(direct, vec3(0.0)), roughness);
@@ -2161,13 +2159,28 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     // Q2RTX's lava takes no bounce light (indirect_lighting.rgen)
     bool bounces = bounce_settings.x > 0.0 && bounce_row
                    && (surface_traits(surface) & TRAIT_LAVA) == 0;
+    // Q2RTX's direct_lighting.rgen: one light sample a pixel, which the
+    // highlight shares where the surface reflects (reflect_material)
+    primary_direct_sampled = false;
+    if (SPECULAR_PIPELINE && material_info.y != 0.0) {
+        footprint_x = primary_x;
+        footprint_y = primary_y;
+        result.reflection = reflect_material(surface, cluster, local_point, point, normal, geometric,
+                                             -direction, result.color, seed, caustics);
+        result.reflection.rgb = finite_light(result.reflection.rgb);
+    }
+    caustics_medium = caustics;
+    if (!primary_direct_sampled) {
+        primary_direct = direct_illumination(point, normal, geometric, cluster, -direction,
+                                             NO_LOBE, vec3(0.0), 1.0, 0.0, SOLID_ANGLE_PRIMARY,
+                                             seed).diffuse;
+    }
+    direct = primary_direct;
+    if (sun_direction_radius.w > 0.0) {
+        direct += sun_lighting(point, normal, geometric, seed);
+    }
+    caustics_medium = NO_CAUSTICS;
     for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
-        caustics_medium = caustics;
-        direct += polygon_lighting(point, normal, geometric, cluster, seed);
-        if (sun_direction_radius.w > 0.0) {
-            direct += sun_lighting(point, normal, geometric, seed);
-        }
-        caustics_medium = NO_CAUSTICS;
         if (!bounces) {
             continue;
         }
@@ -2185,21 +2198,10 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
         }
         indirect += incoming;
     }
-    caustics_medium = caustics;
-    direct = direct / float(sample_count)
-             + dynamic_lighting(point, normal, geometric, SOLID_ANGLE_PRIMARY);
-    caustics_medium = NO_CAUSTICS;
     result.direct = finite_light(direct);
     result.indirect = finite_light(indirect / float(sample_count));
     result.indirect_sh /= float(sample_count);
     result.indirect_chroma /= float(sample_count);
-    if (SPECULAR_PIPELINE && material_info.y != 0.0) {
-        footprint_x = primary_x;
-        footprint_y = primary_y;
-        result.reflection = reflect_material(surface, cluster, local_point, point, normal, geometric,
-                                             -direction, result.color, seed, caustics);
-        result.reflection.rgb = finite_light(result.reflection.rgb);
-    }
     return result;
 }
 
