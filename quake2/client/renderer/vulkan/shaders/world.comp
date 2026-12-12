@@ -157,7 +157,8 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousHistoryBits {
 // filters (god_ray_pixel).
 const uint R_SPEC = 4u, R_LF_SH = 5u, R_LF_COCG = 6u, R_NORMAL = 7u, R_TRANSPARENT = 13u;
 const uint R_MOTION = 14u, R_GOD_RAYS = 15u;
-const uint FRAME_ROWS = 16u;
+const uint R_MATERIAL = 16u;
+const uint FRAME_ROWS = 17u;
 
 // The tone curve's buffer: its meter keeps the adapted luminance's EV
 // (tone_curve.comp), which Q2RTX's particles are lit by.
@@ -180,24 +181,18 @@ layout(std430, set = 0, binding = 9) readonly buffer PreviousReflectionHistory {
 // whose x and y are both even or both odd (the even field) on the left and
 // the others on the right, so that the denoiser filters each field apart.
 // Where a ray splits at water or glass the fields take different paths.
-// The fields swap sides every frame, so each screen pixel samples both
-// paths in turn. The frame's width is even.
+// Denoised frames keep each path in its own field. The frame's width is even.
 #define CHECKERBOARD (history_info.y != 0.0)
 const int NO_FIELD = -1;
 const int EVEN_FIELD = 0;  // the left half
 const int ODD_FIELD = 1;   // the right half
 
-// Whether this frame's (or the previous frame's) fields are swapped.
-uint field_swap(bool previous) {
-    return (uint(history_info.z) & 1u) ^ (previous ? 1u : 0u);
-}
-
 // A position in the fields' frame, as Q2RTX's get_image_position: its
 // pixel on the screen.
-uvec2 checker_to_flat(uvec2 position, uvec2 size, uint swap) {
+uvec2 checker_to_flat(uvec2 position, uvec2 size) {
     uint half_width = size.x / 2u;
     bool right_half = position.x >= half_width;
-    bool even = right_half == (swap != 0u);
+    bool even = !right_half;
     uint column = 2u * (position.x - (right_half ? half_width : 0u));
     uint parity = position.y & 1u;
     return uvec2(even ? column + parity : column + 1u - parity, position.y);
@@ -1458,18 +1453,16 @@ float polygon_solid_angle(mat3 directions) {
 // the previous frame's styles, so it makes the same choices as that frame,
 // and the lighting it finds shows how the styles changed.
 bool gradient_sample = false;
-// A gradient sample's surface as the previous frame shaded it: its point,
-// shading normal and roughness. Q2RTX's asvgf_gradient_reproject.comp
-// copies these into the G-buffer in place of what it traced. A fine normal
-// map (base1's crate grills) changes from one texel to the next, so a
-// surface sampled again a fraction of a pixel away lights differently, and
-// the denoiser would take that for a change in the scene and drop its
-// specular history.
-// The base colour and metalness are sampled again: reusing the stored
-// reflectivity darkened the grills' highlights.
+// Replay the previous surface's material before lighting, as Q2RTX's
+// gradient reprojection does. Reflectivity is derived from the same base
+// color and metalness that produced the previous sample.
+bool replay_surface = false;
 vec3 gradient_point;
 vec3 gradient_normal;
+vec4 gradient_material;  // base color, metalness
+float gradient_specular_factor;
 float gradient_roughness;
+vec2 gradient_luminance;
 
 float polygon_style(vec4 tail, bool previous) {
     if (tail.z == 0.0) {
@@ -1793,7 +1786,7 @@ DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int clu
     vec3 direction = normalize(light.position - point);
     ShadowRay ray = shadow_ray(point, view, light.position);
     bool blocked = shadowed(ray);
-    if (polygonal) {
+    if (polygonal && !gradient_sample) {
         count_light_ray(cluster, light.entry, normal, !blocked);
     }
     if (blocked) {
@@ -2041,6 +2034,7 @@ vec3 surface_f0 = vec3(0.04);
 // and its specular factor, by which the Fresnel term takes its share of
 // the diffuse bounce light (0 where the surface doesn't reflect)
 float surface_specular_factor = 0.0;
+float surface_metalness = 0.0;
 
 // Q2RTX's ImportanceSampleGGX_VNDF (brdf.glsl, after Heitz, "Sampling the
 // GGX Distribution of Visible Normals", 2018): a microfacet normal as the
@@ -2188,7 +2182,7 @@ vec4 reflect_material(
     if (lighting_switches[1].w >= 0.0) {
         metallic = lighting_switches[1].w;
     }
-    if (gradient_sample && gradient_roughness >= 0.0) {
+    if (replay_surface && gradient_roughness >= 0.0) {
         roughness = gradient_roughness;
     }
     // CHROME's mirror is a metal whose reflection Q2RTX tints by the base
@@ -2197,6 +2191,10 @@ vec4 reflect_material(
     if (chrome_mirror) {
         metallic = 1.0;
     }
+    if (replay_surface) {
+        metallic = gradient_material.w;
+    }
+    surface_metalness = metallic;
     // Q2RTX's get_reflectivity: the diffuse albedo keeps what a dielectric's
     // 0.04 doesn't reflect, and a metal has none; the base reflectivity is
     // 0.04, or a metal's base colour. The material's specular factor scales
@@ -2211,7 +2209,8 @@ vec4 reflect_material(
     // diffuse light, and a reflection weighted 0.05 + 0.95 (1 - n.v)^5,
     // Schlick's with this f0. Its emission stays.
     vec3 f0 = black_mirror ? vec3(0.05) : mix(vec3(0.04), base, metallic);
-    float specular_factor = black_mirror ? 1.0 : mix(settings.x, 1.0, metallic);
+    float specular_factor = replay_surface ? gradient_specular_factor
+                                          : black_mirror ? 1.0 : mix(settings.x, 1.0, metallic);
     surface_f0 = f0;
     surface_specular_factor = specular_factor;
     if (black_mirror) {
@@ -3145,19 +3144,22 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     float depth_scale = 0.0;
     surface_f0 = vec3(0.04);
     surface_specular_factor = 0.0;
+    surface_metalness = 0.0;
+    vec3 base_color = vec3(0.0);
     vec3 motion = vec3(0.0);
     if (surface >= 0) {
         point = path.origin + direction * distance;
-        if (gradient_sample && bounce == 0) {
-            point = gradient_point;
-            if (gradient_normal != vec3(0.0)) {
-                normal = gradient_normal;
+        replay_surface = gradient_sample && gradient_normal != vec3(0.0);
+        if (replay_surface) {
+            if (bounce == 0) {
+                point = gradient_point;
             }
+            normal = gradient_normal;
         }
         motion = previous_position(moving_instance, moving_primitive, moving_barycentrics,
                                    point) - point;
         vec2 primary_x = footprint_x, primary_y = footprint_y;
-        vec3 base_color = albedo(surface, local_point);
+        base_color = albedo(surface, local_point);
         color = base_color;
         // The denoiser and the history find the surface where it seems to
         // be: along the camera ray, at the path's length, as Q2RTX does for
@@ -3170,8 +3172,11 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         // A light at the preview camera keeps dark areas readable.
         lamp = up.w * 0.85 * max(dot(normal, -direction), 0.0)
                    / (1.0 + path.travelled * path.travelled / (192.0 * 192.0));
+        if (replay_surface) {
+            base_color = gradient_material.rgb;
+        }
         LightingSample sample_value = sample_lighting(surface, cluster, point, local_point,
-            direction, normal, geometric, path.travelled, color, primary_x, primary_y, seed,
+            direction, normal, geometric, path.travelled, base_color, primary_x, primary_y, seed,
             path.medium);
         lighting = sample_value.direct;
         color = sample_value.color * path.throughput;
@@ -3200,7 +3205,16 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     // and its filter spreads them over the others (asvgf.comp's
     // filtered_god_rays).
     vec3 god_light = vec3(0.0);
-    if (!gradient_sample && (!denoise || god_ray_pixel(ivec2(pixel)))) {
+    if (gradient_sample) {
+        // The replay was selected for high luminance. Only use it to
+        // estimate change; replacing a fresh radiance sample here would
+        // count those bright paths again in the temporal average.
+        vec3 specular = reflection.w < 0.0 ? vec3(0.0)
+                         : reflection.rgb / specular_reflectivity(surface_f0);
+        gradient_luminance = vec2(luminance(lighting), luminance(specular));
+        return true;
+    }
+    if (!denoise || god_ray_pixel(ivec2(pixel))) {
         // Their own seed: the history keeps the seed the pixel started
         // with, which A-SVGF's gradient samples reuse to repeat its lighting.
         uint god_ray_seed = seed ^ 0x9e3779b9u;
@@ -3209,7 +3223,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     }
     if (!denoise) {
         emission += god_light;
-    } else if (!gradient_sample) {
+    } else {
         reflection_history[R_GOD_RAYS * image_pixels + index] = vec4(god_light, 0.0);
     }
     float moment = luminance(lighting) * luminance(lighting);
@@ -3240,7 +3254,8 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         history_bits[R_LF_COCG * image_pixels + index] = uvec4(
             floatBitsToUint(indirect_chroma), seed, uint(cluster));
         reflection_history[R_NORMAL * image_pixels + index] =
-            vec4(surface >= 0 ? normal : vec3(0.0), expected_distance > 0.0 ? 1.0 : 0.0);
+            vec4(surface >= 0 ? normal : vec3(0.0), surface_specular_factor);
+        reflection_history[R_MATERIAL * image_pixels + index] = vec4(base_color, surface_metalness);
         reflection_history[R_TRANSPARENT * image_pixels + index] = effects;
         reflection_history[R_MOTION * image_pixels + index] = vec4(motion, 0.0);
     }
@@ -3288,9 +3303,8 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
     }
     uvec2 pixel = stratum * 3u + uvec2(gradient.x & 7u, (gradient.x >> 3u) & 7u);
     uint prior = gradient.w;
-    // The prior sample is in the same field, which held other screen pixels.
-    uvec2 prior_pixel = checker_to_flat(uvec2(prior % size.x, prior / size.x), size,
-                                        field_swap(true));
+    // The prior sample stays in the same checkerboard field.
+    uvec2 prior_pixel = checker_to_flat(uvec2(prior % size.x, prior / size.x), size);
     vec2 prior_jitter = vec2(previous_right.w, previous_up.w);
     vec2 ndc = 2.0 * (vec2(prior_pixel) + 0.5 + prior_jitter) / vec2(size) - 1.0;
     vec3 prior_ray = normalize(projected_ray(view_projection(), ndc, previous_forward.xyz,
@@ -3300,17 +3314,26 @@ void shade_gradient_sample(uvec2 stratum, uvec2 size) {
     float expected = length(toward);
     // Keep the camera ray's length, which sets the texture footprint.
     vec3 ray = toward / max(expected, 1e-6)
-             * length(camera_ray(checker_to_flat(pixel, size, field_swap(false)), size));
+             * length(camera_ray(checker_to_flat(pixel, size), size));
     uint seed = previous_history_bits[R_LF_COCG * image_pixels + prior].z;
     gradient_sample = true;
     gradient_point = target;
-    gradient_normal = previous_reflection_history[R_NORMAL * image_pixels + prior].xyz;
+    vec4 old_normal = previous_reflection_history[R_NORMAL * image_pixels + prior];
+    gradient_normal = old_normal.xyz;
+    gradient_specular_factor = old_normal.w;
+    gradient_material = previous_reflection_history[R_MATERIAL * image_pixels + prior];
     gradient_roughness = previous_reflection_history[R_SPEC * image_pixels + prior].w;
     bounce_row = bounce_settings.x != 0.5
               || ((prior / size.x) & 1u) == ((uint(history_info.z) + 1u) & 1u);
     if (expected <= 0.0 || !shade(pixel, size, ray, seed, expected)) {
         history_bits[slot] = uvec4(0u);
+        return;
     }
+    vec2 previous_luminance = uintBitsToFloat(gradient.yz);
+    vec2 brightest = max(gradient_luminance, previous_luminance);
+    vec2 change = abs(gradient_luminance - previous_luminance)
+                  / mix(brightest, vec2(1.0), equal(brightest, vec2(0.0)));
+    history_bits[slot].yz = floatBitsToUint(change * change);
 }
 
 void main() {
@@ -3325,7 +3348,7 @@ void main() {
     }
     uint index = pixel.y * size.x + pixel.x;
     uint seed = pixel_seed(pixel, index, uint(history_info.z));
-    uvec2 screen = CHECKERBOARD ? checker_to_flat(pixel, size, field_swap(false)) : pixel;
+    uvec2 screen = CHECKERBOARD ? checker_to_flat(pixel, size) : pixel;
     bounce_row = bounce_settings.x != 0.5 || (pixel.y & 1u) == (uint(history_info.z) & 1u);
     shade(pixel, size, camera_ray(screen, size), seed, 0.0);
 }

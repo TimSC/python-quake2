@@ -432,7 +432,6 @@ def test_denoiser_passes_run_in_q2rtx_order() -> None:
 def test_checkerboard_fields_cover_the_screen_once() -> None:
     from quake2.client.renderer.vulkan.world import (
         checker_to_flat,
-        field_swap,
         flat_to_checker,
     )
 
@@ -443,19 +442,18 @@ def test_checkerboard_fields_cover_the_screen_once() -> None:
         for x in range(width):
             for y in range(height):
                 assert checker_to_flat(*flat_to_checker(x, y, width, swap), width, swap) == (x, y)
-    # The even field (x and y of the same parity) is on the left without the
-    # swap, as Q2RTX's, and the swap alternates each frame.
+    # A-SVGF keeps the even field on the left, as Q2RTX does.
     assert flat_to_checker(2, 0, width, 0) == (1, 0)
     assert flat_to_checker(2, 0, width, 1) == (4, 0)
-    assert [field_swap(index) for index in range(4)] == [0, 1, 0, 1]
 
 
 def test_checkerboard_mapping_matches_the_shaders() -> None:
     shaders = Path(__file__).parents[2] / "quake2/client/renderer/vulkan/shaders"
     for name in ("asvgf.comp", "world.comp"):
         text = (shaders / name).read_text()
-        assert "bool even = right_half == (swap != 0u);" in text
-    assert "bool left = even != (swap != 0u);" in (shaders / "asvgf.comp").read_text()
+        assert "bool even = !right_half;" in text
+        assert "field_swap(" not in text
+    assert "bool even = (pixel.x & 1) == (pixel.y & 1);" in (shaders / "asvgf.comp").read_text()
     assert "bool left = even != (fill.depth.z != 0.0);" in (
         shaders / "depthfill.frag").read_text()
 

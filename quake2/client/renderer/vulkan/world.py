@@ -195,9 +195,9 @@ SURFACE_VECTORS = SURFACE_ROWS
 HISTORY_BYTES_PER_PIXEL = 64
 REFLECTION_BYTES_PER_PIXEL = 16
 UPSCALE_HISTORY_BYTES_PER_PIXEL = 16
-# With the denoiser, each traced frame keeps sixteen vec4 rows per pixel
+# With the denoiser, each traced frame keeps seventeen vec4 rows per pixel
 # (see asvgf.comp), then one vec4 per 3x3 gradient stratum.
-DENOISE_FRAME_BYTES_PER_PIXEL = 16 * 16
+DENOISE_FRAME_BYTES_PER_PIXEL = 17 * 16
 # The TAA's output, PQ encoded as half floats, by output pixel: two
 # buffers, the frame's and the previous one (asvgf.comp's TaaHistory)
 TAA_HISTORY_BYTES_PER_PIXEL = 8
@@ -1109,13 +1109,6 @@ def choose_scaling(
     return Scaling(window_size, Upscaler.TAAU, fsr_enabled)
 
 
-def field_swap(sample_index: int) -> int:
-    """Q2RTX's pt_swap_checkerboard: which half of the frame holds the even
-    field (x and y of the same parity), 0 for the left. It alternates each
-    frame so that every pixel sees both the reflected and refracted path."""
-    return sample_index & 1
-
-
 def checker_to_flat(x: int, y: int, width: int, swap: int) -> tuple[int, int]:
     """A position in the fields' frame and its screen pixel (as world.comp
     and asvgf.comp map it)."""
@@ -1456,7 +1449,7 @@ class WorldTracer:
         self.history_count = 0
         self.history_buffer = 0
         self.sample_index = 0
-        # The last denoised trace's checkerboard field swap (see field_swap).
+        # The depth fill uses the same checkerboard layout as the traced frame.
         self.field_swap: int | None = None
         self.frame_resources = ExitStack()
         self.bsp = bsp
@@ -2881,7 +2874,7 @@ class WorldTracer:
                     frame[HISTORY_ROW + 1 : HISTORY_ROW + 5, 3] = 0.0
             # A history reset must not repeat the same stochastic rays.
             frame[HISTORY_ROW, 2] = self.sample_index
-            self.field_swap = field_swap(self.sample_index) if denoise else None
+            self.field_swap = 0 if denoise else None
             trace, resolve, meter, *display = self.passes[self.history_buffer]
             # upscale.comp, or EASU and RCAS, then the bloom's and the tone
             # curve's passes (see resize)

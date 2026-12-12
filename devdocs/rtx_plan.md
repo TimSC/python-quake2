@@ -307,6 +307,26 @@ done
 
 ## Progress
 
+- **A-SVGF material replay and temporal tap placement.** Denoised
+  checkerboard fields stay on fixed sides as in Q2RTX. Reprojection
+  adds the screen motion to the center of the appropriate field pixel.
+  Compressing its absolute screen coordinate had produced a quarter-field
+  pixel offset even at rest. Stationary flat-screen taps also use the
+  exact pixel center. Gradient replay keeps the previous normal, base
+  color, metalness, roughness and specular factor. The replay was selected
+  for high luminance, so the port uses it only for the gradient and keeps
+  the fresh radiance sample for temporal filtering. This avoids feeding a
+  bright path into the temporal average on consecutive frames.
+  In fixed DataRTX views of `base1` at 384×240 with `flt_taa 0`, switching
+  on temporal specular changed the right grill's mean linear specular
+  luminance by +24.7% before and −4.5% after. The left grill went from
+  +4.9% to +1.2%. The metal band and studded wall were within 0.4% after
+  the change. These figures average the last 32 of 120 frames per setting
+  before tone mapping. The SDR means still vary with the filter.
+  On the RTX 3090 at 640×400 with vsync off, the paired windowed
+  `demo1.dm2` timedemos measured 132.5 and 134.3 fps before and
+  131.3 and 133.5 fps after. The windowed Vulkan cinematic smoke test,
+  pytest, strict `q2data` mypy, Ruff and the Yamagi harnesses passed.
 - **Texture filtering along the optical path.** The atlas sampler uses up
   to 16 anisotropic taps. At reflected and refracted hits, the camera
   pixel's ray cone grows with total path length. Its intersection with
@@ -2512,10 +2532,9 @@ done
   | start, metal band, defaults | 74.0 | 112.4 | 92.5 |
 
   The band's smear is gone: its ribs show as Q2RTX's do.
-  - *Still open, the denoiser:* without the camera's jitter (`flt_taa 0`),
-    the port's temporal specular filter still brightens a textured metal
-    about twofold, where Q2RTX's barely does. Without the temporal filter,
-    or without the denoiser, the two match.
+  - *Denoiser follow-up:* later tests with `flt_taa 0` isolated a linear
+    specular history bias on the crate grills. See “A-SVGF material
+    replay and temporal tap placement” for the fix and new measurements.
   - *Still open, the grills' shading:* without the denoiser, the port's
     left grill is 2.5 against Q2RTX's 7.8, though the crate around it
     matches (17.1 and 20.1). The polygon lights' highlight on the grill's
@@ -2675,14 +2694,8 @@ done
     - **done** 16× anisotropy, projected texture gradients behind reflective
       and refractive surfaces, and material bump scales above 1 (see above).
   - *Denoiser and history.*
-    - **do** Gradient samples: Q2RTX's `asvgf_gradient_reproject.comp`
-      copies the previous frame's normal, base colour and metallic. The
-      port copies the point, normal and roughness and samples the base
-      colour and metalness again (copying the reflectivity darkened the
-      grills' highlights: to be looked at again now the storage matches).
-    - **check** Checkerboard fields: with the denoiser on, Q2RTX keeps
-      `pt_swap_checkerboard` at 0; the port alternates the fields every
-      frame (`field_swap`).
+    - **done** Gradient material replay, fixed denoised fields, and
+      pixel-centered history taps (see above).
     - **do** With the denoiser off Q2RTX sets the fake-specular threshold
       to 1 and alternates the fields; the port keeps the threshold and
       accumulates frames, which Q2RTX does only in its reference mode

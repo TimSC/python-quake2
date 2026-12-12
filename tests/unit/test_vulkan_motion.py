@@ -75,9 +75,23 @@ def test_the_tracer_and_the_denoiser_keep_the_motion_in_the_same_row() -> None:
         assert all(found)
         rows[name] = tuple(int(match.group(1)) for match in found if match)
     assert rows["world.comp"] == rows["asvgf.comp"]
-    # the last of the denoiser's rows
     motion, god_rays, frame_rows = rows["world.comp"]
-    assert (motion, god_rays) == (frame_rows - 2, frame_rows - 1)
+    assert (motion, god_rays) == (14, 15)
+    tracer = (shaders / "world.comp").read_text()
+    material = re.search(r"\bR_MATERIAL = (\d+)u;", tracer)
+    assert material is not None
+    assert int(material.group(1)) == frame_rows - 1
+    assert "gradient_material = previous_reflection_history[R_MATERIAL" in tracer
+
+
+def test_gradient_replay_returns_before_writing_fresh_radiance() -> None:
+    tracer = (Path(world.__file__).parent / "shaders/world.comp").read_text()
+    shade = tracer[tracer.index("bool shade("):tracer.index("vec3 camera_ray(")]
+    replay = re.search(r"if \(gradient_sample\) \{[^}]+\}", shade)
+    assert replay is not None
+    assert "gradient_luminance = " in replay.group()
+    assert "return true;" in replay.group()
+    assert replay.end() < shade.index("history[index] = SurfaceSample")
     assert world.MOTION_BYTES == 4 * 16
 
 
