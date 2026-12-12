@@ -160,6 +160,46 @@ def test_a_true_colour_pic_keeps_its_original_size() -> None:
     assert (pic.width, pic.height) == (2, 2)  # drawn at the original's size
 
 
+def test_ui_filtering_updates_cached_pictures_and_characters_independently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from quake2.shared.game_api import CVAR_ARCHIVE
+
+    registered = {name: (default, flags) for _, name, default, flags in native.CVARS}
+    assert registered["pt_bilerp_chars"] == ("0", CVAR_ARCHIVE)
+    assert registered["pt_bilerp_pics"] == ("0", CVAR_ARCHIVE)
+
+    renderer = _renderer()
+    renderer.samplers = SimpleNamespace(nearest="nearest", linear="linear")
+    renderer.device = object()
+    font, picture, crosshair = [
+        renderer.load_pic(f"pics/{name}.pcx", bytes(4), 2, 0, 2, 0, 4, ImageType.PIC, 8)
+        for name in ("conchars", "m_main", "ch1")
+    ]
+    renderer.draw_chars = font
+    assert [renderer._ui_sampler(image) for image in (font, picture, crosshair)] == [
+        "nearest", "nearest", "nearest",
+    ]
+
+    events: list[Any] = []
+    monkeypatch.setattr(renderer, "_wait_frame", lambda _: events.append("wait"))
+    for image in (font, picture, crosshair):
+        image.texture = SimpleNamespace(
+            set_sampler=lambda sampler, name=image.name: events.append((name, sampler)),
+        )
+    renderer.cvars.bilerp_chars.value = 1
+    renderer.cvars.bilerp_chars.modified = True
+    renderer._refresh_ui_samplers(renderer.device)
+    assert events == ["wait", (font.name, "linear")]
+
+    events.clear()
+    renderer.cvars.bilerp_pics.value = 1
+    renderer.cvars.bilerp_pics.modified = True
+    renderer._refresh_ui_samplers(renderer.device)
+    renderer._refresh_ui_samplers(renderer.device)
+    assert events == ["wait", (picture.name, "linear"), (crosshair.name, "nearest")]
+
+
 def test_mipmaps_halve_down_to_one_texel_averaging_blocks() -> None:
     assert textures.mip_levels(8, 2) == 4 and textures.mip_levels(1, 1) == 1
     pixels = np.zeros((2, 8, 4), dtype=np.uint8)

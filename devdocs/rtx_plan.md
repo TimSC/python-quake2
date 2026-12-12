@@ -307,6 +307,19 @@ done
 
 ## Progress
 
+- **UI texture filtering.** `vkpt` supports Q2RTX's archived
+  `pt_bilerp_chars` and `pt_bilerp_pics`. Both default to 0 (nearest);
+  set either to 1 for bilinear filtering of console characters or pictures
+  respectively. Picture filtering still honors Yamagi's nearest-image list
+  and `r_2D_unfiltered` picture overrides. The picture default changes from
+  linear to nearest, following Q2RTX. Both switches update cached textures
+  on the next frame after the previous draw completes. Unit coverage checks
+  the defaults, independent changes and the nearest override for crosshairs.
+  Both switches were exercised live on an RTX 3090 with `base1`, DataRTX
+  and the RTX media pack. Pytest, strict `q2data` mypy, Ruff and the C
+  harness comparisons passed. At 640×400 with vsync off, the two paired
+  stock `demo1.dm2` runs measured 99.0 and 97.7 fps before the change,
+  and 97.8 and 106.1 fps after it.
 - **Device and dispatch.** The extension probe enumerates both tracing paths.
   The optional `vulkan` binding opens a ray-query compute device. The
   synthetic triangle program builds bottom- and top-level acceleration
@@ -2648,8 +2661,6 @@ done
       normal map, and textures, at the ray cone's isotropic footprint;
       Q2RTX's `reflect_refract.rgen` gives them anisotropic gradients
       (`compute_anisotropic_texture_gradients`), as its primary rays.
-    - **do** `pt_bilerp_chars`, `pt_bilerp_pics` (the 2D pictures'
-      filtering).
   - *Denoiser and history.*
     - **do** Gradient samples: Q2RTX's `asvgf_gradient_reproject.comp`
       copies the previous frame's normal, base colour and metallic. The

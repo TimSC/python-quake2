@@ -131,6 +131,8 @@ CVARS = (
      "pics/conchars.pcx pics/ch1.pcx pics/ch2.pcx pics/ch3.pcx", CVAR_ARCHIVE),
     ("r_lerp_list", "r_lerp_list", "", CVAR_ARCHIVE),
     ("r_2d_unfiltered", "r_2D_unfiltered", "0", CVAR_ARCHIVE),
+    ("bilerp_chars", "pt_bilerp_chars", "0", CVAR_ARCHIVE),
+    ("bilerp_pics", "pt_bilerp_pics", "0", CVAR_ARCHIVE),
     ("r_videos_unfiltered", "r_videos_unfiltered", "0", CVAR_ARCHIVE),
     ("vid_fullscreen", "vid_fullscreen", "0", CVAR_ARCHIVE),
     ("vid_gamma", "vid_gamma", "1.2", CVAR_ARCHIVE),
@@ -294,6 +296,8 @@ class VkptCvars:
     r_nolerp_list: Any = None
     r_lerp_list: Any = None
     r_2d_unfiltered: Any = None
+    bilerp_chars: Any = None
+    bilerp_pics: Any = None
     r_videos_unfiltered: Any = None
     vid_fullscreen: Any = None
     vid_gamma: Any = None
@@ -853,6 +857,29 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
         printing.printf(f"Used {used} of {self.images.max_used} images"
                         f"{', has free space' if free else ''}.\n")
 
+    def _ui_sampler(self, image: Image) -> Any:
+        assert self.samplers is not None
+        if image is self.draw_chars:
+            bilerp = int(self.cvars.bilerp_chars.value) != 0
+        elif self.cvars.r_2d_unfiltered.value:
+            # Keep Yamagi's picture filter overrides, including r_lerp_list.
+            bilerp = not image.nearest
+        else:
+            bilerp = not image.nearest and int(self.cvars.bilerp_pics.value) != 0
+        return self.samplers.linear if bilerp else self.samplers.nearest
+
+    def _refresh_ui_samplers(self, device: ComputeDevice) -> None:
+        chars, pics = self.cvars.bilerp_chars, self.cvars.bilerp_pics
+        if not (chars.modified or pics.modified):
+            return
+        # A submitted frame can still read these descriptor sets.
+        self._wait_frame(device)
+        for image in self.images.loaded():
+            if (image.type is ImageType.PIC and image.texture is not None
+                    and (chars.modified if image is self.draw_chars else pics.modified)):
+                image.texture.set_sampler(self._ui_sampler(image))
+        chars.modified = pics.modified = False
+
     def _texture(self, image: Image) -> Texture | None:
         """The image's texture, made when it is first drawn."""
         if image.texture is None:
@@ -865,7 +892,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
             if mipmapped:
                 sampler = samplers.mipmapped_nearest if image.nearest else samplers.mipmapped
             else:
-                sampler = samplers.nearest if image.nearest else samplers.linear
+                sampler = self._ui_sampler(image)
             with vulkan_errors(self.device.vk):
                 texture = Texture(self.device, self.sets, sampler, image.pixels.shape[1],
                                   image.pixels.shape[0], mipmapped)
@@ -1446,6 +1473,7 @@ class VkptRenderer(TracedWorld, common_startup.StartUp, common_models.Models):
                 printing.printf(f"vkpt: could not present to the window: {error}\n")
                 self._close_presentation()
         if self.presentation is not None:
+            self._refresh_ui_samplers(self.device)
             self.presentation.draw2d.begin()
 
     def end_world_renderpass(self) -> bool:
