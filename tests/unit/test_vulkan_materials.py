@@ -194,6 +194,19 @@ def test_mirrors_are_chrome_and_screens() -> None:
         == [Mirror.NONE, Mirror.CHROME, Mirror.CHROME, Mirror.SCREEN, Mirror.CAMERA]
 
 
+def test_perfect_mirrors_follow_the_optical_path_instead_of_gi() -> None:
+    from pathlib import Path
+
+    from quake2.client.renderer.vulkan import materials
+
+    source = (Path(materials.__file__).parent / "shaders/world.comp").read_text()
+    optical_path = source[source.index("while (surface >= 0)"):source.index("int moving_instance")]
+    assert "optical_mirror(" in optical_path
+    assert "mirror_throughput(" in optical_path and "reflect(" in optical_path
+    assert "bounce_settings" not in optical_path
+    assert "mirror_path" not in source
+
+
 def test_the_kinds_of_model_skins() -> None:
     materials = parse_materials(b"models/flash:\n\tkind invisible\nmodels/odd:\n\tkind NOSUCH\n")
     assert materials["models/flash"].kind is MaterialKind.INVISIBLE

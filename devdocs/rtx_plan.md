@@ -307,6 +307,23 @@ done
 
 ## Progress
 
+- **Optical chrome and screen mirrors.** Chrome and screens below 0.02
+  roughness follow the reflection/refraction path up to `pt_reflect_refract`, including when
+  indirect lighting is off or at half resolution. Chrome tints the
+  reflected view with its base color. A screen keeps its own emission and
+  follows Q2RTX's Fresnel term with a 0.05 floor. The hit along the
+  reflected path uses the optical cone's anisotropic gradients. Rough
+  chrome and screens still use the ordinary material's direct and
+  indirect lighting. The GL-composited RTX preview also traces its
+  mirrors along the optical path.
+  A windowless Vulkan fixture rendered the same chrome and screen
+  reflections at GI levels 0, 0.5 and 1, with and without denoising.
+  A two-mirror chain required two optical bounces. The preview's
+  windowless world path passed the same chrome fixture, and the fixed
+  DataRTX `base1` mirror view rendered at all three GI levels.
+  Paired windowed `demo1.dm2` runs on the RTX 3090 at 640×400 with vsync
+  off measured 133.0 and 132.2 fps before and 130.9 and 133.3 fps after.
+  Pytest, strict `q2data` mypy, Ruff and the Yamagi harnesses passed.
 - **A-SVGF material replay and temporal tap placement.** Denoised
   checkerboard fields stay on fixed sides as in Q2RTX. Reprojection
   adds the screen motion to the center of the appropriate field pixel.

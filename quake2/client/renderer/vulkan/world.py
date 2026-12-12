@@ -2804,16 +2804,16 @@ class WorldTracer:
         frame[EFFECTS_ROW, 3:] = np.asarray(
             [(self.effect_record_offset - FRAME_BYTES) // 16], "<u4"
         ).view("<f4")
-        # the time also moves the flowing and warped textures, with or
-        # without the transparent surfaces
-        frame[REFRACT_ROW, 1] = sky_time
+        # Both renderers trace mirrors through the optical path. Only the
+        # native renderer traces liquid and glass geometry.
+        optics = refraction or Refraction()
         if self.traces_transparent:
-            (refraction or Refraction()).write(
-                frame, sky_time, camera_medium(self.bsp, camera.origin)
-            )
+            optics.write(frame, sky_time, camera_medium(self.bsp, camera.origin))
             frame[TRANSPARENT_ROW : TRANSPARENT_ROW + 2, :3] = np.asarray(
                 (self.water_normal_map, self.transparent_world), dtype="<u4"
             ).view("<f4")
+        else:
+            replace(optics, caustics=False).write(frame, sky_time, Medium.NONE)
         styles = frame[STYLE_ROW:PREVIOUS_STYLE_ROW].reshape(-1)
         for style in self.light_style_ids:
             white = (

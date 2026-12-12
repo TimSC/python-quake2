@@ -1119,6 +1119,35 @@ int monitor_camera(int surface, vec3 point, out vec2 camera_uv) {
     return camera;
 }
 
+const float MAX_MIRROR_ROUGHNESS = 0.02;
+const int CHROME_MIRROR = 1;
+const int SCREEN_MIRROR = 2;
+
+float material_roughness(int surface, vec2 uv) {
+    uvec3 base_map = floatBitsToUint(triangles[surface + 3].xyz);
+    return clamp(max(texture_footprint(base_map, uv, false).a, triangles[surface + 6].z),
+                 0.0, 1.0);
+}
+
+// Q2RTX reclassifies rough chrome and screens as ordinary materials. A
+// monitor's frame is ordinary too, and a disabled camera acts as a screen.
+int optical_mirror(int surface, vec3 point, int camera) {
+    float kind = mirror_kind(surface);
+    if (kind == 0.0 || material_info.y == 0.0
+            || (kind > 3.5 && camera_settings.x > 0.0 && camera < 0)) {
+        return 0;
+    }
+    float roughness = lighting_switches[1].z;
+    if (roughness < 0.0) {
+        bool normal_map = floatBitsToUint(triangles[surface + 5].y) != 0u;
+        roughness = normal_map ? material_roughness(surface, material_uv(surface, point)) : 1.0;
+    }
+    if (roughness >= MAX_MIRROR_ROUGHNESS) {
+        return 0;
+    }
+    return kind == float(CHROME_MIRROR) ? CHROME_MIRROR : SCREEN_MIRROR;
+}
+
 // The base colour times the material's base_factor, at most 1 as Q2RTX's
 // get_material clamps it: a bright texture with base_factor 2.5 (the pack's
 // usual) is white or a saturated colour, not brighter than white.
@@ -1219,6 +1248,14 @@ float surface_metallic(int surface, vec3 local_point) {
     }
     vec4 texel = texture_footprint(normal_map, material_uv(surface, local_point), false);
     return clamp(texel.a * triangles[surface + 6].y, 0.0, 1.0);
+}
+
+vec3 visible_emission(int surface, vec3 local_point, vec3 base) {
+    vec3 emission = emitted_color(surface, local_point, base);
+    if (hit_shell != 0u) {
+        emission += shell_emission(base) * (1.0 - surface_metallic(surface, local_point) * 0.9);
+    }
+    return emission;
 }
 
 // Q2RTX's blue noise (blue_noise.py): 512 layers of 256 by 256, four to a
@@ -1959,7 +1996,7 @@ DirectLight sun_illumination(vec3 point, vec3 normal, vec3 geometric, vec3 view,
 // One indirect path. Only the first event may be specular. A second hit
 // stays in the first event's denoiser channel, and receives sun and emission.
 vec3 bounce_lighting(vec3 point, vec3 normal, int cluster, vec3 view, vec3 direction,
-                     bool specular, float roughness, float mirror_path, inout uint seed) {
+                     bool specular, float roughness, inout uint seed) {
     vec3 throughput = vec3(1.0);
     vec3 incoming = vec3(0.0);
     int count = bounce_settings.x >= 2.0 ? 2 : 1;
@@ -1968,9 +2005,8 @@ vec3 bounce_lighting(vec3 point, vec3 normal, int cluster, vec3 view, vec3 direc
         float distance;
         vec3 local_point, hit_normal, hit_geometric;
         int hit_cluster;
-        bool mirror_hit = bounce == 0 && mirror_path >= 0.0;
         int hit = trace(origin, direction, 10000.0, 0x03u | viewer_mask | BOUNCE_SKY_MASK,
-                        mirror_hit ? mirror_path : INDIRECT_PATH,
+                        INDIRECT_PATH,
                         distance, local_point, hit_normal, hit_geometric, hit_cluster);
         bool reflection = bounce == 0 && specular;
         float weight = 1.0;
@@ -2000,11 +2036,10 @@ vec3 bounce_lighting(vec3 point, vec3 normal, int cluster, vec3 view, vec3 direc
         point = origin + direction * distance;
         view = -direction;
         cluster = hit_cluster;
-        vec3 base = mirror_hit ? albedo(hit, local_point) : bounce_albedo(hit, local_point);
+        vec3 base = bounce_albedo(hit, local_point);
         float emission_weight = polygon_emitter(hit) && analytic
             ? (reflection ? 1.0 - direct_weight : 0.0) : weight;
-        float emission_mip = mirror_hit ? -1.0 : reflection ? 2.0 : 3.0;
-        vec3 emission = surface_emission(hit, local_point, base, emission_mip)
+        vec3 emission = surface_emission(hit, local_point, base, reflection ? 2.0 : 3.0)
                         + shell_emission(base);
         incoming += throughput * emission_weight * emission
                     * sqrt(max(0.0, dot(view, hit_normal)));
@@ -2134,7 +2169,6 @@ struct BounceSample {
     vec3 direction;
     vec3 weight;
     bool specular;
-    bool mirror;
 };
 
 vec4 reflect_material(
@@ -2154,25 +2188,15 @@ vec4 reflect_material(
     if (normal_map.y != 0u) {
         normal_texel = texture_footprint(normal_map, uv, false);
         metallic = clamp(normal_texel.a * settings.y, 0.0, 1.0);
-        roughness = clamp(max(
-            texture_footprint(floatBitsToUint(triangles[surface + 3].xyz), uv, false).a, settings.z),
-            0.0, 1.0);
-    }
-    // CHROME and SCREEN (materials.py's Mirror, 1 and 2) are Q2RTX's mirrors
-    // below MAX_MIRROR_ROUGHNESS (0.02) and regular materials above it.
-    bool mirror = settings.w != 0.0 && roughness < 0.02;
-    // A monitor is a screen where it shows its camera, in the field that
-    // doesn't follow the camera, and a regular surface around the picture;
-    // with no cameras to show (none in the map, or pt_cameras off) it is a
-    // screen all over (Q2RTX's primary_rays.rgen).
-    vec2 camera_uv;
-    bool regular_monitor = settings.w > 3.5 && camera_settings.x > 0.0
-                           && monitor_camera(surface, local_point, camera_uv) < 0;
-    mirror = mirror && !regular_monitor;
-    bool black_mirror = mirror && settings.w > 1.5;
-    if (normal_map.y != 0u && !mirror) {
-        // Q2RTX leaves its mirrors' roughness as it is.
-        roughness = toksvig_roughness(roughness, normal_texel.xyz, footprint_mip(normal_map));
+        roughness = material_roughness(surface, uv);
+        bool smooth_mirror = settings.w != 0.0 && roughness < MAX_MIRROR_ROUGHNESS;
+        if (smooth_mirror && settings.w > 3.5 && camera_settings.x > 0.0) {
+            vec2 camera_uv;
+            smooth_mirror = monitor_camera(surface, local_point, camera_uv) >= 0;
+        }
+        if (!smooth_mirror) {
+            roughness = toksvig_roughness(roughness, normal_texel.xyz, footprint_mip(normal_map));
+        }
     }
     // Q2RTX's pt_roughness_override and pt_metallic_override, after
     // Toksvig's and whether or not there is a normal map
@@ -2185,12 +2209,6 @@ vec4 reflect_material(
     if (replay_surface && gradient_roughness >= 0.0) {
         roughness = gradient_roughness;
     }
-    // CHROME's mirror is a metal whose reflection Q2RTX tints by the base
-    // colour alone, with no Fresnel term (reflect_refract.rgen).
-    bool chrome_mirror = mirror && !black_mirror;
-    if (chrome_mirror) {
-        metallic = 1.0;
-    }
     if (replay_surface) {
         metallic = gradient_material.w;
     }
@@ -2202,20 +2220,14 @@ vec4 reflect_material(
     // the denoiser divides by.
     vec3 base = clamp(diffuse_color, vec3(0.0), vec3(1.0));
     diffuse_color = mix(base * (1.0 - 0.04), vec3(0.0), metallic);
-    if (metallic <= 0.0 && settings.x <= 0.0 && !black_mirror) {
+    if (metallic <= 0.0 && settings.x <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
-    // A screen is a "black mirror" (Q2RTX's reflect_refract.rgen): no
-    // diffuse light, and a reflection weighted 0.05 + 0.95 (1 - n.v)^5,
-    // Schlick's with this f0. Its emission stays.
-    vec3 f0 = black_mirror ? vec3(0.05) : mix(vec3(0.04), base, metallic);
+    vec3 f0 = mix(vec3(0.04), base, metallic);
     float specular_factor = replay_surface ? gradient_specular_factor
-                                          : black_mirror ? 1.0 : mix(settings.x, 1.0, metallic);
+                                          : mix(settings.x, 1.0, metallic);
     surface_f0 = f0;
     surface_specular_factor = specular_factor;
-    if (black_mirror) {
-        diffuse_color = vec3(0.0);
-    }
     float no_v = dot(normal, view);
     if (no_v <= 0.0) {
         return vec4(0.0, 0.0, 0.0, -1.0);
@@ -2260,8 +2272,7 @@ vec4 reflect_material(
     }
     // BRDF times cosine over VNDF density and lobe selection probability.
     float weight = ggx_visibility(no_l, pow(roughness, 4.0)) / specular_pdf;
-    vec3 reflected = chrome_mirror ? base : fresnel(f0, vo_h, specular_factor);
-    bounce = BounceSample(direction, reflected * weight, true, mirror);
+    bounce = BounceSample(direction, fresnel(f0, vo_h, specular_factor) * weight, true);
     return vec4(stored * reflectivity, roughness);
 }
 
@@ -2289,7 +2300,7 @@ void add_indirect_sh(vec3 incoming, vec3 direction, inout vec4 sh, inout vec2 ch
 }
 
 LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_point,
-                              vec3 direction, vec3 normal, vec3 geometric, float distance,
+                              vec3 direction, vec3 normal, vec3 geometric,
                               vec3 color, vec2 primary_x, vec2 primary_y, uint seed, int medium) {
     LightingSample result = LightingSample(vec3(0.0), vec3(0.0), vec4(0.0),
                                            vec2(0.0), vec4(0.0, 0.0, 0.0, -1.0), color);
@@ -2305,7 +2316,7 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     // Q2RTX's direct_lighting.rgen: one light sample a pixel, which the
     // highlight shares where the surface reflects (reflect_material)
     primary_direct_sampled = false;
-    BounceSample first = BounceSample(vec3(0.0), vec3(1.0), false, false);
+    BounceSample first = BounceSample(vec3(0.0), vec3(1.0), false);
     if (SPECULAR_PIPELINE && material_info.y != 0.0) {
         footprint_x = primary_x;
         footprint_y = primary_y;
@@ -2332,10 +2343,9 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
                 first.weight *= 2.0;  // half the rows carry the bounce
             }
         }
-        float mirror_path = first.mirror ? distance : INDIRECT_PATH;
         vec3 incoming = first.weight * bounce_lighting(point, normal, cluster, -direction,
                                                        first.direction, first.specular,
-                                                       result.reflection.w, mirror_path, seed);
+                                                       result.reflection.w, seed);
         if (first.specular) {
             vec3 reflectivity = specular_reflectivity(surface_f0);
             vec3 stored = result.reflection.rgb / reflectivity;
@@ -2373,44 +2383,65 @@ struct SideSample {
 
 // A surface's light along a ray, sampled as the camera's surfaces are.
 SideSample side_surface(int surface, int cluster, vec3 point, vec3 local_point, vec3 direction,
-                        vec3 normal, vec3 geometric, float path, uint seed, int medium) {
+                        vec3 normal, vec3 geometric, uint seed, int medium) {
     vec2 surface_x = footprint_x, surface_y = footprint_y;
     vec3 base = albedo(surface, local_point);
-    vec3 emission = emitted_color(surface, local_point, base)
-                  + shell_emission(base) * (1.0 - surface_metallic(surface, local_point) * 0.9);
+    vec3 emission = visible_emission(surface, local_point, base);
     LightingSample lit = sample_lighting(surface, cluster, point, local_point, direction, normal,
-                                         geometric, path, base, surface_x, surface_y, seed,
+                                         geometric, base, surface_x, surface_y, seed,
                                          medium);
     footprint_x = surface_x;
     footprint_y = surface_y;
     return SideSample(lit.color, finite_light(lit.direct + lit.indirect), finite_light(emission));
 }
 
-// What a reflected ray sees: only the opaque surfaces, and the sky.
-SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint seed) {
-    float distance;
-    vec3 local_point, normal, geometric;
-    int cluster;
-    // a reflection: it sees the player's model, unless from the weapon
-    int surface = trace(origin, direction, 16384.0, CAMERA_MASK | (viewer_mask & VIEWER_MASK),
-                        path, distance, local_point, normal, geometric, cluster);
-    if (surface < 0) {
-        vec3 sky_light = surface == MISS ? sky_with_sun(direction) : vec3(0.0);
-        return SideSample(vec3(0.0), vec3(0.0), sky_light);
-    }
-    vec3 point = origin + direction * distance;
-    SideSample side = side_surface(surface, cluster, point, local_point, direction, normal,
-                                   geometric, path + distance, seed, medium);
-    vec3 through = extinction(medium, distance);
-    side.albedo *= through;
-    side.emission *= through;
-    return side;
-}
-
 // Q2RTX's Fresnel terms for water and glass are Schlick's, from a floor.
 float fresnel(float floor_value, float cosine) {
     float grazing = clamp(1.0 - cosine, 0.0, 1.0);
     return floor_value + (1.0 - floor_value) * grazing * grazing * grazing * grazing * grazing;
+}
+
+vec3 mirror_throughput(int mirror, vec3 base, vec3 direction, vec3 normal) {
+    return mirror == CHROME_MIRROR ? base : vec3(fresnel(0.05, abs(dot(direction, normal))));
+}
+
+// Follow an unsplit side reflection through opaque surfaces, including
+// mirrors within the remaining optical budget.
+SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint seed,
+                       int bounces_left) {
+    vec3 throughput = vec3(1.0);
+    vec3 emission = vec3(0.0);
+    for (int bounce = 0; bounce <= bounces_left; ++bounce) {
+        float distance;
+        vec3 local_point, normal, geometric;
+        int cluster;
+        int surface = trace(origin, direction, 16384.0, CAMERA_MASK | (viewer_mask & VIEWER_MASK),
+                            path, distance, local_point, normal, geometric, cluster);
+        if (surface < 0) {
+            if (surface == MISS) {
+                emission += throughput * sky_with_sun(direction);
+            }
+            break;
+        }
+        throughput *= extinction(medium, distance);
+        vec3 point = origin + direction * distance;
+        vec2 camera_uv;
+        int camera = monitor_camera(surface, local_point, camera_uv);
+        int mirror = optical_mirror(surface, local_point, camera);
+        if (mirror == 0) {
+            SideSample side = side_surface(surface, cluster, point, local_point, direction,
+                                           normal, geometric, seed, medium);
+            return SideSample(side.albedo * throughput, side.lighting,
+                              emission + throughput * side.emission);
+        }
+        vec3 base = albedo(surface, local_point);
+        emission += throughput * visible_emission(surface, local_point, base);
+        throughput *= mirror_throughput(mirror, base, direction, normal);
+        direction = reflect(direction, normal);
+        path += distance;
+        origin = point;
+    }
+    return SideSample(vec3(0.0), vec3(0.0), emission);
 }
 
 // Q2RTX's thin glass and TRANS walls: refract into the surface by its
@@ -2451,7 +2482,8 @@ struct CameraPath {
 // weight; without the checkerboard the screen is the side sample. True if
 // the path goes on from the camera.
 bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_point,
-                  vec3 normal, vec3 geometric, int camera, vec2 camera_uv, uint seed) {
+                  vec3 normal, vec3 geometric, int camera, vec2 camera_uv, int mirror,
+                  uint seed, int bounces_left) {
     if (path.split) {
         return false;  // the path split already, on glass or another monitor
     }
@@ -2464,11 +2496,18 @@ bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_po
     if (path.field == EVEN_FIELD) {
         path.throughput *= 2.0;
     } else {
-        path.side = side_surface(surface, cluster, path.origin, local_point, path.direction,
-                                 normal, geometric, path.travelled, seed ^ 0x9e3779b9u,
-                                 path.medium);
-        path.side_traced = true;
         path.side_weight = path.throughput;
+        if (mirror != 0) {
+            path.side_weight *= mirror_throughput(mirror, albedo(surface, local_point),
+                                                  path.direction, normal);
+            path.side = traced_side(path.origin, reflect(path.direction, normal),
+                                    path.travelled, path.medium, seed ^ 0x9e3779b9u,
+                                    bounces_left);
+        } else {
+            path.side = side_surface(surface, cluster, path.origin, local_point, path.direction,
+                                     normal, geometric, seed ^ 0x9e3779b9u, path.medium);
+        }
+        path.side_traced = true;
     }
     path.origin = cameras[4 * camera].xyz;
     path.direction = normalize(cameras[4 * camera + 1].xyz + cameras[4 * camera + 2].xyz
@@ -2480,7 +2519,7 @@ bool pass_monitor(inout CameraPath path, int surface, int cluster, vec3 local_po
 // Follow the path through one transparent surface: true if it goes on,
 // false if the surface is to be shaded as an ordinary one.
 bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 local_point,
-                      vec3 normal, vec3 geometric, uint seed) {
+                      vec3 normal, vec3 geometric, uint seed, int bounces_left) {
     vec3 point = path.origin;  // the caller moves it to the hit
     int code = transparency_code(surface);
     int kind = code & 7;
@@ -2507,8 +2546,7 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
                 path.throughput *= 2.0 * (1.0 - alpha);
             } else {
                 path.side = side_surface(surface, cluster, point, local_point, direction,
-                                         normal, geometric, path.travelled, seed ^ 0x9e3779b9u,
-                                         path.medium);
+                                         normal, geometric, seed ^ 0x9e3779b9u, path.medium);
                 path.side_traced = true;
                 path.side_weight = path.throughput * alpha;
                 path.throughput *= 1.0 - alpha;
@@ -2583,7 +2621,7 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
             path.side_weight = path.throughput * factor;
             vec2 surface_x = footprint_x, surface_y = footprint_y;
             path.side = traced_side(point, reflected, path.travelled, path.medium,
-                                    seed ^ 0x9e3779b9u);
+                                    seed ^ 0x9e3779b9u, bounces_left);
             // The caller still needs this surface's footprint for its emission.
             footprint_x = surface_x;
             footprint_y = surface_y;
@@ -3051,6 +3089,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         ray_tmin *= VIEW_WEAPON_SCALE;
     }
     int bounce = 0;
+    int mirror = 0;
     // the throughput at the start of the last segment, for the god rays
     vec3 segment_throughput = path.throughput;
     // The effects along the path's segments, nearest first, each
@@ -3076,26 +3115,35 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         int camera = monitor_camera(surface, local_point, camera_uv);
         int kind = transparency_code(surface) & 7;
         bool translucent = is_translucent(kind, hit_alpha);
+        mirror = translucent ? 0 : optical_mirror(surface, local_point, camera);
         if (bounce >= bounces
-                || (kind == TRANSPARENCY_NONE && !translucent && camera < 0)) {
+                || (kind == TRANSPARENCY_NONE && !translucent && camera < 0 && mirror == 0)) {
             break;
         }
         vec3 from = path.origin;
         vec3 from_direction = path.direction;
         path.origin += path.direction * distance;
         vec3 throughput_before = path.throughput;
+        int bounces_left = bounces - bounce - 1;
         bool goes_on = camera >= 0
-            ? pass_monitor(path, surface, cluster, local_point, normal, geometric, camera,
-                           camera_uv, seed)
-            : pass_transparent(path, surface, cluster, local_point, normal, geometric, seed);
+            && pass_monitor(path, surface, cluster, local_point, normal, geometric, camera,
+                            camera_uv, mirror, seed, bounces_left);
+        if (!goes_on && mirror != 0) {
+            vec3 base = albedo(surface, local_point);
+            passed_emission += throughput_before * visible_emission(surface, local_point, base);
+            path.throughput *= mirror_throughput(mirror, base, from_direction, normal);
+            path.direction = reflect(from_direction, normal);
+            goes_on = true;
+        } else if (camera < 0) {
+            goes_on = pass_transparent(path, surface, cluster, local_point, normal, geometric,
+                                       seed, bounces_left);
+        }
         if (!goes_on) {
             path.origin = from;  // the surface is shaded where the ray met it
             break;
         }
-        if (camera < 0) {
-            // A translucent face's light is weighed by its field's share,
-            // glass's and water's before their Fresnel split; a monitor
-            // showing a camera gives none, as Q2RTX's.
+        if (camera < 0 && mirror == 0) {
+            // A translucent face keeps the emission from its checkerboard field.
             passed_emission += emitted_color(surface, local_point, albedo(surface, local_point))
                                * (translucent ? path.throughput : throughput_before);
         }
@@ -3165,29 +3213,31 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         // be: along the camera ray, at the path's length, as Q2RTX does for
         // a flat mirror.
         guide = vec4(geometric, path.travelled);
-        // Q2RTX's primary rays dim a metal's shell
-        emission = (emitted_color(surface, local_point, color)
-                    + shell_emission(color) * (1.0 - surface_metallic(surface, local_point) * 0.9))
-                   * path.throughput;
+        emission = visible_emission(surface, local_point, color) * path.throughput;
         // A light at the preview camera keeps dark areas readable.
         lamp = up.w * 0.85 * max(dot(normal, -direction), 0.0)
                    / (1.0 + path.travelled * path.travelled / (192.0 * 192.0));
         if (replay_surface) {
             base_color = gradient_material.rgb;
         }
-        LightingSample sample_value = sample_lighting(surface, cluster, point, local_point,
-            direction, normal, geometric, path.travelled, base_color, primary_x, primary_y, seed,
-            path.medium);
-        lighting = sample_value.direct;
-        color = sample_value.color * path.throughput;
-        reflection = sample_value.reflection;
-        reflection.rgb *= path.throughput;
-        if (denoise) {
-            indirect_sh = sample_value.indirect_sh;
-            indirect_chroma = sample_value.indirect_chroma;
-            depth_scale = fwidth_depth(direction, geometric, path.travelled);
+        if (mirror == 0) {
+            LightingSample sample_value = sample_lighting(surface, cluster, point, local_point,
+                direction, normal, geometric, base_color, primary_x, primary_y, seed, path.medium);
+            lighting = sample_value.direct;
+            color = sample_value.color * path.throughput;
+            reflection = sample_value.reflection;
+            reflection.rgb *= path.throughput;
+            if (denoise) {
+                indirect_sh = sample_value.indirect_sh;
+                indirect_chroma = sample_value.indirect_chroma;
+            } else {
+                lighting = finite_light(lighting + sample_value.indirect);
+            }
         } else {
-            lighting = finite_light(lighting + sample_value.indirect);
+            color = vec3(0.0);
+        }
+        if (denoise) {
+            depth_scale = fwidth_depth(direction, geometric, path.travelled);
         }
     }
     emission += passed_emission;
