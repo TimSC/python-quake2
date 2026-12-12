@@ -307,6 +307,42 @@ done
 
 ## Progress
 
+- **Texture filtering along the optical path.** The atlas sampler uses up
+  to 16 anisotropic taps. At reflected and refracted hits, the camera
+  pixel's ray cone grows with total path length. Its intersection with
+  the hit plane gives elliptical texture gradients in that instance's
+  local UV space, with the same LOD bias as the primary view. This
+  applies before reading normal maps and material textures, including
+  in the side reflection used with the denoiser off and in perfect
+  mirror reflections. Regular indirect hits still sample fixed mips.
+  Material bump scales extrapolate above 1, including the global
+  `pt_bump_scale` multiplier and glass's 0.2 factor. A windowless GPU
+  probe verified circular and grazing footprints, preservation of a
+  one-texel stripe at 16:1, and the mapped normal at bump scales 1 and 2.5.
+  Fixed DataRTX views exercised glass and water in `base3` and the
+  `cgrbase1_1` mirror material in `base1`.
+  The repeated windowed `demo1.dm2` timedemos at 640×400 with vsync off
+  measured 131.7–134.2 fps before and 132.2–133.3 fps after on the RTX
+  3090. Pytest, strict `q2data` mypy, Ruff and the C harnesses passed.
+- **Indirect lobe selection and shadow rays.** The first bounce selects one
+  GGX specular or diffuse ray, with probability 1 for low-roughness pure
+  metals and 0.5 for other reflective materials. Each lobe's throughput
+  includes the reciprocal of its selection probability. At half resolution
+  the first bounce is diffuse. A second bounce continues that path as a
+  diffuse ray and keeps the first bounce's denoiser channel. The denoised
+  diffuse sample follows Q2RTX's uniformish hemisphere about the geometric
+  normal and goes into the SH without cosine compensation. Regular bounce
+  hits read the base color from mip 2. Bounce queries see sky and portal
+  triangles, with the actual portal triangle used for specular MIS. True
+  misses contribute zero. Polygon, dynamic and sun shadows use Q2RTX's
+  0.01-unit offsets toward the viewer and short of the light.
+  Stock `demo1.dm2` at 640×400 with vsync off measured 111.9 fps before
+  and 117.4 fps after on the RTX 3090. Captured `base1` with DataRTX and
+  the media pack at 0.5, 1 and 2 bounces. A windowless Vulkan fixture
+  confirmed zero diffuse contribution through a gap or a sky light with
+  analytic sampling disabled, and a nonzero contribution from ordinary sky.
+  The Vulkan cinematic smoke test, pytest, strict `q2data` mypy, Ruff and
+  the Yamagi collision, movement and random-number harnesses passed.
 - **UI texture filtering.** `vkpt` supports Q2RTX's archived
   `pt_bilerp_chars` and `pt_bilerp_pics`. Both default to 0 (nearest);
   set either to 1 for bilinear filtering of console characters or pictures
@@ -2584,9 +2620,8 @@ done
     Q2RTX's (94.6 against 67.9, linear) and its sunlight 1.07 times;
     smooth metal (metal 1, roughness 0.1) is 1.36 times Q2RTX's (the wall
     19.5 against 14.3), and the grill's left highlight is half Q2RTX's
-    (5.2 against 11.7). Q2RTX's indirect pass traces one ray, specular or
-    diffuse by `specular_pdf`; the port traces the specular ray and the
-    diffuse rays apart. The port's emissive
+    (5.2 against 11.7). These measurements predate the port's switch to
+    Q2RTX's single-ray lobe selection. The port's emissive
     radiance is clipped at 32 (`world.py`), which Q2RTX's
     `compute_emissive` isn't; base1 has no light that bright.
 - **Differences from Q2RTX (audit, 2026-12-12).** Every known way `vkpt`
@@ -2603,9 +2638,10 @@ done
       roughness 0.1, the sun alone, base1's studded start wall is 38.9
       against Q2RTX's 24.6 (linear; 52.2 before the camera footprint fix
       below), with 4974 lit pixels against 4004. It is equal with
-      `pt_bump_scale 0`, so it comes from the normal-mapped normals. Left
-      to check: the anisotropic footprint (below), and the hardware
-      sampler's level of detail against `texture_footprint`'s.
+      `pt_bump_scale 0`, so it comes from the normal-mapped normals.
+      Measurements predate the 16× filtering change. The hardware
+      sampler's level of detail still needs comparison with
+      `texture_footprint`'s.
     - **check** The crate grill's left highlight is half Q2RTX's (5.2
       against 11.7, sRGB means at fixed exposure).
     - **check** The metal band's bounce light, 1.4 times Q2RTX's (94.6
@@ -2615,27 +2651,12 @@ done
     - **check** base3's glass screens (`+0comp10_1`) let more of the room
       through, with a grey band along their top.
   - *Path tracing.*
-    - **do** The indirect pass (`shader/indirect_lighting.rgen`) traces
-      one ray per bounce: specular with `specular_pdf` (1 for a metal
-      below the fake-specular threshold, else 0.5; throughput
-      `G1(NoL) * F / specular_pdf`), otherwise diffuse (throughput
-      `(1 - F) / (1 - specular_pdf)`). `sample_lighting` traces the
-      reflected ray and two or four diffuse rays apart.
-    - **do** Q2RTX's diffuse bounce, with the denoiser on, samples the
-      "uniformish" hemisphere about the geometric normal
-      (`sample_cos_hemisphere_multi(..., HEMISPHERE_UNIFORMISH)`) and
-      encodes it in its SH without a cosine correction. `world.comp`
-      samples the cosine lobe about the shading normal.
-    - **do** A bounce ray that hits no geometry at all adds nothing in
-      Q2RTX. `bounce_lighting` and `reflected_lighting` take a miss as the
-      sky (crossing no sky light: the plain sky). These differ only where
-      a ray leaves the map through no sky surface.
-    - **do** A bounce hit's material: Q2RTX reads the base colour at mip
-      2 (`indirect_lighting.rgen`); the port uses its ray cone.
-    - **do** Shadow rays (`get_shadow_ray`) start 0.01 units back
-      towards the viewer and stop 0.01 short of the light. The port's
-      start 0.125 off the surface along its normal and stop 0.25 short,
-      and count a light within 0.5 as shadowed.
+    - **done** The indirect pass selects a single diffuse or specular lobe per
+      first bounce and weights it by the selection probability. Diffuse SH
+      uses the geometric normal and Q2RTX's uniformish hemisphere.
+      Bounce hits sample base color at mip 2. Sky triangles contribute
+      separately from true misses, which add no light. Light shadow rays
+      step 0.01 toward the viewer and end 0.01 short of the light.
     - **check** Shadow rays in Q2RTX run the masked any-hit test
       (`pt_logic_masked`, for `texture_mask` materials); the port's are
       opaque. No `.mat` in the pack uses `texture_mask` (below).
@@ -2645,22 +2666,14 @@ done
     - **do** The emissive radiance of a BSP light is `value * 0.001`
       (`compute_emissive`, `pt_bsp_radiance_scale`); `world.py` clips it
       at 32 and has no `pt_bsp_radiance_scale` cvar.
-    - **do** A material's `bump_scale` above 1: Q2RTX extrapolates
-      (`mix(geo_normal, normal, bump_scale)`); `mapped_normal` clamps it
-      at 1. No shipped material is above 1.
     - **do** The surface-light cvars: `pt_enable_surface_lights`,
       `pt_enable_surface_lights_warp`, `pt_surface_lights_threshold`,
       `pt_surface_lights_fake_emissive_algo` (`material.c`,
       `MAT_SynthesizeEmissive`); the port's synthesized emissive uses
       the defaults with no cvars.
   - *Textures.*
-    - **do** Anisotropy: Q2RTX's sampler allows 16 taps
-      (`textures.c`); `texture_footprint` stops at 4
-      (`MAX_ANISOTROPY`).
-    - **do** Surfaces seen through glass, water or a mirror take their
-      normal map, and textures, at the ray cone's isotropic footprint;
-      Q2RTX's `reflect_refract.rgen` gives them anisotropic gradients
-      (`compute_anisotropic_texture_gradients`), as its primary rays.
+    - **done** 16× anisotropy, projected texture gradients behind reflective
+      and refractive surfaces, and material bump scales above 1 (see above).
   - *Denoiser and history.*
     - **do** Gradient samples: Q2RTX's `asvgf_gradient_reproject.comp`
       copies the previous frame's normal, base colour and metallic. The

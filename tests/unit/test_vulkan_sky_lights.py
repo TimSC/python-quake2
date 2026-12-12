@@ -1,6 +1,8 @@
 """Sky portal lights: the map's sky file, the surfaces it admits, and their
 place in the per-cluster light lists."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -9,10 +11,17 @@ from q2data.errors import FormatError
 from quake2.client.renderer.vulkan.light_lists import build_light_lists
 from quake2.client.renderer.vulkan.mesh import face_ring, world_mesh
 from quake2.client.renderer.vulkan.sky_lights import (
+    bounce_sky_geometry,
     load_sky_clusters,
     load_sky_obj,
     portal_lights,
     sky_file_name,
+)
+from quake2.client.renderer.vulkan.world import (
+    BOUNCE_SKY_MASK,
+    SKY_INSTANCE,
+    SKY_LIGHT_INDEX_SHIFT,
+    SKY_LIGHT_INSTANCE,
 )
 from tests.q2data.builders import box_room
 
@@ -107,8 +116,24 @@ def test_portal_lights_take_the_triangles_of_a_listed_sky_surface() -> None:
 
 def test_portal_lights_ignore_a_sky_surface_in_no_listed_cluster() -> None:
     portals = portal_lights(_sky_room(), (7, 8))
-
     assert not len(portals.vertices)
+
+
+def test_bounce_sky_keeps_surfaces_that_are_not_analytic_lights() -> None:
+    ordinary, lights = bounce_sky_geometry(_sky_room(), (7, 8))
+    assert ordinary.shape == (2, 3, 3)
+    assert not len(lights.vertices)
+    ordinary, lights = bounce_sky_geometry(_sky_room(), (0,))
+    assert not len(ordinary)
+    assert lights.vertices.shape == (2, 3, 3)
+
+
+def test_bounce_sky_instances_match_the_shader_layout() -> None:
+    source = Path("quake2/client/renderer/vulkan/shaders/world.comp").read_text()
+    assert f"const uint BOUNCE_SKY_MASK = {BOUNCE_SKY_MASK:#04x}u;" in source
+    assert f"const uint SKY_INSTANCE = {SKY_INSTANCE}u;" in source
+    assert f"const uint SKY_LIGHT_INSTANCE = {SKY_LIGHT_INSTANCE}u;" in source
+    assert f"const uint SKY_LIGHT_INDEX_SHIFT = {SKY_LIGHT_INDEX_SHIFT}u;" in source
 
 
 def test_portal_lights_keep_out_faces_that_are_not_sky() -> None:

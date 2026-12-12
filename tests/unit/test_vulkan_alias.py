@@ -79,7 +79,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
     triangles = np.asarray(fan_strip_triangles(model.glcmds_counts)).reshape(-1, 3)
     positions = pose_points(pose)
     points = positions[model.glcmds_xyz[triangles]]
-    material = Material(base_factor=2.0, bump_scale=0.5, emissive_factor=0.2)
+    material = Material(base_factor=2.0, bump_scale=2.5, emissive_factor=0.2)
     texture = AliasTexture((87, 16, 32), (200, 16, 8), (300, 16, 8), material)
     for stride in (8, 9):
         records = np.frombuffer(alias_surfaces(pose, texture, stride), "<f4")
@@ -98,7 +98,7 @@ def test_traced_alias_surfaces_keep_command_uvs_and_texture_layout() -> None:
         np.testing.assert_array_equal(
             records[:, 5, :3].view("<u4"), np.tile([300, 16, 8], (len(records), 1))
         )
-        np.testing.assert_allclose(records[:, 5, 3], 0.5)
+        np.testing.assert_allclose(records[:, 5, 3], material.bump_scale)
         np.testing.assert_allclose(np.linalg.norm(records[:, 0, :3], axis=1), 1)
         # the cube's vertices have normals of their own: each corner's is set
         assert np.all(records[:, stride - 2, :3].view("<u4") != 0)

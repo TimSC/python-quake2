@@ -441,6 +441,8 @@ float accumulate_history(uint index, uvec2 size, vec3 point, bool moved, vec4 gu
 
 const int MISS = -1;
 const int SHADOW_ONLY_HIT = -2;
+const int SKY_HIT = -3;
+const int SKY_LIGHT_HIT = -4;
 // alias.py's SURFACE_ROWS; the stock records leave out the specular row.
 // The last two rows are the vertex normals and the vertex tangents.
 const int SURFACE_VECTORS = SPECULAR_PIPELINE ? 9 : 8;
@@ -484,7 +486,6 @@ uint hit_shell = 0u;
 // skip its thin parts
 const float VIEW_WEAPON_SCALE = 0.25;
 // how far rays start off the surface they leave, and their tmin
-float ray_bias = 0.125;
 float ray_tmin = 0.05;
 // The player's own model (alias.py's VIEWER_MASK): Q2RTX's
 // AS_FLAG_VIEWER_MODELS, seen by the world's shadow and bounce rays and by
@@ -495,6 +496,11 @@ const uint VIEWER_MASK = 0x20u;
 // first_person_model)
 uint viewer_mask = VIEWER_MASK;
 const uint TRANSPARENT_MASK = 0x04u;
+const uint BOUNCE_SKY_MASK = 0x40u;
+const uint SKY_INSTANCE = 4u;
+const uint SKY_LIGHT_INSTANCE = 8u;
+const uint SKY_LIGHT_INDEX_SHIFT = 4u;
+int hit_sky_light = 0;
 // The particles' instance (effects.py's EFFECTS_MASK): Q2RTX's
 // AS_FLAG_EFFECTS, seen only by trace_effects.
 const uint EFFECTS_MASK = 0x10u;
@@ -588,17 +594,11 @@ vec2 material_uv(int surface, vec3 point) {
 // down to 1x1 (atlas_texels in world.py). A hit's footprint is how the
 // texture coordinates (in texture repeats) change across it: from the camera
 // ray's differentials for the first hit, and from a ray cone for the others.
-const float MAX_ANISOTROPY = 4.0;
+const float MAX_ANISOTROPY = 16.0;
 vec2 footprint_x = vec2(0.0);
 vec2 footprint_y = vec2(0.0);
-float cone_width = 0.0;   // the next traced ray's cone: its width at the origin
-float cone_spread = 0.0;  // and its growth per unit of distance
+float camera_cone_angle = 0.0;  // sine of the camera pixel's half cone angle
 mat3 hit_to_local = mat3(1.0);  // the last hit's instance coordinates from the world's
-// The last hit's shading normal before its normal map, in its instance's
-// coordinates, and whether trace turned its normals to face the ray
-// (camera_normal maps it again).
-vec3 hit_shading = vec3(0.0, 0.0, 1.0);
-bool hit_turned = false;
 
 uvec2 mip_size(uvec2 size) {
     return max(size >> 1u, uvec2(1u));
@@ -740,43 +740,47 @@ vec3 water_normal(int surface, vec3 geometric, vec3 point, bool flowing) {
     return mix(n, -n, lessThan(geometric, vec3(0.0)));
 }
 
-// An isotropic footprint of a cone width wide, met at cosine, on a surface
-// with a local normal.
-void cone_footprint(int surface, vec3 local_normal, float width, float cosine) {
-    vec3 axis = abs(local_normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
-    vec3 first = normalize(cross(axis, local_normal));
-    vec3 second = cross(local_normal, first);
-    float stretch = width / sqrt(max(cosine, 0.05));
-    vec3 u = triangles[surface + 1].xyz;
-    vec3 v = triangles[surface + 2].xyz;
-    footprint_x = vec2(dot(u, first), dot(v, first)) * stretch;
-    footprint_y = vec2(dot(u, second), dot(v, second)) * stretch;
+// The cone intersects a surface in an ellipse. Its long axis lies in
+// the plane of incidence and stretches towards grazing angles. A
+// head-on ray makes a circle, so either tangent axis can start the basis.
+mat2x3 cone_axes(vec3 direction, vec3 normal, float radius) {
+    vec3 major = direction - dot(normal, direction) * normal;
+    float length_squared = dot(major, major);
+    major = length_squared > 1e-12 ? major * inversesqrt(length_squared)
+                                    : frisvad_basis(normal)[0];
+    vec3 minor = cross(normal, major);
+    float foreshortening = max(abs(dot(normal, direction)), 1e-4);
+    return mat2x3(major * (radius / foreshortening), minor * radius);
 }
 
-// The camera ray's footprint: how the hit moves on its plane from one pixel
-// to the next (ray differentials), for the unnormalized ray direction.
-// The camera ray's change across a pixel, right and down (camera_ray's).
-vec3 camera_step_x = vec3(0.0);
-vec3 camera_step_y = vec3(0.0);
-
-void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric, uvec2 size) {
-    float facing = dot(geometric, ray);
-    if (abs(facing) < 1e-6) {
-        return;
-    }
-    float along = distance / length(ray);
-    vec3 step_x = camera_step_x;
-    vec3 step_y = camera_step_y;
-    vec3 moved_x = hit_to_local * (along * (step_x - ray * (dot(geometric, step_x) / facing)));
-    vec3 moved_y = hit_to_local * (along * (step_y - ray * (dot(geometric, step_y) / facing)));
+// The triangle records already contain the local-space UV gradients. Map
+// the world-space footprint axes into that instance's coordinate system.
+void set_texture_footprint(int surface, mat2x3 axes) {
+    vec3 moved_x = hit_to_local * axes[0];
+    vec3 moved_y = hit_to_local * axes[1];
     vec3 u = triangles[surface + 1].xyz;
     vec3 v = triangles[surface + 2].xyz;
-    // Q2RTX's pt_texture_lod_bias, as a scale (2 to the bias): it includes
-    // a mip down for each halving of the traced size where TAAU or FSR
-    // upscales it, so the textures are as sharp as the output's pixels
+    // pt_texture_lod_bias includes the scale adjustment for TAAU or FSR.
     float lod_scale = scaling[1].w;
     footprint_x = vec2(dot(u, moved_x), dot(v, moved_x)) * lod_scale;
     footprint_y = vec2(dot(u, moved_y), dot(v, moved_y)) * lod_scale;
+}
+
+// The camera rays have explicit differentials in screen X and Y.
+vec3 camera_step_x = vec3(0.0);
+vec3 camera_step_y = vec3(0.0);
+
+void camera_footprint(int surface, vec3 ray, float distance, vec3 geometric) {
+    float facing = dot(geometric, ray);
+    if (abs(facing) < 1e-6) {
+        set_texture_footprint(surface, cone_axes(normalize(ray), geometric,
+                                                  distance * camera_cone_angle));
+        return;
+    }
+    float along = distance / length(ray);
+    vec3 moved_x = along * (camera_step_x - ray * (dot(geometric, camera_step_x) / facing));
+    vec3 moved_y = along * (camera_step_y - ray * (dot(geometric, camera_step_y) / facing));
+    set_texture_footprint(surface, mat2x3(moved_x, moved_y));
 }
 
 vec3 octahedral_normal(uint word);
@@ -801,7 +805,7 @@ vec3 mapped_normal(int surface, vec3 local_point, vec3 geometric, vec2 barycentr
         return geometric;
     }
     // Q2RTX softens glass's bumps; pt_bump_scale scales all of them
-    float bump = min(descriptor.w, 1.0) * lighting_switches[0].w
+    float bump = descriptor.w * lighting_switches[0].w
                * ((transparency_code(surface) & 7) == TRANSPARENCY_GLASS ? 0.2 : 1.0);
     vec3 texel = texture_footprint(layout_data, material_uv(surface, local_point), false).rgb;
 
@@ -872,8 +876,16 @@ vec3 vertex_normal(int surface, vec2 barycentrics, vec3 flat_normal) {
     return dot(blended, flat_normal) < 0.0 ? -blended : blended;
 }
 
-int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distance,
+// Primary hits use camera differentials. Reflected and refracted paths
+// carry the distance travelled before this segment. Regular indirect hits
+// use their fixed mip selection and need no texture footprint.
+const float CAMERA_PATH = -1.0;
+const float INDIRECT_PATH = -2.0;
+
+int trace(vec3 origin, vec3 ray, float limit, uint mask, float optical_path, out float distance,
           out vec3 local_point, out vec3 normal, out vec3 geometric, out int cluster) {
+    bool primary = optical_path == CAMERA_PATH;
+    vec3 direction = primary ? normalize(ray) : ray;
     cluster = -1;
     rayQueryEXT query;
     // The camera's, reflected, refracted and bounce rays pass through back
@@ -882,7 +894,7 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     // flags (alias.py's alias_facing).
     rayQueryInitializeEXT(query, scene,
                           gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, mask,
-                          origin, ray_tmin, direction, limit);
+                          origin, (mask & BOUNCE_SKY_MASK) != 0u ? 0.0 : ray_tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -890,14 +902,22 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     }
     distance = rayQueryGetIntersectionTEXT(query, true);
     int instance_offset = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
+    uint instance_flags =
+        rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true);
     if (instance_offset == SHADOW_ONLY_INSTANCE) {
+        if ((instance_flags & SKY_INSTANCE) != 0u) {
+            return SKY_HIT;
+        }
+        if ((instance_flags & SKY_LIGHT_INSTANCE) != 0u) {
+            hit_sky_light = int((instance_flags >> SKY_LIGHT_INDEX_SHIFT)
+                                + rayQueryGetIntersectionPrimitiveIndexEXT(query, true));
+            return SKY_LIGHT_HIT;
+        }
         return SHADOW_ONLY_HIT;
     }
     int surface = (instance_offset + rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * SURFACE_VECTORS;
     int instance_id = rayQueryGetIntersectionInstanceIdEXT(query, true);
     hit_instance = instance_id;
-    uint instance_flags =
-        rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(query, true);
     hit_weapon = (instance_flags & INSTANCE_WEAPON) != 0u;
     hit_alpha = instance_alpha(instance_flags);
     hit_shell = (instance_flags >> SHELL_SHIFT) & 255u;
@@ -921,16 +941,19 @@ int trace(vec3 origin, vec3 direction, float limit, uint mask, out float distanc
     // the instances only turn and move (no scale): the inverse is the transpose
     hit_to_local = transpose(transform);
     geometric = transform * local_geometric;
-    cone_footprint(surface, local_geometric, cone_width + cone_spread * distance,
-                   abs(dot(geometric, direction)));
+    if (primary) {
+        camera_footprint(surface, ray, distance, geometric);
+    } else if (optical_path >= 0.0) {
+        float radius = (optical_path + distance) * camera_cone_angle;
+        set_texture_footprint(surface, cone_axes(direction, geometric, radius));
+    }
     vec2 barycentrics = rayQueryGetIntersectionBarycentricsEXT(query, true);
     hit_primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
     hit_barycentrics = barycentrics;
     vec3 local_shading = vertex_normal(surface, barycentrics, local_geometric);
-    hit_shading = local_shading;
-    normal = transform * mapped_normal(surface, local_point, local_shading, barycentrics);
-    hit_turned = dot(geometric, direction) > 0.0;
-    if (hit_turned) {
+    normal = transform * (optical_path == INDIRECT_PATH ? local_shading
+                        : mapped_normal(surface, local_point, local_shading, barycentrics));
+    if (dot(geometric, direction) > 0.0) {
         geometric = -geometric;
         normal = -normal;
     }
@@ -970,13 +993,32 @@ vec3 previous_position(int instance, int primitive, vec2 barycentrics, vec3 poin
     return vec3(dot(x, homogeneous), dot(y, homogeneous), dot(z, homogeneous));
 }
 
-bool occluded(vec3 origin, vec3 direction, float limit) {
+bool occluded(vec3 origin, vec3 direction, float limit, float tmin) {
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          0x02u | viewer_mask, origin, ray_tmin, direction, limit);
+                          0x02u | viewer_mask, origin, tmin, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
     return rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Q2RTX's get_shadow_ray starts towards the viewer and aims from that
+// offset directly at the light, stopping just before its surface.
+struct ShadowRay {
+    vec3 origin;
+    vec3 direction;
+    float limit;
+};
+
+ShadowRay shadow_ray(vec3 point, vec3 view, vec3 target) {
+    vec3 origin = point + 0.01 * view;
+    vec3 offset = target - origin;
+    float distance = length(offset);
+    return ShadowRay(origin, offset / max(distance, 1e-8), distance - 0.01);
+}
+
+bool shadowed(ShadowRay ray) {
+    return ray.limit > 0.0 && occluded(ray.origin, ray.direction, ray.limit, 0.0);
 }
 
 // Q2RTX's trace_caustic_ray (pt_caustics): the light the first water,
@@ -992,17 +1034,17 @@ const int NO_CAUSTICS = -1;
 int caustics_medium = NO_CAUSTICS;
 
 vec3 caustics(vec3 origin, vec3 direction, float limit) {
-    if (caustics_medium == NO_CAUSTICS) {
+    if (caustics_medium == NO_CAUSTICS || limit <= 0.0) {
         return vec3(1.0);
     }
     int medium = caustics_medium;
     rayQueryEXT query;
     rayQueryInitializeEXT(query, scene,
                           gl_RayFlagsOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT,
-                          TRANSPARENT_MASK, origin, ray_tmin, direction, limit);
+                          TRANSPARENT_MASK, origin, 0.0, direction, limit);
     while (rayQueryProceedEXT(query)) {
     }
-    float extinction_distance = limit - ray_tmin;
+    float extinction_distance = limit;
     vec3 throughput = vec3(1.0);
     if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
         float distance = rayQueryGetIntersectionTEXT(query, true);
@@ -1091,7 +1133,20 @@ vec3 albedo(int surface, vec3 point) {
                  * material.w, vec3(0.0), vec3(1.0));
 }
 
-vec3 emitted_color(int surface, vec3 point, vec3 base) {
+vec3 color_at_mip(uvec3 layout_data, vec2 uv, float mip) {
+    return view_settings.x == TEXTURE_NEAREST ? nearest(layout_data, uv, true).rgb
+                                             : texture_lod(layout_data, uv, mip, true).rgb;
+}
+
+// Q2RTX samples indirect-hit base color two mip levels down.
+vec3 bounce_albedo(int surface, vec3 point) {
+    vec4 material = triangles[surface + 3];
+    uvec3 layout_data = floatBitsToUint(material.xyz);
+    vec2 uv = material_uv(surface, point);
+    return clamp(color_at_mip(layout_data, uv, 2.0) * material.w, vec3(0.0), vec3(1.0));
+}
+
+vec3 surface_emission(int surface, vec3 point, vec3 base, float mip) {
     // a transparent surface's is in its vertex normals' row (world.py's
     // SurfaceMaterials.rows)
     float power = triangles[surface].w;
@@ -1109,9 +1164,16 @@ vec3 emitted_color(int surface, vec3 point, vec3 base) {
         power *= light_styles[style / 4][style % 4];
     }
     uvec3 light_map = floatBitsToUint(emissive.xyz);
-    vec3 color = light_map.y == 0u ? base : max(vec3(0.0),
-        texture_color(light_map, material_uv(surface, point)) - vec3(0.001));
-    return color * power;
+    if (light_map.y == 0u) {
+        return base * power;
+    }
+    vec2 uv = material_uv(surface, point);
+    vec3 color = mip < 0.0 ? texture_color(light_map, uv) : color_at_mip(light_map, uv, mip);
+    return max(vec3(0.0), color - vec3(0.001)) * power;
+}
+
+vec3 emitted_color(int surface, vec3 point, vec3 base) {
+    return surface_emission(surface, point, base, -1.0);
 }
 
 // The luminance the tone curve adapted to last frame (Q2RTX's
@@ -1212,14 +1274,12 @@ float sample_random(inout uint seed) {
     return min((value * 255.0 + step) / 256.0, 0.99999994);
 }
 
-vec3 cosine_direction(vec3 normal, inout uint seed) {
-    vec3 axis = abs(normal.z) < 0.99 ? vec3(0, 0, 1) : vec3(0, 1, 0);
-    vec3 tangent = normalize(cross(axis, normal));
-    float radius = sqrt(sample_random(seed));
+vec3 diffuse_bounce_direction(vec3 normal, bool uniformish, inout uint seed) {
     float phi = 6.2831853 * sample_random(seed);
-    return tangent * (radius * cos(phi))
-         + cross(normal, tangent) * (radius * sin(phi))
-         + normal * sqrt(1.0 - radius * radius);
+    float radius = pow(sample_random(seed), uniformish ? 0.4 : 0.5);
+    return normalize(frisvad_basis(normal)
+                     * vec3(radius * cos(phi), sqrt(max(0.0, 1.0 - radius * radius)),
+                            radius * sin(phi)));
 }
 
 vec3 sky(vec3 direction) {
@@ -1299,7 +1359,8 @@ vec3 sky_with_sun(vec3 direction) {
 
 // A direction to a random point on the sun's disk, if the sun shines on the
 // point from there.
-bool sun_sample(vec3 point, vec3 normal, vec3 geometric, inout uint seed, out vec3 direction) {
+bool sun_sample(vec3 point, vec3 normal, vec3 geometric, vec3 view, inout uint seed,
+                out vec3 direction, out ShadowRay ray) {
     direction = normal;
     if (sun_direction_radius.w == 0.0) {
         return false;
@@ -1312,19 +1373,20 @@ bool sun_sample(vec3 point, vec3 normal, vec3 geometric, inout uint seed, out ve
     vec3 tangent = normalize(cross(axis, center));
     direction = center * cos_theta + radius *
                 (tangent * cos(phi) + cross(center, tangent) * sin(phi));
-    return dot(normal, direction) > 0.0 && dot(geometric, direction) > 0.0 &&
-           !occluded(point + geometric * ray_bias, direction, 16384.0);
+    ray = shadow_ray(point, view, point + direction * 10000.0);
+    return dot(normal, direction) > 0.0 && dot(geometric, direction) > 0.0 && !shadowed(ray);
 }
 
-vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, inout uint seed) {
+vec3 sun_lighting(vec3 point, vec3 normal, vec3 geometric, vec3 view, inout uint seed) {
     vec3 direction;
-    if (!sun_sample(point, normal, geometric, seed, direction)) {
+    ShadowRay ray;
+    if (!sun_sample(point, normal, geometric, view, seed, direction, ray)) {
         return vec3(0.0);
     }
     float cosine = dot(normal, direction);
     // Diffuse Lambert BRDF; the sun color represents irradiance integrated over the disk.
     return (cosine / 3.1415927) * sun_color_bounce.rgb
-           * caustics(point + geometric * ray_bias, direction, 16384.0);
+           * caustics(ray.origin, ray.direction, ray.limit);
 }
 
 // Q2RTX caps the solid angle per bounce: a primary hit may see the whole
@@ -1728,24 +1790,16 @@ DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int clu
     bool polygonal = type_choice < polygon_chance;
     LightSample light = polygonal ? polygon : dynamic;
     vec3 radiance = light.color / (polygonal ? polygon_chance : 1.0 - polygon_chance);
-    vec3 offset = light.position - point;
-    float distance = length(offset);
-    vec3 direction = offset / max(distance, 1e-6);
-    vec3 origin = point + geometric * ray_bias;
-    bool shadowed;
+    vec3 direction = normalize(light.position - point);
+    ShadowRay ray = shadow_ray(point, view, light.position);
+    bool blocked = shadowed(ray);
     if (polygonal) {
-        shadowed = distance <= 4.0 * ray_bias
-            || occluded(origin, direction, distance - 2.0 * ray_bias);
-        count_light_ray(cluster, light.entry, normal, !shadowed);
-    } else {
-        // a point on a dynamic light inside the shadow origin's reach is seen
-        shadowed = distance > 2.0 * ray_bias
-            && occluded(origin, direction, distance - ray_bias);
+        count_light_ray(cluster, light.entry, normal, !blocked);
     }
-    if (shadowed) {
+    if (blocked) {
         return result;
     }
-    radiance *= caustics(origin, direction, max(distance - 2.0 * ray_bias, 0.0));
+    radiance *= caustics(ray.origin, ray.direction, max(ray.limit, 0.0));
     if (polygonal && light.sky_light && specular_weight > 0.0) {
         // Q2RTX shares the sky's highlight with the reflected ray, which
         // sees the sky through the same opening (reflected_lighting).
@@ -1768,8 +1822,8 @@ DirectLight direct_illumination(vec3 point, vec3 normal, vec3 geometric, int clu
 
 // A bounce or reflection hit's direct light: Q2RTX's get_direct_illumination
 // with no specular, and the dynamic lights capped (indirect_lighting.rgen).
-vec3 bounce_direct(vec3 point, vec3 normal, vec3 geometric, int cluster, inout uint seed) {
-    return direct_illumination(point, normal, geometric, cluster, vec3(0.0), NO_LOBE, vec3(0.0),
+vec3 bounce_direct(vec3 point, vec3 geometric, int cluster, vec3 view, inout uint seed) {
+    return direct_illumination(point, geometric, geometric, cluster, view, NO_LOBE, vec3(0.0),
                                0.0, 1.0, 0.0, 1, seed).diffuse;
 }
 
@@ -1806,63 +1860,6 @@ float sun_bounce_attenuation(float distance, float range) {
 // pt_num_bounce_rays 0.5 traces the diffuse bounce on every other row,
 // alternating each frame, as Q2RTX's half-resolution "low" setting.
 bool bounce_row = true;
-
-vec2 sky_light_crossing(int cluster, vec3 point, vec3 direction);
-
-// The light a diffuse bounce ray brings back (indirect_lighting.rgen), from
-// bounce first to last. Q2RTX lights the first bounce's hit by the polygon
-// and dynamic lights and the sun, and the second's (with pt_num_bounce_rays
-// 2) by the sun only. Both add the emission of surfaces that aren't sampled
-// as polygon lights, and the second goes out from the first's hit, around
-// its geometric normal.
-vec3 bounce_lighting(vec3 point, vec3 geometric, int cluster, vec3 direction, int first,
-                     int last, inout uint seed) {
-    vec3 throughput = vec3(1.0);
-    vec3 incoming = vec3(0.0);
-    for (int bounce = first; bounce <= last; ++bounce) {
-        if (bounce > first) {
-            direction = cosine_direction(geometric, seed);
-        }
-        float distance;
-        vec3 origin = point + ray_bias * geometric;
-        vec3 local_point, normal;
-        int from_cluster = cluster;
-        int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point, normal,
-                        geometric, cluster);
-        if (hit == MISS) {
-            // Q2RTX's diffuse ray hits the sky triangle (here the sky is
-            // where rays miss): a sky light, which this bounce samples as a
-            // light, adds nothing; other sky shows the environment.
-            if (!(analytic_polygon_lights(bounce)
-                  && sky_light_crossing(from_cluster, point, direction).x > 0.0)) {
-                incoming += throughput * sky_without_sun(direction);
-            }
-            break;
-        }
-        if (hit < 0) {
-            break;
-        }
-        point = origin + direction * distance;
-        vec3 color = albedo(hit, local_point);
-        if (!(polygon_emitter(hit) && analytic_polygon_lights(bounce))) {
-            incoming += throughput * emitted_color(hit, local_point, color)
-                      * sqrt(max(0.0, -dot(direction, normal)));
-        }
-        incoming += throughput * shell_emission(color);
-        throughput *= color;
-        vec3 light = vec3(0.0);
-        if (bounce == 0) {
-            light += bounce_direct(point, normal, geometric, cluster, seed);
-        }
-        float sun_fade = sun_bounce_attenuation(distance, bounce_settings.y);
-        if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
-            light += sun_color_bounce.w * sun_fade
-                   * sun_lighting(point, normal, geometric, seed);
-        }
-        incoming += throughput * light;
-    }
-    return incoming;
-}
 
 // Q2RTX's direct_specular_weight: above pt_direct_roughness_threshold the
 // lights' highlights come from sampling the lights, below it from the
@@ -1947,11 +1944,11 @@ DirectLight sun_illumination(vec3 point, vec3 normal, vec3 geometric, vec3 view,
                              float specular_factor, float roughness, inout uint seed) {
     DirectLight result = DirectLight(vec3(0.0), vec3(0.0));
     vec3 direction;
-    if (!sun_sample(point, normal, geometric, seed, direction)) {
+    ShadowRay ray;
+    if (!sun_sample(point, normal, geometric, view, seed, direction, ray)) {
         return result;
     }
-    vec3 radiance = sun_color_bounce.rgb * caustics(point + geometric * ray_bias, direction,
-                                                    16384.0);
+    vec3 radiance = sun_color_bounce.rgb * caustics(ray.origin, ray.direction, ray.limit);
     vec3 reflected = vec3(0.0);
     if (specular_settings[0].w > 0.0) {
         float cos_half = sun_direction_radius.w;
@@ -1966,97 +1963,78 @@ DirectLight sun_illumination(vec3 point, vec3 normal, vec3 geometric, vec3 view,
     return result;
 }
 
-// Where a ray from point that left the map goes through one of the
-// cluster's sky lights: that triangle's solid angle and distance, or a
-// zero solid angle. Q2RTX's ray hits the sky triangle itself and learns
-// this from it; here the sky is where rays miss, so the cluster's sky
-// lights are searched.
-vec2 sky_light_crossing(int cluster, vec3 point, vec3 direction) {
-    if (cluster < 0) {
-        return vec2(0.0);
-    }
-    for (int index = cluster_offsets[cluster]; index < cluster_offsets[cluster + 1]; index++) {
-        int row = light_list[index] * LIGHT_POLY_VEC4S;
-        if (light_polygons[row + 3].y >= 0.0) {
-            continue;
+// One indirect path. Only the first event may be specular. A second hit
+// stays in the first event's denoiser channel, and receives sun and emission.
+vec3 bounce_lighting(vec3 point, vec3 normal, int cluster, vec3 view, vec3 direction,
+                     bool specular, float roughness, float mirror_path, inout uint seed) {
+    vec3 throughput = vec3(1.0);
+    vec3 incoming = vec3(0.0);
+    int count = bounce_settings.x >= 2.0 ? 2 : 1;
+    for (int bounce = 0; bounce < count; ++bounce) {
+        vec3 origin = point + 0.01 * view;
+        float distance;
+        vec3 local_point, hit_normal, hit_geometric;
+        int hit_cluster;
+        bool mirror_hit = bounce == 0 && mirror_path >= 0.0;
+        int hit = trace(origin, direction, 10000.0, 0x03u | viewer_mask | BOUNCE_SKY_MASK,
+                        mirror_hit ? mirror_path : INDIRECT_PATH,
+                        distance, local_point, hit_normal, hit_geometric, hit_cluster);
+        bool reflection = bounce == 0 && specular;
+        float weight = 1.0;
+        float direct_weight = 0.0;
+        if (reflection && hit != MISS) {
+            weight = indirect_specular_weight(roughness, distance);
+            direct_weight = direct_specular_weight(roughness);
         }
-        mat3 directions = light_directions(row, point);
-        // Inside the spherical triangle: on the inner side of its three edges.
-        float orientation = dot(cross(directions[0], directions[1]), directions[2]);
-        if (orientation * dot(cross(directions[0], directions[1]), direction) < 0.0 ||
-            orientation * dot(cross(directions[1], directions[2]), direction) < 0.0 ||
-            orientation * dot(cross(directions[2], directions[0]), direction) < 0.0) {
-            continue;
+        bool analytic = analytic_polygon_lights(bounce);
+        if (hit == SKY_HIT || hit == SKY_LIGHT_HIT) {
+            if (hit == SKY_LIGHT_HIT && analytic) {
+                if (!reflection) {
+                    break;
+                }
+                float solid_angle = polygon_solid_angle(
+                    light_directions(hit_sky_light * LIGHT_POLY_VEC4S, point));
+                weight *= 1.0 - direct_weight
+                          * sky_light_share(roughness, normal, view, direction, solid_angle);
+            }
+            incoming += throughput * sky_without_sun(direction) * weight;
+            break;
         }
-        vec3 a = light_polygons[row].xyz;
-        vec3 plane = cross(light_polygons[row + 1].xyz - a, light_polygons[row + 2].xyz - a);
-        float along = dot(plane, direction);
-        float distance = abs(along) > 1e-8 ? dot(plane, a - point) / along : 0.0;
-        return vec2(polygon_solid_angle(directions), max(0.0, distance));
+        if (hit < 0) {
+            // Empty space has no emitter. Only a sky surface returns the environment.
+            break;
+        }
+        point = origin + direction * distance;
+        view = -direction;
+        cluster = hit_cluster;
+        vec3 base = mirror_hit ? albedo(hit, local_point) : bounce_albedo(hit, local_point);
+        float emission_weight = polygon_emitter(hit) && analytic
+            ? (reflection ? 1.0 - direct_weight : 0.0) : weight;
+        float emission_mip = mirror_hit ? -1.0 : reflection ? 2.0 : 3.0;
+        vec3 emission = surface_emission(hit, local_point, base, emission_mip)
+                        + shell_emission(base);
+        incoming += throughput * emission_weight * emission
+                    * sqrt(max(0.0, dot(view, hit_normal)));
+        throughput *= base * weight;
+        if (weight <= 0.0) {
+            break;
+        }
+        if (bounce == 0) {
+            incoming += throughput * bounce_direct(point, hit_normal, cluster, view, seed);
+        }
+        float range = bounce_settings.y * (reflection ? 1.0 - sqrt(roughness) : 1.0);
+        float sun_fade = sun_bounce_attenuation(distance, range);
+        if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
+            incoming += throughput * sun_color_bounce.w * sun_fade
+                        * sun_lighting(point, hit_normal, hit_geometric, view, seed);
+        }
+        if (bounce + 1 < count) {
+            direction = diffuse_bounce_direction(hit_normal, false, seed);
+        }
     }
-    return vec2(0.0);
+    return incoming;
 }
 
-// What Q2RTX's specular ray (indirect_lighting.rgen) adds: the sky without
-// the sun, the emission of surfaces that aren't polygon lights, and the
-// hit's diffuse lighting, all faded by indirect_specular_weight; and the
-// polygon lights' emission where light sampling doesn't take it
-// (direct_specular_weight). A sky light's share is split with its light
-// sample (sky_light_share).
-vec3 reflected_lighting(int cluster, vec3 point, vec3 normal, vec3 geometric, vec3 view,
-                        vec3 direction, float roughness, inout uint seed) {
-    float direct_weight = direct_specular_weight(roughness);
-    if (fake_specular_weight(roughness) >= 1.0 && direct_weight >= 1.0) {
-        // Nothing it sees would count.
-        return vec3(0.0);
-    }
-    float distance;
-    vec3 local_point, hit_normal, hit_geometric;
-    vec3 origin = point + geometric * ray_bias;
-    int hit_cluster;
-    int hit = trace(origin, direction, 16384.0, 0x03u | viewer_mask, distance, local_point,
-                    hit_normal, hit_geometric, hit_cluster);
-    if (hit == MISS) {
-        vec2 crossing = sky_light_crossing(cluster, point, direction);
-        float weight = indirect_specular_weight(roughness, crossing.y);
-        if (crossing.x > 0.0 && analytic_polygon_lights(0)) {
-            weight *= 1.0 - direct_weight
-                * sky_light_share(roughness, normal, view, direction, crossing.x);
-        }
-        return sky_without_sun(direction) * weight;
-    }
-    if (hit == SHADOW_ONLY_HIT) {
-        return vec3(0.0);
-    }
-    float weight = indirect_specular_weight(roughness, distance);
-    vec3 hit_point = origin + direction * distance;
-    vec3 base = albedo(hit, local_point);
-    vec3 emission = emitted_color(hit, local_point, base)
-                  * (polygon_emitter(hit) && analytic_polygon_lights(0) ? 1.0 - direct_weight
-                                                                       : weight)
-                  * sqrt(max(0.0, -dot(direction, hit_normal)))
-                  + shell_emission(base);
-    if (weight <= 0.0) {
-        return emission;
-    }
-    vec3 light = bounce_direct(hit_point, hit_normal, hit_geometric, hit_cluster, seed);
-    // Q2RTX's sun_attenuation, over a range that shrinks with roughness.
-    float sun_fade = sun_bounce_attenuation(distance,
-                                            bounce_settings.y * (1.0 - sqrt(roughness)));
-    if (sun_color_bounce.w > 0.0 && sun_fade > 0.0) {
-        light += sun_color_bounce.w * sun_fade
-               * sun_lighting(hit_point, hit_normal, hit_geometric, seed);
-    }
-    if (bounce_settings.x >= 2.0) {
-        // Q2RTX's second bounce goes on from the reflection's hit too.
-        light += bounce_lighting(hit_point, hit_geometric, hit_cluster,
-                                 cosine_direction(hit_geometric, seed), 1, 1, seed);
-    }
-    return emission + weight * base * max(vec3(0.0), light);
-}
-
-// the camera's: the angle between pixels, and the primary hit's footprint width
-float pixel_angle = 0.0;
 // The primary surface's specular base reflectivity, by which the denoiser
 // divides its specular lighting.
 vec3 surface_f0 = vec3(0.04);
@@ -2158,9 +2136,17 @@ vec3 specular_reflectivity(vec3 f0) {
 vec3 primary_direct = vec3(0.0);
 bool primary_direct_sampled = false;
 
+struct BounceSample {
+    vec3 direction;
+    vec3 weight;
+    bool specular;
+    bool mirror;
+};
+
 vec4 reflect_material(
     int surface, int cluster, vec3 local_point, vec3 point, vec3 normal, vec3 geometric, vec3 view,
-    inout vec3 diffuse_color, inout uint seed, int caustics
+    inout vec3 diffuse_color, inout uint seed, int caustics, bool bounces,
+    inout BounceSample bounce
 ) {
     vec4 settings = triangles[surface + 6];
     uvec3 normal_map = floatBitsToUint(triangles[surface + 5].xyz);
@@ -2236,10 +2222,6 @@ vec4 reflect_material(
         return vec4(0.0, 0.0, 0.0, -1.0);
     }
 
-    vec3 half_vector = visible_normal(normal, view, roughness, seed);
-    float vo_h = dot(view, half_vector);
-    vec3 direction = reflect(-view, half_vector);
-    float no_l = dot(normal, direction);
     caustics_medium = caustics;
     // One light sample gives the surface's diffuse light and its highlight,
     // as Q2RTX's get_direct_illumination; sample_lighting takes the first.
@@ -2262,23 +2244,26 @@ vec4 reflect_material(
     // to what it reads back, and stores the sum.
     vec3 reflectivity = specular_reflectivity(f0);
     vec3 stored = stored_rgbe(finite_light(direct / reflectivity));
-    if (vo_h <= 0.0 || no_l <= 0.0 || dot(geometric, direction) <= 0.0) {
+    if (!bounces || bounce_settings.x < 1.0) {
         return vec4(stored * reflectivity, roughness);
     }
-    // Q2RTX's estimator for a visible-normal sample: the GGX BRDF times the
-    // cosine over the sample's density is F * G1(NoL).
-    float weight = ggx_visibility(no_l, pow(roughness, 4.0));
-    if (bounce_settings.x < 1.0 || (surface_traits(surface) & TRAIT_LAVA) != 0) {
-        // Q2RTX traces no specular bounce ray below pt_num_bounce_rays 1,
-        // nor from lava.
+    float specular_pdf = metallic == 1.0 && fake_specular_weight(roughness) == 0.0 ? 1.0 : 0.5;
+    bounce.weight = vec3(specular_pdf < 1.0 ? 1.0 / (1.0 - specular_pdf) : 0.0);
+    if (sample_random(seed) >= specular_pdf) {
         return vec4(stored * reflectivity, roughness);
     }
-    cone_spread = pixel_angle + roughness * roughness;
-    vec3 radiance = reflected_lighting(cluster, point, normal, geometric, view, direction,
-                                       roughness, seed);
+    vec3 half_vector = visible_normal(normal, view, roughness, seed);
+    float vo_h = dot(view, half_vector);
+    vec3 direction = reflect(-view, half_vector);
+    float no_l = dot(normal, direction);
+    if (vo_h <= 0.0 || no_l <= 0.0) {
+        return vec4(stored * reflectivity, roughness);
+    }
+    // BRDF times cosine over VNDF density and lobe selection probability.
+    float weight = ggx_visibility(no_l, pow(roughness, 4.0)) / specular_pdf;
     vec3 reflected = chrome_mirror ? base : fresnel(f0, vo_h, specular_factor);
-    vec3 indirect = finite_light(radiance * reflected * weight / reflectivity);
-    return vec4(stored_rgbe(stored + indirect) * reflectivity, roughness);
+    bounce = BounceSample(direction, reflected * weight, true, mirror);
+    return vec4(stored * reflectivity, roughness);
 }
 
 
@@ -2292,12 +2277,10 @@ struct LightingSample {
 };
 
 
-void add_indirect_sh(vec3 incoming, vec3 direction, vec3 normal,
-                     inout vec4 sh, inout vec2 chroma) {
-    // L1 directional luminance and YCoCg chroma. Compensate for our
-    // cosine-weighted bounce sampling so projecting onto the original
-    // normal recovers that ray's irradiance.
-    incoming = finite_light(incoming) / (0.5 + max(0.0, dot(normal, direction)));
+void add_indirect_sh(vec3 incoming, vec3 direction, inout vec4 sh, inout vec2 chroma) {
+    // Q2RTX's low-frequency channel projects the uniformish sample without
+    // a cosine correction.
+    incoming = finite_light(incoming);
     float co = incoming.r - incoming.b;
     float t = incoming.b + co * 0.5;
     float cg = incoming.g - t;
@@ -2314,10 +2297,6 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     vec3 direct = vec3(0.0);
     vec3 indirect = vec3(0.0);
     bool denoise = history_info.y != 0.0;
-    // Paired gradient rays must use the same sample count as the prior frame.
-    int sample_count = (!denoise && (history_info.x == 2.0 || history_info.w != 0.0)) ? 2 : 4;
-    cone_width = distance * pixel_angle;
-    cone_spread = 0.1;
     // pt_caustics: the direct light comes through the water and glass
     // above, the surface being in medium
     int caustics = transparent_world.w != 0u ? medium : NO_CAUSTICS;
@@ -2327,11 +2306,12 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
     // Q2RTX's direct_lighting.rgen: one light sample a pixel, which the
     // highlight shares where the surface reflects (reflect_material)
     primary_direct_sampled = false;
+    BounceSample first = BounceSample(vec3(0.0), vec3(1.0), false, false);
     if (SPECULAR_PIPELINE && material_info.y != 0.0) {
         footprint_x = primary_x;
         footprint_y = primary_y;
         result.reflection = reflect_material(surface, cluster, local_point, point, normal, geometric,
-                                             -direction, result.color, seed, caustics);
+                                             -direction, result.color, seed, caustics, bounces, first);
     }
     caustics_medium = caustics;
     if (!primary_direct_sampled) {
@@ -2339,55 +2319,48 @@ LightingSample sample_lighting(int surface, int cluster, vec3 point, vec3 local_
                                              NO_LOBE, vec3(0.0), 0.0, 1.0, 0.0, 0,
                                              seed).diffuse;
         if (sun_direction_radius.w > 0.0 && lighting_switches[0].z != 0.0) {
-            primary_direct += sun_lighting(point, normal, geometric, seed);
+            primary_direct += sun_lighting(point, normal, geometric, -direction, seed);
         }
     }
     direct = primary_direct;
     caustics_medium = NO_CAUSTICS;
-    for (int sample_index = 0; sample_index < sample_count; ++sample_index) {
-        if (!bounces) {
-            continue;
+    if (bounces && any(greaterThan(first.weight, vec3(0.0)))) {
+        if (!first.specular) {
+            first.direction = diffuse_bounce_direction(denoise ? geometric : normal, denoise, seed);
+            float vo_h = max(0.0, dot(-direction, normalize(first.direction - direction)));
+            first.weight *= 1.0 - fresnel(surface_f0, vo_h, surface_specular_factor);
+            if (bounce_settings.x < 1.0) {
+                first.weight *= 2.0;  // half the rows carry the bounce
+            }
         }
-        vec3 bounce = cosine_direction(normal, seed);
-        if (dot(bounce, geometric) <= 0.0) {
-            continue;
+        float mirror_path = first.mirror ? distance : INDIRECT_PATH;
+        vec3 incoming = first.weight * bounce_lighting(point, normal, cluster, -direction,
+                                                       first.direction, first.specular,
+                                                       result.reflection.w, mirror_path, seed);
+        if (first.specular) {
+            vec3 reflectivity = specular_reflectivity(surface_f0);
+            vec3 stored = result.reflection.rgb / reflectivity;
+            result.reflection.rgb = stored_rgbe(stored + finite_light(incoming / reflectivity))
+                                    * reflectivity;
+        } else {
+            if (denoise) {
+                add_indirect_sh(incoming, first.direction, result.indirect_sh,
+                                result.indirect_chroma);
+            }
+            indirect = incoming;
         }
-        int last = bounce_settings.x >= 2.0 ? 1 : 0;
-        vec3 incoming = bounce_lighting(point, geometric, cluster, bounce, 0, last, seed);
-        if (bounce_settings.x < 1.0) {
-            incoming *= 2.0;  // half the rows carry the bounce
-        }
-        // what the surface's Fresnel term leaves for diffuse light
-        incoming *= 1.0 - fresnel(surface_f0, max(0.0, dot(-direction, normalize(bounce - direction))),
-                                  surface_specular_factor);
-        if (denoise) {
-            add_indirect_sh(incoming, bounce, normal, result.indirect_sh, result.indirect_chroma);
-        }
-        indirect += incoming;
     }
     result.direct = stored_rgbe(finite_light(direct));
-    result.indirect = finite_light(indirect / float(sample_count));
-    result.indirect_sh /= float(sample_count);
-    result.indirect_chroma /= float(sample_count);
+    result.indirect = finite_light(indirect);
     return result;
 }
 
 // Q2RTX's fwidth_depth (compute_anisotropic_texture_gradients): the inverse
 // of how far the hit distance changes across the pixel's footprint. The
 // denoiser scales depth differences by it.
-float fwidth_depth(vec3 ray, vec3 direction, vec3 geometric, float distance, uvec2 size) {
-    // the neighbouring pixels' camera rays (camera_ray's steps)
-    vec3 ray_x = normalize(ray + camera_step_x);
-    vec3 ray_y = normalize(ray + camera_step_y);
-    float closest = min(dot(direction, ray_x), dot(direction, ray_y));
-    float cone_radius = distance * sqrt(max(0.0, 1.0 - closest * closest));
-    vec3 a1 = direction - dot(geometric, direction) * geometric;
-    vec3 p1 = a1 - dot(direction, a1) * direction;
-    a1 *= cone_radius / max(0.0001, length(p1));
-    vec3 a2 = cross(geometric, a1);
-    vec3 p2 = a2 - dot(direction, a2) * direction;
-    a2 *= cone_radius / max(0.0001, length(p2));
-    return 1.0 / max(0.1, abs(dot(a1, direction)) + abs(dot(a2, direction)));
+float fwidth_depth(vec3 direction, vec3 geometric, float distance) {
+    mat2x3 axes = cone_axes(direction, geometric, distance * camera_cone_angle);
+    return 1.0 / max(0.1, abs(dot(axes[0], direction)) + abs(dot(axes[1], direction)));
 }
 
 // A surface seen along a side path: its albedo and lighting apart, as the
@@ -2402,25 +2375,26 @@ struct SideSample {
 // A surface's light along a ray, sampled as the camera's surfaces are.
 SideSample side_surface(int surface, int cluster, vec3 point, vec3 local_point, vec3 direction,
                         vec3 normal, vec3 geometric, float path, uint seed, int medium) {
+    vec2 surface_x = footprint_x, surface_y = footprint_y;
     vec3 base = albedo(surface, local_point);
     vec3 emission = emitted_color(surface, local_point, base)
                   + shell_emission(base) * (1.0 - surface_metallic(surface, local_point) * 0.9);
     LightingSample lit = sample_lighting(surface, cluster, point, local_point, direction, normal,
-                                         geometric, path, base, footprint_x, footprint_y, seed,
+                                         geometric, path, base, surface_x, surface_y, seed,
                                          medium);
+    footprint_x = surface_x;
+    footprint_y = surface_y;
     return SideSample(lit.color, finite_light(lit.direct + lit.indirect), finite_light(emission));
 }
 
 // What a reflected ray sees: only the opaque surfaces, and the sky.
 SideSample traced_side(vec3 origin, vec3 direction, float path, int medium, uint seed) {
-    cone_width = path * pixel_angle;
-    cone_spread = pixel_angle;
     float distance;
     vec3 local_point, normal, geometric;
     int cluster;
     // a reflection: it sees the player's model, unless from the weapon
     int surface = trace(origin, direction, 16384.0, CAMERA_MASK | (viewer_mask & VIEWER_MASK),
-                        distance, local_point, normal, geometric, cluster);
+                        path, distance, local_point, normal, geometric, cluster);
     if (surface < 0) {
         vec3 sky_light = surface == MISS ? sky_with_sun(direction) : vec3(0.0);
         return SideSample(vec3(0.0), vec3(0.0), sky_light);
@@ -2608,8 +2582,12 @@ bool pass_transparent(inout CameraPath path, int surface, int cluster, vec3 loca
         if (path.field == NO_FIELD) {
             // The refraction is followed, the reflection added.
             path.side_weight = path.throughput * factor;
+            vec2 surface_x = footprint_x, surface_y = footprint_y;
             path.side = traced_side(point, reflected, path.travelled, path.medium,
                                     seed ^ 0x9e3779b9u);
+            // The caller still needs this surface's footprint for its emission.
+            footprint_x = surface_x;
+            footprint_y = surface_y;
             path.side_traced = true;
         }
         float weight = path.field == ODD_FIELD ? 2.0 : 1.0;
@@ -3031,7 +3009,7 @@ vec3 god_rays(vec3 origin, vec3 direction, float distance, vec3 throughput, int 
             break;
         }
         point = origin + direction * offset;
-        if (occluded(point, sun, 16384.0)) {
+        if (occluded(point, sun, 16384.0, ray_tmin)) {
             throughput *= exp(-(step_length * density) * factors);
             continue;
         }
@@ -3054,23 +3032,23 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
     int field = !CHECKERBOARD ? NO_FIELD : pixel.x < size.x / 2u ? EVEN_FIELD : ODD_FIELD;
     float distance;
     vec3 local_point, normal, geometric;
-    pixel_angle = 2.0 * length(up.xyz) / float(size.y);
-    cone_width = 0.0;
-    cone_spread = pixel_angle;
+    vec3 primary_direction = normalize(ray);
+    vec3 spread_x = cross(primary_direction, normalize(ray + camera_step_x));
+    vec3 spread_y = cross(primary_direction, normalize(ray + camera_step_y));
+    camera_cone_angle = sqrt(max(dot(spread_x, spread_x), dot(spread_y, spread_y)));
     int cluster;
-    CameraPath path = CameraPath(origin_width.xyz, normalize(ray), vec3(1.0), 0.0,
+    CameraPath path = CameraPath(origin_width.xyz, primary_direction, vec3(1.0), 0.0,
                                  int(refraction.z), false, -1, field, false,
                                  SideSample(vec3(0.0), vec3(0.0), vec3(0.0)), vec3(0.0));
     // Q2RTX's camera rays see the transparent surfaces, and so do the
     // reflected or refracted rays but the last of pt_reflect_refract's.
     int bounces = int(refraction.x);
-    int surface = trace(path.origin, path.direction, 16384.0,
-                        CAMERA_MASK | TRANSPARENT_MASK | WEAPON_MASK,
+    int surface = trace(path.origin, ray, 16384.0,
+                        CAMERA_MASK | TRANSPARENT_MASK | WEAPON_MASK, CAMERA_PATH,
                         distance, local_point, normal, geometric, cluster);
     bool weapon_pixel = surface >= 0 && hit_weapon;
     viewer_mask = weapon_pixel ? WEAPON_MASK : VIEWER_MASK;
     if (weapon_pixel) {
-        ray_bias *= VIEW_WEAPON_SCALE;
         ray_tmin *= VIEW_WEAPON_SCALE;
     }
     int bounce = 0;
@@ -3123,8 +3101,6 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
                                * (translucent ? path.throughput : throughput_before);
         }
         ++bounce;
-        cone_width = path.travelled * pixel_angle;
-        cone_spread = pixel_angle;
         uint mask = CAMERA_MASK | (bounce < bounces ? TRANSPARENT_MASK : 0u);
         // Q2RTX's reflections and security cameras show the player's model
         // (include_player_model), its refractions don't, nor the weapon's
@@ -3132,8 +3108,8 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         if (!weapon_pixel && (camera >= 0 || reflected)) {
             mask |= VIEWER_MASK;
         }
-        surface = trace(path.origin, path.direction, 16384.0, mask, distance, local_point,
-                        normal, geometric, cluster);
+        surface = trace(path.origin, path.direction, 16384.0, mask, path.travelled,
+                        distance, local_point, normal, geometric, cluster);
     }
     // The camera ray's own hit moves with its instance; a surface seen
     // through glass or water, or in a mirror, is taken to stay put.
@@ -3180,19 +3156,6 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         }
         motion = previous_position(moving_instance, moving_primitive, moving_barycentrics,
                                    point) - point;
-        if (bounce == 0) {
-            camera_footprint(surface, ray, distance, geometric, size);
-            // Q2RTX's primary rays sample the normal map with the camera's
-            // texture gradients (textureGrad), as the base colour; trace
-            // took it at the ray cone's isotropic footprint
-            if (!(gradient_sample && gradient_normal != vec3(0.0))) {
-                normal = transpose(hit_to_local)
-                       * mapped_normal(surface, local_point, hit_shading, hit_barycentrics);
-                if (hit_turned) {
-                    normal = -normal;
-                }
-            }
-        }
         vec2 primary_x = footprint_x, primary_y = footprint_y;
         vec3 base_color = albedo(surface, local_point);
         color = base_color;
@@ -3217,7 +3180,7 @@ bool shade(uvec2 pixel, uvec2 size, vec3 ray, uint seed, float expected_distance
         if (denoise) {
             indirect_sh = sample_value.indirect_sh;
             indirect_chroma = sample_value.indirect_chroma;
-            depth_scale = fwidth_depth(ray, normalize(ray), geometric, path.travelled, size);
+            depth_scale = fwidth_depth(direction, geometric, path.travelled);
         } else {
             lighting = finite_light(lighting + sample_value.indirect);
         }

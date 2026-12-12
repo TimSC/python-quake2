@@ -20,9 +20,8 @@ Some maps also ship ``maps/sky/<map>.obj``, polygons for openings the BSP's
 own sky surfaces do not describe (a window brought inwards to reduce noise, an
 opening above a courtyard). Q2RTX appends those to the light polygons directly,
 without consulting the cluster file (``bsp_mesh_create_custom_sky_prims``).
-They join the traced mesh there too, as sky primitives; here they stay lights
-only, because this port draws the sky where a ray misses rather than on a sky
-surface, so a ray already sees the sky through the opening.
+They also join the sky geometry used by bounce rays, so a bounce can tell
+the difference between a sky surface and a ray that missed the scene.
 
 The file's other half — ``!all_lava``, which turns every LAVA surface with a
 downward-facing plane into a light — is not ported. Q2RTX's own
@@ -153,8 +152,21 @@ def portal_lights(
     bsp_sky_lights: int = 0,
     custom: np.ndarray | None = None,
 ) -> PortalLights:
+    return bounce_sky_geometry(
+        bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights, custom=custom
+    )[1]
+
+
+def bounce_sky_geometry(
+    bsp: Bsp,
+    sky_clusters: tuple[int, ...] | None,
+    *,
+    bsp_sky_lights: int = 0,
+    custom: np.ndarray | None = None,
+) -> tuple[np.ndarray, PortalLights]:
     """The world's SKY surfaces Q2RTX turns into area lights.
 
+    Returns ordinary sky triangles alongside the analytic sky lights.
     Every world face with the SKY flag is fanned into triangles, each joining
     the visibility cluster that contains the point a little along its normal
     from its centroid (``triangle_clusters``, Q2RTX's
@@ -189,19 +201,20 @@ def portal_lights(
             continue
         flags = int(bsp.texinfo["flags"][texinfo])
         is_sky = bool(flags & SurfaceFlags.SKY)
-        if not is_sky or (not listed and bsp_sky_lights <= 0):
-            # Neither the file's clusters nor the cvar can admit a non-sky face.
+        if not is_sky:
             continue
         ring = face_ring(bsp, index)
         triangles.extend((ring[0], ring[i + 1], ring[i]) for i in range(1, len(ring) - 1))
         faces.extend([index] * (len(ring) - 2))
 
     groups: list[PortalLights] = []
+    ordinary = np.empty((0, 3, 3), dtype="<f4")
     if triangles:
-        groups.append(_face_lights(bsp, triangles, faces, listed, bsp_sky_lights))
+        ordinary, lights = _face_lights(bsp, triangles, faces, listed, bsp_sky_lights)
+        groups.append(lights)
     if custom is not None and len(custom):
         groups.append(_custom_lights(bsp, custom))
-    return _merge(groups)
+    return ordinary, _merge(groups)
 
 
 def _face_lights(
@@ -210,12 +223,14 @@ def _face_lights(
     faces: list[int],
     listed: frozenset[int],
     bsp_sky_lights: int,
-) -> PortalLights:
-    """The sky surfaces the cluster file, or the cvar, admits."""
+) -> tuple[np.ndarray, PortalLights]:
+    """Partition the sky into ordinary surfaces and analytic lights."""
     indices = np.asarray(triangles, dtype="<u4")
     positions = np.ascontiguousarray(bsp.vertices["point"], dtype="<f4")
     if np.any(indices >= len(positions)):
         raise FormatError("BSP sky light references an invalid vertex")
+    if not listed and bsp_sky_lights <= 0:
+        return positions[indices], EMPTY_PORTALS
     clusters = triangle_clusters(bsp, positions, indices)
     lights = int(bsp_sky_lights)
     keep = np.fromiter(
@@ -227,9 +242,7 @@ def _face_lights(
         dtype=bool,
         count=len(clusters),
     )
-    if not np.any(keep):
-        return EMPTY_PORTALS
-    return PortalLights(
+    return positions[indices[~keep]], PortalLights(
         np.ascontiguousarray(positions[indices[keep]], dtype="<f4"),
         clusters[keep].astype(np.int32),
         np.full(int(keep.sum()), SKY_RADIANCE, dtype="<f4"),

@@ -104,7 +104,7 @@ from quake2.client.renderer.vulkan.model_lights import (
 )
 from quake2.client.renderer.vulkan.query import ComputePass, create_query_pipelines, dispatch_query
 from quake2.client.renderer.vulkan.sky import SKY_TEXTURE_BYTES
-from quake2.client.renderer.vulkan.sky_lights import portal_lights
+from quake2.client.renderer.vulkan.sky_lights import bounce_sky_geometry
 from quake2.client.renderer.vulkan.textures import mip_chain, mip_levels
 from quake2.client.scene import (
     MAX_DLIGHTS,
@@ -228,6 +228,11 @@ SUBPIXEL_JITTER = (
 # reflected or refracted rays see.
 OPAQUE_MASK = 0x03
 TRANSPARENT_MASK = 0x04
+# Borrow the reserved geometry index for hits without material records.
+BOUNCE_SKY_MASK = 0x40
+SKY_INSTANCE = 4
+SKY_LIGHT_INSTANCE = 8
+SKY_LIGHT_INDEX_SHIFT = 4
 # Q2RTX's water normal map (main.c's water_normal_texture).
 WATER_NORMAL_TEXTURE = "textures/water_n.tga"
 ALIAS_SURFACE_BYTES = 4 * 1024 * 1024
@@ -841,9 +846,9 @@ class Bounces:
     pt_sun_bounce_range.
 
     rays is 0 (no bounce light, and no specular bounce ray), 0.5 (the
-    diffuse bounce on every other row, Q2RTX's "low"), 1 (a diffuse bounce
-    and the specular ray) or 2 (and a second diffuse bounce, lit by the sun
-    and the emitters that aren't polygon lights). The sun's bounce light
+    diffuse bounce on every other row, Q2RTX's "low"), 1 (one diffuse or
+    specular bounce) or 2 (with a second diffuse bounce, lit by the sun and
+    the emitters that aren't polygon lights). The sun's bounce light
     fades out towards sun_range."""
 
     rays: float = 1.0
@@ -1521,7 +1526,7 @@ class WorldTracer:
         # Q2RTX samples the emissive polygons from the cluster the hit surface
         # belongs to; instances keep the level-wide run the lists end with. The
         # map's sky openings join those lists as lights of their own.
-        portals = portal_lights(
+        ordinary_sky, portals = bounce_sky_geometry(
             bsp, sky_clusters, bsp_sky_lights=bsp_sky_lights, custom=custom_sky
         )
         textured_lights: dict[int, tuple[np.ndarray, EmissiveRegion | None]] = {}
@@ -1589,7 +1594,7 @@ class WorldTracer:
         # The world's opaque and transparent instances, one per entity, and
         # more for an MD3's parts and a brush model's transparent faces;
         # and the particles', the sprites' and the beams'.
-        instance_capacity = 3 * MAX_ENTITIES + 5
+        instance_capacity = 3 * MAX_ENTITIES + 7
         self.instance_cluster_offset = len(cluster_bytes)
         # The world's transparent triangles keep their own clusters after
         # the instances': a window is lit by its own room's lights.
@@ -1677,11 +1682,29 @@ class WorldTracer:
         self.brush_lights = {name: lights for name, lights in self.brush_lights.items() if lights}
         identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
         world_parts = self.brush_models.pop("*0")
-        self.static_instances = b"".join(
-            instance_data(device, TriangleInstance(address, surface_offset, identity, mask))
+        static_instances = [
+            TriangleInstance(address, surface_offset, identity, mask)
             for address, surface_offset, mask in world_parts
+        ]
+        # The portals are the tail of the static light table, in BLAS primitive order.
+        first_portal = self.polygon_count - len(portals.vertices)
+        sky_parts = (
+            (ordinary_sky, SKY_INSTANCE),
+            (portals.vertices, SKY_LIGHT_INSTANCE | (first_portal << SKY_LIGHT_INDEX_SHIFT)),
         )
-        self.static_clusters = [-1] * len(world_parts)
+        for vertices, flags in sky_parts:
+            if len(vertices):
+                indices = np.arange(len(vertices) * 3, dtype="<u4")
+                build = prepare_triangle_geometry(
+                    device, lifetime, vertices.tobytes(), indices.tobytes()
+                )
+                builds.append(build)
+                static_instances.append(TriangleInstance(
+                    acceleration_address(device, build.handle), SHADOW_ONLY_INSTANCE, identity,
+                    BOUNCE_SKY_MASK, flags,
+                ))
+        self.static_instances = b"".join(instance_data(device, part) for part in static_instances)
+        self.static_clusters = [-1] * len(static_instances)
         # world.comp's TRANSPARENT_ROW: the world's transparent instance (its
         # surface offset) and where its triangles' clusters start.
         self.transparent_world = next(
@@ -1689,7 +1712,7 @@ class WorldTracer:
              for _, surface_offset, mask in world_parts if mask == TRANSPARENT_MASK),
             (0, 0, 0),
         )
-        self.instance_bytes = len(self.static_instances) // len(world_parts)
+        self.instance_bytes = len(self.static_instances) // len(static_instances)
         self.alias_geometry: dict[Hashable, AliasGeometry] = {}
         self.retired_aliases: list[AliasGeometry] = []
         # each model mesh's frames on the GPU (keeping the mesh, so its id
